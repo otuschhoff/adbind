@@ -50,4 +50,8 @@ config.yaml
 # Local diagnostics
 cmd/krbdiag/
 
-/test/samba-4.22.6
+/test/samba-*
+*.strace
+*.sh
+*.py
+test-config.yaml

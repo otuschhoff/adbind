@@ -5,7 +5,6 @@ import (
 	"log"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/quark/adbind/pkg/config"
@@ -25,7 +24,6 @@ func main() {
 	debugSocket := flag.Bool("debug-socket-setup", false, "Enable verbose socket setup logging")
 	debugSocketReq := flag.Bool("debug-socket-req", false, "Enable verbose socket request/response logging")
 	gssapiSPN := flag.String("gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
-	socketChownHelper := flag.String("socket-chown-helper", "", "Setuid helper to chown socket (non-root runtime)")
 	flag.Parse()
 
 	if *showVersion {
@@ -48,9 +46,6 @@ func main() {
 	log.Printf("Starting adbind version %s", version)
 	log.Printf("Domain: %s (%s)", cfg.Domain.Name, cfg.Domain.DNSDomain)
 	log.Printf("Socket path: %s", cfg.SocketPath)
-	if *socketChownHelper != "" {
-		cfg.SocketChownHelper = *socketChownHelper
-	}
 
 	// Check for systemd activation first
 	listener, usingSystemd, err := server.SystemdListener()
@@ -58,43 +53,12 @@ func main() {
 		log.Fatalf("Failed to get systemd listener: %v", err)
 	}
 
-	// If not using systemd, verify socket path is available
+	// If not using systemd, verify socket doesn't already exist
 	if !usingSystemd {
 		if _, err := os.Stat(cfg.SocketPath); err == nil {
 			log.Fatalf("Socket already exists: %s", cfg.SocketPath)
 		} else if !os.IsNotExist(err) {
 			log.Fatalf("Failed to check socket path: %v", err)
-		}
-
-		// Check parent directory is writable
-		parentDir := filepath.Dir(cfg.SocketPath)
-		info, err := os.Stat(parentDir)
-		if err != nil {
-			if os.IsNotExist(err) && os.Geteuid() != 0 {
-				log.Fatalf("Socket parent directory does not exist: %s\nRun as root or create directory with: sudo mkdir -p -m 0775 %s && sudo chgrp %d %s", parentDir, parentDir, os.Getgid(), parentDir)
-			}
-			log.Fatalf("Failed to check socket parent directory: %v", err)
-		}
-
-		// For non-root users, verify write access
-		if os.Geteuid() != 0 {
-			// Check if directory is writable by current user (W_OK = 2)
-			if syscall.Access(parentDir, 2) != nil {
-				stat, ok := info.Sys().(*syscall.Stat_t)
-				mode := info.Mode().Perm()
-				
-				if ok && stat.Gid == 0 && mode == 0775 {
-					gid := os.Getgid()
-					log.Fatalf("Socket parent directory %s is not writable by current user\nDirectory has mode 0775 and group root\nFix with: sudo chgrp %d %s", parentDir, gid, parentDir)
-				} else if ok {
-					uid := os.Getuid()
-					gid := os.Getgid()
-					log.Fatalf("Socket parent directory %s is not writable by current user\nCurrent: owner=%d group=%d mode=%04o\nFix with: sudo chown %d:%d %s && sudo chmod 0775 %s", 
-						parentDir, stat.Uid, stat.Gid, mode, uid, gid, parentDir, parentDir)
-				} else {
-					log.Fatalf("Socket parent directory %s is not writable by current user\nFix with: sudo chmod 0775 %s", parentDir, parentDir)
-				}
-			}
 		}
 	}
 
@@ -148,9 +112,6 @@ func main() {
 	}
 	srv.SetDebugSocketSetup(*debugSocket)
 	srv.SetDebugSocketRequests(*debugSocketReq)
-	if cfg.SocketChownHelper != "" {
-		srv.SetSocketChownHelper(cfg.SocketChownHelper)
-	}
 
 	// Handle shutdown signals
 	sigChan := make(chan os.Signal, 1)

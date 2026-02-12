@@ -55,7 +55,9 @@ const (
 	// WINBINDD_NETBIOS_NAME returns the NetBIOS name
 	WINBINDD_NETBIOS_NAME  = 30
 	WINBINDD_GETGRENT      = 31
-	WINBINDD_GETPWENT      = 32
+	// WINBINDD_INTERFACE_VERSION_QUERY = 32 is another way to query interface version (used by wbinfo -p)
+	WINBINDD_INTERFACE_VERSION_QUERY = 32
+	WINBINDD_GETPWENT = 33 // Note: moved from 32
 	WINBINDD_LIST_TRUSTDOM = 35
 	WINBINDD_GETPWSID      = 49
 	// NUM_CMDS is the total number of supported commands
@@ -71,8 +73,9 @@ const (
 	WBFLAG_PAM_CONTACT_TRUSTDOM = 0x0010
 	WBFLAG_QUERY_ONLY           = 0x0020
 	WBFLAG_PAM_UNIX_NAME        = 0x0080
-	WBFLAG_PAM_AUTH_PAC         = 0x2000
 	WBFLAG_BIG_NTLMSSP_CHALL    = 0x0100
+	WBFLAG_PAM_AUTH_PAC         = 0x2000
+	WBFLAG_FROM_NSS             = 0x0800
 )
 
 // Result codes indicate the success or failure of a winbindd request
@@ -110,11 +113,12 @@ type WinbinddRequest struct {
 
 // WinbinddResponse represents a winbindd protocol response sent to NSS/PAM libraries.
 type WinbinddResponse struct {
-	Length    uint32
-	Result    uint32
-	ExtraLen  uint32
-	ExtraData []byte
-	Data      [1024]byte
+	Length       uint32
+	StructVersion uint32 // Always 2 in Samba protocol
+	Result       uint32
+	ExtraLen     uint32
+	ExtraData    []byte
+	Data         [3988]byte // Fixed size to match Samba's response (4008 total - 20 header)
 }
 
 // Winpasswd represents Unix passwd entry information for a user.
@@ -176,11 +180,17 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	buf := new(bytes.Buffer)
 
-	// Calculate total length
-	r.Length = uint32(16 + len(r.Data) + len(r.ExtraData))
+	// Calculate total length (header + data + extra_data)
+	r.Length = uint32(20 + len(r.Data) + len(r.ExtraData))
 	r.ExtraLen = uint32(len(r.ExtraData))
+	
+	// StructVersion is always 2 in the Samba protocol
+	if r.StructVersion == 0 {
+		r.StructVersion = 2
+	}
 
 	binary.Write(buf, binary.LittleEndian, r.Length)
+	binary.Write(buf, binary.LittleEndian, r.StructVersion)
 	binary.Write(buf, binary.LittleEndian, r.Result)
 	binary.Write(buf, binary.LittleEndian, r.ExtraLen)
 	buf.Write(r.Data[:])

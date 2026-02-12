@@ -1,0 +1,47 @@
+// Test server for protocol validation without AD
+package main
+
+import (
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	
+	"github.com/quark/adbind/pkg/handlers"
+	"github.com/quark/adbind/pkg/server"
+)
+
+func main() {
+	socketPath := "/tmp/test_winbind.sock"
+	
+	// Remove old socket
+	os.Remove(socketPath)
+	
+	// Create a handler with nil AD client (for protocol testing only)
+	handler := handlers.NewHandler(nil, "TEST", "test.local", 33)
+	
+	// Create server
+	srv, err := server.NewServer(socketPath, handler)
+	if err != nil {
+		log.Fatalf("Failed to create server: %v", err)
+	}
+	
+	log.Printf("Test server listening on: %s", socketPath)
+	log.Printf("Run: python3 test_ping.py")
+	
+	// Start server
+	go func() {
+		if err := srv.Start(); err != nil {
+			log.Fatalf("Server error: %v", err)
+		}
+	}()
+	
+	// Wait for interrupt
+	sigChan := make(chan os.Signal, 1)
+	signal.Notify(sigChan, syscall.SIGINT, syscall.SIGTERM)
+	<-sigChan
+	
+	log.Println("Shutting down...")
+	srv.Stop()
+	os.Remove(socketPath)
+}

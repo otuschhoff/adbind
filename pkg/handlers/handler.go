@@ -45,6 +45,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	case protocol.WINBINDD_INTERFACE_VERSION_OP:
 		return h.handleInterfaceVersion(req)
+		
+	case protocol.WINBINDD_INTERFACE_VERSION_QUERY:
+		return h.handleInterfaceVersion(req)
 
 	case protocol.WINBINDD_PING:
 		return h.handlePing(req)
@@ -104,9 +107,14 @@ func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protoc
 }
 
 // handlePing responds to ping requests
+// For WINBINDD_NULL (cmd=0), the result field contains the protocol version
 func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	version := h.protocolVersion
+	if version == 0 {
+		version = protocol.WINBINDD_INTERFACE_VERSION
+	}
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result: uint32(version),
 	}, nil
 }
 

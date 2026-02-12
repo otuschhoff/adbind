@@ -22,8 +22,8 @@ type Server struct {
 	socketPath  string
 	listener    net.Listener
 	handler     RequestHandler
-	chownHelper string
 	createdSock bool
+	createdDir  bool
 	debugSetup  bool
 	debugReq    bool
 }
@@ -53,10 +53,7 @@ func NewServerWithListener(socketPath string, handler RequestHandler, listener n
 	}, nil
 }
 
-// SetSocketChownHelper configures a setuid helper used to chown the socket.
-func (s *Server) SetSocketChownHelper(path string) {
-	s.chownHelper = path
-}
+
 
 // SetDebugSocketSetup enables verbose logging for socket setup actions.
 func (s *Server) SetDebugSocketSetup(enabled bool) {
@@ -80,52 +77,69 @@ func (s *Server) Start() error {
 		return s.acceptLoop(s.listener)
 	}
 
-	// Create directory if it doesn't exist
+	// Create directory with proper ownership (root:root 0755)
 	dir := filepath.Dir(s.socketPath)
-	if _, err := os.Stat(dir); os.IsNotExist(err) {
-		if s.debugSetup {
-			log.Printf("Socket setup: mkdir %s (0775)", dir)
-		}
-		if err := os.MkdirAll(dir, 0775); err != nil {
-			return fmt.Errorf("failed to create socket directory: %v", err)
-		}
-	} else if s.debugSetup {
-		log.Printf("Socket setup: parent dir %s already exists", dir)
+	if err := s.ensureSocketDir(dir); err != nil {
+		return fmt.Errorf("failed to setup socket directory: %v", err)
 	}
 
 	// Create Unix socket listener
 	if s.debugSetup {
 		log.Printf("Socket setup: listen unix %s", s.socketPath)
 	}
+	
+	// If not root, temporarily grant write access to directory
+	needsChownBack := false
+	if os.Geteuid() != 0 {
+		currentUID := os.Getuid()
+		if s.debugSetup {
+			log.Printf("Socket setup: sudo chown %d:0 %s (temporary)", currentUID, dir)
+		}
+		cmd := exec.Command("sudo", "-n", "chown", fmt.Sprintf("%d:0", currentUID), dir)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("failed to grant temporary directory access via sudo: %v: %s", err, output)
+		}
+		needsChownBack = true
+	}
+	
 	listener, err := net.Listen("unix", s.socketPath)
+	
+	// Restore directory ownership if we changed it
+	if needsChownBack {
+		if s.debugSetup {
+			log.Printf("Socket setup: sudo chown 0:0 %s (restore)", dir)
+		}
+		cmd := exec.Command("sudo", "-n", "chown", "0:0", dir)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			// Log but don't fail - socket creation is more important
+			log.Printf("Warning: failed to restore directory ownership: %v: %s", err, output)
+		}
+	}
+	
 	if err != nil {
 		return fmt.Errorf("failed to create listener: %v", err)
 	}
 	s.createdSock = true
-	if s.chownHelper != "" {
-		if s.debugSetup {
-			log.Printf("Socket setup: run helper %s %s", s.chownHelper, s.socketPath)
-		}
-		s.warnIfHelperNotSetuid()
-		if err := s.runChownHelper(); err != nil {
-			listener.Close()
-			return fmt.Errorf("failed to run socket chown helper: %v", err)
-		}
-	} else if s.debugSetup {
-		log.Printf("Socket setup: helper not configured")
-	}
 
-	// Set socket permissions when no helper is configured.
-	if s.chownHelper == "" {
+	// Set socket permissions to 0777
+	if s.debugSetup {
+		log.Printf("Socket setup: chmod %s (0777)", s.socketPath)
+	}
+	if err := os.Chmod(s.socketPath, 0777); err != nil {
+		listener.Close()
+		return fmt.Errorf("failed to set socket permissions: %v", err)
+	}
+	
+	// Change socket ownership to root:root
+	if os.Geteuid() != 0 {
 		if s.debugSetup {
-			log.Printf("Socket setup: chmod %s (0666)", s.socketPath)
+			log.Printf("Socket setup: sudo chown 0:0 %s", s.socketPath)
 		}
-		if err := os.Chmod(s.socketPath, 0666); err != nil {
+		cmd := exec.Command("sudo", "-n", "chown", "0:0", s.socketPath)
+		if output, err := cmd.CombinedOutput(); err != nil {
 			listener.Close()
-			return fmt.Errorf("failed to set socket permissions: %v", err)
+			return fmt.Errorf("failed to set socket ownership via sudo: %v: %s", err, output)
 		}
-	} else if s.debugSetup {
-		log.Printf("Socket setup: skip chmod; helper configured")
 	}
 
 	s.listener = listener
@@ -148,6 +162,12 @@ func (s *Server) Stop() error {
 			firstErr = err
 		}
 	}
+	if s.createdDir {
+		dir := filepath.Dir(s.socketPath)
+		if err := os.Remove(dir); err != nil && !os.IsNotExist(err) && firstErr == nil {
+			firstErr = err
+		}
+	}
 	return firstErr
 }
 
@@ -164,33 +184,107 @@ func (s *Server) acceptLoop(listener net.Listener) error {
 	}
 }
 
-func (s *Server) runChownHelper() error {
-	if s.chownHelper == "" {
-		return fmt.Errorf("socket chown helper not configured")
-	}
-	cmd := exec.Command(s.chownHelper, s.socketPath)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	return cmd.Run()
-}
+// ensureSocketDir ensures the socket parent directory exists with correct ownership and permissions.
+// Directory must be owned by root:root with mode 0755.
+// When running as non-root, it attempts to change ownership via passwordless sudo.
+func (s *Server) ensureSocketDir(dir string) error {
+	// Check if directory exists
+	stat, err := os.Stat(dir)
+	if os.IsNotExist(err) {
+		// Directory doesn't exist, try to create it
+		if os.Geteuid() == 0 {
+			// Running as root, create directly
+			if s.debugSetup {
+				log.Printf("Socket setup: mkdir %s (0755, root:root)", dir)
+			}
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return fmt.Errorf("failed to create directory: %v", err)
+			}
+			s.createdDir = true
+			return nil
+		}
 
-func (s *Server) warnIfHelperNotSetuid() {
-	if os.Geteuid() == 0 {
-		return
+		// Not running as root, use sudo to create and set ownership
+		if s.debugSetup {
+			log.Printf("Socket setup: sudo mkdir -p %s", dir)
+		}
+		cmd := exec.Command("sudo", "-n", "mkdir", "-p", dir)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("failed to create directory via sudo (passwordless sudo required): %v: %s", err, output)
+		}
+
+		if s.debugSetup {
+			log.Printf("Socket setup: sudo chmod 0755 %s", dir)
+		}
+		cmd = exec.Command("sudo", "-n", "chmod", "0755", dir)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("failed to set directory permissions via sudo: %v: %s", err, output)
+		}
+
+		if s.debugSetup {
+			log.Printf("Socket setup: sudo chown 0:0 %s", dir)
+		}
+		cmd = exec.Command("sudo", "-n", "chown", "0:0", dir)
+		if output, err := cmd.CombinedOutput(); err != nil {
+			return fmt.Errorf("failed to set directory ownership via sudo: %v: %s", err, output)
+		}
+
+		s.createdDir = true
+		return nil
 	}
-	info, err := os.Stat(s.chownHelper)
+
 	if err != nil {
-		log.Printf("Warning: cannot stat socket chown helper %s: %v", s.chownHelper, err)
-		return
+		return fmt.Errorf("failed to stat directory: %v", err)
 	}
-	if info.Mode()&os.ModeSetuid == 0 {
-		log.Printf("Warning: socket chown helper %s is not setuid; root ownership will not be applied", s.chownHelper)
-		return
+
+	// Directory exists, check ownership and permissions
+	if !stat.IsDir() {
+		return fmt.Errorf("%s exists but is not a directory", dir)
 	}
-	stat, ok := info.Sys().(*syscall.Stat_t)
-	if ok && stat.Uid != 0 {
-		log.Printf("Warning: socket chown helper %s is not owned by root", s.chownHelper)
+
+	sysStat, ok := stat.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("failed to get directory ownership info")
 	}
+
+	// Check if directory is owned by root:root with 0755 permissions
+	expectedPerm := os.FileMode(0755)
+	if sysStat.Uid != 0 || sysStat.Gid != 0 || stat.Mode().Perm() != expectedPerm {
+		// Need to fix ownership/permissions
+		if os.Geteuid() == 0 {
+			// Running as root, fix directly
+			if s.debugSetup {
+				log.Printf("Socket setup: fixing %s ownership/permissions", dir)
+			}
+			if err := os.Chown(dir, 0, 0); err != nil {
+				return fmt.Errorf("failed to chown directory: %v", err)
+			}
+			if err := os.Chmod(dir, 0755); err != nil {
+				return fmt.Errorf("failed to chmod directory: %v", err)
+			}
+		} else {
+			// Use sudo to fix
+			if s.debugSetup {
+				log.Printf("Socket setup: sudo chown 0:0 %s", dir)
+			}
+			cmd := exec.Command("sudo", "-n", "chown", "0:0", dir)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("failed to fix directory ownership via sudo (passwordless sudo required): %v: %s", err, output)
+			}
+
+			if s.debugSetup {
+				log.Printf("Socket setup: sudo chmod 0755 %s", dir)
+			}
+			cmd = exec.Command("sudo", "-n", "chmod", "0755", dir)
+			if output, err := cmd.CombinedOutput(); err != nil {
+				return fmt.Errorf("failed to fix directory permissions via sudo: %v: %s", err, output)
+			}
+		}
+	} else if s.debugSetup {
+		log.Printf("Socket setup: parent dir %s already has correct ownership/permissions", dir)
+	}
+
+	return nil
 }
 
 // handleConnection handles a single client connection
@@ -199,6 +293,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	for {
 		// Read request length first (4 bytes)
+		if s.debugReq {
+			log.Printf("Waiting for next request...")
+		}
 		lengthBuf := make([]byte, 4)
 		_, err := io.ReadFull(conn, lengthBuf)
 		if err != nil {
@@ -267,6 +364,8 @@ func (s *Server) handleConnection(conn net.Conn) {
 			log.Printf("Error writing response: %v", err)
 			return
 		}
+
+		// Continue serving more requests on this connection
 	}
 }
 
