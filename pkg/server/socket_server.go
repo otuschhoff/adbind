@@ -53,8 +53,6 @@ func NewServerWithListener(socketPath string, handler RequestHandler, listener n
 	}, nil
 }
 
-
-
 // SetDebugSocketSetup enables verbose logging for socket setup actions.
 func (s *Server) SetDebugSocketSetup(enabled bool) {
 	s.debugSetup = enabled
@@ -87,7 +85,7 @@ func (s *Server) Start() error {
 	if s.debugSetup {
 		log.Printf("Socket setup: listen unix %s", s.socketPath)
 	}
-	
+
 	// If not root, temporarily grant write access to directory
 	needsChownBack := false
 	if os.Geteuid() != 0 {
@@ -101,9 +99,9 @@ func (s *Server) Start() error {
 		}
 		needsChownBack = true
 	}
-	
+
 	listener, err := net.Listen("unix", s.socketPath)
-	
+
 	// Restore directory ownership if we changed it
 	if needsChownBack {
 		if s.debugSetup {
@@ -115,7 +113,7 @@ func (s *Server) Start() error {
 			log.Printf("Warning: failed to restore directory ownership: %v: %s", err, output)
 		}
 	}
-	
+
 	if err != nil {
 		return fmt.Errorf("failed to create listener: %v", err)
 	}
@@ -129,7 +127,7 @@ func (s *Server) Start() error {
 		listener.Close()
 		return fmt.Errorf("failed to set socket permissions: %v", err)
 	}
-	
+
 	// Change socket ownership to root:root
 	if os.Geteuid() != 0 {
 		if s.debugSetup {
@@ -359,10 +357,14 @@ func (s *Server) handleConnection(conn net.Conn) {
 			log.Printf("Socket response: %s", responseSummary(resp, respData))
 		}
 
-		_, err = conn.Write(respData)
-		if err != nil {
-			log.Printf("Error writing response: %v", err)
-			return
+		written := 0
+		for written < len(respData) {
+			n, err := conn.Write(respData[written:])
+			if err != nil {
+				log.Printf("Error writing response: %v", err)
+				return
+			}
+			written += n
 		}
 
 		// Continue serving more requests on this connection

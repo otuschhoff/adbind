@@ -53,13 +53,13 @@ const (
 	// WINBINDD_DOMAIN_NAME returns the domain name
 	WINBINDD_DOMAIN_NAME = 28
 	// WINBINDD_NETBIOS_NAME returns the NetBIOS name
-	WINBINDD_NETBIOS_NAME  = 30
-	WINBINDD_GETGRENT      = 31
+	WINBINDD_NETBIOS_NAME = 30
+	WINBINDD_GETGRENT     = 31
 	// WINBINDD_INTERFACE_VERSION_QUERY = 32 is another way to query interface version (used by wbinfo -p)
 	WINBINDD_INTERFACE_VERSION_QUERY = 32
-	WINBINDD_GETPWENT = 33 // Note: moved from 32
-	WINBINDD_LIST_TRUSTDOM = 35
-	WINBINDD_GETPWSID      = 49
+	WINBINDD_GETPWENT                = 33 // Note: moved from 32
+	WINBINDD_LIST_TRUSTDOM           = 35
+	WINBINDD_GETPWSID                = 49
 	// NUM_CMDS is the total number of supported commands
 	NUM_CMDS = 50
 )
@@ -113,12 +113,12 @@ type WinbinddRequest struct {
 
 // WinbinddResponse represents a winbindd protocol response sent to NSS/PAM libraries.
 type WinbinddResponse struct {
-	Length       uint32
+	Length        uint32
 	StructVersion uint32 // Always 2 in Samba protocol
-	Result       uint32
-	ExtraLen     uint32
-	ExtraData    []byte
-	Data         [3988]byte // Fixed size to match Samba's response (4008 total - 20 header)
+	Result        uint32
+	ExtraLen      uint32
+	ExtraData     []byte
+	Data          [3992]byte // Fixed size to match Samba's response (4008 total - 16 header)
 }
 
 // Winpasswd represents Unix passwd entry information for a user.
@@ -181,9 +181,9 @@ func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	buf := new(bytes.Buffer)
 
 	// Calculate total length (header + data + extra_data)
-	r.Length = uint32(20 + len(r.Data) + len(r.ExtraData))
+	r.Length = uint32(16 + len(r.Data) + len(r.ExtraData))
 	r.ExtraLen = uint32(len(r.ExtraData))
-	
+
 	// StructVersion is always 2 in the Samba protocol
 	if r.StructVersion == 0 {
 		r.StructVersion = 2
