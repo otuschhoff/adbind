@@ -9,20 +9,20 @@ import (
 	"log"
 
 	"github.com/jcmturner/gokrb5/v8/client"
+	"github.com/jcmturner/gokrb5/v8/crypto"
 	krb5gssapi "github.com/jcmturner/gokrb5/v8/gssapi"
 	"github.com/jcmturner/gokrb5/v8/iana/keyusage"
 	"github.com/jcmturner/gokrb5/v8/messages"
 	"github.com/jcmturner/gokrb5/v8/spnego"
 	"github.com/jcmturner/gokrb5/v8/types"
-	"github.com/jcmturner/gokrb5/v8/crypto"
 )
 
 type gssapiTicketClient struct {
 	krbClient *client.Client
 	ticket    messages.Ticket
-	ekey       types.EncryptionKey
-	subkey     types.EncryptionKey
-	debug      bool
+	ekey      types.EncryptionKey
+	subkey    types.EncryptionKey
+	debug     bool
 }
 
 func newGSSAPITicketClient(krbClient *client.Client, ticket messages.Ticket, ekey types.EncryptionKey, debug bool) *gssapiTicketClient {
