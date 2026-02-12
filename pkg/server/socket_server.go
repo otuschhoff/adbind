@@ -82,11 +82,15 @@ func (s *Server) Start() error {
 
 	// Create directory if it doesn't exist
 	dir := filepath.Dir(s.socketPath)
-	if s.debugSetup {
-		log.Printf("Socket setup: mkdir %s (0755)", dir)
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("failed to create socket directory: %v", err)
+	if _, err := os.Stat(dir); os.IsNotExist(err) {
+		if s.debugSetup {
+			log.Printf("Socket setup: mkdir %s (0775)", dir)
+		}
+		if err := os.MkdirAll(dir, 0775); err != nil {
+			return fmt.Errorf("failed to create socket directory: %v", err)
+		}
+	} else if s.debugSetup {
+		log.Printf("Socket setup: parent dir %s already exists", dir)
 	}
 
 	// Create Unix socket listener
