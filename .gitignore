@@ -36,6 +36,9 @@ vendor/
 # Log files
 *.log
 
+# Packet captures
+*.pcap
+
 # OS files
 .DS_Store
 Thumbs.db
@@ -43,5 +46,8 @@ Thumbs.db
 # Config with sensitive data
 config.yaml
 !config.yaml.example
+
+# Local diagnostics
+cmd/krbdiag/
 
 /test/samba-4.22.6

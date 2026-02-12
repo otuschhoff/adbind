@@ -11,8 +11,10 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/go-ldap/ldap/v3/gssapi"
 	"github.com/jcmturner/gokrb5/v8/client"
+	krbconfig "github.com/jcmturner/gokrb5/v8/config"
+	"github.com/jcmturner/gokrb5/v8/iana/flags"
+	"github.com/jcmturner/gokrb5/v8/keytab"
 )
 
 // ADClient represents a connected LDAP client for Active Directory operations.
@@ -89,7 +91,9 @@ func NewADClient(config Config) (*ADClient, error) {
 	var conn *ldap.Conn
 	var err error
 
-	if config.UseTLS {
+	if config.DebugGSSAPI {
+		conn, err = dialLDAPWithCapture(server, config.UseTLS)
+	} else if config.UseTLS {
 		conn, err = ldap.DialURL("ldaps://" + strings.TrimPrefix(server, "ldap://"))
 	} else {
 		conn, err = ldap.DialURL(server)
@@ -478,12 +482,16 @@ func discoverKDC(dnsDomain string) (string, error) {
 // bindGSSAPI performs GSSAPI/Kerberos authentication to LDAP.
 // It loads the keytab, discovers KDCs, and uses SASL GSSAPI mechanism.
 func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
-	// Discover KDC via DNS SRV
+	// Discover KDC via DNS SRV, but prefer the LDAP server host when explicit
 	kdcAddr, err := discoverKDC(cfg.DNSDomain)
 	if err != nil {
 		return fmt.Errorf("failed to discover KDC: %v", err)
 	}
 	log.Printf("Auto-discovered KDC: %s", kdcAddr)
+	if cfg.Server != "" && serverHost != "" {
+		kdcAddr = fmt.Sprintf("%s:88", serverHost)
+		log.Printf("Using LDAP server as KDC: %s", kdcAddr)
+	}
 
 	// Create temporary krb5.conf with discovered KDC
 	realm := strings.ToUpper(cfg.DNSDomain)
@@ -495,7 +503,11 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
     %s = {
         kdc = %s
     }
-`, realm, realm, kdcAddr)
+
+[domain_realm]
+	.%s = %s
+	%s = %s
+`, realm, realm, kdcAddr, strings.ToLower(cfg.DNSDomain), realm, strings.ToLower(cfg.DNSDomain), realm)
 
 	// Write krb5.conf to temporary file
 	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
@@ -517,39 +529,71 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		username = cfg.KerberosPrincipal[:idx]
 		principalRealm = cfg.KerberosPrincipal[idx+1:]
 	}
+	if principalRealm == "" {
+		principalRealm = realm
+	}
 
-	// Create GSSAPI client using go-ldap's gssapi package
-	// This handles the full SASL GSSAPI bind with proper token exchange
-	var gssapiClient *gssapi.Client
+	// Create Kerberos client and request tickets explicitly (TGT/TGS)
+	kt, err := keytab.Load(cfg.KerberosKeytab)
+	if err != nil {
+		return fmt.Errorf("failed to load keytab: %v", err)
+	}
+
+	krb5conf, err := krbconfig.Load(tmpfile.Name())
+	if err != nil {
+		return fmt.Errorf("failed to load krb5.conf: %v", err)
+	}
+
+	var krbClient *client.Client
 	if cfg.DebugKrb5 {
-		// Enable Kerberos debug logging
 		logger := gokrblog.New(os.Stderr, "KERBEROS: ", gokrblog.LstdFlags)
-		gssapiClient, err = gssapi.NewClientWithKeytab(username, principalRealm, cfg.KerberosKeytab, tmpfile.Name(),
+		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
 			client.Logger(logger),
 			client.DisablePAFXFAST(true),
 		)
 		log.Println("Kerberos debug logging enabled")
 	} else {
-		gssapiClient, err = gssapi.NewClientWithKeytab(username, principalRealm, cfg.KerberosKeytab, tmpfile.Name())
+		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf)
 	}
-	if err != nil {
-		return fmt.Errorf("failed to create GSSAPI client: %v", err)
-	}
-	defer gssapiClient.Close()
 
-	if cfg.DebugGSSAPI {
-		gssapiClient.DebugLogger = gssapi.NewStandardDebugLogger(func(format string, args ...interface{}) {
-			log.Printf(format, args...)
-		})
-		log.Println("GSSAPI debug logger enabled")
+	if err := krbClient.Login(); err != nil {
+		return fmt.Errorf("kerberos login failed: %v", err)
 	}
 
 	// Build LDAP service principal name (allow override when using aliases)
-	spn := cfg.KerberosServiceSPN
-	if spn == "" {
-		spn = fmt.Sprintf("ldap/%s", serverHost)
+	spnCandidates := []string{}
+	if cfg.KerberosServiceSPN != "" {
+		spn := cfg.KerberosServiceSPN
+		spnCandidates = append(spnCandidates, spn)
+		if !strings.Contains(spn, "@") {
+			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", spn, realm))
+		}
+	} else {
+		shortHost := strings.Split(serverHost, ".")[0]
+		spnCandidates = append(spnCandidates,
+			fmt.Sprintf("ldap/%s", serverHost),
+			fmt.Sprintf("ldap/%s", shortHost),
+			fmt.Sprintf("host/%s", serverHost),
+			fmt.Sprintf("host/%s", shortHost),
+		)
+		if cfg.Domain != "" {
+			spnCandidates = append(spnCandidates,
+				fmt.Sprintf("ldap/%s/%s", serverHost, cfg.Domain),
+				fmt.Sprintf("ldap/%s/%s", shortHost, cfg.Domain),
+				fmt.Sprintf("host/%s/%s", serverHost, cfg.Domain),
+				fmt.Sprintf("host/%s/%s", shortHost, cfg.Domain),
+			)
+		}
+		baseCandidates := append([]string(nil), spnCandidates...)
+		for _, candidate := range baseCandidates {
+			if !strings.Contains(candidate, "@") {
+				spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", candidate, realm))
+			}
+		}
 	}
-	log.Printf("Performing GSSAPI bind to %s with principal %s", spn, cfg.KerberosPrincipal)
+
+	log.Printf("Performing GSSAPI bind with principal %s", cfg.KerberosPrincipal)
+	log.Printf("SPN candidates: %s", strings.Join(spnCandidates, ", "))
 
 	// Enable LDAP debug logging if requested
 	if cfg.DebugGSSAPI {
@@ -562,13 +606,38 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	// - AP-REQ/AP-REP exchange
 	// - GSS-API token wrapping
 	// - SASL security layer negotiation
-	err = conn.GSSAPIBind(gssapiClient, spn, "")
-	if err != nil {
-		return fmt.Errorf("GSSAPI bind failed: %v", err)
+	var lastErr error
+	for _, spn := range spnCandidates {
+		log.Printf("Attempting GSSAPI bind to %s", spn)
+		ticket, ekey, err := krbClient.GetServiceTicket(spn)
+		if err != nil {
+			lastErr = err
+			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
+				break
+			}
+			log.Printf("SPN not found in KDC database: %s", spn)
+			continue
+		}
+
+		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, cfg.DebugGSSAPI)
+		if cfg.DebugGSSAPI || cfg.DebugKrb5 {
+			log.Printf("Kerberos ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
+		}
+		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
+			ServicePrincipalName: spn,
+			AuthZID:              "",
+		}, []int{flags.APOptionMutualRequired})
+		if lastErr == nil {
+			log.Printf("Successfully authenticated to AD LDAP with GSSAPI (%s)", spn)
+			return nil
+		}
+		break
+	}
+	if lastErr != nil {
+		return fmt.Errorf("GSSAPI bind failed: %v", lastErr)
 	}
 
-	log.Printf("Successfully authenticated to AD LDAP with GSSAPI")
-	return nil
+	return fmt.Errorf("GSSAPI bind failed: unknown error")
 }
 
 // extractHostFromURL extracts the hostname from an LDAP URL.
