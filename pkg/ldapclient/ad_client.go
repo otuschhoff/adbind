@@ -4,6 +4,7 @@ package ldapclient
 
 import (
 	"fmt"
+	gokrblog "log"
 	"log"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/go-ldap/ldap/v3/gssapi"
+	"github.com/jcmturner/gokrb5/v8/client"
 )
 
 // ADClient represents a connected LDAP client for Active Directory operations.
@@ -34,6 +36,9 @@ type Config struct {
 	// Kerberos/GSSAPI authentication (optional, takes precedence over BindDN/BindPassword)
 	KerberosKeytab    string
 	KerberosPrincipal string
+	// Debug flags
+	DebugKrb5   bool // Enable detailed Kerberos dialog and packet logging
+	DebugGSSAPI bool // Enable detailed LDAP SASL GSSAPI bind logging
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
@@ -514,7 +519,18 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 
 	// Create GSSAPI client using go-ldap's gssapi package
 	// This handles the full SASL GSSAPI bind with proper token exchange
-	gssapiClient, err := gssapi.NewClientWithKeytab(username, principalRealm, cfg.KerberosKeytab, tmpfile.Name())
+	var gssapiClient *gssapi.Client
+	if cfg.DebugKrb5 {
+		// Enable Kerberos debug logging
+		logger := gokrblog.New(os.Stderr, "KERBEROS: ", gokrblog.LstdFlags)
+		gssapiClient, err = gssapi.NewClientWithKeytab(username, principalRealm, cfg.KerberosKeytab, tmpfile.Name(),
+			client.Logger(logger),
+			client.DisablePAFXFAST(true),
+		)
+		log.Println("Kerberos debug logging enabled")
+	} else {
+		gssapiClient, err = gssapi.NewClientWithKeytab(username, principalRealm, cfg.KerberosKeytab, tmpfile.Name())
+	}
 	if err != nil {
 		return fmt.Errorf("failed to create GSSAPI client: %v", err)
 	}
@@ -523,6 +539,12 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	// Build LDAP service principal name
 	spn := fmt.Sprintf("ldap/%s", serverHost)
 	log.Printf("Performing GSSAPI bind to %s with principal %s", spn, cfg.KerberosPrincipal)
+
+	// Enable LDAP debug logging if requested
+	if cfg.DebugGSSAPI {
+		conn.Debug = true
+		log.Println("GSSAPI/LDAP bind debug logging enabled")
+	}
 
 	// Perform GSSAPI SASL bind using go-ldap's built-in support
 	// This handles the full RFC 4752 SASL GSSAPI mechanism:

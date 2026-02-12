@@ -19,6 +19,8 @@ func main() {
 	// Parse command line flags
 	configPath := flag.String("config", "config.yaml", "Path to configuration file")
 	showVersion := flag.Bool("version", false, "Show version information")
+	debugKrb5 := flag.Bool("debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
+	debugGSSAPI := flag.Bool("debug-gssapi-auth", false, "Enable detailed LDAP SASL GSSAPI bind logging")
 	flag.Parse()
 
 	if *showVersion {
@@ -51,6 +53,8 @@ func main() {
 		UseTLS:       cfg.LDAP.UseTLS,
 		Domain:       cfg.Domain.Name,
 		DNSDomain:    cfg.Domain.DNSDomain,
+		DebugKrb5:    *debugKrb5,
+		DebugGSSAPI:  *debugGSSAPI,
 	}
 
 	// Add Kerberos config if present

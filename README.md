@@ -165,6 +165,21 @@ Full SASL GSSAPI authentication is implemented using the enhanced go-ldap fork, 
 
 # Show version
 ./bin/adbind -version
+
+# Debug Kerberos authentication
+./bin/adbind --debug-krb5 --debug-gssapi-auth
+```
+
+**Debug Flags:**
+
+When troubleshooting Kerberos/GSSAPI authentication, use these flags for detailed logging:
+
+- `--debug-krb5` - Enable detailed Kerberos dialog and packet logging (AS-REQ/AS-REP, TGS-REQ/TGS-REP)
+- `--debug-gssapi-auth` - Enable detailed LDAP SASL GSSAPI bind logging (AP-REQ/AP-REP token exchange, LDAP bind packets)
+
+Example with debug logging:
+```bash
+./bin/adbind -config /etc/adbind/config.yaml --debug-krb5 --debug-gssapi-auth 2>&1 | tee debug.log
 ```
 
 **As systemd service:**
