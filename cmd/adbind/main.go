@@ -21,6 +21,8 @@ func main() {
 	showVersion := flag.Bool("version", false, "Show version information")
 	debugKrb5 := flag.Bool("debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
 	debugGSSAPI := flag.Bool("debug-gssapi-auth", false, "Enable detailed LDAP SASL GSSAPI bind logging")
+	debugSocket := flag.Bool("debug-socket-setup", false, "Enable verbose socket setup logging")
+	debugSocketReq := flag.Bool("debug-socket-req", false, "Enable verbose socket request/response logging")
 	gssapiSPN := flag.String("gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
 	socketChownHelper := flag.String("socket-chown-helper", "", "Setuid helper to chown socket (non-root runtime)")
 	flag.Parse()
@@ -101,6 +103,8 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to create server: %v", err)
 	}
+	srv.SetDebugSocketSetup(*debugSocket)
+	srv.SetDebugSocketRequests(*debugSocketReq)
 	if cfg.SocketChownHelper != "" {
 		srv.SetSocketChownHelper(cfg.SocketChownHelper)
 	}

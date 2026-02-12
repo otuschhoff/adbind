@@ -3,6 +3,7 @@
 package server
 
 import (
+	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/quark/adbind/pkg/protocol"
@@ -21,6 +23,8 @@ type Server struct {
 	listener    net.Listener
 	handler     RequestHandler
 	chownHelper string
+	debugSetup  bool
+	debugReq    bool
 }
 
 // RequestHandler defines the interface for handling winbindd requests.
@@ -53,40 +57,70 @@ func (s *Server) SetSocketChownHelper(path string) {
 	s.chownHelper = path
 }
 
+// SetDebugSocketSetup enables verbose logging for socket setup actions.
+func (s *Server) SetDebugSocketSetup(enabled bool) {
+	s.debugSetup = enabled
+}
+
+// SetDebugSocketRequests enables verbose request/response logging.
+func (s *Server) SetDebugSocketRequests(enabled bool) {
+	s.debugReq = enabled
+}
+
 // Start begins listening on the Unix socket and accepting connections.
 // This method blocks until an error occurs. It creates the socket directory
 // if needed and removes any existing socket file.
 func (s *Server) Start() error {
 	if s.listener != nil {
+		if s.debugSetup {
+			log.Printf("Socket setup: using systemd listener for %s", s.socketPath)
+		}
 		log.Printf("Unix socket server listening (systemd): %s", s.socketPath)
 		return s.acceptLoop(s.listener)
 	}
 
 	// Create directory if it doesn't exist
 	dir := filepath.Dir(s.socketPath)
+	if s.debugSetup {
+		log.Printf("Socket setup: mkdir %s (0755)", dir)
+	}
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("failed to create socket directory: %v", err)
 	}
 
 	// Remove existing socket file if present
+	if s.debugSetup {
+		log.Printf("Socket setup: remove %s", s.socketPath)
+	}
 	if err := os.RemoveAll(s.socketPath); err != nil {
 		return fmt.Errorf("failed to remove existing socket: %v", err)
 	}
 
 	// Create Unix socket listener
+	if s.debugSetup {
+		log.Printf("Socket setup: listen unix %s", s.socketPath)
+	}
 	listener, err := net.Listen("unix", s.socketPath)
 	if err != nil {
 		return fmt.Errorf("failed to create listener: %v", err)
 	}
 	if s.chownHelper != "" {
+		if s.debugSetup {
+			log.Printf("Socket setup: run helper %s %s", s.chownHelper, s.socketPath)
+		}
 		s.warnIfHelperNotSetuid()
 		if err := s.runChownHelper(); err != nil {
 			listener.Close()
 			return fmt.Errorf("failed to run socket chown helper: %v", err)
 		}
+	} else if s.debugSetup {
+		log.Printf("Socket setup: helper not configured")
 	}
 
 	// Set socket permissions
+	if s.debugSetup {
+		log.Printf("Socket setup: chmod %s (0666)", s.socketPath)
+	}
 	if err := os.Chmod(s.socketPath, 0666); err != nil {
 		listener.Close()
 		return fmt.Errorf("failed to set socket permissions: %v", err)
@@ -195,6 +229,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 		}
 
 		log.Printf("Received command: %d from PID: %d", req.Cmd, req.Pid)
+		if s.debugReq {
+			log.Printf("Socket request: %s", requestSummary(req))
+		}
 
 		// Handle request
 		resp, err := s.handler.HandleRequest(req)
@@ -211,6 +248,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 			log.Printf("Error serializing response: %v", err)
 			return
 		}
+		if s.debugReq {
+			log.Printf("Socket response: %s", responseSummary(resp, respData))
+		}
 
 		_, err = conn.Write(respData)
 		if err != nil {
@@ -218,4 +258,41 @@ func (s *Server) handleConnection(conn net.Conn) {
 			return
 		}
 	}
+}
+
+func requestSummary(req *protocol.WinbinddRequest) string {
+	b := strings.Builder{}
+	fstring := func(v []byte) string {
+		return protocol.ExtractString(v)
+	}
+	b.WriteString(fmt.Sprintf("len=%d cmd=%d orig_cmd=%d pid=%d flags=0x%08x extra_len=%d ",
+		req.Length, req.Cmd, req.OrigCmd, req.Pid, req.Flags, req.ExtraLen))
+	b.WriteString(fmt.Sprintf("domain=%q user=%q group=%q uid=%d gid=%d ",
+		fstring(req.Domain[:]), fstring(req.User[:]), fstring(req.Group[:]), req.UID, req.GID))
+	b.WriteString(fmt.Sprintf("data=%q", fstring(req.Data[:])))
+	if len(req.ExtraData) > 0 {
+		b.WriteString(" extra=")
+		b.WriteString(dumpBytes(req.ExtraData))
+	}
+	return b.String()
+}
+
+func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
+	b := strings.Builder{}
+	b.WriteString(fmt.Sprintf("len=%d result=%d extra_len=%d ", resp.Length, resp.Result, resp.ExtraLen))
+	b.WriteString(fmt.Sprintf("data=%q", protocol.ExtractString(resp.Data[:])))
+	if len(resp.ExtraData) > 0 {
+		b.WriteString(" extra=")
+		b.WriteString(dumpBytes(resp.ExtraData))
+	}
+	b.WriteString(fmt.Sprintf(" raw=%s", dumpBytes(respData)))
+	return b.String()
+}
+
+func dumpBytes(data []byte) string {
+	const maxLen = 64
+	if len(data) <= maxLen {
+		return hex.EncodeToString(data)
+	}
+	return fmt.Sprintf("%s...(%d bytes)", hex.EncodeToString(data[:maxLen]), len(data))
 }
