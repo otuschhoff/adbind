@@ -200,7 +200,8 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 
 // handleGetPwNam looks up user by name
 func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	username := protocol.ExtractString(req.User[:])
+	// Username is in the Data field for GETPWNAM requests
+	username := protocol.ExtractString(req.Data[:])
 
 	// Strip domain prefix if present (DOMAIN\user or user@domain)
 	if idx := strings.Index(username, "\\"); idx != -1 {
@@ -311,7 +312,8 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetGrNam looks up group information by group name.
 // It queries Active Directory and returns group structure data.
 func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	groupname := protocol.ExtractString(req.Group[:])
+	// Group name is in the Data field for GETGRNAM requests
+	groupname := protocol.ExtractString(req.Data[:])
 
 	// Strip domain prefix if present
 	if idx := strings.Index(groupname, "\\"); idx != -1 {
