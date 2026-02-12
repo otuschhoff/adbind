@@ -211,7 +211,7 @@ Requires=adbind.socket
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/adbind -config /etc/adbind/config.yaml --socket-chown-helper /usr/libexec/adbind-socket-chown
+ExecStart=/usr/local/bin/adbind -config /etc/adbind/config.yaml
 Restart=always
 RestartSec=5
 User=adbind
@@ -228,42 +228,12 @@ sudo systemctl enable --now adbind.socket
 sudo systemctl enable --now adbind.service
 ```
 
-**Fallback: setuid helper (non-systemd environments):**
+**Running without systemd socket activation:**
 
-If you cannot use socket activation, build the helper and install it as setuid root:
-```bash
-go build -o /usr/libexec/adbind-socket-chown ./cmd/socket_chown
-sudo chown root:root /usr/libexec/adbind-socket-chown
-sudo chmod 4755 /usr/libexec/adbind-socket-chown
-```
+When not using systemd socket activation, adbind uses passwordless sudo to manage socket directory ownership.
+Configure passwordless sudo for the mkdir, chmod, and chown commands to allow adbind to create the socket directory with proper ownership (root:root 0755).
 
-Then set in config:
-```yaml
-socket_chown_helper: /usr/libexec/adbind-socket-chown
-```
-
-The helper ensures the socket parent directory owner is root while preserving its existing group.
-The group on the parent directory controls which non-root users can create the socket, so if adbind runs unprivileged, set the group accordingly.
-When adbind creates the socket itself (non-systemd), it removes the socket inode on clean shutdown and refuses to start if the socket path already exists.
-
-**Example systemd service without socket activation (uses helper):**
-
-```ini
-[Unit]
-Description=adbind - Active Directory authentication service
-After=network.target
-
-[Service]
-Type=simple
-ExecStart=/usr/local/bin/adbind -config /etc/adbind/config.yaml --socket-chown-helper /usr/libexec/adbind-socket-chown
-Restart=always
-RestartSec=5
-User=adbind
-Group=adbind
-
-[Install]
-WantedBy=multi-user.target
-```
+When adbind creates the socket itself (non-systemd), it removes the socket on clean shutdown and refuses to start if the socket path already exists.
 
 1. Copy binary to system location:
 ```bash
@@ -515,7 +485,6 @@ Build the adbind binary without CGO.
 ```bash
 mkdir -p bin
 CGO_ENABLED=0 go build -ldflags "-X main.version=1.0.0" -o bin/adbind cmd/adbind/main.go
-CGO_ENABLED=0 go build -o bin/adbind-socket-chown cmd/socket_chown/main.go
 ```
 
 ## clean
