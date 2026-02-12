@@ -72,8 +72,8 @@ func main() {
 			if info, err := os.Stat(parentDir); err == nil {
 				stat, ok := info.Sys().(*syscall.Stat_t)
 				if ok && stat.Gid == 0 && info.Mode().Perm() == 0775 {
-					// Check if directory is writable by current user
-					if syscall.Access(parentDir, syscall.W_OK) != nil {
+					// Check if directory is writable by current user (W_OK = 2)
+					if syscall.Access(parentDir, 2) != nil {
 						gid := os.Getgid()
 						log.Printf("Warning: Socket parent directory %s has mode 0775 and group root, but is not writable by current user", parentDir)
 						log.Printf("Suggestion: Change group ownership to current user's primary group: sudo chgrp %d %s", gid, parentDir)
