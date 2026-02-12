@@ -199,8 +199,8 @@ func TestHandleInterfaceVersion(t *testing.T) {
 	}
 
 	versionStr := protocol.ExtractString(resp.Data[:])
-	if versionStr != "33" {
-		t.Errorf("handleInterfaceVersion() version = %q, want %q", versionStr, "33")
+	if versionStr != "32" {
+		t.Errorf("handleInterfaceVersion() version = %q, want %q", versionStr, "32")
 	}
 }
 
