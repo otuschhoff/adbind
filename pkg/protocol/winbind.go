@@ -1,0 +1,206 @@
+// Package protocol implements the winbindd protocol for communication with NSS/PAM libraries.
+// It provides structures and functions to parse and serialize winbindd requests and responses.
+package protocol
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+)
+
+// Winbindd command codes define the operations supported by the protocol.
+// These constants match the Samba winbindd protocol specification.
+const (
+	// WINBINDD_INTERFACE_VERSION is the protocol version number
+	WINBINDD_INTERFACE_VERSION = 33
+	// WINBINDD_GETPWNAM retrieves user information by username
+	WINBINDD_GETPWNAM = 1
+	// WINBINDD_GETPWUID retrieves user information by UID
+	WINBINDD_GETPWUID = 2
+	// WINBINDD_GETGRNAM retrieves group information by group name
+	WINBINDD_GETGRNAM = 3
+	// WINBINDD_GETGRGID retrieves group information by GID
+	WINBINDD_GETGRGID = 4
+	// WINBINDD_PAM_AUTH performs PAM authentication
+	WINBINDD_PAM_AUTH     = 5
+	WINBINDD_GETGROUPS    = 7
+	WINBINDD_GETUSERSIDS  = 10
+	WINBINDD_LOOKUPSID    = 12
+	WINBINDD_LOOKUPNAME   = 13
+	WINBINDD_SID_TO_UID   = 14
+	WINBINDD_SID_TO_GID   = 15
+	WINBINDD_UID_TO_SID   = 16
+	WINBINDD_GID_TO_SID   = 17
+	WINBINDD_ALLOCATE_UID = 18
+	WINBINDD_ALLOCATE_GID = 19
+	// WINBINDD_LIST_USERS returns a list of all users
+	WINBINDD_LIST_USERS = 21
+	// WINBINDD_LIST_GROUPS returns a list of all groups
+	WINBINDD_LIST_GROUPS   = 22
+	WINBINDD_CHECK_MACHACC = 23
+	// WINBINDD_PING is a health check command
+	WINBINDD_PING = 25
+	// WINBINDD_INFO returns server information
+	WINBINDD_INFO = 26
+	// WINBINDD_INTERFACE_VERSION_OP returns the protocol version
+	WINBINDD_INTERFACE_VERSION_OP = 27
+	// WINBINDD_DOMAIN_NAME returns the domain name
+	WINBINDD_DOMAIN_NAME = 28
+	// WINBINDD_NETBIOS_NAME returns the NetBIOS name
+	WINBINDD_NETBIOS_NAME  = 30
+	WINBINDD_GETGRENT      = 31
+	WINBINDD_GETPWENT      = 32
+	WINBINDD_LIST_TRUSTDOM = 35
+	WINBINDD_GETPWSID      = 49
+	// NUM_CMDS is the total number of supported commands
+	NUM_CMDS = 50
+)
+
+// Response flags control various aspects of the response behavior
+const (
+	WBFLAG_PAM_INFO3_NDR        = 0x0001
+	WBFLAG_PAM_INFO3_TEXT       = 0x0002
+	WBFLAG_PAM_USER_SESSION_KEY = 0x0004
+	WBFLAG_PAM_LMKEY            = 0x0008
+	WBFLAG_PAM_CONTACT_TRUSTDOM = 0x0010
+	WBFLAG_QUERY_ONLY           = 0x0020
+	WBFLAG_PAM_UNIX_NAME        = 0x0080
+	WBFLAG_PAM_AUTH_PAC         = 0x2000
+	WBFLAG_BIG_NTLMSSP_CHALL    = 0x0100
+)
+
+// Result codes indicate the success or failure of a winbindd request
+const (
+	// WINBINDD_OK indicates successful operation
+	WINBINDD_OK = 0
+	// WINBINDD_ERROR indicates failed operation
+	WINBINDD_ERROR = 1
+)
+
+// Protocol constants define fixed sizes and limits
+const (
+	// FSTRING_LEN is the fixed length for strings in the protocol
+	FSTRING_LEN = 256
+	// WINBINDD_MAX_EXTRA_DATA is the maximum size of extra data (1MB)
+	WINBINDD_MAX_EXTRA_DATA = 1048576
+)
+
+// WinbinddRequest represents a winbindd protocol request from NSS/PAM libraries.
+type WinbinddRequest struct {
+	Length    uint32
+	Cmd       uint32
+	OrigCmd   uint32
+	Pid       uint32
+	Flags     uint32
+	ExtraLen  uint32
+	ExtraData []byte
+	Domain    [256]byte
+	User      [256]byte
+	Group     [256]byte
+	UID       uint32
+	GID       uint32
+	Data      [1024]byte
+}
+
+// WinbinddResponse represents a winbindd protocol response sent to NSS/PAM libraries.
+type WinbinddResponse struct {
+	Length    uint32
+	Result    uint32
+	ExtraLen  uint32
+	ExtraData []byte
+	Data      [1024]byte
+}
+
+// Winpasswd represents Unix passwd entry information for a user.
+type Winpasswd struct {
+	PWName   [256]byte
+	PWPasswd [256]byte
+	PWUID    uint32
+	PWGID    uint32
+	PWGecos  [256]byte
+	PWDir    [256]byte
+	PWShell  [256]byte
+}
+
+// Wingroup represents Unix group entry information for a group.
+type Wingroup struct {
+	GRName   [256]byte
+	GRPasswd [256]byte
+	GRGID    uint32
+	NumGrMem uint32
+	// Group members would be in extra_data
+}
+
+// ParseRequest reads and parses a winbindd request from raw bytes.
+// It returns an error if the data is too short or malformed.
+func ParseRequest(data []byte) (*WinbinddRequest, error) {
+	if len(data) < 24 {
+		return nil, fmt.Errorf("insufficient data for request header")
+	}
+
+	req := &WinbinddRequest{}
+	buf := bytes.NewReader(data)
+
+	binary.Read(buf, binary.LittleEndian, &req.Length)
+	binary.Read(buf, binary.LittleEndian, &req.Cmd)
+	binary.Read(buf, binary.LittleEndian, &req.OrigCmd)
+	binary.Read(buf, binary.LittleEndian, &req.Pid)
+	binary.Read(buf, binary.LittleEndian, &req.Flags)
+	binary.Read(buf, binary.LittleEndian, &req.ExtraLen)
+
+	// Read fixed-size fields
+	buf.Read(req.Domain[:])
+	buf.Read(req.User[:])
+	buf.Read(req.Group[:])
+	binary.Read(buf, binary.LittleEndian, &req.UID)
+	binary.Read(buf, binary.LittleEndian, &req.GID)
+	buf.Read(req.Data[:])
+
+	// Read extra data if present
+	if req.ExtraLen > 0 && req.ExtraLen <= WINBINDD_MAX_EXTRA_DATA {
+		req.ExtraData = make([]byte, req.ExtraLen)
+		buf.Read(req.ExtraData)
+	}
+
+	return req, nil
+}
+
+// Serialize converts the response structure to bytes for transmission.
+// It calculates lengths automatically and returns the serialized data.
+func (r *WinbinddResponse) Serialize() ([]byte, error) {
+	buf := new(bytes.Buffer)
+
+	// Calculate total length
+	r.Length = uint32(16 + len(r.Data) + len(r.ExtraData))
+	r.ExtraLen = uint32(len(r.ExtraData))
+
+	binary.Write(buf, binary.LittleEndian, r.Length)
+	binary.Write(buf, binary.LittleEndian, r.Result)
+	binary.Write(buf, binary.LittleEndian, r.ExtraLen)
+	buf.Write(r.Data[:])
+
+	if len(r.ExtraData) > 0 {
+		buf.Write(r.ExtraData)
+	}
+
+	return buf.Bytes(), nil
+}
+
+// ExtractString extracts a null-terminated string from a fixed-size byte array.
+// It returns the string up to the first null byte, or the entire array if no null byte is found.
+func ExtractString(b []byte) string {
+	n := bytes.IndexByte(b, 0)
+	if n == -1 {
+		n = len(b)
+	}
+	return string(b[:n])
+}
+
+// SetString copies a string into a fixed-size byte array and null-terminates it.
+// If the string is shorter than the array, a null byte is added after the string.
+func SetString(dest []byte, src string) {
+	copy(dest, src)
+	if len(src) < len(dest) {
+		dest[len(src)] = 0
+	}
+}

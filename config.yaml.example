@@ -1,0 +1,15 @@
+# adbind configuration
+socket_path: /var/run/samba/winbindd/pipe
+
+# Active Directory LDAP configuration
+ldap:
+  server: ldap://dc.example.com:389
+  bind_dn: CN=svc_bind,CN=Users,DC=example,DC=com
+  bind_password: changeme
+  base_dn: DC=example,DC=com
+  use_tls: false
+  
+# Domain settings
+domain:
+  name: EXAMPLE
+  dns_domain: example.com

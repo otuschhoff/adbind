@@ -1,0 +1,104 @@
+package server
+
+import (
+	"testing"
+
+	"github.com/quark/adbind/pkg/protocol"
+)
+
+// mockHandler is a test implementation of RequestHandler
+type mockHandler struct {
+	handleFunc func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
+}
+
+func (m *mockHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if m.handleFunc != nil {
+		return m.handleFunc(req)
+	}
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}, nil
+}
+
+func TestNewServer(t *testing.T) {
+	handler := &mockHandler{}
+	socketPath := "/tmp/test.sock"
+
+	server, err := NewServer(socketPath, handler)
+	if err != nil {
+		t.Fatalf("NewServer() unexpected error: %v", err)
+	}
+
+	if server == nil {
+		t.Fatal("NewServer() returned nil server")
+	}
+
+	if server.socketPath != socketPath {
+		t.Errorf("NewServer() socketPath = %q, want %q", server.socketPath, socketPath)
+	}
+
+	if server.handler == nil {
+		t.Error("NewServer() handler is nil")
+	}
+}
+
+func TestServer_Stop_NoListener(t *testing.T) {
+	handler := &mockHandler{}
+	server, _ := NewServer("/tmp/test.sock", handler)
+
+	err := server.Stop()
+	if err != nil {
+		t.Errorf("Stop() with no listener unexpected error: %v", err)
+	}
+}
+
+func TestRequestHandler_Interface(t *testing.T) {
+	// Verify mockHandler implements RequestHandler interface
+	var _ RequestHandler = (*mockHandler)(nil)
+}
+
+func TestMockHandler_ReturnsOK(t *testing.T) {
+	handler := &mockHandler{}
+
+	req := &protocol.WinbinddRequest{
+		Cmd: protocol.WINBINDD_PING,
+	}
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest() unexpected error: %v", err)
+	}
+
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Errorf("HandleRequest() Result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+}
+
+func TestMockHandler_CustomFunction(t *testing.T) {
+	called := false
+	handler := &mockHandler{
+		handleFunc: func(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+			called = true
+			return &protocol.WinbinddResponse{
+				Result: protocol.WINBINDD_ERROR,
+			}, nil
+		},
+	}
+
+	req := &protocol.WinbinddRequest{
+		Cmd: protocol.WINBINDD_PING,
+	}
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest() unexpected error: %v", err)
+	}
+
+	if !called {
+		t.Error("HandleRequest() custom function was not called")
+	}
+
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Errorf("HandleRequest() Result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}

@@ -1,0 +1,297 @@
+package protocol
+
+import (
+	"bytes"
+	"testing"
+)
+
+// TestExtractString tests the ExtractString function
+func TestExtractString(t *testing.T) {
+	tests := []struct {
+		name     string
+		input    []byte
+		expected string
+	}{
+		{
+			name:     "Simple string with null terminator",
+			input:    []byte("hello\x00world"),
+			expected: "hello",
+		},
+		{
+			name:     "String without null terminator",
+			input:    []byte("hello"),
+			expected: "hello",
+		},
+		{
+			name:     "Empty byte array",
+			input:    []byte{},
+			expected: "",
+		},
+		{
+			name:     "Only null byte",
+			input:    []byte("\x00"),
+			expected: "",
+		},
+		{
+			name:     "String with multiple nulls",
+			input:    []byte("test\x00\x00\x00"),
+			expected: "test",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result := ExtractString(tt.input)
+			if result != tt.expected {
+				t.Errorf("ExtractString() = %q, want %q", result, tt.expected)
+			}
+		})
+	}
+}
+
+// TestSetString tests the SetString function
+func TestSetString(t *testing.T) {
+	tests := []struct {
+		name     string
+		src      string
+		destSize int
+		checkPos int
+		expected byte
+	}{
+		{
+			name:     "Short string with null terminator",
+			src:      "hello",
+			destSize: 10,
+			checkPos: 5,
+			expected: 0,
+		},
+		{
+			name:     "String fills entire destination",
+			src:      "hello",
+			destSize: 5,
+			checkPos: 4,
+			expected: 'o',
+		},
+		{
+			name:     "Empty string",
+			src:      "",
+			destSize: 5,
+			checkPos: 0,
+			expected: 0,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dest := make([]byte, tt.destSize)
+			SetString(dest, tt.src)
+
+			if dest[tt.checkPos] != tt.expected {
+				t.Errorf("SetString() dest[%d] = %v, want %v", tt.checkPos, dest[tt.checkPos], tt.expected)
+			}
+
+			// Verify the string content
+			if tt.src != "" {
+				extractedLen := len(tt.src)
+				if extractedLen > tt.destSize {
+					extractedLen = tt.destSize
+				}
+				if string(dest[:extractedLen]) != tt.src[:extractedLen] {
+					t.Errorf("SetString() content = %q, want %q", string(dest[:extractedLen]), tt.src[:extractedLen])
+				}
+			}
+		})
+	}
+}
+
+// TestParseRequest tests the ParseRequest function
+func TestParseRequest(t *testing.T) {
+	tests := []struct {
+		name    string
+		data    []byte
+		wantErr bool
+	}{
+		{
+			name:    "Insufficient data",
+			data:    []byte{1, 2, 3},
+			wantErr: true,
+		},
+		{
+			name: "Valid minimal request",
+			data: func() []byte {
+				buf := bytes.NewBuffer(nil)
+				// Length (4 bytes)
+				buf.Write([]byte{0, 0, 0, 0})
+				// Cmd (4 bytes)
+				buf.Write([]byte{25, 0, 0, 0}) // WINBINDD_PING
+				// OrigCmd (4 bytes)
+				buf.Write([]byte{25, 0, 0, 0})
+				// Pid (4 bytes)
+				buf.Write([]byte{1, 0, 0, 0})
+				// Flags (4 bytes)
+				buf.Write([]byte{0, 0, 0, 0})
+				// ExtraLen (4 bytes)
+				buf.Write([]byte{0, 0, 0, 0})
+				// Domain (256 bytes)
+				buf.Write(make([]byte, 256))
+				// User (256 bytes)
+				buf.Write(make([]byte, 256))
+				// Group (256 bytes)
+				buf.Write(make([]byte, 256))
+				// UID (4 bytes)
+				buf.Write([]byte{0, 0, 0, 0})
+				// GID (4 bytes)
+				buf.Write([]byte{0, 0, 0, 0})
+				// Data (1024 bytes)
+				buf.Write(make([]byte, 1024))
+				return buf.Bytes()
+			}(),
+			wantErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := ParseRequest(tt.data)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("ParseRequest() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if !tt.wantErr && req == nil {
+				t.Error("ParseRequest() returned nil request without error")
+			}
+			if !tt.wantErr && req != nil {
+				if req.Cmd != 25 {
+					t.Errorf("ParseRequest() cmd = %v, want 25", req.Cmd)
+				}
+			}
+		})
+	}
+}
+
+// TestSerialize tests the WinbinddResponse.Serialize function
+func TestSerialize(t *testing.T) {
+	tests := []struct {
+		name     string
+		response *WinbinddResponse
+		wantErr  bool
+	}{
+		{
+			name: "Simple OK response",
+			response: &WinbinddResponse{
+				Result: WINBINDD_OK,
+			},
+			wantErr: false,
+		},
+		{
+			name: "Error response",
+			response: &WinbinddResponse{
+				Result: WINBINDD_ERROR,
+			},
+			wantErr: false,
+		},
+		{
+			name: "Response with extra data",
+			response: &WinbinddResponse{
+				Result:    WINBINDD_OK,
+				ExtraData: []byte("test data"),
+			},
+			wantErr: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := tt.response.Serialize()
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Serialize() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+			if !tt.wantErr {
+				if len(data) < 16 {
+					t.Errorf("Serialize() returned data too short: %d bytes", len(data))
+				}
+				// Verify the response structure has at least the header (12 bytes) + data + extra data
+				minExpectedLen := 12 + len(tt.response.Data) + len(tt.response.ExtraData)
+				if len(data) < minExpectedLen {
+					t.Errorf("Serialize() length = %d, want at least %d", len(data), minExpectedLen)
+				}
+			}
+		})
+	}
+}
+
+// TestConstants verifies important protocol constants
+func TestConstants(t *testing.T) {
+	tests := []struct {
+		name     string
+		constant uint32
+		expected uint32
+	}{
+		{"WINBINDD_INTERFACE_VERSION", WINBINDD_INTERFACE_VERSION, 33},
+		{"WINBINDD_PING", WINBINDD_PING, 25},
+		{"WINBINDD_INTERFACE_VERSION_OP", WINBINDD_INTERFACE_VERSION_OP, 27},
+		{"WINBINDD_DOMAIN_NAME", WINBINDD_DOMAIN_NAME, 28},
+		{"WINBINDD_NETBIOS_NAME", WINBINDD_NETBIOS_NAME, 30},
+		{"WINBINDD_OK", WINBINDD_OK, 0},
+		{"WINBINDD_ERROR", WINBINDD_ERROR, 1},
+		{"FSTRING_LEN", FSTRING_LEN, 256},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.constant != tt.expected {
+				t.Errorf("%s = %d, want %d", tt.name, tt.constant, tt.expected)
+			}
+		})
+	}
+}
+
+// TestWinpasswdStructure tests the Winpasswd structure
+func TestWinpasswdStructure(t *testing.T) {
+	passwd := Winpasswd{
+		PWUID: 1000,
+		PWGID: 1000,
+	}
+
+	SetString(passwd.PWName[:], "testuser")
+	SetString(passwd.PWPasswd[:], "x")
+	SetString(passwd.PWShell[:], "/bin/bash")
+
+	nameStr := ExtractString(passwd.PWName[:])
+	if nameStr != "testuser" {
+		t.Errorf("PWName = %q, want %q", nameStr, "testuser")
+	}
+
+	if passwd.PWUID != 1000 {
+		t.Errorf("PWUID = %d, want 1000", passwd.PWUID)
+	}
+
+	if passwd.PWGID != 1000 {
+		t.Errorf("PWGID = %d, want 1000", passwd.PWGID)
+	}
+}
+
+// TestWingroupStructure tests the Wingroup structure
+func TestWingroupStructure(t *testing.T) {
+	group := Wingroup{
+		GRGID:    2000,
+		NumGrMem: 3,
+	}
+
+	SetString(group.GRName[:], "testgroup")
+	SetString(group.GRPasswd[:], "x")
+
+	nameStr := ExtractString(group.GRName[:])
+	if nameStr != "testgroup" {
+		t.Errorf("GRName = %q, want %q", nameStr, "testgroup")
+	}
+
+	if group.GRGID != 2000 {
+		t.Errorf("GRGID = %d, want 2000", group.GRGID)
+	}
+
+	if group.NumGrMem != 3 {
+		t.Errorf("NumGrMem = %d, want 3", group.NumGrMem)
+	}
+}

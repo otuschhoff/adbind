@@ -1,0 +1,422 @@
+# adbind
+
+A Go implementation of a winbind-like service for Active Directory integration on Linux systems.
+
+## Objective
+
+**adbind** enables Linux systems to authenticate against Active Directory using LDAP, implementing the winbindd protocol to provide seamless integration with standard Linux NSS (Name Service Switch) and PAM (Pluggable Authentication Modules) libraries.
+
+### Key Features
+
+- **Winbindd Protocol Compatibility**: Implements the winbindd request/response protocol
+- **Unix Socket Server**: Listens on `/var/run/samba/winbindd/pipe` (configurable)
+- **AD LDAP Integration**: Direct LDAP queries to Active Directory for authentication and directory lookups
+- **NSS Support**: Works with `libnss_winbind` for user/group name resolution
+- **PAM Support**: Integrates with `libpam_winbind` for authentication
+- **Pure Go**: Built without CGO dependencies for easy deployment
+
+### Supported Operations
+
+- `WINBINDD_GETPWNAM` / `WINBINDD_GETPWUID` - User information lookup
+- `WINBINDD_GETGRNAM` / `WINBINDD_GETGRGID` - Group information lookup
+- `WINBINDD_PAM_AUTH` - User authentication
+- `WINBINDD_LIST_USERS` / `WINBINDD_LIST_GROUPS` - Directory enumeration
+- `WINBINDD_PING` - Health check
+- `WINBINDD_INFO` - Server information
+- `WINBINDD_DOMAIN_NAME` - Domain identification
+- `WINBINDD_INTERFACE_VERSION` - Protocol version negotiation
+
+## Usage
+
+### Requirements
+
+- Go 1.21 or later (for building)
+- Access to an Active Directory LDAP server
+- LDAP service account with read permissions
+- [xc](https://github.com/joerdav/xc) task runner (optional, for build tasks)
+
+### Configuration
+
+Create a configuration file (default: `./config.yaml` or specify with `-config` flag):
+
+```yaml
+# Socket path (must match what NSS/PAM expects)
+socket_path: /var/run/samba/winbindd/pipe
+
+# Active Directory LDAP configuration
+ldap:
+  server: ldap://dc.example.com:389
+  bind_dn: CN=svc_bind,CN=Users,DC=example,DC=com
+  bind_password: your_password_here
+  base_dn: DC=example,DC=com
+  use_tls: false
+  
+# Domain settings
+domain:
+  name: EXAMPLE
+  dns_domain: example.com
+```
+
+**Configuration Options:**
+
+- `socket_path` - Unix domain socket path (default: `/var/run/samba/winbindd/pipe`)
+- `ldap.server` - LDAP server URL (e.g., `ldap://dc.example.com:389`)
+- `ldap.bind_dn` - Distinguished name for LDAP bind authentication
+- `ldap.bind_password` - Password for LDAP bind
+- `ldap.base_dn` - Base DN for LDAP searches (e.g., `DC=example,DC=com`)
+- `ldap.use_tls` - Enable TLS/SSL for LDAP connection
+- `domain.name` - NetBIOS domain name
+- `domain.dns_domain` - DNS domain name
+
+### Running the Service
+
+**Standalone:**
+
+```bash
+# Run with default config (./config.yaml)
+./bin/adbind
+
+# Run with custom config
+./bin/adbind -config /etc/adbind/config.yaml
+
+# Show version
+./bin/adbind -version
+```
+
+**As systemd service:**
+
+1. Copy binary to system location:
+```bash
+sudo cp bin/adbind /usr/local/bin/
+```
+
+2. Create config directory and file:
+```bash
+sudo mkdir -p /etc/adbind
+sudo cp config.yaml.example /etc/adbind/config.yaml
+sudo chmod 600 /etc/adbind/config.yaml
+sudo nano /etc/adbind/config.yaml
+```
+
+3. Create systemd service file at `/etc/systemd/system/adbind.service`:
+```ini
+[Unit]
+Description=adbind - Active Directory authentication service
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/adbind -config /etc/adbind/config.yaml
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target
+```
+
+4. Enable and start:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable adbind
+sudo systemctl start adbind
+sudo systemctl status adbind
+```
+
+5. View logs:
+```bash
+sudo journalctl -u adbind -f
+```
+
+### NSS Configuration
+
+Configure `/etc/nsswitch.conf` to use winbind for name resolution:
+
+```
+passwd:         files winbind
+group:          files winbind
+shadow:         files winbind
+```
+
+### PAM Configuration
+
+Configure PAM for authentication. Edit `/etc/pam.d/common-auth` (Debian/Ubuntu) or `/etc/pam.d/system-auth` (Red Hat/CentOS):
+
+```
+auth    sufficient      pam_winbind.so
+auth    required        pam_unix.so use_first_pass
+```
+
+### Testing
+
+**User lookup:**
+```bash
+# By username
+getent passwd username
+getent passwd DOMAIN\\username
+
+# By UID
+getent passwd 10000
+```
+
+**Group lookup:**
+```bash
+# By group name
+getent group groupname
+
+# By GID
+getent group 10001
+```
+
+**Authentication:**
+```bash
+# Test login
+su - username
+```
+
+### Security Considerations
+
+1. **Protect credentials** - Secure the configuration file:
+   ```bash
+   sudo chmod 600 /etc/adbind/config.yaml
+   sudo chown root:root /etc/adbind/config.yaml
+   ```
+
+2. **Use TLS** - Enable `use_tls: true` for production LDAP connections
+
+3. **Minimal permissions** - Use a dedicated service account with read-only AD access
+
+4. **Socket permissions** - The Unix socket is created with 0666 permissions for NSS/PAM compatibility
+
+### Troubleshooting
+
+**Socket permission denied:**
+```bash
+sudo mkdir -p /var/run/samba/winbindd
+sudo chmod 755 /var/run/samba/winbindd
+```
+
+**LDAP connection fails:**
+- Verify LDAP server is reachable: `telnet dc.example.com 389`
+- Check bind credentials in config
+- Ensure firewall allows LDAP traffic (port 389 or 636 for LDAPS)
+
+**Users not found:**
+- Verify base DN is correct
+- Check users have POSIX attributes (uidNumber, gidNumber) if using RFC2307
+- Review logs: `sudo journalctl -u adbind -f`
+
+**Service won't start:**
+- Check logs: `sudo systemctl status adbind`
+- Verify config syntax: `./bin/adbind -config /etc/adbind/config.yaml`
+- Ensure socket directory exists
+
+## Implementation
+
+### Architecture
+
+```
+┌─────────────────────────────────────────────┐
+│  libnss_winbind / libpam_winbind            │
+└───────────────────┬─────────────────────────┘
+                    │ Unix Socket
+                    │ /var/run/samba/winbindd/pipe
+┌───────────────────▼─────────────────────────┐
+│  adbind Server                              │
+│  ┌─────────────────────────────────────┐   │
+│  │ Socket Server                       │   │
+│  │ - Accept connections                │   │
+│  │ - Parse winbind requests            │   │
+│  └──────────────┬──────────────────────┘   │
+│                 │                           │
+│  ┌──────────────▼──────────────────────┐   │
+│  │ Request Handler                     │   │
+│  │ - Route commands                    │   │
+│  │ - Process requests                  │   │
+│  └──────────────┬──────────────────────┘   │
+│                 │                           │
+│  ┌──────────────▼──────────────────────┐   │
+│  │ LDAP Client                         │   │
+│  │ - Connect to AD                     │   │
+│  │ - Query users/groups                │   │
+│  │ - Authenticate                      │   │
+│  └──────────────┬──────────────────────┘   │
+└─────────────────┼───────────────────────────┘
+                  │ LDAP Protocol
+┌─────────────────▼───────────────────────────┐
+│  Active Directory Domain Controller         │
+└─────────────────────────────────────────────┘
+```
+
+### Project Structure
+
+```
+adbind/
+├── cmd/
+│   └── adbind/
+│       └── main.go           # Main entry point
+├── pkg/
+│   ├── config/
+│   │   └── config.go         # Configuration management
+│   ├── handlers/
+│   │   └── handler.go        # Winbind request handlers
+│   ├── ldapclient/
+│   │   └── ad_client.go      # LDAP/AD client
+│   ├── protocol/
+│   │   └── winbind.go        # Winbind protocol structures
+│   └── server/
+│       └── socket_server.go  # Unix socket server
+├── config.yaml.example       # Sample configuration
+├── go.mod                    # Go module definition
+└── README.md                 # This file (includes Tasks for xc)
+```
+
+### Components
+
+**Protocol Layer** (`pkg/protocol/winbind.go`):
+- Defines winbindd protocol structures and constants
+- Implements request/response parsing and serialization
+- Handles protocol version negotiation (interface version 33)
+
+**Unix Socket Server** (`pkg/server/socket_server.go`):
+- Creates and manages Unix domain socket
+- Accepts client connections from NSS/PAM libraries
+- Handles concurrent requests via goroutines
+- Implements proper request/response framing
+
+**Request Handlers** (`pkg/handlers/handler.go`):
+- Routes winbindd commands to appropriate handlers
+- Translates between winbind protocol and LDAP queries
+- Marshals LDAP results into winbind response format
+- Implements all supported operations
+
+**LDAP Client** (`pkg/ldapclient/ad_client.go`):
+- Establishes LDAP connection to Active Directory
+- Executes user/group queries
+- Performs authentication via LDAP bind
+- Maps AD attributes to POSIX attributes
+- Handles SID to UID/GID conversion
+
+**Configuration** (`pkg/config/config.go`):
+- Loads and validates YAML configuration
+- Provides structured config access
+- Sets sensible defaults
+
+### Technical Details
+
+- **Pure Go**: Built with `CGO_ENABLED=0` for static binaries without C dependencies
+- **Concurrency**: Each Unix socket connection handled in separate goroutine
+- **Protocol**: Binary protocol compatible with Samba's winbindd
+- **LDAP Library**: Uses `github.com/go-ldap/ldap/v3` for AD queries
+- **UID/GID Mapping**: Generates from AD RID when POSIX attributes unavailable
+
+### Limitations
+
+- Simplified winbind implementation (not feature-complete with Samba winbind)
+- Basic SID to UID/GID mapping (fixed range algorithm)
+- No offline caching
+- Single LDAP connection per instance (no connection pooling)
+- Subset of winbindd protocol commands implemented
+
+### Future Enhancements
+
+- Complete winbindd protocol implementation
+- Advanced SID mapping with persistent ID allocation
+- LDAP connection pooling
+- Result caching layer
+- Kerberos authentication support
+- Unit and integration tests
+
+# Tasks
+
+## build
+Build the adbind binary without CGO.
+
+```bash
+mkdir -p bin
+CGO_ENABLED=0 go build -ldflags "-X main.version=1.0.0" -o bin/adbind cmd/adbind/main.go
+```
+
+## clean
+Remove build artifacts.
+
+```bash
+rm -rf bin/
+rm -rf build/
+```
+
+## deps
+Download and verify dependencies.
+
+```bash
+go mod download
+go mod tidy
+go mod verify
+```
+
+## test
+Run all tests.
+
+```bash
+CGO_ENABLED=0 go test -v ./...
+```
+
+## run
+Build and run adbind with default config.
+
+Requires: build
+
+```bash
+./bin/adbind -config config.yaml
+```
+
+## install
+Install binary and example config to system locations.
+
+Requires: build
+
+```bash
+sudo install -m 755 bin/adbind /usr/local/bin/adbind
+sudo mkdir -p /etc/adbind
+sudo install -m 600 config.yaml.example /etc/adbind/config.yaml.example
+echo "Installed to /usr/local/bin/adbind"
+echo "Example config: /etc/adbind/config.yaml.example"
+```
+
+## fmt
+Format Go source code.
+
+```bash
+go fmt ./...
+```
+
+## vet
+Run go vet for static analysis.
+
+```bash
+CGO_ENABLED=0 go vet ./...
+```
+
+## lint
+Run formatting and static analysis.
+
+Requires: fmt, vet
+
+```bash
+echo "Linting complete"
+```
+
+# Additional Information
+
+## License
+
+This is a reference implementation. Review and adjust for your specific security and compliance requirements.
+
+## Contributing
+
+Contributions welcome! Areas for improvement:
+- Additional winbindd commands
+- Advanced SID mapping
+- Connection pooling
+- Caching layer
+- Test coverage

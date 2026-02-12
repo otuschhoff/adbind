@@ -1,0 +1,46 @@
+# Editor and IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Build output
+bin/
+build/
+dist/
+*.exe
+*.dll
+*.so
+*.dylib
+/adbind
+adbind
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+coverage.html
+
+# Go workspace file
+go.work
+
+# Dependency directories
+vendor/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# Log files
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Config with sensitive data
+config.yaml
+!config.yaml.example

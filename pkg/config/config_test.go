@@ -1,0 +1,304 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestLoadConfig tests loading configuration from a YAML file
+func TestLoadConfig(t *testing.T) {
+	tests := []struct {
+		name        string
+		yamlContent string
+		wantErr     bool
+		checkFunc   func(*testing.T, *Config)
+	}{
+		{
+			name: "Valid complete config",
+			yamlContent: `
+socket_path: /var/run/test/pipe
+ldap:
+  server: ldap://dc.example.com:389
+  bind_dn: CN=svc_account,CN=Users,DC=example,DC=com
+  bind_password: secret123
+  base_dn: DC=example,DC=com
+  use_tls: false
+domain:
+  name: EXAMPLE
+  dns_domain: example.com
+`,
+			wantErr: false,
+			checkFunc: func(t *testing.T, c *Config) {
+				if c.SocketPath != "/var/run/test/pipe" {
+					t.Errorf("SocketPath = %q, want %q", c.SocketPath, "/var/run/test/pipe")
+				}
+				if c.LDAP.Server != "ldap://dc.example.com:389" {
+					t.Errorf("LDAP.Server = %q, want %q", c.LDAP.Server, "ldap://dc.example.com:389")
+				}
+				if c.LDAP.BindDN != "CN=svc_account,CN=Users,DC=example,DC=com" {
+					t.Errorf("LDAP.BindDN = %q", c.LDAP.BindDN)
+				}
+				if c.LDAP.BaseDN != "DC=example,DC=com" {
+					t.Errorf("LDAP.BaseDN = %q, want %q", c.LDAP.BaseDN, "DC=example,DC=com")
+				}
+				if c.Domain.Name != "EXAMPLE" {
+					t.Errorf("Domain.Name = %q, want %q", c.Domain.Name, "EXAMPLE")
+				}
+				if c.Domain.DNSDomain != "example.com" {
+					t.Errorf("Domain.DNSDomain = %q, want %q", c.Domain.DNSDomain, "example.com")
+				}
+			},
+		},
+		{
+			name: "Config with defaults",
+			yamlContent: `
+ldap:
+  server: ldap://dc.test.local
+  bind_dn: CN=test,DC=test,DC=local
+  bind_password: pass
+  base_dn: DC=test,DC=local
+  use_tls: true
+domain:
+  name: TEST
+  dns_domain: test.local
+`,
+			wantErr: false,
+			checkFunc: func(t *testing.T, c *Config) {
+				if c.SocketPath != "/var/run/samba/winbindd/pipe" {
+					t.Errorf("SocketPath = %q, want default %q", c.SocketPath, "/var/run/samba/winbindd/pipe")
+				}
+				if !c.LDAP.UseTLS {
+					t.Error("LDAP.UseTLS = false, want true")
+				}
+			},
+		},
+		{
+			name:        "Invalid YAML",
+			yamlContent: `invalid: yaml: content: [`,
+			wantErr:     true,
+		},
+		{
+			name:    "Non-existent file",
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var configPath string
+
+			if tt.name != "Non-existent file" {
+				// Create temporary config file
+				tmpDir := t.TempDir()
+				configPath = filepath.Join(tmpDir, "config.yaml")
+				err := os.WriteFile(configPath, []byte(tt.yamlContent), 0644)
+				if err != nil {
+					t.Fatalf("Failed to create test config file: %v", err)
+				}
+			} else {
+				configPath = "/nonexistent/path/config.yaml"
+			}
+
+			config, err := LoadConfig(configPath)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("LoadConfig() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+
+			if !tt.wantErr && tt.checkFunc != nil {
+				tt.checkFunc(t, config)
+			}
+		})
+	}
+}
+
+// TestValidate tests configuration validation
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name    string
+		config  *Config
+		wantErr bool
+		errMsg  string
+	}{
+		{
+			name: "Valid config",
+			config: &Config{
+				SocketPath: "/var/run/test/pipe",
+				LDAP: LDAPConfig{
+					Server:       "ldap://dc.example.com",
+					BindDN:       "CN=svc,DC=example,DC=com",
+					BindPassword: "password",
+					BaseDN:       "DC=example,DC=com",
+				},
+				Domain: DomainConfig{
+					Name:      "EXAMPLE",
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "Missing LDAP server",
+			config: &Config{
+				LDAP: LDAPConfig{
+					BindDN:       "CN=svc,DC=example,DC=com",
+					BindPassword: "password",
+					BaseDN:       "DC=example,DC=com",
+				},
+				Domain: DomainConfig{
+					Name:      "EXAMPLE",
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: true,
+			errMsg:  "LDAP server is required",
+		},
+		{
+			name: "Missing LDAP bind DN",
+			config: &Config{
+				LDAP: LDAPConfig{
+					Server:       "ldap://dc.example.com",
+					BindPassword: "password",
+					BaseDN:       "DC=example,DC=com",
+				},
+				Domain: DomainConfig{
+					Name:      "EXAMPLE",
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: true,
+			errMsg:  "LDAP bind DN is required",
+		},
+		{
+			name: "Missing LDAP base DN",
+			config: &Config{
+				LDAP: LDAPConfig{
+					Server:       "ldap://dc.example.com",
+					BindDN:       "CN=svc,DC=example,DC=com",
+					BindPassword: "password",
+				},
+				Domain: DomainConfig{
+					Name:      "EXAMPLE",
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: true,
+			errMsg:  "LDAP base DN is required",
+		},
+		{
+			name: "Missing domain name",
+			config: &Config{
+				LDAP: LDAPConfig{
+					Server:       "ldap://dc.example.com",
+					BindDN:       "CN=svc,DC=example,DC=com",
+					BindPassword: "password",
+					BaseDN:       "DC=example,DC=com",
+				},
+				Domain: DomainConfig{
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: true,
+			errMsg:  "domain name is required",
+		},
+		{
+			name:    "Empty config",
+			config:  &Config{},
+			wantErr: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.config.Validate()
+			if (err != nil) != tt.wantErr {
+				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
+				return
+			}
+
+			if tt.wantErr && tt.errMsg != "" && err != nil {
+				if err.Error() != tt.errMsg {
+					t.Errorf("Validate() error message = %q, want %q", err.Error(), tt.errMsg)
+				}
+			}
+		})
+	}
+}
+
+// TestConfigDefaults tests that default values are set correctly
+func TestConfigDefaults(t *testing.T) {
+	tmpDir := t.TempDir()
+	configPath := filepath.Join(tmpDir, "config.yaml")
+
+	yamlContent := `
+ldap:
+  server: ldap://dc.test.local
+  bind_dn: CN=test,DC=test,DC=local
+  bind_password: pass
+  base_dn: DC=test,DC=local
+domain:
+  name: TEST
+  dns_domain: test.local
+`
+
+	err := os.WriteFile(configPath, []byte(yamlContent), 0644)
+	if err != nil {
+		t.Fatalf("Failed to create test config file: %v", err)
+	}
+
+	config, err := LoadConfig(configPath)
+	if err != nil {
+		t.Fatalf("LoadConfig() failed: %v", err)
+	}
+
+	// Check default socket path
+	expectedSocketPath := "/var/run/samba/winbindd/pipe"
+	if config.SocketPath != expectedSocketPath {
+		t.Errorf("Default SocketPath = %q, want %q", config.SocketPath, expectedSocketPath)
+	}
+}
+
+// TestConfigStructureFields tests that all config fields are properly accessible
+func TestConfigStructureFields(t *testing.T) {
+	config := &Config{
+		SocketPath: "/test/path",
+		LDAP: LDAPConfig{
+			Server:       "ldap://test",
+			BindDN:       "CN=test",
+			BindPassword: "pass",
+			BaseDN:       "DC=test",
+			UseTLS:       true,
+		},
+		Domain: DomainConfig{
+			Name:      "TEST",
+			DNSDomain: "test.local",
+		},
+	}
+
+	// Verify all fields are accessible
+	if config.SocketPath != "/test/path" {
+		t.Error("SocketPath not accessible")
+	}
+	if config.LDAP.Server != "ldap://test" {
+		t.Error("LDAP.Server not accessible")
+	}
+	if config.LDAP.BindDN != "CN=test" {
+		t.Error("LDAP.BindDN not accessible")
+	}
+	if config.LDAP.BindPassword != "pass" {
+		t.Error("LDAP.BindPassword not accessible")
+	}
+	if config.LDAP.BaseDN != "DC=test" {
+		t.Error("LDAP.BaseDN not accessible")
+	}
+	if !config.LDAP.UseTLS {
+		t.Error("LDAP.UseTLS not accessible or incorrect")
+	}
+	if config.Domain.Name != "TEST" {
+		t.Error("Domain.Name not accessible")
+	}
+	if config.Domain.DNSDomain != "test.local" {
+		t.Error("Domain.DNSDomain not accessible")
+	}
+}
