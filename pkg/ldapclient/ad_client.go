@@ -4,8 +4,8 @@ package ldapclient
 
 import (
 	"fmt"
-	gokrblog "log"
 	"log"
+	gokrblog "log"
 	"net"
 	"os"
 	"strings"
