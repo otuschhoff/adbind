@@ -52,7 +52,7 @@ func main() {
 		Domain:       cfg.Domain.Name,
 		DNSDomain:    cfg.Domain.DNSDomain,
 	}
-	
+
 	// Add Kerberos config if present
 	if cfg.Kerberos != nil {
 		ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab

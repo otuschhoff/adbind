@@ -89,22 +89,22 @@ func (c *Config) Validate() error {
 	if c.Domain.DNSDomain == "" {
 		return fmt.Errorf("domain dns_domain is required")
 	}
-	
+
 	// Check authentication: either bind credentials or Kerberos
 	hasBindCreds := c.LDAP.BindDN != "" && c.LDAP.BindPassword != ""
 	hasKerberos := c.Kerberos != nil && c.Kerberos.Keytab != "" && c.Kerberos.Principal != ""
-	
+
 	if !hasBindCreds && !hasKerberos {
 		return fmt.Errorf("either LDAP bind credentials or Kerberos configuration is required")
 	}
-	
+
 	if hasKerberos {
 		// Validate keytab file exists
 		if _, err := os.Stat(c.Kerberos.Keytab); err != nil {
 			return fmt.Errorf("keytab file not found: %v", err)
 		}
 	}
-	
+
 	// Validate protocol version range (32-33 for Samba 4.16.10 to latest)
 	if c.ProtocolVersion < 32 || c.ProtocolVersion > 33 {
 		return fmt.Errorf("protocol_version must be between 32 and 33 (got %d)", c.ProtocolVersion)

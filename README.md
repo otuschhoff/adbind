@@ -11,6 +11,8 @@ A Go implementation of a winbind-like service for Active Directory integration o
 - **Winbindd Protocol Compatibility**: Implements the winbindd request/response protocol
 - **Unix Socket Server**: Listens on `/var/run/samba/winbindd/pipe` (configurable)
 - **AD LDAP Integration**: Direct LDAP queries to Active Directory for authentication and directory lookups
+- **GSSAPI/Kerberos Authentication**: Full SASL GSSAPI support with keytab-based authentication
+- **Auto-Discovery**: Automatic DC and KDC discovery via DNS SRV records
 - **NSS Support**: Works with `libnss_winbind` for user/group name resolution
 - **PAM Support**: Integrates with `libpam_winbind` for authentication
 - **Pure Go**: Built without CGO dependencies for easy deployment
@@ -143,7 +145,12 @@ ldap:
 - KDCs are automatically discovered via DNS SRV records (`_kerberos._tcp.dc._msdcs.DOMAIN`)
 - No manual krb5.conf configuration required
 
-**Note:** Current implementation validates Kerberos setup and obtains tickets but uses a simplified bind mechanism. Full SASL GSSAPI bind may require additional implementation or library support.
+**GSSAPI Implementation:**
+Full SASL GSSAPI authentication is implemented using the enhanced go-ldap fork, providing production-ready Kerberos authentication with:
+- Complete RFC 4752 SASL GSSAPI mechanism support
+- AP-REQ/AP-REP token exchange
+- GSS-API token wrapping and verification
+- SASL security layer negotiation
 
 ### Running the Service
 

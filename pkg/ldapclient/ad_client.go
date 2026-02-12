@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/jcmturner/gokrb5/v8/client"
-	"github.com/jcmturner/gokrb5/v8/config"
-	"github.com/jcmturner/gokrb5/v8/keytab"
+	"github.com/go-ldap/ldap/v3/gssapi"
 )
 
 // ADClient represents a connected LDAP client for Active Directory operations.
@@ -460,25 +459,19 @@ func discoverKDC(dnsDomain string) (string, error) {
 	// Use first available KDC
 	kdc := addrs[0]
 	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
-	
+
 	// Use port from SRV record, default to 88 if not specified
 	port := uint16(88)
 	if kdc.Port != 0 {
 		port = kdc.Port
 	}
-	
+
 	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
 }
 
 // bindGSSAPI performs GSSAPI/Kerberos authentication to LDAP.
 // It loads the keytab, discovers KDCs, and uses SASL GSSAPI mechanism.
 func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
-	// Load keytab
-	kt, err := keytab.Load(cfg.KerberosKeytab)
-	if err != nil {
-		return fmt.Errorf("failed to load keytab: %v", err)
-	}
-
 	// Discover KDC via DNS SRV
 	kdcAddr, err := discoverKDC(cfg.DNSDomain)
 	if err != nil {
@@ -486,54 +479,62 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	}
 	log.Printf("Auto-discovered KDC: %s", kdcAddr)
 
-	// Create Kerberos config
-	krb5conf := config.New()
-	krb5conf.LibDefaults.DNSLookupKDC = false
-	krb5conf.LibDefaults.DefaultRealm = strings.ToUpper(cfg.DNSDomain)
-	
-	// Add realm configuration
+	// Create temporary krb5.conf with discovered KDC
 	realm := strings.ToUpper(cfg.DNSDomain)
-	krb5conf.Realms = []config.Realm{
-		{
-			Realm: realm,
-			KDC:   []string{kdcAddr},
-		},
+	krb5confContent := fmt.Sprintf(`[libdefaults]
+    dns_lookup_kdc = false
+    default_realm = %s
+
+[realms]
+    %s = {
+        kdc = %s
+    }
+`, realm, realm, kdcAddr)
+
+	// Write krb5.conf to temporary file
+	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
+	if err != nil {
+		return fmt.Errorf("failed to create temp krb5.conf: %v", err)
+	}
+	defer os.Remove(tmpfile.Name())
+	defer tmpfile.Close()
+
+	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
+		return fmt.Errorf("failed to write krb5.conf: %v", err)
+	}
+	tmpfile.Close()
+
+	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
+	username := cfg.KerberosPrincipal
+	principalRealm := ""
+	if idx := strings.Index(cfg.KerberosPrincipal, "@"); idx != -1 {
+		username = cfg.KerberosPrincipal[:idx]
+		principalRealm = cfg.KerberosPrincipal[idx+1:]
 	}
 
-	// Create Kerberos client
-	cl := client.NewWithKeytab(cfg.KerberosPrincipal, realm, kt, krb5conf)
-	
-	// Login to get TGT
-	err = cl.Login()
+	// Create GSSAPI client using go-ldap's gssapi package
+	// This handles the full SASL GSSAPI bind with proper token exchange
+	gssapiClient, err := gssapi.NewClientWithKeytab(username, principalRealm, cfg.KerberosKeytab, tmpfile.Name())
 	if err != nil {
-		return fmt.Errorf("failed to login with Kerberos: %v", err)
+		return fmt.Errorf("failed to create GSSAPI client: %v", err)
 	}
-	defer cl.Destroy()
+	defer gssapiClient.Close()
 
 	// Build LDAP service principal name
 	spn := fmt.Sprintf("ldap/%s", serverHost)
-	
-	// Get service ticket for LDAP
-	ticket, encKey, err := cl.GetServiceTicket(spn)
+	log.Printf("Performing GSSAPI bind to %s with principal %s", spn, cfg.KerberosPrincipal)
+
+	// Perform GSSAPI SASL bind using go-ldap's built-in support
+	// This handles the full RFC 4752 SASL GSSAPI mechanism:
+	// - AP-REQ/AP-REP exchange
+	// - GSS-API token wrapping
+	// - SASL security layer negotiation
+	err = conn.GSSAPIBind(gssapiClient, spn, "")
 	if err != nil {
-		return fmt.Errorf("failed to get service ticket for %s: %v", spn, err)
+		return fmt.Errorf("GSSAPI bind failed: %v", err)
 	}
 
-	log.Printf("Obtained Kerberos service ticket for %s (key type: %d)", spn, encKey.KeyType)
-	log.Printf("Ticket realm: %s", ticket.Realm)
-	
-	// Note: go-ldap doesn't have native GSSAPI SASL support
-	// For production use, this would require implementing the SASL GSSAPI mechanism
-	// Current implementation validates Kerberos setup (loads keytab, gets TGT/service ticket)
-	// but uses unauthenticated bind as placeholder
-	// TODO: Implement full SASL GSSAPI bind or use a library with native support
-	
-	// Attempt unauthenticated bind (placeholder for full GSSAPI implementation)
-	err = conn.UnauthenticatedBind(cfg.KerberosPrincipal)
-	if err != nil {
-		return fmt.Errorf("GSSAPI bind requires full SASL implementation (obtained ticket but bind failed): %v", err)
-	}
-	
+	log.Printf("Successfully authenticated to AD LDAP with GSSAPI")
 	return nil
 }
 
@@ -543,7 +544,7 @@ func extractHostFromURL(serverURL string) string {
 	// Remove protocol prefix
 	url := strings.TrimPrefix(serverURL, "ldap://")
 	url = strings.TrimPrefix(url, "ldaps://")
-	
+
 	// Split on colon to remove port
 	parts := strings.Split(url, ":")
 	return parts[0]
