@@ -5,6 +5,7 @@ package ldapclient
 import (
 	"fmt"
 	"log"
+	"net"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
@@ -52,14 +53,30 @@ type GroupInfo struct {
 
 // NewADClient creates and connects a new Active Directory LDAP client.
 // It establishes a connection and binds with the provided credentials.
+// If Server is empty, attempts DNS SRV lookup for domain controllers.
 func NewADClient(config Config) (*ADClient, error) {
+	server := config.Server
+	
+	// Auto-discover DC via DNS SRV if server not specified
+	if server == "" {
+		if config.DNSDomain == "" {
+			return nil, fmt.Errorf("either server or dns_domain must be specified")
+		}
+		discoveredServer, err := discoverDC(config.DNSDomain, config.UseTLS)
+		if err != nil {
+			return nil, fmt.Errorf("failed to discover domain controller: %v", err)
+		}
+		server = discoveredServer
+		log.Printf("Auto-discovered domain controller: %s", server)
+	}
+
 	var conn *ldap.Conn
 	var err error
 
 	if config.UseTLS {
-		conn, err = ldap.DialURL("ldaps://" + strings.TrimPrefix(config.Server, "ldap://"))
+		conn, err = ldap.DialURL("ldaps://" + strings.TrimPrefix(server, "ldap://"))
 	} else {
-		conn, err = ldap.DialURL(config.Server)
+		conn, err = ldap.DialURL(server)
 	}
 
 	if err != nil {
@@ -73,7 +90,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		return nil, fmt.Errorf("failed to bind: %v", err)
 	}
 
-	log.Printf("Connected to AD LDAP server: %s", config.Server)
+	log.Printf("Connected to AD LDAP server: %s", server)
 
 	return &ADClient{
 		conn:      conn,
@@ -372,4 +389,40 @@ func (c *ADClient) ridToUID(sidBytes string) uint32 {
 // ridToGID converts RID to GID
 func (c *ADClient) ridToGID(sidBytes string) uint32 {
 	return 10000
+}
+
+// discoverDC attempts to discover a domain controller via DNS SRV records.
+// It queries for _ldap._tcp.DOMAIN SRV records and returns the first available DC.
+func discoverDC(dnsDomain string, useTLS bool) (string, error) {
+	// Try LDAP SRV record
+	service := "_ldap._tcp." + dnsDomain
+	if useTLS {
+		service = "_ldaps._tcp." + dnsDomain
+	}
+	
+	_, addrs, err := net.LookupSRV("", "", service)
+	if err != nil || len(addrs) == 0 {
+		// Fallback: try to connect directly to domain name
+		log.Printf("DNS SRV lookup failed for %s, trying direct connection: %v", service, err)
+		port := "389"
+		if useTLS {
+			port = "636"
+		}
+		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
+	}
+	
+	// Use first available DC
+	dc := addrs[0]
+	port := "389"
+	if useTLS {
+		port = "636"
+	}
+	
+	// Check if SRV record specifies a port
+	if dc.Port != 0 {
+		port = fmt.Sprintf("%d", dc.Port)
+	}
+	
+	serverURL := fmt.Sprintf("ldap://%s:%s", strings.TrimSuffix(dc.Target, "."), port)
+	return serverURL, nil
 }

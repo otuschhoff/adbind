@@ -139,68 +139,42 @@ func TestValidate(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "Missing LDAP server",
+			name: "Missing bind_dn",
+			config: &Config{
+				LDAP: LDAPConfig{
+					BindPassword: "password",
+				},
+				Domain: DomainConfig{
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: true,
+			errMsg:  "LDAP bind_dn is required",
+		},
+		{
+			name: "Missing bind_password",
+			config: &Config{
+				LDAP: LDAPConfig{
+					BindDN: "CN=svc,DC=example,DC=com",
+				},
+				Domain: DomainConfig{
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: true,
+			errMsg:  "LDAP bind_password is required",
+		},
+		{
+			name: "Missing dns_domain",
 			config: &Config{
 				LDAP: LDAPConfig{
 					BindDN:       "CN=svc,DC=example,DC=com",
 					BindPassword: "password",
-					BaseDN:       "DC=example,DC=com",
 				},
-				Domain: DomainConfig{
-					Name:      "EXAMPLE",
-					DNSDomain: "example.com",
-				},
+				Domain: DomainConfig{},
 			},
 			wantErr: true,
-			errMsg:  "LDAP server is required",
-		},
-		{
-			name: "Missing LDAP bind DN",
-			config: &Config{
-				LDAP: LDAPConfig{
-					Server:       "ldap://dc.example.com",
-					BindPassword: "password",
-					BaseDN:       "DC=example,DC=com",
-				},
-				Domain: DomainConfig{
-					Name:      "EXAMPLE",
-					DNSDomain: "example.com",
-				},
-			},
-			wantErr: true,
-			errMsg:  "LDAP bind DN is required",
-		},
-		{
-			name: "Missing LDAP base DN",
-			config: &Config{
-				LDAP: LDAPConfig{
-					Server:       "ldap://dc.example.com",
-					BindDN:       "CN=svc,DC=example,DC=com",
-					BindPassword: "password",
-				},
-				Domain: DomainConfig{
-					Name:      "EXAMPLE",
-					DNSDomain: "example.com",
-				},
-			},
-			wantErr: true,
-			errMsg:  "LDAP base DN is required",
-		},
-		{
-			name: "Missing domain name",
-			config: &Config{
-				LDAP: LDAPConfig{
-					Server:       "ldap://dc.example.com",
-					BindDN:       "CN=svc,DC=example,DC=com",
-					BindPassword: "password",
-					BaseDN:       "DC=example,DC=com",
-				},
-				Domain: DomainConfig{
-					DNSDomain: "example.com",
-				},
-			},
-			wantErr: true,
-			errMsg:  "domain name is required",
+			errMsg:  "domain dns_domain is required",
 		},
 		{
 			name:    "Empty config",

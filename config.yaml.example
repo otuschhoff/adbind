@@ -1,15 +1,18 @@
 # adbind configuration
-socket_path: /var/run/samba/winbindd/pipe
+
+# Domain settings (required)
+# Only dns_domain is required - other settings are auto-discovered
+domain:
+  dns_domain: example.com  # Required: AD DNS domain name
+  # name: EXAMPLE          # Optional: NetBIOS name (defaults to uppercase first part of dns_domain)
 
 # Active Directory LDAP configuration
 ldap:
-  server: ldap://dc.example.com:389
+  # server: ldap://dc.example.com:389  # Optional: auto-discovered via DNS SRV if not set
   bind_dn: CN=svc_bind,CN=Users,DC=example,DC=com
   bind_password: changeme
-  base_dn: DC=example,DC=com
+  # base_dn: DC=example,DC=com         # Optional: auto-generated from dns_domain if not set
   use_tls: false
-  
-# Domain settings
-domain:
-  name: EXAMPLE
-  dns_domain: example.com
+
+# Socket path for winbindd protocol
+socket_path: /var/run/samba/winbindd/pipe

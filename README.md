@@ -40,33 +40,50 @@ A Go implementation of a winbind-like service for Active Directory integration o
 Create a configuration file (default: `./config.yaml` or specify with `-config` flag):
 
 ```yaml
-# Socket path (must match what NSS/PAM expects)
-socket_path: /var/run/samba/winbindd/pipe
+# Minimal configuration - only domain and credentials required
+domain:
+  dns_domain: example.com  # Your AD domain
 
-# Active Directory LDAP configuration
 ldap:
-  server: ldap://dc.example.com:389
   bind_dn: CN=svc_bind,CN=Users,DC=example,DC=com
   bind_password: your_password_here
-  base_dn: DC=example,DC=com
-  use_tls: false
-  
+```
+
+**Advanced configuration with overrides:**
+
+```yaml
 # Domain settings
 domain:
-  name: EXAMPLE
-  dns_domain: example.com
+  dns_domain: example.com   # Required: AD DNS domain
+  name: EXAMPLE             # Optional: NetBIOS name (auto-generated if not set)
+
+# LDAP configuration
+ldap:
+  server: ldap://dc.example.com:389  # Optional: auto-discovered via DNS SRV
+  bind_dn: CN=svc_bind,CN=Users,DC=example,DC=com
+  bind_password: your_password_here
+  base_dn: DC=example,DC=com         # Optional: auto-generated from dns_domain
+  use_tls: false
+
+# Socket path (optional)
+socket_path: /var/run/samba/winbindd/pipe
 ```
 
 **Configuration Options:**
 
-- `socket_path` - Unix domain socket path (default: `/var/run/samba/winbindd/pipe`)
-- `ldap.server` - LDAP server URL (e.g., `ldap://dc.example.com:389`)
+**Required:**
+- `domain.dns_domain` - AD DNS domain name (e.g., `example.com`)
 - `ldap.bind_dn` - Distinguished name for LDAP bind authentication
 - `ldap.bind_password` - Password for LDAP bind
-- `ldap.base_dn` - Base DN for LDAP searches (e.g., `DC=example,DC=com`)
-- `ldap.use_tls` - Enable TLS/SSL for LDAP connection
-- `domain.name` - NetBIOS domain name
-- `domain.dns_domain` - DNS domain name
+
+**Optional (auto-discovered):**
+- `domain.name` - NetBIOS domain name (defaults to uppercase first part of dns_domain)
+- `ldap.server` - LDAP server URL (auto-discovered via DNS SRV records for `_ldap._tcp.DOMAIN`)
+- `ldap.base_dn` - Base DN for searches (auto-generated from dns_domain, e.g., `DC=example,DC=com`)
+
+**Optional (other):**
+- `socket_path` - Unix domain socket path (default: `/var/run/samba/winbindd/pipe`)
+- `ldap.use_tls` - Enable TLS/SSL for LDAP connection (default: false)
 
 ### Running the Service
 

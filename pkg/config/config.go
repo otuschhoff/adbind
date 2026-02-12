@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 )
@@ -18,18 +19,20 @@ type Config struct {
 }
 
 // LDAPConfig holds LDAP server connection settings and credentials.
+// Server and BaseDN are optional and auto-discovered from domain if not provided.
 type LDAPConfig struct {
-	Server       string `yaml:"server"`
+	Server       string `yaml:"server"`        // Optional: auto-discovered via DNS SRV if not set
 	BindDN       string `yaml:"bind_dn"`
 	BindPassword string `yaml:"bind_password"`
-	BaseDN       string `yaml:"base_dn"`
+	BaseDN       string `yaml:"base_dn"`      // Optional: auto-generated from dns_domain if not set
 	UseTLS       bool   `yaml:"use_tls"`
 }
 
 // DomainConfig holds Active Directory domain identification settings.
+// DNSDomain is required - all other settings can be auto-discovered.
 type DomainConfig struct {
-	Name      string `yaml:"name"`
-	DNSDomain string `yaml:"dns_domain"`
+	Name      string `yaml:"name"`       // Optional: defaults to uppercase dns_domain
+	DNSDomain string `yaml:"dns_domain"` // Required: AD DNS domain (e.g., example.com)
 }
 
 // LoadConfig loads and parses configuration from a YAML file.
@@ -52,23 +55,41 @@ func LoadConfig(path string) (*Config, error) {
 		config.SocketPath = "/var/run/samba/winbindd/pipe"
 	}
 
+	// Auto-generate domain name from DNS domain if not set
+	if config.Domain.Name == "" && config.Domain.DNSDomain != "" {
+		config.Domain.Name = strings.ToUpper(strings.Split(config.Domain.DNSDomain, ".")[0])
+	}
+
+	// Auto-generate base DN from DNS domain if not set
+	if config.LDAP.BaseDN == "" && config.Domain.DNSDomain != "" {
+		config.LDAP.BaseDN = domainToBaseDN(config.Domain.DNSDomain)
+	}
+
 	return &config, nil
 }
 
 // Validate checks if the configuration contains all required fields.
 // It returns an error if any required field is missing or invalid.
+// Only dns_domain and bind credentials are required; server and base_dn are auto-discovered.
 func (c *Config) Validate() error {
-	if c.LDAP.Server == "" {
-		return fmt.Errorf("LDAP server is required")
+	if c.Domain.DNSDomain == "" {
+		return fmt.Errorf("domain dns_domain is required")
 	}
 	if c.LDAP.BindDN == "" {
-		return fmt.Errorf("LDAP bind DN is required")
+		return fmt.Errorf("LDAP bind_dn is required")
 	}
-	if c.LDAP.BaseDN == "" {
-		return fmt.Errorf("LDAP base DN is required")
-	}
-	if c.Domain.Name == "" {
-		return fmt.Errorf("domain name is required")
+	if c.LDAP.BindPassword == "" {
+		return fmt.Errorf("LDAP bind_password is required")
 	}
 	return nil
+}
+
+// domainToBaseDN converts a DNS domain name to an LDAP base DN.
+// Example: "example.com" -> "DC=example,DC=com"
+func domainToBaseDN(domain string) string {
+	parts := strings.Split(domain, ".")
+	for i, part := range parts {
+		parts[i] = "DC=" + part
+	}
+	return strings.Join(parts, ",")
 }
