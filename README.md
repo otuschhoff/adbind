@@ -194,7 +194,7 @@ Description=adbind socket
 
 [Socket]
 ListenStream=/var/run/samba/winbindd/pipe
-SocketMode=0666
+SocketMode=0777
 SocketUser=root
 SocketGroup=root
 
@@ -241,6 +241,9 @@ Then set in config:
 ```yaml
 socket_chown_helper: /usr/libexec/adbind-socket-chown
 ```
+
+The helper ensures the socket parent directory owner is root while preserving its existing group.
+The group on the parent directory controls which non-root users can create the socket, so if adbind runs unprivileged, set the group accordingly.
 
 **Example systemd service without socket activation (uses helper):**
 
@@ -362,14 +365,14 @@ su - username
 
 3. **Minimal permissions** - Use a dedicated service account with read-only AD access
 
-4. **Socket permissions** - The Unix socket is created with 0666 permissions for NSS/PAM compatibility
+4. **Socket permissions** - The Unix socket is created with 0777 permissions for NSS/PAM compatibility
 
 ### Troubleshooting
 
 **Socket permission denied:**
 ```bash
 sudo mkdir -p /var/run/samba/winbindd
-sudo chmod 755 /var/run/samba/winbindd
+sudo chmod 775 /var/run/samba/winbindd
 ```
 
 **LDAP connection fails:**

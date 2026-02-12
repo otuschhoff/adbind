@@ -117,13 +117,17 @@ func (s *Server) Start() error {
 		log.Printf("Socket setup: helper not configured")
 	}
 
-	// Set socket permissions
-	if s.debugSetup {
-		log.Printf("Socket setup: chmod %s (0666)", s.socketPath)
-	}
-	if err := os.Chmod(s.socketPath, 0666); err != nil {
-		listener.Close()
-		return fmt.Errorf("failed to set socket permissions: %v", err)
+	// Set socket permissions when no helper is configured.
+	if s.chownHelper == "" {
+		if s.debugSetup {
+			log.Printf("Socket setup: chmod %s (0666)", s.socketPath)
+		}
+		if err := os.Chmod(s.socketPath, 0666); err != nil {
+			listener.Close()
+			return fmt.Errorf("failed to set socket permissions: %v", err)
+		}
+	} else if s.debugSetup {
+		log.Printf("Socket setup: skip chmod; helper configured")
 	}
 
 	s.listener = listener
