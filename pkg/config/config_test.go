@@ -122,6 +122,14 @@ domain:
 
 // TestValidate tests configuration validation
 func TestValidate(t *testing.T) {
+	// Create temporary keytab file for Kerberos tests
+	tmpKeytab, err := os.CreateTemp("", "test-*.keytab")
+	if err != nil {
+		t.Fatalf("Failed to create temp keytab: %v", err)
+	}
+	defer os.Remove(tmpKeytab.Name())
+	tmpKeytab.Close()
+
 	tests := []struct {
 		name    string
 		config  *Config
@@ -147,7 +155,7 @@ func TestValidate(t *testing.T) {
 			wantErr: false,
 		},
 		{
-			name: "Missing bind_dn",
+			name: "Missing bind credentials (no Kerberos either)",
 			config: &Config{
 				LDAP: LDAPConfig{
 					BindPassword: "password",
@@ -157,10 +165,10 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "LDAP bind_dn is required",
+			errMsg:  "either LDAP bind credentials or Kerberos configuration is required",
 		},
 		{
-			name: "Missing bind_password",
+			name: "Missing bind_password (no Kerberos either)",
 			config: &Config{
 				LDAP: LDAPConfig{
 					BindDN: "CN=svc,DC=example,DC=com",
@@ -170,7 +178,7 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "LDAP bind_password is required",
+			errMsg:  "either LDAP bind credentials or Kerberos configuration is required",
 		},
 		{
 			name: "Missing dns_domain",
@@ -183,6 +191,22 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: true,
 			errMsg:  "domain dns_domain is required",
+		},
+		{
+			name: "Valid Kerberos config",
+			config: &Config{
+				SocketPath:      "/var/run/test/pipe",
+				ProtocolVersion: 33,
+				Domain: DomainConfig{
+					Name:      "EXAMPLE",
+					DNSDomain: "example.com",
+				},
+				Kerberos: &KerberosConfig{
+					Keytab:    tmpKeytab.Name(),
+					Principal: "host/server@EXAMPLE.COM",
+				},
+			},
+			wantErr: false,
 		},
 		{
 			name: "Protocol version too low",

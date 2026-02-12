@@ -52,6 +52,13 @@ func main() {
 		Domain:       cfg.Domain.Name,
 		DNSDomain:    cfg.Domain.DNSDomain,
 	}
+	
+	// Add Kerberos config if present
+	if cfg.Kerberos != nil {
+		ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab
+		ldapConfig.KerberosPrincipal = cfg.Kerberos.Principal
+		log.Printf("Using Kerberos authentication with principal: %s", cfg.Kerberos.Principal)
+	}
 
 	adClient, err := ldapclient.NewADClient(ldapConfig)
 	if err != nil {

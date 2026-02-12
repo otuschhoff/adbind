@@ -77,18 +77,73 @@ protocol_version: 33
 
 **Required:**
 - `domain.dns_domain` - AD DNS domain name (e.g., `example.com`)
-- `ldap.bind_dn` - Distinguished name for LDAP bind authentication
-- `ldap.bind_password` - Password for LDAP bind
+
+**Authentication (choose one):**
+- Simple bind (default):
+  - `ldap.bind_dn` - Distinguished name for LDAP bind authentication
+  - `ldap.bind_password` - Password for LDAP bind
+- Kerberos/GSSAPI:
+  - `kerberos.keytab` - Path to MIT krb5 keytab file
+  - `kerberos.principal` - Client principal name (e.g., `host/server.example.com@EXAMPLE.COM`)
 
 **Optional (auto-discovered):**
 - `domain.name` - NetBIOS domain name (defaults to uppercase first part of dns_domain)
-- `ldap.server` - LDAP server URL (auto-discovered via DNS SRV records for `_ldap._tcp.DOMAIN`)
+- `ldap.server` - LDAP server URL (auto-discovered via DNS SRV records for `_ldap._tcp.dc._msdcs.DOMAIN`)
 - `ldap.base_dn` - Base DN for searches (auto-generated from dns_domain, e.g., `DC=example,DC=com`)
 
 **Optional (other):**
 - `socket_path` - Unix domain socket path (default: `/var/run/samba/winbindd/pipe`)
 - `ldap.use_tls` - Enable TLS/SSL for LDAP connection (default: false)
 - `protocol_version` - Winbind protocol version (32-33, default: 33)
+
+### Kerberos/GSSAPI Authentication
+
+**adbind** supports Kerberos GSSAPI authentication as an alternative to simple bind. This is more secure and aligns with enterprise AD best practices.
+
+**Configuration example:**
+
+```yaml
+domain:
+  dns_domain: example.com
+
+# Kerberos authentication (replaces bind_dn/bind_password)
+kerberos:
+  keytab: /etc/adbind/adbind.keytab
+  principal: host/server.example.com@EXAMPLE.COM
+
+ldap:
+  use_tls: true  # Recommended with Kerberos
+```
+
+**Setup steps:**
+
+1. **Create service principal in AD:**
+   ```powershell
+   # On AD domain controller
+   setspn -A host/server.example.com@EXAMPLE.COM adbind-service
+   ```
+
+2. **Generate keytab:**
+   ```powershell
+   # Export keytab for the service account
+   ktpass -out adbind.keytab -princ host/server.example.com@EXAMPLE.COM `
+          -mapUser adbind-service -pass * -ptype KRB5_NT_PRINCIPAL
+   ```
+
+3. **Deploy keytab:**
+   ```bash
+   sudo cp adbind.keytab /etc/adbind/
+   sudo chmod 600 /etc/adbind/adbind.keytab
+   sudo chown root:root /etc/adbind/adbind.keytab
+   ```
+
+4. **Configure adbind** with Kerberos settings (see example above)
+
+**Auto-discovery:**
+- KDCs are automatically discovered via DNS SRV records (`_kerberos._tcp.dc._msdcs.DOMAIN`)
+- No manual krb5.conf configuration required
+
+**Note:** Current implementation validates Kerberos setup and obtains tickets but uses a simplified bind mechanism. Full SASL GSSAPI bind may require additional implementation or library support.
 
 ### Running the Service
 

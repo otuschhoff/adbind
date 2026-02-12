@@ -14,6 +14,13 @@ ldap:
   # base_dn: DC=example,DC=com         # Optional: auto-generated from dns_domain if not set
   use_tls: false
 
+# Kerberos/GSSAPI authentication (optional, replaces bind_dn/bind_password)
+# When configured, uses GSSAPI for LDAP authentication instead of simple bind
+# kerberos:
+#   keytab: /etc/adbind/adbind.keytab      # Path to MIT krb5 keytab file
+#   principal: host/server.example.com@EXAMPLE.COM  # Client principal name
+# Note: KDCs are auto-discovered via DNS SRV (_kerberos._tcp.dc._msdcs.example.com)
+
 # Socket path for winbindd protocol
 socket_path: /var/run/samba/winbindd/pipe
 

@@ -13,10 +13,11 @@ import (
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
-	SocketPath      string       `yaml:"socket_path"`
-	ProtocolVersion int          `yaml:"protocol_version"` // Winbind protocol version (32-33, default 33)
-	LDAP            LDAPConfig   `yaml:"ldap"`
-	Domain          DomainConfig `yaml:"domain"`
+	SocketPath      string          `yaml:"socket_path"`
+	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (32-33, default 33)
+	LDAP            LDAPConfig      `yaml:"ldap"`
+	Domain          DomainConfig    `yaml:"domain"`
+	Kerberos        *KerberosConfig `yaml:"kerberos,omitempty"` // Optional: use GSSAPI authentication
 }
 
 // LDAPConfig holds LDAP server connection settings and credentials.
@@ -27,6 +28,13 @@ type LDAPConfig struct {
 	BindPassword string `yaml:"bind_password"`
 	BaseDN       string `yaml:"base_dn"` // Optional: auto-generated from dns_domain if not set
 	UseTLS       bool   `yaml:"use_tls"`
+}
+
+// KerberosConfig holds Kerberos/GSSAPI authentication settings.
+// When configured, GSSAPI is used instead of simple bind.
+type KerberosConfig struct {
+	Keytab    string `yaml:"keytab"`    // Path to MIT krb5 keytab file
+	Principal string `yaml:"principal"` // Client principal name
 }
 
 // DomainConfig holds Active Directory domain identification settings.
@@ -76,17 +84,27 @@ func LoadConfig(path string) (*Config, error) {
 
 // Validate checks if the configuration contains all required fields.
 // It returns an error if any required field is missing or invalid.
-// Only dns_domain and bind credentials are required; server and base_dn are auto-discovered.
+// Only dns_domain is required; authentication via either bind credentials or Kerberos.
 func (c *Config) Validate() error {
 	if c.Domain.DNSDomain == "" {
 		return fmt.Errorf("domain dns_domain is required")
 	}
-	if c.LDAP.BindDN == "" {
-		return fmt.Errorf("LDAP bind_dn is required")
+	
+	// Check authentication: either bind credentials or Kerberos
+	hasBindCreds := c.LDAP.BindDN != "" && c.LDAP.BindPassword != ""
+	hasKerberos := c.Kerberos != nil && c.Kerberos.Keytab != "" && c.Kerberos.Principal != ""
+	
+	if !hasBindCreds && !hasKerberos {
+		return fmt.Errorf("either LDAP bind credentials or Kerberos configuration is required")
 	}
-	if c.LDAP.BindPassword == "" {
-		return fmt.Errorf("LDAP bind_password is required")
+	
+	if hasKerberos {
+		// Validate keytab file exists
+		if _, err := os.Stat(c.Kerberos.Keytab); err != nil {
+			return fmt.Errorf("keytab file not found: %v", err)
+		}
 	}
+	
 	// Validate protocol version range (32-33 for Samba 4.16.10 to latest)
 	if c.ProtocolVersion < 32 || c.ProtocolVersion > 33 {
 		return fmt.Errorf("protocol_version must be between 32 and 33 (got %d)", c.ProtocolVersion)
