@@ -520,7 +520,16 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 // handleGetGroups returns the list of groups a user belongs to.
 // Returns the groups as an array of GIDs in the extra data.
 func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	username := protocol.ExtractString(req.User[:])
+	// For GETGROUPS, username is stored at User[40:] (like GETPWNAM)
+	// Position 0-33: calling process name ("wbinfo")
+	// Position 34-39: 6 bytes padding
+	// Position 40+: actual username to lookup
+	username := protocol.ExtractString(req.User[40:])
+	
+	// Fallback: try full User field if username is empty
+	if username == "" {
+		username = protocol.ExtractString(req.User[:])
+	}
 
 	// Strip domain prefix if present
 	if idx := strings.Index(username, "\\"); idx != -1 {
@@ -539,7 +548,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		}, err
 	}
 
-	// Pack GIDs into extra data as uint32 array
+	// Pack GIDs into extra data as uint32 array (little-endian)
 	extraData := make([]byte, len(gids)*4)
 	for i, gid := range gids {
 		offset := i * 4
@@ -552,12 +561,13 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	resp := &protocol.WinbinddResponse{
 		Result:    protocol.WINBINDD_OK,
 		ExtraData: extraData,
+		ExtraLen:  uint32(len(extraData)),
 	}
 
-	// Store count in data field
-	protocol.SetString(resp.Data[:], fmt.Sprintf("%d", len(gids)))
+	// Store count in first 4 bytes of Data as uint32 (little-endian)
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(gids)))
 
-	log.Printf("Found %d groups for user %s", len(gids), username)
+	log.Printf("Found %d groups for user %s: %v", len(gids), username, gids)
 
 	return resp, nil
 }

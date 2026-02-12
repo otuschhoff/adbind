@@ -424,7 +424,7 @@ func (c *ADClient) ridToGID(sidBytes string) uint32 {
 }
 
 // GetUserGroups returns all groups that a user is a member of.
-// It queries the memberOf attribute and returns GIDs.
+// It queries the memberOf attribute and returns GIDs for POSIX-enabled groups only.
 func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
 	filter := fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username))
 	searchRequest := ldap.NewSearchRequest(
@@ -456,7 +456,7 @@ func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
 
 	var gids []uint32
 	for _, groupDN := range memberOfDNs {
-		// Look up each group to get its GID
+		// Look up each group to get its GID (only POSIX groups with gidNumber)
 		groupFilter := fmt.Sprintf("(distinguishedName=%s)", ldap.EscapeFilter(groupDN))
 		groupSearchRequest := ldap.NewSearchRequest(
 			c.baseDN,
@@ -466,7 +466,7 @@ func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
 			0,
 			false,
 			groupFilter,
-			[]string{"gidNumber", "objectSid"},
+			[]string{"gidNumber"},
 			nil,
 		)
 
@@ -477,13 +477,10 @@ func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
 
 		if len(groupResult.Entries) > 0 {
 			entry := groupResult.Entries[0]
+			// Only include groups that have gidNumber set (POSIX groups)
 			if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
 				var gid uint32
 				fmt.Sscanf(gidStr, "%d", &gid)
-				gids = append(gids, gid)
-			} else {
-				// Fall back to converting SID to GID
-				gid := c.ridToGID(entry.GetAttributeValue("objectSid"))
 				gids = append(gids, gid)
 			}
 		}
