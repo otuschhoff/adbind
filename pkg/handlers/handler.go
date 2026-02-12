@@ -154,15 +154,21 @@ func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protoc
 }
 
 // handlePing responds to ping requests
-// For WINBINDD_NULL (cmd=0), the result field contains the protocol version
+// For WINBINDD_NULL (cmd=0), the protocol version is returned in the first 4 bytes of Data
 func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	version := h.protocolVersion
 	if version == 0 {
 		version = protocol.WINBINDD_INTERFACE_VERSION
 	}
-	return &protocol.WinbinddResponse{
-		Result: uint32(version),
-	}, nil
+	
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+	
+	// Protocol version goes in first 4 bytes of Data array
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(version))
+	
+	return resp, nil
 }
 
 // handleInfo returns server information

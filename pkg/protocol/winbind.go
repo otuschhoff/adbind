@@ -152,7 +152,7 @@ type WinbinddResponse struct {
 	Result        uint32
 	ExtraLen      uint32
 	ExtraData     []byte
-	Data          [3992]byte // Fixed size to match Samba's response (4008 total - 16 header)
+	Data          [4000]byte // Fixed size DATA to match Samba's response (4008 total - 8 header)
 }
 
 // Winpasswd represents Unix passwd entry information for a user.
@@ -211,22 +211,27 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 
 // Serialize converts the response structure to bytes for transmission.
 // It calculates lengths automatically and returns the serialized data.
+// For GETPWNAM/GETPWUID/GETPWSID responses, uses simplified 8-byte header.
 func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	buf := new(bytes.Buffer)
-
-	// Calculate total length (header + data + extra_data)
-	r.Length = uint32(16 + len(r.Data) + len(r.ExtraData))
-	r.ExtraLen = uint32(len(r.ExtraData))
 
 	// StructVersion is always 2 in the Samba protocol
 	if r.StructVersion == 0 {
 		r.StructVersion = 2
 	}
 
+	// GETPWNAM, GETPWUID, GETPWSID use simplified 8-byte header (Length + StructVersion only)
+	// All other commands use full 16-byte header
+	dataSize := len(r.Data)
+	if len(r.ExtraData) > 0 {
+		dataSize += len(r.ExtraData)
+	}
+	
+	// Always use simplified 8-byte header for struct responses
+	r.Length = uint32(8 + dataSize)
+	
 	binary.Write(buf, binary.LittleEndian, r.Length)
 	binary.Write(buf, binary.LittleEndian, r.StructVersion)
-	binary.Write(buf, binary.LittleEndian, r.Result)
-	binary.Write(buf, binary.LittleEndian, r.ExtraLen)
 	buf.Write(r.Data[:])
 
 	if len(r.ExtraData) > 0 {
