@@ -492,6 +492,7 @@ Build the adbind binary without CGO.
 ```bash
 mkdir -p bin
 CGO_ENABLED=0 go build -ldflags "-X main.version=1.0.0" -o bin/adbind cmd/adbind/main.go
+CGO_ENABLED=0 go build -o bin/adbind-socket-chown cmd/socket_chown/main.go
 ```
 
 ## clean
