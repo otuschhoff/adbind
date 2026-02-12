@@ -24,7 +24,7 @@ const (
 	// WINBINDD_GETPWUID retrieves user information by UID
 	WINBINDD_GETPWUID = 2
 	// WINBINDD_GETGRNAM retrieves group information by group name
-	WINBINDD_GETGRNAM = 3
+	WINBINDD_GETGRNAM = 4
 	// WINBINDD_GETGRGID retrieves group information by GID
 	WINBINDD_GETGRGID = 5
 	// WINBINDD_GETGROUPS retrieves list of group IDs for a user
