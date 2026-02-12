@@ -4,6 +4,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"strings"
 
@@ -65,12 +66,17 @@ func LoadConfig(path string) (*Config, error) {
 
 	// Set defaults
 	if config.SocketPath == "" {
-		config.SocketPath = "/var/run/samba/winbindd/pipe"
+		config.SocketPath = "/run/samba/winbindd/pipe"
 	}
 
 	// Set default protocol version (33 = Samba 4.17+)
 	if config.ProtocolVersion == 0 {
 		config.ProtocolVersion = 33
+	}
+
+	// Auto-detect DNS domain if not specified
+	if config.Domain.DNSDomain == "" {
+		config.Domain.DNSDomain = detectDNSDomain()
 	}
 
 	// Auto-generate domain name from DNS domain if not set
@@ -124,4 +130,84 @@ func domainToBaseDN(domain string) string {
 		parts[i] = "DC=" + part
 	}
 	return strings.Join(parts, ",")
+}
+
+// detectDNSDomain attempts to auto-detect the DNS domain name.
+// It tries the following methods in order:
+// 1. Extract domain from the hostname (e.g., "host.example.com" -> "example.com")
+// 2. Reverse DNS lookup of the primary IPv4 address
+// Returns empty string if detection fails.
+func detectDNSDomain() string {
+	// Method 1: Try to get domain from hostname
+	if domain := getDomainFromHostname(); domain != "" {
+		return domain
+	}
+
+	// Method 2: Try reverse DNS lookup of primary IPv4
+	if domain := getDomainFromReverseDNS(); domain != "" {
+		return domain
+	}
+
+	return ""
+}
+
+// getDomainFromHostname extracts the domain name from the system hostname.
+// Returns empty string if the hostname is not fully qualified or detection fails.
+func getDomainFromHostname() string {
+	hostname, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+
+	// Check if hostname is FQDN (contains at least one dot)
+	parts := strings.Split(hostname, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+
+	// Return everything after the first component (e.g., "host.example.com" -> "example.com")
+	return strings.Join(parts[1:], ".")
+}
+
+// getDomainFromReverseDNS attempts to get the domain name via reverse DNS lookup.
+// It finds the primary IPv4 address and performs a reverse lookup.
+// Returns empty string if detection fails.
+func getDomainFromReverseDNS() string {
+	// Get all network interfaces
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+
+	// Find first non-loopback IPv4 address
+	var primaryIP net.IP
+	for _, addr := range addrs {
+		if ipnet, ok := addr.(*net.IPNet); ok && !ipnet.IP.IsLoopback() {
+			if ipnet.IP.To4() != nil {
+				primaryIP = ipnet.IP
+				break
+			}
+		}
+	}
+
+	if primaryIP == nil {
+		return ""
+	}
+
+	// Perform reverse DNS lookup
+	names, err := net.LookupAddr(primaryIP.String())
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+
+	// Extract domain from the first PTR record
+	// PTR records end with a dot, so remove it
+	fqdn := strings.TrimSuffix(names[0], ".")
+	parts := strings.Split(fqdn, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+
+	// Return everything after the first component
+	return strings.Join(parts[1:], ".")
 }
