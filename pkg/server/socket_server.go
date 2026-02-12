@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 
 	"github.com/quark/adbind/pkg/protocol"
 )
@@ -78,6 +79,7 @@ func (s *Server) Start() error {
 		return fmt.Errorf("failed to create listener: %v", err)
 	}
 	if s.chownHelper != "" {
+		s.warnIfHelperNotSetuid()
 		if err := s.runChownHelper(); err != nil {
 			listener.Close()
 			return fmt.Errorf("failed to run socket chown helper: %v", err)
@@ -126,6 +128,25 @@ func (s *Server) runChownHelper() error {
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
+}
+
+func (s *Server) warnIfHelperNotSetuid() {
+	if os.Geteuid() == 0 {
+		return
+	}
+	info, err := os.Stat(s.chownHelper)
+	if err != nil {
+		log.Printf("Warning: cannot stat socket chown helper %s: %v", s.chownHelper, err)
+		return
+	}
+	if info.Mode()&os.ModeSetuid == 0 {
+		log.Printf("Warning: socket chown helper %s is not setuid; root ownership will not be applied", s.chownHelper)
+		return
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if ok && stat.Uid != 0 {
+		log.Printf("Warning: socket chown helper %s is not owned by root", s.chownHelper)
+	}
 }
 
 // handleConnection handles a single client connection
