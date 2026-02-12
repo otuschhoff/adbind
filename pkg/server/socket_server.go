@@ -77,13 +77,17 @@ func (s *Server) Start() error {
 	if err != nil {
 		return fmt.Errorf("failed to create listener: %v", err)
 	}
+	if s.chownHelper != "" {
+		if err := s.runChownHelper(); err != nil {
+			listener.Close()
+			return fmt.Errorf("failed to run socket chown helper: %v", err)
+		}
+	}
 
 	// Set socket permissions
 	if err := os.Chmod(s.socketPath, 0666); err != nil {
-		if helperErr := s.runChownHelper(); helperErr != nil {
-			listener.Close()
-			return fmt.Errorf("failed to set socket permissions: %v", err)
-		}
+		listener.Close()
+		return fmt.Errorf("failed to set socket permissions: %v", err)
 	}
 
 	s.listener = listener

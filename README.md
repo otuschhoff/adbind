@@ -211,7 +211,7 @@ Requires=adbind.socket
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/adbind -config /etc/adbind/config.yaml
+ExecStart=/usr/local/bin/adbind -config /etc/adbind/config.yaml --socket-chown-helper /usr/libexec/adbind-socket-chown
 Restart=always
 RestartSec=5
 User=adbind
@@ -240,6 +240,25 @@ sudo chmod 4755 /usr/libexec/adbind-socket-chown
 Then set in config:
 ```yaml
 socket_chown_helper: /usr/libexec/adbind-socket-chown
+```
+
+**Example systemd service without socket activation (uses helper):**
+
+```ini
+[Unit]
+Description=adbind - Active Directory authentication service
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/adbind -config /etc/adbind/config.yaml --socket-chown-helper /usr/libexec/adbind-socket-chown
+Restart=always
+RestartSec=5
+User=adbind
+Group=adbind
+
+[Install]
+WantedBy=multi-user.target
 ```
 
 1. Copy binary to system location:
