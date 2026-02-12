@@ -14,18 +14,21 @@ import (
 // Handler implements the RequestHandler interface and processes winbindd commands.
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
-	adClient  *ldapclient.ADClient
-	domain    string
-	dnsDomain string
+	adClient        *ldapclient.ADClient
+	domain          string
+	dnsDomain       string
+	protocolVersion int
 }
 
 // NewHandler creates a new request handler with an Active Directory client.
 // The domain and dnsDomain parameters specify the NetBIOS and DNS domain names.
-func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string) *Handler {
+// The protocolVersion specifies which winbind protocol version to use (32-33).
+func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int) *Handler {
 	return &Handler{
-		adClient:  adClient,
-		domain:    domain,
-		dnsDomain: dnsDomain,
+		adClient:        adClient,
+		domain:          domain,
+		dnsDomain:       dnsDomain,
+		protocolVersion: protocolVersion,
 	}
 }
 
@@ -87,10 +90,13 @@ func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protoc
 	}
 
 	// Return interface version in data field
-	version := fmt.Sprintf("%d", protocol.WINBINDD_INTERFACE_VERSION)
-	protocol.SetString(resp.Data[:], version)
+	version := h.protocolVersion
+	if version == 0 {
+		version = protocol.WINBINDD_INTERFACE_VERSION
+	}
+	protocol.SetString(resp.Data[:], fmt.Sprintf("%d", version))
 
-	log.Printf("Interface version requested: %d", protocol.WINBINDD_INTERFACE_VERSION)
+	log.Printf("Interface version requested: %d", version)
 	return resp, nil
 }
 

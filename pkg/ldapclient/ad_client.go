@@ -56,7 +56,7 @@ type GroupInfo struct {
 // If Server is empty, attempts DNS SRV lookup for domain controllers.
 func NewADClient(config Config) (*ADClient, error) {
 	server := config.Server
-	
+
 	// Auto-discover DC via DNS SRV if server not specified
 	if server == "" {
 		if config.DNSDomain == "" {
@@ -399,7 +399,7 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 	if useTLS {
 		service = "_ldaps._tcp." + dnsDomain
 	}
-	
+
 	_, addrs, err := net.LookupSRV("", "", service)
 	if err != nil || len(addrs) == 0 {
 		// Fallback: try to connect directly to domain name
@@ -410,19 +410,19 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 		}
 		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
 	}
-	
+
 	// Use first available DC
 	dc := addrs[0]
 	port := "389"
 	if useTLS {
 		port = "636"
 	}
-	
+
 	// Check if SRV record specifies a port
 	if dc.Port != 0 {
 		port = fmt.Sprintf("%d", dc.Port)
 	}
-	
+
 	serverURL := fmt.Sprintf("ldap://%s:%s", strings.TrimSuffix(dc.Target, "."), port)
 	return serverURL, nil
 }

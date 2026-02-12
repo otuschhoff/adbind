@@ -11,8 +11,12 @@ import (
 // Winbindd command codes define the operations supported by the protocol.
 // These constants match the Samba winbindd protocol specification.
 const (
-	// WINBINDD_INTERFACE_VERSION is the protocol version number
+	// WINBINDD_INTERFACE_VERSION is the default protocol version number (Samba 4.17+)
 	WINBINDD_INTERFACE_VERSION = 33
+	// Supported protocol versions:
+	// Version 32: Samba 4.16.10-4.16.x
+	// Version 33: Samba 4.17+ (current)
+
 	// WINBINDD_GETPWNAM retrieves user information by username
 	WINBINDD_GETPWNAM = 1
 	// WINBINDD_GETPWUID retrieves user information by UID

@@ -16,3 +16,7 @@ ldap:
 
 # Socket path for winbindd protocol
 socket_path: /var/run/samba/winbindd/pipe
+
+# Protocol version (optional)
+# Supported: 32 (Samba 4.16.10+) or 33 (Samba 4.17+)
+protocol_version: 33

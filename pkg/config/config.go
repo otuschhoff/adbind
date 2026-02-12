@@ -13,18 +13,19 @@ import (
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
-	SocketPath string       `yaml:"socket_path"`
-	LDAP       LDAPConfig   `yaml:"ldap"`
-	Domain     DomainConfig `yaml:"domain"`
+	SocketPath      string       `yaml:"socket_path"`
+	ProtocolVersion int          `yaml:"protocol_version"` // Winbind protocol version (32-33, default 33)
+	LDAP            LDAPConfig   `yaml:"ldap"`
+	Domain          DomainConfig `yaml:"domain"`
 }
 
 // LDAPConfig holds LDAP server connection settings and credentials.
 // Server and BaseDN are optional and auto-discovered from domain if not provided.
 type LDAPConfig struct {
-	Server       string `yaml:"server"`        // Optional: auto-discovered via DNS SRV if not set
+	Server       string `yaml:"server"` // Optional: auto-discovered via DNS SRV if not set
 	BindDN       string `yaml:"bind_dn"`
 	BindPassword string `yaml:"bind_password"`
-	BaseDN       string `yaml:"base_dn"`      // Optional: auto-generated from dns_domain if not set
+	BaseDN       string `yaml:"base_dn"` // Optional: auto-generated from dns_domain if not set
 	UseTLS       bool   `yaml:"use_tls"`
 }
 
@@ -55,6 +56,11 @@ func LoadConfig(path string) (*Config, error) {
 		config.SocketPath = "/var/run/samba/winbindd/pipe"
 	}
 
+	// Set default protocol version (33 = Samba 4.17+)
+	if config.ProtocolVersion == 0 {
+		config.ProtocolVersion = 33
+	}
+
 	// Auto-generate domain name from DNS domain if not set
 	if config.Domain.Name == "" && config.Domain.DNSDomain != "" {
 		config.Domain.Name = strings.ToUpper(strings.Split(config.Domain.DNSDomain, ".")[0])
@@ -80,6 +86,10 @@ func (c *Config) Validate() error {
 	}
 	if c.LDAP.BindPassword == "" {
 		return fmt.Errorf("LDAP bind_password is required")
+	}
+	// Validate protocol version range (32-33 for Samba 4.16.10 to latest)
+	if c.ProtocolVersion < 32 || c.ProtocolVersion > 33 {
+		return fmt.Errorf("protocol_version must be between 32 and 33 (got %d)", c.ProtocolVersion)
 	}
 	return nil
 }

@@ -67,6 +67,10 @@ ldap:
 
 # Socket path (optional)
 socket_path: /var/run/samba/winbindd/pipe
+
+# Protocol version (optional)
+# Supported: 32 (Samba 4.16.10+) or 33 (Samba 4.17+)
+protocol_version: 33
 ```
 
 **Configuration Options:**
@@ -84,6 +88,7 @@ socket_path: /var/run/samba/winbindd/pipe
 **Optional (other):**
 - `socket_path` - Unix domain socket path (default: `/var/run/samba/winbindd/pipe`)
 - `ldap.use_tls` - Enable TLS/SSL for LDAP connection (default: false)
+- `protocol_version` - Winbind protocol version (32-33, default: 33)
 
 ### Running the Service
 

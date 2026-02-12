@@ -18,6 +18,7 @@ func TestLoadConfig(t *testing.T) {
 			name: "Valid complete config",
 			yamlContent: `
 socket_path: /var/run/test/pipe
+protocol_version: 32
 ldap:
   server: ldap://dc.example.com:389
   bind_dn: CN=svc_account,CN=Users,DC=example,DC=com
@@ -32,6 +33,9 @@ domain:
 			checkFunc: func(t *testing.T, c *Config) {
 				if c.SocketPath != "/var/run/test/pipe" {
 					t.Errorf("SocketPath = %q, want %q", c.SocketPath, "/var/run/test/pipe")
+				}
+				if c.ProtocolVersion != 32 {
+					t.Errorf("ProtocolVersion = %d, want %d", c.ProtocolVersion, 32)
 				}
 				if c.LDAP.Server != "ldap://dc.example.com:389" {
 					t.Errorf("LDAP.Server = %q, want %q", c.LDAP.Server, "ldap://dc.example.com:389")
@@ -67,6 +71,9 @@ domain:
 			checkFunc: func(t *testing.T, c *Config) {
 				if c.SocketPath != "/var/run/samba/winbindd/pipe" {
 					t.Errorf("SocketPath = %q, want default %q", c.SocketPath, "/var/run/samba/winbindd/pipe")
+				}
+				if c.ProtocolVersion != 33 {
+					t.Errorf("ProtocolVersion = %d, want default %d", c.ProtocolVersion, 33)
 				}
 				if !c.LDAP.UseTLS {
 					t.Error("LDAP.UseTLS = false, want true")
@@ -124,7 +131,8 @@ func TestValidate(t *testing.T) {
 		{
 			name: "Valid config",
 			config: &Config{
-				SocketPath: "/var/run/test/pipe",
+				SocketPath:      "/var/run/test/pipe",
+				ProtocolVersion: 32,
 				LDAP: LDAPConfig{
 					Server:       "ldap://dc.example.com",
 					BindDN:       "CN=svc,DC=example,DC=com",
@@ -175,6 +183,36 @@ func TestValidate(t *testing.T) {
 			},
 			wantErr: true,
 			errMsg:  "domain dns_domain is required",
+		},
+		{
+			name: "Protocol version too low",
+			config: &Config{
+				ProtocolVersion: 31,
+				LDAP: LDAPConfig{
+					BindDN:       "CN=svc,DC=example,DC=com",
+					BindPassword: "password",
+				},
+				Domain: DomainConfig{
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: true,
+			errMsg:  "protocol_version must be between 32 and 33 (got 31)",
+		},
+		{
+			name: "Protocol version too high",
+			config: &Config{
+				ProtocolVersion: 34,
+				LDAP: LDAPConfig{
+					BindDN:       "CN=svc,DC=example,DC=com",
+					BindPassword: "password",
+				},
+				Domain: DomainConfig{
+					DNSDomain: "example.com",
+				},
+			},
+			wantErr: true,
+			errMsg:  "protocol_version must be between 32 and 33 (got 34)",
 		},
 		{
 			name:    "Empty config",
@@ -231,12 +269,16 @@ domain:
 	if config.SocketPath != expectedSocketPath {
 		t.Errorf("Default SocketPath = %q, want %q", config.SocketPath, expectedSocketPath)
 	}
+	if config.ProtocolVersion != 33 {
+		t.Errorf("Default ProtocolVersion = %d, want %d", config.ProtocolVersion, 33)
+	}
 }
 
 // TestConfigStructureFields tests that all config fields are properly accessible
 func TestConfigStructureFields(t *testing.T) {
 	config := &Config{
-		SocketPath: "/test/path",
+		SocketPath:      "/test/path",
+		ProtocolVersion: 32,
 		LDAP: LDAPConfig{
 			Server:       "ldap://test",
 			BindDN:       "CN=test",
@@ -253,6 +295,9 @@ func TestConfigStructureFields(t *testing.T) {
 	// Verify all fields are accessible
 	if config.SocketPath != "/test/path" {
 		t.Error("SocketPath not accessible")
+	}
+	if config.ProtocolVersion != 32 {
+		t.Error("ProtocolVersion not accessible")
 	}
 	if config.LDAP.Server != "ldap://test" {
 		t.Error("LDAP.Server not accessible")

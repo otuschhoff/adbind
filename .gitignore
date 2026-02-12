@@ -43,3 +43,5 @@ Thumbs.db
 # Config with sensitive data
 config.yaml
 !config.yaml.example
+
+/test/samba-4.22.6
