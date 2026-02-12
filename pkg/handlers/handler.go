@@ -200,20 +200,15 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 
 // handleGetPwNam looks up user by name
 func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// For GETPWNAM, username is stored 34 bytes into the User field
+	// For GETPWNAM, username is stored at User[40:]
 	// Position 0-33: calling process name ("wbinfo")
-	// Position 34+: actual username to lookup ("user01")
-	username := protocol.ExtractString(req.User[34:])
-
-	// DEBUG: Show what we extracted
-	log.Printf("DEBUG GETPWNAM: User[0:34]: %q", string(req.User[0:34]))
-	log.Printf("DEBUG GETPWNAM: User[34:70]: %q", string(req.User[34:70]))
-	log.Printf("DEBUG GETPWNAM: extracted username: %q", username)
-
+	// Position 34-39: 6 bytes padding
+	// Position 40+: actual username to lookup ("user01")
+	username := protocol.ExtractString(req.User[40:])
+	
 	// Fallback: try Data field if username is empty
 	if username == "" {
 		username = protocol.ExtractString(req.Data[:])
-		log.Printf("DEBUG GETPWNAM: fallback to Data field: %q", username)
 	}
 
 	// Strip domain prefix if present (DOMAIN\user or user@domain)
@@ -325,9 +320,9 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetGrNam looks up group information by group name.
 // It queries Active Directory and returns group structure data.
 func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// For GETGRNAM, group name is stored 34 bytes into the User field
-	// (same structure as GETPWNAM - calling process at 0, target at 34)
-	groupname := protocol.ExtractString(req.User[34:])
+	// For GETGRNAM, group name is stored at User[40:]
+	// (same structure as GETPWNAM - calling process at 0-33, padding 34-39, target at 40+)
+	groupname := protocol.ExtractString(req.User[40:])
 	
 	// Fallback: try Data field if groupname is empty
 	if groupname == "" {
