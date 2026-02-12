@@ -35,6 +35,9 @@ type LDAPConfig struct {
 type KerberosConfig struct {
 	Keytab    string `yaml:"keytab"`    // Path to MIT krb5 keytab file
 	Principal string `yaml:"principal"` // Client principal name
+	// ServiceSPN overrides the default LDAP service principal name.
+	// Example: ldap/host.example.com@EXAMPLE.COM
+	ServiceSPN string `yaml:"service_spn,omitempty"`
 }
 
 // DomainConfig holds Active Directory domain identification settings.

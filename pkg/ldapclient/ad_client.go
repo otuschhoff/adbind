@@ -34,8 +34,9 @@ type Config struct {
 	Domain       string
 	DNSDomain    string
 	// Kerberos/GSSAPI authentication (optional, takes precedence over BindDN/BindPassword)
-	KerberosKeytab    string
-	KerberosPrincipal string
+	KerberosKeytab     string
+	KerberosPrincipal  string
+	KerberosServiceSPN string
 	// Debug flags
 	DebugKrb5   bool // Enable detailed Kerberos dialog and packet logging
 	DebugGSSAPI bool // Enable detailed LDAP SASL GSSAPI bind logging
@@ -536,8 +537,18 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	}
 	defer gssapiClient.Close()
 
-	// Build LDAP service principal name
-	spn := fmt.Sprintf("ldap/%s", serverHost)
+	if cfg.DebugGSSAPI {
+		gssapiClient.DebugLogger = gssapi.NewStandardDebugLogger(func(format string, args ...interface{}) {
+			log.Printf(format, args...)
+		})
+		log.Println("GSSAPI debug logger enabled")
+	}
+
+	// Build LDAP service principal name (allow override when using aliases)
+	spn := cfg.KerberosServiceSPN
+	if spn == "" {
+		spn = fmt.Sprintf("ldap/%s", serverHost)
+	}
 	log.Printf("Performing GSSAPI bind to %s with principal %s", spn, cfg.KerberosPrincipal)
 
 	// Enable LDAP debug logging if requested

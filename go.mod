@@ -25,4 +25,4 @@ require (
 	golang.org/x/net v0.47.0 // indirect
 )
 
-replace github.com/go-ldap/ldap/v3 => github.com/otuschhoff/ldap/v3 v3.0.0-20260212000640-570560be831a
+replace github.com/go-ldap/ldap/v3 => github.com/otuschhoff/ldap/v3 v3.0.0-20260212160752-da11848e4f0d

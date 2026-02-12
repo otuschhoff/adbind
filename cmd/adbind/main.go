@@ -21,6 +21,7 @@ func main() {
 	showVersion := flag.Bool("version", false, "Show version information")
 	debugKrb5 := flag.Bool("debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
 	debugGSSAPI := flag.Bool("debug-gssapi-auth", false, "Enable detailed LDAP SASL GSSAPI bind logging")
+	gssapiSPN := flag.String("gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
 	flag.Parse()
 
 	if *showVersion {
@@ -59,9 +60,16 @@ func main() {
 
 	// Add Kerberos config if present
 	if cfg.Kerberos != nil {
+		if *gssapiSPN != "" {
+			cfg.Kerberos.ServiceSPN = *gssapiSPN
+		}
 		ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab
 		ldapConfig.KerberosPrincipal = cfg.Kerberos.Principal
+		ldapConfig.KerberosServiceSPN = cfg.Kerberos.ServiceSPN
 		log.Printf("Using Kerberos authentication with principal: %s", cfg.Kerberos.Principal)
+		if cfg.Kerberos.ServiceSPN != "" {
+			log.Printf("Using GSSAPI service SPN override: %s", cfg.Kerberos.ServiceSPN)
+		}
 	}
 
 	adClient, err := ldapclient.NewADClient(ldapConfig)

@@ -87,6 +87,7 @@ protocol_version: 33
 - Kerberos/GSSAPI:
   - `kerberos.keytab` - Path to MIT krb5 keytab file
   - `kerberos.principal` - Client principal name (e.g., `host/server.example.com@EXAMPLE.COM`)
+  - `kerberos.service_spn` - Optional override for LDAP service SPN (e.g., `ldap/dc.example.com@EXAMPLE.COM`)
 
 **Optional (auto-discovered):**
 - `domain.name` - NetBIOS domain name (defaults to uppercase first part of dns_domain)

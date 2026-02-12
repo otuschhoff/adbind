@@ -19,6 +19,7 @@ ldap:
 # kerberos:
 #   keytab: /etc/adbind/adbind.keytab      # Path to MIT krb5 keytab file
 #   principal: host/server.example.com@EXAMPLE.COM  # Client principal name
+#   service_spn: ldap/server.example.com@EXAMPLE.COM  # Optional: override LDAP service SPN
 # Note: KDCs are auto-discovered via DNS SRV (_kerberos._tcp.dc._msdcs.example.com)
 
 # Socket path for winbindd protocol
