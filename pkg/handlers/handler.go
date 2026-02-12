@@ -45,7 +45,7 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	case protocol.WINBINDD_INTERFACE_VERSION_OP:
 		return h.handleInterfaceVersion(req)
-		
+
 	case protocol.WINBINDD_INTERFACE_VERSION_QUERY:
 		return h.handleInterfaceVersion(req)
 

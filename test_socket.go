@@ -1,10 +1,11 @@
+//go:build ignore
 // +build ignore
 
 package main
 
 import (
 	"log"
-	
+
 	"github.com/quark/adbind/pkg/protocol"
 	"github.com/quark/adbind/pkg/server"
 )
@@ -14,7 +15,7 @@ type mockHandler struct{}
 
 func (m *mockHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	log.Printf("Mock handler: cmd=%d", req.Cmd)
-	
+
 	// Handle command 0 (ping) and command 32 (interface version query)
 	if req.Cmd == 0 {
 		// WINBINDD_NULL / ping - return protocol version
@@ -39,7 +40,7 @@ func (m *mockHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Wi
 		copy(resp.Data[:], versionStr)
 		return resp, nil
 	}
-	
+
 	// Default response for other commands
 	log.Printf("Unknown command %d, returning default", req.Cmd)
 	resp := &protocol.WinbinddResponse{
@@ -53,7 +54,7 @@ func (m *mockHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Wi
 
 func main() {
 	log.Println("Testing socket creation...")
-	
+
 	// Create a minimal server
 	srv, err := server.NewServer(
 		"/var/run/samba/winbindd/pipe",
@@ -62,10 +63,10 @@ func main() {
 	if err != nil {
 		log.Fatalf("Failed to create server: %v", err)
 	}
-	
+
 	srv.SetDebugSocketSetup(true)
 	srv.SetDebugSocketRequests(true)
-	
+
 	// Start server (blocks)
 	log.Println("Starting server...")
 	if err := srv.Start(); err != nil {

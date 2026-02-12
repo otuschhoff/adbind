@@ -14,12 +14,12 @@ import (
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
-	SocketPath        string          `yaml:"socket_path"`
+	SocketPath string `yaml:"socket_path"`
 
-	ProtocolVersion   int             `yaml:"protocol_version"` // Winbind protocol version (32-33, default 33)
-	LDAP              LDAPConfig      `yaml:"ldap"`
-	Domain            DomainConfig    `yaml:"domain"`
-	Kerberos          *KerberosConfig `yaml:"kerberos,omitempty"` // Optional: use GSSAPI authentication
+	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (32-33, default 33)
+	LDAP            LDAPConfig      `yaml:"ldap"`
+	Domain          DomainConfig    `yaml:"domain"`
+	Kerberos        *KerberosConfig `yaml:"kerberos,omitempty"` // Optional: use GSSAPI authentication
 }
 
 // LDAPConfig holds LDAP server connection settings and credentials.
