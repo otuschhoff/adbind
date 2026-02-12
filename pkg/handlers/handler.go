@@ -385,18 +385,15 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetGrGid looks up group information by POSIX GID.
 // It queries Active Directory and returns group structure data.
 func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// For GETGRGID, GID is stored as string at Group[40:] (like GETPWNAM pattern)
-	// Position 0-33: calling process name ("wbinfo")
-	// Position 34-39: 6 bytes padding
-	// Position 40+: actual GID as string ("5000")
-	gidStr := protocol.ExtractString(req.Group[40:])
-	
-	// Fallback: try req.GID field if string is empty
-	var gid uint32
-	if gidStr != "" {
-		fmt.Sscanf(gidStr, "%d", &gid)
-	} else {
-		gid = req.GID
+	// GETGRGID requests store the binary GID at User[40:44].
+	gid := binary.LittleEndian.Uint32(req.User[40:44])
+	if gid == 0 {
+		gidStr := protocol.ExtractString(req.Group[40:])
+		if gidStr != "" {
+			fmt.Sscanf(gidStr, "%d", &gid)
+		} else {
+			gid = req.GID
+		}
 	}
 	
 	if gid == 0 {
