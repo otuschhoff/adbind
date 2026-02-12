@@ -200,13 +200,20 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 
 // handleGetPwNam looks up user by name
 func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// For GETPWNAM, username appears at offset 314 from request start (34 bytes into User field)
-	// This is because Samba uses sub-fields within the 256-byte User field
-	username := req.GetFstringAt(314, 256)
-	
+	// For GETPWNAM, username is stored 34 bytes into the User field
+	// Position 0-33: calling process name ("wbinfo")
+	// Position 34+: actual username to lookup ("user01")
+	username := protocol.ExtractString(req.User[34:])
+
+	// DEBUG: Show what we extracted
+	log.Printf("DEBUG GETPWNAM: User[0:34]: %q", string(req.User[0:34]))
+	log.Printf("DEBUG GETPWNAM: User[34:70]: %q", string(req.User[34:70]))
+	log.Printf("DEBUG GETPWNAM: extracted username: %q", username)
+
 	// Fallback: try Data field if username is empty
 	if username == "" {
 		username = protocol.ExtractString(req.Data[:])
+		log.Printf("DEBUG GETPWNAM: fallback to Data field: %q", username)
 	}
 
 	// Strip domain prefix if present (DOMAIN\user or user@domain)
@@ -318,9 +325,9 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetGrNam looks up group information by group name.
 // It queries Active Directory and returns group structure data.
 func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// For GETGRNAM, group name appears at offset 314 (34 bytes into User field)
-	// This matches the same structure as GETPWNAM
-	groupname := req.GetFstringAt(314, 256)
+	// For GETGRNAM, group name is stored 34 bytes into the User field
+	// (same structure as GETPWNAM - calling process at 0, target at 34)
+	groupname := protocol.ExtractString(req.User[34:])
 	
 	// Fallback: try Data field if groupname is empty
 	if groupname == "" {
@@ -504,6 +511,7 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 
 	return resp, nil
 }
+
 // handleGetGroups returns the list of groups a user belongs to.
 // Returns the groups as an array of GIDs in the extra data.
 func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
@@ -584,7 +592,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 	// Build SID list: user SID + group SIDs
 	var sidList strings.Builder
 	sidList.WriteString(userInfo.SID)
-	
+
 	for _, gid := range gids {
 		groupSid, err := h.adClient.GIDToSID(gid)
 		if err == nil {
