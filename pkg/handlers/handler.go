@@ -3,6 +3,8 @@
 package handlers
 
 import (
+	"bytes"
+	"encoding/binary"
 	"fmt"
 	"log"
 	"strings"
@@ -245,14 +247,20 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		Result: protocol.WINBINDD_OK,
 	}
 
-	// For GETPWNAM, only string fields go in Data - UID/GID are looked up separately
-	// Layout: name(0-255), passwd(256-511), gecos(512-767), dir(768-1023), shell(1024-1279)
-	copy(resp.Data[:256], passwd.PWName[:])
-	copy(resp.Data[256:512], passwd.PWPasswd[:])
-	copy(resp.Data[512:768], passwd.PWGecos[:])
-	copy(resp.Data[768:1024], passwd.PWDir[:])
-	copy(resp.Data[1024:1280], passwd.PWShell[:])
-
+	// Use binary.Write to properly serialize the Winpasswd struct
+	buf := new(bytes.Buffer)
+	if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+	}
+	
+	serialized := buf.Bytes()
+	log.Printf("DEBUG: Serialized passwd is %d bytes", len(serialized))
+	log.Printf("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", passwd.PWUID, serialized[512:516])
+	log.Printf("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", passwd.PWGID, serialized[516:520])
+	
+	// Copy serialized data to response
+	copy(resp.Data[:], serialized)
+	
 	log.Printf("User found: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
@@ -288,13 +296,25 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		Result: protocol.WINBINDD_OK,
 	}
 
-	// For GETPWUID, only string fields go in Data - UID/GID are looked up separately
-	// Layout: name(0-255), passwd(256-511), gecos(512-767), dir(768-1023), shell(1024-1279)
+	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
 	copy(resp.Data[:256], passwd.PWName[:])
-	copy(resp.Data[256:512], passwd.PWPasswd[:])
-	copy(resp.Data[512:768], passwd.PWGecos[:])
-	copy(resp.Data[768:1024], passwd.PWDir[:])
-	copy(resp.Data[1024:1280], passwd.PWShell[:])
+	
+	// UID and GID come right after the name
+	resp.Data[256] = byte(passwd.PWUID)
+	resp.Data[257] = byte(passwd.PWUID >> 8)
+	resp.Data[258] = byte(passwd.PWUID >> 16)
+	resp.Data[259] = byte(passwd.PWUID >> 24)
+	
+	resp.Data[260] = byte(passwd.PWGID)
+	resp.Data[261] = byte(passwd.PWGID >> 8)
+	resp.Data[262] = byte(passwd.PWGID >> 16)
+	resp.Data[263] = byte(passwd.PWGID >> 24)
+	
+	// Then passwd and remaining fields
+	copy(resp.Data[264:520], passwd.PWPasswd[:])
+	copy(resp.Data[520:776], passwd.PWGecos[:])
+	copy(resp.Data[776:1032], passwd.PWDir[:])
+	copy(resp.Data[1032:1288], passwd.PWShell[:])
 
 	log.Printf("User found by UID: %s (UID: %d)", userInfo.Username, uid)
 
@@ -890,13 +910,25 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		Result: protocol.WINBINDD_OK,
 	}
 
-	// For GETPWSID, only string fields go in Data - UID/GID are looked up separately
-	// Layout: name(0-255), passwd(256-511), gecos(512-767), dir(768-1023), shell(1024-1279)
+	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
 	copy(resp.Data[:256], passwd.PWName[:])
-	copy(resp.Data[256:512], passwd.PWPasswd[:])
-	copy(resp.Data[512:768], passwd.PWGecos[:])
-	copy(resp.Data[768:1024], passwd.PWDir[:])
-	copy(resp.Data[1024:1280], passwd.PWShell[:])
+	
+	// UID and GID come right after the name
+	resp.Data[256] = byte(passwd.PWUID)
+	resp.Data[257] = byte(passwd.PWUID >> 8)
+	resp.Data[258] = byte(passwd.PWUID >> 16)
+	resp.Data[259] = byte(passwd.PWUID >> 24)
+	
+	resp.Data[260] = byte(passwd.PWGID)
+	resp.Data[261] = byte(passwd.PWGID >> 8)
+	resp.Data[262] = byte(passwd.PWGID >> 16)
+	resp.Data[263] = byte(passwd.PWGID >> 24)
+	
+	// Then passwd and remaining fields
+	copy(resp.Data[264:520], passwd.PWPasswd[:])
+	copy(resp.Data[520:776], passwd.PWGecos[:])
+	copy(resp.Data[776:1032], passwd.PWDir[:])
+	copy(resp.Data[1032:1288], passwd.PWShell[:])
 
 	log.Printf("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 

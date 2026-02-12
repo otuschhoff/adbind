@@ -289,10 +289,12 @@ func (s *Server) ensureSocketDir(dir string) error {
 func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
 
+	responseCounter := 0
 	for {
+		responseCounter++
 		// Read request length first (4 bytes)
 		if s.debugReq {
-			log.Printf("Waiting for next request...")
+			log.Printf("Waiting for next request... (connection request #%d)", responseCounter)
 		}
 		lengthBuf := make([]byte, 4)
 		_, err := io.ReadFull(conn, lengthBuf)
@@ -348,13 +350,17 @@ func (s *Server) handleConnection(conn net.Conn) {
 		}
 
 		// Send response
+		log.Printf("DEBUG: Response #%d - Before Serialize(), resp.Result=%d", responseCounter, resp.Result)
+		log.Printf("DEBUG: Response #%d - Before Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
 		respData, err := resp.Serialize()
 		if err != nil {
 			log.Printf("Error serializing response: %v", err)
 			return
 		}
+		log.Printf("DEBUG: Response #%d - After Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
+		log.Printf("DEBUG: Response #%d - After Serialize(), respData[272-279]=%v", responseCounter, respData[272:280])
 		if s.debugReq {
-			log.Printf("Socket response: %s", responseSummary(resp, respData))
+			log.Printf("Response #%d: %s", responseCounter, responseSummary(resp, respData))
 		}
 
 		written := 0
@@ -365,6 +371,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 				return
 			}
 			written += n
+			log.Printf("DEBUG: Wrote %d bytes, total %d/%d", n, written, len(respData))
 		}
 
 		// Continue serving more requests on this connection
