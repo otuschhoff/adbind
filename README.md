@@ -384,7 +384,7 @@ adbind/
 - **Pure Go**: Built with `CGO_ENABLED=0` for static binaries without C dependencies
 - **Concurrency**: Each Unix socket connection handled in separate goroutine
 - **Protocol**: Binary protocol compatible with Samba's winbindd
-- **LDAP Library**: Uses `github.com/go-ldap/ldap/v3` for AD queries
+- **LDAP Library**: Uses `github.com/go-ldap/ldap/v3` (replaced with `github.com/otuschhoff/ldap/v3` for enhanced GSSAPI support) for AD queries
 - **UID/GID Mapping**: Generates from AD RID when POSIX attributes unavailable
 
 ### Limitations
