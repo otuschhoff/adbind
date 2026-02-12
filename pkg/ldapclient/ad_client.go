@@ -423,6 +423,327 @@ func (c *ADClient) ridToGID(sidBytes string) uint32 {
 	return 10000
 }
 
+// GetUserGroups returns all groups that a user is a member of.
+// It queries the memberOf attribute and returns GIDs.
+func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
+	filter := fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username))
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"memberOf"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("group search failed: %v", err)
+	}
+
+	if len(result.Entries) == 0 {
+		return nil, fmt.Errorf("user not found: %s", username)
+	}
+
+	memberOfDNs := result.Entries[0].GetAttributeValues("memberOf")
+	if len(memberOfDNs) == 0 {
+		// User is not a member of any groups
+		return []uint32{}, nil
+	}
+
+	var gids []uint32
+	for _, groupDN := range memberOfDNs {
+		// Look up each group to get its GID
+		groupFilter := fmt.Sprintf("(distinguishedName=%s)", ldap.EscapeFilter(groupDN))
+		groupSearchRequest := ldap.NewSearchRequest(
+			c.baseDN,
+			ldap.ScopeWholeSubtree,
+			ldap.NeverDerefAliases,
+			0,
+			0,
+			false,
+			groupFilter,
+			[]string{"gidNumber", "objectSid"},
+			nil,
+		)
+
+		groupResult, err := c.conn.Search(groupSearchRequest)
+		if err != nil {
+			continue
+		}
+
+		if len(groupResult.Entries) > 0 {
+			entry := groupResult.Entries[0]
+			if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
+				var gid uint32
+				fmt.Sscanf(gidStr, "%d", &gid)
+				gids = append(gids, gid)
+			} else {
+				// Fall back to converting SID to GID
+				gid := c.ridToGID(entry.GetAttributeValue("objectSid"))
+				gids = append(gids, gid)
+			}
+		}
+	}
+
+	return gids, nil
+}
+
+// GetUserBySID looks up user information by Windows SID.
+func (c *ADClient) GetUserBySID(sid string) (*UserInfo, error) {
+	filter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid))
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory", "loginShell", "objectSid", "cn", "displayName"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("user SID search failed: %v", err)
+	}
+
+	if len(result.Entries) == 0 {
+		return nil, fmt.Errorf("user not found with SID: %s", sid)
+	}
+
+	return c.entryToUserInfo(result.Entries[0]), nil
+}
+
+// LookupSID converts a Windows SID string to a name.
+// Returns the account name and type (1=user, 2=group).
+func (c *ADClient) LookupSID(sid string) (name string, accountType int, err error) {
+	// Try user first
+	filter := fmt.Sprintf("(objectSid=%s)", ldap.EscapeFilter(sid))
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"sAMAccountName", "objectClass"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return "", 0, fmt.Errorf("SID lookup failed: %v", err)
+	}
+
+	if len(result.Entries) == 0 {
+		return "", 0, fmt.Errorf("SID not found: %s", sid)
+	}
+
+	entry := result.Entries[0]
+	name = entry.GetAttributeValue("sAMAccountName")
+	
+	// Determine type based on objectClass
+	objectClasses := entry.GetAttributeValues("objectClass")
+	accountType = 0
+	for _, class := range objectClasses {
+		if class == "user" {
+			accountType = 1
+			break
+		} else if class == "group" {
+			accountType = 2
+			break
+		}
+	}
+
+	return name, accountType, nil
+}
+
+// LookupName converts an account name to a Windows SID string.
+// Searches for both users and groups.
+func (c *ADClient) LookupName(name string) (sid string, accountType int, err error) {
+	filter := fmt.Sprintf("(sAMAccountName=%s)", ldap.EscapeFilter(name))
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"objectSid", "objectClass"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return "", 0, fmt.Errorf("name lookup failed: %v", err)
+	}
+
+	if len(result.Entries) == 0 {
+		return "", 0, fmt.Errorf("name not found: %s", name)
+	}
+
+	entry := result.Entries[0]
+	sid = c.extractSID(entry.GetAttributeValue("objectSid"))
+	
+	// Determine type based on objectClass
+	objectClasses := entry.GetAttributeValues("objectClass")
+	accountType = 0
+	for _, class := range objectClasses {
+		if class == "user" {
+			accountType = 1
+			break
+		} else if class == "group" {
+			accountType = 2
+			break
+		}
+	}
+
+	return sid, accountType, nil
+}
+
+// SIDToUID converts a Windows SID to a Unix UID.
+// This looks up the user's uidNumber attribute or derives it from the SID RID.
+func (c *ADClient) SIDToUID(sid string) (uint32, error) {
+	filter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid))
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"uidNumber", "objectSid"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return 0, fmt.Errorf("SID to UID conversion failed: %v", err)
+	}
+
+	if len(result.Entries) == 0 {
+		return 0, fmt.Errorf("user SID not found: %s", sid)
+	}
+
+	entry := result.Entries[0]
+	if uidStr := entry.GetAttributeValue("uidNumber"); uidStr != "" {
+		var uid uint32
+		fmt.Sscanf(uidStr, "%d", &uid)
+		return uid, nil
+	}
+
+	// Fall back to RID-based conversion
+	return c.ridToUID(entry.GetAttributeValue("objectSid")), nil
+}
+
+// SIDToGID converts a Windows SID to a Unix GID.
+// This looks up the group's gidNumber attribute or derives it from the SID RID.
+func (c *ADClient) SIDToGID(sid string) (uint32, error) {
+	filter := fmt.Sprintf("(&(objectClass=group)(objectSid=%s))", ldap.EscapeFilter(sid))
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"gidNumber", "objectSid"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return 0, fmt.Errorf("SID to GID conversion failed: %v", err)
+	}
+
+	if len(result.Entries) == 0 {
+		return 0, fmt.Errorf("group SID not found: %s", sid)
+	}
+
+	entry := result.Entries[0]
+	if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
+		var gid uint32
+		fmt.Sscanf(gidStr, "%d", &gid)
+		return gid, nil
+	}
+
+	// Fall back to RID-based conversion
+	return c.ridToGID(entry.GetAttributeValue("objectSid")), nil
+}
+
+// UIDToSID converts a Unix UID to a Windows SID.
+// This looks up the user by uidNumber and returns their objectSid.
+func (c *ADClient) UIDToSID(uid uint32) (string, error) {
+	filter := fmt.Sprintf("(&(objectClass=user)(uidNumber=%d))", uid)
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"objectSid"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return "", fmt.Errorf("UID to SID conversion failed: %v", err)
+	}
+
+	if len(result.Entries) == 0 {
+		return "", fmt.Errorf("user with UID %d not found", uid)
+	}
+
+	return c.extractSID(result.Entries[0].GetAttributeValue("objectSid")), nil
+}
+
+// GIDToSID converts a Unix GID to a Windows SID.
+// This looks up the group by gidNumber and returns their objectSid.
+func (c *ADClient) GIDToSID(gid uint32) (string, error) {
+	filter := fmt.Sprintf("(&(objectClass=group)(gidNumber=%d))", gid)
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"objectSid"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return "", fmt.Errorf("GID to SID conversion failed: %v", err)
+	}
+
+	if len(result.Entries) == 0 {
+		return "", fmt.Errorf("group with GID %d not found", gid)
+	}
+
+	return c.extractSID(result.Entries[0].GetAttributeValue("objectSid")), nil
+}
+
+// ListTrustedDomains returns a list of trusted domains.
+// For now, this is a stub that returns an empty list.
+func (c *ADClient) ListTrustedDomains() ([]string, error) {
+	// In a full implementation, this would query the trustedDomain objects
+	// For now, return empty list
+	return []string{}, nil
+}
+
 // discoverDC attempts to discover a domain controller via DNS SRV records.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 func discoverDC(dnsDomain string, useTLS bool) (string, error) {

@@ -82,6 +82,51 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	case protocol.WINBINDD_LIST_GROUPS:
 		return h.handleListGroups(req)
 
+	case protocol.WINBINDD_GETGROUPS:
+		return h.handleGetGroups(req)
+
+	case protocol.WINBINDD_GETUSERSIDS:
+		return h.handleGetUserSids(req)
+
+	case protocol.WINBINDD_LOOKUPSID:
+		return h.handleLookupSid(req)
+
+	case protocol.WINBINDD_LOOKUPNAME:
+		return h.handleLookupName(req)
+
+	case protocol.WINBINDD_SID_TO_UID:
+		return h.handleSidToUid(req)
+
+	case protocol.WINBINDD_SID_TO_GID:
+		return h.handleSidToGid(req)
+
+	case protocol.WINBINDD_UID_TO_SID:
+		return h.handleUidToSid(req)
+
+	case protocol.WINBINDD_GID_TO_SID:
+		return h.handleGidToSid(req)
+
+	case protocol.WINBINDD_ALLOCATE_UID:
+		return h.handleAllocateUid(req)
+
+	case protocol.WINBINDD_ALLOCATE_GID:
+		return h.handleAllocateGid(req)
+
+	case protocol.WINBINDD_CHECK_MACHACC:
+		return h.handleCheckMachineAccount(req)
+
+	case protocol.WINBINDD_GETGRENT:
+		return h.handleGetGrEnt(req)
+
+	case protocol.WINBINDD_GETPWENT:
+		return h.handleGetPwEnt(req)
+
+	case protocol.WINBINDD_LIST_TRUSTDOM:
+		return h.handleListTrustDom(req)
+
+	case protocol.WINBINDD_GETPWSID:
+		return h.handleGetPwSid(req)
+
 	default:
 		log.Printf("Unhandled command: %d", req.Cmd)
 		resp.Result = protocol.WINBINDD_ERROR
@@ -442,6 +487,424 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	log.Printf("Listed %d groups", len(groups))
+
+	return resp, nil
+}
+// handleGetGroups returns the list of groups a user belongs to.
+// Returns the groups as an array of GIDs in the extra data.
+func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	username := protocol.ExtractString(req.User[:])
+
+	// Strip domain prefix if present
+	if idx := strings.Index(username, "\\"); idx != -1 {
+		username = username[idx+1:]
+	} else if idx := strings.Index(username, "@"); idx != -1 {
+		username = username[:idx]
+	}
+
+	log.Printf("Getting groups for user: %s", username)
+
+	gids, err := h.adClient.GetUserGroups(username)
+	if err != nil {
+		log.Printf("Failed to get groups for %s: %v", username, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Pack GIDs into extra data as uint32 array
+	extraData := make([]byte, len(gids)*4)
+	for i, gid := range gids {
+		offset := i * 4
+		extraData[offset] = byte(gid)
+		extraData[offset+1] = byte(gid >> 8)
+		extraData[offset+2] = byte(gid >> 16)
+		extraData[offset+3] = byte(gid >> 24)
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:    protocol.WINBINDD_OK,
+		ExtraData: extraData,
+	}
+
+	// Store count in data field
+	protocol.SetString(resp.Data[:], fmt.Sprintf("%d", len(gids)))
+
+	log.Printf("Found %d groups for user %s", len(gids), username)
+
+	return resp, nil
+}
+
+// handleGetUserSids returns the SIDs for a user (user SID + group SIDs).
+// This is similar to handleGetGroups but returns SIDs instead of GIDs.
+func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	username := protocol.ExtractString(req.User[:])
+
+	// Strip domain prefix if present
+	if idx := strings.Index(username, "\\"); idx != -1 {
+		username = username[idx+1:]
+	} else if idx := strings.Index(username, "@"); idx != -1 {
+		username = username[:idx]
+	}
+
+	log.Printf("Getting SIDs for user: %s", username)
+
+	// Get user info to get user SID
+	userInfo, err := h.adClient.GetUserByName(username)
+	if err != nil {
+		log.Printf("Failed to get user info for %s: %v", username, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Get user's groups
+	gids, err := h.adClient.GetUserGroups(username)
+	if err != nil {
+		log.Printf("Failed to get groups for %s: %v", username, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Build SID list: user SID + group SIDs
+	var sidList strings.Builder
+	sidList.WriteString(userInfo.SID)
+	
+	for _, gid := range gids {
+		groupSid, err := h.adClient.GIDToSID(gid)
+		if err == nil {
+			sidList.WriteString("\n")
+			sidList.WriteString(groupSid)
+		}
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:    protocol.WINBINDD_OK,
+		ExtraData: []byte(sidList.String()),
+	}
+
+	log.Printf("Found %d SIDs for user %s", 1+len(gids), username)
+
+	return resp, nil
+}
+
+// handleLookupSid converts a Windows SID to an account name.
+func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	sid := protocol.ExtractString(req.Data[:])
+
+	log.Printf("Looking up SID: %s", sid)
+
+	name, accountType, err := h.adClient.LookupSID(sid)
+	if err != nil {
+		log.Printf("SID lookup failed for %s: %v", sid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Format: DOMAIN\name
+	fullName := fmt.Sprintf("%s\\%s", h.domain, name)
+	protocol.SetString(resp.Data[:], fullName)
+
+	// Store account type in extra field (1=user, 2=group)
+	resp.Data[256] = byte(accountType)
+
+	log.Printf("SID %s resolved to %s (type %d)", sid, fullName, accountType)
+
+	return resp, nil
+}
+
+// handleLookupName converts an account name to a Windows SID.
+func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	// Name can be in Domain or User field depending on request type
+	name := protocol.ExtractString(req.User[:])
+	if name == "" {
+		name = protocol.ExtractString(req.Data[:])
+	}
+
+	// Strip domain prefix if present
+	if idx := strings.Index(name, "\\"); idx != -1 {
+		name = name[idx+1:]
+	} else if idx := strings.Index(name, "@"); idx != -1 {
+		name = name[:idx]
+	}
+
+	log.Printf("Looking up name: %s", name)
+
+	sid, accountType, err := h.adClient.LookupName(name)
+	if err != nil {
+		log.Printf("Name lookup failed for %s: %v", name, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	protocol.SetString(resp.Data[:], sid)
+	resp.Data[256] = byte(accountType)
+
+	log.Printf("Name %s resolved to SID %s (type %d)", name, sid, accountType)
+
+	return resp, nil
+}
+
+// handleSidToUid converts a Windows SID to a Unix UID.
+func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	sid := protocol.ExtractString(req.Data[:])
+
+	log.Printf("Converting SID to UID: %s", sid)
+
+	uid, err := h.adClient.SIDToUID(sid)
+	if err != nil {
+		log.Printf("SID to UID conversion failed for %s: %v", sid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Store UID in data field as uint32
+	resp.Data[0] = byte(uid)
+	resp.Data[1] = byte(uid >> 8)
+	resp.Data[2] = byte(uid >> 16)
+	resp.Data[3] = byte(uid >> 24)
+
+	log.Printf("SID %s converted to UID %d", sid, uid)
+
+	return resp, nil
+}
+
+// handleSidToGid converts a Windows SID to a Unix GID.
+func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	sid := protocol.ExtractString(req.Data[:])
+
+	log.Printf("Converting SID to GID: %s", sid)
+
+	gid, err := h.adClient.SIDToGID(sid)
+	if err != nil {
+		log.Printf("SID to GID conversion failed for %s: %v", sid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Store GID in data field as uint32
+	resp.Data[0] = byte(gid)
+	resp.Data[1] = byte(gid >> 8)
+	resp.Data[2] = byte(gid >> 16)
+	resp.Data[3] = byte(gid >> 24)
+
+	log.Printf("SID %s converted to GID %d", sid, gid)
+
+	return resp, nil
+}
+
+// handleUidToSid converts a Unix UID to a Windows SID.
+func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	uid := req.UID
+
+	log.Printf("Converting UID to SID: %d", uid)
+
+	sid, err := h.adClient.UIDToSID(uid)
+	if err != nil {
+		log.Printf("UID to SID conversion failed for %d: %v", uid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	protocol.SetString(resp.Data[:], sid)
+
+	log.Printf("UID %d converted to SID %s", uid, sid)
+
+	return resp, nil
+}
+
+// handleGidToSid converts a Unix GID to a Windows SID.
+func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	gid := req.GID
+
+	log.Printf("Converting GID to SID: %d", gid)
+
+	sid, err := h.adClient.GIDToSID(gid)
+	if err != nil {
+		log.Printf("GID to SID conversion failed for %d: %v", gid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	protocol.SetString(resp.Data[:], sid)
+
+	log.Printf("GID %d converted to SID %s", gid, sid)
+
+	return resp, nil
+}
+
+// handleAllocateUid allocates a new UID from the ID pool.
+// This is typically used when creating new users dynamically.
+// For now, we return an error as dynamic UID allocation is not supported.
+func (h *Handler) handleAllocateUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("UID allocation requested (not supported)")
+
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_ERROR,
+	}, fmt.Errorf("dynamic UID allocation not supported")
+}
+
+// handleAllocateGid allocates a new GID from the ID pool.
+// This is typically used when creating new groups dynamically.
+// For now, we return an error as dynamic GID allocation is not supported.
+func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("GID allocation requested (not supported)")
+
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_ERROR,
+	}, fmt.Errorf("dynamic GID allocation not supported")
+}
+
+// handleCheckMachineAccount verifies if the machine account is valid.
+// This is used to check domain membership and trust relationships.
+// For now, we always return success as this is typically a domain controller check.
+func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("Machine account check requested")
+
+	// In a full implementation, this would verify the machine account credentials
+	// For now, return success
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}, nil
+}
+
+// handleGetGrEnt returns the next group entry for enumeration.
+// This is used by getgrent() to iterate through all groups.
+// For simplicity, we return an error to indicate enumeration is not supported via this method.
+func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("Group enumeration requested (use LIST_GROUPS instead)")
+
+	// Enumeration via GETGRENT is complex (requires maintaining state)
+	// Clients should use LIST_GROUPS for getting all groups
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_ERROR,
+	}, fmt.Errorf("group enumeration not supported, use LIST_GROUPS")
+}
+
+// handleGetPwEnt returns the next passwd entry for enumeration.
+// This is used by getpwent() to iterate through all users.
+// For simplicity, we return an error to indicate enumeration is not supported via this method.
+func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("User enumeration requested (use LIST_USERS instead)")
+
+	// Enumeration via GETPWENT is complex (requires maintaining state)
+	// Clients should use LIST_USERS for getting all users
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_ERROR,
+	}, fmt.Errorf("user enumeration not supported, use LIST_USERS")
+}
+
+// handleListTrustDom returns a list of trusted domains.
+// This is used to discover domain trusts and forest relationships.
+func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("Listing trusted domains")
+
+	domains, err := h.adClient.ListTrustedDomains()
+	if err != nil {
+		log.Printf("Failed to list trusted domains: %v", err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Build newline-separated list of domain names
+	var domainList strings.Builder
+	for i, domain := range domains {
+		if i > 0 {
+			domainList.WriteString("\n")
+		}
+		domainList.WriteString(domain)
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:    protocol.WINBINDD_OK,
+		ExtraData: []byte(domainList.String()),
+	}
+
+	log.Printf("Listed %d trusted domains", len(domains))
+
+	return resp, nil
+}
+
+// handleGetPwSid looks up user information by Windows SID.
+// This is similar to handleGetPwNam but uses SID instead of name.
+func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	sid := protocol.ExtractString(req.Data[:])
+
+	log.Printf("Looking up user by SID: %s", sid)
+
+	userInfo, err := h.adClient.GetUserBySID(sid)
+	if err != nil {
+		log.Printf("User lookup by SID failed for %s: %v", sid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Build passwd structure
+	passwd := protocol.Winpasswd{
+		PWUID: userInfo.UID,
+		PWGID: userInfo.GID,
+	}
+
+	protocol.SetString(passwd.PWName[:], userInfo.Username)
+	protocol.SetString(passwd.PWPasswd[:], "x")
+	protocol.SetString(passwd.PWGecos[:], userInfo.Gecos)
+	protocol.SetString(passwd.PWDir[:], userInfo.HomeDirectory)
+	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
+
+	// Serialize passwd to response data
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Compact data layout
+	copy(resp.Data[:256], passwd.PWName[:])
+	copy(resp.Data[256:512], passwd.PWPasswd[:])
+	resp.Data[512] = byte(passwd.PWUID)
+	resp.Data[513] = byte(passwd.PWUID >> 8)
+	resp.Data[514] = byte(passwd.PWUID >> 16)
+	resp.Data[515] = byte(passwd.PWUID >> 24)
+	resp.Data[516] = byte(passwd.PWGID)
+	resp.Data[517] = byte(passwd.PWGID >> 8)
+	resp.Data[518] = byte(passwd.PWGID >> 16)
+	resp.Data[519] = byte(passwd.PWGID >> 24)
+	copy(resp.Data[520:640], passwd.PWGecos[:120])
+	copy(resp.Data[640:768], passwd.PWDir[:128])
+	copy(resp.Data[768:896], passwd.PWShell[:128])
+
+	log.Printf("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
 }
