@@ -66,18 +66,33 @@ func main() {
 			log.Fatalf("Failed to check socket path: %v", err)
 		}
 
-		// Check parent directory permissions for non-root users
+		// Check parent directory is writable
+		parentDir := filepath.Dir(cfg.SocketPath)
+		info, err := os.Stat(parentDir)
+		if err != nil {
+			if os.IsNotExist(err) && os.Geteuid() != 0 {
+				log.Fatalf("Socket parent directory does not exist: %s\nRun as root or create directory with: sudo mkdir -p -m 0775 %s && sudo chgrp %d %s", parentDir, parentDir, os.Getgid(), parentDir)
+			}
+			log.Fatalf("Failed to check socket parent directory: %v", err)
+		}
+
+		// For non-root users, verify write access
 		if os.Geteuid() != 0 {
-			parentDir := filepath.Dir(cfg.SocketPath)
-			if info, err := os.Stat(parentDir); err == nil {
+			// Check if directory is writable by current user (W_OK = 2)
+			if syscall.Access(parentDir, 2) != nil {
 				stat, ok := info.Sys().(*syscall.Stat_t)
-				if ok && stat.Gid == 0 && info.Mode().Perm() == 0775 {
-					// Check if directory is writable by current user (W_OK = 2)
-					if syscall.Access(parentDir, 2) != nil {
-						gid := os.Getgid()
-						log.Printf("Warning: Socket parent directory %s has mode 0775 and group root, but is not writable by current user", parentDir)
-						log.Printf("Suggestion: Change group ownership to current user's primary group: sudo chgrp %d %s", gid, parentDir)
-					}
+				mode := info.Mode().Perm()
+				
+				if ok && stat.Gid == 0 && mode == 0775 {
+					gid := os.Getgid()
+					log.Fatalf("Socket parent directory %s is not writable by current user\nDirectory has mode 0775 and group root\nFix with: sudo chgrp %d %s", parentDir, gid, parentDir)
+				} else if ok {
+					uid := os.Getuid()
+					gid := os.Getgid()
+					log.Fatalf("Socket parent directory %s is not writable by current user\nCurrent: owner=%d group=%d mode=%04o\nFix with: sudo chown %d:%d %s && sudo chmod 0775 %s", 
+						parentDir, stat.Uid, stat.Gid, mode, uid, gid, parentDir, parentDir)
+				} else {
+					log.Fatalf("Socket parent directory %s is not writable by current user\nFix with: sudo chmod 0775 %s", parentDir, parentDir)
 				}
 			}
 		}
