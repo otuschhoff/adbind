@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"github.com/quark/adbind/pkg/protocol"
@@ -15,9 +16,10 @@ import (
 
 // Server represents a Unix domain socket server that accepts winbindd protocol connections.
 type Server struct {
-	socketPath string
-	listener   net.Listener
-	handler    RequestHandler
+	socketPath  string
+	listener    net.Listener
+	handler     RequestHandler
+	chownHelper string
 }
 
 // RequestHandler defines the interface for handling winbindd requests.
@@ -36,10 +38,29 @@ func NewServer(socketPath string, handler RequestHandler) (*Server, error) {
 	}, nil
 }
 
+// NewServerWithListener creates a server using a pre-bound listener (e.g., systemd socket activation).
+func NewServerWithListener(socketPath string, handler RequestHandler, listener net.Listener) (*Server, error) {
+	return &Server{
+		socketPath: socketPath,
+		listener:   listener,
+		handler:    handler,
+	}, nil
+}
+
+// SetSocketChownHelper configures a setuid helper used to chown the socket.
+func (s *Server) SetSocketChownHelper(path string) {
+	s.chownHelper = path
+}
+
 // Start begins listening on the Unix socket and accepting connections.
 // This method blocks until an error occurs. It creates the socket directory
 // if needed and removes any existing socket file.
 func (s *Server) Start() error {
+	if s.listener != nil {
+		log.Printf("Unix socket server listening (systemd): %s", s.socketPath)
+		return s.acceptLoop(s.listener)
+	}
+
 	// Create directory if it doesn't exist
 	dir := filepath.Dir(s.socketPath)
 	if err := os.MkdirAll(dir, 0755); err != nil {
@@ -59,13 +80,28 @@ func (s *Server) Start() error {
 
 	// Set socket permissions
 	if err := os.Chmod(s.socketPath, 0666); err != nil {
-		listener.Close()
-		return fmt.Errorf("failed to set socket permissions: %v", err)
+		if helperErr := s.runChownHelper(); helperErr != nil {
+			listener.Close()
+			return fmt.Errorf("failed to set socket permissions: %v", err)
+		}
 	}
 
 	s.listener = listener
 	log.Printf("Unix socket server listening on: %s", s.socketPath)
 
+	return s.acceptLoop(listener)
+}
+
+// Stop stops the server by closing the Unix socket listener.
+// It returns any error encountered while closing the listener.
+func (s *Server) Stop() error {
+	if s.listener != nil {
+		return s.listener.Close()
+	}
+	return nil
+}
+
+func (s *Server) acceptLoop(listener net.Listener) error {
 	// Accept connections
 	for {
 		conn, err := listener.Accept()
@@ -78,13 +114,14 @@ func (s *Server) Start() error {
 	}
 }
 
-// Stop stops the server by closing the Unix socket listener.
-// It returns any error encountered while closing the listener.
-func (s *Server) Stop() error {
-	if s.listener != nil {
-		return s.listener.Close()
+func (s *Server) runChownHelper() error {
+	if s.chownHelper == "" {
+		return fmt.Errorf("socket chown helper not configured")
 	}
-	return nil
+	cmd := exec.Command(s.chownHelper, s.socketPath)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
 }
 
 // handleConnection handles a single client connection

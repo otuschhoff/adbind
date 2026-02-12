@@ -22,6 +22,7 @@ func main() {
 	debugKrb5 := flag.Bool("debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
 	debugGSSAPI := flag.Bool("debug-gssapi-auth", false, "Enable detailed LDAP SASL GSSAPI bind logging")
 	gssapiSPN := flag.String("gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
+	socketChownHelper := flag.String("socket-chown-helper", "", "Setuid helper to chown socket (non-root runtime)")
 	flag.Parse()
 
 	if *showVersion {
@@ -44,6 +45,9 @@ func main() {
 	log.Printf("Starting adbind version %s", version)
 	log.Printf("Domain: %s (%s)", cfg.Domain.Name, cfg.Domain.DNSDomain)
 	log.Printf("Socket path: %s", cfg.SocketPath)
+	if *socketChownHelper != "" {
+		cfg.SocketChownHelper = *socketChownHelper
+	}
 
 	// Create LDAP client
 	ldapConfig := ldapclient.Config{
@@ -84,9 +88,21 @@ func main() {
 	handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion)
 
 	// Create and start Unix socket server
-	srv, err := server.NewServer(cfg.SocketPath, handler)
+	listener, ok, err := server.SystemdListener()
+	if err != nil {
+		log.Fatalf("Failed to get systemd listener: %v", err)
+	}
+	var srv *server.Server
+	if ok {
+		srv, err = server.NewServerWithListener(cfg.SocketPath, handler, listener)
+	} else {
+		srv, err = server.NewServer(cfg.SocketPath, handler)
+	}
 	if err != nil {
 		log.Fatalf("Failed to create server: %v", err)
+	}
+	if cfg.SocketChownHelper != "" {
+		srv.SetSocketChownHelper(cfg.SocketChownHelper)
 	}
 
 	// Handle shutdown signals

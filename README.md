@@ -185,6 +185,63 @@ Example with debug logging:
 
 **As systemd service:**
 
+**Recommended: systemd socket activation (root-owned socket, unprivileged service):**
+
+1. Create a socket unit at `/etc/systemd/system/adbind.socket`:
+```ini
+[Unit]
+Description=adbind socket
+
+[Socket]
+ListenStream=/var/run/samba/winbindd/pipe
+SocketMode=0666
+SocketUser=root
+SocketGroup=root
+
+[Install]
+WantedBy=sockets.target
+```
+
+2. Create a service unit at `/etc/systemd/system/adbind.service`:
+```ini
+[Unit]
+Description=adbind - Active Directory authentication service
+After=network.target
+Requires=adbind.socket
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/adbind -config /etc/adbind/config.yaml
+Restart=always
+RestartSec=5
+User=adbind
+Group=adbind
+
+[Install]
+WantedBy=multi-user.target
+```
+
+3. Enable and start:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now adbind.socket
+sudo systemctl enable --now adbind.service
+```
+
+**Fallback: setuid helper (non-systemd environments):**
+
+If you cannot use socket activation, build the helper and install it as setuid root:
+```bash
+go build -o /usr/libexec/adbind-socket-chown ./cmd/socket_chown
+sudo chown root:root /usr/libexec/adbind-socket-chown
+sudo chmod 4755 /usr/libexec/adbind-socket-chown
+```
+
+Then set in config:
+```yaml
+socket_chown_helper: /usr/libexec/adbind-socket-chown
+```
+
 1. Copy binary to system location:
 ```bash
 sudo cp bin/adbind /usr/local/bin/
