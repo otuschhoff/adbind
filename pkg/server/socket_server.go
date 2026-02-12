@@ -378,27 +378,27 @@ func requestSummary(req *protocol.WinbinddRequest) string {
 	}
 
 	b.WriteString("WinbinddRequest {\n")
-	b.WriteString(fmt.Sprintf("  Length: %d (0x%08x)\n", req.Length, req.Length))
-	b.WriteString(fmt.Sprintf("  Cmd: %d (%s)\n", req.Cmd, cmdName(req.Cmd)))
-	b.WriteString(fmt.Sprintf("  OrigCmd: %d\n", req.OrigCmd))
-	b.WriteString(fmt.Sprintf("  Pid: %d\n", req.Pid))
-	b.WriteString(fmt.Sprintf("  Flags: 0x%08x (%s)\n", req.Flags, formatFlags(req.Flags)))
-	b.WriteString(fmt.Sprintf("  ExtraLen: %d\n", req.ExtraLen))
+	b.WriteString(fmt.Sprintf("  %-11s %d (0x%08x)\n", "Length:", req.Length, req.Length))
+	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Cmd:", req.Cmd, cmdName(req.Cmd)))
+	b.WriteString(fmt.Sprintf("  %-11s %d\n", "OrigCmd:", req.OrigCmd))
+	b.WriteString(fmt.Sprintf("  %-11s %d\n", "Pid:", req.Pid))
+	b.WriteString(fmt.Sprintf("  %-11s 0x%08x (%s)\n", "Flags:", req.Flags, formatFlags(req.Flags)))
+	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", req.ExtraLen))
 	
 	domain := fstring(req.Domain[:])
 	user := fstring(req.User[:])
 	group := fstring(req.Group[:])
 	data := fstring(req.Data[:])
 	
-	b.WriteString(fmt.Sprintf("  Domain: %q\n", domain))
-	b.WriteString(fmt.Sprintf("  User: %q\n", user))
-	b.WriteString(fmt.Sprintf("  Group: %q\n", group))
-	b.WriteString(fmt.Sprintf("  UID: %d\n", req.UID))
-	b.WriteString(fmt.Sprintf("  GID: %d\n", req.GID))
-	b.WriteString(fmt.Sprintf("  Data: %q\n", data))
+	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Domain:", domain))
+	b.WriteString(fmt.Sprintf("  %-11s %q\n", "User:", user))
+	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Group:", group))
+	b.WriteString(fmt.Sprintf("  %-11s %d\n", "UID:", req.UID))
+	b.WriteString(fmt.Sprintf("  %-11s %d\n", "GID:", req.GID))
+	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Data:", data))
 	
 	if len(req.ExtraData) > 0 {
-		b.WriteString(fmt.Sprintf("  ExtraData: %s\n", dumpBytes(req.ExtraData)))
+		b.WriteString(fmt.Sprintf("  %-11s %s\n", "ExtraData:", dumpBytes(req.ExtraData)))
 	}
 	b.WriteString("}")
 	
@@ -409,18 +409,18 @@ func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
 	b := strings.Builder{}
 	
 	b.WriteString("WinbinddResponse {\n")
-	b.WriteString(fmt.Sprintf("  Length: %d (0x%08x)\n", resp.Length, resp.Length))
-	b.WriteString(fmt.Sprintf("  Result: %d (%s)\n", resp.Result, resultName(resp.Result)))
-	b.WriteString(fmt.Sprintf("  ExtraLen: %d\n", resp.ExtraLen))
+	b.WriteString(fmt.Sprintf("  %-11s %d (0x%08x)\n", "Length:", resp.Length, resp.Length))
+	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Result:", resp.Result, resultName(resp.Result)))
+	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", resp.ExtraLen))
 	
 	data := protocol.ExtractString(resp.Data[:])
-	b.WriteString(fmt.Sprintf("  Data: %q\n", data))
+	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Data:", data))
 	
 	if len(resp.ExtraData) > 0 {
-		b.WriteString(fmt.Sprintf("  ExtraData: %s\n", dumpBytes(resp.ExtraData)))
+		b.WriteString(fmt.Sprintf("  %-11s %s\n", "ExtraData:", dumpBytes(resp.ExtraData)))
 	}
 	
-	b.WriteString(fmt.Sprintf("  RawBytes: %s\n", dumpBytes(respData)))
+	b.WriteString(fmt.Sprintf("  %-11s %s\n", "RawBytes:", dumpBytes(respData)))
 	b.WriteString("}")
 	
 	return b.String()
