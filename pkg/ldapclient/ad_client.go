@@ -392,13 +392,10 @@ func (c *ADClient) ridToGID(sidBytes string) uint32 {
 }
 
 // discoverDC attempts to discover a domain controller via DNS SRV records.
-// It queries for _ldap._tcp.DOMAIN SRV records and returns the first available DC.
+// It queries for _ldap._tcp.dc.DOMAIN SRV records and returns the first available DC.
 func discoverDC(dnsDomain string, useTLS bool) (string, error) {
-	// Try LDAP SRV record
-	service := "_ldap._tcp." + dnsDomain
-	if useTLS {
-		service = "_ldaps._tcp." + dnsDomain
-	}
+	// Always use LDAP SRV record for discovery
+	service := "_ldap._tcp.dc." + dnsDomain
 
 	_, addrs, err := net.LookupSRV("", "", service)
 	if err != nil || len(addrs) == 0 {
