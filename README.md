@@ -484,7 +484,8 @@ Build the adbind binary without CGO.
 
 ```bash
 mkdir -p bin
-CGO_ENABLED=0 go build -ldflags "-X main.version=1.0.0" -o bin/adbind cmd/adbind/main.go
+VERSION="v0.1.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/adbind cmd/adbind/main.go
 ```
 
 ## clean

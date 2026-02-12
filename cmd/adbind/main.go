@@ -13,7 +13,7 @@ import (
 	"github.com/quark/adbind/pkg/server"
 )
 
-const version = "v0.1.0+20260213-001922.196e826"
+var version = "v0.1.0+dev"
 
 func main() {
 	// Parse command line flags
