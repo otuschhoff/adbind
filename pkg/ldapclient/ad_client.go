@@ -553,7 +553,9 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		)
 		log.Println("Kerberos debug logging enabled")
 	} else {
-		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf)
+		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
+			client.DisablePAFXFAST(true),
+		)
 	}
 
 	if err := krbClient.Login(); err != nil {
