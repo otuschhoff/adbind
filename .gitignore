@@ -54,4 +54,5 @@ cmd/krbdiag/
 *.strace
 *.sh
 *.py
+*.pcap
 test-config.yaml
