@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/quark/adbind/pkg/config"
@@ -63,6 +64,22 @@ func main() {
 			log.Fatalf("Socket already exists: %s", cfg.SocketPath)
 		} else if !os.IsNotExist(err) {
 			log.Fatalf("Failed to check socket path: %v", err)
+		}
+
+		// Check parent directory permissions for non-root users
+		if os.Geteuid() != 0 {
+			parentDir := filepath.Dir(cfg.SocketPath)
+			if info, err := os.Stat(parentDir); err == nil {
+				stat, ok := info.Sys().(*syscall.Stat_t)
+				if ok && stat.Gid == 0 && info.Mode().Perm() == 0775 {
+					// Check if directory is writable by current user
+					if syscall.Access(parentDir, syscall.W_OK) != nil {
+						gid := os.Getgid()
+						log.Printf("Warning: Socket parent directory %s has mode 0775 and group root, but is not writable by current user", parentDir)
+						log.Printf("Suggestion: Change group ownership to current user's primary group: sudo chgrp %d %s", gid, parentDir)
+					}
+				}
+			}
 		}
 	}
 
