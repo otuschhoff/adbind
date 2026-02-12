@@ -376,27 +376,53 @@ func requestSummary(req *protocol.WinbinddRequest) string {
 	fstring := func(v []byte) string {
 		return protocol.ExtractString(v)
 	}
-	b.WriteString(fmt.Sprintf("len=%d cmd=%d orig_cmd=%d pid=%d flags=0x%08x extra_len=%d ",
-		req.Length, req.Cmd, req.OrigCmd, req.Pid, req.Flags, req.ExtraLen))
-	b.WriteString(fmt.Sprintf("domain=%q user=%q group=%q uid=%d gid=%d ",
-		fstring(req.Domain[:]), fstring(req.User[:]), fstring(req.Group[:]), req.UID, req.GID))
-	b.WriteString(fmt.Sprintf("data=%q", fstring(req.Data[:])))
+
+	b.WriteString("WinbinddRequest {\n")
+	b.WriteString(fmt.Sprintf("  Length: %d (0x%08x)\n", req.Length, req.Length))
+	b.WriteString(fmt.Sprintf("  Cmd: %d (%s)\n", req.Cmd, cmdName(req.Cmd)))
+	b.WriteString(fmt.Sprintf("  OrigCmd: %d\n", req.OrigCmd))
+	b.WriteString(fmt.Sprintf("  Pid: %d\n", req.Pid))
+	b.WriteString(fmt.Sprintf("  Flags: 0x%08x (%s)\n", req.Flags, formatFlags(req.Flags)))
+	b.WriteString(fmt.Sprintf("  ExtraLen: %d\n", req.ExtraLen))
+	
+	domain := fstring(req.Domain[:])
+	user := fstring(req.User[:])
+	group := fstring(req.Group[:])
+	data := fstring(req.Data[:])
+	
+	b.WriteString(fmt.Sprintf("  Domain: %q\n", domain))
+	b.WriteString(fmt.Sprintf("  User: %q\n", user))
+	b.WriteString(fmt.Sprintf("  Group: %q\n", group))
+	b.WriteString(fmt.Sprintf("  UID: %d\n", req.UID))
+	b.WriteString(fmt.Sprintf("  GID: %d\n", req.GID))
+	b.WriteString(fmt.Sprintf("  Data: %q\n", data))
+	
 	if len(req.ExtraData) > 0 {
-		b.WriteString(" extra=")
-		b.WriteString(dumpBytes(req.ExtraData))
+		b.WriteString(fmt.Sprintf("  ExtraData: %s\n", dumpBytes(req.ExtraData)))
 	}
+	b.WriteString("}")
+	
 	return b.String()
 }
 
 func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
 	b := strings.Builder{}
-	b.WriteString(fmt.Sprintf("len=%d result=%d extra_len=%d ", resp.Length, resp.Result, resp.ExtraLen))
-	b.WriteString(fmt.Sprintf("data=%q", protocol.ExtractString(resp.Data[:])))
+	
+	b.WriteString("WinbinddResponse {\n")
+	b.WriteString(fmt.Sprintf("  Length: %d (0x%08x)\n", resp.Length, resp.Length))
+	b.WriteString(fmt.Sprintf("  Result: %d (%s)\n", resp.Result, resultName(resp.Result)))
+	b.WriteString(fmt.Sprintf("  ExtraLen: %d\n", resp.ExtraLen))
+	
+	data := protocol.ExtractString(resp.Data[:])
+	b.WriteString(fmt.Sprintf("  Data: %q\n", data))
+	
 	if len(resp.ExtraData) > 0 {
-		b.WriteString(" extra=")
-		b.WriteString(dumpBytes(resp.ExtraData))
+		b.WriteString(fmt.Sprintf("  ExtraData: %s\n", dumpBytes(resp.ExtraData)))
 	}
-	b.WriteString(fmt.Sprintf(" raw=%s", dumpBytes(respData)))
+	
+	b.WriteString(fmt.Sprintf("  RawBytes: %s\n", dumpBytes(respData)))
+	b.WriteString("}")
+	
 	return b.String()
 }
 
@@ -406,4 +432,112 @@ func dumpBytes(data []byte) string {
 		return hex.EncodeToString(data)
 	}
 	return fmt.Sprintf("%s...(%d bytes)", hex.EncodeToString(data[:maxLen]), len(data))
+}
+
+func cmdName(cmd uint32) string {
+	switch cmd {
+	case protocol.WINBINDD_NULL:
+		return "WINBINDD_NULL"
+	case protocol.WINBINDD_GETPWNAM:
+		return "WINBINDD_GETPWNAM"
+	case protocol.WINBINDD_GETPWUID:
+		return "WINBINDD_GETPWUID"
+	case protocol.WINBINDD_GETGRNAM:
+		return "WINBINDD_GETGRNAM"
+	case protocol.WINBINDD_GETGRGID:
+		return "WINBINDD_GETGRGID"
+	case protocol.WINBINDD_PAM_AUTH:
+		return "WINBINDD_PAM_AUTH"
+	case protocol.WINBINDD_GETGROUPS:
+		return "WINBINDD_GETGROUPS"
+	case protocol.WINBINDD_GETUSERSIDS:
+		return "WINBINDD_GETUSERSIDS"
+	case protocol.WINBINDD_LOOKUPSID:
+		return "WINBINDD_LOOKUPSID"
+	case protocol.WINBINDD_LOOKUPNAME:
+		return "WINBINDD_LOOKUPNAME"
+	case protocol.WINBINDD_SID_TO_UID:
+		return "WINBINDD_SID_TO_UID"
+	case protocol.WINBINDD_SID_TO_GID:
+		return "WINBINDD_SID_TO_GID"
+	case protocol.WINBINDD_UID_TO_SID:
+		return "WINBINDD_UID_TO_SID"
+	case protocol.WINBINDD_GID_TO_SID:
+		return "WINBINDD_GID_TO_SID"
+	case protocol.WINBINDD_ALLOCATE_UID:
+		return "WINBINDD_ALLOCATE_UID"
+	case protocol.WINBINDD_ALLOCATE_GID:
+		return "WINBINDD_ALLOCATE_GID"
+	case protocol.WINBINDD_LIST_USERS:
+		return "WINBINDD_LIST_USERS"
+	case protocol.WINBINDD_LIST_GROUPS:
+		return "WINBINDD_LIST_GROUPS"
+	case protocol.WINBINDD_CHECK_MACHACC:
+		return "WINBINDD_CHECK_MACHACC"
+	case protocol.WINBINDD_PING:
+		return "WINBINDD_PING"
+	case protocol.WINBINDD_INFO:
+		return "WINBINDD_INFO"
+	case protocol.WINBINDD_INTERFACE_VERSION_OP:
+		return "WINBINDD_INTERFACE_VERSION_OP"
+	case protocol.WINBINDD_DOMAIN_NAME:
+		return "WINBINDD_DOMAIN_NAME"
+	case protocol.WINBINDD_NETBIOS_NAME:
+		return "WINBINDD_NETBIOS_NAME"
+	case protocol.WINBINDD_GETGRENT:
+		return "WINBINDD_GETGRENT"
+	case protocol.WINBINDD_INTERFACE_VERSION_QUERY:
+		return "WINBINDD_INTERFACE_VERSION_QUERY"
+	case protocol.WINBINDD_GETPWENT:
+		return "WINBINDD_GETPWENT"
+	case protocol.WINBINDD_LIST_TRUSTDOM:
+		return "WINBINDD_LIST_TRUSTDOM"
+	case protocol.WINBINDD_GETPWSID:
+		return "WINBINDD_GETPWSID"
+	default:
+		return fmt.Sprintf("UNKNOWN_%d", cmd)
+	}
+}
+
+func resultName(result uint32) string {
+	switch result {
+	case protocol.WINBINDD_OK:
+		return "WINBINDD_OK"
+	case protocol.WINBINDD_ERROR:
+		return "WINBINDD_ERROR"
+	default:
+		return fmt.Sprintf("UNKNOWN_%d", result)
+	}
+}
+
+func formatFlags(flags uint32) string {
+	if flags == 0 {
+		return "none"
+	}
+	
+	var parts []string
+	flagMap := map[uint32]string{
+		protocol.WBFLAG_PAM_INFO3_NDR:        "PAM_INFO3_NDR",
+		protocol.WBFLAG_PAM_INFO3_TEXT:       "PAM_INFO3_TEXT",
+		protocol.WBFLAG_PAM_USER_SESSION_KEY: "PAM_USER_SESSION_KEY",
+		protocol.WBFLAG_PAM_LMKEY:            "PAM_LMKEY",
+		protocol.WBFLAG_PAM_CONTACT_TRUSTDOM: "PAM_CONTACT_TRUSTDOM",
+		protocol.WBFLAG_QUERY_ONLY:           "QUERY_ONLY",
+		protocol.WBFLAG_PAM_UNIX_NAME:        "PAM_UNIX_NAME",
+		protocol.WBFLAG_BIG_NTLMSSP_CHALL:    "BIG_NTLMSSP_CHALL",
+		protocol.WBFLAG_PAM_AUTH_PAC:         "PAM_AUTH_PAC",
+		protocol.WBFLAG_FROM_NSS:             "FROM_NSS",
+	}
+	
+	for flag, name := range flagMap {
+		if flags&flag != 0 {
+			parts = append(parts, name)
+		}
+	}
+	
+	if len(parts) == 0 {
+		return fmt.Sprintf("0x%08x", flags)
+	}
+	
+	return strings.Join(parts, " | ")
 }
