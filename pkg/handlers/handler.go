@@ -200,8 +200,14 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 
 // handleGetPwNam looks up user by name
 func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// Username is in the Data field for GETPWNAM requests
-	username := protocol.ExtractString(req.Data[:])
+	// For GETPWNAM, username appears at offset 290 from request start (34 bytes into User field)
+	// This is because Samba uses sub-fields within the 256-byte User field
+	username := req.GetFstringAt(290, 256)
+	
+	// Fallback: try Data field if username is empty
+	if username == "" {
+		username = protocol.ExtractString(req.Data[:])
+	}
 
 	// Strip domain prefix if present (DOMAIN\user or user@domain)
 	if idx := strings.Index(username, "\\"); idx != -1 {
@@ -312,8 +318,14 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetGrNam looks up group information by group name.
 // It queries Active Directory and returns group structure data.
 func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// Group name is in the Data field for GETGRNAM requests
-	groupname := protocol.ExtractString(req.Data[:])
+	// For GETGRNAM, group name appears at offset 290 (34 bytes into User field)
+	// This matches the same structure as GETPWNAM
+	groupname := req.GetFstringAt(290, 256)
+	
+	// Fallback: try Data field if groupname is empty
+	if groupname == "" {
+		groupname = protocol.ExtractString(req.Data[:])
+	}
 
 	// Strip domain prefix if present
 	if idx := strings.Index(groupname, "\\"); idx != -1 {

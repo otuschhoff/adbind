@@ -111,6 +111,40 @@ type WinbinddRequest struct {
 	Data      [1024]byte
 }
 
+// GetFstringAt extracts a null-terminated string at a specific byte offset within the request.
+// This is used to handle commands where the data is at non-standard offsets.
+func (r *WinbinddRequest) GetFstringAt(offset int, length int) string {
+	// Calculate which field and position based on offset
+	if offset < 24 {
+		return "" // Header area
+	}
+	offset -= 24 // Adjust for header
+	
+	// Build a contiguous view of all the fields
+	allData := make([]byte, 0, 256*3+8+1024)
+	allData = append(allData, r.Domain[:]...)
+	allData = append(allData, r.User[:]...)
+	allData = append(allData, r.Group[:]...)
+	uidBytes := make([]byte, 4)
+	gidBytes := make([]byte, 4)
+	binary.LittleEndian.PutUint32(uidBytes, r.UID)
+	binary.LittleEndian.PutUint32(gidBytes, r.GID)
+	allData = append(allData, uidBytes...)
+	allData = append(allData, gidBytes...)
+	allData = append(allData, r.Data[:]...)
+	
+	if offset >= len(allData) {
+		return ""
+	}
+	
+	end := offset + length
+	if end > len(allData) {
+		end = len(allData)
+	}
+	
+	return ExtractString(allData[offset:end])
+}
+
 // WinbinddResponse represents a winbindd protocol response sent to NSS/PAM libraries.
 type WinbinddResponse struct {
 	Length        uint32
