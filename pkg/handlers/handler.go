@@ -275,7 +275,10 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetPwUid looks up user information by POSIX UID.
 // It queries Active Directory and returns passwd structure data.
 func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	uid := req.UID
+	uid := binary.LittleEndian.Uint32(req.User[40:44])
+	if uid == 0 {
+		uid = req.UID
+	}
 
 	log.Printf("Looking up user by UID: %d", uid)
 
