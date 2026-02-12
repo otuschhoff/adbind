@@ -384,45 +384,45 @@ func requestSummary(req *protocol.WinbinddRequest) string {
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "Pid:", req.Pid))
 	b.WriteString(fmt.Sprintf("  %-11s 0x%08x (%s)\n", "Flags:", req.Flags, formatFlags(req.Flags)))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", req.ExtraLen))
-	
+
 	domain := fstring(req.Domain[:])
 	user := fstring(req.User[:])
 	group := fstring(req.Group[:])
 	data := fstring(req.Data[:])
-	
+
 	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Domain:", domain))
 	b.WriteString(fmt.Sprintf("  %-11s %q\n", "User:", user))
 	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Group:", group))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "UID:", req.UID))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "GID:", req.GID))
 	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Data:", data))
-	
+
 	if len(req.ExtraData) > 0 {
 		b.WriteString(fmt.Sprintf("  %-11s %s\n", "ExtraData:", dumpBytes(req.ExtraData)))
 	}
 	b.WriteString("}")
-	
+
 	return b.String()
 }
 
 func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
 	b := strings.Builder{}
-	
+
 	b.WriteString("WinbinddResponse {\n")
 	b.WriteString(fmt.Sprintf("  %-11s %d (0x%08x)\n", "Length:", resp.Length, resp.Length))
 	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Result:", resp.Result, resultName(resp.Result)))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", resp.ExtraLen))
-	
+
 	data := protocol.ExtractString(resp.Data[:])
 	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Data:", data))
-	
+
 	if len(resp.ExtraData) > 0 {
 		b.WriteString(fmt.Sprintf("  %-11s %s\n", "ExtraData:", dumpBytes(resp.ExtraData)))
 	}
-	
+
 	b.WriteString(fmt.Sprintf("  %-11s %s\n", "RawBytes:", dumpBytes(respData)))
 	b.WriteString("}")
-	
+
 	return b.String()
 }
 
@@ -505,6 +505,10 @@ func resultName(result uint32) string {
 		return "WINBINDD_OK"
 	case protocol.WINBINDD_ERROR:
 		return "WINBINDD_ERROR"
+	case 32:
+		return "PROTOCOL_VERSION_32"
+	case 33:
+		return "PROTOCOL_VERSION_33"
 	default:
 		return fmt.Sprintf("UNKNOWN_%d", result)
 	}
@@ -514,7 +518,7 @@ func formatFlags(flags uint32) string {
 	if flags == 0 {
 		return "none"
 	}
-	
+
 	var parts []string
 	flagMap := map[uint32]string{
 		protocol.WBFLAG_PAM_INFO3_NDR:        "PAM_INFO3_NDR",
@@ -528,16 +532,16 @@ func formatFlags(flags uint32) string {
 		protocol.WBFLAG_PAM_AUTH_PAC:         "PAM_AUTH_PAC",
 		protocol.WBFLAG_FROM_NSS:             "FROM_NSS",
 	}
-	
+
 	for flag, name := range flagMap {
 		if flags&flag != 0 {
 			parts = append(parts, name)
 		}
 	}
-	
+
 	if len(parts) == 0 {
 		return fmt.Sprintf("0x%08x", flags)
 	}
-	
+
 	return strings.Join(parts, " | ")
 }
