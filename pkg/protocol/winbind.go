@@ -26,12 +26,12 @@ const (
 	// WINBINDD_GETGRNAM retrieves group information by group name
 	WINBINDD_GETGRNAM = 3
 	// WINBINDD_GETGRGID retrieves group information by GID
-	WINBINDD_GETGRGID = 4
-	// WINBINDD_PAM_AUTH performs PAM authentication
-	WINBINDD_PAM_AUTH     = 5
+	WINBINDD_GETGRGID = 5
 	// WINBINDD_GETGROUPS retrieves list of group IDs for a user
 	WINBINDD_GETGROUPS    = 6
 	WINBINDD_SETGRENT     = 7
+	// WINBINDD_PAM_AUTH performs PAM authentication
+	WINBINDD_PAM_AUTH     = 8
 	WINBINDD_GETUSERSIDS  = 10
 	WINBINDD_LOOKUPSID    = 12
 	WINBINDD_LOOKUPNAME   = 13

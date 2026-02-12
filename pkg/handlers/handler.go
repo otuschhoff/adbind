@@ -385,7 +385,26 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetGrGid looks up group information by POSIX GID.
 // It queries Active Directory and returns group structure data.
 func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	gid := req.GID
+	// For GETGRGID, GID is stored as string at Group[40:] (like GETPWNAM pattern)
+	// Position 0-33: calling process name ("wbinfo")
+	// Position 34-39: 6 bytes padding
+	// Position 40+: actual GID as string ("5000")
+	gidStr := protocol.ExtractString(req.Group[40:])
+	
+	// Fallback: try req.GID field if string is empty
+	var gid uint32
+	if gidStr != "" {
+		fmt.Sscanf(gidStr, "%d", &gid)
+	} else {
+		gid = req.GID
+	}
+	
+	if gid == 0 {
+		log.Printf("Invalid GID in request")
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, fmt.Errorf("invalid GID")
+	}
 
 	log.Printf("Looking up group by GID: %d", gid)
 
@@ -409,16 +428,16 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		Result: protocol.WINBINDD_OK,
 	}
 
-	copy(resp.Data[:], group.GRName[:])
-	copy(resp.Data[256:], group.GRPasswd[:])
-	resp.Data[512] = byte(group.GRGID)
-	resp.Data[513] = byte(group.GRGID >> 8)
-	resp.Data[514] = byte(group.GRGID >> 16)
-	resp.Data[515] = byte(group.GRGID >> 24)
-	resp.Data[516] = byte(group.NumGrMem)
-	resp.Data[517] = byte(group.NumGrMem >> 8)
-	resp.Data[518] = byte(group.NumGrMem >> 16)
-	resp.Data[519] = byte(group.NumGrMem >> 24)
+	// Serialize Wingroup struct using binary.Write() like GETPWNAM
+	buf := new(bytes.Buffer)
+	if err := binary.Write(buf, binary.LittleEndian, group); err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+	}
+	
+	serialized := buf.Bytes()
+	copy(resp.Data[:], serialized)
+	
+	log.Printf("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
 
 	return resp, nil
 }
