@@ -245,22 +245,13 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		Result: protocol.WINBINDD_OK,
 	}
 
-	// Compact data layout: name(0-255), passwd(256-511), uid(512-515), gid(516-519), gecos(520-639), dir(640-767), shell(768-895)
+	// For GETPWNAM, only string fields go in Data - UID/GID are looked up separately
+	// Layout: name(0-255), passwd(256-511), gecos(512-767), dir(768-1023), shell(1024-1279)
 	copy(resp.Data[:256], passwd.PWName[:])
 	copy(resp.Data[256:512], passwd.PWPasswd[:])
-	// Pack UID and GID
-	resp.Data[512] = byte(passwd.PWUID)
-	resp.Data[513] = byte(passwd.PWUID >> 8)
-	resp.Data[514] = byte(passwd.PWUID >> 16)
-	resp.Data[515] = byte(passwd.PWUID >> 24)
-	resp.Data[516] = byte(passwd.PWGID)
-	resp.Data[517] = byte(passwd.PWGID >> 8)
-	resp.Data[518] = byte(passwd.PWGID >> 16)
-	resp.Data[519] = byte(passwd.PWGID >> 24)
-	// Use smaller fields for the rest
-	copy(resp.Data[520:640], passwd.PWGecos[:120])
-	copy(resp.Data[640:768], passwd.PWDir[:128])
-	copy(resp.Data[768:896], passwd.PWShell[:128])
+	copy(resp.Data[512:768], passwd.PWGecos[:])
+	copy(resp.Data[768:1024], passwd.PWDir[:])
+	copy(resp.Data[1024:1280], passwd.PWShell[:])
 
 	log.Printf("User found: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
@@ -297,20 +288,13 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		Result: protocol.WINBINDD_OK,
 	}
 
-	// Compact data layout
+	// For GETPWUID, only string fields go in Data - UID/GID are looked up separately
+	// Layout: name(0-255), passwd(256-511), gecos(512-767), dir(768-1023), shell(1024-1279)
 	copy(resp.Data[:256], passwd.PWName[:])
 	copy(resp.Data[256:512], passwd.PWPasswd[:])
-	resp.Data[512] = byte(passwd.PWUID)
-	resp.Data[513] = byte(passwd.PWUID >> 8)
-	resp.Data[514] = byte(passwd.PWUID >> 16)
-	resp.Data[515] = byte(passwd.PWUID >> 24)
-	resp.Data[516] = byte(passwd.PWGID)
-	resp.Data[517] = byte(passwd.PWGID >> 8)
-	resp.Data[518] = byte(passwd.PWGID >> 16)
-	resp.Data[519] = byte(passwd.PWGID >> 24)
-	copy(resp.Data[520:640], passwd.PWGecos[:120])
-	copy(resp.Data[640:768], passwd.PWDir[:128])
-	copy(resp.Data[768:896], passwd.PWShell[:128])
+	copy(resp.Data[512:768], passwd.PWGecos[:])
+	copy(resp.Data[768:1024], passwd.PWDir[:])
+	copy(resp.Data[1024:1280], passwd.PWShell[:])
 
 	log.Printf("User found by UID: %s (UID: %d)", userInfo.Username, uid)
 
@@ -906,20 +890,13 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		Result: protocol.WINBINDD_OK,
 	}
 
-	// Compact data layout
+	// For GETPWSID, only string fields go in Data - UID/GID are looked up separately
+	// Layout: name(0-255), passwd(256-511), gecos(512-767), dir(768-1023), shell(1024-1279)
 	copy(resp.Data[:256], passwd.PWName[:])
 	copy(resp.Data[256:512], passwd.PWPasswd[:])
-	resp.Data[512] = byte(passwd.PWUID)
-	resp.Data[513] = byte(passwd.PWUID >> 8)
-	resp.Data[514] = byte(passwd.PWUID >> 16)
-	resp.Data[515] = byte(passwd.PWUID >> 24)
-	resp.Data[516] = byte(passwd.PWGID)
-	resp.Data[517] = byte(passwd.PWGID >> 8)
-	resp.Data[518] = byte(passwd.PWGID >> 16)
-	resp.Data[519] = byte(passwd.PWGID >> 24)
-	copy(resp.Data[520:640], passwd.PWGecos[:120])
-	copy(resp.Data[640:768], passwd.PWDir[:128])
-	copy(resp.Data[768:896], passwd.PWShell[:128])
+	copy(resp.Data[512:768], passwd.PWGecos[:])
+	copy(resp.Data[768:1024], passwd.PWDir[:])
+	copy(resp.Data[1024:1280], passwd.PWShell[:])
 
 	log.Printf("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 

@@ -119,7 +119,7 @@ func (r *WinbinddRequest) GetFstringAt(offset int, length int) string {
 		return "" // Header area
 	}
 	offset -= 24 // Adjust for header
-	
+
 	// Build a contiguous view of all the fields
 	allData := make([]byte, 0, 256*3+8+1024)
 	allData = append(allData, r.Domain[:]...)
@@ -132,16 +132,16 @@ func (r *WinbinddRequest) GetFstringAt(offset int, length int) string {
 	allData = append(allData, uidBytes...)
 	allData = append(allData, gidBytes...)
 	allData = append(allData, r.Data[:]...)
-	
+
 	if offset >= len(allData) {
 		return ""
 	}
-	
+
 	end := offset + length
 	if end > len(allData) {
 		end = len(allData)
 	}
-	
+
 	return ExtractString(allData[offset:end])
 }
 

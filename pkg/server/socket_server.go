@@ -427,11 +427,49 @@ func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
 }
 
 func dumpBytes(data []byte) string {
+	// For passwd responses (1288+ bytes), show more detail
+	if len(data) > 1000 {
+		return fmt.Sprintf("%s...(%d bytes)\n         First 1300 bytes:\n%s",
+			hex.EncodeToString(data[:64]), len(data),
+			hexDumpFormatted(data[:min(1300, len(data))]))
+	}
 	const maxLen = 64
 	if len(data) <= maxLen {
 		return hex.EncodeToString(data)
 	}
 	return fmt.Sprintf("%s...(%d bytes)", hex.EncodeToString(data[:maxLen]), len(data))
+}
+
+func hexDumpFormatted(data []byte) string {
+	var b strings.Builder
+	for i := 0; i < len(data); i += 16 {
+		b.WriteString(fmt.Sprintf("         %04x: ", i))
+		end := min(i+16, len(data))
+		for j := i; j < end; j++ {
+			b.WriteString(fmt.Sprintf("%02x ", data[j]))
+		}
+		// Padding
+		for j := end; j < i+16; j++ {
+			b.WriteString("   ")
+		}
+		b.WriteString(" |")
+		for j := i; j < end; j++ {
+			if data[j] >= 32 && data[j] < 127 {
+				b.WriteByte(data[j])
+			} else {
+				b.WriteByte('.')
+			}
+		}
+		b.WriteString("|\n")
+	}
+	return b.String()
+}
+
+func min(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func cmdName(cmd uint32) string {

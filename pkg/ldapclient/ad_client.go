@@ -547,7 +547,7 @@ func (c *ADClient) LookupSID(sid string) (name string, accountType int, err erro
 
 	entry := result.Entries[0]
 	name = entry.GetAttributeValue("sAMAccountName")
-	
+
 	// Determine type based on objectClass
 	objectClasses := entry.GetAttributeValues("objectClass")
 	accountType = 0
@@ -591,7 +591,7 @@ func (c *ADClient) LookupName(name string) (sid string, accountType int, err err
 
 	entry := result.Entries[0]
 	sid = c.extractSID(entry.GetAttributeValue("objectSid"))
-	
+
 	// Determine type based on objectClass
 	objectClasses := entry.GetAttributeValues("objectClass")
 	accountType = 0
