@@ -40,6 +40,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	}
 
 	switch req.Cmd {
+	case protocol.WINBINDD_NULL:
+		return h.handlePing(req)
+
 	case protocol.WINBINDD_INTERFACE_VERSION_OP:
 		return h.handleInterfaceVersion(req)
 

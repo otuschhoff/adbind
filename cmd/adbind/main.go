@@ -51,6 +51,21 @@ func main() {
 		cfg.SocketChownHelper = *socketChownHelper
 	}
 
+	// Check for systemd activation first
+	listener, usingSystemd, err := server.SystemdListener()
+	if err != nil {
+		log.Fatalf("Failed to get systemd listener: %v", err)
+	}
+
+	// If not using systemd, verify socket path is available
+	if !usingSystemd {
+		if _, err := os.Stat(cfg.SocketPath); err == nil {
+			log.Fatalf("Socket already exists: %s", cfg.SocketPath)
+		} else if !os.IsNotExist(err) {
+			log.Fatalf("Failed to check socket path: %v", err)
+		}
+	}
+
 	// Create LDAP client
 	ldapConfig := ldapclient.Config{
 		Server:       cfg.LDAP.Server,
@@ -89,13 +104,9 @@ func main() {
 	// Create request handler
 	handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion)
 
-	// Create and start Unix socket server
-	listener, ok, err := server.SystemdListener()
-	if err != nil {
-		log.Fatalf("Failed to get systemd listener: %v", err)
-	}
+	// Create Unix socket server
 	var srv *server.Server
-	if ok {
+	if usingSystemd {
 		srv, err = server.NewServerWithListener(cfg.SocketPath, handler, listener)
 	} else {
 		srv, err = server.NewServer(cfg.SocketPath, handler)

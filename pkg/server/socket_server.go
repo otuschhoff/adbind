@@ -23,6 +23,7 @@ type Server struct {
 	listener    net.Listener
 	handler     RequestHandler
 	chownHelper string
+	createdSock bool
 	debugSetup  bool
 	debugReq    bool
 }
@@ -88,14 +89,6 @@ func (s *Server) Start() error {
 		return fmt.Errorf("failed to create socket directory: %v", err)
 	}
 
-	// Remove existing socket file if present
-	if s.debugSetup {
-		log.Printf("Socket setup: remove %s", s.socketPath)
-	}
-	if err := os.RemoveAll(s.socketPath); err != nil {
-		return fmt.Errorf("failed to remove existing socket: %v", err)
-	}
-
 	// Create Unix socket listener
 	if s.debugSetup {
 		log.Printf("Socket setup: listen unix %s", s.socketPath)
@@ -104,6 +97,7 @@ func (s *Server) Start() error {
 	if err != nil {
 		return fmt.Errorf("failed to create listener: %v", err)
 	}
+	s.createdSock = true
 	if s.chownHelper != "" {
 		if s.debugSetup {
 			log.Printf("Socket setup: run helper %s %s", s.chownHelper, s.socketPath)
@@ -139,10 +133,18 @@ func (s *Server) Start() error {
 // Stop stops the server by closing the Unix socket listener.
 // It returns any error encountered while closing the listener.
 func (s *Server) Stop() error {
+	var firstErr error
 	if s.listener != nil {
-		return s.listener.Close()
+		if err := s.listener.Close(); err != nil {
+			firstErr = err
+		}
 	}
-	return nil
+	if s.createdSock {
+		if err := os.Remove(s.socketPath); err != nil && !os.IsNotExist(err) && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }
 
 func (s *Server) acceptLoop(listener net.Listener) error {

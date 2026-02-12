@@ -244,6 +244,7 @@ socket_chown_helper: /usr/libexec/adbind-socket-chown
 
 The helper ensures the socket parent directory owner is root while preserving its existing group.
 The group on the parent directory controls which non-root users can create the socket, so if adbind runs unprivileged, set the group accordingly.
+When adbind creates the socket itself (non-systemd), it removes the socket inode on clean shutdown and refuses to start if the socket path already exists.
 
 **Example systemd service without socket activation (uses helper):**
 

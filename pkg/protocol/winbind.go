@@ -11,6 +11,8 @@ import (
 // Winbindd command codes define the operations supported by the protocol.
 // These constants match the Samba winbindd protocol specification.
 const (
+	// WINBINDD_NULL is a no-op request used to verify connectivity
+	WINBINDD_NULL = 0
 	// WINBINDD_INTERFACE_VERSION is the default protocol version number (Samba 4.17+)
 	WINBINDD_INTERFACE_VERSION = 33
 	// Supported protocol versions:
