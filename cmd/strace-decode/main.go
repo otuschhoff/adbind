@@ -439,11 +439,16 @@ func decodeRequest(data []byte, cmd uint32) (uint32, error) {
 	printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
 	printFieldConditional(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
 	printFieldGrey(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
-	flagsValue := fmt.Sprintf("0x%08x", req.Flags)
+	flagsHex := fmt.Sprintf("0x%08x", req.Flags)
 	if req.Flags == 0 {
-		printFieldGrey(16, "Flags", "uint32", 4, flagsValue)
+		printFieldGrey(16, "Flags", "uint32", 4, flagsHex)
 	} else {
-		printField(16, "Flags", "uint32", 4, highlightNonZeroHex(flagsValue))
+		flagsText := formatWinbindFlags(req.Flags)
+		value := highlightNonZeroHex(flagsHex)
+		if flagsText != "" {
+			value = fmt.Sprintf("%s (%s)", value, flagsText)
+		}
+		printField(16, "Flags", "uint32", 4, value)
 	}
 	printFieldConditional(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen), req.ExtraLen == 0)
 
@@ -771,6 +776,35 @@ func highlightNonZeroHex(value string) string {
 		}
 	}
 	return b.String()
+}
+
+func formatWinbindFlags(flags uint32) string {
+	if flags == 0 {
+		return ""
+	}
+	flagMap := map[uint32]string{
+		protocol.WBFLAG_PAM_INFO3_NDR:        "PAM_INFO3_NDR",
+		protocol.WBFLAG_PAM_INFO3_TEXT:       "PAM_INFO3_TEXT",
+		protocol.WBFLAG_PAM_USER_SESSION_KEY: "PAM_USER_SESSION_KEY",
+		protocol.WBFLAG_PAM_LMKEY:            "PAM_LMKEY",
+		protocol.WBFLAG_PAM_CONTACT_TRUSTDOM: "PAM_CONTACT_TRUSTDOM",
+		protocol.WBFLAG_QUERY_ONLY:           "QUERY_ONLY",
+		protocol.WBFLAG_PAM_UNIX_NAME:        "PAM_UNIX_NAME",
+		protocol.WBFLAG_BIG_NTLMSSP_CHALL:    "BIG_NTLMSSP_CHALL",
+		protocol.WBFLAG_PAM_AUTH_PAC:         "PAM_AUTH_PAC",
+		protocol.WBFLAG_FROM_NSS:             "FROM_NSS",
+	}
+
+	var parts []string
+	for flag, name := range flagMap {
+		if flags&flag != 0 {
+			parts = append(parts, name)
+		}
+	}
+	if len(parts) == 0 {
+		return fmt.Sprintf("0x%08x", flags)
+	}
+	return strings.Join(parts, " | ")
 }
 
 func styleDataZeros(value string) (string, bool, bool) {
