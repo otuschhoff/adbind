@@ -25,6 +25,7 @@ type stracePacket struct {
 // main wires the Cobra CLI and dispatches parsing/decoding.
 func main() {
 	var filePath string
+	var packetFilter string
 
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",
@@ -33,19 +34,24 @@ func main() {
 			if strings.TrimSpace(filePath) == "" {
 				return errors.New("--file is required")
 			}
-			return run(filePath)
+			filter, err := parsePacketFilter(packetFilter)
+			if err != nil {
+				return fmt.Errorf("invalid --packet filter: %w", err)
+			}
+			return run(filePath, filter)
 		},
 	}
 
 	rootCmd.Flags().StringVar(&filePath, "file", "", "Path to the strace recording file")
+	rootCmd.Flags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
 	}
 }
 
-// run loads the strace file and prints decoded packet details.
-func run(path string) error {
+// run loads the strace file and prints decoded packet details, optionally filtered.
+func run(path string, filter map[int]bool) error {
 	args, packets, err := parseStrace(path)
 	if err != nil {
 		return err
@@ -58,7 +64,11 @@ func run(path string) error {
 
 	var lastCmd uint32
 	for i, pkt := range packets {
-		header := fmt.Sprintf("\npacket %d: %s fd=3 len=%d line=%d", i+1, pkt.op, len(pkt.data), pkt.line)
+		packetNum := i + 1
+		if len(filter) > 0 && !filter[packetNum] {
+			continue
+		}
+		header := fmt.Sprintf("\npacket %d: %s fd=3 len=%d line=%d", packetNum, pkt.op, len(pkt.data), pkt.line)
 		fmt.Println(header)
 		switch pkt.op {
 		case "write":
@@ -76,6 +86,68 @@ func run(path string) error {
 	}
 
 	return nil
+}
+
+// parsePacketFilter parses a packet filter string like "1,3,6-9" into a map of packet numbers.
+// Returns an empty map if filter is empty (meaning all packets are accepted).
+func parsePacketFilter(filter string) (map[int]bool, error) {
+	if strings.TrimSpace(filter) == "" {
+		return make(map[int]bool), nil
+	}
+
+	result := make(map[int]bool)
+	parts := strings.Split(filter, ",")
+
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+
+		if strings.Contains(part, "-") {
+			// Parse range like "6-9"
+			rangeParts := strings.Split(part, "-")
+			if len(rangeParts) != 2 {
+				return nil, fmt.Errorf("invalid range: %q", part)
+			}
+
+			start, err := strconv.Atoi(strings.TrimSpace(rangeParts[0]))
+			if err != nil {
+				return nil, fmt.Errorf("invalid range start in %q: %w", part, err)
+			}
+
+			end, err := strconv.Atoi(strings.TrimSpace(rangeParts[1]))
+			if err != nil {
+				return nil, fmt.Errorf("invalid range end in %q: %w", part, err)
+			}
+
+			if start < 1 || end < 1 {
+				return nil, fmt.Errorf("packet numbers must be >= 1")
+			}
+
+			if start > end {
+				return nil, fmt.Errorf("invalid range %d-%d: start > end", start, end)
+			}
+
+			for i := start; i <= end; i++ {
+				result[i] = true
+			}
+		} else {
+			// Parse single number
+			num, err := strconv.Atoi(part)
+			if err != nil {
+				return nil, fmt.Errorf("invalid packet number: %q", part)
+			}
+
+			if num < 1 {
+				return nil, fmt.Errorf("packet numbers must be >= 1")
+			}
+
+			result[num] = true
+		}
+	}
+
+	return result, nil
 }
 
 // parseStrace extracts wbinfo execve args and fd=3 read/write packets.

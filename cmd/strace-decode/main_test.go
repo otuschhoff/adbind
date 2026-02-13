@@ -5,6 +5,100 @@ import (
 	"testing"
 )
 
+func TestParsePacketFilter(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantNums  []int
+		wantError bool
+	}{
+		{
+			name:     "empty filter",
+			input:    "",
+			wantNums: []int{},
+		},
+		{
+			name:     "single number",
+			input:    "1",
+			wantNums: []int{1},
+		},
+		{
+			name:     "multiple single numbers",
+			input:    "1,3,5",
+			wantNums: []int{1, 3, 5},
+		},
+		{
+			name:     "range",
+			input:    "6-9",
+			wantNums: []int{6, 7, 8, 9},
+		},
+		{
+			name:     "mixed single and range",
+			input:    "1,3,6-9",
+			wantNums: []int{1, 3, 6, 7, 8, 9},
+		},
+		{
+			name:     "range at start",
+			input:    "1-3,5",
+			wantNums: []int{1, 2, 3, 5},
+		},
+		{
+			name:     "whitespace handling",
+			input:    "1 , 3 , 6 - 9",
+			wantNums: []int{1, 3, 6, 7, 8, 9},
+		},
+		{
+			name:      "zero packet number",
+			input:     "0",
+			wantError: true,
+		},
+		{
+			name:      "negative packet number",
+			input:     "-1",
+			wantError: true,
+		},
+		{
+			name:      "invalid range",
+			input:     "9-6",
+			wantError: true,
+		},
+		{
+			name:      "invalid range format",
+			input:     "5-7-6",
+			wantError: true,
+		},
+		{
+			name:      "non-numeric",
+			input:     "abc",
+			wantError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			filter, err := parsePacketFilter(tt.input)
+			if (err != nil) != tt.wantError {
+				t.Fatalf("parsePacketFilter() error = %v, wantError %v", err, tt.wantError)
+			}
+			if tt.wantError {
+				return
+			}
+
+			// Verify expected numbers are present
+			for _, num := range tt.wantNums {
+				if !filter[num] {
+					t.Fatalf("expected packet %d to be included", num)
+				}
+			}
+
+			// Verify no extra numbers
+			if len(filter) != len(tt.wantNums) {
+				t.Fatalf("expected %d packets, got %d", len(tt.wantNums), len(filter))
+			}
+		})
+	}
+}
+
 func TestParseExecveArgs(t *testing.T) {
 	line := "123 execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"-u\", \"--foo=bar\"], 0x0) = 0"
 	args, ok := parseExecveArgs(line)
