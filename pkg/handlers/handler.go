@@ -10,8 +10,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/quark/adbind/pkg/ldapclient"
-	"github.com/quark/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // Handler implements the RequestHandler interface and processes winbindd commands.

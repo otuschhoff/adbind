@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/quark/adbind/pkg/handlers"
-	"github.com/quark/adbind/pkg/protocol"
-	"github.com/quark/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/server"
 )
 
 const (

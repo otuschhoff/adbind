@@ -7,10 +7,10 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/quark/adbind/pkg/config"
-	"github.com/quark/adbind/pkg/handlers"
-	"github.com/quark/adbind/pkg/ldapclient"
-	"github.com/quark/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/server"
 )
 
 var version = "v0.1.0+dev"

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/quark/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 const testProtocolVersion = 32

@@ -6,8 +6,8 @@ package main
 import (
 	"log"
 
-	"github.com/quark/adbind/pkg/protocol"
-	"github.com/quark/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/server"
 )
 
 // mockHandler implements server.RequestHandler for testing

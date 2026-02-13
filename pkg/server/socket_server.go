@@ -14,7 +14,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/quark/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // Server represents a Unix domain socket server that accepts winbindd protocol connections.

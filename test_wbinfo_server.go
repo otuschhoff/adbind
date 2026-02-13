@@ -7,8 +7,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/quark/adbind/pkg/handlers"
-	"github.com/quark/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/server"
 )
 
 func main() {

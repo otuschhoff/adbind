@@ -3,7 +3,7 @@ package server
 import (
 	"testing"
 
-	"github.com/quark/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // mockHandler is a test implementation of RequestHandler
