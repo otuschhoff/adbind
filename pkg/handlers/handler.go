@@ -148,7 +148,7 @@ func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protoc
 	// Return interface version as a 32-bit integer in the data field.
 	version := h.protocolVersion
 	if version == 0 {
-		version = protocol.WINBINDD_INTERFACE_VERSION
+		version = int(protocol.DefaultProtocolVersion)
 	}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(version))
 
@@ -161,7 +161,7 @@ func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protoc
 func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	version := h.protocolVersion
 	if version == 0 {
-		version = protocol.WINBINDD_INTERFACE_VERSION
+		version = int(protocol.DefaultProtocolVersion)
 	}
 
 	resp := &protocol.WinbinddResponse{

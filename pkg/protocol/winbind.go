@@ -13,9 +13,8 @@ import (
 const (
 	// WINBINDD_NULL is a no-op request used to verify connectivity
 	WINBINDD_NULL = 0
-	// WINBINDD_INTERFACE_VERSION is the default protocol version number (Samba 4.17+)
-	WINBINDD_INTERFACE_VERSION = 33
-	// Supported protocol versions:
+
+	// Supported protocol versions (constants, not command codes):
 	// Version 32: Samba 4.16.10-4.16.x
 	// Version 33: Samba 4.17+ (current)
 
@@ -99,6 +98,12 @@ const (
 	FSTRING_LEN = 256
 	// WINBINDD_MAX_EXTRA_DATA is the maximum size of extra data (1MB)
 	WINBINDD_MAX_EXTRA_DATA = 1048576
+)
+
+// Protocol version constants (not command codes)
+const (
+	// DefaultProtocolVersion is the default protocol version (Samba 4.17+, v33)
+	DefaultProtocolVersion = uint32(33)
 )
 
 // WinbinddRequest represents a winbindd protocol request from NSS/PAM libraries.
