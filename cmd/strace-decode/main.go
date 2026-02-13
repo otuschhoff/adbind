@@ -100,6 +100,10 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			if isELFMagic(data) {
 				continue
 			}
+			// Skip read packets that are clearly text data (unless disabled by --no-text-filter)
+			if filterText && isTextLikeData(data) {
+				continue
+			}
 		}
 
 		declaredLen, ok := packetDeclaredLength(data)
@@ -107,7 +111,10 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 		if ok && int(declaredLen) > len(data) {
 			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
 			if len(data) != int(declaredLen) {
-				warnPacketAppendFailure(packetNum, pkt.op, int(declaredLen), len(data))
+				// Only warn if this is not obviously non-protocol data (e.g., text files)
+				if pkt.op != "read" || !isTextLikeData(packets[i].data) {
+					warnPacketAppendFailure(packetNum, pkt.op, int(declaredLen), len(data))
+				}
 				continue
 			}
 		}
@@ -149,10 +156,6 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			}
 			// Skip empty reads
 			if isEmptyRead(data) {
-				continue
-			}
-			// Skip reads that look like text data (unless disabled)
-			if filterText && isTextLikeData(data) {
 				continue
 			}
 			// For read packets, use lastCmd
