@@ -74,6 +74,9 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 		fmt.Printf("common uid/gid: uid=%d gid=%d\n", commonIDs.uid, commonIDs.gid)
 	}
 
+	// Track if previous write contained ELF magic bytes
+	var lastWriteWasELF bool
+
 	var lastCmd uint32
 	for i := 0; i < len(packets); i++ {
 		pkt := packets[i]
@@ -101,6 +104,13 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 		var currentCmd uint32
 		var shouldShow bool
 		if pkt.op == "write" {
+			// Check if this write contains ELF magic bytes
+			lastWriteWasELF = isELFMagic(data)
+			if lastWriteWasELF {
+				// Skip displaying this write and the following read
+				continue
+			}
+
 			if req, err := protocol.ParseRequest(data); err == nil {
 				currentCmd = req.Cmd
 				lastCmd = currentCmd
@@ -109,6 +119,11 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 				shouldShow = false
 			}
 		} else {
+			// For read packets, skip if previous write was ELF
+			if lastWriteWasELF {
+				lastWriteWasELF = false
+				continue
+			}
 			// For read packets, use lastCmd
 			shouldShow = len(cmdFilter) == 0 || cmdFilter[lastCmd]
 		}
@@ -148,6 +163,14 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 type uidGidInfo struct {
 	uid uint32
 	gid uint32
+}
+
+// isELFMagic returns true if the data starts with the ELF magic bytes (\177ELF = 0x7F 0x45 0x4C 0x46).
+func isELFMagic(data []byte) bool {
+	if len(data) < 4 {
+		return false
+	}
+	return data[0] == 0x7F && data[1] == 0x45 && data[2] == 0x4C && data[3] == 0x46
 }
 
 func collectCommonUIDGID(packets []stracePacket) *uidGidInfo {
