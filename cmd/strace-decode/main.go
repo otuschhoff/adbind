@@ -439,7 +439,12 @@ func decodeRequest(data []byte, cmd uint32) (uint32, error) {
 	printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
 	printFieldConditional(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
 	printFieldGrey(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
-	printFieldConditional(16, "Flags", "uint32", 4, fmt.Sprintf("0x%08x", req.Flags), req.Flags == 0)
+	flagsValue := fmt.Sprintf("0x%08x", req.Flags)
+	if req.Flags == 0 {
+		printFieldGrey(16, "Flags", "uint32", 4, flagsValue)
+	} else {
+		printField(16, "Flags", "uint32", 4, highlightNonZeroHex(flagsValue))
+	}
 	printFieldConditional(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen), req.ExtraLen == 0)
 
 	domain := protocol.ExtractString(req.Domain[:])
@@ -458,7 +463,15 @@ func decodeRequest(data []byte, cmd uint32) (uint32, error) {
 
 	dataOffset := 24 + protocol.FSTRING_LEN*3 + 8
 	dataValue := formatDataValue(req.Data[:])
-	printField(dataOffset, "Data", "byte[1024]", 1024, dataValue)
+	if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
+		if allZeros {
+			printFieldGrey(dataOffset, "Data", "byte[1024]", 1024, styledValue)
+		} else {
+			printField(dataOffset, "Data", "byte[1024]", 1024, styledValue)
+		}
+	} else {
+		printField(dataOffset, "Data", "byte[1024]", 1024, dataValue)
+	}
 
 	extraOffset := dataOffset + 1024
 	if req.ExtraLen > 0 {
@@ -527,8 +540,23 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 	} else {
 		printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
 	}
-	printField(4, "StructVersion", "uint32", 4, fmt.Sprintf("%d", structVersion))
-	printField(8, "Data", "byte[4000]", len(payload), formatBytesPreview(payload, 64))
+	structValue := fmt.Sprintf("%d", structVersion)
+	if structVersion != 2 {
+		yellow := color.New(color.FgYellow, color.Bold, color.Underline)
+		printFieldStyled(4, "StructVersion", "uint32", 4, structValue, yellow)
+	} else {
+		printFieldGrey(4, "StructVersion", "uint32", 4, structValue)
+	}
+	dataValue := formatBytesPreview(payload, 64)
+	if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
+		if allZeros {
+			printFieldGrey(8, "Data", "byte[4000]", len(payload), styledValue)
+		} else {
+			printField(8, "Data", "byte[4000]", len(payload), styledValue)
+		}
+	} else {
+		printField(8, "Data", "byte[4000]", len(payload), dataValue)
+	}
 	if len(extra) > 0 {
 		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
 	}
@@ -710,6 +738,11 @@ func printFieldGrey(offset int, name string, typ string, length int, value strin
 	greyColor.Print(output)
 }
 
+func printFieldStyled(offset int, name string, typ string, length int, value string, style *color.Color) {
+	output := fmt.Sprintf("  @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+	style.Print(output)
+}
+
 func printFieldConditional(offset int, name string, typ string, length int, value string, isGrey bool) {
 	if isGrey {
 		printFieldGrey(offset, name, typ, length, value)
@@ -720,6 +753,52 @@ func printFieldConditional(offset int, name string, typ string, length int, valu
 
 func printSubField(offset int, name string, typ string, length int, value string) {
 	fmt.Printf("    @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+}
+
+func highlightNonZeroHex(value string) string {
+	if value == "" {
+		return value
+	}
+	bold := color.New(color.Bold, color.Underline)
+	var b strings.Builder
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		isHex := (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')
+		if isHex && ch != '0' {
+			b.WriteString(bold.Sprintf("%c", ch))
+		} else {
+			b.WriteByte(ch)
+		}
+	}
+	return b.String()
+}
+
+func styleDataZeros(value string) (string, bool, bool) {
+	if value == "" || value == "<empty>" {
+		return value, false, false
+	}
+	for i := 0; i < len(value); i++ {
+		ch := value[i]
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') && (ch < 'A' || ch > 'F') {
+			return value, false, false
+		}
+	}
+	lastNonZero := -1
+	for i := 0; i < len(value); i++ {
+		if value[i] != '0' {
+			lastNonZero = i
+		}
+	}
+	if lastNonZero == -1 {
+		return value, true, true
+	}
+	if lastNonZero == len(value)-1 {
+		return value, false, true
+	}
+	grey := color.New(color.FgHiBlack)
+	prefix := value[:lastNonZero+1]
+	suffix := value[lastNonZero+1:]
+	return prefix + grey.Sprint(suffix), false, true
 }
 
 func commandName(cmd uint32) string {
