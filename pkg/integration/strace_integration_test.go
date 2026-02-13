@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -170,7 +171,48 @@ func loadStracePackets(path string) ([]stracePacket, error) {
 	if err := scanner.Err(); err != nil {
 		return nil, err
 	}
-	return packets, nil
+	return coalescePackets(packets)
+}
+
+func coalescePackets(packets []stracePacket) ([]stracePacket, error) {
+	var out []stracePacket
+	for i := 0; i < len(packets); i++ {
+		pkt := packets[i]
+		declaredLen, ok := packetDeclaredLength(pkt.data)
+		if !ok || int(declaredLen) <= len(pkt.data) {
+			out = append(out, pkt)
+			continue
+		}
+
+		data := make([]byte, len(pkt.data))
+		copy(data, pkt.data)
+		end := i
+		for j := i + 1; j < len(packets) && packets[j].op == pkt.op; j++ {
+			data = append(data, packets[j].data...)
+			end = j
+			if len(data) >= int(declaredLen) {
+				break
+			}
+		}
+
+		if len(data) != int(declaredLen) {
+			if len(data) < int(declaredLen) {
+				return nil, fmt.Errorf("packet at line %d declared len=%d but only %d bytes available through line %d", pkt.line, declaredLen, len(data), packets[end].line)
+			}
+			return nil, fmt.Errorf("packet at line %d declared len=%d but collected %d bytes through line %d", pkt.line, declaredLen, len(data), packets[end].line)
+		}
+
+		out = append(out, stracePacket{op: pkt.op, data: data, line: pkt.line})
+		i = end
+	}
+	return out, nil
+}
+
+func packetDeclaredLength(data []byte) (uint32, bool) {
+	if len(data) < 4 {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint32(data[0:4]), true
 }
 
 func parseStraceLine(line string) (string, []byte, bool, error) {

@@ -70,17 +70,33 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 	fmt.Printf("packets: %d\n", len(packets))
 
 	var lastCmd uint32
-	for i, pkt := range packets {
+	for i := 0; i < len(packets); i++ {
+		pkt := packets[i]
 		packetNum := i + 1
 		if len(filter) > 0 && !filter[packetNum] {
 			continue
+		}
+
+		data := pkt.data
+		declaredLen, ok := packetDeclaredLength(data)
+		consumedUntil := i
+		if ok && int(declaredLen) > len(data) {
+			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
+			if len(data) != int(declaredLen) {
+				warnPacketAppendFailure(packetNum, pkt.op, int(declaredLen), len(data))
+				continue
+			}
+		}
+
+		if consumedUntil > i {
+			i = consumedUntil
 		}
 
 		// Decode request to get cmd if this is a write packet
 		var currentCmd uint32
 		var shouldShow bool
 		if pkt.op == "write" {
-			if req, err := protocol.ParseRequest(pkt.data); err == nil {
+			if req, err := protocol.ParseRequest(data); err == nil {
 				currentCmd = req.Cmd
 				lastCmd = currentCmd
 				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
@@ -104,24 +120,51 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 			opText = color.New(color.Bold, color.Underline).Sprint("RX") + " " + color.New(color.FgBlue).Sprint("(read)")
 		}
 
-		lenStr := strconv.Itoa(len(pkt.data))
+		lenStr := strconv.Itoa(len(data))
 		headerStr := fmt.Sprintf("\npacket %d: %s fd=3 len=%s line=%d", packetNum, opText, lenStr, pkt.line)
 		fmt.Println(headerStr)
 
 		switch pkt.op {
 		case "write":
-			_, err := decodeRequest(pkt.data, currentCmd)
+			_, err := decodeRequest(data, currentCmd)
 			if err != nil {
 				fmt.Printf("  decode error: %v\n", err)
 			}
 		case "read":
-			if err := decodeResponse(pkt.data, lastCmd); err != nil {
+			if err := decodeResponse(data, lastCmd); err != nil {
 				fmt.Printf("  decode error: %v\n", err)
 			}
 		}
 	}
 
 	return nil
+}
+
+func packetDeclaredLength(data []byte) (uint32, bool) {
+	if len(data) < 4 {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint32(data[0:4]), true
+}
+
+func appendFollowingPackets(packets []stracePacket, start int, targetLen int) ([]byte, int) {
+	data := make([]byte, len(packets[start].data))
+	copy(data, packets[start].data)
+	consumedUntil := start
+	for j := start + 1; j < len(packets) && packets[j].op == packets[start].op; j++ {
+		data = append(data, packets[j].data...)
+		consumedUntil = j
+		if len(data) >= targetLen {
+			break
+		}
+	}
+	return data, consumedUntil
+}
+
+func warnPacketAppendFailure(packetNum int, op string, expectedLen int, actualLen int) {
+	red := color.New(color.FgRed)
+	msg := fmt.Sprintf("  WARN: packet %d (%s) expected len=%d, collected len=%d after append attempt\n", packetNum, op, expectedLen, actualLen)
+	red.Print(msg)
 }
 
 // parsePacketFilter parses a packet filter string like "1,3,6-9" into a map of packet numbers.
@@ -402,7 +445,12 @@ func decodeRequest(data []byte, cmd uint32) (uint32, error) {
 	domain := protocol.ExtractString(req.Domain[:])
 	user := protocol.ExtractString(req.User[:])
 	group := protocol.ExtractString(req.Group[:])
-	printField(24, "Domain", "fstring[256]", 256, formatString(domain))
+	if domain == "" {
+		printFieldGrey(24, "Domain", "fstring[256]", 256, formatString(domain))
+	} else {
+		domainValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(domain))
+		printField(24, "Domain", "fstring[256]", 256, domainValue)
+	}
 	printField(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, formatString(user))
 	printField(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, formatString(group))
 	printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
