@@ -71,7 +71,10 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	if len(args) > 0 {
 		fmt.Printf("wbinfo invocation: %s\n", strings.Join(args, " "))
 	}
-	fmt.Printf("packets: %d\n", len(packets))
+
+	// First pass: count valid packets (those that won't be filtered)
+	validPacketCount := countValidPackets(packets, filter, waitForFirstWrite, filterText)
+	fmt.Printf("packets: %d\n", validPacketCount)
 
 	commonIDs := collectCommonUIDGID(packets)
 	if commonIDs != nil {
@@ -85,10 +88,10 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	var foundFirstWrite bool
 
 	var lastCmd uint32
+	var validPacketNum int // Counter for valid packets only
 	for i := 0; i < len(packets); i++ {
 		pkt := packets[i]
-		packetNum := i + 1
-		if len(filter) > 0 && !filter[packetNum] {
+		if len(filter) > 0 && !filter[i+1] {
 			continue
 		}
 
@@ -100,8 +103,8 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			if isELFMagic(data) {
 				continue
 			}
-			// Skip read packets that are clearly text data (unless disabled by --no-text-filter)
-			if filterText && isTextLikeData(data) {
+			// Skip read packets that are clearly text data, but NOT if they look like valid winbind responses
+			if filterText && isTextLikeData(data) && !isValidWinbindResponse(data) {
 				continue
 			}
 		}
@@ -113,7 +116,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			if len(data) != int(declaredLen) {
 				// Only warn if this is not obviously non-protocol data (e.g., text files)
 				if pkt.op != "read" || !isTextLikeData(packets[i].data) {
-					warnPacketAppendFailure(packetNum, pkt.op, int(declaredLen), len(data))
+					warnPacketAppendFailure(i+1, pkt.op, int(declaredLen), len(data))
 				}
 				continue
 			}
@@ -166,6 +169,9 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			continue
 		}
 
+		// Increment valid packet counter
+		validPacketNum++
+
 		// Format header with colors
 		var opText string
 		if pkt.op == "write" {
@@ -175,7 +181,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 		}
 
 		lenStr := strconv.Itoa(len(data))
-		headerStr := fmt.Sprintf("\npacket %d: %s fd=3 len=%s line=%d", packetNum, opText, lenStr, pkt.line)
+		headerStr := fmt.Sprintf("\npacket %d: %s fd=3 len=%s line=%d", validPacketNum, opText, lenStr, pkt.line)
 		fmt.Println(headerStr)
 
 		switch pkt.op {
@@ -192,6 +198,80 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	}
 
 	return nil
+}
+
+// countValidPackets counts how many packets will be displayed (not filtered out).
+// This is used to display the total count at the beginning and to number packets correctly.
+func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirstWrite bool, filterText bool) int {
+	count := 0
+	var lastWriteWasELF bool
+	var foundFirstWrite bool
+
+	for i := 0; i < len(packets); i++ {
+		pkt := packets[i]
+		if len(filter) > 0 && !filter[i+1] {
+			continue
+		}
+
+		data := pkt.data
+
+		// Check for early-filtered read packets
+		if pkt.op == "read" {
+			if isELFMagic(data) {
+				continue
+			}
+			if filterText && isTextLikeData(data) && !isValidWinbindResponse(data) {
+				continue
+			}
+		}
+
+		// Try to coalesce packets
+		declaredLen, ok := packetDeclaredLength(data)
+		consumedUntil := i
+		if ok && int(declaredLen) > len(data) {
+			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
+			if len(data) != int(declaredLen) {
+				continue
+			}
+		}
+
+		if consumedUntil > i {
+			i = consumedUntil
+		}
+
+		// Check if should show based on command filters
+		var shouldShow bool
+		if pkt.op == "write" {
+			foundFirstWrite = true
+			lastWriteWasELF = isELFMagic(data)
+			if lastWriteWasELF {
+				continue
+			}
+			if _, err := protocol.ParseRequest(data); err == nil {
+				shouldShow = len(filter) == 0 || filter[i+1]
+			} else {
+				shouldShow = false
+			}
+		} else {
+			if lastWriteWasELF {
+				lastWriteWasELF = false
+				continue
+			}
+			if waitForFirstWrite && !foundFirstWrite {
+				continue
+			}
+			if isEmptyRead(data) {
+				continue
+			}
+			shouldShow = true
+		}
+
+		if shouldShow {
+			count++
+		}
+	}
+
+	return count
 }
 
 type uidGidInfo struct {
@@ -230,6 +310,34 @@ func isTextLikeData(data []byte) bool {
 	// Consider it text-like if more than 95% of bytes are printable
 	threshold := (len(data) * 95) / 100
 	return printableCount > threshold
+}
+
+// isValidWinbindResponse checks if a read packet looks like a valid winbind response.
+// A valid response should start with a length field that matches the data size,
+// and have a StructVersion field (bytes 4-7) that is a reasonable value (typically 2).
+func isValidWinbindResponse(data []byte) bool {
+	if len(data) < 8 {
+		return false
+	}
+	
+	// Parse the declared length (first 4 bytes, little-endian)
+	declaredLen := binary.LittleEndian.Uint32(data[0:4])
+	
+	// The declared length should be close to the actual data length (allow some variance)
+	// Winbind responses should have declared length within reason of actual data
+	if declaredLen < 8 || declaredLen > uint32(len(data))+1000 {
+		return false
+	}
+	
+	// Parse StructVersion (bytes 4-7, little-endian)
+	structVersion := binary.LittleEndian.Uint32(data[4:8])
+	
+	// Valid winbind responses typically have StructVersion of 2, but allow 0-3 for other protocol versions
+	if structVersion > 3 {
+		return false
+	}
+	
+	return true
 }
 
 func collectCommonUIDGID(packets []stracePacket) *uidGidInfo {
