@@ -55,6 +55,8 @@ const (
 	WINBINDD_INTERFACE_VERSION_OP = 27
 	// WINBINDD_DOMAIN_NAME returns the domain name
 	WINBINDD_DOMAIN_NAME = 34
+	// WINBINDD_DOMAIN_INFO returns comprehensive domain information
+	WINBINDD_DOMAIN_INFO = 35
 	// WINBINDD_NETBIOS_NAME returns the NetBIOS name
 	WINBINDD_NETBIOS_NAME = 42
 	WINBINDD_GETGRENT     = 31
