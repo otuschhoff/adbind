@@ -29,6 +29,7 @@ func main() {
 	var packetFilter string
 	var cmdFilter string
 	var noWaitForWrite bool
+	var noTextFilter bool
 
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",
@@ -45,7 +46,7 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("invalid --cmd filter: %w", err)
 			}
-			return run(filePath, filter, cmdNums, !noWaitForWrite)
+			return run(filePath, filter, cmdNums, !noWaitForWrite, !noTextFilter)
 		},
 	}
 
@@ -53,6 +54,7 @@ func main() {
 	rootCmd.Flags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
 	rootCmd.Flags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
 	rootCmd.Flags().BoolVar(&noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
+	rootCmd.Flags().BoolVar(&noTextFilter, "no-text-filter", false, "Include text-like read data")
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
@@ -60,7 +62,7 @@ func main() {
 }
 
 // run loads the strace file and prints decoded packet details, optionally filtered.
-func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool) error {
+func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	args, packets, err := parseStrace(path)
 	if err != nil {
 		return err
@@ -140,8 +142,8 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			if isEmptyRead(data) {
 				continue
 			}
-			// Skip reads that look like text data
-			if isTextLikeData(data) {
+			// Skip reads that look like text data (unless disabled)
+			if filterText && isTextLikeData(data) {
 				continue
 			}
 			// For read packets, use lastCmd
