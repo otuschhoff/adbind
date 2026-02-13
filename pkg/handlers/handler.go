@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"log"
+	"os"
 	"strings"
 
 	"github.com/quark/adbind/pkg/ldapclient"
@@ -111,9 +112,6 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	case protocol.WINBINDD_ALLOCATE_UID:
 		return h.handleAllocateUid(req)
 
-	case protocol.WINBINDD_ALLOCATE_GID:
-		return h.handleAllocateGid(req)
-
 	case protocol.WINBINDD_CHECK_MACHACC:
 		return h.handleCheckMachineAccount(req)
 
@@ -125,6 +123,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		return h.handleListTrustDom(req)
+
+	case 35:
+		return h.handleNoop(req)
 
 	case protocol.WINBINDD_GETPWSID:
 		return h.handleGetPwSid(req)
@@ -142,12 +143,12 @@ func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protoc
 		Result: protocol.WINBINDD_OK,
 	}
 
-	// Return interface version in data field
+	// Return interface version as a 32-bit integer in the data field.
 	version := h.protocolVersion
 	if version == 0 {
 		version = protocol.WINBINDD_INTERFACE_VERSION
 	}
-	protocol.SetString(resp.Data[:], fmt.Sprintf("%d", version))
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(version))
 
 	log.Printf("Interface version requested: %d", version)
 	return resp, nil
@@ -177,8 +178,10 @@ func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 		Result: protocol.WINBINDD_OK,
 	}
 
-	info := fmt.Sprintf("adbind - Active Directory authentication service")
-	protocol.SetString(resp.Data[:], info)
+	// winbindd_info: separator byte + samba_version fstring (256 bytes).
+	resp.Data[0] = byte('\\')
+	// Match Samba winbindd version string for wire compatibility.
+	protocol.SetString(resp.Data[1:1+protocol.FSTRING_LEN], "4.22.6-Debian-4.22.6+dfsg-0+deb13u1")
 
 	return resp, nil
 }
@@ -187,6 +190,18 @@ func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+	}
+
+	if h.adClient != nil {
+		netbios, err := h.adClient.GetNetbiosName()
+		if err == nil && netbios != "" {
+			protocol.SetString(resp.Data[:], strings.ToUpper(netbios))
+			log.Printf("Domain name requested: %s", netbios)
+			return resp, nil
+		}
+		if err != nil {
+			log.Printf("Domain name lookup failed: %v", err)
+		}
 	}
 
 	protocol.SetString(resp.Data[:], h.domain)
@@ -201,7 +216,22 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 		Result: protocol.WINBINDD_OK,
 	}
 
-	protocol.SetString(resp.Data[:], h.domain)
+	if h.adClient != nil {
+		netbios, err := h.adClient.GetNetbiosName()
+		if err == nil && netbios != "" {
+			protocol.SetString(resp.Data[:], strings.ToUpper(netbios))
+			return resp, nil
+		}
+		if err != nil {
+			log.Printf("NetBIOS name lookup failed: %v", err)
+		}
+	}
+
+	hostname, err := os.Hostname()
+	if err != nil || hostname == "" {
+		hostname = h.domain
+	}
+	protocol.SetString(resp.Data[:], strings.ToUpper(hostname))
 
 	return resp, nil
 }
@@ -499,6 +529,8 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 		ExtraData: []byte(userList.String()),
 	}
 
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
+
 	log.Printf("Listed %d users", len(users))
 
 	return resp, nil
@@ -530,6 +562,8 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 		Result:    protocol.WINBINDD_OK,
 		ExtraData: []byte(groupList.String()),
 	}
+
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
 
 	log.Printf("Listed %d groups", len(groups))
 
@@ -855,6 +889,13 @@ func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*pro
 	}, nil
 }
 
+// handleNoop returns success for commands that expect an empty response.
+func (h *Handler) handleNoop(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}, nil
+}
+
 // handleGetGrEnt returns the next group entry for enumeration.
 // This is used by getgrent() to iterate through all groups.
 // For simplicity, we return an error to indicate enumeration is not supported via this method.
@@ -907,6 +948,8 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		Result:    protocol.WINBINDD_OK,
 		ExtraData: []byte(domainList.String()),
 	}
+
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(domains)))
 
 	log.Printf("Listed %d trusted domains", len(domains))
 

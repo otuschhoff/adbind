@@ -1,6 +1,9 @@
 package handlers
 
 import (
+	"encoding/binary"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/quark/adbind/pkg/protocol"
@@ -68,10 +71,9 @@ func TestHandleRequestInterfaceVersion(t *testing.T) {
 		t.Errorf("INTERFACE_VERSION response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
 
-	// Extract version string from response
-	versionStr := protocol.ExtractString(resp.Data[:])
-	if versionStr != "32" {
-		t.Errorf("INTERFACE_VERSION returned %q, want %q", versionStr, "32")
+	version := binary.LittleEndian.Uint32(resp.Data[0:4])
+	if version != uint32(testProtocolVersion) {
+		t.Errorf("INTERFACE_VERSION returned %d, want %d", version, testProtocolVersion)
 	}
 }
 
@@ -128,8 +130,12 @@ func TestHandleRequestNetbiosName(t *testing.T) {
 
 	// Extract NetBIOS name from response
 	netbiosStr := protocol.ExtractString(resp.Data[:])
-	if netbiosStr != expectedDomain {
-		t.Errorf("NETBIOS_NAME returned %q, want %q", netbiosStr, expectedDomain)
+	expected := expectedDomain
+	if hostname, err := os.Hostname(); err == nil && hostname != "" {
+		expected = strings.ToUpper(hostname)
+	}
+	if netbiosStr != expected {
+		t.Errorf("NETBIOS_NAME returned %q, want %q", netbiosStr, expected)
 	}
 }
 
@@ -154,10 +160,12 @@ func TestHandleRequestInfo(t *testing.T) {
 		t.Errorf("INFO response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
 
-	// Extract info string from response
-	infoStr := protocol.ExtractString(resp.Data[:])
+	if resp.Data[0] != byte('\\') {
+		t.Errorf("INFO separator = %q, want %q", resp.Data[0], byte('\\'))
+	}
+	infoStr := protocol.ExtractString(resp.Data[1 : 1+protocol.FSTRING_LEN])
 	if infoStr == "" {
-		t.Error("INFO returned empty string")
+		t.Error("INFO returned empty version string")
 	}
 }
 
@@ -198,9 +206,9 @@ func TestHandleInterfaceVersion(t *testing.T) {
 		t.Errorf("handleInterfaceVersion() result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
 
-	versionStr := protocol.ExtractString(resp.Data[:])
-	if versionStr != "32" {
-		t.Errorf("handleInterfaceVersion() version = %q, want %q", versionStr, "32")
+	version := binary.LittleEndian.Uint32(resp.Data[0:4])
+	if version != uint32(testProtocolVersion) {
+		t.Errorf("handleInterfaceVersion() version = %d, want %d", version, testProtocolVersion)
 	}
 }
 
