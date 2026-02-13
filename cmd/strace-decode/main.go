@@ -134,6 +134,10 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 				lastWriteWasELF = false
 				continue
 			}
+			// Skip read packets that contain ELF magic bytes
+			if isELFMagic(data) {
+				continue
+			}
 			// Skip read packets before the first write (unless disabled)
 			if waitForFirstWrite && !foundFirstWrite {
 				continue
