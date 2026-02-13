@@ -271,3 +271,63 @@ func TestHandleNetbiosName(t *testing.T) {
 		t.Errorf("handleNetbiosName() netbios = %q, want %q", netbiosStr, expectedDomain)
 	}
 }
+
+// TestHandleDomainNameWithADClient tests that WINBINDD_DOMAIN_NAME returns the netbios name from AD
+func TestHandleDomainNameWithADClient(t *testing.T) {
+	expectedNetbios := "ADNETBIOS"
+	
+	// Create a handler directly with netbios name cached to simulate successful AD fetch
+	handler := NewHandler(nil, "FALLBACK", "testdomain.local", testProtocolVersion)
+	// Simulate successful AD fetch by setting the cache
+	handler.netbiosNameCache = expectedNetbios
+	handler.netbiosNameFetched = true
+
+	req := &protocol.WinbinddRequest{
+		Cmd: protocol.WINBINDD_DOMAIN_NAME,
+	}
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Errorf("HandleRequest(DOMAIN_NAME) returned error: %v", err)
+	}
+
+	if resp == nil {
+		t.Fatal("HandleRequest(DOMAIN_NAME) returned nil response")
+	}
+
+	// Extract domain name from response
+	domainStr := protocol.ExtractString(resp.Data[:])
+	if domainStr != expectedNetbios {
+		t.Errorf("DOMAIN_NAME returned %q, want %q (from cache)", domainStr, expectedNetbios)
+	}
+}
+
+// TestHandleDomainNameFallback tests fallback to configured domain when AD fetch fails
+func TestHandleDomainNameFallback(t *testing.T) {
+	expectedFallback := "FALLBACK"
+	
+	// Create a handler with error state to simulate AD fetch failure
+	handler := NewHandler(nil, expectedFallback, "testdomain.local", testProtocolVersion)
+	// Simulate failed AD fetch
+	handler.netbiosNameFetched = true
+	handler.netbiosNameErr = os.ErrPermission
+
+	req := &protocol.WinbinddRequest{
+		Cmd: protocol.WINBINDD_DOMAIN_NAME,
+	}
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Errorf("HandleRequest(DOMAIN_NAME) returned error: %v", err)
+	}
+
+	if resp == nil {
+		t.Fatal("HandleRequest(DOMAIN_NAME) returned nil response")
+	}
+
+	// Extract domain name from response - should fall back to configured domain
+	domainStr := protocol.ExtractString(resp.Data[:])
+	if domainStr != expectedFallback {
+		t.Errorf("DOMAIN_NAME returned %q, want %q (fallback)", domainStr, expectedFallback)
+	}
+}

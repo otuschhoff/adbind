@@ -21,6 +21,9 @@ type Handler struct {
 	domain          string
 	dnsDomain       string
 	protocolVersion int
+	netbiosNameCache string  // Cache for the netbios domain name from AD
+	netbiosNameErr   error    // Cache for any error when fetching netbios name
+	netbiosNameFetched bool   // Flag to track if we've already tried to fetch
 }
 
 // NewHandler creates a new request handler with an Active Directory client.
@@ -190,17 +193,42 @@ func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 	return resp, nil
 }
 
-// handleDomainName returns the domain name (DNS domain prefix, e.g., "EU")
+// handleDomainName returns the NetBIOS domain name fetched from AD
 func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
-	// WINBINDD_DOMAIN_NAME returns the DNS domain prefix (e.g., "EU" from "eu.example.com")
-	// h.domain is already set to this value from the config
-	protocol.SetString(resp.Data[:], h.domain)
-	log.Printf("Domain name requested: %s", h.domain)
+	// Try to get the netbios domain name from AD (with caching)
+	var netbiosName string
+	
+	if !h.netbiosNameFetched && h.adClient != nil {
+		// Fetch and cache the netbios name from AD
+		name, err := h.adClient.GetNetbiosName()
+		h.netbiosNameFetched = true
+		if err != nil {
+			h.netbiosNameErr = err
+			log.Printf("Failed to fetch netbios domain name from AD: %v", err)
+		} else {
+			h.netbiosNameCache = name
+		}
+	}
+	
+	// Use cached netbios name if available, otherwise fall back to configured domain
+	if h.netbiosNameCache != "" {
+		netbiosName = h.netbiosNameCache
+	} else if h.netbiosNameErr != nil {
+		// If we had an error fetching, fall back to configured domain
+		log.Printf("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
+		netbiosName = h.domain
+	} else {
+		// If no AD client or haven't tried yet, use configured domain
+		netbiosName = h.domain
+	}
+	
+	protocol.SetString(resp.Data[:], netbiosName)
+	log.Printf("Domain name requested: %s", netbiosName)
 
 	return resp, nil
 }
