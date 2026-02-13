@@ -56,3 +56,4 @@ cmd/krbdiag/
 *.pcap
 test-config.yaml
 pass
+strace-decode
