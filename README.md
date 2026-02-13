@@ -324,6 +324,27 @@ getent group 10001
 su - username
 ```
 
+### Strace Decoder Helper
+
+Decode wbinfo strace logs and print a field-by-field packet breakdown.
+
+```bash
+go run ./cmd/strace-decode --file test/strace/wbinfo-u/winbind-reference.strace
+```
+
+Sample output:
+```
+wbinfo invocation: wbinfo -u
+packets: 12
+
+packet 1: write fd=3 len=2136 line=2
+  request: cmd=18 (WINBINDD_LIST_USERS)
+  @   0 Length       uint32         len=4    value=2136
+  @   4 Cmd          uint32         len=4    value=18 (WINBINDD_LIST_USERS)
+  @  24 Domain       fstring[256]   len=256  value="LABD"
+  @1048 Data         byte[1024]     len=1024 value=0000000000000000
+```
+
 ### Security Considerations
 
 1. **Protect credentials** - Secure the configuration file:
@@ -486,6 +507,15 @@ Build the adbind binary without CGO.
 mkdir -p bin
 VERSION="v0.1.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/adbind cmd/adbind/main.go
+```
+
+## build-strace-decode
+Build the strace decoder helper without CGO.
+
+```bash
+mkdir -p bin
+VERSION="v0.1.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/strace-decode cmd/strace-decode/main.go
 ```
 
 ## clean

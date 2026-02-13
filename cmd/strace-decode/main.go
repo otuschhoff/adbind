@@ -1,0 +1,583 @@
+// Command strace-decode parses wbinfo strace logs and prints decoded packets.
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/spf13/cobra"
+)
+
+// stracePacket is a decoded read/write payload from fd=3.
+type stracePacket struct {
+	op   string
+	data []byte
+	line int
+}
+
+// main wires the Cobra CLI and dispatches parsing/decoding.
+func main() {
+	var filePath string
+
+	rootCmd := &cobra.Command{
+		Use:   "strace-decode",
+		Short: "Decode wbinfo strace recordings",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(filePath) == "" {
+				return errors.New("--file is required")
+			}
+			return run(filePath)
+		},
+	}
+
+	rootCmd.Flags().StringVar(&filePath, "file", "", "Path to the strace recording file")
+
+	if err := rootCmd.Execute(); err != nil {
+		os.Exit(1)
+	}
+}
+
+// run loads the strace file and prints decoded packet details.
+func run(path string) error {
+	args, packets, err := parseStrace(path)
+	if err != nil {
+		return err
+	}
+
+	if len(args) > 0 {
+		fmt.Printf("wbinfo invocation: %s\n", strings.Join(args, " "))
+	}
+	fmt.Printf("packets: %d\n", len(packets))
+
+	var lastCmd uint32
+	for i, pkt := range packets {
+		header := fmt.Sprintf("\npacket %d: %s fd=3 len=%d line=%d", i+1, pkt.op, len(pkt.data), pkt.line)
+		fmt.Println(header)
+		switch pkt.op {
+		case "write":
+			cmd, err := decodeRequest(pkt.data)
+			if err != nil {
+				fmt.Printf("  decode error: %v\n", err)
+			} else {
+				lastCmd = cmd
+			}
+		case "read":
+			if err := decodeResponse(pkt.data, lastCmd); err != nil {
+				fmt.Printf("  decode error: %v\n", err)
+			}
+		}
+	}
+
+	return nil
+}
+
+// parseStrace extracts wbinfo execve args and fd=3 read/write packets.
+func parseStrace(path string) ([]string, []stracePacket, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.Close()
+
+	var wbinfoArgs []string
+	var packets []stracePacket
+
+	scanner := bufio.NewScanner(file)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := scanner.Text()
+
+		if len(wbinfoArgs) == 0 {
+			if args, ok := parseExecveArgs(line); ok {
+				wbinfoArgs = args
+			}
+		}
+
+		op, data, ok, err := parsePacketLine(line)
+		if err != nil {
+			return wbinfoArgs, nil, fmt.Errorf("%s:%d: %w", path, lineNum, err)
+		}
+		if ok {
+			packets = append(packets, stracePacket{op: op, data: data, line: lineNum})
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return wbinfoArgs, nil, err
+	}
+
+	return wbinfoArgs, packets, nil
+}
+
+// parseExecveArgs returns wbinfo argv details from an execve strace line.
+func parseExecveArgs(line string) ([]string, bool) {
+	if !strings.Contains(line, "execve(") {
+		return nil, false
+	}
+	open := strings.Index(line, "[")
+	close := strings.Index(line, "]")
+	if open == -1 || close == -1 || close <= open {
+		return nil, false
+	}
+	segment := line[open+1 : close]
+	args := parseQuotedList(segment)
+	if len(args) == 0 {
+		return nil, false
+	}
+	if args[0] != "wbinfo" && !strings.HasSuffix(args[0], "/wbinfo") {
+		return nil, false
+	}
+	return args, true
+}
+
+// parseQuotedList splits a quoted, comma-delimited argv list.
+func parseQuotedList(segment string) []string {
+	var out []string
+	for i := 0; i < len(segment); i++ {
+		if segment[i] != '"' {
+			continue
+		}
+		start := i + 1
+		var buf []byte
+		for j := start; j < len(segment); j++ {
+			if segment[j] == '\\' && j+1 < len(segment) {
+				buf = append(buf, segment[j+1])
+				j++
+				continue
+			}
+			if segment[j] == '"' {
+				out = append(out, string(buf))
+				i = j
+				break
+			}
+			buf = append(buf, segment[j])
+		}
+	}
+	return out
+}
+
+// parsePacketLine decodes a single fd=3 read/write strace line.
+func parsePacketLine(line string) (string, []byte, bool, error) {
+	const writePrefix = "write(3, \""
+	const readPrefix = "read(3, \""
+
+	idx := strings.Index(line, writePrefix)
+	op := ""
+	start := 0
+	if idx != -1 {
+		op = "write"
+		start = idx + len(writePrefix)
+	} else {
+		idx = strings.Index(line, readPrefix)
+		if idx == -1 {
+			return "", nil, false, nil
+		}
+		op = "read"
+		start = idx + len(readPrefix)
+	}
+
+	data, end, err := decodeStraceString(line, start)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if end < 0 {
+		return "", nil, false, errors.New("unterminated string")
+	}
+	return op, data, true, nil
+}
+
+// decodeStraceString unescapes strace C-style strings and octal escapes.
+func decodeStraceString(line string, start int) ([]byte, int, error) {
+	var out []byte
+	for i := start; i < len(line); i++ {
+		switch line[i] {
+		case '"':
+			return out, i, nil
+		case '\\':
+			if i+1 >= len(line) {
+				return nil, -1, errors.New("dangling escape")
+			}
+			next := line[i+1]
+			switch {
+			case next >= '0' && next <= '7':
+				val := 0
+				digits := 0
+				for j := i + 1; j < len(line) && digits < 3; j++ {
+					c := line[j]
+					if c < '0' || c > '7' {
+						break
+					}
+					val = (val << 3) + int(c-'0')
+					digits++
+				}
+				out = append(out, byte(val))
+				i += digits
+			case next == 'n':
+				out = append(out, '\n')
+				i++
+			case next == 'r':
+				out = append(out, '\r')
+				i++
+			case next == 't':
+				out = append(out, '\t')
+				i++
+			case next == '\\':
+				out = append(out, '\\')
+				i++
+			case next == '"':
+				out = append(out, '"')
+				i++
+			default:
+				out = append(out, next)
+				i++
+			}
+		default:
+			out = append(out, line[i])
+		}
+	}
+	return nil, -1, errors.New("unterminated string")
+}
+
+// decodeRequest prints a field-by-field request breakdown and returns cmd.
+func decodeRequest(data []byte) (uint32, error) {
+	req, err := protocol.ParseRequest(data)
+	if err != nil {
+		return 0, err
+	}
+
+	cmdName := commandName(req.Cmd)
+	fmt.Printf("  request: cmd=%d (%s)\n", req.Cmd, cmdName)
+
+	printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
+	printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdName))
+	printField(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)))
+	printField(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
+	printField(16, "Flags", "uint32", 4, fmt.Sprintf("0x%08x", req.Flags))
+	printField(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen))
+
+	domain := protocol.ExtractString(req.Domain[:])
+	user := protocol.ExtractString(req.User[:])
+	group := protocol.ExtractString(req.Group[:])
+	printField(24, "Domain", "fstring[256]", 256, formatString(domain))
+	printField(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, formatString(user))
+	printField(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, formatString(group))
+	printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
+	printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
+
+	dataOffset := 24 + protocol.FSTRING_LEN*3 + 8
+	dataValue := formatDataValue(req.Data[:])
+	printField(dataOffset, "Data", "byte[1024]", 1024, dataValue)
+
+	extraOffset := dataOffset + 1024
+	if req.ExtraLen > 0 {
+		printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 64))
+	}
+
+	printRequestDerived(req)
+
+	return req.Cmd, nil
+}
+
+func printRequestDerived(req *protocol.WinbinddRequest) {
+	switch req.Cmd {
+	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM:
+		name := protocol.ExtractString(req.User[40:])
+		if name == "" {
+			name = protocol.ExtractString(req.Data[:])
+		}
+		if name != "" {
+			fmt.Printf("  derived: target_name=%s\n", formatString(name))
+		}
+	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
+		uid := binary.LittleEndian.Uint32(req.User[40:44])
+		if uid == 0 {
+			uid = req.UID
+		}
+		fmt.Printf("  derived: target_id=%d\n", uid)
+	}
+}
+
+// decodeResponse prints a field-by-field response breakdown for a cmd.
+func decodeResponse(data []byte, lastCmd uint32) error {
+	if len(data) < 8 {
+		return fmt.Errorf("response too short: %d bytes", len(data))
+	}
+	length := binary.LittleEndian.Uint32(data[0:4])
+	structVersion := binary.LittleEndian.Uint32(data[4:8])
+
+	dataStart := 8
+	dataEnd := dataStart + 4000
+	if dataEnd > len(data) {
+		dataEnd = len(data)
+	}
+	payload := data[dataStart:dataEnd]
+	var extra []byte
+	if len(data) > dataStart+4000 {
+		extra = data[dataStart+4000:]
+	}
+
+	cmdName := commandName(lastCmd)
+	if lastCmd == 0 {
+		cmdName = "unknown"
+	}
+	fmt.Printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdName)
+
+	printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
+	printField(4, "StructVersion", "uint32", 4, fmt.Sprintf("%d", structVersion))
+	printField(8, "Data", "byte[4000]", len(payload), formatBytesPreview(payload, 64))
+	if len(extra) > 0 {
+		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
+	}
+	if int(length) != len(data) {
+		fmt.Printf("  note: header length=%d, actual bytes=%d\n", length, len(data))
+	}
+
+	printResponseSubstructure(lastCmd, payload, extra)
+
+	return nil
+}
+
+func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
+	switch cmd {
+	case protocol.WINBINDD_INFO:
+		if len(payload) >= 1+protocol.FSTRING_LEN {
+			sep := payload[0]
+			version := protocol.ExtractString(payload[1 : 1+protocol.FSTRING_LEN])
+			fmt.Printf("  info: separator=%q version=%s\n", sep, formatString(version))
+		}
+	case protocol.WINBINDD_DOMAIN_NAME, protocol.WINBINDD_NETBIOS_NAME, protocol.WINBINDD_DOMAIN_INFO:
+		if len(payload) >= protocol.FSTRING_LEN {
+			name := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
+			fmt.Printf("  info: name=%s\n", formatString(name))
+		}
+	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
+		if len(payload) >= 4 {
+			ver := binary.LittleEndian.Uint32(payload[:4])
+			fmt.Printf("  info: interface_version=%d\n", ver)
+		}
+	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
+		if err := decodeWinpasswd(payload); err != nil {
+			fmt.Printf("  info: passwd decode failed: %v\n", err)
+		}
+	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID, protocol.WINBINDD_GETGRENT:
+		if err := decodeWingroup(payload, extra); err != nil {
+			fmt.Printf("  info: group decode failed: %v\n", err)
+		}
+	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS, protocol.WINBINDD_GETGROUPS:
+		if len(extra) > 0 {
+			list := parseStringList(extra)
+			fmt.Printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
+		}
+	}
+}
+
+func decodeWinpasswd(payload []byte) error {
+	var passwd protocol.Winpasswd
+	size := binary.Size(passwd)
+	if size <= 0 || len(payload) < size {
+		return fmt.Errorf("need %d bytes, have %d", size, len(payload))
+	}
+
+	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &passwd); err != nil {
+		return err
+	}
+
+	fmt.Printf("  passwd:\n")
+	printSubField(0, "PWName", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWName[:])))
+	printSubField(256, "PWPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWPasswd[:])))
+	printSubField(512, "PWUID", "uint32", 4, fmt.Sprintf("%d", passwd.PWUID))
+	printSubField(516, "PWGID", "uint32", 4, fmt.Sprintf("%d", passwd.PWGID))
+	printSubField(520, "PWGecos", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWGecos[:])))
+	printSubField(776, "PWDir", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWDir[:])))
+	printSubField(1032, "PWShell", "fstring[256]", 256, formatString(protocol.ExtractString(passwd.PWShell[:])))
+
+	return nil
+}
+
+func decodeWingroup(payload []byte, extra []byte) error {
+	var grp protocol.Wingroup
+	size := binary.Size(grp)
+	if size <= 0 || len(payload) < size {
+		return fmt.Errorf("need %d bytes, have %d", size, len(payload))
+	}
+
+	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &grp); err != nil {
+		return err
+	}
+
+	fmt.Printf("  group:\n")
+	printSubField(0, "GRName", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRName[:])))
+	printSubField(256, "GRPasswd", "fstring[256]", 256, formatString(protocol.ExtractString(grp.GRPasswd[:])))
+	printSubField(512, "GRGID", "uint32", 4, fmt.Sprintf("%d", grp.GRGID))
+	printSubField(516, "NumGrMem", "uint32", 4, fmt.Sprintf("%d", grp.NumGrMem))
+
+	if len(extra) > 0 {
+		list := parseStringList(extra)
+		fmt.Printf("  group_members: count=%d sample=%s\n", len(list), formatListSample(list, 5))
+	}
+
+	return nil
+}
+
+func parseStringList(data []byte) []string {
+	trimmed := bytes.TrimRight(data, "\x00")
+	if len(trimmed) == 0 {
+		return nil
+	}
+	parts := bytes.Split(trimmed, []byte{0})
+	var list []string
+	for _, p := range parts {
+		if len(p) == 0 {
+			continue
+		}
+		list = append(list, string(p))
+	}
+	if len(list) == 1 && strings.Contains(list[0], "\n") {
+		return splitNonEmpty(list[0], "\n")
+	}
+	return list
+}
+
+func splitNonEmpty(value string, sep string) []string {
+	parts := strings.Split(value, sep)
+	var out []string
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func formatListSample(items []string, limit int) string {
+	if len(items) == 0 {
+		return "[]"
+	}
+	if len(items) > limit {
+		items = items[:limit]
+	}
+	quoted := make([]string, 0, len(items))
+	for _, item := range items {
+		quoted = append(quoted, strconv.QuoteToASCII(item))
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+func formatDataValue(data []byte) string {
+	value := protocol.ExtractString(data)
+	if isMostlyPrintable(value) {
+		return formatString(value)
+	}
+	return formatBytesPreview(data, 64)
+}
+
+func isMostlyPrintable(value string) bool {
+	if value == "" {
+		return false
+	}
+	printable := 0
+	for i := 0; i < len(value); i++ {
+		b := value[i]
+		if b >= 32 && b <= 126 {
+			printable++
+		}
+	}
+	return printable*10 >= len(value)*8
+}
+
+func formatString(value string) string {
+	return strconv.QuoteToASCII(value)
+}
+
+func formatBytesPreview(data []byte, limit int) string {
+	if len(data) == 0 {
+		return "<empty>"
+	}
+	if len(data) > limit {
+		data = data[:limit]
+	}
+	return fmt.Sprintf("%x", data)
+}
+
+func printField(offset int, name string, typ string, length int, value string) {
+	fmt.Printf("  @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+}
+
+func printSubField(offset int, name string, typ string, length int, value string) {
+	fmt.Printf("    @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+}
+
+func commandName(cmd uint32) string {
+	switch cmd {
+	case protocol.WINBINDD_NULL:
+		return "WINBINDD_NULL"
+	case protocol.WINBINDD_GETPWNAM:
+		return "WINBINDD_GETPWNAM"
+	case protocol.WINBINDD_GETPWUID:
+		return "WINBINDD_GETPWUID"
+	case protocol.WINBINDD_GETGRNAM:
+		return "WINBINDD_GETGRNAM"
+	case protocol.WINBINDD_GETGRGID:
+		return "WINBINDD_GETGRGID"
+	case protocol.WINBINDD_GETGROUPS:
+		return "WINBINDD_GETGROUPS"
+	case protocol.WINBINDD_SETGRENT:
+		return "WINBINDD_SETGRENT"
+	case protocol.WINBINDD_PAM_AUTH:
+		return "WINBINDD_PAM_AUTH"
+	case protocol.WINBINDD_GETUSERSIDS:
+		return "WINBINDD_GETUSERSIDS"
+	case protocol.WINBINDD_LOOKUPSID:
+		return "WINBINDD_LOOKUPSID"
+	case protocol.WINBINDD_LOOKUPNAME:
+		return "WINBINDD_LOOKUPNAME"
+	case protocol.WINBINDD_SID_TO_UID:
+		return "WINBINDD_SID_TO_UID"
+	case protocol.WINBINDD_SID_TO_GID:
+		return "WINBINDD_SID_TO_GID"
+	case protocol.WINBINDD_UID_TO_SID:
+		return "WINBINDD_UID_TO_SID"
+	case protocol.WINBINDD_GID_TO_SID:
+		return "WINBINDD_GID_TO_SID"
+	case protocol.WINBINDD_LIST_USERS:
+		return "WINBINDD_LIST_USERS"
+	case protocol.WINBINDD_LIST_GROUPS:
+		return "WINBINDD_LIST_GROUPS"
+	case protocol.WINBINDD_LIST_TRUSTDOM:
+		return "WINBINDD_LIST_TRUSTDOM"
+	case protocol.WINBINDD_ALLOCATE_UID:
+		return "WINBINDD_ALLOCATE_UID"
+	case protocol.WINBINDD_CHECK_MACHACC:
+		return "WINBINDD_CHECK_MACHACC"
+	case protocol.WINBINDD_PING:
+		return "WINBINDD_PING"
+	case protocol.WINBINDD_INFO:
+		return "WINBINDD_INFO"
+	case protocol.WINBINDD_INTERFACE_VERSION_OP:
+		return "WINBINDD_INTERFACE_VERSION_OP"
+	case protocol.WINBINDD_DOMAIN_NAME:
+		return "WINBINDD_DOMAIN_NAME"
+	case protocol.WINBINDD_DOMAIN_INFO:
+		return "WINBINDD_DOMAIN_INFO"
+	case protocol.WINBINDD_NETBIOS_NAME:
+		return "WINBINDD_NETBIOS_NAME"
+	case protocol.WINBINDD_GETGRENT:
+		return "WINBINDD_GETGRENT"
+	case protocol.WINBINDD_INTERFACE_VERSION_QUERY:
+		return "WINBINDD_INTERFACE_VERSION_QUERY"
+	case protocol.WINBINDD_GETPWENT:
+		return "WINBINDD_GETPWENT"
+	case protocol.WINBINDD_GETPWSID:
+		return "WINBINDD_GETPWSID"
+	default:
+		return "UNKNOWN"
+	}
+}
