@@ -69,6 +69,11 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 	}
 	fmt.Printf("packets: %d\n", len(packets))
 
+	commonIDs := collectCommonUIDGID(packets)
+	if commonIDs != nil {
+		fmt.Printf("common uid/gid: uid=%d gid=%d\n", commonIDs.uid, commonIDs.gid)
+	}
+
 	var lastCmd uint32
 	for i := 0; i < len(packets); i++ {
 		pkt := packets[i]
@@ -126,7 +131,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 
 		switch pkt.op {
 		case "write":
-			_, err := decodeRequest(data, currentCmd)
+			_, err := decodeRequest(data, currentCmd, commonIDs)
 			if err != nil {
 				fmt.Printf("  decode error: %v\n", err)
 			}
@@ -138,6 +143,47 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 	}
 
 	return nil
+}
+
+type uidGidInfo struct {
+	uid uint32
+	gid uint32
+}
+
+func collectCommonUIDGID(packets []stracePacket) *uidGidInfo {
+	var common *uidGidInfo
+	for i := 0; i < len(packets); i++ {
+		pkt := packets[i]
+		if pkt.op != "write" {
+			continue
+		}
+		data := pkt.data
+		declaredLen, ok := packetDeclaredLength(data)
+		consumedUntil := i
+		if ok && int(declaredLen) > len(data) {
+			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
+			if len(data) != int(declaredLen) {
+				i = consumedUntil
+				continue
+			}
+		}
+		if consumedUntil > i {
+			i = consumedUntil
+		}
+
+		req, err := protocol.ParseRequest(data)
+		if err != nil {
+			continue
+		}
+		if common == nil {
+			common = &uidGidInfo{uid: req.UID, gid: req.GID}
+			continue
+		}
+		if common.uid != req.UID || common.gid != req.GID {
+			return nil
+		}
+	}
+	return common
 }
 
 func packetDeclaredLength(data []byte) (uint32, bool) {
@@ -425,7 +471,7 @@ func decodeStraceString(line string, start int) ([]byte, int, error) {
 }
 
 // decodeRequest prints a field-by-field request breakdown and returns cmd.
-func decodeRequest(data []byte, cmd uint32) (uint32, error) {
+func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, error) {
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
 		return 0, err
@@ -472,9 +518,19 @@ func decodeRequest(data []byte, cmd uint32) (uint32, error) {
 		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(user))
 		printFieldStyled(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, yellowValue, yellow)
 	}
-	printField(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, formatString(group))
-	printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
-	printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
+	if group == "" {
+		printFieldGrey(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, formatString(group))
+	} else {
+		groupValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(group))
+		printField(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, groupValue)
+	}
+	if commonIDs != nil {
+		printFieldGrey(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
+		printFieldGrey(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
+	} else {
+		printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
+		printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
+	}
 
 	dataOffset := 24 + protocol.FSTRING_LEN*3 + 8
 	dataValue := formatDataValue(req.Data[:])
