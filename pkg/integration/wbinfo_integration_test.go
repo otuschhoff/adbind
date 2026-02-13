@@ -135,9 +135,9 @@ func TestWbinfoBinaryPing(t *testing.T) {
 }
 
 type response struct {
-	length    uint32
-	result    uint32
-	data      []byte
+	length uint32
+	result uint32
+	data   []byte
 }
 
 func startServerWithListener(t *testing.T, socketPath string) *server.Server {
@@ -228,9 +228,9 @@ func readResponse(t *testing.T, conn net.Conn) response {
 	}
 
 	return response{
-		length:    length,
-		result:    result,
-		data:      data,
+		length: length,
+		result: result,
+		data:   data,
 	}
 }
 

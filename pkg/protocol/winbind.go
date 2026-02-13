@@ -28,24 +28,24 @@ const (
 	// WINBINDD_GETGRGID retrieves group information by GID
 	WINBINDD_GETGRGID = 5
 	// WINBINDD_GETGROUPS retrieves list of group IDs for a user
-	WINBINDD_GETGROUPS    = 6
-	WINBINDD_SETGRENT     = 7
+	WINBINDD_GETGROUPS = 6
+	WINBINDD_SETGRENT  = 7
 	// WINBINDD_PAM_AUTH performs PAM authentication
-	WINBINDD_PAM_AUTH     = 8
-	WINBINDD_GETUSERSIDS  = 10
-	WINBINDD_LOOKUPSID    = 12
-	WINBINDD_LOOKUPNAME   = 13
-	WINBINDD_SID_TO_UID   = 14
-	WINBINDD_SID_TO_GID   = 15
-	WINBINDD_UID_TO_SID   = 16
-	WINBINDD_GID_TO_SID   = 17
+	WINBINDD_PAM_AUTH    = 8
+	WINBINDD_GETUSERSIDS = 10
+	WINBINDD_LOOKUPSID   = 12
+	WINBINDD_LOOKUPNAME  = 13
+	WINBINDD_SID_TO_UID  = 14
+	WINBINDD_SID_TO_GID  = 15
+	WINBINDD_UID_TO_SID  = 16
+	WINBINDD_GID_TO_SID  = 17
 	// WINBINDD_LIST_USERS returns a list of all users
 	WINBINDD_LIST_USERS = 18
 	// WINBINDD_LIST_GROUPS returns a list of all groups
-	WINBINDD_LIST_GROUPS = 19
+	WINBINDD_LIST_GROUPS   = 19
 	WINBINDD_LIST_TRUSTDOM = 20
-	WINBINDD_ALLOCATE_UID = 43
-	WINBINDD_ALLOCATE_GID = 43
+	WINBINDD_ALLOCATE_UID  = 43
+	WINBINDD_ALLOCATE_GID  = 43
 	WINBINDD_CHECK_MACHACC = 23
 	// WINBINDD_PING is a health check command
 	WINBINDD_PING = 25
@@ -221,15 +221,17 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	buf := new(bytes.Buffer)
 
-	// winbindd_response wire format is: length, result, data[4000], extra data.
+	// winbindd_response wire format is: length (4), structversion (4), data[4000], extra data
+	// Protocol v33 uses 8-byte header with Length + StructVersion (not Result/ExtraLen)
 	dataSize := len(r.Data)
 	extraLen := len(r.ExtraData)
 
 	// Length includes header, fixed data, and any extra data.
-	r.Length = uint32(4 + 4 + dataSize + extraLen)
+	// Length = 8 (header: length + structVersion) + data + extra
+	r.Length = uint32(8 + dataSize + extraLen)
 
 	binary.Write(buf, binary.LittleEndian, r.Length)
-	binary.Write(buf, binary.LittleEndian, r.Result)
+	binary.Write(buf, binary.LittleEndian, r.StructVersion)
 	buf.Write(r.Data[:])
 
 	if extraLen > 0 {

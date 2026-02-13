@@ -39,7 +39,8 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 // It routes the request to the appropriate handler based on the command code.
 func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	switch req.Cmd {
@@ -161,14 +162,14 @@ func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 	if version == 0 {
 		version = protocol.WINBINDD_INTERFACE_VERSION
 	}
-	
+
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
 	}
-	
+
 	// Protocol version goes in first 4 bytes of Data array
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(version))
-	
+
 	return resp, nil
 }
 
@@ -261,7 +262,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Position 34-39: 6 bytes padding
 	// Position 40+: actual username to lookup ("user01")
 	username := protocol.ExtractString(req.User[40:])
-	
+
 	// Fallback: try Data field if username is empty
 	if username == "" {
 		username = protocol.ExtractString(req.Data[:])
@@ -280,7 +281,8 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("User lookup failed for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -304,17 +306,17 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Use binary.Write to properly serialize the Winpasswd struct
 	buf := new(bytes.Buffer)
 	if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
 	}
-	
+
 	serialized := buf.Bytes()
 	log.Printf("DEBUG: Serialized passwd is %d bytes", len(serialized))
 	log.Printf("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", passwd.PWUID, serialized[512:516])
 	log.Printf("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", passwd.PWGID, serialized[516:520])
-	
+
 	// Copy serialized data to response
 	copy(resp.Data[:], serialized)
-	
+
 	log.Printf("User found: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
@@ -355,18 +357,18 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
 	copy(resp.Data[:256], passwd.PWName[:])
-	
+
 	// UID and GID come right after the name
 	resp.Data[256] = byte(passwd.PWUID)
 	resp.Data[257] = byte(passwd.PWUID >> 8)
 	resp.Data[258] = byte(passwd.PWUID >> 16)
 	resp.Data[259] = byte(passwd.PWUID >> 24)
-	
+
 	resp.Data[260] = byte(passwd.PWGID)
 	resp.Data[261] = byte(passwd.PWGID >> 8)
 	resp.Data[262] = byte(passwd.PWGID >> 16)
 	resp.Data[263] = byte(passwd.PWGID >> 24)
-	
+
 	// Then passwd and remaining fields
 	copy(resp.Data[264:520], passwd.PWPasswd[:])
 	copy(resp.Data[520:776], passwd.PWGecos[:])
@@ -384,7 +386,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// For GETGRNAM, group name is stored at User[40:]
 	// (same structure as GETPWNAM - calling process at 0-33, padding 34-39, target at 40+)
 	groupname := protocol.ExtractString(req.User[40:])
-	
+
 	// Fallback: try Data field if groupname is empty
 	if groupname == "" {
 		groupname = protocol.ExtractString(req.Data[:])
@@ -446,7 +448,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 			gid = req.GID
 		}
 	}
-	
+
 	if gid == 0 {
 		log.Printf("Invalid GID in request")
 		return &protocol.WinbinddResponse{
@@ -481,10 +483,10 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err := binary.Write(buf, binary.LittleEndian, group); err != nil {
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
 	}
-	
+
 	serialized := buf.Bytes()
 	copy(resp.Data[:], serialized)
-	
+
 	log.Printf("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
 
 	return resp, nil
@@ -596,7 +598,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	// Position 34-39: 6 bytes padding
 	// Position 40+: actual username to lookup
 	username := protocol.ExtractString(req.User[40:])
-	
+
 	// Fallback: try full User field if username is empty
 	if username == "" {
 		username = protocol.ExtractString(req.User[:])
@@ -1008,18 +1010,18 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
 	copy(resp.Data[:256], passwd.PWName[:])
-	
+
 	// UID and GID come right after the name
 	resp.Data[256] = byte(passwd.PWUID)
 	resp.Data[257] = byte(passwd.PWUID >> 8)
 	resp.Data[258] = byte(passwd.PWUID >> 16)
 	resp.Data[259] = byte(passwd.PWUID >> 24)
-	
+
 	resp.Data[260] = byte(passwd.PWGID)
 	resp.Data[261] = byte(passwd.PWGID >> 8)
 	resp.Data[262] = byte(passwd.PWGID >> 16)
 	resp.Data[263] = byte(passwd.PWGID >> 24)
-	
+
 	// Then passwd and remaining fields
 	copy(resp.Data[264:520], passwd.PWPasswd[:])
 	copy(resp.Data[520:776], passwd.PWGecos[:])
