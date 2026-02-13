@@ -51,9 +51,6 @@ func TestMockWbinfoPingSequence(t *testing.T) {
 	if resp.result != protocol.WINBINDD_INTERFACE_VERSION {
 		t.Fatalf("unexpected ping result: got %d want %d", resp.result, protocol.WINBINDD_INTERFACE_VERSION)
 	}
-	if resp.structVer != 2 {
-		t.Fatalf("unexpected struct version: got %d want 2", resp.structVer)
-	}
 	if resp.length != 4008 {
 		t.Fatalf("unexpected response length: got %d want 4008", resp.length)
 	}
@@ -65,8 +62,11 @@ func TestMockWbinfoPingSequence(t *testing.T) {
 	if resp.result != protocol.WINBINDD_OK {
 		t.Fatalf("unexpected interface version result: got %d want %d", resp.result, protocol.WINBINDD_OK)
 	}
-	if !bytes.HasPrefix(resp.data, []byte("33")) {
-		t.Fatalf("unexpected interface version data: %q", string(bytes.Trim(resp.data, "\x00")))
+	if len(resp.data) < 4 {
+		t.Fatalf("unexpected interface version data length: %d", len(resp.data))
+	}
+	if got := binary.LittleEndian.Uint32(resp.data[0:4]); got != protocol.WINBINDD_INTERFACE_VERSION {
+		t.Fatalf("unexpected interface version data: got %d want %d", got, protocol.WINBINDD_INTERFACE_VERSION)
 	}
 }
 
@@ -136,9 +136,7 @@ func TestWbinfoBinaryPing(t *testing.T) {
 
 type response struct {
 	length    uint32
-	structVer uint32
 	result    uint32
-	extraLen  uint32
 	data      []byte
 }
 
@@ -210,17 +208,15 @@ func readResponse(t *testing.T, conn net.Conn) response {
 	}
 
 	// Read header first to determine response length.
-	header := make([]byte, 16)
+	header := make([]byte, 8)
 	if _, err := io.ReadFull(conn, header); err != nil {
 		t.Fatalf("failed to read response header: %v", err)
 	}
 
 	length := binary.LittleEndian.Uint32(header[0:4])
-	structVer := binary.LittleEndian.Uint32(header[4:8])
-	result := binary.LittleEndian.Uint32(header[8:12])
-	extraLen := binary.LittleEndian.Uint32(header[12:16])
+	result := binary.LittleEndian.Uint32(header[4:8])
 
-	if length < 16 {
+	if length < 8 {
 		t.Fatalf("invalid response length: %d", length)
 	}
 	remaining := int(length) - len(header)
@@ -233,9 +229,7 @@ func readResponse(t *testing.T, conn net.Conn) response {
 
 	return response{
 		length:    length,
-		structVer: structVer,
 		result:    result,
-		extraLen:  extraLen,
 		data:      data,
 	}
 }

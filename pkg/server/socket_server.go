@@ -511,8 +511,6 @@ func cmdName(cmd uint32) string {
 		return "WINBINDD_GID_TO_SID"
 	case protocol.WINBINDD_ALLOCATE_UID:
 		return "WINBINDD_ALLOCATE_UID"
-	case protocol.WINBINDD_ALLOCATE_GID:
-		return "WINBINDD_ALLOCATE_GID"
 	case protocol.WINBINDD_LIST_USERS:
 		return "WINBINDD_LIST_USERS"
 	case protocol.WINBINDD_LIST_GROUPS:
@@ -546,10 +544,12 @@ func cmdName(cmd uint32) string {
 
 func resultName(result uint32) string {
 	switch result {
-	case protocol.WINBINDD_OK:
-		return "WINBINDD_OK"
 	case protocol.WINBINDD_ERROR:
 		return "WINBINDD_ERROR"
+	case protocol.WINBINDD_PENDING:
+		return "WINBINDD_PENDING"
+	case protocol.WINBINDD_OK:
+		return "WINBINDD_OK"
 	case 32:
 		return "PROTOCOL_VERSION_32"
 	case 33:

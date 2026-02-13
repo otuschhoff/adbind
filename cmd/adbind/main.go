@@ -71,6 +71,7 @@ func main() {
 		UseTLS:       cfg.LDAP.UseTLS,
 		Domain:       cfg.Domain.Name,
 		DNSDomain:    cfg.Domain.DNSDomain,
+		PageSize:     cfg.LDAP.PageSize,
 		DebugKrb5:    *debugKrb5,
 		DebugGSSAPI:  *debugGSSAPI,
 	}
