@@ -190,53 +190,38 @@ func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 	return resp, nil
 }
 
-// handleDomainName returns the domain name
+// handleDomainName returns the domain name (DNS domain prefix, e.g., "EU")
 func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
-	if h.adClient != nil {
-		netbios, err := h.adClient.GetNetbiosName()
-		if err == nil && netbios != "" {
-			protocol.SetString(resp.Data[:], strings.ToUpper(netbios))
-			log.Printf("Domain name requested: %s", netbios)
-			return resp, nil
-		}
-		if err != nil {
-			log.Printf("Domain name lookup failed: %v", err)
-		}
-	}
-
+	// WINBINDD_DOMAIN_NAME returns the DNS domain prefix (e.g., "EU" from "eu.example.com")
+	// h.domain is already set to this value from the config
 	protocol.SetString(resp.Data[:], h.domain)
 	log.Printf("Domain name requested: %s", h.domain)
 
 	return resp, nil
 }
 
-// handleNetbiosName returns the NetBIOS name
+// handleNetbiosName returns the NetBIOS name (machine/computer name)
 func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
-	if h.adClient != nil {
-		netbios, err := h.adClient.GetNetbiosName()
-		if err == nil && netbios != "" {
-			protocol.SetString(resp.Data[:], strings.ToUpper(netbios))
-			return resp, nil
-		}
-		if err != nil {
-			log.Printf("NetBIOS name lookup failed: %v", err)
-		}
-	}
-
+	// Get the short hostname (without domain). os.Hostname() might return FQDN,
+	// so extract just the machine name part (before the first dot).
 	hostname, err := os.Hostname()
 	if err != nil || hostname == "" {
 		hostname = h.domain
+	} else if idx := strings.Index(hostname, "."); idx != -1 {
+		// If hostname contains dots, extract just the machine name part
+		hostname = hostname[:idx]
 	}
+	
 	protocol.SetString(resp.Data[:], strings.ToUpper(hostname))
 
 	return resp, nil
