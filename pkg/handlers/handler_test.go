@@ -106,6 +106,35 @@ func TestHandleRequestDomainName(t *testing.T) {
 	}
 }
 
+// TestHandleRequestDomainInfo tests handling WINBINDD_DOMAIN_INFO requests
+func TestHandleRequestDomainInfo(t *testing.T) {
+	expectedDomain := "TESTDOMAIN"
+	handler := NewHandler(nil, expectedDomain, "testdomain.local", testProtocolVersion)
+
+	req := &protocol.WinbinddRequest{
+		Cmd: protocol.WINBINDD_DOMAIN_INFO,
+	}
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Errorf("HandleRequest(DOMAIN_INFO) returned error: %v", err)
+	}
+
+	if resp == nil {
+		t.Fatal("HandleRequest(DOMAIN_INFO) returned nil response")
+	}
+
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Errorf("DOMAIN_INFO response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	// Extract domain name from response
+	domainStr := protocol.ExtractString(resp.Data[:])
+	if domainStr != expectedDomain {
+		t.Errorf("DOMAIN_INFO returned %q, want %q", domainStr, expectedDomain)
+	}
+}
+
 // TestHandleRequestNetbiosName tests handling WINBINDD_NETBIOS_NAME requests
 func TestHandleRequestNetbiosName(t *testing.T) {
 	expectedDomain := "TESTDOMAIN"

@@ -256,21 +256,44 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 }
 
 // handleDomainInfo returns comprehensive domain information
-// This command returns domain metadata including name, DNS name, and status info
+// This command returns domain metadata including NetBIOS name and DNS name
 func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
-	// WINBINDD_DOMAIN_INFO returns a structure with domain information
-	// Basic format: domain_name | dns_name | native_mode | active_directory | primary
-	// For now, we return the domain name which is the critical field
-	if h.domain != "" {
-		protocol.SetString(resp.Data[:], h.domain)
+	// Try to get the netbios domain name from AD (with caching)
+	var netbiosName string
+	
+	if !h.netbiosNameFetched && h.adClient != nil {
+		// Fetch and cache the netbios name from AD
+		name, err := h.adClient.GetNetbiosName()
+		h.netbiosNameFetched = true
+		if err != nil {
+			h.netbiosNameErr = err
+			log.Printf("Failed to fetch netbios domain name from AD: %v", err)
+		} else {
+			h.netbiosNameCache = name
+		}
+	}
+	
+	// Use cached netbios name if available, otherwise fall back to configured domain
+	if h.netbiosNameCache != "" {
+		netbiosName = h.netbiosNameCache
+	} else if h.netbiosNameErr != nil {
+		// If we had an error fetching, fall back to configured domain
+		log.Printf("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
+		netbiosName = h.domain
+	} else {
+		// If no AD client or haven't tried yet, use configured domain
+		netbiosName = h.domain
 	}
 
-	log.Printf("Domain info requested: %s", h.domain)
+	// WINBINDD_DOMAIN_INFO returns the NetBIOS domain name
+	protocol.SetString(resp.Data[:], netbiosName)
+	log.Printf("Domain info requested: %s", netbiosName)
+
 	return resp, nil
 }
 
