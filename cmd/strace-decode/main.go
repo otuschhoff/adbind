@@ -93,6 +93,15 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 		}
 
 		data := pkt.data
+
+		// Quick checks for read packets before attempting coalescing
+		if pkt.op == "read" {
+			// Skip read packets that contain ELF magic bytes (do this early to avoid unnecessary coalescing)
+			if isELFMagic(data) {
+				continue
+			}
+		}
+
 		declaredLen, ok := packetDeclaredLength(data)
 		consumedUntil := i
 		if ok && int(declaredLen) > len(data) {
@@ -132,10 +141,6 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			// For read packets, skip if previous write was ELF
 			if lastWriteWasELF {
 				lastWriteWasELF = false
-				continue
-			}
-			// Skip read packets that contain ELF magic bytes
-			if isELFMagic(data) {
 				continue
 			}
 			// Skip read packets before the first write (unless disabled)
