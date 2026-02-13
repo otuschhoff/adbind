@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fatih/color"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/spf13/cobra"
 )
@@ -26,6 +27,7 @@ type stracePacket struct {
 func main() {
 	var filePath string
 	var packetFilter string
+	var cmdFilter string
 
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",
@@ -38,12 +40,17 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("invalid --packet filter: %w", err)
 			}
-			return run(filePath, filter)
+			cmdNums, err := parseCommandFilter(cmdFilter)
+			if err != nil {
+				return fmt.Errorf("invalid --cmd filter: %w", err)
+			}
+			return run(filePath, filter, cmdNums)
 		},
 	}
 
 	rootCmd.Flags().StringVar(&filePath, "file", "", "Path to the strace recording file")
 	rootCmd.Flags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
+	rootCmd.Flags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
@@ -51,7 +58,7 @@ func main() {
 }
 
 // run loads the strace file and prints decoded packet details, optionally filtered.
-func run(path string, filter map[int]bool) error {
+func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 	args, packets, err := parseStrace(path)
 	if err != nil {
 		return err
@@ -68,15 +75,44 @@ func run(path string, filter map[int]bool) error {
 		if len(filter) > 0 && !filter[packetNum] {
 			continue
 		}
-		header := fmt.Sprintf("\npacket %d: %s fd=3 len=%d line=%d", packetNum, pkt.op, len(pkt.data), pkt.line)
-		fmt.Println(header)
+
+		// Decode request to get cmd if this is a write packet
+		var currentCmd uint32
+		var shouldShow bool
+		if pkt.op == "write" {
+			if req, err := protocol.ParseRequest(pkt.data); err == nil {
+				currentCmd = req.Cmd
+				lastCmd = currentCmd
+				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
+			} else {
+				shouldShow = false
+			}
+		} else {
+			// For read packets, use lastCmd
+			shouldShow = len(cmdFilter) == 0 || cmdFilter[lastCmd]
+		}
+
+		if !shouldShow {
+			continue
+		}
+
+		// Format header with colors
+		var opText string
+		if pkt.op == "write" {
+			opText = color.New(color.Bold, color.Underline).Sprint("TX") + " " + color.New(color.FgGreen).Sprint("(write)")
+		} else {
+			opText = color.New(color.Bold, color.Underline).Sprint("RX") + " " + color.New(color.FgBlue).Sprint("(read)")
+		}
+
+		lenStr := strconv.Itoa(len(pkt.data))
+		headerStr := fmt.Sprintf("\npacket %d: %s fd=3 len=%s line=%d", packetNum, opText, lenStr, pkt.line)
+		fmt.Println(headerStr)
+
 		switch pkt.op {
 		case "write":
-			cmd, err := decodeRequest(pkt.data)
+			_, err := decodeRequest(pkt.data, currentCmd)
 			if err != nil {
 				fmt.Printf("  decode error: %v\n", err)
-			} else {
-				lastCmd = cmd
 			}
 		case "read":
 			if err := decodeResponse(pkt.data, lastCmd); err != nil {
@@ -145,6 +181,33 @@ func parsePacketFilter(filter string) (map[int]bool, error) {
 
 			result[num] = true
 		}
+	}
+
+	return result, nil
+}
+
+// parseCommandFilter parses a command filter string like "0,18" into a map of command numbers.
+// Returns an empty map if filter is empty (meaning all commands are accepted).
+func parseCommandFilter(filter string) (map[uint32]bool, error) {
+	if strings.TrimSpace(filter) == "" {
+		return make(map[uint32]bool), nil
+	}
+
+	result := make(map[uint32]bool)
+	parts := strings.Split(filter, ",")
+
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+
+		num, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid command number: %q", part)
+		}
+
+		result[uint32(num)] = true
 	}
 
 	return result, nil
@@ -319,21 +382,22 @@ func decodeStraceString(line string, start int) ([]byte, int, error) {
 }
 
 // decodeRequest prints a field-by-field request breakdown and returns cmd.
-func decodeRequest(data []byte) (uint32, error) {
+func decodeRequest(data []byte, cmd uint32) (uint32, error) {
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
 		return 0, err
 	}
 
 	cmdName := commandName(req.Cmd)
-	fmt.Printf("  request: cmd=%d (%s)\n", req.Cmd, cmdName)
+	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
+	fmt.Printf("  request: cmd=%d (%s)\n", req.Cmd, cmdNameStyled)
 
 	printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
-	printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdName))
-	printField(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)))
-	printField(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
-	printField(16, "Flags", "uint32", 4, fmt.Sprintf("0x%08x", req.Flags))
-	printField(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen))
+	printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
+	printFieldConditional(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
+	printFieldGrey(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
+	printFieldConditional(16, "Flags", "uint32", 4, fmt.Sprintf("0x%08x", req.Flags), req.Flags == 0)
+	printFieldConditional(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen), req.ExtraLen == 0)
 
 	domain := protocol.ExtractString(req.Domain[:])
 	user := protocol.ExtractString(req.User[:])
@@ -400,16 +464,25 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 	if lastCmd == 0 {
 		cmdName = "unknown"
 	}
-	fmt.Printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdName)
+	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
+	fmt.Printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdNameStyled)
 
-	printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
+	// Check for length mismatch and apply styling accordingly
+	hasLengthMismatch := int(length) != len(data)
+	if hasLengthMismatch {
+		lengthStr := fmt.Sprintf("%d", length)
+		lengthStyled := color.New(color.Bold, color.Underline, color.FgRed).Sprint(lengthStr)
+		lenDataStr := fmt.Sprintf("%d", len(data))
+		lenDataStyled := color.New(color.Bold, color.Underline, color.FgRed).Sprint(lenDataStr)
+		fmt.Printf("  "+color.New(color.Bold, color.Underline, color.FgRed).Sprint("LENGTH MISMATCH")+" header=%s actual=%s\n", lengthStyled, lenDataStyled)
+		printField(0, "Length", "uint32", 4, lengthStyled)
+	} else {
+		printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
+	}
 	printField(4, "StructVersion", "uint32", 4, fmt.Sprintf("%d", structVersion))
 	printField(8, "Data", "byte[4000]", len(payload), formatBytesPreview(payload, 64))
 	if len(extra) > 0 {
 		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
-	}
-	if int(length) != len(data) {
-		fmt.Printf("  note: header length=%d, actual bytes=%d\n", length, len(data))
 	}
 
 	printResponseSubstructure(lastCmd, payload, extra)
@@ -581,6 +654,20 @@ func formatBytesPreview(data []byte, limit int) string {
 
 func printField(offset int, name string, typ string, length int, value string) {
 	fmt.Printf("  @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+}
+
+func printFieldGrey(offset int, name string, typ string, length int, value string) {
+	greyColor := color.New(color.FgHiBlack)
+	output := fmt.Sprintf("  @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+	greyColor.Print(output)
+}
+
+func printFieldConditional(offset int, name string, typ string, length int, value string, isGrey bool) {
+	if isGrey {
+		printFieldGrey(offset, name, typ, length, value)
+	} else {
+		printField(offset, name, typ, length, value)
+	}
 }
 
 func printSubField(offset int, name string, typ string, length int, value string) {

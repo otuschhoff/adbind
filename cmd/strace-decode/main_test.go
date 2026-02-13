@@ -99,6 +99,68 @@ func TestParsePacketFilter(t *testing.T) {
 	}
 }
 
+func TestParseCommandFilter(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantCmds  []uint32
+		wantError bool
+	}{
+		{
+			name:     "empty filter",
+			input:    "",
+			wantCmds: []uint32{},
+		},
+		{
+			name:     "single command",
+			input:    "0",
+			wantCmds: []uint32{0},
+		},
+		{
+			name:     "multiple commands",
+			input:    "0,18,25",
+			wantCmds: []uint32{0, 18, 25},
+		},
+		{
+			name:     "whitespace handling",
+			input:    "0 , 18 , 25",
+			wantCmds: []uint32{0, 18, 25},
+		},
+		{
+			name:      "non-numeric",
+			input:     "abc",
+			wantError: true,
+		},
+		{
+			name:      "large command number",
+			input:     "4294967295",
+			wantCmds:  []uint32{4294967295},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			filter, err := parseCommandFilter(tt.input)
+			if (err != nil) != tt.wantError {
+				t.Fatalf("parseCommandFilter() error = %v, wantError %v", err, tt.wantError)
+			}
+			if tt.wantError {
+				return
+			}
+
+			for _, cmd := range tt.wantCmds {
+				if !filter[cmd] {
+					t.Fatalf("expected cmd %d to be included", cmd)
+				}
+			}
+
+			if len(filter) != len(tt.wantCmds) {
+				t.Fatalf("expected %d commands, got %d", len(tt.wantCmds), len(filter))
+			}
+		})
+	}
+}
+
 func TestParseExecveArgs(t *testing.T) {
 	line := "123 execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"-u\", \"--foo=bar\"], 0x0) = 0"
 	args, ok := parseExecveArgs(line)
