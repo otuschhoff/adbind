@@ -577,7 +577,8 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 	if err != nil {
 		log.Printf("Failed to list users: %v", err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -591,8 +592,9 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:    protocol.WINBINDD_OK,
-		ExtraData: []byte(userList.String()),
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     []byte(userList.String()),
 	}
 
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
@@ -611,7 +613,8 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 	if err != nil {
 		log.Printf("Failed to list groups: %v", err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -625,8 +628,9 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:    protocol.WINBINDD_OK,
-		ExtraData: []byte(groupList.String()),
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     []byte(groupList.String()),
 	}
 
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
