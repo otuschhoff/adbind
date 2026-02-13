@@ -3,6 +3,7 @@
 package ldapclient
 
 import (
+	"encoding/binary"
 	"fmt"
 	"log"
 	gokrblog "log"
@@ -490,13 +491,70 @@ func (c *ADClient) GetNetbiosName() (string, error) {
 	return netbios, nil
 }
 
+// GetDomainSID retrieves the domain SID from the base DN entry.
+func (c *ADClient) GetDomainSID() (string, error) {
+	if c.baseDN == "" {
+		return "", fmt.Errorf("base DN is not configured")
+	}
+
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeBaseObject,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=*)",
+		[]string{"objectSid"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return "", fmt.Errorf("domain SID search failed: %v", err)
+	}
+	if len(result.Entries) == 0 {
+		return "", fmt.Errorf("domain SID search returned no entries")
+	}
+
+	sid := c.extractSID(result.Entries[0].GetAttributeValue("objectSid"))
+	if sid == "" {
+		return "", fmt.Errorf("domain SID is empty")
+	}
+
+	return sid, nil
+}
+
 // extractSID converts binary SID to string representation
 func (c *ADClient) extractSID(sidBytes string) string {
 	if sidBytes == "" {
 		return ""
 	}
-	// Simple implementation - in production use proper SID parsing
-	return fmt.Sprintf("S-1-5-21-<domain>-<rid>")
+	data := []byte(sidBytes)
+	if len(data) < 8 {
+		return ""
+	}
+
+	revision := data[0]
+	subCount := int(data[1])
+	if len(data) < 8+(subCount*4) {
+		return ""
+	}
+
+	identifierAuthority := uint64(0)
+	for i := 0; i < 6; i++ {
+		identifierAuthority = (identifierAuthority << 8) | uint64(data[2+i])
+	}
+
+	parts := make([]string, 0, 2+subCount)
+	parts = append(parts, fmt.Sprintf("S-%d-%d", revision, identifierAuthority))
+	for i := 0; i < subCount; i++ {
+		offset := 8 + i*4
+		subAuth := binary.LittleEndian.Uint32(data[offset : offset+4])
+		parts = append(parts, fmt.Sprintf("%d", subAuth))
+	}
+
+	return strings.Join(parts, "-")
 }
 
 // ridToUID converts RID to UID (simple algorithm)

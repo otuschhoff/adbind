@@ -187,6 +187,18 @@ type Wingroup struct {
 	// Group members would be in extra_data
 }
 
+// WinbinddDomainInfo represents winbindd domain information returned for WINBINDD_DOMAIN_INFO.
+// The flags are encoded as three bytes following the string fields.
+type WinbinddDomainInfo struct {
+	Name            [FSTRING_LEN]byte
+	AltName         [FSTRING_LEN]byte
+	SID             [FSTRING_LEN]byte
+	NativeMode      uint8
+	ActiveDirectory uint8
+	Primary         uint8
+	Padding         uint8
+}
+
 // ParseRequest reads and parses a winbindd request from raw bytes.
 // It returns an error if the data is too short or malformed.
 func ParseRequest(data []byte) (*WinbinddRequest, error) {

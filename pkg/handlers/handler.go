@@ -24,6 +24,9 @@ type Handler struct {
 	netbiosNameCache string  // Cache for the netbios domain name from AD
 	netbiosNameErr   error    // Cache for any error when fetching netbios name
 	netbiosNameFetched bool   // Flag to track if we've already tried to fetch
+	domainSIDCache   string   // Cache for the domain SID from AD
+	domainSIDErr     error    // Cache for any error when fetching domain SID
+	domainSIDFetched bool     // Flag to track if we've already tried to fetch
 }
 
 // NewHandler creates a new request handler with an Active Directory client.
@@ -290,9 +293,40 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 		netbiosName = h.domain
 	}
 
-	// WINBINDD_DOMAIN_INFO returns the NetBIOS domain name
-	protocol.SetString(resp.Data[:], netbiosName)
-	log.Printf("Domain info requested: %s", netbiosName)
+	// Try to get domain SID from AD (with caching)
+	var domainSID string
+	if !h.domainSIDFetched && h.adClient != nil {
+		sid, err := h.adClient.GetDomainSID()
+		h.domainSIDFetched = true
+		if err != nil {
+			h.domainSIDErr = err
+			log.Printf("Failed to fetch domain SID from AD: %v", err)
+		} else {
+			h.domainSIDCache = sid
+		}
+	}
+
+	if h.domainSIDCache != "" {
+		domainSID = h.domainSIDCache
+	} else if h.domainSIDErr != nil {
+		log.Printf("Using empty domain SID due to AD fetch error: %v", h.domainSIDErr)
+		domainSID = ""
+	}
+
+	info := protocol.WinbinddDomainInfo{}
+	protocol.SetString(info.Name[:], netbiosName)
+	protocol.SetString(info.AltName[:], h.dnsDomain)
+	protocol.SetString(info.SID[:], domainSID)
+	info.NativeMode = 1
+	info.ActiveDirectory = 1
+	info.Primary = 1
+
+	buf := new(bytes.Buffer)
+	if err := binary.Write(buf, binary.LittleEndian, info); err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
+	copy(resp.Data[:], buf.Bytes())
+	log.Printf("Domain info requested: %s (%s)", netbiosName, h.dnsDomain)
 
 	return resp, nil
 }

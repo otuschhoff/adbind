@@ -129,9 +129,24 @@ func TestHandleRequestDomainInfo(t *testing.T) {
 	}
 
 	// Extract domain name from response
-	domainStr := protocol.ExtractString(resp.Data[:])
+	domainStr := protocol.ExtractString(resp.Data[:protocol.FSTRING_LEN])
 	if domainStr != expectedDomain {
-		t.Errorf("DOMAIN_INFO returned %q, want %q", domainStr, expectedDomain)
+		t.Errorf("DOMAIN_INFO name returned %q, want %q", domainStr, expectedDomain)
+	}
+
+	dnsDomain := protocol.ExtractString(resp.Data[protocol.FSTRING_LEN : 2*protocol.FSTRING_LEN])
+	if dnsDomain != "testdomain.local" {
+		t.Errorf("DOMAIN_INFO dns domain returned %q, want %q", dnsDomain, "testdomain.local")
+	}
+
+	sid := protocol.ExtractString(resp.Data[2*protocol.FSTRING_LEN : 3*protocol.FSTRING_LEN])
+	if sid != "" {
+		t.Errorf("DOMAIN_INFO sid returned %q, want empty", sid)
+	}
+
+	flagOffset := 3 * protocol.FSTRING_LEN
+	if resp.Data[flagOffset] != 1 || resp.Data[flagOffset+1] != 1 || resp.Data[flagOffset+2] != 1 {
+		t.Errorf("DOMAIN_INFO flags returned %v, want [1 1 1]", resp.Data[flagOffset:flagOffset+3])
 	}
 }
 

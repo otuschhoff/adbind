@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -26,6 +27,7 @@ type stracePacket struct {
 // main wires the Cobra CLI and dispatches parsing/decoding.
 func main() {
 	var filePath string
+	var refFilePath string
 	var packetFilter string
 	var cmdFilter string
 	var noWaitForWrite bool
@@ -50,11 +52,36 @@ func main() {
 		},
 	}
 
-	rootCmd.Flags().StringVar(&filePath, "file", "", "Path to the strace recording file")
-	rootCmd.Flags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
-	rootCmd.Flags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
-	rootCmd.Flags().BoolVar(&noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
-	rootCmd.Flags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
+	compareCmd := &cobra.Command{
+		Use:   "compare",
+		Short: "Compare two strace recordings",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(filePath) == "" {
+				return errors.New("--file is required")
+			}
+			if strings.TrimSpace(refFilePath) == "" {
+				return errors.New("--ref-file is required")
+			}
+			filter, err := parsePacketFilter(packetFilter)
+			if err != nil {
+				return fmt.Errorf("invalid --packet filter: %w", err)
+			}
+			cmdNums, err := parseCommandFilter(cmdFilter)
+			if err != nil {
+				return fmt.Errorf("invalid --cmd filter: %w", err)
+			}
+			return compareStrace(refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+		},
+	}
+
+	rootCmd.PersistentFlags().StringVar(&filePath, "file", "", "Path to the strace recording file")
+	rootCmd.PersistentFlags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
+	rootCmd.PersistentFlags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
+	rootCmd.PersistentFlags().BoolVar(&noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
+	rootCmd.PersistentFlags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
+	compareCmd.Flags().StringVar(&refFilePath, "ref-file", "", "Path to the reference strace recording file")
+
+	rootCmd.AddCommand(compareCmd)
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
@@ -91,9 +118,6 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	var validPacketNum int // Counter for valid packets only
 	for i := 0; i < len(packets); i++ {
 		pkt := packets[i]
-		if len(filter) > 0 && !filter[i+1] {
-			continue
-		}
 
 		data := pkt.data
 
@@ -168,9 +192,14 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 		if !shouldShow {
 			continue
 		}
-
-		// Increment valid packet counter
+		
+		// Increment valid packet counter BEFORE packet filter check
 		validPacketNum++
+		
+		// NOW apply packet filter after all other filtering
+		if len(filter) > 0 && !filter[validPacketNum] {
+			continue
+		}
 
 		// Format header with colors
 		var opText string
@@ -200,18 +229,658 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	return nil
 }
 
+type comparePacket struct {
+	op        string
+	data      []byte
+	line      int
+	cmd       uint32
+	cmdName   string
+	length    int
+	packetNum int
+}
+
+func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+	refArgs, refPackets, err := parseStrace(refPath)
+	if err != nil {
+		return err
+	}
+
+	targetArgs, targetPackets, err := parseStrace(targetPath)
+	if err != nil {
+		return err
+	}
+
+	if len(refArgs) > 0 {
+		fmt.Printf("reference invocation: %s\n", strings.Join(refArgs, " "))
+	}
+	if len(targetArgs) > 0 {
+		fmt.Printf("target invocation: %s\n", strings.Join(targetArgs, " "))
+	}
+
+	refComparable := collectComparablePackets(refPackets, filter, cmdFilter, waitForFirstWrite, filterText)
+	targetComparable := collectComparablePackets(targetPackets, filter, cmdFilter, waitForFirstWrite, filterText)
+
+	fmt.Printf("reference packets: %d\n", len(refComparable))
+	fmt.Printf("target packets: %d\n", len(targetComparable))
+
+	compareCount := len(refComparable)
+	if len(targetComparable) < compareCount {
+		compareCount = len(targetComparable)
+	}
+
+	for i := 0; i < compareCount; i++ {
+		printPacketComparison(i+1, refComparable[i], targetComparable[i])
+	}
+
+	if len(refComparable) > compareCount {
+		fmt.Printf("\nextra reference packets: %d\n", len(refComparable)-compareCount)
+		printPacketSummaryList("ref", refComparable[compareCount:])
+	}
+	if len(targetComparable) > compareCount {
+		fmt.Printf("\nextra target packets: %d\n", len(targetComparable)-compareCount)
+		printPacketSummaryList("target", targetComparable[compareCount:])
+	}
+
+	return nil
+}
+
+func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) []comparePacket {
+	var out []comparePacket
+	var lastWriteWasELF bool
+	var foundFirstWrite bool
+	var lastCmd uint32
+	var validPacketNum int
+
+	for i := 0; i < len(packets); i++ {
+		pkt := packets[i]
+
+		data := pkt.data
+		if pkt.op == "read" {
+			if isELFMagic(data) {
+				continue
+			}
+			if filterText && isTextLikeData(data) && !isValidWinbindResponse(data) {
+				continue
+			}
+		}
+
+		declaredLen, ok := packetDeclaredLength(data)
+		consumedUntil := i
+		if ok && int(declaredLen) > len(data) {
+			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
+			if len(data) != int(declaredLen) {
+				continue
+			}
+		}
+
+		if consumedUntil > i {
+			i = consumedUntil
+		}
+
+		var currentCmd uint32
+		var shouldShow bool
+		if pkt.op == "write" {
+			foundFirstWrite = true
+			lastWriteWasELF = isELFMagic(data)
+			if lastWriteWasELF {
+				continue
+			}
+			if req, err := protocol.ParseRequest(data); err == nil {
+				currentCmd = req.Cmd
+				lastCmd = currentCmd
+				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
+			} else {
+				shouldShow = false
+			}
+		} else {
+			if lastWriteWasELF {
+				lastWriteWasELF = false
+				continue
+			}
+			if waitForFirstWrite && !foundFirstWrite {
+				continue
+			}
+			if isEmptyRead(data) {
+				continue
+			}
+			currentCmd = lastCmd
+			shouldShow = len(cmdFilter) == 0 || cmdFilter[lastCmd]
+		}
+
+		if !shouldShow {
+			continue
+		}
+
+		// Increment valid packet counter BEFORE filter check
+		validPacketNum++
+		
+		// Apply packet filter as the final gate
+		if len(filter) > 0 && !filter[validPacketNum] {
+			continue
+		}
+
+		cmdName := commandName(currentCmd)
+		if currentCmd == 0 && pkt.op == "read" {
+			cmdName = "unknown"
+		}
+		out = append(out, comparePacket{
+			op:        pkt.op,
+			data:      data,
+			line:      pkt.line,
+			cmd:       currentCmd,
+			cmdName:   cmdName,
+			length:    len(data),
+			packetNum: validPacketNum,
+		})
+	}
+
+	return out
+}
+
+func printPacketComparison(seq int, ref comparePacket, target comparePacket) {
+	fmt.Printf("\npacket %d: ref=%d target=%d\n", seq, ref.packetNum, target.packetNum)
+	refCmd := fmt.Sprintf("%d (%s)", ref.cmd, ref.cmdName)
+	targetCmd := fmt.Sprintf("%d (%s)", target.cmd, target.cmdName)
+	dataDiff := !bytes.Equal(ref.data, target.data)
+	pidOnlyDataDiff := isPIDOnlyDataDiff(ref, target)
+
+	printCompareAttribute("op", ref.op, target.op, false)
+	printCompareAttribute("len", strconv.Itoa(ref.length), strconv.Itoa(target.length), false)
+	printCompareAttribute("cmd", refCmd, targetCmd, false)
+	printCompareAttribute("line", strconv.Itoa(ref.line), strconv.Itoa(target.line), false)
+	printCompareDataField(ref.data, target.data, pidOnlyDataDiff)
+	if dataDiff && !pidOnlyDataDiff {
+		printDataAttributeDiffs(ref, target)
+	}
+}
+
+func printCompareAttribute(name string, refVal string, targetVal string, isPIDOnly bool) {
+	label := fmt.Sprintf("  %-6s ", name)
+	if refVal == targetVal {
+		grey := color.New(color.FgHiBlack)
+		fmt.Printf("%sval=%s\n", label, grey.Sprint(refVal))
+		return
+	}
+	if name == "line" {
+		fmt.Printf("%sref=%s\n", label, refVal)
+		fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetVal)
+		return
+	}
+	if isPIDOnly && name == "pid" {
+		// For PID-only diffs, underline the bytes but keep them grey
+		greyUnderline := color.New(color.FgHiBlack, color.Underline)
+		fmt.Printf("%sref=%s\n", label, greyUnderline.Sprint(refVal))
+		fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), greyUnderline.Sprint(targetVal))
+	} else {
+		// For other diffs, use red+bold+underline for differing chars, grey for matching
+		refStyled, targetStyled := highlightDiffValues(refVal, targetVal)
+		fmt.Printf("%sref=%s\n", label, refStyled)
+		fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
+	}
+}
+
+func highlightDiffValues(refVal string, targetVal string) (string, string) {
+	base := color.New(color.FgHiBlack)
+	diff := color.New(color.Bold, color.Underline, color.FgRed)
+	maxLen := len(refVal)
+	if len(targetVal) > maxLen {
+		maxLen = len(targetVal)
+	}
+
+	var refBuf strings.Builder
+	var targetBuf strings.Builder
+	for i := 0; i < maxLen; i++ {
+		var refCh byte
+		var targetCh byte
+		haveRef := i < len(refVal)
+		haveTarget := i < len(targetVal)
+		if haveRef {
+			refCh = refVal[i]
+		}
+		if haveTarget {
+			targetCh = targetVal[i]
+		}
+		same := haveRef && haveTarget && refCh == targetCh
+		if haveRef {
+			if same {
+				refBuf.WriteString(base.Sprintf("%c", refCh))
+			} else {
+				refBuf.WriteString(diff.Sprintf("%c", refCh))
+			}
+		}
+		if haveTarget {
+			if same {
+				targetBuf.WriteString(base.Sprintf("%c", targetCh))
+			} else {
+				targetBuf.WriteString(diff.Sprintf("%c", targetCh))
+			}
+		}
+	}
+
+	return refBuf.String(), targetBuf.String()
+}
+
+func printCompareDataField(refData []byte, targetData []byte, pidOnly bool) {
+	label := fmt.Sprintf("  %-6s ", "data")
+	refPreview := formatBytesPreview(refData, 64)
+	targetPreview := formatBytesPreview(targetData, 64)
+	if refPreview == targetPreview {
+		grey := color.New(color.FgHiBlack)
+		fmt.Printf("%sval=%s\n", label, grey.Sprint(refPreview))
+		return
+	}
+	if pidOnly {
+		refStyled, targetStyled := highlightPIDHexBytes(refData, targetData, 64)
+		fmt.Printf("%sref=%s\n", label, refStyled)
+		fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
+		return
+	}
+	refStyled, targetStyled := highlightHexByteDiff(refData, targetData, 64)
+	fmt.Printf("%sref=%s\n", label, refStyled)
+	fmt.Printf("%stgt=%s\n", strings.Repeat(" ", len(label)), targetStyled)
+}
+
+func highlightPIDHexBytes(refData []byte, targetData []byte, limit int) (string, string) {
+	ref := refData
+	target := targetData
+	if len(ref) > limit {
+		ref = ref[:limit]
+	}
+	if len(target) > limit {
+		target = target[:limit]
+	}
+
+	base := color.New(color.FgHiBlack)
+	pidStyle := color.New(color.FgHiBlack, color.Underline)
+
+	var refBuf strings.Builder
+	var targetBuf strings.Builder
+	maxLen := len(ref)
+	if len(target) > maxLen {
+		maxLen = len(target)
+	}
+	for i := 0; i < maxLen; i++ {
+		if i < len(ref) {
+			chunk := fmt.Sprintf("%02x", ref[i])
+			if i >= 12 && i < 16 {
+				refBuf.WriteString(pidStyle.Sprint(chunk))
+			} else {
+				refBuf.WriteString(base.Sprint(chunk))
+			}
+		}
+		if i < len(target) {
+			chunk := fmt.Sprintf("%02x", target[i])
+			if i >= 12 && i < 16 {
+				targetBuf.WriteString(pidStyle.Sprint(chunk))
+			} else {
+				targetBuf.WriteString(base.Sprint(chunk))
+			}
+		}
+	}
+	return refBuf.String(), targetBuf.String()
+}
+
+func highlightHexByteDiff(refData []byte, targetData []byte, limit int) (string, string) {
+	ref := refData
+	target := targetData
+	if len(ref) > limit {
+		ref = ref[:limit]
+	}
+	if len(target) > limit {
+		target = target[:limit]
+	}
+
+	base := color.New(color.FgHiBlack)
+	diff := color.New(color.Bold, color.Underline, color.FgRed)
+
+	var refBuf strings.Builder
+	var targetBuf strings.Builder
+	maxLen := len(ref)
+	if len(target) > maxLen {
+		maxLen = len(target)
+	}
+	for i := 0; i < maxLen; i++ {
+		var refByte byte
+		var targetByte byte
+		haveRef := i < len(ref)
+		haveTarget := i < len(target)
+		if haveRef {
+			refByte = ref[i]
+		}
+		if haveTarget {
+			targetByte = target[i]
+		}
+		same := haveRef && haveTarget && refByte == targetByte
+		if haveRef {
+			chunk := fmt.Sprintf("%02x", refByte)
+			if same {
+				refBuf.WriteString(base.Sprint(chunk))
+			} else {
+				refBuf.WriteString(diff.Sprint(chunk))
+			}
+		}
+		if haveTarget {
+			chunk := fmt.Sprintf("%02x", targetByte)
+			if same {
+				targetBuf.WriteString(base.Sprint(chunk))
+			} else {
+				targetBuf.WriteString(diff.Sprint(chunk))
+			}
+		}
+	}
+	return refBuf.String(), targetBuf.String()
+}
+
+func isPIDOnlyDataDiff(ref comparePacket, target comparePacket) bool {
+	if ref.op != "write" || target.op != "write" {
+		return false
+	}
+	if len(ref.data) != len(target.data) {
+		return false
+	}
+	if len(ref.data) < 16 {
+		return false
+	}
+	pidDiff := false
+	for i := 0; i < len(ref.data); i++ {
+		if ref.data[i] == target.data[i] {
+			continue
+		}
+		if i >= 12 && i < 16 {
+			pidDiff = true
+			continue
+		}
+		return false
+	}
+	return pidDiff
+}
+
+func printDataAttributeDiffs(ref comparePacket, target comparePacket) {
+	var refAttrs map[string]string
+	var targetAttrs map[string]string
+	if ref.op == "write" {
+		refAttrs = extractRequestAttributes(ref.data)
+		targetAttrs = extractRequestAttributes(target.data)
+	} else {
+		refAttrs = extractResponseAttributes(ref.data, ref.cmd)
+		targetAttrs = extractResponseAttributes(target.data, target.cmd)
+	}
+	if len(refAttrs) == 0 && len(targetAttrs) == 0 {
+		return
+	}
+
+	keys := collectAttributeKeys(refAttrs, targetAttrs)
+	if len(keys) == 0 {
+		return
+	}
+
+	// Check if only PID differs
+	isPIDOnlyDiff := isPIDOnlyDifference(refAttrs, targetAttrs, keys)
+
+	fmt.Printf("  data-diff:\n")
+	for _, key := range keys {
+		refVal, targetVal, ok := attributeDiff(refAttrs, targetAttrs, key)
+		if !ok {
+			continue
+		}
+		printCompareAttribute(key, refVal, targetVal, isPIDOnlyDiff)
+	}
+}
+
+func isPIDOnlyDifference(refAttrs map[string]string, targetAttrs map[string]string, keys []string) bool {
+	for _, key := range keys {
+		// Skip the pid key itself
+		if key == "pid" {
+			continue
+		}
+		refVal, refOk := refAttrs[key]
+		targetVal, targetOk := targetAttrs[key]
+		// If any other key differs, it's not PID-only
+		if refOk != targetOk || (refOk && refVal != targetVal) {
+			return false
+		}
+	}
+	// All non-PID keys are the same, so if PID differs it's PID-only
+	return refAttrs["pid"] != targetAttrs["pid"]
+}
+
+func collectAttributeKeys(refAttrs map[string]string, targetAttrs map[string]string) []string {
+	keySet := make(map[string]struct{})
+	for key := range refAttrs {
+		keySet[key] = struct{}{}
+	}
+	for key := range targetAttrs {
+		keySet[key] = struct{}{}
+	}
+	if len(keySet) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(keySet))
+	for key := range keySet {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func attributeDiff(refAttrs map[string]string, targetAttrs map[string]string, key string) (string, string, bool) {
+	if key == "pid" {
+		return "", "", false
+	}
+	refVal, refOk := refAttrs[key]
+	targetVal, targetOk := targetAttrs[key]
+	if !refOk {
+		refVal = "<missing>"
+	}
+	if !targetOk {
+		targetVal = "<missing>"
+	}
+	if refVal == targetVal {
+		return "", "", false
+	}
+	return refVal, targetVal, true
+}
+
+func extractRequestAttributes(data []byte) map[string]string {
+	attrs := make(map[string]string)
+	if len(data) < 24 {
+		attrs["error"] = fmt.Sprintf("short request: %d bytes", len(data))
+		return attrs
+	}
+	req, err := protocol.ParseRequest(data)
+	if err != nil {
+		attrs["error"] = err.Error()
+		return attrs
+	}
+	attrs["length"] = fmt.Sprintf("%d", req.Length)
+	attrs["cmd"] = fmt.Sprintf("%d (%s)", req.Cmd, commandName(req.Cmd))
+	attrs["orig_cmd"] = fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd))
+	attrs["pid"] = fmt.Sprintf("%d", req.Pid)
+	attrs["flags"] = fmt.Sprintf("0x%08x", req.Flags)
+	if flagsText := formatWinbindFlags(req.Flags); flagsText != "" {
+		attrs["flags"] = fmt.Sprintf("%s (%s)", attrs["flags"], flagsText)
+	}
+	attrs["extra_len"] = fmt.Sprintf("%d", req.ExtraLen)
+	attrs["domain"] = formatString(protocol.ExtractString(req.Domain[:]))
+	attrs["user"] = formatString(protocol.ExtractString(req.User[:]))
+	attrs["group"] = formatString(protocol.ExtractString(req.Group[:]))
+	attrs["uid"] = fmt.Sprintf("%d", req.UID)
+	attrs["gid"] = fmt.Sprintf("%d", req.GID)
+	attrs["data_preview"] = formatDataValue(req.Data[:])
+	if req.ExtraLen > 0 {
+		attrs["extra_preview"] = formatBytesPreview(req.ExtraData, 64)
+	}
+
+	switch req.Cmd {
+	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM:
+		name := protocol.ExtractString(req.User[40:])
+		if name == "" {
+			name = protocol.ExtractString(req.Data[:])
+		}
+		if name != "" {
+			attrs["target_name"] = formatString(name)
+		}
+	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
+		uid := binary.LittleEndian.Uint32(req.User[40:44])
+		if uid == 0 {
+			uid = req.UID
+		}
+		attrs["target_id"] = fmt.Sprintf("%d", uid)
+	}
+
+	return attrs
+}
+
+func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
+	attrs := make(map[string]string)
+	if len(data) < 8 {
+		attrs["error"] = fmt.Sprintf("short response: %d bytes", len(data))
+		return attrs
+	}
+	length := binary.LittleEndian.Uint32(data[0:4])
+	structVersion := binary.LittleEndian.Uint32(data[4:8])
+	attrs["length"] = fmt.Sprintf("%d", length)
+	attrs["struct_version"] = fmt.Sprintf("%d", structVersion)
+
+	dataStart := 8
+	dataEnd := dataStart + 4000
+	if dataEnd > len(data) {
+		dataEnd = len(data)
+	}
+	payload := data[dataStart:dataEnd]
+	var extra []byte
+	if len(data) > dataStart+4000 {
+		extra = data[dataStart+4000:]
+	}
+	attrs["data_preview"] = formatBytesPreview(payload, 64)
+	if len(extra) > 0 {
+		attrs["extra_len"] = fmt.Sprintf("%d", len(extra))
+		attrs["extra_preview"] = formatBytesPreview(extra, 64)
+	}
+
+	switch cmd {
+	case protocol.WINBINDD_INFO:
+		if len(payload) >= 1+protocol.FSTRING_LEN {
+			attrs["separator"] = fmt.Sprintf("%q", payload[0])
+			version := protocol.ExtractString(payload[1 : 1+protocol.FSTRING_LEN])
+			attrs["version"] = formatString(version)
+		}
+	case protocol.WINBINDD_DOMAIN_NAME, protocol.WINBINDD_NETBIOS_NAME:
+		if len(payload) >= protocol.FSTRING_LEN {
+			name := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
+			attrs["name"] = formatString(name)
+		}
+	case protocol.WINBINDD_DOMAIN_INFO:
+		for key, value := range decodeDomainInfoAttributes(payload) {
+			attrs[key] = value
+		}
+	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
+		if len(payload) >= 4 {
+			ver := binary.LittleEndian.Uint32(payload[:4])
+			attrs["interface_version"] = fmt.Sprintf("%d", ver)
+		}
+	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
+		for key, value := range decodeWinpasswdAttributes(payload) {
+			attrs[key] = value
+		}
+	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID, protocol.WINBINDD_GETGRENT:
+		for key, value := range decodeWingroupAttributes(payload, extra) {
+			attrs[key] = value
+		}
+	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS, protocol.WINBINDD_GETGROUPS:
+		if len(extra) > 0 {
+			list := parseStringList(extra)
+			attrs["list_count"] = fmt.Sprintf("%d", len(list))
+			attrs["list_sample"] = formatListSample(list, 5)
+		}
+	}
+
+	return attrs
+}
+
+func decodeDomainInfoAttributes(payload []byte) map[string]string {
+	attrs := make(map[string]string)
+	var info protocol.WinbinddDomainInfo
+	size := binary.Size(info)
+	if size <= 0 || len(payload) < size {
+		attrs["domain_info_error"] = fmt.Sprintf("need %d bytes, have %d", size, len(payload))
+		return attrs
+	}
+	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &info); err != nil {
+		attrs["domain_info_error"] = err.Error()
+		return attrs
+	}
+
+	attrs["name"] = formatString(protocol.ExtractString(info.Name[:]))
+	attrs["dns_domain"] = formatString(protocol.ExtractString(info.AltName[:]))
+	attrs["sid"] = formatString(protocol.ExtractString(info.SID[:]))
+	attrs["native_mode"] = fmt.Sprintf("%d", info.NativeMode)
+	attrs["active_directory"] = fmt.Sprintf("%d", info.ActiveDirectory)
+	attrs["primary"] = fmt.Sprintf("%d", info.Primary)
+
+	return attrs
+}
+
+func decodeWinpasswdAttributes(payload []byte) map[string]string {
+	attrs := make(map[string]string)
+	var passwd protocol.Winpasswd
+	size := binary.Size(passwd)
+	if size <= 0 || len(payload) < size {
+		attrs["passwd_error"] = fmt.Sprintf("need %d bytes, have %d", size, len(payload))
+		return attrs
+	}
+	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &passwd); err != nil {
+		attrs["passwd_error"] = err.Error()
+		return attrs
+	}
+	attrs["pw_name"] = formatString(protocol.ExtractString(passwd.PWName[:]))
+	attrs["pw_uid"] = fmt.Sprintf("%d", passwd.PWUID)
+	attrs["pw_gid"] = fmt.Sprintf("%d", passwd.PWGID)
+	attrs["pw_gecos"] = formatString(protocol.ExtractString(passwd.PWGecos[:]))
+	attrs["pw_dir"] = formatString(protocol.ExtractString(passwd.PWDir[:]))
+	attrs["pw_shell"] = formatString(protocol.ExtractString(passwd.PWShell[:]))
+	return attrs
+}
+
+func decodeWingroupAttributes(payload []byte, extra []byte) map[string]string {
+	attrs := make(map[string]string)
+	var grp protocol.Wingroup
+	size := binary.Size(grp)
+	if size <= 0 || len(payload) < size {
+		attrs["group_error"] = fmt.Sprintf("need %d bytes, have %d", size, len(payload))
+		return attrs
+	}
+	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &grp); err != nil {
+		attrs["group_error"] = err.Error()
+		return attrs
+	}
+	attrs["gr_name"] = formatString(protocol.ExtractString(grp.GRName[:]))
+	attrs["gr_gid"] = fmt.Sprintf("%d", grp.GRGID)
+	attrs["gr_members"] = fmt.Sprintf("%d", grp.NumGrMem)
+	if len(extra) > 0 {
+		list := parseStringList(extra)
+		attrs["gr_members_sample"] = formatListSample(list, 5)
+	}
+	return attrs
+}
+
+func printPacketSummaryList(label string, packets []comparePacket) {
+	for _, pkt := range packets {
+		cmdDesc := fmt.Sprintf("%d (%s)", pkt.cmd, pkt.cmdName)
+		fmt.Printf("  %s packet %d: op=%s len=%d cmd=%s line=%d\n", label, pkt.packetNum, pkt.op, pkt.length, cmdDesc, pkt.line)
+	}
+}
+
 // countValidPackets counts how many packets will be displayed (not filtered out).
 // This is used to display the total count at the beginning and to number packets correctly.
 func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirstWrite bool, filterText bool) int {
 	count := 0
 	var lastWriteWasELF bool
 	var foundFirstWrite bool
-
+	var validPacketNum int // Counter for valid packets only
+	
 	for i := 0; i < len(packets); i++ {
 		pkt := packets[i]
-		if len(filter) > 0 && !filter[i+1] {
-			continue
-		}
 
 		data := pkt.data
 
@@ -239,7 +908,7 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 			i = consumedUntil
 		}
 
-		// Check if should show based on command filters
+		// Decode request to get cmd if this is a write packet
 		var shouldShow bool
 		if pkt.op == "write" {
 			foundFirstWrite = true
@@ -248,7 +917,7 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 				continue
 			}
 			if _, err := protocol.ParseRequest(data); err == nil {
-				shouldShow = len(filter) == 0 || filter[i+1]
+				shouldShow = true // Write packets passed packet filter, consider them valid for counting
 			} else {
 				shouldShow = false
 			}
@@ -267,6 +936,13 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 		}
 
 		if shouldShow {
+			// Increment valid packet counter BEFORE filter check
+			validPacketNum++
+			
+			// Apply packet filter as the final gate
+			if len(filter) > 0 && !filter[validPacketNum] {
+				continue
+			}
 			count++
 		}
 	}
@@ -835,10 +1511,14 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			version := protocol.ExtractString(payload[1 : 1+protocol.FSTRING_LEN])
 			fmt.Printf("  info: separator=%q version=%s\n", sep, formatString(version))
 		}
-	case protocol.WINBINDD_DOMAIN_NAME, protocol.WINBINDD_NETBIOS_NAME, protocol.WINBINDD_DOMAIN_INFO:
+	case protocol.WINBINDD_DOMAIN_NAME, protocol.WINBINDD_NETBIOS_NAME:
 		if len(payload) >= protocol.FSTRING_LEN {
 			name := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
 			fmt.Printf("  info: name=%s\n", formatString(name))
+		}
+	case protocol.WINBINDD_DOMAIN_INFO:
+		if err := decodeDomainInfo(payload); err != nil {
+			fmt.Printf("  info: domain info decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
 		if len(payload) >= 4 {
@@ -859,6 +1539,27 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			fmt.Printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
 		}
 	}
+}
+
+func decodeDomainInfo(payload []byte) error {
+	var info protocol.WinbinddDomainInfo
+	size := binary.Size(info)
+	if size <= 0 || len(payload) < size {
+		return fmt.Errorf("need %d bytes, have %d", size, len(payload))
+	}
+	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &info); err != nil {
+		return err
+	}
+
+	fmt.Printf("  domain_info:\n")
+	printSubField(0, "Name", "fstring[256]", 256, formatString(protocol.ExtractString(info.Name[:])))
+	printSubField(256, "AltName", "fstring[256]", 256, formatString(protocol.ExtractString(info.AltName[:])))
+	printSubField(512, "SID", "fstring[256]", 256, formatString(protocol.ExtractString(info.SID[:])))
+	printSubField(768, "NativeMode", "uint8", 1, fmt.Sprintf("%d", info.NativeMode))
+	printSubField(769, "ActiveDirectory", "uint8", 1, fmt.Sprintf("%d", info.ActiveDirectory))
+	printSubField(770, "Primary", "uint8", 1, fmt.Sprintf("%d", info.Primary))
+
+	return nil
 }
 
 func decodeWinpasswd(payload []byte) error {
