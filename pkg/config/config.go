@@ -30,6 +30,7 @@ type LDAPConfig struct {
 	BindPassword string `yaml:"bind_password"`
 	BaseDN       string `yaml:"base_dn"` // Optional: auto-generated from dns_domain if not set
 	UseTLS       bool   `yaml:"use_tls"`
+	PageSize     int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
 }
 
 // KerberosConfig holds Kerberos/GSSAPI authentication settings.
@@ -87,6 +88,11 @@ func LoadConfig(path string) (*Config, error) {
 	// Auto-generate base DN from DNS domain if not set
 	if config.LDAP.BaseDN == "" && config.Domain.DNSDomain != "" {
 		config.LDAP.BaseDN = domainToBaseDN(config.Domain.DNSDomain)
+	}
+
+	// Default page size for LDAP paging
+	if config.LDAP.PageSize == 0 {
+		config.LDAP.PageSize = 1000
 	}
 
 	return &config, nil

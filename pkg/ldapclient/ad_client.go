@@ -24,6 +24,7 @@ type ADClient struct {
 	domain     string
 	dnsDomain  string
 	serverHost string // Track server hostname for Kerberos SPN
+	pageSize   int
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -35,6 +36,7 @@ type Config struct {
 	UseTLS       bool
 	Domain       string
 	DNSDomain    string
+	PageSize     int
 	// Kerberos/GSSAPI authentication (optional, takes precedence over BindDN/BindPassword)
 	KerberosKeytab     string
 	KerberosPrincipal  string
@@ -71,6 +73,10 @@ type GroupInfo struct {
 // Supports both simple bind (BindDN/BindPassword) and GSSAPI (Kerberos).
 func NewADClient(config Config) (*ADClient, error) {
 	server := config.Server
+	pageSize := config.PageSize
+	if pageSize <= 0 {
+		pageSize = 1000
+	}
 
 	// Auto-discover DC via DNS SRV if server not specified
 	if server == "" {
@@ -129,6 +135,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		domain:     config.Domain,
 		dnsDomain:  config.DNSDomain,
 		serverHost: serverHost,
+		pageSize:   pageSize,
 	}, nil
 }
 
@@ -307,13 +314,13 @@ func (c *ADClient) ListUsers() ([]*UserInfo, error) {
 		nil,
 	)
 
-	sr, err := c.conn.Search(searchRequest)
+	entries, err := c.searchWithPaging(searchRequest)
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
 
-	users := make([]*UserInfo, 0, len(sr.Entries))
-	for _, entry := range sr.Entries {
+	users := make([]*UserInfo, 0, len(entries))
+	for _, entry := range entries {
 		users = append(users, c.entryToUserInfo(entry))
 	}
 
@@ -331,17 +338,48 @@ func (c *ADClient) ListGroups() ([]*GroupInfo, error) {
 		nil,
 	)
 
-	sr, err := c.conn.Search(searchRequest)
+	entries, err := c.searchWithPaging(searchRequest)
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
 
-	groups := make([]*GroupInfo, 0, len(sr.Entries))
-	for _, entry := range sr.Entries {
+	groups := make([]*GroupInfo, 0, len(entries))
+	for _, entry := range entries {
 		groups = append(groups, c.entryToGroupInfo(entry))
 	}
 
 	return groups, nil
+}
+
+func (c *ADClient) searchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
+	if c.pageSize <= 0 {
+		sr, err := c.conn.Search(searchRequest)
+		if err != nil {
+			return nil, err
+		}
+		return sr.Entries, nil
+	}
+
+	entries := make([]*ldap.Entry, 0, c.pageSize)
+	pagingControl := ldap.NewControlPaging(uint32(c.pageSize))
+
+	for {
+		searchRequest.Controls = []ldap.Control{pagingControl}
+		sr, err := c.conn.Search(searchRequest)
+		if err != nil {
+			return nil, err
+		}
+		entries = append(entries, sr.Entries...)
+
+		control := ldap.FindControl(sr.Controls, ldap.ControlTypePaging)
+		pagingResult, ok := control.(*ldap.ControlPaging)
+		if !ok || pagingResult == nil || len(pagingResult.Cookie) == 0 {
+			break
+		}
+		pagingControl.SetCookie(pagingResult.Cookie)
+	}
+
+	return entries, nil
 }
 
 // Helper functions
@@ -400,6 +438,56 @@ func (c *ADClient) entryToGroupInfo(entry *ldap.Entry) *GroupInfo {
 	groupInfo.SID = c.extractSID(entry.GetAttributeValue("objectSid"))
 
 	return groupInfo
+}
+
+// GetNetbiosName retrieves the NetBIOS domain name from AD configuration.
+func (c *ADClient) GetNetbiosName() (string, error) {
+	rootReq := ldap.NewSearchRequest(
+		"",
+		ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false,
+		"(objectClass=*)",
+		[]string{"defaultNamingContext", "configurationNamingContext"},
+		nil,
+	)
+
+	rootRes, err := c.conn.Search(rootReq)
+	if err != nil {
+		return "", fmt.Errorf("rootDSE search failed: %v", err)
+	}
+	if len(rootRes.Entries) == 0 {
+		return "", fmt.Errorf("rootDSE search returned no entries")
+	}
+
+	defaultNC := rootRes.Entries[0].GetAttributeValue("defaultNamingContext")
+	configNC := rootRes.Entries[0].GetAttributeValue("configurationNamingContext")
+	if defaultNC == "" || configNC == "" {
+		return "", fmt.Errorf("missing naming contexts in rootDSE")
+	}
+
+	partitionsDN := "CN=Partitions," + configNC
+	filter := fmt.Sprintf("(&(objectClass=crossRef)(nCName=%s))", ldap.EscapeFilter(defaultNC))
+	partitionsReq := ldap.NewSearchRequest(
+		partitionsDN,
+		ldap.ScopeSingleLevel, ldap.NeverDerefAliases, 0, 0, false,
+		filter,
+		[]string{"nETBIOSName"},
+		nil,
+	)
+
+	partitionsRes, err := c.conn.Search(partitionsReq)
+	if err != nil {
+		return "", fmt.Errorf("partitions search failed: %v", err)
+	}
+	if len(partitionsRes.Entries) == 0 {
+		return "", fmt.Errorf("no crossRef found for default naming context")
+	}
+
+	netbios := partitionsRes.Entries[0].GetAttributeValue("nETBIOSName")
+	if netbios == "" {
+		return "", fmt.Errorf("nETBIOSName is empty")
+	}
+
+	return netbios, nil
 }
 
 // extractSID converts binary SID to string representation
