@@ -51,8 +51,8 @@ config.yaml
 cmd/krbdiag/
 
 /test/samba-*
-*.strace
 *.sh
 *.py
 *.pcap
 test-config.yaml
+pass
