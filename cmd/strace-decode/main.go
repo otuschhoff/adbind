@@ -29,7 +29,7 @@ func main() {
 	var packetFilter string
 	var cmdFilter string
 	var noWaitForWrite bool
-	var noTextFilter bool
+	var enableTextFilter bool
 
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",
@@ -46,7 +46,7 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("invalid --cmd filter: %w", err)
 			}
-			return run(filePath, filter, cmdNums, !noWaitForWrite, !noTextFilter)
+			return run(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
 		},
 	}
 
@@ -54,7 +54,7 @@ func main() {
 	rootCmd.Flags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
 	rootCmd.Flags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
 	rootCmd.Flags().BoolVar(&noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
-	rootCmd.Flags().BoolVar(&noTextFilter, "no-text-filter", false, "Include text-like read data")
+	rootCmd.Flags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
