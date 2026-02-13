@@ -28,6 +28,7 @@ func main() {
 	var filePath string
 	var packetFilter string
 	var cmdFilter string
+	var noWaitForWrite bool
 
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",
@@ -44,13 +45,14 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("invalid --cmd filter: %w", err)
 			}
-			return run(filePath, filter, cmdNums)
+			return run(filePath, filter, cmdNums, !noWaitForWrite)
 		},
 	}
 
 	rootCmd.Flags().StringVar(&filePath, "file", "", "Path to the strace recording file")
 	rootCmd.Flags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
 	rootCmd.Flags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
+	rootCmd.Flags().BoolVar(&noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
@@ -58,7 +60,7 @@ func main() {
 }
 
 // run loads the strace file and prints decoded packet details, optionally filtered.
-func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
+func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool) error {
 	args, packets, err := parseStrace(path)
 	if err != nil {
 		return err
@@ -76,6 +78,9 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 
 	// Track if previous write contained ELF magic bytes
 	var lastWriteWasELF bool
+
+	// Track if we've seen the first write syscall
+	var foundFirstWrite bool
 
 	var lastCmd uint32
 	for i := 0; i < len(packets); i++ {
@@ -104,6 +109,9 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 		var currentCmd uint32
 		var shouldShow bool
 		if pkt.op == "write" {
+			// Mark that we've found the first write
+			foundFirstWrite = true
+
 			// Check if this write contains ELF magic bytes
 			lastWriteWasELF = isELFMagic(data)
 			if lastWriteWasELF {
@@ -122,6 +130,18 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool) error {
 			// For read packets, skip if previous write was ELF
 			if lastWriteWasELF {
 				lastWriteWasELF = false
+				continue
+			}
+			// Skip read packets before the first write (unless disabled)
+			if waitForFirstWrite && !foundFirstWrite {
+				continue
+			}
+			// Skip empty reads
+			if isEmptyRead(data) {
+				continue
+			}
+			// Skip reads that look like text data
+			if isTextLikeData(data) {
 				continue
 			}
 			// For read packets, use lastCmd
@@ -171,6 +191,31 @@ func isELFMagic(data []byte) bool {
 		return false
 	}
 	return data[0] == 0x7F && data[1] == 0x45 && data[2] == 0x4C && data[3] == 0x46
+}
+
+// isEmptyRead returns true if the data is empty (0 bytes).
+func isEmptyRead(data []byte) bool {
+	return len(data) == 0
+}
+
+// isTextLikeData returns true if the data looks like plain text (mostly printable ASCII or whitespace).
+// Returns false if it contains too many non-printable bytes, indicating binary data.
+func isTextLikeData(data []byte) bool {
+	if len(data) == 0 {
+		return true
+	}
+	
+	printableCount := 0
+	for _, b := range data {
+		// Check for printable ASCII (32-126), common whitespace (9, 10, 13), or null terminator (0)
+		if (b >= 32 && b <= 126) || b == 9 || b == 10 || b == 13 || b == 0 {
+			printableCount++
+		}
+	}
+	
+	// Consider it text-like if more than 95% of bytes are printable
+	threshold := (len(data) * 95) / 100
+	return printableCount > threshold
 }
 
 func collectCommonUIDGID(packets []stracePacket) *uidGidInfo {
