@@ -1,0 +1,1034 @@
+// Package handlers implements request handling for winbindd protocol commands.
+// It translates winbindd requests into LDAP queries and formats responses.
+package handlers
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"log"
+	"os"
+	"strings"
+
+	"github.com/quark/adbind/pkg/ldapclient"
+	"github.com/quark/adbind/pkg/protocol"
+)
+
+// Handler implements the RequestHandler interface and processes winbindd commands.
+// It connects to Active Directory via LDAP to fulfill requests.
+type Handler struct {
+	adClient        *ldapclient.ADClient
+	domain          string
+	dnsDomain       string
+	protocolVersion int
+}
+
+// NewHandler creates a new request handler with an Active Directory client.
+// The domain and dnsDomain parameters specify the NetBIOS and DNS domain names.
+// The protocolVersion specifies which winbind protocol version to use (32-33).
+func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int) *Handler {
+	return &Handler{
+		adClient:        adClient,
+		domain:          domain,
+		dnsDomain:       dnsDomain,
+		protocolVersion: protocolVersion,
+	}
+}
+
+// HandleRequest processes a winbindd request and returns a response.
+// It routes the request to the appropriate handler based on the command code.
+func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+	}
+
+	switch req.Cmd {
+	case protocol.WINBINDD_NULL:
+		return h.handlePing(req)
+
+	case protocol.WINBINDD_INTERFACE_VERSION_OP:
+		return h.handleInterfaceVersion(req)
+
+	case protocol.WINBINDD_INTERFACE_VERSION_QUERY:
+		return h.handleInterfaceVersion(req)
+
+	case protocol.WINBINDD_PING:
+		return h.handlePing(req)
+
+	case protocol.WINBINDD_INFO:
+		return h.handleInfo(req)
+
+	case protocol.WINBINDD_DOMAIN_NAME:
+		return h.handleDomainName(req)
+
+	case protocol.WINBINDD_DOMAIN_INFO:
+		return h.handleDomainInfo(req)
+
+	case protocol.WINBINDD_NETBIOS_NAME:
+		return h.handleNetbiosName(req)
+
+	case protocol.WINBINDD_GETPWNAM:
+		return h.handleGetPwNam(req)
+
+	case protocol.WINBINDD_GETPWUID:
+		return h.handleGetPwUid(req)
+
+	case protocol.WINBINDD_GETGRNAM:
+		return h.handleGetGrNam(req)
+
+	case protocol.WINBINDD_GETGRGID:
+		return h.handleGetGrGid(req)
+
+	case protocol.WINBINDD_PAM_AUTH:
+		return h.handlePamAuth(req)
+
+	case protocol.WINBINDD_LIST_USERS:
+		return h.handleListUsers(req)
+
+	case protocol.WINBINDD_LIST_GROUPS:
+		return h.handleListGroups(req)
+
+	case protocol.WINBINDD_GETGROUPS:
+		return h.handleGetGroups(req)
+
+	case protocol.WINBINDD_GETUSERSIDS:
+		return h.handleGetUserSids(req)
+
+	case protocol.WINBINDD_LOOKUPSID:
+		return h.handleLookupSid(req)
+
+	case protocol.WINBINDD_LOOKUPNAME:
+		return h.handleLookupName(req)
+
+	case protocol.WINBINDD_SID_TO_UID:
+		return h.handleSidToUid(req)
+
+	case protocol.WINBINDD_SID_TO_GID:
+		return h.handleSidToGid(req)
+
+	case protocol.WINBINDD_UID_TO_SID:
+		return h.handleUidToSid(req)
+
+	case protocol.WINBINDD_GID_TO_SID:
+		return h.handleGidToSid(req)
+
+	case protocol.WINBINDD_ALLOCATE_UID:
+		return h.handleAllocateUid(req)
+
+	case protocol.WINBINDD_CHECK_MACHACC:
+		return h.handleCheckMachineAccount(req)
+
+	case protocol.WINBINDD_GETGRENT:
+		return h.handleGetGrEnt(req)
+
+	case protocol.WINBINDD_GETPWENT:
+		return h.handleGetPwEnt(req)
+
+	case protocol.WINBINDD_LIST_TRUSTDOM:
+		return h.handleListTrustDom(req)
+
+	case protocol.WINBINDD_GETPWSID:
+		return h.handleGetPwSid(req)
+
+	default:
+		log.Printf("Unhandled command: %d", req.Cmd)
+		resp.Result = protocol.WINBINDD_ERROR
+		return resp, fmt.Errorf("unhandled command: %d", req.Cmd)
+	}
+}
+
+// handleInterfaceVersion returns the winbind interface version
+func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Return interface version as a 32-bit integer in the data field.
+	version := h.protocolVersion
+	if version == 0 {
+		version = protocol.WINBINDD_INTERFACE_VERSION
+	}
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(version))
+
+	log.Printf("Interface version requested: %d", version)
+	return resp, nil
+}
+
+// handlePing responds to ping requests
+// For WINBINDD_NULL (cmd=0), the protocol version is returned in the first 4 bytes of Data
+func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	version := h.protocolVersion
+	if version == 0 {
+		version = protocol.WINBINDD_INTERFACE_VERSION
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Protocol version goes in first 4 bytes of Data array
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(version))
+
+	return resp, nil
+}
+
+// handleInfo returns server information
+func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// winbindd_info: separator byte + samba_version fstring (256 bytes).
+	resp.Data[0] = byte('\\')
+	// Match Samba winbindd version string for wire compatibility.
+	protocol.SetString(resp.Data[1:1+protocol.FSTRING_LEN], "4.22.6-Debian-4.22.6+dfsg-0+deb13u1")
+
+	return resp, nil
+}
+
+// handleDomainName returns the domain name
+func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	if h.adClient != nil {
+		netbios, err := h.adClient.GetNetbiosName()
+		if err == nil && netbios != "" {
+			protocol.SetString(resp.Data[:], strings.ToUpper(netbios))
+			log.Printf("Domain name requested: %s", netbios)
+			return resp, nil
+		}
+		if err != nil {
+			log.Printf("Domain name lookup failed: %v", err)
+		}
+	}
+
+	protocol.SetString(resp.Data[:], h.domain)
+	log.Printf("Domain name requested: %s", h.domain)
+
+	return resp, nil
+}
+
+// handleNetbiosName returns the NetBIOS name
+func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	if h.adClient != nil {
+		netbios, err := h.adClient.GetNetbiosName()
+		if err == nil && netbios != "" {
+			protocol.SetString(resp.Data[:], strings.ToUpper(netbios))
+			return resp, nil
+		}
+		if err != nil {
+			log.Printf("NetBIOS name lookup failed: %v", err)
+		}
+	}
+
+	hostname, err := os.Hostname()
+	if err != nil || hostname == "" {
+		hostname = h.domain
+	}
+	protocol.SetString(resp.Data[:], strings.ToUpper(hostname))
+
+	return resp, nil
+}
+
+// handleDomainInfo returns comprehensive domain information
+// This command returns domain metadata including name, DNS name, and status info
+func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// WINBINDD_DOMAIN_INFO returns a structure with domain information
+	// Basic format: domain_name | dns_name | native_mode | active_directory | primary
+	// For now, we return the domain name which is the critical field
+	if h.domain != "" {
+		protocol.SetString(resp.Data[:], h.domain)
+	}
+
+	log.Printf("Domain info requested: %s", h.domain)
+	return resp, nil
+}
+
+// handleGetPwNam looks up user by name
+func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	// For GETPWNAM, username is stored at User[40:]
+	// Position 0-33: calling process name ("wbinfo")
+	// Position 34-39: 6 bytes padding
+	// Position 40+: actual username to lookup ("user01")
+	username := protocol.ExtractString(req.User[40:])
+
+	// Fallback: try Data field if username is empty
+	if username == "" {
+		username = protocol.ExtractString(req.Data[:])
+	}
+
+	// Strip domain prefix if present (DOMAIN\user or user@domain)
+	if idx := strings.Index(username, "\\"); idx != -1 {
+		username = username[idx+1:]
+	} else if idx := strings.Index(username, "@"); idx != -1 {
+		username = username[:idx]
+	}
+
+	log.Printf("Looking up user: %s", username)
+
+	userInfo, err := h.adClient.GetUserByName(username)
+	if err != nil {
+		log.Printf("User lookup failed for %s: %v", username, err)
+		return &protocol.WinbinddResponse{
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
+		}, err
+	}
+
+	// Build passwd structure
+	passwd := protocol.Winpasswd{
+		PWUID: userInfo.UID,
+		PWGID: userInfo.GID,
+	}
+
+	protocol.SetString(passwd.PWName[:], userInfo.Username)
+	protocol.SetString(passwd.PWPasswd[:], "x")
+	protocol.SetString(passwd.PWGecos[:], userInfo.Gecos)
+	protocol.SetString(passwd.PWDir[:], userInfo.HomeDirectory)
+	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
+
+	// Serialize passwd to response data
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Use binary.Write to properly serialize the Winpasswd struct
+	buf := new(bytes.Buffer)
+	if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
+
+	serialized := buf.Bytes()
+	log.Printf("DEBUG: Serialized passwd is %d bytes", len(serialized))
+	log.Printf("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", passwd.PWUID, serialized[512:516])
+	log.Printf("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", passwd.PWGID, serialized[516:520])
+
+	// Copy serialized data to response
+	copy(resp.Data[:], serialized)
+
+	log.Printf("User found: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
+
+	return resp, nil
+}
+
+// handleGetPwUid looks up user information by POSIX UID.
+// It queries Active Directory and returns passwd structure data.
+func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	uid := binary.LittleEndian.Uint32(req.User[40:44])
+	if uid == 0 {
+		uid = req.UID
+	}
+
+	log.Printf("Looking up user by UID: %d", uid)
+
+	userInfo, err := h.adClient.GetUserByUID(uid)
+	if err != nil {
+		log.Printf("User lookup by UID failed for %d: %v", uid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	passwd := protocol.Winpasswd{
+		PWUID: userInfo.UID,
+		PWGID: userInfo.GID,
+	}
+
+	protocol.SetString(passwd.PWName[:], userInfo.Username)
+	protocol.SetString(passwd.PWPasswd[:], "x")
+	protocol.SetString(passwd.PWGecos[:], userInfo.Gecos)
+	protocol.SetString(passwd.PWDir[:], userInfo.HomeDirectory)
+	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
+	copy(resp.Data[:256], passwd.PWName[:])
+
+	// UID and GID come right after the name
+	resp.Data[256] = byte(passwd.PWUID)
+	resp.Data[257] = byte(passwd.PWUID >> 8)
+	resp.Data[258] = byte(passwd.PWUID >> 16)
+	resp.Data[259] = byte(passwd.PWUID >> 24)
+
+	resp.Data[260] = byte(passwd.PWGID)
+	resp.Data[261] = byte(passwd.PWGID >> 8)
+	resp.Data[262] = byte(passwd.PWGID >> 16)
+	resp.Data[263] = byte(passwd.PWGID >> 24)
+
+	// Then passwd and remaining fields
+	copy(resp.Data[264:520], passwd.PWPasswd[:])
+	copy(resp.Data[520:776], passwd.PWGecos[:])
+	copy(resp.Data[776:1032], passwd.PWDir[:])
+	copy(resp.Data[1032:1288], passwd.PWShell[:])
+
+	log.Printf("User found by UID: %s (UID: %d)", userInfo.Username, uid)
+
+	return resp, nil
+}
+
+// handleGetGrNam looks up group information by group name.
+// It queries Active Directory and returns group structure data.
+func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	// For GETGRNAM, group name is stored at User[40:]
+	// (same structure as GETPWNAM - calling process at 0-33, padding 34-39, target at 40+)
+	groupname := protocol.ExtractString(req.User[40:])
+
+	// Fallback: try Data field if groupname is empty
+	if groupname == "" {
+		groupname = protocol.ExtractString(req.Data[:])
+	}
+
+	// Strip domain prefix if present
+	if idx := strings.Index(groupname, "\\"); idx != -1 {
+		groupname = groupname[idx+1:]
+	}
+
+	log.Printf("Looking up group: %s", groupname)
+
+	groupInfo, err := h.adClient.GetGroupByName(groupname)
+	if err != nil {
+		log.Printf("Group lookup failed for %s: %v", groupname, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	group := protocol.Wingroup{
+		GRGID:    groupInfo.GID,
+		NumGrMem: uint32(len(groupInfo.Members)),
+	}
+
+	protocol.SetString(group.GRName[:], groupInfo.Name)
+	protocol.SetString(group.GRPasswd[:], "x")
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	copy(resp.Data[:], group.GRName[:])
+	copy(resp.Data[256:], group.GRPasswd[:])
+	resp.Data[512] = byte(group.GRGID)
+	resp.Data[513] = byte(group.GRGID >> 8)
+	resp.Data[514] = byte(group.GRGID >> 16)
+	resp.Data[515] = byte(group.GRGID >> 24)
+	resp.Data[516] = byte(group.NumGrMem)
+	resp.Data[517] = byte(group.NumGrMem >> 8)
+	resp.Data[518] = byte(group.NumGrMem >> 16)
+	resp.Data[519] = byte(group.NumGrMem >> 24)
+
+	log.Printf("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
+
+	return resp, nil
+}
+
+// handleGetGrGid looks up group information by POSIX GID.
+// It queries Active Directory and returns group structure data.
+func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	// GETGRGID requests store the binary GID at User[40:44].
+	gid := binary.LittleEndian.Uint32(req.User[40:44])
+	if gid == 0 {
+		gidStr := protocol.ExtractString(req.Group[40:])
+		if gidStr != "" {
+			fmt.Sscanf(gidStr, "%d", &gid)
+		} else {
+			gid = req.GID
+		}
+	}
+
+	if gid == 0 {
+		log.Printf("Invalid GID in request")
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, fmt.Errorf("invalid GID")
+	}
+
+	log.Printf("Looking up group by GID: %d", gid)
+
+	groupInfo, err := h.adClient.GetGroupByGID(gid)
+	if err != nil {
+		log.Printf("Group lookup by GID failed for %d: %v", gid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	group := protocol.Wingroup{
+		GRGID:    groupInfo.GID,
+		NumGrMem: uint32(len(groupInfo.Members)),
+	}
+
+	protocol.SetString(group.GRName[:], groupInfo.Name)
+	protocol.SetString(group.GRPasswd[:], "x")
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Serialize Wingroup struct using binary.Write() like GETPWNAM
+	buf := new(bytes.Buffer)
+	if err := binary.Write(buf, binary.LittleEndian, group); err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+	}
+
+	serialized := buf.Bytes()
+	copy(resp.Data[:], serialized)
+
+	log.Printf("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
+
+	return resp, nil
+}
+
+// handlePamAuth performs PAM-style authentication for a user.
+// It validates credentials against Active Directory via LDAP bind.
+func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	username := protocol.ExtractString(req.User[:])
+	password := protocol.ExtractString(req.Data[:])
+
+	// Strip domain prefix
+	if idx := strings.Index(username, "\\"); idx != -1 {
+		username = username[idx+1:]
+	} else if idx := strings.Index(username, "@"); idx != -1 {
+		username = username[:idx]
+	}
+
+	log.Printf("PAM authentication request for user: %s", username)
+
+	err := h.adClient.AuthenticateUser(username, password)
+	if err != nil {
+		log.Printf("Authentication failed for %s: %v", username, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	log.Printf("Authentication successful for user: %s", username)
+
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}, nil
+}
+
+// handleListUsers returns a comma-separated list of all Active Directory users.
+// The list is returned in the ExtraData field of the response.
+func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("Listing all users")
+
+	users, err := h.adClient.ListUsers()
+	if err != nil {
+		log.Printf("Failed to list users: %v", err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Build comma-separated list of usernames
+	var userList strings.Builder
+	for i, user := range users {
+		if i > 0 {
+			userList.WriteString(",")
+		}
+		userList.WriteString(user.Username)
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:    protocol.WINBINDD_OK,
+		ExtraData: []byte(userList.String()),
+	}
+
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
+
+	log.Printf("Listed %d users", len(users))
+
+	return resp, nil
+}
+
+// handleListGroups returns a comma-separated list of all Active Directory groups.
+// The list is returned in the ExtraData field of the response.
+func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("Listing all groups")
+
+	groups, err := h.adClient.ListGroups()
+	if err != nil {
+		log.Printf("Failed to list groups: %v", err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Build comma-separated list of group names
+	var groupList strings.Builder
+	for i, group := range groups {
+		if i > 0 {
+			groupList.WriteString(",")
+		}
+		groupList.WriteString(group.Name)
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:    protocol.WINBINDD_OK,
+		ExtraData: []byte(groupList.String()),
+	}
+
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
+
+	log.Printf("Listed %d groups", len(groups))
+
+	return resp, nil
+}
+
+// handleGetGroups returns the list of groups a user belongs to.
+// Returns the groups as an array of GIDs in the extra data.
+func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	// For GETGROUPS, username is stored at User[40:] (like GETPWNAM)
+	// Position 0-33: calling process name ("wbinfo")
+	// Position 34-39: 6 bytes padding
+	// Position 40+: actual username to lookup
+	username := protocol.ExtractString(req.User[40:])
+
+	// Fallback: try full User field if username is empty
+	if username == "" {
+		username = protocol.ExtractString(req.User[:])
+	}
+
+	// Strip domain prefix if present
+	if idx := strings.Index(username, "\\"); idx != -1 {
+		username = username[idx+1:]
+	} else if idx := strings.Index(username, "@"); idx != -1 {
+		username = username[:idx]
+	}
+
+	log.Printf("Getting groups for user: %s", username)
+
+	gids, err := h.adClient.GetUserGroups(username)
+	if err != nil {
+		log.Printf("Failed to get groups for %s: %v", username, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Pack GIDs into extra data as uint32 array (little-endian)
+	extraData := make([]byte, len(gids)*4)
+	for i, gid := range gids {
+		offset := i * 4
+		extraData[offset] = byte(gid)
+		extraData[offset+1] = byte(gid >> 8)
+		extraData[offset+2] = byte(gid >> 16)
+		extraData[offset+3] = byte(gid >> 24)
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:    protocol.WINBINDD_OK,
+		ExtraData: extraData,
+		ExtraLen:  uint32(len(extraData)),
+	}
+
+	// Store count in first 4 bytes of Data as uint32 (little-endian)
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(gids)))
+
+	log.Printf("Found %d groups for user %s: %v", len(gids), username, gids)
+
+	return resp, nil
+}
+
+// handleGetUserSids returns the SIDs for a user (user SID + group SIDs).
+// This is similar to handleGetGroups but returns SIDs instead of GIDs.
+func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	username := protocol.ExtractString(req.User[:])
+
+	// Strip domain prefix if present
+	if idx := strings.Index(username, "\\"); idx != -1 {
+		username = username[idx+1:]
+	} else if idx := strings.Index(username, "@"); idx != -1 {
+		username = username[:idx]
+	}
+
+	log.Printf("Getting SIDs for user: %s", username)
+
+	// Get user info to get user SID
+	userInfo, err := h.adClient.GetUserByName(username)
+	if err != nil {
+		log.Printf("Failed to get user info for %s: %v", username, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Get user's groups
+	gids, err := h.adClient.GetUserGroups(username)
+	if err != nil {
+		log.Printf("Failed to get groups for %s: %v", username, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Build SID list: user SID + group SIDs
+	var sidList strings.Builder
+	sidList.WriteString(userInfo.SID)
+
+	for _, gid := range gids {
+		groupSid, err := h.adClient.GIDToSID(gid)
+		if err == nil {
+			sidList.WriteString("\n")
+			sidList.WriteString(groupSid)
+		}
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:    protocol.WINBINDD_OK,
+		ExtraData: []byte(sidList.String()),
+	}
+
+	log.Printf("Found %d SIDs for user %s", 1+len(gids), username)
+
+	return resp, nil
+}
+
+// handleLookupSid converts a Windows SID to an account name.
+func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	sid := protocol.ExtractString(req.Data[:])
+
+	log.Printf("Looking up SID: %s", sid)
+
+	name, accountType, err := h.adClient.LookupSID(sid)
+	if err != nil {
+		log.Printf("SID lookup failed for %s: %v", sid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Format: DOMAIN\name
+	fullName := fmt.Sprintf("%s\\%s", h.domain, name)
+	protocol.SetString(resp.Data[:], fullName)
+
+	// Store account type in extra field (1=user, 2=group)
+	resp.Data[256] = byte(accountType)
+
+	log.Printf("SID %s resolved to %s (type %d)", sid, fullName, accountType)
+
+	return resp, nil
+}
+
+// handleLookupName converts an account name to a Windows SID.
+func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	// Name can be in Domain or User field depending on request type
+	name := protocol.ExtractString(req.User[:])
+	if name == "" {
+		name = protocol.ExtractString(req.Data[:])
+	}
+
+	// Strip domain prefix if present
+	if idx := strings.Index(name, "\\"); idx != -1 {
+		name = name[idx+1:]
+	} else if idx := strings.Index(name, "@"); idx != -1 {
+		name = name[:idx]
+	}
+
+	log.Printf("Looking up name: %s", name)
+
+	sid, accountType, err := h.adClient.LookupName(name)
+	if err != nil {
+		log.Printf("Name lookup failed for %s: %v", name, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	protocol.SetString(resp.Data[:], sid)
+	resp.Data[256] = byte(accountType)
+
+	log.Printf("Name %s resolved to SID %s (type %d)", name, sid, accountType)
+
+	return resp, nil
+}
+
+// handleSidToUid converts a Windows SID to a Unix UID.
+func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	sid := protocol.ExtractString(req.Data[:])
+
+	log.Printf("Converting SID to UID: %s", sid)
+
+	uid, err := h.adClient.SIDToUID(sid)
+	if err != nil {
+		log.Printf("SID to UID conversion failed for %s: %v", sid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Store UID in data field as uint32
+	resp.Data[0] = byte(uid)
+	resp.Data[1] = byte(uid >> 8)
+	resp.Data[2] = byte(uid >> 16)
+	resp.Data[3] = byte(uid >> 24)
+
+	log.Printf("SID %s converted to UID %d", sid, uid)
+
+	return resp, nil
+}
+
+// handleSidToGid converts a Windows SID to a Unix GID.
+func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	sid := protocol.ExtractString(req.Data[:])
+
+	log.Printf("Converting SID to GID: %s", sid)
+
+	gid, err := h.adClient.SIDToGID(sid)
+	if err != nil {
+		log.Printf("SID to GID conversion failed for %s: %v", sid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Store GID in data field as uint32
+	resp.Data[0] = byte(gid)
+	resp.Data[1] = byte(gid >> 8)
+	resp.Data[2] = byte(gid >> 16)
+	resp.Data[3] = byte(gid >> 24)
+
+	log.Printf("SID %s converted to GID %d", sid, gid)
+
+	return resp, nil
+}
+
+// handleUidToSid converts a Unix UID to a Windows SID.
+func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	uid := req.UID
+
+	log.Printf("Converting UID to SID: %d", uid)
+
+	sid, err := h.adClient.UIDToSID(uid)
+	if err != nil {
+		log.Printf("UID to SID conversion failed for %d: %v", uid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	protocol.SetString(resp.Data[:], sid)
+
+	log.Printf("UID %d converted to SID %s", uid, sid)
+
+	return resp, nil
+}
+
+// handleGidToSid converts a Unix GID to a Windows SID.
+func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	gid := req.GID
+
+	log.Printf("Converting GID to SID: %d", gid)
+
+	sid, err := h.adClient.GIDToSID(gid)
+	if err != nil {
+		log.Printf("GID to SID conversion failed for %d: %v", gid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	protocol.SetString(resp.Data[:], sid)
+
+	log.Printf("GID %d converted to SID %s", gid, sid)
+
+	return resp, nil
+}
+
+// handleAllocateUid allocates a new UID from the ID pool.
+// This is typically used when creating new users dynamically.
+// For now, we return an error as dynamic UID allocation is not supported.
+func (h *Handler) handleAllocateUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("UID allocation requested (not supported)")
+
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_ERROR,
+	}, fmt.Errorf("dynamic UID allocation not supported")
+}
+
+// handleAllocateGid allocates a new GID from the ID pool.
+// This is typically used when creating new groups dynamically.
+// For now, we return an error as dynamic GID allocation is not supported.
+func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("GID allocation requested (not supported)")
+
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_ERROR,
+	}, fmt.Errorf("dynamic GID allocation not supported")
+}
+
+// handleCheckMachineAccount verifies if the machine account is valid.
+// This is used to check domain membership and trust relationships.
+// For now, we always return success as this is typically a domain controller check.
+func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("Machine account check requested")
+
+	// In a full implementation, this would verify the machine account credentials
+	// For now, return success
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}, nil
+}
+
+// handleNoop returns success for commands that expect an empty response.
+func (h *Handler) handleNoop(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}, nil
+}
+
+// handleGetGrEnt returns the next group entry for enumeration.
+// This is used by getgrent() to iterate through all groups.
+// For simplicity, we return an error to indicate enumeration is not supported via this method.
+func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("Group enumeration requested (use LIST_GROUPS instead)")
+
+	// Enumeration via GETGRENT is complex (requires maintaining state)
+	// Clients should use LIST_GROUPS for getting all groups
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_ERROR,
+	}, fmt.Errorf("group enumeration not supported, use LIST_GROUPS")
+}
+
+// handleGetPwEnt returns the next passwd entry for enumeration.
+// This is used by getpwent() to iterate through all users.
+// For simplicity, we return an error to indicate enumeration is not supported via this method.
+func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("User enumeration requested (use LIST_USERS instead)")
+
+	// Enumeration via GETPWENT is complex (requires maintaining state)
+	// Clients should use LIST_USERS for getting all users
+	return &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_ERROR,
+	}, fmt.Errorf("user enumeration not supported, use LIST_USERS")
+}
+
+// handleListTrustDom returns a list of trusted domains.
+// This is used to discover domain trusts and forest relationships.
+func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	log.Printf("Listing trusted domains")
+
+	domains, err := h.adClient.ListTrustedDomains()
+	if err != nil {
+		log.Printf("Failed to list trusted domains: %v", err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Build newline-separated list of domain names
+	var domainList strings.Builder
+	for i, domain := range domains {
+		if i > 0 {
+			domainList.WriteString("\n")
+		}
+		domainList.WriteString(domain)
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:    protocol.WINBINDD_OK,
+		ExtraData: []byte(domainList.String()),
+	}
+
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(domains)))
+
+	log.Printf("Listed %d trusted domains", len(domains))
+
+	return resp, nil
+}
+
+// handleGetPwSid looks up user information by Windows SID.
+// This is similar to handleGetPwNam but uses SID instead of name.
+func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	sid := protocol.ExtractString(req.Data[:])
+
+	log.Printf("Looking up user by SID: %s", sid)
+
+	userInfo, err := h.adClient.GetUserBySID(sid)
+	if err != nil {
+		log.Printf("User lookup by SID failed for %s: %v", sid, err)
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_ERROR,
+		}, err
+	}
+
+	// Build passwd structure
+	passwd := protocol.Winpasswd{
+		PWUID: userInfo.UID,
+		PWGID: userInfo.GID,
+	}
+
+	protocol.SetString(passwd.PWName[:], userInfo.Username)
+	protocol.SetString(passwd.PWPasswd[:], "x")
+	protocol.SetString(passwd.PWGecos[:], userInfo.Gecos)
+	protocol.SetString(passwd.PWDir[:], userInfo.HomeDirectory)
+	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
+
+	// Serialize passwd to response data
+	resp := &protocol.WinbinddResponse{
+		Result: protocol.WINBINDD_OK,
+	}
+
+	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
+	copy(resp.Data[:256], passwd.PWName[:])
+
+	// UID and GID come right after the name
+	resp.Data[256] = byte(passwd.PWUID)
+	resp.Data[257] = byte(passwd.PWUID >> 8)
+	resp.Data[258] = byte(passwd.PWUID >> 16)
+	resp.Data[259] = byte(passwd.PWUID >> 24)
+
+	resp.Data[260] = byte(passwd.PWGID)
+	resp.Data[261] = byte(passwd.PWGID >> 8)
+	resp.Data[262] = byte(passwd.PWGID >> 16)
+	resp.Data[263] = byte(passwd.PWGID >> 24)
+
+	// Then passwd and remaining fields
+	copy(resp.Data[264:520], passwd.PWPasswd[:])
+	copy(resp.Data[520:776], passwd.PWGecos[:])
+	copy(resp.Data[776:1032], passwd.PWDir[:])
+	copy(resp.Data[1032:1288], passwd.PWShell[:])
+
+	log.Printf("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
+
+	return resp, nil
+}

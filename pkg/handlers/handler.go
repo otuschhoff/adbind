@@ -142,6 +142,7 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Return interface version as a 32-bit integer in the data field.
@@ -165,6 +166,7 @@ func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Protocol version goes in first 4 bytes of Data array
@@ -177,6 +179,7 @@ func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// winbindd_info: separator byte + samba_version fstring (256 bytes).
@@ -191,6 +194,7 @@ func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	if h.adClient != nil {
@@ -215,6 +219,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	if h.adClient != nil {
@@ -242,6 +247,7 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// WINBINDD_DOMAIN_INFO returns a structure with domain information
@@ -301,6 +307,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Serialize passwd to response data
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Use binary.Write to properly serialize the Winpasswd struct
@@ -353,6 +360,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
@@ -417,6 +425,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	copy(resp.Data[:], group.GRName[:])
@@ -476,12 +485,13 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Serialize Wingroup struct using binary.Write() like GETPWNAM
 	buf := new(bytes.Buffer)
 	if err := binary.Write(buf, binary.LittleEndian, group); err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
 	}
 
 	serialized := buf.Bytes()
@@ -715,6 +725,7 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Format: DOMAIN\name
@@ -756,6 +767,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	protocol.SetString(resp.Data[:], sid)
@@ -782,6 +794,7 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Store UID in data field as uint32
@@ -811,6 +824,7 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Store GID in data field as uint32
@@ -840,6 +854,7 @@ func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	protocol.SetString(resp.Data[:], sid)
@@ -865,6 +880,7 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	protocol.SetString(resp.Data[:], sid)
@@ -1006,6 +1022,7 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Serialize passwd to response data
 	resp := &protocol.WinbinddResponse{
 		Result: protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}
 
 	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
