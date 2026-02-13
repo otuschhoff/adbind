@@ -39,28 +39,28 @@ const (
 	WINBINDD_SID_TO_GID   = 15
 	WINBINDD_UID_TO_SID   = 16
 	WINBINDD_GID_TO_SID   = 17
-	WINBINDD_ALLOCATE_UID = 18
-	WINBINDD_ALLOCATE_GID = 19
 	// WINBINDD_LIST_USERS returns a list of all users
-	WINBINDD_LIST_USERS = 21
+	WINBINDD_LIST_USERS = 18
 	// WINBINDD_LIST_GROUPS returns a list of all groups
-	WINBINDD_LIST_GROUPS   = 22
+	WINBINDD_LIST_GROUPS = 19
+	WINBINDD_LIST_TRUSTDOM = 20
+	WINBINDD_ALLOCATE_UID = 43
+	WINBINDD_ALLOCATE_GID = 43
 	WINBINDD_CHECK_MACHACC = 23
 	// WINBINDD_PING is a health check command
 	WINBINDD_PING = 25
 	// WINBINDD_INFO returns server information
-	WINBINDD_INFO = 26
+	WINBINDD_INFO = 33
 	// WINBINDD_INTERFACE_VERSION_OP returns the protocol version
 	WINBINDD_INTERFACE_VERSION_OP = 27
 	// WINBINDD_DOMAIN_NAME returns the domain name
-	WINBINDD_DOMAIN_NAME = 28
+	WINBINDD_DOMAIN_NAME = 34
 	// WINBINDD_NETBIOS_NAME returns the NetBIOS name
-	WINBINDD_NETBIOS_NAME = 30
+	WINBINDD_NETBIOS_NAME = 42
 	WINBINDD_GETGRENT     = 31
 	// WINBINDD_INTERFACE_VERSION_QUERY = 32 is another way to query interface version (used by wbinfo -p)
 	WINBINDD_INTERFACE_VERSION_QUERY = 32
-	WINBINDD_GETPWENT                = 33 // Note: moved from 32
-	WINBINDD_LIST_TRUSTDOM           = 35
+	WINBINDD_GETPWENT                = 36
 	WINBINDD_GETPWSID                = 49
 	// NUM_CMDS is the total number of supported commands
 	NUM_CMDS = 50
@@ -80,12 +80,15 @@ const (
 	WBFLAG_FROM_NSS             = 0x0800
 )
 
-// Result codes indicate the success or failure of a winbindd request
+// Result codes indicate the success or failure of a winbindd request.
+// These values match enum winbindd_result in winbind_struct_protocol.h.
 const (
-	// WINBINDD_OK indicates successful operation
-	WINBINDD_OK = 0
 	// WINBINDD_ERROR indicates failed operation
-	WINBINDD_ERROR = 1
+	WINBINDD_ERROR = 0
+	// WINBINDD_PENDING indicates a pending operation
+	WINBINDD_PENDING = 1
+	// WINBINDD_OK indicates successful operation
+	WINBINDD_OK = 2
 )
 
 // Protocol constants define fixed sizes and limits
@@ -154,7 +157,7 @@ type WinbinddResponse struct {
 	Result        uint32
 	ExtraLen      uint32
 	ExtraData     []byte
-	Data          [4000]byte // Fixed size DATA to match Samba's response (4008 total - 8 header)
+	Data          [4000]byte // Fixed size DATA to match Samba's response (4 length + 4 result + 4000 data)
 }
 
 // Winpasswd represents Unix passwd entry information for a user.
@@ -213,30 +216,21 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 
 // Serialize converts the response structure to bytes for transmission.
 // It calculates lengths automatically and returns the serialized data.
-// For GETPWNAM/GETPWUID/GETPWSID responses, uses simplified 8-byte header.
 func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	buf := new(bytes.Buffer)
 
-	// StructVersion is always 2 in the Samba protocol
-	if r.StructVersion == 0 {
-		r.StructVersion = 2
-	}
-
-	// GETPWNAM, GETPWUID, GETPWSID use simplified 8-byte header (Length + StructVersion only)
-	// All other commands use full 16-byte header
+	// winbindd_response wire format is: length, result, data[4000], extra data.
 	dataSize := len(r.Data)
-	if len(r.ExtraData) > 0 {
-		dataSize += len(r.ExtraData)
-	}
-	
-	// Always use simplified 8-byte header for struct responses
-	r.Length = uint32(8 + dataSize)
-	
+	extraLen := len(r.ExtraData)
+
+	// Length includes header, fixed data, and any extra data.
+	r.Length = uint32(4 + 4 + dataSize + extraLen)
+
 	binary.Write(buf, binary.LittleEndian, r.Length)
-	binary.Write(buf, binary.LittleEndian, r.StructVersion)
+	binary.Write(buf, binary.LittleEndian, r.Result)
 	buf.Write(r.Data[:])
 
-	if len(r.ExtraData) > 0 {
+	if extraLen > 0 {
 		buf.Write(r.ExtraData)
 	}
 

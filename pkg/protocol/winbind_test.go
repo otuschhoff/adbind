@@ -208,11 +208,11 @@ func TestSerialize(t *testing.T) {
 				return
 			}
 			if !tt.wantErr {
-				if len(data) < 16 {
+				if len(data) < 8 {
 					t.Errorf("Serialize() returned data too short: %d bytes", len(data))
 				}
-				// Verify the response structure has at least the header (12 bytes) + data + extra data
-				minExpectedLen := 12 + len(tt.response.Data) + len(tt.response.ExtraData)
+				// Verify the response structure has at least the header + fixed data + extra data.
+				minExpectedLen := 8 + len(tt.response.Data) + len(tt.response.ExtraData)
 				if len(data) < minExpectedLen {
 					t.Errorf("Serialize() length = %d, want at least %d", len(data), minExpectedLen)
 				}
@@ -231,10 +231,11 @@ func TestConstants(t *testing.T) {
 		{"WINBINDD_INTERFACE_VERSION", WINBINDD_INTERFACE_VERSION, 33},
 		{"WINBINDD_PING", WINBINDD_PING, 25},
 		{"WINBINDD_INTERFACE_VERSION_OP", WINBINDD_INTERFACE_VERSION_OP, 27},
-		{"WINBINDD_DOMAIN_NAME", WINBINDD_DOMAIN_NAME, 28},
-		{"WINBINDD_NETBIOS_NAME", WINBINDD_NETBIOS_NAME, 30},
-		{"WINBINDD_OK", WINBINDD_OK, 0},
-		{"WINBINDD_ERROR", WINBINDD_ERROR, 1},
+		{"WINBINDD_DOMAIN_NAME", WINBINDD_DOMAIN_NAME, 34},
+		{"WINBINDD_NETBIOS_NAME", WINBINDD_NETBIOS_NAME, 42},
+		{"WINBINDD_OK", WINBINDD_OK, 2},
+		{"WINBINDD_ERROR", WINBINDD_ERROR, 0},
+		{"WINBINDD_PENDING", WINBINDD_PENDING, 1},
 		{"FSTRING_LEN", FSTRING_LEN, 256},
 	}
 
