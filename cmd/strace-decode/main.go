@@ -435,7 +435,11 @@ func decodeRequest(data []byte, cmd uint32) (uint32, error) {
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
 	fmt.Printf("  request: cmd=%d (%s)\n", req.Cmd, cmdNameStyled)
 
-	printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
+	if int(req.Length) == len(data) {
+		printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
+	} else {
+		printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
+	}
 	printField(4, "Cmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.Cmd, cmdNameStyled))
 	printFieldConditional(8, "OrigCmd", "uint32", 4, fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd)), req.OrigCmd == 0)
 	printFieldGrey(12, "Pid", "uint32", 4, fmt.Sprintf("%d", req.Pid))
@@ -461,7 +465,13 @@ func decodeRequest(data []byte, cmd uint32) (uint32, error) {
 		domainValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(domain))
 		printField(24, "Domain", "fstring[256]", 256, domainValue)
 	}
-	printField(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, formatString(user))
+	if user == "wbinfo" {
+		printFieldGrey(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, formatString(user))
+	} else {
+		yellow := color.New(color.FgYellow)
+		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(user))
+		printFieldStyled(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, yellowValue, yellow)
+	}
 	printField(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, formatString(group))
 	printField(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
 	printField(24+protocol.FSTRING_LEN*3+4, "GID", "uint32", 4, fmt.Sprintf("%d", req.GID))
@@ -543,7 +553,7 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 		fmt.Printf("  "+color.New(color.Bold, color.Underline, color.FgRed).Sprint("LENGTH MISMATCH")+" header=%s actual=%s\n", lengthStyled, lenDataStyled)
 		printField(0, "Length", "uint32", 4, lengthStyled)
 	} else {
-		printField(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
+		printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", length))
 	}
 	structValue := fmt.Sprintf("%d", structVersion)
 	if structVersion != 2 {
@@ -795,10 +805,11 @@ func formatWinbindFlags(flags uint32) string {
 		protocol.WBFLAG_FROM_NSS:             "FROM_NSS",
 	}
 
+	bold := color.New(color.Bold, color.Underline)
 	var parts []string
 	for flag, name := range flagMap {
 		if flags&flag != 0 {
-			parts = append(parts, name)
+			parts = append(parts, bold.Sprintf("%s", name))
 		}
 	}
 	if len(parts) == 0 {
