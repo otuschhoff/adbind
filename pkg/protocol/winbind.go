@@ -204,10 +204,9 @@ type WinbinddDomainInfo struct {
 }
 
 // WinbinddDCInfo represents domain controller information returned for WINBINDD_GETDCNAME.
-// Multiple DCs are returned in extra_data, each as a null-terminated string entry.
-// Format: For each DC: [uint32 NameLen][Name (null-terminated)][uint32 IPLen][IP (null-terminated)]
+// The DC name and IP address are returned in extra_data as null-terminated strings.
 type WinbinddDCInfo struct {
-	NumDCs uint32    // Number of DCs available
+	NumDCs uint32    // Number of DCs available (informational, currently 1)
 	Padding [252]byte // Padding to align the structure
 }
 

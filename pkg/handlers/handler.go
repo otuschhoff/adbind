@@ -367,9 +367,8 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 	return resp, nil
 }
 
-// handleGetDCName returns all cached domain controllers for a domain
-// This command returns the names and addresses of all accessible DCs for the given domain.
-// Response format in ExtraData: For each DC: [uint32 NameLen][Name (null-terminated)][uint32 IPLen][IP (null-terminated)]
+// handleGetDCName returns a domain controller's name and IP address for a domain
+// This command returns the name and address of one accessible DC for the given domain.
 func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
@@ -386,9 +385,13 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 	}
 
-	// Build DC info structure with count of DCs
+	// Use the first cached DC
+	dcName := dcs[0].Name
+	dcIP := dcs[0].IP
+
+	// Build DC info structure
 	dcInfo := protocol.WinbinddDCInfo{
-		NumDCs: uint32(len(dcs)),
+		NumDCs: 1, // We're returning info for 1 DC
 	}
 
 	buf := new(bytes.Buffer)
@@ -397,29 +400,17 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 	}
 	copy(resp.Data[:], buf.Bytes())
 
-	// Build extra data with all DCs
-	// Format: For each DC: [uint32 NameLen][Name (null-terminated)][uint32 IPLen][IP (null-terminated)]
+	// Add DC name and IP as newline-terminated strings in extra data
 	extraBuf := new(bytes.Buffer)
-	for _, dc := range dcs {
-		// Write name length and name
-		nameLen := uint32(len(dc.Name) + 1) // +1 for null terminator
-		binary.Write(extraBuf, binary.LittleEndian, nameLen)
-		extraBuf.WriteString(dc.Name)
-		extraBuf.WriteByte(0) // Null terminator
-
-		// Write IP length and IP
-		ipLen := uint32(len(dc.IP) + 1) // +1 for null terminator
-		binary.Write(extraBuf, binary.LittleEndian, ipLen)
-		extraBuf.WriteString(dc.IP)
-		extraBuf.WriteByte(0) // Null terminator
-	}
+	extraBuf.WriteString(dcName)
+	extraBuf.WriteByte('\n')
+	extraBuf.WriteString(dcIP)
+	extraBuf.WriteByte('\n')
+	extraBuf.WriteByte(0) // Final null terminator
 
 	resp.ExtraData = extraBuf.Bytes()
 
-	log.Printf("GetDCName requested for domain: %s, returning %d DCs", domainRequested, len(dcs))
-	for i, dc := range dcs {
-		log.Printf("  DC[%d]: %s (%s)", i, dc.Name, dc.IP)
-	}
+	log.Printf("GetDCName requested for domain: %s, returning DC: %s (%s)", domainRequested, dcName, dcIP)
 
 	return resp, nil
 }
