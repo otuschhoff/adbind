@@ -736,10 +736,27 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	}
 
 	clientSite := ""
+	method := "none"
 	if target.joined {
-		clientSite, err = h.adClient.GetClientSiteName()
+		// Try to detect client site using CLDAP first, then fall back to LDAP
+		// Attempt to determine local IP address for better site detection
+		// by connecting to the AD server and checking the local address
+		var localAddr string
+		
+		// Get local address from hostname resolution or use empty string
+		// The CLDAP code will handle it appropriately
+		if hostname, err := os.Hostname(); err == nil {
+			// Try to resolve hostname to get local IP
+			if addrs, err := net.LookupHost(hostname); err == nil && len(addrs) > 0 {
+				localAddr = addrs[0]
+			}
+		}
+
+		method, clientSite, err = h.adClient.GetClientSiteWithFallback(localAddr)
 		if err != nil {
-			log.Printf("Failed to fetch client site name for %s: %v", target.domain, err)
+			log.Printf("Failed to fetch client site name for %s (tried: %s): %v", target.domain, method, err)
+		} else if clientSite != "" {
+			log.Printf("Detected client site for %s via %s: %s", target.domain, method, clientSite)
 		}
 	}
 
@@ -749,7 +766,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 		info.ClientSite = clientSite
 		info.SitesLastScan = updatedAt
 	})
-	log.Printf("Cached domain sites: domain=%s sites=%v client_site=%s", target.domain, sites, clientSite)
+	log.Printf("Cached domain sites: domain=%s sites=%v client_site=%s (detected via %s)", target.domain, sites, clientSite, method)
 }
 
 func (h *Handler) getDomainsForInfoLookup() []domainInfoTarget {

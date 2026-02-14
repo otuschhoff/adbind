@@ -663,6 +663,36 @@ func (c *ADClient) GetClientSiteName() (string, error) {
 	return site, nil
 }
 
+// GetClientSiteWithFallback attempts to detect the client's site using multiple methods:
+// 1. CLDAP ping to the connected DC (UDP-based, fastest, least invasive)
+// 2. LDAP rootDSE query (TCP-based, more reliable but slower)
+//
+// The CLDAP method sends a NETLOGON ping which tells the DC to identify the client's
+// site based on the client's source IP address. This is how Windows clients typically
+// detect their site.
+//
+// The LDAP fallback queries the msDS-SiteName attribute which represents where this
+// AD client connection endpoint is located (not necessarily the client's actual site).
+func (c *ADClient) GetClientSiteWithFallback(clientAddr string) (string, string, error) {
+	// Method 1: Try CLDAP ping (returns method used and site name)
+	if c.serverHost != "" {
+		site, err := c.GetClientSiteViaCLDAP(c.serverHost, clientAddr)
+		if err == nil && site != "" {
+			return "CLDAP", site, nil
+		}
+		// Log CLDAP attempt but continue to LDAP fallback
+		log.Printf("CLDAP site detection failed: %v, falling back to LDAP", err)
+	}
+
+	// Method 2: Fall back to LDAP rootDSE query
+	site, err := c.GetClientSiteName()
+	if err == nil && site != "" {
+		return "LDAP", site, nil
+	}
+
+	return "", "", fmt.Errorf("site detection failed: CLDAP unavailable, LDAP query returned: %v", err)
+}
+
 // GetDomainSID retrieves the domain SID from the base DN entry.
 func (c *ADClient) GetDomainSID() (string, error) {
 	if c.baseDN == "" {
