@@ -36,6 +36,11 @@ func main() {
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",
 		Short: "Decode wbinfo strace recordings",
+	}
+
+	showCmd := &cobra.Command{
+		Use:   "show",
+		Short: "Show decoded strace recording",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(filePath) == "" {
 				return errors.New("--file is required")
@@ -81,7 +86,7 @@ func main() {
 	rootCmd.PersistentFlags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
 	compareCmd.Flags().StringVar(&refFilePath, "ref-file", "", "Path to the reference strace recording file")
 
-	rootCmd.AddCommand(compareCmd)
+	rootCmd.AddCommand(showCmd, compareCmd)
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
