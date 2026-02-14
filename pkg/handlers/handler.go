@@ -413,7 +413,8 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("User lookup by UID failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -481,7 +482,8 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("Group lookup failed for %s: %v", groupname, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -531,7 +533,8 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if gid == 0 {
 		log.Printf("Invalid GID in request")
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, fmt.Errorf("invalid GID")
 	}
 
@@ -541,7 +544,8 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("Group lookup by GID failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -591,14 +595,16 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	if err != nil {
 		log.Printf("Authentication failed for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
 	log.Printf("Authentication successful for user: %s", username)
 
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}, nil
 }
 
@@ -701,7 +707,8 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	if err != nil {
 		log.Printf("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -793,7 +800,8 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	if err != nil {
 		log.Printf("SID lookup failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -835,7 +843,8 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	if err != nil {
 		log.Printf("Name lookup failed for %s: %v", name, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -862,7 +871,8 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("SID to UID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -892,7 +902,8 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("SID to GID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -922,7 +933,8 @@ func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("UID to SID conversion failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -948,7 +960,8 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("GID to SID conversion failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
@@ -971,7 +984,8 @@ func (h *Handler) handleAllocateUid(req *protocol.WinbinddRequest) (*protocol.Wi
 	log.Printf("UID allocation requested (not supported)")
 
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_ERROR,
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 2,
 	}, fmt.Errorf("dynamic UID allocation not supported")
 }
 
@@ -982,7 +996,8 @@ func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.Wi
 	log.Printf("GID allocation requested (not supported)")
 
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_ERROR,
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 2,
 	}, fmt.Errorf("dynamic GID allocation not supported")
 }
 
@@ -995,14 +1010,16 @@ func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*pro
 	// In a full implementation, this would verify the machine account credentials
 	// For now, return success
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}, nil
 }
 
 // handleNoop returns success for commands that expect an empty response.
 func (h *Handler) handleNoop(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
 	}, nil
 }
 
@@ -1015,7 +1032,8 @@ func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Enumeration via GETGRENT is complex (requires maintaining state)
 	// Clients should use LIST_GROUPS for getting all groups
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_ERROR,
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 2,
 	}, fmt.Errorf("group enumeration not supported, use LIST_GROUPS")
 }
 
@@ -1028,7 +1046,8 @@ func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Enumeration via GETPWENT is complex (requires maintaining state)
 	// Clients should use LIST_USERS for getting all users
 	return &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_ERROR,
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 2,
 	}, fmt.Errorf("user enumeration not supported, use LIST_USERS")
 }
 
@@ -1130,7 +1149,8 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		if err != nil {
 			log.Printf("Failed to list trusted domains: %v", err)
 			return &protocol.WinbinddResponse{
-				Result: protocol.WINBINDD_ERROR,
+				Result:        protocol.WINBINDD_ERROR,
+				StructVersion: 2,
 			}, err
 		}
 		entries = append(entries, trusted...)
@@ -1148,8 +1168,9 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:    protocol.WINBINDD_OK,
-		ExtraData: []byte(domainList.String()),
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     []byte(domainList.String()),
 	}
 
 	// Encode TrustdomCnt as first 4 bytes of Data (little-endian uint32)
@@ -1200,7 +1221,8 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		log.Printf("User lookup by SID failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
 		}, err
 	}
 
