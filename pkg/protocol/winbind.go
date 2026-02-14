@@ -164,7 +164,9 @@ type WinbinddResponse struct {
 	Result        uint32
 	ExtraLen      uint32
 	ExtraData     []byte
-	Data          [4000]byte // Fixed size DATA to match Samba's response (4 length + 4 result + 4000 data)
+	Data          [4000]byte // Fixed size DATA buffer: [0:4]=count, [4:3992]=padding (zeros), [3992:4000]=padding
+		// Note: The last 6-8 bytes of Data in reference captures may contain uninitialized memory
+		// from winbindd's internal buffer. These bytes should be zeros in proper implementations.
 }
 
 // Winpasswd represents Unix passwd entry information for a user.
