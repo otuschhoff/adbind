@@ -51,6 +51,7 @@ type DomainConfig struct {
 	LocalSID                string `yaml:"local_sid"`                 // Optional: fixed SID for local NetBIOS domain
 	NetbiosName             string `yaml:"netbios_name"`              // Optional: override NetBIOS domain name
 	TrustDomainRescanMins   int    `yaml:"trust_domain_rescan_mins"` // Optional: rescan interval in minutes (default 60)
+	DCRescanMins            int    `yaml:"dc_rescan_mins"`            // Optional: DC DNS re-lookup interval in minutes (default 60)
 }
 
 // LoadConfig loads and parses configuration from a YAML file.
@@ -101,6 +102,11 @@ func LoadConfig(path string) (*Config, error) {
 	// Default trust domain rescan interval (60 minutes)
 	if config.Domain.TrustDomainRescanMins == 0 {
 		config.Domain.TrustDomainRescanMins = 60
+	}
+
+	// Default DC DNS re-lookup interval (60 minutes)
+	if config.Domain.DCRescanMins == 0 {
+		config.Domain.DCRescanMins = 60
 	}
 
 	return &config, nil

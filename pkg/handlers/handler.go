@@ -38,6 +38,15 @@ type Handler struct {
 	trustDomainCache      []ldapclient.TrustedDomainInfo // Cache of trust domains with online status
 	trustDomainLastScan   time.Time                       // Time of last trust domain scan
 	trustDomainStopChan   chan struct{}                   // Channel to signal background scanner to stop
+	dcCacheMu             sync.RWMutex                    // Protects dcCache
+	dcCache               map[string][]dcInfo             // Cached DCs keyed by DNS domain
+	dcCacheLastScan       time.Time                       // Time of last DC cache refresh
+	dcLookupStopChan      chan struct{}                   // Channel to signal DC lookup scanner to stop
+}
+
+type dcInfo struct {
+	Name string
+	IP   string
 }
 
 // NewHandler creates a new request handler with an Active Directory client.
@@ -53,10 +62,14 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 		config:              cfg,
 		trustDomainCache:    make([]ldapclient.TrustedDomainInfo, 0),
 		trustDomainStopChan: make(chan struct{}),
+		dcCache:             make(map[string][]dcInfo),
+		dcLookupStopChan:    make(chan struct{}),
 	}
 
 	// Start background trust domain scanner on startup
 	go h.backgroundTrustDomainScanner()
+	// Start background DC lookup scanner on startup
+	go h.backgroundDCLookupScanner()
 
 	return h
 }
@@ -362,44 +375,19 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 		StructVersion: 2,
 	}
 
-	// Extract the domain name from the request
+	// Extract the domain name from the request and normalize for lookup
 	domainRequested := protocol.ExtractString(req.Domain[:])
-	if domainRequested == "" {
-		domainRequested = h.dnsDomain
-	}
+	lookupDomain := h.normalizeDomainForLookup(domainRequested)
 
-	// Discover a DC for the requested domain via DNS SRV lookup
-	dcName := ""
-	dcIP := ""
-
-	// Try DNS SRV lookup for domain controllers
-	service := "_ldap._tcp.dc._msdcs." + domainRequested
-	_, addrs, err := net.LookupSRV("", "", service)
-	if err == nil && len(addrs) > 0 {
-		// Use the first available DC
-		dcName = strings.TrimSuffix(addrs[0].Target, ".")
-		// Resolve the hostname to an IP address
-		ips, err := net.LookupIP(dcName)
-		if err == nil && len(ips) > 0 {
-			dcIP = ips[0].String()
-		}
-	}
-
-	// If DNS SRV lookup failed, try a direct connection attempt
-	if dcName == "" && dcIP == "" {
-		// Fallback: try to resolve the domain name as a hostname
-		ips, err := net.LookupIP(domainRequested)
-		if err == nil && len(ips) > 0 {
-			dcName = domainRequested
-			dcIP = ips[0].String()
-		}
-	}
-
-	// If still no DC info, return error
-	if dcName == "" || dcIP == "" {
-		log.Printf("No DC information available for domain: %s", domainRequested)
+	dcs := h.getDCsFromCache(lookupDomain)
+	if len(dcs) == 0 {
+		log.Printf("No cached DC information available for domain: %s (lookup=%s)", domainRequested, lookupDomain)
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 	}
+
+	// Use the first cached DC
+	dcName := dcs[0].Name
+	dcIP := dcs[0].IP
 
 	// Build DC info structure
 	dcInfo := protocol.WinbinddDCInfo{
@@ -425,6 +413,219 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 	log.Printf("GetDCName requested for domain: %s, returning DC: %s (%s)", domainRequested, dcName, dcIP)
 
 	return resp, nil
+}
+
+// backgroundDCLookupScanner runs periodically to refresh cached DC lists per domain
+func (h *Handler) backgroundDCLookupScanner() {
+	log.Printf("Starting background DC lookup scanner (rescan interval: %d minutes)", h.config.Domain.DCRescanMins)
+
+	// Initial scan on startup
+	h.scanDomainDCs()
+
+	rescanMinutes := time.Duration(h.config.Domain.DCRescanMins)
+	ticker := time.NewTicker(rescanMinutes * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			log.Printf("Refreshing DC cache (interval: %d minutes)", h.config.Domain.DCRescanMins)
+			h.scanDomainDCs()
+		case <-h.dcLookupStopChan:
+			log.Printf("Stopping DC lookup scanner")
+			return
+		}
+	}
+}
+
+func (h *Handler) scanDomainDCs() {
+	domains := h.getDomainsForDCLookup()
+	if len(domains) == 0 {
+		log.Printf("No domains available for DC lookup")
+		return
+	}
+
+	log.Printf("Refreshing DC cache for %d domains", len(domains))
+
+	oldCache := h.copyDCCache()
+	results := make(chan struct {
+		domain string
+		dcs    []dcInfo
+	}, len(domains))
+
+	var wg sync.WaitGroup
+	for _, domain := range domains {
+		wg.Add(1)
+		go func(d string) {
+			defer wg.Done()
+			results <- struct {
+				domain string
+				dcs    []dcInfo
+			}{domain: d, dcs: h.lookupDomainDCs(d)}
+		}(domain)
+	}
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	newCache := make(map[string][]dcInfo, len(domains))
+	for res := range results {
+		if len(res.dcs) > 0 {
+			newCache[res.domain] = res.dcs
+			continue
+		}
+		if cached, ok := oldCache[res.domain]; ok {
+			newCache[res.domain] = cached
+		} else {
+			newCache[res.domain] = nil
+		}
+	}
+
+	h.dcCacheMu.Lock()
+	h.dcCache = newCache
+	h.dcCacheLastScan = time.Now()
+	h.dcCacheMu.Unlock()
+}
+
+func (h *Handler) lookupDomainDCs(domain string) []dcInfo {
+	if domain == "" {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	service := "_ldap._tcp.dc._msdcs." + domain
+	resolver := &net.Resolver{}
+	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
+	if err != nil || len(addrs) == 0 {
+		return nil
+	}
+
+	dcMap := make(map[string]dcInfo, len(addrs))
+	for _, srv := range addrs {
+		name := strings.TrimSuffix(srv.Target, ".")
+		if name == "" {
+			continue
+		}
+
+		ipAddrs, err := resolver.LookupIPAddr(ctx, name)
+		if err != nil || len(ipAddrs) == 0 {
+			continue
+		}
+
+		ip := ipAddrs[0].IP
+		for _, addr := range ipAddrs {
+			if addr.IP.To4() != nil {
+				ip = addr.IP
+				break
+			}
+		}
+
+		key := strings.ToLower(name)
+		dcMap[key] = dcInfo{Name: name, IP: ip.String()}
+	}
+
+	if len(dcMap) == 0 {
+		return nil
+	}
+
+	result := make([]dcInfo, 0, len(dcMap))
+	for _, dc := range dcMap {
+		result = append(result, dc)
+	}
+
+	return result
+}
+
+func (h *Handler) getDomainsForDCLookup() []string {
+	domainSet := make(map[string]struct{})
+
+	if h.dnsDomain != "" {
+		key := strings.ToLower(strings.TrimSuffix(h.dnsDomain, "."))
+		domainSet[key] = struct{}{}
+	}
+
+	trusted := h.getTrustDomainsFromCache()
+	for _, td := range trusted {
+		if td.DNSDomain == "" {
+			continue
+		}
+		key := strings.ToLower(strings.TrimSuffix(td.DNSDomain, "."))
+		domainSet[key] = struct{}{}
+	}
+
+	result := make([]string, 0, len(domainSet))
+	for domain := range domainSet {
+		result = append(result, domain)
+	}
+
+	return result
+}
+
+func (h *Handler) normalizeDomainForLookup(domainRequested string) string {
+	trimmed := strings.TrimSpace(domainRequested)
+	if trimmed == "" {
+		return strings.ToLower(strings.TrimSuffix(h.dnsDomain, "."))
+	}
+
+	if strings.Contains(trimmed, ".") {
+		return strings.ToLower(strings.TrimSuffix(trimmed, "."))
+	}
+
+	if strings.EqualFold(trimmed, h.domain) {
+		return strings.ToLower(strings.TrimSuffix(h.dnsDomain, "."))
+	}
+
+	trusted := h.getTrustDomainsFromCache()
+	for _, td := range trusted {
+		if strings.EqualFold(trimmed, td.Domain) && td.DNSDomain != "" {
+			return strings.ToLower(strings.TrimSuffix(td.DNSDomain, "."))
+		}
+		if strings.EqualFold(trimmed, td.DNSDomain) {
+			return strings.ToLower(strings.TrimSuffix(td.DNSDomain, "."))
+		}
+	}
+
+	return strings.ToLower(strings.TrimSuffix(trimmed, "."))
+}
+
+func (h *Handler) getDCsFromCache(domain string) []dcInfo {
+	if domain == "" {
+		return nil
+	}
+
+	h.dcCacheMu.RLock()
+	defer h.dcCacheMu.RUnlock()
+
+	entries, ok := h.dcCache[domain]
+	if !ok || len(entries) == 0 {
+		return nil
+	}
+
+	result := make([]dcInfo, len(entries))
+	copy(result, entries)
+	return result
+}
+
+func (h *Handler) copyDCCache() map[string][]dcInfo {
+	h.dcCacheMu.RLock()
+	defer h.dcCacheMu.RUnlock()
+
+	result := make(map[string][]dcInfo, len(h.dcCache))
+	for domain, entries := range h.dcCache {
+		if len(entries) == 0 {
+			result[domain] = nil
+			continue
+		}
+		copyEntries := make([]dcInfo, len(entries))
+		copy(copyEntries, entries)
+		result[domain] = copyEntries
+	}
+
+	return result
 }
 
 // handleGetPwNam looks up user by name
@@ -1512,6 +1713,10 @@ func (h *Handler) getTrustDomainsFromCache() []ldapclient.TrustedDomainInfo {
 func (h *Handler) Stop() {
 	select {
 	case h.trustDomainStopChan <- struct{}{}:
+	default:
+	}
+	select {
+	case h.dcLookupStopChan <- struct{}{}:
 	default:
 	}
 }
