@@ -1,3 +1,6 @@
+//go:build ignore
+// +build ignore
+
 // Test server for protocol validation without AD
 package main
 
