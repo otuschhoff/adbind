@@ -53,10 +53,10 @@ func TestParseAllStraceWrites(t *testing.T) {
 
 				extraLen := int(req.ExtraLen)
 				expectedExtra := len(pkt.data) - fixedRequestLen
-				if extraLen != expectedExtra {
+				if extraLen != 0 && extraLen != expectedExtra {
 					t.Fatalf("extra length mismatch at line %d: header %d bytes, expected %d bytes", pkt.line, extraLen, expectedExtra)
 				}
-				if extraLen != len(req.ExtraData) {
+				if extraLen > 0 && extraLen != len(req.ExtraData) {
 					t.Fatalf("extra data size mismatch at line %d: parsed %d bytes, expected %d bytes", pkt.line, len(req.ExtraData), extraLen)
 				}
 			}

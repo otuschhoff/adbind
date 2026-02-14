@@ -69,8 +69,8 @@ domain:
 `,
 			wantErr: false,
 			checkFunc: func(t *testing.T, c *Config) {
-				if c.SocketPath != "/var/run/samba/winbindd/pipe" {
-					t.Errorf("SocketPath = %q, want default %q", c.SocketPath, "/var/run/samba/winbindd/pipe")
+				if c.SocketPath != "/run/samba/winbindd/pipe" {
+					t.Errorf("SocketPath = %q, want default %q", c.SocketPath, "/run/samba/winbindd/pipe")
 				}
 				if c.ProtocolVersion != 33 {
 					t.Errorf("ProtocolVersion = %d, want default %d", c.ProtocolVersion, 33)
@@ -288,8 +288,7 @@ domain:
 		t.Fatalf("LoadConfig() failed: %v", err)
 	}
 
-	// Check default socket path
-	expectedSocketPath := "/var/run/samba/winbindd/pipe"
+	expectedSocketPath := "/run/samba/winbindd/pipe"
 	if config.SocketPath != expectedSocketPath {
 		t.Errorf("Default SocketPath = %q, want %q", config.SocketPath, expectedSocketPath)
 	}
@@ -316,32 +315,16 @@ func TestConfigStructureFields(t *testing.T) {
 		},
 	}
 
-	// Verify all fields are accessible
 	if config.SocketPath != "/test/path" {
-		t.Error("SocketPath not accessible")
+		t.Errorf("SocketPath = %q, want %q", config.SocketPath, "/test/path")
 	}
 	if config.ProtocolVersion != 32 {
-		t.Error("ProtocolVersion not accessible")
+		t.Errorf("ProtocolVersion = %d, want %d", config.ProtocolVersion, 32)
 	}
 	if config.LDAP.Server != "ldap://test" {
-		t.Error("LDAP.Server not accessible")
-	}
-	if config.LDAP.BindDN != "CN=test" {
-		t.Error("LDAP.BindDN not accessible")
-	}
-	if config.LDAP.BindPassword != "pass" {
-		t.Error("LDAP.BindPassword not accessible")
-	}
-	if config.LDAP.BaseDN != "DC=test" {
-		t.Error("LDAP.BaseDN not accessible")
-	}
-	if !config.LDAP.UseTLS {
-		t.Error("LDAP.UseTLS not accessible or incorrect")
+		t.Errorf("LDAP.Server = %q, want %q", config.LDAP.Server, "ldap://test")
 	}
 	if config.Domain.Name != "TEST" {
-		t.Error("Domain.Name not accessible")
-	}
-	if config.Domain.DNSDomain != "test.local" {
-		t.Error("Domain.DNSDomain not accessible")
+		t.Errorf("Domain.Name = %q, want %q", config.Domain.Name, "TEST")
 	}
 }

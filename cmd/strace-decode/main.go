@@ -383,13 +383,13 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			i++ // Skip the next reference packet since we already processed it
 		} else if ok, note := allowGetDCNameVariation(refPkt, liveResponse); ok {
 			fmt.Printf("  response VARIATION ~\n\n")
-			fmt.Printf("  " + color.New(color.Bold, color.FgYellow).Sprint("RESPONSE VARIATION") + "\n")
+			fmt.Printf("  %s\n", color.New(color.Bold, color.FgYellow).Sprint("RESPONSE VARIATION"))
 			fmt.Printf("  note: %s\n", note)
 			i++ // Skip the next reference packet since we already processed it
 		} else {
 			// Mismatch detected - show detailed comparison
 			fmt.Printf("  response MISMATCH ✗\n\n")
-			fmt.Printf("  " + color.New(color.Bold, color.FgRed).Sprint("RESPONSE MISMATCH") + "\n")
+			fmt.Printf("  %s\n", color.New(color.Bold, color.FgRed).Sprint("RESPONSE MISMATCH"))
 			fmt.Printf("  reference length: %d bytes\n", len(refResp.data))
 			fmt.Printf("  live length: %d bytes\n", len(liveResponse))
 
