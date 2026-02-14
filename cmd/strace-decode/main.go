@@ -1509,16 +1509,37 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 	} else {
 		printFieldGrey(4, "StructVersion", "uint32", 4, structValue)
 	}
-	dataValue := formatBytesPreview(payload, 64)
-	if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
-		if allZeros {
-			printFieldGrey(8, "Data", "byte[4000]", len(payload), styledValue)
+
+	// Special handling for WINBINDD_LIST_TRUSTDOM: extract TrustdomCnt from first 4 bytes
+	if lastCmd == protocol.WINBINDD_LIST_TRUSTDOM && len(payload) >= 4 {
+		trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
+		printField(8, "TrustdomCnt", "uint32", 4, fmt.Sprintf("%d", trustdomCnt))
+		// Print remaining Data bytes
+		remainingData := payload[4:]
+		dataValue := formatBytesPreview(remainingData, 64)
+		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
+			if allZeros {
+				printFieldGrey(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
+			} else {
+				printField(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
+			}
 		} else {
-			printField(8, "Data", "byte[4000]", len(payload), styledValue)
+			printField(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), dataValue)
 		}
 	} else {
-		printField(8, "Data", "byte[4000]", len(payload), dataValue)
+		// Standard Data field for other commands
+		dataValue := formatBytesPreview(payload, 64)
+		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
+			if allZeros {
+				printFieldGrey(8, "Data", "byte[4000]", len(payload), styledValue)
+			} else {
+				printField(8, "Data", "byte[4000]", len(payload), styledValue)
+			}
+		} else {
+			printField(8, "Data", "byte[4000]", len(payload), dataValue)
+		}
 	}
+
 	if len(extra) > 0 {
 		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
 	}
