@@ -422,34 +422,12 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 				fmt.Printf("    live: 0x%02x\n", liveResponse[firstDiffByte])
 			}
 
-			// Show all byte differences
-			fmt.Printf("\n  byte difference(s):\n")
-			minLen := len(refResp.data)
-			if len(liveResponse) < minLen {
-				minLen = len(liveResponse)
-			}
-			foundDifference := false
-			for j := 0; j < minLen; j++ {
-				if refResp.data[j] != liveResponse[j] {
-					if !foundDifference {
-						fmt.Printf("    byte    ref  live  (diff in decimal)\n")
-						fmt.Printf("    ----    ---  ---\n")
-						foundDifference = true
-					}
-					refVal := int(refResp.data[j])
-					liveVal := int(liveResponse[j])
-					diff := liveVal - refVal
-					fmt.Printf("    %4d    0x%02x 0x%02x  (%+d)\n", j, refVal, liveVal, diff)
-				}
-			}
-			// If lengths differ, show the extra bytes
-			if len(refResp.data) != len(liveResponse) {
-				if len(refResp.data) > len(liveResponse) {
-					fmt.Printf("    reference has %d extra byte(s) at end\n", len(refResp.data)-len(liveResponse))
-				} else {
-					fmt.Printf("    live response has %d extra byte(s) at end\n", len(liveResponse)-len(refResp.data))
-				}
-			}
+			// Show byte-diff view for Data and ExtraData only
+			fmt.Printf("\n")
+			refData, refExtra := splitResponsePayload(refResp.data)
+			liveData, liveExtra := splitResponsePayload(liveResponse)
+			printByteDiffView("Data", refData, liveData)
+			printByteDiffView("ExtraData", refExtra, liveExtra)
 
 			return fmt.Errorf("response mismatch at packet %d", packetNum)
 		}
@@ -799,6 +777,68 @@ func printDataAttributeDiffs(ref comparePacket, target comparePacket) {
 			continue
 		}
 		printCompareAttribute(key, refVal, targetVal, isPIDOnlyDiff)
+	}
+}
+
+func splitResponsePayload(data []byte) ([]byte, []byte) {
+	if len(data) < 8 {
+		return nil, nil
+	}
+	dataStart := 8
+	dataEnd := dataStart + 4000
+	if dataEnd > len(data) {
+		dataEnd = len(data)
+	}
+	payload := data[dataStart:dataEnd]
+	var extra []byte
+	if len(data) > dataStart+4000 {
+		extra = data[dataStart+4000:]
+	}
+	return payload, extra
+}
+
+func printByteDiffView(label string, ref []byte, live []byte) {
+	maxLen := len(ref)
+	if len(live) > maxLen {
+		maxLen = len(live)
+	}
+	if maxLen == 0 {
+		fmt.Printf("  %s differences: none\n", label)
+		return
+	}
+	found := false
+	for i := 0; i < maxLen; i++ {
+		refOk := i < len(ref)
+		liveOk := i < len(live)
+		var refVal byte
+		var liveVal byte
+		if refOk {
+			refVal = ref[i]
+		}
+		if liveOk {
+			liveVal = live[i]
+		}
+		if refOk && liveOk && refVal == liveVal {
+			continue
+		}
+		if !found {
+			fmt.Printf("  %s differences:\n", label)
+			fmt.Printf("    offset  ref  live\n")
+			fmt.Printf("    ------  ---  ----\n")
+			found = true
+		}
+		refStr := "--"
+		liveStr := "--"
+		if refOk {
+			refStr = fmt.Sprintf("0x%02x", refVal)
+		}
+		if liveOk {
+			liveStr = fmt.Sprintf("0x%02x", liveVal)
+		}
+		fmt.Printf("    %6d  %4s %4s\n", i, refStr, liveStr)
+	}
+	if !found {
+		fmt.Printf("  %s differences: none\n", label)
 	}
 }
 
