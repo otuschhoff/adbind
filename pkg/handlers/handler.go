@@ -335,7 +335,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 
 	info := protocol.WinbinddDomainInfo{}
 	protocol.SetString(info.Name[:], netbiosName)
-	protocol.SetString(info.AltName[:], h.dnsDomain)
+	protocol.SetString(info.AltName[:], strings.ToUpper(h.dnsDomain))
 	protocol.SetString(info.SID[:], domainSID)
 	info.NativeMode = 1
 	info.ActiveDirectory = 1
