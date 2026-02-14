@@ -2,9 +2,11 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -15,21 +17,127 @@ import (
 
 var version = "v0.1.0+dev"
 
+func printUsage() {
+	fmt.Fprintf(os.Stderr, `
+adbind - Active Directory winbindd Protocol Handler
+Version: %s
+
+USAGE:
+	adbind [options]
+
+DESCRIPTION:
+	adbind is a standalone implementation of the Samba winbindd protocol,
+	enabling Active Directory user/group lookups without requiring Samba.
+	It listens on a Unix domain socket and responds to winbindd client
+	requests, providing authentication and directory services.
+
+OPTIONS:
+	-config FILE
+				Path to configuration file (YAML format)
+				Default: config.yaml
+
+	-version
+				Display version information and exit
+
+	-help, -h
+				Display this help message and exit
+
+KERBEROS/GSSAPI OPTIONS:
+	-gssapi-spn SPN
+				Override GSSAPI service SPN for Kerberos authentication
+				Example: ldap/hostname@REALM.COM
+				Note: If not set, automatically determined from config
+
+DEBUG OPTIONS (for troubleshooting):
+	-debug-krb5
+				Enable detailed Kerberos dialog and packet logging
+				Shows low-level Kerberos 5 authentication details
+
+	-debug-gssapi-auth
+				Enable detailed LDAP SASL GSSAPI bind logging
+				Shows GSSAPI authentication handshake details
+
+	-debug-socket-setup
+				Enable verbose socket setup logging
+				Shows socket creation and initialization steps
+
+	-debug-socket-req
+				Enable verbose socket request/response logging
+				Shows all winbindd protocol requests and responses
+
+EXAMPLES:
+
+	# Run with default configuration
+	adbind
+
+	# Run with custom config file
+	adbind -config /etc/adbind/config.yaml
+
+	# Run with Kerberos debugging
+	adbind -debug-krb5 -debug-gssapi-auth
+
+	# Run with all debugging enabled
+	adbind -debug-socket-setup -debug-socket-req
+
+CONFIGURATION:
+	Configuration is loaded from config.yaml (or specified via -config).
+	Settings include:
+	- Domain configuration (NetBIOS name, DNS domain)
+	- LDAP server connection details
+	- Authentication method (password or Kerberos)
+	- Protocol version (32 or 33)
+	- Debug options
+
+SIGNALS:
+	SIGTERM, SIGINT - Graceful shutdown with cleanup
+
+ENVIRONMENT:
+	By default, adbind uses systemd socket activation if available,
+	otherwise creates a Unix domain socket at the path specified
+	in the configuration file (typically /run/samba/winbindd/pipe).
+
+For more information, visit: https://github.com/otuschhoff/adbind
+
+`, version)
+}
+
 func main() {
+	// Check for help flags before flag parsing (to override flag package's default -h)
+	for _, arg := range os.Args[1:] {
+		if arg == "-help" || arg == "--help" {
+			printUsage()
+			os.Exit(0)
+		}
+		// Stop at non-flag arguments
+		if !strings.HasPrefix(arg, "-") {
+			break
+		}
+	}
+
 	// Parse command line flags
-	configPath := flag.String("config", "config.yaml", "Path to configuration file")
-	showVersion := flag.Bool("version", false, "Show version information")
-	debugKrb5 := flag.Bool("debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
-	debugGSSAPI := flag.Bool("debug-gssapi-auth", false, "Enable detailed LDAP SASL GSSAPI bind logging")
-	debugSocket := flag.Bool("debug-socket-setup", false, "Enable verbose socket setup logging")
-	debugSocketReq := flag.Bool("debug-socket-req", false, "Enable verbose socket request/response logging")
-	gssapiSPN := flag.String("gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
-	flag.Parse()
+	// Create custom FlagSet without the built-in help flag
+	fs := flag.NewFlagSet("adbind", flag.ContinueOnError)
+	fs.Usage = func() {
+		printUsage()
+	}
+	configPath := fs.String("config", "config.yaml", "Path to configuration file")
+	showVersion := fs.Bool("version", false, "Show version information")
+	debugKrb5 := fs.Bool("debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
+	debugGSSAPI := fs.Bool("debug-gssapi-auth", false, "Enable detailed LDAP SASL GSSAPI bind logging")
+	debugSocket := fs.Bool("debug-socket-setup", false, "Enable verbose socket setup logging")
+	debugSocketReq := fs.Bool("debug-socket-req", false, "Enable verbose socket request/response logging")
+	gssapiSPN := fs.String("gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
+	err := fs.Parse(os.Args[1:])
+	if err != nil {
+		printUsage()
+		os.Exit(1)
+	}
 
 	if *showVersion {
-		log.Printf("adbind version %s", version)
+		fmt.Printf("adbind version %s\n", version)
 		os.Exit(0)
 	}
+
 
 	// Load configuration
 	log.Printf("Loading configuration from: %s", *configPath)
