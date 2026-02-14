@@ -376,6 +376,9 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		if bytes.Equal(liveResponse, refResp.data) {
 			fmt.Printf("  response matches reference ✓\n")
 			i++ // Skip the next reference packet since we already processed it
+		} else if ok, hint := allowWinbindGarbageDiff(refPkt.cmd, refResp.data, liveResponse); ok {
+			fmt.Printf("  response matches reference ✓ (%s)\n", hint)
+			i++ // Skip the next reference packet since we already processed it
 		} else {
 			// Mismatch detected - show detailed comparison
 			fmt.Printf("  response MISMATCH ✗\n\n")
@@ -435,6 +438,34 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 
 	fmt.Printf("\nall %d request/response pairs matched! ✓\n", packetNum/2)
 	return nil
+}
+
+func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string) {
+	if cmd != protocol.WINBINDD_LIST_TRUSTDOM {
+		return false, ""
+	}
+	if len(ref) != len(live) {
+		return false, ""
+	}
+	if len(ref) < 8+4000 {
+		return false, ""
+	}
+	allowedStart := 8 + 3992
+	allowedEnd := 8 + 3997
+	foundDiff := false
+	for i := 0; i < len(ref); i++ {
+		if ref[i] == live[i] {
+			continue
+		}
+		if i < allowedStart || i > allowedEnd {
+			return false, ""
+		}
+		foundDiff = true
+	}
+	if !foundDiff {
+		return false, ""
+	}
+	return true, "ignored winbindd padding garbage in Data[3992:3997]"
 }
 
 func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) []comparePacket {
