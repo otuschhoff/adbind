@@ -4,12 +4,16 @@ package handlers
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -19,17 +23,21 @@ import (
 // Handler implements the RequestHandler interface and processes winbindd commands.
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
-	adClient           *ldapclient.ADClient
-	domain             string
-	dnsDomain          string
-	protocolVersion    int
-	config             *config.Config
-	netbiosNameCache   string // Cache for the netbios domain name from AD
-	netbiosNameErr     error  // Cache for any error when fetching netbios name
-	netbiosNameFetched bool   // Flag to track if we've already tried to fetch
-	domainSIDCache     string // Cache for the domain SID from AD
-	domainSIDErr       error  // Cache for any error when fetching domain SID
-	domainSIDFetched   bool   // Flag to track if we've already tried to fetch
+	adClient              *ldapclient.ADClient
+	domain                string
+	dnsDomain             string
+	protocolVersion       int
+	config                *config.Config
+	netbiosNameCache      string                          // Cache for the netbios domain name from AD
+	netbiosNameErr        error                           // Cache for any error when fetching netbios name
+	netbiosNameFetched    bool                            // Flag to track if we've already tried to fetch
+	domainSIDCache        string                          // Cache for the domain SID from AD
+	domainSIDErr          error                           // Cache for any error when fetching domain SID
+	domainSIDFetched      bool                            // Flag to track if we've already tried to fetch
+	trustDomainCacheMu    sync.RWMutex                    // Protects trustDomainCache
+	trustDomainCache      []ldapclient.TrustedDomainInfo // Cache of trust domains with online status
+	trustDomainLastScan   time.Time                       // Time of last trust domain scan
+	trustDomainStopChan   chan struct{}                   // Channel to signal background scanner to stop
 }
 
 // NewHandler creates a new request handler with an Active Directory client.
@@ -37,13 +45,20 @@ type Handler struct {
 // The protocolVersion specifies which winbind protocol version to use (32-33).
 // The cfg parameter provides configuration including domain SID overrides.
 func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
-	return &Handler{
-		adClient:        adClient,
-		domain:          domain,
-		dnsDomain:       dnsDomain,
-		protocolVersion: protocolVersion,
-		config:          cfg,
+	h := &Handler{
+		adClient:            adClient,
+		domain:              domain,
+		dnsDomain:           dnsDomain,
+		protocolVersion:     protocolVersion,
+		config:              cfg,
+		trustDomainCache:    make([]ldapclient.TrustedDomainInfo, 0),
+		trustDomainStopChan: make(chan struct{}),
 	}
+
+	// Start background trust domain scanner on startup
+	go h.backgroundTrustDomainScanner()
+
+	return h
 }
 
 // HandleRequest processes a winbindd request and returns a response.
@@ -1168,32 +1183,20 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		Online:    true,
 	})
 
-	// 4 & 5. Add trusted/routed domains (separated into online and offline)
-	// Note: The online status comes from AD trustState attribute (0x02 = trusted/online, 0x03 = untrusted/offline)
-	// This avoids the 20-second stall from DNS lookups.
-	// We keep domains in AD order but separate online from offline for the response.
+	// 4 & 5. Add trusted/routed domains (from cache, no live discovery)
+	// The background scanner updates the cache periodically with online status
 	var onlineTrusted, offlineTrusted []ldapclient.TrustedDomainInfo
-	if h.adClient != nil {
-		trusted, err := h.adClient.ListTrustedDomains()
-		if err != nil {
-			log.Printf("Failed to list trusted domains: %v", err)
-			return &protocol.WinbinddResponse{
-				Result:        protocol.WINBINDD_ERROR,
-				StructVersion: 2,
-			}, err
+	cached := h.getTrustDomainsFromCache()
+	for _, domain := range cached {
+		// Normalize trust types for routed domains
+		if netbiosName != "" {
+			domain.TrustType = normalizeRoutedTrustType(domain.TrustType, netbiosName)
 		}
-
-		// Normalize trust types and separate online/offline based on AD trustState
-		for i := range trusted {
-			if netbiosName != "" {
-				trusted[i].TrustType = normalizeRoutedTrustType(trusted[i].TrustType, netbiosName)
-			}
-			
-			if trusted[i].Online {
-				onlineTrusted = append(onlineTrusted, trusted[i])
-			} else {
-				offlineTrusted = append(offlineTrusted, trusted[i])
-			}
+		
+		if domain.Online {
+			onlineTrusted = append(onlineTrusted, domain)
+		} else {
+			offlineTrusted = append(offlineTrusted, domain)
 		}
 	}
 
@@ -1337,4 +1340,96 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	log.Printf("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
+}
+// backgroundTrustDomainScanner runs periodically to scan trust domain online status
+func (h *Handler) backgroundTrustDomainScanner() {
+	log.Printf("Starting background trust domain scanner (rescan interval: %d minutes)", h.config.Domain.TrustDomainRescanMins)
+	
+	// Initial scan on startup
+	h.scanTrustDomains()
+
+	// Rescan on interval
+	rescanMinutes := time.Duration(h.config.Domain.TrustDomainRescanMins)
+	ticker := time.NewTicker(rescanMinutes * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			log.Printf("Rescanning trust domain status (interval: %d minutes)", h.config.Domain.TrustDomainRescanMins)
+			h.scanTrustDomains()
+		case <-h.trustDomainStopChan:
+			log.Printf("Stopping trust domain scanner")
+			return
+		}
+	}
+}
+
+// scanTrustDomains queries AD for trust domains and checks their online status
+func (h *Handler) scanTrustDomains() {
+	if h.adClient == nil {
+		log.Printf("Cannot scan trust domains: AD client is nil")
+		return
+	}
+
+	log.Printf("Scanning trust domains from AD...")
+	trusted, err := h.adClient.ListTrustedDomains()
+	if err != nil {
+		log.Printf("Failed to list trusted domains during background scan: %v", err)
+		return
+	}
+
+	log.Printf("Found %d trust domains, checking online status...", len(trusted))
+
+	// Check online status for each domain (except built-in)
+	for i := range trusted {
+		// Try to determine if domain is online via DNS SRV lookup
+		// This runs in the background, so it's OK if it takes a few seconds
+		trusted[i].Online = h.checkDomainOnline(trusted[i].DNSDomain)
+	}
+
+	// Update the cache
+	h.trustDomainCacheMu.Lock()
+	h.trustDomainCache = trusted
+	h.trustDomainLastScan = time.Now()
+	h.trustDomainCacheMu.Unlock()
+
+	log.Printf("Updated trust domain cache: %d domains, scanned at %s", len(trusted), h.trustDomainLastScan.Format(time.RFC3339))
+}
+
+// checkDomainOnline attempts to verify if a domain is online using DNS lookup with timeout
+func (h *Handler) checkDomainOnline(dnsDomain string) bool {
+	if dnsDomain == "" {
+		return true // Local domain, assume online
+	}
+
+	// Try DNS SRV lookup with 5 second timeout
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	service := "_ldap._tcp.dc._msdcs." + dnsDomain
+	
+	// We need to use a resolver with context support
+	resolver := &net.Resolver{}
+	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
+	return err == nil && len(addrs) > 0
+}
+
+// getTrustDomainsFromCache returns the cached trust domains
+func (h *Handler) getTrustDomainsFromCache() []ldapclient.TrustedDomainInfo {
+	h.trustDomainCacheMu.RLock()
+	defer h.trustDomainCacheMu.RUnlock()
+	
+	// Return a copy of the cache
+	result := make([]ldapclient.TrustedDomainInfo, len(h.trustDomainCache))
+	copy(result, h.trustDomainCache)
+	return result
+}
+
+// Stop signals the background scanner to stop
+func (h *Handler) Stop() {
+	select {
+	case h.trustDomainStopChan <- struct{}{}:
+	default:
+	}
 }

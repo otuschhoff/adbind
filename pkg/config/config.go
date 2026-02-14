@@ -46,10 +46,11 @@ type KerberosConfig struct {
 // DomainConfig holds Active Directory domain identification settings.
 // DNSDomain is required - all other settings can be auto-discovered.
 type DomainConfig struct {
-	Name         string `yaml:"name"`          // Optional: defaults to uppercase dns_domain
-	DNSDomain    string `yaml:"dns_domain"`    // Required: AD DNS domain (e.g., example.com)
-	LocalSID     string `yaml:"local_sid"`     // Optional: fixed SID for local NetBIOS domain
-	NetbiosName  string `yaml:"netbios_name"`  // Optional: override NetBIOS domain name
+	Name                    string `yaml:"name"`                      // Optional: defaults to uppercase dns_domain
+	DNSDomain               string `yaml:"dns_domain"`                // Required: AD DNS domain (e.g., example.com)
+	LocalSID                string `yaml:"local_sid"`                 // Optional: fixed SID for local NetBIOS domain
+	NetbiosName             string `yaml:"netbios_name"`              // Optional: override NetBIOS domain name
+	TrustDomainRescanMins   int    `yaml:"trust_domain_rescan_mins"` // Optional: rescan interval in minutes (default 60)
 }
 
 // LoadConfig loads and parses configuration from a YAML file.
@@ -95,6 +96,11 @@ func LoadConfig(path string) (*Config, error) {
 	// Default page size for LDAP paging
 	if config.LDAP.PageSize == 0 {
 		config.LDAP.PageSize = 1000
+	}
+
+	// Default trust domain rescan interval (60 minutes)
+	if config.Domain.TrustDomainRescanMins == 0 {
+		config.Domain.TrustDomainRescanMins = 60
 	}
 
 	return &config, nil
