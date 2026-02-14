@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"sort"
 	"strconv"
@@ -79,6 +80,26 @@ func main() {
 		},
 	}
 
+	liveTestCmd := &cobra.Command{
+		Use:   "live-test",
+		Short: "Test live winbind against reference strace",
+		Long:  "Send requests from strace to the live winbind pipe and compare responses against the reference strace",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if strings.TrimSpace(filePath) == "" {
+				return errors.New("--file is required")
+			}
+			filter, err := parsePacketFilter(packetFilter)
+			if err != nil {
+				return fmt.Errorf("invalid --packet filter: %w", err)
+			}
+			cmdNums, err := parseCommandFilter(cmdFilter)
+			if err != nil {
+				return fmt.Errorf("invalid --cmd filter: %w", err)
+			}
+			return liveTest(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+		},
+	}
+
 	rootCmd.PersistentFlags().StringVar(&filePath, "file", "", "Path to the strace recording file")
 	rootCmd.PersistentFlags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
 	rootCmd.PersistentFlags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
@@ -86,7 +107,7 @@ func main() {
 	rootCmd.PersistentFlags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
 	compareCmd.Flags().StringVar(&refFilePath, "ref-file", "", "Path to the reference strace recording file")
 
-	rootCmd.AddCommand(showCmd, compareCmd)
+	rootCmd.AddCommand(showCmd, compareCmd, liveTestCmd)
 
 	if err := rootCmd.Execute(); err != nil {
 		os.Exit(1)
@@ -286,6 +307,107 @@ func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFi
 		printPacketSummaryList("target", targetComparable[compareCount:])
 	}
 
+	return nil
+}
+
+// liveTest sends requests from a strace to the live winbind pipe and compares responses
+func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+	refArgs, refPackets, err := parseStrace(refPath)
+	if err != nil {
+		return err
+	}
+
+	if len(refArgs) > 0 {
+		fmt.Printf("reference invocation: %s\n", strings.Join(refArgs, " "))
+	}
+
+	// Connect to winbind pipe
+	sockPath := "/var/run/samba/winbindd/pipe"
+	conn, err := net.Dial("unix", sockPath)
+	if err != nil {
+		return fmt.Errorf("failed to connect to %s: %w", sockPath, err)
+	}
+	defer conn.Close()
+
+	fmt.Printf("connected to winbind pipe\n")
+
+	refComparable := collectComparablePackets(refPackets, filter, cmdFilter, waitForFirstWrite, filterText)
+	fmt.Printf("reference packets to test: %d\n", len(refComparable))
+
+	packetNum := 0
+	for i := 0; i < len(refComparable); i++ {
+		packetNum++
+		refPkt := refComparable[i]
+
+		// Send request to live winbind
+		fmt.Printf("\npacket %d: Sending %s request (cmd=%d)\n", packetNum, refPkt.op, refPkt.cmd)
+		if refPkt.op != "write" {
+			fmt.Printf("  skipping (not a write request)\n")
+			continue
+		}
+
+		if _, err := conn.Write(refPkt.data); err != nil {
+			return fmt.Errorf("failed to send request: %w", err)
+		}
+
+		// Read response from live winbind
+		responseBuf := make([]byte, 8192)
+		n, err := conn.Read(responseBuf)
+		if err != nil {
+			return fmt.Errorf("failed to read response: %w", err)
+		}
+		liveResponse := responseBuf[:n]
+
+		// Get expected response from reference strace
+		// The next read packet should be the response
+		if i+1 >= len(refComparable) {
+			fmt.Printf("  warning: no reference response found for comparison\n")
+			continue
+		}
+
+		refResp := refComparable[i+1]
+		if refResp.op != "read" {
+			fmt.Printf("  warning: next reference packet is not a read\n")
+			continue
+		}
+
+		// Compare responses
+		if bytes.Equal(liveResponse, refResp.data) {
+			fmt.Printf("  response matches reference ✓\n")
+			i++ // Skip the next reference packet since we already processed it
+		} else {
+			// Mismatch detected - show detailed comparison
+			fmt.Printf("  response MISMATCH ✗\n\n")
+			fmt.Printf("  " + color.New(color.Bold, color.FgRed).Sprint("RESPONSE MISMATCH") + "\n")
+			fmt.Printf("  reference length: %d bytes\n", len(refResp.data))
+			fmt.Printf("  live length: %d bytes\n", len(liveResponse))
+
+			// Decode both responses
+			fmt.Printf("\n  reference response:\n")
+			if err := decodeResponse(refResp.data, refPkt.cmd); err != nil {
+				fmt.Printf("    error decoding: %v\n", err)
+			}
+
+			fmt.Printf("\n  live response:\n")
+			if err := decodeResponse(liveResponse, refPkt.cmd); err != nil {
+				fmt.Printf("    error decoding: %v\n", err)
+			}
+
+			// Show byte-by-byte comparison for first difference
+			for j := 0; j < len(refResp.data) && j < len(liveResponse); j++ {
+				if refResp.data[j] != liveResponse[j] {
+					fmt.Printf("\n  first difference at byte %d:\n", j)
+					fmt.Printf("    reference: 0x%02x\n", refResp.data[j])
+					fmt.Printf("    live: 0x%02x\n", liveResponse[j])
+					break
+				}
+			}
+
+			return fmt.Errorf("response mismatch at packet %d", packetNum)
+		}
+	}
+
+	fmt.Printf("\nall %d request/response pairs matched! ✓\n", packetNum/2)
 	return nil
 }
 
