@@ -9,6 +9,7 @@ import (
 	gokrblog "log"
 	"net"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -454,26 +455,71 @@ func (c *ADClient) entryToGroupInfo(entry *ldap.Entry) *GroupInfo {
 	return groupInfo
 }
 
-// GetNetbiosName retrieves the NetBIOS domain name from AD configuration.
-func (c *ADClient) GetNetbiosName() (string, error) {
+func (c *ADClient) getRootDSE(attributes []string) (*ldap.Entry, error) {
 	rootReq := ldap.NewSearchRequest(
 		"",
 		ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false,
 		"(objectClass=*)",
-		[]string{"defaultNamingContext", "configurationNamingContext"},
+		attributes,
 		nil,
 	)
 
 	rootRes, err := c.conn.Search(rootReq)
 	if err != nil {
-		return "", fmt.Errorf("rootDSE search failed: %v", err)
+		return nil, fmt.Errorf("rootDSE search failed: %v", err)
 	}
 	if len(rootRes.Entries) == 0 {
-		return "", fmt.Errorf("rootDSE search returned no entries")
+		return nil, fmt.Errorf("rootDSE search returned no entries")
 	}
 
-	defaultNC := rootRes.Entries[0].GetAttributeValue("defaultNamingContext")
-	configNC := rootRes.Entries[0].GetAttributeValue("configurationNamingContext")
+	return rootRes.Entries[0], nil
+}
+
+func domainToBaseDN(domain string) string {
+	parts := strings.Split(domain, ".")
+	for i, part := range parts {
+		parts[i] = "DC=" + part
+	}
+	return strings.Join(parts, ",")
+}
+
+func dnToDomain(dn string) string {
+	if dn == "" {
+		return ""
+	}
+	components := strings.Split(dn, ",")
+	parts := make([]string, 0, len(components))
+	for _, component := range components {
+		component = strings.TrimSpace(component)
+		if strings.HasPrefix(strings.ToLower(component), "dc=") {
+			parts = append(parts, component[3:])
+		}
+	}
+	return strings.Join(parts, ".")
+}
+
+func formatGUID(guidBytes []byte) string {
+	if len(guidBytes) < 16 {
+		return ""
+	}
+	data1 := binary.LittleEndian.Uint32(guidBytes[0:4])
+	data2 := binary.LittleEndian.Uint16(guidBytes[4:6])
+	data3 := binary.LittleEndian.Uint16(guidBytes[6:8])
+	data4 := guidBytes[8:16]
+	return fmt.Sprintf("%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
+		data1, data2, data3,
+		data4[0], data4[1], data4[2], data4[3], data4[4], data4[5], data4[6], data4[7])
+}
+
+// GetNetbiosName retrieves the NetBIOS domain name from AD configuration.
+func (c *ADClient) GetNetbiosName() (string, error) {
+	rootEntry, err := c.getRootDSE([]string{"defaultNamingContext", "configurationNamingContext"})
+	if err != nil {
+		return "", err
+	}
+
+	defaultNC := rootEntry.GetAttributeValue("defaultNamingContext")
+	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
 	if defaultNC == "" || configNC == "" {
 		return "", fmt.Errorf("missing naming contexts in rootDSE")
 	}
@@ -502,6 +548,119 @@ func (c *ADClient) GetNetbiosName() (string, error) {
 	}
 
 	return netbios, nil
+}
+
+// GetDomainGUID retrieves the domain object GUID for the provided DNS domain.
+// If dnsDomain is empty, it defaults to the client's base DN domain.
+func (c *ADClient) GetDomainGUID(dnsDomain string) (string, error) {
+	baseDN := c.baseDN
+	if dnsDomain != "" {
+		baseDN = domainToBaseDN(dnsDomain)
+	}
+	if baseDN == "" {
+		return "", fmt.Errorf("base DN is not configured")
+	}
+
+	searchRequest := ldap.NewSearchRequest(
+		baseDN,
+		ldap.ScopeBaseObject,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=*)",
+		[]string{"objectGUID"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return "", fmt.Errorf("domain GUID search failed: %v", err)
+	}
+	if len(result.Entries) == 0 {
+		return "", fmt.Errorf("domain GUID search returned no entries")
+	}
+
+	guidRaw := result.Entries[0].GetRawAttributeValue("objectGUID")
+	guid := formatGUID(guidRaw)
+	if guid == "" {
+		return "", fmt.Errorf("domain GUID is empty")
+	}
+
+	return guid, nil
+}
+
+// GetForestName retrieves the forest root DNS name via rootDSE.
+func (c *ADClient) GetForestName() (string, error) {
+	rootEntry, err := c.getRootDSE([]string{"rootDomainNamingContext"})
+	if err != nil {
+		return "", err
+	}
+
+	rootNC := rootEntry.GetAttributeValue("rootDomainNamingContext")
+	forest := dnToDomain(rootNC)
+	if forest == "" {
+		return "", fmt.Errorf("root domain naming context is empty")
+	}
+
+	return forest, nil
+}
+
+// ListSites returns the Active Directory site names from the configuration partition.
+func (c *ADClient) ListSites() ([]string, error) {
+	rootEntry, err := c.getRootDSE([]string{"configurationNamingContext"})
+	if err != nil {
+		return nil, err
+	}
+
+	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
+	if configNC == "" {
+		return nil, fmt.Errorf("configuration naming context is empty")
+	}
+
+	searchBase := "CN=Sites," + configNC
+	searchRequest := ldap.NewSearchRequest(
+		searchBase,
+		ldap.ScopeSingleLevel,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=site)",
+		[]string{"cn"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("site search failed: %v", err)
+	}
+
+	sites := make([]string, 0, len(result.Entries))
+	for _, entry := range result.Entries {
+		name := entry.GetAttributeValue("cn")
+		if name != "" {
+			sites = append(sites, name)
+		}
+	}
+	sort.Strings(sites)
+
+	return sites, nil
+}
+
+// GetClientSiteName retrieves the client's site name via rootDSE.
+func (c *ADClient) GetClientSiteName() (string, error) {
+	rootEntry, err := c.getRootDSE([]string{"msDS-SiteName"})
+	if err != nil {
+		return "", err
+	}
+
+	site := rootEntry.GetAttributeValue("msDS-SiteName")
+	if site == "" {
+		return "", fmt.Errorf("msDS-SiteName is empty")
+	}
+
+	return site, nil
 }
 
 // GetDomainSID retrieves the domain SID from the base DN entry.
@@ -972,7 +1131,7 @@ func (c *ADClient) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 		inbound := trustDir&1 != 0
 		outbound := trustDir&2 != 0
 		forest := trustAttrs&(trustAttrForestTransitive|trustAttrWithinForest) != 0
-		
+
 		// Determine online status from trustState
 		// If trustState is not present (returns 0), domain is considered offline
 		// Otherwise, check if it's explicitly marked untrusted (0x03 = untrusted/offline)

@@ -23,30 +23,43 @@ import (
 // Handler implements the RequestHandler interface and processes winbindd commands.
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
-	adClient              *ldapclient.ADClient
-	domain                string
-	dnsDomain             string
-	protocolVersion       int
-	config                *config.Config
-	netbiosNameCache      string                          // Cache for the netbios domain name from AD
-	netbiosNameErr        error                           // Cache for any error when fetching netbios name
-	netbiosNameFetched    bool                            // Flag to track if we've already tried to fetch
-	domainSIDCache        string                          // Cache for the domain SID from AD
-	domainSIDErr          error                           // Cache for any error when fetching domain SID
-	domainSIDFetched      bool                            // Flag to track if we've already tried to fetch
-	trustDomainCacheMu    sync.RWMutex                    // Protects trustDomainCache
-	trustDomainCache      []ldapclient.TrustedDomainInfo // Cache of trust domains with online status
-	trustDomainLastScan   time.Time                       // Time of last trust domain scan
-	trustDomainStopChan   chan struct{}                   // Channel to signal background scanner to stop
-	dcCacheMu             sync.RWMutex                    // Protects dcCache
-	dcCache               map[string][]dcInfo             // Cached DCs keyed by DNS domain
-	dcCacheLastScan       time.Time                       // Time of last DC cache refresh
-	dcLookupStopChan      chan struct{}                   // Channel to signal DC lookup scanner to stop
+	adClient            *ldapclient.ADClient
+	domain              string
+	dnsDomain           string
+	protocolVersion     int
+	config              *config.Config
+	netbiosNameCache    string                         // Cache for the netbios domain name from AD
+	netbiosNameErr      error                          // Cache for any error when fetching netbios name
+	netbiosNameFetched  bool                           // Flag to track if we've already tried to fetch
+	domainSIDCache      string                         // Cache for the domain SID from AD
+	domainSIDErr        error                          // Cache for any error when fetching domain SID
+	domainSIDFetched    bool                           // Flag to track if we've already tried to fetch
+	trustDomainCacheMu  sync.RWMutex                   // Protects trustDomainCache
+	trustDomainCache    []ldapclient.TrustedDomainInfo // Cache of trust domains with online status
+	trustDomainLastScan time.Time                      // Time of last trust domain scan
+	trustDomainStopChan chan struct{}                  // Channel to signal background scanner to stop
+	dcCacheMu           sync.RWMutex                   // Protects dcCache
+	dcCache             map[string][]dcInfo            // Cached DCs keyed by DNS domain
+	dcCacheLastScan     time.Time                      // Time of last DC cache refresh
+	dcLookupStopChan    chan struct{}                  // Channel to signal DC lookup scanner to stop
+	domainInfoCacheMu   sync.RWMutex                   // Protects domainInfoCache
+	domainInfoCache     map[string]*domainInfo         // Cached domain metadata keyed by DNS domain
+	domainInfoStopChan  chan struct{}                  // Channel to signal domain info scanner to stop
 }
 
 type dcInfo struct {
 	Name string
 	IP   string
+}
+
+type domainInfo struct {
+	GUID          string
+	Forest        string
+	Sites         []string
+	ClientSite    string
+	SitesLastScan time.Time
+	GUIDFetched   bool
+	ForestFetched bool
 }
 
 // NewHandler creates a new request handler with an Active Directory client.
@@ -64,12 +77,16 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 		trustDomainStopChan: make(chan struct{}),
 		dcCache:             make(map[string][]dcInfo),
 		dcLookupStopChan:    make(chan struct{}),
+		domainInfoCache:     make(map[string]*domainInfo),
+		domainInfoStopChan:  make(chan struct{}),
 	}
 
 	// Start background trust domain scanner on startup
 	go h.backgroundTrustDomainScanner()
 	// Start background DC lookup scanner on startup
 	go h.backgroundDCLookupScanner()
+	// Start background domain info scanner on startup
+	go h.backgroundDomainInfoScanner()
 
 	return h
 }
@@ -106,6 +123,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	case protocol.WINBINDD_GETDCNAME:
 		return h.handleGetDCName(req)
+
+	case protocol.WINBINDD_DSGETDCNAME:
+		return h.handleDsGetDCName(req)
 
 	case protocol.WINBINDD_NETBIOS_NAME:
 		return h.handleNetbiosName(req)
@@ -415,6 +435,176 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 	return resp, nil
 }
 
+// handleDsGetDCName handles WINBINDD_DSGETDCNAME requests, returning comprehensive domain controller information
+// including GUID, forest name, sites, and client site using cached metadata
+func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+	}
+
+	// Extract the domain name from the request Data field
+	// DSGETDCNAME passes domain_name in data.dsgetdcname.domain_name (offset 0 in Data field)
+	domainRequested := protocol.ExtractString(req.Data[0:256])
+	if domainRequested == "" {
+		// Fall back to request-level domain if available
+		domainRequested = protocol.ExtractString(req.Domain[:])
+	}
+	if domainRequested == "" {
+		// If domain is not in request, use the machine's primary domain
+		// This matches Samba's behavior when winbindd is configured for a specific domain
+		domainRequested = h.dnsDomain
+		if domainRequested == "" {
+			log.Printf("DsGetDCName: no domain specified in request and no primary domain configured")
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		}
+		log.Printf("DsGetDCName: using primary domain from config: %s", domainRequested)
+	}
+	log.Printf("DsGetDCName: extracted domain: '%s'", domainRequested)
+
+	// Normalize the domain for lookup (lowercase, no trailing dot)
+	domainKey := normalizeDomainKey(domainRequested)
+
+	// Get the cached domain info
+	info := h.getDomainInfoSnapshot(domainKey)
+	
+	// Normalize the domain for lookup
+	normalizedDomain := h.normalizeDomainForLookup(domainRequested)
+	
+	// If domain info is empty, try to use the requested domain or primary domain as fallback
+	if info.GUID == "" {
+		// Use the requested domain as forest name if not cached
+		if info.Forest == "" {
+			info.Forest = normalizedDomain
+			if normalizedDomain == "" {
+				info.Forest = h.dnsDomain
+			}
+		}
+		log.Printf("DsGetDCName: using fallback domain info for %s (forest=%s)", normalizedDomain, info.Forest)
+	}
+
+	// Use cached DC info for the domain if available
+	dcs := h.getDCsFromCache(normalizedDomain)
+	
+	// If no DCs found in cache, try to lookup live or use primary domain as fallback
+	if len(dcs) == 0 {
+		log.Printf("DsGetDCName: no cached DC information for domain: %s", domainRequested)
+		
+		// Try to do a live lookup of DCs for this domain
+		liveDCs := h.lookupDomainDCs(normalizedDomain)
+		if len(liveDCs) > 0 {
+			log.Printf("DsGetDCName: found %d DCs via live lookup for domain: %s", len(liveDCs), normalizedDomain)
+			dcs = liveDCs
+		} else {
+			// Try to use the domain controller from the primary domain as fallback
+			if h.dnsDomain != "" && h.dnsDomain != normalizedDomain {
+				log.Printf("DsGetDCName: no DCs found for %s, trying primary domain: %s", domainRequested, h.dnsDomain)
+				primaryKey := normalizeDomainKey(h.dnsDomain)
+				dcs = h.getDCsFromCache(primaryKey)
+				
+				// If primary domain cache is also empty, try live lookup
+				if len(dcs) == 0 {
+					dcs = h.lookupDomainDCs(primaryKey)
+					if len(dcs) > 0 {
+						log.Printf("DsGetDCName: found %d DCs via live lookup for primary domain: %s", len(dcs), primaryKey)
+					}
+				}
+			}
+		}
+		
+		if len(dcs) == 0 {
+			log.Printf("DsGetDCName: no DC information available for domain: %s (no cache, no live lookup)", domainRequested)
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+		}
+	}
+
+	// Use the first cached DC
+	dcName := dcs[0].Name
+	dcIP := dcs[0].IP
+
+	// Prepare the response using fstring fields in Data buffer
+	// Response format matches struct in DSGETDCNAME_PROTOCOL.md:
+	// dc_unc (256), dc_address (256), dc_address_type (4), domain_guid (256),
+	// domain_name (256), forest_name (256), dc_flags (4), dc_site_name (256), client_site_name (256)
+
+	buf := new(bytes.Buffer)
+
+	// dc_unc: UNC name with leading backslashes (e.g., "\\DC01")
+	dcUNC := dcName
+	if !strings.HasPrefix(dcUNC, "\\\\") {
+		dcUNC = "\\\\" + dcUNC
+	}
+	dcUNCBytes := make([]byte, 256)
+	copy(dcUNCBytes, dcUNC)
+	buf.Write(dcUNCBytes)
+
+	// dc_address: IP address or UNC name (also with backslash prefix)
+	dcAddress := dcIP
+	if !strings.HasPrefix(dcAddress, "\\\\") {
+		// Always prepend backslashes for consistency with dc_unc format
+		dcAddress = "\\\\" + dcAddress
+	}
+	dcAddressBytes := make([]byte, 256)
+	copy(dcAddressBytes, dcAddress)
+	buf.Write(dcAddressBytes)
+
+	// dc_address_type: 1 for INET (IP), 2 for NETBIOS
+	addrType := uint32(1) // INET - IP address
+	if !isValidIP(dcIP) {
+		addrType = 2 // NETBIOS
+	}
+	binary.Write(buf, binary.LittleEndian, addrType)
+
+	// domain_guid: use cached GUID (UUID format like "12345678-1234-5678-1234-567812345678")
+	guidBytes := make([]byte, 256)
+	copy(guidBytes, info.GUID)
+	buf.Write(guidBytes)
+
+	// domain_name: original domain name as requested
+	domainNameBytes := make([]byte, 256)
+	copy(domainNameBytes, domainRequested)
+	buf.Write(domainNameBytes)
+
+	// forest_name: use cached forest name
+	forestNameBytes := make([]byte, 256)
+	copy(forestNameBytes, info.Forest)
+	buf.Write(forestNameBytes)
+
+	// dc_flags: DC server capability flags
+	// Default flags indicate a full featured DC with AD support
+	dcFlags := uint32(0xe003f1fc) // GC | LDAP | DS | KDC | TIMESERV | CLOSEST | WRITABLE | etc.
+	binary.Write(buf, binary.LittleEndian, dcFlags)
+
+	// dc_site_name: site where DC is located (use first site or empty)
+	dcSiteBytes := make([]byte, 256)
+	if len(info.Sites) > 0 {
+		copy(dcSiteBytes, info.Sites[0])
+	}
+	buf.Write(dcSiteBytes)
+
+	// client_site_name: site where client is located
+	clientSiteBytes := make([]byte, 256)
+	copy(clientSiteBytes, info.ClientSite)
+	buf.Write(clientSiteBytes)
+
+	// Copy serialized response to Data buffer (first 2560 bytes fit in 4000-byte buffer)
+	respData := buf.Bytes()
+	if len(respData) > len(resp.Data) {
+		respData = respData[:len(resp.Data)]
+	}
+	copy(resp.Data[:], respData)
+
+	log.Printf("DsGetDCName requested for domain: %s, returning: dc_unc=%s, guid=%s, forest=%s, client_site=%s",
+		domainRequested, dcUNC, info.GUID, info.Forest, info.ClientSite)
+
+	return resp, nil
+}
+
+// isValidIP checks if a string is a valid IPv4 or IPv6 address
+func isValidIP(ip string) bool {
+	return net.ParseIP(ip) != nil
+}
+
 // backgroundDCLookupScanner runs periodically to refresh cached DC lists per domain
 func (h *Handler) backgroundDCLookupScanner() {
 	log.Printf("Starting background DC lookup scanner (rescan interval: %d minutes)", h.config.Domain.DCRescanMins)
@@ -439,6 +629,187 @@ func (h *Handler) backgroundDCLookupScanner() {
 			return
 		}
 	}
+}
+
+type domainInfoTarget struct {
+	domain string
+	online bool
+	joined bool
+}
+
+func (h *Handler) backgroundDomainInfoScanner() {
+	if h.adClient == nil {
+		log.Printf("Domain info scanner disabled: AD client is nil")
+		return
+	}
+
+	log.Printf("Starting domain info scanner (site refresh interval: %d minutes)", h.config.Domain.SiteRescanMins)
+
+	if len(h.getTrustDomainsFromCache()) == 0 {
+		h.scanTrustDomains()
+	}
+
+	h.refreshDomainInfo()
+
+	interval := time.Duration(h.config.Domain.SiteRescanMins) * time.Minute
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			log.Printf("Refreshing domain site info (interval: %d minutes)", h.config.Domain.SiteRescanMins)
+			h.refreshDomainInfo()
+		case <-h.domainInfoStopChan:
+			log.Printf("Stopping domain info scanner")
+			return
+		}
+	}
+}
+
+func (h *Handler) refreshDomainInfo() {
+	targets := h.getDomainsForInfoLookup()
+	if len(targets) == 0 {
+		log.Printf("No domains available for domain info lookup")
+		return
+	}
+
+	interval := time.Duration(h.config.Domain.SiteRescanMins) * time.Minute
+	var wg sync.WaitGroup
+	for _, target := range targets {
+		wg.Add(1)
+		go func(t domainInfoTarget) {
+			defer wg.Done()
+			h.refreshDomainInfoForDomain(t, interval)
+		}(target)
+	}
+
+	wg.Wait()
+}
+
+func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterval time.Duration) {
+	key := normalizeDomainKey(target.domain)
+	if key == "" {
+		return
+	}
+
+	snapshot := h.getDomainInfoSnapshot(key)
+
+	if !snapshot.GUIDFetched {
+		guid, err := h.adClient.GetDomainGUID(target.domain)
+		if err != nil {
+			log.Printf("Failed to fetch domain GUID for %s: %v", target.domain, err)
+		} else {
+			h.updateDomainInfo(key, func(info *domainInfo) {
+				info.GUID = guid
+				info.GUIDFetched = true
+			})
+			log.Printf("Cached domain GUID: domain=%s guid=%s", target.domain, guid)
+		}
+	}
+
+	if !snapshot.ForestFetched {
+		forest, err := h.adClient.GetForestName()
+		if err != nil {
+			log.Printf("Failed to fetch forest name for %s: %v", target.domain, err)
+		} else {
+			h.updateDomainInfo(key, func(info *domainInfo) {
+				info.Forest = forest
+				info.ForestFetched = true
+			})
+			log.Printf("Cached forest name: domain=%s forest=%s", target.domain, forest)
+		}
+	}
+
+	if !target.online {
+		return
+	}
+
+	if !snapshot.SitesLastScan.IsZero() && time.Since(snapshot.SitesLastScan) < siteInterval {
+		return
+	}
+
+	sites, err := h.adClient.ListSites()
+	if err != nil {
+		log.Printf("Failed to list sites for %s: %v", target.domain, err)
+		return
+	}
+
+	clientSite := ""
+	if target.joined {
+		clientSite, err = h.adClient.GetClientSiteName()
+		if err != nil {
+			log.Printf("Failed to fetch client site name for %s: %v", target.domain, err)
+		}
+	}
+
+	updatedAt := time.Now()
+	h.updateDomainInfo(key, func(info *domainInfo) {
+		info.Sites = sites
+		info.ClientSite = clientSite
+		info.SitesLastScan = updatedAt
+	})
+	log.Printf("Cached domain sites: domain=%s sites=%v client_site=%s", target.domain, sites, clientSite)
+}
+
+func (h *Handler) getDomainsForInfoLookup() []domainInfoTarget {
+	seen := make(map[string]domainInfoTarget)
+
+	if h.dnsDomain != "" {
+		key := normalizeDomainKey(h.dnsDomain)
+		seen[key] = domainInfoTarget{domain: h.dnsDomain, online: true, joined: true}
+	}
+
+	trusted := h.getTrustDomainsFromCache()
+	for _, td := range trusted {
+		if td.DNSDomain == "" {
+			continue
+		}
+		key := normalizeDomainKey(td.DNSDomain)
+		if existing, ok := seen[key]; ok {
+			existing.online = existing.online || td.Online
+			seen[key] = existing
+			continue
+		}
+		seen[key] = domainInfoTarget{domain: td.DNSDomain, online: td.Online, joined: false}
+	}
+
+	result := make([]domainInfoTarget, 0, len(seen))
+	for _, target := range seen {
+		result = append(result, target)
+	}
+
+	return result
+}
+
+func (h *Handler) getDomainInfoSnapshot(domainKey string) domainInfo {
+	h.domainInfoCacheMu.RLock()
+	defer h.domainInfoCacheMu.RUnlock()
+
+	info, ok := h.domainInfoCache[domainKey]
+	if !ok || info == nil {
+		return domainInfo{}
+	}
+
+	snapshot := *info
+	snapshot.Sites = append([]string(nil), info.Sites...)
+	return snapshot
+}
+
+func (h *Handler) updateDomainInfo(domainKey string, update func(*domainInfo)) {
+	h.domainInfoCacheMu.Lock()
+	defer h.domainInfoCacheMu.Unlock()
+
+	info, ok := h.domainInfoCache[domainKey]
+	if !ok || info == nil {
+		info = &domainInfo{}
+		h.domainInfoCache[domainKey] = info
+	}
+	update(info)
+}
+
+func normalizeDomainKey(domain string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
 }
 
 func (h *Handler) scanDomainDCs() {
@@ -1430,7 +1801,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 			hostname = hostname[:idx]
 		}
 		hostname = strings.ToUpper(hostname)
-		
+
 		machineSID := h.config.Domain.LocalSID // Use configured SID if available
 		if machineSID == "" {
 			if sid, err := getLocalMachineSID(); err == nil {
@@ -1441,7 +1812,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 				}
 			}
 		}
-		
+
 		entries = append(entries, ldapclient.TrustedDomainInfo{
 			Domain:    hostname,
 			DNSDomain: "",
@@ -1475,7 +1846,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		if netbiosName != "" {
 			domain.TrustType = normalizeRoutedTrustType(domain.TrustType, netbiosName)
 		}
-		
+
 		if domain.Online {
 			onlineTrusted = append(onlineTrusted, domain)
 		} else {
@@ -1509,7 +1880,6 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	// This matches the protocol: Data[0:4] contains count, remaining Data is padding
 	// The trust domain entries are encoded in ExtraData as newline-separated, backslash-delimited strings
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(entries)))
-
 
 	log.Printf("Listed %d trusted domains", len(entries))
 
@@ -1625,10 +1995,11 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	return resp, nil
 }
+
 // backgroundTrustDomainScanner runs periodically to scan trust domain online status
 func (h *Handler) backgroundTrustDomainScanner() {
 	log.Printf("Starting background trust domain scanner (rescan interval: %d minutes)", h.config.Domain.TrustDomainRescanMins)
-	
+
 	// Initial scan on startup
 	h.scanTrustDomains()
 
@@ -1697,7 +2068,7 @@ func (h *Handler) checkDomainOnline(dnsDomain string) bool {
 	defer cancel()
 
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
-	
+
 	// We need to use a resolver with context support
 	resolver := &net.Resolver{}
 	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
@@ -1708,7 +2079,7 @@ func (h *Handler) checkDomainOnline(dnsDomain string) bool {
 func (h *Handler) getTrustDomainsFromCache() []ldapclient.TrustedDomainInfo {
 	h.trustDomainCacheMu.RLock()
 	defer h.trustDomainCacheMu.RUnlock()
-	
+
 	// Return a copy of the cache
 	result := make([]ldapclient.TrustedDomainInfo, len(h.trustDomainCache))
 	copy(result, h.trustDomainCache)
@@ -1723,6 +2094,10 @@ func (h *Handler) Stop() {
 	}
 	select {
 	case h.dcLookupStopChan <- struct{}{}:
+	default:
+	}
+	select {
+	case h.domainInfoStopChan <- struct{}{}:
 	default:
 	}
 }

@@ -6,14 +6,28 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 const testProtocolVersion = 32
 
+// newTestHandler creates a handler for testing with default config
+func newTestHandler(domain, dnsDomain string) *Handler {
+	cfg := &config.Config{
+		Domain: config.DomainConfig{
+			DNSDomain:             dnsDomain,
+			TrustDomainRescanMins: 60,
+			DCRescanMins:          60,
+			SiteRescanMins:        720,
+		},
+	}
+	return NewHandler(nil, domain, dnsDomain, testProtocolVersion, cfg)
+}
+
 // TestNewHandler tests creating a new handler
 func TestNewHandler(t *testing.T) {
-	handler := NewHandler(nil, "TESTDOMAIN", "testdomain.local", testProtocolVersion)
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	if handler == nil {
 		t.Fatal("NewHandler() returned nil")
@@ -30,7 +44,7 @@ func TestNewHandler(t *testing.T) {
 
 // TestHandleRequestPing tests handling WINBINDD_PING requests
 func TestHandleRequestPing(t *testing.T) {
-	handler := NewHandler(nil, "TESTDOMAIN", "testdomain.local", testProtocolVersion)
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_PING,
@@ -52,7 +66,7 @@ func TestHandleRequestPing(t *testing.T) {
 
 // TestHandleRequestInterfaceVersion tests handling WINBINDD_INTERFACE_VERSION_OP requests
 func TestHandleRequestInterfaceVersion(t *testing.T) {
-	handler := NewHandler(nil, "TESTDOMAIN", "testdomain.local", testProtocolVersion)
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_INTERFACE_VERSION_OP,
@@ -80,7 +94,7 @@ func TestHandleRequestInterfaceVersion(t *testing.T) {
 // TestHandleRequestDomainName tests handling WINBINDD_DOMAIN_NAME requests
 func TestHandleRequestDomainName(t *testing.T) {
 	expectedDomain := "TESTDOMAIN"
-	handler := NewHandler(nil, expectedDomain, "testdomain.local", testProtocolVersion)
+	handler := newTestHandler(expectedDomain, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_DOMAIN_NAME,
@@ -109,7 +123,7 @@ func TestHandleRequestDomainName(t *testing.T) {
 // TestHandleRequestDomainInfo tests handling WINBINDD_DOMAIN_INFO requests
 func TestHandleRequestDomainInfo(t *testing.T) {
 	expectedDomain := "TESTDOMAIN"
-	handler := NewHandler(nil, expectedDomain, "testdomain.local", testProtocolVersion)
+	handler := newTestHandler(expectedDomain, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_DOMAIN_INFO,
@@ -153,7 +167,7 @@ func TestHandleRequestDomainInfo(t *testing.T) {
 // TestHandleRequestNetbiosName tests handling WINBINDD_NETBIOS_NAME requests
 func TestHandleRequestNetbiosName(t *testing.T) {
 	expectedDomain := "TESTDOMAIN"
-	handler := NewHandler(nil, expectedDomain, "testdomain.local", testProtocolVersion)
+	handler := newTestHandler(expectedDomain, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_NETBIOS_NAME,
@@ -185,7 +199,7 @@ func TestHandleRequestNetbiosName(t *testing.T) {
 
 // TestHandleRequestInfo tests handling WINBINDD_INFO requests
 func TestHandleRequestInfo(t *testing.T) {
-	handler := NewHandler(nil, "TESTDOMAIN", "testdomain.local", testProtocolVersion)
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_INFO,
@@ -215,7 +229,7 @@ func TestHandleRequestInfo(t *testing.T) {
 
 // TestHandleRequestUnhandledCommand tests handling of unhandled commands
 func TestHandleRequestUnhandledCommand(t *testing.T) {
-	handler := NewHandler(nil, "TESTDOMAIN", "testdomain.local", testProtocolVersion)
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
 		Cmd: 9999, // Invalid command
@@ -237,7 +251,7 @@ func TestHandleRequestUnhandledCommand(t *testing.T) {
 
 // TestHandleInterfaceVersion tests the handleInterfaceVersion method directly
 func TestHandleInterfaceVersion(t *testing.T) {
-	handler := NewHandler(nil, "TESTDOMAIN", "testdomain.local", testProtocolVersion)
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{}
 
@@ -258,7 +272,7 @@ func TestHandleInterfaceVersion(t *testing.T) {
 
 // TestHandlePing tests the handlePing method directly
 func TestHandlePing(t *testing.T) {
-	handler := NewHandler(nil, "TESTDOMAIN", "testdomain.local", testProtocolVersion)
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
 	req := &protocol.WinbinddRequest{}
 
@@ -275,7 +289,7 @@ func TestHandlePing(t *testing.T) {
 // TestHandleDomainName tests the handleDomainName method directly
 func TestHandleDomainName(t *testing.T) {
 	expectedDomain := "MYDOMAIN"
-	handler := NewHandler(nil, expectedDomain, "mydomain.local", testProtocolVersion)
+	handler := newTestHandler(expectedDomain, "mydomain.local")
 
 	req := &protocol.WinbinddRequest{}
 
@@ -297,7 +311,7 @@ func TestHandleDomainName(t *testing.T) {
 // TestHandleNetbiosName tests the handleNetbiosName method directly
 func TestHandleNetbiosName(t *testing.T) {
 	expectedDomain := "MYDOMAIN"
-	handler := NewHandler(nil, expectedDomain, "mydomain.local", testProtocolVersion)
+	handler := newTestHandler(expectedDomain, "mydomain.local")
 
 	req := &protocol.WinbinddRequest{}
 
@@ -321,7 +335,7 @@ func TestHandleDomainNameWithADClient(t *testing.T) {
 	expectedNetbios := "ADNETBIOS"
 
 	// Create a handler directly with netbios name cached to simulate successful AD fetch
-	handler := NewHandler(nil, "FALLBACK", "testdomain.local", testProtocolVersion)
+	handler := newTestHandler("FALLBACK", "testdomain.local")
 	// Simulate successful AD fetch by setting the cache
 	handler.netbiosNameCache = expectedNetbios
 	handler.netbiosNameFetched = true
@@ -351,7 +365,7 @@ func TestHandleDomainNameFallback(t *testing.T) {
 	expectedFallback := "FALLBACK"
 
 	// Create a handler with error state to simulate AD fetch failure
-	handler := NewHandler(nil, expectedFallback, "testdomain.local", testProtocolVersion)
+	handler := newTestHandler(expectedFallback, "testdomain.local")
 	// Simulate failed AD fetch
 	handler.netbiosNameFetched = true
 	handler.netbiosNameErr = os.ErrPermission
@@ -373,5 +387,87 @@ func TestHandleDomainNameFallback(t *testing.T) {
 	domainStr := protocol.ExtractString(resp.Data[:])
 	if domainStr != expectedFallback {
 		t.Errorf("DOMAIN_NAME returned %q, want %q (fallback)", domainStr, expectedFallback)
+	}
+}
+// TestHandleRequestDsGetDCName tests handling WINBINDD_DSGETDCNAME requests
+func TestHandleRequestDsGetDCName(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+
+	// Pre-populate the cache with test domain info
+	handler.updateDomainInfo("testdomain.local", func(info *domainInfo) {
+		info.GUID = "12345678-1234-5678-1234-567812345678"
+		info.Forest = "forest.local"
+		info.Sites = []string{"Site1", "Site2"}
+		info.ClientSite = "Site1"
+		info.GUIDFetched = true
+		info.ForestFetched = true
+	})
+
+	// Pre-populate DC cache
+	handler.dcCacheMu.Lock()
+	handler.dcCache["testdomain.local"] = []dcInfo{
+		{Name: "DC01.testdomain.local", IP: "192.168.1.100"},
+	}
+	handler.dcCacheMu.Unlock()
+
+	req := &protocol.WinbinddRequest{
+		Cmd: protocol.WINBINDD_DSGETDCNAME,
+	}
+	copy(req.Domain[:], "testdomain.local")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Errorf("HandleRequest(DSGETDCNAME) returned error: %v", err)
+	}
+
+	if resp == nil {
+		t.Fatal("HandleRequest(DSGETDCNAME) returned nil response")
+	}
+
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Errorf("DSGETDCNAME response result = %d, want %d (WINBINDD_OK)", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	// Verify the response contains expected fields
+	// dc_unc starts at offset 0
+	dcUNC := protocol.ExtractString(resp.Data[0:256])
+	if dcUNC != "\\\\DC01.testdomain.local" {
+		t.Errorf("dc_unc = %q, want %q", dcUNC, "\\\\DC01.testdomain.local")
+	}
+
+	// dc_address starts at offset 256
+	dcAddress := protocol.ExtractString(resp.Data[256:512])
+	if dcAddress != "\\\\192.168.1.100" {
+		t.Errorf("dc_address = %q, want %q", dcAddress, "\\\\192.168.1.100")
+	}
+
+	// dc_address_type is at offset 512 (uint32, little-endian)
+	dcAddressType := binary.LittleEndian.Uint32(resp.Data[512:516])
+	if dcAddressType != 1 {
+		t.Errorf("dc_address_type = %d, want 1 (INET)", dcAddressType)
+	}
+
+	// domain_guid starts at offset 516
+	domainGUID := protocol.ExtractString(resp.Data[516:772])
+	if domainGUID != "12345678-1234-5678-1234-567812345678" {
+		t.Errorf("domain_guid = %q, want %q", domainGUID, "12345678-1234-5678-1234-567812345678")
+	}
+
+	// domain_name starts at offset 772
+	domainName := protocol.ExtractString(resp.Data[772:1028])
+	if domainName != "testdomain.local" {
+		t.Errorf("domain_name = %q, want %q", domainName, "testdomain.local")
+	}
+
+	// forest_name starts at offset 1028
+	forestName := protocol.ExtractString(resp.Data[1028:1284])
+	if forestName != "forest.local" {
+		t.Errorf("forest_name = %q, want %q", forestName, "forest.local")
+	}
+
+	// client_site_name starts at offset 1544
+	clientSite := protocol.ExtractString(resp.Data[1544:1800])
+	if clientSite != "Site1" {
+		t.Errorf("client_site_name = %q, want %q", clientSite, "Site1")
 	}
 }

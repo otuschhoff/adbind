@@ -58,6 +58,8 @@ const (
 	WINBINDD_DOMAIN_INFO = 35
 	// WINBINDD_GETDCNAME returns a domain controller's name and address for a domain
 	WINBINDD_GETDCNAME = 38
+	// WINBINDD_DSGETDCNAME performs full DC lookup with site awareness and extended info
+	WINBINDD_DSGETDCNAME = 37
 	// WINBINDD_NETBIOS_NAME returns the NetBIOS name
 	WINBINDD_NETBIOS_NAME = 42
 	WINBINDD_GETGRENT     = 31

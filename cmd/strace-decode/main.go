@@ -1107,6 +1107,10 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		for key, value := range decodeGetDCNameAttributes(payload, extra) {
 			attrs[key] = value
 		}
+	case protocol.WINBINDD_DSGETDCNAME:
+		for key, value := range decodeDsGetDCNameAttributes(payload) {
+			attrs[key] = value
+		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
 		if len(payload) >= 4 {
 			ver := binary.LittleEndian.Uint32(payload[:4])
@@ -1202,6 +1206,82 @@ func decodeGetDCNameAttributes(payload []byte, extra []byte) map[string]string {
 		}
 		if len(lines) >= 2 && len(lines[1]) > 0 {
 			attrs["dc_ip"] = formatString(string(lines[1]))
+		}
+	}
+
+	return attrs
+}
+
+// decodeDsGetDCNameAttributes decodes WINBINDD_DSGETDCNAME response attributes
+// Response structure: Fields 0-2 are fixed-size 256-byte fstring fields,
+// Fields 3-8 are variable-length data with specific offsets discovered from reference implementation
+func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
+	attrs := make(map[string]string)
+	
+	if len(payload) < 1544+9 {  // Minimum size to hold all fields including site name
+		attrs["dsgetdcname_error"] = fmt.Sprintf("need 1553 bytes minimum, have %d", len(payload))
+		return attrs
+	}
+
+	// Field 0: dc_unc at offset 0, fixed 256-byte field
+	if len(payload) > 0 {
+		unc := protocol.ExtractString(payload[0:256])
+		if unc != "" {
+			attrs["dc_unc"] = unc
+		}
+	}
+	
+	// Field 1: dc_address at offset 256, fixed 256-byte field
+	if len(payload) > 256 {
+		addr := protocol.ExtractString(payload[256:512])
+		if addr != "" {
+			attrs["dc_address"] = addr
+		}
+	}
+	
+	// Field 2: dc_address_type at offset 512, fixed 256-byte field (1-byte value)
+	if len(payload) > 512 {
+		addrType := protocol.ExtractString(payload[512:768])
+		if addrType != "" {
+			attrs["dc_address_type"] = addrType
+		}
+	}
+	
+	// Field 3: domain_guid at offset 516, variable-length
+	if len(payload) > 516 {
+		guid := protocol.ExtractString(payload[516:])
+		if guid != "" {
+			attrs["domain_guid"] = guid
+		}
+	}
+	
+	// Field 4: domain_name at offset 772, variable-length
+	if len(payload) > 772 {
+		domain := protocol.ExtractString(payload[772:])
+		if domain != "" {
+			attrs["domain_name"] = domain
+		}
+	}
+	
+	// Field 5: forest_name at offset 1028, variable-length
+	if len(payload) > 1028 {
+		forest := protocol.ExtractString(payload[1028:])
+		if forest != "" {
+			attrs["forest_name"] = forest
+		}
+	}
+	
+	// Field 6: dc_flags at offset 1284, uint32 little-endian
+	if len(payload) > 1288 {
+		flags := binary.LittleEndian.Uint32(payload[1284:1288])
+		attrs["dc_flags"] = fmt.Sprintf("0x%08x", flags)
+	}
+	
+	// Field 7: dc_site_name at offset 1544, variable-length
+	if len(payload) > 1544 {
+		site := protocol.ExtractString(payload[1544:])
+		if site != "" {
+			attrs["dc_site_name"] = site
 		}
 	}
 
@@ -1823,6 +1903,11 @@ func printRequestDerived(req *protocol.WinbinddRequest) {
 			uid = req.UID
 		}
 		fmt.Printf("  derived: target_id=%d\n", uid)
+	case protocol.WINBINDD_DSGETDCNAME, protocol.WINBINDD_GETDCNAME:
+		domain := protocol.ExtractString(req.Domain[:])
+		if domain != "" {
+			fmt.Printf("  derived: target_domain=%s\n", formatString(domain))
+		}
 	}
 }
 
@@ -1931,6 +2016,10 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 	case protocol.WINBINDD_GETDCNAME:
 		if err := decodeGetDCName(payload, extra); err != nil {
 			fmt.Printf("  info: dc_info decode failed: %v\n", err)
+		}
+	case protocol.WINBINDD_DSGETDCNAME:
+		if err := decodeDsGetDCName(payload); err != nil {
+			fmt.Printf("  info: dsgetdcname decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
 		if len(payload) >= 4 {
@@ -2074,6 +2163,143 @@ func decodeGetDCName(payload []byte, extra []byte) error {
 			dcIP := formatString(string(lines[1]))
 			printSubField(offset, "DCIP", "string", len(lines[1])+1, dcIP)
 		}
+	}
+
+	return nil
+}
+
+// decodeDCFlags decodes the dc_flags field from WINBINDD_DSGETDCNAME response
+// Flags indicate server capabilities (PDC, GC, LDAP, etc.)
+func decodeDCFlags(flags uint32) string {
+	// DC server type flags from Samba netlogon.idl
+	type dcFlag struct {
+		mask  uint32
+		name  string
+	}
+
+	dcFlags := []dcFlag{
+		{0x00000001, "PDC"},
+		{0x00000004, "GC"},
+		{0x00000008, "LDAP"},
+		{0x00000010, "DS"},
+		{0x00000020, "KDC"},
+		{0x00000040, "TIMESERV"},
+		{0x00000080, "CLOSEST"},
+		{0x00000100, "WRITABLE"},
+		{0x00000200, "GOOD_TIMESERV"},
+		{0x00000400, "NDNC"},
+		{0x00000800, "SELECT_SECRET_DOMAIN_6"},
+		{0x00001000, "FULL_SECRET_DOMAIN_6"},
+		{0x00002000, "ADS_WEB_SERVICE"},
+		{0x00004000, "DS_8"},
+		{0x00008000, "DS_9"},
+		{0x00010000, "DS_10"},
+		{0x00020000, "HAS_DNS_NAME"},
+		{0x00040000, "IS_DEFAULT_NC"},
+		{0x00080000, "FOREST_ROOT"},
+	}
+
+	var flagNames []string
+	var remainingFlags uint32 = flags
+
+	// Extract named flags
+	for _, f := range dcFlags {
+		if (flags & f.mask) != 0 {
+			flagNames = append(flagNames, f.name)
+			remainingFlags &= ^f.mask
+		}
+	}
+
+	// Build result string with hex and flag names
+	result := fmt.Sprintf("0x%08x", flags)
+
+	if len(flagNames) > 0 {
+		result += " (" + strings.Join(flagNames, " | ")
+		if remainingFlags != 0 {
+			result += fmt.Sprintf(" | 0x%08x", remainingFlags)
+		}
+		result += ")"
+	}
+
+	return result
+}
+
+func decodeDsGetDCName(payload []byte) error {
+	const fstringLen = 256
+	const numFields = 8
+
+	expectedSize := fstringLen * numFields
+	if len(payload) < expectedSize {
+		return fmt.Errorf("need %d bytes, have %d", expectedSize, len(payload))
+	}
+
+	// Extract and print 8 fixed-size fstring fields from response
+	fieldNames := []string{
+		"dc_unc",
+		"dc_address",
+		"dc_address_type",
+		"domain_guid",
+		"domain_name",
+		"forest_name",
+		"dc_flags",
+		"dc_site_name",
+	}
+
+	// Response structure discovered from reference implementation analysis:
+	// Fields 0-2: Fixed 256-byte fstring fields
+	// Field 0 (dc_unc): at 0, length ~30
+	// Field 1 (dc_address): at 256, length ~14
+	// Field 2 (dc_address_type): at 512, length 1
+	// Fields 3-8: Variable-length fields with no fixed boundaries after offset 768
+	// Field 3 (domain_guid): at 516, length ~36
+	// Field 4 (domain_name): at 772, length ~16
+	// Field 5 (forest_name): at 1028, length ~16
+	// Field 6 (dc_flags + site_name): starts at 1284, contains 4-byte uint32 flags + string
+	// Field 7 (alt_site_name): at 1544, length ~9
+	
+	fmt.Printf("  ds_getdcname_info:\n")
+	
+	// Fields 0-2: standard fstring extraction
+	for i := 0; i <= 2; i++ {
+		offset := i * fstringLen
+		field := payload[offset : offset+fstringLen]
+		value := formatString(protocol.ExtractString(field))
+		printSubField(offset, fieldNames[i], "fstring[256]", fstringLen, value)
+	}
+	
+	// Field 3: domain_guid at offset 516, variable length
+	if len(payload) > 516 {
+		guidData := payload[516:]
+		guid := protocol.ExtractString(guidData)
+		printSubField(516, fieldNames[3], "string", len(guid), formatString(guid))
+	}
+	
+	// Field 4: domain_name at offset 772
+	if len(payload) > 772 {
+		domainData := payload[772:]
+		domain := protocol.ExtractString(domainData)
+		printSubField(772, fieldNames[4], "string", len(domain), formatString(domain))
+	}
+	
+	// Field 5: forest_name at offset 1028
+	if len(payload) > 1028 {
+		forestData := payload[1028:]
+		forest := protocol.ExtractString(forestData)
+		printSubField(1028, fieldNames[5], "string", len(forest), formatString(forest))
+	}
+	
+	// Field 6: dc_flags at offset 1284 (4-byte uint32 in little-endian)
+	if len(payload) > 1284+4 {
+		flags := binary.LittleEndian.Uint32(payload[1284 : 1284+4])
+		flagStr := decodeDCFlags(flags)
+		printSubField(1284, fieldNames[6], "uint32", 4, flagStr)
+	}
+	
+	// Field 7: site_name at offset 1544
+	if len(payload) > 1544 {
+		siteData := payload[1544:]
+		site := protocol.ExtractString(siteData)
+		printSubField(1544, fieldNames[7], "string", len(site), formatString(site))
 	}
 
 	return nil
@@ -2368,6 +2594,8 @@ func commandName(cmd uint32) string {
 		return "WINBINDD_DOMAIN_INFO"
 	case protocol.WINBINDD_GETDCNAME:
 		return "WINBINDD_GETDCNAME"
+	case protocol.WINBINDD_DSGETDCNAME:
+		return "WINBINDD_DSGETDCNAME"
 	case protocol.WINBINDD_NETBIOS_NAME:
 		return "WINBINDD_NETBIOS_NAME"
 	case protocol.WINBINDD_GETGRENT:
