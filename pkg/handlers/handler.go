@@ -420,6 +420,9 @@ func (h *Handler) backgroundDCLookupScanner() {
 	log.Printf("Starting background DC lookup scanner (rescan interval: %d minutes)", h.config.Domain.DCRescanMins)
 
 	// Initial scan on startup
+	if len(h.getTrustDomainsFromCache()) == 0 {
+		h.scanTrustDomains()
+	}
 	h.scanDomainDCs()
 
 	rescanMinutes := time.Duration(h.config.Domain.DCRescanMins)
@@ -576,6 +579,9 @@ func (h *Handler) normalizeDomainForLookup(domainRequested string) string {
 	}
 
 	if strings.EqualFold(trimmed, h.domain) {
+		return strings.ToLower(strings.TrimSuffix(h.dnsDomain, "."))
+	}
+	if h.config.Domain.NetbiosName != "" && strings.EqualFold(trimmed, h.config.Domain.NetbiosName) {
 		return strings.ToLower(strings.TrimSuffix(h.dnsDomain, "."))
 	}
 
