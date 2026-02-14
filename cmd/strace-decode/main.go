@@ -1939,17 +1939,17 @@ func formatBytesPreview(data []byte, limit int) string {
 }
 
 func printField(offset int, name string, typ string, length int, value string) {
-	fmt.Printf("  @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+	fmt.Printf("  @%4d %-12s %-16s len=%-4d value=%s\n", offset, name, typ, length, value)
 }
 
 func printFieldGrey(offset int, name string, typ string, length int, value string) {
 	greyColor := color.New(color.FgHiBlack)
-	output := fmt.Sprintf("  @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+	output := fmt.Sprintf("  @%4d %-12s %-16s len=%-4d value=%s\n", offset, name, typ, length, value)
 	greyColor.Print(output)
 }
 
 func printFieldStyled(offset int, name string, typ string, length int, value string, style *color.Color) {
-	output := fmt.Sprintf("  @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+	output := fmt.Sprintf("  @%4d %-12s %-16s len=%-4d value=%s\n", offset, name, typ, length, value)
 	style.Print(output)
 }
 
@@ -1962,7 +1962,7 @@ func printFieldConditional(offset int, name string, typ string, length int, valu
 }
 
 func printSubField(offset int, name string, typ string, length int, value string) {
-	fmt.Printf("    @%4d %-12s %-14s len=%-4d value=%s\n", offset, name, typ, length, value)
+	fmt.Printf("    @%4d %-12s %-16s len=%-4d value=%s\n", offset, name, typ, length, value)
 }
 
 func highlightNonZeroHex(value string) string {
