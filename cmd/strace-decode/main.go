@@ -81,9 +81,10 @@ func main() {
 	}
 
 	liveTestCmd := &cobra.Command{
-		Use:   "live-test",
-		Short: "Test live winbind against reference strace",
-		Long:  "Send requests from strace to the live winbind pipe and compare responses against the reference strace",
+		Use:          "live-test",
+		Short:        "Test live winbind against reference strace",
+		Long:         "Send requests from strace to the live winbind pipe and compare responses against the reference strace",
+		SilenceUsage: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if strings.TrimSpace(filePath) == "" {
 				return errors.New("--file is required")
