@@ -192,10 +192,10 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 		if !shouldShow {
 			continue
 		}
-		
+
 		// Increment valid packet counter BEFORE packet filter check
 		validPacketNum++
-		
+
 		// NOW apply packet filter after all other filtering
 		if len(filter) > 0 && !filter[validPacketNum] {
 			continue
@@ -353,7 +353,7 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 
 		// Increment valid packet counter BEFORE filter check
 		validPacketNum++
-		
+
 		// Apply packet filter as the final gate
 		if len(filter) > 0 && !filter[validPacketNum] {
 			continue
@@ -902,7 +902,7 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 	var lastWriteWasELF bool
 	var foundFirstWrite bool
 	var validPacketNum int // Counter for valid packets only
-	
+
 	for i := 0; i < len(packets); i++ {
 		pkt := packets[i]
 
@@ -962,7 +962,7 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 		if shouldShow {
 			// Increment valid packet counter BEFORE filter check
 			validPacketNum++
-			
+
 			// Apply packet filter as the final gate
 			if len(filter) > 0 && !filter[validPacketNum] {
 				continue
@@ -998,7 +998,7 @@ func isTextLikeData(data []byte) bool {
 	if len(data) == 0 {
 		return true
 	}
-	
+
 	printableCount := 0
 	for _, b := range data {
 		// Check for printable ASCII (32-126), common whitespace (9, 10, 13), or null terminator (0)
@@ -1006,7 +1006,7 @@ func isTextLikeData(data []byte) bool {
 			printableCount++
 		}
 	}
-	
+
 	// Consider it text-like if more than 95% of bytes are printable
 	threshold := (len(data) * 95) / 100
 	return printableCount > threshold
@@ -1019,24 +1019,24 @@ func isValidWinbindResponse(data []byte) bool {
 	if len(data) < 8 {
 		return false
 	}
-	
+
 	// Parse the declared length (first 4 bytes, little-endian)
 	declaredLen := binary.LittleEndian.Uint32(data[0:4])
-	
+
 	// The declared length should be close to the actual data length (allow some variance)
 	// Winbind responses should have declared length within reason of actual data
 	if declaredLen < 8 || declaredLen > uint32(len(data))+1000 {
 		return false
 	}
-	
+
 	// Parse StructVersion (bytes 4-7, little-endian)
 	structVersion := binary.LittleEndian.Uint32(data[4:8])
-	
+
 	// Valid winbind responses typically have StructVersion of 2, but allow 0-3 for other protocol versions
 	if structVersion > 3 {
 		return false
 	}
-	
+
 	return true
 }
 

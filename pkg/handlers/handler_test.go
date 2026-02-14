@@ -319,7 +319,7 @@ func TestHandleNetbiosName(t *testing.T) {
 // TestHandleDomainNameWithADClient tests that WINBINDD_DOMAIN_NAME returns the netbios name from AD
 func TestHandleDomainNameWithADClient(t *testing.T) {
 	expectedNetbios := "ADNETBIOS"
-	
+
 	// Create a handler directly with netbios name cached to simulate successful AD fetch
 	handler := NewHandler(nil, "FALLBACK", "testdomain.local", testProtocolVersion)
 	// Simulate successful AD fetch by setting the cache
@@ -349,7 +349,7 @@ func TestHandleDomainNameWithADClient(t *testing.T) {
 // TestHandleDomainNameFallback tests fallback to configured domain when AD fetch fails
 func TestHandleDomainNameFallback(t *testing.T) {
 	expectedFallback := "FALLBACK"
-	
+
 	// Create a handler with error state to simulate AD fetch failure
 	handler := NewHandler(nil, expectedFallback, "testdomain.local", testProtocolVersion)
 	// Simulate failed AD fetch

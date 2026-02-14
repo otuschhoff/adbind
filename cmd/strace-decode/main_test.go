@@ -132,9 +132,9 @@ func TestParseCommandFilter(t *testing.T) {
 			wantError: true,
 		},
 		{
-			name:      "large command number",
-			input:     "4294967295",
-			wantCmds:  []uint32{4294967295},
+			name:     "large command number",
+			input:    "4294967295",
+			wantCmds: []uint32{4294967295},
 		},
 	}
 

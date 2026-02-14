@@ -17,16 +17,16 @@ import (
 // Handler implements the RequestHandler interface and processes winbindd commands.
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
-	adClient        *ldapclient.ADClient
-	domain          string
-	dnsDomain       string
-	protocolVersion int
-	netbiosNameCache string  // Cache for the netbios domain name from AD
-	netbiosNameErr   error    // Cache for any error when fetching netbios name
+	adClient           *ldapclient.ADClient
+	domain             string
+	dnsDomain          string
+	protocolVersion    int
+	netbiosNameCache   string // Cache for the netbios domain name from AD
+	netbiosNameErr     error  // Cache for any error when fetching netbios name
 	netbiosNameFetched bool   // Flag to track if we've already tried to fetch
-	domainSIDCache   string   // Cache for the domain SID from AD
-	domainSIDErr     error    // Cache for any error when fetching domain SID
-	domainSIDFetched bool     // Flag to track if we've already tried to fetch
+	domainSIDCache     string // Cache for the domain SID from AD
+	domainSIDErr       error  // Cache for any error when fetching domain SID
+	domainSIDFetched   bool   // Flag to track if we've already tried to fetch
 }
 
 // NewHandler creates a new request handler with an Active Directory client.
@@ -147,7 +147,7 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 // handleInterfaceVersion returns the winbind interface version
 func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -171,7 +171,7 @@ func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -184,7 +184,7 @@ func (h *Handler) handlePing(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 // handleInfo returns server information
 func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -199,13 +199,13 @@ func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 // handleDomainName returns the NetBIOS domain name fetched from AD
 func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
 	// Try to get the netbios domain name from AD (with caching)
 	var netbiosName string
-	
+
 	if !h.netbiosNameFetched && h.adClient != nil {
 		// Fetch and cache the netbios name from AD
 		name, err := h.adClient.GetNetbiosName()
@@ -217,7 +217,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 			h.netbiosNameCache = name
 		}
 	}
-	
+
 	// Use cached netbios name if available, otherwise fall back to configured domain
 	if h.netbiosNameCache != "" {
 		netbiosName = h.netbiosNameCache
@@ -229,7 +229,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 		// If no AD client or haven't tried yet, use configured domain
 		netbiosName = h.domain
 	}
-	
+
 	protocol.SetString(resp.Data[:], netbiosName)
 	log.Printf("Domain name requested: %s", netbiosName)
 
@@ -239,7 +239,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 // handleNetbiosName returns the NetBIOS name (machine/computer name)
 func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -252,7 +252,7 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 		// If hostname contains dots, extract just the machine name part
 		hostname = hostname[:idx]
 	}
-	
+
 	protocol.SetString(resp.Data[:], strings.ToUpper(hostname))
 
 	return resp, nil
@@ -262,13 +262,13 @@ func (h *Handler) handleNetbiosName(req *protocol.WinbinddRequest) (*protocol.Wi
 // This command returns domain metadata including NetBIOS name and DNS name
 func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
 	// Try to get the netbios domain name from AD (with caching)
 	var netbiosName string
-	
+
 	if !h.netbiosNameFetched && h.adClient != nil {
 		// Fetch and cache the netbios name from AD
 		name, err := h.adClient.GetNetbiosName()
@@ -280,7 +280,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 			h.netbiosNameCache = name
 		}
 	}
-	
+
 	// Use cached netbios name if available, otherwise fall back to configured domain
 	if h.netbiosNameCache != "" {
 		netbiosName = h.netbiosNameCache
@@ -376,7 +376,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	// Serialize passwd to response data
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -429,7 +429,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -494,7 +494,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	protocol.SetString(group.GRPasswd[:], "x")
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -554,7 +554,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	protocol.SetString(group.GRPasswd[:], "x")
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -798,7 +798,7 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -840,7 +840,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -867,7 +867,7 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -897,7 +897,7 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -927,7 +927,7 @@ func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -953,7 +953,7 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
@@ -1215,7 +1215,7 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	// Serialize passwd to response data
 	resp := &protocol.WinbinddResponse{
-		Result: protocol.WINBINDD_OK,
+		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
 
