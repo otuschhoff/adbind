@@ -1152,6 +1152,9 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		ExtraData: []byte(domainList.String()),
 	}
 
+	// Encode TrustdomCnt as first 4 bytes of Data (little-endian uint32)
+	// This matches the protocol: Data[0:4] contains count, remaining Data is padding
+	// The trust domain entries are encoded in ExtraData as newline-separated, backslash-delimited strings
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(entries)))
 
 	log.Printf("Listed %d trusted domains", len(entries))
