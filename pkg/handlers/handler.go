@@ -1365,7 +1365,7 @@ func (h *Handler) backgroundTrustDomainScanner() {
 	}
 }
 
-// scanTrustDomains queries AD for trust domains and checks their online status
+// scanTrustDomains queries AD for trust domains and checks their online status in parallel
 func (h *Handler) scanTrustDomains() {
 	if h.adClient == nil {
 		log.Printf("Cannot scan trust domains: AD client is nil")
@@ -1381,12 +1381,17 @@ func (h *Handler) scanTrustDomains() {
 
 	log.Printf("Found %d trust domains, checking online status...", len(trusted))
 
-	// Check online status for each domain (except built-in)
+	// Check online status for each domain in parallel using goroutines
+	// This ensures one stalling domain doesn't block others
+	var wg sync.WaitGroup
 	for i := range trusted {
-		// Try to determine if domain is online via DNS SRV lookup
-		// This runs in the background, so it's OK if it takes a few seconds
-		trusted[i].Online = h.checkDomainOnline(trusted[i].DNSDomain)
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			trusted[idx].Online = h.checkDomainOnline(trusted[idx].DNSDomain)
+		}(i)
 	}
+	wg.Wait()
 
 	// Update the cache
 	h.trustDomainCacheMu.Lock()
