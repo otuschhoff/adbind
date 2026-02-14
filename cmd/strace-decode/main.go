@@ -795,7 +795,8 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		}
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		if len(payload) >= 4 {
-			attrs["trustdom_count"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+			trustdomCnt := binary.LittleEndian.Uint32(payload[:4])
+			attrs["TrustdomCnt"] = fmt.Sprintf("%d", trustdomCnt)
 		}
 		if len(extra) > 0 {
 			entries := parseTrustDomEntries(extra)
@@ -1565,7 +1566,7 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		if len(payload) >= 4 {
 			count := binary.LittleEndian.Uint32(payload[:4])
-			fmt.Printf("  info: trustdom_count=%d\n", count)
+			fmt.Printf("  info: TrustdomCnt=%d\n", count)
 		}
 		if len(extra) > 0 {
 			entries := parseTrustDomEntries(extra)
