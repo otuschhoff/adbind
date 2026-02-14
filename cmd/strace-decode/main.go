@@ -4,6 +4,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/fatih/color"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -379,6 +381,11 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		} else if ok, hint := allowWinbindGarbageDiff(refPkt.cmd, refResp.data, liveResponse); ok {
 			fmt.Printf("  response matches reference ✓ (%s)\n", hint)
 			i++ // Skip the next reference packet since we already processed it
+		} else if ok, note := allowGetDCNameVariation(refPkt, liveResponse); ok {
+			fmt.Printf("  response VARIATION ~\n\n")
+			fmt.Printf("  " + color.New(color.Bold, color.FgYellow).Sprint("RESPONSE VARIATION") + "\n")
+			fmt.Printf("  note: %s\n", note)
+			i++ // Skip the next reference packet since we already processed it
 		} else {
 			// Mismatch detected - show detailed comparison
 			fmt.Printf("  response MISMATCH ✗\n\n")
@@ -466,6 +473,82 @@ func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string)
 		return false, ""
 	}
 	return true, "ignored winbindd padding garbage in Data[3992:3997]"
+}
+
+func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, string) {
+	if refPkt.cmd != protocol.WINBINDD_GETDCNAME {
+		return false, ""
+	}
+	if refPkt.op != "write" {
+		return false, ""
+	}
+	if len(liveResponse) < 8 {
+		return false, ""
+	}
+
+	req, err := protocol.ParseRequest(refPkt.data)
+	if err != nil {
+		return false, ""
+	}
+	domain := strings.TrimSuffix(strings.TrimSpace(protocol.ExtractString(req.Domain[:])), ".")
+	if domain == "" {
+		return false, ""
+	}
+
+	_, extra := splitResponsePayload(liveResponse)
+	dcName, dcIP := parseGetDCNameExtra(extra)
+	if dcName == "" || dcIP == "" {
+		return false, ""
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	service := "_ldap._tcp.dc._msdcs." + domain
+	resolver := &net.Resolver{}
+	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
+	if err != nil || len(addrs) == 0 {
+		return false, ""
+	}
+
+	matched := false
+	for _, srv := range addrs {
+		target := strings.TrimSuffix(strings.TrimSpace(srv.Target), ".")
+		if strings.EqualFold(target, dcName) {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false, ""
+	}
+
+	addrsResp, err := resolver.LookupIPAddr(ctx, dcName)
+	if err != nil || len(addrsResp) == 0 {
+		return false, ""
+	}
+
+	for _, addr := range addrsResp {
+		if addr.IP.String() == dcIP {
+			return true, fmt.Sprintf("WINBINDD_GETDCNAME is inherently unpredictable; live DC %s (%s) matches DNS SRV for %s", dcName, dcIP, domain)
+		}
+	}
+
+	return false, ""
+}
+
+func parseGetDCNameExtra(extra []byte) (string, string) {
+	if len(extra) == 0 {
+		return "", ""
+	}
+	lines := bytes.Split(extra, []byte{'\n'})
+	if len(lines) < 2 {
+		return "", ""
+	}
+
+	name := strings.TrimSpace(strings.TrimRight(string(lines[0]), "\x00"))
+	ip := strings.TrimSpace(strings.TrimRight(string(lines[1]), "\x00"))
+	return name, ip
 }
 
 func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) []comparePacket {
