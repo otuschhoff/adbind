@@ -1037,21 +1037,114 @@ func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	log.Printf("Listing trusted domains")
 
-	domains, err := h.adClient.ListTrustedDomains()
-	if err != nil {
-		log.Printf("Failed to list trusted domains: %v", err)
-		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
-		}, err
+	// Try to get the netbios domain name from AD (with caching)
+	var netbiosName string
+	if !h.netbiosNameFetched && h.adClient != nil {
+		name, err := h.adClient.GetNetbiosName()
+		h.netbiosNameFetched = true
+		if err != nil {
+			h.netbiosNameErr = err
+			log.Printf("Failed to fetch netbios domain name from AD: %v", err)
+		} else {
+			h.netbiosNameCache = name
+		}
 	}
 
-	// Build newline-separated list of domain names
+	if h.netbiosNameCache != "" {
+		netbiosName = h.netbiosNameCache
+	} else if h.netbiosNameErr != nil {
+		log.Printf("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
+		netbiosName = h.domain
+	} else {
+		netbiosName = h.domain
+	}
+
+	// Try to get domain SID from AD (with caching)
+	var domainSID string
+	if !h.domainSIDFetched && h.adClient != nil {
+		sid, err := h.adClient.GetDomainSID()
+		h.domainSIDFetched = true
+		if err != nil {
+			h.domainSIDErr = err
+			log.Printf("Failed to fetch domain SID from AD: %v", err)
+		} else {
+			h.domainSIDCache = sid
+		}
+	}
+
+	if h.domainSIDCache != "" {
+		domainSID = h.domainSIDCache
+	} else if h.domainSIDErr != nil {
+		log.Printf("Using empty domain SID due to AD fetch error: %v", h.domainSIDErr)
+		domainSID = ""
+	}
+
+	entries := make([]ldapclient.TrustedDomainInfo, 0, 8)
+	entries = append(entries, ldapclient.TrustedDomainInfo{
+		Domain:    "BUILTIN",
+		DNSDomain: "",
+		SID:       "S-1-5-32",
+		TrustType: "Local",
+		Inbound:   false,
+		Outbound:  false,
+		Forest:    false,
+		Online:    true,
+	})
+
+	if hostname, err := os.Hostname(); err == nil && hostname != "" {
+		if idx := strings.Index(hostname, "."); idx != -1 {
+			hostname = hostname[:idx]
+		}
+		hostname = strings.ToUpper(hostname)
+		machineSID := ""
+		if h.adClient != nil {
+			if sid, err := h.adClient.GetComputerSID(hostname); err == nil {
+				machineSID = sid
+			}
+		}
+		entries = append(entries, ldapclient.TrustedDomainInfo{
+			Domain:    hostname,
+			DNSDomain: "",
+			SID:       machineSID,
+			TrustType: "Local",
+			Inbound:   false,
+			Outbound:  false,
+			Forest:    false,
+			Online:    true,
+		})
+	}
+
+	entries = append(entries, ldapclient.TrustedDomainInfo{
+		Domain:    netbiosName,
+		DNSDomain: h.dnsDomain,
+		SID:       domainSID,
+		TrustType: "Workstation",
+		Inbound:   true,
+		Outbound:  false,
+		Forest:    false,
+		Online:    true,
+	})
+
+	if h.adClient != nil {
+		trusted, err := h.adClient.ListTrustedDomains()
+		if err != nil {
+			log.Printf("Failed to list trusted domains: %v", err)
+			return &protocol.WinbinddResponse{
+				Result: protocol.WINBINDD_ERROR,
+			}, err
+		}
+		entries = append(entries, trusted...)
+	}
+
 	var domainList strings.Builder
-	for i, domain := range domains {
+	for i, entry := range entries {
 		if i > 0 {
 			domainList.WriteString("\n")
 		}
-		domainList.WriteString(domain)
+		domainList.WriteString(formatTrustDomainEntry(entry))
+	}
+	if domainList.Len() > 0 {
+		domainList.WriteByte(0)
 	}
 
 	resp := &protocol.WinbinddResponse{
@@ -1059,11 +1152,38 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		ExtraData: []byte(domainList.String()),
 	}
 
-	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(domains)))
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(entries)))
 
-	log.Printf("Listed %d trusted domains", len(domains))
+	log.Printf("Listed %d trusted domains", len(entries))
 
 	return resp, nil
+}
+
+func formatTrustDomainEntry(entry ldapclient.TrustedDomainInfo) string {
+	inbound := formatYesNo(entry.Inbound)
+	outbound := formatYesNo(entry.Outbound)
+	forest := formatYesNo(entry.Forest)
+	status := "Offline"
+	if entry.Online {
+		status = "Online"
+	}
+	return strings.Join([]string{
+		entry.Domain,
+		entry.DNSDomain,
+		entry.SID,
+		entry.TrustType,
+		inbound,
+		outbound,
+		forest,
+		status,
+	}, "\\")
+}
+
+func formatYesNo(value bool) string {
+	if value {
+		return "Yes"
+	}
+	return "No"
 }
 
 // handleGetPwSid looks up user information by Windows SID.

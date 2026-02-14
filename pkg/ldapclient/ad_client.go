@@ -9,6 +9,7 @@ import (
 	gokrblog "log"
 	"net"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
@@ -66,6 +67,18 @@ type GroupInfo struct {
 	SID     string
 	Members []string
 	DN      string
+}
+
+// TrustedDomainInfo describes a trusted domain entry for LIST_TRUSTDOM.
+type TrustedDomainInfo struct {
+	Domain    string
+	DNSDomain string
+	SID       string
+	TrustType string
+	Inbound   bool
+	Outbound  bool
+	Forest    bool
+	Online    bool
 }
 
 // NewADClient creates and connects a new Active Directory LDAP client.
@@ -525,6 +538,45 @@ func (c *ADClient) GetDomainSID() (string, error) {
 	return sid, nil
 }
 
+// GetComputerSID retrieves the SID for the joined computer account.
+func (c *ADClient) GetComputerSID(hostname string) (string, error) {
+	if c.baseDN == "" {
+		return "", fmt.Errorf("base DN is not configured")
+	}
+	if hostname == "" {
+		return "", fmt.Errorf("hostname is empty")
+	}
+
+	account := strings.ToUpper(hostname) + "$"
+	filter := fmt.Sprintf("(&(objectClass=computer)(sAMAccountName=%s))", ldap.EscapeFilter(account))
+	searchRequest := ldap.NewSearchRequest(
+		c.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"objectSid"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return "", fmt.Errorf("computer SID search failed: %v", err)
+	}
+	if len(result.Entries) == 0 {
+		return "", fmt.Errorf("computer account not found for %s", account)
+	}
+
+	sid := c.extractSID(result.Entries[0].GetAttributeValue("objectSid"))
+	if sid == "" {
+		return "", fmt.Errorf("computer SID is empty")
+	}
+
+	return sid, nil
+}
+
 // extractSID converts binary SID to string representation
 func (c *ADClient) extractSID(sidBytes string) string {
 	if sidBytes == "" {
@@ -879,12 +931,92 @@ func (c *ADClient) GIDToSID(gid uint32) (string, error) {
 	return c.extractSID(result.Entries[0].GetAttributeValue("objectSid")), nil
 }
 
-// ListTrustedDomains returns a list of trusted domains.
-// For now, this is a stub that returns an empty list.
-func (c *ADClient) ListTrustedDomains() ([]string, error) {
-	// In a full implementation, this would query the trustedDomain objects
-	// For now, return empty list
-	return []string{}, nil
+// ListTrustedDomains returns trusted domain details from Active Directory.
+func (c *ADClient) ListTrustedDomains() ([]TrustedDomainInfo, error) {
+	if c.baseDN == "" {
+		return nil, fmt.Errorf("base DN is not configured")
+	}
+
+	searchBase := "CN=System," + c.baseDN
+	searchRequest := ldap.NewSearchRequest(
+		searchBase,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=trustedDomain)",
+		[]string{"flatName", "trustPartner", "securityIdentifier", "trustType", "trustAttributes", "trustDirection"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("trusted domain search failed: %v", err)
+	}
+
+	entries := make([]TrustedDomainInfo, 0, len(result.Entries))
+	for _, entry := range result.Entries {
+		domain := entry.GetAttributeValue("flatName")
+		if domain == "" {
+			continue
+		}
+		dnsDomain := entry.GetAttributeValue("trustPartner")
+		sid := c.extractSID(entry.GetAttributeValue("securityIdentifier"))
+
+		trustType := parseLDAPInt(entry.GetAttributeValue("trustType"))
+		trustAttrs := parseLDAPInt(entry.GetAttributeValue("trustAttributes"))
+		trustDir := parseLDAPInt(entry.GetAttributeValue("trustDirection"))
+
+		inbound := trustDir&1 != 0
+		outbound := trustDir&2 != 0
+		forest := trustAttrs&(trustAttrForestTransitive|trustAttrWithinForest) != 0
+
+		entries = append(entries, TrustedDomainInfo{
+			Domain:    domain,
+			DNSDomain: dnsDomain,
+			SID:       sid,
+			TrustType: formatTrustType(trustType, forest, c.domain),
+			Inbound:   inbound,
+			Outbound:  outbound,
+			Forest:    forest,
+			Online:    true,
+		})
+	}
+
+	return entries, nil
+}
+
+const (
+	trustAttrForestTransitive = 0x00000008
+	trustAttrWithinForest     = 0x00000020
+)
+
+func parseLDAPInt(value string) int {
+	if value == "" {
+		return 0
+	}
+	parsed, err := strconv.Atoi(value)
+	if err != nil {
+		return 0
+	}
+	return parsed
+}
+
+func formatTrustType(trustType int, forest bool, localDomain string) string {
+	if forest {
+		if localDomain != "" {
+			return fmt.Sprintf("Routed (via %s)", localDomain)
+		}
+		return "Routed"
+	}
+	if trustType == 1 {
+		return "External"
+	}
+	if trustType == 2 {
+		return "Forest"
+	}
+	return "Trusted"
 }
 
 // discoverDC attempts to discover a domain controller via DNS SRV records.

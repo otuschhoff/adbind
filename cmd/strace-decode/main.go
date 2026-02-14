@@ -793,6 +793,30 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 			attrs["list_count"] = fmt.Sprintf("%d", len(list))
 			attrs["list_sample"] = formatListSample(list, 5)
 		}
+	case protocol.WINBINDD_LIST_TRUSTDOM:
+		if len(payload) >= 4 {
+			attrs["trustdom_count"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+		}
+		if len(extra) > 0 {
+			entries := parseTrustDomEntries(extra)
+			attrs["trustdom_entries"] = fmt.Sprintf("%d", len(entries))
+			names := make([]string, 0, len(entries))
+			summaries := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				if entry.Domain != "" {
+					names = append(names, entry.Domain)
+				}
+				if entry.Domain != "" || entry.DNSDomain != "" {
+					summaries = append(summaries, fmt.Sprintf("%s (%s)", entry.Domain, entry.Status))
+				}
+			}
+			if len(names) > 0 {
+				attrs["trustdom_names"] = formatListSample(names, 5)
+			}
+			if len(summaries) > 0 {
+				attrs["trustdom_sample"] = formatListSample(summaries, 5)
+			}
+		}
 	}
 
 	return attrs
@@ -1538,7 +1562,81 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			list := parseStringList(extra)
 			fmt.Printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
 		}
+	case protocol.WINBINDD_LIST_TRUSTDOM:
+		if len(payload) >= 4 {
+			count := binary.LittleEndian.Uint32(payload[:4])
+			fmt.Printf("  info: trustdom_count=%d\n", count)
+		}
+		if len(extra) > 0 {
+			entries := parseTrustDomEntries(extra)
+			fmt.Printf("  trustdom_entries: %d\n", len(entries))
+			for _, entry := range entries {
+				fmt.Printf("  trustdom_entry: name=%s dns=%s sid=%s type=%s inbound=%s outbound=%s forest=%s status=%s\n",
+					formatString(entry.Domain),
+					formatString(entry.DNSDomain),
+					formatString(entry.SID),
+					formatString(entry.TrustType),
+					formatString(entry.Inbound),
+					formatString(entry.Outbound),
+					formatString(entry.Forest),
+					formatString(entry.Status),
+				)
+			}
+		}
 	}
+}
+
+type trustDomEntry struct {
+	Domain    string
+	DNSDomain string
+	SID       string
+	TrustType string
+	Inbound   string
+	Outbound  string
+	Forest    string
+	Status    string
+}
+
+func parseTrustDomEntries(data []byte) []trustDomEntry {
+	trimmed := bytes.TrimRight(data, "\x00")
+	if len(trimmed) == 0 {
+		return nil
+	}
+	lines := splitNonEmpty(string(trimmed), "\n")
+	entries := make([]trustDomEntry, 0, len(lines))
+	for _, line := range lines {
+		parts := strings.Split(line, "\\")
+		if len(parts) < 3 {
+			continue
+		}
+		entry := trustDomEntry{}
+		if len(parts) > 0 {
+			entry.Domain = parts[0]
+		}
+		if len(parts) > 1 {
+			entry.DNSDomain = parts[1]
+		}
+		if len(parts) > 2 {
+			entry.SID = parts[2]
+		}
+		if len(parts) > 3 {
+			entry.TrustType = parts[3]
+		}
+		if len(parts) > 4 {
+			entry.Inbound = parts[4]
+		}
+		if len(parts) > 5 {
+			entry.Outbound = parts[5]
+		}
+		if len(parts) > 6 {
+			entry.Forest = parts[6]
+		}
+		if len(parts) > 7 {
+			entry.Status = parts[7]
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }
 
 func decodeDomainInfo(payload []byte) error {
