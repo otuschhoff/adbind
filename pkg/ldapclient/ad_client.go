@@ -46,7 +46,8 @@ type Config struct {
 	KerberosServiceSPN string
 	// Debug flags
 	DebugKrb5   bool // Enable detailed Kerberos dialog and packet logging
-	DebugGSSAPI bool // Enable detailed LDAP SASL GSSAPI bind logging
+	DebugGSSAPI bool // Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)
+	DebugLDAP   bool // Enable LDAP request/response packet logging
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
@@ -118,7 +119,7 @@ func NewADClient(config Config) (*ADClient, error) {
 	var conn *ldap.Conn
 	var err error
 
-	if config.DebugGSSAPI {
+	if config.DebugLDAP {
 		conn, err = dialLDAPWithCapture(server, config.UseTLS)
 	} else if config.UseTLS {
 		conn, err = ldap.DialURL("ldaps://" + strings.TrimPrefix(server, "ldap://"))
@@ -128,6 +129,9 @@ func NewADClient(config Config) (*ADClient, error) {
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to LDAP: %v", err)
+	}
+	if config.DebugLDAP {
+		log.Printf("LDAP packet capture enabled for %s", server)
 	}
 
 	// Authenticate: prefer GSSAPI if Kerberos config provided, otherwise simple bind
@@ -1497,12 +1501,15 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	}
 
 	log.Printf("Performing GSSAPI bind with principal %s", cfg.KerberosPrincipal)
-	log.Printf("SPN candidates: %s", strings.Join(spnCandidates, ", "))
+	if cfg.DebugGSSAPI {
+		log.Printf("GSSAPI target LDAP server: %s", serverHost)
+		log.Printf("SPN candidates: %s", strings.Join(spnCandidates, ", "))
+	}
 
 	// Enable LDAP debug logging if requested
-	if cfg.DebugGSSAPI {
+	if cfg.DebugLDAP {
 		conn.Debug = true
-		log.Println("GSSAPI/LDAP bind debug logging enabled")
+		log.Println("LDAP packet logging enabled")
 	}
 
 	// Perform GSSAPI SASL bind using go-ldap's built-in support
