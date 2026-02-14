@@ -395,13 +395,31 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			}
 
 			// Show byte-by-byte comparison for first difference
+			// First check if the difference is only in the Length field (first 4 bytes)
+			firstDiffByte := -1
 			for j := 0; j < len(refResp.data) && j < len(liveResponse); j++ {
 				if refResp.data[j] != liveResponse[j] {
-					fmt.Printf("\n  first difference at byte %d:\n", j)
-					fmt.Printf("    reference: 0x%02x\n", refResp.data[j])
-					fmt.Printf("    live: 0x%02x\n", liveResponse[j])
+					firstDiffByte = j
 					break
 				}
+			}
+
+			// If first difference is in Length field (bytes 0-3), show special message
+			if firstDiffByte >= 0 && firstDiffByte < 4 {
+				refLength := int(binary.LittleEndian.Uint32(refResp.data[0:4]))
+				liveLength := int(binary.LittleEndian.Uint32(liveResponse[0:4]))
+				byteDiff := liveLength - refLength
+				suffix := "larger"
+				if byteDiff < 0 {
+					suffix = "smaller"
+					byteDiff = -byteDiff
+				}
+				fmt.Printf("\n  Length mismatch: Live test response (%d) is %d bytes %s than reference (%d)\n",
+					liveLength, byteDiff, suffix, refLength)
+			} else if firstDiffByte >= 0 {
+				fmt.Printf("\n  first difference at byte %d:\n", firstDiffByte)
+				fmt.Printf("    reference: 0x%02x\n", refResp.data[firstDiffByte])
+				fmt.Printf("    live: 0x%02x\n", liveResponse[firstDiffByte])
 			}
 
 			return fmt.Errorf("response mismatch at packet %d", packetNum)
