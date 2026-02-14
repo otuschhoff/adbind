@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -156,8 +157,13 @@ func (s *Server) Stop() error {
 		}
 	}
 	if s.createdSock {
-		if err := os.Remove(s.socketPath); err != nil && !os.IsNotExist(err) && firstErr == nil {
-			firstErr = err
+		if err := removeSocketPath(s.socketPath, s.debugSetup); err != nil && !os.IsNotExist(err) {
+			log.Printf("Socket cleanup failed for %s: %v", s.socketPath, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			log.Printf("Socket cleanup finished for %s", s.socketPath)
 		}
 	}
 	if s.createdDir {
@@ -169,17 +175,67 @@ func (s *Server) Stop() error {
 	return firstErr
 }
 
+func removeSocketPath(path string, debug bool) error {
+	if err := os.Remove(path); err != nil {
+		if os.IsNotExist(err) {
+			return err
+		}
+		if os.IsPermission(err) || strings.Contains(err.Error(), "permission denied") {
+			if debug {
+				log.Printf("Socket cleanup: sudo rm -f %s", path)
+			}
+			cmd := exec.Command("sudo", "-n", "rm", "-f", path)
+			output, sudoErr := cmd.CombinedOutput()
+			if sudoErr != nil {
+				return fmt.Errorf("failed to remove socket via sudo: %v: %s", sudoErr, output)
+			}
+			if debug && len(output) > 0 {
+				log.Printf("Socket cleanup: sudo output: %s", strings.TrimSpace(string(output)))
+			}
+			if _, statErr := os.Stat(path); statErr == nil {
+				return fmt.Errorf("socket still exists after sudo removal")
+			} else if !os.IsNotExist(statErr) {
+				return fmt.Errorf("socket stat after sudo removal failed: %v", statErr)
+			}
+			if debug {
+				log.Printf("Socket cleanup: sudo removal confirmed for %s", path)
+			}
+			return nil
+		}
+		return err
+	}
+	if _, statErr := os.Stat(path); statErr == nil {
+		return fmt.Errorf("socket still exists after removal")
+	} else if !os.IsNotExist(statErr) {
+		return fmt.Errorf("socket stat after removal failed: %v", statErr)
+	}
+	return nil
+}
+
 func (s *Server) acceptLoop(listener net.Listener) error {
 	// Accept connections
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
+			if isListenerClosedErr(err) {
+				return nil
+			}
 			log.Printf("Accept error: %v", err)
 			continue
 		}
 
 		go s.handleConnection(conn)
 	}
+}
+
+func isListenerClosedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, net.ErrClosed) {
+		return true
+	}
+	return strings.Contains(err.Error(), "use of closed network connection")
 }
 
 // ensureSocketDir ensures the socket parent directory exists with correct ownership and permissions.
