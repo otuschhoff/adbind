@@ -205,29 +205,33 @@ func TestExtractSID(t *testing.T) {
 	tests := []struct {
 		name     string
 		sidBytes string
-		wantStr  bool
+		want     string
 	}{
 		{
-			name:     "Non-empty SID bytes",
-			sidBytes: "dummy-sid-bytes",
-			wantStr:  true,
+			name: "Valid SID bytes",
+			sidBytes: string([]byte{
+				0x01, // revision
+				0x04, // sub-authority count
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x05, // identifier authority (5)
+				0x15, 0x00, 0x00, 0x00, // 21
+				0x05, 0x00, 0x00, 0x00, // 1
+				0x07, 0x00, 0x00, 0x00, // 2
+				0x06, 0x00, 0x00, 0x00, // 3
+			}),
+			want: "S-1-5-21-5-7-6",
 		},
 		{
 			name:     "Empty SID bytes",
 			sidBytes: "",
-			wantStr:  false,
+			want:     "",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := client.extractSID(tt.sidBytes)
-
-			if tt.wantStr && result == "" {
-				t.Error("extractSID() returned empty string, want non-empty")
-			}
-			if !tt.wantStr && result != "" {
-				t.Errorf("extractSID() = %q, want empty string", result)
+			if result != tt.want {
+				t.Errorf("extractSID() = %q, want %q", result, tt.want)
 			}
 		})
 	}

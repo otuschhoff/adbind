@@ -605,6 +605,42 @@ func isValidIP(ip string) bool {
 	return net.ParseIP(ip) != nil
 }
 
+func getLocalIPv4() (net.IP, error) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, addr := range addrs {
+			var ip net.IP
+			switch v := addr.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip == nil {
+				continue
+			}
+			ip = ip.To4()
+			if ip == nil {
+				continue
+			}
+			if ip.IsGlobalUnicast() {
+				return ip, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("no suitable IPv4 address found")
+}
+
 // backgroundDCLookupScanner runs periodically to refresh cached DC lists per domain
 func (h *Handler) backgroundDCLookupScanner() {
 	log.Printf("Starting background DC lookup scanner (rescan interval: %d minutes)", h.config.Domain.DCRescanMins)
@@ -709,10 +745,26 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	}
 
 	if !snapshot.ForestFetched {
-		forest, err := h.adClient.GetForestName()
-		if err != nil {
-			log.Printf("Failed to fetch forest name for %s: %v", target.domain, err)
+		forest := ""
+		if target.joined {
+			localForest, err := h.adClient.GetForestName()
+			if err != nil {
+				log.Printf("Failed to fetch forest name for %s: %v", target.domain, err)
+			} else {
+				forest = localForest
+			}
 		} else {
+			localForest, err := h.adClient.GetForestName()
+			if err != nil {
+				log.Printf("Failed to fetch local forest name for %s: %v", target.domain, err)
+			} else if localForest != "" && strings.HasSuffix(strings.ToLower(target.domain), strings.ToLower(localForest)) {
+				forest = localForest
+			} else {
+				forest = target.domain
+			}
+		}
+
+		if forest != "" {
 			h.updateDomainInfo(key, func(info *domainInfo) {
 				info.Forest = forest
 				info.ForestFetched = true
@@ -757,6 +809,20 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 			log.Printf("Failed to fetch client site name for %s (tried: %s): %v", target.domain, method, err)
 		} else if clientSite != "" {
 			log.Printf("Detected client site for %s via %s: %s", target.domain, method, clientSite)
+		}
+
+		if clientSite == "" {
+			if ip, err := getLocalIPv4(); err == nil {
+				if site, err := h.adClient.DetectClientSiteBySubnet(ip); err == nil {
+					clientSite = site
+					method = "SUBNET"
+					log.Printf("Detected client site for %s via subnet match (%s): %s", target.domain, ip.String(), clientSite)
+				} else {
+					log.Printf("Subnet site detection failed for %s (%s): %v", target.domain, ip.String(), err)
+				}
+			} else {
+				log.Printf("Subnet site detection skipped for %s: %v", target.domain, err)
+			}
 		}
 	}
 

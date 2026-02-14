@@ -82,6 +82,12 @@ type TrustedDomainInfo struct {
 	Online    bool
 }
 
+// SiteSubnet describes an AD site subnet mapping.
+type SiteSubnet struct {
+	Site   string
+	Subnet *net.IPNet
+}
+
 // NewADClient creates and connects a new Active Directory LDAP client.
 // It establishes a connection and binds with the provided credentials.
 // If Server is empty, attempts DNS SRV lookup for domain controllers.
@@ -646,6 +652,111 @@ func (c *ADClient) ListSites() ([]string, error) {
 	sort.Strings(sites)
 
 	return sites, nil
+}
+
+// ListSiteSubnets returns all AD site subnet mappings.
+func (c *ADClient) ListSiteSubnets() ([]SiteSubnet, error) {
+	rootEntry, err := c.getRootDSE([]string{"configurationNamingContext"})
+	if err != nil {
+		return nil, err
+	}
+
+	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
+	if configNC == "" {
+		return nil, fmt.Errorf("configuration naming context is empty")
+	}
+
+	searchBase := "CN=Subnets,CN=Sites," + configNC
+	searchRequest := ldap.NewSearchRequest(
+		searchBase,
+		ldap.ScopeSingleLevel,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=subnet)",
+		[]string{"cn", "siteObject"},
+		nil,
+	)
+
+	result, err := c.conn.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("subnet search failed: %v", err)
+	}
+
+	entries := make([]SiteSubnet, 0, len(result.Entries))
+	for _, entry := range result.Entries {
+		cidr := entry.GetAttributeValue("cn")
+		if cidr == "" {
+			continue
+		}
+		_, ipnet, err := net.ParseCIDR(cidr)
+		if err != nil || ipnet == nil {
+			continue
+		}
+
+		siteDN := entry.GetAttributeValue("siteObject")
+		siteName := parseSiteNameFromDN(siteDN)
+		if siteName == "" {
+			continue
+		}
+
+		entries = append(entries, SiteSubnet{Site: siteName, Subnet: ipnet})
+	}
+
+	return entries, nil
+}
+
+// DetectClientSiteBySubnet determines the client site by matching the IP to known subnets.
+func (c *ADClient) DetectClientSiteBySubnet(ip net.IP) (string, error) {
+	if ip == nil {
+		return "", fmt.Errorf("client IP is empty")
+	}
+	clientIP := ip.To4()
+	if clientIP == nil {
+		return "", fmt.Errorf("client IP is not IPv4")
+	}
+
+	subnets, err := c.ListSiteSubnets()
+	if err != nil {
+		return "", err
+	}
+
+	bestSite := ""
+	bestMask := -1
+	for _, subnet := range subnets {
+		if subnet.Subnet == nil || subnet.Subnet.IP.To4() == nil {
+			continue
+		}
+		if subnet.Subnet.Contains(clientIP) {
+			ones, _ := subnet.Subnet.Mask.Size()
+			if ones > bestMask {
+				bestMask = ones
+				bestSite = subnet.Site
+			}
+		}
+	}
+
+	if bestSite == "" {
+		return "", fmt.Errorf("no matching site subnet for %s", clientIP.String())
+	}
+
+	return bestSite, nil
+}
+
+func parseSiteNameFromDN(dn string) string {
+	if dn == "" {
+		return ""
+	}
+	parts := strings.SplitN(dn, ",", 2)
+	if len(parts) == 0 {
+		return ""
+	}
+	cn := parts[0]
+	if !strings.HasPrefix(strings.ToLower(cn), "cn=") {
+		return ""
+	}
+	return cn[3:]
 }
 
 // GetClientSiteName retrieves the client's site name via rootDSE.

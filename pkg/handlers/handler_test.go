@@ -12,6 +12,17 @@ import (
 
 const testProtocolVersion = 32
 
+func expectedNetbiosName(fallback string) string {
+	hostname, err := os.Hostname()
+	if err != nil || hostname == "" {
+		return fallback
+	}
+	if idx := strings.Index(hostname, "."); idx != -1 {
+		hostname = hostname[:idx]
+	}
+	return strings.ToUpper(hostname)
+}
+
 // newTestHandler creates a handler for testing with default config
 func newTestHandler(domain, dnsDomain string) *Handler {
 	cfg := &config.Config{
@@ -149,8 +160,9 @@ func TestHandleRequestDomainInfo(t *testing.T) {
 	}
 
 	dnsDomain := protocol.ExtractString(resp.Data[protocol.FSTRING_LEN : 2*protocol.FSTRING_LEN])
-	if dnsDomain != "testdomain.local" {
-		t.Errorf("DOMAIN_INFO dns domain returned %q, want %q", dnsDomain, "testdomain.local")
+	expectedDNS := strings.ToUpper("testdomain.local")
+	if dnsDomain != expectedDNS {
+		t.Errorf("DOMAIN_INFO dns domain returned %q, want %q", dnsDomain, expectedDNS)
 	}
 
 	sid := protocol.ExtractString(resp.Data[2*protocol.FSTRING_LEN : 3*protocol.FSTRING_LEN])
@@ -188,10 +200,7 @@ func TestHandleRequestNetbiosName(t *testing.T) {
 
 	// Extract NetBIOS name from response
 	netbiosStr := protocol.ExtractString(resp.Data[:])
-	expected := expectedDomain
-	if hostname, err := os.Hostname(); err == nil && hostname != "" {
-		expected = strings.ToUpper(hostname)
-	}
+	expected := expectedNetbiosName(expectedDomain)
 	if netbiosStr != expected {
 		t.Errorf("NETBIOS_NAME returned %q, want %q", netbiosStr, expected)
 	}
@@ -325,8 +334,9 @@ func TestHandleNetbiosName(t *testing.T) {
 	}
 
 	netbiosStr := protocol.ExtractString(resp.Data[:])
-	if netbiosStr != expectedDomain {
-		t.Errorf("handleNetbiosName() netbios = %q, want %q", netbiosStr, expectedDomain)
+	expected := expectedNetbiosName(expectedDomain)
+	if netbiosStr != expected {
+		t.Errorf("handleNetbiosName() netbios = %q, want %q", netbiosStr, expected)
 	}
 }
 
