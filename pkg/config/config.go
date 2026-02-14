@@ -46,8 +46,10 @@ type KerberosConfig struct {
 // DomainConfig holds Active Directory domain identification settings.
 // DNSDomain is required - all other settings can be auto-discovered.
 type DomainConfig struct {
-	Name      string `yaml:"name"`       // Optional: defaults to uppercase dns_domain
-	DNSDomain string `yaml:"dns_domain"` // Required: AD DNS domain (e.g., example.com)
+	Name         string `yaml:"name"`          // Optional: defaults to uppercase dns_domain
+	DNSDomain    string `yaml:"dns_domain"`    // Required: AD DNS domain (e.g., example.com)
+	LocalSID     string `yaml:"local_sid"`     // Optional: fixed SID for local NetBIOS domain
+	NetbiosName  string `yaml:"netbios_name"`  // Optional: override NetBIOS domain name
 }
 
 // LoadConfig loads and parses configuration from a YAML file.

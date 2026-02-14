@@ -99,7 +99,7 @@ func main() {
 	log.Printf("Connected to Active Directory: %s", cfg.LDAP.Server)
 
 	// Create request handler
-	handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion)
+	handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
 
 	// Create Unix socket server
 	var srv *server.Server

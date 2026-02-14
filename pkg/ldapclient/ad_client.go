@@ -946,7 +946,7 @@ func (c *ADClient) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 		0,
 		false,
 		"(objectClass=trustedDomain)",
-		[]string{"flatName", "trustPartner", "securityIdentifier", "trustType", "trustAttributes", "trustDirection"},
+		[]string{"flatName", "trustPartner", "securityIdentifier", "trustType", "trustAttributes", "trustDirection", "trustState"},
 		nil,
 	)
 
@@ -967,10 +967,16 @@ func (c *ADClient) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 		trustType := parseLDAPInt(entry.GetAttributeValue("trustType"))
 		trustAttrs := parseLDAPInt(entry.GetAttributeValue("trustAttributes"))
 		trustDir := parseLDAPInt(entry.GetAttributeValue("trustDirection"))
+		trustState := parseLDAPInt(entry.GetAttributeValue("trustState"))
 
 		inbound := trustDir&1 != 0
 		outbound := trustDir&2 != 0
 		forest := trustAttrs&(trustAttrForestTransitive|trustAttrWithinForest) != 0
+		
+		// Determine online status from trustState
+		// If trustState is not present (returns 0), domain is considered offline
+		// Otherwise, check if it's explicitly marked untrusted (0x03 = untrusted/offline)
+		online := trustState != 0 && trustState != 0x03
 
 		entries = append(entries, TrustedDomainInfo{
 			Domain:    domain,
@@ -980,7 +986,7 @@ func (c *ADClient) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 			Inbound:   inbound,
 			Outbound:  outbound,
 			Forest:    forest,
-			Online:    true,
+			Online:    online,
 		})
 	}
 
