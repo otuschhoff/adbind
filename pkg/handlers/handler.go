@@ -91,6 +91,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	case protocol.WINBINDD_DOMAIN_INFO:
 		return h.handleDomainInfo(req)
 
+	case protocol.WINBINDD_GETDCNAME:
+		return h.handleGetDCName(req)
+
 	case protocol.WINBINDD_NETBIOS_NAME:
 		return h.handleNetbiosName(req)
 
@@ -347,6 +350,79 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 	copy(resp.Data[:], buf.Bytes())
 	log.Printf("Domain info requested: %s (%s)", netbiosName, h.dnsDomain)
+
+	return resp, nil
+}
+
+// handleGetDCName returns a domain controller's name and IP address for a domain
+// This command returns the name and address of one accessible DC for the given domain
+func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+	}
+
+	// Extract the domain name from the request
+	domainRequested := protocol.ExtractString(req.Domain[:])
+	if domainRequested == "" {
+		domainRequested = h.dnsDomain
+	}
+
+	// Discover a DC for the requested domain via DNS SRV lookup
+	dcName := ""
+	dcIP := ""
+
+	// Try DNS SRV lookup for domain controllers
+	service := "_ldap._tcp.dc._msdcs." + domainRequested
+	_, addrs, err := net.LookupSRV("", "", service)
+	if err == nil && len(addrs) > 0 {
+		// Use the first available DC
+		dcName = strings.TrimSuffix(addrs[0].Target, ".")
+		// Resolve the hostname to an IP address
+		ips, err := net.LookupIP(dcName)
+		if err == nil && len(ips) > 0 {
+			dcIP = ips[0].String()
+		}
+	}
+
+	// If DNS SRV lookup failed, try a direct connection attempt
+	if dcName == "" && dcIP == "" {
+		// Fallback: try to resolve the domain name as a hostname
+		ips, err := net.LookupIP(domainRequested)
+		if err == nil && len(ips) > 0 {
+			dcName = domainRequested
+			dcIP = ips[0].String()
+		}
+	}
+
+	// If still no DC info, return error
+	if dcName == "" || dcIP == "" {
+		log.Printf("No DC information available for domain: %s", domainRequested)
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+	}
+
+	// Build DC info structure
+	dcInfo := protocol.WinbinddDCInfo{
+		NumDCs: 1, // We're returning info for 1 DC
+	}
+
+	buf := new(bytes.Buffer)
+	if err := binary.Write(buf, binary.LittleEndian, dcInfo); err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
+	copy(resp.Data[:], buf.Bytes())
+
+	// Add DC name and IP as newline-terminated strings in extra data (same format as winbindd)
+	extraBuf := new(bytes.Buffer)
+	extraBuf.WriteString(dcName)
+	extraBuf.WriteByte('\n')
+	extraBuf.WriteString(dcIP)
+	extraBuf.WriteByte('\n')
+	extraBuf.WriteByte(0) // Final null terminator
+
+	resp.ExtraData = extraBuf.Bytes()
+
+	log.Printf("GetDCName requested for domain: %s, returning DC: %s (%s)", domainRequested, dcName, dcIP)
 
 	return resp, nil
 }

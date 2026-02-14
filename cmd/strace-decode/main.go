@@ -1020,6 +1020,10 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		for key, value := range decodeDomainInfoAttributes(payload) {
 			attrs[key] = value
 		}
+	case protocol.WINBINDD_GETDCNAME:
+		for key, value := range decodeGetDCNameAttributes(payload, extra) {
+			attrs[key] = value
+		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
 		if len(payload) >= 4 {
 			ver := binary.LittleEndian.Uint32(payload[:4])
@@ -1088,6 +1092,35 @@ func decodeDomainInfoAttributes(payload []byte) map[string]string {
 	attrs["native_mode"] = fmt.Sprintf("%d", info.NativeMode)
 	attrs["active_directory"] = fmt.Sprintf("%d", info.ActiveDirectory)
 	attrs["primary"] = fmt.Sprintf("%d", info.Primary)
+
+	return attrs
+}
+
+func decodeGetDCNameAttributes(payload []byte, extra []byte) map[string]string {
+	attrs := make(map[string]string)
+	var dcInfo protocol.WinbinddDCInfo
+	size := binary.Size(dcInfo)
+	if size <= 0 || len(payload) < size {
+		attrs["dc_info_error"] = fmt.Sprintf("need %d bytes, have %d", size, len(payload))
+		return attrs
+	}
+	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &dcInfo); err != nil {
+		attrs["dc_info_error"] = err.Error()
+		return attrs
+	}
+
+	attrs["num_dcs"] = fmt.Sprintf("%d", dcInfo.NumDCs)
+
+	// Parse DC name and IP from extra data (newline-terminated strings)
+	if len(extra) > 0 {
+		lines := bytes.Split(extra, []byte{'\n'})
+		if len(lines) >= 1 && len(lines[0]) > 0 {
+			attrs["dc_name"] = formatString(string(lines[0]))
+		}
+		if len(lines) >= 2 && len(lines[1]) > 0 {
+			attrs["dc_ip"] = formatString(string(lines[1]))
+		}
+	}
 
 	return attrs
 }
@@ -1812,6 +1845,10 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 		if err := decodeDomainInfo(payload); err != nil {
 			fmt.Printf("  info: domain info decode failed: %v\n", err)
 		}
+	case protocol.WINBINDD_GETDCNAME:
+		if err := decodeGetDCName(payload, extra); err != nil {
+			fmt.Printf("  info: dc_info decode failed: %v\n", err)
+		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
 		if len(payload) >= 4 {
 			ver := binary.LittleEndian.Uint32(payload[:4])
@@ -1924,6 +1961,37 @@ func decodeDomainInfo(payload []byte) error {
 	printSubField(768, "NativeMode", "uint8", 1, fmt.Sprintf("%d", info.NativeMode))
 	printSubField(769, "ActiveDirectory", "uint8", 1, fmt.Sprintf("%d", info.ActiveDirectory))
 	printSubField(770, "Primary", "uint8", 1, fmt.Sprintf("%d", info.Primary))
+
+	return nil
+}
+
+func decodeGetDCName(payload []byte, extra []byte) error {
+	var dcInfo protocol.WinbinddDCInfo
+	size := binary.Size(dcInfo)
+	if size <= 0 || len(payload) < size {
+		return fmt.Errorf("need %d bytes, have %d", size, len(payload))
+	}
+	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &dcInfo); err != nil {
+		return err
+	}
+
+	fmt.Printf("  dc_info:\n")
+	printSubField(0, "NumDCs", "uint32", 4, fmt.Sprintf("%d", dcInfo.NumDCs))
+
+	// Parse DC name and IP from extra data (newline-terminated strings)
+	if len(extra) > 0 {
+		lines := bytes.Split(extra, []byte{'\n'})
+		offset := 4
+		if len(lines) >= 1 && len(lines[0]) > 0 {
+			dcName := formatString(string(lines[0]))
+			printSubField(offset, "DCName", "string", len(lines[0])+1, dcName)
+			offset += len(lines[0]) + 1
+		}
+		if len(lines) >= 2 && len(lines[1]) > 0 {
+			dcIP := formatString(string(lines[1]))
+			printSubField(offset, "DCIP", "string", len(lines[1])+1, dcIP)
+		}
+	}
 
 	return nil
 }
@@ -2215,6 +2283,8 @@ func commandName(cmd uint32) string {
 		return "WINBINDD_DOMAIN_NAME"
 	case protocol.WINBINDD_DOMAIN_INFO:
 		return "WINBINDD_DOMAIN_INFO"
+	case protocol.WINBINDD_GETDCNAME:
+		return "WINBINDD_GETDCNAME"
 	case protocol.WINBINDD_NETBIOS_NAME:
 		return "WINBINDD_NETBIOS_NAME"
 	case protocol.WINBINDD_GETGRENT:

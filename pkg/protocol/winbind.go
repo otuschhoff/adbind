@@ -56,6 +56,8 @@ const (
 	WINBINDD_DOMAIN_NAME = 34
 	// WINBINDD_DOMAIN_INFO returns comprehensive domain information
 	WINBINDD_DOMAIN_INFO = 35
+	// WINBINDD_GETDCNAME returns a domain controller's name and address for a domain
+	WINBINDD_GETDCNAME = 38
 	// WINBINDD_NETBIOS_NAME returns the NetBIOS name
 	WINBINDD_NETBIOS_NAME = 42
 	WINBINDD_GETGRENT     = 31
@@ -199,6 +201,13 @@ type WinbinddDomainInfo struct {
 	ActiveDirectory uint8
 	Primary         uint8
 	Padding         uint8
+}
+
+// WinbinddDCInfo represents domain controller information returned for WINBINDD_GETDCNAME.
+// The DC name and IP address are returned in extra_data as null-terminated strings.
+type WinbinddDCInfo struct {
+	NumDCs uint32    // Number of DCs available (informational)
+	Padding [252]byte // Padding to align the structure
 }
 
 // ParseRequest reads and parses a winbindd request from raw bytes.
