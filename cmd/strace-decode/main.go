@@ -496,8 +496,8 @@ func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, s
 	}
 
 	_, extra := splitResponsePayload(liveResponse)
-	dcName, dcIP := parseGetDCNameExtra(extra)
-	if dcName == "" || dcIP == "" {
+	dcs := parseGetDCNameExtraAll(extra)
+	if len(dcs) == 0 {
 		return false, ""
 	}
 
@@ -511,44 +511,97 @@ func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, s
 		return false, ""
 	}
 
-	matched := false
-	for _, srv := range addrs {
-		target := strings.TrimSuffix(strings.TrimSpace(srv.Target), ".")
-		if strings.EqualFold(target, dcName) {
-			matched = true
-			break
+	// Validate that at least one of the returned DCs matches DNS SRV records
+	for _, dc := range dcs {
+		matched := false
+		for _, srv := range addrs {
+			target := strings.TrimSuffix(strings.TrimSpace(srv.Target), ".")
+			if strings.EqualFold(target, dc.Name) {
+				matched = true
+				break
+			}
 		}
-	}
-	if !matched {
-		return false, ""
-	}
+		if !matched {
+			continue
+		}
 
-	addrsResp, err := resolver.LookupIPAddr(ctx, dcName)
-	if err != nil || len(addrsResp) == 0 {
-		return false, ""
-	}
+		// Verify the IP matches DNS
+		addrsResp, err := resolver.LookupIPAddr(ctx, dc.Name)
+		if err != nil || len(addrsResp) == 0 {
+			continue
+		}
 
-	for _, addr := range addrsResp {
-		if addr.IP.String() == dcIP {
-			return true, fmt.Sprintf("WINBINDD_GETDCNAME is inherently unpredictable; live DC %s (%s) matches DNS SRV for %s", dcName, dcIP, domain)
+		for _, addr := range addrsResp {
+			if addr.IP.String() == dc.IP {
+				dcList := make([]string, len(dcs))
+				for i, d := range dcs {
+					dcList[i] = fmt.Sprintf("%s (%s)", d.Name, d.IP)
+				}
+				return true, fmt.Sprintf("WINBINDD_GETDCNAME returned %d DCs; live DC %s (%s) matches DNS SRV for %s", len(dcs), dc.Name, dc.IP, domain)
+			}
 		}
 	}
 
 	return false, ""
 }
 
-func parseGetDCNameExtra(extra []byte) (string, string) {
-	if len(extra) == 0 {
-		return "", ""
-	}
-	lines := bytes.Split(extra, []byte{'\n'})
-	if len(lines) < 2 {
-		return "", ""
+type dcEntry struct {
+	Name string
+	IP   string
+}
+
+// parseGetDCNameExtraAll parses all DCs from the extra data
+// Format: For each DC: [uint32 NameLen][Name (null-terminated)][uint32 IPLen][IP (null-terminated)]
+func parseGetDCNameExtraAll(extra []byte) []dcEntry {
+	var dcs []dcEntry
+	if len(extra) < 8 {
+		return dcs
 	}
 
-	name := strings.TrimSpace(strings.TrimRight(string(lines[0]), "\x00"))
-	ip := strings.TrimSpace(strings.TrimRight(string(lines[1]), "\x00"))
-	return name, ip
+	buf := bytes.NewReader(extra)
+	for buf.Len() > 0 {
+		var nameLen uint32
+		if err := binary.Read(buf, binary.LittleEndian, &nameLen); err != nil {
+			break
+		}
+		if nameLen == 0 || nameLen > 256 {
+			break
+		}
+
+		nameBuf := make([]byte, nameLen)
+		if _, err := buf.Read(nameBuf); err != nil {
+			break
+		}
+		name := strings.TrimRight(string(nameBuf), "\x00")
+
+		var ipLen uint32
+		if err := binary.Read(buf, binary.LittleEndian, &ipLen); err != nil {
+			break
+		}
+		if ipLen == 0 || ipLen > 256 {
+			break
+		}
+
+		ipBuf := make([]byte, ipLen)
+		if _, err := buf.Read(ipBuf); err != nil {
+			break
+		}
+		ip := strings.TrimRight(string(ipBuf), "\x00")
+
+		if name != "" && ip != "" {
+			dcs = append(dcs, dcEntry{Name: name, IP: ip})
+		}
+	}
+
+	return dcs
+}
+
+func parseGetDCNameExtra(extra []byte) (string, string) {
+	dcs := parseGetDCNameExtraAll(extra)
+	if len(dcs) == 0 {
+		return "", ""
+	}
+	return dcs[0].Name, dcs[0].IP
 }
 
 func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) []comparePacket {
