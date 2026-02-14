@@ -422,6 +422,35 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 				fmt.Printf("    live: 0x%02x\n", liveResponse[firstDiffByte])
 			}
 
+			// Show all byte differences
+			fmt.Printf("\n  byte difference(s):\n")
+			minLen := len(refResp.data)
+			if len(liveResponse) < minLen {
+				minLen = len(liveResponse)
+			}
+			foundDifference := false
+			for j := 0; j < minLen; j++ {
+				if refResp.data[j] != liveResponse[j] {
+					if !foundDifference {
+						fmt.Printf("    byte    ref  live  (diff in decimal)\n")
+						fmt.Printf("    ----    ---  ---\n")
+						foundDifference = true
+					}
+					refVal := int(refResp.data[j])
+					liveVal := int(liveResponse[j])
+					diff := liveVal - refVal
+					fmt.Printf("    %4d    0x%02x 0x%02x  (%+d)\n", j, refVal, liveVal, diff)
+				}
+			}
+			// If lengths differ, show the extra bytes
+			if len(refResp.data) != len(liveResponse) {
+				if len(refResp.data) > len(liveResponse) {
+					fmt.Printf("    reference has %d extra byte(s) at end\n", len(refResp.data)-len(liveResponse))
+				} else {
+					fmt.Printf("    live response has %d extra byte(s) at end\n", len(liveResponse)-len(refResp.data))
+				}
+			}
+
 			return fmt.Errorf("response mismatch at packet %d", packetNum)
 		}
 	}
