@@ -858,6 +858,54 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 	return client.GetDomainGUID(dnsDomain)
 }
 
+// GetTrustedDomainSites lists the AD sites available in a trusted domain.
+// Sites are domain-scoped, so this queries the trusted domain's own configuration partition.
+func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
+	if dnsDomain == "" {
+		return nil, fmt.Errorf("domain DNS name is required")
+	}
+	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" {
+		return nil, fmt.Errorf("kerberos credentials are required for trusted domain lookup")
+	}
+	if c.dnsDomain == "" {
+		return nil, fmt.Errorf("joined domain DNS name is empty")
+	}
+
+	server, err := discoverDC(dnsDomain, c.useTLS)
+	if err != nil {
+		return nil, fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
+	}
+	serverHost := extractHostFromURL(server)
+
+	var conn *ldap.Conn
+	if c.debugLDAP {
+		conn, err = dialLDAPWithCapture(server, c.useTLS)
+	} else if c.useTLS {
+		conn, err = ldap.DialURL("ldaps://" + strings.TrimPrefix(server, "ldap://"))
+	} else {
+		conn, err = ldap.DialURL(server)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to trusted LDAP %s: %v", server, err)
+	}
+	defer conn.Close()
+
+	if err := c.bindGSSAPITrusted(conn, serverHost, dnsDomain); err != nil {
+		return nil, fmt.Errorf("failed to bind to trusted LDAP %s: %v", server, err)
+	}
+
+	client := &ADClient{
+		conn:       conn,
+		baseDN:     domainToBaseDN(dnsDomain),
+		domain:     "",
+		dnsDomain:  dnsDomain,
+		serverHost: serverHost,
+		pageSize:   c.pageSize,
+	}
+
+	return client.ListSites()
+}
+
 // GetForestName retrieves the forest root DNS name via rootDSE.
 func (c *ADClient) GetForestName() (string, error) {
 	rootEntry, err := c.getRootDSE([]string{"rootDomainNamingContext"})

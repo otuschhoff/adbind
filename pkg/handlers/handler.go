@@ -791,7 +791,13 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 		return
 	}
 
-	sites, err := h.adClient.ListSites()
+	var sites []string
+	var err error
+	if target.joined {
+		sites, err = h.adClient.ListSites()
+	} else {
+		sites, err = h.adClient.GetTrustedDomainSites(target.domain)
+	}
 	if err != nil {
 		log.Printf("Failed to list sites for %s: %v", target.domain, err)
 		return
