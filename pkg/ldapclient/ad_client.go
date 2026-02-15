@@ -28,6 +28,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
+	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitemanager"
 )
@@ -525,6 +526,9 @@ type ADClient struct {
 
 	// Query executor for search operations
 	queryExecutor *ldapquery.QueryExecutor
+
+	// SID mapper for SID ↔ UID/GID conversions
+	sidMapper *sidmapper.Mapper
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -680,6 +684,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		kerberosAuth:              kerberosAuth,
 		ldapClient:                nil,
 		queryExecutor:             ldapquery.NewQueryExecutor(conn, config.BaseDN, int(pageSize)),
+		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 	}
 	return client, nil
 }
@@ -1484,129 +1489,25 @@ func (c *ADClient) LookupName(name string) (sid string, accountType int, err err
 // SIDToUID converts a Windows SID to a Unix UID.
 // This looks up the user's uidNumber attribute or derives it from the SID RID.
 func (c *ADClient) SIDToUID(sid string) (uint32, error) {
-	filter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid))
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"uidNumber", "objectSid"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return 0, fmt.Errorf("SID to UID conversion failed: %v", err)
-	}
-
-	if len(result.Entries) == 0 {
-		return 0, fmt.Errorf("user SID not found: %s", sid)
-	}
-
-	entry := result.Entries[0]
-	if uidStr := entry.GetAttributeValue("uidNumber"); uidStr != "" {
-		var uid uint32
-		fmt.Sscanf(uidStr, "%d", &uid)
-		return uid, nil
-	}
-
-	// Fall back to RID-based conversion
-	return c.ridToUID(entry.GetAttributeValue("objectSid")), nil
+	return c.sidMapper.SIDToUID(sid)
 }
 
 // SIDToGID converts a Windows SID to a Unix GID.
 // This looks up the group's gidNumber attribute or derives it from the SID RID.
 func (c *ADClient) SIDToGID(sid string) (uint32, error) {
-	filter := fmt.Sprintf("(&(objectClass=group)(objectSid=%s))", ldap.EscapeFilter(sid))
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"gidNumber", "objectSid"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return 0, fmt.Errorf("SID to GID conversion failed: %v", err)
-	}
-
-	if len(result.Entries) == 0 {
-		return 0, fmt.Errorf("group SID not found: %s", sid)
-	}
-
-	entry := result.Entries[0]
-	if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
-		var gid uint32
-		fmt.Sscanf(gidStr, "%d", &gid)
-		return gid, nil
-	}
-
-	// Fall back to RID-based conversion
-	return c.ridToGID(entry.GetAttributeValue("objectSid")), nil
+	return c.sidMapper.SIDToGID(sid)
 }
 
 // UIDToSID converts a Unix UID to a Windows SID.
 // This looks up the user by uidNumber and returns their objectSid.
 func (c *ADClient) UIDToSID(uid uint32) (string, error) {
-	filter := fmt.Sprintf("(&(objectClass=user)(uidNumber=%d))", uid)
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"objectSid"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return "", fmt.Errorf("UID to SID conversion failed: %v", err)
-	}
-
-	if len(result.Entries) == 0 {
-		return "", fmt.Errorf("user with UID %d not found", uid)
-	}
-
-	return c.extractSID(result.Entries[0].GetAttributeValue("objectSid")), nil
+	return c.sidMapper.UIDToSID(uid)
 }
 
 // GIDToSID converts a Unix GID to a Windows SID.
 // This looks up the group by gidNumber and returns their objectSid.
 func (c *ADClient) GIDToSID(gid uint32) (string, error) {
-	filter := fmt.Sprintf("(&(objectClass=group)(gidNumber=%d))", gid)
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"objectSid"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return "", fmt.Errorf("GID to SID conversion failed: %v", err)
-	}
-
-	if len(result.Entries) == 0 {
-		return "", fmt.Errorf("group with GID %d not found", gid)
-	}
-
-	return c.extractSID(result.Entries[0].GetAttributeValue("objectSid")), nil
+	return c.sidMapper.GIDToSID(gid)
 }
 
 // ListTrustedDomains returns trusted domain details from Active Directory.
