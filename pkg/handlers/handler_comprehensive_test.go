@@ -1,12 +1,39 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/testutil"
 )
+
+func newTestHandlerWithLDAP(domain, dnsDomain string, ldapClient ldap.Client) *Handler {
+	cfg := &config.Config{
+		Domain: config.DomainConfig{
+			DNSDomain:             dnsDomain,
+			TrustDomainRescanMins: 60,
+			DCRescanMins:          60,
+			SiteRescanMins:        720,
+		},
+	}
+
+	return NewHandlerWithLDAP(nil, ldapClient, domain, dnsDomain, testProtocolVersion, cfg)
+}
+
+func newMockLDAPClient(user *ldap.UserInfo, group *ldap.GroupInfo) *testutil.MockLDAPClient {
+	client := testutil.NewMockLDAPClient()
+	if user != nil {
+		client.UserSearcher.SetUser(user.Username, user)
+	}
+	if group != nil {
+		client.GroupSearcher.SetGroup(group.Name, group)
+	}
+	return client
+}
 
 // TestHandlerRequestTable tests multiple request types with table-driven tests
 func TestHandlerRequestTable(t *testing.T) {
@@ -383,5 +410,237 @@ func TestHandlerConsistency(t *testing.T) {
 		if results[i] != results[0] {
 			t.Errorf("inconsistent results: call 1 = %d, call %d = %d", results[0], i+1, results[i])
 		}
+	}
+}
+
+func TestHandlerGetPwNam(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "alice",
+		UID:           1001,
+		GID:           1002,
+		Gecos:         "Alice User",
+		HomeDirectory: "/home/alice",
+		Shell:         "/bin/bash",
+		SID:           "S-1-5-21-1",
+		DN:            "cn=alice,dc=example,dc=com",
+	}
+
+	client := newMockLDAPClient(user, nil)
+	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
+	protocol.SetString(req.User[40:], "EXAMPLE\\alice")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWNAM) failed: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETPWNAM result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	var passwd protocol.Winpasswd
+	reader := bytes.NewReader(resp.Data[:])
+	if err := binary.Read(reader, binary.LittleEndian, &passwd); err != nil {
+		t.Fatalf("failed to decode passwd response: %v", err)
+	}
+
+	if got := protocol.ExtractString(passwd.PWName[:]); got != user.Username {
+		t.Fatalf("username = %q, want %q", got, user.Username)
+	}
+	if passwd.PWUID != user.UID {
+		t.Fatalf("uid = %d, want %d", passwd.PWUID, user.UID)
+	}
+	if passwd.PWGID != user.GID {
+		t.Fatalf("gid = %d, want %d", passwd.PWGID, user.GID)
+	}
+	if got := protocol.ExtractString(passwd.PWDir[:]); got != user.HomeDirectory {
+		t.Fatalf("home = %q, want %q", got, user.HomeDirectory)
+	}
+	if got := protocol.ExtractString(passwd.PWShell[:]); got != user.Shell {
+		t.Fatalf("shell = %q, want %q", got, user.Shell)
+	}
+}
+
+func TestHandlerGetPwUid(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "bob",
+		UID:           2001,
+		GID:           2002,
+		Gecos:         "Bob User",
+		HomeDirectory: "/home/bob",
+		Shell:         "/bin/zsh",
+		SID:           "S-1-5-21-2",
+		DN:            "cn=bob,dc=example,dc=com",
+	}
+
+	client := newMockLDAPClient(user, nil)
+	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
+	binary.LittleEndian.PutUint32(req.User[40:44], user.UID)
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWUID) failed: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETPWUID result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	if got := protocol.ExtractString(resp.Data[0:256]); got != user.Username {
+		t.Fatalf("username = %q, want %q", got, user.Username)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[256:260]); got != user.UID {
+		t.Fatalf("uid = %d, want %d", got, user.UID)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[260:264]); got != user.GID {
+		t.Fatalf("gid = %d, want %d", got, user.GID)
+	}
+	if got := protocol.ExtractString(resp.Data[520:776]); got != user.Gecos {
+		t.Fatalf("gecos = %q, want %q", got, user.Gecos)
+	}
+	if got := protocol.ExtractString(resp.Data[776:1032]); got != user.HomeDirectory {
+		t.Fatalf("home = %q, want %q", got, user.HomeDirectory)
+	}
+	if got := protocol.ExtractString(resp.Data[1032:1288]); got != user.Shell {
+		t.Fatalf("shell = %q, want %q", got, user.Shell)
+	}
+}
+
+func TestHandlerGetGrNam(t *testing.T) {
+	group := &ldap.GroupInfo{
+		Name:    "devs",
+		GID:     3001,
+		Members: []string{"alice", "bob"},
+		SID:     "S-1-5-32-1",
+		DN:      "cn=devs,dc=example,dc=com",
+	}
+
+	client := newMockLDAPClient(nil, group)
+	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
+	protocol.SetString(req.User[40:], "EXAMPLE\\devs")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGRNAM) failed: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETGRNAM result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	if got := protocol.ExtractString(resp.Data[0:256]); got != group.Name {
+		t.Fatalf("group name = %q, want %q", got, group.Name)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[512:516]); got != group.GID {
+		t.Fatalf("gid = %d, want %d", got, group.GID)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[516:520]); got != uint32(len(group.Members)) {
+		t.Fatalf("members = %d, want %d", got, len(group.Members))
+	}
+}
+
+func TestHandlerGetGrGid(t *testing.T) {
+	group := &ldap.GroupInfo{
+		Name:    "ops",
+		GID:     4001,
+		Members: []string{"carol"},
+		SID:     "S-1-5-32-2",
+		DN:      "cn=ops,dc=example,dc=com",
+	}
+
+	client := newMockLDAPClient(nil, group)
+	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
+	binary.LittleEndian.PutUint32(req.User[40:44], group.GID)
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGRGID) failed: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETGRGID result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	var wingroup protocol.Wingroup
+	reader := bytes.NewReader(resp.Data[:])
+	if err := binary.Read(reader, binary.LittleEndian, &wingroup); err != nil {
+		t.Fatalf("failed to decode group response: %v", err)
+	}
+
+	if got := protocol.ExtractString(wingroup.GRName[:]); got != group.Name {
+		t.Fatalf("group name = %q, want %q", got, group.Name)
+	}
+	if wingroup.GRGID != group.GID {
+		t.Fatalf("gid = %d, want %d", wingroup.GRGID, group.GID)
+	}
+	if wingroup.NumGrMem != uint32(len(group.Members)) {
+		t.Fatalf("members = %d, want %d", wingroup.NumGrMem, len(group.Members))
+	}
+}
+
+func TestHandlerPamAuth(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "dana",
+		UID:           5001,
+		GID:           5002,
+		Gecos:         "Dana User",
+		HomeDirectory: "/home/dana",
+		Shell:         "/bin/sh",
+		SID:           "S-1-5-21-3",
+		DN:            "cn=dana,dc=example,dc=com",
+	}
+
+	tests := []struct {
+		name      string
+		client    *testutil.MockLDAPClient
+		username  string
+		password  string
+		wantError bool
+		wantCode  uint32
+	}{
+		{
+			name:      "auth success",
+			client:    newMockLDAPClient(user, nil),
+			username:  "EXAMPLE\\dana",
+			password:  "secret",
+			wantError: false,
+			wantCode:  protocol.WINBINDD_OK,
+		},
+		{
+			name:      "auth missing user",
+			client:    newMockLDAPClient(nil, nil),
+			username:  "EXAMPLE\\missing",
+			password:  "secret",
+			wantError: true,
+			wantCode:  protocol.WINBINDD_ERROR,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", tt.client)
+
+			req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH}
+			protocol.SetString(req.User[:], tt.username)
+			protocol.SetString(req.Data[:], tt.password)
+
+			resp, err := handler.HandleRequest(req)
+			if tt.wantError && err == nil {
+				t.Fatalf("expected error, got nil")
+			}
+			if !tt.wantError && err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if resp == nil {
+				t.Fatalf("nil response")
+			}
+			if resp.Result != tt.wantCode {
+				t.Fatalf("result = %d, want %d", resp.Result, tt.wantCode)
+			}
+		})
 	}
 }
