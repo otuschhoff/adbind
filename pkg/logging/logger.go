@@ -62,22 +62,28 @@ func NewLogger(debugFlag bool) (*Logger, error) {
 	}
 
 	// Detect if running under systemd
-	useJournal := isRunningUnderSystemd()
-	useStdout := !useJournal
+	underSystemd := isRunningUnderSystemd()
+	journalAvailable := isJournalAvailable()
 
-	l.useJournal = useJournal
-	l.useStdout = useStdout
-
-	// Try to connect to journal (if running under systemd or if journal is available)
-	if useJournal {
-		// When running under systemd, always use journal
+	// Configuration logic:
+	// - If under systemd: journal-only (no stdout)
+	// - If journal available: dual output (stdout + journal)
+	// - Otherwise: stdout only
+	if underSystemd {
+		l.useStdout = false
+		l.useJournal = true
 		l.journalEnabled = true
 		l.journalConnected = true
-	} else if os.Getenv("JOURNAL_STREAM") != "" {
-		// Manual run with access to journal
+	} else if journalAvailable {
+		l.useStdout = true
+		l.useJournal = true
 		l.journalEnabled = true
 		l.journalConnected = true
-		l.useStdout = true // Also output to stdout
+	} else {
+		l.useStdout = true
+		l.useJournal = false
+		l.journalEnabled = false
+		l.journalConnected = false
 	}
 
 	// Create loggers
@@ -105,15 +111,17 @@ func isRunningUnderSystemd() bool {
 	}
 
 	// Check 2: Check if running in a systemd service context
-	if _, err := os.Stat("/run/systemd/journal/socket"); err == nil {
-		// If we can access the journal socket, we're likely under systemd
-		// But also check JOURNAL_STREAM to be sure we're being managed
-		if os.Getenv("JOURNAL_STREAM") != "" {
-			return true
-		}
+	if os.Getenv("JOURNAL_STREAM") != "" {
+		return true
 	}
 
 	return false
+}
+
+// isJournalAvailable checks if the systemd journal socket is accessible
+func isJournalAvailable() bool {
+	_, err := os.Stat("/run/systemd/journal/socket")
+	return err == nil
 }
 
 // Info logs an info-level message

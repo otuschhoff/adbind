@@ -77,6 +77,24 @@ sudo ./adbind --config config.yaml --debug-krb5 --debug-gssapi-auth --debug-dns-
 
 Output appears in terminal with timestamps and file locations.
 
+**Viewing logs in journal:**
+
+```bash
+# View all recent logs (including adbind)
+sudo journalctl -n 50
+
+# View logs by executable path
+sudo journalctl /home/dev01/proj2/adbind/adbind -f
+
+# View logs by process name (if identifiable)
+sudo journalctl SYSLOG_IDENTIFIER=adbind -f
+
+# Search for adbind entries
+sudo journalctl | grep adbind
+```
+
+Note: You cannot use `journalctl -u adbind` when running manually, as that requires adbind to be a systemd unit. The logs are still written to journal - use the commands above to view them.
+
 ### Systemd Service
 
 Install the service file:
@@ -166,6 +184,25 @@ Feb 15 17:37:43 hostname adbind[1234]: Successfully authenticated to AD LDAP wit
 ```
 
 ## Troubleshooting
+
+### Journal logs not visible with `journalctl -u adbind`
+
+When running adbind manually (not as a systemd service), the logs ARE written to journal but `journalctl -u adbind` won't find them because adbind is not managed by systemd as a unit.
+
+**Solution:** Use one of these commands instead:
+
+```bash
+# View logs by executable path
+sudo journalctl /home/dev01/proj2/adbind/adbind -f
+
+# View all recent journal entries and grep for adbind
+sudo journalctl -n 100 | grep adbind
+
+# View logs from last 5 minutes
+sudo journalctl --since "5 minutes ago" | grep adbind
+```
+
+When adbind IS running as a systemd service (via `/etc/systemd/system/adbind.service`), then `journalctl -u adbind` will work as expected.
 
 ### Journal writes failing in manual mode
 
