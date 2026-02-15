@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/jcmturner/gokrb5/v8/client"
@@ -19,6 +20,51 @@ import (
 	"github.com/jcmturner/gokrb5/v8/iana/flags"
 	"github.com/jcmturner/gokrb5/v8/keytab"
 )
+
+var (
+	krbClientCacheMu sync.Mutex
+	krbClientCache   *client.Client
+	krbClientKey     string
+)
+
+func getCachedKrbClient(cacheKey string, create func() (*client.Client, error)) (*client.Client, bool, error) {
+	krbClientCacheMu.Lock()
+	defer krbClientCacheMu.Unlock()
+
+	if krbClientCache != nil && krbClientKey == cacheKey {
+		return krbClientCache, true, nil
+	}
+
+	newClient, err := create()
+	if err != nil {
+		return nil, false, err
+	}
+	krbClientCache = newClient
+	krbClientKey = cacheKey
+	return newClient, false, nil
+}
+
+func ensureKrbRealm(cfg *krbconfig.Config, realm, kdc string) {
+	if cfg == nil || realm == "" || kdc == "" {
+		return
+	}
+	upperRealm := strings.ToUpper(realm)
+	for i := range cfg.Realms {
+		if strings.EqualFold(cfg.Realms[i].Realm, upperRealm) {
+			for _, existing := range cfg.Realms[i].KDC {
+				if existing == kdc {
+					return
+				}
+			}
+			cfg.Realms[i].KDC = append(cfg.Realms[i].KDC, kdc)
+			return
+		}
+	}
+	cfg.Realms = append(cfg.Realms, krbconfig.Realm{
+		Realm: upperRealm,
+		KDC:   []string{kdc},
+	})
+}
 
 // ADClient represents a connected LDAP client for Active Directory operations.
 type ADClient struct {
@@ -1512,29 +1558,31 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		return fmt.Errorf("failed to load krb5.conf: %v", err)
 	}
 
-	var krbClient *client.Client
-	if cfg.DebugKrb5 {
-		logger := gokrblog.New(os.Stderr, "KERBEROS: ", gokrblog.LstdFlags)
-		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
-			client.Logger(logger),
+	cacheKey := fmt.Sprintf("principal=%s|realm=%s|keytab=%s", cfg.KerberosPrincipal, principalRealm, cfg.KerberosKeytab)
+	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
+		if cfg.DebugKrb5 {
+			logger := gokrblog.New(os.Stderr, "KERBEROS: ", gokrblog.LstdFlags)
+			log.Println("[KRB5] Debug logging enabled")
+			return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
+				client.Logger(logger),
+				client.DisablePAFXFAST(true),
+			), nil
+		}
+		return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
 			client.DisablePAFXFAST(true),
-		)
-		log.Println("[KRB5] Debug logging enabled")
-	} else {
-		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
-			client.DisablePAFXFAST(true),
-		)
+		), nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
+	ensureKrbRealm(krbClient.Config, principalRealm, kdcAddr)
 
-	if err := krbClient.Login(); err != nil {
+	if cfg.DebugKrb5 && !fromCache {
+		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.KerberosPrincipal, principalRealm, kdcAddr)
+	}
+	if err := krbClient.AffirmLogin(); err != nil {
 		return fmt.Errorf("kerberos login failed: %v", err)
 	}
-
-	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
-	if _, _, err := krbClient.GetServiceTicket(crossRealmTGT); err != nil {
-		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
-	}
-	log.Printf("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
 
 	// Build LDAP service principal name (allow override when using aliases)
 	spnCandidates := []string{}
@@ -1588,6 +1636,9 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	var lastErr error
 	for _, spn := range spnCandidates {
 		log.Printf("[GSSAPI] Attempting bind to %s", spn)
+		if cfg.DebugKrb5 {
+			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdcAddr)
+		}
 		ticket, ekey, err := krbClient.GetServiceTicket(spn)
 		if err != nil {
 			lastErr = err
@@ -1695,23 +1746,41 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		return fmt.Errorf("failed to load krb5.conf: %v", err)
 	}
 
-	var krbClient *client.Client
-	if c.debugKrb5 {
-		logger := gokrblog.New(os.Stderr, "KERBEROS: ", gokrblog.LstdFlags)
-		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
-			client.Logger(logger),
+	cacheKey := fmt.Sprintf("principal=%s|realm=%s|keytab=%s", c.kerberosPrincipal, principalRealm, c.kerberosKeytab)
+	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
+		if c.debugKrb5 {
+			logger := gokrblog.New(os.Stderr, "KERBEROS: ", gokrblog.LstdFlags)
+			log.Println("[KRB5] Debug logging enabled")
+			return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
+				client.Logger(logger),
+				client.DisablePAFXFAST(true),
+			), nil
+		}
+		return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
 			client.DisablePAFXFAST(true),
-		)
-		log.Println("[KRB5] Debug logging enabled")
-	} else {
-		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
-			client.DisablePAFXFAST(true),
-		)
+		), nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
+	ensureKrbRealm(krbClient.Config, joinedRealm, kdcJoined)
+	ensureKrbRealm(krbClient.Config, targetRealm, kdcTarget)
 
-	if err := krbClient.Login(); err != nil {
+	if c.debugKrb5 && !fromCache {
+		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", c.kerberosPrincipal, principalRealm, kdcJoined)
+	}
+	if err := krbClient.AffirmLogin(); err != nil {
 		return fmt.Errorf("kerberos login failed: %v", err)
 	}
+
+	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
+	if c.debugKrb5 {
+		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmTGT, kdcJoined)
+	}
+	if _, _, err := krbClient.GetServiceTicket(crossRealmTGT); err != nil {
+		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
+	}
+	log.Printf("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
 
 	spnCandidates := []string{}
 	if c.kerberosServiceSPN != "" {
@@ -1752,6 +1821,9 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	var lastErr error
 	for _, spn := range spnCandidates {
 		log.Printf("[GSSAPI] Attempting bind to %s", spn)
+		if c.debugKrb5 {
+			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdcTarget)
+		}
 		ticket, ekey, err := krbClient.GetServiceTicket(spn)
 		if err != nil {
 			lastErr = err

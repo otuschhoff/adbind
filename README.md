@@ -58,6 +58,7 @@ ldap:
 domain:
   dns_domain: example.com   # Required: AD DNS domain
   name: EXAMPLE             # Optional: NetBIOS name (auto-generated if not set)
+  enable_cldap: false        # Optional: enable CLDAP site detection (default: false)
 
 # LDAP configuration
 ldap:
@@ -98,6 +99,7 @@ protocol_version: 33
 - `socket_path` - Unix domain socket path (default: `/var/run/samba/winbindd/pipe`)
 - `ldap.use_tls` - Enable TLS/SSL for LDAP connection (default: false)
 - `protocol_version` - Winbind protocol version (32-33, default: 33)
+- `domain.enable_cldap` - Enable CLDAP site detection (default: false, uses subnet scan when disabled)
 
 ### Kerberos/GSSAPI Authentication
 

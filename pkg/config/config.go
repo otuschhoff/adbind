@@ -53,6 +53,7 @@ type DomainConfig struct {
 	TrustDomainRescanMins int    `yaml:"trust_domain_rescan_mins"` // Optional: rescan interval in minutes (default 60)
 	DCRescanMins          int    `yaml:"dc_rescan_mins"`           // Optional: DC DNS re-lookup interval in minutes (default 60)
 	SiteRescanMins        int    `yaml:"site_rescan_mins"`         // Optional: site refresh interval in minutes (default 720)
+	EnableCLDAP           bool   `yaml:"enable_cldap"`             // Optional: enable CLDAP site detection (default false)
 	NameAuto              bool   `yaml:"-"`
 }
 

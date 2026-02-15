@@ -799,40 +799,48 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 
 	clientSite := ""
 	method := "none"
-	if target.joined {
-		// Try to detect client site using CLDAP first, then fall back to LDAP
-		// Attempt to determine local IP address for better site detection
-		// by connecting to the AD server and checking the local address
-		var localAddr string
-		
-		// Get local address from hostname resolution or use empty string
-		// The CLDAP code will handle it appropriately
-		if hostname, err := os.Hostname(); err == nil {
-			// Try to resolve hostname to get local IP
-			if addrs, err := net.LookupHost(hostname); err == nil && len(addrs) > 0 {
-				localAddr = addrs[0]
-			}
-		}
-
-		method, clientSite, err = h.adClient.GetClientSiteWithFallback(localAddr)
-		if err != nil {
-			log.Printf("Failed to fetch client site name for %s (tried: %s): %v", target.domain, method, err)
-		} else if clientSite != "" {
-			log.Printf("Detected client site for %s via %s: %s", target.domain, method, clientSite)
-		}
-
-		if clientSite == "" {
-			if ip, err := getLocalIPv4(); err == nil {
-				if site, err := h.adClient.DetectClientSiteBySubnet(ip); err == nil {
-					clientSite = site
-					method = "SUBNET"
-					log.Printf("Detected client site for %s via subnet match (%s): %s", target.domain, ip.String(), clientSite)
-				} else {
-					log.Printf("Subnet site detection failed for %s (%s): %v", target.domain, ip.String(), err)
-				}
+	subnetDetect := func() {
+		if ip, err := getLocalIPv4(); err == nil {
+			if site, err := h.adClient.DetectClientSiteBySubnet(ip); err == nil {
+				clientSite = site
+				method = "SUBNET"
+				log.Printf("Detected client site for %s via subnet match (%s): %s", target.domain, ip.String(), clientSite)
 			} else {
-				log.Printf("Subnet site detection skipped for %s: %v", target.domain, err)
+				log.Printf("Subnet site detection failed for %s (%s): %v", target.domain, ip.String(), err)
 			}
+		} else {
+			log.Printf("Subnet site detection skipped for %s: %v", target.domain, err)
+		}
+	}
+	if target.joined {
+		if h.config.Domain.EnableCLDAP {
+			// Try to detect client site using CLDAP first, then fall back to LDAP
+			// Attempt to determine local IP address for better site detection
+			// by connecting to the AD server and checking the local address
+			var localAddr string
+
+			// Get local address from hostname resolution or use empty string
+			// The CLDAP code will handle it appropriately
+			if hostname, err := os.Hostname(); err == nil {
+				// Try to resolve hostname to get local IP
+				if addrs, err := net.LookupHost(hostname); err == nil && len(addrs) > 0 {
+					localAddr = addrs[0]
+				}
+			}
+
+			method, clientSite, err = h.adClient.GetClientSiteWithFallback(localAddr)
+			if err != nil {
+				log.Printf("Failed to fetch client site name for %s (tried: %s): %v", target.domain, method, err)
+			} else if clientSite != "" {
+				log.Printf("Detected client site for %s via %s: %s", target.domain, method, clientSite)
+			}
+
+			if clientSite == "" {
+				subnetDetect()
+			}
+		} else {
+			log.Printf("CLDAP site detection disabled; using subnet scan for %s", target.domain)
+			subnetDetect()
 		}
 	}
 

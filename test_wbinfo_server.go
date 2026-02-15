@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/server"
 )
@@ -18,7 +19,16 @@ func main() {
 	os.Remove(socketPath)
 
 	// Create a handler with nil AD client (for protocol testing only)
-	handler := handlers.NewHandler(nil, "TEST", "test.local", 33)
+	cfg := &config.Config{
+		ProtocolVersion: 33,
+		Domain: config.DomainConfig{
+			DNSDomain:             "test.local",
+			TrustDomainRescanMins: 60,
+			DCRescanMins:          60,
+			SiteRescanMins:        12 * 60,
+		},
+	}
+	handler := handlers.NewHandler(nil, "TEST", "test.local", 33, cfg)
 
 	// Create server
 	srv, err := server.NewServer(socketPath, handler)
