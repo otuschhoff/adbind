@@ -256,6 +256,19 @@ If something is unclear:
 
 ## Version History
 
+- **v1.2** (Feb 2026): Phase 2 Integration Complete
+  - PHASE_2_COMPLETE.md (foundation documentation)
+  - PHASE_2_INTEGRATION_COMPLETE.md (integration completion)
+  - ADClient now accepts injected Authenticator
+  - main.go initializes full Kerberos subsystem
+  - 25/25 tests passing (DNS + Kerberos)
+
+- **v1.1** (Feb 2026): Phase 1 & Phase 2 Foundation Complete
+  - Phase 1: DNS subsystem (15 tests, 42.1% coverage) ✓
+  - Phase 2: Kerberos foundation (10 tests, 34.1% coverage) ✓
+  - pkg/dns/ and pkg/krb5/ created and tested
+  - Ready for integration
+
 - **v1.0** (Feb 2026): Initial refactoring roadmap created
   - REFACTORING_SUMMARY.md
   - ARCHITECTURE_ASSESSMENT.md
@@ -266,8 +279,42 @@ If something is unclear:
 
 ---
 
-**Ready to start?** → Open [REFACTORING_SUMMARY.md](REFACTORING_SUMMARY.md)
+## Current Status (as of Feb 15, 2026)
 
-**Already implementing Phase 1?** → Open [PHASE_1_CHECKLIST.md](PHASE_1_CHECKLIST.md)
+### Completed ✓
+- **Phase 1**: DNS Subsystem Extraction & Integration
+  - pkg/dns/ (5 files, ~1,250 LOC)
+  - 4 interfaces, 2 implementations
+  - 15 unit tests (42.1% coverage)
+  - Integrated with ADClient via NewADClientWithResolver
+  - Documentation: [PHASE_1_DNS_EXTRACTION.md](PHASE_1_DNS_EXTRACTION.md)
 
-**Need technical details?** → Open [PHASE_1_DNS_EXTRACTION.md](PHASE_1_DNS_EXTRACTION.md)
+- **Phase 2 Foundation**: Kerberos Subsystem Creation
+  - pkg/krb5/ (6 files, ~900 LOC)
+  - 4 interfaces, 4 implementations
+  - 10 unit tests (34.1% coverage)
+  - Thread-safe caching, config management, SPN generation
+  - Documentation: [PHASE_2_COMPLETE.md](PHASE_2_COMPLETE.md)
+
+- **Phase 2 Integration**: Kerberos Authenticator Injection
+  - ADClient accepts injected Authenticator (optional)
+  - main.go initializes full Kerberos subsystem
+  - Debug flag propagation from CLI to all components
+  - Backward compatible (uses legacy bindGSSAPI if not injected)
+  - Documentation: [PHASE_2_INTEGRATION_COMPLETE.md](PHASE_2_INTEGRATION_COMPLETE.md)
+
+### Test Status: 25/25 Passing ✓
+- pkg/dns: 15/15 tests (0.156s)
+- pkg/krb5: 10/10 tests (0.009s)
+- Build: Success (no errors)
+
+### Next Steps
+- **Phase 3**: LDAP Subsystem Extraction (pending)
+- **Phase 4**: Handler Refactoring (pending)
+- **Phase 5**: Testing Infrastructure (pending)
+
+---
+
+**Ready to start Phase 3?** → See [REFACTORING_ROADMAP.md](REFACTORING_ROADMAP.md#phase-3-ldap-subsystem)
+
+**Want details on completed work?** → See [PHASE_2_INTEGRATION_COMPLETE.md](PHASE_2_INTEGRATION_COMPLETE.md)
