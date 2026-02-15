@@ -3,9 +3,9 @@ package testutil
 import (
 	"fmt"
 
+	goaldap "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	goaldap "github.com/go-ldap/ldap/v3"
 )
 
 // UserBuilder helps construct test users
@@ -60,27 +60,27 @@ func (u *UserBuilder) WithShell(shell string) *UserBuilder {
 
 func (u *UserBuilder) Build() *ldap.UserInfo {
 	return &ldap.UserInfo{
-		Username:     u.Username,
-		UID:          u.UID,
-		GID:          u.GID,
-		SID:          u.SID,
-		Gecos:        u.Gecos,
+		Username:      u.Username,
+		UID:           u.UID,
+		GID:           u.GID,
+		SID:           u.SID,
+		Gecos:         u.Gecos,
 		HomeDirectory: u.Home,
-		Shell:        u.Shell,
-		DN:           u.DN,
+		Shell:         u.Shell,
+		DN:            u.DN,
 	}
 }
 
 func (u *UserBuilder) BuildADClient() *ldapclient.UserInfo {
 	return &ldapclient.UserInfo{
-		Username:     u.Username,
-		UID:          u.UID,
-		GID:          u.GID,
-		SID:          u.SID,
-		Gecos:        u.Gecos,
+		Username:      u.Username,
+		UID:           u.UID,
+		GID:           u.GID,
+		SID:           u.SID,
+		Gecos:         u.Gecos,
 		HomeDirectory: u.Home,
-		Shell:        u.Shell,
-		DN:           u.DN,
+		Shell:         u.Shell,
+		DN:            u.DN,
 	}
 }
 
@@ -242,7 +242,7 @@ func NewFixtures() *FixtureData {
 // StandardTestUsers returns a set of standard test users
 func StandardTestUsers() map[string]*ldap.UserInfo {
 	users := make(map[string]*ldap.UserInfo)
-	
+
 	for i := 1; i <= 5; i++ {
 		username := fmt.Sprintf("user%d", i)
 		user := NewUserBuilder(username).
@@ -252,14 +252,14 @@ func StandardTestUsers() map[string]*ldap.UserInfo {
 			Build()
 		users[username] = user
 	}
-	
+
 	return users
 }
 
 // StandardTestGroups returns a set of standard test groups
 func StandardTestGroups() map[string]*ldap.GroupInfo {
 	groups := make(map[string]*ldap.GroupInfo)
-	
+
 	for i := 1; i <= 3; i++ {
 		groupname := fmt.Sprintf("group%d", i)
 		group := NewGroupBuilder(groupname).
@@ -268,6 +268,6 @@ func StandardTestGroups() map[string]*ldap.GroupInfo {
 			Build()
 		groups[groupname] = group
 	}
-	
+
 	return groups
 }

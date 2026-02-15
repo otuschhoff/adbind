@@ -27,10 +27,10 @@ func (e LDAPError) Error() string {
 
 // Standard test errors
 var (
-	ErrNotFound            = LDAPError{Code: 32, Msg: "object not found"}
-	ErrInvalidCredentials  = LDAPError{Code: 49, Msg: "invalid credentials"}
-	ErrUnavailable         = LDAPError{Code: 52, Msg: "service unavailable"}
-	ErrTimeLimitExceeded   = LDAPError{Code: 3, Msg: "time limit exceeded"}
+	ErrNotFound           = LDAPError{Code: 32, Msg: "object not found"}
+	ErrInvalidCredentials = LDAPError{Code: 49, Msg: "invalid credentials"}
+	ErrUnavailable        = LDAPError{Code: 52, Msg: "service unavailable"}
+	ErrTimeLimitExceeded  = LDAPError{Code: 3, Msg: "time limit exceeded"}
 )
 
 // TestError is a simple test error

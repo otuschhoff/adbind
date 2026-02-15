@@ -6,10 +6,10 @@ import (
 	"sync"
 	"time"
 
+	goaldap "github.com/go-ldap/ldap/v3"
+	gokrb5 "github.com/jcmturner/gokrb5/v8/client"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
-	gokrb5 "github.com/jcmturner/gokrb5/v8/client"
-	goaldap "github.com/go-ldap/ldap/v3"
 )
 
 // MockDNSResolver implements dns.Resolver for testing
@@ -228,13 +228,13 @@ func (m *MockLDAPGroupSearcher) SetGroup(groupname string, group *ldap.GroupInfo
 
 // MockLDAPSIDResolver implements ldap.SIDResolver for testing
 type MockLDAPSIDResolver struct {
-	SIDToNameMap  map[string]string
-	NameToSIDMap  map[string]string
-	UIDToSIDMap   map[uint32]string
-	GIDToSIDMap   map[uint32]string
-	SIDToUIDMap   map[string]uint32
-	SIDToGIDMap   map[string]uint32
-	mu            sync.RWMutex
+	SIDToNameMap map[string]string
+	NameToSIDMap map[string]string
+	UIDToSIDMap  map[uint32]string
+	GIDToSIDMap  map[uint32]string
+	SIDToUIDMap  map[string]uint32
+	SIDToGIDMap  map[string]uint32
+	mu           sync.RWMutex
 }
 
 func NewMockLDAPSIDResolver() *MockLDAPSIDResolver {
@@ -422,4 +422,95 @@ func (m *MockADClient) SetAuthShouldFail(fail bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.AuthShouldFail = fail
+}
+
+// MockLDAPClient implements ldap.Client for testing
+type MockLDAPClient struct {
+	UserSearcher  *MockLDAPUserSearcher
+	GroupSearcher *MockLDAPGroupSearcher
+	SIDResolver   *MockLDAPSIDResolver
+	mu            sync.RWMutex
+}
+
+func NewMockLDAPClient() *MockLDAPClient {
+	return &MockLDAPClient{
+		UserSearcher:  NewMockLDAPUserSearcher(),
+		GroupSearcher: NewMockLDAPGroupSearcher(),
+		SIDResolver:   NewMockLDAPSIDResolver(),
+	}
+}
+
+// GetUserByName delegates to UserSearcher
+func (m *MockLDAPClient) GetUserByName(ctx context.Context, username string) (*ldap.UserInfo, error) {
+	return m.UserSearcher.GetUserByName(ctx, username)
+}
+
+// GetUserByUID delegates to UserSearcher
+func (m *MockLDAPClient) GetUserByUID(ctx context.Context, uid uint32) (*ldap.UserInfo, error) {
+	return m.UserSearcher.GetUserByUID(ctx, uid)
+}
+
+// GetUserBySID delegates to UserSearcher
+func (m *MockLDAPClient) GetUserBySID(ctx context.Context, sid string) (*ldap.UserInfo, error) {
+	return m.UserSearcher.GetUserBySID(ctx, sid)
+}
+
+// Authenticate delegates to UserSearcher
+func (m *MockLDAPClient) Authenticate(ctx context.Context, username, password string) (*ldap.UserInfo, error) {
+	return m.UserSearcher.Authenticate(ctx, username, password)
+}
+
+// GetGroupByName delegates to GroupSearcher
+func (m *MockLDAPClient) GetGroupByName(ctx context.Context, groupname string) (*ldap.GroupInfo, error) {
+	return m.GroupSearcher.GetGroupByName(ctx, groupname)
+}
+
+// GetGroupByGID delegates to GroupSearcher
+func (m *MockLDAPClient) GetGroupByGID(ctx context.Context, gid uint32) (*ldap.GroupInfo, error) {
+	return m.GroupSearcher.GetGroupByGID(ctx, gid)
+}
+
+// GetUserGroups returns empty list (stub for now)
+func (m *MockLDAPClient) GetUserGroups(ctx context.Context, userDN string) ([]*ldap.GroupInfo, error) {
+	return []*ldap.GroupInfo{}, nil
+}
+
+// ListUsers returns empty list (stub for now)
+func (m *MockLDAPClient) ListUsers(ctx context.Context) ([]*ldap.UserInfo, error) {
+	return []*ldap.UserInfo{}, nil
+}
+
+// ListGroups returns empty list (stub for now)
+func (m *MockLDAPClient) ListGroups(ctx context.Context) ([]*ldap.GroupInfo, error) {
+	return []*ldap.GroupInfo{}, nil
+}
+
+// LookupSID delegates to SIDResolver
+func (m *MockLDAPClient) LookupSID(ctx context.Context, sid string) (string, error) {
+	return m.SIDResolver.LookupSID(ctx, sid)
+}
+
+// LookupName delegates to SIDResolver
+func (m *MockLDAPClient) LookupName(ctx context.Context, name string) (string, error) {
+	return m.SIDResolver.LookupName(ctx, name)
+}
+
+// SIDToUID delegates to SIDResolver
+func (m *MockLDAPClient) SIDToUID(ctx context.Context, sid string) (uint32, error) {
+	return m.SIDResolver.SIDToUID(ctx, sid)
+}
+
+// SIDToGID delegates to SIDResolver
+func (m *MockLDAPClient) SIDToGID(ctx context.Context, sid string) (uint32, error) {
+	return m.SIDResolver.SIDToGID(ctx, sid)
+}
+
+// UIDToSID delegates to SIDResolver
+func (m *MockLDAPClient) UIDToSID(ctx context.Context, uid uint32) (string, error) {
+	return m.SIDResolver.UIDToSID(ctx, uid)
+}
+
+// GIDToSID delegates to SIDResolver
+func (m *MockLDAPClient) GIDToSID(ctx context.Context, gid uint32) (string, error) {
+	return m.SIDResolver.GIDToSID(ctx, gid)
 }

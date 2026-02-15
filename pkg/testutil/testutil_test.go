@@ -143,7 +143,7 @@ func TestLDAPEntryBuilder(t *testing.T) {
 // TestMockDNSResolver verifies mock DNS resolver
 func TestMockDNSResolver(t *testing.T) {
 	resolver := NewMockDNSResolver()
-	
+
 	tests := []struct {
 		name    string
 		service string
@@ -193,9 +193,9 @@ func TestMockLDAPUserSearcher(t *testing.T) {
 	searcher.SetUser("alice", testUser)
 
 	tests := []struct {
-		name      string
-		fn        func() (*ldap.UserInfo, error)
-		wantUser  bool
+		name     string
+		fn       func() (*ldap.UserInfo, error)
+		wantUser bool
 	}{
 		{
 			name: "get user by name - found",
@@ -242,14 +242,14 @@ func TestMockADClient(t *testing.T) {
 
 	// Setup
 	testUser := &ldapclient.UserInfo{
-		Username: "alice",
-		UID:      1001,
-		GID:      1000,
-		SID:      "S-1-5-21-921433537-112512025-969971156-1001",
-		Gecos:    "Test User alice",
+		Username:      "alice",
+		UID:           1001,
+		GID:           1000,
+		SID:           "S-1-5-21-921433537-112512025-969971156-1001",
+		Gecos:         "Test User alice",
 		HomeDirectory: "/home/alice",
-		Shell:    "/bin/bash",
-		DN:       "cn=alice,ou=users,dc=example,dc=com",
+		Shell:         "/bin/bash",
+		DN:            "cn=alice,ou=users,dc=example,dc=com",
 	}
 	client.SetUser("alice", testUser)
 
