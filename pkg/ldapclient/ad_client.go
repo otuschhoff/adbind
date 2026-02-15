@@ -192,6 +192,20 @@ func EnsureKrbRealm(cfg *krbconfig.Config, realm, kdc string) {
 	})
 }
 
+func EnsureKrbTGSOptions(cfg *krbconfig.Config) {
+	if cfg == nil {
+		return
+	}
+	cfg.LibDefaults.Canonicalize = true
+	if cfg.LibDefaults.RenewLifetime == 0 {
+		if cfg.LibDefaults.TicketLifetime > 0 {
+			cfg.LibDefaults.RenewLifetime = cfg.LibDefaults.TicketLifetime
+		} else {
+			cfg.LibDefaults.RenewLifetime = 24 * time.Hour
+		}
+	}
+}
+
 // ADClient represents a connected LDAP client for Active Directory operations.
 type ADClient struct {
 	conn       *ldap.Conn
@@ -1700,6 +1714,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
 	EnsureKrbRealm(krbClient.Config, principalRealm, kdcAddr)
+	EnsureKrbTGSOptions(krbClient.Config)
 
 	if cfg.DebugKrb5 && !fromCache {
 		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.KerberosPrincipal, principalRealm, kdcAddr)
@@ -1894,6 +1909,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	}
 	EnsureKrbRealm(krbClient.Config, joinedRealm, kdcJoined)
 	EnsureKrbRealm(krbClient.Config, targetRealm, kdcTarget)
+	EnsureKrbTGSOptions(krbClient.Config)
 
 	if c.debugKrb5 && !fromCache {
 		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", c.kerberosPrincipal, principalRealm, kdcJoined)
