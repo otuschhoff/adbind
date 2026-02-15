@@ -24,6 +24,9 @@ import (
 	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/iana/flags"
 	"github.com/jcmturner/gokrb5/v8/keytab"
+
+	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 )
 
 var (
@@ -1425,12 +1428,11 @@ type SiteSubnet struct {
 // If Server is empty, attempts DNS SRV lookup for domain controllers.
 // Supports both simple bind (BindDN/BindPassword) and GSSAPI (Kerberos).
 func NewADClient(config Config) (*ADClient, error) {
-	SetPrimaryDNSDomain(config.DNSDomain)
-	SetDNSCacheNegativeTTL(config.NegativeDNSCacheTTL)
-	SetDNSFallbackWait(config.DNSFallbackWait)
-	// Enable DNS cache debugging early if requested
-	SetDNSCacheDebug(config.DebugDNSCache)
-	SetDNSLookupsDebug(config.DebugDNSLookups)
+	// Initialize DNS resolver from refactored pkg/dns
+	dnsResolver := initializeDNSResolver(config)
+	
+	// Initialize Kerberos authenticator from refactored pkg/krb5
+	kerberosAuth := initializeKerberosAuthenticator(config)
 
 	server := config.Server
 	pageSize := config.PageSize
@@ -1443,7 +1445,8 @@ func NewADClient(config Config) (*ADClient, error) {
 		if config.DNSDomain == "" {
 			return nil, fmt.Errorf("either server or dns_domain must be specified")
 		}
-		discoveredServer, err := discoverDC(config.DNSDomain, config.UseTLS)
+		// Use new DNS resolver for DC discovery
+		discoveredServer, err := discoverDCWithResolver(config.DNSDomain, config.UseTLS, dnsResolver)
 		if err != nil {
 			return nil, fmt.Errorf("failed to discover domain controller: %v", err)
 		}
@@ -1474,7 +1477,13 @@ func NewADClient(config Config) (*ADClient, error) {
 
 	// Authenticate: prefer GSSAPI if Kerberos config provided, otherwise simple bind
 	if config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
-		err = bindGSSAPI(conn, config, serverHost)
+		// Use new Kerberos authenticator if available
+		if kerberosAuth != nil {
+			err = bindGSSAPIWithAuthenticator(conn, config, serverHost, kerberosAuth, dnsResolver)
+		} else {
+			// Fallback to legacy bindGSSAPI
+			err = bindGSSAPI(conn, config, serverHost)
+		}
 		if err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("failed to bind with GSSAPI: %v", err)
@@ -1507,9 +1516,9 @@ func NewADClient(config Config) (*ADClient, error) {
 		debugGSSAPI:              config.DebugGSSAPI,
 		debugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 		debugLDAP:                config.DebugLDAP,
-		dnsResolver:              nil, // Will be injected by caller if available
-		kerberosAuth:             nil, // Will be injected by caller if available
-		ldapClient:               nil, // Will be injected by caller if available
+		dnsResolver:              dnsResolver,
+		kerberosAuth:             kerberosAuth,
+		ldapClient:               nil,
 	}, nil
 }
 
@@ -3273,4 +3282,152 @@ func extractHostFromURL(serverURL string) string {
 	// Split on colon to remove port
 	parts := strings.Split(url, ":")
 	return parts[0]
+}
+
+// initializeDNSResolver creates a new DNS resolver using the refactored pkg/dns package.
+// This replaces the legacy global DNS functions with a proper interface-based resolver.
+func initializeDNSResolver(config Config) dns.Resolver {
+	// Create DNS cache
+	srvCache := dns.NewMemoryCache(config.NegativeDNSCacheTTL)
+	hostCache := dns.NewMemoryHostCache(config.NegativeDNSCacheTTL)
+
+	// Create server tier manager
+	tierManager := dns.NewServerTierManager(config.DNSFallbackWait)
+	osServers := loadOSDNSServers()
+	tierManager.SetOSServers(osServers)
+
+	// Create resolver
+	dnsConfig := &dns.Config{
+		NegativeTTL:    config.NegativeDNSCacheTTL,
+		FallbackWaitMs: int(config.DNSFallbackWait.Milliseconds()),
+		DebugCache:     config.DebugDNSCache,
+		DebugLookups:   config.DebugDNSLookups,
+		PrimaryDomain:  config.DNSDomain,
+	}
+
+	resolver := dns.NewResolver(srvCache, hostCache, tierManager, dnsConfig)
+	return resolver
+}
+
+// initializeKerberosAuthenticator creates a new Kerberos authenticator using the refactored pkg/krb5 package.
+// This replaces the legacy bindGSSAPI function with a proper interface-based authenticator.
+func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
+	// Create client cache
+	clientCache := krb5.NewMemoryClientCache()
+	clientCache.SetDebug(config.DebugKrb5)
+
+	// Create config builder
+	configBuilder := krb5.NewConfigBuilder()
+	configBuilder.SetDebug(config.DebugKrb5)
+
+	// Create ticket cache
+	ticketCache := krb5.NewTicketCache()
+
+	// Create authenticator
+	authenticator := krb5.NewAuthenticator(clientCache, configBuilder, ticketCache)
+	authenticator.SetDebug(config.DebugKrb5, config.DebugGSSAPI, config.DebugGSSAPISPNCandidates)
+
+	return authenticator
+}
+
+// discoverDCWithResolver performs DC discovery using the refactored DNS resolver.
+// This is a bridge function that adapts the new interface to the legacy function signature.
+func discoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver) (string, error) {
+	if resolver == nil {
+		// Fallback to legacy discovery
+		return discoverDC(dnsDomain, useTLS)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Determine service name based on TLS preference
+	service := "_ldap._tcp." + dnsDomain
+	if useTLS {
+		service = "_ldaps._tcp." + dnsDomain
+	}
+
+	// Perform SRV lookup
+	_, addrs, err := resolver.LookupSRV(ctx, service)
+	if err != nil {
+		// Fallback to legacy discovery on error
+		return discoverDC(dnsDomain, useTLS)
+	}
+
+	if len(addrs) == 0 {
+		return "", fmt.Errorf("no SRV records found for %s", service)
+	}
+
+	// Use the first DC
+	dc := addrs[0].Target
+	dc = strings.TrimSuffix(dc, ".")
+
+	return dc, nil
+}
+
+// bindGSSAPIWithAuthenticator performs GSSAPI bind using the refactored Kerberos authenticator.
+// This is a bridge function that adapts the new interface to the legacy LDAP connection.
+func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator, resolver dns.Resolver) error {
+	if authenticator == nil {
+		// Fallback to legacy bindGSSAPI
+		return bindGSSAPI(conn, config, serverHost)
+	}
+
+	// Set debug flags on authenticator
+	authenticator.SetDebug(config.DebugKrb5, config.DebugGSSAPI, config.DebugGSSAPISPNCandidates)
+
+	// Discover KDC if needed
+	var kdcAddr string
+	if config.DNSDomain != "" {
+		kdc, err := discoverKDCWithResolver(config.DNSDomain, resolver)
+		if err == nil {
+			kdcAddr = kdc
+		} else {
+			log.Printf("[KRB5] KDC discovery failed: %v, will use default", err)
+		}
+	}
+
+	// Attempt authentication - use config type from krb5 package
+	authConfig := krb5.Config{
+		Keytab:                  config.KerberosKeytab,
+		Principal:               config.KerberosPrincipal,
+		ServiceSPN:              config.KerberosServiceSPN,
+		DNSDomain:               config.DNSDomain,
+		DebugKrb5:               config.DebugKrb5,
+		DebugGSSAPI:             config.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
+	}
+
+	err := authenticator.AuthenticateToServer(conn, authConfig, serverHost, kdcAddr)
+
+	return err
+}
+
+// discoverKDCWithResolver performs KDC discovery using the refactored DNS resolver.
+func discoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
+	if resolver == nil {
+		// Fallback to legacy discovery
+		return discoverKDC(dnsDomain)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	// Look up Kerberos KDC via SRV records
+	service := "_kerberos._tcp." + dnsDomain
+	_, addrs, err := resolver.LookupSRV(ctx, service)
+	if err != nil {
+		// Fallback to legacy discovery on error
+		return discoverKDC(dnsDomain)
+	}
+
+	if len(addrs) == 0 {
+		return "", fmt.Errorf("no Kerberos SRV records found for %s", service)
+	}
+
+	// Use the first KDC
+	kdc := addrs[0].Target
+	kdc = strings.TrimSuffix(kdc, ".")
+
+	return kdc, nil
 }
