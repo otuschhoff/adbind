@@ -28,6 +28,14 @@ type ADClient struct {
 	dnsDomain  string
 	serverHost string // Track server hostname for Kerberos SPN
 	pageSize   int
+	useTLS     bool
+
+	kerberosKeytab     string
+	kerberosPrincipal  string
+	kerberosServiceSPN string
+	debugKrb5          bool
+	debugGSSAPI        bool
+	debugLDAP          bool
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -161,6 +169,13 @@ func NewADClient(config Config) (*ADClient, error) {
 		dnsDomain:  config.DNSDomain,
 		serverHost: serverHost,
 		pageSize:   pageSize,
+		useTLS:     config.UseTLS,
+		kerberosKeytab:     config.KerberosKeytab,
+		kerberosPrincipal:  config.KerberosPrincipal,
+		kerberosServiceSPN: config.KerberosServiceSPN,
+		debugKrb5:          config.DebugKrb5,
+		debugGSSAPI:        config.DebugGSSAPI,
+		debugLDAP:          config.DebugLDAP,
 	}, nil
 }
 
@@ -598,6 +613,53 @@ func (c *ADClient) GetDomainGUID(dnsDomain string) (string, error) {
 	}
 
 	return guid, nil
+}
+
+// GetTrustedDomainGUID connects to a trusted domain via DNS SRV discovery and fetches its domain GUID.
+func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
+	if dnsDomain == "" {
+		return "", fmt.Errorf("trusted domain DNS name is empty")
+	}
+	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" {
+		return "", fmt.Errorf("kerberos credentials are required for trusted domain lookup")
+	}
+	if c.dnsDomain == "" {
+		return "", fmt.Errorf("joined domain DNS name is empty")
+	}
+
+	server, err := discoverDC(dnsDomain, c.useTLS)
+	if err != nil {
+		return "", fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
+	}
+	serverHost := extractHostFromURL(server)
+
+	var conn *ldap.Conn
+	if c.debugLDAP {
+		conn, err = dialLDAPWithCapture(server, c.useTLS)
+	} else if c.useTLS {
+		conn, err = ldap.DialURL("ldaps://" + strings.TrimPrefix(server, "ldap://"))
+	} else {
+		conn, err = ldap.DialURL(server)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to connect to trusted LDAP %s: %v", server, err)
+	}
+	defer conn.Close()
+
+	if err := c.bindGSSAPITrusted(conn, serverHost, dnsDomain); err != nil {
+		return "", fmt.Errorf("failed to bind to trusted LDAP %s: %v", server, err)
+	}
+
+	client := &ADClient{
+		conn:       conn,
+		baseDN:     domainToBaseDN(dnsDomain),
+		domain:     "",
+		dnsDomain:  dnsDomain,
+		serverHost: serverHost,
+		pageSize:   c.pageSize,
+	}
+
+	return client.GetDomainGUID(dnsDomain)
 }
 
 // GetForestName retrieves the forest root DNS name via rootDSE.
@@ -1468,6 +1530,12 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		return fmt.Errorf("kerberos login failed: %v", err)
 	}
 
+	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
+	if _, _, err := krbClient.GetServiceTicket(crossRealmTGT); err != nil {
+		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
+	}
+	log.Printf("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
+
 	// Build LDAP service principal name (allow override when using aliases)
 	spnCandidates := []string{}
 	if cfg.KerberosServiceSPN != "" {
@@ -1540,6 +1608,169 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		}, []int{flags.APOptionMutualRequired})
 		if lastErr == nil {
 			log.Printf("Successfully authenticated to AD LDAP with GSSAPI (%s)", spn)
+			return nil
+		}
+		break
+	}
+	if lastErr != nil {
+		return fmt.Errorf("GSSAPI bind failed: %v", lastErr)
+	}
+
+	return fmt.Errorf("GSSAPI bind failed: unknown error")
+}
+
+func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain string) error {
+	joinedDomain := c.dnsDomain
+	joinedRealm := strings.ToUpper(joinedDomain)
+	principalRealm := ""
+	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
+		principalRealm = c.kerberosPrincipal[idx+1:]
+	}
+	if principalRealm != "" {
+		joinedRealm = principalRealm
+	}
+
+	targetRealm := strings.ToUpper(targetDomain)
+	kdcJoined, err := discoverKDC(joinedDomain)
+	if err != nil {
+		return fmt.Errorf("failed to discover KDC for %s: %v", joinedDomain, err)
+	}
+	kdcTarget, err := discoverKDC(targetDomain)
+	if err != nil {
+		return fmt.Errorf("failed to discover KDC for %s: %v", targetDomain, err)
+	}
+	log.Printf("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
+	log.Printf("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
+
+	krb5confContent := fmt.Sprintf(`[libdefaults]
+    dns_lookup_kdc = false
+    default_realm = %s
+
+[realms]
+    %s = {
+        kdc = %s
+    }
+    %s = {
+        kdc = %s
+    }
+
+[domain_realm]
+    .%s = %s
+    %s = %s
+    .%s = %s
+    %s = %s
+`, joinedRealm, joinedRealm, kdcJoined, targetRealm, kdcTarget,
+		strings.ToLower(joinedDomain), joinedRealm, strings.ToLower(joinedDomain), joinedRealm,
+		strings.ToLower(targetDomain), targetRealm, strings.ToLower(targetDomain), targetRealm)
+
+	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
+	if err != nil {
+		return fmt.Errorf("failed to create temp krb5.conf: %v", err)
+	}
+	defer os.Remove(tmpfile.Name())
+	defer tmpfile.Close()
+
+	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
+		return fmt.Errorf("failed to write krb5.conf: %v", err)
+	}
+	tmpfile.Close()
+
+	username := c.kerberosPrincipal
+	principalRealm = ""
+	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
+		username = c.kerberosPrincipal[:idx]
+		principalRealm = c.kerberosPrincipal[idx+1:]
+	}
+	if principalRealm == "" {
+		principalRealm = joinedRealm
+	}
+
+	kt, err := keytab.Load(c.kerberosKeytab)
+	if err != nil {
+		return fmt.Errorf("failed to load keytab: %v", err)
+	}
+
+	krb5conf, err := krbconfig.Load(tmpfile.Name())
+	if err != nil {
+		return fmt.Errorf("failed to load krb5.conf: %v", err)
+	}
+
+	var krbClient *client.Client
+	if c.debugKrb5 {
+		logger := gokrblog.New(os.Stderr, "KERBEROS: ", gokrblog.LstdFlags)
+		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
+			client.Logger(logger),
+			client.DisablePAFXFAST(true),
+		)
+		log.Println("[KRB5] Debug logging enabled")
+	} else {
+		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
+			client.DisablePAFXFAST(true),
+		)
+	}
+
+	if err := krbClient.Login(); err != nil {
+		return fmt.Errorf("kerberos login failed: %v", err)
+	}
+
+	spnCandidates := []string{}
+	if c.kerberosServiceSPN != "" {
+		spn := c.kerberosServiceSPN
+		if !strings.Contains(spn, "@") {
+			spn = fmt.Sprintf("%s@%s", spn, targetRealm)
+		}
+		spnCandidates = append(spnCandidates, spn)
+	} else {
+		shortHost := strings.Split(serverHost, ".")[0]
+		base := []string{
+			fmt.Sprintf("ldap/%s", serverHost),
+			fmt.Sprintf("ldap/%s", shortHost),
+			fmt.Sprintf("host/%s", serverHost),
+			fmt.Sprintf("host/%s", shortHost),
+		}
+		if c.domain != "" {
+			base = append(base,
+				fmt.Sprintf("ldap/%s/%s", serverHost, c.domain),
+				fmt.Sprintf("ldap/%s/%s", shortHost, c.domain),
+				fmt.Sprintf("host/%s/%s", serverHost, c.domain),
+				fmt.Sprintf("host/%s/%s", shortHost, c.domain),
+			)
+		}
+		for _, candidate := range base {
+			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", candidate, targetRealm))
+		}
+	}
+
+	log.Printf("[GSSAPI] Target LDAP server: %s", serverHost)
+	log.Printf("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
+
+	if c.debugLDAP {
+		conn.Debug = true
+		log.Println("[LDAP] Packet logging enabled")
+	}
+
+	var lastErr error
+	for _, spn := range spnCandidates {
+		log.Printf("[GSSAPI] Attempting bind to %s", spn)
+		ticket, ekey, err := krbClient.GetServiceTicket(spn)
+		if err != nil {
+			lastErr = err
+			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
+				break
+			}
+			log.Printf("[GSSAPI] SPN not found in KDC database: %s", spn)
+			continue
+		}
+		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, c.debugGSSAPI)
+		if c.debugGSSAPI || c.debugKrb5 {
+			log.Printf("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
+		}
+		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
+			ServicePrincipalName: spn,
+			AuthZID:              "",
+		}, []int{flags.APOptionMutualRequired})
+		if lastErr == nil {
+			log.Printf("Successfully authenticated to trusted LDAP with GSSAPI (%s)", spn)
 			return nil
 		}
 		break

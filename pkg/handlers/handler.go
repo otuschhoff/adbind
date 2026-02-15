@@ -736,7 +736,13 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	snapshot := h.getDomainInfoSnapshot(key)
 
 	if !snapshot.GUIDFetched {
-		guid, err := h.adClient.GetDomainGUID(target.domain)
+		var guid string
+		var err error
+		if target.joined {
+			guid, err = h.adClient.GetDomainGUID(target.domain)
+		} else {
+			guid, err = h.adClient.GetTrustedDomainGUID(target.domain)
+		}
 		if err != nil {
 			log.Printf("Failed to fetch domain GUID for %s: %v", target.domain, err)
 		} else {
