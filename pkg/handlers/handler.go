@@ -25,7 +25,7 @@ import (
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
 	adClient            *ldapclient.ADClient
-	ldapClient          ldap.Client                    // Injected LDAP client (can be nil for backward compatibility)
+	ldapClient          ldap.Client // Injected LDAP client (can be nil for backward compatibility)
 	domain              string
 	dnsDomain           string
 	protocolVersion     int

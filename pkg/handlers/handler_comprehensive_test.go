@@ -13,9 +13,9 @@ func TestHandlerRequestTable(t *testing.T) {
 	handler := newTestHandler("EXAMPLE", "example.com")
 
 	tests := []struct {
-		name          string
-		cmd           uint32
-		wantResult    uint32
+		name       string
+		cmd        uint32
+		wantResult uint32
 	}{
 		{
 			name:       "PING request",
@@ -342,14 +342,14 @@ func TestHandlerResponseBuffer(t *testing.T) {
 	}
 
 	// Verify response has data
-		if resp.Result != protocol.WINBINDD_OK {
-			t.Errorf("response result = %d, want WINBINDD_OK", resp.Result)
-		}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Errorf("response result = %d, want WINBINDD_OK", resp.Result)
+	}
 
-		// Check that response data is present and valid
-		if len(resp.Data) < 4 {
-			t.Error("response data too short for version information")
-		}
+	// Check that response data is present and valid
+	if len(resp.Data) < 4 {
+		t.Error("response data too short for version information")
+	}
 }
 
 // TestHandlerConsistency tests handler consistency across multiple calls
