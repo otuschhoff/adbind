@@ -79,14 +79,14 @@ var (
 	debugDNSLookups  bool // Global flag for DNS lookup debugging
 	negativeCacheTTL = time.Hour
 
-	dnsServerMu        sync.RWMutex
-	defaultDNSServers  []string
-	domainDNSServers   = make(map[string][]string)
-	siteDNSServers     = make(map[string][]string)
-	domainSiteName     = make(map[string]string)
-	primaryDNSDomain   string
-	dnsLookupTimeout   = 2 * time.Second
-	dnsFallbackWait    = 20 * time.Millisecond
+	dnsServerMu       sync.RWMutex
+	defaultDNSServers []string
+	domainDNSServers  = make(map[string][]string)
+	siteDNSServers    = make(map[string][]string)
+	domainSiteName    = make(map[string]string)
+	primaryDNSDomain  string
+	dnsLookupTimeout  = 2 * time.Second
+	dnsFallbackWait   = 20 * time.Millisecond
 )
 
 func init() {
@@ -387,9 +387,9 @@ func lookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
 	defer cancel()
 	results := make(chan struct {
-		cname string
-		addrs []*net.SRV
-		err   error
+		cname  string
+		addrs  []*net.SRV
+		err    error
 		server string
 	}, len(servers))
 	if debugDNSLookups {
@@ -401,9 +401,9 @@ func lookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 			resolver := resolverForServer(server)
 			cname, addrs, err := resolver.LookupSRV(ctx, "", "", service)
 			results <- struct {
-				cname string
-				addrs []*net.SRV
-				err   error
+				cname  string
+				addrs  []*net.SRV
+				err    error
 				server string
 			}{cname: cname, addrs: addrs, err: err, server: server}
 		}()
@@ -450,8 +450,8 @@ func lookupHostWithServers(hostname string, servers []string) ([]string, error) 
 	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
 	defer cancel()
 	results := make(chan struct {
-		addrs []string
-		err   error
+		addrs  []string
+		err    error
 		server string
 	}, len(servers))
 	if debugDNSLookups {
@@ -463,8 +463,8 @@ func lookupHostWithServers(hostname string, servers []string) ([]string, error) 
 			resolver := resolverForServer(server)
 			addrs, err := resolver.LookupHost(ctx, hostname)
 			results <- struct {
-				addrs []string
-				err   error
+				addrs  []string
+				err    error
 				server string
 			}{addrs: addrs, err: err, server: server}
 		}()
@@ -511,8 +511,8 @@ func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
 	defer cancel()
 	results := make(chan struct {
-		names []string
-		err   error
+		names  []string
+		err    error
 		server string
 	}, len(servers))
 	if debugDNSLookups {
@@ -524,8 +524,8 @@ func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 			resolver := resolverForServer(server)
 			names, err := resolver.LookupAddr(ctx, ipAddr)
 			results <- struct {
-				names []string
-				err   error
+				names  []string
+				err    error
 				server string
 			}{names: names, err: err, server: server}
 		}()

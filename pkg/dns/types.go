@@ -108,9 +108,9 @@ type Config struct {
 
 // cacheEntry represents a single DNS cache entry.
 type cacheEntry struct {
-	records   []*net.SRV
-	expiry    time.Time
-	negative  bool // true if this is a negative cache entry (lookup failed)
+	records  []*net.SRV
+	expiry   time.Time
+	negative bool // true if this is a negative cache entry (lookup failed)
 }
 
 // hostCacheEntry represents a cached A/AAAA record entry.

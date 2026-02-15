@@ -10,17 +10,17 @@ import (
 
 // memoryCache implements Cache interface with in-memory storage.
 type memoryCache struct {
-	mu  sync.RWMutex
-	data map[string]*cacheEntry
-	ttl time.Duration
+	mu    sync.RWMutex
+	data  map[string]*cacheEntry
+	ttl   time.Duration
 	debug bool
 }
 
 // memoryHostCache implements HostCache interface with in-memory storage.
 type memoryHostCache struct {
-	mu  sync.RWMutex
-	data map[string]*hostCacheEntry
-	ttl time.Duration
+	mu    sync.RWMutex
+	data  map[string]*hostCacheEntry
+	ttl   time.Duration
 	debug bool
 }
 
@@ -94,8 +94,8 @@ func (c *memoryCache) Set(key string, records []*net.SRV, ttl time.Duration) {
 	defer c.mu.Unlock()
 
 	c.data[key] = &cacheEntry{
-		records: records,
-		expiry:  time.Now().Add(ttl),
+		records:  records,
+		expiry:   time.Now().Add(ttl),
 		negative: false,
 	}
 	if c.debug {
@@ -109,8 +109,8 @@ func (c *memoryCache) SetNegative(key string, ttl time.Duration) {
 	defer c.mu.Unlock()
 
 	c.data[key] = &cacheEntry{
-		records: nil,
-		expiry:  time.Now().Add(ttl),
+		records:  nil,
+		expiry:   time.Now().Add(ttl),
 		negative: true,
 	}
 	if c.debug {
@@ -173,7 +173,7 @@ func (c *memoryHostCache) Set(hostname string, addresses []string, ttl time.Dura
 	c.data[hostname] = &hostCacheEntry{
 		addresses: addresses,
 		expiry:    time.Now().Add(ttl),
-		negative: false,
+		negative:  false,
 	}
 	if c.debug {
 		log.Printf("[DNS-CACHE] Cached %d addresses for %s (TTL: %v)", len(addresses), hostname, formatDuration(ttl))
@@ -188,7 +188,7 @@ func (c *memoryHostCache) SetNegative(hostname string, ttl time.Duration) {
 	c.data[hostname] = &hostCacheEntry{
 		addresses: nil,
 		expiry:    time.Now().Add(ttl),
-		negative: true,
+		negative:  true,
 	}
 	if c.debug {
 		log.Printf("[DNS-CACHE] Cached negative host result for %s (TTL: %v)", hostname, formatDuration(ttl))

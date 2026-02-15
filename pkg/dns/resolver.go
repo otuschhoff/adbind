@@ -42,9 +42,9 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 	if records, isNegative, isExpired := r.cache.Get(cacheKey); !isExpired {
 		if isNegative {
 			return "", nil, &net.DNSError{
-				Err:       "no such host",
+				Err:        "no such host",
 				IsNotFound: true,
-				Name:      service,
+				Name:       service,
 			}
 		}
 		if records != nil {
