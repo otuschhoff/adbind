@@ -5,9 +5,10 @@ go 1.24.0
 toolchain go1.24.4
 
 require (
+	github.com/coreos/go-systemd/v22 v22.5.0
+	github.com/fatih/color v1.16.0
 	github.com/go-asn1-ber/asn1-ber v1.5.8-0.20250403174932-29230038a667
 	github.com/go-ldap/ldap/v3 v3.4.6
-	github.com/fatih/color v1.16.0
 	github.com/jcmturner/gokrb5/v8 v8.4.4
 	github.com/spf13/cobra v1.8.1
 	gopkg.in/yaml.v3 v3.0.1

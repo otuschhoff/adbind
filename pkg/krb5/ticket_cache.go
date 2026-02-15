@@ -2,7 +2,7 @@ package krb5
 
 import (
 	"encoding/json"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"strings"
 	"time"
 
@@ -34,7 +34,7 @@ func (tc *ticketCacheImpl) GetTicketExpiry(krbClient *client.Client, spn string)
 	var entries []TicketInfo
 	if err := json.Unmarshal([]byte(jsonStr), &entries); err != nil {
 		if tc.debug {
-			log.Printf("[TICKET-CACHE] Failed to parse cache JSON: %v", err)
+			logging.Infof("[TICKET-CACHE] Failed to parse cache JSON: %v", err)
 		}
 		return time.Time{}, false
 	}
@@ -42,14 +42,14 @@ func (tc *ticketCacheImpl) GetTicketExpiry(krbClient *client.Client, spn string)
 	for _, entry := range entries {
 		if strings.EqualFold(entry.SPN, spn) {
 			if tc.debug {
-				log.Printf("[TICKET-CACHE] Found expiry for %s: %v", spn, entry.EndTime)
+				logging.Infof("[TICKET-CACHE] Found expiry for %s: %v", spn, entry.EndTime)
 			}
 			return entry.EndTime, true
 		}
 	}
 
 	if tc.debug {
-		log.Printf("[TICKET-CACHE] No expiry found for SPN: %s", spn)
+		logging.Infof("[TICKET-CACHE] No expiry found for SPN: %s", spn)
 	}
 	return time.Time{}, false
 }
@@ -77,7 +77,7 @@ func (tc *ticketCacheImpl) GetTGTExpiry(krbClient *client.Client, realm string) 
 	// For Phase 2, return no TGT as gokrb5's credentials interface varies
 	// This will be fully implemented in Phase 2 integration
 	if tc.debug {
-		log.Printf("[TICKET-CACHE] TGT lookup for realm: %s (not yet implemented)", realm)
+		logging.Infof("[TICKET-CACHE] TGT lookup for realm: %s (not yet implemented)", realm)
 	}
 	return time.Time{}, false
 }
@@ -95,6 +95,6 @@ func (tc *ticketCacheImpl) FormatExpiry(expiry time.Time) string {
 func (tc *ticketCacheImpl) SetDebug(enabled bool) {
 	tc.debug = enabled
 	if enabled {
-		log.Println("[TICKET-CACHE] Debug logging enabled")
+		logging.Info("[TICKET-CACHE] Debug logging enabled")
 	}
 }

@@ -34,6 +34,7 @@ type Handler struct {
 	trustDomainScanMu   sync.Mutex                     // Serializes trust domain scans
 	trustDomainScanCond *sync.Cond                     // Coordinates concurrent trust domain scans
 	trustDomainScanning bool                           // Indicates a scan is in progress
+	backgroundOnce      sync.Once                      // Ensures background scanners start once
 	dcCacheMu           sync.RWMutex                   // Protects dcCache
 	dcCache             map[string][]dcInfo            // Cached DCs keyed by DNS domain
 	dcCacheLastScan     time.Time                      // Time of last DC cache refresh
@@ -49,13 +50,13 @@ type dcInfo struct {
 }
 
 type domainInfo struct {
-	GUID          string        // Domain GUID
-	GUIDFetched   bool          // Whether GUID has been fetched
-	Forest        string        // Forest name
-	ForestFetched bool          // Whether forest name has been fetched
-	Sites         []string      // List of AD sites
-	ClientSite    string        // Client's AD site
-	SitesLastScan time.Time     // When sites were last scanned
+	GUID          string    // Domain GUID
+	GUIDFetched   bool      // Whether GUID has been fetched
+	Forest        string    // Forest name
+	ForestFetched bool      // Whether forest name has been fetched
+	Sites         []string  // List of AD sites
+	ClientSite    string    // Client's AD site
+	SitesLastScan time.Time // When sites were last scanned
 }
 
 // Helper methods for ADClient calls (with fallback to ldapClient)
@@ -199,4 +200,13 @@ func NewHandlerWithLDAP(adClient *ldapclient.ADClient, ldapClient ldap.Client, d
 	h := NewHandler(adClient, domain, dnsDomain, protocolVersion, cfg)
 	h.ldapClient = ldapClient
 	return h
+}
+
+// StartBackgroundScanners launches periodic background refresh loops.
+func (h *Handler) StartBackgroundScanners() {
+	h.backgroundOnce.Do(func() {
+		go h.backgroundTrustDomainScanner()
+		go h.backgroundDCLookupScanner()
+		go h.backgroundDomainInfoScanner()
+	})
 }

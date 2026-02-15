@@ -2,7 +2,7 @@ package krb5
 
 import (
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"strings"
 	"time"
 
@@ -23,7 +23,7 @@ func NewConfigBuilder() ConfigBuilder {
 func (cb *configBuilder) NewConfig() *krbconfig.Config {
 	cfg := krbconfig.New()
 	if cb.debug {
-		log.Println("[KRB5-CONFIG] Created new Kerberos config")
+		logging.Info("[KRB5-CONFIG] Created new Kerberos config")
 	}
 	return cfg
 }
@@ -44,7 +44,7 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 			for _, existing := range cfg.Realms[i].KDC {
 				if existing == kdc {
 					if cb.debug {
-						log.Printf("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
+						logging.Infof("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
 					}
 					return
 				}
@@ -52,7 +52,7 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 			// Add KDC to existing realm
 			cfg.Realms[i].KDC = append(cfg.Realms[i].KDC, kdc)
 			if cb.debug {
-				log.Printf("[KRB5-CONFIG] Added KDC %s to realm %s", kdc, upperRealm)
+				logging.Infof("[KRB5-CONFIG] Added KDC %s to realm %s", kdc, upperRealm)
 			}
 			return
 		}
@@ -65,7 +65,7 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 	})
 
 	if cb.debug {
-		log.Printf("[KRB5-CONFIG] Created new realm %s with KDC %s", upperRealm, kdc)
+		logging.Infof("[KRB5-CONFIG] Created new realm %s with KDC %s", upperRealm, kdc)
 	}
 }
 
@@ -80,7 +80,7 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	if !cfg.LibDefaults.Canonicalize {
 		cfg.LibDefaults.Canonicalize = true
 		if cb.debug {
-			log.Println("[KRB5-CONFIG] Enabled canonicalization")
+			logging.Info("[KRB5-CONFIG] Enabled canonicalization")
 		}
 	}
 
@@ -93,7 +93,7 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 			cfg.LibDefaults.RenewLifetime = 24 * time.Hour
 		}
 		if cb.debug {
-			log.Printf("[KRB5-CONFIG] Set renewal lifetime to %v", cfg.LibDefaults.RenewLifetime)
+			logging.Infof("[KRB5-CONFIG] Set renewal lifetime to %v", cfg.LibDefaults.RenewLifetime)
 		}
 	}
 
@@ -101,7 +101,7 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	if cfg.LibDefaults.DNSLookupKDC {
 		cfg.LibDefaults.DNSLookupKDC = false
 		if cb.debug {
-			log.Println("[KRB5-CONFIG] Disabled DNS KDC lookup (using explicit KDC)")
+			logging.Info("[KRB5-CONFIG] Disabled DNS KDC lookup (using explicit KDC)")
 		}
 	}
 }
@@ -113,7 +113,7 @@ func (cb *configBuilder) MakeCacheKey(principal, keytab string, cfg *krbconfig.C
 	if cfg == nil || len(cfg.Realms) == 0 {
 		key := fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
 		if cb.debug {
-			log.Printf("[KRB5-CONFIG] Generated cache key (no realms): %s", key)
+			logging.Infof("[KRB5-CONFIG] Generated cache key (no realms): %s", key)
 		}
 		return key
 	}
@@ -126,7 +126,7 @@ func (cb *configBuilder) MakeCacheKey(principal, keytab string, cfg *krbconfig.C
 
 	key := fmt.Sprintf("principal=%s|keytab=%s|realms=%s", principal, keytab, strings.Join(realms, ","))
 	if cb.debug {
-		log.Printf("[KRB5-CONFIG] Generated cache key (with realms): %s", key)
+		logging.Infof("[KRB5-CONFIG] Generated cache key (with realms): %s", key)
 	}
 	return key
 }
@@ -134,7 +134,4 @@ func (cb *configBuilder) MakeCacheKey(principal, keytab string, cfg *krbconfig.C
 // SetDebug enables/disables debug logging for config operations.
 func (cb *configBuilder) SetDebug(enabled bool) {
 	cb.debug = enabled
-	if enabled {
-		log.Println("[KRB5-CONFIG] Debug logging enabled")
-	}
 }

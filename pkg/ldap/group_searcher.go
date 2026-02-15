@@ -2,7 +2,7 @@ package ldap
 
 import (
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/go-ldap/ldap/v3"
 )
@@ -25,7 +25,7 @@ func NewGroupSearcher(conn ConnProvider, searcher Searcher) GroupSearcher {
 // GetGroupByName finds a group by sAMAccountName.
 func (g *groupSearcher) GetGroupByName(groupname string) (*GroupInfo, error) {
 	if g.debug {
-		log.Printf("[LDAP-GROUP] Getting group by name: %s", groupname)
+		logging.Infof("[LDAP-GROUP] Getting group by name: %s", groupname)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -51,7 +51,7 @@ func (g *groupSearcher) GetGroupByName(groupname string) (*GroupInfo, error) {
 // GetGroupByGID finds a group by gidNumber.
 func (g *groupSearcher) GetGroupByGID(gid uint32) (*GroupInfo, error) {
 	if g.debug {
-		log.Printf("[LDAP-GROUP] Getting group by GID: %d", gid)
+		logging.Infof("[LDAP-GROUP] Getting group by GID: %d", gid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -77,7 +77,7 @@ func (g *groupSearcher) GetGroupByGID(gid uint32) (*GroupInfo, error) {
 // ListGroups retrieves all groups from the domain.
 func (g *groupSearcher) ListGroups() ([]*GroupInfo, error) {
 	if g.debug {
-		log.Printf("[LDAP-GROUP] Listing all groups")
+		logging.Infof("[LDAP-GROUP] Listing all groups")
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -102,7 +102,7 @@ func (g *groupSearcher) ListGroups() ([]*GroupInfo, error) {
 	}
 
 	if g.debug {
-		log.Printf("[LDAP-GROUP] Listed %d groups", len(groups))
+		logging.Infof("[LDAP-GROUP] Listed %d groups", len(groups))
 	}
 
 	return groups, nil
@@ -111,7 +111,7 @@ func (g *groupSearcher) ListGroups() ([]*GroupInfo, error) {
 // GetUserGroups retrieves all groups a user is a member of.
 func (g *groupSearcher) GetUserGroups(username string) ([]uint32, error) {
 	if g.debug {
-		log.Printf("[LDAP-GROUP] Getting groups for user: %s", username)
+		logging.Infof("[LDAP-GROUP] Getting groups for user: %s", username)
 	}
 
 	// Use memberOf attribute in user entry to get groups
@@ -148,7 +148,7 @@ func (g *groupSearcher) GetUserGroups(username string) ([]uint32, error) {
 		groupEntries, err := g.searcher.Search(groupSearchRequest)
 		if err != nil {
 			if g.debug {
-				log.Printf("[LDAP-GROUP] Failed to get GID for group %s: %v", groupDN, err)
+				logging.Infof("[LDAP-GROUP] Failed to get GID for group %s: %v", groupDN, err)
 			}
 			continue
 		}
@@ -165,7 +165,7 @@ func (g *groupSearcher) GetUserGroups(username string) ([]uint32, error) {
 	}
 
 	if g.debug {
-		log.Printf("[LDAP-GROUP] User %s is in %d groups", username, len(gids))
+		logging.Infof("[LDAP-GROUP] User %s is in %d groups", username, len(gids))
 	}
 
 	return gids, nil

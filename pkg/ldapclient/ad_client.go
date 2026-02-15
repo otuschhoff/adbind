@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net"
 	"os"
 	"reflect"
@@ -18,6 +17,8 @@ import (
 	"sync"
 	"time"
 	"unsafe"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/jcmturner/gokrb5/v8/client"
@@ -101,9 +102,9 @@ func SetDNSCacheDebug(enabled bool) {
 	debugDNSCache = enabled
 	if enabled {
 		if len(defaultDNSServers) == 0 {
-			log.Printf("[DNS-CACHE] No OS DNS servers discovered; using system resolver")
+			logging.Infof("[DNS-CACHE] No OS DNS servers discovered; using system resolver")
 		} else {
-			log.Printf("[DNS-CACHE] OS DNS servers: %s", strings.Join(defaultDNSServers, ", "))
+			logging.Infof("[DNS-CACHE] OS DNS servers: %s", strings.Join(defaultDNSServers, ", "))
 		}
 	}
 }
@@ -113,9 +114,9 @@ func SetDNSLookupsDebug(enabled bool) {
 	debugDNSLookups = enabled
 	if enabled {
 		if len(defaultDNSServers) == 0 {
-			log.Printf("[DNS-LOOKUP] No OS DNS servers discovered; using system resolver")
+			logging.Infof("[DNS-LOOKUP] No OS DNS servers discovered; using system resolver")
 		} else {
-			log.Printf("[DNS-LOOKUP] OS DNS servers: %s", strings.Join(defaultDNSServers, ", "))
+			logging.Infof("[DNS-LOOKUP] OS DNS servers: %s", strings.Join(defaultDNSServers, ", "))
 		}
 	}
 }
@@ -198,7 +199,7 @@ func setDomainDNSServers(domain string, servers []string) {
 	domainDNSServers[strings.ToLower(domain)] = unique
 	dnsServerMu.Unlock()
 	if debugDNSCache {
-		log.Printf("[DNS-CACHE] Domain DNS servers set for %s: %s", strings.ToLower(domain), strings.Join(unique, ", "))
+		logging.Infof("[DNS-CACHE] Domain DNS servers set for %s: %s", strings.ToLower(domain), strings.Join(unique, ", "))
 	}
 }
 
@@ -212,7 +213,7 @@ func SetDomainSitePreference(domain string, site string) {
 	domainSiteName[lowerDomain] = site
 	dnsServerMu.Unlock()
 	if debugDNSLookups {
-		log.Printf("[DNS-LOOKUP] Site preference set for %s: %s", lowerDomain, site)
+		logging.Infof("[DNS-LOOKUP] Site preference set for %s: %s", lowerDomain, site)
 	}
 	updateSiteDNSServersFromSRV(lowerDomain, site)
 }
@@ -261,21 +262,21 @@ func getDNSLookupPlanForName(name string) (preferred []string, fallback []string
 		preferred = siteServers
 		fallback = removeServers(domainServers, siteServers)
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] Site-first DNS plan for %s (domain=%s) fallback_wait=%s", name, bestMatch, dnsFallbackWait)
+			logging.Infof("[DNS-LOOKUP] Site-first DNS plan for %s (domain=%s) fallback_wait=%s", name, bestMatch, dnsFallbackWait)
 		}
 		return preferred, fallback
 	}
 	if len(domainServers) > 0 {
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] Domain DNS plan for %s (domain=%s)", name, bestMatch)
+			logging.Infof("[DNS-LOOKUP] Domain DNS plan for %s (domain=%s)", name, bestMatch)
 		}
 		return domainServers, nil
 	}
 	if debugDNSLookups {
 		if len(defaultDNSServers) == 0 {
-			log.Printf("[DNS-LOOKUP] System resolver plan for %s", name)
+			logging.Infof("[DNS-LOOKUP] System resolver plan for %s", name)
 		} else {
-			log.Printf("[DNS-LOOKUP] OS DNS plan for %s: %s", name, strings.Join(defaultDNSServers, ", "))
+			logging.Infof("[DNS-LOOKUP] OS DNS plan for %s: %s", name, strings.Join(defaultDNSServers, ", "))
 		}
 	}
 	return defaultDNSServers, nil
@@ -296,21 +297,21 @@ func getDNSLookupPlanForAddr() (preferred []string, fallback []string) {
 		preferred = siteServers
 		fallback = removeServers(domainServers, siteServers)
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] Site-first PTR plan (domain=%s) fallback_wait=%s", domain, dnsFallbackWait)
+			logging.Infof("[DNS-LOOKUP] Site-first PTR plan (domain=%s) fallback_wait=%s", domain, dnsFallbackWait)
 		}
 		return preferred, fallback
 	}
 	if len(domainServers) > 0 {
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] Domain PTR plan (domain=%s)", domain)
+			logging.Infof("[DNS-LOOKUP] Domain PTR plan (domain=%s)", domain)
 		}
 		return domainServers, nil
 	}
 	if debugDNSLookups {
 		if len(defaultDNSServers) == 0 {
-			log.Printf("[DNS-LOOKUP] System resolver plan for PTR")
+			logging.Infof("[DNS-LOOKUP] System resolver plan for PTR")
 		} else {
-			log.Printf("[DNS-LOOKUP] OS DNS plan for PTR: %s", strings.Join(defaultDNSServers, ", "))
+			logging.Infof("[DNS-LOOKUP] OS DNS plan for PTR: %s", strings.Join(defaultDNSServers, ", "))
 		}
 	}
 	return defaultDNSServers, nil
@@ -332,15 +333,15 @@ func getDNSServersForName(name string) []string {
 	if bestMatch != "" {
 		servers := domainDNSServers[bestMatch]
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] Using domain DNS servers for %s (match: %s): %s", name, bestMatch, strings.Join(servers, ", "))
+			logging.Infof("[DNS-LOOKUP] Using domain DNS servers for %s (match: %s): %s", name, bestMatch, strings.Join(servers, ", "))
 		}
 		return servers
 	}
 	if debugDNSLookups {
 		if len(defaultDNSServers) == 0 {
-			log.Printf("[DNS-LOOKUP] Using system resolver for %s", name)
+			logging.Infof("[DNS-LOOKUP] Using system resolver for %s", name)
 		} else {
-			log.Printf("[DNS-LOOKUP] Using OS DNS servers for %s: %s", name, strings.Join(defaultDNSServers, ", "))
+			logging.Infof("[DNS-LOOKUP] Using OS DNS servers for %s: %s", name, strings.Join(defaultDNSServers, ", "))
 		}
 	}
 	return defaultDNSServers
@@ -352,16 +353,16 @@ func getDNSServersForAddr() []string {
 	if primaryDNSDomain != "" {
 		if servers, ok := domainDNSServers[primaryDNSDomain]; ok {
 			if debugDNSLookups {
-				log.Printf("[DNS-LOOKUP] Using domain DNS servers for PTR (%s): %s", primaryDNSDomain, strings.Join(servers, ", "))
+				logging.Infof("[DNS-LOOKUP] Using domain DNS servers for PTR (%s): %s", primaryDNSDomain, strings.Join(servers, ", "))
 			}
 			return servers
 		}
 	}
 	if debugDNSLookups {
 		if len(defaultDNSServers) == 0 {
-			log.Printf("[DNS-LOOKUP] Using system resolver for PTR lookup")
+			logging.Infof("[DNS-LOOKUP] Using system resolver for PTR lookup")
 		} else {
-			log.Printf("[DNS-LOOKUP] Using OS DNS servers for PTR lookup: %s", strings.Join(defaultDNSServers, ", "))
+			logging.Infof("[DNS-LOOKUP] Using OS DNS servers for PTR lookup: %s", strings.Join(defaultDNSServers, ", "))
 		}
 	}
 	return defaultDNSServers
@@ -383,7 +384,7 @@ func lookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 		ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
 		defer cancel()
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] SRV query=%s using system resolver", service)
+			logging.Infof("[DNS-LOOKUP] SRV query=%s using system resolver", service)
 		}
 		return net.DefaultResolver.LookupSRV(ctx, "", "", service)
 	}
@@ -396,7 +397,7 @@ func lookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 		server string
 	}, len(servers))
 	if debugDNSLookups {
-		log.Printf("[DNS-LOOKUP] SRV query=%s servers=%s", service, strings.Join(servers, ", "))
+		logging.Infof("[DNS-LOOKUP] SRV query=%s servers=%s", service, strings.Join(servers, ", "))
 	}
 	for _, server := range servers {
 		server := server
@@ -417,9 +418,9 @@ func lookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 		case res := <-results:
 			if debugDNSLookups {
 				if res.err != nil {
-					log.Printf("[DNS-LOOKUP] SRV response server=%s error=%v", res.server, res.err)
+					logging.Infof("[DNS-LOOKUP] SRV response server=%s error=%v", res.server, res.err)
 				} else {
-					log.Printf("[DNS-LOOKUP] SRV response server=%s records=%d", res.server, len(res.addrs))
+					logging.Infof("[DNS-LOOKUP] SRV response server=%s records=%d", res.server, len(res.addrs))
 				}
 			}
 			if res.err == nil && len(res.addrs) > 0 {
@@ -430,7 +431,7 @@ func lookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 			}
 		case <-ctx.Done():
 			if debugDNSLookups {
-				log.Printf("[DNS-LOOKUP] SRV query=%s timeout=%v", service, ctx.Err())
+				logging.Infof("[DNS-LOOKUP] SRV query=%s timeout=%v", service, ctx.Err())
 			}
 			return "", nil, ctx.Err()
 		}
@@ -446,7 +447,7 @@ func lookupHostWithServers(hostname string, servers []string) ([]string, error) 
 		ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
 		defer cancel()
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] A/AAAA query=%s using system resolver", hostname)
+			logging.Infof("[DNS-LOOKUP] A/AAAA query=%s using system resolver", hostname)
 		}
 		return net.DefaultResolver.LookupHost(ctx, hostname)
 	}
@@ -458,7 +459,7 @@ func lookupHostWithServers(hostname string, servers []string) ([]string, error) 
 		server string
 	}, len(servers))
 	if debugDNSLookups {
-		log.Printf("[DNS-LOOKUP] A/AAAA query=%s servers=%s", hostname, strings.Join(servers, ", "))
+		logging.Infof("[DNS-LOOKUP] A/AAAA query=%s servers=%s", hostname, strings.Join(servers, ", "))
 	}
 	for _, server := range servers {
 		server := server
@@ -478,9 +479,9 @@ func lookupHostWithServers(hostname string, servers []string) ([]string, error) 
 		case res := <-results:
 			if debugDNSLookups {
 				if res.err != nil {
-					log.Printf("[DNS-LOOKUP] A/AAAA response server=%s error=%v", res.server, res.err)
+					logging.Infof("[DNS-LOOKUP] A/AAAA response server=%s error=%v", res.server, res.err)
 				} else {
-					log.Printf("[DNS-LOOKUP] A/AAAA response server=%s addrs=%d", res.server, len(res.addrs))
+					logging.Infof("[DNS-LOOKUP] A/AAAA response server=%s addrs=%d", res.server, len(res.addrs))
 				}
 			}
 			if res.err == nil && len(res.addrs) > 0 {
@@ -491,7 +492,7 @@ func lookupHostWithServers(hostname string, servers []string) ([]string, error) 
 			}
 		case <-ctx.Done():
 			if debugDNSLookups {
-				log.Printf("[DNS-LOOKUP] A/AAAA query=%s timeout=%v", hostname, ctx.Err())
+				logging.Infof("[DNS-LOOKUP] A/AAAA query=%s timeout=%v", hostname, ctx.Err())
 			}
 			return nil, ctx.Err()
 		}
@@ -507,7 +508,7 @@ func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
 		defer cancel()
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] PTR query=%s using system resolver", ipAddr)
+			logging.Infof("[DNS-LOOKUP] PTR query=%s using system resolver", ipAddr)
 		}
 		return net.DefaultResolver.LookupAddr(ctx, ipAddr)
 	}
@@ -519,7 +520,7 @@ func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 		server string
 	}, len(servers))
 	if debugDNSLookups {
-		log.Printf("[DNS-LOOKUP] PTR query=%s servers=%s", ipAddr, strings.Join(servers, ", "))
+		logging.Infof("[DNS-LOOKUP] PTR query=%s servers=%s", ipAddr, strings.Join(servers, ", "))
 	}
 	for _, server := range servers {
 		server := server
@@ -539,9 +540,9 @@ func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 		case res := <-results:
 			if debugDNSLookups {
 				if res.err != nil {
-					log.Printf("[DNS-LOOKUP] PTR response server=%s error=%v", res.server, res.err)
+					logging.Infof("[DNS-LOOKUP] PTR response server=%s error=%v", res.server, res.err)
 				} else {
-					log.Printf("[DNS-LOOKUP] PTR response server=%s names=%d", res.server, len(res.names))
+					logging.Infof("[DNS-LOOKUP] PTR response server=%s names=%d", res.server, len(res.names))
 				}
 			}
 			if res.err == nil && len(res.names) > 0 {
@@ -552,7 +553,7 @@ func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 			}
 		case <-ctx.Done():
 			if debugDNSLookups {
-				log.Printf("[DNS-LOOKUP] PTR query=%s timeout=%v", ipAddr, ctx.Err())
+				logging.Infof("[DNS-LOOKUP] PTR query=%s timeout=%v", ipAddr, ctx.Err())
 			}
 			return nil, ctx.Err()
 		}
@@ -597,7 +598,7 @@ func lookupSRVWithFallback(service string, preferred []string, fallback []string
 	}
 
 	if debugDNSLookups {
-		log.Printf("[DNS-LOOKUP] SRV query=%s preferred=%s fallback=%s wait=%s", service, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
+		logging.Infof("[DNS-LOOKUP] SRV query=%s preferred=%s fallback=%s wait=%s", service, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
 	}
 	startLookups(preferred, "preferred")
 
@@ -624,9 +625,9 @@ func lookupSRVWithFallback(service string, preferred []string, fallback []string
 			total--
 			if debugDNSLookups {
 				if res.err != nil {
-					log.Printf("[DNS-LOOKUP] SRV response server=%s tier=%s error=%v", res.server, res.tier, res.err)
+					logging.Infof("[DNS-LOOKUP] SRV response server=%s tier=%s error=%v", res.server, res.tier, res.err)
 				} else {
-					log.Printf("[DNS-LOOKUP] SRV response server=%s tier=%s records=%d", res.server, res.tier, len(res.addrs))
+					logging.Infof("[DNS-LOOKUP] SRV response server=%s tier=%s records=%d", res.server, res.tier, len(res.addrs))
 				}
 			}
 			if res.err == nil && len(res.addrs) > 0 {
@@ -643,13 +644,13 @@ func lookupSRVWithFallback(service string, preferred []string, fallback []string
 				timer.Stop()
 			}
 			if debugDNSLookups {
-				log.Printf("[DNS-LOOKUP] SRV query=%s timeout=%v", service, ctx.Err())
+				logging.Infof("[DNS-LOOKUP] SRV query=%s timeout=%v", service, ctx.Err())
 			}
 			return "", nil, ctx.Err()
 		case <-timerC:
 			if !fallbackStarted && len(fallback) > 0 {
 				if debugDNSLookups {
-					log.Printf("[DNS-LOOKUP] SRV fallback triggered after %s", dnsFallbackWait)
+					logging.Infof("[DNS-LOOKUP] SRV fallback triggered after %s", dnsFallbackWait)
 				}
 				startLookups(fallback, "fallback")
 				fallbackStarted = true
@@ -696,7 +697,7 @@ func lookupHostWithFallback(hostname string, preferred []string, fallback []stri
 	}
 
 	if debugDNSLookups {
-		log.Printf("[DNS-LOOKUP] A/AAAA query=%s preferred=%s fallback=%s wait=%s", hostname, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
+		logging.Infof("[DNS-LOOKUP] A/AAAA query=%s preferred=%s fallback=%s wait=%s", hostname, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
 	}
 	startLookups(preferred, "preferred")
 
@@ -723,9 +724,9 @@ func lookupHostWithFallback(hostname string, preferred []string, fallback []stri
 			total--
 			if debugDNSLookups {
 				if res.err != nil {
-					log.Printf("[DNS-LOOKUP] A/AAAA response server=%s tier=%s error=%v", res.server, res.tier, res.err)
+					logging.Infof("[DNS-LOOKUP] A/AAAA response server=%s tier=%s error=%v", res.server, res.tier, res.err)
 				} else {
-					log.Printf("[DNS-LOOKUP] A/AAAA response server=%s tier=%s addrs=%d", res.server, res.tier, len(res.addrs))
+					logging.Infof("[DNS-LOOKUP] A/AAAA response server=%s tier=%s addrs=%d", res.server, res.tier, len(res.addrs))
 				}
 			}
 			if res.err == nil && len(res.addrs) > 0 {
@@ -742,13 +743,13 @@ func lookupHostWithFallback(hostname string, preferred []string, fallback []stri
 				timer.Stop()
 			}
 			if debugDNSLookups {
-				log.Printf("[DNS-LOOKUP] A/AAAA query=%s timeout=%v", hostname, ctx.Err())
+				logging.Infof("[DNS-LOOKUP] A/AAAA query=%s timeout=%v", hostname, ctx.Err())
 			}
 			return nil, ctx.Err()
 		case <-timerC:
 			if !fallbackStarted && len(fallback) > 0 {
 				if debugDNSLookups {
-					log.Printf("[DNS-LOOKUP] A/AAAA fallback triggered after %s", dnsFallbackWait)
+					logging.Infof("[DNS-LOOKUP] A/AAAA fallback triggered after %s", dnsFallbackWait)
 				}
 				startLookups(fallback, "fallback")
 				fallbackStarted = true
@@ -795,7 +796,7 @@ func lookupAddrWithFallback(ipAddr string, preferred []string, fallback []string
 	}
 
 	if debugDNSLookups {
-		log.Printf("[DNS-LOOKUP] PTR query=%s preferred=%s fallback=%s wait=%s", ipAddr, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
+		logging.Infof("[DNS-LOOKUP] PTR query=%s preferred=%s fallback=%s wait=%s", ipAddr, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
 	}
 	startLookups(preferred, "preferred")
 
@@ -822,9 +823,9 @@ func lookupAddrWithFallback(ipAddr string, preferred []string, fallback []string
 			total--
 			if debugDNSLookups {
 				if res.err != nil {
-					log.Printf("[DNS-LOOKUP] PTR response server=%s tier=%s error=%v", res.server, res.tier, res.err)
+					logging.Infof("[DNS-LOOKUP] PTR response server=%s tier=%s error=%v", res.server, res.tier, res.err)
 				} else {
-					log.Printf("[DNS-LOOKUP] PTR response server=%s tier=%s names=%d", res.server, res.tier, len(res.names))
+					logging.Infof("[DNS-LOOKUP] PTR response server=%s tier=%s names=%d", res.server, res.tier, len(res.names))
 				}
 			}
 			if res.err == nil && len(res.names) > 0 {
@@ -841,13 +842,13 @@ func lookupAddrWithFallback(ipAddr string, preferred []string, fallback []string
 				timer.Stop()
 			}
 			if debugDNSLookups {
-				log.Printf("[DNS-LOOKUP] PTR query=%s timeout=%v", ipAddr, ctx.Err())
+				logging.Infof("[DNS-LOOKUP] PTR query=%s timeout=%v", ipAddr, ctx.Err())
 			}
 			return nil, ctx.Err()
 		case <-timerC:
 			if !fallbackStarted && len(fallback) > 0 {
 				if debugDNSLookups {
-					log.Printf("[DNS-LOOKUP] PTR fallback triggered after %s", dnsFallbackWait)
+					logging.Infof("[DNS-LOOKUP] PTR fallback triggered after %s", dnsFallbackWait)
 				}
 				startLookups(fallback, "fallback")
 				fallbackStarted = true
@@ -881,7 +882,7 @@ func updateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 		ips, err := lookupHostWithServers(host, defaultServers)
 		if err != nil {
 			if debugDNSCache {
-				log.Printf("[DNS-CACHE] Failed to resolve DC hostname for DNS server list: %s (%v)", host, err)
+				logging.Infof("[DNS-CACHE] Failed to resolve DC hostname for DNS server list: %s (%v)", host, err)
 			}
 			continue
 		}
@@ -899,7 +900,7 @@ func updateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	_, addrs, err := lookupSRVWithServers(service, servers)
 	if err != nil || len(addrs) == 0 {
 		if debugDNSLookups {
-			log.Printf("[DNS-LOOKUP] Site SRV lookup failed for %s: %v", service, err)
+			logging.Infof("[DNS-LOOKUP] Site SRV lookup failed for %s: %v", service, err)
 		}
 		return
 	}
@@ -919,7 +920,7 @@ func updateSiteDNSServersFromSRV(dnsDomain string, site string) {
 		ips, err := lookupHostWithServers(host, defaultServers)
 		if err != nil {
 			if debugDNSLookups {
-				log.Printf("[DNS-LOOKUP] Failed to resolve site DC hostname: %s (%v)", host, err)
+				logging.Infof("[DNS-LOOKUP] Failed to resolve site DC hostname: %s (%v)", host, err)
 			}
 			continue
 		}
@@ -932,7 +933,7 @@ func updateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	siteDNSServers[strings.ToLower(dnsDomain)] = resolved
 	dnsServerMu.Unlock()
 	if debugDNSLookups {
-		log.Printf("[DNS-LOOKUP] Site DNS servers set for %s (site=%s): %s", strings.ToLower(dnsDomain), site, strings.Join(resolved, ", "))
+		logging.Infof("[DNS-LOOKUP] Site DNS servers set for %s (site=%s): %s", strings.ToLower(dnsDomain), site, strings.Join(resolved, ", "))
 	}
 }
 
@@ -976,9 +977,9 @@ func getCachedDNSEntry(queryType string, domain string) ([]*net.SRV, bool) {
 		if debugDNSCache {
 			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
 			if entry.negative {
-				log.Printf("[DNS-CACHE] Negative cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
+				logging.Infof("[DNS-CACHE] Negative cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
 			} else {
-				log.Printf("[DNS-CACHE] Cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
+				logging.Infof("[DNS-CACHE] Cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
 			}
 		}
 		if entry.negative {
@@ -988,9 +989,9 @@ func getCachedDNSEntry(queryType string, domain string) ([]*net.SRV, bool) {
 	}
 	if debugDNSCache && exists {
 		if entry.negative {
-			log.Printf("[DNS-CACHE] Negative cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
+			logging.Infof("[DNS-CACHE] Negative cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
 		} else {
-			log.Printf("[DNS-CACHE] Cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
+			logging.Infof("[DNS-CACHE] Cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
 		}
 	}
 	return nil, false
@@ -1007,9 +1008,9 @@ func getCachedDNSAddresses(domain string) ([]string, bool) {
 		if debugDNSCache {
 			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
 			if entry.negative {
-				log.Printf("[DNS-CACHE] Negative cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
+				logging.Infof("[DNS-CACHE] Negative cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
 			} else {
-				log.Printf("[DNS-CACHE] Cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
+				logging.Infof("[DNS-CACHE] Cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
 			}
 		}
 		if entry.negative {
@@ -1019,9 +1020,9 @@ func getCachedDNSAddresses(domain string) ([]string, bool) {
 	}
 	if debugDNSCache && exists {
 		if entry.negative {
-			log.Printf("[DNS-CACHE] Negative cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
+			logging.Infof("[DNS-CACHE] Negative cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
 		} else {
-			log.Printf("[DNS-CACHE] Cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
+			logging.Infof("[DNS-CACHE] Cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
 		}
 	}
 	return nil, false
@@ -1038,9 +1039,9 @@ func getCachedPTRRecords(ipAddr string) ([]string, bool) {
 		if debugDNSCache {
 			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
 			if entry.negative {
-				log.Printf("[DNS-CACHE] Negative cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
+				logging.Infof("[DNS-CACHE] Negative cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
 			} else {
-				log.Printf("[DNS-CACHE] Cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
+				logging.Infof("[DNS-CACHE] Cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
 			}
 		}
 		if entry.negative {
@@ -1050,9 +1051,9 @@ func getCachedPTRRecords(ipAddr string) ([]string, bool) {
 	}
 	if debugDNSCache && exists {
 		if entry.negative {
-			log.Printf("[DNS-CACHE] Negative cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
+			logging.Infof("[DNS-CACHE] Negative cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
 		} else {
-			log.Printf("[DNS-CACHE] Cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
+			logging.Infof("[DNS-CACHE] Cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
 		}
 	}
 	return nil, false
@@ -1075,9 +1076,9 @@ func updateDNSCache(queryType string, domain string, records []*net.SRV, address
 	if debugDNSCache {
 		expiresAt := time.Now().Add(ttl)
 		if negative {
-			log.Printf("[DNS-CACHE] Negative cache updated (%s): %s (TTL: %v) expires at %s", queryType, domain, ttl, expiresAt.Format("2006-01-02 15:04:05"))
+			logging.Infof("[DNS-CACHE] Negative cache updated (%s): %s (TTL: %v) expires at %s", queryType, domain, ttl, expiresAt.Format("2006-01-02 15:04:05"))
 		} else {
-			log.Printf("[DNS-CACHE] Cache updated (%s): %s (TTL: %v) expires at %s", queryType, domain, ttl, expiresAt.Format("2006-01-02 15:04:05"))
+			logging.Infof("[DNS-CACHE] Cache updated (%s): %s (TTL: %v) expires at %s", queryType, domain, ttl, expiresAt.Format("2006-01-02 15:04:05"))
 		}
 	}
 }
@@ -1096,13 +1097,13 @@ func LookupHostCached(hostname string) ([]string, error) {
 	}
 	if cachedAddrs != nil {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Using cached A records for %s", hostname)
+			logging.Infof("[DNS-CACHE] Using cached A records for %s", hostname)
 		}
 		return cachedAddrs, nil
 	}
 
 	if debugDNSCache {
-		log.Printf("[DNS-CACHE] Performing DNS A/AAAA lookup for %s", hostname)
+		logging.Infof("[DNS-CACHE] Performing DNS A/AAAA lookup for %s", hostname)
 	}
 
 	// Perform actual lookup
@@ -1110,7 +1111,7 @@ func LookupHostCached(hostname string) ([]string, error) {
 	addrs, err := lookupHostWithFallback(hostname, preferred, fallback)
 	if err != nil || len(addrs) == 0 {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] DNS A/AAAA lookup failed for %s: %v", hostname, err)
+			logging.Infof("[DNS-CACHE] DNS A/AAAA lookup failed for %s: %v", hostname, err)
 		}
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
@@ -1135,13 +1136,13 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 	}
 	if cachedPTRs != nil {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Using cached PTR records for %s", ipAddr)
+			logging.Infof("[DNS-CACHE] Using cached PTR records for %s", ipAddr)
 		}
 		return cachedPTRs, nil
 	}
 
 	if debugDNSCache {
-		log.Printf("[DNS-CACHE] Performing DNS PTR lookup for %s", ipAddr)
+		logging.Infof("[DNS-CACHE] Performing DNS PTR lookup for %s", ipAddr)
 	}
 
 	// Perform actual lookup
@@ -1149,7 +1150,7 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 	names, err := lookupAddrWithFallback(ipAddr, preferred, fallback)
 	if err != nil || len(names) == 0 {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] DNS PTR lookup failed for %s: %v", ipAddr, err)
+			logging.Infof("[DNS-CACHE] DNS PTR lookup failed for %s: %v", ipAddr, err)
 		}
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
@@ -1430,7 +1431,7 @@ type SiteSubnet struct {
 func NewADClient(config Config) (*ADClient, error) {
 	// Initialize DNS resolver from refactored pkg/dns
 	dnsResolver := initializeDNSResolver(config)
-	
+
 	// Initialize Kerberos authenticator from refactored pkg/krb5
 	kerberosAuth := initializeKerberosAuthenticator(config)
 
@@ -1451,8 +1452,12 @@ func NewADClient(config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("failed to discover domain controller: %v", err)
 		}
 		server = discoveredServer
-		log.Printf("Auto-discovered domain controller: %s", server)
+		logging.Infof("Auto-discovered domain controller: %s", server)
 	}
+
+	// Ensure server URL has a scheme. Prefer ldap:// for GSSAPI.
+	forceLDAP := config.KerberosKeytab != "" && config.KerberosPrincipal != ""
+	server = normalizeLDAPURL(server, config.UseTLS, forceLDAP)
 
 	// Extract hostname for Kerberos SPN
 	serverHost := extractHostFromURL(server)
@@ -1472,7 +1477,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		return nil, fmt.Errorf("failed to connect to LDAP: %v", err)
 	}
 	if config.DebugLDAP {
-		log.Printf("[LDAP] Packet capture enabled for %s", server)
+		logging.Infof("[LDAP] Packet capture enabled for %s", server)
 	}
 
 	// Authenticate: prefer GSSAPI if Kerberos config provided, otherwise simple bind
@@ -1488,7 +1493,7 @@ func NewADClient(config Config) (*ADClient, error) {
 			conn.Close()
 			return nil, fmt.Errorf("failed to bind with GSSAPI: %v", err)
 		}
-		log.Printf("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
+		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
 	} else {
 		// Simple bind with service account
 		err = conn.Bind(config.BindDN, config.BindPassword)
@@ -1496,10 +1501,10 @@ func NewADClient(config Config) (*ADClient, error) {
 			conn.Close()
 			return nil, fmt.Errorf("failed to bind: %v", err)
 		}
-		log.Printf("Authenticated to AD LDAP with simple bind")
+		logging.Infof("Authenticated to AD LDAP with simple bind")
 	}
 
-	log.Printf("Connected to AD LDAP server: %s", server)
+	logging.Infof("Connected to AD LDAP server: %s", server)
 
 	return &ADClient{
 		conn:                     conn,
@@ -1520,6 +1525,19 @@ func NewADClient(config Config) (*ADClient, error) {
 		kerberosAuth:             kerberosAuth,
 		ldapClient:               nil,
 	}, nil
+}
+
+func normalizeLDAPURL(server string, useTLS bool, forceLDAP bool) string {
+	if strings.HasPrefix(server, "ldap://") || strings.HasPrefix(server, "ldaps://") {
+		return server
+	}
+	if forceLDAP {
+		return "ldap://" + server
+	}
+	if useTLS {
+		return "ldaps://" + server
+	}
+	return "ldap://" + server
 }
 
 // NewADClientWithResolver creates an ADClient with optional DNS resolver injection.
@@ -1558,9 +1576,15 @@ func NewADClientWithLDAP(config Config, resolver interface{}, authenticator inte
 	if err != nil {
 		return nil, err
 	}
-	client.dnsResolver = resolver
-	client.kerberosAuth = authenticator
-	client.ldapClient = ldapClient
+	if resolver != nil {
+		client.dnsResolver = resolver
+	}
+	if authenticator != nil {
+		client.kerberosAuth = authenticator
+	}
+	if ldapClient != nil {
+		client.ldapClient = ldapClient
+	}
 	return client, nil
 }
 
@@ -2291,7 +2315,7 @@ func (c *ADClient) GetClientSiteWithFallback(clientAddr string) (string, string,
 			return "CLDAP", site, nil
 		}
 		// Log CLDAP attempt but continue to LDAP fallback
-		log.Printf("CLDAP site detection failed: %v, falling back to LDAP", err)
+		logging.Infof("CLDAP site detection failed: %v, falling back to LDAP", err)
 	}
 
 	// Method 2: Fall back to LDAP rootDSE query
@@ -2838,7 +2862,7 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 
 	if negative {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Negative cache hit (SRV): %s", service)
+			logging.Infof("[DNS-CACHE] Negative cache hit (SRV): %s", service)
 		}
 		port := "389"
 		if useTLS {
@@ -2850,18 +2874,18 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 	if cachedRecords != nil {
 		addrs = cachedRecords
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Using cached DNS SRV records for %s", service)
+			logging.Infof("[DNS-CACHE] Using cached DNS SRV records for %s", service)
 		}
 	} else {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
+			logging.Infof("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
 		}
 		preferred, fallback := getDNSLookupPlanForName(service)
 		_, addrs, err = lookupSRVWithFallback(service, preferred, fallback)
 		if err != nil || len(addrs) == 0 {
 			// Fallback: try to connect directly to domain name
 			if debugDNSCache {
-				log.Printf("[DNS-CACHE] DNS SRV lookup failed for %s, trying direct connection: %v", service, err)
+				logging.Infof("[DNS-CACHE] DNS SRV lookup failed for %s, trying direct connection: %v", service, err)
 			}
 			updateNegativeDNSCache("SRV", service)
 			port := "389"
@@ -2909,17 +2933,17 @@ func discoverKDC(dnsDomain string) (string, error) {
 	if cachedRecords != nil {
 		addrs = cachedRecords
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Using cached DNS SRV records for %s", service)
+			logging.Infof("[DNS-CACHE] Using cached DNS SRV records for %s", service)
 		}
 	} else {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
+			logging.Infof("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
 		}
 		preferred, fallback := getDNSLookupPlanForName(service)
 		_, addrs, err = lookupSRVWithFallback(service, preferred, fallback)
 		if err != nil || len(addrs) == 0 {
 			if debugDNSCache {
-				log.Printf("[DNS-CACHE] DNS SRV lookup failed for %s: %v", service, err)
+				logging.Infof("[DNS-CACHE] DNS SRV lookup failed for %s: %v", service, err)
 			}
 			updateNegativeDNSCache("SRV", service)
 			return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
@@ -2945,16 +2969,16 @@ func discoverKDC(dnsDomain string) (string, error) {
 // bindGSSAPI performs GSSAPI/Kerberos authentication to LDAP.
 // It loads the keytab, discovers KDCs, and uses SASL GSSAPI mechanism.
 func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
-	log.Printf("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", cfg.DNSDomain)
+	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", cfg.DNSDomain)
 	// Discover KDC via DNS SRV, but prefer the LDAP server host when explicit
 	kdcAddr, err := discoverKDC(cfg.DNSDomain)
 	if err != nil {
 		return fmt.Errorf("failed to discover KDC: %v", err)
 	}
-	log.Printf("Auto-discovered KDC: %s", kdcAddr)
+	logging.Infof("Auto-discovered KDC: %s", kdcAddr)
 	if cfg.Server != "" && serverHost != "" {
 		kdcAddr = fmt.Sprintf("%s:88", serverHost)
-		log.Printf("Using LDAP server as KDC: %s", kdcAddr)
+		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
 	}
 
 	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
@@ -2990,7 +3014,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	cacheKey := makeCacheKeyWithRealms(cfg.KerberosPrincipal, cfg.KerberosKeytab, krb5conf)
 	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
 		if cfg.DebugKrb5 {
-			log.Println("[KRB5] Debug logging enabled")
+			logging.Info("[KRB5] Debug logging enabled")
 		}
 		return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
 			client.DisablePAFXFAST(true),
@@ -3001,14 +3025,14 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	}
 
 	if cfg.DebugKrb5 && !fromCache {
-		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.KerberosPrincipal, principalRealm, kdcAddr)
+		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.KerberosPrincipal, principalRealm, kdcAddr)
 	}
 	if err := krbClient.AffirmLogin(); err != nil {
 		return fmt.Errorf("kerberos login failed: %v", err)
 	}
 	if cfg.DebugKrb5 && !fromCache {
 		expiry, _ := GetKrbTGTExpiry(krbClient, principalRealm)
-		log.Printf("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", cfg.KerberosPrincipal, principalRealm, kdcAddr, FormatKrbExpiry(expiry))
+		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", cfg.KerberosPrincipal, principalRealm, kdcAddr, FormatKrbExpiry(expiry))
 	}
 
 	// Build LDAP service principal name (allow override when using aliases)
@@ -3043,18 +3067,18 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		}
 	}
 
-	log.Printf("Performing GSSAPI bind with principal %s", cfg.KerberosPrincipal)
+	logging.Infof("Performing GSSAPI bind with principal %s", cfg.KerberosPrincipal)
 	if cfg.DebugGSSAPI {
-		log.Printf("[GSSAPI] Target LDAP server: %s", serverHost)
+		logging.Infof("[GSSAPI] Target LDAP server: %s", serverHost)
 	}
 	if cfg.DebugGSSAPISPNCandidates {
-		log.Printf("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
+		logging.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
 	}
 
 	// Enable LDAP debug logging if requested
 	if cfg.DebugLDAP {
 		conn.Debug = true
-		log.Println("[LDAP] Packet logging enabled")
+		logging.Info("[LDAP] Packet logging enabled")
 	}
 
 	// Perform GSSAPI SASL bind using go-ldap's built-in support
@@ -3064,10 +3088,10 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	// - SASL security layer negotiation
 	var lastErr error
 	for _, spn := range spnCandidates {
-		log.Printf("[GSSAPI] Attempting bind to %s", spn)
+		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
 		ticketSPN := stripSPNRealm(spn)
 		if cfg.DebugKrb5 {
-			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
+			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
 		}
 		ticket, ekey, err := krbClient.GetServiceTicket(ticketSPN)
 		if err != nil {
@@ -3075,24 +3099,24 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				break
 			}
-			log.Printf("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
+			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
 			continue
 		}
 		if cfg.DebugKrb5 {
 			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
-			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
+			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
 
 		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, cfg.DebugGSSAPI)
 		if cfg.DebugGSSAPI && !cfg.DebugKrb5 {
-			log.Printf("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
+			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
 		}
 		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
 			ServicePrincipalName: spn,
 			AuthZID:              "",
 		}, []int{flags.APOptionMutualRequired})
 		if lastErr == nil {
-			log.Printf("Successfully authenticated to AD LDAP with GSSAPI (%s)", spn)
+			logging.Infof("Successfully authenticated to AD LDAP with GSSAPI (%s)", spn)
 			return nil
 		}
 		break
@@ -3124,8 +3148,8 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	if err != nil {
 		return fmt.Errorf("failed to discover KDC for %s: %v", targetDomain, err)
 	}
-	log.Printf("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
-	log.Printf("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
+	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
+	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
 
 	// Create in-memory krb5 config for cross-realm authentication
 	krb5conf := krbconfig.New()
@@ -3158,7 +3182,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	cacheKey := makeCacheKeyWithRealms(c.kerberosPrincipal, c.kerberosKeytab, krb5conf)
 	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
 		if c.debugKrb5 {
-			log.Println("[KRB5] Debug logging enabled")
+			logging.Info("[KRB5] Debug logging enabled")
 		}
 		return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
 			client.DisablePAFXFAST(true),
@@ -3169,29 +3193,29 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	}
 
 	if c.debugKrb5 && !fromCache {
-		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", c.kerberosPrincipal, principalRealm, kdcJoined)
+		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", c.kerberosPrincipal, principalRealm, kdcJoined)
 	}
 	if err := krbClient.AffirmLogin(); err != nil {
 		return fmt.Errorf("kerberos login failed: %v", err)
 	}
 	if c.debugKrb5 && !fromCache {
 		expiry, _ := GetKrbTGTExpiry(krbClient, principalRealm)
-		log.Printf("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", c.kerberosPrincipal, principalRealm, kdcJoined, FormatKrbExpiry(expiry))
+		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", c.kerberosPrincipal, principalRealm, kdcJoined, FormatKrbExpiry(expiry))
 	}
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
 	if c.debugKrb5 {
-		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
+		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
 	}
 	if _, _, err := krbClient.GetServiceTicket(crossRealmSPN); err != nil {
 		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 	if c.debugKrb5 {
 		expiry, _ := GetKrbTicketExpiry(krbClient, crossRealmSPN)
-		log.Printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, joinedRealm, FormatKrbExpiry(expiry))
+		logging.Infof("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, joinedRealm, FormatKrbExpiry(expiry))
 	}
-	log.Printf("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
+	logging.Infof("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
 
 	spnCandidates := []string{}
 	if c.kerberosServiceSPN != "" {
@@ -3221,22 +3245,22 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		}
 	}
 
-	log.Printf("[GSSAPI] Target LDAP server: %s", serverHost)
+	logging.Infof("[GSSAPI] Target LDAP server: %s", serverHost)
 	if c.debugGSSAPISPNCandidates {
-		log.Printf("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
+		logging.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
 	}
 
 	if c.debugLDAP {
 		conn.Debug = true
-		log.Println("[LDAP] Packet logging enabled")
+		logging.Info("[LDAP] Packet logging enabled")
 	}
 
 	var lastErr error
 	for _, spn := range spnCandidates {
-		log.Printf("[GSSAPI] Attempting bind to %s", spn)
+		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
 		ticketSPN := stripSPNRealm(spn)
 		if c.debugKrb5 {
-			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
+			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
 		}
 		ticket, ekey, err := krbClient.GetServiceTicket(ticketSPN)
 		if err != nil {
@@ -3244,23 +3268,23 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				break
 			}
-			log.Printf("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
+			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
 			continue
 		}
 		if c.debugKrb5 {
 			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
-			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
+			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
 		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, c.debugGSSAPI)
 		if c.debugGSSAPI && !c.debugKrb5 {
-			log.Printf("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
+			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
 		}
 		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
 			ServicePrincipalName: spn,
 			AuthZID:              "",
 		}, []int{flags.APOptionMutualRequired})
 		if lastErr == nil {
-			log.Printf("Successfully authenticated to trusted LDAP with GSSAPI (%s)", spn)
+			logging.Infof("Successfully authenticated to trusted LDAP with GSSAPI (%s)", spn)
 			return nil
 		}
 		break
@@ -3383,24 +3407,28 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		if err == nil {
 			kdcAddr = kdc
 		} else {
-			log.Printf("[KRB5] KDC discovery failed: %v, will use default", err)
+			logging.Infof("[KRB5] KDC discovery failed: %v, will use default", err)
 		}
 	}
 
 	// Attempt authentication - use config type from krb5 package
 	authConfig := krb5.Config{
-		Keytab:                  config.KerberosKeytab,
-		Principal:               config.KerberosPrincipal,
-		ServiceSPN:              config.KerberosServiceSPN,
-		DNSDomain:               config.DNSDomain,
-		DebugKrb5:               config.DebugKrb5,
-		DebugGSSAPI:             config.DebugGSSAPI,
+		Keytab:                   config.KerberosKeytab,
+		Principal:                config.KerberosPrincipal,
+		ServiceSPN:               config.KerberosServiceSPN,
+		DNSDomain:                config.DNSDomain,
+		DebugKrb5:                config.DebugKrb5,
+		DebugGSSAPI:              config.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 	}
 
-	err := authenticator.AuthenticateToServer(conn, authConfig, serverHost, kdcAddr)
+	if err := authenticator.AuthenticateToServer(conn, authConfig, serverHost, kdcAddr); err != nil {
+		return err
+	}
 
-	return err
+	// The refactored authenticator currently only acquires tickets.
+	// Perform the actual LDAP GSSAPI bind using the legacy implementation.
+	return bindGSSAPI(conn, config, serverHost)
 }
 
 // discoverKDCWithResolver performs KDC discovery using the refactored DNS resolver.
@@ -3426,8 +3454,14 @@ func discoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 	}
 
 	// Use the first KDC
-	kdc := addrs[0].Target
-	kdc = strings.TrimSuffix(kdc, ".")
+	kdc := addrs[0]
+	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
 
-	return kdc, nil
+	// Use port from SRV record, default to 88 if not specified
+	port := uint16(88)
+	if kdc.Port != 0 {
+		port = kdc.Port
+	}
+
+	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
 }

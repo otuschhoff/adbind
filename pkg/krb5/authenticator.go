@@ -2,7 +2,7 @@ package krb5
 
 import (
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
@@ -37,7 +37,7 @@ func NewAuthenticator(cache ClientCache, config ConfigBuilder, ticketCache Ticke
 // and SASL GSSAPI bind attempts.
 func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serverHost, kdcAddr string) error {
 	if a.debugGSSAPI {
-		log.Printf("[GSSAPI] Starting authentication for %s (KDC: %s)", serverHost, kdcAddr)
+		logging.Infof("[GSSAPI] Starting authentication for %s (KDC: %s)", serverHost, kdcAddr)
 	}
 
 	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
@@ -70,7 +70,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	cacheKey := a.config.MakeCacheKey(cfg.Principal, cfg.Keytab, krb5conf)
 	krbClient, fromCache, err := a.cache.GetOrCreate(cacheKey, func() (*client.Client, error) {
 		if a.debugKrb5 {
-			log.Println("[KRB5] Debug logging enabled")
+			logging.Info("[KRB5] Debug logging enabled")
 		}
 		return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
 			client.DisablePAFXFAST(true),
@@ -81,7 +81,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	}
 
 	if a.debugKrb5 && !fromCache {
-		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Principal, principalRealm, kdcAddr)
+		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Principal, principalRealm, kdcAddr)
 	}
 
 	// Perform login to get TGT
@@ -91,7 +91,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 
 	if a.debugKrb5 && !fromCache {
 		expiry, _ := a.ticketCache.GetTGTExpiry(krbClient, principalRealm)
-		log.Printf("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
+		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
 			cfg.Principal, principalRealm, kdcAddr, a.ticketCache.FormatExpiry(expiry))
 	}
 
@@ -99,10 +99,10 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	spnCandidates := a.generateSPNCandidates(cfg, serverHost, realm)
 
 	if a.debugGSSAPI {
-		log.Printf("[GSSAPI] Target LDAP server: %s", serverHost)
+		logging.Infof("[GSSAPI] Target LDAP server: %s", serverHost)
 	}
 	if a.debugSPN {
-		log.Printf("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
+		logging.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
 	}
 
 	// Attempt GSSAPI bind with each SPN candidate
@@ -113,12 +113,12 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 
 	var lastErr error
 	for _, spn := range spnCandidates {
-		log.Printf("[GSSAPI] Attempting bind to %s", spn)
+		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
 
 		// Get service ticket
 		ticketSPN := a.StripSPNRealm(spn)
 		if a.debugKrb5 {
-			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
+			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
 		}
 
 		ticket, _, err := krbClient.GetServiceTicket(ticketSPN)
@@ -127,19 +127,19 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				break
 			}
-			log.Printf("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
+			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
 			continue
 		}
 
 		if a.debugKrb5 {
 			expiry, _ := a.ticketCache.GetTicketExpiry(krbClient, ticketSPN)
-			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)",
+			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)",
 				ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO,
 				a.ticketCache.FormatExpiry(expiry))
 		}
 
 		if a.debugGSSAPI && !a.debugKrb5 {
-			log.Printf("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d",
+			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d",
 				ticket.Realm, ticket.SName.PrincipalNameString(),
 				ticket.EncPart.EType, ticket.EncPart.KVNO)
 		}
@@ -147,7 +147,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 		// Note: Actual GSSAPI SASL binding would be done here with ldapConn.GSSAPIBindRequestWithAPOptions
 		// This requires implementing the ldap.GSSAPIClient interface with ticket tokens
 		// For Phase 2, we verify ticket acquisition; actual binding is in Phase 2 integration
-		log.Printf("[GSSAPI] Successfully acquired service ticket for %s", spn)
+		logging.Infof("[GSSAPI] Successfully acquired service ticket for %s", spn)
 		_ = ldapConn // Use the connection variable to satisfy the compiler
 		return nil
 	}
@@ -163,7 +163,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 // Returns the ticket and any errors encountered.
 func (a *authenticator) GetServiceTicket(krbClient *client.Client, spn string, debugMode bool) ([]string, error) {
 	if a.debugKrb5 || debugMode {
-		log.Printf("[KRB5] Requesting service ticket for %s", spn)
+		logging.Infof("[KRB5] Requesting service ticket for %s", spn)
 	}
 
 	ticket, _, err := krbClient.GetServiceTicket(spn)
@@ -173,7 +173,7 @@ func (a *authenticator) GetServiceTicket(krbClient *client.Client, spn string, d
 
 	if a.debugKrb5 || debugMode {
 		expiry, _ := a.ticketCache.GetTicketExpiry(krbClient, spn)
-		log.Printf("[KRB5] Service ticket acquired: realm=%s sname=%s (expires: %s)",
+		logging.Infof("[KRB5] Service ticket acquired: realm=%s sname=%s (expires: %s)",
 			ticket.Realm, ticket.SName.PrincipalNameString(),
 			a.ticketCache.FormatExpiry(expiry))
 	}

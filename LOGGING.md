@@ -1,0 +1,201 @@
+# Systemd Journal Logging for adbind
+
+## Overview
+
+adbind now supports native systemd journal logging with intelligent detection of execution context:
+
+- **Manual execution** (shell): Logs to both `stdout/stderr` AND systemd journal
+- **Systemd service**: Logs ONLY to systemd journal (no stdout clutter)
+- **Severity levels**: Maps to systemd journal priorities (DEBUG, INFO, WARN, ERROR, etc.)
+
+## Implementation Details
+
+### Logger Package
+
+The logging package (`pkg/logging/logger.go`) provides:
+
+1. **Automatic Context Detection**
+   - Checks `INVOCATION_ID` environment variable (set by systemd)
+   - Checks `JOURNAL_STREAM` for journal access
+   - Falls back to stdout-only if journal is unavailable
+
+2. **Dual Output (Manual Mode)**
+   - Outputs formatted logs to stdout
+   - Simultaneously writes to systemd journal with severity levels
+   - Includes file location and line numbers for debugging
+
+3. **Journal-Only Output (Systemd Mode)**
+   - When running as a systemd service, logs only to journal
+   - No output to stdout/stderr (cleaner logs, no duplication)
+   - Full structured logging with severity levels
+
+### Severity Levels
+
+The logger recognizes standard systemd severity levels:
+
+```
+DEBUG   (7) - Detailed diagnostic information
+INFO    (6) - General informational messages
+WARN    (4) - Warning messages
+ERROR   (3) - Error messages
+CRIT    (2) - Critical conditions
+ALERT   (1) - Alert conditions
+EMERG   (0) - Emergency conditions
+```
+
+Currently implemented:
+- `logging.Info(msg)` / `logging.Infof(format, args...)` - Info level
+- `logging.Warn(msg)` / `logging.Warnf(format, args...)` - Warn level
+- `logging.Error(msg)` / `logging.Errorf(format, args...)` - Error level
+- `logging.Debug(msg)` / `logging.Debugf(format, args...)` - Debug level (when debug flags enabled)
+
+### Initialization
+
+The logger is initialized in `cmd/adbind/main.go`:
+
+```go
+debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups
+if err := logging.Init(debugEnabled); err != nil {
+    log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
+}
+logger := logging.Default()
+```
+
+If initialization fails, the program continues with a fallback to stdout logging.
+
+## Usage
+
+### Manual Execution
+
+```bash
+# Shows logs in terminal AND writes to journal
+sudo ./adbind --config config.yaml
+
+# With debug flags
+sudo ./adbind --config config.yaml --debug-krb5 --debug-gssapi-auth --debug-dns-lookups
+```
+
+Output appears in terminal with timestamps and file locations.
+
+### Systemd Service
+
+Install the service file:
+
+```bash
+sudo cp adbind.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable adbind.service
+sudo systemctl start adbind.service
+```
+
+View logs via systemd journal:
+
+```bash
+# View latest logs
+sudo journalctl -u adbind -f
+
+# View last 50 lines
+sudo journalctl -u adbind -n 50
+
+# Filter by priority (e.g., only warnings and errors)
+sudo journalctl -u adbind -p warning
+
+# View logs since boot
+sudo journalctl -u adbind -b
+
+# View logs with JSON output
+sudo journalctl -u adbind -o json
+```
+
+## Implementation Details
+
+### Entry Points
+
+All log statements throughout the codebase have been migrated from Go's standard `log` package:
+
+**Before:**
+```go
+log.Printf("Some message: %v", value)
+```
+
+**After:**
+```go
+logging.Infof("Some message: %v", value)
+```
+
+### Affected Packages
+
+The logging package is used in:
+- `pkg/handlers/` - Request handling and background scanners
+- `pkg/krb5/` - Kerberos authentication
+- `pkg/dns/` - DNS resolution
+- `pkg/ldap/` - LDAP client operations
+- `pkg/ldapclient/` - AD client
+- `pkg/server/` - Socket server
+- `cmd/adbind/` - Main entry point
+
+### Dependencies
+
+Uses `github.com/coreos/go-systemd/v22` for journal access:
+
+```go
+import "github.com/coreos/go-systemd/v22/journal"
+```
+
+The `journal.Send()` function writes directly to systemd journal socket with structured data and priority levels.
+
+## Example Output
+
+### Manual Mode (Stdout + Journal)
+
+```
+[INFO] 2026/02/15 17:37:43 logger.go:126: Loading configuration from: config.yaml
+[INFO] 2026/02/15 17:37:43 logger.go:126: Starting adbind version v0.1.0+dev
+[INFO] 2026/02/15 17:37:43 logger.go:126: Domain: eu.example.com
+[INFO] 2026/02/15 17:37:43 logger.go:126: Successfully authenticated to AD LDAP with GSSAPI
+```
+
+### Systemd Mode (Journal Only)
+
+```bash
+$ journalctl -u adbind -n 5
+Feb 15 17:37:43 hostname adbind[1234]: Loading configuration from: config.yaml
+Feb 15 17:37:43 hostname adbind[1234]: Starting adbind version v0.1.0+dev
+Feb 15 17:37:43 hostname adbind[1234]: Domain: eu.example.com
+Feb 15 17:37:43 hostname adbind[1234]: Successfully authenticated to AD LDAP with GSSAPI
+```
+
+## Troubleshooting
+
+### Journal writes failing in manual mode
+
+If you see "journal.Send failed" in output, it means:
+- Journal socket `/run/systemd/journal/socket` is not accessible
+- Or you don't have permission to write to journal
+
+The logger will gracefully degrade to stdout-only mode.
+
+### Debug logging not appearing
+
+Debug logs only appear when debug flags are enabled:
+- `--debug-krb5`
+- `--debug-gssapi-auth`
+- `--debug-dns-lookups`
+- `--debug-dns-cache`
+- etc.
+
+### Missing journal integration
+
+If `INVOCATION_ID` and `JOURNAL_STREAM` are not set, adbind assumes manual execution and enables stdout output. This is by design - no changes needed.
+
+## Configuration
+
+The logging behavior is automatically detected based on the execution environment. No configuration file settings are required. The logger respects all existing debug flags from the command line.
+
+## Future Enhancements
+
+Possible improvements:
+- Structured JSON logging for better parsing by log aggregation services
+- Configurable log levels per module
+- Rate limiting for high-volume debug output
+- Integration with syslog for remote logging

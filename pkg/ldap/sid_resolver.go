@@ -3,7 +3,7 @@ package ldap
 import (
 	"encoding/binary"
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/go-ldap/ldap/v3"
 )
@@ -26,7 +26,7 @@ func NewSIDResolver(conn ConnProvider, searcher Searcher) SIDResolver {
 // LookupSID finds the name and type of a SID.
 func (s *sidResolver) LookupSID(sid string) (string, int, error) {
 	if s.debug {
-		log.Printf("[LDAP-SID] Looking up SID: %s", sid)
+		logging.Infof("[LDAP-SID] Looking up SID: %s", sid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -63,7 +63,7 @@ func (s *sidResolver) LookupSID(sid string) (string, int, error) {
 	}
 
 	if s.debug {
-		log.Printf("[LDAP-SID] Found: %s (type=%d)", name, accountType)
+		logging.Infof("[LDAP-SID] Found: %s (type=%d)", name, accountType)
 	}
 
 	return name, accountType, nil
@@ -72,7 +72,7 @@ func (s *sidResolver) LookupSID(sid string) (string, int, error) {
 // LookupName finds the SID and type of an object by name.
 func (s *sidResolver) LookupName(name string) (string, int, error) {
 	if s.debug {
-		log.Printf("[LDAP-SID] Looking up name: %s", name)
+		logging.Infof("[LDAP-SID] Looking up name: %s", name)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -109,7 +109,7 @@ func (s *sidResolver) LookupName(name string) (string, int, error) {
 	}
 
 	if s.debug {
-		log.Printf("[LDAP-SID] Found: %s (type=%d)", sid, accountType)
+		logging.Infof("[LDAP-SID] Found: %s (type=%d)", sid, accountType)
 	}
 
 	return sid, accountType, nil
@@ -118,7 +118,7 @@ func (s *sidResolver) LookupName(name string) (string, int, error) {
 // SIDToUID converts a SID to a Unix UID.
 func (s *sidResolver) SIDToUID(sid string) (uint32, error) {
 	if s.debug {
-		log.Printf("[LDAP-SID] Converting SID to UID: %s", sid)
+		logging.Infof("[LDAP-SID] Converting SID to UID: %s", sid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -147,7 +147,7 @@ func (s *sidResolver) SIDToUID(sid string) (uint32, error) {
 	fmt.Sscanf(uidStr, "%d", &uid)
 
 	if s.debug {
-		log.Printf("[LDAP-SID] SID->UID: %s -> %d", sid, uid)
+		logging.Infof("[LDAP-SID] SID->UID: %s -> %d", sid, uid)
 	}
 
 	return uid, nil
@@ -156,7 +156,7 @@ func (s *sidResolver) SIDToUID(sid string) (uint32, error) {
 // SIDToGID converts a SID to a Unix GID.
 func (s *sidResolver) SIDToGID(sid string) (uint32, error) {
 	if s.debug {
-		log.Printf("[LDAP-SID] Converting SID to GID: %s", sid)
+		logging.Infof("[LDAP-SID] Converting SID to GID: %s", sid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -185,7 +185,7 @@ func (s *sidResolver) SIDToGID(sid string) (uint32, error) {
 	fmt.Sscanf(gidStr, "%d", &gid)
 
 	if s.debug {
-		log.Printf("[LDAP-SID] SID->GID: %s -> %d", sid, gid)
+		logging.Infof("[LDAP-SID] SID->GID: %s -> %d", sid, gid)
 	}
 
 	return gid, nil
@@ -194,7 +194,7 @@ func (s *sidResolver) SIDToGID(sid string) (uint32, error) {
 // UIDToSID converts a Unix UID to a SID.
 func (s *sidResolver) UIDToSID(uid uint32) (string, error) {
 	if s.debug {
-		log.Printf("[LDAP-SID] Converting UID to SID: %d", uid)
+		logging.Infof("[LDAP-SID] Converting UID to SID: %d", uid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -220,7 +220,7 @@ func (s *sidResolver) UIDToSID(uid uint32) (string, error) {
 	}
 
 	if s.debug {
-		log.Printf("[LDAP-SID] UID->SID: %d -> %s", uid, sid)
+		logging.Infof("[LDAP-SID] UID->SID: %d -> %s", uid, sid)
 	}
 
 	return sid, nil
@@ -229,7 +229,7 @@ func (s *sidResolver) UIDToSID(uid uint32) (string, error) {
 // GIDToSID converts a Unix GID to a SID.
 func (s *sidResolver) GIDToSID(gid uint32) (string, error) {
 	if s.debug {
-		log.Printf("[LDAP-SID] Converting GID to SID: %d", gid)
+		logging.Infof("[LDAP-SID] Converting GID to SID: %d", gid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -255,7 +255,7 @@ func (s *sidResolver) GIDToSID(gid uint32) (string, error) {
 	}
 
 	if s.debug {
-		log.Printf("[LDAP-SID] GID->SID: %d -> %s", gid, sid)
+		logging.Infof("[LDAP-SID] GID->SID: %d -> %s", gid, sid)
 	}
 
 	return sid, nil

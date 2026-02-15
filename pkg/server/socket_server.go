@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os"
 	"os/exec"
@@ -20,6 +19,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
@@ -129,9 +130,9 @@ func (s *Server) SetDebugSocketRequests(enabled bool) {
 func (s *Server) Start() error {
 	if s.listener != nil {
 		if s.debugSetup {
-			log.Printf("[SOCK-SETUP] Using systemd listener for %s", s.socketPath)
+			logging.Infof("[SOCK-SETUP] Using systemd listener for %s", s.socketPath)
 		}
-		log.Printf("Unix socket server listening (systemd): %s", s.socketPath)
+		logging.Infof("Unix socket server listening (systemd): %s", s.socketPath)
 		return s.acceptLoop(s.listener)
 	}
 
@@ -146,7 +147,7 @@ func (s *Server) Start() error {
 
 	// Create Unix socket listener
 	if s.debugSetup {
-		log.Printf("[SOCK-SETUP] Listen unix %s", s.socketPath)
+		logging.Infof("[SOCK-SETUP] Listen unix %s", s.socketPath)
 	}
 
 	// If not root, temporarily grant write access to directory
@@ -154,7 +155,7 @@ func (s *Server) Start() error {
 	if os.Geteuid() != 0 {
 		currentUID := os.Getuid()
 		if s.debugSetup {
-			log.Printf("[SOCK-SETUP] sudo chown %d:0 %s (temporary)", currentUID, dir)
+			logging.Infof("[SOCK-SETUP] sudo chown %d:0 %s (temporary)", currentUID, dir)
 		}
 		cmd := exec.Command("sudo", "-n", "chown", fmt.Sprintf("%d:0", currentUID), dir)
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -168,12 +169,12 @@ func (s *Server) Start() error {
 	// Restore directory ownership if we changed it
 	if needsChownBack {
 		if s.debugSetup {
-			log.Printf("[SOCK-SETUP] sudo chown 0:0 %s (restore)", dir)
+			logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s (restore)", dir)
 		}
 		cmd := exec.Command("sudo", "-n", "chown", "0:0", dir)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			// Log but don't fail - socket creation is more important
-			log.Printf("Warning: failed to restore directory ownership: %v: %s", err, output)
+			logging.Infof("Warning: failed to restore directory ownership: %v: %s", err, output)
 		}
 	}
 
@@ -184,7 +185,7 @@ func (s *Server) Start() error {
 
 	// Set socket permissions to 0777
 	if s.debugSetup {
-		log.Printf("[SOCK-SETUP] chmod %s (0777)", s.socketPath)
+		logging.Infof("[SOCK-SETUP] chmod %s (0777)", s.socketPath)
 	}
 	if err := os.Chmod(s.socketPath, 0777); err != nil {
 		listener.Close()
@@ -194,7 +195,7 @@ func (s *Server) Start() error {
 	// Change socket ownership to root:root
 	if os.Geteuid() != 0 {
 		if s.debugSetup {
-			log.Printf("[SOCK-SETUP] sudo chown 0:0 %s", s.socketPath)
+			logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", s.socketPath)
 		}
 		cmd := exec.Command("sudo", "-n", "chown", "0:0", s.socketPath)
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -204,7 +205,7 @@ func (s *Server) Start() error {
 	}
 
 	s.listener = listener
-	log.Printf("Unix socket server listening on: %s", s.socketPath)
+	logging.Infof("Unix socket server listening on: %s", s.socketPath)
 
 	return s.acceptLoop(listener)
 }
@@ -220,12 +221,12 @@ func (s *Server) Stop() error {
 	}
 	if s.createdSock {
 		if err := removeSocketPath(s.socketPath, s.debugSetup); err != nil && !os.IsNotExist(err) {
-			log.Printf("[SOCK-CLEANUP] Failed for %s: %v", s.socketPath, err)
+			logging.Infof("[SOCK-CLEANUP] Failed for %s: %v", s.socketPath, err)
 			if firstErr == nil {
 				firstErr = err
 			}
 		} else {
-			log.Printf("[SOCK-CLEANUP] Finished for %s", s.socketPath)
+			logging.Infof("[SOCK-CLEANUP] Finished for %s", s.socketPath)
 		}
 	}
 	if s.createdDir {
@@ -259,21 +260,21 @@ func (s *Server) handleExistingSocket() error {
 		return fmt.Errorf("failed to check socket holders: %v", err)
 	}
 	if len(holders) == 0 {
-		log.Printf("[SOCK-CHECK] Stale socket detected at %s", s.socketPath)
+		logging.Infof("[SOCK-CHECK] Stale socket detected at %s", s.socketPath)
 		if err := removeSocketPath(s.socketPath, s.debugSetup); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("failed to remove stale socket %s: %v", s.socketPath, err)
 		}
-		log.Printf("[SOCK-CHECK] Stale socket removed at %s", s.socketPath)
+		logging.Infof("[SOCK-CHECK] Stale socket removed at %s", s.socketPath)
 		return nil
 	}
 
 	summary := formatSocketHolders(holders)
-	log.Printf("[SOCK-CHECK] Socket %s held by %s", s.socketPath, summary)
+	logging.Infof("[SOCK-CHECK] Socket %s held by %s", s.socketPath, summary)
 	if err := probeWinbinddNull(s.socketPath); err != nil {
-		log.Printf("[SOCK-CHECK] WINBINDD_NULL probe failed: %v", err)
+		logging.Infof("[SOCK-CHECK] WINBINDD_NULL probe failed: %v", err)
 		return fmt.Errorf("socket already in use by %s", summary)
 	}
-	log.Printf("[SOCK-CHECK] WINBINDD_NULL probe succeeded for %s", s.socketPath)
+	logging.Infof("[SOCK-CHECK] WINBINDD_NULL probe succeeded for %s", s.socketPath)
 	return fmt.Errorf("socket already in use by %s", summary)
 }
 
@@ -461,7 +462,7 @@ func removeSocketPath(path string, debug bool) error {
 		}
 		if os.IsPermission(err) || strings.Contains(err.Error(), "permission denied") {
 			if debug {
-				log.Printf("[SOCK-CLEANUP] sudo rm -f %s", path)
+				logging.Infof("[SOCK-CLEANUP] sudo rm -f %s", path)
 			}
 			cmd := exec.Command("sudo", "-n", "rm", "-f", path)
 			output, sudoErr := cmd.CombinedOutput()
@@ -469,7 +470,7 @@ func removeSocketPath(path string, debug bool) error {
 				return fmt.Errorf("failed to remove socket via sudo: %v: %s", sudoErr, output)
 			}
 			if debug && len(output) > 0 {
-				log.Printf("[SOCK-CLEANUP] sudo output: %s", strings.TrimSpace(string(output)))
+				logging.Infof("[SOCK-CLEANUP] sudo output: %s", strings.TrimSpace(string(output)))
 			}
 			if _, statErr := os.Stat(path); statErr == nil {
 				return fmt.Errorf("socket still exists after sudo removal")
@@ -477,7 +478,7 @@ func removeSocketPath(path string, debug bool) error {
 				return fmt.Errorf("socket stat after sudo removal failed: %v", statErr)
 			}
 			if debug {
-				log.Printf("[SOCK-CLEANUP] sudo removal confirmed for %s", path)
+				logging.Infof("[SOCK-CLEANUP] sudo removal confirmed for %s", path)
 			}
 			return nil
 		}
@@ -499,7 +500,7 @@ func (s *Server) acceptLoop(listener net.Listener) error {
 			if isListenerClosedErr(err) {
 				return nil
 			}
-			log.Printf("Accept error: %v", err)
+			logging.Infof("Accept error: %v", err)
 			continue
 		}
 
@@ -528,7 +529,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 		if os.Geteuid() == 0 {
 			// Running as root, create directly
 			if s.debugSetup {
-				log.Printf("[SOCK-SETUP] mkdir %s (0755, root:root)", dir)
+				logging.Infof("[SOCK-SETUP] mkdir %s (0755, root:root)", dir)
 			}
 			if err := os.MkdirAll(dir, 0755); err != nil {
 				return fmt.Errorf("failed to create directory: %v", err)
@@ -539,7 +540,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 
 		// Not running as root, use sudo to create and set ownership
 		if s.debugSetup {
-			log.Printf("[SOCK-SETUP] sudo mkdir -p %s", dir)
+			logging.Infof("[SOCK-SETUP] sudo mkdir -p %s", dir)
 		}
 		cmd := exec.Command("sudo", "-n", "mkdir", "-p", dir)
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -547,7 +548,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 		}
 
 		if s.debugSetup {
-			log.Printf("[SOCK-SETUP] sudo chmod 0755 %s", dir)
+			logging.Infof("[SOCK-SETUP] sudo chmod 0755 %s", dir)
 		}
 		cmd = exec.Command("sudo", "-n", "chmod", "0755", dir)
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -555,7 +556,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 		}
 
 		if s.debugSetup {
-			log.Printf("[SOCK-SETUP] sudo chown 0:0 %s", dir)
+			logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", dir)
 		}
 		cmd = exec.Command("sudo", "-n", "chown", "0:0", dir)
 		if output, err := cmd.CombinedOutput(); err != nil {
@@ -587,7 +588,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 		if os.Geteuid() == 0 {
 			// Running as root, fix directly
 			if s.debugSetup {
-				log.Printf("[SOCK-SETUP] Fixing %s ownership/permissions", dir)
+				logging.Infof("[SOCK-SETUP] Fixing %s ownership/permissions", dir)
 			}
 			if err := os.Chown(dir, 0, 0); err != nil {
 				return fmt.Errorf("failed to chown directory: %v", err)
@@ -598,7 +599,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 		} else {
 			// Use sudo to fix
 			if s.debugSetup {
-				log.Printf("[SOCK-SETUP] sudo chown 0:0 %s", dir)
+				logging.Infof("[SOCK-SETUP] sudo chown 0:0 %s", dir)
 			}
 			cmd := exec.Command("sudo", "-n", "chown", "0:0", dir)
 			if output, err := cmd.CombinedOutput(); err != nil {
@@ -606,7 +607,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 			}
 
 			if s.debugSetup {
-				log.Printf("[SOCK-SETUP] sudo chmod 0755 %s", dir)
+				logging.Infof("[SOCK-SETUP] sudo chmod 0755 %s", dir)
 			}
 			cmd = exec.Command("sudo", "-n", "chmod", "0755", dir)
 			if output, err := cmd.CombinedOutput(); err != nil {
@@ -614,7 +615,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 			}
 		}
 	} else if s.debugSetup {
-		log.Printf("[SOCK-SETUP] Parent dir %s already has correct ownership/permissions", dir)
+		logging.Infof("[SOCK-SETUP] Parent dir %s already has correct ownership/permissions", dir)
 	}
 
 	return nil
@@ -629,13 +630,13 @@ func (s *Server) handleConnection(conn net.Conn) {
 		responseCounter++
 		// Read request length first (4 bytes)
 		if s.debugReq {
-			log.Printf("[SOCK-REQ] Waiting for next request... (#%d)", responseCounter)
+			logging.Infof("[SOCK-REQ] Waiting for next request... (#%d)", responseCounter)
 		}
 		lengthBuf := make([]byte, 4)
 		_, err := io.ReadFull(conn, lengthBuf)
 		if err != nil {
 			if err != io.EOF {
-				log.Printf("Error reading length: %v", err)
+				logging.Infof("Error reading length: %v", err)
 			}
 			return
 		}
@@ -646,7 +647,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 			uint32(lengthBuf[2])<<16 | uint32(lengthBuf[3])<<24
 
 		if length < 4 || length > 1048576 { // Sanity check
-			log.Printf("Invalid request length: %d", length)
+			logging.Infof("Invalid request length: %d", length)
 			return
 		}
 
@@ -658,7 +659,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		if remainingLen > 0 {
 			_, err = io.ReadFull(conn, requestData[4:])
 			if err != nil {
-				log.Printf("Error reading request data: %v", err)
+				logging.Infof("Error reading request data: %v", err)
 				return
 			}
 		}
@@ -666,47 +667,47 @@ func (s *Server) handleConnection(conn net.Conn) {
 		// Parse request
 		req, err := protocol.ParseRequest(requestData)
 		if err != nil {
-			log.Printf("Error parsing request: %v", err)
+			logging.Infof("Error parsing request: %v", err)
 			return
 		}
 
-		log.Printf("[SOCK-REQ] Received command: %d from PID: %d", req.Cmd, req.Pid)
+		logging.Infof("[SOCK-REQ] Received command: %d from PID: %d", req.Cmd, req.Pid)
 		if s.debugReq {
-			log.Printf("[SOCK-REQ] Request: %s", requestSummary(req))
+			logging.Infof("[SOCK-REQ] Request: %s", requestSummary(req))
 		}
 
 		// Handle request
 		resp, err := s.handler.HandleRequest(req)
 		if err != nil {
-			log.Printf("Error handling request: %v", err)
+			logging.Infof("Error handling request: %v", err)
 			resp = &protocol.WinbinddResponse{
 				Result: protocol.WINBINDD_ERROR,
 			}
 		}
 
 		// Send response
-		log.Printf("[SOCK-REQ] Response #%d - Before Serialize(), resp.Result=%d", responseCounter, resp.Result)
-		log.Printf("[SOCK-REQ] Response #%d - Before Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
+		logging.Infof("[SOCK-REQ] Response #%d - Before Serialize(), resp.Result=%d", responseCounter, resp.Result)
+		logging.Infof("[SOCK-REQ] Response #%d - Before Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
 		respData, err := resp.Serialize()
 		if err != nil {
-			log.Printf("Error serializing response: %v", err)
+			logging.Infof("Error serializing response: %v", err)
 			return
 		}
-		log.Printf("[SOCK-REQ] Response #%d - After Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
-		log.Printf("[SOCK-REQ] Response #%d - After Serialize(), respData[272-279]=%v", responseCounter, respData[272:280])
+		logging.Infof("[SOCK-REQ] Response #%d - After Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
+		logging.Infof("[SOCK-REQ] Response #%d - After Serialize(), respData[272-279]=%v", responseCounter, respData[272:280])
 		if s.debugReq {
-			log.Printf("[SOCK-REQ] Response #%d: %s", responseCounter, responseSummary(resp, respData))
+			logging.Infof("[SOCK-REQ] Response #%d: %s", responseCounter, responseSummary(resp, respData))
 		}
 
 		written := 0
 		for written < len(respData) {
 			n, err := conn.Write(respData[written:])
 			if err != nil {
-				log.Printf("Error writing response: %v", err)
+				logging.Infof("Error writing response: %v", err)
 				return
 			}
 			written += n
-			log.Printf("[SOCK-REQ] Wrote %d bytes, total %d/%d", n, written, len(respData))
+			logging.Infof("[SOCK-REQ] Wrote %d bytes, total %d/%d", n, written, len(respData))
 		}
 
 		// Continue serving more requests on this connection

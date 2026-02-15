@@ -1,7 +1,7 @@
 package krb5
 
 import (
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"sync"
 
 	"github.com/jcmturner/gokrb5/v8/client"
@@ -31,20 +31,20 @@ func (c *memoryClientCache) GetOrCreate(cacheKey string, creator func() (*client
 	// Check if we have a valid cached client with the same key
 	if c.client != nil && c.key == cacheKey {
 		if c.debug {
-			log.Printf("[KRB5-CACHE] Cache hit for key: %s", cacheKey)
+			logging.Infof("[KRB5-CACHE] Cache hit for key: %s", cacheKey)
 		}
 		return c.client, true, nil
 	}
 
 	if c.debug {
-		log.Printf("[KRB5-CACHE] Cache miss or key mismatch (was: %s, now: %s)", c.key, cacheKey)
+		logging.Infof("[KRB5-CACHE] Cache miss or key mismatch (was: %s, now: %s)", c.key, cacheKey)
 	}
 
 	// Create new client using the provided creator function
 	newClient, err := creator()
 	if err != nil {
 		if c.debug {
-			log.Printf("[KRB5-CACHE] Failed to create client: %v", err)
+			logging.Infof("[KRB5-CACHE] Failed to create client: %v", err)
 		}
 		return nil, false, err
 	}
@@ -54,7 +54,7 @@ func (c *memoryClientCache) GetOrCreate(cacheKey string, creator func() (*client
 	c.key = cacheKey
 
 	if c.debug {
-		log.Printf("[KRB5-CACHE] Created and cached new client with key: %s", cacheKey)
+		logging.Infof("[KRB5-CACHE] Created and cached new client with key: %s", cacheKey)
 	}
 
 	return newClient, false, nil
@@ -69,7 +69,7 @@ func (c *memoryClientCache) Clear() {
 	c.key = ""
 
 	if c.debug {
-		log.Printf("[KRB5-CACHE] Cache cleared")
+		logging.Infof("[KRB5-CACHE] Cache cleared")
 	}
 }
 

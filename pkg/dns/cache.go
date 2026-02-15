@@ -2,7 +2,7 @@ package dns
 
 import (
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"net"
 	"sync"
 	"time"
@@ -76,14 +76,14 @@ func (c *memoryCache) Get(key string) ([]*net.SRV, bool, bool) {
 	// Positive cache hit
 	if !entry.negative {
 		if c.debug {
-			log.Printf("[DNS-CACHE] Positive cache hit: %s (%d records)", key, len(entry.records))
+			logging.Infof("[DNS-CACHE] Positive cache hit: %s (%d records)", key, len(entry.records))
 		}
 		return entry.records, false, false
 	}
 
 	// Negative cache hit
 	if c.debug {
-		log.Printf("[DNS-CACHE] Negative cache hit: %s (will return NXDOMAIN)", key)
+		logging.Infof("[DNS-CACHE] Negative cache hit: %s (will return NXDOMAIN)", key)
 	}
 	return nil, true, false
 }
@@ -99,7 +99,7 @@ func (c *memoryCache) Set(key string, records []*net.SRV, ttl time.Duration) {
 		negative: false,
 	}
 	if c.debug {
-		log.Printf("[DNS-CACHE] Cached %d records for %s (TTL: %v)", len(records), key, formatDuration(ttl))
+		logging.Infof("[DNS-CACHE] Cached %d records for %s (TTL: %v)", len(records), key, formatDuration(ttl))
 	}
 }
 
@@ -114,7 +114,7 @@ func (c *memoryCache) SetNegative(key string, ttl time.Duration) {
 		negative: true,
 	}
 	if c.debug {
-		log.Printf("[DNS-CACHE] Cached negative result for %s (TTL: %v)", key, formatDuration(ttl))
+		logging.Infof("[DNS-CACHE] Cached negative result for %s (TTL: %v)", key, formatDuration(ttl))
 	}
 }
 
@@ -131,7 +131,7 @@ func (c *memoryCache) Clear() {
 	defer c.mu.Unlock()
 	c.data = make(map[string]*cacheEntry)
 	if c.debug {
-		log.Printf("[DNS-CACHE] Cache cleared")
+		logging.Infof("[DNS-CACHE] Cache cleared")
 	}
 }
 
@@ -153,14 +153,14 @@ func (c *memoryHostCache) Get(hostname string) ([]string, bool, bool) {
 	// Positive cache hit
 	if !entry.negative {
 		if c.debug {
-			log.Printf("[DNS-CACHE] Positive host cache hit: %s (%d addresses)", hostname, len(entry.addresses))
+			logging.Infof("[DNS-CACHE] Positive host cache hit: %s (%d addresses)", hostname, len(entry.addresses))
 		}
 		return entry.addresses, false, false
 	}
 
 	// Negative cache hit
 	if c.debug {
-		log.Printf("[DNS-CACHE] Negative host cache hit: %s", hostname)
+		logging.Infof("[DNS-CACHE] Negative host cache hit: %s", hostname)
 	}
 	return nil, true, false
 }
@@ -176,7 +176,7 @@ func (c *memoryHostCache) Set(hostname string, addresses []string, ttl time.Dura
 		negative:  false,
 	}
 	if c.debug {
-		log.Printf("[DNS-CACHE] Cached %d addresses for %s (TTL: %v)", len(addresses), hostname, formatDuration(ttl))
+		logging.Infof("[DNS-CACHE] Cached %d addresses for %s (TTL: %v)", len(addresses), hostname, formatDuration(ttl))
 	}
 }
 
@@ -191,7 +191,7 @@ func (c *memoryHostCache) SetNegative(hostname string, ttl time.Duration) {
 		negative:  true,
 	}
 	if c.debug {
-		log.Printf("[DNS-CACHE] Cached negative host result for %s (TTL: %v)", hostname, formatDuration(ttl))
+		logging.Infof("[DNS-CACHE] Cached negative host result for %s (TTL: %v)", hostname, formatDuration(ttl))
 	}
 }
 
@@ -208,7 +208,7 @@ func (c *memoryHostCache) Clear() {
 	defer c.mu.Unlock()
 	c.data = make(map[string]*hostCacheEntry)
 	if c.debug {
-		log.Printf("[DNS-CACHE] Host cache cleared")
+		logging.Infof("[DNS-CACHE] Host cache cleared")
 	}
 }
 

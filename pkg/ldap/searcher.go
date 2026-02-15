@@ -2,7 +2,7 @@ package ldap
 
 import (
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -40,13 +40,13 @@ func (s *searcher) SearchWithContext(req *ldap.SearchRequest, timeout time.Durat
 	sr, err := s.conn.GetConn().Search(req)
 	if err != nil {
 		if s.debug {
-			log.Printf("[LDAP-SEARCH] Search failed: %v", err)
+			logging.Infof("[LDAP-SEARCH] Search failed: %v", err)
 		}
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
 
 	if s.debug {
-		log.Printf("[LDAP-SEARCH] Search returned %d entries", len(sr.Entries))
+		logging.Infof("[LDAP-SEARCH] Search returned %d entries", len(sr.Entries))
 	}
 
 	return sr.Entries, nil

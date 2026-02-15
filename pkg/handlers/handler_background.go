@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"context"
-	"log"
 	"net"
 	"os"
 	"strings"
@@ -10,11 +9,12 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // backgroundDCLookupScanner runs periodically to refresh cached DC lists per domain
 func (h *Handler) backgroundDCLookupScanner() {
-	log.Printf("Starting background DC lookup scanner (rescan interval: %d minutes)", h.config.Domain.DCRescanMins)
+	logging.Infof("Starting background DC lookup scanner (rescan interval: %d minutes)", h.config.Domain.DCRescanMins)
 
 	// Initial scan on startup
 	if len(h.getTrustDomainsFromCache()) == 0 {
@@ -29,10 +29,10 @@ func (h *Handler) backgroundDCLookupScanner() {
 	for {
 		select {
 		case <-ticker.C:
-			log.Printf("Refreshing DC cache (interval: %d minutes)", h.config.Domain.DCRescanMins)
+			logging.Infof("Refreshing DC cache (interval: %d minutes)", h.config.Domain.DCRescanMins)
 			h.scanDomainDCs()
 		case <-h.dcLookupStopChan:
-			log.Printf("Stopping DC lookup scanner")
+			logging.Infof("Stopping DC lookup scanner")
 			return
 		}
 	}
@@ -46,11 +46,11 @@ type domainInfoTarget struct {
 
 func (h *Handler) backgroundDomainInfoScanner() {
 	if h.adClient == nil {
-		log.Printf("Domain info scanner disabled: AD client is nil")
+		logging.Infof("Domain info scanner disabled: AD client is nil")
 		return
 	}
 
-	log.Printf("Starting domain info scanner (site refresh interval: %d minutes)", h.config.Domain.SiteRescanMins)
+	logging.Infof("Starting domain info scanner (site refresh interval: %d minutes)", h.config.Domain.SiteRescanMins)
 
 	if len(h.getTrustDomainsFromCache()) == 0 {
 		h.scanTrustDomains()
@@ -65,10 +65,10 @@ func (h *Handler) backgroundDomainInfoScanner() {
 	for {
 		select {
 		case <-ticker.C:
-			log.Printf("Refreshing domain site info (interval: %d minutes)", h.config.Domain.SiteRescanMins)
+			logging.Infof("Refreshing domain site info (interval: %d minutes)", h.config.Domain.SiteRescanMins)
 			h.refreshDomainInfo()
 		case <-h.domainInfoStopChan:
-			log.Printf("Stopping domain info scanner")
+			logging.Infof("Stopping domain info scanner")
 			return
 		}
 	}
@@ -77,7 +77,7 @@ func (h *Handler) backgroundDomainInfoScanner() {
 func (h *Handler) refreshDomainInfo() {
 	targets := h.getDomainsForInfoLookup()
 	if len(targets) == 0 {
-		log.Printf("No domains available for domain info lookup")
+		logging.Infof("No domains available for domain info lookup")
 		return
 	}
 
@@ -111,13 +111,13 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 			guid, err = h.adClient.GetTrustedDomainGUID(target.domain)
 		}
 		if err != nil {
-			log.Printf("Failed to fetch domain GUID for %s: %v", target.domain, err)
+			logging.Infof("Failed to fetch domain GUID for %s: %v", target.domain, err)
 		} else {
 			h.updateDomainInfo(key, func(info *domainInfo) {
 				info.GUID = guid
 				info.GUIDFetched = true
 			})
-			log.Printf("Cached domain GUID: domain=%s guid=%s", target.domain, guid)
+			logging.Infof("Cached domain GUID: domain=%s guid=%s", target.domain, guid)
 		}
 	}
 
@@ -126,14 +126,14 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 		if target.joined {
 			localForest, err := h.adClient.GetForestName()
 			if err != nil {
-				log.Printf("Failed to fetch forest name for %s: %v", target.domain, err)
+				logging.Infof("Failed to fetch forest name for %s: %v", target.domain, err)
 			} else {
 				forest = localForest
 			}
 		} else {
 			localForest, err := h.adClient.GetForestName()
 			if err != nil {
-				log.Printf("Failed to fetch local forest name for %s: %v", target.domain, err)
+				logging.Infof("Failed to fetch local forest name for %s: %v", target.domain, err)
 			} else if localForest != "" && strings.HasSuffix(strings.ToLower(target.domain), strings.ToLower(localForest)) {
 				forest = localForest
 			} else {
@@ -146,7 +146,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 				info.Forest = forest
 				info.ForestFetched = true
 			})
-			log.Printf("Cached forest name: domain=%s forest=%s", target.domain, forest)
+			logging.Infof("Cached forest name: domain=%s forest=%s", target.domain, forest)
 		}
 	}
 
@@ -166,7 +166,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 		sites, err = h.adClient.GetTrustedDomainSites(target.domain)
 	}
 	if err != nil {
-		log.Printf("Failed to list sites for %s: %v", target.domain, err)
+		logging.Infof("Failed to list sites for %s: %v", target.domain, err)
 		return
 	}
 
@@ -177,12 +177,12 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 			if site, err := h.adClient.DetectClientSiteBySubnet(ip); err == nil {
 				clientSite = site
 				method = "SUBNET"
-				log.Printf("Detected client site for %s via subnet match (%s): %s", target.domain, ip.String(), clientSite)
+				logging.Infof("Detected client site for %s via subnet match (%s): %s", target.domain, ip.String(), clientSite)
 			} else {
-				log.Printf("Subnet site detection failed for %s (%s): %v", target.domain, ip.String(), err)
+				logging.Infof("Subnet site detection failed for %s (%s): %v", target.domain, ip.String(), err)
 			}
 		} else {
-			log.Printf("Subnet site detection skipped for %s: %v", target.domain, err)
+			logging.Infof("Subnet site detection skipped for %s: %v", target.domain, err)
 		}
 	}
 	if target.joined {
@@ -203,16 +203,16 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 
 			method, clientSite, err = h.adClient.GetClientSiteWithFallback(localAddr)
 			if err != nil {
-				log.Printf("Failed to fetch client site name for %s (tried: %s): %v", target.domain, method, err)
+				logging.Infof("Failed to fetch client site name for %s (tried: %s): %v", target.domain, method, err)
 			} else if clientSite != "" {
-				log.Printf("Detected client site for %s via %s: %s", target.domain, method, clientSite)
+				logging.Infof("Detected client site for %s via %s: %s", target.domain, method, clientSite)
 			}
 
 			if clientSite == "" {
 				subnetDetect()
 			}
 		} else {
-			log.Printf("CLDAP site detection disabled; using subnet scan for %s", target.domain)
+			logging.Infof("CLDAP site detection disabled; using subnet scan for %s", target.domain)
 			subnetDetect()
 		}
 	}
@@ -227,7 +227,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 		info.ClientSite = clientSite
 		info.SitesLastScan = updatedAt
 	})
-	log.Printf("Cached domain sites: domain=%s sites=%v client_site=%s (detected via %s)", target.domain, sites, clientSite, method)
+	logging.Infof("Cached domain sites: domain=%s sites=%v client_site=%s (detected via %s)", target.domain, sites, clientSite, method)
 }
 
 func (h *Handler) getDomainsForInfoLookup() []domainInfoTarget {
@@ -293,11 +293,11 @@ func normalizeDomainKey(domain string) string {
 func (h *Handler) scanDomainDCs() {
 	domains := h.getDomainsForDCLookup()
 	if len(domains) == 0 {
-		log.Printf("No domains available for DC lookup")
+		logging.Infof("No domains available for DC lookup")
 		return
 	}
 
-	log.Printf("Refreshing DC cache for %d domains", len(domains))
+	logging.Infof("Refreshing DC cache for %d domains", len(domains))
 
 	oldCache := h.copyDCCache()
 	results := make(chan struct {
@@ -485,7 +485,7 @@ func (h *Handler) copyDCCache() map[string][]dcInfo {
 
 // backgroundTrustDomainScanner runs periodically to scan trust domain online status
 func (h *Handler) backgroundTrustDomainScanner() {
-	log.Printf("Starting background trust domain scanner (rescan interval: %d minutes)", h.config.Domain.TrustDomainRescanMins)
+	logging.Infof("Starting background trust domain scanner (rescan interval: %d minutes)", h.config.Domain.TrustDomainRescanMins)
 
 	// Initial scan on startup
 	h.scanTrustDomains()
@@ -498,10 +498,10 @@ func (h *Handler) backgroundTrustDomainScanner() {
 	for {
 		select {
 		case <-ticker.C:
-			log.Printf("Rescanning trust domain status (interval: %d minutes)", h.config.Domain.TrustDomainRescanMins)
+			logging.Infof("Rescanning trust domain status (interval: %d minutes)", h.config.Domain.TrustDomainRescanMins)
 			h.scanTrustDomains()
 		case <-h.trustDomainStopChan:
-			log.Printf("Stopping trust domain scanner")
+			logging.Infof("Stopping trust domain scanner")
 			return
 		}
 	}
@@ -527,18 +527,18 @@ func (h *Handler) scanTrustDomains() {
 	}()
 
 	if h.adClient == nil {
-		log.Printf("Cannot scan trust domains: AD client is nil")
+		logging.Infof("Cannot scan trust domains: AD client is nil")
 		return
 	}
 
-	log.Printf("Scanning trust domains from AD...")
+	logging.Infof("Scanning trust domains from AD...")
 	trusted, err := h.adClient.ListTrustedDomains()
 	if err != nil {
-		log.Printf("Failed to list trusted domains during background scan: %v", err)
+		logging.Infof("Failed to list trusted domains during background scan: %v", err)
 		return
 	}
 
-	log.Printf("Found %d trust domains (%s), checking online status...", len(trusted), formatTrustDomains(trusted))
+	logging.Infof("Found %d trust domains (%s), checking online status...", len(trusted), formatTrustDomains(trusted))
 
 	// Check online status for each domain in parallel using goroutines
 	// This ensures one stalling domain doesn't block others
@@ -558,7 +558,7 @@ func (h *Handler) scanTrustDomains() {
 	h.trustDomainLastScan = time.Now()
 	h.trustDomainCacheMu.Unlock()
 
-	log.Printf("Updated trust domain cache: %d domains, scanned at %s", len(trusted), h.trustDomainLastScan.Format(time.RFC3339))
+	logging.Infof("Updated trust domain cache: %d domains, scanned at %s", len(trusted), h.trustDomainLastScan.Format(time.RFC3339))
 }
 
 func formatTrustDomains(trusted []ldapclient.TrustedDomainInfo) string {

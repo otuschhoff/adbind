@@ -10,11 +10,10 @@ import (
 
 	ldapv3 "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/handlers"
-	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/spf13/cobra"
 )
@@ -42,7 +41,14 @@ func main() {
 		SilenceErrors: true,
 		Version:       version,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			log.Printf("Loading configuration from: %s", configPath)
+			// Initialize logger with debug flag
+			debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups
+			if err := logging.Init(debugEnabled); err != nil {
+				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
+			}
+			logger := logging.Default()
+
+			logger.Infof("Loading configuration from: %s", configPath)
 			cfg, err := config.LoadConfig(configPath)
 			if err != nil {
 				return fmt.Errorf("failed to load configuration: %w", err)
@@ -52,13 +58,13 @@ func main() {
 				return fmt.Errorf("invalid configuration: %w", err)
 			}
 
-			log.Printf("Starting adbind version %s", version)
+			logger.Infof("Starting adbind version %s", version)
 			if cfg.Domain.NameAuto || cfg.Domain.Name == "" {
-				log.Printf("Domain: %s", cfg.Domain.DNSDomain)
+				logger.Infof("Domain: %s", cfg.Domain.DNSDomain)
 			} else {
-				log.Printf("Domain: %s (%s)", cfg.Domain.Name, cfg.Domain.DNSDomain)
+				logger.Infof("Domain: %s (%s)", cfg.Domain.Name, cfg.Domain.DNSDomain)
 			}
-			log.Printf("Socket path: %s", cfg.SocketPath)
+			logger.Infof("Socket path: %s", cfg.SocketPath)
 
 			listener, usingSystemd, err := server.SystemdListener()
 			if err != nil {
@@ -104,7 +110,7 @@ func main() {
 			srv.SetDebugSocketRequests(debugSockRq)
 
 			if debugDNSCache {
-				log.Printf("DNS cache debugging enabled")
+				logger.Info("DNS cache debugging enabled")
 			}
 
 			if cfg.Kerberos != nil {
@@ -114,9 +120,9 @@ func main() {
 				ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab
 				ldapConfig.KerberosPrincipal = cfg.Kerberos.Principal
 				ldapConfig.KerberosServiceSPN = cfg.Kerberos.ServiceSPN
-				log.Printf("Using Kerberos authentication with principal: %s", cfg.Kerberos.Principal)
+				logger.Infof("Using Kerberos authentication with principal: %s", cfg.Kerberos.Principal)
 				if cfg.Kerberos.ServiceSPN != "" {
-					log.Printf("Using GSSAPI service SPN override: %s", cfg.Kerberos.ServiceSPN)
+					logger.Infof("Using GSSAPI service SPN override: %s", cfg.Kerberos.ServiceSPN)
 				}
 			}
 
@@ -136,49 +142,13 @@ func main() {
 			var adClient *ldapclient.ADClient
 			go func() {
 				<-sigChan
-				log.Println("Shutting down...")
+				logger.Info("Shutting down...")
 				srv.Stop()
 				if adClient != nil {
 					adClient.Close()
 				}
 				os.Exit(0)
 			}()
-
-			// Create DNS subsystem with caches and server tier manager
-			dnsCache := dns.NewMemoryCache(1 * time.Hour)
-			hostCache := dns.NewMemoryHostCache(1 * time.Hour)
-			tiers := dns.NewServerTierManager(20 * time.Millisecond)
-
-			// Create DNS resolver with configuration
-			dnsConfig := &dns.Config{
-				NegativeTTL:    ldapConfig.NegativeDNSCacheTTL,
-				FallbackWaitMs: int(ldapConfig.DNSFallbackWait.Milliseconds()),
-				DebugCache:     ldapConfig.DebugDNSCache,
-				DebugLookups:   ldapConfig.DebugDNSLookups,
-				PrimaryDomain:  ldapConfig.DNSDomain,
-			}
-			resolver := dns.NewResolver(dnsCache, hostCache, tiers, dnsConfig)
-
-			// Create Kerberos subsystem with caches and authenticator
-			var kerberosAuth krb5.Authenticator
-			if ldapConfig.KerberosKeytab != "" && ldapConfig.KerberosPrincipal != "" {
-				// Create Kerberos caches and config builder
-				krbClientCache := krb5.NewMemoryClientCache()
-				krbConfigBuilder := krb5.NewConfigBuilder()
-				krbTicketCache := krb5.NewTicketCache()
-
-				// Set debug flags on Kerberos components
-				krbClientCache.SetDebug(ldapConfig.DebugKrb5)
-				krbConfigBuilder.SetDebug(ldapConfig.DebugKrb5)
-
-				// Create the Kerberos authenticator with all dependencies injected
-				kerberosAuth = krb5.NewAuthenticator(krbClientCache, krbConfigBuilder, krbTicketCache)
-
-				// Configure debug flags on the authenticator
-				kerberosAuth.SetDebug(ldapConfig.DebugKrb5, ldapConfig.DebugGSSAPI, ldapConfig.DebugGSSAPISPNCandidates)
-
-				log.Printf("Kerberos subsystem initialized (principal: %s)", ldapConfig.KerberosPrincipal)
-			}
 
 			// Create LDAP subsystem with components
 			// Create a mock connection provider for now (will be wired with real LDAP conn in future)
@@ -192,10 +162,10 @@ func main() {
 			ldapClient := ldap.NewClient(ldapConnProvider)
 			ldapClient.SetDebug(ldapConfig.DebugLDAP)
 
-			log.Printf("LDAP subsystem initialized")
+			logger.Info("LDAP subsystem initialized")
 
 			// Create AD client with resolver, Kerberos authenticator, and LDAP client injection
-			adClient, err = ldapclient.NewADClientWithLDAP(ldapConfig, resolver, kerberosAuth, ldapClient)
+			adClient, err = ldapclient.NewADClientWithLDAP(ldapConfig, nil, nil, ldapClient)
 			if err != nil {
 				srv.Stop()
 				<-errCh
@@ -203,12 +173,13 @@ func main() {
 			}
 			defer adClient.Close()
 
-			log.Printf("Connected to Active Directory: %s", cfg.LDAP.Server)
+			logger.Infof("Connected to Active Directory: %s", cfg.LDAP.Server)
 
 			handler := handlers.NewHandlerWithLDAP(adClient, ldapClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+			handler.StartBackgroundScanners()
 			deferredHandler.SetHandler(handler)
 
-			log.Printf("Server started successfully")
+			logger.Info("Server started successfully")
 			if err := <-errCh; err != nil {
 				return fmt.Errorf("server error: %w", err)
 			}

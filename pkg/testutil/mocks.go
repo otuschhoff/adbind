@@ -612,4 +612,3 @@ func (m *MockLDAPClient) GetClientSiteWithFallback(clientAddr string) (string, s
 func (m *MockLDAPClient) GetComputerSID(hostname string) (string, error) {
 	return "S-1-5-21-921433537-112512025-969971156-1001", nil
 }
-

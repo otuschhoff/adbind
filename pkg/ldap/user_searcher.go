@@ -2,7 +2,7 @@ package ldap
 
 import (
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/go-ldap/ldap/v3"
 )
@@ -25,7 +25,7 @@ func NewUserSearcher(conn ConnProvider, searcher Searcher) UserSearcher {
 // GetUserByName finds a user by sAMAccountName.
 func (u *userSearcher) GetUserByName(username string) (*UserInfo, error) {
 	if u.debug {
-		log.Printf("[LDAP-USER] Getting user by name: %s", username)
+		logging.Infof("[LDAP-USER] Getting user by name: %s", username)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -52,7 +52,7 @@ func (u *userSearcher) GetUserByName(username string) (*UserInfo, error) {
 // GetUserByUID finds a user by uidNumber.
 func (u *userSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
 	if u.debug {
-		log.Printf("[LDAP-USER] Getting user by UID: %d", uid)
+		logging.Infof("[LDAP-USER] Getting user by UID: %d", uid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -79,7 +79,7 @@ func (u *userSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
 // GetUserBySID finds a user by objectSid.
 func (u *userSearcher) GetUserBySID(sid string) (*UserInfo, error) {
 	if u.debug {
-		log.Printf("[LDAP-USER] Getting user by SID: %s", sid)
+		logging.Infof("[LDAP-USER] Getting user by SID: %s", sid)
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -106,7 +106,7 @@ func (u *userSearcher) GetUserBySID(sid string) (*UserInfo, error) {
 // ListUsers retrieves all users from the domain.
 func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
 	if u.debug {
-		log.Printf("[LDAP-USER] Listing all users")
+		logging.Infof("[LDAP-USER] Listing all users")
 	}
 
 	searchRequest := ldap.NewSearchRequest(
@@ -132,7 +132,7 @@ func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
 	}
 
 	if u.debug {
-		log.Printf("[LDAP-USER] Listed %d users", len(users))
+		logging.Infof("[LDAP-USER] Listed %d users", len(users))
 	}
 
 	return users, nil
@@ -141,7 +141,7 @@ func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
 // Authenticate verifies a user's credentials with a bind attempt.
 func (u *userSearcher) Authenticate(username, password string) error {
 	if u.debug {
-		log.Printf("[LDAP-USER] Authenticating user: %s", username)
+		logging.Infof("[LDAP-USER] Authenticating user: %s", username)
 	}
 
 	// Get the user's DN first
@@ -165,7 +165,7 @@ func (u *userSearcher) Authenticate(username, password string) error {
 	}
 
 	if u.debug {
-		log.Printf("[LDAP-USER] Authentication successful for: %s", username)
+		logging.Infof("[LDAP-USER] Authentication successful for: %s", username)
 	}
 
 	return nil

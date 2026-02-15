@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"net"
 	"os"
 	"os/exec"
@@ -117,7 +117,7 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return h.handleGetPwSid(req)
 
 	default:
-		log.Printf("Unhandled command: %d", req.Cmd)
+		logging.Infof("Unhandled command: %d", req.Cmd)
 		resp.Result = protocol.WINBINDD_ERROR
 		return resp, fmt.Errorf("unhandled command: %d", req.Cmd)
 	}
@@ -137,7 +137,7 @@ func (h *Handler) handleInterfaceVersion(req *protocol.WinbinddRequest) (*protoc
 	}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(version))
 
-	log.Printf("Interface version requested: %d", version)
+	logging.Infof("Interface version requested: %d", version)
 	return resp, nil
 }
 
@@ -191,7 +191,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 		h.netbiosNameFetched = true
 		if err != nil {
 			h.netbiosNameErr = err
-			log.Printf("Failed to fetch netbios domain name from AD: %v", err)
+			logging.Infof("Failed to fetch netbios domain name from AD: %v", err)
 		} else {
 			h.netbiosNameCache = name
 		}
@@ -202,7 +202,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 		netbiosName = h.netbiosNameCache
 	} else if h.netbiosNameErr != nil {
 		// If we had an error fetching, fall back to configured domain
-		log.Printf("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
+		logging.Infof("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
 		netbiosName = h.domain
 	} else {
 		// If no AD client or haven't tried yet, use configured domain
@@ -210,7 +210,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	protocol.SetString(resp.Data[:], netbiosName)
-	log.Printf("Domain name requested: %s", netbiosName)
+	logging.Infof("Domain name requested: %s", netbiosName)
 
 	return resp, nil
 }
@@ -254,7 +254,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 		h.netbiosNameFetched = true
 		if err != nil {
 			h.netbiosNameErr = err
-			log.Printf("Failed to fetch netbios domain name from AD: %v", err)
+			logging.Infof("Failed to fetch netbios domain name from AD: %v", err)
 		} else {
 			h.netbiosNameCache = name
 		}
@@ -265,7 +265,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 		netbiosName = h.netbiosNameCache
 	} else if h.netbiosNameErr != nil {
 		// If we had an error fetching, fall back to configured domain
-		log.Printf("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
+		logging.Infof("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
 		netbiosName = h.domain
 	} else {
 		// If no AD client or haven't tried yet, use configured domain
@@ -279,7 +279,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 		h.domainSIDFetched = true
 		if err != nil {
 			h.domainSIDErr = err
-			log.Printf("Failed to fetch domain SID from AD: %v", err)
+			logging.Infof("Failed to fetch domain SID from AD: %v", err)
 		} else {
 			h.domainSIDCache = sid
 		}
@@ -288,7 +288,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 	if h.domainSIDCache != "" {
 		domainSID = h.domainSIDCache
 	} else if h.domainSIDErr != nil {
-		log.Printf("Using empty domain SID due to AD fetch error: %v", h.domainSIDErr)
+		logging.Infof("Using empty domain SID due to AD fetch error: %v", h.domainSIDErr)
 		domainSID = ""
 	}
 
@@ -305,7 +305,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
 	}
 	copy(resp.Data[:], buf.Bytes())
-	log.Printf("Domain info requested: %s (%s)", netbiosName, h.dnsDomain)
+	logging.Infof("Domain info requested: %s (%s)", netbiosName, h.dnsDomain)
 
 	return resp, nil
 }
@@ -324,7 +324,7 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	dcs := h.getDCsFromCache(lookupDomain)
 	if len(dcs) == 0 {
-		log.Printf("No cached DC information available for domain: %s (lookup=%s)", domainRequested, lookupDomain)
+		logging.Infof("No cached DC information available for domain: %s (lookup=%s)", domainRequested, lookupDomain)
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 	}
 
@@ -353,7 +353,7 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	resp.ExtraData = extraBuf.Bytes()
 
-	log.Printf("GetDCName requested for domain: %s, returning DC: %s (%s)", domainRequested, dcName, dcIP)
+	logging.Infof("GetDCName requested for domain: %s, returning DC: %s (%s)", domainRequested, dcName, dcIP)
 
 	return resp, nil
 }
@@ -378,12 +378,12 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 		// This matches Samba's behavior when winbindd is configured for a specific domain
 		domainRequested = h.dnsDomain
 		if domainRequested == "" {
-			log.Printf("DsGetDCName: no domain specified in request and no primary domain configured")
+			logging.Infof("DsGetDCName: no domain specified in request and no primary domain configured")
 			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 		}
-		log.Printf("DsGetDCName: using primary domain from config: %s", domainRequested)
+		logging.Infof("DsGetDCName: using primary domain from config: %s", domainRequested)
 	}
-	log.Printf("DsGetDCName: extracted domain: '%s'", domainRequested)
+	logging.Infof("DsGetDCName: extracted domain: '%s'", domainRequested)
 
 	// Normalize the domain for lookup (lowercase, no trailing dot)
 	domainKey := normalizeDomainKey(domainRequested)
@@ -403,7 +403,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 				info.Forest = h.dnsDomain
 			}
 		}
-		log.Printf("DsGetDCName: using fallback domain info for %s (forest=%s)", normalizedDomain, info.Forest)
+		logging.Infof("DsGetDCName: using fallback domain info for %s (forest=%s)", normalizedDomain, info.Forest)
 	}
 
 	// Use cached DC info for the domain if available
@@ -411,17 +411,17 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 
 	// If no DCs found in cache, try to lookup live or use primary domain as fallback
 	if len(dcs) == 0 {
-		log.Printf("DsGetDCName: no cached DC information for domain: %s", domainRequested)
+		logging.Infof("DsGetDCName: no cached DC information for domain: %s", domainRequested)
 
 		// Try to do a live lookup of DCs for this domain
 		liveDCs := h.lookupDomainDCs(normalizedDomain)
 		if len(liveDCs) > 0 {
-			log.Printf("DsGetDCName: found %d DCs via live lookup for domain: %s", len(liveDCs), normalizedDomain)
+			logging.Infof("DsGetDCName: found %d DCs via live lookup for domain: %s", len(liveDCs), normalizedDomain)
 			dcs = liveDCs
 		} else {
 			// Try to use the domain controller from the primary domain as fallback
 			if h.dnsDomain != "" && h.dnsDomain != normalizedDomain {
-				log.Printf("DsGetDCName: no DCs found for %s, trying primary domain: %s", domainRequested, h.dnsDomain)
+				logging.Infof("DsGetDCName: no DCs found for %s, trying primary domain: %s", domainRequested, h.dnsDomain)
 				primaryKey := normalizeDomainKey(h.dnsDomain)
 				dcs = h.getDCsFromCache(primaryKey)
 
@@ -429,14 +429,14 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 				if len(dcs) == 0 {
 					dcs = h.lookupDomainDCs(primaryKey)
 					if len(dcs) > 0 {
-						log.Printf("DsGetDCName: found %d DCs via live lookup for primary domain: %s", len(dcs), primaryKey)
+						logging.Infof("DsGetDCName: found %d DCs via live lookup for primary domain: %s", len(dcs), primaryKey)
 					}
 				}
 			}
 		}
 
 		if len(dcs) == 0 {
-			log.Printf("DsGetDCName: no DC information available for domain: %s (no cache, no live lookup)", normalizedDomain)
+			logging.Infof("DsGetDCName: no DC information available for domain: %s (no cache, no live lookup)", normalizedDomain)
 			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 		}
 	}
@@ -517,7 +517,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 	}
 	copy(resp.Data[:], respData)
 
-	log.Printf("DsGetDCName requested for domain: %s, returning: dc_unc=%s, guid=%s, forest=%s, client_site=%s",
+	logging.Infof("DsGetDCName requested for domain: %s, returning: dc_unc=%s, guid=%s, forest=%s, client_site=%s",
 		domainRequested, dcUNC, info.GUID, info.Forest, info.ClientSite)
 
 	return resp, nil
@@ -584,11 +584,11 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		username = username[:idx]
 	}
 
-	log.Printf("Looking up user: %s", username)
+	logging.Infof("Looking up user: %s", username)
 
 	userInfo, err := h.getUserByName(username)
 	if err != nil {
-		log.Printf("User lookup failed for %s: %v", username, err)
+		logging.Infof("User lookup failed for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -620,14 +620,14 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	serialized := buf.Bytes()
-	log.Printf("DEBUG: Serialized passwd is %d bytes", len(serialized))
-	log.Printf("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", passwd.PWUID, serialized[512:516])
-	log.Printf("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", passwd.PWGID, serialized[516:520])
+	logging.Infof("DEBUG: Serialized passwd is %d bytes", len(serialized))
+	logging.Infof("DEBUG: passwd.PWUID=%d at bytes 512-515: %v", passwd.PWUID, serialized[512:516])
+	logging.Infof("DEBUG: passwd.PWGID=%d at bytes 516-519: %v", passwd.PWGID, serialized[516:520])
 
 	// Copy serialized data to response
 	copy(resp.Data[:], serialized)
 
-	log.Printf("User found: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
+	logging.Infof("User found: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
 }
@@ -640,11 +640,11 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		uid = req.UID
 	}
 
-	log.Printf("Looking up user by UID: %d", uid)
+	logging.Infof("Looking up user by UID: %d", uid)
 
 	userInfo, err := h.getUserByUID(uid)
 	if err != nil {
-		log.Printf("User lookup by UID failed for %d: %v", uid, err)
+		logging.Infof("User lookup by UID failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -687,7 +687,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	copy(resp.Data[776:1032], passwd.PWDir[:])
 	copy(resp.Data[1032:1288], passwd.PWShell[:])
 
-	log.Printf("User found by UID: %s (UID: %d)", userInfo.Username, uid)
+	logging.Infof("User found by UID: %s (UID: %d)", userInfo.Username, uid)
 
 	return resp, nil
 }
@@ -709,11 +709,11 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		groupname = groupname[idx+1:]
 	}
 
-	log.Printf("Looking up group: %s", groupname)
+	logging.Infof("Looking up group: %s", groupname)
 
 	groupInfo, err := h.getGroupByName(groupname)
 	if err != nil {
-		log.Printf("Group lookup failed for %s: %v", groupname, err)
+		logging.Infof("Group lookup failed for %s: %v", groupname, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -744,7 +744,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp.Data[518] = byte(group.NumGrMem >> 16)
 	resp.Data[519] = byte(group.NumGrMem >> 24)
 
-	log.Printf("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
+	logging.Infof("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
 
 	return resp, nil
 }
@@ -764,18 +764,18 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	if gid == 0 {
-		log.Printf("Invalid GID in request")
+		logging.Infof("Invalid GID in request")
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
 		}, fmt.Errorf("invalid GID")
 	}
 
-	log.Printf("Looking up group by GID: %d", gid)
+	logging.Infof("Looking up group by GID: %d", gid)
 
 	groupInfo, err := h.getGroupByGID(gid)
 	if err != nil {
-		log.Printf("Group lookup by GID failed for %d: %v", gid, err)
+		logging.Infof("Group lookup by GID failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -804,7 +804,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	serialized := buf.Bytes()
 	copy(resp.Data[:], serialized)
 
-	log.Printf("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
+	logging.Infof("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
 
 	return resp, nil
 }
@@ -822,18 +822,18 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		username = username[:idx]
 	}
 
-	log.Printf("PAM authentication request for user: %s", username)
+	logging.Infof("PAM authentication request for user: %s", username)
 
 	err := h.authenticateUser(username, password)
 	if err != nil {
-		log.Printf("Authentication failed for %s: %v", username, err)
+		logging.Infof("Authentication failed for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
 		}, err
 	}
 
-	log.Printf("Authentication successful for user: %s", username)
+	logging.Infof("Authentication successful for user: %s", username)
 
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
@@ -844,11 +844,11 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 // handleListUsers returns a comma-separated list of all Active Directory users.
 // The list is returned in the ExtraData field of the response.
 func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	log.Printf("Listing all users")
+	logging.Infof("Listing all users")
 
 	users, err := h.adClient.ListUsers()
 	if err != nil {
-		log.Printf("Failed to list users: %v", err)
+		logging.Infof("Failed to list users: %v", err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -872,7 +872,7 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
 
-	log.Printf("Listed %d users", len(users))
+	logging.Infof("Listed %d users", len(users))
 
 	return resp, nil
 }
@@ -880,11 +880,11 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 // handleListGroups returns a comma-separated list of all Active Directory groups.
 // The list is returned in the ExtraData field of the response.
 func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	log.Printf("Listing all groups")
+	logging.Infof("Listing all groups")
 
 	groups, err := h.adClient.ListGroups()
 	if err != nil {
-		log.Printf("Failed to list groups: %v", err)
+		logging.Infof("Failed to list groups: %v", err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -908,7 +908,7 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
 
-	log.Printf("Listed %d groups", len(groups))
+	logging.Infof("Listed %d groups", len(groups))
 
 	return resp, nil
 }
@@ -934,11 +934,11 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		username = username[:idx]
 	}
 
-	log.Printf("Getting groups for user: %s", username)
+	logging.Infof("Getting groups for user: %s", username)
 
 	gids, err := h.adClient.GetUserGroups(username)
 	if err != nil {
-		log.Printf("Failed to get groups for %s: %v", username, err)
+		logging.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -964,7 +964,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	// Store count in first 4 bytes of Data as uint32 (little-endian)
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(gids)))
 
-	log.Printf("Found %d groups for user %s: %v", len(gids), username, gids)
+	logging.Infof("Found %d groups for user %s: %v", len(gids), username, gids)
 
 	return resp, nil
 }
@@ -981,12 +981,12 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		username = username[:idx]
 	}
 
-	log.Printf("Getting SIDs for user: %s", username)
+	logging.Infof("Getting SIDs for user: %s", username)
 
 	// Get user info to get user SID
 	userInfo, err := h.adClient.GetUserByName(username)
 	if err != nil {
-		log.Printf("Failed to get user info for %s: %v", username, err)
+		logging.Infof("Failed to get user info for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
 			Result: protocol.WINBINDD_ERROR,
 		}, err
@@ -995,7 +995,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 	// Get user's groups
 	gids, err := h.adClient.GetUserGroups(username)
 	if err != nil {
-		log.Printf("Failed to get groups for %s: %v", username, err)
+		logging.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
 			Result: protocol.WINBINDD_ERROR,
 		}, err
@@ -1018,7 +1018,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		ExtraData: []byte(sidList.String()),
 	}
 
-	log.Printf("Found %d SIDs for user %s", 1+len(gids), username)
+	logging.Infof("Found %d SIDs for user %s", 1+len(gids), username)
 
 	return resp, nil
 }
@@ -1027,11 +1027,11 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	sid := protocol.ExtractString(req.Data[:])
 
-	log.Printf("Looking up SID: %s", sid)
+	logging.Infof("Looking up SID: %s", sid)
 
 	name, accountType, err := h.adClient.LookupSID(sid)
 	if err != nil {
-		log.Printf("SID lookup failed for %s: %v", sid, err)
+		logging.Infof("SID lookup failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1050,7 +1050,7 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	// Store account type in extra field (1=user, 2=group)
 	resp.Data[256] = byte(accountType)
 
-	log.Printf("SID %s resolved to %s (type %d)", sid, fullName, accountType)
+	logging.Infof("SID %s resolved to %s (type %d)", sid, fullName, accountType)
 
 	return resp, nil
 }
@@ -1070,11 +1070,11 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 		name = name[:idx]
 	}
 
-	log.Printf("Looking up name: %s", name)
+	logging.Infof("Looking up name: %s", name)
 
 	sid, accountType, err := h.adClient.LookupName(name)
 	if err != nil {
-		log.Printf("Name lookup failed for %s: %v", name, err)
+		logging.Infof("Name lookup failed for %s: %v", name, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1089,7 +1089,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	protocol.SetString(resp.Data[:], sid)
 	resp.Data[256] = byte(accountType)
 
-	log.Printf("Name %s resolved to SID %s (type %d)", name, sid, accountType)
+	logging.Infof("Name %s resolved to SID %s (type %d)", name, sid, accountType)
 
 	return resp, nil
 }
@@ -1098,11 +1098,11 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	sid := protocol.ExtractString(req.Data[:])
 
-	log.Printf("Converting SID to UID: %s", sid)
+	logging.Infof("Converting SID to UID: %s", sid)
 
 	uid, err := h.adClient.SIDToUID(sid)
 	if err != nil {
-		log.Printf("SID to UID conversion failed for %s: %v", sid, err)
+		logging.Infof("SID to UID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1120,7 +1120,7 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp.Data[2] = byte(uid >> 16)
 	resp.Data[3] = byte(uid >> 24)
 
-	log.Printf("SID %s converted to UID %d", sid, uid)
+	logging.Infof("SID %s converted to UID %d", sid, uid)
 
 	return resp, nil
 }
@@ -1129,11 +1129,11 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	sid := protocol.ExtractString(req.Data[:])
 
-	log.Printf("Converting SID to GID: %s", sid)
+	logging.Infof("Converting SID to GID: %s", sid)
 
 	gid, err := h.adClient.SIDToGID(sid)
 	if err != nil {
-		log.Printf("SID to GID conversion failed for %s: %v", sid, err)
+		logging.Infof("SID to GID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1151,7 +1151,7 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp.Data[2] = byte(gid >> 16)
 	resp.Data[3] = byte(gid >> 24)
 
-	log.Printf("SID %s converted to GID %d", sid, gid)
+	logging.Infof("SID %s converted to GID %d", sid, gid)
 
 	return resp, nil
 }
@@ -1160,11 +1160,11 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	uid := req.UID
 
-	log.Printf("Converting UID to SID: %d", uid)
+	logging.Infof("Converting UID to SID: %d", uid)
 
 	sid, err := h.adClient.UIDToSID(uid)
 	if err != nil {
-		log.Printf("UID to SID conversion failed for %d: %v", uid, err)
+		logging.Infof("UID to SID conversion failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1178,7 +1178,7 @@ func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	protocol.SetString(resp.Data[:], sid)
 
-	log.Printf("UID %d converted to SID %s", uid, sid)
+	logging.Infof("UID %d converted to SID %s", uid, sid)
 
 	return resp, nil
 }
@@ -1187,11 +1187,11 @@ func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	gid := req.GID
 
-	log.Printf("Converting GID to SID: %d", gid)
+	logging.Infof("Converting GID to SID: %d", gid)
 
 	sid, err := h.adClient.GIDToSID(gid)
 	if err != nil {
-		log.Printf("GID to SID conversion failed for %d: %v", gid, err)
+		logging.Infof("GID to SID conversion failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1205,7 +1205,7 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	protocol.SetString(resp.Data[:], sid)
 
-	log.Printf("GID %d converted to SID %s", gid, sid)
+	logging.Infof("GID %d converted to SID %s", gid, sid)
 
 	return resp, nil
 }
@@ -1214,7 +1214,7 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // This is typically used when creating new users dynamically.
 // For now, we return an error as dynamic UID allocation is not supported.
 func (h *Handler) handleAllocateUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	log.Printf("UID allocation requested (not supported)")
+	logging.Infof("UID allocation requested (not supported)")
 
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_ERROR,
@@ -1226,7 +1226,7 @@ func (h *Handler) handleAllocateUid(req *protocol.WinbinddRequest) (*protocol.Wi
 // This is typically used when creating new groups dynamically.
 // For now, we return an error as dynamic GID allocation is not supported.
 func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	log.Printf("GID allocation requested (not supported)")
+	logging.Infof("GID allocation requested (not supported)")
 
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_ERROR,
@@ -1238,7 +1238,7 @@ func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.Wi
 // This is used to check domain membership and trust relationships.
 // For now, we always return success as this is typically a domain controller check.
 func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	log.Printf("Machine account check requested")
+	logging.Infof("Machine account check requested")
 
 	// In a full implementation, this would verify the machine account credentials
 	// For now, return success
@@ -1260,7 +1260,7 @@ func (h *Handler) handleNoop(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 // This is used by getgrent() to iterate through all groups.
 // For simplicity, we return an error to indicate enumeration is not supported via this method.
 func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	log.Printf("Group enumeration requested (use LIST_GROUPS instead)")
+	logging.Infof("Group enumeration requested (use LIST_GROUPS instead)")
 
 	// Enumeration via GETGRENT is complex (requires maintaining state)
 	// Clients should use LIST_GROUPS for getting all groups
@@ -1274,7 +1274,7 @@ func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 // This is used by getpwent() to iterate through all users.
 // For simplicity, we return an error to indicate enumeration is not supported via this method.
 func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	log.Printf("User enumeration requested (use LIST_USERS instead)")
+	logging.Infof("User enumeration requested (use LIST_USERS instead)")
 
 	// Enumeration via GETPWENT is complex (requires maintaining state)
 	// Clients should use LIST_USERS for getting all users
@@ -1291,7 +1291,7 @@ func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 // 4. Online trusted/routed domains
 // 5. Offline trusted/routed domains
 func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	log.Printf("Listing trusted domains")
+	logging.Infof("Listing trusted domains")
 
 	// Try to get the netbios domain name from AD (with caching)
 	var netbiosName string
@@ -1300,7 +1300,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		h.netbiosNameFetched = true
 		if err != nil {
 			h.netbiosNameErr = err
-			log.Printf("Failed to fetch netbios domain name from AD: %v", err)
+			logging.Infof("Failed to fetch netbios domain name from AD: %v", err)
 		} else {
 			h.netbiosNameCache = name
 		}
@@ -1309,7 +1309,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	if h.netbiosNameCache != "" {
 		netbiosName = h.netbiosNameCache
 	} else if h.netbiosNameErr != nil {
-		log.Printf("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
+		logging.Infof("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
 		netbiosName = h.domain
 	} else {
 		netbiosName = h.domain
@@ -1327,7 +1327,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		h.domainSIDFetched = true
 		if err != nil {
 			h.domainSIDErr = err
-			log.Printf("Failed to fetch domain SID from AD: %v", err)
+			logging.Infof("Failed to fetch domain SID from AD: %v", err)
 		} else {
 			h.domainSIDCache = sid
 		}
@@ -1336,7 +1336,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	if h.domainSIDCache != "" {
 		domainSID = h.domainSIDCache
 	} else if h.domainSIDErr != nil {
-		log.Printf("Using empty domain SID due to AD fetch error: %v", h.domainSIDErr)
+		logging.Infof("Using empty domain SID due to AD fetch error: %v", h.domainSIDErr)
 		domainSID = ""
 	}
 
@@ -1440,7 +1440,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	// The trust domain entries are encoded in ExtraData as newline-separated, backslash-delimited strings
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(entries)))
 
-	log.Printf("Listed %d trusted domains", len(entries))
+	logging.Infof("Listed %d trusted domains", len(entries))
 
 	return resp, nil
 }
@@ -1501,11 +1501,11 @@ func normalizeRoutedTrustType(trustType string, netbiosName string) string {
 func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	sid := protocol.ExtractString(req.Data[:])
 
-	log.Printf("Looking up user by SID: %s", sid)
+	logging.Infof("Looking up user by SID: %s", sid)
 
 	userInfo, err := h.adClient.GetUserBySID(sid)
 	if err != nil {
-		log.Printf("User lookup by SID failed for %s: %v", sid, err)
+		logging.Infof("User lookup by SID failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1550,7 +1550,7 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	copy(resp.Data[776:1032], passwd.PWDir[:])
 	copy(resp.Data[1032:1288], passwd.PWShell[:])
 
-	log.Printf("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
+	logging.Infof("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
 	return resp, nil
 }

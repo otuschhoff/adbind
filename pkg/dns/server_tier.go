@@ -1,7 +1,7 @@
 package dns
 
 import (
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"strings"
 	"sync"
 	"time"
@@ -51,7 +51,7 @@ func (tm *serverTierManager) SetOSServers(servers []string) {
 	tm.osServers = make([]string, len(servers))
 	copy(tm.osServers, servers)
 	if tm.debug {
-		log.Printf("[DNS-SERVERS] OS DNS servers set: %v", tm.osServers)
+		logging.Infof("[DNS-SERVERS] OS DNS servers set: %v", tm.osServers)
 	}
 }
 
@@ -74,7 +74,7 @@ func (tm *serverTierManager) SetDomainServers(domain string, servers []string) {
 	tm.domainServers[domain] = make([]string, len(servers))
 	copy(tm.domainServers[domain], servers)
 	if tm.debug {
-		log.Printf("[DNS-SERVERS] Domain DNS servers set for %s: %v", domain, tm.domainServers[domain])
+		logging.Infof("[DNS-SERVERS] Domain DNS servers set for %s: %v", domain, tm.domainServers[domain])
 	}
 }
 
@@ -99,7 +99,7 @@ func (tm *serverTierManager) SetSiteServers(domain, site string, servers []strin
 	tm.siteServers[key] = make([]string, len(servers))
 	copy(tm.siteServers[key], servers)
 	if tm.debug {
-		log.Printf("[DNS-SERVERS] Site DNS servers set for %s (site=%s): %v", domain, site, tm.siteServers[key])
+		logging.Infof("[DNS-SERVERS] Site DNS servers set for %s (site=%s): %v", domain, site, tm.siteServers[key])
 	}
 }
 
@@ -124,7 +124,7 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 			}
 
 			if tm.debug && len(preferred) > 0 {
-				log.Printf("[DNS-LOOKUP] Plan for %s: preferred=%v (site), fallback=%v (domain)",
+				logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (site), fallback=%v (domain)",
 					domain, preferred, fallback)
 			}
 			return
@@ -141,7 +141,7 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 		copy(fallback, tm.osServers)
 
 		if tm.debug {
-			log.Printf("[DNS-LOOKUP] Plan for %s: preferred=%v (domain), fallback=%v (OS)",
+			logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (domain), fallback=%v (OS)",
 				domain, preferred, fallback)
 		}
 		return
@@ -152,7 +152,7 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 	copy(fallback, tm.osServers)
 
 	if tm.debug {
-		log.Printf("[DNS-LOOKUP] Plan for %s: fallback=%v (OS only)", domain, fallback)
+		logging.Infof("[DNS-LOOKUP] Plan for %s: fallback=%v (OS only)", domain, fallback)
 	}
 	return
 }
@@ -164,7 +164,7 @@ func (tm *serverTierManager) SetSitePreference(domain, site string) error {
 
 	tm.siteName[domain] = site
 	if tm.debug {
-		log.Printf("[DNS-LOOKUP] Site preference set for %s: %s", domain, site)
+		logging.Infof("[DNS-LOOKUP] Site preference set for %s: %s", domain, site)
 	}
 	return nil
 }

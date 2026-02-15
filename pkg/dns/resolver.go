@@ -3,7 +3,7 @@ package dns
 import (
 	"context"
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"net"
 	"strings"
 	"time"
@@ -57,7 +57,7 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 
 	// Query preferred tier
 	if r.debug {
-		log.Printf("[DNS-LOOKUP] SRV query: %s (preferred servers: %v)", service, preferred)
+		logging.Infof("[DNS-LOOKUP] SRV query: %s (preferred servers: %v)", service, preferred)
 	}
 
 	cname, records, err := r.lookupSRVWithServers(ctx, service, preferred)
@@ -69,7 +69,7 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 	// Preferred tier exhausted or timed out, try fallback after delay
 	if len(fallback) > 0 && r.fallback > 0 {
 		if r.debug {
-			log.Printf("[DNS-LOOKUP] SRV fallback triggered after %v: %s", r.fallback, service)
+			logging.Infof("[DNS-LOOKUP] SRV fallback triggered after %v: %s", r.fallback, service)
 		}
 
 		select {
@@ -82,7 +82,7 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 		}
 
 		if r.debug {
-			log.Printf("[DNS-LOOKUP] SRV fallback query: %s (fallback servers: %v)", service, fallback)
+			logging.Infof("[DNS-LOOKUP] SRV fallback query: %s (fallback servers: %v)", service, fallback)
 		}
 
 		cname, records, err = r.lookupSRVWithServers(ctx, service, fallback)
@@ -128,7 +128,7 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 	preferred, fallback := r.tiers.LookupPlan(domain)
 
 	if r.debug {
-		log.Printf("[DNS-LOOKUP] A/AAAA query: %s (preferred servers: %v)", hostname, preferred)
+		logging.Infof("[DNS-LOOKUP] A/AAAA query: %s (preferred servers: %v)", hostname, preferred)
 	}
 
 	addresses, err := r.lookupHostWithServers(ctx, hostname, preferred)
@@ -140,7 +140,7 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 	// Preferred exhausted, try fallback
 	if len(fallback) > 0 && r.fallback > 0 {
 		if r.debug {
-			log.Printf("[DNS-LOOKUP] A/AAAA fallback triggered after %v: %s", r.fallback, hostname)
+			logging.Infof("[DNS-LOOKUP] A/AAAA fallback triggered after %v: %s", r.fallback, hostname)
 		}
 
 		select {
@@ -151,7 +151,7 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 		}
 
 		if r.debug {
-			log.Printf("[DNS-LOOKUP] A/AAAA fallback query: %s (fallback servers: %v)", hostname, fallback)
+			logging.Infof("[DNS-LOOKUP] A/AAAA fallback query: %s (fallback servers: %v)", hostname, fallback)
 		}
 
 		addresses, err = r.lookupHostWithServers(ctx, hostname, fallback)
@@ -183,7 +183,7 @@ func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, err
 	preferred, fallback := r.tiers.LookupPlan(domain)
 
 	if r.debug {
-		log.Printf("[DNS-LOOKUP] PTR query: %s (preferred servers: %v)", ipAddr, preferred)
+		logging.Infof("[DNS-LOOKUP] PTR query: %s (preferred servers: %v)", ipAddr, preferred)
 	}
 
 	names, err := r.lookupAddrWithServers(ctx, ipAddr, preferred)
@@ -194,7 +194,7 @@ func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, err
 	// Preferred exhausted, try fallback
 	if len(fallback) > 0 && r.fallback > 0 {
 		if r.debug {
-			log.Printf("[DNS-LOOKUP] PTR fallback triggered after %v: %s", r.fallback, ipAddr)
+			logging.Infof("[DNS-LOOKUP] PTR fallback triggered after %v: %s", r.fallback, ipAddr)
 		}
 
 		select {
@@ -204,7 +204,7 @@ func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, err
 		}
 
 		if r.debug {
-			log.Printf("[DNS-LOOKUP] PTR fallback query: %s (fallback servers: %v)", ipAddr, fallback)
+			logging.Infof("[DNS-LOOKUP] PTR fallback query: %s (fallback servers: %v)", ipAddr, fallback)
 		}
 
 		names, err = r.lookupAddrWithServers(ctx, ipAddr, fallback)
@@ -231,7 +231,6 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 
 	// Race queries to all servers
 	resultCh := make(chan interface{}, len(servers))
-	defer close(resultCh)
 
 	for _, server := range servers {
 		go func(s string) {
@@ -265,7 +264,7 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 			}
 		case <-timeout:
 			if r.debug {
-				log.Printf("[DNS-LOOKUP] SRV query timeout: %s", service)
+				logging.Infof("[DNS-LOOKUP] SRV query timeout: %s", service)
 			}
 			return "", nil, fmt.Errorf("SRV lookup timeout")
 		case <-ctx.Done():
@@ -284,7 +283,6 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 
 	// Race queries to all servers
 	resultCh := make(chan interface{}, len(servers))
-	defer close(resultCh)
 
 	for _, server := range servers {
 		go func(s string) {
@@ -312,7 +310,7 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 			}
 		case <-timeout:
 			if r.debug {
-				log.Printf("[DNS-LOOKUP] A/AAAA query timeout: %s", hostname)
+				logging.Infof("[DNS-LOOKUP] A/AAAA query timeout: %s", hostname)
 			}
 			return nil, fmt.Errorf("host lookup timeout")
 		case <-ctx.Done():
@@ -331,7 +329,6 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 
 	// Race queries to all servers
 	resultCh := make(chan interface{}, len(servers))
-	defer close(resultCh)
 
 	for _, server := range servers {
 		go func(s string) {
@@ -359,7 +356,7 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 			}
 		case <-timeout:
 			if r.debug {
-				log.Printf("[DNS-LOOKUP] PTR query timeout: %s", ipAddr)
+				logging.Infof("[DNS-LOOKUP] PTR query timeout: %s", ipAddr)
 			}
 			return nil, fmt.Errorf("PTR lookup timeout")
 		case <-ctx.Done():

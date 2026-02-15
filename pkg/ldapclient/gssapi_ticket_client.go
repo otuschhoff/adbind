@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/jcmturner/gokrb5/v8/client"
 	"github.com/jcmturner/gokrb5/v8/crypto"
@@ -44,7 +44,7 @@ func (c *gssapiTicketClient) InitSecContextWithOptions(target string, input []by
 	switch input {
 	case nil:
 		if c.debug {
-			log.Printf("[GSSAPI] Building AP-REQ for %s", target)
+			logging.Infof("[GSSAPI] Building AP-REQ for %s", target)
 		}
 		token, err := spnego.NewKRB5TokenAPREQ(c.krbClient, c.ticket, c.ekey, gssapiFlags, APOptions)
 		if err != nil {
