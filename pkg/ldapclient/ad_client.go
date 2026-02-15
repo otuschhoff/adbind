@@ -27,6 +27,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapquery"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitemanager"
 )
@@ -522,6 +523,9 @@ type ADClient struct {
 
 	// LDAP client (injected, can be nil for backward compatibility)
 	ldapClient interface{} // ldap.Client interface
+
+	// Query executor for search operations
+	queryExecutor *ldapquery.QueryExecutor
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -656,7 +660,7 @@ func NewADClient(config Config) (*ADClient, error) {
 
 	logging.Infof("Connected to AD LDAP server: %s", server)
 
-	return &ADClient{
+	client := &ADClient{
 		conn:                     conn,
 		baseDN:                   config.BaseDN,
 		domain:                   config.Domain,
@@ -676,7 +680,9 @@ func NewADClient(config Config) (*ADClient, error) {
 		dnsResolver:              dnsResolver,
 		kerberosAuth:             kerberosAuth,
 		ldapClient:               nil,
-	}, nil
+		queryExecutor:            ldapquery.NewQueryExecutor(conn, config.BaseDN, int(pageSize)),
+	}
+	return client, nil
 }
 
 func normalizeLDAPURL(server string, useTLS bool, forceLDAP bool) string {
@@ -750,137 +756,25 @@ func (c *ADClient) Close() {
 // GetUserByName retrieves user information from Active Directory by username.
 // It searches for the user and returns POSIX attributes, generating defaults if needed.
 func (c *ADClient) GetUserByName(username string) (*UserInfo, error) {
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username)),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
-		nil,
-	)
-
-	sr, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
-	}
-
-	if len(sr.Entries) == 0 {
-		return nil, fmt.Errorf("user not found: %s", username)
-	}
-
-	entry := sr.Entries[0]
-
-	userInfo := &UserInfo{
-		Username: entry.GetAttributeValue("sAMAccountName"),
-		DN:       entry.DN,
-	}
-
-	// Try to get uidNumber, fallback to generating from SID
-	if uidStr := entry.GetAttributeValue("uidNumber"); uidStr != "" {
-		fmt.Sscanf(uidStr, "%d", &userInfo.UID)
-	} else {
-		// Generate UID from SID RID
-		userInfo.UID = c.ridToUID(entry.GetAttributeValue("objectSid"))
-	}
-
-	if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
-		fmt.Sscanf(gidStr, "%d", &userInfo.GID)
-	} else {
-		// Default primary group
-		userInfo.GID = 10000
-	}
-
-	userInfo.Gecos = entry.GetAttributeValue("displayName")
-	if userInfo.Gecos == "" {
-		userInfo.Gecos = entry.GetAttributeValue("cn")
-	}
-
-	userInfo.HomeDirectory = entry.GetAttributeValue("unixHomeDirectory")
-	if userInfo.HomeDirectory == "" {
-		userInfo.HomeDirectory = fmt.Sprintf("/home/%s", strings.ToLower(username))
-	}
-
-	userInfo.Shell = entry.GetAttributeValue("loginShell")
-	if userInfo.Shell == "" {
-		userInfo.Shell = "/bin/bash"
-	}
-
-	userInfo.SID = c.extractSID(entry.GetAttributeValue("objectSid"))
-
-	return userInfo, nil
+	return c.queryExecutor.GetUserByName(username)
 }
 
 // GetUserByUID retrieves user information from Active Directory by POSIX UID.
 // Returns user details including username, home directory, and group memberships.
 func (c *ADClient) GetUserByUID(uid uint32) (*UserInfo, error) {
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		fmt.Sprintf("(&(objectClass=user)(uidNumber=%d))", uid),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
-		nil,
-	)
-
-	sr, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
-	}
-
-	if len(sr.Entries) == 0 {
-		return nil, fmt.Errorf("user not found with uid: %d", uid)
-	}
-
-	entry := sr.Entries[0]
-	return c.entryToUserInfo(entry), nil
+	return c.queryExecutor.GetUserByUID(uid)
 }
 
 // GetGroupByName retrieves group information from Active Directory by group name.
 // Returns group details including GID, SID, and member list.
 func (c *ADClient) GetGroupByName(groupname string) (*GroupInfo, error) {
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		fmt.Sprintf("(&(objectClass=group)(sAMAccountName=%s))", ldap.EscapeFilter(groupname)),
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "distinguishedName"},
-		nil,
-	)
-
-	sr, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
-	}
-
-	if len(sr.Entries) == 0 {
-		return nil, fmt.Errorf("group not found: %s", groupname)
-	}
-
-	entry := sr.Entries[0]
-	return c.entryToGroupInfo(entry), nil
+	return c.queryExecutor.GetGroupByName(groupname)
 }
 
 // GetGroupByGID retrieves group information from Active Directory by POSIX GID.
 // Returns group details including name, SID, and member DNs.
 func (c *ADClient) GetGroupByGID(gid uint32) (*GroupInfo, error) {
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		fmt.Sprintf("(&(objectClass=group)(gidNumber=%d))", gid),
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "distinguishedName"},
-		nil,
-	)
-
-	sr, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
-	}
-
-	if len(sr.Entries) == 0 {
-		return nil, fmt.Errorf("group not found with gid: %d", gid)
-	}
-
-	entry := sr.Entries[0]
-	return c.entryToGroupInfo(entry), nil
+	return c.queryExecutor.GetGroupByGID(gid)
 }
 
 // AuthenticateUser performs PAM-style authentication against Active Directory.
@@ -906,81 +800,17 @@ func (c *ADClient) AuthenticateUser(username, password string) error {
 // ListUsers retrieves all user accounts from Active Directory.
 // Returns a slice of UserInfo for all person objects with user class.
 func (c *ADClient) ListUsers() ([]*UserInfo, error) {
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		"(&(objectClass=user)(objectCategory=person))",
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
-		nil,
-	)
-
-	entries, err := c.searchWithPaging(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
-	}
-
-	users := make([]*UserInfo, 0, len(entries))
-	for _, entry := range entries {
-		users = append(users, c.entryToUserInfo(entry))
-	}
-
-	return users, nil
+	return c.queryExecutor.ListUsers()
 }
 
 // ListGroups retrieves all group objects from Active Directory.
 // Returns a slice of GroupInfo with name, GID, and member information.
 func (c *ADClient) ListGroups() ([]*GroupInfo, error) {
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		"(objectClass=group)",
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "distinguishedName"},
-		nil,
-	)
-
-	entries, err := c.searchWithPaging(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
-	}
-
-	groups := make([]*GroupInfo, 0, len(entries))
-	for _, entry := range entries {
-		groups = append(groups, c.entryToGroupInfo(entry))
-	}
-
-	return groups, nil
+	return c.queryExecutor.ListGroups()
 }
 
 func (c *ADClient) searchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
-	if c.pageSize <= 0 {
-		sr, err := c.conn.Search(searchRequest)
-		if err != nil {
-			return nil, err
-		}
-		return sr.Entries, nil
-	}
-
-	entries := make([]*ldap.Entry, 0, c.pageSize)
-	pagingControl := ldap.NewControlPaging(uint32(c.pageSize))
-
-	for {
-		searchRequest.Controls = []ldap.Control{pagingControl}
-		sr, err := c.conn.Search(searchRequest)
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, sr.Entries...)
-
-		control := ldap.FindControl(sr.Controls, ldap.ControlTypePaging)
-		pagingResult, ok := control.(*ldap.ControlPaging)
-		if !ok || pagingResult == nil || len(pagingResult.Cookie) == 0 {
-			break
-		}
-		pagingControl.SetCookie(pagingResult.Cookie)
-	}
-
-	return entries, nil
+	return c.queryExecutor.SearchWithPaging(searchRequest)
 }
 
 // Helper functions
