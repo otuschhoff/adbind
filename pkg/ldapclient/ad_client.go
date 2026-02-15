@@ -1850,6 +1850,7 @@ func discoverKDC(dnsDomain string) (string, error) {
 // bindGSSAPI performs GSSAPI/Kerberos authentication to LDAP.
 // It loads the keytab, discovers KDCs, and uses SASL GSSAPI mechanism.
 func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
+	log.Printf("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", cfg.DNSDomain)
 	// Discover KDC via DNS SRV, but prefer the LDAP server host when explicit
 	kdcAddr, err := discoverKDC(cfg.DNSDomain)
 	if err != nil {

@@ -94,6 +94,23 @@ func main() {
 			srv.SetDebugSocketSetup(debugSocket)
 			srv.SetDebugSocketRequests(debugSockRq)
 
+			if debugDNSCache {
+				log.Printf("DNS cache debugging enabled")
+			}
+
+			if cfg.Kerberos != nil {
+				if gssapiSPN != "" {
+					cfg.Kerberos.ServiceSPN = gssapiSPN
+				}
+				ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab
+				ldapConfig.KerberosPrincipal = cfg.Kerberos.Principal
+				ldapConfig.KerberosServiceSPN = cfg.Kerberos.ServiceSPN
+				log.Printf("Using Kerberos authentication with principal: %s", cfg.Kerberos.Principal)
+				if cfg.Kerberos.ServiceSPN != "" {
+					log.Printf("Using GSSAPI service SPN override: %s", cfg.Kerberos.ServiceSPN)
+				}
+			}
+
 			errCh := make(chan error, 1)
 			go func() {
 				errCh <- srv.Start()
