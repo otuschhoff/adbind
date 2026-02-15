@@ -53,17 +53,14 @@ func getCachedKrbClient(cacheKey string, create func() (*client.Client, error)) 
 	return newClient, false, nil
 }
 
-// makeCacheKeyWithRealms creates a cache key that includes configured realms
-// This ensures different realm configurations are cached separately
+// makeCacheKeyWithRealms creates a cache key based on principal and keytab only.
+// The key does NOT include KDC addresses because they are discovery details.
+// The same principal/keytab should use the same cached client regardless of
+// which specific KDC server is discovered.
 func makeCacheKeyWithRealms(principal, keytab string, cfg *krbconfig.Config) string {
-	if cfg == nil || len(cfg.Realms) == 0 {
-		return fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
-	}
-	realms := make([]string, len(cfg.Realms))
-	for i, r := range cfg.Realms {
-		realms[i] = r.Realm
-	}
-	return fmt.Sprintf("principal=%s|keytab=%s|realms=%s", principal, keytab, strings.Join(realms, ","))
+	// Cache key is based only on principal and keytab, not on KDC addresses.
+	// This allows reuse of cached TGTs even if different KDC servers are discovered.
+	return fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
 }
 
 // DNS cache for SRV and A record lookups with TTL support
@@ -3432,9 +3429,10 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		return err
 	}
 
-	// The refactored authenticator acquired service tickets.
-	// Perform the actual LDAP GSSAPI SASL bind using the legacy implementation.
-	return bindGSSAPI(conn, config, serverHost)
+	// AuthenticateToServer already acquired service tickets and performed authentication.
+	// The authenticator's cache is used for all Kerberos operations, avoiding redundant
+	// AS-REQs that would occur if we called the legacy bindGSSAPI here.
+	return nil
 }
 
 // discoverKDCWithResolver performs KDC discovery using the refactored DNS resolver.

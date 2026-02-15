@@ -106,27 +106,17 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	}
 }
 
-// MakeCacheKey creates a unique cache key for a principal/keytab/config combination.
-// The key includes realm information to ensure different realm configurations
-// are cached separately.
+// MakeCacheKey creates a unique cache key for a principal/keytab combination.
+// The key does NOT include KDC addresses because they are discovery details.
+// The same principal/keytab should use the same cached client regardless of
+// which specific KDC server is discovered - the TGT is valid across all KDCs
+// for the same realm.
 func (cb *configBuilder) MakeCacheKey(principal, keytab string, cfg *krbconfig.Config) string {
-	if cfg == nil || len(cfg.Realms) == 0 {
-		key := fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
-		if cb.debug {
-			logging.Infof("[KRB5-CONFIG] Generated cache key (no realms): %s", key)
-		}
-		return key
-	}
-
-	// Include realm names in cache key
-	realms := make([]string, len(cfg.Realms))
-	for i, r := range cfg.Realms {
-		realms[i] = r.Realm
-	}
-
-	key := fmt.Sprintf("principal=%s|keytab=%s|realms=%s", principal, keytab, strings.Join(realms, ","))
+	// Cache key is based only on principal and keytab, not on KDC addresses.
+	// This allows reuse of cached TGTs even if different KDC servers are discovered.
+	key := fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
 	if cb.debug {
-		logging.Infof("[KRB5-CONFIG] Generated cache key (with realms): %s", key)
+		logging.Infof("[KRB5-CONFIG] Generated cache key: %s", key)
 	}
 	return key
 }
