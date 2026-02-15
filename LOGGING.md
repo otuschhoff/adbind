@@ -212,6 +212,31 @@ If you see "journal.Send failed" in output, it means:
 
 The logger will gracefully degrade to stdout-only mode.
 
+#### Non-root user cannot write to journal
+
+When running adbind as a non-root user, logs may only appear on stdout but not in the journal. This is a **permissions issue**, not a code issue.
+
+**Solution:** Add your user to the `systemd-journal` group:
+
+```bash
+# Add current user to systemd-journal group (requires sudo)
+sudo usermod -a -G systemd-journal $(whoami)
+
+# Activate the group membership in current shell
+newgrp systemd-journal
+
+# Verify membership (should show systemd-journal in group list)
+id
+
+# Test: run adbind as non-root
+./adbind --config config.yaml &
+
+# In another terminal, verify logs appear in journal
+journalctl -n 20 | grep adbind
+```
+
+After this one-time setup, your user can write to the system journal without sudo. The group membership persists across shell sessions.
+
 ### Debug logging not appearing
 
 Debug logs only appear when debug flags are enabled:
