@@ -47,7 +47,7 @@ func getCachedKrbClient(cacheKey string, create func() (*client.Client, error)) 
 	return newClient, false, nil
 }
 
-func getKrbSessionsJSON(cl *client.Client) (string, error) {
+func GetKrbSessionsJSON(cl *client.Client) (string, error) {
 	if cl == nil {
 		return "", fmt.Errorf("kerberos client is nil")
 	}
@@ -85,7 +85,7 @@ func getKrbSessionsJSON(cl *client.Client) (string, error) {
 	return jsonStr, nil
 }
 
-func getKrbCacheJSON(cl *client.Client) (string, error) {
+func GetKrbCacheJSON(cl *client.Client) (string, error) {
 	if cl == nil {
 		return "", fmt.Errorf("kerberos client is nil")
 	}
@@ -123,8 +123,8 @@ func getKrbCacheJSON(cl *client.Client) (string, error) {
 	return jsonStr, nil
 }
 
-func getKrbTGTExpiry(cl *client.Client, realm string) (time.Time, bool) {
-	jsonStr, err := getKrbSessionsJSON(cl)
+func GetKrbTGTExpiry(cl *client.Client, realm string) (time.Time, bool) {
+	jsonStr, err := GetKrbSessionsJSON(cl)
 	if err != nil || jsonStr == "" {
 		return time.Time{}, false
 	}
@@ -143,8 +143,8 @@ func getKrbTGTExpiry(cl *client.Client, realm string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func getKrbTicketExpiry(cl *client.Client, spn string) (time.Time, bool) {
-	jsonStr, err := getKrbCacheJSON(cl)
+func GetKrbTicketExpiry(cl *client.Client, spn string) (time.Time, bool) {
+	jsonStr, err := GetKrbCacheJSON(cl)
 	if err != nil || jsonStr == "" {
 		return time.Time{}, false
 	}
@@ -163,14 +163,14 @@ func getKrbTicketExpiry(cl *client.Client, spn string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func formatKrbExpiry(expiry time.Time) string {
+func FormatKrbExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
 		return "unknown"
 	}
 	return expiry.UTC().Format(time.RFC3339)
 }
 
-func ensureKrbRealm(cfg *krbconfig.Config, realm, kdc string) {
+func EnsureKrbRealm(cfg *krbconfig.Config, realm, kdc string) {
 	if cfg == nil || realm == "" || kdc == "" {
 		return
 	}
@@ -1699,7 +1699,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
-	ensureKrbRealm(krbClient.Config, principalRealm, kdcAddr)
+	EnsureKrbRealm(krbClient.Config, principalRealm, kdcAddr)
 
 	if cfg.DebugKrb5 && !fromCache {
 		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.KerberosPrincipal, principalRealm, kdcAddr)
@@ -1708,8 +1708,8 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		return fmt.Errorf("kerberos login failed: %v", err)
 	}
 	if cfg.DebugKrb5 && !fromCache {
-		expiry, _ := getKrbTGTExpiry(krbClient, principalRealm)
-		log.Printf("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", cfg.KerberosPrincipal, principalRealm, kdcAddr, formatKrbExpiry(expiry))
+		expiry, _ := GetKrbTGTExpiry(krbClient, principalRealm)
+		log.Printf("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", cfg.KerberosPrincipal, principalRealm, kdcAddr, FormatKrbExpiry(expiry))
 	}
 
 	// Build LDAP service principal name (allow override when using aliases)
@@ -1779,8 +1779,8 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 			continue
 		}
 		if cfg.DebugKrb5 {
-			expiry, _ := getKrbTicketExpiry(krbClient, spn)
-			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", spn, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, formatKrbExpiry(expiry))
+			expiry, _ := GetKrbTicketExpiry(krbClient, spn)
+			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", spn, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
 
 		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, cfg.DebugGSSAPI)
@@ -1892,8 +1892,8 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
-	ensureKrbRealm(krbClient.Config, joinedRealm, kdcJoined)
-	ensureKrbRealm(krbClient.Config, targetRealm, kdcTarget)
+	EnsureKrbRealm(krbClient.Config, joinedRealm, kdcJoined)
+	EnsureKrbRealm(krbClient.Config, targetRealm, kdcTarget)
 
 	if c.debugKrb5 && !fromCache {
 		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", c.kerberosPrincipal, principalRealm, kdcJoined)
@@ -1902,8 +1902,8 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		return fmt.Errorf("kerberos login failed: %v", err)
 	}
 	if c.debugKrb5 && !fromCache {
-		expiry, _ := getKrbTGTExpiry(krbClient, principalRealm)
-		log.Printf("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", c.kerberosPrincipal, principalRealm, kdcJoined, formatKrbExpiry(expiry))
+		expiry, _ := GetKrbTGTExpiry(krbClient, principalRealm)
+		log.Printf("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", c.kerberosPrincipal, principalRealm, kdcJoined, FormatKrbExpiry(expiry))
 	}
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
@@ -1914,8 +1914,8 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 	if c.debugKrb5 {
-		expiry, _ := getKrbTicketExpiry(krbClient, crossRealmTGT)
-		log.Printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmTGT, joinedRealm, formatKrbExpiry(expiry))
+		expiry, _ := GetKrbTicketExpiry(krbClient, crossRealmTGT)
+		log.Printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmTGT, joinedRealm, FormatKrbExpiry(expiry))
 	}
 	log.Printf("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
 
@@ -1973,8 +1973,8 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 			continue
 		}
 		if c.debugKrb5 {
-			expiry, _ := getKrbTicketExpiry(krbClient, spn)
-			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", spn, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, formatKrbExpiry(expiry))
+			expiry, _ := GetKrbTicketExpiry(krbClient, spn)
+			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", spn, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
 		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, c.debugGSSAPI)
 		if c.debugGSSAPI && !c.debugKrb5 {
