@@ -12,14 +12,14 @@ import (
 
 // authenticator implements Authenticator for GSSAPI-based authentication.
 type authenticator struct {
-	cache         ClientCache
-	config        ConfigBuilder
-	ticketCache   TicketCache
-	debugKrb5     bool
-	debugGSSAPI   bool
-	debugSPN      bool
-	loadKeytab    LoadKeytabFunc
-	createGSSAPI  func(*client.Client, interface{}, interface{}) interface{}
+	cache        ClientCache
+	config       ConfigBuilder
+	ticketCache  TicketCache
+	debugKrb5    bool
+	debugGSSAPI  bool
+	debugSPN     bool
+	loadKeytab   LoadKeytabFunc
+	createGSSAPI func(*client.Client, interface{}, interface{}) interface{}
 }
 
 // NewAuthenticator creates a new GSSAPI authenticator.

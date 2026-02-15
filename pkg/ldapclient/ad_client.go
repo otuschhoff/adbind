@@ -1348,6 +1348,9 @@ type ADClient struct {
 
 	// DNS resolver (injected, can be nil for backward compatibility)
 	dnsResolver interface{} // dns.Resolver interface
+
+	// Kerberos authenticator (injected, can be nil for backward compatibility)
+	kerberosAuth interface{} // krb5.Authenticator interface
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -1502,6 +1505,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		debugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 		debugLDAP:                config.DebugLDAP,
 		dnsResolver:              nil, // Will be injected by caller if available
+		kerberosAuth:             nil, // Will be injected by caller if available
 	}, nil
 }
 
@@ -1518,12 +1522,27 @@ func NewADClientWithResolver(config Config, resolver interface{}) (*ADClient, er
 	return client, nil
 }
 
+// NewADClientWithKerberos creates an ADClient with optional Kerberos authenticator injection.
+// This allows using the extracted krb5.Authenticator for GSSAPI authentication.
+// If authenticator is nil, the ADClient will use the legacy bindGSSAPI function.
+func NewADClientWithKerberos(config Config, resolver interface{}, authenticator interface{}) (*ADClient, error) {
+	// Create the client using the legacy constructor
+	client, err := NewADClient(config)
+	if err != nil {
+		return nil, err
+	}
+	client.dnsResolver = resolver
+	client.kerberosAuth = authenticator
+	return client, nil
+}
+
 // Close closes the LDAP connection and releases associated resources.
 func (c *ADClient) Close() {
 	if c.conn != nil {
 		c.conn.Close()
 	}
 }
+
 
 // GetUserByName retrieves user information from Active Directory by username.
 // It searches for the user and returns POSIX attributes, generating defaults if needed.

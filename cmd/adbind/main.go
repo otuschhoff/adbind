@@ -11,6 +11,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/spf13/cobra"
@@ -156,8 +157,29 @@ func main() {
 			}
 			resolver := dns.NewResolver(dnsCache, hostCache, tiers, dnsConfig)
 
-			// Create AD client with resolver injection
-			adClient, err = ldapclient.NewADClientWithResolver(ldapConfig, resolver)
+			// Create Kerberos subsystem with caches and authenticator
+			var kerberosAuth krb5.Authenticator
+			if ldapConfig.KerberosKeytab != "" && ldapConfig.KerberosPrincipal != "" {
+				// Create Kerberos caches and config builder
+				krbClientCache := krb5.NewMemoryClientCache()
+				krbConfigBuilder := krb5.NewConfigBuilder()
+				krbTicketCache := krb5.NewTicketCache()
+
+				// Set debug flags on Kerberos components
+				krbClientCache.SetDebug(ldapConfig.DebugKrb5)
+				krbConfigBuilder.SetDebug(ldapConfig.DebugKrb5)
+
+				// Create the Kerberos authenticator with all dependencies injected
+				kerberosAuth = krb5.NewAuthenticator(krbClientCache, krbConfigBuilder, krbTicketCache)
+
+				// Configure debug flags on the authenticator
+				kerberosAuth.SetDebug(ldapConfig.DebugKrb5, ldapConfig.DebugGSSAPI, ldapConfig.DebugGSSAPISPNCandidates)
+
+				log.Printf("Kerberos subsystem initialized (principal: %s)", ldapConfig.KerberosPrincipal)
+			}
+
+			// Create AD client with resolver and Kerberos authenticator injection
+			adClient, err = ldapclient.NewADClientWithKerberos(ldapConfig, resolver, kerberosAuth)
 			if err != nil {
 				srv.Stop()
 				<-errCh
