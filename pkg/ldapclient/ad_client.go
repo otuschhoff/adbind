@@ -31,6 +31,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitemanager"
+	"github.com/otuschhoff/adbind/pkg/trustdomain"
 )
 
 // DNS configuration globals remain here for AD-specific DNS server management
@@ -529,6 +530,9 @@ type ADClient struct {
 
 	// SID mapper for SID ↔ UID/GID conversions
 	sidMapper *sidmapper.Mapper
+
+	// Trust domain operations handler
+	trustDomain *trustdomain.TrustDomain
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -685,6 +689,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		ldapClient:                nil,
 		queryExecutor:             ldapquery.NewQueryExecutor(conn, config.BaseDN, int(pageSize)),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
+		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, config.UseTLS),
 	}
 	return client, nil
 }
@@ -1512,64 +1517,25 @@ func (c *ADClient) GIDToSID(gid uint32) (string, error) {
 
 // ListTrustedDomains returns trusted domain details from Active Directory.
 func (c *ADClient) ListTrustedDomains() ([]TrustedDomainInfo, error) {
-	if c.baseDN == "" {
-		return nil, fmt.Errorf("base DN is not configured")
-	}
-
-	searchBase := "CN=System," + c.baseDN
-	searchRequest := ldap.NewSearchRequest(
-		searchBase,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		"(objectClass=trustedDomain)",
-		[]string{"flatName", "trustPartner", "securityIdentifier", "trustType", "trustAttributes", "trustDirection", "trustState"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
+	trustedDomains, err := c.trustDomain.ListTrustedDomains()
 	if err != nil {
-		return nil, fmt.Errorf("trusted domain search failed: %v", err)
+		return nil, err
 	}
-
-	entries := make([]TrustedDomainInfo, 0, len(result.Entries))
-	for _, entry := range result.Entries {
-		domain := entry.GetAttributeValue("flatName")
-		if domain == "" {
-			continue
+	// Convert trustdomain.TrustedDomainInfo to ldapclient.TrustedDomainInfo
+	result := make([]TrustedDomainInfo, len(trustedDomains))
+	for i, td := range trustedDomains {
+		result[i] = TrustedDomainInfo{
+			Domain:    td.Domain,
+			DNSDomain: td.DNSDomain,
+			SID:       td.SID,
+			TrustType: td.TrustType,
+			Inbound:   td.Inbound,
+			Outbound:  td.Outbound,
+			Forest:    td.Forest,
+			Online:    td.Online,
 		}
-		dnsDomain := entry.GetAttributeValue("trustPartner")
-		sid := c.extractSID(entry.GetAttributeValue("securityIdentifier"))
-
-		trustType := parseLDAPInt(entry.GetAttributeValue("trustType"))
-		trustAttrs := parseLDAPInt(entry.GetAttributeValue("trustAttributes"))
-		trustDir := parseLDAPInt(entry.GetAttributeValue("trustDirection"))
-		trustState := parseLDAPInt(entry.GetAttributeValue("trustState"))
-
-		inbound := trustDir&1 != 0
-		outbound := trustDir&2 != 0
-		forest := trustAttrs&(trustAttrForestTransitive|trustAttrWithinForest) != 0
-
-		// Determine online status from trustState
-		// If trustState is not present (returns 0), domain is considered offline
-		// Otherwise, check if it's explicitly marked untrusted (0x03 = untrusted/offline)
-		online := trustState != 0 && trustState != 0x03
-
-		entries = append(entries, TrustedDomainInfo{
-			Domain:    domain,
-			DNSDomain: dnsDomain,
-			SID:       sid,
-			TrustType: formatTrustType(trustType, forest, c.domain),
-			Inbound:   inbound,
-			Outbound:  outbound,
-			Forest:    forest,
-			Online:    online,
-		})
 	}
-
-	return entries, nil
+	return result, nil
 }
 
 const (
