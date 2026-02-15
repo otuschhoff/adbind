@@ -25,6 +25,7 @@ import (
 	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/iana/flags"
 
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 )
@@ -48,6 +49,9 @@ var (
 	debugDNSLookups  bool // Global flag for DNS lookup debugging
 	negativeCacheTTL = time.Hour
 
+	dcRouterMu sync.Mutex
+	dcRouters  = make(map[string]*dcrouter.Router)
+
 	dnsServerMu       sync.RWMutex
 	defaultDNSServers []string
 	domainDNSServers  = make(map[string][]string)
@@ -60,6 +64,62 @@ var (
 
 func init() {
 	defaultDNSServers = loadOSDNSServers()
+}
+
+func getDomainRouter(dnsDomain string) *dcrouter.Router {
+	if dnsDomain == "" {
+		return dcrouter.NewRouter()
+	}
+	key := strings.ToLower(dnsDomain)
+	dcRouterMu.Lock()
+	defer dcRouterMu.Unlock()
+	if router, ok := dcRouters[key]; ok {
+		return router
+	}
+	router := dcrouter.NewRouter()
+	dcRouters[key] = router
+	return router
+}
+
+func getDomainSite(dnsDomain string) string {
+	if dnsDomain == "" {
+		return ""
+	}
+	key := strings.ToLower(dnsDomain)
+	dnsServerMu.RLock()
+	defer dnsServerMu.RUnlock()
+	return domainSiteName[key]
+}
+
+func resolveDCIPs(host string) ([]string, error) {
+	if host == "" {
+		return nil, nil
+	}
+	ips, err := lookupHostWithServers(host, defaultDNSServers)
+	if err != nil {
+		return nil, err
+	}
+	return ips, nil
+}
+
+func updateRouterSite(dnsDomain string, router *dcrouter.Router) {
+	if router == nil || dnsDomain == "" {
+		return
+	}
+	site := getDomainSite(dnsDomain)
+	if site == "" {
+		return
+	}
+	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
+	servers := getDNSServersForName(service)
+	_, addrs, err := lookupSRVWithServers(service, servers)
+	if err != nil || len(addrs) == 0 {
+		if debugDNSLookups {
+			logging.Infof("[DNS-LOOKUP] Site SRV lookup failed for %s: %v", service, err)
+		}
+		return
+	}
+	router.UpdateSiteSRV(site, addrs, resolveDCIPs)
 }
 
 // SetDNSCacheDebug enables or disables DNS cache debug logging
@@ -2871,19 +2931,28 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 		updateDomainDNSServersFromSRV(dnsDomain, addrs)
 	}
 
-	// Use first available DC
-	dc := addrs[0]
+	router := getDomainRouter(dnsDomain)
+	router.UpdateDomainSRV(addrs, resolveDCIPs)
+	updateRouterSite(dnsDomain, router)
+
+	selected, ok := router.GetPreferredDC()
+	if !ok {
+		selected, ok = router.GetDC()
+	}
+	if !ok || selected.FQDN == "" {
+		port := "389"
+		if useTLS {
+			port = "636"
+		}
+		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
+	}
+
 	port := "389"
 	if useTLS {
 		port = "636"
 	}
 
-	// Check if SRV record specifies a port
-	if dc.Port != 0 {
-		port = fmt.Sprintf("%d", dc.Port)
-	}
-
-	serverURL := fmt.Sprintf("ldap://%s:%s", strings.TrimSuffix(dc.Target, "."), port)
+	serverURL := fmt.Sprintf("ldap://%s:%s", selected.FQDN, port)
 	return serverURL, nil
 }
 
@@ -2925,49 +2994,19 @@ func discoverKDC(dnsDomain string) (string, error) {
 		updateDomainDNSServersFromSRV(dnsDomain, addrs)
 	}
 
-	// Use first available KDC
-	kdc := addrs[0]
-	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
+	router := getDomainRouter(dnsDomain)
+	router.UpdateDomainSRV(addrs, resolveDCIPs)
+	updateRouterSite(dnsDomain, router)
 
-	// Use port from SRV record, default to 88 if not specified
-	port := uint16(88)
-	if kdc.Port != 0 {
-		port = kdc.Port
+	selected, ok := router.GetPreferredDC()
+	if !ok {
+		selected, ok = router.GetDC()
+	}
+	if !ok || selected.FQDN == "" {
+		return "", fmt.Errorf("no KDC candidates available for %s", dnsDomain)
 	}
 
-	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
-}
-
-type kdcSelection struct {
-	addr   string
-	reason string
-}
-
-func selectKDCForLDAP(cfg Config, serverHost, discovered string) kdcSelection {
-	if cfg.KerberosKDCOverride != "" {
-		return kdcSelection{addr: cfg.KerberosKDCOverride, reason: "override"}
-	}
-	if cfg.Server != "" && serverHost != "" {
-		return kdcSelection{addr: fmt.Sprintf("%s:88", serverHost), reason: "ldap-server"}
-	}
-	if discovered != "" {
-		return kdcSelection{addr: discovered, reason: "discovered"}
-	}
-	return kdcSelection{addr: "", reason: "unset"}
-}
-
-func selectJoinedKDC(discovered, override string) kdcSelection {
-	if override != "" {
-		return kdcSelection{addr: override, reason: "override"}
-	}
-	return kdcSelection{addr: discovered, reason: "discovered"}
-}
-
-func selectKrbtgtKDC(override, joined string) kdcSelection {
-	if override != "" {
-		return kdcSelection{addr: override, reason: "override"}
-	}
-	return kdcSelection{addr: joined, reason: "joined-domain"}
+	return fmt.Sprintf("%s:%d", selected.FQDN, 88), nil
 }
 
 // bindGSSAPI performs GSSAPI/Kerberos authentication to LDAP.
@@ -2980,9 +3019,13 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		return fmt.Errorf("failed to discover KDC: %v", err)
 	}
 	logging.Infof("Auto-discovered KDC: %s", kdcAddr)
-	selectedKDC := selectKDCForLDAP(cfg, serverHost, kdcAddr)
-	kdcAddr = selectedKDC.addr
-	logging.Infof("Using KDC for LDAP bind: %s (source: %s)", kdcAddr, selectedKDC.reason)
+	if cfg.KerberosKDCOverride != "" {
+		kdcAddr = cfg.KerberosKDCOverride
+		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
+	} else if cfg.Server != "" && serverHost != "" {
+		kdcAddr = fmt.Sprintf("%s:88", serverHost)
+		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
+	}
 
 	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
 	realm := strings.ToUpper(cfg.DNSDomain)
@@ -3141,9 +3184,10 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	}
 	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
 	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
-	joinedSelection := selectJoinedKDC(kdcJoined, c.kerberosKDCOverride)
-	kdcJoined = joinedSelection.addr
-	logging.Infof("[KRB5] Using KDC for joined domain: %s (source: %s)", kdcJoined, joinedSelection.reason)
+	if c.kerberosKDCOverride != "" {
+		kdcJoined = c.kerberosKDCOverride
+		logging.Infof("[KRB5] Using Kerberos KDC override for joined domain: %s", kdcJoined)
+	}
 
 	principalRealm = ""
 	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
@@ -3185,10 +3229,16 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
-	krbtgtSelection := selectKrbtgtKDC(c.kerberosKrbtgtKDCOverride, kdcJoined)
-	krbtgtKDC := krbtgtSelection.addr
+	krbtgtKDC := kdcJoined
+	if c.kerberosKrbtgtKDCOverride != "" {
+		krbtgtKDC = c.kerberosKrbtgtKDCOverride
+	}
 	if c.debugKrb5 {
-		logging.Infof("[KRB5] krbtgt KDC selected: %s (source: %s)", krbtgtKDC, krbtgtSelection.reason)
+		source := "joined-domain"
+		if c.kerberosKrbtgtKDCOverride != "" {
+			source = "override"
+		}
+		logging.Infof("[KRB5] krbtgt KDC selected: %s (source: %s)", krbtgtKDC, source)
 		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, krbtgtKDC)
 	}
 	if _, _, _, err := krb5Service.GetServiceTicket(krbClient, crossRealmSPN, krbtgtKDC); err != nil {
@@ -3391,9 +3441,13 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 			logging.Infof("[KRB5] KDC discovery failed: %v, will use default", err)
 		}
 	}
-	selectedKDC := selectKDCForLDAP(config, serverHost, kdcAddr)
-	kdcAddr = selectedKDC.addr
-	logging.Infof("Using KDC for LDAP bind: %s (source: %s)", kdcAddr, selectedKDC.reason)
+	if config.KerberosKDCOverride != "" {
+		kdcAddr = config.KerberosKDCOverride
+		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
+	} else if config.Server != "" && serverHost != "" {
+		kdcAddr = fmt.Sprintf("%s:88", serverHost)
+		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
+	}
 
 	// Attempt authentication - use config type from krb5 package
 	authConfig := krb5.Config{
