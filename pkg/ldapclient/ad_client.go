@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"os"
 	"reflect"
 	"sort"
 	"strconv"
@@ -1942,36 +1941,8 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		log.Printf("Using LDAP server as KDC: %s", kdcAddr)
 	}
 
-	// Create temporary krb5.conf with discovered KDC
-	realm := strings.ToUpper(cfg.DNSDomain)
-	krb5confContent := fmt.Sprintf(`[libdefaults]
-    dns_lookup_kdc = false
-    default_realm = %s
-
-[realms]
-    %s = {
-        kdc = %s
-    }
-
-[domain_realm]
-	.%s = %s
-	%s = %s
-`, realm, realm, kdcAddr, strings.ToLower(cfg.DNSDomain), realm, strings.ToLower(cfg.DNSDomain), realm)
-
-	// Write krb5.conf to temporary file
-	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
-	if err != nil {
-		return fmt.Errorf("failed to create temp krb5.conf: %v", err)
-	}
-	defer os.Remove(tmpfile.Name())
-	defer tmpfile.Close()
-
-	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
-		return fmt.Errorf("failed to write krb5.conf: %v", err)
-	}
-	tmpfile.Close()
-
 	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
+	realm := strings.ToUpper(cfg.DNSDomain)
 	username := cfg.KerberosPrincipal
 	principalRealm := ""
 	if idx := strings.Index(cfg.KerberosPrincipal, "@"); idx != -1 {
@@ -1982,16 +1953,23 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		principalRealm = realm
 	}
 
-	// Create Kerberos client and request tickets explicitly (TGT/TGS)
+	// Load keytab
 	kt, err := keytab.Load(cfg.KerberosKeytab)
 	if err != nil {
 		return fmt.Errorf("failed to load keytab: %v", err)
 	}
 
-	krb5conf, err := krbconfig.Load(tmpfile.Name())
-	if err != nil {
-		return fmt.Errorf("failed to load krb5.conf: %v", err)
-	}
+	// Create in-memory krb5 config
+	krb5conf := krbconfig.New()
+	krb5conf.LibDefaults.DNSLookupKDC = false
+	krb5conf.LibDefaults.DefaultRealm = realm
+	// Add the discovered KDC to the config
+	EnsureKrbRealm(krb5conf, principalRealm, kdcAddr)
+	// Note: DomainRealm mappings are typically only needed when parsing files;
+	// gokrb5 client can work with just the Realms configuration
+
+	// Set TGS options on in-memory config before creating client
+	EnsureKrbTGSOptions(krb5conf)
 
 	cacheKey := fmt.Sprintf("principal=%s|realm=%s|keytab=%s", cfg.KerberosPrincipal, principalRealm, cfg.KerberosKeytab)
 	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
@@ -2005,8 +1983,6 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
-	EnsureKrbRealm(krbClient.Config, principalRealm, kdcAddr)
-	EnsureKrbTGSOptions(krbClient.Config)
 
 	if cfg.DebugKrb5 && !fromCache {
 		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.KerberosPrincipal, principalRealm, kdcAddr)
@@ -2135,38 +2111,18 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	log.Printf("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
 	log.Printf("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
 
-	krb5confContent := fmt.Sprintf(`[libdefaults]
-    dns_lookup_kdc = false
-    default_realm = %s
+	// Create in-memory krb5 config for cross-realm authentication
+	krb5conf := krbconfig.New()
+	krb5conf.LibDefaults.DNSLookupKDC = false
+	krb5conf.LibDefaults.DefaultRealm = joinedRealm
+	// Add both realms to the config
+	EnsureKrbRealm(krb5conf, joinedRealm, kdcJoined)
+	EnsureKrbRealm(krb5conf, targetRealm, kdcTarget)
+	// Note: DomainRealm mappings are typically only needed when parsing files;
+	// gokrb5 client can work with just the Realms configuration
 
-[realms]
-    %s = {
-        kdc = %s
-    }
-    %s = {
-        kdc = %s
-    }
-
-[domain_realm]
-    .%s = %s
-    %s = %s
-    .%s = %s
-    %s = %s
-`, joinedRealm, joinedRealm, kdcJoined, targetRealm, kdcTarget,
-		strings.ToLower(joinedDomain), joinedRealm, strings.ToLower(joinedDomain), joinedRealm,
-		strings.ToLower(targetDomain), targetRealm, strings.ToLower(targetDomain), targetRealm)
-
-	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
-	if err != nil {
-		return fmt.Errorf("failed to create temp krb5.conf: %v", err)
-	}
-	defer os.Remove(tmpfile.Name())
-	defer tmpfile.Close()
-
-	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
-		return fmt.Errorf("failed to write krb5.conf: %v", err)
-	}
-	tmpfile.Close()
+	// Set TGS options on in-memory config before creating client
+	EnsureKrbTGSOptions(krb5conf)
 
 	username := c.kerberosPrincipal
 	principalRealm = ""
@@ -2183,11 +2139,6 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		return fmt.Errorf("failed to load keytab: %v", err)
 	}
 
-	krb5conf, err := krbconfig.Load(tmpfile.Name())
-	if err != nil {
-		return fmt.Errorf("failed to load krb5.conf: %v", err)
-	}
-
 	cacheKey := fmt.Sprintf("principal=%s|realm=%s|keytab=%s", c.kerberosPrincipal, principalRealm, c.kerberosKeytab)
 	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
 		if c.debugKrb5 {
@@ -2200,9 +2151,6 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
-	EnsureKrbRealm(krbClient.Config, joinedRealm, kdcJoined)
-	EnsureKrbRealm(krbClient.Config, targetRealm, kdcTarget)
-	EnsureKrbTGSOptions(krbClient.Config)
 
 	if c.debugKrb5 && !fromCache {
 		log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", c.kerberosPrincipal, principalRealm, kdcJoined)
