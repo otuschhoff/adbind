@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"reflect"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +27,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitemanager"
 )
 
@@ -571,11 +571,8 @@ type TrustedDomainInfo struct {
 	Online    bool
 }
 
-// SiteSubnet describes an AD site subnet mapping.
-type SiteSubnet struct {
-	Site   string
-	Subnet *net.IPNet
-}
+// SiteSubnet is exported for backward compatibility; the canonical definition is in sitedetect.
+type SiteSubnet = sitedetect.SiteSubnet
 
 // NewADClient creates and connects a new Active Directory LDAP client.
 // It establishes a connection and binds with the provided credentials.
@@ -1263,15 +1260,7 @@ func (c *ADClient) ListSites() ([]string, error) {
 		return nil, fmt.Errorf("site search failed: %v", err)
 	}
 
-	sites := make([]string, 0, len(result.Entries))
-	for _, entry := range result.Entries {
-		name := entry.GetAttributeValue("cn")
-		if name != "" {
-			sites = append(sites, name)
-		}
-	}
-	sort.Strings(sites)
-
+	sites := sitedetect.ExtractSiteNames(siteInfoFromLDAPEntries(result.Entries))
 	return sites, nil
 }
 
@@ -1305,79 +1294,22 @@ func (c *ADClient) ListSiteSubnets() ([]SiteSubnet, error) {
 		return nil, fmt.Errorf("subnet search failed: %v", err)
 	}
 
-	entries := make([]SiteSubnet, 0, len(result.Entries))
-	for _, entry := range result.Entries {
-		cidr := entry.GetAttributeValue("cn")
-		if cidr == "" {
-			continue
-		}
-		_, ipnet, err := net.ParseCIDR(cidr)
-		if err != nil || ipnet == nil {
-			continue
-		}
-
-		siteDN := entry.GetAttributeValue("siteObject")
-		siteName := parseSiteNameFromDN(siteDN)
-		if siteName == "" {
-			continue
-		}
-
-		entries = append(entries, SiteSubnet{Site: siteName, Subnet: ipnet})
-	}
-
-	return entries, nil
+	subnets := sitedetect.ParseSubnets(subnetEntriesFromLDAP(result.Entries))
+	return subnets, nil
 }
 
 // DetectClientSiteBySubnet determines the client site by matching the IP to known subnets.
 func (c *ADClient) DetectClientSiteBySubnet(ip net.IP) (string, error) {
-	if ip == nil {
-		return "", fmt.Errorf("client IP is empty")
-	}
-	clientIP := ip.To4()
-	if clientIP == nil {
-		return "", fmt.Errorf("client IP is not IPv4")
-	}
-
 	subnets, err := c.ListSiteSubnets()
 	if err != nil {
 		return "", err
 	}
-
-	bestSite := ""
-	bestMask := -1
-	for _, subnet := range subnets {
-		if subnet.Subnet == nil || subnet.Subnet.IP.To4() == nil {
-			continue
-		}
-		if subnet.Subnet.Contains(clientIP) {
-			ones, _ := subnet.Subnet.Mask.Size()
-			if ones > bestMask {
-				bestMask = ones
-				bestSite = subnet.Site
-			}
-		}
-	}
-
-	if bestSite == "" {
-		return "", fmt.Errorf("no matching site subnet for %s", clientIP.String())
-	}
-
-	return bestSite, nil
+	detector := sitedetect.NewSubnetDetector(subnets)
+	return detector.DetectSite(ip)
 }
 
 func parseSiteNameFromDN(dn string) string {
-	if dn == "" {
-		return ""
-	}
-	parts := strings.SplitN(dn, ",", 2)
-	if len(parts) == 0 {
-		return ""
-	}
-	cn := parts[0]
-	if !strings.HasPrefix(strings.ToLower(cn), "cn=") {
-		return ""
-	}
-	return cn[3:]
+	return sitedetect.ParseSiteNameFromDN(dn)
 }
 
 // GetClientSiteName retrieves the client's site name via rootDSE.
@@ -1393,6 +1325,31 @@ func (c *ADClient) GetClientSiteName() (string, error) {
 	}
 
 	return site, nil
+}
+
+// subnetEntriesFromLDAP converts LDAP entries to map format for sitedetect.ParseSubnets
+func subnetEntriesFromLDAP(entries []*ldap.Entry) []map[string]string {
+	results := make([]map[string]string, 0, len(entries))
+	for _, entry := range entries {
+		m := map[string]string{
+			"cn":         entry.GetAttributeValue("cn"),
+			"siteObject": entry.GetAttributeValue("siteObject"),
+		}
+		results = append(results, m)
+	}
+	return results
+}
+
+// siteInfoFromLDAPEntries converts LDAP site entries to sitedetect.SiteInfo
+func siteInfoFromLDAPEntries(entries []*ldap.Entry) []*sitedetect.SiteInfo {
+	results := make([]*sitedetect.SiteInfo, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.GetAttributeValue("cn")
+		if name != "" {
+			results = append(results, &sitedetect.SiteInfo{Name: name})
+		}
+	}
+	return results
 }
 
 // GetClientSiteWithFallback attempts to detect the client's site using multiple methods:
