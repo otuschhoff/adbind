@@ -14,6 +14,9 @@ dist/
 *.so
 *.dylib
 /adbind
+/krbdiag
+/strace-decode
+
 
 # Test binary, built with `go test -c`
 *.test
@@ -56,4 +59,4 @@ cmd/krbdiag/
 *.pcap
 test-config.yaml
 pass
-/strace-decode
+
