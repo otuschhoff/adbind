@@ -18,14 +18,15 @@ var version = "v0.1.0+dev"
 
 func main() {
 	var (
-		configPath     string
-		debugKrb5      bool
-		debugGSSAPI    bool
-		debugGSSAPISPN bool
-		debugLDAP      bool
-		debugSocket    bool
-		debugSockRq    bool
-		gssapiSPN      string
+		configPath      string
+		debugKrb5       bool
+		debugGSSAPI     bool
+		debugGSSAPISPN  bool
+		debugLDAP       bool
+		debugSocket     bool
+		debugSockRq     bool
+		debugDNSCache   bool
+		gssapiSPN       string
 	)
 
 	rootCmd := &cobra.Command{
@@ -77,19 +78,7 @@ func main() {
 				DebugGSSAPI:              debugGSSAPI,
 				DebugGSSAPISPNCandidates: debugGSSAPISPN,
 				DebugLDAP:                debugLDAP,
-			}
-
-			if cfg.Kerberos != nil {
-				if gssapiSPN != "" {
-					cfg.Kerberos.ServiceSPN = gssapiSPN
-				}
-				ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab
-				ldapConfig.KerberosPrincipal = cfg.Kerberos.Principal
-				ldapConfig.KerberosServiceSPN = cfg.Kerberos.ServiceSPN
-				log.Printf("Using Kerberos authentication with principal: %s", cfg.Kerberos.Principal)
-				if cfg.Kerberos.ServiceSPN != "" {
-					log.Printf("Using GSSAPI service SPN override: %s", cfg.Kerberos.ServiceSPN)
-				}
+				DebugDNSCache:            debugDNSCache,
 			}
 
 			deferredHandler := server.NewDeferredHandler()
@@ -157,6 +146,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugLDAP, "debug-ldap", false, "Enable LDAP request/response packet logging")
 	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
+	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
 	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
 
 	if err := rootCmd.Execute(); err != nil {
