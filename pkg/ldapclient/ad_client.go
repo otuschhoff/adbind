@@ -72,6 +72,20 @@ func getDNSCacheKey(queryType string, domain string) string {
 	return queryType + ":" + domain
 }
 
+// formatExpiryDuration formats a duration as "(expiry in hh:mm:ss)" or "(expiry in mm:ss)"
+// For durations < 1 hour, omits the hour component
+func formatExpiryDuration(d time.Duration) string {
+	totalSeconds := int(d.Seconds())
+	hours := totalSeconds / 3600
+	minutes := (totalSeconds % 3600) / 60
+	seconds := totalSeconds % 60
+
+	if hours > 0 {
+		return fmt.Sprintf("(expiry in %d:%02d:%02d)", hours, minutes, seconds)
+	}
+	return fmt.Sprintf("(expiry in %d:%02d)", minutes, seconds)
+}
+
 // isCacheValid checks if a DNS cache entry should be refreshed
 func (e *dnsCacheEntry) isValid() bool {
 	if e == nil || e.ttl == 0 {
@@ -91,7 +105,8 @@ func getCachedDNSEntry(queryType string, domain string) []*net.SRV {
 	entry, exists := dnsCache[key]
 	if exists && entry.isValid() {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Cache hit (SRV): %s (TTL: %v, expires in: %v)", domain, entry.ttl, entry.lastRefreshed.Add(entry.ttl).Sub(time.Now()))
+			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
+			log.Printf("[DNS-CACHE] Cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
 		}
 		return entry.records
 	}
@@ -110,7 +125,8 @@ func getCachedDNSAddresses(domain string) []string {
 	entry, exists := dnsCache[key]
 	if exists && entry.isValid() {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Cache hit (A): %s (TTL: %v, expires in: %v)", domain, entry.ttl, entry.lastRefreshed.Add(entry.ttl).Sub(time.Now()))
+			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
+			log.Printf("[DNS-CACHE] Cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
 		}
 		return entry.addresses
 	}
@@ -129,7 +145,8 @@ func getCachedPTRRecords(ipAddr string) []string {
 	entry, exists := dnsCache[key]
 	if exists && entry.isValid() {
 		if debugDNSCache {
-			log.Printf("[DNS-CACHE] Cache hit (PTR): %s (TTL: %v, expires in: %v)", ipAddr, entry.ttl, entry.lastRefreshed.Add(entry.ttl).Sub(time.Now()))
+			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
+			log.Printf("[DNS-CACHE] Cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
 		}
 		return entry.ptrRecords
 	}
@@ -153,7 +170,8 @@ func updateDNSCache(queryType string, domain string, records []*net.SRV, address
 		lastRefreshed: time.Now(),
 	}
 	if debugDNSCache {
-		log.Printf("[DNS-CACHE] Cache updated (%s): %s (TTL: %v, expires: %v)", queryType, domain, ttl, time.Now().Add(ttl))
+		expiresAt := time.Now().Add(ttl)
+		log.Printf("[DNS-CACHE] Cache updated (%s): %s (TTL: %v) expires at %s", queryType, domain, ttl, expiresAt.Format("2006-01-02 15:04:05"))
 	}
 }
 
