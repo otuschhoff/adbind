@@ -51,14 +51,21 @@ func getCachedKrbClient(cacheKey string, create func() (*client.Client, error)) 
 type dnsCacheEntry struct {
 	records       []*net.SRV // For SRV queries
 	addresses     []string   // For A/AAAA queries
+	ptrRecords    []string   // For PTR queries
 	ttl           time.Duration
 	lastRefreshed time.Time
 }
 
 var (
-	dnsCacheMu sync.Mutex
-	dnsCache   = make(map[string]*dnsCacheEntry)
+	dnsCacheMu       sync.Mutex
+	dnsCache         = make(map[string]*dnsCacheEntry)
+	debugDNSCache    bool // Global flag for DNS cache debugging
 )
+
+// SetDNSCacheDebug enables or disables DNS cache debug logging
+func SetDNSCacheDebug(enabled bool) {
+	debugDNSCache = enabled
+}
 
 // getDNSCacheKey creates a cache key from query type and domain
 func getDNSCacheKey(queryType string, domain string) string {
@@ -81,8 +88,15 @@ func getCachedDNSEntry(queryType string, domain string) []*net.SRV {
 	defer dnsCacheMu.Unlock()
 
 	key := getDNSCacheKey(queryType, domain)
-	if entry, exists := dnsCache[key]; exists && entry.isValid() {
+	entry, exists := dnsCache[key]
+	if exists && entry.isValid() {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Cache hit (SRV): %s (TTL: %v, expires in: %v)", domain, entry.ttl, entry.lastRefreshed.Add(entry.ttl).Sub(time.Now()))
+		}
 		return entry.records
+	}
+	if debugDNSCache && exists {
+		log.Printf("[DNS-CACHE] Cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
 	}
 	return nil
 }
@@ -93,14 +107,40 @@ func getCachedDNSAddresses(domain string) []string {
 	defer dnsCacheMu.Unlock()
 
 	key := getDNSCacheKey("A", domain)
-	if entry, exists := dnsCache[key]; exists && entry.isValid() {
+	entry, exists := dnsCache[key]
+	if exists && entry.isValid() {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Cache hit (A): %s (TTL: %v, expires in: %v)", domain, entry.ttl, entry.lastRefreshed.Add(entry.ttl).Sub(time.Now()))
+		}
 		return entry.addresses
+	}
+	if debugDNSCache && exists {
+		log.Printf("[DNS-CACHE] Cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
+	}
+	return nil
+}
+
+// getCachedPTRRecords returns cached PTR records if still valid
+func getCachedPTRRecords(ipAddr string) []string {
+	dnsCacheMu.Lock()
+	defer dnsCacheMu.Unlock()
+
+	key := getDNSCacheKey("PTR", ipAddr)
+	entry, exists := dnsCache[key]
+	if exists && entry.isValid() {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Cache hit (PTR): %s (TTL: %v, expires in: %v)", ipAddr, entry.ttl, entry.lastRefreshed.Add(entry.ttl).Sub(time.Now()))
+		}
+		return entry.ptrRecords
+	}
+	if debugDNSCache && exists {
+		log.Printf("[DNS-CACHE] Cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
 	}
 	return nil
 }
 
 // updateDNSCache stores a DNS query result in the cache with TTL
-func updateDNSCache(queryType string, domain string, records []*net.SRV, addresses []string, ttl time.Duration) {
+func updateDNSCache(queryType string, domain string, records []*net.SRV, addresses []string, ptrRecords []string, ttl time.Duration) {
 	dnsCacheMu.Lock()
 	defer dnsCacheMu.Unlock()
 
@@ -108,8 +148,12 @@ func updateDNSCache(queryType string, domain string, records []*net.SRV, address
 	dnsCache[key] = &dnsCacheEntry{
 		records:       records,
 		addresses:     addresses,
+		ptrRecords:    ptrRecords,
 		ttl:           ttl,
 		lastRefreshed: time.Now(),
+	}
+	if debugDNSCache {
+		log.Printf("[DNS-CACHE] Cache updated (%s): %s (TTL: %v, expires: %v)", queryType, domain, ttl, time.Now().Add(ttl))
 	}
 }
 
@@ -318,6 +362,7 @@ type Config struct {
 	DebugGSSAPI              bool // Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)
 	DebugGSSAPISPNCandidates bool // Log GSSAPI SPN candidates
 	DebugLDAP                bool // Enable LDAP request/response packet logging
+	DebugDNSCache            bool // Enable DNS cache operations logging
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
@@ -423,6 +468,9 @@ func NewADClient(config Config) (*ADClient, error) {
 	}
 
 	log.Printf("Connected to AD LDAP server: %s", server)
+
+	// Set DNS cache debug flag
+	SetDNSCacheDebug(config.DebugDNSCache)
 
 	return &ADClient{
 		conn:                     conn,
@@ -1716,20 +1764,27 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 
 	if cachedRecords != nil {
 		addrs = cachedRecords
-		log.Printf("Using cached DNS SRV records for %s", service)
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Using cached DNS SRV records for %s", service)
+		}
 	} else {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
+		}
 		_, addrs, err = net.LookupSRV("", "", service)
 		if err != nil || len(addrs) == 0 {
 			// Fallback: try to connect directly to domain name
-			log.Printf("DNS SRV lookup failed for %s, trying direct connection: %v", service, err)
+			if debugDNSCache {
+				log.Printf("[DNS-CACHE] DNS SRV lookup failed for %s, trying direct connection: %v", service, err)
+			}
 			port := "389"
 			if useTLS {
 				port = "636"
 			}
 			return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
 		}
-		// Cache with a default TTL of 5 minutes if no TTL info available
-		updateDNSCache("SRV", service, addrs, nil, 5*time.Minute)
+		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
+		updateDNSCache("SRV", service, addrs, nil, nil, 86400*time.Second)
 	}
 
 	// Use first available DC
@@ -1761,14 +1816,22 @@ func discoverKDC(dnsDomain string) (string, error) {
 
 	if cachedRecords != nil {
 		addrs = cachedRecords
-		log.Printf("Using cached DNS SRV records for %s", service)
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Using cached DNS SRV records for %s", service)
+		}
 	} else {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
+		}
 		_, addrs, err = net.LookupSRV("", "", service)
 		if err != nil || len(addrs) == 0 {
+			if debugDNSCache {
+				log.Printf("[DNS-CACHE] DNS SRV lookup failed for %s: %v", service, err)
+			}
 			return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
 		}
-		// Cache with a default TTL of 5 minutes if no TTL info available
-		updateDNSCache("SRV", service, addrs, nil, 5*time.Minute)
+		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
+		updateDNSCache("SRV", service, addrs, nil, nil, 86400*time.Second)
 	}
 
 	// Use first available KDC
