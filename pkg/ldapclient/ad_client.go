@@ -1345,6 +1345,9 @@ type ADClient struct {
 	debugGSSAPI              bool
 	debugGSSAPISPNCandidates bool
 	debugLDAP                bool
+
+	// DNS resolver (injected, can be nil for backward compatibility)
+	dnsResolver interface{} // dns.Resolver interface
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -1498,7 +1501,21 @@ func NewADClient(config Config) (*ADClient, error) {
 		debugGSSAPI:              config.DebugGSSAPI,
 		debugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 		debugLDAP:                config.DebugLDAP,
+		dnsResolver:              nil, // Will be injected by caller if available
 	}, nil
+}
+
+// NewADClientWithResolver creates an ADClient with optional DNS resolver injection.
+// This is the new constructor pattern for dependency injection.
+// If resolver is nil, the ADClient will use legacy global DNS functions.
+func NewADClientWithResolver(config Config, resolver interface{}) (*ADClient, error) {
+	// For now, create the client using the legacy constructor and inject the resolver
+	client, err := NewADClient(config)
+	if err != nil {
+		return nil, err
+	}
+	client.dnsResolver = resolver
+	return client, nil
 }
 
 // Close closes the LDAP connection and releases associated resources.

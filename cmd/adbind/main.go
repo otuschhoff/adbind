@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/server"
@@ -140,7 +141,23 @@ func main() {
 				os.Exit(0)
 			}()
 
-			adClient, err = ldapclient.NewADClient(ldapConfig)
+			// Create DNS subsystem with caches and server tier manager
+			dnsCache := dns.NewMemoryCache(1 * time.Hour)
+			hostCache := dns.NewMemoryHostCache(1 * time.Hour)
+			tiers := dns.NewServerTierManager(20 * time.Millisecond)
+
+			// Create DNS resolver with configuration
+			dnsConfig := &dns.Config{
+				NegativeTTL:    ldapConfig.NegativeDNSCacheTTL,
+				FallbackWaitMs: int(ldapConfig.DNSFallbackWait.Milliseconds()),
+				DebugCache:     ldapConfig.DebugDNSCache,
+				DebugLookups:   ldapConfig.DebugDNSLookups,
+				PrimaryDomain:  ldapConfig.DNSDomain,
+			}
+			resolver := dns.NewResolver(dnsCache, hostCache, tiers, dnsConfig)
+
+			// Create AD client with resolver injection
+			adClient, err = ldapclient.NewADClientWithResolver(ldapConfig, resolver)
 			if err != nil {
 				srv.Stop()
 				<-errCh
