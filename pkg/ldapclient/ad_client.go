@@ -47,6 +47,73 @@ func getCachedKrbClient(cacheKey string, create func() (*client.Client, error)) 
 	return newClient, false, nil
 }
 
+// DNS cache for SRV and A record lookups with TTL support
+type dnsCacheEntry struct {
+	records       []*net.SRV // For SRV queries
+	addresses     []string   // For A/AAAA queries
+	ttl           time.Duration
+	lastRefreshed time.Time
+}
+
+var (
+	dnsCacheMu sync.Mutex
+	dnsCache   = make(map[string]*dnsCacheEntry)
+)
+
+// getDNSCacheKey creates a cache key from query type and domain
+func getDNSCacheKey(queryType string, domain string) string {
+	return queryType + ":" + domain
+}
+
+// isCacheValid checks if a DNS cache entry should be refreshed
+func (e *dnsCacheEntry) isValid() bool {
+	if e == nil || e.ttl == 0 {
+		return false
+	}
+	// Re-lookup if half the TTL has passed
+	refreshTime := e.lastRefreshed.Add(e.ttl / 2)
+	return time.Now().Before(refreshTime)
+}
+
+// getCachedDNSEntry returns a cached DNS entry if it's still valid
+func getCachedDNSEntry(queryType string, domain string) []*net.SRV {
+	dnsCacheMu.Lock()
+	defer dnsCacheMu.Unlock()
+
+	key := getDNSCacheKey(queryType, domain)
+	if entry, exists := dnsCache[key]; exists && entry.isValid() {
+		return entry.records
+	}
+	return nil
+}
+
+// getCachedDNSAddresses returns cached A/AAAA records if still valid
+func getCachedDNSAddresses(domain string) []string {
+	dnsCacheMu.Lock()
+	defer dnsCacheMu.Unlock()
+
+	key := getDNSCacheKey("A", domain)
+	if entry, exists := dnsCache[key]; exists && entry.isValid() {
+		return entry.addresses
+	}
+	return nil
+}
+
+// updateDNSCache stores a DNS query result in the cache with TTL
+func updateDNSCache(queryType string, domain string, records []*net.SRV, addresses []string, ttl time.Duration) {
+	dnsCacheMu.Lock()
+	defer dnsCacheMu.Unlock()
+
+	key := getDNSCacheKey(queryType, domain)
+	dnsCache[key] = &dnsCacheEntry{
+		records:       records,
+		addresses:     addresses,
+		ttl:           ttl,
+		lastRefreshed: time.Now(),
+	}
+}
+
+// GetKrbSessionsJSON retrieves the cached Kerberos sessions as JSON.
 func GetKrbSessionsJSON(cl *client.Client) (string, error) {
 	if cl == nil {
 		return "", fmt.Errorf("kerberos client is nil")
@@ -1637,19 +1704,32 @@ func formatTrustType(trustType int, forest bool, localDomain string) string {
 
 // discoverDC attempts to discover a domain controller via DNS SRV records.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
+// Results are cached with TTL support - cache is refreshed if half the TTL has passed.
 func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
 
-	_, addrs, err := net.LookupSRV("", "", service)
-	if err != nil || len(addrs) == 0 {
-		// Fallback: try to connect directly to domain name
-		log.Printf("DNS SRV lookup failed for %s, trying direct connection: %v", service, err)
-		port := "389"
-		if useTLS {
-			port = "636"
+	// Check cache first
+	cachedRecords := getCachedDNSEntry("SRV", service)
+	var addrs []*net.SRV
+	var err error
+
+	if cachedRecords != nil {
+		addrs = cachedRecords
+		log.Printf("Using cached DNS SRV records for %s", service)
+	} else {
+		_, addrs, err = net.LookupSRV("", "", service)
+		if err != nil || len(addrs) == 0 {
+			// Fallback: try to connect directly to domain name
+			log.Printf("DNS SRV lookup failed for %s, trying direct connection: %v", service, err)
+			port := "389"
+			if useTLS {
+				port = "636"
+			}
+			return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
 		}
-		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
+		// Cache with a default TTL of 5 minutes if no TTL info available
+		updateDNSCache("SRV", service, addrs, nil, 5*time.Minute)
 	}
 
 	// Use first available DC
@@ -1670,12 +1750,25 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 
 // discoverKDC attempts to discover a Kerberos KDC via DNS SRV records.
 // It queries for _kerberos._tcp.dc._msdcs.DOMAIN SRV records and returns the first available KDC.
+// Results are cached with TTL support - cache is refreshed if half the TTL has passed.
 func discoverKDC(dnsDomain string) (string, error) {
 	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
 
-	_, addrs, err := net.LookupSRV("", "", service)
-	if err != nil || len(addrs) == 0 {
-		return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
+	// Check cache first
+	cachedRecords := getCachedDNSEntry("SRV", service)
+	var addrs []*net.SRV
+	var err error
+
+	if cachedRecords != nil {
+		addrs = cachedRecords
+		log.Printf("Using cached DNS SRV records for %s", service)
+	} else {
+		_, addrs, err = net.LookupSRV("", "", service)
+		if err != nil || len(addrs) == 0 {
+			return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
+		}
+		// Cache with a default TTL of 5 minutes if no TTL info available
+		updateDNSCache("SRV", service, addrs, nil, 5*time.Minute)
 	}
 
 	// Use first available KDC
