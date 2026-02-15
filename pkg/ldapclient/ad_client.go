@@ -69,8 +69,11 @@ var (
 	dnsServerMu        sync.RWMutex
 	defaultDNSServers  []string
 	domainDNSServers   = make(map[string][]string)
+	siteDNSServers     = make(map[string][]string)
+	domainSiteName     = make(map[string]string)
 	primaryDNSDomain   string
 	dnsLookupTimeout   = 2 * time.Second
+	dnsFallbackWait    = 20 * time.Millisecond
 )
 
 func init() {
@@ -116,6 +119,16 @@ func SetDNSCacheNegativeTTL(ttl time.Duration) {
 		return
 	}
 	negativeCacheTTL = ttl
+}
+
+// SetDNSFallbackWait sets how long to wait before racing to all DC DNS servers.
+// If wait is <= 0, it defaults to 20ms.
+func SetDNSFallbackWait(wait time.Duration) {
+	if wait <= 0 {
+		dnsFallbackWait = 20 * time.Millisecond
+		return
+	}
+	dnsFallbackWait = wait
 }
 
 func loadOSDNSServers() []string {
@@ -171,6 +184,120 @@ func setDomainDNSServers(domain string, servers []string) {
 	if debugDNSCache {
 		log.Printf("[DNS-CACHE] Domain DNS servers set for %s: %s", strings.ToLower(domain), strings.Join(unique, ", "))
 	}
+}
+
+// SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
+func SetDomainSitePreference(domain string, site string) {
+	if domain == "" || site == "" {
+		return
+	}
+	lowerDomain := strings.ToLower(domain)
+	dnsServerMu.Lock()
+	domainSiteName[lowerDomain] = site
+	dnsServerMu.Unlock()
+	if debugDNSLookups {
+		log.Printf("[DNS-LOOKUP] Site preference set for %s: %s", lowerDomain, site)
+	}
+	updateSiteDNSServersFromSRV(lowerDomain, site)
+}
+
+func removeServers(source []string, remove []string) []string {
+	if len(source) == 0 {
+		return nil
+	}
+	if len(remove) == 0 {
+		return source
+	}
+	removeSet := make(map[string]struct{}, len(remove))
+	for _, server := range remove {
+		removeSet[server] = struct{}{}
+	}
+	result := make([]string, 0, len(source))
+	for _, server := range source {
+		if _, ok := removeSet[server]; ok {
+			continue
+		}
+		result = append(result, server)
+	}
+	return result
+}
+
+func getDNSLookupPlanForName(name string) (preferred []string, fallback []string) {
+	lower := strings.ToLower(name)
+	dnsServerMu.RLock()
+	bestMatch := ""
+	for domain := range domainDNSServers {
+		if strings.HasSuffix(lower, domain) {
+			if len(domain) > len(bestMatch) {
+				bestMatch = domain
+			}
+		}
+	}
+	var domainServers []string
+	var siteServers []string
+	if bestMatch != "" {
+		domainServers = domainDNSServers[bestMatch]
+		siteServers = siteDNSServers[bestMatch]
+	}
+	dnsServerMu.RUnlock()
+
+	if len(siteServers) > 0 {
+		preferred = siteServers
+		fallback = removeServers(domainServers, siteServers)
+		if debugDNSLookups {
+			log.Printf("[DNS-LOOKUP] Site-first DNS plan for %s (domain=%s) fallback_wait=%s", name, bestMatch, dnsFallbackWait)
+		}
+		return preferred, fallback
+	}
+	if len(domainServers) > 0 {
+		if debugDNSLookups {
+			log.Printf("[DNS-LOOKUP] Domain DNS plan for %s (domain=%s)", name, bestMatch)
+		}
+		return domainServers, nil
+	}
+	if debugDNSLookups {
+		if len(defaultDNSServers) == 0 {
+			log.Printf("[DNS-LOOKUP] System resolver plan for %s", name)
+		} else {
+			log.Printf("[DNS-LOOKUP] OS DNS plan for %s: %s", name, strings.Join(defaultDNSServers, ", "))
+		}
+	}
+	return defaultDNSServers, nil
+}
+
+func getDNSLookupPlanForAddr() (preferred []string, fallback []string) {
+	dnsServerMu.RLock()
+	domain := primaryDNSDomain
+	var domainServers []string
+	var siteServers []string
+	if domain != "" {
+		domainServers = domainDNSServers[domain]
+		siteServers = siteDNSServers[domain]
+	}
+	dnsServerMu.RUnlock()
+
+	if len(siteServers) > 0 {
+		preferred = siteServers
+		fallback = removeServers(domainServers, siteServers)
+		if debugDNSLookups {
+			log.Printf("[DNS-LOOKUP] Site-first PTR plan (domain=%s) fallback_wait=%s", domain, dnsFallbackWait)
+		}
+		return preferred, fallback
+	}
+	if len(domainServers) > 0 {
+		if debugDNSLookups {
+			log.Printf("[DNS-LOOKUP] Domain PTR plan (domain=%s)", domain)
+		}
+		return domainServers, nil
+	}
+	if debugDNSLookups {
+		if len(defaultDNSServers) == 0 {
+			log.Printf("[DNS-LOOKUP] System resolver plan for PTR")
+		} else {
+			log.Printf("[DNS-LOOKUP] OS DNS plan for PTR: %s", strings.Join(defaultDNSServers, ", "))
+		}
+	}
+	return defaultDNSServers, nil
 }
 
 func getDNSServersForName(name string) []string {
@@ -420,6 +547,305 @@ func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 	return nil, lastErr
 }
 
+func lookupSRVWithFallback(service string, preferred []string, fallback []string) (string, []*net.SRV, error) {
+	if len(preferred) == 0 {
+		return lookupSRVWithServers(service, fallback)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
+	defer cancel()
+	total := len(preferred)
+	results := make(chan struct {
+		cname  string
+		addrs  []*net.SRV
+		err    error
+		server string
+		tier   string
+	}, len(preferred)+len(fallback))
+
+	startLookups := func(servers []string, tier string) {
+		for _, server := range servers {
+			server := server
+			go func() {
+				resolver := resolverForServer(server)
+				cname, addrs, err := resolver.LookupSRV(ctx, "", "", service)
+				results <- struct {
+					cname  string
+					addrs  []*net.SRV
+					err    error
+					server string
+					tier   string
+				}{cname: cname, addrs: addrs, err: err, server: server, tier: tier}
+			}()
+		}
+	}
+
+	if debugDNSLookups {
+		log.Printf("[DNS-LOOKUP] SRV query=%s preferred=%s fallback=%s wait=%s", service, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
+	}
+	startLookups(preferred, "preferred")
+
+	fallbackStarted := false
+	var timer *time.Timer
+	if len(fallback) > 0 {
+		if dnsFallbackWait <= 0 {
+			startLookups(fallback, "fallback")
+			fallbackStarted = true
+			total += len(fallback)
+		} else {
+			timer = time.NewTimer(dnsFallbackWait)
+		}
+	}
+
+	var lastErr error
+	var timerC <-chan time.Time
+	if timer != nil {
+		timerC = timer.C
+	}
+	for total > 0 {
+		select {
+		case res := <-results:
+			total--
+			if debugDNSLookups {
+				if res.err != nil {
+					log.Printf("[DNS-LOOKUP] SRV response server=%s tier=%s error=%v", res.server, res.tier, res.err)
+				} else {
+					log.Printf("[DNS-LOOKUP] SRV response server=%s tier=%s records=%d", res.server, res.tier, len(res.addrs))
+				}
+			}
+			if res.err == nil && len(res.addrs) > 0 {
+				if timer != nil {
+					timer.Stop()
+				}
+				return res.cname, res.addrs, nil
+			}
+			if res.err != nil {
+				lastErr = res.err
+			}
+		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
+			if debugDNSLookups {
+				log.Printf("[DNS-LOOKUP] SRV query=%s timeout=%v", service, ctx.Err())
+			}
+			return "", nil, ctx.Err()
+		case <-timerC:
+			if !fallbackStarted && len(fallback) > 0 {
+				if debugDNSLookups {
+					log.Printf("[DNS-LOOKUP] SRV fallback triggered after %s", dnsFallbackWait)
+				}
+				startLookups(fallback, "fallback")
+				fallbackStarted = true
+				total += len(fallback)
+			}
+		}
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("DNS SRV lookup failed for %s", service)
+	}
+	return "", nil, lastErr
+}
+
+func lookupHostWithFallback(hostname string, preferred []string, fallback []string) ([]string, error) {
+	if len(preferred) == 0 {
+		return lookupHostWithServers(hostname, fallback)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
+	defer cancel()
+	total := len(preferred)
+	results := make(chan struct {
+		addrs  []string
+		err    error
+		server string
+		tier   string
+	}, len(preferred)+len(fallback))
+
+	startLookups := func(servers []string, tier string) {
+		for _, server := range servers {
+			server := server
+			go func() {
+				resolver := resolverForServer(server)
+				addrs, err := resolver.LookupHost(ctx, hostname)
+				results <- struct {
+					addrs  []string
+					err    error
+					server string
+					tier   string
+				}{addrs: addrs, err: err, server: server, tier: tier}
+			}()
+		}
+	}
+
+	if debugDNSLookups {
+		log.Printf("[DNS-LOOKUP] A/AAAA query=%s preferred=%s fallback=%s wait=%s", hostname, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
+	}
+	startLookups(preferred, "preferred")
+
+	fallbackStarted := false
+	var timer *time.Timer
+	if len(fallback) > 0 {
+		if dnsFallbackWait <= 0 {
+			startLookups(fallback, "fallback")
+			fallbackStarted = true
+			total += len(fallback)
+		} else {
+			timer = time.NewTimer(dnsFallbackWait)
+		}
+	}
+
+	var lastErr error
+	var timerC <-chan time.Time
+	if timer != nil {
+		timerC = timer.C
+	}
+	for total > 0 {
+		select {
+		case res := <-results:
+			total--
+			if debugDNSLookups {
+				if res.err != nil {
+					log.Printf("[DNS-LOOKUP] A/AAAA response server=%s tier=%s error=%v", res.server, res.tier, res.err)
+				} else {
+					log.Printf("[DNS-LOOKUP] A/AAAA response server=%s tier=%s addrs=%d", res.server, res.tier, len(res.addrs))
+				}
+			}
+			if res.err == nil && len(res.addrs) > 0 {
+				if timer != nil {
+					timer.Stop()
+				}
+				return res.addrs, nil
+			}
+			if res.err != nil {
+				lastErr = res.err
+			}
+		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
+			if debugDNSLookups {
+				log.Printf("[DNS-LOOKUP] A/AAAA query=%s timeout=%v", hostname, ctx.Err())
+			}
+			return nil, ctx.Err()
+		case <-timerC:
+			if !fallbackStarted && len(fallback) > 0 {
+				if debugDNSLookups {
+					log.Printf("[DNS-LOOKUP] A/AAAA fallback triggered after %s", dnsFallbackWait)
+				}
+				startLookups(fallback, "fallback")
+				fallbackStarted = true
+				total += len(fallback)
+			}
+		}
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("DNS A/AAAA lookup failed for %s", hostname)
+	}
+	return nil, lastErr
+}
+
+func lookupAddrWithFallback(ipAddr string, preferred []string, fallback []string) ([]string, error) {
+	if len(preferred) == 0 {
+		return lookupAddrWithServers(ipAddr, fallback)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
+	defer cancel()
+	total := len(preferred)
+	results := make(chan struct {
+		names  []string
+		err    error
+		server string
+		tier   string
+	}, len(preferred)+len(fallback))
+
+	startLookups := func(servers []string, tier string) {
+		for _, server := range servers {
+			server := server
+			go func() {
+				resolver := resolverForServer(server)
+				names, err := resolver.LookupAddr(ctx, ipAddr)
+				results <- struct {
+					names  []string
+					err    error
+					server string
+					tier   string
+				}{names: names, err: err, server: server, tier: tier}
+			}()
+		}
+	}
+
+	if debugDNSLookups {
+		log.Printf("[DNS-LOOKUP] PTR query=%s preferred=%s fallback=%s wait=%s", ipAddr, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
+	}
+	startLookups(preferred, "preferred")
+
+	fallbackStarted := false
+	var timer *time.Timer
+	if len(fallback) > 0 {
+		if dnsFallbackWait <= 0 {
+			startLookups(fallback, "fallback")
+			fallbackStarted = true
+			total += len(fallback)
+		} else {
+			timer = time.NewTimer(dnsFallbackWait)
+		}
+	}
+
+	var lastErr error
+	var timerC <-chan time.Time
+	if timer != nil {
+		timerC = timer.C
+	}
+	for total > 0 {
+		select {
+		case res := <-results:
+			total--
+			if debugDNSLookups {
+				if res.err != nil {
+					log.Printf("[DNS-LOOKUP] PTR response server=%s tier=%s error=%v", res.server, res.tier, res.err)
+				} else {
+					log.Printf("[DNS-LOOKUP] PTR response server=%s tier=%s names=%d", res.server, res.tier, len(res.names))
+				}
+			}
+			if res.err == nil && len(res.names) > 0 {
+				if timer != nil {
+					timer.Stop()
+				}
+				return res.names, nil
+			}
+			if res.err != nil {
+				lastErr = res.err
+			}
+		case <-ctx.Done():
+			if timer != nil {
+				timer.Stop()
+			}
+			if debugDNSLookups {
+				log.Printf("[DNS-LOOKUP] PTR query=%s timeout=%v", ipAddr, ctx.Err())
+			}
+			return nil, ctx.Err()
+		case <-timerC:
+			if !fallbackStarted && len(fallback) > 0 {
+				if debugDNSLookups {
+					log.Printf("[DNS-LOOKUP] PTR fallback triggered after %s", dnsFallbackWait)
+				}
+				startLookups(fallback, "fallback")
+				fallbackStarted = true
+				total += len(fallback)
+			}
+		}
+	}
+
+	if lastErr == nil {
+		lastErr = fmt.Errorf("DNS PTR lookup failed for %s", ipAddr)
+	}
+	return nil, lastErr
+}
+
 func updateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 	if dnsDomain == "" || len(addrs) == 0 {
 		return
@@ -446,6 +872,52 @@ func updateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 		servers = append(servers, ips...)
 	}
 	setDomainDNSServers(dnsDomain, servers)
+}
+
+func updateSiteDNSServersFromSRV(dnsDomain string, site string) {
+	if dnsDomain == "" || site == "" {
+		return
+	}
+	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
+	servers := getDNSServersForName(service)
+	_, addrs, err := lookupSRVWithServers(service, servers)
+	if err != nil || len(addrs) == 0 {
+		if debugDNSLookups {
+			log.Printf("[DNS-LOOKUP] Site SRV lookup failed for %s: %v", service, err)
+		}
+		return
+	}
+
+	defaultServers := defaultDNSServers
+	seenHost := make(map[string]struct{})
+	resolved := []string{}
+	for _, addr := range addrs {
+		host := strings.TrimSuffix(addr.Target, ".")
+		if host == "" {
+			continue
+		}
+		if _, ok := seenHost[host]; ok {
+			continue
+		}
+		seenHost[host] = struct{}{}
+		ips, err := lookupHostWithServers(host, defaultServers)
+		if err != nil {
+			if debugDNSLookups {
+				log.Printf("[DNS-LOOKUP] Failed to resolve site DC hostname: %s (%v)", host, err)
+			}
+			continue
+		}
+		resolved = append(resolved, ips...)
+	}
+	if len(resolved) == 0 {
+		return
+	}
+	dnsServerMu.Lock()
+	siteDNSServers[strings.ToLower(dnsDomain)] = resolved
+	dnsServerMu.Unlock()
+	if debugDNSLookups {
+		log.Printf("[DNS-LOOKUP] Site DNS servers set for %s (site=%s): %s", strings.ToLower(dnsDomain), site, strings.Join(resolved, ", "))
+	}
 }
 
 // getDNSCacheKey creates a cache key from query type and domain
@@ -618,7 +1090,8 @@ func LookupHostCached(hostname string) ([]string, error) {
 	}
 
 	// Perform actual lookup
-	addrs, err := lookupHostWithServers(hostname, getDNSServersForName(hostname))
+	preferred, fallback := getDNSLookupPlanForName(hostname)
+	addrs, err := lookupHostWithFallback(hostname, preferred, fallback)
 	if err != nil || len(addrs) == 0 {
 		if debugDNSCache {
 			log.Printf("[DNS-CACHE] DNS A/AAAA lookup failed for %s: %v", hostname, err)
@@ -656,7 +1129,8 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 	}
 
 	// Perform actual lookup
-	names, err := lookupAddrWithServers(ipAddr, getDNSServersForAddr())
+	preferred, fallback := getDNSLookupPlanForAddr()
+	names, err := lookupAddrWithFallback(ipAddr, preferred, fallback)
 	if err != nil || len(names) == 0 {
 		if debugDNSCache {
 			log.Printf("[DNS-CACHE] DNS PTR lookup failed for %s: %v", ipAddr, err)
@@ -882,6 +1356,7 @@ type Config struct {
 	DebugDNSCache            bool // Enable DNS cache operations logging
 	DebugDNSLookups          bool // Enable DNS lookup debug logging
 	NegativeDNSCacheTTL      time.Duration
+	DNSFallbackWait          time.Duration
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
@@ -930,6 +1405,7 @@ type SiteSubnet struct {
 func NewADClient(config Config) (*ADClient, error) {
 	SetPrimaryDNSDomain(config.DNSDomain)
 	SetDNSCacheNegativeTTL(config.NegativeDNSCacheTTL)
+	SetDNSFallbackWait(config.DNSFallbackWait)
 	// Enable DNS cache debugging early if requested
 	SetDNSCacheDebug(config.DebugDNSCache)
 	SetDNSLookupsDebug(config.DebugDNSLookups)
@@ -2304,7 +2780,8 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 		if debugDNSCache {
 			log.Printf("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
 		}
-		_, addrs, err = lookupSRVWithServers(service, getDNSServersForName(service))
+		preferred, fallback := getDNSLookupPlanForName(service)
+		_, addrs, err = lookupSRVWithFallback(service, preferred, fallback)
 		if err != nil || len(addrs) == 0 {
 			// Fallback: try to connect directly to domain name
 			if debugDNSCache {
@@ -2362,7 +2839,8 @@ func discoverKDC(dnsDomain string) (string, error) {
 		if debugDNSCache {
 			log.Printf("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
 		}
-		_, addrs, err = lookupSRVWithServers(service, getDNSServersForName(service))
+		preferred, fallback := getDNSLookupPlanForName(service)
+		_, addrs, err = lookupSRVWithFallback(service, preferred, fallback)
 		if err != nil || len(addrs) == 0 {
 			if debugDNSCache {
 				log.Printf("[DNS-CACHE] DNS SRV lookup failed for %s: %v", service, err)

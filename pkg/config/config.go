@@ -48,7 +48,8 @@ type KerberosConfig struct {
 
 // DNSCacheConfig holds settings for DNS caching.
 type DNSCacheConfig struct {
-	NegativeTTLMins int `yaml:"negative_ttl_mins"` // Optional: negative cache TTL in minutes (default 60)
+	NegativeTTLMins      int `yaml:"negative_ttl_mins"`       // Optional: negative cache TTL in minutes (default 60)
+	DNSFallbackWaitMS    int `yaml:"dns_fallback_wait_ms"`    // Optional: wait before fallback to all DC DNS servers (default 20)
 }
 
 // DomainConfig holds Active Directory domain identification settings.
@@ -94,7 +95,12 @@ func LoadConfig(path string) (*Config, error) {
 	if config.DNSCache.NegativeTTLMins <= 0 {
 		config.DNSCache.NegativeTTLMins = 60
 	}
+	// Default DNS fallback wait before querying all DCs (20ms)
+	if config.DNSCache.DNSFallbackWaitMS <= 0 {
+		config.DNSCache.DNSFallbackWaitMS = 20
+	}
 	ldapclient.SetDNSCacheNegativeTTL(time.Duration(config.DNSCache.NegativeTTLMins) * time.Minute)
+	ldapclient.SetDNSFallbackWait(time.Duration(config.DNSCache.DNSFallbackWaitMS) * time.Millisecond)
 
 	// Auto-detect DNS domain if not specified
 	if config.Domain.DNSDomain == "" {

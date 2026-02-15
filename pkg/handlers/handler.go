@@ -850,6 +850,10 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 		}
 	}
 
+	if target.joined && clientSite != "" {
+		ldapclient.SetDomainSitePreference(target.domain, clientSite)
+	}
+
 	updatedAt := time.Now()
 	h.updateDomainInfo(key, func(info *domainInfo) {
 		info.Sites = sites

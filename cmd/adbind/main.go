@@ -77,6 +77,7 @@ func main() {
 				DNSDomain:                cfg.Domain.DNSDomain,
 				PageSize:                 cfg.LDAP.PageSize,
 				NegativeDNSCacheTTL:      time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+				DNSFallbackWait:          time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 				DebugKrb5:                debugKrb5,
 				DebugGSSAPI:              debugGSSAPI,
 				DebugGSSAPISPNCandidates: debugGSSAPISPN,

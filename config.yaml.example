@@ -31,5 +31,7 @@ protocol_version: 33
 
 # DNS cache settings
 # negative_ttl_mins controls how long failed DNS lookups are cached (default 60)
+# dns_fallback_wait_ms controls how long we wait before racing to all DCs (default 20ms)
 dns_cache:
   negative_ttl_mins: 60
+  dns_fallback_wait_ms: 20
