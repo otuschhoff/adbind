@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
@@ -24,6 +25,7 @@ import (
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
 	adClient            *ldapclient.ADClient
+	ldapClient          ldap.Client                    // Injected LDAP client (can be nil for backward compatibility)
 	domain              string
 	dnsDomain           string
 	protocolVersion     int
@@ -72,6 +74,7 @@ type domainInfo struct {
 func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
 	h := &Handler{
 		adClient:            adClient,
+		ldapClient:          nil, // Will be injected if available
 		domain:              domain,
 		dnsDomain:           dnsDomain,
 		protocolVersion:     protocolVersion,
@@ -93,6 +96,166 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 	go h.backgroundDomainInfoScanner()
 
 	return h
+}
+
+// NewHandlerWithLDAP creates a new request handler with an Active Directory client and LDAP subsystem injection.
+// This is the enhanced constructor that uses the extracted LDAP package for queries.
+// The ldapClient can be nil for backward compatibility with the legacy ADClient methods.
+func NewHandlerWithLDAP(adClient *ldapclient.ADClient, ldapClient ldap.Client, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
+	h := NewHandler(adClient, domain, dnsDomain, protocolVersion, cfg)
+	h.ldapClient = ldapClient
+	return h
+}
+
+// Helper methods for unified LDAP/ADClient access
+
+// convertLDAPUserInfo converts ldap.UserInfo to ldapclient.UserInfo
+func convertLDAPUserInfo(info *ldap.UserInfo) *ldapclient.UserInfo {
+	if info == nil {
+		return nil
+	}
+	return &ldapclient.UserInfo{
+		Username:      info.Username,
+		UID:           info.UID,
+		GID:           info.GID,
+		Gecos:         info.Gecos,
+		HomeDirectory: info.HomeDirectory,
+		Shell:         info.Shell,
+		SID:           info.SID,
+		DN:            info.DN,
+	}
+}
+
+// convertLDAPGroupInfo converts ldap.GroupInfo to ldapclient.GroupInfo
+func convertLDAPGroupInfo(info *ldap.GroupInfo) *ldapclient.GroupInfo {
+	if info == nil {
+		return nil
+	}
+	members := make([]string, len(info.Members))
+	copy(members, info.Members)
+	return &ldapclient.GroupInfo{
+		Name:    info.Name,
+		GID:     info.GID,
+		SID:     info.SID,
+		Members: members,
+		DN:      info.DN,
+	}
+}
+
+// getUserByName tries LDAP client first, falls back to ADClient
+func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
+	if h.ldapClient != nil {
+		info, err := h.ldapClient.GetUserByName(username)
+		return convertLDAPUserInfo(info), err
+	}
+	return h.adClient.GetUserByName(username)
+}
+
+// getUserByUID tries LDAP client first, falls back to ADClient
+func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
+	if h.ldapClient != nil {
+		info, err := h.ldapClient.GetUserByUID(uid)
+		return convertLDAPUserInfo(info), err
+	}
+	return h.adClient.GetUserByUID(uid)
+}
+
+// getGroupByName tries LDAP client first, falls back to ADClient
+func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
+	if h.ldapClient != nil {
+		info, err := h.ldapClient.GetGroupByName(groupname)
+		return convertLDAPGroupInfo(info), err
+	}
+	return h.adClient.GetGroupByName(groupname)
+}
+
+// getGroupByGID tries LDAP client first, falls back to ADClient
+func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
+	if h.ldapClient != nil {
+		info, err := h.ldapClient.GetGroupByGID(gid)
+		return convertLDAPGroupInfo(info), err
+	}
+	return h.adClient.GetGroupByGID(gid)
+}
+
+// authenticateUser tries LDAP client first, falls back to ADClient
+func (h *Handler) authenticateUser(username, password string) error {
+	if h.ldapClient != nil {
+		return h.ldapClient.Authenticate(username, password)
+	}
+	return h.adClient.AuthenticateUser(username, password)
+}
+
+// getNetbiosName tries LDAP client first, falls back to ADClient
+func (h *Handler) getNetbiosName() (string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.GetNetbiosName()
+	}
+	return h.getNetbiosName()
+}
+
+// getDomainSID tries LDAP client first, falls back to ADClient
+func (h *Handler) getDomainSID() (string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.GetDomainSID()
+	}
+	return h.getDomainSID()
+}
+
+// getForestName tries LDAP client first, falls back to ADClient
+func (h *Handler) getForestName() (string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.GetForestName()
+	}
+	return h.getForestName()
+}
+
+// getDomainGUID tries LDAP client first, falls back to ADClient
+func (h *Handler) getDomainGUID(dnsDomain string) (string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.GetDomainGUID(dnsDomain)
+	}
+	return h.getDomainGUID(dnsDomain)
+}
+
+// getTrustedDomainGUID tries LDAP client first, falls back to ADClient
+func (h *Handler) getTrustedDomainGUID(dnsDomain string) (string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.GetTrustedDomainGUID(dnsDomain)
+	}
+	return h.getTrustedDomainGUID(dnsDomain)
+}
+
+// listSites tries LDAP client first, falls back to ADClient
+func (h *Handler) listSites() ([]string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.ListSites()
+	}
+	return h.listSites()
+}
+
+// getTrustedDomainSites tries LDAP client first, falls back to ADClient
+func (h *Handler) getTrustedDomainSites(dnsDomain string) ([]string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.GetTrustedDomainSites(dnsDomain)
+	}
+	return h.getTrustedDomainSites(dnsDomain)
+}
+
+// detectClientSiteBySubnet tries LDAP client first, falls back to ADClient
+func (h *Handler) detectClientSiteBySubnet(ip net.IP) (string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.DetectClientSiteBySubnet(ip)
+	}
+	return h.detectClientSiteBySubnet(ip)
+}
+
+// getClientSiteWithFallback tries LDAP client first, falls back to ADClient
+func (h *Handler) getClientSiteWithFallback(clientAddr string) (string, string, error) {
+	if h.ldapClient != nil {
+		return h.ldapClient.GetClientSiteWithFallback(clientAddr)
+	}
+	return h.getClientSiteWithFallback(clientAddr)
 }
 
 // HandleRequest processes a winbindd request and returns a response.
@@ -268,7 +431,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 
 	if !h.netbiosNameFetched && h.adClient != nil {
 		// Fetch and cache the netbios name from AD
-		name, err := h.adClient.GetNetbiosName()
+		name, err := h.getNetbiosName()
 		h.netbiosNameFetched = true
 		if err != nil {
 			h.netbiosNameErr = err
@@ -331,7 +494,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 
 	if !h.netbiosNameFetched && h.adClient != nil {
 		// Fetch and cache the netbios name from AD
-		name, err := h.adClient.GetNetbiosName()
+		name, err := h.getNetbiosName()
 		h.netbiosNameFetched = true
 		if err != nil {
 			h.netbiosNameErr = err
@@ -356,7 +519,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 	// Try to get domain SID from AD (with caching)
 	var domainSID string
 	if !h.domainSIDFetched && h.adClient != nil {
-		sid, err := h.adClient.GetDomainSID()
+		sid, err := h.getDomainSID()
 		h.domainSIDFetched = true
 		if err != nil {
 			h.domainSIDErr = err
@@ -739,9 +902,9 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 		var guid string
 		var err error
 		if target.joined {
-			guid, err = h.adClient.GetDomainGUID(target.domain)
+			guid, err = h.getDomainGUID(target.domain)
 		} else {
-			guid, err = h.adClient.GetTrustedDomainGUID(target.domain)
+			guid, err = h.getTrustedDomainGUID(target.domain)
 		}
 		if err != nil {
 			log.Printf("Failed to fetch domain GUID for %s: %v", target.domain, err)
@@ -757,14 +920,14 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	if !snapshot.ForestFetched {
 		forest := ""
 		if target.joined {
-			localForest, err := h.adClient.GetForestName()
+			localForest, err := h.getForestName()
 			if err != nil {
 				log.Printf("Failed to fetch forest name for %s: %v", target.domain, err)
 			} else {
 				forest = localForest
 			}
 		} else {
-			localForest, err := h.adClient.GetForestName()
+			localForest, err := h.getForestName()
 			if err != nil {
 				log.Printf("Failed to fetch local forest name for %s: %v", target.domain, err)
 			} else if localForest != "" && strings.HasSuffix(strings.ToLower(target.domain), strings.ToLower(localForest)) {
@@ -794,9 +957,9 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	var sites []string
 	var err error
 	if target.joined {
-		sites, err = h.adClient.ListSites()
+		sites, err = h.listSites()
 	} else {
-		sites, err = h.adClient.GetTrustedDomainSites(target.domain)
+		sites, err = h.getTrustedDomainSites(target.domain)
 	}
 	if err != nil {
 		log.Printf("Failed to list sites for %s: %v", target.domain, err)
@@ -807,7 +970,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	method := "none"
 	subnetDetect := func() {
 		if ip, err := getLocalIPv4(); err == nil {
-			if site, err := h.adClient.DetectClientSiteBySubnet(ip); err == nil {
+			if site, err := h.detectClientSiteBySubnet(ip); err == nil {
 				clientSite = site
 				method = "SUBNET"
 				log.Printf("Detected client site for %s via subnet match (%s): %s", target.domain, ip.String(), clientSite)
@@ -834,7 +997,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 				}
 			}
 
-			method, clientSite, err = h.adClient.GetClientSiteWithFallback(localAddr)
+			method, clientSite, err = h.getClientSiteWithFallback(localAddr)
 			if err != nil {
 				log.Printf("Failed to fetch client site name for %s (tried: %s): %v", target.domain, method, err)
 			} else if clientSite != "" {
@@ -1138,7 +1301,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	log.Printf("Looking up user: %s", username)
 
-	userInfo, err := h.adClient.GetUserByName(username)
+	userInfo, err := h.getUserByName(username)
 	if err != nil {
 		log.Printf("User lookup failed for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
@@ -1194,7 +1357,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	log.Printf("Looking up user by UID: %d", uid)
 
-	userInfo, err := h.adClient.GetUserByUID(uid)
+	userInfo, err := h.getUserByUID(uid)
 	if err != nil {
 		log.Printf("User lookup by UID failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
@@ -1263,7 +1426,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	log.Printf("Looking up group: %s", groupname)
 
-	groupInfo, err := h.adClient.GetGroupByName(groupname)
+	groupInfo, err := h.getGroupByName(groupname)
 	if err != nil {
 		log.Printf("Group lookup failed for %s: %v", groupname, err)
 		return &protocol.WinbinddResponse{
@@ -1325,7 +1488,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	log.Printf("Looking up group by GID: %d", gid)
 
-	groupInfo, err := h.adClient.GetGroupByGID(gid)
+	groupInfo, err := h.getGroupByGID(gid)
 	if err != nil {
 		log.Printf("Group lookup by GID failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
@@ -1376,7 +1539,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	log.Printf("PAM authentication request for user: %s", username)
 
-	err := h.adClient.AuthenticateUser(username, password)
+	err := h.authenticateUser(username, password)
 	if err != nil {
 		log.Printf("Authentication failed for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
@@ -1848,7 +2011,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	// Try to get the netbios domain name from AD (with caching)
 	var netbiosName string
 	if !h.netbiosNameFetched && h.adClient != nil {
-		name, err := h.adClient.GetNetbiosName()
+		name, err := h.getNetbiosName()
 		h.netbiosNameFetched = true
 		if err != nil {
 			h.netbiosNameErr = err
@@ -1875,7 +2038,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	// Try to get domain SID from AD (with caching)
 	var domainSID string
 	if !h.domainSIDFetched && h.adClient != nil {
-		sid, err := h.adClient.GetDomainSID()
+		sid, err := h.getDomainSID()
 		h.domainSIDFetched = true
 		if err != nil {
 			h.domainSIDErr = err
