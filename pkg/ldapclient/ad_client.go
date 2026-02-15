@@ -3027,9 +3027,15 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	if cfg.DebugKrb5 && !fromCache {
 		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.KerberosPrincipal, principalRealm, kdcAddr)
 	}
-	if err := krbClient.AffirmLogin(); err != nil {
-		return fmt.Errorf("kerberos login failed: %v", err)
+	
+	// Only affirm login if this is a newly created client (not from cache).
+	// If cached, the TGT is already valid; AffirmLogin() would cause redundant AS-REQ.
+	if !fromCache {
+		if err := krbClient.AffirmLogin(); err != nil {
+			return fmt.Errorf("kerberos login failed: %v", err)
+		}
 	}
+	
 	if cfg.DebugKrb5 && !fromCache {
 		expiry, _ := GetKrbTGTExpiry(krbClient, principalRealm)
 		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", cfg.KerberosPrincipal, principalRealm, kdcAddr, FormatKrbExpiry(expiry))
@@ -3426,8 +3432,8 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		return err
 	}
 
-	// The refactored authenticator currently only acquires tickets.
-	// Perform the actual LDAP GSSAPI bind using the legacy implementation.
+	// The refactored authenticator acquired service tickets.
+	// Perform the actual LDAP GSSAPI SASL bind using the legacy implementation.
 	return bindGSSAPI(conn, config, serverHost)
 }
 
