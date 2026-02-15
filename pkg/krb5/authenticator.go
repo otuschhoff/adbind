@@ -60,16 +60,14 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 		return fmt.Errorf("failed to load keytab: %v", err)
 	}
 
-	// Create Kerberos configuration
-	krb5conf := a.config.NewConfig()
-	krb5conf.LibDefaults.DNSLookupKDC = false
-	krb5conf.LibDefaults.DefaultRealm = realm
-	a.config.EnsureRealm(krb5conf, principalRealm, kdcAddr)
-	a.config.EnsureTGSOptions(krb5conf)
-
 	// Get or create cached Kerberos client
 	cacheKey := a.config.MakeCacheKey(cfg.Principal, cfg.Keytab)
 	krbClient, fromCache, err := a.cache.GetOrCreate(cacheKey, func() (*client.Client, error) {
+		krb5conf := a.config.NewConfig()
+		krb5conf.LibDefaults.DNSLookupKDC = false
+		krb5conf.LibDefaults.DefaultRealm = realm
+		a.config.EnsureRealm(krb5conf, principalRealm, kdcAddr)
+		a.config.EnsureTGSOptions(krb5conf)
 		if a.debugKrb5 {
 			logging.Info("[KRB5] Debug logging enabled")
 		}
@@ -87,7 +85,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 
 	// Perform login to get TGT
 	svc := a.serviceForAuth()
-	if err := svc.EnsureLogin(krbClient, cfg.Principal, principalRealm, kdcAddr, fromCache); err != nil {
+	if err := svc.EnsureLogin(krbClient, cacheKey, cfg.Principal, principalRealm, kdcAddr, fromCache); err != nil {
 		return err
 	}
 
@@ -205,6 +203,7 @@ func (a *authenticator) serviceForAuth() *Service {
 		debugKrb5:   a.debugKrb5,
 		debugGSSAPI: a.debugGSSAPI,
 		debugSPN:    a.debugSPN,
+		loginInFlight: make(map[string]*loginFlight),
 	}
 }
 

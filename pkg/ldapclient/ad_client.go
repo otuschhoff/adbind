@@ -3018,7 +3018,8 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
 
-	if err := krb5Service.EnsureLogin(krbClient, cfg.KerberosPrincipal, principalRealm, kdcAddr, fromCache); err != nil {
+	cacheKey := krb5Service.CacheKey(cfg.KerberosPrincipal, cfg.KerberosKeytab)
+	if err := krb5Service.EnsureLogin(krbClient, cacheKey, cfg.KerberosPrincipal, principalRealm, kdcAddr, fromCache); err != nil {
 		return err
 	}
 
@@ -3176,7 +3177,8 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
 
-	if err := krb5Service.EnsureLogin(krbClient, c.kerberosPrincipal, principalRealm, kdcJoined, fromCache); err != nil {
+	cacheKey := krb5Service.CacheKey(c.kerberosPrincipal, c.kerberosKeytab)
+	if err := krb5Service.EnsureLogin(krbClient, cacheKey, c.kerberosPrincipal, principalRealm, kdcJoined, fromCache); err != nil {
 		return err
 	}
 	krb5Service.EnsureRealmKDC(krbClient, targetRealm, kdcTarget, false)

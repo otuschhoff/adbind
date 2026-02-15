@@ -22,9 +22,6 @@ func NewConfigBuilder() ConfigBuilder {
 // NewConfig creates a fresh in-memory Kerberos configuration.
 func (cb *configBuilder) NewConfig() *krbconfig.Config {
 	cfg := krbconfig.New()
-	if cb.debug {
-		logging.Info("[KRB5-CONFIG] Created new Kerberos config")
-	}
 	return cfg
 }
 
