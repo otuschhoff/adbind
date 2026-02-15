@@ -120,9 +120,17 @@ func main() {
 				ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab
 				ldapConfig.KerberosPrincipal = cfg.Kerberos.Principal
 				ldapConfig.KerberosServiceSPN = cfg.Kerberos.ServiceSPN
+				ldapConfig.KerberosKDCOverride = cfg.Kerberos.KDCOverride
+				ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KrbtgtKDCOverride
 				logger.Infof("Using Kerberos authentication with principal: %s", cfg.Kerberos.Principal)
 				if cfg.Kerberos.ServiceSPN != "" {
 					logger.Infof("Using GSSAPI service SPN override: %s", cfg.Kerberos.ServiceSPN)
+				}
+				if cfg.Kerberos.KDCOverride != "" {
+					logger.Infof("Using Kerberos KDC override: %s", cfg.Kerberos.KDCOverride)
+				}
+				if cfg.Kerberos.KrbtgtKDCOverride != "" {
+					logger.Infof("Using Kerberos krbtgt KDC override: %s", cfg.Kerberos.KrbtgtKDCOverride)
 				}
 			}
 

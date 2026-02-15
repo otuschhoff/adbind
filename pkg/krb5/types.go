@@ -71,6 +71,9 @@ type TicketCache interface {
 
 	// FormatExpiry formats a ticket expiry time for logging.
 	FormatExpiry(expiry time.Time) string
+
+	// SetDebug enables/disables debug logging for ticket cache operations.
+	SetDebug(enabled bool)
 }
 
 // Config holds Kerberos authentication configuration.

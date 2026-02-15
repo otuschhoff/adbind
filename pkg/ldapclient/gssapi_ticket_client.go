@@ -34,6 +34,11 @@ func newGSSAPITicketClient(krbClient *client.Client, ticket messages.Ticket, eke
 	}
 }
 
+// NewGSSAPITicketClient creates a new GSSAPI ticket client (exported for use by other packages).
+func NewGSSAPITicketClient(krbClient *client.Client, ticket messages.Ticket, ekey types.EncryptionKey, debug bool) *gssapiTicketClient {
+	return newGSSAPITicketClient(krbClient, ticket, ekey, debug)
+}
+
 func (c *gssapiTicketClient) InitSecContext(target string, input []byte) ([]byte, bool, error) {
 	return c.InitSecContextWithOptions(target, input, []int{})
 }

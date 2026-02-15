@@ -24,44 +24,12 @@ import (
 	"github.com/jcmturner/gokrb5/v8/client"
 	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/iana/flags"
-	"github.com/jcmturner/gokrb5/v8/keytab"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 )
 
-var (
-	krbClientCacheMu sync.Mutex
-	krbClientCache   *client.Client
-	krbClientKey     string
-)
 
-func getCachedKrbClient(cacheKey string, create func() (*client.Client, error)) (*client.Client, bool, error) {
-	krbClientCacheMu.Lock()
-	defer krbClientCacheMu.Unlock()
-
-	if krbClientCache != nil && krbClientKey == cacheKey {
-		return krbClientCache, true, nil
-	}
-
-	newClient, err := create()
-	if err != nil {
-		return nil, false, err
-	}
-	krbClientCache = newClient
-	krbClientKey = cacheKey
-	return newClient, false, nil
-}
-
-// makeCacheKeyWithRealms creates a cache key based on principal and keytab only.
-// The key does NOT include KDC addresses because they are discovery details.
-// The same principal/keytab should use the same cached client regardless of
-// which specific KDC server is discovered.
-func makeCacheKeyWithRealms(principal, keytab string, cfg *krbconfig.Config) string {
-	// Cache key is based only on principal and keytab, not on KDC addresses.
-	// This allows reuse of cached TGTs even if different KDC servers are discovered.
-	return fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
-}
 
 // DNS cache for SRV and A record lookups with TTL support
 type dnsCacheEntry struct {
@@ -1342,6 +1310,8 @@ type ADClient struct {
 	kerberosKeytab           string
 	kerberosPrincipal        string
 	kerberosServiceSPN       string
+	kerberosKDCOverride      string
+	kerberosKrbtgtKDCOverride string
 	debugKrb5                bool
 	debugGSSAPI              bool
 	debugGSSAPISPNCandidates bool
@@ -1371,6 +1341,9 @@ type Config struct {
 	KerberosKeytab     string
 	KerberosPrincipal  string
 	KerberosServiceSPN string
+	// Optional KDC overrides
+	KerberosKDCOverride       string
+	KerberosKrbtgtKDCOverride string
 	// Debug flags
 	DebugKrb5                bool // Enable detailed Kerberos dialog and packet logging
 	DebugGSSAPI              bool // Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)
@@ -1498,7 +1471,7 @@ func NewADClient(config Config) (*ADClient, error) {
 			conn.Close()
 			return nil, fmt.Errorf("failed to bind: %v", err)
 		}
-		logging.Infof("Authenticated to AD LDAP with simple bind")
+		logging.Infof("Authenticated to AD LDAP with simple bind (DN: %s)", config.BindDN)
 	}
 
 	logging.Infof("Connected to AD LDAP server: %s", server)
@@ -1514,6 +1487,8 @@ func NewADClient(config Config) (*ADClient, error) {
 		kerberosKeytab:           config.KerberosKeytab,
 		kerberosPrincipal:        config.KerberosPrincipal,
 		kerberosServiceSPN:       config.KerberosServiceSPN,
+		kerberosKDCOverride:      config.KerberosKDCOverride,
+		kerberosKrbtgtKDCOverride: config.KerberosKrbtgtKDCOverride,
 		debugKrb5:                config.DebugKrb5,
 		debugGSSAPI:              config.DebugGSSAPI,
 		debugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
@@ -2973,69 +2948,50 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		return fmt.Errorf("failed to discover KDC: %v", err)
 	}
 	logging.Infof("Auto-discovered KDC: %s", kdcAddr)
-	if cfg.Server != "" && serverHost != "" {
+	if cfg.KerberosKDCOverride != "" {
+		kdcAddr = cfg.KerberosKDCOverride
+		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
+	} else if cfg.Server != "" && serverHost != "" {
 		kdcAddr = fmt.Sprintf("%s:88", serverHost)
 		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
 	}
 
 	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
 	realm := strings.ToUpper(cfg.DNSDomain)
-	username := cfg.KerberosPrincipal
 	principalRealm := ""
 	if idx := strings.Index(cfg.KerberosPrincipal, "@"); idx != -1 {
-		username = cfg.KerberosPrincipal[:idx]
 		principalRealm = cfg.KerberosPrincipal[idx+1:]
 	}
 	if principalRealm == "" {
 		principalRealm = realm
 	}
 
-	// Load keytab
-	kt, err := keytab.Load(cfg.KerberosKeytab)
-	if err != nil {
-		return fmt.Errorf("failed to load keytab: %v", err)
+	krb5Cfg := krb5.Config{
+		Keytab:                   cfg.KerberosKeytab,
+		Principal:                cfg.KerberosPrincipal,
+		ServiceSPN:               cfg.KerberosServiceSPN,
+		DNSDomain:                cfg.DNSDomain,
+		Domain:                   cfg.Domain,
+		DebugKrb5:                cfg.DebugKrb5,
+		DebugGSSAPI:              cfg.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: cfg.DebugGSSAPISPNCandidates,
 	}
 
-	// Create in-memory krb5 config
-	krb5conf := krbconfig.New()
-	krb5conf.LibDefaults.DNSLookupKDC = false
-	krb5conf.LibDefaults.DefaultRealm = realm
-	// Add the discovered KDC to the config
-	EnsureKrbRealm(krb5conf, principalRealm, kdcAddr)
-	// Note: DomainRealm mappings are typically only needed when parsing files;
-	// gokrb5 client can work with just the Realms configuration
-
-	// Set TGS options on in-memory config before creating client
-	EnsureKrbTGSOptions(krb5conf)
-
-	cacheKey := makeCacheKeyWithRealms(cfg.KerberosPrincipal, cfg.KerberosKeytab, krb5conf)
-	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
-		if cfg.DebugKrb5 {
-			logging.Info("[KRB5] Debug logging enabled")
-		}
-		return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
-			client.DisablePAFXFAST(true),
-		), nil
+	krb5Service := krb5.DefaultService()
+	krb5Service.Configure(krb5.ServiceOptions{
+		DebugKrb5:                cfg.DebugKrb5,
+		DebugGSSAPI:              cfg.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: cfg.DebugGSSAPISPNCandidates,
 	})
+
+	replaceKDC := cfg.KerberosKDCOverride != "" || (cfg.Server != "" && serverHost != "")
+	krbClient, fromCache, err := krb5Service.GetOrCreateClient(krb5Cfg, kdcAddr, replaceKDC)
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
 
-	if cfg.DebugKrb5 && !fromCache {
-		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.KerberosPrincipal, principalRealm, kdcAddr)
-	}
-	
-	// Only affirm login if this is a newly created client (not from cache).
-	// If cached, the TGT is already valid; AffirmLogin() would cause redundant AS-REQ.
-	if !fromCache {
-		if err := krbClient.AffirmLogin(); err != nil {
-			return fmt.Errorf("kerberos login failed: %v", err)
-		}
-	}
-	
-	if cfg.DebugKrb5 && !fromCache {
-		expiry, _ := GetKrbTGTExpiry(krbClient, principalRealm)
-		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", cfg.KerberosPrincipal, principalRealm, kdcAddr, FormatKrbExpiry(expiry))
+	if err := krb5Service.EnsureLogin(krbClient, cfg.KerberosPrincipal, principalRealm, kdcAddr, fromCache); err != nil {
+		return err
 	}
 
 	// Build LDAP service principal name (allow override when using aliases)
@@ -3096,7 +3052,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		if cfg.DebugKrb5 {
 			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
 		}
-		ticket, ekey, err := krbClient.GetServiceTicket(ticketSPN)
+		ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(krbClient, ticketSPN, "")
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
@@ -3109,8 +3065,11 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
 			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
+		if fromTicketCache && cfg.DebugKrb5 {
+			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
+		}
 
-		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, cfg.DebugGSSAPI)
+		gssapiClient := krb5.NewGSSAPIClient(krbClient, ticket, ekey, cfg.DebugGSSAPI)
 		if cfg.DebugGSSAPI && !cfg.DebugKrb5 {
 			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
 		}
@@ -3151,67 +3110,60 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	if err != nil {
 		return fmt.Errorf("failed to discover KDC for %s: %v", targetDomain, err)
 	}
+	if c.kerberosKDCOverride != "" {
+		kdcJoined = c.kerberosKDCOverride
+		logging.Infof("[KRB5] Using Kerberos KDC override for joined domain: %s", kdcJoined)
+	}
 	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
 	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
 
-	// Create in-memory krb5 config for cross-realm authentication
-	krb5conf := krbconfig.New()
-	krb5conf.LibDefaults.DNSLookupKDC = false
-	krb5conf.LibDefaults.DefaultRealm = joinedRealm
-	// Add both realms to the config
-	EnsureKrbRealm(krb5conf, joinedRealm, kdcJoined)
-	EnsureKrbRealm(krb5conf, targetRealm, kdcTarget)
-	// Note: DomainRealm mappings are typically only needed when parsing files;
-	// gokrb5 client can work with just the Realms configuration
-
-	// Set TGS options on in-memory config before creating client
-	EnsureKrbTGSOptions(krb5conf)
-
-	username := c.kerberosPrincipal
 	principalRealm = ""
 	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
-		username = c.kerberosPrincipal[:idx]
 		principalRealm = c.kerberosPrincipal[idx+1:]
 	}
 	if principalRealm == "" {
 		principalRealm = joinedRealm
 	}
 
-	kt, err := keytab.Load(c.kerberosKeytab)
-	if err != nil {
-		return fmt.Errorf("failed to load keytab: %v", err)
+	krb5Cfg := krb5.Config{
+		Keytab:                   c.kerberosKeytab,
+		Principal:                c.kerberosPrincipal,
+		ServiceSPN:               c.kerberosServiceSPN,
+		DNSDomain:                c.dnsDomain,
+		Domain:                   c.domain,
+		DebugKrb5:                c.debugKrb5,
+		DebugGSSAPI:              c.debugGSSAPI,
+		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
 	}
 
-	cacheKey := makeCacheKeyWithRealms(c.kerberosPrincipal, c.kerberosKeytab, krb5conf)
-	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
-		if c.debugKrb5 {
-			logging.Info("[KRB5] Debug logging enabled")
-		}
-		return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
-			client.DisablePAFXFAST(true),
-		), nil
+	krb5Service := krb5.DefaultService()
+	krb5Service.Configure(krb5.ServiceOptions{
+		DebugKrb5:                c.debugKrb5,
+		DebugGSSAPI:              c.debugGSSAPI,
+		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
 	})
+
+	replaceKDC := c.kerberosKDCOverride != ""
+	krbClient, fromCache, err := krb5Service.GetOrCreateClient(krb5Cfg, kdcJoined, replaceKDC)
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
 
-	if c.debugKrb5 && !fromCache {
-		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", c.kerberosPrincipal, principalRealm, kdcJoined)
+	if err := krb5Service.EnsureLogin(krbClient, c.kerberosPrincipal, principalRealm, kdcJoined, fromCache); err != nil {
+		return err
 	}
-	if err := krbClient.AffirmLogin(); err != nil {
-		return fmt.Errorf("kerberos login failed: %v", err)
-	}
-	if c.debugKrb5 && !fromCache {
-		expiry, _ := GetKrbTGTExpiry(krbClient, principalRealm)
-		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)", c.kerberosPrincipal, principalRealm, kdcJoined, FormatKrbExpiry(expiry))
-	}
+	krb5Service.EnsureRealmKDC(krbClient, targetRealm, kdcTarget, false)
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
-	if c.debugKrb5 {
-		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
+	krbtgtKDC := c.kerberosKrbtgtKDCOverride
+	if krbtgtKDC == "" {
+		krbtgtKDC = kdcJoined
 	}
-	if _, _, err := krbClient.GetServiceTicket(crossRealmSPN); err != nil {
+	if c.debugKrb5 {
+		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, krbtgtKDC)
+	}
+	if _, _, _, err := krb5Service.GetServiceTicket(krbClient, crossRealmSPN, krbtgtKDC); err != nil {
 		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 	if c.debugKrb5 {
@@ -3265,7 +3217,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		if c.debugKrb5 {
 			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
 		}
-		ticket, ekey, err := krbClient.GetServiceTicket(ticketSPN)
+		ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(krbClient, ticketSPN, "")
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
@@ -3278,7 +3230,10 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
 			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
-		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, c.debugGSSAPI)
+		if fromTicketCache && c.debugKrb5 {
+			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
+		}
+		gssapiClient := krb5.NewGSSAPIClient(krbClient, ticket, ekey, c.debugGSSAPI)
 		if c.debugGSSAPI && !c.debugKrb5 {
 			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
 		}
@@ -3339,22 +3294,14 @@ func initializeDNSResolver(config Config) dns.Resolver {
 // initializeKerberosAuthenticator creates a new Kerberos authenticator using the refactored pkg/krb5 package.
 // This replaces the legacy bindGSSAPI function with a proper interface-based authenticator.
 func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
-	// Create client cache
-	clientCache := krb5.NewMemoryClientCache()
-	clientCache.SetDebug(config.DebugKrb5)
+	service := krb5.DefaultService()
+	service.Configure(krb5.ServiceOptions{
+		DebugKrb5:                config.DebugKrb5,
+		DebugGSSAPI:              config.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
+	})
 
-	// Create config builder
-	configBuilder := krb5.NewConfigBuilder()
-	configBuilder.SetDebug(config.DebugKrb5)
-
-	// Create ticket cache
-	ticketCache := krb5.NewTicketCache()
-
-	// Create authenticator
-	authenticator := krb5.NewAuthenticator(clientCache, configBuilder, ticketCache)
-	authenticator.SetDebug(config.DebugKrb5, config.DebugGSSAPI, config.DebugGSSAPISPNCandidates)
-
-	return authenticator
+	return service.NewAuthenticator()
 }
 
 // discoverDCWithResolver performs DC discovery using the refactored DNS resolver.
@@ -3400,6 +3347,8 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		return bindGSSAPI(conn, config, serverHost)
 	}
 
+	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", config.DNSDomain)
+
 	// Set debug flags on authenticator
 	authenticator.SetDebug(config.DebugKrb5, config.DebugGSSAPI, config.DebugGSSAPISPNCandidates)
 
@@ -3409,9 +3358,17 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		kdc, err := discoverKDCWithResolver(config.DNSDomain, resolver)
 		if err == nil {
 			kdcAddr = kdc
+			logging.Infof("Auto-discovered KDC: %s", kdcAddr)
 		} else {
 			logging.Infof("[KRB5] KDC discovery failed: %v, will use default", err)
 		}
+	}
+	if config.KerberosKDCOverride != "" {
+		kdcAddr = config.KerberosKDCOverride
+		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
+	} else if config.Server != "" && serverHost != "" {
+		kdcAddr = fmt.Sprintf("%s:88", serverHost)
+		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
 	}
 
 	// Attempt authentication - use config type from krb5 package
@@ -3425,14 +3382,16 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 	}
 
+	logging.Infof("Performing GSSAPI bind with principal %s", config.KerberosPrincipal)
 	if err := authenticator.AuthenticateToServer(conn, authConfig, serverHost, kdcAddr); err != nil {
 		return err
 	}
 
-	// AuthenticateToServer already acquired service tickets and performed authentication.
-	// The authenticator's cache is used for all Kerberos operations, avoiding redundant
-	// AS-REQs that would occur if we called the legacy bindGSSAPI here.
-	return nil
+	// AuthenticateToServer acquires the TGT and service tickets but doesn't perform
+	// the actual GSSAPI SASL bind operation. Now call bindGSSAPI to complete the bind.
+	// Since both functions use the same cache key format (principal|keytab), the cached
+	// Kerberos client from AuthenticateToServer will be reused, avoiding redundant AS-REQs.
+	return bindGSSAPI(conn, config, serverHost)
 }
 
 // discoverKDCWithResolver performs KDC discovery using the refactored DNS resolver.

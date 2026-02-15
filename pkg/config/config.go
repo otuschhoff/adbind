@@ -44,6 +44,10 @@ type KerberosConfig struct {
 	// ServiceSPN overrides the default LDAP service principal name.
 	// Example: ldap/host.example.com@EXAMPLE.COM
 	ServiceSPN string `yaml:"service_spn,omitempty"`
+	// KDCOverride forces all Kerberos requests to use this KDC.
+	KDCOverride string `yaml:"kdc_override,omitempty"`
+	// KrbtgtKDCOverride forces krbtgt/* TGS requests to use this KDC.
+	KrbtgtKDCOverride string `yaml:"krbtgt_kdc_override,omitempty"`
 }
 
 // DNSCacheConfig holds settings for DNS caching.

@@ -11,14 +11,15 @@ import (
 // It maintains a single cached Kerberos client with thread-safe access.
 type memoryClientCache struct {
 	mu     sync.Mutex
-	client *client.Client
-	key    string
+	clients map[string]*client.Client
 	debug  bool
 }
 
 // NewMemoryClientCache creates a new in-memory Kerberos client cache.
 func NewMemoryClientCache() ClientCache {
-	return &memoryClientCache{}
+	return &memoryClientCache{
+		clients: make(map[string]*client.Client),
+	}
 }
 
 // GetOrCreate retrieves a cached Kerberos client or creates a new one.
@@ -29,15 +30,15 @@ func (c *memoryClientCache) GetOrCreate(cacheKey string, creator func() (*client
 	defer c.mu.Unlock()
 
 	// Check if we have a valid cached client with the same key
-	if c.client != nil && c.key == cacheKey {
+	if cached, ok := c.clients[cacheKey]; ok && cached != nil {
 		if c.debug {
 			logging.Infof("[KRB5-CACHE] Cache hit for key: %s", cacheKey)
 		}
-		return c.client, true, nil
+		return cached, true, nil
 	}
 
 	if c.debug {
-		logging.Infof("[KRB5-CACHE] Cache miss or key mismatch (was: %s, now: %s)", c.key, cacheKey)
+		logging.Infof("[KRB5-CACHE] Cache miss for key: %s", cacheKey)
 	}
 
 	// Create new client using the provided creator function
@@ -50,8 +51,7 @@ func (c *memoryClientCache) GetOrCreate(cacheKey string, creator func() (*client
 	}
 
 	// Update cache with new client and key
-	c.client = newClient
-	c.key = cacheKey
+	c.clients[cacheKey] = newClient
 
 	if c.debug {
 		logging.Infof("[KRB5-CACHE] Created and cached new client with key: %s", cacheKey)
@@ -65,8 +65,9 @@ func (c *memoryClientCache) Clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.client = nil
-	c.key = ""
+	for key := range c.clients {
+		delete(c.clients, key)
+	}
 
 	if c.debug {
 		logging.Infof("[KRB5-CACHE] Cache cleared")
