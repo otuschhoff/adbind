@@ -25,9 +25,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/dnscache"
+	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
+	"github.com/otuschhoff/adbind/pkg/sidlookup"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitemanager"
@@ -531,6 +533,12 @@ type ADClient struct {
 	// SID mapper for SID ↔ UID/GID conversions
 	sidMapper *sidmapper.Mapper
 
+	// SID lookup for name resolution
+	sidLookup *sidlookup.Lookup
+
+	// Domain info for metadata queries
+	domainInfo *domaininfo.DomainInfo
+
 	// Trust domain operations handler
 	trustDomain *trustdomain.TrustDomain
 }
@@ -689,6 +697,8 @@ func NewADClient(config Config) (*ADClient, error) {
 		ldapClient:                nil,
 		queryExecutor:             ldapquery.NewQueryExecutor(conn, config.BaseDN, int(pageSize)),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
+		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN),
+		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
 		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, config.UseTLS),
 	}
 	return client, nil
@@ -881,41 +891,7 @@ func formatGUID(guidBytes []byte) string {
 
 // GetNetbiosName retrieves the NetBIOS domain name from AD configuration.
 func (c *ADClient) GetNetbiosName() (string, error) {
-	rootEntry, err := c.getRootDSE([]string{"defaultNamingContext", "configurationNamingContext"})
-	if err != nil {
-		return "", err
-	}
-
-	defaultNC := rootEntry.GetAttributeValue("defaultNamingContext")
-	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
-	if defaultNC == "" || configNC == "" {
-		return "", fmt.Errorf("missing naming contexts in rootDSE")
-	}
-
-	partitionsDN := "CN=Partitions," + configNC
-	filter := fmt.Sprintf("(&(objectClass=crossRef)(nCName=%s))", ldap.EscapeFilter(defaultNC))
-	partitionsReq := ldap.NewSearchRequest(
-		partitionsDN,
-		ldap.ScopeSingleLevel, ldap.NeverDerefAliases, 0, 0, false,
-		filter,
-		[]string{"nETBIOSName"},
-		nil,
-	)
-
-	partitionsRes, err := c.conn.Search(partitionsReq)
-	if err != nil {
-		return "", fmt.Errorf("partitions search failed: %v", err)
-	}
-	if len(partitionsRes.Entries) == 0 {
-		return "", fmt.Errorf("no crossRef found for default naming context")
-	}
-
-	netbios := partitionsRes.Entries[0].GetAttributeValue("nETBIOSName")
-	if netbios == "" {
-		return "", fmt.Errorf("nETBIOSName is empty")
-	}
-
-	return netbios, nil
+	return c.domainInfo.GetNetBIOSName()
 }
 
 // GetDomainGUID retrieves the domain object GUID for the provided DNS domain.
@@ -923,39 +899,9 @@ func (c *ADClient) GetNetbiosName() (string, error) {
 func (c *ADClient) GetDomainGUID(dnsDomain string) (string, error) {
 	baseDN := c.baseDN
 	if dnsDomain != "" {
-		baseDN = domainToBaseDN(dnsDomain)
+		baseDN = domaininfo.DomainToBaseDN(dnsDomain)
 	}
-	if baseDN == "" {
-		return "", fmt.Errorf("base DN is not configured")
-	}
-
-	searchRequest := ldap.NewSearchRequest(
-		baseDN,
-		ldap.ScopeBaseObject,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		"(objectClass=*)",
-		[]string{"objectGUID"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return "", fmt.Errorf("domain GUID search failed: %v", err)
-	}
-	if len(result.Entries) == 0 {
-		return "", fmt.Errorf("domain GUID search returned no entries")
-	}
-
-	guidRaw := result.Entries[0].GetRawAttributeValue("objectGUID")
-	guid := formatGUID(guidRaw)
-	if guid == "" {
-		return "", fmt.Errorf("domain GUID is empty")
-	}
-
-	return guid, nil
+	return c.domainInfo.GetDomainGUID(baseDN)
 }
 
 // GetTrustedDomainGUID connects to a trusted domain via DNS SRV discovery and fetches its domain GUID.
@@ -1055,18 +1001,7 @@ func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 
 // GetForestName retrieves the forest root DNS name via rootDSE.
 func (c *ADClient) GetForestName() (string, error) {
-	rootEntry, err := c.getRootDSE([]string{"rootDomainNamingContext"})
-	if err != nil {
-		return "", err
-	}
-
-	rootNC := rootEntry.GetAttributeValue("rootDomainNamingContext")
-	forest := dnToDomain(rootNC)
-	if forest == "" {
-		return "", fmt.Errorf("root domain naming context is empty")
-	}
-
-	return forest, nil
+	return c.domainInfo.GetForestName()
 }
 
 // ListSites returns the Active Directory site names from the configuration partition.
@@ -1312,183 +1247,29 @@ func (c *ADClient) ridToGID(sidBytes string) uint32 {
 // GetUserGroups returns all groups that a user is a member of.
 // It queries the memberOf attribute and returns GIDs for POSIX-enabled groups only.
 func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
-	filter := fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username))
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"memberOf"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("group search failed: %v", err)
-	}
-
-	if len(result.Entries) == 0 {
-		return nil, fmt.Errorf("user not found: %s", username)
-	}
-
-	memberOfDNs := result.Entries[0].GetAttributeValues("memberOf")
-	if len(memberOfDNs) == 0 {
-		// User is not a member of any groups
-		return []uint32{}, nil
-	}
-
-	var gids []uint32
-	for _, groupDN := range memberOfDNs {
-		// Look up each group to get its GID (only POSIX groups with gidNumber)
-		groupFilter := fmt.Sprintf("(distinguishedName=%s)", ldap.EscapeFilter(groupDN))
-		groupSearchRequest := ldap.NewSearchRequest(
-			c.baseDN,
-			ldap.ScopeWholeSubtree,
-			ldap.NeverDerefAliases,
-			0,
-			0,
-			false,
-			groupFilter,
-			[]string{"gidNumber"},
-			nil,
-		)
-
-		groupResult, err := c.conn.Search(groupSearchRequest)
-		if err != nil {
-			continue
-		}
-
-		if len(groupResult.Entries) > 0 {
-			entry := groupResult.Entries[0]
-			// Only include groups that have gidNumber set (POSIX groups)
-			if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
-				var gid uint32
-				fmt.Sscanf(gidStr, "%d", &gid)
-				gids = append(gids, gid)
-			}
-		}
-	}
-
-	return gids, nil
+	return c.sidLookup.GetUserGroups(username)
 }
 
 // GetUserBySID looks up user information by Windows SID.
 func (c *ADClient) GetUserBySID(sid string) (*UserInfo, error) {
-	filter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid))
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory", "loginShell", "objectSid", "cn", "displayName"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
+	// Convert ldapattr.UserInfo pointer to ADClient's UserInfo type alias
+	userInfo, err := c.sidLookup.GetUserBySID(sid)
 	if err != nil {
-		return nil, fmt.Errorf("user SID search failed: %v", err)
+		return nil, err
 	}
-
-	if len(result.Entries) == 0 {
-		return nil, fmt.Errorf("user not found with SID: %s", sid)
-	}
-
-	return c.entryToUserInfo(result.Entries[0]), nil
+	return (*UserInfo)(userInfo), nil
 }
 
 // LookupSID converts a Windows SID string to a name.
 // Returns the account name and type (1=user, 2=group).
 func (c *ADClient) LookupSID(sid string) (name string, accountType int, err error) {
-	// Try user first
-	filter := fmt.Sprintf("(objectSid=%s)", ldap.EscapeFilter(sid))
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"sAMAccountName", "objectClass"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return "", 0, fmt.Errorf("SID lookup failed: %v", err)
-	}
-
-	if len(result.Entries) == 0 {
-		return "", 0, fmt.Errorf("SID not found: %s", sid)
-	}
-
-	entry := result.Entries[0]
-	name = entry.GetAttributeValue("sAMAccountName")
-
-	// Determine type based on objectClass
-	objectClasses := entry.GetAttributeValues("objectClass")
-	accountType = 0
-	for _, class := range objectClasses {
-		if class == "user" {
-			accountType = 1
-			break
-		} else if class == "group" {
-			accountType = 2
-			break
-		}
-	}
-
-	return name, accountType, nil
+	return c.sidLookup.LookupSID(sid)
 }
 
 // LookupName converts an account name to a Windows SID string.
 // Searches for both users and groups.
 func (c *ADClient) LookupName(name string) (sid string, accountType int, err error) {
-	filter := fmt.Sprintf("(sAMAccountName=%s)", ldap.EscapeFilter(name))
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"objectSid", "objectClass"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return "", 0, fmt.Errorf("name lookup failed: %v", err)
-	}
-
-	if len(result.Entries) == 0 {
-		return "", 0, fmt.Errorf("name not found: %s", name)
-	}
-
-	entry := result.Entries[0]
-	sid = c.extractSID(entry.GetAttributeValue("objectSid"))
-
-	// Determine type based on objectClass
-	objectClasses := entry.GetAttributeValues("objectClass")
-	accountType = 0
-	for _, class := range objectClasses {
-		if class == "user" {
-			accountType = 1
-			break
-		} else if class == "group" {
-			accountType = 2
-			break
-		}
-	}
-
-	return sid, accountType, nil
+	return c.sidLookup.LookupName(name)
 }
 
 // SIDToUID converts a Windows SID to a Unix UID.
