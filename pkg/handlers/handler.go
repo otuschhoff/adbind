@@ -828,8 +828,8 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 			// Get local address from hostname resolution or use empty string
 			// The CLDAP code will handle it appropriately
 			if hostname, err := os.Hostname(); err == nil {
-				// Try to resolve hostname to get local IP
-				if addrs, err := net.LookupHost(hostname); err == nil && len(addrs) > 0 {
+				// Try to resolve hostname to get local IP (using cached lookup)
+				if addrs, err := ldapclient.LookupHostCached(hostname); err == nil && len(addrs) > 0 {
 					localAddr = addrs[0]
 				}
 			}

@@ -47,16 +47,16 @@ func CLDAPPing(dcAddr, clientAddr string) (*NetlogonResponse, error) {
 	// Resolve DC address if needed
 	dcIP := dcAddr
 	if !strings.Contains(dcAddr, ":") {
-		// dcAddr might be a hostname, resolve it
-		ips, err := net.LookupIP(dcAddr)
+		// dcAddr might be a hostname, resolve it (using cached lookup)
+		addrs, err := LookupHostCached(dcAddr)
 		if err != nil {
 			// If resolution fails, try to use it as an IP
 			if net.ParseIP(dcAddr) == nil {
 				return nil, fmt.Errorf("failed to resolve DC address %s: %v", dcAddr, err)
 			}
 			dcIP = dcAddr
-		} else if len(ips) > 0 {
-			dcIP = ips[0].String()
+		} else if len(addrs) > 0 {
+			dcIP = addrs[0]
 		}
 	}
 

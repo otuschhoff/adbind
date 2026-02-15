@@ -157,6 +157,68 @@ func updateDNSCache(queryType string, domain string, records []*net.SRV, address
 	}
 }
 
+// LookupHostCached performs a host lookup with DNS caching
+// Caches A/AAAA record lookups with a default 24-hour TTL
+func LookupHostCached(hostname string) ([]string, error) {
+	// Check cache first
+	cachedAddrs := getCachedDNSAddresses(hostname)
+	if cachedAddrs != nil {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Using cached A records for %s", hostname)
+		}
+		return cachedAddrs, nil
+	}
+
+	if debugDNSCache {
+		log.Printf("[DNS-CACHE] Performing DNS A/AAAA lookup for %s", hostname)
+	}
+
+	// Perform actual lookup
+	addrs, err := net.LookupHost(hostname)
+	if err != nil {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] DNS A/AAAA lookup failed for %s: %v", hostname, err)
+		}
+		return nil, err
+	}
+
+	// Cache with default TTL of 86400 seconds (1 day)
+	updateDNSCache("A", hostname, nil, addrs, nil, 86400*time.Second)
+
+	return addrs, nil
+}
+
+// LookupAddrCached performs a reverse DNS lookup with caching
+// Caches PTR record lookups with a default 24-hour TTL
+func LookupAddrCached(ipAddr string) ([]string, error) {
+	// Check cache first
+	cachedPTRs := getCachedPTRRecords(ipAddr)
+	if cachedPTRs != nil {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] Using cached PTR records for %s", ipAddr)
+		}
+		return cachedPTRs, nil
+	}
+
+	if debugDNSCache {
+		log.Printf("[DNS-CACHE] Performing DNS PTR lookup for %s", ipAddr)
+	}
+
+	// Perform actual lookup
+	names, err := net.LookupAddr(ipAddr)
+	if err != nil {
+		if debugDNSCache {
+			log.Printf("[DNS-CACHE] DNS PTR lookup failed for %s: %v", ipAddr, err)
+		}
+		return nil, err
+	}
+
+	// Cache with default TTL of 86400 seconds (1 day)
+	updateDNSCache("PTR", ipAddr, nil, nil, names, 86400*time.Second)
+
+	return names, nil
+}
+
 // GetKrbSessionsJSON retrieves the cached Kerberos sessions as JSON.
 func GetKrbSessionsJSON(cl *client.Client) (string, error) {
 	if cl == nil {
@@ -409,6 +471,9 @@ type SiteSubnet struct {
 // If Server is empty, attempts DNS SRV lookup for domain controllers.
 // Supports both simple bind (BindDN/BindPassword) and GSSAPI (Kerberos).
 func NewADClient(config Config) (*ADClient, error) {
+	// Enable DNS cache debugging early if requested
+	SetDNSCacheDebug(config.DebugDNSCache)
+
 	server := config.Server
 	pageSize := config.PageSize
 	if pageSize <= 0 {
@@ -468,9 +533,6 @@ func NewADClient(config Config) (*ADClient, error) {
 	}
 
 	log.Printf("Connected to AD LDAP server: %s", server)
-
-	// Set DNS cache debug flag
-	SetDNSCacheDebug(config.DebugDNSCache)
 
 	return &ADClient{
 		conn:                     conn,
