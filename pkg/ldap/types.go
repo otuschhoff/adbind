@@ -1,0 +1,237 @@
+// Package ldap provides Active Directory LDAP query functionality.
+// It abstracts go-ldap operations and integrates DNS and Kerberos subsystems.
+package ldap
+
+import (
+	"net"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+)
+
+// Searcher handles basic LDAP search operations with paging support.
+type Searcher interface {
+	// Search executes an LDAP search request with automatic paging.
+	// Returns entries and error if search fails.
+	Search(req *ldap.SearchRequest) ([]*ldap.Entry, error)
+
+	// SearchWithContext executes search with timeout support.
+	SearchWithContext(req *ldap.SearchRequest, timeout time.Duration) ([]*ldap.Entry, error)
+}
+
+// UserSearcher handles user-specific LDAP operations.
+type UserSearcher interface {
+	// GetUserByName finds a user by sAMAccountName.
+	GetUserByName(username string) (*UserInfo, error)
+
+	// GetUserByUID finds a user by uidNumber.
+	GetUserByUID(uid uint32) (*UserInfo, error)
+
+	// GetUserBySID finds a user by objectSid.
+	GetUserBySID(sid string) (*UserInfo, error)
+
+	// ListUsers retrieves all users from the domain.
+	ListUsers() ([]*UserInfo, error)
+
+	// Authenticate verifies a user's credentials with a bind attempt.
+	Authenticate(username, password string) error
+}
+
+// GroupSearcher handles group-specific LDAP operations.
+type GroupSearcher interface {
+	// GetGroupByName finds a group by sAMAccountName.
+	GetGroupByName(groupname string) (*GroupInfo, error)
+
+	// GetGroupByGID finds a group by gidNumber.
+	GetGroupByGID(gid uint32) (*GroupInfo, error)
+
+	// ListGroups retrieves all groups from the domain.
+	ListGroups() ([]*GroupInfo, error)
+
+	// GetUserGroups retrieves all groups a user is a member of.
+	GetUserGroups(username string) ([]uint32, error)
+}
+
+// SIDResolver handles SID/UID/GID conversions and lookups.
+type SIDResolver interface {
+	// LookupSID finds the name and type of a SID.
+	// Returns (name, accountType, error).
+	LookupSID(sid string) (string, int, error)
+
+	// LookupName finds the SID and type of an object by name.
+	// Returns (sid, accountType, error).
+	LookupName(name string) (string, int, error)
+
+	// SIDToUID converts a SID to a Unix UID.
+	SIDToUID(sid string) (uint32, error)
+
+	// SIDToGID converts a SID to a Unix GID.
+	SIDToGID(sid string) (uint32, error)
+
+	// UIDToSID converts a Unix UID to a SID.
+	UIDToSID(uid uint32) (string, error)
+
+	// GIDToSID converts a Unix GID to a SID.
+	GIDToSID(gid uint32) (string, error)
+}
+
+// ForestQuerier handles forest and domain topology queries.
+type ForestQuerier interface {
+	// GetForestName returns the forest root domain name.
+	GetForestName() (string, error)
+
+	// GetDomainGUID returns the GUID of a domain.
+	GetDomainGUID(dnsDomain string) (string, error)
+
+	// GetDomainSID returns the SID of the root domain.
+	GetDomainSID() (string, error)
+
+	// GetNetbiosName returns the NetBIOS name of the domain.
+	GetNetbiosName() (string, error)
+
+	// ListTrustedDomains returns information about trusted domains.
+	ListTrustedDomains() ([]TrustedDomainInfo, error)
+
+	// GetTrustedDomainGUID returns the GUID of a trusted domain.
+	GetTrustedDomainGUID(dnsDomain string) (string, error)
+
+	// GetTrustedDomainSites returns sites available in a trusted domain.
+	GetTrustedDomainSites(dnsDomain string) ([]string, error)
+}
+
+// SiteQuerier handles site topology queries.
+type SiteQuerier interface {
+	// ListSites returns all sites in the domain.
+	ListSites() ([]string, error)
+
+	// ListSiteSubnets returns subnet to site mappings.
+	ListSiteSubnets() ([]SiteSubnet, error)
+
+	// DetectClientSiteBySubnet finds the site a client IP belongs to.
+	DetectClientSiteBySubnet(ip net.IP) (string, error)
+
+	// GetClientSiteName returns the local computer's site.
+	GetClientSiteName() (string, error)
+
+	// GetClientSiteWithFallback finds the client's site with fallback logic.
+	// Returns (site, fallback_source, error).
+	GetClientSiteWithFallback(clientAddr string) (string, string, error)
+}
+
+// ComputerQuerier handles computer/host queries in the directory.
+type ComputerQuerier interface {
+	// GetComputerSID returns the SID of a computer.
+	GetComputerSID(hostname string) (string, error)
+}
+
+// EntryConverter converts LDAP entries to domain objects (internal use).
+type EntryConverter interface {
+	// EntryToUserInfo converts an LDAP entry to UserInfo.
+	EntryToUserInfo(entry *ldap.Entry) *UserInfo
+
+	// EntryToGroupInfo converts an LDAP entry to GroupInfo.
+	EntryToGroupInfo(entry *ldap.Entry) *GroupInfo
+}
+
+// SIDExtractor handles SID byte extraction and conversion (internal use).
+type SIDExtractor interface {
+	// ExtractSID converts binary SID bytes to string representation.
+	ExtractSID(sidBytes string) string
+
+	// RIDToUID converts the RID from a SID to a Unix UID.
+	RIDToUID(sidBytes string) uint32
+
+	// RIDToGID converts the RID from a SID to a Unix GID.
+	RIDToGID(sidBytes string) uint32
+}
+
+// Client is the main LDAP client interface combining all subsystem interfaces.
+type Client interface {
+	Searcher
+	UserSearcher
+	GroupSearcher
+	SIDResolver
+	ForestQuerier
+	SiteQuerier
+	ComputerQuerier
+
+	// Close closes the underlying LDAP connection.
+	Close() error
+
+	// GetBaseDN returns the configured base DN for searches.
+	GetBaseDN() string
+
+	// GetDomain returns the configured domain name.
+	GetDomain() string
+
+	// GetDNSDomain returns the configured DNS domain.
+	GetDNSDomain() string
+
+	// SetDebug enables/disables debug logging for all components.
+	SetDebug(enabled bool)
+}
+
+// UserInfo contains Active Directory user information including POSIX attributes.
+type UserInfo struct {
+	Username      string
+	UID           uint32
+	GID           uint32
+	Gecos         string
+	HomeDirectory string
+	Shell         string
+	SID           string
+	DN            string
+}
+
+// GroupInfo contains Active Directory group information including members.
+type GroupInfo struct {
+	Name    string
+	GID     uint32
+	SID     string
+	Members []string
+	DN      string
+}
+
+// TrustedDomainInfo describes a trusted domain entry.
+type TrustedDomainInfo struct {
+	Domain    string
+	DNSDomain string
+	SID       string
+	TrustType string
+	Inbound   bool
+	Outbound  bool
+	Forest    bool
+	Online    bool
+}
+
+// SiteSubnet describes an AD site subnet mapping.
+type SiteSubnet struct {
+	Site   string
+	Subnet *net.IPNet
+}
+
+// ConnProvider provides an LDAP connection. Used for dependency injection.
+type ConnProvider interface {
+	// GetConn returns the underlying LDAP connection.
+	GetConn() *ldap.Conn
+
+	// GetBaseDN returns the base DN for searches.
+	GetBaseDN() string
+
+	// GetDomain returns the domain name.
+	GetDomain() string
+
+	// GetDNSDomain returns the DNS domain.
+	GetDNSDomain() string
+
+	// GetPageSize returns the page size for paging searches.
+	GetPageSize() int
+}
+
+// DomainInfo provides configuration information about the connected domain.
+type DomainInfo struct {
+	BaseDN    string // LDAP base DN (e.g., "dc=example,dc=com")
+	Domain    string // NetBIOS domain name (e.g., "EXAMPLE")
+	DNSDomain string // DNS domain name (e.g., "example.com")
+	PageSize  int    // Page size for LDAP paging
+}

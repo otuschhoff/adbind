@@ -8,10 +8,12 @@ import (
 	"syscall"
 	"time"
 
+	ldapv3 "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/spf13/cobra"
@@ -178,8 +180,22 @@ func main() {
 				log.Printf("Kerberos subsystem initialized (principal: %s)", ldapConfig.KerberosPrincipal)
 			}
 
-			// Create AD client with resolver and Kerberos authenticator injection
-			adClient, err = ldapclient.NewADClientWithKerberos(ldapConfig, resolver, kerberosAuth)
+			// Create LDAP subsystem with components
+			// Create a mock connection provider for now (will be wired with real LDAP conn in future)
+			ldapConnProvider := &mockLDAPConnProvider{
+				conn:      nil, // Will be provided when real LDAP integration happens
+				baseDN:    ldapConfig.BaseDN,
+				domain:    ldapConfig.Domain,
+				dnsDomain: ldapConfig.DNSDomain,
+				pageSize:  ldapConfig.PageSize,
+			}
+			ldapClient := ldap.NewClient(ldapConnProvider)
+			ldapClient.SetDebug(ldapConfig.DebugLDAP)
+
+			log.Printf("LDAP subsystem initialized")
+
+			// Create AD client with resolver, Kerberos authenticator, and LDAP client injection
+			adClient, err = ldapclient.NewADClientWithLDAP(ldapConfig, resolver, kerberosAuth, ldapClient)
 			if err != nil {
 				srv.Stop()
 				<-errCh
@@ -189,7 +205,7 @@ func main() {
 
 			log.Printf("Connected to Active Directory: %s", cfg.LDAP.Server)
 
-			handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+			handler := handlers.NewHandlerWithLDAP(adClient, ldapClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
 			deferredHandler.SetHandler(handler)
 
 			log.Printf("Server started successfully")
@@ -215,4 +231,37 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+}
+
+// mockLDAPConnProvider is a temporary placeholder for LDAP connection provider.
+// This will be replaced with actual LDAP connection once handler integration is complete.
+type mockLDAPConnProvider struct {
+	conn      *ldapv3.Conn // Real LDAP connection when available
+	baseDN    string
+	domain    string
+	dnsDomain string
+	pageSize  int
+}
+
+func (m *mockLDAPConnProvider) GetConn() *ldapv3.Conn {
+	return m.conn
+}
+
+func (m *mockLDAPConnProvider) GetBaseDN() string {
+	return m.baseDN
+}
+
+func (m *mockLDAPConnProvider) GetDomain() string {
+	return m.domain
+}
+
+func (m *mockLDAPConnProvider) GetDNSDomain() string {
+	return m.dnsDomain
+}
+
+func (m *mockLDAPConnProvider) GetPageSize() int {
+	if m.pageSize <= 0 {
+		return 1000
+	}
+	return m.pageSize
 }

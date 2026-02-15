@@ -1351,6 +1351,9 @@ type ADClient struct {
 
 	// Kerberos authenticator (injected, can be nil for backward compatibility)
 	kerberosAuth interface{} // krb5.Authenticator interface
+
+	// LDAP client (injected, can be nil for backward compatibility)
+	ldapClient interface{} // ldap.Client interface
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -1506,6 +1509,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		debugLDAP:                config.DebugLDAP,
 		dnsResolver:              nil, // Will be injected by caller if available
 		kerberosAuth:             nil, // Will be injected by caller if available
+		ldapClient:               nil, // Will be injected by caller if available
 	}, nil
 }
 
@@ -1533,6 +1537,21 @@ func NewADClientWithKerberos(config Config, resolver interface{}, authenticator 
 	}
 	client.dnsResolver = resolver
 	client.kerberosAuth = authenticator
+	return client, nil
+}
+
+// NewADClientWithLDAP creates an ADClient with optional LDAP client, DNS resolver, and Kerberos authenticator injection.
+// This is the full dependency injection constructor for Phase 3+ where all subsystems are injected.
+// If any subsystem is nil, the ADClient will use legacy functions.
+func NewADClientWithLDAP(config Config, resolver interface{}, authenticator interface{}, ldapClient interface{}) (*ADClient, error) {
+	// Create the client using the legacy constructor
+	client, err := NewADClient(config)
+	if err != nil {
+		return nil, err
+	}
+	client.dnsResolver = resolver
+	client.kerberosAuth = authenticator
+	client.ldapClient = ldapClient
 	return client, nil
 }
 
