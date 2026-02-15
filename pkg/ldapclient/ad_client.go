@@ -2938,6 +2938,38 @@ func discoverKDC(dnsDomain string) (string, error) {
 	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
 }
 
+type kdcSelection struct {
+	addr   string
+	reason string
+}
+
+func selectKDCForLDAP(cfg Config, serverHost, discovered string) kdcSelection {
+	if cfg.KerberosKDCOverride != "" {
+		return kdcSelection{addr: cfg.KerberosKDCOverride, reason: "override"}
+	}
+	if cfg.Server != "" && serverHost != "" {
+		return kdcSelection{addr: fmt.Sprintf("%s:88", serverHost), reason: "ldap-server"}
+	}
+	if discovered != "" {
+		return kdcSelection{addr: discovered, reason: "discovered"}
+	}
+	return kdcSelection{addr: "", reason: "unset"}
+}
+
+func selectJoinedKDC(discovered, override string) kdcSelection {
+	if override != "" {
+		return kdcSelection{addr: override, reason: "override"}
+	}
+	return kdcSelection{addr: discovered, reason: "discovered"}
+}
+
+func selectKrbtgtKDC(override, joined string) kdcSelection {
+	if override != "" {
+		return kdcSelection{addr: override, reason: "override"}
+	}
+	return kdcSelection{addr: joined, reason: "joined-domain"}
+}
+
 // bindGSSAPI performs GSSAPI/Kerberos authentication to LDAP.
 // It loads the keytab, discovers KDCs, and uses SASL GSSAPI mechanism.
 func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
@@ -2948,13 +2980,9 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		return fmt.Errorf("failed to discover KDC: %v", err)
 	}
 	logging.Infof("Auto-discovered KDC: %s", kdcAddr)
-	if cfg.KerberosKDCOverride != "" {
-		kdcAddr = cfg.KerberosKDCOverride
-		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
-	} else if cfg.Server != "" && serverHost != "" {
-		kdcAddr = fmt.Sprintf("%s:88", serverHost)
-		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
-	}
+	selectedKDC := selectKDCForLDAP(cfg, serverHost, kdcAddr)
+	kdcAddr = selectedKDC.addr
+	logging.Infof("Using KDC for LDAP bind: %s (source: %s)", kdcAddr, selectedKDC.reason)
 
 	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
 	realm := strings.ToUpper(cfg.DNSDomain)
@@ -3110,12 +3138,11 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	if err != nil {
 		return fmt.Errorf("failed to discover KDC for %s: %v", targetDomain, err)
 	}
-	if c.kerberosKDCOverride != "" {
-		kdcJoined = c.kerberosKDCOverride
-		logging.Infof("[KRB5] Using Kerberos KDC override for joined domain: %s", kdcJoined)
-	}
 	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
 	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
+	joinedSelection := selectJoinedKDC(kdcJoined, c.kerberosKDCOverride)
+	kdcJoined = joinedSelection.addr
+	logging.Infof("[KRB5] Using KDC for joined domain: %s (source: %s)", kdcJoined, joinedSelection.reason)
 
 	principalRealm = ""
 	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
@@ -3156,11 +3183,10 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
-	krbtgtKDC := c.kerberosKrbtgtKDCOverride
-	if krbtgtKDC == "" {
-		krbtgtKDC = kdcJoined
-	}
+	krbtgtSelection := selectKrbtgtKDC(c.kerberosKrbtgtKDCOverride, kdcJoined)
+	krbtgtKDC := krbtgtSelection.addr
 	if c.debugKrb5 {
+		logging.Infof("[KRB5] krbtgt KDC selected: %s (source: %s)", krbtgtKDC, krbtgtSelection.reason)
 		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, krbtgtKDC)
 	}
 	if _, _, _, err := krb5Service.GetServiceTicket(krbClient, crossRealmSPN, krbtgtKDC); err != nil {
@@ -3363,13 +3389,9 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 			logging.Infof("[KRB5] KDC discovery failed: %v, will use default", err)
 		}
 	}
-	if config.KerberosKDCOverride != "" {
-		kdcAddr = config.KerberosKDCOverride
-		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
-	} else if config.Server != "" && serverHost != "" {
-		kdcAddr = fmt.Sprintf("%s:88", serverHost)
-		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
-	}
+	selectedKDC := selectKDCForLDAP(config, serverHost, kdcAddr)
+	kdcAddr = selectedKDC.addr
+	logging.Infof("Using KDC for LDAP bind: %s (source: %s)", kdcAddr, selectedKDC.reason)
 
 	// Attempt authentication - use config type from krb5 package
 	authConfig := krb5.Config{

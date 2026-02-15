@@ -86,14 +86,9 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	}
 
 	// Perform login to get TGT
-	if a.service != nil {
-		if err := a.service.EnsureLogin(krbClient, cfg.Principal, principalRealm, kdcAddr, fromCache); err != nil {
-			return err
-		}
-	} else {
-		if err := krbClient.AffirmLogin(); err != nil {
-			return fmt.Errorf("kerberos login failed: %v", err)
-		}
+	svc := a.serviceForAuth()
+	if err := svc.EnsureLogin(krbClient, cfg.Principal, principalRealm, kdcAddr, fromCache); err != nil {
+		return err
 	}
 
 	if a.debugKrb5 && !fromCache {
@@ -120,12 +115,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
 		}
 
-		var err error
-		if a.service != nil {
-			_, _, _, err = a.service.GetServiceTicket(krbClient, ticketSPN, "")
-		} else {
-			_, _, err = krbClient.GetServiceTicket(ticketSPN)
-		}
+		_, _, _, err := svc.GetServiceTicket(krbClient, ticketSPN, "")
 		if err != nil {
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				logging.Infof("[GSSAPI] GetServiceTicket error for %s: %v", ticketSPN, err)
@@ -160,21 +150,10 @@ func (a *authenticator) GetServiceTicket(krbClient *client.Client, spn string, d
 		logging.Infof("[KRB5] Requesting service ticket for %s", spn)
 	}
 
-	var ticketRealm string
+	svc := a.serviceForAuth()
+	var ticket messages.Ticket
 	var err error
-	if a.service != nil {
-		var ticket messages.Ticket
-		ticket, _, _, err = a.service.GetServiceTicket(krbClient, spn, "")
-		if err == nil {
-			ticketRealm = ticket.Realm
-		}
-	} else {
-		ticket, _, ticketErr := krbClient.GetServiceTicket(spn)
-		err = ticketErr
-		if err == nil {
-			ticketRealm = ticket.Realm
-		}
-	}
+	ticket, _, _, err = svc.GetServiceTicket(krbClient, spn, "")
 	if err != nil {
 		return nil, err
 	}
@@ -182,10 +161,10 @@ func (a *authenticator) GetServiceTicket(krbClient *client.Client, spn string, d
 	if a.debugKrb5 || debugMode {
 		expiry, _ := a.ticketCache.GetTicketExpiry(krbClient, spn)
 		logging.Infof("[KRB5] Service ticket acquired: realm=%s sname=%s (expires: %s)",
-			ticketRealm, spn, a.ticketCache.FormatExpiry(expiry))
+			ticket.Realm, spn, a.ticketCache.FormatExpiry(expiry))
 	}
 
-	return []string{ticketRealm}, nil
+	return []string{ticket.Realm}, nil
 }
 
 // StripSPNRealm removes the realm component from a service principal name.
@@ -213,6 +192,20 @@ func (a *authenticator) SetDebug(debugKrb5, debugGSSAPI, debugSPN bool) {
 
 func (a *authenticator) setService(service *Service) {
 	a.service = service
+}
+
+func (a *authenticator) serviceForAuth() *Service {
+	if a.service != nil {
+		return a.service
+	}
+	return &Service{
+		cache:       a.cache,
+		config:      a.config,
+		ticketCache: a.ticketCache,
+		debugKrb5:   a.debugKrb5,
+		debugGSSAPI: a.debugGSSAPI,
+		debugSPN:    a.debugSPN,
+	}
 }
 
 // generateSPNCandidates generates a list of service principal names to try.
