@@ -1562,7 +1562,6 @@ func (c *ADClient) Close() {
 	}
 }
 
-
 // GetUserByName retrieves user information from Active Directory by username.
 // It searches for the user and returns POSIX attributes, generating defaults if needed.
 func (c *ADClient) GetUserByName(username string) (*UserInfo, error) {

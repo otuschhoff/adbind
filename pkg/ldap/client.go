@@ -164,8 +164,6 @@ func (c *client) GetComputerSID(hostname string) (string, error) {
 	return "", fmt.Errorf("GetComputerSID not yet implemented")
 }
 
-
-
 // Client-specific methods
 func (c *client) Close() error {
 	if c.conn.GetConn() != nil {
