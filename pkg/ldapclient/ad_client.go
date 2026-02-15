@@ -5,14 +5,12 @@ package ldapclient
 import (
 	"bufio"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
 	"os"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,37 +24,18 @@ import (
 	"github.com/jcmturner/gokrb5/v8/iana/flags"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dnscache"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/sitemanager"
 )
 
-
-
-// DNS cache for SRV and A record lookups with TTL support
-type dnsCacheEntry struct {
-	records       []*net.SRV // For SRV queries
-	addresses     []string   // For A/AAAA queries
-	ptrRecords    []string   // For PTR queries
-	ttl           time.Duration
-	lastRefreshed time.Time
-	negative      bool
-}
-
+// DNS configuration globals remain here for AD-specific DNS server management
 var (
-	dnsCacheMu       sync.Mutex
-	dnsCache         = make(map[string]*dnsCacheEntry)
-	debugDNSCache    bool // Global flag for DNS cache debugging
-	debugDNSLookups  bool // Global flag for DNS lookup debugging
-	negativeCacheTTL = time.Hour
-
-	dcRouterMu sync.Mutex
-	dcRouters  = make(map[string]*dcrouter.Router)
-
 	dnsServerMu       sync.RWMutex
 	defaultDNSServers []string
 	domainDNSServers  = make(map[string][]string)
-	siteDNSServers    = make(map[string][]string)
-	domainSiteName    = make(map[string]string)
 	primaryDNSDomain  string
 	dnsLookupTimeout  = 2 * time.Second
 	dnsFallbackWait   = 20 * time.Millisecond
@@ -67,35 +46,18 @@ func init() {
 }
 
 func getDomainRouter(dnsDomain string) *dcrouter.Router {
-	if dnsDomain == "" {
-		return dcrouter.NewRouter()
-	}
-	key := strings.ToLower(dnsDomain)
-	dcRouterMu.Lock()
-	defer dcRouterMu.Unlock()
-	if router, ok := dcRouters[key]; ok {
-		return router
-	}
-	router := dcrouter.NewRouter()
-	dcRouters[key] = router
-	return router
+	return sitemanager.GetDomainRouter(dnsDomain)
 }
 
 func getDomainSite(dnsDomain string) string {
-	if dnsDomain == "" {
-		return ""
-	}
-	key := strings.ToLower(dnsDomain)
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
-	return domainSiteName[key]
+	return sitemanager.GetDomainSite(dnsDomain)
 }
 
 func resolveDCIPs(host string) ([]string, error) {
 	if host == "" {
 		return nil, nil
 	}
-	ips, err := lookupHostWithServers(host, defaultDNSServers)
+	ips, err := dnscache.LookupHostWithServers(host, defaultDNSServers)
 	if err != nil {
 		return nil, err
 	}
@@ -103,47 +65,17 @@ func resolveDCIPs(host string) ([]string, error) {
 }
 
 func updateRouterSite(dnsDomain string, router *dcrouter.Router) {
-	if router == nil || dnsDomain == "" {
-		return
-	}
-	site := getDomainSite(dnsDomain)
-	if site == "" {
-		return
-	}
-	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
-	servers := getDNSServersForName(service)
-	_, addrs, err := lookupSRVWithServers(service, servers)
-	if err != nil || len(addrs) == 0 {
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] Site SRV lookup failed for %s: %v", service, err)
-		}
-		return
-	}
-	router.UpdateSiteSRV(site, addrs, resolveDCIPs)
+	sitemanager.UpdateRouterSite(dnsDomain, router, resolveDCIPs, getDNSServersForName)
 }
 
 // SetDNSCacheDebug enables or disables DNS cache debug logging
 func SetDNSCacheDebug(enabled bool) {
-	debugDNSCache = enabled
-	if enabled {
-		if len(defaultDNSServers) == 0 {
-			logging.Infof("[DNS-CACHE] No OS DNS servers discovered; using system resolver")
-		} else {
-			logging.Infof("[DNS-CACHE] OS DNS servers: %s", strings.Join(defaultDNSServers, ", "))
-		}
-	}
+	dnscache.SetDebugCache(enabled)
 }
 
 // SetDNSLookupsDebug enables or disables DNS lookup debug logging.
 func SetDNSLookupsDebug(enabled bool) {
-	debugDNSLookups = enabled
-	if enabled {
-		if len(defaultDNSServers) == 0 {
-			logging.Infof("[DNS-LOOKUP] No OS DNS servers discovered; using system resolver")
-		} else {
-			logging.Infof("[DNS-LOOKUP] OS DNS servers: %s", strings.Join(defaultDNSServers, ", "))
-		}
-	}
+	dnscache.SetDebugLookup(enabled)
 }
 
 // SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
@@ -156,21 +88,13 @@ func SetPrimaryDNSDomain(domain string) {
 // SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.
 // If ttl is <= 0, it defaults to 1 hour.
 func SetDNSCacheNegativeTTL(ttl time.Duration) {
-	if ttl <= 0 {
-		negativeCacheTTL = time.Hour
-		return
-	}
-	negativeCacheTTL = ttl
+	dnscache.SetNegativeTTL(ttl)
 }
 
 // SetDNSFallbackWait sets how long to wait before racing to all DC DNS servers.
 // If wait is <= 0, it defaults to 20ms.
 func SetDNSFallbackWait(wait time.Duration) {
-	if wait <= 0 {
-		dnsFallbackWait = 20 * time.Millisecond
-		return
-	}
-	dnsFallbackWait = wait
+	dnscache.SetFallbackWait(wait)
 }
 
 func loadOSDNSServers() []string {
@@ -223,45 +147,15 @@ func setDomainDNSServers(domain string, servers []string) {
 	dnsServerMu.Lock()
 	domainDNSServers[strings.ToLower(domain)] = unique
 	dnsServerMu.Unlock()
-	if debugDNSCache {
-		logging.Infof("[DNS-CACHE] Domain DNS servers set for %s: %s", strings.ToLower(domain), strings.Join(unique, ", "))
-	}
 }
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
 func SetDomainSitePreference(domain string, site string) {
-	if domain == "" || site == "" {
-		return
-	}
-	lowerDomain := strings.ToLower(domain)
-	dnsServerMu.Lock()
-	domainSiteName[lowerDomain] = site
-	dnsServerMu.Unlock()
-	if debugDNSLookups {
-		logging.Infof("[DNS-LOOKUP] Site preference set for %s: %s", lowerDomain, site)
-	}
-	updateSiteDNSServersFromSRV(lowerDomain, site)
+	sitemanager.SetDomainSitePreference(domain, site, defaultDNSServers, getDNSServersForName)
 }
 
 func removeServers(source []string, remove []string) []string {
-	if len(source) == 0 {
-		return nil
-	}
-	if len(remove) == 0 {
-		return source
-	}
-	removeSet := make(map[string]struct{}, len(remove))
-	for _, server := range remove {
-		removeSet[server] = struct{}{}
-	}
-	result := make([]string, 0, len(source))
-	for _, server := range source {
-		if _, ok := removeSet[server]; ok {
-			continue
-		}
-		result = append(result, server)
-	}
-	return result
+	return sitemanager.RemoveServers(source, remove)
 }
 
 func getDNSLookupPlanForName(name string) (preferred []string, fallback []string) {
@@ -276,33 +170,19 @@ func getDNSLookupPlanForName(name string) (preferred []string, fallback []string
 		}
 	}
 	var domainServers []string
-	var siteServers []string
 	if bestMatch != "" {
 		domainServers = domainDNSServers[bestMatch]
-		siteServers = siteDNSServers[bestMatch]
 	}
 	dnsServerMu.RUnlock()
 
+	siteServers := sitemanager.GetSiteDNSServers(bestMatch)
 	if len(siteServers) > 0 {
 		preferred = siteServers
 		fallback = removeServers(domainServers, siteServers)
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] Site-first DNS plan for %s (domain=%s) fallback_wait=%s", name, bestMatch, dnsFallbackWait)
-		}
 		return preferred, fallback
 	}
 	if len(domainServers) > 0 {
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] Domain DNS plan for %s (domain=%s)", name, bestMatch)
-		}
 		return domainServers, nil
-	}
-	if debugDNSLookups {
-		if len(defaultDNSServers) == 0 {
-			logging.Infof("[DNS-LOOKUP] System resolver plan for %s", name)
-		} else {
-			logging.Infof("[DNS-LOOKUP] OS DNS plan for %s: %s", name, strings.Join(defaultDNSServers, ", "))
-		}
 	}
 	return defaultDNSServers, nil
 }
@@ -311,33 +191,19 @@ func getDNSLookupPlanForAddr() (preferred []string, fallback []string) {
 	dnsServerMu.RLock()
 	domain := primaryDNSDomain
 	var domainServers []string
-	var siteServers []string
 	if domain != "" {
 		domainServers = domainDNSServers[domain]
-		siteServers = siteDNSServers[domain]
 	}
 	dnsServerMu.RUnlock()
 
+	siteServers := sitemanager.GetSiteDNSServers(domain)
 	if len(siteServers) > 0 {
 		preferred = siteServers
 		fallback = removeServers(domainServers, siteServers)
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] Site-first PTR plan (domain=%s) fallback_wait=%s", domain, dnsFallbackWait)
-		}
 		return preferred, fallback
 	}
 	if len(domainServers) > 0 {
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] Domain PTR plan (domain=%s)", domain)
-		}
 		return domainServers, nil
-	}
-	if debugDNSLookups {
-		if len(defaultDNSServers) == 0 {
-			logging.Infof("[DNS-LOOKUP] System resolver plan for PTR")
-		} else {
-			logging.Infof("[DNS-LOOKUP] OS DNS plan for PTR: %s", strings.Join(defaultDNSServers, ", "))
-		}
 	}
 	return defaultDNSServers, nil
 }
@@ -357,17 +223,7 @@ func getDNSServersForName(name string) []string {
 	}
 	if bestMatch != "" {
 		servers := domainDNSServers[bestMatch]
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] Using domain DNS servers for %s (match: %s): %s", name, bestMatch, strings.Join(servers, ", "))
-		}
 		return servers
-	}
-	if debugDNSLookups {
-		if len(defaultDNSServers) == 0 {
-			logging.Infof("[DNS-LOOKUP] Using system resolver for %s", name)
-		} else {
-			logging.Infof("[DNS-LOOKUP] Using OS DNS servers for %s: %s", name, strings.Join(defaultDNSServers, ", "))
-		}
 	}
 	return defaultDNSServers
 }
@@ -377,516 +233,14 @@ func getDNSServersForAddr() []string {
 	defer dnsServerMu.RUnlock()
 	if primaryDNSDomain != "" {
 		if servers, ok := domainDNSServers[primaryDNSDomain]; ok {
-			if debugDNSLookups {
-				logging.Infof("[DNS-LOOKUP] Using domain DNS servers for PTR (%s): %s", primaryDNSDomain, strings.Join(servers, ", "))
-			}
 			return servers
-		}
-	}
-	if debugDNSLookups {
-		if len(defaultDNSServers) == 0 {
-			logging.Infof("[DNS-LOOKUP] Using system resolver for PTR lookup")
-		} else {
-			logging.Infof("[DNS-LOOKUP] Using OS DNS servers for PTR lookup: %s", strings.Join(defaultDNSServers, ", "))
 		}
 	}
 	return defaultDNSServers
 }
 
-func resolverForServer(server string) *net.Resolver {
-	addr := net.JoinHostPort(server, "53")
-	return &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			dialer := net.Dialer{Timeout: dnsLookupTimeout}
-			return dialer.DialContext(ctx, network, addr)
-		},
-	}
-}
+// DNS lookup functions and resolver have been moved to pkg/dnscache
 
-func lookupSRVWithServers(service string, servers []string) (string, []*net.SRV, error) {
-	if len(servers) == 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-		defer cancel()
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] SRV query=%s using system resolver", service)
-		}
-		return net.DefaultResolver.LookupSRV(ctx, "", "", service)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-	defer cancel()
-	results := make(chan struct {
-		cname  string
-		addrs  []*net.SRV
-		err    error
-		server string
-	}, len(servers))
-	if debugDNSLookups {
-		logging.Infof("[DNS-LOOKUP] SRV query=%s servers=%s", service, strings.Join(servers, ", "))
-	}
-	for _, server := range servers {
-		server := server
-		go func() {
-			resolver := resolverForServer(server)
-			cname, addrs, err := resolver.LookupSRV(ctx, "", "", service)
-			results <- struct {
-				cname  string
-				addrs  []*net.SRV
-				err    error
-				server string
-			}{cname: cname, addrs: addrs, err: err, server: server}
-		}()
-	}
-	var lastErr error
-	for i := 0; i < len(servers); i++ {
-		select {
-		case res := <-results:
-			if debugDNSLookups {
-				if res.err != nil {
-					logging.Infof("[DNS-LOOKUP] SRV response server=%s error=%v", res.server, res.err)
-				} else {
-					logging.Infof("[DNS-LOOKUP] SRV response server=%s records=%d", res.server, len(res.addrs))
-				}
-			}
-			if res.err == nil && len(res.addrs) > 0 {
-				return res.cname, res.addrs, nil
-			}
-			if res.err != nil {
-				lastErr = res.err
-			}
-		case <-ctx.Done():
-			if debugDNSLookups {
-				logging.Infof("[DNS-LOOKUP] SRV query=%s timeout=%v", service, ctx.Err())
-			}
-			return "", nil, ctx.Err()
-		}
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("DNS SRV lookup failed for %s", service)
-	}
-	return "", nil, lastErr
-}
-
-func lookupHostWithServers(hostname string, servers []string) ([]string, error) {
-	if len(servers) == 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-		defer cancel()
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] A/AAAA query=%s using system resolver", hostname)
-		}
-		return net.DefaultResolver.LookupHost(ctx, hostname)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-	defer cancel()
-	results := make(chan struct {
-		addrs  []string
-		err    error
-		server string
-	}, len(servers))
-	if debugDNSLookups {
-		logging.Infof("[DNS-LOOKUP] A/AAAA query=%s servers=%s", hostname, strings.Join(servers, ", "))
-	}
-	for _, server := range servers {
-		server := server
-		go func() {
-			resolver := resolverForServer(server)
-			addrs, err := resolver.LookupHost(ctx, hostname)
-			results <- struct {
-				addrs  []string
-				err    error
-				server string
-			}{addrs: addrs, err: err, server: server}
-		}()
-	}
-	var lastErr error
-	for i := 0; i < len(servers); i++ {
-		select {
-		case res := <-results:
-			if debugDNSLookups {
-				if res.err != nil {
-					logging.Infof("[DNS-LOOKUP] A/AAAA response server=%s error=%v", res.server, res.err)
-				} else {
-					logging.Infof("[DNS-LOOKUP] A/AAAA response server=%s addrs=%d", res.server, len(res.addrs))
-				}
-			}
-			if res.err == nil && len(res.addrs) > 0 {
-				return res.addrs, nil
-			}
-			if res.err != nil {
-				lastErr = res.err
-			}
-		case <-ctx.Done():
-			if debugDNSLookups {
-				logging.Infof("[DNS-LOOKUP] A/AAAA query=%s timeout=%v", hostname, ctx.Err())
-			}
-			return nil, ctx.Err()
-		}
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("DNS A/AAAA lookup failed for %s", hostname)
-	}
-	return nil, lastErr
-}
-
-func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
-	if len(servers) == 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-		defer cancel()
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] PTR query=%s using system resolver", ipAddr)
-		}
-		return net.DefaultResolver.LookupAddr(ctx, ipAddr)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-	defer cancel()
-	results := make(chan struct {
-		names  []string
-		err    error
-		server string
-	}, len(servers))
-	if debugDNSLookups {
-		logging.Infof("[DNS-LOOKUP] PTR query=%s servers=%s", ipAddr, strings.Join(servers, ", "))
-	}
-	for _, server := range servers {
-		server := server
-		go func() {
-			resolver := resolverForServer(server)
-			names, err := resolver.LookupAddr(ctx, ipAddr)
-			results <- struct {
-				names  []string
-				err    error
-				server string
-			}{names: names, err: err, server: server}
-		}()
-	}
-	var lastErr error
-	for i := 0; i < len(servers); i++ {
-		select {
-		case res := <-results:
-			if debugDNSLookups {
-				if res.err != nil {
-					logging.Infof("[DNS-LOOKUP] PTR response server=%s error=%v", res.server, res.err)
-				} else {
-					logging.Infof("[DNS-LOOKUP] PTR response server=%s names=%d", res.server, len(res.names))
-				}
-			}
-			if res.err == nil && len(res.names) > 0 {
-				return res.names, nil
-			}
-			if res.err != nil {
-				lastErr = res.err
-			}
-		case <-ctx.Done():
-			if debugDNSLookups {
-				logging.Infof("[DNS-LOOKUP] PTR query=%s timeout=%v", ipAddr, ctx.Err())
-			}
-			return nil, ctx.Err()
-		}
-	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("DNS PTR lookup failed for %s", ipAddr)
-	}
-	return nil, lastErr
-}
-
-func lookupSRVWithFallback(service string, preferred []string, fallback []string) (string, []*net.SRV, error) {
-	if len(preferred) == 0 {
-		return lookupSRVWithServers(service, fallback)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-	defer cancel()
-	total := len(preferred)
-	results := make(chan struct {
-		cname  string
-		addrs  []*net.SRV
-		err    error
-		server string
-		tier   string
-	}, len(preferred)+len(fallback))
-
-	startLookups := func(servers []string, tier string) {
-		for _, server := range servers {
-			server := server
-			go func() {
-				resolver := resolverForServer(server)
-				cname, addrs, err := resolver.LookupSRV(ctx, "", "", service)
-				results <- struct {
-					cname  string
-					addrs  []*net.SRV
-					err    error
-					server string
-					tier   string
-				}{cname: cname, addrs: addrs, err: err, server: server, tier: tier}
-			}()
-		}
-	}
-
-	if debugDNSLookups {
-		logging.Infof("[DNS-LOOKUP] SRV query=%s preferred=%s fallback=%s wait=%s", service, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
-	}
-	startLookups(preferred, "preferred")
-
-	fallbackStarted := false
-	var timer *time.Timer
-	if len(fallback) > 0 {
-		if dnsFallbackWait <= 0 {
-			startLookups(fallback, "fallback")
-			fallbackStarted = true
-			total += len(fallback)
-		} else {
-			timer = time.NewTimer(dnsFallbackWait)
-		}
-	}
-
-	var lastErr error
-	var timerC <-chan time.Time
-	if timer != nil {
-		timerC = timer.C
-	}
-	for total > 0 {
-		select {
-		case res := <-results:
-			total--
-			if debugDNSLookups {
-				if res.err != nil {
-					logging.Infof("[DNS-LOOKUP] SRV response server=%s tier=%s error=%v", res.server, res.tier, res.err)
-				} else {
-					logging.Infof("[DNS-LOOKUP] SRV response server=%s tier=%s records=%d", res.server, res.tier, len(res.addrs))
-				}
-			}
-			if res.err == nil && len(res.addrs) > 0 {
-				if timer != nil {
-					timer.Stop()
-				}
-				return res.cname, res.addrs, nil
-			}
-			if res.err != nil {
-				lastErr = res.err
-			}
-		case <-ctx.Done():
-			if timer != nil {
-				timer.Stop()
-			}
-			if debugDNSLookups {
-				logging.Infof("[DNS-LOOKUP] SRV query=%s timeout=%v", service, ctx.Err())
-			}
-			return "", nil, ctx.Err()
-		case <-timerC:
-			if !fallbackStarted && len(fallback) > 0 {
-				if debugDNSLookups {
-					logging.Infof("[DNS-LOOKUP] SRV fallback triggered after %s", dnsFallbackWait)
-				}
-				startLookups(fallback, "fallback")
-				fallbackStarted = true
-				total += len(fallback)
-			}
-		}
-	}
-
-	if lastErr == nil {
-		lastErr = fmt.Errorf("DNS SRV lookup failed for %s", service)
-	}
-	return "", nil, lastErr
-}
-
-func lookupHostWithFallback(hostname string, preferred []string, fallback []string) ([]string, error) {
-	if len(preferred) == 0 {
-		return lookupHostWithServers(hostname, fallback)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-	defer cancel()
-	total := len(preferred)
-	results := make(chan struct {
-		addrs  []string
-		err    error
-		server string
-		tier   string
-	}, len(preferred)+len(fallback))
-
-	startLookups := func(servers []string, tier string) {
-		for _, server := range servers {
-			server := server
-			go func() {
-				resolver := resolverForServer(server)
-				addrs, err := resolver.LookupHost(ctx, hostname)
-				results <- struct {
-					addrs  []string
-					err    error
-					server string
-					tier   string
-				}{addrs: addrs, err: err, server: server, tier: tier}
-			}()
-		}
-	}
-
-	if debugDNSLookups {
-		logging.Infof("[DNS-LOOKUP] A/AAAA query=%s preferred=%s fallback=%s wait=%s", hostname, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
-	}
-	startLookups(preferred, "preferred")
-
-	fallbackStarted := false
-	var timer *time.Timer
-	if len(fallback) > 0 {
-		if dnsFallbackWait <= 0 {
-			startLookups(fallback, "fallback")
-			fallbackStarted = true
-			total += len(fallback)
-		} else {
-			timer = time.NewTimer(dnsFallbackWait)
-		}
-	}
-
-	var lastErr error
-	var timerC <-chan time.Time
-	if timer != nil {
-		timerC = timer.C
-	}
-	for total > 0 {
-		select {
-		case res := <-results:
-			total--
-			if debugDNSLookups {
-				if res.err != nil {
-					logging.Infof("[DNS-LOOKUP] A/AAAA response server=%s tier=%s error=%v", res.server, res.tier, res.err)
-				} else {
-					logging.Infof("[DNS-LOOKUP] A/AAAA response server=%s tier=%s addrs=%d", res.server, res.tier, len(res.addrs))
-				}
-			}
-			if res.err == nil && len(res.addrs) > 0 {
-				if timer != nil {
-					timer.Stop()
-				}
-				return res.addrs, nil
-			}
-			if res.err != nil {
-				lastErr = res.err
-			}
-		case <-ctx.Done():
-			if timer != nil {
-				timer.Stop()
-			}
-			if debugDNSLookups {
-				logging.Infof("[DNS-LOOKUP] A/AAAA query=%s timeout=%v", hostname, ctx.Err())
-			}
-			return nil, ctx.Err()
-		case <-timerC:
-			if !fallbackStarted && len(fallback) > 0 {
-				if debugDNSLookups {
-					logging.Infof("[DNS-LOOKUP] A/AAAA fallback triggered after %s", dnsFallbackWait)
-				}
-				startLookups(fallback, "fallback")
-				fallbackStarted = true
-				total += len(fallback)
-			}
-		}
-	}
-
-	if lastErr == nil {
-		lastErr = fmt.Errorf("DNS A/AAAA lookup failed for %s", hostname)
-	}
-	return nil, lastErr
-}
-
-func lookupAddrWithFallback(ipAddr string, preferred []string, fallback []string) ([]string, error) {
-	if len(preferred) == 0 {
-		return lookupAddrWithServers(ipAddr, fallback)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), dnsLookupTimeout)
-	defer cancel()
-	total := len(preferred)
-	results := make(chan struct {
-		names  []string
-		err    error
-		server string
-		tier   string
-	}, len(preferred)+len(fallback))
-
-	startLookups := func(servers []string, tier string) {
-		for _, server := range servers {
-			server := server
-			go func() {
-				resolver := resolverForServer(server)
-				names, err := resolver.LookupAddr(ctx, ipAddr)
-				results <- struct {
-					names  []string
-					err    error
-					server string
-					tier   string
-				}{names: names, err: err, server: server, tier: tier}
-			}()
-		}
-	}
-
-	if debugDNSLookups {
-		logging.Infof("[DNS-LOOKUP] PTR query=%s preferred=%s fallback=%s wait=%s", ipAddr, strings.Join(preferred, ", "), strings.Join(fallback, ", "), dnsFallbackWait)
-	}
-	startLookups(preferred, "preferred")
-
-	fallbackStarted := false
-	var timer *time.Timer
-	if len(fallback) > 0 {
-		if dnsFallbackWait <= 0 {
-			startLookups(fallback, "fallback")
-			fallbackStarted = true
-			total += len(fallback)
-		} else {
-			timer = time.NewTimer(dnsFallbackWait)
-		}
-	}
-
-	var lastErr error
-	var timerC <-chan time.Time
-	if timer != nil {
-		timerC = timer.C
-	}
-	for total > 0 {
-		select {
-		case res := <-results:
-			total--
-			if debugDNSLookups {
-				if res.err != nil {
-					logging.Infof("[DNS-LOOKUP] PTR response server=%s tier=%s error=%v", res.server, res.tier, res.err)
-				} else {
-					logging.Infof("[DNS-LOOKUP] PTR response server=%s tier=%s names=%d", res.server, res.tier, len(res.names))
-				}
-			}
-			if res.err == nil && len(res.names) > 0 {
-				if timer != nil {
-					timer.Stop()
-				}
-				return res.names, nil
-			}
-			if res.err != nil {
-				lastErr = res.err
-			}
-		case <-ctx.Done():
-			if timer != nil {
-				timer.Stop()
-			}
-			if debugDNSLookups {
-				logging.Infof("[DNS-LOOKUP] PTR query=%s timeout=%v", ipAddr, ctx.Err())
-			}
-			return nil, ctx.Err()
-		case <-timerC:
-			if !fallbackStarted && len(fallback) > 0 {
-				if debugDNSLookups {
-					logging.Infof("[DNS-LOOKUP] PTR fallback triggered after %s", dnsFallbackWait)
-				}
-				startLookups(fallback, "fallback")
-				fallbackStarted = true
-				total += len(fallback)
-			}
-		}
-	}
-
-	if lastErr == nil {
-		lastErr = fmt.Errorf("DNS PTR lookup failed for %s", ipAddr)
-	}
-	return nil, lastErr
-}
 
 func updateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 	if dnsDomain == "" || len(addrs) == 0 {
@@ -904,11 +258,8 @@ func updateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 			continue
 		}
 		seenHost[host] = struct{}{}
-		ips, err := lookupHostWithServers(host, defaultServers)
+		ips, err := dnscache.LookupHostWithServers(host, defaultServers)
 		if err != nil {
-			if debugDNSCache {
-				logging.Infof("[DNS-CACHE] Failed to resolve DC hostname for DNS server list: %s (%v)", host, err)
-			}
 			continue
 		}
 		servers = append(servers, ips...)
@@ -916,237 +267,33 @@ func updateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 	setDomainDNSServers(dnsDomain, servers)
 }
 
-func updateSiteDNSServersFromSRV(dnsDomain string, site string) {
-	if dnsDomain == "" || site == "" {
-		return
-	}
-	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
-	servers := getDNSServersForName(service)
-	_, addrs, err := lookupSRVWithServers(service, servers)
-	if err != nil || len(addrs) == 0 {
-		if debugDNSLookups {
-			logging.Infof("[DNS-LOOKUP] Site SRV lookup failed for %s: %v", service, err)
-		}
-		return
-	}
-
-	defaultServers := defaultDNSServers
-	seenHost := make(map[string]struct{})
-	resolved := []string{}
-	for _, addr := range addrs {
-		host := strings.TrimSuffix(addr.Target, ".")
-		if host == "" {
-			continue
-		}
-		if _, ok := seenHost[host]; ok {
-			continue
-		}
-		seenHost[host] = struct{}{}
-		ips, err := lookupHostWithServers(host, defaultServers)
-		if err != nil {
-			if debugDNSLookups {
-				logging.Infof("[DNS-LOOKUP] Failed to resolve site DC hostname: %s (%v)", host, err)
-			}
-			continue
-		}
-		resolved = append(resolved, ips...)
-	}
-	if len(resolved) == 0 {
-		return
-	}
-	dnsServerMu.Lock()
-	siteDNSServers[strings.ToLower(dnsDomain)] = resolved
-	dnsServerMu.Unlock()
-	if debugDNSLookups {
-		logging.Infof("[DNS-LOOKUP] Site DNS servers set for %s (site=%s): %s", strings.ToLower(dnsDomain), site, strings.Join(resolved, ", "))
-	}
-}
-
-// getDNSCacheKey creates a cache key from query type and domain
-func getDNSCacheKey(queryType string, domain string) string {
-	return queryType + ":" + domain
-}
-
-// formatExpiryDuration formats a duration as "(expiry in hh:mm:ss)" or "(expiry in mm:ss)"
-// For durations < 1 hour, omits the hour component
-func formatExpiryDuration(d time.Duration) string {
-	totalSeconds := int(d.Seconds())
-	hours := totalSeconds / 3600
-	minutes := (totalSeconds % 3600) / 60
-	seconds := totalSeconds % 60
-
-	if hours > 0 {
-		return fmt.Sprintf("(expiry in %d:%02d:%02d)", hours, minutes, seconds)
-	}
-	return fmt.Sprintf("(expiry in %d:%02d)", minutes, seconds)
-}
-
-// isCacheValid checks if a DNS cache entry should be refreshed
-func (e *dnsCacheEntry) isValid() bool {
-	if e == nil || e.ttl == 0 {
-		return false
-	}
-	// Re-lookup if half the TTL has passed
-	refreshTime := e.lastRefreshed.Add(e.ttl / 2)
-	return time.Now().Before(refreshTime)
-}
-
-// getCachedDNSEntry returns a cached DNS entry if it's still valid
-func getCachedDNSEntry(queryType string, domain string) ([]*net.SRV, bool) {
-	dnsCacheMu.Lock()
-	defer dnsCacheMu.Unlock()
-
-	key := getDNSCacheKey(queryType, domain)
-	entry, exists := dnsCache[key]
-	if exists && entry.isValid() {
-		if debugDNSCache {
-			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
-			if entry.negative {
-				logging.Infof("[DNS-CACHE] Negative cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
-			} else {
-				logging.Infof("[DNS-CACHE] Cache hit (SRV): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
-			}
-		}
-		if entry.negative {
-			return nil, true
-		}
-		return entry.records, false
-	}
-	if debugDNSCache && exists {
-		if entry.negative {
-			logging.Infof("[DNS-CACHE] Negative cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
-		} else {
-			logging.Infof("[DNS-CACHE] Cache expired (SRV): %s (was TTL: %v)", domain, entry.ttl)
-		}
-	}
-	return nil, false
-}
-
-// getCachedDNSAddresses returns cached A/AAAA records if still valid
-func getCachedDNSAddresses(domain string) ([]string, bool) {
-	dnsCacheMu.Lock()
-	defer dnsCacheMu.Unlock()
-
-	key := getDNSCacheKey("A", domain)
-	entry, exists := dnsCache[key]
-	if exists && entry.isValid() {
-		if debugDNSCache {
-			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
-			if entry.negative {
-				logging.Infof("[DNS-CACHE] Negative cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
-			} else {
-				logging.Infof("[DNS-CACHE] Cache hit (A): %s (TTL: %v) %s", domain, entry.ttl, formatExpiryDuration(expiryIn))
-			}
-		}
-		if entry.negative {
-			return nil, true
-		}
-		return entry.addresses, false
-	}
-	if debugDNSCache && exists {
-		if entry.negative {
-			logging.Infof("[DNS-CACHE] Negative cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
-		} else {
-			logging.Infof("[DNS-CACHE] Cache expired (A): %s (was TTL: %v)", domain, entry.ttl)
-		}
-	}
-	return nil, false
-}
-
-// getCachedPTRRecords returns cached PTR records if still valid
-func getCachedPTRRecords(ipAddr string) ([]string, bool) {
-	dnsCacheMu.Lock()
-	defer dnsCacheMu.Unlock()
-
-	key := getDNSCacheKey("PTR", ipAddr)
-	entry, exists := dnsCache[key]
-	if exists && entry.isValid() {
-		if debugDNSCache {
-			expiryIn := entry.lastRefreshed.Add(entry.ttl).Sub(time.Now())
-			if entry.negative {
-				logging.Infof("[DNS-CACHE] Negative cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
-			} else {
-				logging.Infof("[DNS-CACHE] Cache hit (PTR): %s (TTL: %v) %s", ipAddr, entry.ttl, formatExpiryDuration(expiryIn))
-			}
-		}
-		if entry.negative {
-			return nil, true
-		}
-		return entry.ptrRecords, false
-	}
-	if debugDNSCache && exists {
-		if entry.negative {
-			logging.Infof("[DNS-CACHE] Negative cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
-		} else {
-			logging.Infof("[DNS-CACHE] Cache expired (PTR): %s (was TTL: %v)", ipAddr, entry.ttl)
-		}
-	}
-	return nil, false
-}
-
-// updateDNSCache stores a DNS query result in the cache with TTL
-func updateDNSCache(queryType string, domain string, records []*net.SRV, addresses []string, ptrRecords []string, ttl time.Duration, negative bool) {
-	dnsCacheMu.Lock()
-	defer dnsCacheMu.Unlock()
-
-	key := getDNSCacheKey(queryType, domain)
-	dnsCache[key] = &dnsCacheEntry{
-		records:       records,
-		addresses:     addresses,
-		ptrRecords:    ptrRecords,
-		ttl:           ttl,
-		lastRefreshed: time.Now(),
-		negative:      negative,
-	}
-	if debugDNSCache {
-		expiresAt := time.Now().Add(ttl)
-		if negative {
-			logging.Infof("[DNS-CACHE] Negative cache updated (%s): %s (TTL: %v) expires at %s", queryType, domain, ttl, expiresAt.Format("2006-01-02 15:04:05"))
-		} else {
-			logging.Infof("[DNS-CACHE] Cache updated (%s): %s (TTL: %v) expires at %s", queryType, domain, ttl, expiresAt.Format("2006-01-02 15:04:05"))
-		}
-	}
-}
-
-func updateNegativeDNSCache(queryType string, domain string) {
-	updateDNSCache(queryType, domain, nil, nil, nil, negativeCacheTTL, true)
-}
+// Site management functions have been moved to pkg/sitemanager
 
 // LookupHostCached performs a host lookup with DNS caching
 // Caches A/AAAA record lookups with a default 24-hour TTL
 func LookupHostCached(hostname string) ([]string, error) {
 	// Check cache first
-	cachedAddrs, negative := getCachedDNSAddresses(hostname)
+	cachedAddrs, negative := dnscache.GetAddresses(hostname)
 	if negative {
 		return nil, &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
 	}
 	if cachedAddrs != nil {
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] Using cached A records for %s", hostname)
-		}
 		return cachedAddrs, nil
-	}
-
-	if debugDNSCache {
-		logging.Infof("[DNS-CACHE] Performing DNS A/AAAA lookup for %s", hostname)
 	}
 
 	// Perform actual lookup
 	preferred, fallback := getDNSLookupPlanForName(hostname)
-	addrs, err := lookupHostWithFallback(hostname, preferred, fallback)
+	addrs, err := dnscache.LookupHostWithFallback(hostname, preferred, fallback)
 	if err != nil || len(addrs) == 0 {
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] DNS A/AAAA lookup failed for %s: %v", hostname, err)
-		}
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
 		}
-		updateNegativeDNSCache("A", hostname)
+		dnscache.SetNegative("A", hostname)
 		return nil, err
 	}
 
 	// Cache with default TTL of 86400 seconds (1 day)
-	updateDNSCache("A", hostname, nil, addrs, nil, 86400*time.Second, false)
+	dnscache.Set("A", hostname, nil, addrs, nil, 86400*time.Second, false)
 
 	return addrs, nil
 }
@@ -1155,37 +302,27 @@ func LookupHostCached(hostname string) ([]string, error) {
 // Caches PTR record lookups with a default 24-hour TTL
 func LookupAddrCached(ipAddr string) ([]string, error) {
 	// Check cache first
-	cachedPTRs, negative := getCachedPTRRecords(ipAddr)
+	cachedPTRs, negative := dnscache.GetPTR(ipAddr)
 	if negative {
 		return nil, &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
 	}
 	if cachedPTRs != nil {
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] Using cached PTR records for %s", ipAddr)
-		}
 		return cachedPTRs, nil
-	}
-
-	if debugDNSCache {
-		logging.Infof("[DNS-CACHE] Performing DNS PTR lookup for %s", ipAddr)
 	}
 
 	// Perform actual lookup
 	preferred, fallback := getDNSLookupPlanForAddr()
-	names, err := lookupAddrWithFallback(ipAddr, preferred, fallback)
+	names, err := dnscache.LookupAddrWithFallback(ipAddr, preferred, fallback)
 	if err != nil || len(names) == 0 {
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] DNS PTR lookup failed for %s: %v", ipAddr, err)
-		}
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
 		}
-		updateNegativeDNSCache("PTR", ipAddr)
+		dnscache.SetNegative("PTR", ipAddr)
 		return nil, err
 	}
 
 	// Cache with default TTL of 86400 seconds (1 day)
-	updateDNSCache("PTR", ipAddr, nil, nil, names, 86400*time.Second, false)
+	dnscache.Set("PTR", ipAddr, nil, nil, names, 86400*time.Second, false)
 
 	return names, nil
 }
@@ -1416,25 +553,11 @@ type Config struct {
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
-type UserInfo struct {
-	Username      string
-	UID           uint32
-	GID           uint32
-	Gecos         string
-	HomeDirectory string
-	Shell         string
-	SID           string
-	DN            string
-}
+// UserInfo is exported for backward compatibility; the canonical definition is in ldapattr.
+type UserInfo = ldapattr.UserInfo
 
-// GroupInfo contains Active Directory group information including members.
-type GroupInfo struct {
-	Name    string
-	GID     uint32
-	SID     string
-	Members []string
-	DN      string
-}
+// GroupInfo is exported for backward compatibility; the canonical definition is in ldapattr.
+type GroupInfo = ldapattr.GroupInfo
 
 // TrustedDomainInfo describes a trusted domain entry for LIST_TRUSTDOM.
 type TrustedDomainInfo struct {
@@ -1866,59 +989,11 @@ func (c *ADClient) searchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.
 // Helper functions
 
 func (c *ADClient) entryToUserInfo(entry *ldap.Entry) *UserInfo {
-	userInfo := &UserInfo{
-		Username: entry.GetAttributeValue("sAMAccountName"),
-		DN:       entry.DN,
-	}
-
-	if uidStr := entry.GetAttributeValue("uidNumber"); uidStr != "" {
-		fmt.Sscanf(uidStr, "%d", &userInfo.UID)
-	} else {
-		userInfo.UID = c.ridToUID(entry.GetAttributeValue("objectSid"))
-	}
-
-	if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
-		fmt.Sscanf(gidStr, "%d", &userInfo.GID)
-	} else {
-		userInfo.GID = 10000
-	}
-
-	userInfo.Gecos = entry.GetAttributeValue("displayName")
-	if userInfo.Gecos == "" {
-		userInfo.Gecos = entry.GetAttributeValue("cn")
-	}
-
-	userInfo.HomeDirectory = entry.GetAttributeValue("unixHomeDirectory")
-	if userInfo.HomeDirectory == "" {
-		userInfo.HomeDirectory = fmt.Sprintf("/home/%s", strings.ToLower(userInfo.Username))
-	}
-
-	userInfo.Shell = entry.GetAttributeValue("loginShell")
-	if userInfo.Shell == "" {
-		userInfo.Shell = "/bin/bash"
-	}
-
-	userInfo.SID = c.extractSID(entry.GetAttributeValue("objectSid"))
-
-	return userInfo
+	return ldapattr.EntryToUserInfo(entry)
 }
 
 func (c *ADClient) entryToGroupInfo(entry *ldap.Entry) *GroupInfo {
-	groupInfo := &GroupInfo{
-		Name: entry.GetAttributeValue("sAMAccountName"),
-		DN:   entry.DN,
-	}
-
-	if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
-		fmt.Sscanf(gidStr, "%d", &groupInfo.GID)
-	} else {
-		groupInfo.GID = c.ridToGID(entry.GetAttributeValue("objectSid"))
-	}
-
-	groupInfo.Members = entry.GetAttributeValues("member")
-	groupInfo.SID = c.extractSID(entry.GetAttributeValue("objectSid"))
-
-	return groupInfo
+	return ldapattr.EntryToGroupInfo(entry)
 }
 
 func (c *ADClient) getRootDSE(attributes []string) (*ldap.Entry, error) {
@@ -1965,16 +1040,7 @@ func dnToDomain(dn string) string {
 }
 
 func formatGUID(guidBytes []byte) string {
-	if len(guidBytes) < 16 {
-		return ""
-	}
-	data1 := binary.LittleEndian.Uint32(guidBytes[0:4])
-	data2 := binary.LittleEndian.Uint16(guidBytes[4:6])
-	data3 := binary.LittleEndian.Uint16(guidBytes[6:8])
-	data4 := guidBytes[8:16]
-	return fmt.Sprintf("%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-		data1, data2, data3,
-		data4[0], data4[1], data4[2], data4[3], data4[4], data4[5], data4[6], data4[7])
+	return ldapattr.FormatGUID(guidBytes)
 }
 
 // GetNetbiosName retrieves the NetBIOS domain name from AD configuration.
@@ -2434,46 +1500,17 @@ func (c *ADClient) GetComputerSID(hostname string) (string, error) {
 
 // extractSID converts binary SID to string representation
 func (c *ADClient) extractSID(sidBytes string) string {
-	if sidBytes == "" {
-		return ""
-	}
-	data := []byte(sidBytes)
-	if len(data) < 8 {
-		return ""
-	}
-
-	revision := data[0]
-	subCount := int(data[1])
-	if len(data) < 8+(subCount*4) {
-		return ""
-	}
-
-	identifierAuthority := uint64(0)
-	for i := 0; i < 6; i++ {
-		identifierAuthority = (identifierAuthority << 8) | uint64(data[2+i])
-	}
-
-	parts := make([]string, 0, 2+subCount)
-	parts = append(parts, fmt.Sprintf("S-%d-%d", revision, identifierAuthority))
-	for i := 0; i < subCount; i++ {
-		offset := 8 + i*4
-		subAuth := binary.LittleEndian.Uint32(data[offset : offset+4])
-		parts = append(parts, fmt.Sprintf("%d", subAuth))
-	}
-
-	return strings.Join(parts, "-")
+	return ldapattr.ExtractSID(sidBytes)
 }
 
 // ridToUID converts RID to UID (simple algorithm)
 func (c *ADClient) ridToUID(sidBytes string) uint32 {
-	// In production, extract RID from SID and map to UID range
-	// For now, return a value in the typical AD range
-	return 10000
+	return ldapattr.RIDToUID(sidBytes)
 }
 
 // ridToGID converts RID to GID
 func (c *ADClient) ridToGID(sidBytes string) uint32 {
-	return 10000
+	return ldapattr.RIDToGID(sidBytes)
 }
 
 // GetUserGroups returns all groups that a user is a member of.
@@ -2854,14 +1891,7 @@ const (
 )
 
 func parseLDAPInt(value string) int {
-	if value == "" {
-		return 0
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil {
-		return 0
-	}
-	return parsed
+	return ldapattr.ParseLDAPInt(value)
 }
 
 func formatTrustType(trustType int, forest bool, localDomain string) string {
@@ -2888,14 +1918,11 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
 
 	// Check cache first
-	cachedRecords, negative := getCachedDNSEntry("SRV", service)
+	cachedRecords, negative := dnscache.GetSRV("SRV", service)
 	var addrs []*net.SRV
 	var err error
 
 	if negative {
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] Negative cache hit (SRV): %s", service)
-		}
 		port := "389"
 		if useTLS {
 			port = "636"
@@ -2905,21 +1932,12 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 
 	if cachedRecords != nil {
 		addrs = cachedRecords
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] Using cached DNS SRV records for %s", service)
-		}
 	} else {
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
-		}
 		preferred, fallback := getDNSLookupPlanForName(service)
-		_, addrs, err = lookupSRVWithFallback(service, preferred, fallback)
+		_, addrs, err = dnscache.LookupSRVWithFallback(service, preferred, fallback)
 		if err != nil || len(addrs) == 0 {
 			// Fallback: try to connect directly to domain name
-			if debugDNSCache {
-				logging.Infof("[DNS-CACHE] DNS SRV lookup failed for %s, trying direct connection: %v", service, err)
-			}
-			updateNegativeDNSCache("SRV", service)
+			dnscache.SetNegative("SRV", service)
 			port := "389"
 			if useTLS {
 				port = "636"
@@ -2927,7 +1945,7 @@ func discoverDC(dnsDomain string, useTLS bool) (string, error) {
 			return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
 		}
 		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
-		updateDNSCache("SRV", service, addrs, nil, nil, 86400*time.Second, false)
+		dnscache.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
 		updateDomainDNSServersFromSRV(dnsDomain, addrs)
 	}
 
@@ -2963,7 +1981,7 @@ func discoverKDC(dnsDomain string) (string, error) {
 	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
 
 	// Check cache first
-	cachedRecords, negative := getCachedDNSEntry("SRV", service)
+	cachedRecords, negative := dnscache.GetSRV("SRV", service)
 	var addrs []*net.SRV
 	var err error
 
@@ -2973,24 +1991,15 @@ func discoverKDC(dnsDomain string) (string, error) {
 
 	if cachedRecords != nil {
 		addrs = cachedRecords
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] Using cached DNS SRV records for %s", service)
-		}
 	} else {
-		if debugDNSCache {
-			logging.Infof("[DNS-CACHE] Performing DNS SRV lookup for %s", service)
-		}
 		preferred, fallback := getDNSLookupPlanForName(service)
-		_, addrs, err = lookupSRVWithFallback(service, preferred, fallback)
+		_, addrs, err = dnscache.LookupSRVWithFallback(service, preferred, fallback)
 		if err != nil || len(addrs) == 0 {
-			if debugDNSCache {
-				logging.Infof("[DNS-CACHE] DNS SRV lookup failed for %s: %v", service, err)
-			}
-			updateNegativeDNSCache("SRV", service)
+			dnscache.SetNegative("SRV", service)
 			return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
 		}
 		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
-		updateDNSCache("SRV", service, addrs, nil, nil, 86400*time.Second, false)
+		dnscache.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
 		updateDomainDNSServersFromSRV(dnsDomain, addrs)
 	}
 
