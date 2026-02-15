@@ -49,6 +49,19 @@ func getCachedKrbClient(cacheKey string, create func() (*client.Client, error)) 
 	return newClient, false, nil
 }
 
+// makeCacheKeyWithRealms creates a cache key that includes configured realms
+// This ensures different realm configurations are cached separately
+func makeCacheKeyWithRealms(principal, keytab string, cfg *krbconfig.Config) string {
+	if cfg == nil || len(cfg.Realms) == 0 {
+		return fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
+	}
+	realms := make([]string, len(cfg.Realms))
+	for i, r := range cfg.Realms {
+		realms[i] = r.Realm
+	}
+	return fmt.Sprintf("principal=%s|keytab=%s|realms=%s", principal, keytab, strings.Join(realms, ","))
+}
+
 // DNS cache for SRV and A record lookups with TTL support
 type dnsCacheEntry struct {
 	records       []*net.SRV // For SRV queries
@@ -2911,7 +2924,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	// Set TGS options on in-memory config before creating client
 	EnsureKrbTGSOptions(krb5conf)
 
-	cacheKey := fmt.Sprintf("principal=%s|realm=%s|keytab=%s", cfg.KerberosPrincipal, principalRealm, cfg.KerberosKeytab)
+	cacheKey := makeCacheKeyWithRealms(cfg.KerberosPrincipal, cfg.KerberosKeytab, krb5conf)
 	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
 		if cfg.DebugKrb5 {
 			log.Println("[KRB5] Debug logging enabled")
@@ -3079,7 +3092,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		return fmt.Errorf("failed to load keytab: %v", err)
 	}
 
-	cacheKey := fmt.Sprintf("principal=%s|realm=%s|keytab=%s", c.kerberosPrincipal, principalRealm, c.kerberosKeytab)
+	cacheKey := makeCacheKeyWithRealms(c.kerberosPrincipal, c.kerberosKeytab, krb5conf)
 	krbClient, fromCache, err := getCachedKrbClient(cacheKey, func() (*client.Client, error) {
 		if c.debugKrb5 {
 			log.Println("[KRB5] Debug logging enabled")
