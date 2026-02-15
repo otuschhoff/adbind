@@ -17,8 +17,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"

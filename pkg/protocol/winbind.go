@@ -169,8 +169,8 @@ type WinbinddResponse struct {
 	ExtraLen      uint32
 	ExtraData     []byte
 	Data          [4000]byte // Fixed size DATA buffer: [0:4]=count, [4:3992]=padding (zeros), [3992:4000]=padding
-		// Note: The last 6-8 bytes of Data in reference captures may contain uninitialized memory
-		// from winbindd's internal buffer. These bytes should be zeros in proper implementations.
+	// Note: The last 6-8 bytes of Data in reference captures may contain uninitialized memory
+	// from winbindd's internal buffer. These bytes should be zeros in proper implementations.
 }
 
 // Winpasswd represents Unix passwd entry information for a user.
@@ -208,7 +208,7 @@ type WinbinddDomainInfo struct {
 // WinbinddDCInfo represents domain controller information returned for WINBINDD_GETDCNAME.
 // The DC name and IP address are returned in extra_data as null-terminated strings.
 type WinbinddDCInfo struct {
-	NumDCs uint32    // Number of DCs available (informational, currently 1)
+	NumDCs  uint32    // Number of DCs available (informational, currently 1)
 	Padding [252]byte // Padding to align the structure
 }
 

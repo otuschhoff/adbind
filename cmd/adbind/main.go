@@ -18,14 +18,14 @@ var version = "v0.1.0+dev"
 
 func main() {
 	var (
-		configPath  string
-		debugKrb5   bool
-		debugGSSAPI bool
+		configPath     string
+		debugKrb5      bool
+		debugGSSAPI    bool
 		debugGSSAPISPN bool
-		debugLDAP   bool
-		debugSocket bool
-		debugSockRq bool
-		gssapiSPN   string
+		debugLDAP      bool
+		debugSocket    bool
+		debugSockRq    bool
+		gssapiSPN      string
 	)
 
 	rootCmd := &cobra.Command{
@@ -65,18 +65,18 @@ func main() {
 			}
 
 			ldapConfig := ldapclient.Config{
-				Server:       cfg.LDAP.Server,
-				BindDN:       cfg.LDAP.BindDN,
-				BindPassword: cfg.LDAP.BindPassword,
-				BaseDN:       cfg.LDAP.BaseDN,
-				UseTLS:       cfg.LDAP.UseTLS,
-				Domain:       cfg.Domain.Name,
-				DNSDomain:    cfg.Domain.DNSDomain,
-				PageSize:     cfg.LDAP.PageSize,
-				DebugKrb5:    debugKrb5,
-				DebugGSSAPI:  debugGSSAPI,
+				Server:                   cfg.LDAP.Server,
+				BindDN:                   cfg.LDAP.BindDN,
+				BindPassword:             cfg.LDAP.BindPassword,
+				BaseDN:                   cfg.LDAP.BaseDN,
+				UseTLS:                   cfg.LDAP.UseTLS,
+				Domain:                   cfg.Domain.Name,
+				DNSDomain:                cfg.Domain.DNSDomain,
+				PageSize:                 cfg.LDAP.PageSize,
+				DebugKrb5:                debugKrb5,
+				DebugGSSAPI:              debugGSSAPI,
 				DebugGSSAPISPNCandidates: debugGSSAPISPN,
-				DebugLDAP:    debugLDAP,
+				DebugLDAP:                debugLDAP,
 			}
 
 			if cfg.Kerberos != nil {

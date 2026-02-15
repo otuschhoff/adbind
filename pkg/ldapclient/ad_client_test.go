@@ -210,8 +210,8 @@ func TestExtractSID(t *testing.T) {
 		{
 			name: "Valid SID bytes",
 			sidBytes: string([]byte{
-				0x01, // revision
-				0x04, // sub-authority count
+				0x01,                               // revision
+				0x04,                               // sub-authority count
 				0x00, 0x00, 0x00, 0x00, 0x00, 0x05, // identifier authority (5)
 				0x15, 0x00, 0x00, 0x00, // 21
 				0x05, 0x00, 0x00, 0x00, // 1

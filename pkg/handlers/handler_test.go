@@ -399,6 +399,7 @@ func TestHandleDomainNameFallback(t *testing.T) {
 		t.Errorf("DOMAIN_NAME returned %q, want %q (fallback)", domainStr, expectedFallback)
 	}
 }
+
 // TestHandleRequestDsGetDCName tests handling WINBINDD_DSGETDCNAME requests
 func TestHandleRequestDsGetDCName(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")

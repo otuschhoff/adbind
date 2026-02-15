@@ -216,13 +216,13 @@ type ADClient struct {
 	pageSize   int
 	useTLS     bool
 
-	kerberosKeytab     string
-	kerberosPrincipal  string
-	kerberosServiceSPN string
-	debugKrb5          bool
-	debugGSSAPI        bool
+	kerberosKeytab           string
+	kerberosPrincipal        string
+	kerberosServiceSPN       string
+	debugKrb5                bool
+	debugGSSAPI              bool
 	debugGSSAPISPNCandidates bool
-	debugLDAP          bool
+	debugLDAP                bool
 }
 
 // Config holds LDAP connection configuration including server details and credentials.
@@ -240,10 +240,10 @@ type Config struct {
 	KerberosPrincipal  string
 	KerberosServiceSPN string
 	// Debug flags
-	DebugKrb5   bool // Enable detailed Kerberos dialog and packet logging
-	DebugGSSAPI bool // Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)
+	DebugKrb5                bool // Enable detailed Kerberos dialog and packet logging
+	DebugGSSAPI              bool // Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)
 	DebugGSSAPISPNCandidates bool // Log GSSAPI SPN candidates
-	DebugLDAP   bool // Enable LDAP request/response packet logging
+	DebugLDAP                bool // Enable LDAP request/response packet logging
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
@@ -351,20 +351,20 @@ func NewADClient(config Config) (*ADClient, error) {
 	log.Printf("Connected to AD LDAP server: %s", server)
 
 	return &ADClient{
-		conn:       conn,
-		baseDN:     config.BaseDN,
-		domain:     config.Domain,
-		dnsDomain:  config.DNSDomain,
-		serverHost: serverHost,
-		pageSize:   pageSize,
-		useTLS:     config.UseTLS,
-		kerberosKeytab:     config.KerberosKeytab,
-		kerberosPrincipal:  config.KerberosPrincipal,
-		kerberosServiceSPN: config.KerberosServiceSPN,
-		debugKrb5:          config.DebugKrb5,
-		debugGSSAPI:        config.DebugGSSAPI,
+		conn:                     conn,
+		baseDN:                   config.BaseDN,
+		domain:                   config.Domain,
+		dnsDomain:                config.DNSDomain,
+		serverHost:               serverHost,
+		pageSize:                 pageSize,
+		useTLS:                   config.UseTLS,
+		kerberosKeytab:           config.KerberosKeytab,
+		kerberosPrincipal:        config.KerberosPrincipal,
+		kerberosServiceSPN:       config.KerberosServiceSPN,
+		debugKrb5:                config.DebugKrb5,
+		debugGSSAPI:              config.DebugGSSAPI,
 		debugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
-		debugLDAP:          config.DebugLDAP,
+		debugLDAP:                config.DebugLDAP,
 	}, nil
 }
 

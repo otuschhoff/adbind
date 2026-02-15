@@ -1217,8 +1217,8 @@ func decodeGetDCNameAttributes(payload []byte, extra []byte) map[string]string {
 // Fields 3-8 are variable-length data with specific offsets discovered from reference implementation
 func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
 	attrs := make(map[string]string)
-	
-	if len(payload) < 1544+9 {  // Minimum size to hold all fields including site name
+
+	if len(payload) < 1544+9 { // Minimum size to hold all fields including site name
 		attrs["dsgetdcname_error"] = fmt.Sprintf("need 1553 bytes minimum, have %d", len(payload))
 		return attrs
 	}
@@ -1230,7 +1230,7 @@ func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
 			attrs["dc_unc"] = unc
 		}
 	}
-	
+
 	// Field 1: dc_address at offset 256, fixed 256-byte field
 	if len(payload) > 256 {
 		addr := protocol.ExtractString(payload[256:512])
@@ -1238,7 +1238,7 @@ func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
 			attrs["dc_address"] = addr
 		}
 	}
-	
+
 	// Field 2: dc_address_type at offset 512, fixed 256-byte field (1-byte value)
 	if len(payload) > 512 {
 		addrType := protocol.ExtractString(payload[512:768])
@@ -1246,7 +1246,7 @@ func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
 			attrs["dc_address_type"] = addrType
 		}
 	}
-	
+
 	// Field 3: domain_guid at offset 516, variable-length
 	if len(payload) > 516 {
 		guid := protocol.ExtractString(payload[516:])
@@ -1254,7 +1254,7 @@ func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
 			attrs["domain_guid"] = guid
 		}
 	}
-	
+
 	// Field 4: domain_name at offset 772, variable-length
 	if len(payload) > 772 {
 		domain := protocol.ExtractString(payload[772:])
@@ -1262,7 +1262,7 @@ func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
 			attrs["domain_name"] = domain
 		}
 	}
-	
+
 	// Field 5: forest_name at offset 1028, variable-length
 	if len(payload) > 1028 {
 		forest := protocol.ExtractString(payload[1028:])
@@ -1270,13 +1270,13 @@ func decodeDsGetDCNameAttributes(payload []byte) map[string]string {
 			attrs["forest_name"] = forest
 		}
 	}
-	
+
 	// Field 6: dc_flags at offset 1284, uint32 little-endian
 	if len(payload) > 1288 {
 		flags := binary.LittleEndian.Uint32(payload[1284:1288])
 		attrs["dc_flags"] = fmt.Sprintf("0x%08x", flags)
 	}
-	
+
 	// Field 7: dc_site_name at offset 1544, variable-length
 	if len(payload) > 1544 {
 		site := protocol.ExtractString(payload[1544:])
@@ -2173,8 +2173,8 @@ func decodeGetDCName(payload []byte, extra []byte) error {
 func decodeDCFlags(flags uint32) string {
 	// DC server type flags from Samba netlogon.idl
 	type dcFlag struct {
-		mask  uint32
-		name  string
+		mask uint32
+		name string
 	}
 
 	dcFlags := []dcFlag{
@@ -2256,9 +2256,9 @@ func decodeDsGetDCName(payload []byte) error {
 	// Field 5 (forest_name): at 1028, length ~16
 	// Field 6 (dc_flags + site_name): starts at 1284, contains 4-byte uint32 flags + string
 	// Field 7 (alt_site_name): at 1544, length ~9
-	
+
 	fmt.Printf("  ds_getdcname_info:\n")
-	
+
 	// Fields 0-2: standard fstring extraction
 	for i := 0; i <= 2; i++ {
 		offset := i * fstringLen
@@ -2266,35 +2266,35 @@ func decodeDsGetDCName(payload []byte) error {
 		value := formatString(protocol.ExtractString(field))
 		printSubField(offset, fieldNames[i], "fstring[256]", fstringLen, value)
 	}
-	
+
 	// Field 3: domain_guid at offset 516, variable length
 	if len(payload) > 516 {
 		guidData := payload[516:]
 		guid := protocol.ExtractString(guidData)
 		printSubField(516, fieldNames[3], "string", len(guid), formatString(guid))
 	}
-	
+
 	// Field 4: domain_name at offset 772
 	if len(payload) > 772 {
 		domainData := payload[772:]
 		domain := protocol.ExtractString(domainData)
 		printSubField(772, fieldNames[4], "string", len(domain), formatString(domain))
 	}
-	
+
 	// Field 5: forest_name at offset 1028
 	if len(payload) > 1028 {
 		forestData := payload[1028:]
 		forest := protocol.ExtractString(forestData)
 		printSubField(1028, fieldNames[5], "string", len(forest), formatString(forest))
 	}
-	
+
 	// Field 6: dc_flags at offset 1284 (4-byte uint32 in little-endian)
 	if len(payload) > 1284+4 {
 		flags := binary.LittleEndian.Uint32(payload[1284 : 1284+4])
 		flagStr := decodeDCFlags(flags)
 		printSubField(1284, fieldNames[6], "uint32", 4, flagStr)
 	}
-	
+
 	// Field 7: site_name at offset 1544
 	if len(payload) > 1544 {
 		siteData := payload[1544:]
