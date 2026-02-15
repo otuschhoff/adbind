@@ -2138,7 +2138,7 @@ func (h *Handler) scanTrustDomains() {
 		return
 	}
 
-	log.Printf("Found %d trust domains, checking online status...", len(trusted))
+	log.Printf("Found %d trust domains (%s), checking online status...", len(trusted), formatTrustDomains(trusted))
 
 	// Check online status for each domain in parallel using goroutines
 	// This ensures one stalling domain doesn't block others
@@ -2159,6 +2159,24 @@ func (h *Handler) scanTrustDomains() {
 	h.trustDomainCacheMu.Unlock()
 
 	log.Printf("Updated trust domain cache: %d domains, scanned at %s", len(trusted), h.trustDomainLastScan.Format(time.RFC3339))
+}
+
+func formatTrustDomains(trusted []ldapclient.TrustedDomainInfo) string {
+	if len(trusted) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(trusted))
+	for _, td := range trusted {
+		name := td.DNSDomain
+		if name == "" {
+			name = td.Domain
+		}
+		if name == "" {
+			name = "unknown"
+		}
+		parts = append(parts, name)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // checkDomainOnline attempts to verify if a domain is online using DNS lookup with timeout
