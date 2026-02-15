@@ -106,9 +106,9 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 		var guid string
 		var err error
 		if target.joined {
-			guid, err = h.getDomainGUID(target.domain)
+			guid, err = h.adClient.GetDomainGUID(target.domain)
 		} else {
-			guid, err = h.getTrustedDomainGUID(target.domain)
+			guid, err = h.adClient.GetTrustedDomainGUID(target.domain)
 		}
 		if err != nil {
 			log.Printf("Failed to fetch domain GUID for %s: %v", target.domain, err)
@@ -124,14 +124,14 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	if !snapshot.ForestFetched {
 		forest := ""
 		if target.joined {
-			localForest, err := h.getForestName()
+			localForest, err := h.adClient.GetForestName()
 			if err != nil {
 				log.Printf("Failed to fetch forest name for %s: %v", target.domain, err)
 			} else {
 				forest = localForest
 			}
 		} else {
-			localForest, err := h.getForestName()
+			localForest, err := h.adClient.GetForestName()
 			if err != nil {
 				log.Printf("Failed to fetch local forest name for %s: %v", target.domain, err)
 			} else if localForest != "" && strings.HasSuffix(strings.ToLower(target.domain), strings.ToLower(localForest)) {
@@ -161,9 +161,9 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	var sites []string
 	var err error
 	if target.joined {
-		sites, err = h.listSites()
+		sites, err = h.adClient.ListSites()
 	} else {
-		sites, err = h.getTrustedDomainSites(target.domain)
+		sites, err = h.adClient.GetTrustedDomainSites(target.domain)
 	}
 	if err != nil {
 		log.Printf("Failed to list sites for %s: %v", target.domain, err)
@@ -174,7 +174,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 	method := "none"
 	subnetDetect := func() {
 		if ip, err := getLocalIPv4(); err == nil {
-			if site, err := h.detectClientSiteBySubnet(ip); err == nil {
+			if site, err := h.adClient.DetectClientSiteBySubnet(ip); err == nil {
 				clientSite = site
 				method = "SUBNET"
 				log.Printf("Detected client site for %s via subnet match (%s): %s", target.domain, ip.String(), clientSite)
@@ -201,7 +201,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 				}
 			}
 
-			method, clientSite, err = h.getClientSiteWithFallback(localAddr)
+			method, clientSite, err = h.adClient.GetClientSiteWithFallback(localAddr)
 			if err != nil {
 				log.Printf("Failed to fetch client site name for %s (tried: %s): %v", target.domain, method, err)
 			} else if clientSite != "" {
