@@ -25,6 +25,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/dnscache"
+	"github.com/otuschhoff/adbind/pkg/domainsid"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -33,6 +34,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitemanager"
+	"github.com/otuschhoff/adbind/pkg/sitequery"
 	"github.com/otuschhoff/adbind/pkg/trustdomain"
 )
 
@@ -539,6 +541,12 @@ type ADClient struct {
 	// Domain info for metadata queries
 	domainInfo *domaininfo.DomainInfo
 
+	// Site query for site detection
+	siteQuery *sitequery.SiteQuery
+
+	// Domain SID queries for domain and computer SID retrieval
+	domainSID *domainsid.DomainSID
+
 	// Trust domain operations handler
 	trustDomain *trustdomain.TrustDomain
 }
@@ -699,6 +707,8 @@ func NewADClient(config Config) (*ADClient, error) {
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
+		siteQuery:                 sitequery.NewSiteQuery(conn, config.BaseDN),
+		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),
 		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, config.UseTLS),
 	}
 	return client, nil
@@ -1088,17 +1098,7 @@ func parseSiteNameFromDN(dn string) string {
 
 // GetClientSiteName retrieves the client's site name via rootDSE.
 func (c *ADClient) GetClientSiteName() (string, error) {
-	rootEntry, err := c.getRootDSE([]string{"msDS-SiteName"})
-	if err != nil {
-		return "", err
-	}
-
-	site := rootEntry.GetAttributeValue("msDS-SiteName")
-	if site == "" {
-		return "", fmt.Errorf("msDS-SiteName is empty")
-	}
-
-	return site, nil
+	return c.siteQuery.GetClientSiteName()
 }
 
 // subnetEntriesFromLDAP converts LDAP entries to map format for sitedetect.ParseSubnets
@@ -1137,7 +1137,7 @@ func siteInfoFromLDAPEntries(entries []*ldap.Entry) []*sitedetect.SiteInfo {
 // The LDAP fallback queries the msDS-SiteName attribute which represents where this
 // AD client connection endpoint is located (not necessarily the client's actual site).
 func (c *ADClient) GetClientSiteWithFallback(clientAddr string) (string, string, error) {
-	// Method 1: Try CLDAP ping (returns method used and site name)
+	// Try CLDAP via the parent ADClient's connection to the server
 	if c.serverHost != "" {
 		site, err := c.GetClientSiteViaCLDAP(c.serverHost, clientAddr)
 		if err == nil && site != "" {
@@ -1147,86 +1147,19 @@ func (c *ADClient) GetClientSiteWithFallback(clientAddr string) (string, string,
 		logging.Infof("CLDAP site detection failed: %v, falling back to LDAP", err)
 	}
 
-	// Method 2: Fall back to LDAP rootDSE query
-	site, err := c.GetClientSiteName()
-	if err == nil && site != "" {
-		return "LDAP", site, nil
-	}
-
-	return "", "", fmt.Errorf("site detection failed: CLDAP unavailable, LDAP query returned: %v", err)
+	// Fallback to LDAP via sitequery package
+	method, site, err := c.siteQuery.GetClientSiteWithFallback(c.serverHost, clientAddr)
+	return method, site, err
 }
 
 // GetDomainSID retrieves the domain SID from the base DN entry.
 func (c *ADClient) GetDomainSID() (string, error) {
-	if c.baseDN == "" {
-		return "", fmt.Errorf("base DN is not configured")
-	}
-
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeBaseObject,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		"(objectClass=*)",
-		[]string{"objectSid"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return "", fmt.Errorf("domain SID search failed: %v", err)
-	}
-	if len(result.Entries) == 0 {
-		return "", fmt.Errorf("domain SID search returned no entries")
-	}
-
-	sid := c.extractSID(result.Entries[0].GetAttributeValue("objectSid"))
-	if sid == "" {
-		return "", fmt.Errorf("domain SID is empty")
-	}
-
-	return sid, nil
+	return c.domainSID.GetDomainSID()
 }
 
 // GetComputerSID retrieves the SID for the joined computer account.
 func (c *ADClient) GetComputerSID(hostname string) (string, error) {
-	if c.baseDN == "" {
-		return "", fmt.Errorf("base DN is not configured")
-	}
-	if hostname == "" {
-		return "", fmt.Errorf("hostname is empty")
-	}
-
-	account := strings.ToUpper(hostname) + "$"
-	filter := fmt.Sprintf("(&(objectClass=computer)(sAMAccountName=%s))", ldap.EscapeFilter(account))
-	searchRequest := ldap.NewSearchRequest(
-		c.baseDN,
-		ldap.ScopeWholeSubtree,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		filter,
-		[]string{"objectSid"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return "", fmt.Errorf("computer SID search failed: %v", err)
-	}
-	if len(result.Entries) == 0 {
-		return "", fmt.Errorf("computer account not found for %s", account)
-	}
-
-	sid := c.extractSID(result.Entries[0].GetAttributeValue("objectSid"))
-	if sid == "" {
-		return "", fmt.Errorf("computer SID is empty")
-	}
-
-	return sid, nil
+	return c.domainSID.GetComputerSID(hostname)
 }
 
 // extractSID converts binary SID to string representation
