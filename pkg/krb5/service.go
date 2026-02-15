@@ -71,6 +71,9 @@ func (s *Service) Configure(opts ServiceOptions) {
 // NewAuthenticator returns an authenticator wired to the singleton caches.
 func (s *Service) NewAuthenticator() Authenticator {
 	auth := NewAuthenticator(s.cache, s.config, s.ticketCache)
+	if impl, ok := auth.(*authenticator); ok {
+		impl.setService(s)
+	}
 	auth.SetDebug(s.debugKrb5, s.debugGSSAPI, s.debugSPN)
 	return auth
 }
@@ -161,6 +164,9 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 
 	if kdcOverride != "" {
 		realm := realmForSPN(krbClient, spn)
+		if s.debugKrb5 {
+			logging.Infof("[KRB5] Using KDC override %s for realm %s", kdcOverride, realm)
+		}
 		ensureRealmKDCs(krbClient.Config, realm, []string{kdcOverride}, true)
 	}
 
