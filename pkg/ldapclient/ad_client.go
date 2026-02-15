@@ -206,6 +206,13 @@ func EnsureKrbTGSOptions(cfg *krbconfig.Config) {
 	}
 }
 
+func stripSPNRealm(spn string) string {
+	if idx := strings.LastIndex(spn, "@"); idx != -1 {
+		return spn[:idx]
+	}
+	return spn
+}
+
 // ADClient represents a connected LDAP client for Active Directory operations.
 type ADClient struct {
 	conn       *ldap.Conn
@@ -1781,21 +1788,22 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	var lastErr error
 	for _, spn := range spnCandidates {
 		log.Printf("[GSSAPI] Attempting bind to %s", spn)
+		ticketSPN := stripSPNRealm(spn)
 		if cfg.DebugKrb5 {
-			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdcAddr)
+			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
 		}
-		ticket, ekey, err := krbClient.GetServiceTicket(spn)
+		ticket, ekey, err := krbClient.GetServiceTicket(ticketSPN)
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				break
 			}
-			log.Printf("[GSSAPI] SPN not found in KDC database: %s", spn)
+			log.Printf("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
 			continue
 		}
 		if cfg.DebugKrb5 {
-			expiry, _ := GetKrbTicketExpiry(krbClient, spn)
-			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", spn, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
+			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
+			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
 
 		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, cfg.DebugGSSAPI)
@@ -1923,15 +1931,16 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	}
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
+	crossRealmSPN := stripSPNRealm(crossRealmTGT)
 	if c.debugKrb5 {
-		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmTGT, kdcJoined)
+		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
 	}
-	if _, _, err := krbClient.GetServiceTicket(crossRealmTGT); err != nil {
+	if _, _, err := krbClient.GetServiceTicket(crossRealmSPN); err != nil {
 		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 	if c.debugKrb5 {
-		expiry, _ := GetKrbTicketExpiry(krbClient, crossRealmTGT)
-		log.Printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmTGT, joinedRealm, FormatKrbExpiry(expiry))
+		expiry, _ := GetKrbTicketExpiry(krbClient, crossRealmSPN)
+		log.Printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, joinedRealm, FormatKrbExpiry(expiry))
 	}
 	log.Printf("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
 
@@ -1976,21 +1985,22 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	var lastErr error
 	for _, spn := range spnCandidates {
 		log.Printf("[GSSAPI] Attempting bind to %s", spn)
+		ticketSPN := stripSPNRealm(spn)
 		if c.debugKrb5 {
-			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdcTarget)
+			log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
 		}
-		ticket, ekey, err := krbClient.GetServiceTicket(spn)
+		ticket, ekey, err := krbClient.GetServiceTicket(ticketSPN)
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				break
 			}
-			log.Printf("[GSSAPI] SPN not found in KDC database: %s", spn)
+			log.Printf("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
 			continue
 		}
 		if c.debugKrb5 {
-			expiry, _ := GetKrbTicketExpiry(krbClient, spn)
-			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", spn, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
+			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
+			log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
 		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, c.debugGSSAPI)
 		if c.debugGSSAPI && !c.debugKrb5 {
