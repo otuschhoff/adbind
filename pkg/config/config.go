@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"gopkg.in/yaml.v3"
@@ -20,6 +21,7 @@ type Config struct {
 	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (32-33, default 33)
 	LDAP            LDAPConfig      `yaml:"ldap"`
 	Domain          DomainConfig    `yaml:"domain"`
+	DNSCache        DNSCacheConfig  `yaml:"dns_cache"`
 	Kerberos        *KerberosConfig `yaml:"kerberos,omitempty"` // Optional: use GSSAPI authentication
 }
 
@@ -42,6 +44,11 @@ type KerberosConfig struct {
 	// ServiceSPN overrides the default LDAP service principal name.
 	// Example: ldap/host.example.com@EXAMPLE.COM
 	ServiceSPN string `yaml:"service_spn,omitempty"`
+}
+
+// DNSCacheConfig holds settings for DNS caching.
+type DNSCacheConfig struct {
+	NegativeTTLMins int `yaml:"negative_ttl_mins"` // Optional: negative cache TTL in minutes (default 60)
 }
 
 // DomainConfig holds Active Directory domain identification settings.
@@ -82,6 +89,12 @@ func LoadConfig(path string) (*Config, error) {
 	if config.ProtocolVersion == 0 {
 		config.ProtocolVersion = 33
 	}
+
+	// Default negative DNS cache TTL (60 minutes)
+	if config.DNSCache.NegativeTTLMins <= 0 {
+		config.DNSCache.NegativeTTLMins = 60
+	}
+	ldapclient.SetDNSCacheNegativeTTL(time.Duration(config.DNSCache.NegativeTTLMins) * time.Minute)
 
 	// Auto-detect DNS domain if not specified
 	if config.Domain.DNSDomain == "" {

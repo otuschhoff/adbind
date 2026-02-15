@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/handlers"
@@ -26,6 +27,7 @@ func main() {
 		debugSocket     bool
 		debugSockRq     bool
 		debugDNSCache   bool
+		debugDNSLookups bool
 		gssapiSPN       string
 	)
 
@@ -74,11 +76,13 @@ func main() {
 				Domain:                   cfg.Domain.Name,
 				DNSDomain:                cfg.Domain.DNSDomain,
 				PageSize:                 cfg.LDAP.PageSize,
+				NegativeDNSCacheTTL:      time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 				DebugKrb5:                debugKrb5,
 				DebugGSSAPI:              debugGSSAPI,
 				DebugGSSAPISPNCandidates: debugGSSAPISPN,
 				DebugLDAP:                debugLDAP,
 				DebugDNSCache:            debugDNSCache,
+				DebugDNSLookups:          debugDNSLookups,
 			}
 
 			deferredHandler := server.NewDeferredHandler()
@@ -164,6 +168,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
 	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
+	rootCmd.Flags().BoolVar(&debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
 	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
 
 	if err := rootCmd.Execute(); err != nil {
