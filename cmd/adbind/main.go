@@ -21,6 +21,7 @@ func main() {
 		configPath  string
 		debugKrb5   bool
 		debugGSSAPI bool
+		debugGSSAPISPN bool
 		debugLDAP   bool
 		debugSocket bool
 		debugSockRq bool
@@ -74,6 +75,7 @@ func main() {
 				PageSize:     cfg.LDAP.PageSize,
 				DebugKrb5:    debugKrb5,
 				DebugGSSAPI:  debugGSSAPI,
+				DebugGSSAPISPNCandidates: debugGSSAPISPN,
 				DebugLDAP:    debugLDAP,
 			}
 
@@ -151,6 +153,7 @@ func main() {
 	rootCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
 	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
 	rootCmd.Flags().BoolVar(&debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")
+	rootCmd.Flags().BoolVar(&debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")
 	rootCmd.Flags().BoolVar(&debugLDAP, "debug-ldap", false, "Enable LDAP request/response packet logging")
 	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")

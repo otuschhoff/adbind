@@ -182,6 +182,7 @@ When troubleshooting Kerberos/GSSAPI authentication, use these flags for detaile
 
 - `--debug-krb5` - Enable detailed Kerberos dialog and packet logging (AS-REQ/AS-REP, TGS-REQ/TGS-REP)
 - `--debug-gssapi-auth` - Enable detailed GSSAPI auth logging (LDAP server, SPN selection, ticket details)
+- `--debug-gssapi-spn-candidates` - Log GSSAPI SPN candidates
 - `--debug-ldap` - Enable LDAP request/response packet logging to show traffic to/from the LDAP server
 
 Example with debug logging:
