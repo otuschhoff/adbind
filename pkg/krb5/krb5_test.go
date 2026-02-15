@@ -1,7 +1,6 @@
 package krb5
 
 import (
-	"strings"
 	"testing"
 	"time"
 
@@ -107,28 +106,24 @@ func TestConfigBuilder_EnsureTGSOptions(t *testing.T) {
 // TestConfigBuilder_MakeCacheKey tests cache key generation.
 func TestConfigBuilder_MakeCacheKey(t *testing.T) {
 	builder := NewConfigBuilder()
-	cfg := builder.NewConfig()
 
-	key1 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab", cfg)
-	key2 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab", cfg)
+	key1 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab")
+	key2 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab")
 
 	if key1 != key2 {
 		t.Fatal("expected same key for same inputs")
 	}
 
 	// Different principal should give different key
-	key3 := builder.MakeCacheKey("other@REALM", "/etc/krb5.keytab", cfg)
+	key3 := builder.MakeCacheKey("other@REALM", "/etc/krb5.keytab")
 	if key1 == key3 {
 		t.Fatal("expected different key for different principal")
 	}
 
-	// With realms should include them in key
-	cfg2 := builder.NewConfig()
-	builder.EnsureRealm(cfg2, "EXAMPLE.COM", "kdc.example.com")
-	key4 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab", cfg2)
-
-	if !strings.Contains(key4, "realms=") {
-		t.Fatal("expected realms in cache key")
+	// Key should not change for the same principal/keytab inputs
+	key4 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab")
+	if key1 != key4 {
+		t.Fatal("expected stable key for same inputs")
 	}
 }
 
@@ -213,7 +208,7 @@ func BenchmarkConfigBuilder_MakeCacheKey(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab", cfg)
+		builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab")
 	}
 }
 

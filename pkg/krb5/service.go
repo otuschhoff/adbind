@@ -104,16 +104,15 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 		return nil, false, fmt.Errorf("failed to load keytab: %v", err)
 	}
 
-	krb5conf := s.config.NewConfig()
-	krb5conf.LibDefaults.DNSLookupKDC = false
-	krb5conf.LibDefaults.DefaultRealm = realm
-	if kdcAddr != "" {
-		ensureRealmKDCs(krb5conf, principalRealm, []string{kdcAddr}, replaceKDC)
-	}
-	s.config.EnsureTGSOptions(krb5conf)
-
-	cacheKey := s.config.MakeCacheKey(cfg.Principal, cfg.Keytab, krb5conf)
+	cacheKey := s.config.MakeCacheKey(cfg.Principal, cfg.Keytab)
 	krbClient, fromCache, err := s.cache.GetOrCreate(cacheKey, func() (*client.Client, error) {
+		krb5conf := s.config.NewConfig()
+		krb5conf.LibDefaults.DNSLookupKDC = false
+		krb5conf.LibDefaults.DefaultRealm = realm
+		if kdcAddr != "" {
+			ensureRealmKDCs(krb5conf, principalRealm, []string{kdcAddr}, replaceKDC)
+		}
+		s.config.EnsureTGSOptions(krb5conf)
 		if s.debugKrb5 {
 			logging.Info("[KRB5] Debug logging enabled")
 		}

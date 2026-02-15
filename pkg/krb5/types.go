@@ -35,7 +35,7 @@ type ConfigBuilder interface {
 	EnsureTGSOptions(cfg *krbconfig.Config)
 
 	// MakeCacheKey creates a unique cache key for a principal/keytab/config combination.
-	MakeCacheKey(principal, keytab string, cfg *krbconfig.Config) string
+	MakeCacheKey(principal, keytab string) string
 
 	// SetDebug enables/disables debug logging for config operations.
 	SetDebug(enabled bool)

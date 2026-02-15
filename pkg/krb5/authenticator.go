@@ -68,7 +68,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	a.config.EnsureTGSOptions(krb5conf)
 
 	// Get or create cached Kerberos client
-	cacheKey := a.config.MakeCacheKey(cfg.Principal, cfg.Keytab, krb5conf)
+	cacheKey := a.config.MakeCacheKey(cfg.Principal, cfg.Keytab)
 	krbClient, fromCache, err := a.cache.GetOrCreate(cacheKey, func() (*client.Client, error) {
 		if a.debugKrb5 {
 			logging.Info("[KRB5] Debug logging enabled")
