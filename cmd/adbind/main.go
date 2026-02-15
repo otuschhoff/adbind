@@ -45,7 +45,11 @@ func main() {
 			}
 
 			log.Printf("Starting adbind version %s", version)
-			log.Printf("Domain: %s (%s)", cfg.Domain.Name, cfg.Domain.DNSDomain)
+			if cfg.Domain.NameAuto || cfg.Domain.Name == "" {
+				log.Printf("Domain: %s", cfg.Domain.DNSDomain)
+			} else {
+				log.Printf("Domain: %s (%s)", cfg.Domain.Name, cfg.Domain.DNSDomain)
+			}
 			log.Printf("Socket path: %s", cfg.SocketPath)
 
 			listener, usingSystemd, err := server.SystemdListener()
@@ -54,9 +58,7 @@ func main() {
 			}
 
 			if !usingSystemd {
-				if _, err := os.Stat(cfg.SocketPath); err == nil {
-					return fmt.Errorf("socket already exists: %s", cfg.SocketPath)
-				} else if !os.IsNotExist(err) {
+				if _, err := os.Stat(cfg.SocketPath); err != nil && !os.IsNotExist(err) {
 					return fmt.Errorf("failed to check socket path: %w", err)
 				}
 			}
@@ -88,21 +90,12 @@ func main() {
 				}
 			}
 
-			adClient, err := ldapclient.NewADClient(ldapConfig)
-			if err != nil {
-				return fmt.Errorf("failed to create AD client: %w", err)
-			}
-			defer adClient.Close()
-
-			log.Printf("Connected to Active Directory: %s", cfg.LDAP.Server)
-
-			handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
-
+			deferredHandler := server.NewDeferredHandler()
 			var srv *server.Server
 			if usingSystemd {
-				srv, err = server.NewServerWithListener(cfg.SocketPath, handler, listener)
+				srv, err = server.NewServerWithListener(cfg.SocketPath, deferredHandler, listener)
 			} else {
-				srv, err = server.NewServer(cfg.SocketPath, handler)
+				srv, err = server.NewServer(cfg.SocketPath, deferredHandler)
 			}
 			if err != nil {
 				return fmt.Errorf("failed to create server: %w", err)
@@ -110,18 +103,45 @@ func main() {
 			srv.SetDebugSocketSetup(debugSocket)
 			srv.SetDebugSocketRequests(debugSockRq)
 
+			errCh := make(chan error, 1)
+			go func() {
+				errCh <- srv.Start()
+			}()
+
+			select {
+			case err := <-errCh:
+				return fmt.Errorf("server error: %w", err)
+			default:
+			}
+
 			sigChan := make(chan os.Signal, 1)
 			signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
+			var adClient *ldapclient.ADClient
 			go func() {
 				<-sigChan
 				log.Println("Shutting down...")
 				srv.Stop()
-				adClient.Close()
+				if adClient != nil {
+					adClient.Close()
+				}
 				os.Exit(0)
 			}()
 
+			adClient, err = ldapclient.NewADClient(ldapConfig)
+			if err != nil {
+				srv.Stop()
+				<-errCh
+				return fmt.Errorf("failed to create AD client: %w", err)
+			}
+			defer adClient.Close()
+
+			log.Printf("Connected to Active Directory: %s", cfg.LDAP.Server)
+
+			handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+			deferredHandler.SetHandler(handler)
+
 			log.Printf("Server started successfully")
-			if err := srv.Start(); err != nil {
+			if err := <-errCh; err != nil {
 				return fmt.Errorf("server error: %w", err)
 			}
 			return nil

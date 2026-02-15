@@ -38,6 +38,9 @@ type Handler struct {
 	trustDomainCache    []ldapclient.TrustedDomainInfo // Cache of trust domains with online status
 	trustDomainLastScan time.Time                      // Time of last trust domain scan
 	trustDomainStopChan chan struct{}                  // Channel to signal background scanner to stop
+	trustDomainScanMu   sync.Mutex                     // Serializes trust domain scans
+	trustDomainScanCond *sync.Cond                     // Coordinates concurrent trust domain scans
+	trustDomainScanning bool                           // Indicates a scan is in progress
 	dcCacheMu           sync.RWMutex                   // Protects dcCache
 	dcCache             map[string][]dcInfo            // Cached DCs keyed by DNS domain
 	dcCacheLastScan     time.Time                      // Time of last DC cache refresh
@@ -80,6 +83,7 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 		domainInfoCache:     make(map[string]*domainInfo),
 		domainInfoStopChan:  make(chan struct{}),
 	}
+	h.trustDomainScanCond = sync.NewCond(&h.trustDomainScanMu)
 
 	// Start background trust domain scanner on startup
 	go h.backgroundTrustDomainScanner()
@@ -2105,6 +2109,23 @@ func (h *Handler) backgroundTrustDomainScanner() {
 
 // scanTrustDomains queries AD for trust domains and checks their online status in parallel
 func (h *Handler) scanTrustDomains() {
+	h.trustDomainScanMu.Lock()
+	if h.trustDomainScanning {
+		for h.trustDomainScanning {
+			h.trustDomainScanCond.Wait()
+		}
+		h.trustDomainScanMu.Unlock()
+		return
+	}
+	h.trustDomainScanning = true
+	h.trustDomainScanMu.Unlock()
+	defer func() {
+		h.trustDomainScanMu.Lock()
+		h.trustDomainScanning = false
+		h.trustDomainScanMu.Unlock()
+		h.trustDomainScanCond.Broadcast()
+	}()
+
 	if h.adClient == nil {
 		log.Printf("Cannot scan trust domains: AD client is nil")
 		return

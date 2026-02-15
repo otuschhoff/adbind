@@ -53,6 +53,7 @@ type DomainConfig struct {
 	TrustDomainRescanMins int    `yaml:"trust_domain_rescan_mins"` // Optional: rescan interval in minutes (default 60)
 	DCRescanMins          int    `yaml:"dc_rescan_mins"`           // Optional: DC DNS re-lookup interval in minutes (default 60)
 	SiteRescanMins        int    `yaml:"site_rescan_mins"`         // Optional: site refresh interval in minutes (default 720)
+	NameAuto              bool   `yaml:"-"`
 }
 
 // LoadConfig loads and parses configuration from a YAML file.
@@ -86,9 +87,11 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	// Auto-generate domain name from DNS domain if not set
+	nameAuto := config.Domain.Name == ""
 	if config.Domain.Name == "" && config.Domain.DNSDomain != "" {
 		config.Domain.Name = strings.ToUpper(strings.Split(config.Domain.DNSDomain, ".")[0])
 	}
+	config.Domain.NameAuto = nameAuto
 
 	// Auto-generate base DN from DNS domain if not set
 	if config.LDAP.BaseDN == "" && config.Domain.DNSDomain != "" {

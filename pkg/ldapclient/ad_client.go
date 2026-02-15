@@ -131,7 +131,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		return nil, fmt.Errorf("failed to connect to LDAP: %v", err)
 	}
 	if config.DebugLDAP {
-		log.Printf("LDAP packet capture enabled for %s", server)
+		log.Printf("[LDAP] Packet capture enabled for %s", server)
 	}
 
 	// Authenticate: prefer GSSAPI if Kerberos config provided, otherwise simple bind
@@ -1457,7 +1457,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 			client.Logger(logger),
 			client.DisablePAFXFAST(true),
 		)
-		log.Println("Kerberos debug logging enabled")
+		log.Println("[KRB5] Debug logging enabled")
 	} else {
 		krbClient = client.NewWithKeytab(username, principalRealm, kt, krb5conf,
 			client.DisablePAFXFAST(true),
@@ -1502,14 +1502,14 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 
 	log.Printf("Performing GSSAPI bind with principal %s", cfg.KerberosPrincipal)
 	if cfg.DebugGSSAPI {
-		log.Printf("GSSAPI target LDAP server: %s", serverHost)
-		log.Printf("SPN candidates: %s", strings.Join(spnCandidates, ", "))
+		log.Printf("[GSSAPI] Target LDAP server: %s", serverHost)
+		log.Printf("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
 	}
 
 	// Enable LDAP debug logging if requested
 	if cfg.DebugLDAP {
 		conn.Debug = true
-		log.Println("LDAP packet logging enabled")
+		log.Println("[LDAP] Packet logging enabled")
 	}
 
 	// Perform GSSAPI SASL bind using go-ldap's built-in support
@@ -1519,20 +1519,20 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	// - SASL security layer negotiation
 	var lastErr error
 	for _, spn := range spnCandidates {
-		log.Printf("Attempting GSSAPI bind to %s", spn)
+		log.Printf("[GSSAPI] Attempting bind to %s", spn)
 		ticket, ekey, err := krbClient.GetServiceTicket(spn)
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				break
 			}
-			log.Printf("SPN not found in KDC database: %s", spn)
+			log.Printf("[GSSAPI] SPN not found in KDC database: %s", spn)
 			continue
 		}
 
 		gssapiClient := newGSSAPITicketClient(krbClient, ticket, ekey, cfg.DebugGSSAPI)
 		if cfg.DebugGSSAPI || cfg.DebugKrb5 {
-			log.Printf("Kerberos ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
+			log.Printf("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
 		}
 		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
 			ServicePrincipalName: spn,
