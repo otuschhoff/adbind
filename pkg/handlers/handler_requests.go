@@ -436,7 +436,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 		}
 
 		if len(dcs) == 0 {
-			log.Printf("DsGetDCName: no DC information available for domain: %s (no cache, no live lookup)")
+			log.Printf("DsGetDCName: no DC information available for domain: %s (no cache, no live lookup)", normalizedDomain)
 			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 		}
 	}

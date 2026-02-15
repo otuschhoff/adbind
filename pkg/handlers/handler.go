@@ -58,55 +58,122 @@ type domainInfo struct {
 	SitesLastScan time.Time     // When sites were last scanned
 }
 
-// Helper methods for ADClient calls
+// Helper methods for ADClient calls (with fallback to ldapClient)
 
 func (h *Handler) getNetbiosName() (string, error) {
-	if h.adClient == nil {
-		return "", fmt.Errorf("ADClient not initialized")
+	if h.adClient != nil {
+		return h.adClient.GetNetbiosName()
 	}
-	return h.adClient.GetNetbiosName()
+	if h.ldapClient != nil {
+		return h.ldapClient.GetNetbiosName()
+	}
+	return "", fmt.Errorf("neither ADClient nor ldapClient initialized")
 }
 
 func (h *Handler) getDomainSID() (string, error) {
-	if h.adClient == nil {
-		return "", fmt.Errorf("ADClient not initialized")
+	if h.adClient != nil {
+		return h.adClient.GetDomainSID()
 	}
-	return h.adClient.GetDomainSID()
+	if h.ldapClient != nil {
+		return h.ldapClient.GetDomainSID()
+	}
+	return "", fmt.Errorf("neither ADClient nor ldapClient initialized")
 }
 
 func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
-	if h.adClient == nil {
-		return nil, fmt.Errorf("ADClient not initialized")
+	if h.adClient != nil {
+		return h.adClient.GetUserByName(username)
 	}
-	return h.adClient.GetUserByName(username)
+	if h.ldapClient != nil {
+		userInfo, err := h.ldapClient.GetUserByName(username)
+		if err != nil {
+			return nil, err
+		}
+		return &ldapclient.UserInfo{
+			Username:      userInfo.Username,
+			UID:           userInfo.UID,
+			GID:           userInfo.GID,
+			Gecos:         userInfo.Gecos,
+			HomeDirectory: userInfo.HomeDirectory,
+			Shell:         userInfo.Shell,
+			SID:           userInfo.SID,
+			DN:            userInfo.DN,
+		}, nil
+	}
+	return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 }
 
 func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
-	if h.adClient == nil {
-		return nil, fmt.Errorf("ADClient not initialized")
+	if h.adClient != nil {
+		return h.adClient.GetUserByUID(uid)
 	}
-	return h.adClient.GetUserByUID(uid)
+	if h.ldapClient != nil {
+		userInfo, err := h.ldapClient.GetUserByUID(uid)
+		if err != nil {
+			return nil, err
+		}
+		return &ldapclient.UserInfo{
+			Username:      userInfo.Username,
+			UID:           userInfo.UID,
+			GID:           userInfo.GID,
+			Gecos:         userInfo.Gecos,
+			HomeDirectory: userInfo.HomeDirectory,
+			Shell:         userInfo.Shell,
+			SID:           userInfo.SID,
+			DN:            userInfo.DN,
+		}, nil
+	}
+	return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 }
 
 func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
-	if h.adClient == nil {
-		return nil, fmt.Errorf("ADClient not initialized")
+	if h.adClient != nil {
+		return h.adClient.GetGroupByName(groupname)
 	}
-	return h.adClient.GetGroupByName(groupname)
+	if h.ldapClient != nil {
+		groupInfo, err := h.ldapClient.GetGroupByName(groupname)
+		if err != nil {
+			return nil, err
+		}
+		return &ldapclient.GroupInfo{
+			Name:    groupInfo.Name,
+			GID:     groupInfo.GID,
+			SID:     groupInfo.SID,
+			Members: groupInfo.Members,
+			DN:      groupInfo.DN,
+		}, nil
+	}
+	return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 }
 
 func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
-	if h.adClient == nil {
-		return nil, fmt.Errorf("ADClient not initialized")
+	if h.adClient != nil {
+		return h.adClient.GetGroupByGID(gid)
 	}
-	return h.adClient.GetGroupByGID(gid)
+	if h.ldapClient != nil {
+		groupInfo, err := h.ldapClient.GetGroupByGID(gid)
+		if err != nil {
+			return nil, err
+		}
+		return &ldapclient.GroupInfo{
+			Name:    groupInfo.Name,
+			GID:     groupInfo.GID,
+			SID:     groupInfo.SID,
+			Members: groupInfo.Members,
+			DN:      groupInfo.DN,
+		}, nil
+	}
+	return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 }
 
 func (h *Handler) authenticateUser(username, password string) error {
-	if h.adClient == nil {
-		return fmt.Errorf("ADClient not initialized")
+	if h.adClient != nil {
+		return h.adClient.AuthenticateUser(username, password)
 	}
-	return h.adClient.AuthenticateUser(username, password)
+	if h.ldapClient != nil {
+		return h.ldapClient.Authenticate(username, password)
+	}
+	return fmt.Errorf("neither ADClient nor ldapClient initialized")
 }
 
 // NewHandler creates a new Handler with an ADClient.

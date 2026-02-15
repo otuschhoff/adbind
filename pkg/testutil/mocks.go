@@ -441,76 +441,175 @@ func NewMockLDAPClient() *MockLDAPClient {
 }
 
 // GetUserByName delegates to UserSearcher
-func (m *MockLDAPClient) GetUserByName(ctx context.Context, username string) (*ldap.UserInfo, error) {
-	return m.UserSearcher.GetUserByName(ctx, username)
+func (m *MockLDAPClient) GetUserByName(username string) (*ldap.UserInfo, error) {
+	userInfo, err := m.UserSearcher.GetUserByName(context.Background(), username)
+	return userInfo, err
 }
 
 // GetUserByUID delegates to UserSearcher
-func (m *MockLDAPClient) GetUserByUID(ctx context.Context, uid uint32) (*ldap.UserInfo, error) {
-	return m.UserSearcher.GetUserByUID(ctx, uid)
+func (m *MockLDAPClient) GetUserByUID(uid uint32) (*ldap.UserInfo, error) {
+	userInfo, err := m.UserSearcher.GetUserByUID(context.Background(), uid)
+	return userInfo, err
 }
 
 // GetUserBySID delegates to UserSearcher
-func (m *MockLDAPClient) GetUserBySID(ctx context.Context, sid string) (*ldap.UserInfo, error) {
-	return m.UserSearcher.GetUserBySID(ctx, sid)
+func (m *MockLDAPClient) GetUserBySID(sid string) (*ldap.UserInfo, error) {
+	userInfo, err := m.UserSearcher.GetUserBySID(context.Background(), sid)
+	return userInfo, err
 }
 
 // Authenticate delegates to UserSearcher
-func (m *MockLDAPClient) Authenticate(ctx context.Context, username, password string) (*ldap.UserInfo, error) {
-	return m.UserSearcher.Authenticate(ctx, username, password)
+func (m *MockLDAPClient) Authenticate(username, password string) error {
+	_, err := m.UserSearcher.Authenticate(context.Background(), username, password)
+	return err
 }
 
 // GetGroupByName delegates to GroupSearcher
-func (m *MockLDAPClient) GetGroupByName(ctx context.Context, groupname string) (*ldap.GroupInfo, error) {
-	return m.GroupSearcher.GetGroupByName(ctx, groupname)
+func (m *MockLDAPClient) GetGroupByName(groupname string) (*ldap.GroupInfo, error) {
+	groupInfo, err := m.GroupSearcher.GetGroupByName(context.Background(), groupname)
+	return groupInfo, err
 }
 
 // GetGroupByGID delegates to GroupSearcher
-func (m *MockLDAPClient) GetGroupByGID(ctx context.Context, gid uint32) (*ldap.GroupInfo, error) {
-	return m.GroupSearcher.GetGroupByGID(ctx, gid)
+func (m *MockLDAPClient) GetGroupByGID(gid uint32) (*ldap.GroupInfo, error) {
+	groupInfo, err := m.GroupSearcher.GetGroupByGID(context.Background(), gid)
+	return groupInfo, err
 }
 
 // GetUserGroups returns empty list (stub for now)
-func (m *MockLDAPClient) GetUserGroups(ctx context.Context, userDN string) ([]*ldap.GroupInfo, error) {
-	return []*ldap.GroupInfo{}, nil
+func (m *MockLDAPClient) GetUserGroups(userDN string) ([]uint32, error) {
+	return []uint32{}, nil
 }
 
 // ListUsers returns empty list (stub for now)
-func (m *MockLDAPClient) ListUsers(ctx context.Context) ([]*ldap.UserInfo, error) {
+func (m *MockLDAPClient) ListUsers() ([]*ldap.UserInfo, error) {
 	return []*ldap.UserInfo{}, nil
 }
 
 // ListGroups returns empty list (stub for now)
-func (m *MockLDAPClient) ListGroups(ctx context.Context) ([]*ldap.GroupInfo, error) {
+func (m *MockLDAPClient) ListGroups() ([]*ldap.GroupInfo, error) {
 	return []*ldap.GroupInfo{}, nil
 }
 
 // LookupSID delegates to SIDResolver
-func (m *MockLDAPClient) LookupSID(ctx context.Context, sid string) (string, error) {
-	return m.SIDResolver.LookupSID(ctx, sid)
+func (m *MockLDAPClient) LookupSID(sid string) (string, int, error) {
+	name, err := m.SIDResolver.LookupSID(context.Background(), sid)
+	return name, 0, err
 }
 
 // LookupName delegates to SIDResolver
-func (m *MockLDAPClient) LookupName(ctx context.Context, name string) (string, error) {
-	return m.SIDResolver.LookupName(ctx, name)
+func (m *MockLDAPClient) LookupName(name string) (string, int, error) {
+	sid, err := m.SIDResolver.LookupName(context.Background(), name)
+	return sid, 0, err
 }
 
 // SIDToUID delegates to SIDResolver
-func (m *MockLDAPClient) SIDToUID(ctx context.Context, sid string) (uint32, error) {
-	return m.SIDResolver.SIDToUID(ctx, sid)
+func (m *MockLDAPClient) SIDToUID(sid string) (uint32, error) {
+	return m.SIDResolver.SIDToUID(context.Background(), sid)
 }
 
 // SIDToGID delegates to SIDResolver
-func (m *MockLDAPClient) SIDToGID(ctx context.Context, sid string) (uint32, error) {
-	return m.SIDResolver.SIDToGID(ctx, sid)
+func (m *MockLDAPClient) SIDToGID(sid string) (uint32, error) {
+	return m.SIDResolver.SIDToGID(context.Background(), sid)
 }
 
 // UIDToSID delegates to SIDResolver
-func (m *MockLDAPClient) UIDToSID(ctx context.Context, uid uint32) (string, error) {
-	return m.SIDResolver.UIDToSID(ctx, uid)
+func (m *MockLDAPClient) UIDToSID(uid uint32) (string, error) {
+	return m.SIDResolver.UIDToSID(context.Background(), uid)
 }
 
 // GIDToSID delegates to SIDResolver
-func (m *MockLDAPClient) GIDToSID(ctx context.Context, gid uint32) (string, error) {
-	return m.SIDResolver.GIDToSID(ctx, gid)
+func (m *MockLDAPClient) GIDToSID(gid uint32) (string, error) {
+	return m.SIDResolver.GIDToSID(context.Background(), gid)
 }
+
+// Close closes the connection (stub for testing)
+func (m *MockLDAPClient) Close() error {
+	return nil
+}
+
+// GetBaseDN returns the base DN
+func (m *MockLDAPClient) GetBaseDN() string {
+	return "dc=example,dc=com"
+}
+
+// GetDomain returns the domain name
+func (m *MockLDAPClient) GetDomain() string {
+	return "EXAMPLE"
+}
+
+// GetDNSDomain returns the DNS domain
+func (m *MockLDAPClient) GetDNSDomain() string {
+	return "example.com"
+}
+
+// SetDebug enables/disables debug logging
+func (m *MockLDAPClient) SetDebug(enabled bool) {
+	// stub
+}
+
+// Search executes a search request (stub)
+func (m *MockLDAPClient) Search(req *goaldap.SearchRequest) ([]*goaldap.Entry, error) {
+	return []*goaldap.Entry{}, nil
+}
+
+// SearchWithContext executes a search with context (stub)
+func (m *MockLDAPClient) SearchWithContext(req *goaldap.SearchRequest, timeout time.Duration) ([]*goaldap.Entry, error) {
+	return []*goaldap.Entry{}, nil
+}
+
+// ForestQuerier methods
+func (m *MockLDAPClient) GetForestName() (string, error) {
+	return "example.com", nil
+}
+
+func (m *MockLDAPClient) GetDomainGUID(dnsDomain string) (string, error) {
+	return "12345678-1234-1234-1234-123456789012", nil
+}
+
+func (m *MockLDAPClient) GetDomainSID() (string, error) {
+	return "S-1-5-21-921433537-112512025-969971156", nil
+}
+
+func (m *MockLDAPClient) GetNetbiosName() (string, error) {
+	return "EXAMPLE", nil
+}
+
+func (m *MockLDAPClient) ListTrustedDomains() ([]ldap.TrustedDomainInfo, error) {
+	return []ldap.TrustedDomainInfo{}, nil
+}
+
+func (m *MockLDAPClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
+	return "12345678-1234-1234-1234-123456789012", nil
+}
+
+func (m *MockLDAPClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
+	return []string{}, nil
+}
+
+// SiteQuerier methods
+func (m *MockLDAPClient) ListSites() ([]string, error) {
+	return []string{}, nil
+}
+
+func (m *MockLDAPClient) ListSiteSubnets() ([]ldap.SiteSubnet, error) {
+	return []ldap.SiteSubnet{}, nil
+}
+
+func (m *MockLDAPClient) DetectClientSiteBySubnet(ip net.IP) (string, error) {
+	return "", nil
+}
+
+func (m *MockLDAPClient) GetClientSiteName() (string, error) {
+	return "Default-First-Site-Name", nil
+}
+
+func (m *MockLDAPClient) GetClientSiteWithFallback(clientAddr string) (string, string, error) {
+	return "Default-First-Site-Name", "default", nil
+}
+
+// ComputerQuerier methods
+func (m *MockLDAPClient) GetComputerSID(hostname string) (string, error) {
+	return "S-1-5-21-921433537-112512025-969971156-1001", nil
+}
+
