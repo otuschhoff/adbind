@@ -1,6 +1,7 @@
 package krb5
 
 import (
+	"strings"
 	"testing"
 	"time"
 

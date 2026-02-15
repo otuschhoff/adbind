@@ -23,8 +23,8 @@ import (
 	"github.com/jcmturner/gokrb5/v8/iana/flags"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
-	"github.com/otuschhoff/adbind/pkg/dnscache"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/dnscache"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
@@ -241,7 +241,6 @@ func getDNSServersForAddr() []string {
 }
 
 // DNS lookup functions and resolver have been moved to pkg/dnscache
-
 
 func updateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 	if dnsDomain == "" || len(addrs) == 0 {
@@ -505,15 +504,15 @@ type ADClient struct {
 	pageSize   int
 	useTLS     bool
 
-	kerberosKeytab           string
-	kerberosPrincipal        string
-	kerberosServiceSPN       string
-	kerberosKDCOverride      string
+	kerberosKeytab            string
+	kerberosPrincipal         string
+	kerberosServiceSPN        string
+	kerberosKDCOverride       string
 	kerberosKrbtgtKDCOverride string
-	debugKrb5                bool
-	debugGSSAPI              bool
-	debugGSSAPISPNCandidates bool
-	debugLDAP                bool
+	debugKrb5                 bool
+	debugGSSAPI               bool
+	debugGSSAPISPNCandidates  bool
+	debugLDAP                 bool
 
 	// DNS resolver (injected, can be nil for backward compatibility)
 	dnsResolver interface{} // dns.Resolver interface
@@ -661,26 +660,26 @@ func NewADClient(config Config) (*ADClient, error) {
 	logging.Infof("Connected to AD LDAP server: %s", server)
 
 	client := &ADClient{
-		conn:                     conn,
-		baseDN:                   config.BaseDN,
-		domain:                   config.Domain,
-		dnsDomain:                config.DNSDomain,
-		serverHost:               serverHost,
-		pageSize:                 pageSize,
-		useTLS:                   config.UseTLS,
-		kerberosKeytab:           config.KerberosKeytab,
-		kerberosPrincipal:        config.KerberosPrincipal,
-		kerberosServiceSPN:       config.KerberosServiceSPN,
-		kerberosKDCOverride:      config.KerberosKDCOverride,
+		conn:                      conn,
+		baseDN:                    config.BaseDN,
+		domain:                    config.Domain,
+		dnsDomain:                 config.DNSDomain,
+		serverHost:                serverHost,
+		pageSize:                  pageSize,
+		useTLS:                    config.UseTLS,
+		kerberosKeytab:            config.KerberosKeytab,
+		kerberosPrincipal:         config.KerberosPrincipal,
+		kerberosServiceSPN:        config.KerberosServiceSPN,
+		kerberosKDCOverride:       config.KerberosKDCOverride,
 		kerberosKrbtgtKDCOverride: config.KerberosKrbtgtKDCOverride,
-		debugKrb5:                config.DebugKrb5,
-		debugGSSAPI:              config.DebugGSSAPI,
-		debugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
-		debugLDAP:                config.DebugLDAP,
-		dnsResolver:              dnsResolver,
-		kerberosAuth:             kerberosAuth,
-		ldapClient:               nil,
-		queryExecutor:            ldapquery.NewQueryExecutor(conn, config.BaseDN, int(pageSize)),
+		debugKrb5:                 config.DebugKrb5,
+		debugGSSAPI:               config.DebugGSSAPI,
+		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
+		debugLDAP:                 config.DebugLDAP,
+		dnsResolver:               dnsResolver,
+		kerberosAuth:              kerberosAuth,
+		ldapClient:                nil,
+		queryExecutor:             ldapquery.NewQueryExecutor(conn, config.BaseDN, int(pageSize)),
 	}
 	return client, nil
 }

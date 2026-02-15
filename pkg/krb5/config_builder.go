@@ -2,9 +2,10 @@ package krb5
 
 import (
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"strings"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 )

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+
 	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/jcmturner/gokrb5/v8/client"

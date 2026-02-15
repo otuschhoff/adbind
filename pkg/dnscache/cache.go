@@ -22,11 +22,11 @@ type Entry struct {
 
 var (
 	// cacheMu protects all cache state
-	cacheMu       sync.Mutex
-	cache         = make(map[string]*Entry)
-	negativeTTL   = time.Hour
-	debugCache    bool
-	debugLookup   bool
+	cacheMu     sync.Mutex
+	cache       = make(map[string]*Entry)
+	negativeTTL = time.Hour
+	debugCache  bool
+	debugLookup bool
 )
 
 // SetDebugCache enables or disables DNS cache debug logging.

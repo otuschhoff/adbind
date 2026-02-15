@@ -1,8 +1,9 @@
 package krb5
 
 import (
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"sync"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/jcmturner/gokrb5/v8/client"
 )
@@ -10,9 +11,9 @@ import (
 // memoryClientCache implements ClientCache using in-memory storage.
 // It maintains a single cached Kerberos client with thread-safe access.
 type memoryClientCache struct {
-	mu     sync.Mutex
+	mu      sync.Mutex
 	clients map[string]*client.Client
-	debug  bool
+	debug   bool
 }
 
 // NewMemoryClientCache creates a new in-memory Kerberos client cache.

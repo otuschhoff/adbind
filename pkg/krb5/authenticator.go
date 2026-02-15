@@ -128,7 +128,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 			logging.Infof("[KRB5] TGS-REP spn=%s (expires: %s)",
 				ticketSPN, a.ticketCache.FormatExpiry(expiry))
 		}
-		
+
 		logging.Infof("[GSSAPI] Successfully acquired service ticket for %s", spn)
 		// Successfully acquired one ticket, can proceed with bind
 		break
@@ -197,12 +197,12 @@ func (a *authenticator) serviceForAuth() *Service {
 		return a.service
 	}
 	return &Service{
-		cache:       a.cache,
-		config:      a.config,
-		ticketCache: a.ticketCache,
-		debugKrb5:   a.debugKrb5,
-		debugGSSAPI: a.debugGSSAPI,
-		debugSPN:    a.debugSPN,
+		cache:         a.cache,
+		config:        a.config,
+		ticketCache:   a.ticketCache,
+		debugKrb5:     a.debugKrb5,
+		debugGSSAPI:   a.debugGSSAPI,
+		debugSPN:      a.debugSPN,
 		loginInFlight: make(map[string]*loginFlight),
 	}
 }

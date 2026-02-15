@@ -23,14 +23,14 @@ type ServiceOptions struct {
 
 // Service provides a singleton Kerberos service with centralized caching.
 type Service struct {
-	mu          sync.Mutex
-	cache       ClientCache
-	config      ConfigBuilder
-	ticketCache TicketCache
-	debugKrb5   bool
-	debugGSSAPI bool
-	debugSPN    bool
-	loginMu     sync.Mutex
+	mu            sync.Mutex
+	cache         ClientCache
+	config        ConfigBuilder
+	ticketCache   TicketCache
+	debugKrb5     bool
+	debugGSSAPI   bool
+	debugSPN      bool
+	loginMu       sync.Mutex
 	loginInFlight map[string]*loginFlight
 }
 
@@ -48,9 +48,9 @@ var (
 func DefaultService() *Service {
 	serviceOnce.Do(func() {
 		defaultService = &Service{
-			cache:       NewMemoryClientCache(),
-			config:      NewConfigBuilder(),
-			ticketCache: NewTicketCache(),
+			cache:         NewMemoryClientCache(),
+			config:        NewConfigBuilder(),
+			ticketCache:   NewTicketCache(),
 			loginInFlight: make(map[string]*loginFlight),
 		}
 	})
