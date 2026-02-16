@@ -1,6 +1,7 @@
 package dns
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -155,6 +156,72 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 		fallback = make([]string, len(tm.osServers))
 		copy(fallback, tm.osServers)
 
+		if tm.debug {
+			logging.Debugf("[DNS-LOOKUP] Plan for %s: preferred=%v (domain), fallback=%v (OS)",
+				domain, preferred, fallback)
+		}
+		return
+	}
+	return
+}
+
+// LookupPlanWithReason returns (preferred, fallback) server lists for a domain, along with reason.
+// - If site is configured: preferred=site servers (reason: site-specific), fallback=domain servers
+// - Otherwise: preferred=domain servers (reason: domain DCs), fallback=OS servers
+// - If no match: fallback=OS servers (reason: OS servers only)
+func (tm *serverTierManager) LookupPlanWithReason(domain string) (preferred, fallback []string, reason *LookupPlanReason) {
+	tm.mu.RLock()
+	defer tm.mu.RUnlock()
+
+	reason = &LookupPlanReason{}
+	normalized := normalizeDomainKey(domain)
+	matchDomain := tm.bestMatchDomain(normalized)
+	if matchDomain == "" && tm.defaultDomain != "" {
+		matchDomain = tm.defaultDomain
+	}
+
+	reason.MatchedDomain = matchDomain
+
+	if matchDomain == "" {
+		fallback = make([]string, len(tm.osServers))
+		copy(fallback, tm.osServers)
+		reason.PreferredReason = "no domain match"
+		reason.FallbackReason = "OS servers only"
+		if tm.debug {
+			logging.Debugf("[DNS-LOOKUP] Plan for %s: fallback=%v (OS only)", domain, fallback)
+		}
+		return
+	}
+
+	if site, ok := tm.siteName[matchDomain]; ok {
+		siteKey := matchDomain + ":" + site
+		if siteServers, exists := tm.siteServers[siteKey]; exists && len(siteServers) > 0 {
+			preferred = make([]string, len(siteServers))
+			copy(preferred, siteServers)
+
+			if domainServers, exists := tm.domainServers[matchDomain]; exists && len(domainServers) > 0 {
+				fallback = make([]string, len(domainServers))
+				copy(fallback, domainServers)
+				reason.FallbackReason = "domain DCs"
+			}
+
+			reason.PreferredReason = fmt.Sprintf("site-specific (%s)", site)
+			if tm.debug && len(preferred) > 0 {
+				logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (site), fallback=%v (domain)",
+					domain, preferred, fallback)
+			}
+			return
+		}
+	}
+	if domainServers, ok := tm.domainServers[matchDomain]; ok && len(domainServers) > 0 {
+		preferred = make([]string, len(domainServers))
+		copy(preferred, domainServers)
+
+		fallback = make([]string, len(tm.osServers))
+		copy(fallback, tm.osServers)
+
+		reason.PreferredReason = "domain DCs"
+		reason.FallbackReason = "OS servers"
 		if tm.debug {
 			logging.Debugf("[DNS-LOOKUP] Plan for %s: preferred=%v (domain), fallback=%v (OS)",
 				domain, preferred, fallback)

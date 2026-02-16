@@ -147,12 +147,16 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 		}
 	}
 
-	// Get server tiers
-	preferred, fallback := r.tiers.LookupPlan(domain)
+	// Get server tiers with reason
+	preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
 
 	// Query preferred tier
 	if r.debug {
-		logging.Infof("[DNS-LOOKUP] SRV query: %s (preferred servers: %v)", service, preferred)
+		logging.Infof("[DNS-LOOKUP] SRV query: %s (domain=%s)", service, domain)
+		logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
+		if len(fallback) > 0 {
+			logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
+		}
 	}
 
 	cname, records, err := r.lookupSRVWithServers(ctx, service, preferred)
@@ -219,11 +223,15 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 		}
 	}
 
-	// Get server tiers
-	preferred, fallback := r.tiers.LookupPlan(domain)
+	// Get server tiers with reason
+	preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
 
 	if r.debug {
-		logging.Infof("[DNS-LOOKUP] A/AAAA query: %s (preferred servers: %v)", hostname, preferred)
+		logging.Infof("[DNS-LOOKUP] A/AAAA query: %s (domain=%s)", hostname, domain)
+		logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
+		if len(fallback) > 0 {
+			logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
+		}
 	}
 
 	addresses, err := r.lookupHostWithServers(ctx, hostname, preferred)
@@ -274,11 +282,15 @@ func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, err
 	// PTR queries use the same servers as regular queries
 	domain := ""
 
-	// Get server tiers
-	preferred, fallback := r.tiers.LookupPlan(domain)
+	// Get server tiers with reason
+	preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
 
 	if r.debug {
-		logging.Infof("[DNS-LOOKUP] PTR query: %s (preferred servers: %v)", ipAddr, preferred)
+		logging.Infof("[DNS-LOOKUP] PTR query: %s", ipAddr)
+		logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
+		if len(fallback) > 0 {
+			logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
+		}
 	}
 
 	names, err := r.lookupAddrWithServers(ctx, ipAddr, preferred)
