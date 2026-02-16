@@ -132,14 +132,14 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 }
 
 // UpdateSiteSRV updates the router with SRV results for the preferred site.
-func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV, resolve func(host string) ([]string, error)) {
+func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 	ordered := orderSRV(addrs)
 	for _, addr := range ordered {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
 			continue
 		}
-		ips, _ := resolve(host)
+		ips, _ := ResolveDCIPs(host)
 		r.upsertPreferred(host, ips)
 	}
 	r.SetPreferredSite(site)
