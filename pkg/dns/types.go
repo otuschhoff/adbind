@@ -43,6 +43,13 @@ type HostCache interface {
 	Clear()
 }
 
+// LookupPlanReason describes why a particular set of servers was selected
+type LookupPlanReason struct {
+	PreferredReason string // e.g., "site-specific", "domain DCs", "OS servers"
+	FallbackReason  string // e.g., "domain DCs", "OS servers", ""
+	MatchedDomain   string // The domain that was matched for the lookup
+}
+
 // ServerTierManager manages stratified DNS servers:
 // Tier 1: Site-specific DCs (for joined domain only)
 // Tier 2: All DCs in domain
@@ -73,6 +80,9 @@ type ServerTierManager interface {
 	// Preferred = site servers (if configured), otherwise domain servers
 	// Fallback = domain servers (if preferred is site), otherwise OS servers
 	LookupPlan(domain string) (preferred, fallback []string)
+
+	// LookupPlanWithReason returns (preferred, fallback) server lists along with the reason they were selected
+	LookupPlanWithReason(domain string) (preferred, fallback []string, reason *LookupPlanReason)
 
 	// SetDefaultLookupDomain configures a default domain when no match exists
 	SetDefaultLookupDomain(domain string)
