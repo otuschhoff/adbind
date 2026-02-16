@@ -11,28 +11,32 @@ import (
 )
 
 // SetDNSCacheDebug enables or disables DNS cache debug logging.
+// Kept in dcrouter for API consistency with other DNS config functions.
 func SetDNSCacheDebug(enabled bool) {
 	dns.SetDebugCache(enabled)
 }
 
 // SetDNSLookupsDebug enables or disables DNS lookup debug logging.
+// Kept in dcrouter for API consistency with other DNS config functions.
 func SetDNSLookupsDebug(enabled bool) {
 	dns.SetDebugLookup(enabled)
 }
 
 // SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.
-// If ttl is <= 0, it defaults to 1 hour.
+// Kept in dcrouter for API consistency with other DNS config functions.
 func SetDNSCacheNegativeTTL(ttl time.Duration) {
 	dns.SetNegativeTTL(ttl)
 }
 
 // SetDNSFallbackWait sets how long to wait before racing to all DC DNS servers.
-// If wait is <= 0, it defaults to 20ms.
+// Kept in dcrouter for API consistency with other DNS config functions.
 func SetDNSFallbackWait(wait time.Duration) {
 	dns.SetFallbackWait(wait)
 }
 
-// GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name.
+// GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name lookup.
+// This extends pkg/dns lookup plan by adding site-based routing.
+// KEPT IN DCROUTER: Adds site-aware DNS server selection via GetSiteDNSServers().
 func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string) {
 	lower := strings.ToLower(name)
 	domainServersMap := dns.GetAllDomainDNSServers()
@@ -62,6 +66,8 @@ func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string
 }
 
 // GetDNSLookupPlanForAddr returns preferred/fallback DNS servers for a reverse lookup.
+// This extends pkg/dns lookup plan by adding site-based routing.
+// KEPT IN DCROUTER: Adds site-aware DNS server selection via GetSiteDNSServers().
 func GetDNSLookupPlanForAddr() (preferred []string, fallback []string) {
 	domain := dns.GetPrimaryDNSDomain()
 	var domainServers []string
@@ -81,75 +87,8 @@ func GetDNSLookupPlanForAddr() (preferred []string, fallback []string) {
 	return dns.DefaultDNSServers(), nil
 }
 
-// GetDNSServersForName returns the best DNS server list for a name.
-func GetDNSServersForName(name string) []string {
-	lower := strings.ToLower(name)
-	domainServersMap := dns.GetAllDomainDNSServers()
-
-	bestMatch := ""
-	for domain := range domainServersMap {
-		if strings.HasSuffix(lower, domain) {
-			if len(domain) > len(bestMatch) {
-				bestMatch = domain
-			}
-		}
-	}
-	if bestMatch != "" {
-		servers := dns.GetDomainDNSServers(bestMatch)
-		if len(servers) > 0 {
-			return servers
-		}
-	}
-	return dns.DefaultDNSServers()
-}
-
-// GetDNSServersForAddr returns the best DNS server list for a reverse lookup.
-func GetDNSServersForAddr() []string {
-	domain := dns.GetPrimaryDNSDomain()
-	if domain != "" {
-		if servers := dns.GetDomainDNSServers(domain); len(servers) > 0 {
-			return servers
-		}
-	}
-	return dns.DefaultDNSServers()
-}
-
-// ResolveDCIPs resolves DC IPs using the current DNS servers.
-func ResolveDCIPs(host string) ([]string, error) {
-	if host == "" {
-		return nil, nil
-	}
-	return dns.LookupHostWithServers(host, dns.DefaultDNSServers())
-}
-
-// UpdateDomainDNSServersFromSRV discovers DNS servers from domain SRV records.
-func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
-	if dnsDomain == "" || len(addrs) == 0 {
-		return
-	}
-	defaultServers := dns.DefaultDNSServers()
-	seenHost := make(map[string]struct{})
-	servers := []string{}
-	for _, addr := range addrs {
-		host := strings.TrimSuffix(addr.Target, ".")
-		if host == "" {
-			continue
-		}
-		if _, ok := seenHost[host]; ok {
-			continue
-		}
-		seenHost[host] = struct{}{}
-		ips, err := dns.LookupHostWithServers(host, defaultServers)
-		if err != nil {
-			continue
-		}
-		servers = append(servers, ips...)
-	}
-	dns.SetDomainDNSServers(dnsDomain, servers)
-}
-
-// LookupHostCached performs a host lookup with DNS caching.
-// Caches A/AAAA record lookups with a default 24-hour TTL.
+// LookupHostCached performs a host lookup with DNS caching and site-based routing.
+// KEPT IN DCROUTER: Uses GetDNSLookupPlanForName() which adds site routing.
 func LookupHostCached(hostname string) ([]string, error) {
 	// Check cache first
 	cachedAddrs, negative := dns.GetAddresses(hostname)
@@ -160,7 +99,7 @@ func LookupHostCached(hostname string) ([]string, error) {
 		return cachedAddrs, nil
 	}
 
-	// Perform actual lookup
+	// Perform lookup with site-aware server selection
 	preferred, fallback := GetDNSLookupPlanForName(hostname)
 	addrs, err := dns.LookupHostWithFallback(hostname, preferred, fallback)
 	if err != nil || len(addrs) == 0 {
@@ -177,8 +116,8 @@ func LookupHostCached(hostname string) ([]string, error) {
 	return addrs, nil
 }
 
-// LookupAddrCached performs a reverse DNS lookup with caching.
-// Caches PTR record lookups with a default 24-hour TTL.
+// LookupAddrCached performs a reverse DNS lookup with caching and site-based routing.
+// KEPT IN DCROUTER: Uses GetDNSLookupPlanForAddr() which adds site routing.
 func LookupAddrCached(ipAddr string) ([]string, error) {
 	// Check cache first
 	cachedPTRs, negative := dns.GetPTR(ipAddr)
@@ -189,7 +128,7 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 		return cachedPTRs, nil
 	}
 
-	// Perform actual lookup
+	// Perform lookup with site-aware server selection
 	preferred, fallback := GetDNSLookupPlanForAddr()
 	names, err := dns.LookupAddrWithFallback(ipAddr, preferred, fallback)
 	if err != nil || len(names) == 0 {
@@ -206,9 +145,36 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 	return names, nil
 }
 
+// GetDNSServersForName returns the best DNS server list for a name.
+// INTERNAL: Used by site_state.go to get base DNS servers before site routing.
+func GetDNSServersForName(name string) []string {
+	return dns.GetDNSServersForName(name)
+}
+
+// GetDNSServersForAddr returns the best DNS server list for a reverse lookup.
+// INTERNAL: Used by site_state.go to get base DNS servers before site routing.
+func GetDNSServersForAddr() []string {
+	return dns.GetDNSServersForAddr()
+}
+
+// ResolveDCIPs resolves DC hostnames to IP addresses using DNS.
+// KEPT IN DCROUTER: Context-specific helper for DC operations.
+func ResolveDCIPs(host string) ([]string, error) {
+	if host == "" {
+		return nil, nil
+	}
+	return dns.LookupHostWithServers(host, dns.DefaultDNSServers())
+}
+
+// UpdateDomainDNSServersFromSRV discovers DNS servers from domain SRV records.
+// KEPT IN DCROUTER: Called from DiscoverDCWithResolver() which is domain routing specific.
+func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
+	dns.UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
+}
+
 // DiscoverDC attempts to discover a domain controller via DNS SRV records.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
-// Uses the singleton DNS resolver configured during application startup.
+// KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
 func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
 	resolver := dns.GetResolver()
 	return DiscoverDCWithResolver(dnsDomain, useTLS, resolver)
@@ -216,7 +182,7 @@ func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
 
 // DiscoverDCWithResolver attempts to discover a domain controller using the provided resolver.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
-// Results are cached with TTL support - cache is refreshed if half the TTL has passed.
+// KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
 func DiscoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver) (string, error) {
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
@@ -264,13 +230,14 @@ func DiscoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver
 
 // DiscoverKDC attempts to discover a Kerberos KDC via DNS SRV records.
 // It queries for _kerberos._tcp.dc._msdcs.DOMAIN SRV records and returns the first available KDC.
-// Uses the singleton DNS resolver configured during application startup.
+// KEPT IN DCROUTER: Domain-context specific KDC discovery for the target domain.
 func DiscoverKDC(dnsDomain string) (string, error) {
 	resolver := dns.GetResolver()
 	return DiscoverKDCWithResolver(dnsDomain, resolver)
 }
 
-// DiscoverKDCWithResolver performs KDC discovery using the refactored DNS resolver.
+// DiscoverKDCWithResolver performs KDC discovery using the provided DNS resolver.
+// KEPT IN DCROUTER: Domain-context specific KDC discovery for the target domain.
 func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
 	if resolver == nil {
 		// Fallback to legacy discovery
