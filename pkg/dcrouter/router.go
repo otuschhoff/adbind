@@ -9,15 +9,29 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
+// DCRole represents different roles/capabilities a domain controller can fulfill
+type DCRole uint32
+
+const (
+	DCRoleLDAP    DCRole = 1 << iota // LDAP directory service
+	DCRoleKRB                        // Kerberos KDC
+	DCRoleDNS                        // DNS server
+	DCRoleNTP                        // NTP server
+	DCRoleReadOnly                   // Read-only domain controller
+	DCRoleFSMO                       // Flexible Single Master Operation holder
+)
+
 // DC represents a domain controller endpoint.
 type DC struct {
-	FQDN string
-	IPs  []string
+	FQDN  string
+	IPs   []string
+	Roles DCRole
 }
 
 type dcEntry struct {
 	dc        DC
 	preferred bool
+	roles     DCRole // Track roles for this entry
 }
 
 // Router maintains domain controller state and preference ordering.
@@ -44,6 +58,28 @@ func (r *Router) SetDebug(enabled bool) {
 	if enabled {
 		logging.Infof("[DCROUTER] Debug logging enabled for router")
 	}
+}
+
+// markDCRole adds a role to a DC in the router.
+func (r *Router) markDCRole(host string, role DCRole) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := strings.ToLower(host)
+	entry, ok := r.entries[key]
+	if !ok {
+		entry = &dcEntry{dc: DC{FQDN: host, Roles: role}}
+		r.entries[key] = entry
+	} else {
+		entry.dc.Roles |= role
+	}
+	if r.debug {
+		logging.Debugf("[DCROUTER] Marked DC %s with role: 0x%x (all roles: 0x%x)", host, role, entry.dc.Roles)
+	}
+}
+
+// HasRole checks if a DC has a specific role.
+func (dc *DC) HasRole(role DCRole) bool {
+	return (dc.Roles & role) != 0
 }
 
 // SetPreferredSite records the local site name.
