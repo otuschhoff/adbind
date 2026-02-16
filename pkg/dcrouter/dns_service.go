@@ -292,7 +292,7 @@ func DiscoverDomain(dnsDomain string) error {
 	// Discover Kerberos KDCs
 	if _, err := DiscoverKDC(dnsDomain); err != nil {
 		logging.Warnf("[DCROUTER] Kerberos KDC discovery failed for %s: %v", dnsDomain, err)
-		// Continue anyway - LDAP discovery might have succeeded  
+		// Continue anyway - LDAP discovery might have succeeded
 	}
 
 	return nil
