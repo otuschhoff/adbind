@@ -324,11 +324,27 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 		return "", nil, fmt.Errorf("no servers configured")
 	}
 
-	// Race queries to all servers
-	resultCh := make(chan interface{}, len(servers))
+	// Race queries to all servers with timing and server tracking
+	type srvResult struct {
+		server  string
+		cname   string
+		records []*net.SRV
+		err     error
+		duration time.Duration
+	}
 
+	resultCh := make(chan srvResult, len(servers))
+	if r.debug {
+		logging.Infof("[DNS-LOOKUP] SRV query %s: sending to %d servers: %v", service, len(servers), servers)
+	}
+
+	startTime := time.Now()
 	for _, server := range servers {
 		go func(s string) {
+			queryStart := time.Now()
+			if r.debug {
+				logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (START)", service, s)
+			}
 			resolver := &net.Resolver{
 				PreferGo: true,
 				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -337,29 +353,51 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 				},
 			}
 			cname, records, err := resolver.LookupSRV(ctx, "", "", service)
-			if err == nil {
-				resultCh <- struct {
-					cname   string
-					records []*net.SRV
-				}{cname, records}
+			duration := time.Since(queryStart)
+			if err != nil {
+				if r.debug {
+					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (ERROR in %v): %v", service, s, duration, err)
+				}
+			} else {
+				if r.debug {
+					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (OK in %v): %d records", service, s, duration, len(records))
+				}
+			}
+			resultCh <- srvResult{
+				server:   s,
+				cname:    cname,
+				records:  records,
+				err:      err,
+				duration: duration,
 			}
 		}(server)
 	}
 
 	// Wait for first successful result or timeout
 	timeout := time.After(5 * time.Second)
+	var receivedResults []srvResult
 	for i := 0; i < len(servers); i++ {
 		select {
 		case result := <-resultCh:
-			if res, ok := result.(struct {
-				cname   string
-				records []*net.SRV
-			}); ok {
-				return res.cname, res.records, nil
+			receivedResults = append(receivedResults, result)
+			if result.err == nil && result.records != nil {
+				totalDuration := time.Since(startTime)
+				if r.debug {
+					logging.Infof("[DNS-LOOKUP] SRV query %s: WINNER %s:53 (%v response, %v total)", service, result.server, result.duration, totalDuration)
+				}
+				return result.cname, result.records, nil
 			}
 		case <-timeout:
 			if r.debug {
-				logging.Infof("[DNS-LOOKUP] SRV query timeout: %s", service)
+				var status []string
+				for _, res := range receivedResults {
+					if res.err != nil {
+						status = append(status, fmt.Sprintf("%s (err in %v)", res.server, res.duration))
+					} else {
+						status = append(status, fmt.Sprintf("%s (ok in %v)", res.server, res.duration))
+					}
+				}
+				logging.Infof("[DNS-LOOKUP] SRV query %s timeout: received %d/%d responses: %v", service, len(receivedResults), len(servers), status)
 			}
 			return "", nil, fmt.Errorf("SRV lookup timeout")
 		case <-ctx.Done():
@@ -367,6 +405,17 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 		}
 	}
 
+	if r.debug && len(receivedResults) > 0 {
+		var status []string
+		for _, res := range receivedResults {
+			if res.err != nil {
+				status = append(status, fmt.Sprintf("%s (err in %v)", res.server, res.duration))
+			} else {
+				status = append(status, fmt.Sprintf("%s (ok in %v)", res.server, res.duration))
+			}
+		}
+		logging.Infof("[DNS-LOOKUP] SRV query %s: all responses failed: %v", service, status)
+	}
 	return "", nil, fmt.Errorf("no servers responded")
 }
 
@@ -376,11 +425,26 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 		return nil, fmt.Errorf("no servers configured")
 	}
 
-	// Race queries to all servers
-	resultCh := make(chan interface{}, len(servers))
+	// Race queries to all servers with timing and server tracking
+	type hostResult struct {
+		server    string
+		addresses []string
+		err       error
+		duration  time.Duration
+	}
 
+	resultCh := make(chan hostResult, len(servers))
+	if r.debug {
+		logging.Infof("[DNS-LOOKUP] A/AAAA query %s: sending to %d servers: %v", hostname, len(servers), servers)
+	}
+
+	startTime := time.Now()
 	for _, server := range servers {
 		go func(s string) {
+			queryStart := time.Now()
+			if r.debug {
+				logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s:53 (START)", hostname, s)
+			}
 			resolver := &net.Resolver{
 				PreferGo: true,
 				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -389,23 +453,50 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 				},
 			}
 			addresses, err := resolver.LookupHost(ctx, hostname)
-			if err == nil {
-				resultCh <- addresses
+			duration := time.Since(queryStart)
+			if err != nil {
+				if r.debug {
+					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s:53 (ERROR in %v): %v", hostname, s, duration, err)
+				}
+			} else {
+				if r.debug {
+					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s:53 (OK in %v): %v", hostname, s, duration, addresses)
+				}
+			}
+			resultCh <- hostResult{
+				server:    s,
+				addresses: addresses,
+				err:       err,
+				duration:  duration,
 			}
 		}(server)
 	}
 
 	// Wait for first successful result or timeout
 	timeout := time.After(5 * time.Second)
+	var receivedResults []hostResult
 	for i := 0; i < len(servers); i++ {
 		select {
 		case result := <-resultCh:
-			if addrs, ok := result.([]string); ok {
-				return addrs, nil
+			receivedResults = append(receivedResults, result)
+			if result.err == nil && result.addresses != nil {
+				totalDuration := time.Since(startTime)
+				if r.debug {
+					logging.Infof("[DNS-LOOKUP] A/AAAA query %s: WINNER %s:53 (%v response, %v total)", hostname, result.server, result.duration, totalDuration)
+				}
+				return result.addresses, nil
 			}
 		case <-timeout:
 			if r.debug {
-				logging.Infof("[DNS-LOOKUP] A/AAAA query timeout: %s", hostname)
+				var status []string
+				for _, res := range receivedResults {
+					if res.err != nil {
+						status = append(status, fmt.Sprintf("%s (err in %v)", res.server, res.duration))
+					} else {
+						status = append(status, fmt.Sprintf("%s (ok in %v)", res.server, res.duration))
+					}
+				}
+				logging.Infof("[DNS-LOOKUP] A/AAAA query %s timeout: received %d/%d responses: %v", hostname, len(receivedResults), len(servers), status)
 			}
 			return nil, fmt.Errorf("host lookup timeout")
 		case <-ctx.Done():
@@ -413,6 +504,17 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 		}
 	}
 
+	if r.debug && len(receivedResults) > 0 {
+		var status []string
+		for _, res := range receivedResults {
+			if res.err != nil {
+				status = append(status, fmt.Sprintf("%s (err in %v)", res.server, res.duration))
+			} else {
+				status = append(status, fmt.Sprintf("%s (ok in %v)", res.server, res.duration))
+			}
+		}
+		logging.Infof("[DNS-LOOKUP] A/AAAA query %s: all responses failed: %v", hostname, status)
+	}
 	return nil, fmt.Errorf("no servers responded")
 }
 
@@ -422,11 +524,26 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 		return nil, fmt.Errorf("no servers configured")
 	}
 
-	// Race queries to all servers
-	resultCh := make(chan interface{}, len(servers))
+	// Race queries to all servers with timing and server tracking
+	type addrResult struct {
+		server   string
+		names    []string
+		err      error
+		duration time.Duration
+	}
 
+	resultCh := make(chan addrResult, len(servers))
+	if r.debug {
+		logging.Infof("[DNS-LOOKUP] PTR query %s: sending to %d servers: %v", ipAddr, len(servers), servers)
+	}
+
+	startTime := time.Now()
 	for _, server := range servers {
 		go func(s string) {
+			queryStart := time.Now()
+			if r.debug {
+				logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s:53 (START)", ipAddr, s)
+			}
 			resolver := &net.Resolver{
 				PreferGo: true,
 				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -435,23 +552,50 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 				},
 			}
 			names, err := resolver.LookupAddr(ctx, ipAddr)
-			if err == nil {
-				resultCh <- names
+			duration := time.Since(queryStart)
+			if err != nil {
+				if r.debug {
+					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s:53 (ERROR in %v): %v", ipAddr, s, duration, err)
+				}
+			} else {
+				if r.debug {
+					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s:53 (OK in %v): %v", ipAddr, s, duration, names)
+				}
+			}
+			resultCh <- addrResult{
+				server:   s,
+				names:    names,
+				err:      err,
+				duration: duration,
 			}
 		}(server)
 	}
 
 	// Wait for first successful result or timeout
 	timeout := time.After(5 * time.Second)
+	var receivedResults []addrResult
 	for i := 0; i < len(servers); i++ {
 		select {
 		case result := <-resultCh:
-			if names, ok := result.([]string); ok {
-				return names, nil
+			receivedResults = append(receivedResults, result)
+			if result.err == nil && result.names != nil {
+				totalDuration := time.Since(startTime)
+				if r.debug {
+					logging.Infof("[DNS-LOOKUP] PTR query %s: WINNER %s:53 (%v response, %v total)", ipAddr, result.server, result.duration, totalDuration)
+				}
+				return result.names, nil
 			}
 		case <-timeout:
 			if r.debug {
-				logging.Infof("[DNS-LOOKUP] PTR query timeout: %s", ipAddr)
+				var status []string
+				for _, res := range receivedResults {
+					if res.err != nil {
+						status = append(status, fmt.Sprintf("%s (err in %v)", res.server, res.duration))
+					} else {
+						status = append(status, fmt.Sprintf("%s (ok in %v)", res.server, res.duration))
+					}
+				}
+				logging.Infof("[DNS-LOOKUP] PTR query %s timeout: received %d/%d responses: %v", ipAddr, len(receivedResults), len(servers), status)
 			}
 			return nil, fmt.Errorf("PTR lookup timeout")
 		case <-ctx.Done():
@@ -459,6 +603,17 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 		}
 	}
 
+	if r.debug && len(receivedResults) > 0 {
+		var status []string
+		for _, res := range receivedResults {
+			if res.err != nil {
+				status = append(status, fmt.Sprintf("%s (err in %v)", res.server, res.duration))
+			} else {
+				status = append(status, fmt.Sprintf("%s (ok in %v)", res.server, res.duration))
+			}
+		}
+		logging.Infof("[DNS-LOOKUP] PTR query %s: all responses failed: %v", ipAddr, status)
+	}
 	return nil, fmt.Errorf("no servers responded")
 }
 
@@ -534,39 +689,55 @@ func LookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
 	defer cancel()
 	results := make(chan struct {
-		cname  string
-		addrs  []*net.SRV
-		err    error
-		server string
+		cname    string
+		addrs    []*net.SRV
+		err      error
+		server   string
+		duration time.Duration
 	}, len(servers))
 	if debugLookup {
-		logging.Infof("[DNS-LOOKUP] SRV query=%s servers=%s", service, strings.Join(servers, ", "))
+		logging.Infof("[DNS-LOOKUP] SRV query=%s: sending to %d servers: %s", service, len(servers), strings.Join(servers, ", "))
 	}
+	queryStart := time.Now()
 	for _, server := range servers {
 		server := server
 		go func() {
+			serverQueryStart := time.Now()
+			if debugLookup {
+				logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (START)", service, server)
+			}
 			resolver := resolverForServer(server)
 			cname, addrs, err := resolver.LookupSRV(ctx, "", "", service)
+			duration := time.Since(serverQueryStart)
+			if err != nil {
+				if debugLookup {
+					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (ERROR in %v): %v", service, server, duration, err)
+				}
+			} else {
+				if debugLookup {
+					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (OK in %v): %d records", service, server, duration, len(addrs))
+				}
+			}
 			results <- struct {
-				cname  string
-				addrs  []*net.SRV
-				err    error
-				server string
-			}{cname: cname, addrs: addrs, err: err, server: server}
+				cname    string
+				addrs    []*net.SRV
+				err      error
+				server   string
+				duration time.Duration
+			}{cname: cname, addrs: addrs, err: err, server: server, duration: duration}
 		}()
 	}
 	var lastErr error
+	var receivedResults int
 	for i := 0; i < len(servers); i++ {
 		select {
 		case res := <-results:
-			if debugLookup {
-				if res.err != nil {
-					logging.Infof("[DNS-LOOKUP] SRV response server=%s error=%v", res.server, res.err)
-				} else {
-					logging.Infof("[DNS-LOOKUP] SRV response server=%s records=%d", res.server, len(res.addrs))
-				}
-			}
+			receivedResults++
 			if res.err == nil && len(res.addrs) > 0 {
+				totalDuration := time.Since(queryStart)
+				if debugLookup {
+					logging.Infof("[DNS-LOOKUP] SRV query %s: WINNER %s:53 (%v response, %v total)", service, res.server, res.duration, totalDuration)
+				}
 				return res.cname, res.addrs, nil
 			}
 			if res.err != nil {
@@ -574,10 +745,13 @@ func LookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 			}
 		case <-ctx.Done():
 			if debugLookup {
-				logging.Infof("[DNS-LOOKUP] SRV query=%s timeout=%v", service, ctx.Err())
+				logging.Infof("[DNS-LOOKUP] SRV query=%s timeout: received %d/%d responses", service, receivedResults, len(servers))
 			}
 			return "", nil, ctx.Err()
 		}
+	}
+	if debugLookup {
+		logging.Infof("[DNS-LOOKUP] SRV query=%s: all %d responses failed or empty", service, len(servers))
 	}
 	if lastErr == nil {
 		lastErr = fmt.Errorf("DNS SRV lookup failed for %s", service)
