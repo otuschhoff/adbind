@@ -45,6 +45,7 @@ func NewResolverWithOptions(opts ResolverOptions) Resolver {
 
 	// Create server tier manager
 	tierManager := NewServerTierManager(opts.FallbackWait)
+	tierManager.SetDebug(opts.DebugManager)
 
 	// Load OS DNS servers
 	osServers := loadOSDNSServersFromResolvConf()

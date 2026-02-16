@@ -839,10 +839,10 @@ func TestResolverOptions_Default(t *testing.T) {
 // TestResolverOptions_WithDebug tests resolver with debug options enabled.
 func TestResolverOptions_WithDebug(t *testing.T) {
 	opts := ResolverOptions{
-		NegativeTTL:  1 * time.Hour,
-		FallbackWait: 20 * time.Millisecond,
-		DebugCache:   true,
-		DebugLookups: true,
+		NegativeTTL:   1 * time.Hour,
+		FallbackWait:  20 * time.Millisecond,
+		DebugCache:    true,
+		DebugLookups:  true,
 		PrimaryDomain: "example.com",
 	}
 
@@ -876,7 +876,7 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 	// === STAGE 1: Bootstrap Phase ===
 	// At startup, we use OS DNS servers to discover DCs
 	preferred, fallback := tm.LookupPlan(joinedDomain)
-	
+
 	// Before domain discovery, should use OS servers
 	if len(preferred) != 0 {
 		t.Fatalf("Stage 1: expected 0 preferred servers (none configured), got %d", len(preferred))
