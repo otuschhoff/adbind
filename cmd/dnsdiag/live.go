@@ -165,7 +165,7 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 		if trustedDomain != "" {
 			fmt.Println("\n📡 Live DNS Query (Stage 2 - Trusted Domain LDAP):")
 			srvQuery := fmt.Sprintf("_ldap._tcp.dc._msdcs.%s", trustedDomain)
-			performLiveDNSQuery(srvQuery, osServers)
+			performLiveDNSQuery(srvQuery, allDCs)
 		}
 	}()
 
