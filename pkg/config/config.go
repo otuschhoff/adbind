@@ -8,7 +8,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"gopkg.in/yaml.v3"
 )
 
@@ -245,8 +245,8 @@ func getDomainFromReverseDNS() string {
 		return ""
 	}
 
-	// Perform reverse DNS lookup (with caching)
-	names, err := ldapclient.LookupAddrCached(primaryIP.String())
+	// Perform reverse DNS lookup using DNS service
+	names, err := dns.LookupAddrCached(primaryIP.String())
 	if err != nil || len(names) == 0 {
 		return ""
 	}
