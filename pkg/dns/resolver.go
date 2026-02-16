@@ -1,9 +1,11 @@
 package dns
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"time"
 
@@ -30,6 +32,63 @@ func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg 
 		debug:     cfg.DebugLookups,
 		negTTL:    cfg.NegativeTTL,
 	}
+}
+
+// NewResolverWithOptions creates a fully initialized DNS resolver with default components.
+// This is a convenience factory that creates all necessary components (cache, caches, tier manager)
+// and returns a ready-to-use Resolver interface.
+func NewResolverWithOptions(opts ResolverOptions) Resolver {
+	// Create caches
+	srvCache := NewMemoryCache(opts.NegativeTTL)
+	hostCache := NewMemoryHostCache(opts.NegativeTTL)
+
+	// Create server tier manager
+	tierManager := NewServerTierManager(opts.FallbackWait)
+
+	// Load OS DNS servers
+	osServers := loadOSDNSServersFromResolvConf()
+	tierManager.SetOSServers(osServers)
+
+	// Create config for resolver
+	cfg := &Config{
+		NegativeTTL:    opts.NegativeTTL,
+		FallbackWaitMs: int(opts.FallbackWait.Milliseconds()),
+		DebugCache:     opts.DebugCache,
+		DebugLookups:   opts.DebugLookups,
+		PrimaryDomain:  opts.PrimaryDomain,
+	}
+
+	return NewResolver(srvCache, hostCache, tierManager, cfg)
+}
+
+// loadOSDNSServersFromResolvConf reads OS resolver configuration from /etc/resolv.conf.
+// This is duplicated from dcrouter to avoid circular dependency.
+func loadOSDNSServersFromResolvConf() []string {
+	file, err := os.Open("/etc/resolv.conf")
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+
+	servers := []string{}
+	seen := make(map[string]struct{})
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "nameserver" {
+			addr := fields[1]
+			if _, ok := seen[addr]; ok {
+				continue
+			}
+			seen[addr] = struct{}{}
+			servers = append(servers, addr)
+		}
+	}
+	return servers
 }
 
 // LookupSRV queries SRV records with fallback timing.

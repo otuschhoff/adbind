@@ -352,8 +352,14 @@ type SiteSubnet = sitedetect.SiteSubnet
 // If Server is empty, attempts DNS SRV lookup for domain controllers.
 // Supports both simple bind (BindDN/BindPassword) and GSSAPI (Kerberos).
 func NewADClient(config Config) (*ADClient, error) {
-	// Initialize DNS resolver from refactored pkg/dns
-	dnsResolver := initializeDNSResolver(config)
+	// Initialize DNS resolver with configuration
+	dnsResolver := dns.NewResolverWithOptions(dns.ResolverOptions{
+		NegativeTTL:   config.NegativeDNSCacheTTL,
+		FallbackWait:  config.DNSFallbackWait,
+		DebugCache:    config.DebugDNSCache,
+		DebugLookups:  config.DebugDNSLookups,
+		PrimaryDomain: config.DNSDomain,
+	})
 
 	// Initialize Kerberos authenticator from refactored pkg/krb5
 	kerberosAuth := initializeKerberosAuthenticator(config)
@@ -1008,31 +1014,6 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	}
 
 	return fmt.Errorf("GSSAPI bind failed: unknown error")
-}
-
-// initializeDNSResolver creates a new DNS resolver using the refactored pkg/dns package.
-// This replaces the legacy global DNS functions with a proper interface-based resolver.
-func initializeDNSResolver(config Config) dns.Resolver {
-	// Create DNS cache
-	srvCache := dns.NewMemoryCache(config.NegativeDNSCacheTTL)
-	hostCache := dns.NewMemoryHostCache(config.NegativeDNSCacheTTL)
-
-	// Create server tier manager
-	tierManager := dns.NewServerTierManager(config.DNSFallbackWait)
-	osServers := dcrouter.LoadOSDNSServers()
-	tierManager.SetOSServers(osServers)
-
-	// Create resolver
-	dnsConfig := &dns.Config{
-		NegativeTTL:    config.NegativeDNSCacheTTL,
-		FallbackWaitMs: int(config.DNSFallbackWait.Milliseconds()),
-		DebugCache:     config.DebugDNSCache,
-		DebugLookups:   config.DebugDNSLookups,
-		PrimaryDomain:  config.DNSDomain,
-	}
-
-	resolver := dns.NewResolver(srvCache, hostCache, tierManager, dnsConfig)
-	return resolver
 }
 
 // initializeKerberosAuthenticator creates a new Kerberos authenticator using the refactored pkg/krb5 package.

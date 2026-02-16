@@ -106,6 +106,24 @@ type Config struct {
 	PrimaryDomain string
 }
 
+// ResolverOptions configures a new DNS resolver instance.
+type ResolverOptions struct {
+	// NegativeTTL is the time to cache failed lookups (default: 1 hour)
+	NegativeTTL time.Duration
+
+	// FallbackWait is the delay before querying fallback servers (default: 20ms)
+	FallbackWait time.Duration
+
+	// DebugCache enables debug logging for cache hits/misses (default: false)
+	DebugCache bool
+
+	// DebugLookups enables detailed per-server query logging (default: false)
+	DebugLookups bool
+
+	// PrimaryDomain is the domain to use for queries without explicit domain (optional)
+	PrimaryDomain string
+}
+
 // cacheEntry represents a single DNS cache entry.
 type cacheEntry struct {
 	records  []*net.SRV
