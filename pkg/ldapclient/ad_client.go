@@ -11,8 +11,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
-
 	"github.com/go-ldap/ldap/v3"
 	"github.com/jcmturner/gokrb5/v8/client"
 	krbconfig "github.com/jcmturner/gokrb5/v8/config"
@@ -26,6 +24,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sidlookup"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
@@ -404,6 +403,13 @@ func NewADClient(config Config) (*ADClient, error) {
 		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),
 		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, config.UseTLS),
 	}
+
+	// Initialize the DC router for this domain (ensures immediate setup for DC tracking)
+	if config.DNSDomain != "" {
+		// GetDomainRouter creates a new router if needed, ensuring DC tracking is ready
+		_ = dcrouter.GetDomainRouter(config.DNSDomain)
+	}
+
 	return client, nil
 }
 
