@@ -356,6 +356,10 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		return
 	}
 
+	if r.debug {
+		logging.Debugf("[DCROUTER] Starting DNS capability test for %s (IPs: %v)", dc.FQDN, dc.IPs)
+	}
+
 	// Use first available IP for testing
 	dcIP := dc.IPs[0]
 
@@ -427,6 +431,9 @@ func (r *Router) upsert(host string, ips []string) {
 			}
 		}
 		entry.dc.IPs = addrs
+	}
+	if isNewDC && r.debug {
+		logging.Debugf("[DCROUTER] Added new DC: %s (IPs: %v)", host, entry.dc.IPs)
 	}
 	// Make a copy of the DC for testing and callbacks outside the lock
 	dcCopy := entry.dc
