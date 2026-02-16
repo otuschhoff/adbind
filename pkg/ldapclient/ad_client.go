@@ -318,13 +318,17 @@ func NewADClient(config Config) (*ADClient, error) {
 		if config.DNSDomain == "" {
 			return nil, fmt.Errorf("either server or dns_domain must be specified")
 		}
-		// Use new DNS resolver for DC discovery
-		discoveredServer, err := dcrouter.GetDC(config.DNSDomain)
-		if err != nil {
-			return nil, fmt.Errorf("failed to discover domain controller: %v", err)
+		// Get router for the domain and retrieve a DC
+		router := dcrouter.GetDomainRouter(config.DNSDomain)
+		dc, ok := router.GetDC()
+		if !ok {
+			// No DC available in router, fall back to domain name
+			server = fmt.Sprintf("ldap://%s:389", config.DNSDomain)
+			logging.Debugf("No DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
+		} else {
+			server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
+			logging.Infof("Auto-discovered domain controller: %s", server)
 		}
-		server = discoveredServer
-		logging.Infof("Auto-discovered domain controller: %s", server)
 	}
 
 	// Ensure server URL has a scheme. Prefer ldap:// for GSSAPI.
@@ -697,13 +701,20 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 		return "", fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	server, err := dcrouter.GetDC(dnsDomain)
-	if err != nil {
-		return "", fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
+	router := dcrouter.GetDomainRouter(dnsDomain)
+	dc, ok := router.GetDC()
+	var server string
+	if !ok {
+		// No DC available in router, fall back to domain name
+		server = fmt.Sprintf("ldap://%s:389", dnsDomain)
+		logging.Debugf("No DC in router for %s, using domain fallback: %s", dnsDomain, server)
+	} else {
+		server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
 	}
 	serverHost := ldaputil.ExtractHostFromURL(server)
 
 	var conn *ldap.Conn
+	var err error
 	if c.debugLDAP {
 		conn, err = dialLDAPWithCapture(server, c.useTLS)
 	} else if c.useTLS {
@@ -738,13 +749,20 @@ func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 		return nil, fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	server, err := dcrouter.GetDC(dnsDomain)
-	if err != nil {
-		return nil, fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
+	router := dcrouter.GetDomainRouter(dnsDomain)
+	dc, ok := router.GetDC()
+	var server string
+	if !ok {
+		// No DC available in router, fall back to domain name
+		server = fmt.Sprintf("ldap://%s:389", dnsDomain)
+		logging.Debugf("No DC in router for %s, using domain fallback: %s", dnsDomain, server)
+	} else {
+		server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
 	}
 	serverHost := ldaputil.ExtractHostFromURL(server)
 
 	var conn *ldap.Conn
+	var err error
 	if c.debugLDAP {
 		conn, err = dialLDAPWithCapture(server, c.useTLS)
 	} else if c.useTLS {
