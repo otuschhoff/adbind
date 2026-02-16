@@ -2,10 +2,11 @@ package dns
 
 import (
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"net"
 	"sync"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // memoryCache implements Cache interface with in-memory storage.

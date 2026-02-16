@@ -3,10 +3,11 @@ package dns
 import (
 	"context"
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"net"
 	"strings"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // resolver implements Resolver interface with fallback timing and caching.
