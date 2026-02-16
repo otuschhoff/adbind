@@ -8,10 +8,10 @@ import (
 )
 
 var (
-	dnsServerMu       sync.RWMutex
-	defaultDNSServers []string
-	domainDNSServers  = make(map[string][]string)
-	primaryDNSDomain  string
+	dnsServerMu         sync.RWMutex
+	defaultDNSServers   []string
+	domainDNSServers    = make(map[string][]string)
+	primaryDNSDomain    string
 	defaultLookupDomain string
 )
 
