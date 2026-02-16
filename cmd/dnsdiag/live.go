@@ -157,6 +157,13 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 		preferred, fallback := tm.LookupPlan(joinedDomain)
 		printLookupPlan("Domain DCs", preferred, fallback)
 		validateStage2(preferred, fallback, allDCs)
+
+		// Live DNS query for trusted domain (if specified)
+		if trustedDomain != "" {
+			fmt.Println("\n📡 Live DNS Query (Stage 2 - Trusted Domain LDAP):")
+			srvQuery := fmt.Sprintf("_ldap._tcp.dc._msdcs.%s", trustedDomain)
+			performLiveDNSQuery(srvQuery, osServers)
+		}
 	}()
 
 	// === STAGE 3: Site Preference (scheduled) ===
@@ -176,14 +183,25 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 			preferred, fallback := tm.LookupPlan(joinedDomain)
 			printLookupPlan("Site Preferred DCs", preferred, fallback)
 			validateStage3(preferred, fallback, prefDCs, allDCs)
+
+			// Live DNS query for joined domain Kerberos
+			fmt.Println("\n📡 Live DNS Query (Stage 3 - Joined Domain Kerberos):")
+			srvQuery := fmt.Sprintf("_kerberos._tcp.dc._msdcs.%s", joinedDomain)
+			performLiveDNSQuery(srvQuery, prefDCs)
 		}()
 	}
 
 	// === STAGE 4 & 5: Trusted Domain (scheduled) ===
 	if trustedDomain != "" {
 		// Stage 4: Before trusted domain discovery
+		// Must run after Stage 3 completes (if Stage 3 exists)
+		stage4Delay := trustDomDuration
+		if len(prefDCs) > 0 && prefDCDuration+100*time.Millisecond > stage4Delay {
+			stage4Delay = prefDCDuration + 100*time.Millisecond
+		}
+
 		go func() {
-			time.Sleep(trustDomDuration)
+			time.Sleep(stage4Delay)
 			fmt.Println("\n" + strings.Repeat("=", 70))
 			fmt.Println("Stage 4: Trusted Domain Lookup (before discovery)")
 			fmt.Println(strings.Repeat("=", 70))
@@ -195,10 +213,11 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 		// Stage 5: After trusted domain discovery (must wait longer for all other stages)
 		go func() {
 			// Wait for stages 2, 3, and 4 to complete before running stage 5
-			finalDelay := prefDCDuration + 100*time.Millisecond
-			if trustDomDuration > finalDelay {
-				finalDelay = trustDomDuration + 100*time.Millisecond
+			stage4Delay := trustDomDuration
+			if len(prefDCs) > 0 && prefDCDuration+100*time.Millisecond > stage4Delay {
+				stage4Delay = prefDCDuration + 100*time.Millisecond
 			}
+			finalDelay := stage4Delay + 100*time.Millisecond  // 100ms after Stage 4 completes
 			time.Sleep(finalDelay)
 			fmt.Println("\n" + strings.Repeat("=", 70))
 			fmt.Println("Stage 5: Trusted Domain Discovery")
@@ -226,13 +245,13 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 	// Wait for all goroutines to complete
 	maxWait := prefDCDuration
 	if trustedDomain != "" {
-		// Stage 5 waits for max(prefDCDuration, trustDomDuration) + 100ms for Stage 4 to complete
-		// Then it runs and does DNS query, so add extra time
-		stage5Delay := prefDCDuration
-		if trustDomDuration > prefDCDuration {
-			stage5Delay = trustDomDuration
+		// Calculate Stage 4 delay
+		stage4Delay := trustDomDuration
+		if len(prefDCs) > 0 && prefDCDuration+100*time.Millisecond > stage4Delay {
+			stage4Delay = prefDCDuration + 100*time.Millisecond
 		}
-		maxWait = stage5Delay + 500*time.Millisecond // 500ms buffer for Stage 5 execution
+		// Stage 5 waits for Stage 4 + 100ms buffer + execution time
+		maxWait = stage4Delay + 600*time.Millisecond
 	}
 	time.Sleep(maxWait)
 
