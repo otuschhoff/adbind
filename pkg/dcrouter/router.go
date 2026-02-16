@@ -13,12 +13,12 @@ import (
 type DCRole uint32
 
 const (
-	DCRoleLDAP    DCRole = 1 << iota // LDAP directory service
-	DCRoleKRB                        // Kerberos KDC
-	DCRoleDNS                        // DNS server
-	DCRoleNTP                        // NTP server
-	DCRoleReadOnly                   // Read-only domain controller
-	DCRoleFSMO                       // Flexible Single Master Operation holder
+	DCRoleLDAP     DCRole = 1 << iota // LDAP directory service
+	DCRoleKRB                         // Kerberos KDC
+	DCRoleDNS                         // DNS server
+	DCRoleNTP                         // NTP server
+	DCRoleReadOnly                    // Read-only domain controller
+	DCRoleFSMO                        // Flexible Single Master Operation holder
 )
 
 // DC represents a domain controller endpoint.
