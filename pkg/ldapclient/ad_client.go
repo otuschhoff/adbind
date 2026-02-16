@@ -52,15 +52,6 @@ func SetPrimaryDNSDomain(domain string) {
 
 // SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.
 // If ttl is <= 0, it defaults to 1 hour.
-func SetDNSCacheNegativeTTL(ttl time.Duration) {
-	dcrouter.SetDNSCacheNegativeTTL(ttl)
-}
-
-// SetDNSFallbackWait sets how long to wait before racing to all DC DNS servers.
-// If wait is <= 0, it defaults to 20ms.
-func SetDNSFallbackWait(wait time.Duration) {
-	dcrouter.SetDNSFallbackWait(wait)
-}
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
 func SetDomainSitePreference(domain string, site string) {
@@ -612,7 +603,8 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 		return "", fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	server, err := dcrouter.DiscoverDC(dnsDomain, c.useTLS)
+	dnsResolver := dns.GetResolver()
+	server, err := dcrouter.DiscoverDCWithResolver(dnsDomain, c.useTLS, dnsResolver)
 	if err != nil {
 		return "", fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
 	}
@@ -653,7 +645,8 @@ func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 		return nil, fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	server, err := dcrouter.DiscoverDC(dnsDomain, c.useTLS)
+	dnsResolver := dns.GetResolver()
+	server, err := dcrouter.DiscoverDCWithResolver(dnsDomain, c.useTLS, dnsResolver)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
 	}
@@ -862,7 +855,8 @@ func formatTrustType(trustType int, forest bool, localDomain string) string {
 func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", cfg.DNSDomain)
 	// Discover KDC via DNS SRV, but prefer the LDAP server host when explicit
-	kdcAddr, err := dcrouter.DiscoverKDC(cfg.DNSDomain)
+	dnsResolver := dns.GetResolver()
+	kdcAddr, err := dcrouter.DiscoverKDCWithResolver(cfg.DNSDomain, dnsResolver)
 	if err != nil {
 		return fmt.Errorf("failed to discover KDC: %v", err)
 	}

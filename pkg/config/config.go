@@ -7,7 +7,6 @@ import (
 	"net"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"gopkg.in/yaml.v3"
@@ -103,8 +102,6 @@ func LoadConfig(path string) (*Config, error) {
 	if config.DNSCache.DNSFallbackWaitMS <= 0 {
 		config.DNSCache.DNSFallbackWaitMS = 20
 	}
-	ldapclient.SetDNSCacheNegativeTTL(time.Duration(config.DNSCache.NegativeTTLMins) * time.Minute)
-	ldapclient.SetDNSFallbackWait(time.Duration(config.DNSCache.DNSFallbackWaitMS) * time.Millisecond)
 
 	// Auto-detect DNS domain if not specified
 	if config.Domain.DNSDomain == "" {

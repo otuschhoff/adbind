@@ -294,17 +294,25 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 
 // DiscoverDC attempts to discover a domain controller via DNS SRV records.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
-// Results are cached with TTL support - cache is refreshed if half the TTL has passed.
+// Uses the singleton DNS resolver configured during application startup.
 func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
+	resolver := dns.GetResolver()
+	return DiscoverDCWithResolver(dnsDomain, useTLS, resolver)
+}
+
+// DiscoverDCWithResolver attempts to discover a domain controller using the provided resolver.
+// It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
+// Results are cached with TTL support - cache is refreshed if half the TTL has passed.
+func DiscoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver) (string, error) {
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 
-	// Check cache first
-	cachedRecords, negative := dns.GetSRV("SRV", service)
-	var addrs []*net.SRV
-	var err error
-
-	if negative {
+	// Query using the provided resolver (which handles caching internally)
+	_, addrs, err := resolver.LookupSRV(ctx, service)
+	if err != nil || len(addrs) == 0 {
+		// Fallback: try to connect directly to domain name
 		port := "389"
 		if useTLS {
 			port = "636"
@@ -312,24 +320,8 @@ func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
 		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
 	}
 
-	if cachedRecords != nil {
-		addrs = cachedRecords
-	} else {
-		preferred, fallback := GetDNSLookupPlanForName(service)
-		_, addrs, err = dns.LookupSRVWithFallback(service, preferred, fallback)
-		if err != nil || len(addrs) == 0 {
-			// Fallback: try to connect directly to domain name
-			dns.SetNegative("SRV", service)
-			port := "389"
-			if useTLS {
-				port = "636"
-			}
-			return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
-		}
-		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
-		dns.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
-		UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
-	}
+	// Update domain servers and router from SRV records
+	UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
 
 	router := GetDomainRouter(dnsDomain)
 	router.UpdateDomainSRV(addrs, ResolveDCIPs)
@@ -358,81 +350,10 @@ func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
 
 // DiscoverKDC attempts to discover a Kerberos KDC via DNS SRV records.
 // It queries for _kerberos._tcp.dc._msdcs.DOMAIN SRV records and returns the first available KDC.
-// Results are cached with TTL support - cache is refreshed if half the TTL has passed.
+// Uses the singleton DNS resolver configured during application startup.
 func DiscoverKDC(dnsDomain string) (string, error) {
-	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
-
-	// Check cache first
-	cachedRecords, negative := dns.GetSRV("SRV", service)
-	var addrs []*net.SRV
-	var err error
-
-	if negative {
-		return "", fmt.Errorf("DNS SRV lookup failed for %s: cached negative response", service)
-	}
-
-	if cachedRecords != nil {
-		addrs = cachedRecords
-	} else {
-		preferred, fallback := GetDNSLookupPlanForName(service)
-		_, addrs, err = dns.LookupSRVWithFallback(service, preferred, fallback)
-		if err != nil || len(addrs) == 0 {
-			dns.SetNegative("SRV", service)
-			return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
-		}
-		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
-		dns.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
-		UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
-	}
-
-	router := GetDomainRouter(dnsDomain)
-	router.UpdateDomainSRV(addrs, ResolveDCIPs)
-	UpdateRouterSite(dnsDomain, router)
-
-	selected, ok := router.GetPreferredDC()
-	if !ok {
-		selected, ok = router.GetDC()
-	}
-	if !ok || selected.FQDN == "" {
-		return "", fmt.Errorf("no KDC candidates available for %s", dnsDomain)
-	}
-
-	return fmt.Sprintf("%s:%d", selected.FQDN, 88), nil
-}
-
-// DiscoverDCWithResolver performs DC discovery using the refactored DNS resolver.
-// This is a bridge function that adapts the new interface to the legacy function signature.
-func DiscoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver) (string, error) {
-	if resolver == nil {
-		// Fallback to legacy discovery
-		return DiscoverDC(dnsDomain, useTLS)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	// Determine service name based on TLS preference
-	service := "_ldap._tcp." + dnsDomain
-	if useTLS {
-		service = "_ldaps._tcp." + dnsDomain
-	}
-
-	// Perform SRV lookup
-	_, addrs, err := resolver.LookupSRV(ctx, service)
-	if err != nil {
-		// Fallback to legacy discovery on error
-		return DiscoverDC(dnsDomain, useTLS)
-	}
-
-	if len(addrs) == 0 {
-		return "", fmt.Errorf("no SRV records found for %s", service)
-	}
-
-	// Use the first DC
-	dc := addrs[0].Target
-	dc = strings.TrimSuffix(dc, ".")
-
-	return dc, nil
+	resolver := dns.GetResolver()
+	return DiscoverKDCWithResolver(dnsDomain, resolver)
 }
 
 // DiscoverKDCWithResolver performs KDC discovery using the refactored DNS resolver.
