@@ -319,7 +319,7 @@ func NewADClient(config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("either server or dns_domain must be specified")
 		}
 		// Use new DNS resolver for DC discovery
-		discoveredServer, err := dcrouter.DiscoverDCWithResolver(config.DNSDomain, dnsResolver)
+		discoveredServer, err := dcrouter.GetDC(config.DNSDomain)
 		if err != nil {
 			return nil, fmt.Errorf("failed to discover domain controller: %v", err)
 		}
@@ -697,8 +697,7 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 		return "", fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	dnsResolver := dns.GetResolver()
-	server, err := dcrouter.DiscoverDCWithResolver(dnsDomain, dnsResolver)
+	server, err := dcrouter.GetDC(dnsDomain)
 	if err != nil {
 		return "", fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
 	}
@@ -739,8 +738,7 @@ func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 		return nil, fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	dnsResolver := dns.GetResolver()
-	server, err := dcrouter.DiscoverDCWithResolver(dnsDomain, dnsResolver)
+	server, err := dcrouter.GetDC(dnsDomain)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
 	}
