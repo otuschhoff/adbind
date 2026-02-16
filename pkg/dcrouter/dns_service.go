@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -149,22 +150,35 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 // DiscoverDomain discovers both LDAP DCs and Kerberos KDCs for a domain.
 // This combines DiscoverDC (for LDAP) and DiscoverKDC (for Kerberos) to build
 // a complete picture of domain infrastructure capabilities.
+// Both discoveries run in parallel to optimize performance.
 func DiscoverDomain(dnsDomain string) error {
 	if dnsDomain == "" {
 		return fmt.Errorf("domain name required for discovery")
 	}
 
-	// Discover LDAP DCs
-	if _, err := DiscoverDC(dnsDomain); err != nil {
-		logging.Warnf("[DCROUTER] LDAP DC discovery failed for %s: %v", dnsDomain, err)
-		// Continue anyway - KDC discovery might still succeed
-	}
+	var wg sync.WaitGroup
 
-	// Discover Kerberos KDCs
-	if _, err := DiscoverKDC(dnsDomain); err != nil {
-		logging.Warnf("[DCROUTER] Kerberos KDC discovery failed for %s: %v", dnsDomain, err)
-		// Continue anyway - LDAP discovery might have succeeded
-	}
+	// Discover LDAP DCs in parallel
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if _, err := DiscoverDC(dnsDomain); err != nil {
+			logging.Warnf("[DCROUTER] LDAP DC discovery failed for %s: %v", dnsDomain, err)
+		}
+	}()
 
+	// Discover Kerberos KDCs in parallel
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		if _, err := DiscoverKDC(dnsDomain); err != nil {
+			logging.Warnf("[DCROUTER] Kerberos KDC discovery failed for %s: %v", dnsDomain, err)
+		}
+	}()
+
+	// Wait for both discoveries to complete
+	wg.Wait()
+
+	// Return success even if one fails - continue if at least one succeeds
 	return nil
 }
