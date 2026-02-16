@@ -114,6 +114,13 @@ func main() {
 				dcrouter.SetDCRouterDebug(true)
 			}
 
+			// Initialize DC discovery for the primary/joined domain
+			if ldapConfig.DNSDomain != "" {
+				if _, err := dcrouter.DiscoverDC(ldapConfig.DNSDomain); err != nil {
+					logger.Warnf("Initial DC discovery failed for %s: %v", ldapConfig.DNSDomain, err)
+				}
+			}
+
 			deferredHandler := server.NewDeferredHandler()
 			var srv *server.Server
 			if usingSystemd {

@@ -8,8 +8,8 @@ import (
 )
 
 var (
-	routerMu sync.RWMutex
-	routers  = make(map[string]*Router)
+	routerMu     sync.RWMutex
+	routers      = make(map[string]*Router)
 	debugEnabled bool
 )
 
@@ -43,12 +43,12 @@ func SetDCRouterDebug(enabled bool) {
 	debugEnabled = enabled
 	routes := routers
 	routerMu.Unlock()
-	
+
 	// Enable debug on any existing routers
 	for _, router := range routes {
 		router.SetDebug(enabled)
 	}
-	
+
 	if enabled {
 		logging.Infof("[DCROUTER] Global debug enabled (further routers created will have debug enabled)")
 	}

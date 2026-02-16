@@ -86,7 +86,7 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	oldOrder := r.order
 	r.order = unique
 	r.mu.Unlock()
-	
+
 	if r.debug {
 		logging.Infof("[DCROUTER] UpdateDomainSRV: configured %d DCs: %v", len(unique), unique)
 		if len(oldOrder) > 0 && len(oldOrder) != len(unique) {

@@ -168,15 +168,15 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 // DiscoverDC attempts to discover a domain controller via DNS SRV records.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 // KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
-func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
+func DiscoverDC(dnsDomain string) (string, error) {
 	resolver := dns.GetResolver()
-	return DiscoverDCWithResolver(dnsDomain, useTLS, resolver)
+	return DiscoverDCWithResolver(dnsDomain, resolver)
 }
 
 // DiscoverDCWithResolver attempts to discover a domain controller using the provided resolver.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 // KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
-func DiscoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver) (string, error) {
+func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -185,12 +185,8 @@ func DiscoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver
 	// Query using the provided resolver (which handles caching internally)
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	if err != nil || len(addrs) == 0 {
-		// Fallback: try to connect directly to domain name
-		port := "389"
-		if useTLS {
-			port = "636"
-		}
-		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
+		// Fallback: try to connect directly to domain name on port 389
+		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
 	}
 
 	// Update domain servers and router from SRV records
@@ -210,19 +206,11 @@ func DiscoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver
 		selected, ok = router.GetDC()
 	}
 	if !ok || selected.FQDN == "" {
-		port := "389"
-		if useTLS {
-			port = "636"
-		}
-		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
+		// Fallback to domain name on port 389
+		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
 	}
 
-	port := "389"
-	if useTLS {
-		port = "636"
-	}
-
-	serverURL := fmt.Sprintf("ldap://%s:%s", selected.FQDN, port)
+	serverURL := fmt.Sprintf("ldap://%s:389", selected.FQDN)
 	return serverURL, nil
 }
 
