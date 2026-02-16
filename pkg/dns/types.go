@@ -86,6 +86,9 @@ type Resolver interface {
 
 	// LookupAddr queries PTR records with fallback timing
 	LookupAddr(ctx context.Context, ipAddr string) (names []string, err error)
+
+	// GetServerTierManager returns the underlying ServerTierManager for configuring DNS servers
+	GetServerTierManager() ServerTierManager
 }
 
 // Config holds DNS resolver configuration.

@@ -220,6 +220,12 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 
 	if target.joined && clientSite != "" {
 		ldapclient.SetDomainSitePreference(target.domain, clientSite)
+		
+		// Optimize DNS servers for the site by discovering site-local domain controllers
+		if err := h.adClient.OptimizeDNSServersForSite(clientSite); err != nil {
+			logging.Warnf("Failed to optimize DNS servers for site %s: %v", clientSite, err)
+			// Continue anyway - this is not a critical error
+		}
 	}
 
 	updatedAt := time.Now()

@@ -407,6 +407,185 @@ func NewADClient(config Config) (*ADClient, error) {
 	return client, nil
 }
 
+// OptimizeDNSServersForDomain discovers domain DCs and sets them as DNS servers.
+// This should be called after successful LDAP connection to optimize DNS lookups
+// by using domain DCs instead of OS-supplied DNS servers.
+func (c *ADClient) OptimizeDNSServersForDomain() error {
+	if c.dnsDomain == "" {
+		return fmt.Errorf("domain DNS name is required for DNS optimization")
+	}
+
+	// Query for domain controllers in the infrastructure containers
+	// Query DN: CN=Sites,CN=Configuration,<BaseDN>
+	// or simply query for all servers with A/AAAA records
+
+	// Query LDAP for server names that are domain controllers
+	// We'll look for all servers and get their names, then resolve to IPs
+	searchRequest := &ldap.SearchRequest{
+		BaseDN:       c.baseDN,
+		Scope:        ldap.ScopeWholeSubtree,
+		DerefAliases: ldap.NeverDerefAliases,
+		SizeLimit:    0,
+		TimeLimit:    10,
+		TypesOnly:    false,
+		Filter:       "(objectClass=computer)",
+		Attributes:   []string{"dNSHostName"},
+	}
+
+	sr, err := c.conn.Search(searchRequest)
+	if err != nil {
+		logging.Warnf("Failed to discover domain computers for DNS optimization: %v", err)
+		return err
+	}
+
+	if len(sr.Entries) == 0 {
+		logging.Warnf("No domain computers found for DNS optimization")
+		return fmt.Errorf("no computers found in domain")
+	}
+
+	// Extract DNS names and resolve them to IPs
+	availableServers := make(map[string]bool)
+	for _, entry := range sr.Entries {
+		dnsHostName := entry.GetAttributeValue("dNSHostName")
+		if dnsHostName != "" {
+			availableServers[dnsHostName] = true
+		}
+	}
+
+	if len(availableServers) == 0 {
+		logging.Warnf("No DNS hostnames found in domain computers")
+		return fmt.Errorf("no DNS hostnames found")
+	}
+
+	// Resolve hostnames to IPs
+	resolvedIPs := make([]string, 0)
+	seen := make(map[string]bool)
+	for hostname := range availableServers {
+		// Try to resolve the hostname
+		addrs, err := net.LookupHost(hostname)
+		if err != nil {
+			logging.Debugf("Failed to resolve %s: %v", hostname, err)
+			continue
+		}
+
+		for _, addr := range addrs {
+			if !seen[addr] {
+				resolvedIPs = append(resolvedIPs, addr)
+				seen[addr] = true
+			}
+		}
+	}
+
+	if len(resolvedIPs) == 0 {
+		logging.Warnf("Could not resolve any domain computer hostnames")
+		return fmt.Errorf("could not resolve domain computer hostnames")
+	}
+
+	// Set discovered DCs as the preferred DNS servers for the domain
+	tiers := dns.GetResolver().GetServerTierManager()
+	tiers.SetDomainServers(c.dnsDomain, resolvedIPs)
+	logging.Infof("DNS optimization: Discovered %d domain controllers for %s: %v",
+		len(resolvedIPs), c.dnsDomain, resolvedIPs)
+
+	return nil
+}
+
+// OptimizeDNSServersForSite discovers site-local domain DCs and sets them as preferred DNS servers.
+// This should be called after site detection to optimize DNS lookups by using local DCs first.
+func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
+	if c.dnsDomain == "" {
+		return fmt.Errorf("domain DNS name is required for DNS optimization")
+	}
+
+	if siteName == "" {
+		return fmt.Errorf("site name is required for site-specific DNS optimization")
+	}
+
+	// Query for servers in the specific site
+	// DN pattern: CN=Servers,CN=<SiteName>,CN=Sites,CN=Configuration,<BaseDN>
+	sitePath := fmt.Sprintf("CN=Servers,CN=%s,CN=Sites,CN=Configuration,%s", siteName, c.baseDN)
+
+	searchRequest := &ldap.SearchRequest{
+		BaseDN:       sitePath,
+		Scope:        ldap.ScopeSingleLevel,
+		DerefAliases: ldap.NeverDerefAliases,
+		SizeLimit:    0,
+		TimeLimit:    10,
+		TypesOnly:    false,
+		Filter:       "(objectClass=server)",
+		Attributes:   []string{"serverReferenceBL"},
+	}
+
+	sr, err := c.conn.Search(searchRequest)
+	if err != nil {
+		logging.Warnf("Failed to query site %s for DNS optimization: %v", siteName, err)
+		return err
+	}
+
+	if len(sr.Entries) == 0 {
+		logging.Warnf("No servers found in site %s for DNS optimization", siteName)
+		return fmt.Errorf("no servers found in site %s", siteName)
+	}
+
+	// Extract DNS names from serverReferenceBL attributes
+	// and resolve them to IPs
+	availableServers := make(map[string]bool)
+	for _, entry := range sr.Entries {
+		// Get the server DN and extract the hostname
+		dn := entry.DN
+		if dn != "" {
+			// Parse CN=server-name from DN
+			parts := strings.Split(dn, ",")
+			if len(parts) > 0 {
+				cnPart := parts[0]
+				if strings.HasPrefix(cnPart, "CN=") {
+					serverName := strings.TrimPrefix(cnPart, "CN=")
+					availableServers[serverName] = true
+				}
+			}
+		}
+	}
+
+	if len(availableServers) == 0 {
+		logging.Warnf("Could not extract server names from site %s", siteName)
+		return fmt.Errorf("no server names found in site %s", siteName)
+	}
+
+	// Resolve hostnames to IPs
+	// For AD sites, we need to append the domain to the server name
+	resolvedIPs := make([]string, 0)
+	seen := make(map[string]bool)
+	for serverName := range availableServers {
+		hostname := serverName + "." + c.dnsDomain
+		addrs, err := net.LookupHost(hostname)
+		if err != nil {
+			logging.Debugf("Failed to resolve site server %s: %v", hostname, err)
+			continue
+		}
+
+		for _, addr := range addrs {
+			if !seen[addr] {
+				resolvedIPs = append(resolvedIPs, addr)
+				seen[addr] = true
+			}
+		}
+	}
+
+	if len(resolvedIPs) == 0 {
+		logging.Warnf("Could not resolve any site-local server hostnames")
+		return fmt.Errorf("could not resolve site-local server hostnames")
+	}
+
+	// Set discovered site-local DCs as the preferred DNS servers for the domain
+	tiers := dns.GetResolver().GetServerTierManager()
+	tiers.SetSiteServers(c.dnsDomain, siteName, resolvedIPs)
+	tiers.SetSitePreference(c.dnsDomain, siteName)
+	logging.Infof("DNS optimization: Discovered %d site-local controllers for %s at site %s: %v",
+		len(resolvedIPs), c.dnsDomain, siteName, resolvedIPs)
+
+	return nil
+}
+
 // Close closes the LDAP connection and releases associated resources.
 func (c *ADClient) Close() {
 	if c.conn != nil {

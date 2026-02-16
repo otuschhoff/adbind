@@ -89,6 +89,12 @@ func GetResolver() Resolver {
 	return globalResolver
 }
 
+// GetServerTierManager returns the ServerTierManager from the resolver.
+// This allows external code to configure DNS servers after initialization.
+func (r *resolver) GetServerTierManager() ServerTierManager {
+	return r.tiers
+}
+
 // loadOSDNSServersFromResolvConf reads OS resolver configuration from /etc/resolv.conf.
 // This is duplicated from dcrouter to avoid circular dependency.
 func loadOSDNSServersFromResolvConf() []string {
