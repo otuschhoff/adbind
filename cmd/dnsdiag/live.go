@@ -459,5 +459,29 @@ func performLiveDNSQuery(srvRecord string) {
 }
 
 func extractDomainFromService(service string) string {
-	return strings.TrimSuffix(strings.ToLower(service), ".")
+	// SRV records follow the format: _service._proto[.dns-name]
+	// Microsoft AD uses: _ldap._tcp.dc._msdcs.DOMAIN or _kerberos._tcp.dc._msdcs.DOMAIN
+	// Extract the domain part (everything after the service prefixes)
+	
+	s := strings.ToLower(service)
+	
+	// Split by dots and find where the actual domain starts
+	// For _ldap._tcp.dc._msdcs.e01.example.com, we need e01.example.com
+	parts := strings.Split(s, ".")
+	
+	// Look for the _msdcs marker and take everything after it
+	for i, part := range parts {
+		if part == "_msdcs" && i+1 < len(parts) {
+			// Return everything after _msdcs
+			return strings.TrimSuffix(strings.Join(parts[i+1:], "."), ".")
+		}
+	}
+	
+	// Fallback: if no _msdcs found, return the last two labels (base domain)
+	// This handles cases like _ldap._tcp.example.com where we want example.com
+	if len(parts) >= 2 {
+		return strings.TrimSuffix(strings.Join(parts[len(parts)-2:], "."), ".")
+	}
+	
+	return strings.TrimSuffix(s, ".")
 }
