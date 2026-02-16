@@ -44,7 +44,6 @@ type DC struct {
 type dcEntry struct {
 	dc        DC
 	preferred bool
-	roles     DCRole // Track roles for this entry
 }
 
 // Router maintains domain controller state and preference ordering.
@@ -56,14 +55,14 @@ type Router struct {
 	debug         bool
 
 	// Lifecycle event callbacks
-	onDcAdd           OnDcAdd
-	onDcRemove        OnDcRemove
-	onDcRoleAddLDAP   OnDcRoleAddLDAP
+	onDcAdd            OnDcAdd
+	onDcRemove         OnDcRemove
+	onDcRoleAddLDAP    OnDcRoleAddLDAP
 	onDcRoleRemoveLDAP OnDcRoleRemoveLDAP
-	onDcRoleAddKRB    OnDcRoleAddKRB
-	onDcRoleRemoveKRB OnDcRoleRemoveKRB
-	onDcRoleAddDNS    OnDcRoleAddDNS
-	onDcRoleRemoveDNS OnDcRoleRemoveDNS
+	onDcRoleAddKRB     OnDcRoleAddKRB
+	onDcRoleRemoveKRB  OnDcRoleRemoveKRB
+	onDcRoleAddDNS     OnDcRoleAddDNS
+	onDcRoleRemoveDNS  OnDcRoleRemoveDNS
 }
 
 // NewRouter creates a new DC router.
@@ -142,39 +141,39 @@ func (r *Router) markDCRole(host string, role DCRole) {
 		entry = &dcEntry{dc: DC{FQDN: host, Roles: role}}
 		r.entries[key] = entry
 	}
-	
+
 	// Detect which role(s) were newly added
 	oldRoles := entry.dc.Roles
 	newRoles := oldRoles | role
-	
+
 	// Only update if roles changed
 	roleChanged := oldRoles != newRoles
 	if roleChanged {
 		entry.dc.Roles = newRoles
 	}
-	
+
 	// Make a copy for callback firing
 	dcCopy := entry.dc
 	r.mu.Unlock()
-	
+
 	if r.debug {
 		logging.Debugf("[DCROUTER] Marked DC %s with role: 0x%x (all roles: 0x%x)", host, role, dcCopy.Roles)
 	}
-	
+
 	// Fire callbacks for roles that were newly added
 	if roleChanged {
 		// Check which new roles were added
-		if (role & DCRoleLDAP) != 0 && (oldRoles & DCRoleLDAP) == 0 {
+		if (role&DCRoleLDAP) != 0 && (oldRoles&DCRoleLDAP) == 0 {
 			if r.onDcRoleAddLDAP != nil {
 				go r.onDcRoleAddLDAP(host, &dcCopy)
 			}
 		}
-		if (role & DCRoleKRB) != 0 && (oldRoles & DCRoleKRB) == 0 {
+		if (role&DCRoleKRB) != 0 && (oldRoles&DCRoleKRB) == 0 {
 			if r.onDcRoleAddKRB != nil {
 				go r.onDcRoleAddKRB(host, &dcCopy)
 			}
 		}
-		if (role & DCRoleDNS) != 0 && (oldRoles & DCRoleDNS) == 0 {
+		if (role&DCRoleDNS) != 0 && (oldRoles&DCRoleDNS) == 0 {
 			if r.onDcRoleAddDNS != nil {
 				go r.onDcRoleAddDNS(host, &dcCopy)
 			}
@@ -404,7 +403,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 	}
 
 	if r.debug {
-		logging.Debugf("[DCROUTER] DNS capability test inconclusive for %s - direct results %v != singleton results %v", 
+		logging.Debugf("[DCROUTER] DNS capability test inconclusive for %s - direct results %v != singleton results %v",
 			dc.FQDN, directAddrs, singletonAddrs)
 	}
 }
