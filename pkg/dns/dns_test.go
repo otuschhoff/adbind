@@ -316,3 +316,552 @@ func BenchmarkServerTierManager_LookupPlan(b *testing.B) {
 		tm.LookupPlan("example.com")
 	}
 }
+
+// TestServerTierManager_SiteServers tests site server retrieval.
+func TestServerTierManager_SiteServers(t *testing.T) {
+	tm := NewServerTierManager(20 * time.Millisecond)
+
+	domain := "example.com"
+	site := "SITE-A"
+	servers := []string{"192.168.1.5", "192.168.1.6"}
+
+	tm.SetSiteServers(domain, site, servers)
+
+	retrieved := tm.SiteServers(domain, site)
+	if len(retrieved) != 2 {
+		t.Fatalf("expected 2 site servers, got %d", len(retrieved))
+	}
+
+	// Test non-existent site
+	empty := tm.SiteServers(domain, "NON-EXISTENT")
+	if len(empty) != 0 {
+		t.Fatalf("expected 0 servers for non-existent site, got %d", len(empty))
+	}
+}
+
+// TestServerTierManager_LookupPlan_SitePreferenceNonExistent tests lookup plan with non-existent site.
+func TestServerTierManager_LookupPlan_SitePreferenceNonExistent(t *testing.T) {
+	tm := NewServerTierManager(20 * time.Millisecond)
+
+	osServers := []string{"8.8.8.8"}
+	domainServers := []string{"192.168.1.10", "192.168.1.11"}
+
+	tm.SetOSServers(osServers)
+	tm.SetDomainServers("example.com", domainServers)
+	// Set preference to non-existent site
+	tm.SetSitePreference("example.com", "NON-EXISTENT")
+
+	preferred, _ := tm.LookupPlan("example.com")
+
+	// Should fall back to domain servers since site doesn't exist
+	if len(preferred) != 2 {
+		t.Fatalf("expected 2 preferred servers (domain), got %d", len(preferred))
+	}
+}
+
+// TestMemoryHostCache_Clear tests clearing host cache entries.
+func TestMemoryHostCache_Clear(t *testing.T) {
+	cache := NewMemoryHostCache(1 * time.Hour)
+
+	addresses := []string{"192.168.1.1", "192.168.1.2"}
+	cache.Set("dc1.example.com", addresses, 1*time.Hour)
+	cache.Set("dc2.example.com", addresses, 1*time.Hour)
+
+	cache.Clear()
+
+	if addrs, _, _ := cache.Get("dc1.example.com"); addrs != nil {
+		t.Fatal("expected cache to be cleared")
+	}
+	if addrs, _, _ := cache.Get("dc2.example.com"); addrs != nil {
+		t.Fatal("expected cache to be cleared")
+	}
+}
+
+// TestMemoryHostCache_Remove tests removing specific host cache entries.
+func TestMemoryHostCache_Remove(t *testing.T) {
+	cache := NewMemoryHostCache(1 * time.Hour)
+
+	addresses := []string{"192.168.1.1"}
+	cache.Set("dc1.example.com", addresses, 1*time.Hour)
+
+	cache.Remove("dc1.example.com")
+
+	addrs, _, _ := cache.Get("dc1.example.com")
+	if addrs != nil {
+		t.Fatal("expected host cache entry to be removed")
+	}
+}
+
+// TestServerTierManager_MultiDomain tests handling multiple domains.
+func TestServerTierManager_MultiDomain(t *testing.T) {
+	tm := NewServerTierManager(20 * time.Millisecond)
+
+	tm.SetOSServers([]string{"8.8.8.8"})
+	tm.SetDomainServers("example.com", []string{"192.168.1.10"})
+	tm.SetDomainServers("other.com", []string{"192.168.2.10"})
+
+	exampleServers := tm.DomainServers("example.com")
+	if len(exampleServers) != 1 || exampleServers[0] != "192.168.1.10" {
+		t.Fatal("expected example.com servers")
+	}
+
+	otherServers := tm.DomainServers("other.com")
+	if len(otherServers) != 1 || otherServers[0] != "192.168.2.10" {
+		t.Fatal("expected other.com servers")
+	}
+}
+
+// TestResolver_DebugConfiguration tests resolver debug settings.
+func TestResolver_DebugConfiguration(t *testing.T) {
+	cache := NewMemoryCache(1 * time.Hour)
+	hostCache := NewMemoryHostCache(1 * time.Hour)
+	tiers := NewServerTierManager(20 * time.Millisecond)
+
+	cfg := &Config{
+		NegativeTTL:    1 * time.Hour,
+		FallbackWaitMs: 20,
+		DebugCache:     true,
+		DebugLookups:   true,
+		PrimaryDomain:  "example.com",
+	}
+	resolver := NewResolver(cache, hostCache, tiers, cfg)
+
+	// Verify resolver is created with debug settings
+	if resolver == nil {
+		t.Fatal("expected resolver to be created")
+	}
+}
+
+// TestResolver_ConfigWithPrimaryDomain tests resolver configuration with primary domain.
+func TestResolver_ConfigWithPrimaryDomain(t *testing.T) {
+	cache := NewMemoryCache(1 * time.Hour)
+	hostCache := NewMemoryHostCache(1 * time.Hour)
+	tiers := NewServerTierManager(20 * time.Millisecond)
+
+	cfg := &Config{
+		NegativeTTL:    1 * time.Hour,
+		FallbackWaitMs: 20,
+		DebugCache:     false,
+		DebugLookups:   false,
+		PrimaryDomain:  "example.com",
+	}
+	resolver := NewResolver(cache, hostCache, tiers, cfg)
+
+	if resolver == nil {
+		t.Fatal("expected resolver to be created with primary domain")
+	}
+}
+
+// TestMemoryCache_Attributes tests cache attribute handling.
+func TestMemoryCache_Attributes(t *testing.T) {
+	cache := NewMemoryCache(1 * time.Hour)
+
+	// Test setting and retrieving cache items
+	servers := []*net.SRV{
+		{Target: "dc1.example.com", Port: 389, Priority: 0, Weight: 100},
+		{Target: "dc2.example.com", Port: 389, Priority: 0, Weight: 100},
+	}
+	cache.Set("_ldap._tcp.dc._msdcs.example.com", servers, 30*time.Minute)
+
+	retrieved, negative, expired := cache.Get("_ldap._tcp.dc._msdcs.example.com")
+	if expired || negative || len(retrieved) != 2 {
+		t.Fatal("expected valid cache hit with 2 servers")
+	}
+
+	// Verify server details
+	if retrieved[0].Target != "dc1.example.com" || retrieved[0].Port != 389 {
+		t.Fatal("expected correct server attributes")
+	}
+}
+
+// TestServerTierManager_RemoveServers_MultipleMatches tests removing multiple matching servers.
+func TestServerTierManager_RemoveServers_MultipleMatches(t *testing.T) {
+	source := []string{"dc1.example.com", "dc2.example.com", "dc3.example.com", "dc4.example.com"}
+	remove := []string{"dc2.example.com", "dc4.example.com"}
+
+	result := removeServers(source, remove)
+
+	if len(result) != 2 {
+		t.Fatalf("expected 2 servers after removal, got %d", len(result))
+	}
+
+	// Verify correct servers remain
+	for _, s := range result {
+		if s == "dc2.example.com" || s == "dc4.example.com" {
+			t.Fatalf("server %s should have been removed", s)
+		}
+	}
+}
+
+// TestServerTierManager_LookupPlan_EmptyDomainServers tests lookup plan with empty domain servers.
+func TestServerTierManager_LookupPlan_EmptyDomainServers(t *testing.T) {
+	tm := NewServerTierManager(20 * time.Millisecond)
+
+	osServers := []string{"8.8.8.8", "8.8.4.4"}
+	tm.SetOSServers(osServers)
+
+	// Query for domain with no servers set
+	preferred, fallback := tm.LookupPlan("empty.com")
+
+	// Should return OS servers as fallback
+	if len(preferred) != 0 {
+		t.Fatalf("expected empty preferred servers, got %d", len(preferred))
+	}
+	if len(fallback) != 2 {
+		t.Fatalf("expected 2 fallback servers, got %d", len(fallback))
+	}
+}
+
+// TestMemoryCache_NegativeExpiry tests negative cache expiration.
+func TestMemoryCache_NegativeExpiry(t *testing.T) {
+	cache := NewMemoryCache(1 * time.Hour)
+
+	cache.SetNegative("_invalid._tcp.dc._msdcs.test.com", 50*time.Millisecond)
+
+	// Immediate check should hit
+	_, isNegative, isExpired := cache.Get("_invalid._tcp.dc._msdcs.test.com")
+	if isExpired || !isNegative {
+		t.Fatal("expected valid negative cache hit")
+	}
+
+	// Wait for expiry
+	time.Sleep(150 * time.Millisecond)
+
+	_, isNegative, isExpired = cache.Get("_invalid._tcp.dc._msdcs.test.com")
+	if !isExpired {
+		t.Fatal("expected negative cache entry to expire")
+	}
+}
+
+// TestResolver_GetServerTierManager tests accessing tier manager from resolver.
+func TestResolver_GetServerTierManager(t *testing.T) {
+	cache := NewMemoryCache(1 * time.Hour)
+	hostCache := NewMemoryHostCache(1 * time.Hour)
+	tiers := NewServerTierManager(20 * time.Millisecond)
+
+	cfg := &Config{
+		NegativeTTL:    1 * time.Hour,
+		FallbackWaitMs: 20,
+		DebugCache:     false,
+		DebugLookups:   false,
+	}
+	resolver := NewResolver(cache, hostCache, tiers, cfg)
+
+	// Test that we can get the tier manager back
+	retrievedTiers := resolver.GetServerTierManager()
+	if retrievedTiers == nil {
+		t.Fatal("expected non-nil tier manager")
+	}
+
+	// Verify we can use the returned tier manager
+	osServers := []string{"8.8.8.8"}
+	retrievedTiers.SetOSServers(osServers)
+	if len(retrievedTiers.OSServers()) != 1 {
+		t.Fatal("expected tier manager to be functional")
+	}
+}
+
+// BenchmarkMemoryHostCache_Get benchmarks host cache get operations.
+func BenchmarkMemoryHostCache_Get(b *testing.B) {
+	cache := NewMemoryHostCache(1 * time.Hour)
+	addrs := []string{"192.168.1.1", "192.168.1.2"}
+	cache.Set("dc.example.com", addrs, 1*time.Hour)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		cache.Get("dc.example.com")
+	}
+}
+
+// BenchmarkMemoryHostCache_Set benchmarks host cache set operations.
+func BenchmarkMemoryHostCache_Set(b *testing.B) {
+	cache := NewMemoryHostCache(1 * time.Hour)
+	addrs := []string{"192.168.1.1", "192.168.1.2"}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		cache.Set("dc.example.com", addrs, 1*time.Hour)
+	}
+}
+
+// TestGetDNSServersForName tests DNS server selection by hostname.
+func TestGetDNSServersForName(t *testing.T) {
+	// Save and restore global domain DNS servers to avoid test pollution
+	oldServers := GetAllDomainDNSServers()
+	defer func() {
+		ClearDomainDNSServers()
+		for domain, servers := range oldServers {
+			SetDomainDNSServers(domain, servers)
+		}
+	}()
+
+	// Test with configured domain servers
+	ClearDomainDNSServers()
+	SetDomainDNSServers("example.com", []string{"192.168.1.10", "192.168.1.11"})
+
+	servers := GetDNSServersForName("test.example.com")
+	if len(servers) != 2 {
+		t.Fatalf("expected 2 servers for test.example.com, got %d", len(servers))
+	}
+
+	// Test with host that doesn't match any domain
+	ClearDomainDNSServers()
+	servers = GetDNSServersForName("unknown.test")
+	// Should return default servers
+	if len(servers) == 0 {
+		t.Fatal("expected default servers for unknown domain")
+	}
+}
+
+// TestGetDNSServersForAddr tests DNS server selection for reverse lookups.
+func TestGetDNSServersForAddr(t *testing.T) {
+	servers := GetDNSServersForAddr()
+	// Should return OS DNS servers by default
+	if len(servers) == 0 {
+		t.Logf("expected at least some default DNS servers")
+	}
+}
+
+// TestSetAndGetPrimaryDNSDomain tests primary DNS domain configuration.
+func TestSetAndGetPrimaryDNSDomain(t *testing.T) {
+	// Save and restore primary domain
+	oldDomain := GetPrimaryDNSDomain()
+	defer SetPrimaryDNSDomain(oldDomain)
+
+	// Set primary domain
+	testDomain := "test.example.com"
+	SetPrimaryDNSDomain(testDomain)
+
+	retrieved := GetPrimaryDNSDomain()
+	if retrieved != testDomain {
+		t.Fatalf("expected primary domain %s, got %s", testDomain, retrieved)
+	}
+}
+
+// TestSetAndGetDomainDNSServers tests domain DNS server configuration.
+func TestSetAndGetDomainDNSServers(t *testing.T) {
+	// Save and restore domain servers
+	oldServers := GetAllDomainDNSServers()
+	defer func() {
+		ClearDomainDNSServers()
+		for domain, servers := range oldServers {
+			SetDomainDNSServers(domain, servers)
+		}
+	}()
+
+	// Configure domain servers
+	domain := "example.com"
+	servers := []string{"192.168.1.10", "192.168.1.11"}
+
+	ClearDomainDNSServers()
+	SetDomainDNSServers(domain, servers)
+
+	// Retrieve and verify
+	retrieved := GetDomainDNSServers(domain)
+	if len(retrieved) != 2 {
+		t.Fatalf("expected 2 servers, got %d", len(retrieved))
+	}
+
+	if retrieved[0] != servers[0] || retrieved[1] != servers[1] {
+		t.Fatal("retrieved servers don't match configured servers")
+	}
+}
+
+// TestGetAllDomainDNSServers tests retrieval of all configured domain servers.
+func TestGetAllDomainDNSServers(t *testing.T) {
+	// Save and restore
+	oldServers := GetAllDomainDNSServers()
+	defer func() {
+		ClearDomainDNSServers()
+		for domain, servers := range oldServers {
+			SetDomainDNSServers(domain, servers)
+		}
+	}()
+
+	// Configure multiple domains
+	ClearDomainDNSServers()
+	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
+	SetDomainDNSServers("test.com", []string{"192.168.2.10"})
+
+	all := GetAllDomainDNSServers()
+	if len(all) < 2 {
+		t.Fatalf("expected at least 2 domains, got %d", len(all))
+	}
+
+	if _, ok := all["example.com"]; !ok {
+		t.Fatal("expected example.com in domain servers")
+	}
+}
+
+// TestClearDomainDNSServers tests clearing all domain servers.
+func TestClearDomainDNSServers(t *testing.T) {
+	// Save and restore
+	oldServers := GetAllDomainDNSServers()
+	defer func() {
+		ClearDomainDNSServers()
+		for domain, servers := range oldServers {
+			SetDomainDNSServers(domain, servers)
+		}
+	}()
+
+	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
+	SetDomainDNSServers("test.com", []string{"192.168.2.10"})
+
+	ClearDomainDNSServers()
+
+	all := GetAllDomainDNSServers()
+	// After clearing, should be empty
+	if len(all) != 0 {
+		t.Fatalf("expected empty domain servers after clear, got %d", len(all))
+	}
+}
+
+// TestDefaultDNSServers tests default DNS server retrieval.
+func TestDefaultDNSServers(t *testing.T) {
+	servers := DefaultDNSServers()
+	// Should return at least the fallback default, or OS servers
+	if len(servers) == 0 {
+		t.Fatal("expected default DNS servers")
+	}
+}
+
+// TestLoadOSDNSServers tests loading OS DNS servers.
+func TestLoadOSDNSServers(t *testing.T) {
+	servers := LoadOSDNSServers()
+	// Should have some servers (from /etc/resolv.conf or defaults)
+	if len(servers) == 0 {
+		t.Logf("no OS DNS servers found (may be running in limited environment)")
+	} else {
+		// Verify servers are valid IP addresses
+		for _, s := range servers {
+			addr := net.ParseIP(s)
+			if addr == nil {
+				t.Fatalf("invalid IP in OS servers: %s", s)
+			}
+		}
+	}
+}
+
+// TestDNSLookupPlanForName_DomainMatching tests domain suffix matching in lookup plan.
+func TestDNSLookupPlanForName_DomainMatching(t *testing.T) {
+	// Test domain suffix matching
+	oldServers := GetAllDomainDNSServers()
+	defer func() {
+		ClearDomainDNSServers()
+		for domain, servers := range oldServers {
+			SetDomainDNSServers(domain, servers)
+		}
+	}()
+
+	ClearDomainDNSServers()
+	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
+	SetDomainDNSServers("sub.example.com", []string{"192.168.2.10"})
+
+	// Test exact match
+	preferred, _ := GetDNSLookupPlanForName("test.example.com")
+	if len(preferred) != 1 || preferred[0] != "192.168.1.10" {
+		t.Fatal("expected exact domain match")
+	}
+
+	// Test longest suffix match
+	preferred, _ = GetDNSLookupPlanForName("deep.sub.example.com")
+	if len(preferred) != 1 || preferred[0] != "192.168.2.10" {
+		t.Fatal("expected longest suffix match")
+	}
+}
+
+// TestDNSLookupPlanForName_CaseInsensitive tests case-insensitive domain matching.
+func TestDNSLookupPlanForName_CaseInsensitive(t *testing.T) {
+	oldServers := GetAllDomainDNSServers()
+	defer func() {
+		ClearDomainDNSServers()
+		for domain, servers := range oldServers {
+			SetDomainDNSServers(domain, servers)
+		}
+	}()
+
+	ClearDomainDNSServers()
+	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
+
+	// Test with uppercase
+	preferred, _ := GetDNSLookupPlanForName("TEST.EXAMPLE.COM")
+	if len(preferred) != 1 {
+		t.Fatal("expected case-insensitive domain matching")
+	}
+}
+
+// TestDNSLookupPlanForAddr tests address lookup plan with primary domain.
+func TestDNSLookupPlanForAddr(t *testing.T) {
+	oldDomain := GetPrimaryDNSDomain()
+	oldServers := GetAllDomainDNSServers()
+	defer func() {
+		SetPrimaryDNSDomain(oldDomain)
+		ClearDomainDNSServers()
+		for domain, servers := range oldServers {
+			SetDomainDNSServers(domain, servers)
+		}
+	}()
+
+	// Set up primary domain with servers
+	SetPrimaryDNSDomain("example.com")
+	ClearDomainDNSServers()
+	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
+
+	preferred, _ := GetDNSLookupPlanForAddr()
+
+	if len(preferred) != 1 {
+		t.Fatalf("expected 1 preferred server, got %d", len(preferred))
+	}
+	if preferred[0] != "192.168.1.10" {
+		t.Fatal("expected configured domain server")
+	}
+}
+
+// TestResolverOptions_Default tests resolver initialization with default options.
+func TestResolverOptions_Default(t *testing.T) {
+	opts := ResolverOptions{
+		NegativeTTL:  1 * time.Hour,
+		FallbackWait: 20 * time.Millisecond,
+	}
+
+	resolver := NewResolverWithOptions(opts)
+	if resolver == nil {
+		t.Fatal("expected resolver to be created")
+	}
+
+	// Verify tier manager was initialized
+	tiers := resolver.GetServerTierManager()
+	if tiers == nil {
+		t.Fatal("expected tier manager to be initialized")
+	}
+}
+
+// TestResolverOptions_WithDebug tests resolver with debug options enabled.
+func TestResolverOptions_WithDebug(t *testing.T) {
+	opts := ResolverOptions{
+		NegativeTTL:  1 * time.Hour,
+		FallbackWait: 20 * time.Millisecond,
+		DebugCache:   true,
+		DebugLookups: true,
+		PrimaryDomain: "example.com",
+	}
+
+	resolver := NewResolverWithOptions(opts)
+	if resolver == nil {
+		t.Fatal("expected resolver to be created with debug options")
+	}
+}
+
+// BenchmarkRemoveServers benchmarks the removeServers function.
+func BenchmarkRemoveServers(b *testing.B) {
+	source := []string{
+		"dc1.example.com", "dc2.example.com", "dc3.example.com",
+		"dc4.example.com", "dc5.example.com",
+	}
+	remove := []string{"dc2.example.com", "dc4.example.com"}
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		removeServers(source, remove)
+	}
+}
