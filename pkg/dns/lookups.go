@@ -20,7 +20,7 @@ func LookupHostCached(hostname string) ([]string, error) {
 
 	// Perform actual lookup using domain-specific servers
 	preferred, fallback := GetDNSLookupPlanForName(hostname)
-	addrs, err := LookupHostWithFallback(hostname, preferred, fallback)
+	addrs, err := lookupHostWithFallback(hostname, preferred, fallback)
 	if err != nil || len(addrs) == 0 {
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
@@ -49,7 +49,7 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 
 	// Perform actual lookup using domain-specific servers
 	preferred, fallback := GetDNSLookupPlanForAddr()
-	names, err := LookupAddrWithFallback(ipAddr, preferred, fallback)
+	names, err := lookupAddrWithFallback(ipAddr, preferred, fallback)
 	if err != nil || len(names) == 0 {
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
@@ -141,7 +141,7 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 			continue
 		}
 		seenHost[host] = struct{}{}
-		ips, err := LookupHostWithServers(host, defaultServers)
+		ips, err := lookupHostWithServers(host, defaultServers)
 		if err != nil {
 			continue
 		}
