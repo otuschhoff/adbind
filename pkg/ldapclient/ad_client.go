@@ -415,12 +415,10 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		return fmt.Errorf("domain DNS name is required for DNS optimization")
 	}
 
-	// Query for domain controllers in the infrastructure containers
-	// Query DN: CN=Sites,CN=Configuration,<BaseDN>
-	// or simply query for all servers with A/AAAA records
-
-	// Query LDAP for server names that are domain controllers
-	// We'll look for all servers and get their names, then resolve to IPs
+	// Query for domain controllers specifically.
+	// Domain controllers are computers (objectClass=computer) that are members of the
+	// "Domain Controllers" group (primaryGroupID=516).
+	// This is more reliable than checking userAccountControl flags.
 	searchRequest := &ldap.SearchRequest{
 		BaseDN:       c.baseDN,
 		Scope:        ldap.ScopeWholeSubtree,
@@ -428,19 +426,19 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		SizeLimit:    0,
 		TimeLimit:    10,
 		TypesOnly:    false,
-		Filter:       "(objectClass=computer)",
+		Filter:       "(&(objectClass=computer)(primaryGroupID=516))",
 		Attributes:   []string{"dNSHostName"},
 	}
 
 	sr, err := c.conn.Search(searchRequest)
 	if err != nil {
-		logging.Warnf("Failed to discover domain computers for DNS optimization: %v", err)
+		logging.Warnf("Failed to discover domain controllers for DNS optimization: %v", err)
 		return err
 	}
 
 	if len(sr.Entries) == 0 {
-		logging.Warnf("No domain computers found for DNS optimization")
-		return fmt.Errorf("no computers found in domain")
+		logging.Warnf("No domain controllers found for DNS optimization")
+		return fmt.Errorf("no domain controllers found")
 	}
 
 	// Extract DNS names and resolve them to IPs
@@ -453,7 +451,7 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 	}
 
 	if len(availableServers) == 0 {
-		logging.Warnf("No DNS hostnames found in domain computers")
+		logging.Warnf("No DNS hostnames found in domain controllers")
 		return fmt.Errorf("no DNS hostnames found")
 	}
 
@@ -477,8 +475,8 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 	}
 
 	if len(resolvedIPs) == 0 {
-		logging.Warnf("Could not resolve any domain computer hostnames")
-		return fmt.Errorf("could not resolve domain computer hostnames")
+		logging.Warnf("Could not resolve any domain controller hostnames")
+		return fmt.Errorf("could not resolve domain controller hostnames")
 	}
 
 	// Set discovered DCs as the preferred DNS servers for the domain
