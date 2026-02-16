@@ -56,7 +56,6 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 
 	seenHost := make(map[string]struct{})
 	resolved := []string{}
-	resolver := dns.GetResolver()
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
