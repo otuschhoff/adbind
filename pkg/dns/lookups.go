@@ -71,7 +71,7 @@ func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string
 	lower := strings.ToLower(name)
 	domainServersMap := GetAllDomainDNSServers()
 	bestMatch := ""
-	
+
 	// Find the longest matching domain suffix
 	for domain := range domainServersMap {
 		if strings.HasSuffix(lower, domain) {
@@ -80,12 +80,12 @@ func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string
 			}
 		}
 	}
-	
+
 	var domainServers []string
 	if bestMatch != "" {
 		domainServers = GetDomainDNSServers(bestMatch)
 	}
-	
+
 	// Return domain-specific servers if available, otherwise system servers
 	if len(domainServers) > 0 {
 		return domainServers, nil

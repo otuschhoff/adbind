@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
@@ -196,7 +197,7 @@ func (h *Handler) refreshDomainInfoForDomain(target domainInfoTarget, siteInterv
 			// The CLDAP code will handle it appropriately
 			if hostname, err := os.Hostname(); err == nil {
 				// Try to resolve hostname to get local IP (using cached lookup)
-				if addrs, err := ldapclient.LookupHostCached(hostname); err == nil && len(addrs) > 0 {
+				if addrs, err := dns.LookupHostCached(hostname); err == nil && len(addrs) > 0 {
 					localAddr = addrs[0]
 				}
 			}
