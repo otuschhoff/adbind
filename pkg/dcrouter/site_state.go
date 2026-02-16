@@ -137,5 +137,5 @@ func UpdateRouterSite(dnsDomain string, router *Router) {
 	if err != nil || len(addrs) == 0 {
 		return
 	}
-	router.UpdateSiteSRV(site, addrs, ResolveDCIPs)
+		router.UpdateSiteSRV(site, addrs)
 }
