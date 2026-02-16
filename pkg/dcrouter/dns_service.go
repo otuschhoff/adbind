@@ -37,6 +37,14 @@ func DiscoverDC(dnsDomain string) (string, error) {
 	return DiscoverDCWithResolver(dnsDomain, resolver)
 }
 
+// GetDC is a convenience function that discovers a domain controller via DNS SRV records.
+// It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
+// This is equivalent to DiscoverDC and is the recommended API for new code.
+func GetDC(dnsDomain string) (string, error) {
+	resolver := dns.GetResolver()
+	return DiscoverDCWithResolver(dnsDomain, resolver)
+}
+
 // DiscoverDCWithResolver attempts to discover a domain controller using the provided resolver.
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 // KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
