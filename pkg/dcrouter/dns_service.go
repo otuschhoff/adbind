@@ -196,6 +196,11 @@ func DiscoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver
 	// Update domain servers and router from SRV records
 	UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
 
+	// Set as default lookup domain if this is the primary/joined domain
+	if strings.EqualFold(dnsDomain, dns.GetPrimaryDNSDomain()) {
+		resolver.GetServerTierManager().SetDefaultLookupDomain(dnsDomain)
+	}
+
 	router := GetDomainRouter(dnsDomain)
 	router.UpdateDomainSRV(addrs, ResolveDCIPs)
 	UpdateRouterSite(dnsDomain, router)
