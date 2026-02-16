@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/otuschhoff/adbind/pkg/dnscache"
+	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
 var (
@@ -46,7 +46,7 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	}
 	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
 	servers := GetDNSServersForName(service)
-	_, addrs, err := dnscache.LookupSRVWithServers(service, servers)
+	_, addrs, err := dns.LookupSRVWithServers(service, servers)
 	if err != nil || len(addrs) == 0 {
 		return
 	}
@@ -63,7 +63,7 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 			continue
 		}
 		seenHost[host] = struct{}{}
-		ips, err := dnscache.LookupHostWithServers(host, defaultServers)
+		ips, err := dns.LookupHostWithServers(host, defaultServers)
 		if err != nil {
 			continue
 		}
@@ -127,7 +127,7 @@ func UpdateRouterSite(dnsDomain string, router *Router) {
 	}
 	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
 	servers := GetDNSServersForName(service)
-	_, addrs, err := dnscache.LookupSRVWithServers(service, servers)
+	_, addrs, err := dns.LookupSRVWithServers(service, servers)
 	if err != nil || len(addrs) == 0 {
 		return
 	}

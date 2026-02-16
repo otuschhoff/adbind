@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/dnscache"
 	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
@@ -65,12 +64,12 @@ func DefaultDNSServers() []string {
 
 // SetDNSCacheDebug enables or disables DNS cache debug logging.
 func SetDNSCacheDebug(enabled bool) {
-	dnscache.SetDebugCache(enabled)
+	dns.SetDebugCache(enabled)
 }
 
 // SetDNSLookupsDebug enables or disables DNS lookup debug logging.
 func SetDNSLookupsDebug(enabled bool) {
-	dnscache.SetDebugLookup(enabled)
+	dns.SetDebugLookup(enabled)
 }
 
 // SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
@@ -83,13 +82,13 @@ func SetPrimaryDNSDomain(domain string) {
 // SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.
 // If ttl is <= 0, it defaults to 1 hour.
 func SetDNSCacheNegativeTTL(ttl time.Duration) {
-	dnscache.SetNegativeTTL(ttl)
+	dns.SetNegativeTTL(ttl)
 }
 
 // SetDNSFallbackWait sets how long to wait before racing to all DC DNS servers.
 // If wait is <= 0, it defaults to 20ms.
 func SetDNSFallbackWait(wait time.Duration) {
-	dnscache.SetFallbackWait(wait)
+	dns.SetFallbackWait(wait)
 }
 
 func setDomainDNSServers(domain string, servers []string) {
@@ -206,7 +205,7 @@ func ResolveDCIPs(host string) ([]string, error) {
 	if host == "" {
 		return nil, nil
 	}
-	return dnscache.LookupHostWithServers(host, DefaultDNSServers())
+	return dns.LookupHostWithServers(host, DefaultDNSServers())
 }
 
 // UpdateDomainDNSServersFromSRV discovers DNS servers from domain SRV records.
@@ -226,7 +225,7 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 			continue
 		}
 		seenHost[host] = struct{}{}
-		ips, err := dnscache.LookupHostWithServers(host, defaultServers)
+		ips, err := dns.LookupHostWithServers(host, defaultServers)
 		if err != nil {
 			continue
 		}
@@ -239,7 +238,7 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 // Caches A/AAAA record lookups with a default 24-hour TTL.
 func LookupHostCached(hostname string) ([]string, error) {
 	// Check cache first
-	cachedAddrs, negative := dnscache.GetAddresses(hostname)
+	cachedAddrs, negative := dns.GetAddresses(hostname)
 	if negative {
 		return nil, &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
 	}
@@ -249,17 +248,17 @@ func LookupHostCached(hostname string) ([]string, error) {
 
 	// Perform actual lookup
 	preferred, fallback := GetDNSLookupPlanForName(hostname)
-	addrs, err := dnscache.LookupHostWithFallback(hostname, preferred, fallback)
+	addrs, err := dns.LookupHostWithFallback(hostname, preferred, fallback)
 	if err != nil || len(addrs) == 0 {
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
 		}
-		dnscache.SetNegative("A", hostname)
+		dns.SetNegative("A", hostname)
 		return nil, err
 	}
 
 	// Cache with default TTL of 86400 seconds (1 day)
-	dnscache.Set("A", hostname, nil, addrs, nil, 86400*time.Second, false)
+	dns.Set("A", hostname, nil, addrs, nil, 86400*time.Second, false)
 
 	return addrs, nil
 }
@@ -268,7 +267,7 @@ func LookupHostCached(hostname string) ([]string, error) {
 // Caches PTR record lookups with a default 24-hour TTL.
 func LookupAddrCached(ipAddr string) ([]string, error) {
 	// Check cache first
-	cachedPTRs, negative := dnscache.GetPTR(ipAddr)
+	cachedPTRs, negative := dns.GetPTR(ipAddr)
 	if negative {
 		return nil, &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
 	}
@@ -278,17 +277,17 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 
 	// Perform actual lookup
 	preferred, fallback := GetDNSLookupPlanForAddr()
-	names, err := dnscache.LookupAddrWithFallback(ipAddr, preferred, fallback)
+	names, err := dns.LookupAddrWithFallback(ipAddr, preferred, fallback)
 	if err != nil || len(names) == 0 {
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
 		}
-		dnscache.SetNegative("PTR", ipAddr)
+		dns.SetNegative("PTR", ipAddr)
 		return nil, err
 	}
 
 	// Cache with default TTL of 86400 seconds (1 day)
-	dnscache.Set("PTR", ipAddr, nil, nil, names, 86400*time.Second, false)
+	dns.Set("PTR", ipAddr, nil, nil, names, 86400*time.Second, false)
 
 	return names, nil
 }
@@ -301,7 +300,7 @@ func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
 
 	// Check cache first
-	cachedRecords, negative := dnscache.GetSRV("SRV", service)
+	cachedRecords, negative := dns.GetSRV("SRV", service)
 	var addrs []*net.SRV
 	var err error
 
@@ -317,10 +316,10 @@ func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
 		addrs = cachedRecords
 	} else {
 		preferred, fallback := GetDNSLookupPlanForName(service)
-		_, addrs, err = dnscache.LookupSRVWithFallback(service, preferred, fallback)
+		_, addrs, err = dns.LookupSRVWithFallback(service, preferred, fallback)
 		if err != nil || len(addrs) == 0 {
 			// Fallback: try to connect directly to domain name
-			dnscache.SetNegative("SRV", service)
+			dns.SetNegative("SRV", service)
 			port := "389"
 			if useTLS {
 				port = "636"
@@ -328,7 +327,7 @@ func DiscoverDC(dnsDomain string, useTLS bool) (string, error) {
 			return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
 		}
 		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
-		dnscache.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
+		dns.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
 		UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
 	}
 
@@ -364,7 +363,7 @@ func DiscoverKDC(dnsDomain string) (string, error) {
 	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
 
 	// Check cache first
-	cachedRecords, negative := dnscache.GetSRV("SRV", service)
+	cachedRecords, negative := dns.GetSRV("SRV", service)
 	var addrs []*net.SRV
 	var err error
 
@@ -376,13 +375,13 @@ func DiscoverKDC(dnsDomain string) (string, error) {
 		addrs = cachedRecords
 	} else {
 		preferred, fallback := GetDNSLookupPlanForName(service)
-		_, addrs, err = dnscache.LookupSRVWithFallback(service, preferred, fallback)
+		_, addrs, err = dns.LookupSRVWithFallback(service, preferred, fallback)
 		if err != nil || len(addrs) == 0 {
-			dnscache.SetNegative("SRV", service)
+			dns.SetNegative("SRV", service)
 			return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
 		}
 		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
-		dnscache.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
+		dns.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
 		UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
 	}
 
