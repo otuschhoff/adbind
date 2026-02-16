@@ -1,10 +1,11 @@
 package dns
 
 import (
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // serverTierManager implements ServerTierManager interface.

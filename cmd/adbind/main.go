@@ -44,7 +44,7 @@ func main() {
 		Version:       version,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Initialize logger with debug flag
-		debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr
+			debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr
 			if err := logging.Init(debugEnabled); err != nil {
 				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
 			}
@@ -103,6 +103,7 @@ func main() {
 				FallbackWait:  ldapConfig.DNSFallbackWait,
 				DebugCache:    ldapConfig.DebugDNSCache,
 				DebugLookups:  ldapConfig.DebugDNSLookups,
+				DebugManager:  debugDNSMgr,
 				PrimaryDomain: ldapConfig.DNSDomain,
 			})
 			deferredHandler := server.NewDeferredHandler()

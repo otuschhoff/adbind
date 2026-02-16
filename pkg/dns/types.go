@@ -48,6 +48,9 @@ type HostCache interface {
 // Tier 2: All DCs in domain
 // Tier 3: OS-configured DNS servers
 type ServerTierManager interface {
+	// SetDebug enables debug logging
+	SetDebug(enabled bool)
+
 	// OSServers returns OS-configured DNS servers
 	OSServers() []string
 
@@ -122,6 +125,9 @@ type ResolverOptions struct {
 
 	// DebugLookups enables detailed per-server query logging (default: false)
 	DebugLookups bool
+
+	// DebugManager enables DNS manager tier debugging (default: false)
+	DebugManager bool
 
 	// PrimaryDomain is the domain to use for queries without explicit domain (optional)
 	PrimaryDomain string
