@@ -1,11 +1,14 @@
 package dcrouter
 
 import (
+	"context"
 	"net"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
@@ -242,17 +245,87 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 	})
 }
 
+// testDNSCapability checks if a DC can act as a DNS server by:
+// 1. Performing a direct DNS query to the DC's IP
+// 2. Comparing with results from the DNS service singleton
+// 3. Marking the DC as DNS-capable if results match
+func (r *Router) testDNSCapability(host string, dc *DC) {
+	if dc == nil || len(dc.IPs) == 0 || dc.FQDN == "" {
+		return
+	}
+
+	// Use first available IP for testing
+	dcIP := dc.IPs[0]
+
+	// Create a direct resolver to the DC's IP
+	directResolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			d := net.Dialer{Timeout: 2 * time.Second}
+			return d.DialContext(ctx, network, net.JoinHostPort(dcIP, "53"))
+		},
+	}
+
+	// Query the DC's FQDN via the direct resolver
+	directCtx, directCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer directCancel()
+	directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
+	if err != nil {
+		if r.debug {
+			logging.Debugf("[DCROUTER] DNS capability test failed for %s (direct query to %s): %v", dc.FQDN, dcIP, err)
+		}
+		return
+	}
+
+	// Query the same FQDN via the DNS service singleton
+	singletonResolver := dns.GetResolver()
+	singletonCtx, singletonCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer singletonCancel()
+	singletonAddrs, err := singletonResolver.LookupHost(singletonCtx, dc.FQDN)
+	if err != nil {
+		if r.debug {
+			logging.Debugf("[DCROUTER] DNS capability test failed for %s (singleton query): %v", dc.FQDN, err)
+		}
+		return
+	}
+
+	// Compare results - if they have at least one address in common, DC is likely DNS-capable
+	for _, daddr := range directAddrs {
+		for _, saddr := range singletonAddrs {
+			if daddr == saddr {
+				// Mark this DC as DNS-capable
+				r.markDCRole(host, DCRoleDNS)
+				logging.Infof("[DCROUTER] DNS capability test passed for %s - marked as DNS-capable", dc.FQDN)
+				return
+			}
+		}
+	}
+
+	if r.debug {
+		logging.Debugf("[DCROUTER] DNS capability test inconclusive for %s - direct results %v != singleton results %v", 
+			dc.FQDN, directAddrs, singletonAddrs)
+	}
+}
+
 func (r *Router) upsert(host string, ips []string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	key := strings.ToLower(host)
 	entry, ok := r.entries[key]
+	isNewDC := !ok
 	if !ok {
 		entry = &dcEntry{dc: DC{FQDN: host}}
 		r.entries[key] = entry
 	}
 	if len(ips) > 0 {
 		entry.dc.IPs = ips
+	}
+	// Make a copy of the DC for testing outside the lock
+	dcCopy := entry.dc
+	r.mu.Unlock()
+
+	// Test DNS capability for new DCs asynchronously (non-blocking)
+	if isNewDC && len(ips) > 0 {
+		go r.testDNSCapability(host, &dcCopy)
 	}
 }
 
