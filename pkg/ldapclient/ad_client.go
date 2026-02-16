@@ -33,41 +33,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/trustdomain"
 )
 
-// DNS functions and discovery are implemented by the dcrouter service.
-
-// SetDNSCacheDebug enables or disables DNS cache debug logging.
-func SetDNSCacheDebug(enabled bool) {
-	dcrouter.SetDNSCacheDebug(enabled)
-}
-
-// SetDNSLookupsDebug enables or disables DNS lookup debug logging.
-func SetDNSLookupsDebug(enabled bool) {
-	dcrouter.SetDNSLookupsDebug(enabled)
-}
-
-// SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
-func SetPrimaryDNSDomain(domain string) {
-	dns.SetPrimaryDNSDomain(domain)
-}
-
-// SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.
-// If ttl is <= 0, it defaults to 1 hour.
-
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
 func SetDomainSitePreference(domain string, site string) {
 	dcrouter.SetDomainSitePreference(domain, site)
-}
-
-// LookupHostCached performs a host lookup with DNS caching.
-// Caches A/AAAA record lookups with a default 24-hour TTL.
-func LookupHostCached(hostname string) ([]string, error) {
-	return dcrouter.LookupHostCached(hostname)
-}
-
-// LookupAddrCached performs a reverse DNS lookup with caching.
-// Caches PTR record lookups with a default 24-hour TTL.
-func LookupAddrCached(ipAddr string) ([]string, error) {
-	return dcrouter.LookupAddrCached(ipAddr)
 }
 
 // GetKrbSessionsJSON retrieves the cached Kerberos sessions as JSON.
