@@ -68,27 +68,15 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 // This selects servers based on configured domain-specific servers, falling back to system DNS.
 // Note: Site-specific routing is handled at the dcrouter level.
 func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string) {
-	lower := strings.ToLower(name)
-	domainServersMap := GetAllDomainDNSServers()
-	bestMatch := ""
-
-	// Find the longest matching domain suffix
-	for domain := range domainServersMap {
-		if strings.HasSuffix(lower, domain) {
-			if len(domain) > len(bestMatch) {
-				bestMatch = domain
-			}
+	nameLower := normalizeDomainKey(name)
+	matchDomain := bestMatchDomain(nameLower, GetAllDomainDNSServers())
+	if matchDomain == "" {
+		matchDomain = GetDefaultLookupDomain()
+	}
+	if matchDomain != "" {
+		if domainServers := GetDomainDNSServers(matchDomain); len(domainServers) > 0 {
+			return domainServers, nil
 		}
-	}
-
-	var domainServers []string
-	if bestMatch != "" {
-		domainServers = GetDomainDNSServers(bestMatch)
-	}
-
-	// Return domain-specific servers if available, otherwise system servers
-	if len(domainServers) > 0 {
-		return domainServers, nil
 	}
 	return DefaultDNSServers(), nil
 }
@@ -109,19 +97,13 @@ func GetDNSLookupPlanForAddr() (preferred []string, fallback []string) {
 // GetDNSServersForName returns the best DNS server list for a given name.
 // It looks up domain-specific servers and falls back to system DNS servers.
 func GetDNSServersForName(name string) []string {
-	lower := strings.ToLower(name)
-	domainServersMap := GetAllDomainDNSServers()
-
-	bestMatch := ""
-	for domain := range domainServersMap {
-		if strings.HasSuffix(lower, domain) {
-			if len(domain) > len(bestMatch) {
-				bestMatch = domain
-			}
-		}
+	nameLower := normalizeDomainKey(name)
+	matchDomain := bestMatchDomain(nameLower, GetAllDomainDNSServers())
+	if matchDomain == "" {
+		matchDomain = GetDefaultLookupDomain()
 	}
-	if bestMatch != "" {
-		if servers := GetDomainDNSServers(bestMatch); len(servers) > 0 {
+	if matchDomain != "" {
+		if servers := GetDomainDNSServers(matchDomain); len(servers) > 0 {
 			return servers
 		}
 	}
@@ -146,6 +128,7 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 	if dnsDomain == "" || len(addrs) == 0 {
 		return
 	}
+	dnsDomain = normalizeDomainKey(dnsDomain)
 	defaultServers := DefaultDNSServers()
 	seenHost := make(map[string]struct{})
 	servers := []string{}
@@ -165,4 +148,14 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 		servers = append(servers, ips...)
 	}
 	SetDomainDNSServers(dnsDomain, servers)
+}
+
+func bestMatchDomain(name string, domainServersMap map[string][]string) string {
+	best := ""
+	for domain := range domainServersMap {
+		if isDomainMatch(name, domain) && len(domain) > len(best) {
+			best = domain
+		}
+	}
+	return best
 }

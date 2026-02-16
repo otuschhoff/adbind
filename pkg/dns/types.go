@@ -74,6 +74,9 @@ type ServerTierManager interface {
 	// Fallback = domain servers (if preferred is site), otherwise OS servers
 	LookupPlan(domain string) (preferred, fallback []string)
 
+	// SetDefaultLookupDomain configures a default domain when no match exists
+	SetDefaultLookupDomain(domain string)
+
 	// SetSitePreference configures site-first lookup for a domain
 	SetSitePreference(domain, site string) error
 }
