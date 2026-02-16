@@ -1,6 +1,7 @@
 package dcrouter
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync"
@@ -45,15 +46,17 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 		return
 	}
 	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
-	servers := GetDNSServersForName(service)
-	_, addrs, err := dns.LookupSRVWithServers(service, servers)
+	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
+	defer cancel()
+	resolver := dns.GetResolver()
+	_, addrs, err := resolver.LookupSRV(ctx, service)
 	if err != nil || len(addrs) == 0 {
 		return
 	}
 
 	seenHost := make(map[string]struct{})
 	resolved := []string{}
-	defaultServers := dns.DefaultDNSServers()
+	resolver := dns.GetResolver()
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
@@ -63,7 +66,9 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 			continue
 		}
 		seenHost[host] = struct{}{}
-		ips, err := dns.LookupHostWithServers(host, defaultServers)
+		ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
+		ips, err := resolver.LookupHost(ctx, host)
+		cancel()
 		if err != nil {
 			continue
 		}
@@ -126,8 +131,10 @@ func UpdateRouterSite(dnsDomain string, router *Router) {
 		return
 	}
 	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
-	servers := GetDNSServersForName(service)
-	_, addrs, err := dns.LookupSRVWithServers(service, servers)
+	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
+	defer cancel()
+	resolver := dns.GetResolver()
+	_, addrs, err := resolver.LookupSRV(ctx, service)
 	if err != nil || len(addrs) == 0 {
 		return
 	}

@@ -664,9 +664,9 @@ func resolverForServer(server string) *net.Resolver {
 	}
 }
 
-// LookupSRVWithServers performs SRV lookup using the registered DNS lookup plan.
+// lookupSRVWithServers performs SRV lookup using the registered DNS lookup plan.
 // The servers parameter is ignored to enforce server-tier routing.
-func LookupSRVWithServers(service string, servers []string) (string, []*net.SRV, error) {
+func lookupSRVWithServers(service string, servers []string) (string, []*net.SRV, error) {
 	_ = servers
 	domain := extractDomainFromService(service)
 	resolver := GetResolver()
@@ -677,11 +677,11 @@ func LookupSRVWithServers(service string, servers []string) (string, []*net.SRV,
 	if debugLookup {
 		logging.Infof("[DNS-LOOKUP] SRV query=%s using tiered DNS servers (preferred=%v fallback=%v)", service, preferred, fallback)
 	}
-	return LookupSRVWithFallback(service, preferred, fallback)
+	return lookupSRVWithFallback(service, preferred, fallback)
 }
 
-// LookupHostWithServers performs host (A/AAAA) lookup against specific nameservers.
-func LookupHostWithServers(hostname string, servers []string) ([]string, error) {
+// lookupHostWithServers performs host (A/AAAA) lookup against specific nameservers.
+func lookupHostWithServers(hostname string, servers []string) ([]string, error) {
 	if len(servers) == 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
 		defer cancel()
@@ -742,8 +742,8 @@ func LookupHostWithServers(hostname string, servers []string) ([]string, error) 
 	return nil, lastErr
 }
 
-// LookupAddrWithServers performs reverse DNS (PTR) lookup against specific nameservers.
-func LookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
+// lookupAddrWithServers performs reverse DNS (PTR) lookup against specific nameservers.
+func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 	if len(servers) == 0 {
 		ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
 		defer cancel()
@@ -804,8 +804,8 @@ func LookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 	return nil, lastErr
 }
 
-// LookupSRVWithFallback performs SRV lookup with preferred and fallback nameservers.
-func LookupSRVWithFallback(service string, preferred []string, fallback []string) (string, []*net.SRV, error) {
+// lookupSRVWithFallback performs SRV lookup with preferred and fallback nameservers.
+func lookupSRVWithFallback(service string, preferred []string, fallback []string) (string, []*net.SRV, error) {
 	if len(preferred) == 0 {
 		preferred = fallback
 		fallback = nil
@@ -907,8 +907,8 @@ func LookupSRVWithFallback(service string, preferred []string, fallback []string
 	return "", nil, lastErr
 }
 
-// LookupHostWithFallback performs host (A/AAAA) lookup with preferred and fallback nameservers.
-func LookupHostWithFallback(hostname string, preferred []string, fallback []string) ([]string, error) {
+// lookupHostWithFallback performs host (A/AAAA) lookup with preferred and fallback nameservers.
+func lookupHostWithFallback(hostname string, preferred []string, fallback []string) ([]string, error) {
 	if len(preferred) == 0 {
 		preferred = fallback
 		fallback = nil
@@ -1008,8 +1008,8 @@ func LookupHostWithFallback(hostname string, preferred []string, fallback []stri
 	return nil, lastErr
 }
 
-// LookupAddrWithFallback performs reverse DNS (PTR) lookup with preferred and fallback nameservers.
-func LookupAddrWithFallback(ipAddr string, preferred []string, fallback []string) ([]string, error) {
+// lookupAddrWithFallback performs reverse DNS (PTR) lookup with preferred and fallback nameservers.
+func lookupAddrWithFallback(ipAddr string, preferred []string, fallback []string) ([]string, error) {
 	if len(preferred) == 0 {
 		preferred = fallback
 		fallback = nil

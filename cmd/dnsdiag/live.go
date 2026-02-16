@@ -430,12 +430,13 @@ func performLiveDNSQuery(srvRecord string) {
 	fmt.Printf("   Preferred: %v\n", preferred)
 	fmt.Printf("   Fallback: %v\n", fallback)
 
-	// Use a shorter timeout for diagnostic queries (500ms per server)
-	dns.SetLookupTimeout(500 * time.Millisecond)
-	defer dns.SetLookupTimeout(2 * time.Second) // restore default
+	// Use a shorter timeout for diagnostic queries
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
 
 	// Perform SRV lookup against tiered servers
-	cname, results, err := dns.LookupSRVWithServers(srvRecord, nil)
+	resolver = dns.GetResolver()
+	cname, results, err := resolver.LookupSRV(ctx, srvRecord)
 
 	if err != nil {
 		fmt.Printf("   ❌ Query failed: %v\n", err)

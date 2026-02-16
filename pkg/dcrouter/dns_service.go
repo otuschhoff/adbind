@@ -87,9 +87,10 @@ func LookupHostCached(hostname string) ([]string, error) {
 		return cachedAddrs, nil
 	}
 
-	// Perform lookup with site-aware server selection
-	preferred, fallback := GetDNSLookupPlanForName(hostname)
-	addrs, err := dns.LookupHostWithFallback(hostname, preferred, fallback)
+	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
+	defer cancel()
+	resolver := dns.GetResolver()
+	addrs, err := resolver.LookupHost(ctx, hostname)
 	if err != nil || len(addrs) == 0 {
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
@@ -116,9 +117,10 @@ func LookupAddrCached(ipAddr string) ([]string, error) {
 		return cachedPTRs, nil
 	}
 
-	// Perform lookup with site-aware server selection
-	preferred, fallback := GetDNSLookupPlanForAddr()
-	names, err := dns.LookupAddrWithFallback(ipAddr, preferred, fallback)
+	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
+	defer cancel()
+	resolver := dns.GetResolver()
+	names, err := resolver.LookupAddr(ctx, ipAddr)
 	if err != nil || len(names) == 0 {
 		if err == nil {
 			err = &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
@@ -151,7 +153,10 @@ func ResolveDCIPs(host string) ([]string, error) {
 	if host == "" {
 		return nil, nil
 	}
-	return dns.LookupHostWithServers(host, dns.DefaultDNSServers())
+	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
+	defer cancel()
+	resolver := dns.GetResolver()
+	return resolver.LookupHost(ctx, host)
 }
 
 // UpdateDomainDNSServersFromSRV discovers DNS servers from domain SRV records.
