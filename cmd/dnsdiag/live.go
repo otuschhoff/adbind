@@ -166,6 +166,7 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 		fmt.Println("Stage 2: Domain DC Discovery (configured DCs)")
 		fmt.Println(strings.Repeat("=", 70))
 		tm.SetDomainServers(joinedDomain, allDCs)
+		tm.SetDefaultLookupDomain(joinedDomain)
 		preferred, fallback := tm.LookupPlan(joinedDomain)
 		printLookupPlan("Domain DCs", preferred, fallback)
 		validateStage2(preferred, fallback, allDCs)

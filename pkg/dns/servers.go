@@ -12,6 +12,7 @@ var (
 	defaultDNSServers []string
 	domainDNSServers  = make(map[string][]string)
 	primaryDNSDomain  string
+	defaultLookupDomain string
 )
 
 func init() {
@@ -70,11 +71,26 @@ func GetPrimaryDNSDomain() string {
 	return primaryDNSDomain
 }
 
+// SetDefaultLookupDomain sets a default domain for lookups without a domain match.
+func SetDefaultLookupDomain(domain string) {
+	dnsServerMu.Lock()
+	defaultLookupDomain = strings.TrimSuffix(strings.ToLower(domain), ".")
+	dnsServerMu.Unlock()
+}
+
+// GetDefaultLookupDomain returns the default lookup domain.
+func GetDefaultLookupDomain() string {
+	dnsServerMu.RLock()
+	defer dnsServerMu.RUnlock()
+	return defaultLookupDomain
+}
+
 // SetDomainDNSServers sets DNS servers for a specific domain.
 func SetDomainDNSServers(domain string, servers []string) {
 	if domain == "" || len(servers) == 0 {
 		return
 	}
+	normalized := strings.TrimSuffix(strings.ToLower(domain), ".")
 	unique := []string{}
 	seen := make(map[string]struct{})
 	for _, server := range servers {
@@ -91,7 +107,7 @@ func SetDomainDNSServers(domain string, servers []string) {
 		return
 	}
 	dnsServerMu.Lock()
-	domainDNSServers[strings.ToLower(domain)] = unique
+	domainDNSServers[normalized] = unique
 	dnsServerMu.Unlock()
 }
 
@@ -102,7 +118,7 @@ func GetDomainDNSServers(domain string) []string {
 	if domain == "" {
 		return nil
 	}
-	servers, ok := domainDNSServers[strings.ToLower(domain)]
+	servers, ok := domainDNSServers[strings.TrimSuffix(strings.ToLower(domain), ".")]
 	if !ok {
 		return nil
 	}

@@ -482,6 +482,9 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 	// Set discovered DCs as the preferred DNS servers for the domain
 	tiers := dns.GetResolver().GetServerTierManager()
 	tiers.SetDomainServers(c.dnsDomain, resolvedIPs)
+	if strings.EqualFold(c.dnsDomain, dns.GetPrimaryDNSDomain()) {
+		tiers.SetDefaultLookupDomain(c.dnsDomain)
+	}
 	logging.Infof("DNS optimization: Discovered %d domain controllers for %s via Sites/Configuration topology",
 		len(resolvedIPs), c.dnsDomain)
 

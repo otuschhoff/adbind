@@ -15,6 +15,7 @@ type serverTierManager struct {
 	domainServers map[string][]string // domain -> server IPs
 	siteServers   map[string][]string // "domain:site" -> server IPs
 	siteName      map[string]string   // domain -> site
+	defaultDomain string
 	fallbackWait  time.Duration
 	debug         bool
 }
@@ -60,7 +61,8 @@ func (tm *serverTierManager) SetOSServers(servers []string) {
 func (tm *serverTierManager) DomainServers(domain string) []string {
 	tm.mu.RLock()
 	defer tm.mu.RUnlock()
-	if servers, ok := tm.domainServers[domain]; ok {
+	normalized := normalizeDomainKey(domain)
+	if servers, ok := tm.domainServers[normalized]; ok {
 		result := make([]string, len(servers))
 		copy(result, servers)
 		return result
@@ -72,10 +74,11 @@ func (tm *serverTierManager) DomainServers(domain string) []string {
 func (tm *serverTierManager) SetDomainServers(domain string, servers []string) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-	tm.domainServers[domain] = make([]string, len(servers))
-	copy(tm.domainServers[domain], servers)
+	normalized := normalizeDomainKey(domain)
+	tm.domainServers[normalized] = make([]string, len(servers))
+	copy(tm.domainServers[normalized], servers)
 	if tm.debug {
-		logging.Infof("[DNS-SERVERS] Domain DNS servers set for %s: %v", domain, tm.domainServers[domain])
+		logging.Infof("[DNS-SERVERS] Domain DNS servers set for %s: %v", normalized, tm.domainServers[normalized])
 	}
 }
 
@@ -83,7 +86,7 @@ func (tm *serverTierManager) SetDomainServers(domain string, servers []string) {
 func (tm *serverTierManager) SiteServers(domain, site string) []string {
 	tm.mu.RLock()
 	defer tm.mu.RUnlock()
-	key := domain + ":" + site
+	key := normalizeDomainKey(domain) + ":" + site
 	if servers, ok := tm.siteServers[key]; ok {
 		result := make([]string, len(servers))
 		copy(result, servers)
@@ -96,11 +99,12 @@ func (tm *serverTierManager) SiteServers(domain, site string) []string {
 func (tm *serverTierManager) SetSiteServers(domain, site string, servers []string) {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-	key := domain + ":" + site
+	normalized := normalizeDomainKey(domain)
+	key := normalized + ":" + site
 	tm.siteServers[key] = make([]string, len(servers))
 	copy(tm.siteServers[key], servers)
 	if tm.debug {
-		logging.Infof("[DNS-SERVERS] Site DNS servers set for %s (site=%s): %v", domain, site, tm.siteServers[key])
+		logging.Infof("[DNS-SERVERS] Site DNS servers set for %s (site=%s): %v", normalized, site, tm.siteServers[key])
 	}
 }
 
@@ -111,15 +115,28 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 	tm.mu.RLock()
 	defer tm.mu.RUnlock()
 
-	// Check if site preference is set
-	if site, ok := tm.siteName[domain]; ok {
-		siteKey := domain + ":" + site
+	normalized := normalizeDomainKey(domain)
+	matchDomain := tm.bestMatchDomain(normalized)
+	if matchDomain == "" && tm.defaultDomain != "" {
+		matchDomain = tm.defaultDomain
+	}
+
+	if matchDomain == "" {
+		fallback = make([]string, len(tm.osServers))
+		copy(fallback, tm.osServers)
+		if tm.debug {
+			logging.Debugf("[DNS-LOOKUP] Plan for %s: fallback=%v (OS only)", domain, fallback)
+		}
+		return
+	}
+
+	if site, ok := tm.siteName[matchDomain]; ok {
+		siteKey := matchDomain + ":" + site
 		if siteServers, exists := tm.siteServers[siteKey]; exists && len(siteServers) > 0 {
-			// Site servers as preferred, domain servers as fallback
 			preferred = make([]string, len(siteServers))
 			copy(preferred, siteServers)
 
-			if domainServers, exists := tm.domainServers[domain]; exists && len(domainServers) > 0 {
+			if domainServers, exists := tm.domainServers[matchDomain]; exists && len(domainServers) > 0 {
 				fallback = make([]string, len(domainServers))
 				copy(fallback, domainServers)
 			}
@@ -131,10 +148,7 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 			return
 		}
 	}
-
-	// No site preference or site servers not available
-	// Use domain servers as preferred, OS servers as fallback
-	if domainServers, ok := tm.domainServers[domain]; ok && len(domainServers) > 0 {
+	if domainServers, ok := tm.domainServers[matchDomain]; ok && len(domainServers) > 0 {
 		preferred = make([]string, len(domainServers))
 		copy(preferred, domainServers)
 
@@ -147,14 +161,6 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 		}
 		return
 	}
-
-	// Fallback to OS servers only
-	fallback = make([]string, len(tm.osServers))
-	copy(fallback, tm.osServers)
-
-	if tm.debug {
-		logging.Debugf("[DNS-LOOKUP] Plan for %s: fallback=%v (OS only)", domain, fallback)
-	}
 	return
 }
 
@@ -162,12 +168,66 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 func (tm *serverTierManager) SetSitePreference(domain, site string) error {
 	tm.mu.Lock()
 	defer tm.mu.Unlock()
-
-	tm.siteName[domain] = site
+	normalized := normalizeDomainKey(domain)
+	tm.siteName[normalized] = site
 	if tm.debug {
-		logging.Infof("[DNS-LOOKUP] Site preference set for %s: %s", domain, site)
+		logging.Infof("[DNS-LOOKUP] Site preference set for %s: %s", normalized, site)
 	}
 	return nil
+}
+
+// SetDefaultLookupDomain configures a default domain to use when no domain matches.
+func (tm *serverTierManager) SetDefaultLookupDomain(domain string) {
+	tm.mu.Lock()
+	defer tm.mu.Unlock()
+	normalized := normalizeDomainKey(domain)
+	tm.defaultDomain = normalized
+	if tm.debug && normalized != "" {
+		logging.Infof("[DNS-LOOKUP] Default lookup domain set: %s", normalized)
+	}
+}
+
+func (tm *serverTierManager) bestMatchDomain(name string) string {
+	if name == "" {
+		return ""
+	}
+
+	best := ""
+	for domain := range tm.domainServers {
+		if isDomainMatch(name, domain) && len(domain) > len(best) {
+			best = domain
+		}
+	}
+	for domain := range tm.siteName {
+		if isDomainMatch(name, domain) && len(domain) > len(best) {
+			best = domain
+		}
+	}
+	for key := range tm.siteServers {
+		parts := strings.SplitN(key, ":", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		domain := parts[0]
+		if isDomainMatch(name, domain) && len(domain) > len(best) {
+			best = domain
+		}
+	}
+	return best
+}
+
+func normalizeDomainKey(domain string) string {
+	return strings.TrimSuffix(strings.ToLower(domain), ".")
+}
+
+func isDomainMatch(name, domain string) bool {
+	if name == "" || domain == "" {
+		return false
+	}
+	if name == domain {
+		return true
+	}
+	return strings.HasSuffix(name, "."+domain)
 }
 
 // removeServers removes the 'remove' list from the 'source' list.
