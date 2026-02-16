@@ -458,9 +458,5 @@ func performLiveDNSQuery(srvRecord string) {
 }
 
 func extractDomainFromService(service string) string {
-	parts := strings.Split(service, ".")
-	if len(parts) > 2 {
-		return strings.Join(parts[len(parts)-2:], ".")
-	}
-	return service
+	return strings.TrimSuffix(strings.ToLower(service), ".")
 }

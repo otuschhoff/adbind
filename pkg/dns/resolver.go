@@ -617,26 +617,14 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 	return nil, fmt.Errorf("no servers responded")
 }
 
-// extractDomainFromService extracts domain from SRV service string.
-// E.g., "_ldap._tcp.dc._msdcs.example.com" -> "example.com"
+// extractDomainFromService keeps the full SRV name for suffix matching.
 func extractDomainFromService(service string) string {
-	parts := strings.Split(service, ".")
-	if len(parts) > 2 {
-		// Return last two parts (domain.tld)
-		return strings.Join(parts[len(parts)-2:], ".")
-	}
-	return service
+	return normalizeDomainKey(service)
 }
 
-// extractDomainFromHostname extracts domain from hostname.
-// E.g., "dc1.example.com" -> "example.com"
+// extractDomainFromHostname keeps the full hostname for suffix matching.
 func extractDomainFromHostname(hostname string) string {
-	parts := strings.Split(hostname, ".")
-	if len(parts) > 1 {
-		// Return last two parts (domain.tld)
-		return strings.Join(parts[len(parts)-2:], ".")
-	}
-	return hostname
+	return normalizeDomainKey(hostname)
 }
 
 // ============================================================================
