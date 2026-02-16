@@ -22,18 +22,6 @@ func SetDNSLookupsDebug(enabled bool) {
 	dns.SetDebugLookup(enabled)
 }
 
-// SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.
-// Kept in dcrouter for API consistency with other DNS config functions.
-func SetDNSCacheNegativeTTL(ttl time.Duration) {
-	dns.SetNegativeTTL(ttl)
-}
-
-// SetDNSFallbackWait sets how long to wait before racing to all DC DNS servers.
-// Kept in dcrouter for API consistency with other DNS config functions.
-func SetDNSFallbackWait(wait time.Duration) {
-	dns.SetFallbackWait(wait)
-}
-
 // GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name lookup.
 // This extends pkg/dns lookup plan by adding site-based routing.
 // KEPT IN DCROUTER: Adds site-aware DNS server selection via GetSiteDNSServers().
