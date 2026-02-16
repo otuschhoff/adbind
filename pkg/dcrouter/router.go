@@ -147,14 +147,27 @@ func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 
 // GetPreferredDC returns one preferred DC if available.
 func (r *Router) GetPreferredDC() (DC, bool) {
+	return r.GetPreferredDCWithRole(0) // 0 = no role filter
+}
+
+// GetPreferredDCWithRole returns one preferred DC with a specific capability.
+// If role is 0, no filtering is applied. Otherwise, the DC must have the specified role.
+func (r *Router) GetPreferredDCWithRole(role DCRole) (DC, bool) {
 	for _, dc := range r.GetAllPreferredDCs() {
+		// If role filter is set, check if DC has the role
+		if role != 0 && !dc.HasRole(role) {
+			if r.debug {
+				logging.Debugf("[DCROUTER] GetPreferredDCWithRole: DC %s lacks required role 0x%x (has 0x%x)", dc.FQDN, role, dc.Roles)
+			}
+			continue
+		}
 		if r.debug {
-			logging.Debugf("[DCROUTER] GetPreferredDC: selected %s (%v)", dc.FQDN, dc.IPs)
+			logging.Debugf("[DCROUTER] GetPreferredDCWithRole(0x%x): selected %s (%v)", role, dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
 	if r.debug {
-		logging.Debugf("[DCROUTER] GetPreferredDC: no preferred DCs available")
+		logging.Debugf("[DCROUTER] GetPreferredDCWithRole(0x%x): no preferred DCs available", role)
 	}
 	return DC{}, false
 }
@@ -183,26 +196,50 @@ func (r *Router) GetAllOtherDCs() []DC {
 
 // GetDC returns a preferred DC if available, otherwise any DC.
 func (r *Router) GetDC() (DC, bool) {
-	if dc, ok := r.GetPreferredDC(); ok {
+	return r.GetDCWithRole(0) // 0 = no role filter
+}
+
+// GetDCWithRole returns a DC with a specific capability.
+// If role is 0, no filtering is applied. Otherwise, the DC must have the specified role.
+// Prefers the preferred DC if it has the role, otherwise returns any available DC with the role.
+func (r *Router) GetDCWithRole(role DCRole) (DC, bool) {
+	if dc, ok := r.GetPreferredDCWithRole(role); ok {
 		return dc, true
 	}
-	for _, dc := range r.GetAllDCs() {
+	for _, dc := range r.GetAllDCsWithRole(role) {
 		if r.debug {
-			logging.Debugf("[DCROUTER] GetDC: selected fallback (non-preferred) %s (%v)", dc.FQDN, dc.IPs)
+			logging.Debugf("[DCROUTER] GetDCWithRole(0x%x): selected fallback (non-preferred) %s (%v)", role, dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
 	if r.debug {
-		logging.Debugf("[DCROUTER] GetDC: no DCs available")
+		logging.Debugf("[DCROUTER] GetDCWithRole(0x%x): no DCs available", role)
 	}
 	return DC{}, false
 }
 
 // GetAllDCs returns all DCs.
 func (r *Router) GetAllDCs() []DC {
+	return r.GetAllDCsWithRole(0) // 0 = no role filter
+}
+
+// GetAllDCsWithRole returns all DCs with a specific capability.
+// If role is 0, no filtering is applied. Otherwise, only DCs with the role are returned.
+func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.collect(func(entry *dcEntry) bool { return true })
+	if role == 0 {
+		return r.collect(func(entry *dcEntry) bool { return true })
+	}
+	return r.collect(func(entry *dcEntry) bool {
+		if !entry.dc.HasRole(role) {
+			if r.debug {
+				logging.Debugf("[DCROUTER] GetAllDCsWithRole: filtering out DC %s (lacks role 0x%x, has 0x%x)", entry.dc.FQDN, role, entry.dc.Roles)
+			}
+			return false
+		}
+		return true
+	})
 }
 
 func (r *Router) upsert(host string, ips []string) {

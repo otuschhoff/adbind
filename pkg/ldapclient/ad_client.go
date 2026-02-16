@@ -318,13 +318,13 @@ func NewADClient(config Config) (*ADClient, error) {
 		if config.DNSDomain == "" {
 			return nil, fmt.Errorf("either server or dns_domain must be specified")
 		}
-		// Get router for the domain and retrieve a DC
+		// Get router for the domain and retrieve a DC with LDAP capability
 		router := dcrouter.GetDomainRouter(config.DNSDomain)
-		dc, ok := router.GetDC()
+		dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
 		if !ok {
-			// No DC available in router, fall back to domain name
+			// No LDAP DC available in router, fall back to domain name
 			server = fmt.Sprintf("ldap://%s:389", config.DNSDomain)
-			logging.Debugf("No DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
+			logging.Debugf("No LDAP DC in router for %s, using domain fallback: %s", config.DNSDomain, server)
 		} else {
 			server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
 			logging.Infof("Auto-discovered domain controller: %s", server)
@@ -702,12 +702,12 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 	}
 
 	router := dcrouter.GetDomainRouter(dnsDomain)
-	dc, ok := router.GetDC()
+	dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
 	var server string
 	if !ok {
-		// No DC available in router, fall back to domain name
+		// No LDAP DC available in router, fall back to domain name
 		server = fmt.Sprintf("ldap://%s:389", dnsDomain)
-		logging.Debugf("No DC in router for %s, using domain fallback: %s", dnsDomain, server)
+		logging.Debugf("No LDAP DC in router for %s, using domain fallback: %s", dnsDomain, server)
 	} else {
 		server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
 	}
@@ -750,12 +750,12 @@ func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 	}
 
 	router := dcrouter.GetDomainRouter(dnsDomain)
-	dc, ok := router.GetDC()
+	dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
 	var server string
 	if !ok {
-		// No DC available in router, fall back to domain name
+		// No LDAP DC available in router, fall back to domain name
 		server = fmt.Sprintf("ldap://%s:389", dnsDomain)
-		logging.Debugf("No DC in router for %s, using domain fallback: %s", dnsDomain, server)
+		logging.Debugf("No LDAP DC in router for %s, using domain fallback: %s", dnsDomain, server)
 	} else {
 		server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
 	}
