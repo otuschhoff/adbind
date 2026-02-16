@@ -124,6 +124,9 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 	tm := dns.NewServerTierManager(fallbackWaitMS)
 	tm.SetDebug(true)
 
+	// Enable debug logging for DNS lookups
+	dns.SetDebugLookup(true)
+
 	// Get OS DNS servers (fallback)
 	osServers := getOSServers()
 	tm.SetOSServers(osServers)
