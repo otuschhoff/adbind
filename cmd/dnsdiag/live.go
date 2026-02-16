@@ -15,14 +15,14 @@ import (
 
 func newLiveTestCmd() *cobra.Command {
 	var (
-		configPath          string
-		allDCList           string
-		prefDCList          string
-		trustedDomain       string
-		trustDomAllDCList   string
-		dcDelayMS           int
-		trustDomDelayMS     int
-		prefDCDelayMS       int
+		configPath        string
+		allDCList         string
+		prefDCList        string
+		trustedDomain     string
+		trustDomAllDCList string
+		dcDelayMS         int
+		trustDomDelayMS   int
+		prefDCDelayMS     int
 	)
 
 	cmd := &cobra.Command{
@@ -119,9 +119,18 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 	fmt.Printf("   Delays (ms): DC=%d, TrusedDom=%d, PrefDC=%d\n", dcDelayMS, trustDomDelayMS, prefDCDelayMS)
 	fmt.Println()
 
-	// Create server tier manager
+	// Initialize global resolver and use its tier manager
 	fallbackWaitMS := time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond
-	tm := dns.NewServerTierManager(fallbackWaitMS)
+	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		NegativeTTL:   time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+		FallbackWait:  fallbackWaitMS,
+		DebugCache:    false,
+		DebugLookups:  true,
+		DebugManager:  true,
+		PrimaryDomain: joinedDomain,
+	})
+	resolver := dns.GetResolver()
+	tm := resolver.GetServerTierManager()
 	tm.SetDebug(true)
 
 	// Enable debug logging for DNS lookups
@@ -143,7 +152,7 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 	// Live DNS query for joined domain against OS servers
 	fmt.Println("\n📡 Live DNS Query (Stage 1):")
 	srvQuery := fmt.Sprintf("_ldap._tcp.dc._msdcs.%s", joinedDomain)
-	performLiveDNSQuery(srvQuery, osServers)
+	performLiveDNSQuery(srvQuery)
 
 	// Schedule stages with delays
 	dcDuration := time.Duration(dcDelayMS) * time.Millisecond
@@ -165,7 +174,7 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 		if trustedDomain != "" {
 			fmt.Println("\n📡 Live DNS Query (Stage 2 - Trusted Domain LDAP):")
 			srvQuery := fmt.Sprintf("_ldap._tcp.dc._msdcs.%s", trustedDomain)
-			performLiveDNSQuery(srvQuery, allDCs)
+			performLiveDNSQuery(srvQuery)
 		}
 	}()
 
@@ -190,7 +199,7 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 			// Live DNS query for joined domain Kerberos
 			fmt.Println("\n📡 Live DNS Query (Stage 3 - Joined Domain Kerberos):")
 			srvQuery := fmt.Sprintf("_kerberos._tcp.dc._msdcs.%s", joinedDomain)
-			performLiveDNSQuery(srvQuery, prefDCs)
+			performLiveDNSQuery(srvQuery)
 		}()
 	}
 
@@ -220,7 +229,7 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 			if len(prefDCs) > 0 && prefDCDuration+100*time.Millisecond > stage4Delay {
 				stage4Delay = prefDCDuration + 100*time.Millisecond
 			}
-			finalDelay := stage4Delay + 100*time.Millisecond  // 100ms after Stage 4 completes
+			finalDelay := stage4Delay + 100*time.Millisecond // 100ms after Stage 4 completes
 			time.Sleep(finalDelay)
 			fmt.Println("\n" + strings.Repeat("=", 70))
 			fmt.Println("Stage 5: Trusted Domain Discovery")
@@ -241,7 +250,7 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 			// Live DNS query for trusted domain
 			fmt.Println("\n📡 Live DNS Query (Stage 5):")
 			srvQuery := fmt.Sprintf("_ldap._tcp.dc._msdcs.%s", trustedDomain)
-			performLiveDNSQuery(srvQuery, trustedDCs)
+			performLiveDNSQuery(srvQuery)
 		}()
 	}
 
@@ -406,22 +415,27 @@ func validateStage5Joined(preferred, fallback []string, expectedPreferred, expec
 	fmt.Println("✓ Stage 5 (joined) validated: Joined domain configuration unchanged")
 }
 
-func performLiveDNSQuery(srvRecord string, servers []string) {
-	if len(servers) == 0 {
-		fmt.Println("   (no servers to query)")
+func performLiveDNSQuery(srvRecord string) {
+	resolver := dns.GetResolver()
+	tm := resolver.GetServerTierManager()
+	domain := extractDomainFromService(srvRecord)
+	preferred, fallback := tm.LookupPlan(domain)
+	if len(preferred) == 0 && len(fallback) == 0 {
+		fmt.Println("   (no tiered servers to query)")
 		return
 	}
 
 	fmt.Printf("   Query: %s\n", srvRecord)
-	fmt.Printf("   Servers: %v\n", servers)
+	fmt.Printf("   Preferred: %v\n", preferred)
+	fmt.Printf("   Fallback: %v\n", fallback)
 
 	// Use a shorter timeout for diagnostic queries (500ms per server)
 	dns.SetLookupTimeout(500 * time.Millisecond)
 	defer dns.SetLookupTimeout(2 * time.Second) // restore default
 
-	// Perform SRV lookup against specified servers
-	cname, results, err := dns.LookupSRVWithServers(srvRecord, servers)
-	
+	// Perform SRV lookup against tiered servers
+	cname, results, err := dns.LookupSRVWithServers(srvRecord, nil)
+
 	if err != nil {
 		fmt.Printf("   ❌ Query failed: %v\n", err)
 		return
@@ -435,9 +449,17 @@ func performLiveDNSQuery(srvRecord string, servers []string) {
 	if cname != "" {
 		fmt.Printf("   CNAME: %s\n", cname)
 	}
-	
+
 	fmt.Printf("   ✓ Results: %d SRV records\n", len(results))
 	for i, srv := range results {
 		fmt.Printf("      [%d] %s:%d (priority=%d, weight=%d)\n", i+1, srv.Target, srv.Port, srv.Priority, srv.Weight)
 	}
+}
+
+func extractDomainFromService(service string) string {
+	parts := strings.Split(service, ".")
+	if len(parts) > 2 {
+		return strings.Join(parts[len(parts)-2:], ".")
+	}
+	return service
 }
