@@ -96,14 +96,14 @@ func main() {
 				DebugDNSCache:            debugDNSCache,
 				DebugDNSLookups:          debugDNSLookups,
 			}
-		// Initialize singleton DNS resolver (must be done before creating AD client)
-		dns.InitializeGlobalResolver(dns.ResolverOptions{
-			NegativeTTL:   ldapConfig.NegativeDNSCacheTTL,
-			FallbackWait:  ldapConfig.DNSFallbackWait,
-			DebugCache:    ldapConfig.DebugDNSCache,
-			DebugLookups:  ldapConfig.DebugDNSLookups,
-			PrimaryDomain: ldapConfig.DNSDomain,
-		})
+			// Initialize singleton DNS resolver (must be done before creating AD client)
+			dns.InitializeGlobalResolver(dns.ResolverOptions{
+				NegativeTTL:   ldapConfig.NegativeDNSCacheTTL,
+				FallbackWait:  ldapConfig.DNSFallbackWait,
+				DebugCache:    ldapConfig.DebugDNSCache,
+				DebugLookups:  ldapConfig.DebugDNSLookups,
+				PrimaryDomain: ldapConfig.DNSDomain,
+			})
 			deferredHandler := server.NewDeferredHandler()
 			var srv *server.Server
 			if usingSystemd {
