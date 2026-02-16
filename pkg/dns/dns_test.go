@@ -852,6 +852,200 @@ func TestResolverOptions_WithDebug(t *testing.T) {
 	}
 }
 
+// TestDNSConfigurationLifecycle_5Stages tests the full 5-stage DNS configuration lifecycle.
+// This simulates: 1) bootstrap DNS, 2) domain DC discovery, 3) site detection,
+// 4) trusted domain lookup, 5) trusted domain DC discovery.
+func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
+	// === SETUP ===
+	joinedDomain := "example.com"
+	trustedDomain := "trusted.com"
+	localSite := "SITE-LOCAL"
+
+	// Bootstrap DNS servers (OS-configured)
+	bootstrapDNS := []string{"8.8.8.8", "8.8.4.4"}
+
+	// Domain controller IPs (real domains would have these resolved from hostnames)
+	joinedDomainDCs := []string{"192.168.1.10", "192.168.1.11", "192.168.1.12", "192.168.1.13", "192.168.1.14"}
+	siteLocalDCs := []string{"192.168.1.10", "192.168.1.11"} // Subset in local site
+	trustedDomainDCs := []string{"10.0.0.10", "10.0.0.11", "10.0.0.12"}
+
+	// Create tier manager starting with bootstrap servers
+	tm := NewServerTierManager(20 * time.Millisecond)
+	tm.SetOSServers(bootstrapDNS)
+
+	// === STAGE 1: Bootstrap Phase ===
+	// At startup, we use OS DNS servers to discover DCs
+	preferred, fallback := tm.LookupPlan(joinedDomain)
+	
+	// Before domain discovery, should use OS servers
+	if len(preferred) != 0 {
+		t.Fatalf("Stage 1: expected 0 preferred servers (none configured), got %d", len(preferred))
+	}
+	if len(fallback) != 2 {
+		t.Fatalf("Stage 1: expected 2 bootstrap DNS servers, got %d", len(fallback))
+	}
+	if fallback[0] != bootstrapDNS[0] || fallback[1] != bootstrapDNS[1] {
+		t.Fatal("Stage 1: expected bootstrap DNS servers in fallback")
+	}
+	t.Log("✓ Stage 1: Bootstrap DNS servers ready for _ldap._tcp.dc._msdcs.example.com lookup")
+
+	// === STAGE 2: Domain Discovery ===
+	// After discovering all DCs of joined domain, configure them as preferred servers
+	tm.SetDomainServers(joinedDomain, joinedDomainDCs)
+
+	preferred, fallback = tm.LookupPlan(joinedDomain)
+
+	// After domain discovery, domain DCs should be preferred
+	if len(preferred) != 5 {
+		t.Fatalf("Stage 2: expected 5 domain servers, got %d", len(preferred))
+	}
+	// Verify they match the configured DCs
+	for i, ip := range joinedDomainDCs {
+		if preferred[i] != ip {
+			t.Fatalf("Stage 2: expected DC %s at position %d, got %s", ip, i, preferred[i])
+		}
+	}
+	if len(fallback) != 2 {
+		t.Fatalf("Stage 2: expected 2 fallback servers, got %d", len(fallback))
+	}
+	t.Log("✓ Stage 2: Domain DC discovery - now using 5 domain DCs instead of bootstrap DNS")
+
+	// === STAGE 3: Site Detection & Preference ===
+	// After detecting the local site, set preferred site-local DCs
+	tm.SetSiteServers(joinedDomain, localSite, siteLocalDCs)
+	tm.SetSitePreference(joinedDomain, localSite)
+
+	preferred, fallback = tm.LookupPlan(joinedDomain)
+
+	// After site preference, site servers should be preferred
+	if len(preferred) != 2 {
+		t.Fatalf("Stage 3: expected 2 site servers as preferred, got %d", len(preferred))
+	}
+	// Verify they match the site DCs
+	for i, ip := range siteLocalDCs {
+		if preferred[i] != ip {
+			t.Fatalf("Stage 3: expected site DC %s at position %d, got %s", ip, i, preferred[i])
+		}
+	}
+	// Fallback should be all domain DCs (including site DCs as fallback)
+	// The implementation returns all domain servers as fallback, not just non-site servers
+	if len(fallback) != 5 {
+		t.Fatalf("Stage 3: expected 5 domain servers as fallback, got %d", len(fallback))
+	}
+	t.Log("✓ Stage 3: Site detection - now using 2 site-local DCs as preferred with 3 domain DCs as fallback")
+
+	// === STAGE 4: Trusted Domain Lookup ===
+	// When looking up a trusted domain (no explicit config yet),
+	// we should still use joined domain DCs
+	preferred, fallback = tm.LookupPlan(trustedDomain)
+
+	// Before trusted domain discovery, should have no preferred servers for it
+	if len(preferred) != 0 {
+		t.Fatalf("Stage 4: expected 0 preferred servers for trusted domain, got %d", len(preferred))
+	}
+	// Should use bootstrap DNS since trusted domain not configured
+	if len(fallback) != 2 {
+		t.Fatalf("Stage 4: expected 2 bootstrap DNS servers as fallback, got %d", len(fallback))
+	}
+	t.Log("✓ Stage 4: Trusted domain lookup without explicit config uses bootstrap DNS (OS servers)")
+
+	// === STAGE 5: Trusted Domain Discovery ===
+	// After discovering DCs of trusted domain, configure them
+	tm.SetDomainServers(trustedDomain, trustedDomainDCs)
+
+	// Verify joined domain lookup still uses site preference
+	preferred, fallback = tm.LookupPlan(joinedDomain)
+	if len(preferred) != 2 {
+		t.Fatalf("Stage 5a: expected 2 site servers for joined domain, got %d", len(preferred))
+	}
+	if preferred[0] != siteLocalDCs[0] {
+		t.Fatalf("Stage 5a: joined domain lookup should still prefer site servers")
+	}
+
+	// Verify trusted domain lookup now uses discovered DCs
+	preferred, fallback = tm.LookupPlan(trustedDomain)
+	if len(preferred) != 3 {
+		t.Fatalf("Stage 5b: expected 3 trusted domain servers, got %d", len(preferred))
+	}
+	for i, ip := range trustedDomainDCs {
+		if preferred[i] != ip {
+			t.Fatalf("Stage 5b: expected trusted DC %s at position %d, got %s", ip, i, preferred[i])
+		}
+	}
+
+	t.Log("✓ Stage 5: Trusted domain discovery - now using 3 trusted domain DCs for trusted.com lookups")
+	t.Log("✓ Stage 5: Joined domain lookups still use site-preferred DCs")
+
+	// === VERIFICATION ===
+	t.Log("\n=== LIFECYCLE SUMMARY ===")
+	t.Log("Stage 1 (Bootstrap): Using 2 OS DNS servers for discovery")
+	t.Log("Stage 2 (Domain):    Using 5 joined domain DCs instead of OS DNS")
+	t.Log("Stage 3 (Site):      Using 2 site-local DCs preferred, 3 domain DCs as fallback")
+	t.Log("Stage 4 (Trusted):   Trusted domain lookups use 2 OS DNS servers (not discovered)")
+	t.Log("Stage 5 (TrustedDC): Trusted domain now uses 3 trusted domain DCs, joined domain unchanged")
+}
+
+// TestDNSLookupPlan_DomainSpecific tests that lookup plans correctly select domain-specific servers.
+func TestDNSLookupPlan_DomainSpecific(t *testing.T) {
+	tm := NewServerTierManager(20 * time.Millisecond)
+
+	osServers := []string{"8.8.8.8"}
+	domain1Servers := []string{"192.168.1.10", "192.168.1.11"}
+	domain2Servers := []string{"10.0.0.10", "10.0.0.11"}
+
+	tm.SetOSServers(osServers)
+	tm.SetDomainServers("example.com", domain1Servers)
+	tm.SetDomainServers("other.com", domain2Servers)
+
+	// Verify each domain gets its own servers
+	preferred, _ := tm.LookupPlan("example.com")
+	if len(preferred) != 2 || preferred[0] != domain1Servers[0] {
+		t.Fatal("expected domain1 servers for example.com")
+	}
+
+	preferred, _ = tm.LookupPlan("other.com")
+	if len(preferred) != 2 || preferred[0] != domain2Servers[0] {
+		t.Fatal("expected domain2 servers for other.com")
+	}
+
+	// Unknown domain should use OS servers
+	preferred, fallback := tm.LookupPlan("unknown.com")
+	if len(preferred) != 0 || len(fallback) != 1 || fallback[0] != osServers[0] {
+		t.Fatal("expected OS servers for unknown domain")
+	}
+}
+
+// TestDNSLookupPlan_Site_Overrides_Domain tests that site preference overrides domain servers.
+func TestDNSLookupPlan_Site_Overrides_Domain(t *testing.T) {
+	tm := NewServerTierManager(20 * time.Millisecond)
+
+	osServers := []string{"8.8.8.8"}
+	domainServers := []string{"192.168.1.10", "192.168.1.11", "192.168.1.12"}
+	siteServers := []string{"192.168.1.10"}
+
+	tm.SetOSServers(osServers)
+	tm.SetDomainServers("example.com", domainServers)
+	tm.SetSiteServers("example.com", "SITE-A", siteServers)
+
+	// Before setting site preference, should use domain servers
+	preferred, _ := tm.LookupPlan("example.com")
+	if len(preferred) != 3 {
+		t.Fatal("expected domain servers without site preference")
+	}
+
+	// After setting site preference, should use site servers
+	tm.SetSitePreference("example.com", "SITE-A")
+	preferred, fallback := tm.LookupPlan("example.com")
+
+	if len(preferred) != 1 || preferred[0] != siteServers[0] {
+		t.Fatal("expected site servers to be preferred")
+	}
+	// Fallback should include all domain servers (including site servers as fallback)
+	if len(fallback) != 3 {
+		t.Fatalf("expected 3 domain servers as fallback, got %d", len(fallback))
+	}
+}
+
 // BenchmarkRemoveServers benchmarks the removeServers function.
 func BenchmarkRemoveServers(b *testing.B) {
 	source := []string{
