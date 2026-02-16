@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -346,6 +347,91 @@ func (h *Handler) scanDomainDCs() {
 	h.dcCache = newCache
 	h.dcCacheLastScan = time.Now()
 	h.dcCacheMu.Unlock()
+
+	// Update DC routers for each domain with newly discovered DCs
+	h.updateDCRotters(oldCache, newCache, domains)
+}
+
+// updateDCRotters synchronizes the DC routers with the latest DC discovery results
+// and announces changes to domain routers when DC sets change
+func (h *Handler) updateDCRotters(oldCache, newCache map[string][]dcInfo, domains []string) {
+	for _, domain := range domains {
+		newDCs := newCache[domain]
+		if len(newDCs) == 0 {
+			continue
+		}
+
+		// Get or create the router for this domain
+		router := dcrouter.GetDomainRouter(domain)
+
+		// Convert dcInfo to SRV records for router update
+		// This integrates DC health tracking into the router
+		srvAddrs := make([]*net.SRV, 0, len(newDCs))
+		for _, dc := range newDCs {
+			srvAddrs = append(srvAddrs, &net.SRV{
+				Target: dc.Name + ".",
+				Port:   389, // Default LDAP port
+			})
+		}
+
+		// Update router with discovered DCs and their IP addresses
+		router.UpdateDomainSRV(srvAddrs, func(host string) ([]string, error) {
+			// Resolve hostname from cache
+			for _, dc := range newDCs {
+				if dc.Name == host {
+					return []string{dc.IP}, nil
+				}
+			}
+			return nil, nil
+		})
+
+		// Check if DC set changed and log for monitoring
+		oldDCs := oldCache[domain]
+		if h.dcSetChanged(oldDCs, newDCs) {
+			logging.Infof("DC set changed for domain %s: was %d DCs, now %d DCs", domain, len(oldDCs), len(newDCs))
+
+			// Announce the DC change to the router (this could trigger health checks or preference updates)
+			// Example: notify watchers or trigger site re-detection
+			h.announceDCChange(domain, newDCs)
+		}
+	}
+}
+
+// dcSetChanged detects if the DC set for a domain has changed
+func (h *Handler) dcSetChanged(oldDCs, newDCs []dcInfo) bool {
+	if len(oldDCs) != len(newDCs) {
+		return true
+	}
+
+	oldMap := make(map[string]string, len(oldDCs))
+	for _, dc := range oldDCs {
+		oldMap[strings.ToLower(dc.Name)] = strings.ToLower(dc.IP)
+	}
+
+	for _, dc := range newDCs {
+		if oldIP, exists := oldMap[strings.ToLower(dc.Name)]; !exists || oldIP != strings.ToLower(dc.IP) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// announceDCChange notifies interested parties of changes to the DC set for a domain
+// This can trigger actions like health checks, preference re-evaluation, or site re-detection
+func (h *Handler) announceDCChange(domain string, dcs []dcInfo) {
+	// Log the change details for monitoring
+	dcNames := make([]string, 0, len(dcs))
+	for _, dc := range dcs {
+		dcNames = append(dcNames, dc.Name)
+	}
+	logging.Infof("DC change announcement for %s: %v", domain, dcNames)
+
+	// Future enhancements could trigger:
+	// - Health check updates for new DCs
+	// - Preference re-evaluation if a preferred DC is no longer available
+	// - Site re-detection if site-local DCs changed
+	// - Notification to downstream consumers of DC information
 }
 
 func (h *Handler) lookupDomainDCs(domain string) []dcInfo {
