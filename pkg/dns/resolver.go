@@ -631,31 +631,6 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 
 // extractDomainFromService keeps the full SRV name for suffix matching.
 func extractDomainFromService(service string) string {
-	// SRV records follow the format: _service._proto[.dns-name]
-	// Microsoft AD uses: _ldap._tcp.dc._msdcs.DOMAIN or _kerberos._tcp.dc._msdcs.DOMAIN
-	// Extract the domain part (everything after the service prefixes)
-	
-	// Remove leading underscores and service names
-	s := service
-	
-	// Split by dots and find where the actual domain starts
-	// For _ldap._tcp.dc._msdcs.e01.example.com, we need e01.example.com
-	parts := strings.Split(strings.ToLower(s), ".")
-	
-	// Look for the _msdcs marker and take everything after it
-	for i, part := range parts {
-		if part == "_msdcs" && i+1 < len(parts) {
-			// Return everything after _msdcs
-			return normalizeDomainKey(strings.Join(parts[i+1:], "."))
-		}
-	}
-	
-	// Fallback: if no _msdcs found, return the last two labels (base domain)
-	// This handles cases like _ldap._tcp.example.com where we want example.com
-	if len(parts) >= 2 {
-		return normalizeDomainKey(strings.Join(parts[len(parts)-2:], "."))
-	}
-	
 	return normalizeDomainKey(service)
 }
 
