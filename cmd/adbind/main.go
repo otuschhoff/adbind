@@ -10,6 +10,7 @@ import (
 
 	ldapv3 "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/ldap"
@@ -33,6 +34,7 @@ func main() {
 		debugDNSCache   bool
 		debugDNSLookups bool
 		debugDNSMgr     bool
+		debugDCRouter   bool
 		gssapiSPN       string
 	)
 
@@ -44,7 +46,7 @@ func main() {
 		Version:       version,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Initialize logger with debug flag
-			debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr
+			debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
 			if err := logging.Init(debugEnabled); err != nil {
 				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
 			}
@@ -106,6 +108,12 @@ func main() {
 				DebugManager:  debugDNSMgr,
 				PrimaryDomain: ldapConfig.DNSDomain,
 			})
+
+			// Enable DC router debugging if requested
+			if debugDCRouter {
+				dcrouter.SetDCRouterDebug(true)
+			}
+
 			deferredHandler := server.NewDeferredHandler()
 			var srv *server.Server
 			if usingSystemd {
@@ -222,6 +230,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
 	rootCmd.Flags().BoolVar(&debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
 	rootCmd.Flags().BoolVar(&debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")
+	rootCmd.Flags().BoolVar(&debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
 	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
 
 	if err := rootCmd.Execute(); err != nil {

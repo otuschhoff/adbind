@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // DC represents a domain controller endpoint.
@@ -24,6 +26,7 @@ type Router struct {
 	entries       map[string]*dcEntry
 	order         []string
 	preferredSite string
+	debug         bool
 }
 
 // NewRouter creates a new DC router.
@@ -33,11 +36,25 @@ func NewRouter() *Router {
 	}
 }
 
+// SetDebug enables or disables debug logging for this router.
+func (r *Router) SetDebug(enabled bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.debug = enabled
+	if enabled {
+		logging.Infof("[DCROUTER] Debug logging enabled for router")
+	}
+}
+
 // SetPreferredSite records the local site name.
 func (r *Router) SetPreferredSite(site string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	oldSite := r.preferredSite
 	r.preferredSite = strings.ToLower(site)
+	if r.debug {
+		logging.Infof("[DCROUTER] Preferred site changed: %s -> %s", oldSite, r.preferredSite)
+	}
 }
 
 // UpdateDomainSRV updates the router with SRV results for all DCs.
@@ -66,8 +83,16 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 		unique = append(unique, host)
 	}
 	r.mu.Lock()
+	oldOrder := r.order
 	r.order = unique
 	r.mu.Unlock()
+	
+	if r.debug {
+		logging.Infof("[DCROUTER] UpdateDomainSRV: configured %d DCs: %v", len(unique), unique)
+		if len(oldOrder) > 0 && len(oldOrder) != len(unique) {
+			logging.Infof("[DCROUTER] DC set changed: was %d DCs, now %d DCs", len(oldOrder), len(unique))
+		}
+	}
 }
 
 // UpdateSiteSRV updates the router with SRV results for the preferred site.
@@ -87,7 +112,13 @@ func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV, resolve func(host 
 // GetPreferredDC returns one preferred DC if available.
 func (r *Router) GetPreferredDC() (DC, bool) {
 	for _, dc := range r.GetAllPreferredDCs() {
+		if r.debug {
+			logging.Debugf("[DCROUTER] GetPreferredDC: selected %s (%v)", dc.FQDN, dc.IPs)
+		}
 		return dc, true
+	}
+	if r.debug {
+		logging.Debugf("[DCROUTER] GetPreferredDC: no preferred DCs available")
 	}
 	return DC{}, false
 }
@@ -120,7 +151,13 @@ func (r *Router) GetDC() (DC, bool) {
 		return dc, true
 	}
 	for _, dc := range r.GetAllDCs() {
+		if r.debug {
+			logging.Debugf("[DCROUTER] GetDC: selected fallback (non-preferred) %s (%v)", dc.FQDN, dc.IPs)
+		}
 		return dc, true
+	}
+	if r.debug {
+		logging.Debugf("[DCROUTER] GetDC: no DCs available")
 	}
 	return DC{}, false
 }
