@@ -8,6 +8,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/dns"
 )
 
 // CLDAP (Connectionless LDAP) provides UDP-based queries to Active Directory for site detection.
@@ -48,7 +50,7 @@ func CLDAPPing(dcAddr, clientAddr string) (*NetlogonResponse, error) {
 	dcIP := dcAddr
 	if !strings.Contains(dcAddr, ":") {
 		// dcAddr might be a hostname, resolve it (using cached lookup)
-		addrs, err := LookupHostCached(dcAddr)
+		addrs, err := dns.LookupHostCached(dcAddr)
 		if err != nil {
 			// If resolution fails, try to use it as an IP
 			if net.ParseIP(dcAddr) == nil {
