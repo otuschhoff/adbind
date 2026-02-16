@@ -32,6 +32,7 @@ func main() {
 		debugSockRq     bool
 		debugDNSCache   bool
 		debugDNSLookups bool
+		debugDNSMgr     bool
 		gssapiSPN       string
 	)
 
@@ -43,7 +44,7 @@ func main() {
 		Version:       version,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Initialize logger with debug flag
-			debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups
+		debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr
 			if err := logging.Init(debugEnabled); err != nil {
 				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
 			}
@@ -219,6 +220,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
 	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
 	rootCmd.Flags().BoolVar(&debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
+	rootCmd.Flags().BoolVar(&debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")
 	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
 
 	if err := rootCmd.Execute(); err != nil {

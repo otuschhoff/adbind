@@ -482,8 +482,8 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 	// Set discovered DCs as the preferred DNS servers for the domain
 	tiers := dns.GetResolver().GetServerTierManager()
 	tiers.SetDomainServers(c.dnsDomain, resolvedIPs)
-	logging.Infof("DNS optimization: Discovered %d domain controllers for %s: %v",
-		len(resolvedIPs), c.dnsDomain, resolvedIPs)
+	logging.Infof("DNS optimization: Discovered %d domain controllers for %s via Sites/Configuration topology",
+		len(resolvedIPs), c.dnsDomain)
 
 	return nil
 }
@@ -578,8 +578,8 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 	tiers := dns.GetResolver().GetServerTierManager()
 	tiers.SetSiteServers(c.dnsDomain, siteName, resolvedIPs)
 	tiers.SetSitePreference(c.dnsDomain, siteName)
-	logging.Infof("DNS optimization: Discovered %d site-local controllers for %s at site %s: %v",
-		len(resolvedIPs), c.dnsDomain, siteName, resolvedIPs)
+	logging.Infof("DNS optimization: Discovered %d site-local domain controllers for %s in site %s",
+		len(resolvedIPs), c.dnsDomain, siteName)
 
 	return nil
 }

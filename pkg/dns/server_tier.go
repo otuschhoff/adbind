@@ -141,7 +141,7 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 		copy(fallback, tm.osServers)
 
 		if tm.debug {
-			logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (domain), fallback=%v (OS)",
+			logging.Debugf("[DNS-LOOKUP] Plan for %s: preferred=%v (domain), fallback=%v (OS)",
 				domain, preferred, fallback)
 		}
 		return
@@ -152,7 +152,7 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 	copy(fallback, tm.osServers)
 
 	if tm.debug {
-		logging.Infof("[DNS-LOOKUP] Plan for %s: fallback=%v (OS only)", domain, fallback)
+		logging.Debugf("[DNS-LOOKUP] Plan for %s: fallback=%v (OS only)", domain, fallback)
 	}
 	return
 }
