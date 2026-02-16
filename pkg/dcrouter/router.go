@@ -3,6 +3,7 @@ package dcrouter
 import (
 	"context"
 	"net"
+	"net/netip"
 	"sort"
 	"strings"
 	"sync"
@@ -37,7 +38,7 @@ type OnDcRoleRemoveDNS func(host string, dc *DC)
 // DC represents a domain controller endpoint.
 type DC struct {
 	FQDN  string
-	IPs   []string
+	IPs   []netip.Addr
 	Roles DCRole
 }
 
@@ -363,7 +364,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 			d := net.Dialer{Timeout: 2 * time.Second}
-			return d.DialContext(ctx, network, net.JoinHostPort(dcIP, "53"))
+			return d.DialContext(ctx, network, net.JoinHostPort(dcIP.String(), "53"))
 		},
 	}
 
@@ -373,7 +374,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 	directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
 	if err != nil {
 		if r.debug {
-			logging.Debugf("[DCROUTER] DNS capability test failed for %s (direct query to %s): %v", dc.FQDN, dcIP, err)
+			logging.Debugf("[DCROUTER] DNS capability test failed for %s (direct query to %s): %v", dc.FQDN, dcIP.String(), err)
 		}
 		return
 	}
@@ -418,7 +419,14 @@ func (r *Router) upsert(host string, ips []string) {
 		r.entries[key] = entry
 	}
 	if len(ips) > 0 {
-		entry.dc.IPs = ips
+		// Convert strings to netip.Addr
+		addrs := make([]netip.Addr, 0, len(ips))
+		for _, ipStr := range ips {
+			if addr, err := netip.ParseAddr(ipStr); err == nil {
+				addrs = append(addrs, addr)
+			}
+		}
+		entry.dc.IPs = addrs
 	}
 	// Make a copy of the DC for testing and callbacks outside the lock
 	dcCopy := entry.dc
@@ -431,7 +439,7 @@ func (r *Router) upsert(host string, ips []string) {
 			go onDcAdd(host, &dcCopy)
 		}
 		// Test DNS capability for new DCs asynchronously (non-blocking)
-		if len(ips) > 0 {
+		if len(entry.dc.IPs) > 0 {
 			go r.testDNSCapability(host, &dcCopy)
 		}
 	}
@@ -448,7 +456,14 @@ func (r *Router) upsertPreferred(host string, ips []string) {
 	}
 	entry.preferred = true
 	if len(ips) > 0 {
-		entry.dc.IPs = ips
+		// Convert strings to netip.Addr
+		addrs := make([]netip.Addr, 0, len(ips))
+		for _, ipStr := range ips {
+			if addr, err := netip.ParseAddr(ipStr); err == nil {
+				addrs = append(addrs, addr)
+			}
+		}
+		entry.dc.IPs = addrs
 	}
 }
 
