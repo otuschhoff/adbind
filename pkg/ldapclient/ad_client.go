@@ -47,7 +47,7 @@ func SetDNSLookupsDebug(enabled bool) {
 
 // SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
 func SetPrimaryDNSDomain(domain string) {
-	dcrouter.SetPrimaryDNSDomain(domain)
+	dns.SetPrimaryDNSDomain(domain)
 }
 
 // SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.

@@ -1,66 +1,14 @@
 package dcrouter
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"net"
-	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 )
-
-var (
-	dnsServerMu       sync.RWMutex
-	defaultDNSServers []string
-	domainDNSServers  = make(map[string][]string)
-	primaryDNSDomain  string
-)
-
-func init() {
-	defaultDNSServers = LoadOSDNSServers()
-}
-
-// LoadOSDNSServers reads OS resolver configuration and returns nameserver IPs.
-func LoadOSDNSServers() []string {
-	file, err := os.Open("/etc/resolv.conf")
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-
-	servers := []string{}
-	seen := make(map[string]struct{})
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			addr := fields[1]
-			if _, ok := seen[addr]; ok {
-				continue
-			}
-			seen[addr] = struct{}{}
-			servers = append(servers, addr)
-		}
-	}
-	return servers
-}
-
-// DefaultDNSServers returns the configured OS DNS servers.
-func DefaultDNSServers() []string {
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
-	servers := make([]string, 0, len(defaultDNSServers))
-	servers = append(servers, defaultDNSServers...)
-	return servers
-}
 
 // SetDNSCacheDebug enables or disables DNS cache debug logging.
 func SetDNSCacheDebug(enabled bool) {
@@ -70,13 +18,6 @@ func SetDNSCacheDebug(enabled bool) {
 // SetDNSLookupsDebug enables or disables DNS lookup debug logging.
 func SetDNSLookupsDebug(enabled bool) {
 	dns.SetDebugLookup(enabled)
-}
-
-// SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
-func SetPrimaryDNSDomain(domain string) {
-	dnsServerMu.Lock()
-	primaryDNSDomain = strings.ToLower(domain)
-	dnsServerMu.Unlock()
 }
 
 // SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.
@@ -91,36 +32,12 @@ func SetDNSFallbackWait(wait time.Duration) {
 	dns.SetFallbackWait(wait)
 }
 
-func setDomainDNSServers(domain string, servers []string) {
-	if domain == "" || len(servers) == 0 {
-		return
-	}
-	unique := []string{}
-	seen := make(map[string]struct{})
-	for _, server := range servers {
-		if server == "" {
-			continue
-		}
-		if _, ok := seen[server]; ok {
-			continue
-		}
-		seen[server] = struct{}{}
-		unique = append(unique, server)
-	}
-	if len(unique) == 0 {
-		return
-	}
-	dnsServerMu.Lock()
-	domainDNSServers[strings.ToLower(domain)] = unique
-	dnsServerMu.Unlock()
-}
-
 // GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name.
 func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string) {
 	lower := strings.ToLower(name)
-	dnsServerMu.RLock()
+	domainServersMap := dns.GetAllDomainDNSServers()
 	bestMatch := ""
-	for domain := range domainDNSServers {
+	for domain := range domainServersMap {
 		if strings.HasSuffix(lower, domain) {
 			if len(domain) > len(bestMatch) {
 				bestMatch = domain
@@ -129,9 +46,8 @@ func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string
 	}
 	var domainServers []string
 	if bestMatch != "" {
-		domainServers = domainDNSServers[bestMatch]
+		domainServers = dns.GetDomainDNSServers(bestMatch)
 	}
-	dnsServerMu.RUnlock()
 
 	siteServers := GetSiteDNSServers(bestMatch)
 	if len(siteServers) > 0 {
@@ -142,18 +58,16 @@ func GetDNSLookupPlanForName(name string) (preferred []string, fallback []string
 	if len(domainServers) > 0 {
 		return domainServers, nil
 	}
-	return DefaultDNSServers(), nil
+	return dns.DefaultDNSServers(), nil
 }
 
 // GetDNSLookupPlanForAddr returns preferred/fallback DNS servers for a reverse lookup.
 func GetDNSLookupPlanForAddr() (preferred []string, fallback []string) {
-	dnsServerMu.RLock()
-	domain := primaryDNSDomain
+	domain := dns.GetPrimaryDNSDomain()
 	var domainServers []string
 	if domain != "" {
-		domainServers = domainDNSServers[domain]
+		domainServers = dns.GetDomainDNSServers(domain)
 	}
-	dnsServerMu.RUnlock()
 
 	siteServers := GetSiteDNSServers(domain)
 	if len(siteServers) > 0 {
@@ -164,17 +78,16 @@ func GetDNSLookupPlanForAddr() (preferred []string, fallback []string) {
 	if len(domainServers) > 0 {
 		return domainServers, nil
 	}
-	return DefaultDNSServers(), nil
+	return dns.DefaultDNSServers(), nil
 }
 
 // GetDNSServersForName returns the best DNS server list for a name.
 func GetDNSServersForName(name string) []string {
 	lower := strings.ToLower(name)
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
+	domainServersMap := dns.GetAllDomainDNSServers()
 
 	bestMatch := ""
-	for domain := range domainDNSServers {
+	for domain := range domainServersMap {
 		if strings.HasSuffix(lower, domain) {
 			if len(domain) > len(bestMatch) {
 				bestMatch = domain
@@ -182,22 +95,23 @@ func GetDNSServersForName(name string) []string {
 		}
 	}
 	if bestMatch != "" {
-		servers := domainDNSServers[bestMatch]
-		return servers
+		servers := dns.GetDomainDNSServers(bestMatch)
+		if len(servers) > 0 {
+			return servers
+		}
 	}
-	return DefaultDNSServers()
+	return dns.DefaultDNSServers()
 }
 
 // GetDNSServersForAddr returns the best DNS server list for a reverse lookup.
 func GetDNSServersForAddr() []string {
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
-	if primaryDNSDomain != "" {
-		if servers, ok := domainDNSServers[primaryDNSDomain]; ok {
+	domain := dns.GetPrimaryDNSDomain()
+	if domain != "" {
+		if servers := dns.GetDomainDNSServers(domain); len(servers) > 0 {
 			return servers
 		}
 	}
-	return DefaultDNSServers()
+	return dns.DefaultDNSServers()
 }
 
 // ResolveDCIPs resolves DC IPs using the current DNS servers.
@@ -205,7 +119,7 @@ func ResolveDCIPs(host string) ([]string, error) {
 	if host == "" {
 		return nil, nil
 	}
-	return dns.LookupHostWithServers(host, DefaultDNSServers())
+	return dns.LookupHostWithServers(host, dns.DefaultDNSServers())
 }
 
 // UpdateDomainDNSServersFromSRV discovers DNS servers from domain SRV records.
@@ -213,7 +127,7 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 	if dnsDomain == "" || len(addrs) == 0 {
 		return
 	}
-	defaultServers := DefaultDNSServers()
+	defaultServers := dns.DefaultDNSServers()
 	seenHost := make(map[string]struct{})
 	servers := []string{}
 	for _, addr := range addrs {
@@ -231,7 +145,7 @@ func UpdateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
 		}
 		servers = append(servers, ips...)
 	}
-	setDomainDNSServers(dnsDomain, servers)
+	dns.SetDomainDNSServers(dnsDomain, servers)
 }
 
 // LookupHostCached performs a host lookup with DNS caching.
