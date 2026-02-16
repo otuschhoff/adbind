@@ -39,6 +39,11 @@ func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg 
 // This is a convenience factory that creates all necessary components (cache, caches, tier manager)
 // and returns a ready-to-use Resolver interface.
 func NewResolverWithOptions(opts ResolverOptions) Resolver {
+	// Set primary domain globally (used for default lookups)
+	if opts.PrimaryDomain != "" {
+		SetPrimaryDNSDomain(opts.PrimaryDomain)
+	}
+
 	// Create caches
 	srvCache := NewMemoryCache(opts.NegativeTTL)
 	hostCache := NewMemoryHostCache(opts.NegativeTTL)
