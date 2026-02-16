@@ -415,18 +415,18 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		return fmt.Errorf("domain DNS name is required for DNS optimization")
 	}
 
-	// Query for domain controllers specifically.
-	// Domain controllers are computers (objectClass=computer) that are members of the
-	// "Domain Controllers" group (primaryGroupID=516).
-	// This is more reliable than checking userAccountControl flags.
+	// Query the Sites/Configuration container for server objects.
+	// This is the correct way to discover domain controllers from the AD topology.
+	sitesPath := fmt.Sprintf("CN=Sites,CN=Configuration,%s", c.baseDN)
+
 	searchRequest := &ldap.SearchRequest{
-		BaseDN:       c.baseDN,
+		BaseDN:       sitesPath,
 		Scope:        ldap.ScopeWholeSubtree,
 		DerefAliases: ldap.NeverDerefAliases,
 		SizeLimit:    0,
 		TimeLimit:    10,
 		TypesOnly:    false,
-		Filter:       "(&(objectClass=computer)(primaryGroupID=516))",
+		Filter:       "(objectClass=server)",
 		Attributes:   []string{"dNSHostName"},
 	}
 
