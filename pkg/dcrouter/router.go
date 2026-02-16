@@ -141,6 +141,9 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	if !ok {
 		entry = &dcEntry{dc: DC{FQDN: host, Roles: role}}
 		r.entries[key] = entry
+		if r.debug {
+			logging.Debugf("[DCROUTER] Added new DC via markDCRole: %s (role: 0x%x)", host, role)
+		}
 	}
 
 	// Detect which role(s) were newly added
@@ -454,9 +457,9 @@ func (r *Router) upsert(host string, ips []string) {
 
 func (r *Router) upsertPreferred(host string, ips []string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	key := strings.ToLower(host)
 	entry, ok := r.entries[key]
+	isNewDC := !ok
 	if !ok {
 		entry = &dcEntry{dc: DC{FQDN: host}}
 		r.entries[key] = entry
@@ -472,6 +475,10 @@ func (r *Router) upsertPreferred(host string, ips []string) {
 		}
 		entry.dc.IPs = addrs
 	}
+	if isNewDC && r.debug {
+		logging.Debugf("[DCROUTER] Added new preferred DC: %s (IPs: %v)", host, entry.dc.IPs)
+	}
+	r.mu.Unlock()
 }
 
 func (r *Router) collect(include func(*dcEntry) bool) []DC {
