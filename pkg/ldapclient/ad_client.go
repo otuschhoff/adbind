@@ -3,15 +3,11 @@
 package ldapclient
 
 import (
-	"bufio"
-	"context"
 	"encoding/json"
 	"fmt"
 	"net"
-	"os"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 	"unsafe"
 
@@ -24,313 +20,63 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
-	"github.com/otuschhoff/adbind/pkg/dnscache"
-	"github.com/otuschhoff/adbind/pkg/domainsid"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/domainsid"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/sidlookup"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
-	"github.com/otuschhoff/adbind/pkg/sitemanager"
 	"github.com/otuschhoff/adbind/pkg/sitequery"
 	"github.com/otuschhoff/adbind/pkg/trustdomain"
 )
 
-// DNS configuration globals remain here for AD-specific DNS server management
-var (
-	dnsServerMu       sync.RWMutex
-	defaultDNSServers []string
-	domainDNSServers  = make(map[string][]string)
-	primaryDNSDomain  string
-	dnsLookupTimeout  = 2 * time.Second
-	dnsFallbackWait   = 20 * time.Millisecond
-)
+// DNS functions and discovery are implemented by the dcrouter service.
 
-func init() {
-	defaultDNSServers = loadOSDNSServers()
-}
-
-func getDomainRouter(dnsDomain string) *dcrouter.Router {
-	return sitemanager.GetDomainRouter(dnsDomain)
-}
-
-func getDomainSite(dnsDomain string) string {
-	return sitemanager.GetDomainSite(dnsDomain)
-}
-
-func resolveDCIPs(host string) ([]string, error) {
-	if host == "" {
-		return nil, nil
-	}
-	ips, err := dnscache.LookupHostWithServers(host, defaultDNSServers)
-	if err != nil {
-		return nil, err
-	}
-	return ips, nil
-}
-
-func updateRouterSite(dnsDomain string, router *dcrouter.Router) {
-	sitemanager.UpdateRouterSite(dnsDomain, router, resolveDCIPs, getDNSServersForName)
-}
-
-// SetDNSCacheDebug enables or disables DNS cache debug logging
+// SetDNSCacheDebug enables or disables DNS cache debug logging.
 func SetDNSCacheDebug(enabled bool) {
-	dnscache.SetDebugCache(enabled)
+	dcrouter.SetDNSCacheDebug(enabled)
 }
 
 // SetDNSLookupsDebug enables or disables DNS lookup debug logging.
 func SetDNSLookupsDebug(enabled bool) {
-	dnscache.SetDebugLookup(enabled)
+	dcrouter.SetDNSLookupsDebug(enabled)
 }
 
 // SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
 func SetPrimaryDNSDomain(domain string) {
-	dnsServerMu.Lock()
-	primaryDNSDomain = strings.ToLower(domain)
-	dnsServerMu.Unlock()
+	dcrouter.SetPrimaryDNSDomain(domain)
 }
 
 // SetDNSCacheNegativeTTL sets the TTL for negative DNS cache entries.
 // If ttl is <= 0, it defaults to 1 hour.
 func SetDNSCacheNegativeTTL(ttl time.Duration) {
-	dnscache.SetNegativeTTL(ttl)
+	dcrouter.SetDNSCacheNegativeTTL(ttl)
 }
 
 // SetDNSFallbackWait sets how long to wait before racing to all DC DNS servers.
 // If wait is <= 0, it defaults to 20ms.
 func SetDNSFallbackWait(wait time.Duration) {
-	dnscache.SetFallbackWait(wait)
-}
-
-func loadOSDNSServers() []string {
-	file, err := os.Open("/etc/resolv.conf")
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-
-	servers := []string{}
-	seen := make(map[string]struct{})
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			addr := fields[1]
-			if _, ok := seen[addr]; ok {
-				continue
-			}
-			seen[addr] = struct{}{}
-			servers = append(servers, addr)
-		}
-	}
-	return servers
-}
-
-func setDomainDNSServers(domain string, servers []string) {
-	if domain == "" || len(servers) == 0 {
-		return
-	}
-	unique := []string{}
-	seen := make(map[string]struct{})
-	for _, server := range servers {
-		if server == "" {
-			continue
-		}
-		if _, ok := seen[server]; ok {
-			continue
-		}
-		seen[server] = struct{}{}
-		unique = append(unique, server)
-	}
-	if len(unique) == 0 {
-		return
-	}
-	dnsServerMu.Lock()
-	domainDNSServers[strings.ToLower(domain)] = unique
-	dnsServerMu.Unlock()
+	dcrouter.SetDNSFallbackWait(wait)
 }
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
 func SetDomainSitePreference(domain string, site string) {
-	sitemanager.SetDomainSitePreference(domain, site, defaultDNSServers, getDNSServersForName)
+	dcrouter.SetDomainSitePreference(domain, site)
 }
 
-func removeServers(source []string, remove []string) []string {
-	return sitemanager.RemoveServers(source, remove)
-}
-
-func getDNSLookupPlanForName(name string) (preferred []string, fallback []string) {
-	lower := strings.ToLower(name)
-	dnsServerMu.RLock()
-	bestMatch := ""
-	for domain := range domainDNSServers {
-		if strings.HasSuffix(lower, domain) {
-			if len(domain) > len(bestMatch) {
-				bestMatch = domain
-			}
-		}
-	}
-	var domainServers []string
-	if bestMatch != "" {
-		domainServers = domainDNSServers[bestMatch]
-	}
-	dnsServerMu.RUnlock()
-
-	siteServers := sitemanager.GetSiteDNSServers(bestMatch)
-	if len(siteServers) > 0 {
-		preferred = siteServers
-		fallback = removeServers(domainServers, siteServers)
-		return preferred, fallback
-	}
-	if len(domainServers) > 0 {
-		return domainServers, nil
-	}
-	return defaultDNSServers, nil
-}
-
-func getDNSLookupPlanForAddr() (preferred []string, fallback []string) {
-	dnsServerMu.RLock()
-	domain := primaryDNSDomain
-	var domainServers []string
-	if domain != "" {
-		domainServers = domainDNSServers[domain]
-	}
-	dnsServerMu.RUnlock()
-
-	siteServers := sitemanager.GetSiteDNSServers(domain)
-	if len(siteServers) > 0 {
-		preferred = siteServers
-		fallback = removeServers(domainServers, siteServers)
-		return preferred, fallback
-	}
-	if len(domainServers) > 0 {
-		return domainServers, nil
-	}
-	return defaultDNSServers, nil
-}
-
-func getDNSServersForName(name string) []string {
-	lower := strings.ToLower(name)
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
-
-	bestMatch := ""
-	for domain := range domainDNSServers {
-		if strings.HasSuffix(lower, domain) {
-			if len(domain) > len(bestMatch) {
-				bestMatch = domain
-			}
-		}
-	}
-	if bestMatch != "" {
-		servers := domainDNSServers[bestMatch]
-		return servers
-	}
-	return defaultDNSServers
-}
-
-func getDNSServersForAddr() []string {
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
-	if primaryDNSDomain != "" {
-		if servers, ok := domainDNSServers[primaryDNSDomain]; ok {
-			return servers
-		}
-	}
-	return defaultDNSServers
-}
-
-// DNS lookup functions and resolver have been moved to pkg/dnscache
-
-func updateDomainDNSServersFromSRV(dnsDomain string, addrs []*net.SRV) {
-	if dnsDomain == "" || len(addrs) == 0 {
-		return
-	}
-	defaultServers := defaultDNSServers
-	seenHost := make(map[string]struct{})
-	servers := []string{}
-	for _, addr := range addrs {
-		host := strings.TrimSuffix(addr.Target, ".")
-		if host == "" {
-			continue
-		}
-		if _, ok := seenHost[host]; ok {
-			continue
-		}
-		seenHost[host] = struct{}{}
-		ips, err := dnscache.LookupHostWithServers(host, defaultServers)
-		if err != nil {
-			continue
-		}
-		servers = append(servers, ips...)
-	}
-	setDomainDNSServers(dnsDomain, servers)
-}
-
-// Site management functions have been moved to pkg/sitemanager
-
-// LookupHostCached performs a host lookup with DNS caching
-// Caches A/AAAA record lookups with a default 24-hour TTL
+// LookupHostCached performs a host lookup with DNS caching.
+// Caches A/AAAA record lookups with a default 24-hour TTL.
 func LookupHostCached(hostname string) ([]string, error) {
-	// Check cache first
-	cachedAddrs, negative := dnscache.GetAddresses(hostname)
-	if negative {
-		return nil, &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
-	}
-	if cachedAddrs != nil {
-		return cachedAddrs, nil
-	}
-
-	// Perform actual lookup
-	preferred, fallback := getDNSLookupPlanForName(hostname)
-	addrs, err := dnscache.LookupHostWithFallback(hostname, preferred, fallback)
-	if err != nil || len(addrs) == 0 {
-		if err == nil {
-			err = &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
-		}
-		dnscache.SetNegative("A", hostname)
-		return nil, err
-	}
-
-	// Cache with default TTL of 86400 seconds (1 day)
-	dnscache.Set("A", hostname, nil, addrs, nil, 86400*time.Second, false)
-
-	return addrs, nil
+	return dcrouter.LookupHostCached(hostname)
 }
 
-// LookupAddrCached performs a reverse DNS lookup with caching
-// Caches PTR record lookups with a default 24-hour TTL
+// LookupAddrCached performs a reverse DNS lookup with caching.
+// Caches PTR record lookups with a default 24-hour TTL.
 func LookupAddrCached(ipAddr string) ([]string, error) {
-	// Check cache first
-	cachedPTRs, negative := dnscache.GetPTR(ipAddr)
-	if negative {
-		return nil, &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
-	}
-	if cachedPTRs != nil {
-		return cachedPTRs, nil
-	}
-
-	// Perform actual lookup
-	preferred, fallback := getDNSLookupPlanForAddr()
-	names, err := dnscache.LookupAddrWithFallback(ipAddr, preferred, fallback)
-	if err != nil || len(names) == 0 {
-		if err == nil {
-			err = &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
-		}
-		dnscache.SetNegative("PTR", ipAddr)
-		return nil, err
-	}
-
-	// Cache with default TTL of 86400 seconds (1 day)
-	dnscache.Set("PTR", ipAddr, nil, nil, names, 86400*time.Second, false)
-
-	return names, nil
+	return dcrouter.LookupAddrCached(ipAddr)
 }
 
 // GetKrbSessionsJSON retrieves the cached Kerberos sessions as JSON.
@@ -624,7 +370,7 @@ func NewADClient(config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("either server or dns_domain must be specified")
 		}
 		// Use new DNS resolver for DC discovery
-		discoveredServer, err := discoverDCWithResolver(config.DNSDomain, config.UseTLS, dnsResolver)
+		discoveredServer, err := dcrouter.DiscoverDCWithResolver(config.DNSDomain, config.UseTLS, dnsResolver)
 		if err != nil {
 			return nil, fmt.Errorf("failed to discover domain controller: %v", err)
 		}
@@ -634,10 +380,10 @@ func NewADClient(config Config) (*ADClient, error) {
 
 	// Ensure server URL has a scheme. Prefer ldap:// for GSSAPI.
 	forceLDAP := config.KerberosKeytab != "" && config.KerberosPrincipal != ""
-	server = normalizeLDAPURL(server, config.UseTLS, forceLDAP)
+	server = ldaputil.NormalizeLDAPURL(server, config.UseTLS, forceLDAP)
 
 	// Extract hostname for Kerberos SPN
-	serverHost := extractHostFromURL(server)
+	serverHost := ldaputil.ExtractHostFromURL(server)
 
 	var conn *ldap.Conn
 	var err error
@@ -712,19 +458,6 @@ func NewADClient(config Config) (*ADClient, error) {
 		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, config.UseTLS),
 	}
 	return client, nil
-}
-
-func normalizeLDAPURL(server string, useTLS bool, forceLDAP bool) string {
-	if strings.HasPrefix(server, "ldap://") || strings.HasPrefix(server, "ldaps://") {
-		return server
-	}
-	if forceLDAP {
-		return "ldap://" + server
-	}
-	if useTLS {
-		return "ldaps://" + server
-	}
-	return "ldap://" + server
 }
 
 // NewADClientWithResolver creates an ADClient with optional DNS resolver injection.
@@ -852,53 +585,6 @@ func (c *ADClient) entryToGroupInfo(entry *ldap.Entry) *GroupInfo {
 	return ldapattr.EntryToGroupInfo(entry)
 }
 
-func (c *ADClient) getRootDSE(attributes []string) (*ldap.Entry, error) {
-	rootReq := ldap.NewSearchRequest(
-		"",
-		ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false,
-		"(objectClass=*)",
-		attributes,
-		nil,
-	)
-
-	rootRes, err := c.conn.Search(rootReq)
-	if err != nil {
-		return nil, fmt.Errorf("rootDSE search failed: %v", err)
-	}
-	if len(rootRes.Entries) == 0 {
-		return nil, fmt.Errorf("rootDSE search returned no entries")
-	}
-
-	return rootRes.Entries[0], nil
-}
-
-func domainToBaseDN(domain string) string {
-	parts := strings.Split(domain, ".")
-	for i, part := range parts {
-		parts[i] = "DC=" + part
-	}
-	return strings.Join(parts, ",")
-}
-
-func dnToDomain(dn string) string {
-	if dn == "" {
-		return ""
-	}
-	components := strings.Split(dn, ",")
-	parts := make([]string, 0, len(components))
-	for _, component := range components {
-		component = strings.TrimSpace(component)
-		if strings.HasPrefix(strings.ToLower(component), "dc=") {
-			parts = append(parts, component[3:])
-		}
-	}
-	return strings.Join(parts, ".")
-}
-
-func formatGUID(guidBytes []byte) string {
-	return ldapattr.FormatGUID(guidBytes)
-}
-
 // GetNetbiosName retrieves the NetBIOS domain name from AD configuration.
 func (c *ADClient) GetNetbiosName() (string, error) {
 	return c.domainInfo.GetNetBIOSName()
@@ -926,11 +612,11 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 		return "", fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	server, err := discoverDC(dnsDomain, c.useTLS)
+	server, err := dcrouter.DiscoverDC(dnsDomain, c.useTLS)
 	if err != nil {
 		return "", fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
 	}
-	serverHost := extractHostFromURL(server)
+	serverHost := ldaputil.ExtractHostFromURL(server)
 
 	var conn *ldap.Conn
 	if c.debugLDAP {
@@ -949,16 +635,9 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 		return "", fmt.Errorf("failed to bind to trusted LDAP %s: %v", server, err)
 	}
 
-	client := &ADClient{
-		conn:       conn,
-		baseDN:     domainToBaseDN(dnsDomain),
-		domain:     "",
-		dnsDomain:  dnsDomain,
-		serverHost: serverHost,
-		pageSize:   c.pageSize,
-	}
-
-	return client.GetDomainGUID(dnsDomain)
+	baseDN := domaininfo.DomainToBaseDN(dnsDomain)
+	domainInfo := domaininfo.NewDomainInfo(conn, baseDN)
+	return domainInfo.GetDomainGUID(baseDN)
 }
 
 // GetTrustedDomainSites lists the AD sites available in a trusted domain.
@@ -974,11 +653,11 @@ func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 		return nil, fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	server, err := discoverDC(dnsDomain, c.useTLS)
+	server, err := dcrouter.DiscoverDC(dnsDomain, c.useTLS)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover LDAP server for %s: %v", dnsDomain, err)
 	}
-	serverHost := extractHostFromURL(server)
+	serverHost := ldaputil.ExtractHostFromURL(server)
 
 	var conn *ldap.Conn
 	if c.debugLDAP {
@@ -997,16 +676,9 @@ func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 		return nil, fmt.Errorf("failed to bind to trusted LDAP %s: %v", server, err)
 	}
 
-	client := &ADClient{
-		conn:       conn,
-		baseDN:     domainToBaseDN(dnsDomain),
-		domain:     "",
-		dnsDomain:  dnsDomain,
-		serverHost: serverHost,
-		pageSize:   c.pageSize,
-	}
-
-	return client.ListSites()
+	baseDN := domaininfo.DomainToBaseDN(dnsDomain)
+	query := sitequery.NewSiteQuery(conn, baseDN)
+	return query.ListSites()
 }
 
 // GetForestName retrieves the forest root DNS name via rootDSE.
@@ -1016,114 +688,22 @@ func (c *ADClient) GetForestName() (string, error) {
 
 // ListSites returns the Active Directory site names from the configuration partition.
 func (c *ADClient) ListSites() ([]string, error) {
-	rootEntry, err := c.getRootDSE([]string{"configurationNamingContext"})
-	if err != nil {
-		return nil, err
-	}
-
-	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
-	if configNC == "" {
-		return nil, fmt.Errorf("configuration naming context is empty")
-	}
-
-	searchBase := "CN=Sites," + configNC
-	searchRequest := ldap.NewSearchRequest(
-		searchBase,
-		ldap.ScopeSingleLevel,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		"(objectClass=site)",
-		[]string{"cn"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("site search failed: %v", err)
-	}
-
-	sites := sitedetect.ExtractSiteNames(siteInfoFromLDAPEntries(result.Entries))
-	return sites, nil
+	return c.siteQuery.ListSites()
 }
 
 // ListSiteSubnets returns all AD site subnet mappings.
 func (c *ADClient) ListSiteSubnets() ([]SiteSubnet, error) {
-	rootEntry, err := c.getRootDSE([]string{"configurationNamingContext"})
-	if err != nil {
-		return nil, err
-	}
-
-	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
-	if configNC == "" {
-		return nil, fmt.Errorf("configuration naming context is empty")
-	}
-
-	searchBase := "CN=Subnets,CN=Sites," + configNC
-	searchRequest := ldap.NewSearchRequest(
-		searchBase,
-		ldap.ScopeSingleLevel,
-		ldap.NeverDerefAliases,
-		0,
-		0,
-		false,
-		"(objectClass=subnet)",
-		[]string{"cn", "siteObject"},
-		nil,
-	)
-
-	result, err := c.conn.Search(searchRequest)
-	if err != nil {
-		return nil, fmt.Errorf("subnet search failed: %v", err)
-	}
-
-	subnets := sitedetect.ParseSubnets(subnetEntriesFromLDAP(result.Entries))
-	return subnets, nil
+	return c.siteQuery.ListSiteSubnets()
 }
 
 // DetectClientSiteBySubnet determines the client site by matching the IP to known subnets.
 func (c *ADClient) DetectClientSiteBySubnet(ip net.IP) (string, error) {
-	subnets, err := c.ListSiteSubnets()
-	if err != nil {
-		return "", err
-	}
-	detector := sitedetect.NewSubnetDetector(subnets)
-	return detector.DetectSite(ip)
-}
-
-func parseSiteNameFromDN(dn string) string {
-	return sitedetect.ParseSiteNameFromDN(dn)
+	return c.siteQuery.DetectClientSiteBySubnet(ip)
 }
 
 // GetClientSiteName retrieves the client's site name via rootDSE.
 func (c *ADClient) GetClientSiteName() (string, error) {
 	return c.siteQuery.GetClientSiteName()
-}
-
-// subnetEntriesFromLDAP converts LDAP entries to map format for sitedetect.ParseSubnets
-func subnetEntriesFromLDAP(entries []*ldap.Entry) []map[string]string {
-	results := make([]map[string]string, 0, len(entries))
-	for _, entry := range entries {
-		m := map[string]string{
-			"cn":         entry.GetAttributeValue("cn"),
-			"siteObject": entry.GetAttributeValue("siteObject"),
-		}
-		results = append(results, m)
-	}
-	return results
-}
-
-// siteInfoFromLDAPEntries converts LDAP site entries to sitedetect.SiteInfo
-func siteInfoFromLDAPEntries(entries []*ldap.Entry) []*sitedetect.SiteInfo {
-	results := make([]*sitedetect.SiteInfo, 0, len(entries))
-	for _, entry := range entries {
-		name := entry.GetAttributeValue("cn")
-		if name != "" {
-			results = append(results, &sitedetect.SiteInfo{Name: name})
-		}
-	}
-	return results
 }
 
 // GetClientSiteWithFallback attempts to detect the client's site using multiple methods:
@@ -1277,120 +857,12 @@ func formatTrustType(trustType int, forest bool, localDomain string) string {
 	return "Trusted"
 }
 
-// discoverDC attempts to discover a domain controller via DNS SRV records.
-// It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
-// Results are cached with TTL support - cache is refreshed if half the TTL has passed.
-func discoverDC(dnsDomain string, useTLS bool) (string, error) {
-	// Always use LDAP SRV record for discovery (Microsoft AD standard)
-	service := "_ldap._tcp.dc._msdcs." + dnsDomain
-
-	// Check cache first
-	cachedRecords, negative := dnscache.GetSRV("SRV", service)
-	var addrs []*net.SRV
-	var err error
-
-	if negative {
-		port := "389"
-		if useTLS {
-			port = "636"
-		}
-		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
-	}
-
-	if cachedRecords != nil {
-		addrs = cachedRecords
-	} else {
-		preferred, fallback := getDNSLookupPlanForName(service)
-		_, addrs, err = dnscache.LookupSRVWithFallback(service, preferred, fallback)
-		if err != nil || len(addrs) == 0 {
-			// Fallback: try to connect directly to domain name
-			dnscache.SetNegative("SRV", service)
-			port := "389"
-			if useTLS {
-				port = "636"
-			}
-			return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
-		}
-		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
-		dnscache.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
-		updateDomainDNSServersFromSRV(dnsDomain, addrs)
-	}
-
-	router := getDomainRouter(dnsDomain)
-	router.UpdateDomainSRV(addrs, resolveDCIPs)
-	updateRouterSite(dnsDomain, router)
-
-	selected, ok := router.GetPreferredDC()
-	if !ok {
-		selected, ok = router.GetDC()
-	}
-	if !ok || selected.FQDN == "" {
-		port := "389"
-		if useTLS {
-			port = "636"
-		}
-		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
-	}
-
-	port := "389"
-	if useTLS {
-		port = "636"
-	}
-
-	serverURL := fmt.Sprintf("ldap://%s:%s", selected.FQDN, port)
-	return serverURL, nil
-}
-
-// discoverKDC attempts to discover a Kerberos KDC via DNS SRV records.
-// It queries for _kerberos._tcp.dc._msdcs.DOMAIN SRV records and returns the first available KDC.
-// Results are cached with TTL support - cache is refreshed if half the TTL has passed.
-func discoverKDC(dnsDomain string) (string, error) {
-	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
-
-	// Check cache first
-	cachedRecords, negative := dnscache.GetSRV("SRV", service)
-	var addrs []*net.SRV
-	var err error
-
-	if negative {
-		return "", fmt.Errorf("DNS SRV lookup failed for %s: cached negative response", service)
-	}
-
-	if cachedRecords != nil {
-		addrs = cachedRecords
-	} else {
-		preferred, fallback := getDNSLookupPlanForName(service)
-		_, addrs, err = dnscache.LookupSRVWithFallback(service, preferred, fallback)
-		if err != nil || len(addrs) == 0 {
-			dnscache.SetNegative("SRV", service)
-			return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
-		}
-		// Cache with default TTL of 86400 seconds (1 day) - typical DNS TTL
-		dnscache.Set("SRV", service, addrs, nil, nil, 86400*time.Second, false)
-		updateDomainDNSServersFromSRV(dnsDomain, addrs)
-	}
-
-	router := getDomainRouter(dnsDomain)
-	router.UpdateDomainSRV(addrs, resolveDCIPs)
-	updateRouterSite(dnsDomain, router)
-
-	selected, ok := router.GetPreferredDC()
-	if !ok {
-		selected, ok = router.GetDC()
-	}
-	if !ok || selected.FQDN == "" {
-		return "", fmt.Errorf("no KDC candidates available for %s", dnsDomain)
-	}
-
-	return fmt.Sprintf("%s:%d", selected.FQDN, 88), nil
-}
-
 // bindGSSAPI performs GSSAPI/Kerberos authentication to LDAP.
 // It loads the keytab, discovers KDCs, and uses SASL GSSAPI mechanism.
 func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", cfg.DNSDomain)
 	// Discover KDC via DNS SRV, but prefer the LDAP server host when explicit
-	kdcAddr, err := discoverKDC(cfg.DNSDomain)
+	kdcAddr, err := dcrouter.DiscoverKDC(cfg.DNSDomain)
 	if err != nil {
 		return fmt.Errorf("failed to discover KDC: %v", err)
 	}
@@ -1538,188 +1010,6 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	return fmt.Errorf("GSSAPI bind failed: unknown error")
 }
 
-func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain string) error {
-	joinedDomain := c.dnsDomain
-	joinedRealm := strings.ToUpper(joinedDomain)
-	principalRealm := ""
-	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
-		principalRealm = c.kerberosPrincipal[idx+1:]
-	}
-	if principalRealm != "" {
-		joinedRealm = principalRealm
-	}
-
-	targetRealm := strings.ToUpper(targetDomain)
-	kdcJoined, err := discoverKDC(joinedDomain)
-	if err != nil {
-		return fmt.Errorf("failed to discover KDC for %s: %v", joinedDomain, err)
-	}
-	kdcTarget, err := discoverKDC(targetDomain)
-	if err != nil {
-		return fmt.Errorf("failed to discover KDC for %s: %v", targetDomain, err)
-	}
-	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
-	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
-	if c.kerberosKDCOverride != "" {
-		kdcJoined = c.kerberosKDCOverride
-		logging.Infof("[KRB5] Using Kerberos KDC override for joined domain: %s", kdcJoined)
-	}
-
-	principalRealm = ""
-	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
-		principalRealm = c.kerberosPrincipal[idx+1:]
-	}
-	if principalRealm == "" {
-		principalRealm = joinedRealm
-	}
-
-	krb5Cfg := krb5.Config{
-		Keytab:                   c.kerberosKeytab,
-		Principal:                c.kerberosPrincipal,
-		ServiceSPN:               c.kerberosServiceSPN,
-		DNSDomain:                c.dnsDomain,
-		Domain:                   c.domain,
-		DebugKrb5:                c.debugKrb5,
-		DebugGSSAPI:              c.debugGSSAPI,
-		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
-	}
-
-	krb5Service := krb5.DefaultService()
-	krb5Service.Configure(krb5.ServiceOptions{
-		DebugKrb5:                c.debugKrb5,
-		DebugGSSAPI:              c.debugGSSAPI,
-		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
-	})
-
-	replaceKDC := c.kerberosKDCOverride != ""
-	krbClient, fromCache, err := krb5Service.GetOrCreateClient(krb5Cfg, kdcJoined, replaceKDC)
-	if err != nil {
-		return fmt.Errorf("failed to initialize kerberos client: %v", err)
-	}
-
-	cacheKey := krb5Service.CacheKey(c.kerberosPrincipal, c.kerberosKeytab)
-	if err := krb5Service.EnsureLogin(krbClient, cacheKey, c.kerberosPrincipal, principalRealm, kdcJoined, fromCache); err != nil {
-		return err
-	}
-	krb5Service.EnsureRealmKDC(krbClient, targetRealm, kdcTarget, false)
-
-	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
-	crossRealmSPN := stripSPNRealm(crossRealmTGT)
-	krbtgtKDC := kdcJoined
-	if c.kerberosKrbtgtKDCOverride != "" {
-		krbtgtKDC = c.kerberosKrbtgtKDCOverride
-	}
-	if c.debugKrb5 {
-		source := "joined-domain"
-		if c.kerberosKrbtgtKDCOverride != "" {
-			source = "override"
-		}
-		logging.Infof("[KRB5] krbtgt KDC selected: %s (source: %s)", krbtgtKDC, source)
-		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, krbtgtKDC)
-	}
-	if _, _, _, err := krb5Service.GetServiceTicket(krbClient, crossRealmSPN, krbtgtKDC); err != nil {
-		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
-	}
-	if c.debugKrb5 {
-		expiry, _ := GetKrbTicketExpiry(krbClient, crossRealmSPN)
-		logging.Infof("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, joinedRealm, FormatKrbExpiry(expiry))
-	}
-	logging.Infof("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
-
-	spnCandidates := []string{}
-	if c.kerberosServiceSPN != "" {
-		spn := c.kerberosServiceSPN
-		if !strings.Contains(spn, "@") {
-			spn = fmt.Sprintf("%s@%s", spn, targetRealm)
-		}
-		spnCandidates = append(spnCandidates, spn)
-	} else {
-		shortHost := strings.Split(serverHost, ".")[0]
-		base := []string{
-			fmt.Sprintf("ldap/%s", serverHost),
-			fmt.Sprintf("ldap/%s", shortHost),
-			fmt.Sprintf("host/%s", serverHost),
-			fmt.Sprintf("host/%s", shortHost),
-		}
-		if c.domain != "" {
-			base = append(base,
-				fmt.Sprintf("ldap/%s/%s", serverHost, c.domain),
-				fmt.Sprintf("ldap/%s/%s", shortHost, c.domain),
-				fmt.Sprintf("host/%s/%s", serverHost, c.domain),
-				fmt.Sprintf("host/%s/%s", shortHost, c.domain),
-			)
-		}
-		for _, candidate := range base {
-			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", candidate, targetRealm))
-		}
-	}
-
-	logging.Infof("[GSSAPI] Target LDAP server: %s", serverHost)
-	if c.debugGSSAPISPNCandidates {
-		logging.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
-	}
-
-	if c.debugLDAP {
-		conn.Debug = true
-		logging.Info("[LDAP] Packet logging enabled")
-	}
-
-	var lastErr error
-	for _, spn := range spnCandidates {
-		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
-		ticketSPN := stripSPNRealm(spn)
-		if c.debugKrb5 {
-			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
-		}
-		ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(krbClient, ticketSPN, "")
-		if err != nil {
-			lastErr = err
-			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
-				break
-			}
-			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
-			continue
-		}
-		if c.debugKrb5 {
-			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
-			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
-		}
-		if fromTicketCache && c.debugKrb5 {
-			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
-		}
-		gssapiClient := krb5.NewGSSAPIClient(krbClient, ticket, ekey, c.debugGSSAPI)
-		if c.debugGSSAPI && !c.debugKrb5 {
-			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
-		}
-		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
-			ServicePrincipalName: spn,
-			AuthZID:              "",
-		}, []int{flags.APOptionMutualRequired})
-		if lastErr == nil {
-			logging.Infof("Successfully authenticated to trusted LDAP with GSSAPI (%s)", spn)
-			return nil
-		}
-		break
-	}
-	if lastErr != nil {
-		return fmt.Errorf("GSSAPI bind failed: %v", lastErr)
-	}
-
-	return fmt.Errorf("GSSAPI bind failed: unknown error")
-}
-
-// extractHostFromURL extracts the hostname from an LDAP URL.
-// Example: "ldap://dc.example.com:389" -> "dc.example.com"
-func extractHostFromURL(serverURL string) string {
-	// Remove protocol prefix
-	url := strings.TrimPrefix(serverURL, "ldap://")
-	url = strings.TrimPrefix(url, "ldaps://")
-
-	// Split on colon to remove port
-	parts := strings.Split(url, ":")
-	return parts[0]
-}
-
 // initializeDNSResolver creates a new DNS resolver using the refactored pkg/dns package.
 // This replaces the legacy global DNS functions with a proper interface-based resolver.
 func initializeDNSResolver(config Config) dns.Resolver {
@@ -1729,7 +1019,7 @@ func initializeDNSResolver(config Config) dns.Resolver {
 
 	// Create server tier manager
 	tierManager := dns.NewServerTierManager(config.DNSFallbackWait)
-	osServers := loadOSDNSServers()
+	osServers := dcrouter.LoadOSDNSServers()
 	tierManager.SetOSServers(osServers)
 
 	// Create resolver
@@ -1758,41 +1048,6 @@ func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
 	return service.NewAuthenticator()
 }
 
-// discoverDCWithResolver performs DC discovery using the refactored DNS resolver.
-// This is a bridge function that adapts the new interface to the legacy function signature.
-func discoverDCWithResolver(dnsDomain string, useTLS bool, resolver dns.Resolver) (string, error) {
-	if resolver == nil {
-		// Fallback to legacy discovery
-		return discoverDC(dnsDomain, useTLS)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	// Determine service name based on TLS preference
-	service := "_ldap._tcp." + dnsDomain
-	if useTLS {
-		service = "_ldaps._tcp." + dnsDomain
-	}
-
-	// Perform SRV lookup
-	_, addrs, err := resolver.LookupSRV(ctx, service)
-	if err != nil {
-		// Fallback to legacy discovery on error
-		return discoverDC(dnsDomain, useTLS)
-	}
-
-	if len(addrs) == 0 {
-		return "", fmt.Errorf("no SRV records found for %s", service)
-	}
-
-	// Use the first DC
-	dc := addrs[0].Target
-	dc = strings.TrimSuffix(dc, ".")
-
-	return dc, nil
-}
-
 // bindGSSAPIWithAuthenticator performs GSSAPI bind using the refactored Kerberos authenticator.
 // This is a bridge function that adapts the new interface to the legacy LDAP connection.
 func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator, resolver dns.Resolver) error {
@@ -1809,7 +1064,7 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 	// Discover KDC if needed
 	var kdcAddr string
 	if config.DNSDomain != "" {
-		kdc, err := discoverKDCWithResolver(config.DNSDomain, resolver)
+		kdc, err := dcrouter.DiscoverKDCWithResolver(config.DNSDomain, resolver)
 		if err == nil {
 			kdcAddr = kdc
 			logging.Infof("Auto-discovered KDC: %s", kdcAddr)
@@ -1846,39 +1101,4 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 	// Since both functions use the same cache key format (principal|keytab), the cached
 	// Kerberos client from AuthenticateToServer will be reused, avoiding redundant AS-REQs.
 	return bindGSSAPI(conn, config, serverHost)
-}
-
-// discoverKDCWithResolver performs KDC discovery using the refactored DNS resolver.
-func discoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
-	if resolver == nil {
-		// Fallback to legacy discovery
-		return discoverKDC(dnsDomain)
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	// Look up Kerberos KDC via SRV records
-	service := "_kerberos._tcp." + dnsDomain
-	_, addrs, err := resolver.LookupSRV(ctx, service)
-	if err != nil {
-		// Fallback to legacy discovery on error
-		return discoverKDC(dnsDomain)
-	}
-
-	if len(addrs) == 0 {
-		return "", fmt.Errorf("no Kerberos SRV records found for %s", service)
-	}
-
-	// Use the first KDC
-	kdc := addrs[0]
-	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
-
-	// Use port from SRV record, default to 88 if not specified
-	port := uint16(88)
-	if kdc.Port != 0 {
-		port = kdc.Port
-	}
-
-	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
 }

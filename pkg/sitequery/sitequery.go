@@ -3,9 +3,11 @@ package sitequery
 
 import (
 	"fmt"
+	"net"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/sitedetect"
 )
 
 // Searcher interface abstracts LDAP search operations for dependency injection.
@@ -43,6 +45,84 @@ func (sq *SiteQuery) GetClientSiteName() (string, error) {
 	return site, nil
 }
 
+// ListSites returns the Active Directory site names from the configuration partition.
+func (sq *SiteQuery) ListSites() ([]string, error) {
+	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"configurationNamingContext"})
+	if err != nil {
+		return nil, err
+	}
+
+	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
+	if configNC == "" {
+		return nil, fmt.Errorf("configuration naming context is empty")
+	}
+
+	searchBase := "CN=Sites," + configNC
+	searchRequest := ldap.NewSearchRequest(
+		searchBase,
+		ldap.ScopeSingleLevel,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=site)",
+		[]string{"cn"},
+		nil,
+	)
+
+	result, err := sq.conn.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("site search failed: %v", err)
+	}
+
+	sites := sitedetect.ExtractSiteNames(siteInfoFromLDAPEntries(result.Entries))
+	return sites, nil
+}
+
+// ListSiteSubnets returns all AD site subnet mappings.
+func (sq *SiteQuery) ListSiteSubnets() ([]sitedetect.SiteSubnet, error) {
+	rootEntry, err := sq.domainInfo.GetRootDSE([]string{"configurationNamingContext"})
+	if err != nil {
+		return nil, err
+	}
+
+	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
+	if configNC == "" {
+		return nil, fmt.Errorf("configuration naming context is empty")
+	}
+
+	searchBase := "CN=Subnets,CN=Sites," + configNC
+	searchRequest := ldap.NewSearchRequest(
+		searchBase,
+		ldap.ScopeSingleLevel,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=subnet)",
+		[]string{"cn", "siteObject"},
+		nil,
+	)
+
+	result, err := sq.conn.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("subnet search failed: %v", err)
+	}
+
+	subnets := sitedetect.ParseSubnets(subnetEntriesFromLDAP(result.Entries))
+	return subnets, nil
+}
+
+// DetectClientSiteBySubnet determines the client site by matching the IP to known subnets.
+func (sq *SiteQuery) DetectClientSiteBySubnet(ip net.IP) (string, error) {
+	subnets, err := sq.ListSiteSubnets()
+	if err != nil {
+		return "", err
+	}
+	detector := sitedetect.NewSubnetDetector(subnets)
+	return detector.DetectSite(ip)
+}
+
 // GetClientSiteWithFallback attempts to detect the client's site using multiple methods:
 // 1. CLDAP ping to the connected DC (UDP-based, fastest, least invasive)
 // 2. LDAP rootDSE query (TCP-based, more reliable but slower)
@@ -64,7 +144,7 @@ func (sq *SiteQuery) GetClientSiteWithFallback(serverHost, clientAddr string) (m
 	// Note: GetClientSiteViaCLDAP would be called here if CLDAP functionality
 	// is available from the parent ADClient. For now, we implement LDAP fallback.
 	// This method is intended to be called with CLDAP support from the ADClient wrapper.
-	
+
 	// Fallback to LDAP rootDSE query
 	detectedSite, err := sq.GetClientSiteName()
 	if err == nil && detectedSite != "" {
@@ -72,4 +152,29 @@ func (sq *SiteQuery) GetClientSiteWithFallback(serverHost, clientAddr string) (m
 	}
 
 	return "", "", fmt.Errorf("site detection failed: LDAP query returned: %v", err)
+}
+
+// subnetEntriesFromLDAP converts LDAP entries to map format for sitedetect.ParseSubnets.
+func subnetEntriesFromLDAP(entries []*ldap.Entry) []map[string]string {
+	results := make([]map[string]string, 0, len(entries))
+	for _, entry := range entries {
+		m := map[string]string{
+			"cn":         entry.GetAttributeValue("cn"),
+			"siteObject": entry.GetAttributeValue("siteObject"),
+		}
+		results = append(results, m)
+	}
+	return results
+}
+
+// siteInfoFromLDAPEntries converts LDAP site entries to sitedetect.SiteInfo.
+func siteInfoFromLDAPEntries(entries []*ldap.Entry) []*sitedetect.SiteInfo {
+	results := make([]*sitedetect.SiteInfo, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.GetAttributeValue("cn")
+		if name != "" {
+			results = append(results, &sitedetect.SiteInfo{Name: name})
+		}
+	}
+	return results
 }

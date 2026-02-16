@@ -21,25 +21,25 @@ type Connector interface {
 
 // TrustDomain provides operations on trusted domains accessed via Kerberos credentials.
 type TrustDomain struct {
-	searcher   Searcher
-	connector  Connector
-	baseDN     string
-	dnsDomain  string
-	keytab     string
-	principal  string
-	useTLS     bool
+	searcher  Searcher
+	connector Connector
+	baseDN    string
+	dnsDomain string
+	keytab    string
+	principal string
+	useTLS    bool
 }
 
 // NewTrustDomain creates a TrustDomain operations handler.
 func NewTrustDomain(searcher Searcher, connector Connector, baseDN string, dnsDomain string, keytab string, principal string, useTLS bool) *TrustDomain {
 	return &TrustDomain{
-		searcher:   searcher,
-		connector:  connector,
-		baseDN:     baseDN,
-		dnsDomain:  dnsDomain,
-		keytab:     keytab,
-		principal:  principal,
-		useTLS:     useTLS,
+		searcher:  searcher,
+		connector: connector,
+		baseDN:    baseDN,
+		dnsDomain: dnsDomain,
+		keytab:    keytab,
+		principal: principal,
+		useTLS:    useTLS,
 	}
 }
 
