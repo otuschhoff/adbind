@@ -24,6 +24,16 @@ const (
 	DCRoleFSMO                        // Flexible Single Master Operation holder
 )
 
+// Callback types for DC lifecycle events
+type OnDcAdd func(host string, dc *DC)
+type OnDcRemove func(host string, dc *DC)
+type OnDcRoleAddLDAP func(host string, dc *DC)
+type OnDcRoleRemoveLDAP func(host string, dc *DC)
+type OnDcRoleAddKRB func(host string, dc *DC)
+type OnDcRoleRemoveKRB func(host string, dc *DC)
+type OnDcRoleAddDNS func(host string, dc *DC)
+type OnDcRoleRemoveDNS func(host string, dc *DC)
+
 // DC represents a domain controller endpoint.
 type DC struct {
 	FQDN  string
@@ -44,6 +54,16 @@ type Router struct {
 	order         []string
 	preferredSite string
 	debug         bool
+
+	// Lifecycle event callbacks
+	onDcAdd           OnDcAdd
+	onDcRemove        OnDcRemove
+	onDcRoleAddLDAP   OnDcRoleAddLDAP
+	onDcRoleRemoveLDAP OnDcRoleRemoveLDAP
+	onDcRoleAddKRB    OnDcRoleAddKRB
+	onDcRoleRemoveKRB OnDcRoleRemoveKRB
+	onDcRoleAddDNS    OnDcRoleAddDNS
+	onDcRoleRemoveDNS OnDcRoleRemoveDNS
 }
 
 // NewRouter creates a new DC router.
@@ -63,20 +83,102 @@ func (r *Router) SetDebug(enabled bool) {
 	}
 }
 
+// Event callback registration methods
+
+func (r *Router) SetOnDcAdd(cb OnDcAdd) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDcAdd = cb
+}
+
+func (r *Router) SetOnDcRemove(cb OnDcRemove) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDcRemove = cb
+}
+
+func (r *Router) SetOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDcRoleAddLDAP = cb
+}
+
+func (r *Router) SetOnDcRoleRemoveLDAP(cb OnDcRoleRemoveLDAP) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDcRoleRemoveLDAP = cb
+}
+
+func (r *Router) SetOnDcRoleAddKRB(cb OnDcRoleAddKRB) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDcRoleAddKRB = cb
+}
+
+func (r *Router) SetOnDcRoleRemoveKRB(cb OnDcRoleRemoveKRB) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDcRoleRemoveKRB = cb
+}
+
+func (r *Router) SetOnDcRoleAddDNS(cb OnDcRoleAddDNS) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDcRoleAddDNS = cb
+}
+
+func (r *Router) SetOnDcRoleRemoveDNS(cb OnDcRoleRemoveDNS) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.onDcRoleRemoveDNS = cb
+}
+
 // markDCRole adds a role to a DC in the router.
 func (r *Router) markDCRole(host string, role DCRole) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	key := strings.ToLower(host)
 	entry, ok := r.entries[key]
 	if !ok {
 		entry = &dcEntry{dc: DC{FQDN: host, Roles: role}}
 		r.entries[key] = entry
-	} else {
-		entry.dc.Roles |= role
 	}
+	
+	// Detect which role(s) were newly added
+	oldRoles := entry.dc.Roles
+	newRoles := oldRoles | role
+	
+	// Only update if roles changed
+	roleChanged := oldRoles != newRoles
+	if roleChanged {
+		entry.dc.Roles = newRoles
+	}
+	
+	// Make a copy for callback firing
+	dcCopy := entry.dc
+	r.mu.Unlock()
+	
 	if r.debug {
-		logging.Debugf("[DCROUTER] Marked DC %s with role: 0x%x (all roles: 0x%x)", host, role, entry.dc.Roles)
+		logging.Debugf("[DCROUTER] Marked DC %s with role: 0x%x (all roles: 0x%x)", host, role, dcCopy.Roles)
+	}
+	
+	// Fire callbacks for roles that were newly added
+	if roleChanged {
+		// Check which new roles were added
+		if (role & DCRoleLDAP) != 0 && (oldRoles & DCRoleLDAP) == 0 {
+			if r.onDcRoleAddLDAP != nil {
+				go r.onDcRoleAddLDAP(host, &dcCopy)
+			}
+		}
+		if (role & DCRoleKRB) != 0 && (oldRoles & DCRoleKRB) == 0 {
+			if r.onDcRoleAddKRB != nil {
+				go r.onDcRoleAddKRB(host, &dcCopy)
+			}
+		}
+		if (role & DCRoleDNS) != 0 && (oldRoles & DCRoleDNS) == 0 {
+			if r.onDcRoleAddDNS != nil {
+				go r.onDcRoleAddDNS(host, &dcCopy)
+			}
+		}
 	}
 }
 
@@ -319,13 +421,20 @@ func (r *Router) upsert(host string, ips []string) {
 	if len(ips) > 0 {
 		entry.dc.IPs = ips
 	}
-	// Make a copy of the DC for testing outside the lock
+	// Make a copy of the DC for testing and callbacks outside the lock
 	dcCopy := entry.dc
+	onDcAdd := r.onDcAdd
 	r.mu.Unlock()
 
-	// Test DNS capability for new DCs asynchronously (non-blocking)
-	if isNewDC && len(ips) > 0 {
-		go r.testDNSCapability(host, &dcCopy)
+	// Fire OnDcAdd callback for new DCs
+	if isNewDC {
+		if onDcAdd != nil {
+			go onDcAdd(host, &dcCopy)
+		}
+		// Test DNS capability for new DCs asynchronously (non-blocking)
+		if len(ips) > 0 {
+			go r.testDNSCapability(host, &dcCopy)
+		}
 	}
 }
 
