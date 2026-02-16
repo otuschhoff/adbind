@@ -137,6 +137,11 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 	printLookupPlan("Bootstrap", preferred, fallback)
 	validateStage1(preferred, fallback)
 
+	// Live DNS query for joined domain against OS servers
+	fmt.Println("\n📡 Live DNS Query (Stage 1):")
+	srvQuery := fmt.Sprintf("_ldap._tcp.dc._msdcs.%s", joinedDomain)
+	performLiveDNSQuery(srvQuery, osServers)
+
 	// Schedule stages with delays
 	dcDuration := time.Duration(dcDelayMS) * time.Millisecond
 	trustDomDuration := time.Duration(trustDomDelayMS) * time.Millisecond
@@ -210,15 +215,26 @@ func runLiveTest(ctx context.Context, configPath, allDCList, prefDCList, trusted
 			} else {
 				validateStage5Joined(preferred, fallback, allDCs, osServers)
 			}
+
+			// Live DNS query for trusted domain
+			fmt.Println("\n📡 Live DNS Query (Stage 5):")
+			srvQuery := fmt.Sprintf("_ldap._tcp.dc._msdcs.%s", trustedDomain)
+			performLiveDNSQuery(srvQuery, trustedDCs)
 		}()
 	}
 
 	// Wait for all goroutines to complete
 	maxWait := prefDCDuration
-	if trustedDomain != "" && prefDCDuration < trustDomDuration+100*time.Millisecond {
-		maxWait = trustDomDuration + 100*time.Millisecond
+	if trustedDomain != "" {
+		// Stage 5 waits for max(prefDCDuration, trustDomDuration) + 100ms for Stage 4 to complete
+		// Then it runs and does DNS query, so add extra time
+		stage5Delay := prefDCDuration
+		if trustDomDuration > prefDCDuration {
+			stage5Delay = trustDomDuration
+		}
+		maxWait = stage5Delay + 500*time.Millisecond // 500ms buffer for Stage 5 execution
 	}
-	time.Sleep(maxWait + 100*time.Millisecond)
+	time.Sleep(maxWait)
 
 	// === FINAL SUMMARY ===
 	fmt.Println("\n" + strings.Repeat("=", 70))
@@ -366,4 +382,40 @@ func validateStage5Joined(preferred, fallback []string, expectedPreferred, expec
 	}
 	// Note: We don't validate exact order since the test might not guarantee it
 	fmt.Println("✓ Stage 5 (joined) validated: Joined domain configuration unchanged")
+}
+
+func performLiveDNSQuery(srvRecord string, servers []string) {
+	if len(servers) == 0 {
+		fmt.Println("   (no servers to query)")
+		return
+	}
+
+	fmt.Printf("   Query: %s\n", srvRecord)
+	fmt.Printf("   Servers: %v\n", servers)
+
+	// Use a shorter timeout for diagnostic queries (500ms per server)
+	dns.SetLookupTimeout(500 * time.Millisecond)
+	defer dns.SetLookupTimeout(2 * time.Second) // restore default
+
+	// Perform SRV lookup against specified servers
+	cname, results, err := dns.LookupSRVWithServers(srvRecord, servers)
+	
+	if err != nil {
+		fmt.Printf("   ❌ Query failed: %v\n", err)
+		return
+	}
+
+	if len(results) == 0 {
+		fmt.Printf("   ⚠  No SRV records found\n")
+		return
+	}
+
+	if cname != "" {
+		fmt.Printf("   CNAME: %s\n", cname)
+	}
+	
+	fmt.Printf("   ✓ Results: %d SRV records\n", len(results))
+	for i, srv := range results {
+		fmt.Printf("      [%d] %s:%d (priority=%d, weight=%d)\n", i+1, srv.Target, srv.Port, srv.Priority, srv.Weight)
+	}
 }
