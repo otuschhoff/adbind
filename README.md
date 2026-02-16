@@ -534,6 +534,15 @@ VERSION="v0.1.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/krbdiag cmd/krbdiag/main.go
 ```
 
+## build-dnsdiag
+Build the DNS subsystem diagnostic helper without CGO.
+
+```bash
+mkdir -p bin
+VERSION="v0.1.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/dnsdiag ./cmd/dnsdiag
+```
+
 ## clean
 Remove build artifacts.
 
