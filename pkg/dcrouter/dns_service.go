@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 // SetDNSCacheDebug enables or disables DNS cache debug logging.
@@ -199,6 +200,13 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 
 	router := GetDomainRouter(dnsDomain)
 	router.UpdateDomainSRV(addrs, ResolveDCIPs)
+	// Mark all discovered DCs as LDAP-capable
+	for _, addr := range addrs {
+		host := strings.TrimSuffix(addr.Target, ".")
+		if host != "" {
+			router.markDCRole(host, DCRoleLDAP)
+		}
+	}
 	UpdateRouterSite(dnsDomain, router)
 
 	selected, ok := router.GetPreferredDC()
@@ -245,6 +253,15 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 		return "", fmt.Errorf("no Kerberos SRV records found for %s", service)
 	}
 
+	// Mark all discovered KDCs as KRB-capable
+	router := GetDomainRouter(dnsDomain)
+	for _, addr := range addrs {
+		host := strings.TrimSuffix(addr.Target, ".")
+		if host != "" {
+			router.markDCRole(host, DCRoleKRB)
+		}
+	}
+
 	// Use the first KDC
 	kdc := addrs[0]
 	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
@@ -256,4 +273,27 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 	}
 
 	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
+}
+
+// DiscoverDomain discovers both LDAP DCs and Kerberos KDCs for a domain.
+// This combines DiscoverDC (for LDAP) and DiscoverKDC (for Kerberos) to build
+// a complete picture of domain infrastructure capabilities.
+func DiscoverDomain(dnsDomain string) error {
+	if dnsDomain == "" {
+		return fmt.Errorf("domain name required for discovery")
+	}
+
+	// Discover LDAP DCs
+	if _, err := DiscoverDC(dnsDomain); err != nil {
+		logging.Warnf("[DCROUTER] LDAP DC discovery failed for %s: %v", dnsDomain, err)
+		// Continue anyway - KDC discovery might still succeed
+	}
+
+	// Discover Kerberos KDCs
+	if _, err := DiscoverKDC(dnsDomain); err != nil {
+		logging.Warnf("[DCROUTER] Kerberos KDC discovery failed for %s: %v", dnsDomain, err)
+		// Continue anyway - LDAP discovery might have succeeded  
+	}
+
+	return nil
 }

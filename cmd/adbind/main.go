@@ -116,8 +116,8 @@ func main() {
 
 			// Initialize DC discovery for the primary/joined domain
 			if ldapConfig.DNSDomain != "" {
-				if _, err := dcrouter.DiscoverDC(ldapConfig.DNSDomain); err != nil {
-					logger.Warnf("Initial DC discovery failed for %s: %v", ldapConfig.DNSDomain, err)
+				if err := dcrouter.DiscoverDomain(ldapConfig.DNSDomain); err != nil {
+					logger.Warnf("Initial domain discovery failed for %s: %v", ldapConfig.DNSDomain, err)
 				}
 			}
 
