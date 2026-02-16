@@ -136,14 +136,10 @@ func (r *Router) SetOnDcRoleRemoveDNS(cb OnDcRoleRemoveDNS) {
 // markDCRole adds a role to a DC in the router.
 func (r *Router) markDCRole(host string, role DCRole) {
 	r.mu.Lock()
-	key := strings.ToLower(host)
-	entry, ok := r.entries[key]
-	if !ok {
-		entry = &dcEntry{dc: DC{FQDN: host, Roles: role}}
-		r.entries[key] = entry
-		if r.debug {
-			logging.Debugf("[DCROUTER] Added new DC via markDCRole: %s (role: 0x%x)", host, role)
-		}
+	entry := r._ensureEntry(host)
+	isNewDC := len(entry.dc.IPs) == 0 && !entry.preferred
+	if isNewDC && r.debug {
+		logging.Debugf("[DCROUTER] Added new DC (role marking): %s (role: 0x%x)", host, role)
 	}
 
 	// Detect which role(s) were newly added
@@ -416,69 +412,105 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 	}
 }
 
+// parseIPs converts a slice of IP strings to netip.Addr values.
+// Invalid IPs are silently skipped.
+func parseIPs(ips []string) []netip.Addr {
+	if len(ips) == 0 {
+		return []netip.Addr{}
+	}
+	addrs := make([]netip.Addr, 0, len(ips))
+	for _, ipStr := range ips {
+		if addr, err := netip.ParseAddr(ipStr); err == nil {
+			addrs = append(addrs, addr)
+		}
+	}
+	return addrs
+}
+
+// _ensureEntry gets or creates a DC entry. Must be called with lock held.
+func (r *Router) _ensureEntry(host string) *dcEntry {
+	key := strings.ToLower(host)
+	if entry, ok := r.entries[key]; ok {
+		return entry
+	}
+	// Create new entry
+	entry := &dcEntry{dc: DC{FQDN: host}}
+	r.entries[key] = entry
+	return entry
+}
+
+// _addDC updates an entry with IPs, logs the addition, and returns true if it's a new DC.
+// Must be called with lock held. Does NOT fire callbacks or test DNS.
+func (r *Router) _addDC(host string, ips []string, preferred bool, eventType string) bool {
+	entry := r._ensureEntry(host)
+	isNewDC := len(entry.dc.IPs) == 0 && !entry.preferred
+
+	if len(ips) > 0 {
+		entry.dc.IPs = parseIPs(ips)
+	}
+
+	if preferred {
+		entry.preferred = true
+	}
+
+	if isNewDC && r.debug {
+		logging.Debugf("[DCROUTER] Added new DC (%s): %s (IPs: %v)", eventType, host, entry.dc.IPs)
+	}
+
+	return isNewDC
+}
+
+// _fireNewDCCallbacks fires the OnDcAdd callback and starts DNS capability testing.
+// Must be called outside the lock.
+func (r *Router) _fireNewDCCallbacks(host string, dc *DC) {
+	if dc == nil || dc.FQDN == "" {
+		return
+	}
+
+	// Get callback under lock
+	r.mu.RLock()
+	onDcAdd := r.onDcAdd
+	r.mu.RUnlock()
+
+	// Fire callback
+	if onDcAdd != nil {
+		go onDcAdd(host, dc)
+	}
+
+	// Test DNS capability
+	if len(dc.IPs) > 0 {
+		go r.testDNSCapability(host, dc)
+	}
+}
+
 func (r *Router) upsert(host string, ips []string) {
 	r.mu.Lock()
-	key := strings.ToLower(host)
-	entry, ok := r.entries[key]
-	isNewDC := !ok
-	if !ok {
-		entry = &dcEntry{dc: DC{FQDN: host}}
-		r.entries[key] = entry
+	isNewDC := r._addDC(host, ips, false, "domain SRV")
+	var dcCopy DC
+	if isNewDC {
+		dcCopy = r.entries[strings.ToLower(host)].dc
 	}
-	if len(ips) > 0 {
-		// Convert strings to netip.Addr
-		addrs := make([]netip.Addr, 0, len(ips))
-		for _, ipStr := range ips {
-			if addr, err := netip.ParseAddr(ipStr); err == nil {
-				addrs = append(addrs, addr)
-			}
-		}
-		entry.dc.IPs = addrs
-	}
-	if isNewDC && r.debug {
-		logging.Debugf("[DCROUTER] Added new DC: %s (IPs: %v)", host, entry.dc.IPs)
-	}
-	// Make a copy of the DC for testing and callbacks outside the lock
-	dcCopy := entry.dc
-	onDcAdd := r.onDcAdd
 	r.mu.Unlock()
 
-	// Fire OnDcAdd callback for new DCs
+	// Fire callbacks for new DCs
 	if isNewDC {
-		if onDcAdd != nil {
-			go onDcAdd(host, &dcCopy)
-		}
-		// Test DNS capability for new DCs asynchronously (non-blocking)
-		if len(entry.dc.IPs) > 0 {
-			go r.testDNSCapability(host, &dcCopy)
-		}
+		r._fireNewDCCallbacks(host, &dcCopy)
 	}
 }
 
 func (r *Router) upsertPreferred(host string, ips []string) {
 	r.mu.Lock()
-	key := strings.ToLower(host)
-	entry, ok := r.entries[key]
-	isNewDC := !ok
-	if !ok {
-		entry = &dcEntry{dc: DC{FQDN: host}}
-		r.entries[key] = entry
-	}
-	entry.preferred = true
-	if len(ips) > 0 {
-		// Convert strings to netip.Addr
-		addrs := make([]netip.Addr, 0, len(ips))
-		for _, ipStr := range ips {
-			if addr, err := netip.ParseAddr(ipStr); err == nil {
-				addrs = append(addrs, addr)
-			}
-		}
-		entry.dc.IPs = addrs
-	}
-	if isNewDC && r.debug {
-		logging.Debugf("[DCROUTER] Added new preferred DC: %s (IPs: %v)", host, entry.dc.IPs)
+	isNewDC := r._addDC(host, ips, true, "site SRV")
+	var dcCopy DC
+	if isNewDC {
+		dcCopy = r.entries[strings.ToLower(host)].dc
 	}
 	r.mu.Unlock()
+
+	// Fire callbacks for new DCs
+	if isNewDC {
+		r._fireNewDCCallbacks(host, &dcCopy)
+	}
 }
 
 func (r *Router) collect(include func(*dcEntry) bool) []DC {
