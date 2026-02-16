@@ -225,15 +225,6 @@ type ADClient struct {
 	debugGSSAPISPNCandidates  bool
 	debugLDAP                 bool
 
-	// DNS resolver (injected, can be nil for backward compatibility)
-	dnsResolver interface{} // dns.Resolver interface
-
-	// Kerberos authenticator (injected, can be nil for backward compatibility)
-	kerberosAuth interface{} // krb5.Authenticator interface
-
-	// LDAP client (injected, can be nil for backward compatibility)
-	ldapClient interface{} // ldap.Client interface
-
 	// Query executor for search operations
 	queryExecutor *ldapquery.QueryExecutor
 
@@ -405,9 +396,6 @@ func NewADClient(config Config) (*ADClient, error) {
 		debugGSSAPI:               config.DebugGSSAPI,
 		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
 		debugLDAP:                 config.DebugLDAP,
-		dnsResolver:               dnsResolver,
-		kerberosAuth:              kerberosAuth,
-		ldapClient:                nil,
 		queryExecutor:             ldapquery.NewQueryExecutor(conn, config.BaseDN, int(pageSize)),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN),
@@ -415,54 +403,6 @@ func NewADClient(config Config) (*ADClient, error) {
 		siteQuery:                 sitequery.NewSiteQuery(conn, config.BaseDN),
 		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),
 		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, config.UseTLS),
-	}
-	return client, nil
-}
-
-// NewADClientWithResolver creates an ADClient with optional DNS resolver injection.
-// This is the new constructor pattern for dependency injection.
-// If resolver is nil, the ADClient will use legacy global DNS functions.
-func NewADClientWithResolver(config Config, resolver interface{}) (*ADClient, error) {
-	// For now, create the client using the legacy constructor and inject the resolver
-	client, err := NewADClient(config)
-	if err != nil {
-		return nil, err
-	}
-	client.dnsResolver = resolver
-	return client, nil
-}
-
-// NewADClientWithKerberos creates an ADClient with optional Kerberos authenticator injection.
-// This allows using the extracted krb5.Authenticator for GSSAPI authentication.
-// If authenticator is nil, the ADClient will use the legacy bindGSSAPI function.
-func NewADClientWithKerberos(config Config, resolver interface{}, authenticator interface{}) (*ADClient, error) {
-	// Create the client using the legacy constructor
-	client, err := NewADClient(config)
-	if err != nil {
-		return nil, err
-	}
-	client.dnsResolver = resolver
-	client.kerberosAuth = authenticator
-	return client, nil
-}
-
-// NewADClientWithLDAP creates an ADClient with optional LDAP client, DNS resolver, and Kerberos authenticator injection.
-// This is the full dependency injection constructor for Phase 3+ where all subsystems are injected.
-// If any subsystem is nil, the ADClient will use legacy functions.
-func NewADClientWithLDAP(config Config, resolver interface{}, authenticator interface{}, ldapClient interface{}) (*ADClient, error) {
-	// Create the client using the legacy constructor
-	client, err := NewADClient(config)
-	if err != nil {
-		return nil, err
-	}
-	if resolver != nil {
-		client.dnsResolver = resolver
-	}
-	if authenticator != nil {
-		client.kerberosAuth = authenticator
-	}
-	if ldapClient != nil {
-		client.ldapClient = ldapClient
 	}
 	return client, nil
 }

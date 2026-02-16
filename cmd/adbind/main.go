@@ -180,8 +180,8 @@ func main() {
 
 			logger.Info("LDAP subsystem initialized")
 
-			// Create AD client with resolver, Kerberos authenticator, and LDAP client injection
-			adClient, err = ldapclient.NewADClientWithLDAP(ldapConfig, nil, nil, ldapClient)
+			// Create AD client
+			adClient, err = ldapclient.NewADClient(ldapConfig)
 			if err != nil {
 				srv.Stop()
 				<-errCh
