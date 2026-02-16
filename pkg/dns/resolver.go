@@ -326,10 +326,10 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 
 	// Race queries to all servers with timing and server tracking
 	type srvResult struct {
-		server  string
-		cname   string
-		records []*net.SRV
-		err     error
+		server   string
+		cname    string
+		records  []*net.SRV
+		err      error
 		duration time.Duration
 	}
 
@@ -676,87 +676,20 @@ func resolverForServer(server string) *net.Resolver {
 	}
 }
 
-// LookupSRVWithServers performs SRV lookup against specific nameservers.
+// LookupSRVWithServers performs SRV lookup using the registered DNS lookup plan.
+// The servers parameter is ignored to enforce server-tier routing.
 func LookupSRVWithServers(service string, servers []string) (string, []*net.SRV, error) {
-	if len(servers) == 0 {
-		ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
-		defer cancel()
-		if debugLookup {
-			logging.Infof("[DNS-LOOKUP] SRV query=%s using system resolver", service)
-		}
-		return net.DefaultResolver.LookupSRV(ctx, "", "", service)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
-	defer cancel()
-	results := make(chan struct {
-		cname    string
-		addrs    []*net.SRV
-		err      error
-		server   string
-		duration time.Duration
-	}, len(servers))
-	if debugLookup {
-		logging.Infof("[DNS-LOOKUP] SRV query=%s: sending to %d servers: %s", service, len(servers), strings.Join(servers, ", "))
-	}
-	queryStart := time.Now()
-	for _, server := range servers {
-		server := server
-		go func() {
-			serverQueryStart := time.Now()
-			if debugLookup {
-				logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (START)", service, server)
-			}
-			resolver := resolverForServer(server)
-			cname, addrs, err := resolver.LookupSRV(ctx, "", "", service)
-			duration := time.Since(serverQueryStart)
-			if err != nil {
-				if debugLookup {
-					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (ERROR in %v): %v", service, server, duration, err)
-				}
-			} else {
-				if debugLookup {
-					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (OK in %v): %d records", service, server, duration, len(addrs))
-				}
-			}
-			results <- struct {
-				cname    string
-				addrs    []*net.SRV
-				err      error
-				server   string
-				duration time.Duration
-			}{cname: cname, addrs: addrs, err: err, server: server, duration: duration}
-		}()
-	}
-	var lastErr error
-	var receivedResults int
-	for i := 0; i < len(servers); i++ {
-		select {
-		case res := <-results:
-			receivedResults++
-			if res.err == nil && len(res.addrs) > 0 {
-				totalDuration := time.Since(queryStart)
-				if debugLookup {
-					logging.Infof("[DNS-LOOKUP] SRV query %s: WINNER %s:53 (%v response, %v total)", service, res.server, res.duration, totalDuration)
-				}
-				return res.cname, res.addrs, nil
-			}
-			if res.err != nil {
-				lastErr = res.err
-			}
-		case <-ctx.Done():
-			if debugLookup {
-				logging.Infof("[DNS-LOOKUP] SRV query=%s timeout: received %d/%d responses", service, receivedResults, len(servers))
-			}
-			return "", nil, ctx.Err()
-		}
+	_ = servers
+	domain := extractDomainFromService(service)
+	resolver := GetResolver()
+	preferred, fallback := resolver.GetServerTierManager().LookupPlan(domain)
+	if len(preferred) == 0 && len(fallback) == 0 {
+		return "", nil, fmt.Errorf("no DNS servers configured for %s", service)
 	}
 	if debugLookup {
-		logging.Infof("[DNS-LOOKUP] SRV query=%s: all %d responses failed or empty", service, len(servers))
+		logging.Infof("[DNS-LOOKUP] SRV query=%s using tiered DNS servers (preferred=%v fallback=%v)", service, preferred, fallback)
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("DNS SRV lookup failed for %s", service)
-	}
-	return "", nil, lastErr
+	return LookupSRVWithFallback(service, preferred, fallback)
 }
 
 // LookupHostWithServers performs host (A/AAAA) lookup against specific nameservers.
@@ -886,7 +819,8 @@ func LookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 // LookupSRVWithFallback performs SRV lookup with preferred and fallback nameservers.
 func LookupSRVWithFallback(service string, preferred []string, fallback []string) (string, []*net.SRV, error) {
 	if len(preferred) == 0 {
-		return LookupSRVWithServers(service, fallback)
+		preferred = fallback
+		fallback = nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
@@ -988,7 +922,8 @@ func LookupSRVWithFallback(service string, preferred []string, fallback []string
 // LookupHostWithFallback performs host (A/AAAA) lookup with preferred and fallback nameservers.
 func LookupHostWithFallback(hostname string, preferred []string, fallback []string) ([]string, error) {
 	if len(preferred) == 0 {
-		return LookupHostWithServers(hostname, fallback)
+		preferred = fallback
+		fallback = nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
@@ -1088,7 +1023,8 @@ func LookupHostWithFallback(hostname string, preferred []string, fallback []stri
 // LookupAddrWithFallback performs reverse DNS (PTR) lookup with preferred and fallback nameservers.
 func LookupAddrWithFallback(ipAddr string, preferred []string, fallback []string) ([]string, error) {
 	if len(preferred) == 0 {
-		return LookupAddrWithServers(ipAddr, fallback)
+		preferred = fallback
+		fallback = nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
