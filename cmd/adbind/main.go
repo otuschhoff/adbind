@@ -10,6 +10,7 @@ import (
 
 	ldapv3 "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -95,7 +96,14 @@ func main() {
 				DebugDNSCache:            debugDNSCache,
 				DebugDNSLookups:          debugDNSLookups,
 			}
-
+		// Initialize singleton DNS resolver (must be done before creating AD client)
+		dns.InitializeGlobalResolver(dns.ResolverOptions{
+			NegativeTTL:   ldapConfig.NegativeDNSCacheTTL,
+			FallbackWait:  ldapConfig.DNSFallbackWait,
+			DebugCache:    ldapConfig.DebugDNSCache,
+			DebugLookups:  ldapConfig.DebugDNSLookups,
+			PrimaryDomain: ldapConfig.DNSDomain,
+		})
 			deferredHandler := server.NewDeferredHandler()
 			var srv *server.Server
 			if usingSystemd {

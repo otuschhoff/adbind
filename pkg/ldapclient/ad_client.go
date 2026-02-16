@@ -352,14 +352,8 @@ type SiteSubnet = sitedetect.SiteSubnet
 // If Server is empty, attempts DNS SRV lookup for domain controllers.
 // Supports both simple bind (BindDN/BindPassword) and GSSAPI (Kerberos).
 func NewADClient(config Config) (*ADClient, error) {
-	// Initialize DNS resolver with configuration
-	dnsResolver := dns.NewResolverWithOptions(dns.ResolverOptions{
-		NegativeTTL:   config.NegativeDNSCacheTTL,
-		FallbackWait:  config.DNSFallbackWait,
-		DebugCache:    config.DebugDNSCache,
-		DebugLookups:  config.DebugDNSLookups,
-		PrimaryDomain: config.DNSDomain,
-	})
+	// Get singleton DNS resolver (must be initialized in main)
+	dnsResolver := dns.GetResolver()
 
 	// Initialize Kerberos authenticator from refactored pkg/krb5
 	kerberosAuth := initializeKerberosAuthenticator(config)

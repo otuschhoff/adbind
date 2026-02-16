@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -59,6 +60,33 @@ func NewResolverWithOptions(opts ResolverOptions) Resolver {
 	}
 
 	return NewResolver(srvCache, hostCache, tierManager, cfg)
+}
+
+// ============================================================================
+// Singleton DNS Resolver (thread-safe)
+// ============================================================================
+
+var (
+	globalResolver Resolver
+	initOnce       sync.Once
+)
+
+// InitializeGlobalResolver sets up the singleton DNS resolver for the entire application.
+// This should be called exactly once during application startup with configuration.
+// Subsequent calls are safe (no-op) but only the first call's config is used.
+func InitializeGlobalResolver(opts ResolverOptions) {
+	initOnce.Do(func() {
+		globalResolver = NewResolverWithOptions(opts)
+	})
+}
+
+// GetResolver returns the singleton DNS resolver instance.
+// InitializeGlobalResolver must be called before first use.
+func GetResolver() Resolver {
+	if globalResolver == nil {
+		panic("DNS resolver not initialized: call InitializeGlobalResolver() during startup")
+	}
+	return globalResolver
 }
 
 // loadOSDNSServersFromResolvConf reads OS resolver configuration from /etc/resolv.conf.
