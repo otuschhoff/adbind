@@ -451,6 +451,7 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 
 		type tgsAttempt struct {
 			result tgsResult
+			client *client.Client
 			err    error
 			kdc    string
 			dur    time.Duration
@@ -476,7 +477,7 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 					attemptCh <- tgsAttempt{err: gErr, kdc: candidate, dur: time.Since(attemptStart)}
 					return
 				}
-				attemptCh <- tgsAttempt{result: tgsResult{ticket: ticket, ekey: ekey, cached: false}, err: nil, kdc: candidate, dur: time.Since(attemptStart)}
+				attemptCh <- tgsAttempt{result: tgsResult{ticket: ticket, ekey: ekey, cached: false}, client: attemptClient, err: nil, kdc: candidate, dur: time.Since(attemptStart)}
 			}()
 		}
 
@@ -491,6 +492,10 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 				}
 			}
 			if attempt.err == nil {
+				if attempt.client != nil {
+					// Promote winning client so successful TGS is retained in singleton-visible cache.
+					s.setActiveClient(attempt.client)
+				}
 				if s.debugKrb5 {
 					logging.Infof("[KRB5] TGS-RACE winner spn=%s request=%s realm=%s kdc=%s winnerDuration=%s totalDuration=%s candidates=%d",
 						spn, requestSPN, strings.ToUpper(routingRealm), attempt.kdc, attempt.dur, time.Since(raceStart), len(candidates))
