@@ -25,6 +25,41 @@ const (
 	DCRoleFSMO                        // Flexible Single Master Operation holder
 )
 
+func roleName(role DCRole) string {
+	switch role {
+	case DCRoleLDAP:
+		return "LDAP"
+	case DCRoleKRB:
+		return "KRB"
+	case DCRoleDNS:
+		return "DNS"
+	case DCRoleNTP:
+		return "NTP"
+	case DCRoleReadOnly:
+		return "ReadOnly"
+	case DCRoleFSMO:
+		return "FSMO"
+	default:
+		return "Unknown"
+	}
+}
+
+func formatRoleSet(roles DCRole) string {
+	if roles == 0 {
+		return "None"
+	}
+
+	namedRoles := make([]string, 0, 6)
+	orderedRoles := []DCRole{DCRoleLDAP, DCRoleKRB, DCRoleDNS, DCRoleNTP, DCRoleReadOnly, DCRoleFSMO}
+	for _, role := range orderedRoles {
+		if (roles & role) != 0 {
+			namedRoles = append(namedRoles, roleName(role))
+		}
+	}
+
+	return strings.Join(namedRoles, ",")
+}
+
 // Callback types for DC lifecycle events
 type OnDcAdd func(host string, dc *DC)
 type OnDcRemove func(host string, dc *DC)
@@ -139,7 +174,7 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	entry := r._ensureEntry(host)
 	isNewDC := len(entry.dc.IPs) == 0 && !entry.localSite
 	if isNewDC && r.debug {
-		logging.Debugf("[DCROUTER] Added new DC (role marking): %s (role: 0x%x)", host, role)
+		logging.Debugf("[DCROUTER] Added new DC (role marking): %s (role: %s)", host, formatRoleSet(role))
 	}
 
 	// Detect which role(s) were newly added
@@ -157,7 +192,7 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	r.mu.Unlock()
 
 	if r.debug {
-		logging.Debugf("[DCROUTER] Marked DC %s with role: 0x%x (all roles: 0x%x)", host, role, dcCopy.Roles)
+		logging.Debugf("[DCROUTER] Marked DC %s with role: %s (all roles: %s)", host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
 	}
 
 	// Fire callbacks for roles that were newly added
@@ -261,17 +296,17 @@ func (r *Router) GetLocalSiteDcWithRole(role DCRole) (DC, bool) {
 		// If role filter is set, check if DC has the role
 		if role != 0 && !dc.HasRole(role) {
 			if r.debug {
-				logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole: DC %s lacks required role 0x%x (has 0x%x)", dc.FQDN, role, dc.Roles)
+				logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole: DC %s lacks required role %s (has %s)", dc.FQDN, formatRoleSet(role), formatRoleSet(dc.Roles))
 			}
 			continue
 		}
 		if r.debug {
-			logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole(0x%x): selected %s (%v)", role, dc.FQDN, dc.IPs)
+			logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole(%s): selected %s (%v)", formatRoleSet(role), dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
 	if r.debug {
-		logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole(0x%x): no local-site DCs available", role)
+		logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole(%s): no local-site DCs available", formatRoleSet(role))
 	}
 	return DC{}, false
 }
@@ -314,12 +349,12 @@ func (r *Router) GetDCWithRole(role DCRole) (DC, bool) {
 	if len(dcs) > 0 {
 		dc := dcs[0]
 		if r.debug {
-			logging.Debugf("[DCROUTER] GetDCWithRole(0x%x): selected fallback (non-local-site) %s (%v)", role, dc.FQDN, dc.IPs)
+			logging.Debugf("[DCROUTER] GetDCWithRole(%s): selected fallback (non-local-site) %s (%v)", formatRoleSet(role), dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
 	if r.debug {
-		logging.Debugf("[DCROUTER] GetDCWithRole(0x%x): no DCs available", role)
+		logging.Debugf("[DCROUTER] GetDCWithRole(%s): no DCs available", formatRoleSet(role))
 	}
 	return DC{}, false
 }
@@ -340,7 +375,7 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 	return r.collect(func(entry *dcEntry) bool {
 		if !entry.dc.HasRole(role) {
 			if r.debug {
-				logging.Debugf("[DCROUTER] GetAllDCsWithRole: filtering out DC %s (lacks role 0x%x, has 0x%x)", entry.dc.FQDN, role, entry.dc.Roles)
+				logging.Debugf("[DCROUTER] GetAllDCsWithRole: filtering out DC %s (lacks role %s, has %s)", entry.dc.FQDN, formatRoleSet(role), formatRoleSet(entry.dc.Roles))
 			}
 			return false
 		}
