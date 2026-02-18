@@ -719,9 +719,9 @@ func (h *Handler) checkDomainOnline(dnsDomain string) bool {
 
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
 
-	// We need to use a resolver with context support
-	resolver := &net.Resolver{}
-	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
+	// Use adbind's internal resolver (cached + tiered) to avoid constant uncached OS resolver traffic.
+	resolver := dns.GetResolver()
+	_, addrs, err := resolver.LookupSRV(ctx, service)
 	return err == nil && len(addrs) > 0
 }
 
