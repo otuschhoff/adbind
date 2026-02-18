@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"log"
+	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"sync"
@@ -43,6 +45,8 @@ func main() {
 		debugKrb5Cache    bool
 		anonymousRootBind bool
 		gssapiSPN         string
+		pprofEnabled      bool
+		pprofAddr         string
 	)
 
 	rootCmd := &cobra.Command{
@@ -58,6 +62,19 @@ func main() {
 				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
 			}
 			logger := logging.Default()
+
+			if pprofEnabled {
+				addr := pprofAddr
+				if addr == "" {
+					addr = "127.0.0.1:6060"
+				}
+				go func() {
+					logger.Infof("pprof enabled on http://%s/debug/pprof/", addr)
+					if err := http.ListenAndServe(addr, nil); err != nil {
+						logger.Warnf("pprof server stopped: %v", err)
+					}
+				}()
+			}
 
 			logger.Infof("Loading configuration from: %s", configPath)
 			cfg, err := config.LoadConfig(configPath)
@@ -353,6 +370,8 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
 	rootCmd.Flags().BoolVar(&anonymousRootBind, "ldap-anonymous-root-bind", false, "Allow anonymous LDAP bind override (root context only)")
 	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
+	rootCmd.Flags().BoolVar(&pprofEnabled, "pprof", false, "Enable pprof HTTP endpoint on localhost")
+	rootCmd.Flags().StringVar(&pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
