@@ -1,0 +1,464 @@
+package dns
+
+import (
+	"bufio"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+const (
+	defaultResolverServiceAddr = "127.0.0.1:53"
+	defaultAnswerTTL          = 30
+)
+
+// ResolverService exposes adbind's internal DNS resolver as a local UDP/TCP DNS service.
+type ResolverService struct {
+	resolver Resolver
+	udpConn  *net.UDPConn
+	tcpLn    net.Listener
+	wg       sync.WaitGroup
+}
+
+// StartLocalResolverService starts UDP and TCP DNS listeners on localhost:53.
+// It returns a service if at least one listener starts successfully.
+func StartLocalResolverService() (*ResolverService, error) {
+	return StartLocalResolverServiceWithAddr(defaultResolverServiceAddr)
+}
+
+// StartLocalResolverServiceWithAddr starts UDP and TCP DNS listeners at the provided address.
+// It returns a service if at least one listener starts successfully.
+func StartLocalResolverServiceWithAddr(addr string) (*ResolverService, error) {
+	resolver := GetResolver()
+	service := &ResolverService{resolver: resolver}
+
+	var udpErr error
+	if udpAddr, err := net.ResolveUDPAddr("udp", addr); err != nil {
+		udpErr = err
+	} else {
+		service.udpConn, udpErr = net.ListenUDP("udp", udpAddr)
+	}
+
+	service.tcpLn, _ = net.Listen("tcp", addr)
+
+	if service.udpConn == nil && service.tcpLn == nil {
+		if udpErr != nil {
+			return nil, fmt.Errorf("failed to start DNS resolver service on %s (udp=%v, tcp=failed)", addr, udpErr)
+		}
+		return nil, fmt.Errorf("failed to start DNS resolver service on %s", addr)
+	}
+
+	if service.udpConn != nil {
+		service.wg.Add(1)
+		go service.serveUDP()
+		logging.Infof("[DNS-SVC] UDP resolver service listening on %s", service.udpConn.LocalAddr().String())
+	} else {
+		logging.Warnf("[DNS-SVC] UDP resolver service failed to bind %s", addr)
+	}
+
+	if service.tcpLn != nil {
+		service.wg.Add(1)
+		go service.serveTCP()
+		logging.Infof("[DNS-SVC] TCP resolver service listening on %s", service.tcpLn.Addr().String())
+	} else {
+		logging.Warnf("[DNS-SVC] TCP resolver service failed to bind %s", addr)
+	}
+
+	return service, nil
+}
+
+// Close stops all resolver service listeners.
+func (s *ResolverService) Close() error {
+	var closeErr error
+	if s.udpConn != nil {
+		if err := s.udpConn.Close(); err != nil {
+			closeErr = err
+		}
+	}
+	if s.tcpLn != nil {
+		if err := s.tcpLn.Close(); err != nil && closeErr == nil {
+			closeErr = err
+		}
+	}
+	s.wg.Wait()
+	return closeErr
+}
+
+func (s *ResolverService) serveUDP() {
+	defer s.wg.Done()
+	buf := make([]byte, 65535)
+
+	for {
+		n, remoteAddr, err := s.udpConn.ReadFromUDP(buf)
+		if err != nil {
+			if isClosedNetErr(err) {
+				return
+			}
+			logging.Warnf("[DNS-SVC] UDP read error: %v", err)
+			continue
+		}
+
+		query := append([]byte(nil), buf[:n]...)
+		go func(data []byte, addr *net.UDPAddr) {
+			response, err := s.handleDNSQuery(data)
+			if err != nil {
+				logging.Debugf("[DNS-SVC] UDP query handling failed: %v", err)
+				return
+			}
+			if _, err := s.udpConn.WriteToUDP(response, addr); err != nil && !isClosedNetErr(err) {
+				logging.Warnf("[DNS-SVC] UDP write error: %v", err)
+			}
+		}(query, remoteAddr)
+	}
+}
+
+func (s *ResolverService) serveTCP() {
+	defer s.wg.Done()
+
+	for {
+		conn, err := s.tcpLn.Accept()
+		if err != nil {
+			if isClosedNetErr(err) {
+				return
+			}
+			logging.Warnf("[DNS-SVC] TCP accept error: %v", err)
+			continue
+		}
+
+		s.wg.Add(1)
+		go func(c net.Conn) {
+			defer s.wg.Done()
+			defer c.Close()
+			s.handleTCPConnection(c)
+		}(conn)
+	}
+}
+
+func (s *ResolverService) handleTCPConnection(conn net.Conn) {
+	reader := bufio.NewReader(conn)
+	for {
+		lengthBuf := make([]byte, 2)
+		if _, err := io.ReadFull(reader, lengthBuf); err != nil {
+			if err != io.EOF && !isClosedNetErr(err) {
+				logging.Debugf("[DNS-SVC] TCP length read error: %v", err)
+			}
+			return
+		}
+
+		msgLen := int(binary.BigEndian.Uint16(lengthBuf))
+		if msgLen <= 0 {
+			return
+		}
+
+		msg := make([]byte, msgLen)
+		if _, err := io.ReadFull(reader, msg); err != nil {
+			logging.Debugf("[DNS-SVC] TCP payload read error: %v", err)
+			return
+		}
+
+		response, err := s.handleDNSQuery(msg)
+		if err != nil {
+			logging.Debugf("[DNS-SVC] TCP query handling failed: %v", err)
+			continue
+		}
+
+		out := make([]byte, 2+len(response))
+		binary.BigEndian.PutUint16(out[:2], uint16(len(response)))
+		copy(out[2:], response)
+		if _, err := conn.Write(out); err != nil {
+			if !isClosedNetErr(err) {
+				logging.Debugf("[DNS-SVC] TCP write error: %v", err)
+			}
+			return
+		}
+	}
+}
+
+func (s *ResolverService) handleDNSQuery(query []byte) ([]byte, error) {
+	var parser dnsmessage.Parser
+	header, err := parser.Start(query)
+	if err != nil {
+		return nil, err
+	}
+
+	questions := make([]dnsmessage.Question, 0, 1)
+	for {
+		q, qErr := parser.Question()
+		if qErr == dnsmessage.ErrSectionDone {
+			break
+		}
+		if qErr != nil {
+			return nil, qErr
+		}
+		questions = append(questions, q)
+	}
+
+	responseHeader := dnsmessage.Header{
+		ID:                 header.ID,
+		Response:           true,
+		RecursionAvailable: true,
+		RecursionDesired:   header.RecursionDesired,
+		OpCode:             header.OpCode,
+	}
+
+	builder := dnsmessage.NewBuilder(nil, responseHeader)
+	builder.EnableCompression()
+	if err := builder.StartQuestions(); err != nil {
+		return nil, err
+	}
+	for _, q := range questions {
+		if err := builder.Question(q); err != nil {
+			return nil, err
+		}
+	}
+	if err := builder.StartAnswers(); err != nil {
+		return nil, err
+	}
+
+	rcode := dnsmessage.RCodeSuccess
+	answersWritten := 0
+
+	for _, q := range questions {
+		written, rErr := s.answerQuestion(&builder, q)
+		if rErr != nil {
+			if dnsErr, ok := rErr.(*net.DNSError); ok && dnsErr.IsNotFound {
+				rcode = dnsmessage.RCodeNameError
+				continue
+			}
+			rcode = dnsmessage.RCodeServerFailure
+			continue
+		}
+		answersWritten += written
+	}
+
+	if len(questions) > 0 && answersWritten == 0 && rcode == dnsmessage.RCodeSuccess {
+		// NODATA response for supported but empty answer set.
+		rcode = dnsmessage.RCodeSuccess
+	}
+
+	finalMsg, err := builder.Finish()
+	if err != nil {
+		return nil, err
+	}
+
+	if rcode == dnsmessage.RCodeSuccess {
+		return finalMsg, nil
+	}
+
+	var finalParser dnsmessage.Parser
+	_, err = finalParser.Start(finalMsg)
+	if err != nil {
+		return nil, err
+	}
+
+	respHeader := dnsmessage.Header{
+		ID:                 header.ID,
+		Response:           true,
+		RecursionAvailable: true,
+		RecursionDesired:   header.RecursionDesired,
+		OpCode:             header.OpCode,
+		RCode:              rcode,
+	}
+
+	reBuilder := dnsmessage.NewBuilder(nil, respHeader)
+	reBuilder.EnableCompression()
+	if err := reBuilder.StartQuestions(); err != nil {
+		return nil, err
+	}
+	for _, q := range questions {
+		if err := reBuilder.Question(q); err != nil {
+			return nil, err
+		}
+	}
+	if err := reBuilder.StartAnswers(); err != nil {
+		return nil, err
+	}
+	return reBuilder.Finish()
+}
+
+func (s *ResolverService) answerQuestion(builder *dnsmessage.Builder, question dnsmessage.Question) (int, error) {
+	if question.Class != dnsmessage.ClassINET {
+		return 0, nil
+	}
+
+	name := strings.TrimSuffix(question.Name.String(), ".")
+	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
+	defer cancel()
+
+	switch question.Type {
+	case dnsmessage.TypeA:
+		addrs, err := s.resolver.LookupHost(ctx, name)
+		if err != nil {
+			return 0, err
+		}
+		written := 0
+		for _, addr := range addrs {
+			ip := net.ParseIP(addr)
+			if ip == nil || ip.To4() == nil {
+				continue
+			}
+			var body dnsmessage.AResource
+			copy(body.A[:], ip.To4())
+			err = builder.AResource(dnsmessage.ResourceHeader{
+				Name:  question.Name,
+				Type:  dnsmessage.TypeA,
+				Class: dnsmessage.ClassINET,
+				TTL:   defaultAnswerTTL,
+			}, body)
+			if err != nil {
+				return written, err
+			}
+			written++
+		}
+		return written, nil
+
+	case dnsmessage.TypeAAAA:
+		addrs, err := s.resolver.LookupHost(ctx, name)
+		if err != nil {
+			return 0, err
+		}
+		written := 0
+		for _, addr := range addrs {
+			ip := net.ParseIP(addr)
+			if ip == nil || ip.To4() != nil {
+				continue
+			}
+			ip16 := ip.To16()
+			if ip16 == nil {
+				continue
+			}
+			var body dnsmessage.AAAAResource
+			copy(body.AAAA[:], ip16)
+			err = builder.AAAAResource(dnsmessage.ResourceHeader{
+				Name:  question.Name,
+				Type:  dnsmessage.TypeAAAA,
+				Class: dnsmessage.ClassINET,
+				TTL:   defaultAnswerTTL,
+			}, body)
+			if err != nil {
+				return written, err
+			}
+			written++
+		}
+		return written, nil
+
+	case dnsmessage.TypePTR:
+		ipAddr, err := reverseLookupNameToIP(name)
+		if err != nil {
+			return 0, err
+		}
+		names, err := s.resolver.LookupAddr(ctx, ipAddr)
+		if err != nil {
+			return 0, err
+		}
+		written := 0
+		for _, resolvedName := range names {
+			ptrName, nErr := dnsmessage.NewName(ensureTrailingDot(resolvedName))
+			if nErr != nil {
+				continue
+			}
+			err = builder.PTRResource(dnsmessage.ResourceHeader{
+				Name:  question.Name,
+				Type:  dnsmessage.TypePTR,
+				Class: dnsmessage.ClassINET,
+				TTL:   defaultAnswerTTL,
+			}, dnsmessage.PTRResource{PTR: ptrName})
+			if err != nil {
+				return written, err
+			}
+			written++
+		}
+		return written, nil
+
+	case dnsmessage.TypeSRV:
+		_, records, err := s.resolver.LookupSRV(ctx, name)
+		if err != nil {
+			return 0, err
+		}
+		written := 0
+		for _, record := range records {
+			targetName, nErr := dnsmessage.NewName(ensureTrailingDot(record.Target))
+			if nErr != nil {
+				continue
+			}
+			err = builder.SRVResource(dnsmessage.ResourceHeader{
+				Name:  question.Name,
+				Type:  dnsmessage.TypeSRV,
+				Class: dnsmessage.ClassINET,
+				TTL:   defaultAnswerTTL,
+			}, dnsmessage.SRVResource{
+				Priority: record.Priority,
+				Weight:   record.Weight,
+				Port:     record.Port,
+				Target:   targetName,
+			})
+			if err != nil {
+				return written, err
+			}
+			written++
+		}
+		return written, nil
+	}
+
+	return 0, nil
+}
+
+func ensureTrailingDot(name string) string {
+	if strings.HasSuffix(name, ".") {
+		return name
+	}
+	return name + "."
+}
+
+func reverseLookupNameToIP(name string) (string, error) {
+	name = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+
+	if strings.HasSuffix(name, ".in-addr.arpa") {
+		remainder := strings.TrimSuffix(name, ".in-addr.arpa")
+		parts := strings.Split(remainder, ".")
+		if len(parts) != 4 {
+			return "", fmt.Errorf("invalid in-addr.arpa name")
+		}
+		for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+			parts[i], parts[j] = parts[j], parts[i]
+		}
+		return strings.Join(parts, "."), nil
+	}
+
+	if strings.HasSuffix(name, ".ip6.arpa") {
+		remainder := strings.TrimSuffix(name, ".ip6.arpa")
+		nibbles := strings.Split(remainder, ".")
+		if len(nibbles) != 32 {
+			return "", fmt.Errorf("invalid ip6.arpa name")
+		}
+		for i, j := 0, len(nibbles)-1; i < j; i, j = i+1, j-1 {
+			nibbles[i], nibbles[j] = nibbles[j], nibbles[i]
+		}
+		hex := strings.Join(nibbles, "")
+		ip := make([]string, 0, 8)
+		for i := 0; i < 32; i += 4 {
+			ip = append(ip, hex[i:i+4])
+		}
+		return strings.Join(ip, ":"), nil
+	}
+
+	return "", fmt.Errorf("unsupported PTR name")
+}
+
+func isClosedNetErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if err == net.ErrClosed {
+		return true
+	}
+	errText := strings.ToLower(err.Error())
+	return strings.Contains(errText, "use of closed network connection")
+}
