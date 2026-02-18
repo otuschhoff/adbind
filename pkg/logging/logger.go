@@ -87,10 +87,10 @@ func NewLogger(debugFlag bool) (*Logger, error) {
 	}
 
 	// Create loggers
-	l.infoLog = log.New(l.newWriter(SevInfo), "[INFO] ", log.LstdFlags|log.Lshortfile)
-	l.warnLog = log.New(l.newWriter(SevWarn), "[WARN] ", log.LstdFlags|log.Lshortfile)
-	l.errorLog = log.New(l.newWriter(SevError), "[ERROR] ", log.LstdFlags|log.Lshortfile)
-	l.debugLog = log.New(l.newWriter(SevDebug), "[DEBUG] ", log.LstdFlags|log.Lshortfile)
+	l.infoLog = log.New(l.newWriter(SevInfo), "", log.LstdFlags)
+	l.warnLog = log.New(l.newWriter(SevWarn), "", log.LstdFlags)
+	l.errorLog = log.New(l.newWriter(SevError), "", log.LstdFlags)
+	l.debugLog = log.New(l.newWriter(SevDebug), "", log.LstdFlags)
 
 	return l, nil
 }
@@ -193,14 +193,7 @@ func (mw *multiWriter) Write(p []byte) (int, error) {
 
 	// Write to stdout if configured
 	if mw.logger.useStdout {
-		// Remove double prefix if present (log.Logger adds it)
-		outputMsg := msg
-		if strings.HasPrefix(msg, "[INFO] ") || strings.HasPrefix(msg, "[WARN] ") ||
-			strings.HasPrefix(msg, "[ERROR] ") || strings.HasPrefix(msg, "[DEBUG] ") {
-			// Already has prefix from log.Logger
-			outputMsg = msg
-		}
-		fmt.Fprintln(os.Stdout, outputMsg)
+		fmt.Fprintln(os.Stdout, msg)
 	}
 
 	// Write to journal if configured and connected
