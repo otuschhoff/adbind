@@ -92,11 +92,13 @@ type Router struct {
 	domain        string
 	localSiteName string
 	debug         bool
+	nextWatcherID uint64
 
 	// Lifecycle event callbacks
 	onDcAdd            OnDcAdd
 	onDcRemove         OnDcRemove
 	onDcRoleAddLDAP    OnDcRoleAddLDAP
+	onDcRoleAddLDAPSub map[uint64]OnDcRoleAddLDAP
 	onDcRoleRemoveLDAP OnDcRoleRemoveLDAP
 	onDcRoleAddKRB     OnDcRoleAddKRB
 	onDcRoleRemoveKRB  OnDcRoleRemoveKRB
@@ -111,7 +113,8 @@ func (r *Router) logPrefix() string {
 // NewRouter creates a new DC router.
 func NewRouter() *Router {
 	return &Router{
-		entries: make(map[string]*dcEntry),
+		entries:            make(map[string]*dcEntry),
+		onDcRoleAddLDAPSub: make(map[uint64]OnDcRoleAddLDAP),
 	}
 }
 
@@ -143,6 +146,29 @@ func (r *Router) SetOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.onDcRoleAddLDAP = cb
+}
+
+// AddOnDcRoleAddLDAP registers an additional LDAP-role-added listener without replacing the primary callback.
+// Returns an unsubscribe function to remove the listener.
+func (r *Router) AddOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) func() {
+	if cb == nil {
+		return func() {}
+	}
+
+	r.mu.Lock()
+	if r.onDcRoleAddLDAPSub == nil {
+		r.onDcRoleAddLDAPSub = make(map[uint64]OnDcRoleAddLDAP)
+	}
+	r.nextWatcherID++
+	id := r.nextWatcherID
+	r.onDcRoleAddLDAPSub[id] = cb
+	r.mu.Unlock()
+
+	return func() {
+		r.mu.Lock()
+		delete(r.onDcRoleAddLDAPSub, id)
+		r.mu.Unlock()
+	}
 }
 
 func (r *Router) SetOnDcRoleRemoveLDAP(cb OnDcRoleRemoveLDAP) {
@@ -196,6 +222,13 @@ func (r *Router) markDCRole(host string, role DCRole) {
 
 	// Make a copy for callback firing
 	dcCopy := entry.dc
+	primaryOnDcRoleAddLDAP := r.onDcRoleAddLDAP
+	ldapSubs := make([]OnDcRoleAddLDAP, 0, len(r.onDcRoleAddLDAPSub))
+	for _, cb := range r.onDcRoleAddLDAPSub {
+		if cb != nil {
+			ldapSubs = append(ldapSubs, cb)
+		}
+	}
 	r.mu.Unlock()
 
 	if r.debug {
@@ -213,8 +246,11 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	if roleChanged {
 		// Check which new roles were added
 		if (role&DCRoleLDAP) != 0 && (oldRoles&DCRoleLDAP) == 0 {
-			if r.onDcRoleAddLDAP != nil {
-				go r.onDcRoleAddLDAP(host, &dcCopy)
+			if primaryOnDcRoleAddLDAP != nil {
+				go primaryOnDcRoleAddLDAP(host, &dcCopy)
+			}
+			for _, cb := range ldapSubs {
+				go cb(host, &dcCopy)
 			}
 		}
 		if (role&DCRoleKRB) != 0 && (oldRoles&DCRoleKRB) == 0 {
