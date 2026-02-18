@@ -353,6 +353,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 					}
 				}
 				if res.err == nil && res.client != nil {
+					winner := res.client
 					s.setCachedClient(cacheKey, res.client)
 					s.setActiveClientWithCacheKey(res.client, cacheKey)
 					s.SetCacheKey(principal)
@@ -363,7 +364,21 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 						logging.Infof("[KRB5] AS-RACE winner=%s winnerDuration=%s totalDuration=%s candidates=%d",
 							res.kdc, res.duration, time.Since(raceStart), len(candidates))
 					}
+					remaining := len(candidates) - i - 1
+					if remaining > 0 {
+						go func(remaining int, ch <-chan loginResult, winner *client.Client) {
+							for j := 0; j < remaining; j++ {
+								other := <-ch
+								if other.client != nil && other.client != winner {
+									other.client.Destroy()
+								}
+							}
+						}(remaining, resultCh, winner)
+					}
 					return res.client, nil
+				}
+				if res.client != nil {
+					res.client.Destroy()
 				}
 				lastErr = res.err
 			}
@@ -503,12 +518,12 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 					return
 				}
 				if lErr := attemptClient.AffirmLogin(); lErr != nil {
-					attemptCh <- tgsAttempt{err: lErr, kdc: candidate, dur: time.Since(attemptStart)}
+					attemptCh <- tgsAttempt{client: attemptClient, err: lErr, kdc: candidate, dur: time.Since(attemptStart)}
 					return
 				}
 				ticket, ekey, gErr := attemptClient.GetServiceTicket(requestSPN)
 				if gErr != nil {
-					attemptCh <- tgsAttempt{err: gErr, kdc: candidate, dur: time.Since(attemptStart)}
+					attemptCh <- tgsAttempt{client: attemptClient, err: gErr, kdc: candidate, dur: time.Since(attemptStart)}
 					return
 				}
 				attemptCh <- tgsAttempt{result: tgsResult{ticket: ticket, ekey: ekey, cached: false}, client: attemptClient, err: nil, kdc: candidate, dur: time.Since(attemptStart)}
@@ -537,7 +552,22 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 					logging.Infof("[KRB5] TGS-RACE winner spn=%s request=%s realm=%s kdc=%s winnerDuration=%s totalDuration=%s candidates=%d",
 						spn, requestSPN, strings.ToUpper(routingRealm), attempt.kdc, attempt.dur, time.Since(raceStart), len(candidates))
 				}
+				winner := attempt.client
+				remaining := len(candidates) - i - 1
+				if remaining > 0 {
+					go func(remaining int, ch <-chan tgsAttempt, winner *client.Client) {
+						for j := 0; j < remaining; j++ {
+							other := <-ch
+							if other.client != nil && other.client != winner {
+								other.client.Destroy()
+							}
+						}
+					}(remaining, attemptCh, winner)
+				}
 				return attempt.result, nil
+			}
+			if attempt.client != nil {
+				attempt.client.Destroy()
 			}
 			lastErr = attempt.err
 		}
