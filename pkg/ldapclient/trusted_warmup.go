@@ -158,12 +158,12 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*client.Clie
 }
 
 func (c *ADClient) prefetchTrustedDomainLDAPTickets(targetDomain string, ldapDCs []dcrouter.DC) error {
-	krbClient, krb5Service, targetRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
+	_, krb5Service, targetRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
 	if err != nil {
 		return err
 	}
 
-	seeded := krb5Service.EnsureRealmKDCsFromDomain(krbClient, targetRealm, false)
+	seeded := krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
 	if c.debugKrb5 {
 		logging.Infof("[TRUST-WARMUP] Seeded trusted realm %s with %d KRB-enabled DCs", targetRealm, seeded)
 	}
