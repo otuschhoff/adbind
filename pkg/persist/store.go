@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
+	"github.com/dgraph-io/badger/v4/options"
 )
 
 const DefaultBadgerDir = "/var/lib/adbind/db"
@@ -74,6 +75,10 @@ func Open(dir string) (*Store, error) {
 	}
 
 	opts := badger.DefaultOptions(absDir)
+	// Badger compaction can show up as steady CPU even with low foreground request rates.
+	// Prefer lower background CPU usage over maximum throughput.
+	opts = opts.WithNumCompactors(2)
+	opts = opts.WithCompression(options.None)
 	opts.Logger = nil
 	db, err := badger.Open(opts)
 	if err != nil {
