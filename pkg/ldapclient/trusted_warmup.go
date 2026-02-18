@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
@@ -83,6 +84,9 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 
 	if err := krb5.SyncLocalKrb5ConfForProxy(c.dnsDomain); err != nil {
 		logging.Debugf("[TRUST-WARMUP] KRB5 proxy krb5.conf sync skipped after %s warmup: %v", targetDomain, err)
+	}
+	if err := dns.SyncLocalResolvConfForResolver(c.dnsDomain); err != nil {
+		logging.Debugf("[TRUST-WARMUP] DNS resolver resolv.conf sync skipped after %s warmup: %v", targetDomain, err)
 	}
 }
 

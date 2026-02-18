@@ -97,6 +97,9 @@ func buildLocalKrb5Conf(primaryDomain string, realms []string) string {
 	b.WriteString(" dns_lookup_kdc = false\n")
 	b.WriteString(" dns_lookup_realm = false\n")
 	b.WriteString(" rdns = false\n\n")
+	b.WriteString(" default_tkt_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
+	b.WriteString(" default_tgs_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
+	b.WriteString(" permitted_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n\n")
 
 	b.WriteString("[realms]\n")
 	for _, realm := range realms {

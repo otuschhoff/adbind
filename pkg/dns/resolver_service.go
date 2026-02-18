@@ -55,6 +55,8 @@ func StartLocalResolverServiceWithAddr(addr string) (*ResolverService, error) {
 		return nil, fmt.Errorf("failed to start DNS resolver service on %s", addr)
 	}
 
+	setResolverServiceRunning(true)
+
 	if service.udpConn != nil {
 		service.wg.Add(1)
 		go service.serveUDP()
@@ -76,6 +78,8 @@ func StartLocalResolverServiceWithAddr(addr string) (*ResolverService, error) {
 
 // Close stops all resolver service listeners.
 func (s *ResolverService) Close() error {
+	setResolverServiceRunning(false)
+
 	var closeErr error
 	if s.udpConn != nil {
 		if err := s.udpConn.Close(); err != nil {

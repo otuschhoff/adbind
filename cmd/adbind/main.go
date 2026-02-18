@@ -120,6 +120,11 @@ func main() {
 			} else {
 				logger.Infof("DNS resolver service enabled on localhost:53 (UDP/TCP)")
 				defer dnsResolverSvc.Close()
+				defer func() {
+					if err := dns.RemoveProxyNameserverFromResolvConf(); err != nil {
+						logger.Warnf("DNS resolver shutdown resolv.conf cleanup skipped: %v", err)
+					}
+				}()
 			}
 
 			krbProxySvc, krbProxyErr := krb5.StartProxyService()
@@ -142,6 +147,15 @@ func main() {
 				} else if krbProxySvc != nil {
 					if err := krb5.SyncLocalKrb5ConfForProxy(ldapConfig.DNSDomain); err != nil {
 						logger.Warnf("KRB5 proxy krb5.conf sync skipped: %v", err)
+					}
+					if dnsResolverSvc != nil {
+						if err := dns.SyncLocalResolvConfForResolver(ldapConfig.DNSDomain); err != nil {
+							logger.Warnf("DNS resolver resolv.conf sync skipped: %v", err)
+						}
+					}
+				} else if dnsResolverSvc != nil {
+					if err := dns.SyncLocalResolvConfForResolver(ldapConfig.DNSDomain); err != nil {
+						logger.Warnf("DNS resolver resolv.conf sync skipped: %v", err)
 					}
 				}
 			}
@@ -206,6 +220,9 @@ func main() {
 				logger.Info("Shutting down...")
 				if dnsResolverSvc != nil {
 					_ = dnsResolverSvc.Close()
+					if err := dns.RemoveProxyNameserverFromResolvConf(); err != nil {
+						logger.Warnf("DNS resolver shutdown resolv.conf cleanup skipped: %v", err)
+					}
 				}
 				if krbProxySvc != nil {
 					_ = krbProxySvc.Close()

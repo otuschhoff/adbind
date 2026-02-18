@@ -102,6 +102,18 @@ func TestConfigBuilder_EnsureTGSOptions(t *testing.T) {
 	if !cfg.LibDefaults.Canonicalize {
 		t.Fatal("expected canonicalization enabled")
 	}
+	if cfg.LibDefaults.AllowWeakCrypto {
+		t.Fatal("expected weak crypto disabled")
+	}
+	if len(cfg.LibDefaults.DefaultTktEnctypeIDs) != 2 || cfg.LibDefaults.DefaultTktEnctypeIDs[0] != 18 || cfg.LibDefaults.DefaultTktEnctypeIDs[1] != 17 {
+		t.Fatalf("expected DefaultTktEnctypeIDs [18 17], got %v", cfg.LibDefaults.DefaultTktEnctypeIDs)
+	}
+	if len(cfg.LibDefaults.DefaultTGSEnctypeIDs) != 2 || cfg.LibDefaults.DefaultTGSEnctypeIDs[0] != 18 || cfg.LibDefaults.DefaultTGSEnctypeIDs[1] != 17 {
+		t.Fatalf("expected DefaultTGSEnctypeIDs [18 17], got %v", cfg.LibDefaults.DefaultTGSEnctypeIDs)
+	}
+	if len(cfg.LibDefaults.PermittedEnctypeIDs) != 2 || cfg.LibDefaults.PermittedEnctypeIDs[0] != 18 || cfg.LibDefaults.PermittedEnctypeIDs[1] != 17 {
+		t.Fatalf("expected PermittedEnctypeIDs [18 17], got %v", cfg.LibDefaults.PermittedEnctypeIDs)
+	}
 }
 
 // TestConfigBuilder_MakeCacheKey tests cache key generation.
