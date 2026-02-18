@@ -103,7 +103,7 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, erro
 
 	crossRealmSPN := fmt.Sprintf("krbtgt/%s", targetRealm)
 	crossRealmTGT := fmt.Sprintf("%s@%s", crossRealmSPN, joinedRealm)
-	if _, err := krb5Service.GetServiceTicket(crossRealmSPN); err != nil {
+	if _, _, _, err := krb5Service.GetServiceTicket(crossRealmSPN); err != nil {
 		return "", fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 
