@@ -81,7 +81,7 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 	}
 	UpdateRouterSite(dnsDomain, router)
 
-	selected, ok := router.GetPreferredDC()
+	selected, ok := router.GetLocalSiteDc()
 	if !ok {
 		selected, ok = router.GetDC()
 	}

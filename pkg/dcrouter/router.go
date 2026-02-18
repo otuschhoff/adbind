@@ -44,7 +44,7 @@ type DC struct {
 
 type dcEntry struct {
 	dc        DC
-	preferred bool
+	localSite bool
 }
 
 // Router maintains domain controller state and preference ordering.
@@ -52,7 +52,7 @@ type Router struct {
 	mu            sync.RWMutex
 	entries       map[string]*dcEntry
 	order         []string
-	preferredSite string
+	localSiteName string
 	debug         bool
 
 	// Lifecycle event callbacks
@@ -137,7 +137,7 @@ func (r *Router) SetOnDcRoleRemoveDNS(cb OnDcRoleRemoveDNS) {
 func (r *Router) markDCRole(host string, role DCRole) {
 	r.mu.Lock()
 	entry := r._ensureEntry(host)
-	isNewDC := len(entry.dc.IPs) == 0 && !entry.preferred
+	isNewDC := len(entry.dc.IPs) == 0 && !entry.localSite
 	if isNewDC && r.debug {
 		logging.Debugf("[DCROUTER] Added new DC (role marking): %s (role: 0x%x)", host, role)
 	}
@@ -186,14 +186,14 @@ func (dc *DC) HasRole(role DCRole) bool {
 	return (dc.Roles & role) != 0
 }
 
-// SetPreferredSite records the local site name.
-func (r *Router) SetPreferredSite(site string) {
+// SetLocalSite records the local site name.
+func (r *Router) SetLocalSite(site string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	oldSite := r.preferredSite
-	r.preferredSite = strings.ToLower(site)
+	oldSite := r.localSiteName
+	r.localSiteName = strings.ToLower(site)
 	if r.debug {
-		logging.Infof("[DCROUTER] Preferred site changed: %s -> %s", oldSite, r.preferredSite)
+		logging.Infof("[DCROUTER] Local site changed: %s -> %s", oldSite, r.localSiteName)
 	}
 }
 
@@ -235,7 +235,7 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	}
 }
 
-// UpdateSiteSRV updates the router with SRV results for the preferred site.
+// UpdateSiteSRV updates the router with SRV results for the local site.
 func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 	ordered := orderSRV(addrs)
 	for _, addr := range ordered {
@@ -244,75 +244,77 @@ func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 			continue
 		}
 		ips, _ := ResolveDCIPs(host)
-		r.upsertPreferred(host, ips)
+		r.upsertLocalSite(host, ips)
 	}
-	r.SetPreferredSite(site)
+	r.SetLocalSite(site)
 }
 
-// GetPreferredDC returns one preferred DC if available.
-func (r *Router) GetPreferredDC() (DC, bool) {
-	return r.GetPreferredDCWithRole(0) // 0 = no role filter
+// GetLocalSiteDc returns one local-site DC if available.
+func (r *Router) GetLocalSiteDc() (DC, bool) {
+	return r.GetLocalSiteDcWithRole(0) // 0 = no role filter
 }
 
-// GetPreferredDCWithRole returns one preferred DC with a specific capability.
+// GetLocalSiteDcWithRole returns one local-site DC with a specific capability.
 // If role is 0, no filtering is applied. Otherwise, the DC must have the specified role.
-func (r *Router) GetPreferredDCWithRole(role DCRole) (DC, bool) {
-	for _, dc := range r.GetAllPreferredDCs() {
+func (r *Router) GetLocalSiteDcWithRole(role DCRole) (DC, bool) {
+	for _, dc := range r.GetAllLocalSiteDcs() {
 		// If role filter is set, check if DC has the role
 		if role != 0 && !dc.HasRole(role) {
 			if r.debug {
-				logging.Debugf("[DCROUTER] GetPreferredDCWithRole: DC %s lacks required role 0x%x (has 0x%x)", dc.FQDN, role, dc.Roles)
+				logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole: DC %s lacks required role 0x%x (has 0x%x)", dc.FQDN, role, dc.Roles)
 			}
 			continue
 		}
 		if r.debug {
-			logging.Debugf("[DCROUTER] GetPreferredDCWithRole(0x%x): selected %s (%v)", role, dc.FQDN, dc.IPs)
+			logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole(0x%x): selected %s (%v)", role, dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
 	if r.debug {
-		logging.Debugf("[DCROUTER] GetPreferredDCWithRole(0x%x): no preferred DCs available", role)
+		logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole(0x%x): no local-site DCs available", role)
 	}
 	return DC{}, false
 }
 
-// GetAllPreferredDCs returns all preferred DCs.
-func (r *Router) GetAllPreferredDCs() []DC {
+// GetAllLocalSiteDcs returns all local-site DCs.
+func (r *Router) GetAllLocalSiteDcs() []DC {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.collect(func(entry *dcEntry) bool { return entry.preferred })
+	return r.collect(func(entry *dcEntry) bool { return entry.localSite })
 }
 
-// GetOtherDC returns one non-preferred DC if available.
-func (r *Router) GetOtherDC() (DC, bool) {
-	for _, dc := range r.GetAllOtherDCs() {
+// GetNonLocalSiteDc returns one non-local-site DC if available.
+func (r *Router) GetNonLocalSiteDc() (DC, bool) {
+	for _, dc := range r.GetAllNonLocalSiteDcs() {
 		return dc, true
 	}
 	return DC{}, false
 }
 
-// GetAllOtherDCs returns all non-preferred DCs.
-func (r *Router) GetAllOtherDCs() []DC {
+// GetAllNonLocalSiteDcs returns all non-local-site DCs.
+func (r *Router) GetAllNonLocalSiteDcs() []DC {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.collect(func(entry *dcEntry) bool { return !entry.preferred })
+	return r.collect(func(entry *dcEntry) bool { return !entry.localSite })
 }
 
-// GetDC returns a preferred DC if available, otherwise any DC.
+// GetDC returns a local-site DC if available, otherwise any DC.
 func (r *Router) GetDC() (DC, bool) {
 	return r.GetDCWithRole(0) // 0 = no role filter
 }
 
 // GetDCWithRole returns a DC with a specific capability.
 // If role is 0, no filtering is applied. Otherwise, the DC must have the specified role.
-// Prefers the preferred DC if it has the role, otherwise returns any available DC with the role.
+// Prefers a local-site DC if it has the role, otherwise returns any available DC with the role.
 func (r *Router) GetDCWithRole(role DCRole) (DC, bool) {
-	if dc, ok := r.GetPreferredDCWithRole(role); ok {
+	if dc, ok := r.GetLocalSiteDcWithRole(role); ok {
 		return dc, true
 	}
-	for _, dc := range r.GetAllDCsWithRole(role) {
+	dcs := r.GetAllDCsWithRole(role)
+	if len(dcs) > 0 {
+		dc := dcs[0]
 		if r.debug {
-			logging.Debugf("[DCROUTER] GetDCWithRole(0x%x): selected fallback (non-preferred) %s (%v)", role, dc.FQDN, dc.IPs)
+			logging.Debugf("[DCROUTER] GetDCWithRole(0x%x): selected fallback (non-local-site) %s (%v)", role, dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
@@ -441,16 +443,16 @@ func (r *Router) _ensureEntry(host string) *dcEntry {
 
 // _addDC updates an entry with IPs, logs the addition, and returns true if it's a new DC.
 // Must be called with lock held. Does NOT fire callbacks or test DNS.
-func (r *Router) _addDC(host string, ips []string, preferred bool, eventType string) bool {
+func (r *Router) _addDC(host string, ips []string, localSite bool, eventType string) bool {
 	entry := r._ensureEntry(host)
-	isNewDC := len(entry.dc.IPs) == 0 && !entry.preferred
+	isNewDC := len(entry.dc.IPs) == 0 && !entry.localSite
 
 	if len(ips) > 0 {
 		entry.dc.IPs = parseIPs(ips)
 	}
 
-	if preferred {
-		entry.preferred = true
+	if localSite {
+		entry.localSite = true
 	}
 
 	if isNewDC && r.debug {
@@ -498,7 +500,7 @@ func (r *Router) upsert(host string, ips []string) {
 	}
 }
 
-func (r *Router) upsertPreferred(host string, ips []string) {
+func (r *Router) upsertLocalSite(host string, ips []string) {
 	r.mu.Lock()
 	isNewDC := r._addDC(host, ips, true, "site SRV")
 	var dcCopy DC
