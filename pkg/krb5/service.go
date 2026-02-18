@@ -73,6 +73,25 @@ func DefaultService() *Service {
 	return defaultService
 }
 
+// PrepareDefaultService configures the singleton Kerberos service from a client config.
+// It centralizes external setup so callers do not directly mutate service internals.
+func PrepareDefaultService(cfg Config) *Service {
+	service := DefaultService()
+	service.Prepare(cfg)
+	return service
+}
+
+// Prepare configures service debug options and stores the client config in one step.
+func (s *Service) Prepare(cfg Config) {
+	s.Configure(ServiceOptions{
+		DebugKrb5:                cfg.DebugKrb5,
+		DebugKrb5Cache:           cfg.DebugKrb5Cache,
+		DebugGSSAPI:              cfg.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: cfg.DebugGSSAPISPNCandidates,
+	})
+	s.SetClientConfig(cfg)
+}
+
 // Configure updates the singleton service settings and debug flags.
 func (s *Service) Configure(opts ServiceOptions) {
 	s.mu.Lock()
