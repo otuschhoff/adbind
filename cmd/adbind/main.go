@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/spf13/cobra"
 )
@@ -121,6 +122,14 @@ func main() {
 				defer dnsResolverSvc.Close()
 			}
 
+			krbProxySvc, krbProxyErr := krb5.StartProxyService()
+			if krbProxyErr != nil {
+				logger.Warnf("KRB5 proxy service disabled: %v", krbProxyErr)
+			} else {
+				logger.Infof("KRB5 proxy service enabled on :88 (UDP/TCP)")
+				defer krbProxySvc.Close()
+			}
+
 			// Enable DC router debugging if requested
 			if debugDCRouter {
 				dcrouter.SetDCRouterDebug(true)
@@ -130,6 +139,10 @@ func main() {
 			if ldapConfig.DNSDomain != "" {
 				if err := dcrouter.DiscoverDomain(ldapConfig.DNSDomain); err != nil {
 					logger.Warnf("Initial domain discovery failed for %s: %v", ldapConfig.DNSDomain, err)
+				} else if krbProxySvc != nil {
+					if err := krb5.SyncLocalKrb5ConfForProxy(ldapConfig.DNSDomain); err != nil {
+						logger.Warnf("KRB5 proxy krb5.conf sync skipped: %v", err)
+					}
 				}
 			}
 
@@ -193,6 +206,9 @@ func main() {
 				logger.Info("Shutting down...")
 				if dnsResolverSvc != nil {
 					_ = dnsResolverSvc.Close()
+				}
+				if krbProxySvc != nil {
+					_ = krbProxySvc.Close()
 				}
 				srv.Stop()
 				if adClient != nil {

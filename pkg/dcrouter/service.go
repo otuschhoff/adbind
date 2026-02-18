@@ -177,3 +177,16 @@ func GetKRBServersForDomain(dnsDomain string) []string {
 	}
 	return servers
 }
+
+// GetKnownDomains returns discovered domains currently tracked by dcrouter.
+func GetKnownDomains() []string {
+	routerMu.RLock()
+	defer routerMu.RUnlock()
+
+	domains := make([]string, 0, len(routers))
+	for domain := range routers {
+		domains = append(domains, domain)
+	}
+	sort.Strings(domains)
+	return domains
+}
