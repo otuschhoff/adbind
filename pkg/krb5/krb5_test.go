@@ -108,21 +108,21 @@ func TestConfigBuilder_EnsureTGSOptions(t *testing.T) {
 func TestConfigBuilder_MakeCacheKey(t *testing.T) {
 	builder := NewConfigBuilder()
 
-	key1 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab")
-	key2 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab")
+	key1 := builder.MakeCacheKey("user@REALM")
+	key2 := builder.MakeCacheKey("user@REALM")
 
 	if key1 != key2 {
 		t.Fatal("expected same key for same inputs")
 	}
 
 	// Different principal should give different key
-	key3 := builder.MakeCacheKey("other@REALM", "/etc/krb5.keytab")
+	key3 := builder.MakeCacheKey("other@REALM")
 	if key1 == key3 {
 		t.Fatal("expected different key for different principal")
 	}
 
 	// Key should not change for the same principal/keytab inputs
-	key4 := builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab")
+	key4 := builder.MakeCacheKey("user@REALM")
 	if key1 != key4 {
 		t.Fatal("expected stable key for same inputs")
 	}
@@ -209,7 +209,7 @@ func BenchmarkConfigBuilder_MakeCacheKey(b *testing.B) {
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		builder.MakeCacheKey("user@REALM", "/etc/krb5.keytab")
+		builder.MakeCacheKey("user@REALM")
 	}
 }
 

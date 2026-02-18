@@ -2,7 +2,6 @@ package krb5
 
 import (
 	"fmt"
-	runtimedebug "runtime/debug"
 	"strings"
 	"time"
 
@@ -99,20 +98,9 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	}
 }
 
-// MakeCacheKey creates a unique cache key for a principal/keytab combination.
-// The key does NOT include KDC addresses because they are discovery details.
-// The same principal/keytab should use the same cached client regardless of
-// which specific KDC server is discovered - the TGT is valid across all KDCs
-// for the same realm.
-func (cb *configBuilder) MakeCacheKey(principal, keytab string) string {
-	// Cache key is based only on principal and keytab, not on KDC addresses.
-	// This allows reuse of cached TGTs even if different KDC servers are discovered.
-	key := fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
-	if cb.debug {
-		logging.Infof("[KRB5-CONFIG] Generated cache key: %s", key)
-		logging.Infof("[KRB5-CONFIG] Backtrace for generated cache key:\n%s", strings.TrimSpace(string(runtimedebug.Stack())))
-	}
-	return key
+// MakeCacheKey creates a stable cache key for a principal.
+func (cb *configBuilder) MakeCacheKey(principal string) string {
+	return fmt.Sprintf("principal=%s", principal)
 }
 
 // SetDebug enables/disables debug logging for config operations.
