@@ -276,6 +276,8 @@ func DiscoverDomain(dnsDomain string) error {
 	// Wait for both discoveries to complete
 	wg.Wait()
 
+	PersistStateToPersistStore()
+
 	// Return success even if one fails - continue if at least one succeeds
 	return nil
 }

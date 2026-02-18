@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -44,8 +45,15 @@ func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg 
 // and returns a ready-to-use Resolver interface.
 func NewResolverWithOptions(opts ResolverOptions) Resolver {
 	// Create caches
-	srvCache := NewMemoryCache(opts.NegativeTTL)
-	hostCache := NewMemoryHostCache(opts.NegativeTTL)
+	var srvCache Cache
+	var hostCache HostCache
+	if store := persist.Global(); store != nil {
+		srvCache = NewPersistentCache(store, opts.NegativeTTL, opts.DebugCache)
+		hostCache = NewPersistentHostCache(store, opts.NegativeTTL, opts.DebugCache)
+	} else {
+		srvCache = NewMemoryCache(opts.NegativeTTL)
+		hostCache = NewMemoryHostCache(opts.NegativeTTL)
+	}
 
 	// Create server tier manager
 	tierManager := NewServerTierManager(opts.FallbackWait)

@@ -10,7 +10,21 @@ import (
 
 	"github.com/jcmturner/gokrb5/v8/client"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
+
+const (
+	krbTicketPrefix = "krb5:ticket:v1:"
+	krbTGTPrefix    = "krb5:tgt:v1:"
+)
+
+type persistedKrbExpiry struct {
+	CreatedAt time.Time     `json:"created_at"`
+	TTL       time.Duration `json:"ttl"`
+	ExpiresAt time.Time     `json:"expires_at"`
+	SPN       string        `json:"spn,omitempty"`
+	Realm     string        `json:"realm,omitempty"`
+}
 
 // ticketCacheImpl implements TicketCache for managing Kerberos ticket information.
 type ticketCacheImpl struct {
@@ -26,7 +40,7 @@ func NewTicketCache() TicketCache {
 // Returns (expiry, found).
 func (tc *ticketCacheImpl) GetTicketExpiry(krbClient *client.Client, spn string) (time.Time, bool) {
 	if krbClient == nil {
-		return time.Time{}, false
+		return tc.getPersistedTicketExpiry(spn)
 	}
 
 	jsonStr, err := tc.GetCacheJSON(krbClient)
@@ -43,6 +57,7 @@ func (tc *ticketCacheImpl) GetTicketExpiry(krbClient *client.Client, spn string)
 	}
 
 	for _, entry := range entries {
+		tc.persistTicketEntry(entry)
 		if strings.EqualFold(entry.SPN, spn) {
 			if tc.debug {
 				logging.Infof("[TICKET-CACHE] Found expiry for %s: %v", spn, entry.EndTime)
@@ -71,7 +86,7 @@ func (tc *ticketCacheImpl) GetCacheJSON(krbClient *client.Client) (string, error
 // Returns (expiry, found).
 func (tc *ticketCacheImpl) GetTGTExpiry(krbClient *client.Client, realm string) (time.Time, bool) {
 	if krbClient == nil {
-		return time.Time{}, false
+		return tc.getPersistedTGTExpiry(realm)
 	}
 	jsonStr, err := getKrbSessionsJSON(krbClient)
 	if err != nil || jsonStr == "" {
@@ -85,11 +100,81 @@ func (tc *ticketCacheImpl) GetTGTExpiry(krbClient *client.Client, realm string) 
 		return time.Time{}, false
 	}
 	for _, sess := range sessions {
+		tc.persistTGTSession(sess.Realm, sess.EndTime)
 		if strings.EqualFold(sess.Realm, realm) {
 			return sess.EndTime, true
 		}
 	}
 	return time.Time{}, false
+}
+
+func (tc *ticketCacheImpl) persistTicketEntry(entry TicketInfo) {
+	store := persist.Global()
+	if store == nil {
+		return
+	}
+	if entry.SPN == "" || entry.EndTime.IsZero() {
+		return
+	}
+	now := time.Now().UTC()
+	expiry := entry.EndTime.UTC()
+	e := persistedKrbExpiry{CreatedAt: now, TTL: time.Until(expiry), ExpiresAt: expiry, SPN: entry.SPN, Realm: entry.Realm}
+	_ = store.SetJSONWithExpiry(krbTicketPrefix+strings.ToLower(entry.SPN), e, expiry)
+}
+
+func (tc *ticketCacheImpl) persistTGTSession(realm string, endTime time.Time) {
+	store := persist.Global()
+	if store == nil {
+		return
+	}
+	upper := strings.ToUpper(strings.TrimSpace(realm))
+	if upper == "" || endTime.IsZero() {
+		return
+	}
+	now := time.Now().UTC()
+	expiry := endTime.UTC()
+	e := persistedKrbExpiry{CreatedAt: now, TTL: time.Until(expiry), ExpiresAt: expiry, Realm: upper}
+	_ = store.SetJSONWithExpiry(krbTGTPrefix+strings.ToLower(upper), e, expiry)
+}
+
+func (tc *ticketCacheImpl) getPersistedTicketExpiry(spn string) (time.Time, bool) {
+	store := persist.Global()
+	if store == nil {
+		return time.Time{}, false
+	}
+	key := strings.ToLower(strings.TrimSpace(spn))
+	if key == "" {
+		return time.Time{}, false
+	}
+	var e persistedKrbExpiry
+	found, err := store.GetJSON(krbTicketPrefix+key, &e)
+	if err != nil || !found {
+		return time.Time{}, false
+	}
+	if e.ExpiresAt.IsZero() || time.Now().UTC().After(e.ExpiresAt.UTC()) {
+		return time.Time{}, false
+	}
+	return e.ExpiresAt.UTC(), true
+}
+
+func (tc *ticketCacheImpl) getPersistedTGTExpiry(realm string) (time.Time, bool) {
+	store := persist.Global()
+	if store == nil {
+		return time.Time{}, false
+	}
+	key := strings.ToLower(strings.TrimSpace(strings.ToUpper(realm)))
+	if key == "" {
+		return time.Time{}, false
+	}
+	var e persistedKrbExpiry
+	found, err := store.GetJSON(krbTGTPrefix+key, &e)
+	if err != nil || !found {
+		return time.Time{}, false
+	}
+	if e.ExpiresAt.IsZero() || time.Now().UTC().After(e.ExpiresAt.UTC()) {
+		return time.Time{}, false
+	}
+	return e.ExpiresAt.UTC(), true
 }
 
 // FormatExpiry formats a ticket expiry time for logging.

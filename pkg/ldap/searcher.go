@@ -2,6 +2,7 @@ package ldap
 
 import (
 	"fmt"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"time"
 
@@ -48,6 +49,8 @@ func (s *searcher) SearchWithContext(req *ldap.SearchRequest, timeout time.Durat
 	if s.debug {
 		logging.Infof("[LDAP-SEARCH] Search returned %d entries", len(sr.Entries))
 	}
+
+	ldapcache.SaveEntries(s.conn.GetDNSDomain(), sr.Entries)
 
 	return sr.Entries, nil
 }
