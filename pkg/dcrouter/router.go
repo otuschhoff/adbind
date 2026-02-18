@@ -235,13 +235,23 @@ func (r *Router) SetLocalSite(site string) {
 // UpdateDomainSRV updates the router with SRV results for all DCs.
 func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]string, error)) {
 	ordered := orderSRV(addrs)
-	entries := make([]string, 0, len(ordered))
+	hosts := make([]string, 0, len(ordered))
 	for _, addr := range ordered {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
 			continue
 		}
-		ips, _ := resolve(host)
+		hosts = append(hosts, host)
+	}
+	if len(hosts) == 0 {
+		return
+	}
+
+	resolvedByHost := resolveHostsParallel(hosts, resolve)
+
+	entries := make([]string, 0, len(hosts))
+	for _, host := range hosts {
+		ips := resolvedByHost[strings.ToLower(host)]
 		r.upsert(host, ips)
 		entries = append(entries, strings.ToLower(host))
 	}
@@ -273,15 +283,69 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 // UpdateSiteSRV updates the router with SRV results for the local site.
 func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 	ordered := orderSRV(addrs)
+	hosts := make([]string, 0, len(ordered))
 	for _, addr := range ordered {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
 			continue
 		}
-		ips, _ := ResolveDCIPs(host)
+		hosts = append(hosts, host)
+	}
+
+	resolvedByHost := resolveHostsParallel(hosts, ResolveDCIPs)
+	for _, host := range hosts {
+		ips := resolvedByHost[strings.ToLower(host)]
 		r.upsertLocalSite(host, ips)
 	}
 	r.SetLocalSite(site)
+}
+
+func resolveHostsParallel(hosts []string, resolve func(host string) ([]string, error)) map[string][]string {
+	if len(hosts) == 0 {
+		return map[string][]string{}
+	}
+
+	uniqueHosts := make([]string, 0, len(hosts))
+	seen := make(map[string]struct{}, len(hosts))
+	for _, host := range hosts {
+		key := strings.ToLower(host)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		uniqueHosts = append(uniqueHosts, host)
+	}
+
+	resolvedByHost := make(map[string][]string, len(uniqueHosts))
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+
+	concurrency := 8
+	if len(uniqueHosts) < concurrency {
+		concurrency = len(uniqueHosts)
+	}
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	sem := make(chan struct{}, concurrency)
+
+	for _, host := range uniqueHosts {
+		host := host
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			ips, _ := resolve(host)
+			<-sem
+
+			mu.Lock()
+			resolvedByHost[strings.ToLower(host)] = ips
+			mu.Unlock()
+		}()
+	}
+
+	wg.Wait()
+	return resolvedByHost
 }
 
 // GetLocalSiteDc returns one local-site DC if available.
