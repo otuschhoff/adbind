@@ -76,8 +76,19 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 	// Mark all discovered DCs as LDAP-capable
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
-		if host != "" {
+		if host == "" {
+			continue
+		}
+
+		port := uint16(389)
+		if addr.Port != 0 {
+			port = addr.Port
+		}
+
+		if canDialLDAPTCP(host, port) {
 			router.markDCRole(host, DCRoleLDAP)
+		} else {
+			logging.Debugf("[DCROUTER] Skipping LDAP role mark for %s:%d (TCP handshake failed)", host, port)
 		}
 	}
 	UpdateRouterSite(dnsDomain, router)
@@ -160,12 +171,20 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 }
 
 func canDialKerberosTCP(host string, port uint16) bool {
+	return canDialTCP(host, port, 2*time.Second)
+}
+
+func canDialLDAPTCP(host string, port uint16) bool {
+	return canDialTCP(host, port, 2*time.Second)
+}
+
+func canDialTCP(host string, port uint16, timeout time.Duration) bool {
 	if host == "" {
 		return false
 	}
 
 	address := net.JoinHostPort(host, strconv.FormatUint(uint64(port), 10))
-	conn, err := net.DialTimeout("tcp", address, 2*time.Second)
+	conn, err := net.DialTimeout("tcp", address, timeout)
 	if err != nil {
 		return false
 	}
