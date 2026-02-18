@@ -8,7 +8,9 @@ import (
 	"golang.org/x/net/dns/dnsmessage"
 )
 
-type stubResolver struct{}
+type stubResolver struct {
+	lastLookupHost string
+}
 
 func (s *stubResolver) LookupSRV(ctx context.Context, service string) (string, []*net.SRV, error) {
 	_ = ctx
@@ -20,8 +22,12 @@ func (s *stubResolver) LookupSRV(ctx context.Context, service string) (string, [
 
 func (s *stubResolver) LookupHost(ctx context.Context, hostname string) ([]string, error) {
 	_ = ctx
+	s.lastLookupHost = hostname
 	if hostname == "example.com" {
 		return []string{"192.0.2.10", "2001:db8::10"}, nil
+	}
+	if hostname == "host.example.com" {
+		return []string{"192.0.2.20"}, nil
 	}
 	return nil, &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
 }
@@ -91,11 +97,60 @@ func TestHandleDNSQuery_A(t *testing.T) {
 	if _, err := parser.Question(); err != nil {
 		t.Fatalf("failed to parse question: %v", err)
 	}
-	ansHeader, err := parser.AnswerHeader()
-	if err != nil {
-		t.Fatalf("failed to parse answer header: %v", err)
+
+	var msg dnsmessage.Message
+	if err := msg.Unpack(respBytes); err != nil {
+		t.Fatalf("failed to unpack response message: %v", err)
 	}
+	if len(msg.Answers) == 0 {
+		t.Fatalf("expected at least one answer")
+	}
+	ansHeader := msg.Answers[0].Header
 	if ansHeader.Type != dnsmessage.TypeA {
 		t.Fatalf("expected A answer, got %v", ansHeader.Type)
+	}
+
+	ansBody, ok := msg.Answers[0].Body.(*dnsmessage.AResource)
+	if !ok {
+		t.Fatalf("expected A resource body, got %T", msg.Answers[0].Body)
+	}
+	if net.IP(ansBody.A[:]).String() != "192.0.2.10" {
+		t.Fatalf("expected A answer 192.0.2.10, got %s", net.IP(ansBody.A[:]).String())
+	}
+}
+
+func TestHandleDNSQuery_A_ShortNameUsesPrimaryDomain(t *testing.T) {
+	oldPrimary := GetPrimaryDNSDomain()
+	oldDefault := GetDefaultLookupDomain()
+	defer func() {
+		SetPrimaryDNSDomain(oldPrimary)
+		SetDefaultLookupDomain(oldDefault)
+	}()
+
+	SetPrimaryDNSDomain("example.com")
+	SetDefaultLookupDomain("")
+
+	stub := &stubResolver{}
+	svc := &ResolverService{resolver: stub}
+	query := makeQuery(t, "host.", dnsmessage.TypeA)
+
+	respBytes, err := svc.handleDNSQuery(query)
+	if err != nil {
+		t.Fatalf("handleDNSQuery failed: %v", err)
+	}
+
+	if stub.lastLookupHost != "host.example.com" {
+		t.Fatalf("expected shortname to expand to host.example.com, got %s", stub.lastLookupHost)
+	}
+
+	var msg dnsmessage.Message
+	if err := msg.Unpack(respBytes); err != nil {
+		t.Fatalf("failed to unpack response message: %v", err)
+	}
+	if len(msg.Answers) == 0 {
+		t.Fatalf("expected at least one answer")
+	}
+	if msg.Answers[0].Header.Type != dnsmessage.TypeA {
+		t.Fatalf("expected A answer, got %v", msg.Answers[0].Header.Type)
 	}
 }

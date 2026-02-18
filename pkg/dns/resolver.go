@@ -85,6 +85,10 @@ var hasIPv6InterfacesFunc = detectHasIPv6Interfaces
 // Subsequent calls are safe (no-op) but only the first call's config is used.
 func InitializeGlobalResolver(opts ResolverOptions) {
 	initOnce.Do(func() {
+		if opts.PrimaryDomain != "" {
+			SetPrimaryDNSDomain(opts.PrimaryDomain)
+			SetDefaultLookupDomain(opts.PrimaryDomain)
+		}
 		globalResolver = NewResolverWithOptions(opts)
 	})
 }
