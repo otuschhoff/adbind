@@ -1,6 +1,7 @@
 package krb5
 
 import (
+	runtimedebug "runtime/debug"
 	"sync"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -34,6 +35,7 @@ func (c *memoryClientCache) GetOrCreate(cacheKey string, creator func() (*client
 	if cached, ok := c.clients[cacheKey]; ok && cached != nil {
 		if c.debug {
 			logging.Infof("[KRB5-CACHE] Cache hit for key: %s", cacheKey)
+			logging.Infof("[KRB5-CACHE] Backtrace for cache hit key %s:\n%s", cacheKey, string(runtimedebug.Stack()))
 		}
 		return cached, true, nil
 	}
