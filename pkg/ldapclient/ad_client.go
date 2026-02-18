@@ -4,18 +4,12 @@ package ldapclient
 
 import (
 	"crypto/tls"
-	"encoding/json"
 	"fmt"
 	"net"
-	"reflect"
 	"strings"
 	"time"
-	"unsafe"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/jcmturner/gokrb5/v8/client"
-	krbconfig "github.com/jcmturner/gokrb5/v8/config"
-	"github.com/jcmturner/gokrb5/v8/iana/flags"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -38,171 +32,11 @@ func SetDomainSitePreference(domain string, site string) {
 	dcrouter.SetDomainSitePreference(domain, site)
 }
 
-// GetKrbSessionsJSON retrieves the cached Kerberos sessions as JSON.
-func GetKrbSessionsJSON(cl *client.Client) (string, error) {
-	if cl == nil {
-		return "", fmt.Errorf("kerberos client is nil")
-	}
-	clientVal := reflect.ValueOf(cl)
-	if clientVal.Kind() != reflect.Pointer || clientVal.IsNil() {
-		return "", fmt.Errorf("kerberos client is invalid")
-	}
-	clientVal = clientVal.Elem()
-	sessionsVal := clientVal.FieldByName("sessions")
-	if !sessionsVal.IsValid() || sessionsVal.IsNil() {
-		return "", fmt.Errorf("kerberos sessions not available")
-	}
-	if !sessionsVal.CanAddr() {
-		return "", fmt.Errorf("kerberos sessions address unavailable")
-	}
-	sessionsVal = reflect.NewAt(sessionsVal.Type(), unsafe.Pointer(sessionsVal.UnsafeAddr())).Elem()
-	method := sessionsVal.MethodByName("JSON")
-	if !method.IsValid() {
-		return "", fmt.Errorf("kerberos sessions JSON method not found")
-	}
-	results := method.Call(nil)
-	if len(results) != 2 {
-		return "", fmt.Errorf("kerberos sessions JSON returned unexpected results")
-	}
-	if !results[1].IsNil() {
-		if err, ok := results[1].Interface().(error); ok {
-			return "", err
-		}
-		return "", fmt.Errorf("kerberos sessions JSON returned error")
-	}
-	jsonStr, ok := results[0].Interface().(string)
-	if !ok {
-		return "", fmt.Errorf("kerberos sessions JSON returned non-string")
-	}
-	return jsonStr, nil
-}
-
-func GetKrbCacheJSON(cl *client.Client) (string, error) {
-	if cl == nil {
-		return "", fmt.Errorf("kerberos client is nil")
-	}
-	clientVal := reflect.ValueOf(cl)
-	if clientVal.Kind() != reflect.Pointer || clientVal.IsNil() {
-		return "", fmt.Errorf("kerberos client is invalid")
-	}
-	clientVal = clientVal.Elem()
-	cacheVal := clientVal.FieldByName("cache")
-	if !cacheVal.IsValid() || cacheVal.IsNil() {
-		return "", fmt.Errorf("kerberos cache not available")
-	}
-	if !cacheVal.CanAddr() {
-		return "", fmt.Errorf("kerberos cache address unavailable")
-	}
-	cacheVal = reflect.NewAt(cacheVal.Type(), unsafe.Pointer(cacheVal.UnsafeAddr())).Elem()
-	method := cacheVal.MethodByName("JSON")
-	if !method.IsValid() {
-		return "", fmt.Errorf("kerberos cache JSON method not found")
-	}
-	results := method.Call(nil)
-	if len(results) != 2 {
-		return "", fmt.Errorf("kerberos cache JSON returned unexpected results")
-	}
-	if !results[1].IsNil() {
-		if err, ok := results[1].Interface().(error); ok {
-			return "", err
-		}
-		return "", fmt.Errorf("kerberos cache JSON returned error")
-	}
-	jsonStr, ok := results[0].Interface().(string)
-	if !ok {
-		return "", fmt.Errorf("kerberos cache JSON returned non-string")
-	}
-	return jsonStr, nil
-}
-
-func GetKrbTGTExpiry(cl *client.Client, realm string) (time.Time, bool) {
-	jsonStr, err := GetKrbSessionsJSON(cl)
-	if err != nil || jsonStr == "" {
-		return time.Time{}, false
-	}
-	var sessions []struct {
-		Realm   string    `json:"Realm"`
-		EndTime time.Time `json:"EndTime"`
-	}
-	if err := json.Unmarshal([]byte(jsonStr), &sessions); err != nil {
-		return time.Time{}, false
-	}
-	for _, sess := range sessions {
-		if strings.EqualFold(sess.Realm, realm) {
-			return sess.EndTime, true
-		}
-	}
-	return time.Time{}, false
-}
-
-func GetKrbTicketExpiry(cl *client.Client, spn string) (time.Time, bool) {
-	jsonStr, err := GetKrbCacheJSON(cl)
-	if err != nil || jsonStr == "" {
-		return time.Time{}, false
-	}
-	var entries []struct {
-		SPN     string    `json:"SPN"`
-		EndTime time.Time `json:"EndTime"`
-	}
-	if err := json.Unmarshal([]byte(jsonStr), &entries); err != nil {
-		return time.Time{}, false
-	}
-	for _, entry := range entries {
-		if strings.EqualFold(entry.SPN, spn) {
-			return entry.EndTime, true
-		}
-	}
-	return time.Time{}, false
-}
-
 func FormatKrbExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
 		return "unknown"
 	}
 	return expiry.UTC().Format(time.RFC3339)
-}
-
-func EnsureKrbRealm(cfg *krbconfig.Config, realm, kdc string) {
-	if cfg == nil || realm == "" || kdc == "" {
-		return
-	}
-	upperRealm := strings.ToUpper(realm)
-	for i := range cfg.Realms {
-		if strings.EqualFold(cfg.Realms[i].Realm, upperRealm) {
-			for _, existing := range cfg.Realms[i].KDC {
-				if existing == kdc {
-					return
-				}
-			}
-			cfg.Realms[i].KDC = append(cfg.Realms[i].KDC, kdc)
-			return
-		}
-	}
-	cfg.Realms = append(cfg.Realms, krbconfig.Realm{
-		Realm: upperRealm,
-		KDC:   []string{kdc},
-	})
-}
-
-func EnsureKrbTGSOptions(cfg *krbconfig.Config) {
-	if cfg == nil {
-		return
-	}
-	cfg.LibDefaults.Canonicalize = true
-	if cfg.LibDefaults.RenewLifetime == 0 {
-		if cfg.LibDefaults.TicketLifetime > 0 {
-			cfg.LibDefaults.RenewLifetime = cfg.LibDefaults.TicketLifetime
-		} else {
-			cfg.LibDefaults.RenewLifetime = 24 * time.Hour
-		}
-	}
-}
-
-func stripSPNRealm(spn string) string {
-	if idx := strings.LastIndex(spn, "@"); idx != -1 {
-		return spn[:idx]
-	}
-	return spn
 }
 
 // ADClient represents a connected LDAP client for Active Directory operations.
@@ -305,8 +139,6 @@ type SiteSubnet = sitedetect.SiteSubnet
 // If UseTLS is enabled, StartTLS is attempted on the LDAP connection.
 // Anonymous bind can be explicitly enabled for root-context-only scenarios.
 func NewADClient(config Config) (*ADClient, error) {
-	// Get singleton DNS resolver (must be initialized in main)
-	dnsResolver := dns.GetResolver()
 	if config.DNSDomain != "" {
 		dcrouter.SetPrimaryDomain(config.DNSDomain)
 	}
@@ -381,7 +213,7 @@ func NewADClient(config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
 		}
 
-		err = bindGSSAPIWithAuthenticator(conn, config, serverHost, initializeKerberosAuthenticator(config), dnsResolver)
+		err = bindGSSAPIWithAuthenticator(conn, config, serverHost, initializeKerberosAuthenticator(config))
 		if err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("failed to bind with GSSAPI: %v", err)
@@ -702,7 +534,7 @@ func (c *ADClient) GetDomainGUID(dnsDomain string) (string, error) {
 // waitForTrustedLDAPDC blocks until a trusted domain has an LDAP-enabled DC in the router.
 // Trusted domain operations must always target a concrete LDAP-enabled DC, never the bare domain name.
 func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
-	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(dnsDomain)), ".")
+	domain := normalizeDomain(dnsDomain)
 	if domain == "" {
 		return dcrouter.DC{}, fmt.Errorf("trusted domain DNS name is empty")
 	}
@@ -738,22 +570,23 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	return dc, nil
 }
 
-// GetTrustedDomainGUID connects to a trusted domain via DNS SRV discovery and fetches its domain GUID.
-func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
-	if dnsDomain == "" {
-		return "", fmt.Errorf("trusted domain DNS name is empty")
+func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*ldap.Conn, string, error) {
+	domain := normalizeDomain(dnsDomain)
+	if domain == "" {
+		return nil, "", fmt.Errorf("trusted domain DNS name is empty")
 	}
 	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" {
-		return "", fmt.Errorf("kerberos credentials are required for trusted domain lookup")
+		return nil, "", fmt.Errorf("kerberos credentials are required for trusted domain lookup")
 	}
 	if c.dnsDomain == "" {
-		return "", fmt.Errorf("joined domain DNS name is empty")
+		return nil, "", fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	dc, waitErr := c.waitForTrustedLDAPDC(dnsDomain)
+	dc, waitErr := c.waitForTrustedLDAPDC(domain)
 	if waitErr != nil {
-		return "", waitErr
+		return nil, "", waitErr
 	}
+
 	server := fmt.Sprintf("ldap://%s:389", dc.FQDN)
 	serverHost := ldaputil.ExtractHostFromURL(server)
 
@@ -767,15 +600,26 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 		conn, err = ldap.DialURL(server)
 	}
 	if err != nil {
-		return "", fmt.Errorf("failed to connect to trusted LDAP %s: %v", server, err)
+		return nil, "", fmt.Errorf("failed to connect to trusted LDAP %s: %v", server, err)
+	}
+
+	if err := c.bindGSSAPITrusted(conn, serverHost, domain); err != nil {
+		conn.Close()
+		return nil, "", fmt.Errorf("failed to bind to trusted LDAP %s: %v", server, err)
+	}
+
+	baseDN := domaininfo.DomainToBaseDN(domain)
+	return conn, baseDN, nil
+}
+
+// GetTrustedDomainGUID connects to a trusted domain via DNS SRV discovery and fetches its domain GUID.
+func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
+	conn, baseDN, err := c.openTrustedDomainSession(dnsDomain)
+	if err != nil {
+		return "", err
 	}
 	defer conn.Close()
 
-	if err := c.bindGSSAPITrusted(conn, serverHost, dnsDomain); err != nil {
-		return "", fmt.Errorf("failed to bind to trusted LDAP %s: %v", server, err)
-	}
-
-	baseDN := domaininfo.DomainToBaseDN(dnsDomain)
 	domainInfo := domaininfo.NewDomainInfo(conn, baseDN)
 	return domainInfo.GetDomainGUID(baseDN)
 }
@@ -783,42 +627,12 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 // GetTrustedDomainSites lists the AD sites available in a trusted domain.
 // Sites are domain-scoped, so this queries the trusted domain's own configuration partition.
 func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
-	if dnsDomain == "" {
-		return nil, fmt.Errorf("domain DNS name is required")
-	}
-	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" {
-		return nil, fmt.Errorf("kerberos credentials are required for trusted domain lookup")
-	}
-	if c.dnsDomain == "" {
-		return nil, fmt.Errorf("joined domain DNS name is empty")
-	}
-
-	dc, waitErr := c.waitForTrustedLDAPDC(dnsDomain)
-	if waitErr != nil {
-		return nil, waitErr
-	}
-	server := fmt.Sprintf("ldap://%s:389", dc.FQDN)
-	serverHost := ldaputil.ExtractHostFromURL(server)
-
-	var conn *ldap.Conn
-	var err error
-	if c.debugLDAP {
-		conn, err = dialLDAPWithCapture(server, c.useTLS)
-	} else if c.useTLS {
-		conn, err = ldap.DialURL("ldaps://" + strings.TrimPrefix(server, "ldap://"))
-	} else {
-		conn, err = ldap.DialURL(server)
-	}
+	conn, baseDN, err := c.openTrustedDomainSession(dnsDomain)
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to trusted LDAP %s: %v", server, err)
+		return nil, err
 	}
 	defer conn.Close()
 
-	if err := c.bindGSSAPITrusted(conn, serverHost, dnsDomain); err != nil {
-		return nil, fmt.Errorf("failed to bind to trusted LDAP %s: %v", server, err)
-	}
-
-	baseDN := domaininfo.DomainToBaseDN(dnsDomain)
 	query := sitequery.NewSiteQuery(conn, baseDN)
 	return query.ListSites()
 }
@@ -1026,9 +840,7 @@ func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
 
 // bindGSSAPIWithAuthenticator performs GSSAPI bind using the refactored Kerberos authenticator.
 // This is a bridge function that adapts the new interface to the legacy LDAP connection.
-func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator, resolver dns.Resolver) error {
-	_ = resolver
-	_ = authenticator
+func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator) error {
 
 	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", config.DNSDomain)
 	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
@@ -1038,6 +850,21 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 	realm := strings.ToUpper(config.DNSDomain)
 
 	krb5Service := krb5.DefaultService()
+	if authenticator != nil {
+		if err := authenticator.AuthenticateToServer(conn, krb5.Config{
+			Keytab:                   config.KerberosKeytab,
+			Principal:                config.KerberosPrincipal,
+			ServiceSPN:               config.KerberosServiceSPN,
+			DNSDomain:                config.DNSDomain,
+			Domain:                   config.Domain,
+			DebugKrb5:                config.DebugKrb5,
+			DebugKrb5Cache:           config.DebugKrb5Cache,
+			DebugGSSAPI:              config.DebugGSSAPI,
+			DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
+		}, serverHost, config.KerberosKDCOverride); err != nil {
+			return fmt.Errorf("failed pre-authentication step: %v", err)
+		}
+	}
 
 	desiredSPN := config.KerberosServiceSPN
 	if desiredSPN == "" {
@@ -1046,18 +873,5 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		desiredSPN = fmt.Sprintf("%s@%s", desiredSPN, realm)
 	}
 
-	gssapiClient, err := krb5Service.GetGSSAPIClient(desiredSPN)
-	if err != nil {
-		return fmt.Errorf("failed to get GSSAPI client for %s: %v", desiredSPN, err)
-	}
-	err = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
-		ServicePrincipalName: desiredSPN,
-		AuthZID:              "",
-	}, []int{flags.APOptionMutualRequired})
-	if err != nil {
-		return fmt.Errorf("GSSAPI bind failed for %s: %v", desiredSPN, err)
-	}
-
-	logging.Infof("Successfully authenticated to AD LDAP with GSSAPI (%s)", desiredSPN)
-	return nil
+	return bindGSSAPIWithSPNCandidates(conn, krb5Service, []string{desiredSPN}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Successfully authenticated to AD LDAP with GSSAPI")
 }

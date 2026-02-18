@@ -12,17 +12,57 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain string) error {
-	joinedDomain := c.dnsDomain
-	joinedRealm := strings.ToUpper(joinedDomain)
-	principalRealm := ""
-	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
-		principalRealm = c.kerberosPrincipal[idx+1:]
+func bindGSSAPIWithSPNCandidates(conn *ldap.Conn, krb5Service *krb5.Service, spnCandidates []string, debugKrb5, debugKrb5Cache, debugGSSAPI bool, successPrefix string) error {
+	var lastErr error
+	for _, spn := range spnCandidates {
+		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
+		ticketSPN := spn
+		ticket, _, fromTicketCache, err := krb5Service.GetServiceTicket(ticketSPN)
+		if err != nil {
+			lastErr = err
+			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
+				break
+			}
+			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
+			continue
+		}
+		if debugKrb5 {
+			expiry, _ := krb5Service.GetExpiry(ticketSPN)
+			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
+		}
+		if fromTicketCache && (debugKrb5 || debugKrb5Cache) {
+			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
+		}
+		gssapiClient, err := krb5Service.GetGSSAPIClient(ticketSPN)
+		if err != nil {
+			lastErr = err
+			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
+				break
+			}
+			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
+			continue
+		}
+		if debugGSSAPI && !debugKrb5 {
+			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
+		}
+		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
+			ServicePrincipalName: spn,
+			AuthZID:              "",
+		}, []int{flags.APOptionMutualRequired})
+		if lastErr == nil {
+			logging.Infof("%s (%s)", successPrefix, spn)
+			return nil
+		}
+		break
 	}
-	if principalRealm != "" {
-		joinedRealm = principalRealm
+	if lastErr != nil {
+		return fmt.Errorf("GSSAPI bind failed: %v", lastErr)
 	}
 
+	return fmt.Errorf("GSSAPI bind failed: unknown error")
+}
+
+func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain string) error {
 	targetRealm := strings.ToUpper(targetDomain)
 
 	krb5Cfg := krb5.Config{
@@ -46,20 +86,12 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	})
 	krb5Service.SetClientConfig(krb5Cfg)
 
-	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
-	crossRealmSPN := stripSPNRealm(crossRealmTGT)
-	if c.debugKrb5 {
-		logging.Infof("[KRB5] TGS-REQ spn=%s", crossRealmSPN)
+	resolvedRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
+	if err != nil {
+		return err
 	}
-	if _, err := krb5Service.GetGSSAPIClient(crossRealmSPN); err != nil {
-		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
-	}
+	targetRealm = resolvedRealm
 	_ = krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
-	if c.debugKrb5 {
-		expiry, _ := krb5Service.GetExpiry(crossRealmSPN)
-		logging.Infof("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, joinedRealm, FormatKrbExpiry(expiry))
-	}
-	logging.Infof("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
 
 	spnCandidates := []string{}
 	if c.kerberosServiceSPN != "" {
@@ -139,51 +171,5 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		logging.Info("[LDAP] Packet logging enabled")
 	}
 
-	var lastErr error
-	for _, spn := range spnCandidates {
-		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
-		ticketSPN := spn
-		ticket, _, fromTicketCache, err := krb5Service.GetServiceTicket(ticketSPN)
-		if err != nil {
-			lastErr = err
-			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
-				break
-			}
-			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
-			continue
-		}
-		if c.debugKrb5 {
-			expiry, _ := krb5Service.GetExpiry(ticketSPN)
-			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
-		}
-		if fromTicketCache && (c.debugKrb5 || c.debugKrb5Cache) {
-			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
-		}
-		gssapiClient, err := krb5Service.GetGSSAPIClient(ticketSPN)
-		if err != nil {
-			lastErr = err
-			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
-				break
-			}
-			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
-			continue
-		}
-		if c.debugGSSAPI && !c.debugKrb5 {
-			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
-		}
-		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
-			ServicePrincipalName: spn,
-			AuthZID:              "",
-		}, []int{flags.APOptionMutualRequired})
-		if lastErr == nil {
-			logging.Infof("Successfully authenticated to trusted LDAP with GSSAPI (%s)", spn)
-			return nil
-		}
-		break
-	}
-	if lastErr != nil {
-		return fmt.Errorf("GSSAPI bind failed: %v", lastErr)
-	}
-
-	return fmt.Errorf("GSSAPI bind failed: unknown error")
+	return bindGSSAPIWithSPNCandidates(conn, krb5Service, spnCandidates, c.debugKrb5, c.debugKrb5Cache, c.debugGSSAPI, "Successfully authenticated to trusted LDAP with GSSAPI")
 }
