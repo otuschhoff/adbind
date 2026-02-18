@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"golang.org/x/sync/singleflight"
 )
 
 // resolver implements Resolver interface with fallback timing and caching.
@@ -21,6 +22,9 @@ type resolver struct {
 	fallback  time.Duration
 	debug     bool
 	negTTL    time.Duration
+	srvGroup  singleflight.Group
+	hostGroup singleflight.Group
+	addrGroup singleflight.Group
 }
 
 // NewResolver creates a new DNS resolver with caching and fallback timing.
@@ -147,61 +151,91 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 		}
 	}
 
-	// Get server tiers with reason
-	preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
+	// Use singleflight to deduplicate concurrent requests
+	result, err, shared := r.srvGroup.Do(cacheKey, func() (interface{}, error) {
+		// Get server tiers with reason
+		preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
 
-	// Query preferred tier
-	if r.debug {
-		logging.Infof("[DNS-LOOKUP] SRV query: %s (domain=%s)", service, domain)
-		logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
-		if len(fallback) > 0 {
-			logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
-		}
-	}
-
-	cname, records, err := r.lookupSRVWithServers(ctx, service, preferred)
-	if err == nil && records != nil {
-		r.cache.Set(cacheKey, records, 1*time.Hour) // Cache positive result for 1 hour
-		return cname, records, nil
-	}
-
-	// Preferred tier exhausted or timed out, try fallback after delay
-	if len(fallback) > 0 && r.fallback > 0 {
+		// Query preferred tier
 		if r.debug {
-			logging.Infof("[DNS-LOOKUP] SRV fallback triggered after %v: %s", r.fallback, service)
+			logging.Infof("[DNS-LOOKUP] SRV query: %s (domain=%s)", service, domain)
+			logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
+			if len(fallback) > 0 {
+				logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
+			}
 		}
 
-		select {
-		case <-time.After(r.fallback):
-			// Fallback delay elapsed, try fallback servers
-		case <-ctx.Done():
-			// Context cancelled
-			r.cache.SetNegative(cacheKey, r.negTTL)
-			return "", nil, ctx.Err()
-		}
-
-		if r.debug {
-			logging.Infof("[DNS-LOOKUP] SRV fallback query: %s (fallback servers: %v)", service, fallback)
-		}
-
-		cname, records, err = r.lookupSRVWithServers(ctx, service, fallback)
+		cname, records, err := r.lookupSRVWithServers(ctx, service, preferred)
 		if err == nil && records != nil {
-			r.cache.Set(cacheKey, records, 1*time.Hour)
-			return cname, records, nil
+			r.cache.Set(cacheKey, records, 1*time.Hour) // Cache positive result for 1 hour
+			return []interface{}{cname, records}, nil
+		}
+
+		// Preferred tier exhausted or timed out, try fallback after delay
+		if len(fallback) > 0 && r.fallback > 0 {
+			if r.debug {
+				logging.Infof("[DNS-LOOKUP] SRV fallback triggered after %v: %s", r.fallback, service)
+			}
+
+			select {
+			case <-time.After(r.fallback):
+				// Fallback delay elapsed, try fallback servers
+			case <-ctx.Done():
+				// Context cancelled
+				r.cache.SetNegative(cacheKey, r.negTTL)
+				return nil, ctx.Err()
+			}
+
+			if r.debug {
+				logging.Infof("[DNS-LOOKUP] SRV fallback query: %s (fallback servers: %v)", service, fallback)
+			}
+
+			cname, records, err = r.lookupSRVWithServers(ctx, service, fallback)
+			if err == nil && records != nil {
+				r.cache.Set(cacheKey, records, 1*time.Hour)
+				return []interface{}{cname, records}, nil
+			}
+		}
+
+		// Both tiers failed or timed out, cache negative result
+		r.cache.SetNegative(cacheKey, r.negTTL)
+
+		if err == nil {
+			err = &net.DNSError{
+				Err:        "no such host",
+				IsNotFound: true,
+				Name:       service,
+			}
+		}
+		return nil, err
+	})
+
+	if r.debug && shared {
+		logging.Infof("[DNS-LOOKUP] SRV reused in-flight request for %s", service)
+	}
+
+	if err != nil {
+		return "", nil, err
+	}
+
+	// Extract cname and records from result
+	if result != nil {
+		if resultSlice, ok := result.([]interface{}); ok && len(resultSlice) == 2 {
+			cname := ""
+			if cnameStr, ok := resultSlice[0].(string); ok {
+				cname = cnameStr
+			}
+			if records, ok := resultSlice[1].([]*net.SRV); ok {
+				return cname, records, nil
+			}
 		}
 	}
 
-	// Both tiers failed or timed out, cache negative result
-	r.cache.SetNegative(cacheKey, r.negTTL)
-
-	if err == nil {
-		err = &net.DNSError{
-			Err:        "no such host",
-			IsNotFound: true,
-			Name:       service,
-		}
+	return "", nil, &net.DNSError{
+		Err:        "no such host",
+		IsNotFound: true,
+		Name:       service,
 	}
-	return "", nil, err
 }
 
 // LookupHost queries A/AAAA records with fallback timing.
@@ -223,111 +257,153 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 		}
 	}
 
-	// Get server tiers with reason
-	preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
-
-	if r.debug {
-		logging.Infof("[DNS-LOOKUP] A/AAAA query: %s (domain=%s)", hostname, domain)
-		logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
-		if len(fallback) > 0 {
-			logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
-		}
-	}
-
-	addresses, err := r.lookupHostWithServers(ctx, hostname, preferred)
-	if err == nil && addresses != nil {
-		r.hostCache.Set(hostname, addresses, 1*time.Hour)
-		return addresses, nil
-	}
-
-	// Preferred exhausted, try fallback
-	if len(fallback) > 0 && r.fallback > 0 {
-		if r.debug {
-			logging.Infof("[DNS-LOOKUP] A/AAAA fallback triggered after %v: %s", r.fallback, hostname)
-		}
-
-		select {
-		case <-time.After(r.fallback):
-		case <-ctx.Done():
-			r.hostCache.SetNegative(hostname, r.negTTL)
-			return nil, ctx.Err()
-		}
+	// Use singleflight to deduplicate concurrent requests
+	result, err, shared := r.hostGroup.Do(hostname, func() (interface{}, error) {
+		// Get server tiers with reason
+		preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
 
 		if r.debug {
-			logging.Infof("[DNS-LOOKUP] A/AAAA fallback query: %s (fallback servers: %v)", hostname, fallback)
+			logging.Infof("[DNS-LOOKUP] A/AAAA query: %s (domain=%s)", hostname, domain)
+			logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
+			if len(fallback) > 0 {
+				logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
+			}
 		}
 
-		addresses, err = r.lookupHostWithServers(ctx, hostname, fallback)
+		addresses, err := r.lookupHostWithServers(ctx, hostname, preferred)
 		if err == nil && addresses != nil {
 			r.hostCache.Set(hostname, addresses, 1*time.Hour)
 			return addresses, nil
 		}
-	}
 
-	// Both tiers failed, cache negative result
-	r.hostCache.SetNegative(hostname, r.negTTL)
+		// Preferred exhausted, try fallback
+		if len(fallback) > 0 && r.fallback > 0 {
+			if r.debug {
+				logging.Infof("[DNS-LOOKUP] A/AAAA fallback triggered after %v: %s", r.fallback, hostname)
+			}
 
-	if err == nil {
-		err = &net.DNSError{
-			Err:        "no such host",
-			IsNotFound: true,
-			Name:       hostname,
+			select {
+			case <-time.After(r.fallback):
+			case <-ctx.Done():
+				r.hostCache.SetNegative(hostname, r.negTTL)
+				return nil, ctx.Err()
+			}
+
+			if r.debug {
+				logging.Infof("[DNS-LOOKUP] A/AAAA fallback query: %s (fallback servers: %v)", hostname, fallback)
+			}
+
+			addresses, err = r.lookupHostWithServers(ctx, hostname, fallback)
+			if err == nil && addresses != nil {
+				r.hostCache.Set(hostname, addresses, 1*time.Hour)
+				return addresses, nil
+			}
 		}
+
+		// Both tiers failed, cache negative result
+		r.hostCache.SetNegative(hostname, r.negTTL)
+
+		if err == nil {
+			err = &net.DNSError{
+				Err:        "no such host",
+				IsNotFound: true,
+				Name:       hostname,
+			}
+		}
+		return nil, err
+	})
+
+	if r.debug && shared {
+		logging.Infof("[DNS-LOOKUP] A/AAAA reused in-flight request for %s", hostname)
 	}
-	return nil, err
+
+	if err != nil {
+		return nil, err
+	}
+
+	if addresses, ok := result.([]string); ok {
+		return addresses, nil
+	}
+
+	return nil, &net.DNSError{
+		Err:        "no such host",
+		IsNotFound: true,
+		Name:       hostname,
+	}
 }
 
 // LookupAddr queries PTR records with fallback timing.
 func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, error) {
-	// PTR queries use the same servers as regular queries
-	domain := ""
+	// Use singleflight to deduplicate concurrent requests
+	result, err, shared := r.addrGroup.Do(ipAddr, func() (interface{}, error) {
+		// PTR queries use the same servers as regular queries
+		domain := ""
 
-	// Get server tiers with reason
-	preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
-
-	if r.debug {
-		logging.Infof("[DNS-LOOKUP] PTR query: %s", ipAddr)
-		logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
-		if len(fallback) > 0 {
-			logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
-		}
-	}
-
-	names, err := r.lookupAddrWithServers(ctx, ipAddr, preferred)
-	if err == nil && names != nil {
-		return names, nil
-	}
-
-	// Preferred exhausted, try fallback
-	if len(fallback) > 0 && r.fallback > 0 {
-		if r.debug {
-			logging.Infof("[DNS-LOOKUP] PTR fallback triggered after %v: %s", r.fallback, ipAddr)
-		}
-
-		select {
-		case <-time.After(r.fallback):
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+		// Get server tiers with reason
+		preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
 
 		if r.debug {
-			logging.Infof("[DNS-LOOKUP] PTR fallback query: %s (fallback servers: %v)", ipAddr, fallback)
+			logging.Infof("[DNS-LOOKUP] PTR query: %s", ipAddr)
+			logging.Infof("[DNS-LOOKUP]   Preferred: %v (%s)", preferred, planReason.PreferredReason)
+			if len(fallback) > 0 {
+				logging.Infof("[DNS-LOOKUP]   Fallback: %v (%s)", fallback, planReason.FallbackReason)
+			}
 		}
 
-		names, err = r.lookupAddrWithServers(ctx, ipAddr, fallback)
+		names, err := r.lookupAddrWithServers(ctx, ipAddr, preferred)
 		if err == nil && names != nil {
 			return names, nil
 		}
+
+		// Preferred exhausted, try fallback
+		if len(fallback) > 0 && r.fallback > 0 {
+			if r.debug {
+				logging.Infof("[DNS-LOOKUP] PTR fallback triggered after %v: %s", r.fallback, ipAddr)
+			}
+
+			select {
+			case <-time.After(r.fallback):
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+
+			if r.debug {
+				logging.Infof("[DNS-LOOKUP] PTR fallback query: %s (fallback servers: %v)", ipAddr, fallback)
+			}
+
+			names, err = r.lookupAddrWithServers(ctx, ipAddr, fallback)
+			if err == nil && names != nil {
+				return names, nil
+			}
+		}
+
+		if err == nil {
+			err = &net.DNSError{
+				Err:        "no such host",
+				IsNotFound: true,
+				Name:       ipAddr,
+			}
+		}
+		return nil, err
+	})
+
+	if r.debug && shared {
+		logging.Infof("[DNS-LOOKUP] PTR reused in-flight request for %s", ipAddr)
 	}
 
-	if err == nil {
-		err = &net.DNSError{
-			Err:        "no such host",
-			IsNotFound: true,
-			Name:       ipAddr,
-		}
+	if err != nil {
+		return nil, err
 	}
-	return nil, err
+
+	if names, ok := result.([]string); ok {
+		return names, nil
+	}
+
+	return nil, &net.DNSError{
+		Err:        "no such host",
+		IsNotFound: true,
+		Name:       ipAddr,
+	}
 }
 
 // lookupSRVWithServers queries SRV records from explicit servers.

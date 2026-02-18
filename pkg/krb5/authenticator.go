@@ -197,13 +197,12 @@ func (a *authenticator) serviceForAuth() *Service {
 		return a.service
 	}
 	return &Service{
-		cache:         a.cache,
-		config:        a.config,
-		ticketCache:   a.ticketCache,
-		debugKrb5:     a.debugKrb5,
-		debugGSSAPI:   a.debugGSSAPI,
-		debugSPN:      a.debugSPN,
-		loginInFlight: make(map[string]*loginFlight),
+		cache:       a.cache,
+		config:      a.config,
+		ticketCache: a.ticketCache,
+		debugKrb5:   a.debugKrb5,
+		debugGSSAPI: a.debugGSSAPI,
+		debugSPN:    a.debugSPN,
 	}
 }
 
