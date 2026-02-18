@@ -34,8 +34,8 @@ type ConfigBuilder interface {
 	// EnsureTGSOptions configures TGS ticket options (canonicalization, renewal, etc).
 	EnsureTGSOptions(cfg *krbconfig.Config)
 
-	// MakeCacheKey creates a unique cache key for a principal/keytab/config combination.
-	MakeCacheKey(principal, keytab string) string
+	// MakeCacheKey creates a stable cache key for a principal.
+	MakeCacheKey(principal string) string
 
 	// SetDebug enables/disables debug logging for config operations.
 	SetDebug(enabled bool)

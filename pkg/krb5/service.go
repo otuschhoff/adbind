@@ -37,6 +37,7 @@ type Service struct {
 	cache        ClientCache
 	config       ConfigBuilder
 	ticketCache  TicketCache
+	cacheKeys    map[string]string
 	clientCfg    Config
 	hasClientCfg bool
 	activeClient *client.Client
@@ -62,6 +63,7 @@ func DefaultService() *Service {
 			cache:       NewMemoryClientCache(),
 			config:      NewConfigBuilder(),
 			ticketCache: NewTicketCache(),
+			cacheKeys:   make(map[string]string),
 			templates:   make(map[string]clientTemplate),
 			realmTpl:    make(map[string]clientTemplate),
 		}
@@ -101,9 +103,40 @@ func (s *Service) NewAuthenticator() Authenticator {
 	return auth
 }
 
-// CacheKey returns the cache key for a principal/keytab pair.
-func (s *Service) CacheKey(principal, keytab string) string {
-	return s.config.MakeCacheKey(principal, keytab)
+// GetCacheKey returns the current cache key for a principal.
+// This acts as a getter; key material is set via SetCacheKey on successful/valid AS state.
+func (s *Service) GetCacheKey(principal string) string {
+	normalized := strings.ToLower(strings.TrimSpace(principal))
+	if normalized == "" {
+		return s.config.MakeCacheKey(principal)
+	}
+
+	s.mu.Lock()
+	if key, ok := s.cacheKeys[normalized]; ok {
+		s.mu.Unlock()
+		return key
+	}
+	s.mu.Unlock()
+
+	// Fallback deterministic key when setter has not been hit yet.
+	return s.config.MakeCacheKey(principal)
+}
+
+// SetCacheKey stores/refreshes the cache key for a principal.
+func (s *Service) SetCacheKey(principal string) string {
+	normalized := strings.ToLower(strings.TrimSpace(principal))
+	key := s.config.MakeCacheKey(principal)
+	if normalized == "" {
+		return key
+	}
+
+	s.mu.Lock()
+	if s.cacheKeys == nil {
+		s.cacheKeys = make(map[string]string)
+	}
+	s.cacheKeys[normalized] = key
+	s.mu.Unlock()
+	return key
 }
 
 // SetClientConfig stores the default Kerberos client configuration used by singleton helpers.
@@ -152,7 +185,7 @@ func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 		return nil, err
 	}
 
-	cacheKey := s.CacheKey(cfg.Principal, cfg.Keytab)
+	cacheKey := s.GetCacheKey(cfg.Principal)
 	krbClient, err = s.EnsureLogin(krbClient, cacheKey, cfg.Principal, principalRealm, "", fromCache)
 	if err != nil {
 		return nil, err
@@ -193,7 +226,7 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 		return nil, false, fmt.Errorf("failed to load keytab: %v", err)
 	}
 
-	cacheKey := s.config.MakeCacheKey(cfg.Principal, cfg.Keytab)
+	cacheKey := s.GetCacheKey(cfg.Principal)
 	template := clientTemplate{principal: cfg.Principal, keytab: cfg.Keytab, realm: strings.ToUpper(principalRealm)}
 	s.mu.Lock()
 	if s.templates == nil {
@@ -242,6 +275,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 	if fromCache {
 		if expiry, ok := s.ticketCache.GetTGTExpiry(krbClient, realm); ok {
 			if time.Now().UTC().Before(expiry) {
+				s.SetCacheKey(principal)
 				if s.debugKrb5 {
 					logging.Infof("[KRB5] Using cached TGT for realm %s (expires: %s)", realm, s.ticketCache.FormatExpiry(expiry))
 				}
@@ -251,7 +285,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 	}
 
 	if cacheKey == "" {
-		cacheKey = s.CacheKey(principal, "")
+		cacheKey = s.GetCacheKey(principal)
 	}
 
 	result, err, shared := s.loginGroup.Do(cacheKey, func() (interface{}, error) {
@@ -298,6 +332,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 				if res.err == nil && res.client != nil {
 					s.setCachedClient(cacheKey, res.client)
 					s.setActiveClient(res.client)
+					s.SetCacheKey(principal)
 					if s.debugKrb5 {
 						expiry, _ := s.ticketCache.GetTGTExpiry(res.client, realm)
 						logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
@@ -333,6 +368,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 			logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
 				principal, realm, kdcAddr, s.ticketCache.FormatExpiry(expiry))
 		}
+		s.SetCacheKey(principal)
 
 		return krbClient, nil
 	})
