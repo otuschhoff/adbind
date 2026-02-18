@@ -288,7 +288,7 @@ func (s *ResolverService) answerQuestion(builder *dnsmessage.Builder, question d
 		return 0, nil
 	}
 
-	name := strings.TrimSuffix(question.Name.String(), ".")
+	name := qualifyQueryName(strings.TrimSuffix(question.Name.String(), "."))
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
 	defer cancel()
 
@@ -415,6 +415,28 @@ func ensureTrailingDot(name string) string {
 		return name
 	}
 	return name + "."
+}
+
+func qualifyQueryName(name string) string {
+	trimmed := strings.TrimSuffix(strings.TrimSpace(name), ".")
+	if trimmed == "" {
+		return ""
+	}
+
+	// If the query already has a domain component, keep it unchanged.
+	if strings.Contains(trimmed, ".") {
+		return trimmed
+	}
+
+	suffix := strings.TrimSuffix(strings.TrimSpace(GetPrimaryDNSDomain()), ".")
+	if suffix == "" {
+		suffix = strings.TrimSuffix(strings.TrimSpace(GetDefaultLookupDomain()), ".")
+	}
+	if suffix == "" {
+		return trimmed
+	}
+
+	return trimmed + "." + suffix
 }
 
 func reverseLookupNameToIP(name string) (string, error) {

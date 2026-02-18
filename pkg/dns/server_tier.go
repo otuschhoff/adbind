@@ -1,7 +1,6 @@
 package dns
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -111,7 +110,7 @@ func (tm *serverTierManager) SetSiteServers(domain, site string, servers []strin
 
 // LookupPlan returns DNS servers for a domain as (preferred, fallback).
 // DNS selection is single-tier:
-// - If domain/site DC servers exist, return them as preferred
+// - If domain DC servers exist, return all of them as preferred
 // - Otherwise return OS/bootstrap DNS servers as preferred
 // - fallback is always nil
 func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []string) {
@@ -125,17 +124,6 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 	}
 
 	if matchDomain != "" {
-		if site, ok := tm.siteName[matchDomain]; ok {
-			siteKey := matchDomain + ":" + site
-			if siteServers, exists := tm.siteServers[siteKey]; exists && len(siteServers) > 0 {
-				preferred = make([]string, len(siteServers))
-				copy(preferred, siteServers)
-				if tm.debug && len(preferred) > 0 {
-					logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (site)", domain, preferred)
-				}
-				return
-			}
-		}
 		if domainServers, ok := tm.domainServers[matchDomain]; ok && len(domainServers) > 0 {
 			preferred = make([]string, len(domainServers))
 			copy(preferred, domainServers)
@@ -171,18 +159,6 @@ func (tm *serverTierManager) LookupPlanWithReason(domain string) (preferred, fal
 	reason.MatchedDomain = matchDomain
 
 	if matchDomain != "" {
-		if site, ok := tm.siteName[matchDomain]; ok {
-			siteKey := matchDomain + ":" + site
-			if siteServers, exists := tm.siteServers[siteKey]; exists && len(siteServers) > 0 {
-				preferred = make([]string, len(siteServers))
-				copy(preferred, siteServers)
-				reason.PreferredReason = fmt.Sprintf("site-specific (%s)", site)
-				if tm.debug && len(preferred) > 0 {
-					logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (site)", domain, preferred)
-				}
-				return
-			}
-		}
 		if domainServers, ok := tm.domainServers[matchDomain]; ok && len(domainServers) > 0 {
 			preferred = make([]string, len(domainServers))
 			copy(preferred, domainServers)

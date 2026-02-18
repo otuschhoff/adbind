@@ -199,7 +199,7 @@ func TestServerTierManager_LookupPlan_NoSite(t *testing.T) {
 	}
 }
 
-// TestServerTierManager_LookupPlan_WithSite tests lookup plan with site preference.
+// TestServerTierManager_LookupPlan_WithSite tests lookup plan remains domain-wide even with site preference set.
 func TestServerTierManager_LookupPlan_WithSite(t *testing.T) {
 	tm := NewServerTierManager(20 * time.Millisecond)
 
@@ -214,8 +214,8 @@ func TestServerTierManager_LookupPlan_WithSite(t *testing.T) {
 
 	preferred, fallback := tm.LookupPlan("example.com")
 
-	if len(preferred) != 1 || preferred[0] != "192.168.1.5" {
-		t.Fatalf("expected site server as preferred, got %v", preferred)
+	if len(preferred) != 2 || preferred[0] != "192.168.1.10" || preferred[1] != "192.168.1.11" {
+		t.Fatalf("expected domain servers as preferred, got %v", preferred)
 	}
 	if len(fallback) != 0 {
 		t.Fatalf("expected 0 fallback servers, got %d", len(fallback))
@@ -988,26 +988,26 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 	t.Log("✓ Stage 2: Domain DC discovery - now using 5 domain DCs instead of bootstrap DNS")
 
 	// === STAGE 3: Site Detection & Preference ===
-	// After detecting the local site, set preferred site-local DCs
+	// Site metadata can still be recorded, but default lookup remains domain-wide.
 	tm.SetSiteServers(joinedDomain, localSite, siteLocalDCs)
 	tm.SetSitePreference(joinedDomain, localSite)
 
 	preferred, fallback = tm.LookupPlan(joinedDomain)
 
-	// After site preference, site servers should be preferred
-	if len(preferred) != 2 {
-		t.Fatalf("Stage 3: expected 2 site servers as preferred, got %d", len(preferred))
+	// Domain-wide DNS selection should still return all domain DCs.
+	if len(preferred) != 5 {
+		t.Fatalf("Stage 3: expected 5 domain servers as preferred, got %d", len(preferred))
 	}
-	// Verify they match the site DCs
-	for i, ip := range siteLocalDCs {
+	// Verify they match the configured domain DCs.
+	for i, ip := range joinedDomainDCs {
 		if preferred[i] != ip {
-			t.Fatalf("Stage 3: expected site DC %s at position %d, got %s", ip, i, preferred[i])
+			t.Fatalf("Stage 3: expected domain DC %s at position %d, got %s", ip, i, preferred[i])
 		}
 	}
 	if len(fallback) != 0 {
 		t.Fatalf("Stage 3: expected 0 fallback servers, got %d", len(fallback))
 	}
-	t.Log("✓ Stage 3: Site detection - now using 2 site-local DCs as preferred")
+	t.Log("✓ Stage 3: Site detection recorded; still using 5 domain DCs by default")
 
 	// === STAGE 4: Trusted Domain Lookup ===
 	// When looking up a trusted domain (no explicit config yet),
@@ -1027,13 +1027,10 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 	// After discovering DCs of trusted domain, configure them
 	tm.SetDomainServers(trustedDomain, trustedDomainDCs)
 
-	// Verify joined domain lookup still uses site preference
+	// Verify joined domain lookup remains domain-wide
 	preferred, fallback = tm.LookupPlan(joinedDomain)
-	if len(preferred) != 2 {
-		t.Fatalf("Stage 5a: expected 2 site servers for joined domain, got %d", len(preferred))
-	}
-	if preferred[0] != siteLocalDCs[0] {
-		t.Fatalf("Stage 5a: joined domain lookup should still prefer site servers")
+	if len(preferred) != 5 {
+		t.Fatalf("Stage 5a: expected 5 domain servers for joined domain, got %d", len(preferred))
 	}
 
 	// Verify trusted domain lookup now uses discovered DCs
@@ -1048,15 +1045,15 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 	}
 
 	t.Log("✓ Stage 5: Trusted domain discovery - now using 3 trusted domain DCs for trusted.com lookups")
-	t.Log("✓ Stage 5: Joined domain lookups still use site-preferred DCs")
+	t.Log("✓ Stage 5: Joined domain lookups remain domain-wide by default")
 
 	// === VERIFICATION ===
 	t.Log("\n=== LIFECYCLE SUMMARY ===")
 	t.Log("Stage 1 (Bootstrap): Using 2 OS DNS servers for discovery")
 	t.Log("Stage 2 (Domain):    Using 5 joined domain DCs instead of OS DNS")
-	t.Log("Stage 3 (Site):      Using 2 site-local DCs preferred")
+	t.Log("Stage 3 (Site):      Site data recorded; still using 5 joined domain DCs")
 	t.Log("Stage 4 (Trusted):   Trusted domain lookups use 2 OS DNS servers directly")
-	t.Log("Stage 5 (TrustedDC): Trusted domain now uses 3 trusted domain DCs, joined domain unchanged")
+	t.Log("Stage 5 (TrustedDC): Trusted domain now uses 3 trusted domain DCs, joined domain remains domain-wide")
 }
 
 // TestDNSLookupPlan_DomainSpecific tests that lookup plans correctly select domain-specific servers.
@@ -1089,8 +1086,8 @@ func TestDNSLookupPlan_DomainSpecific(t *testing.T) {
 	}
 }
 
-// TestDNSLookupPlan_Site_Overrides_Domain tests that site preference overrides domain servers.
-func TestDNSLookupPlan_Site_Overrides_Domain(t *testing.T) {
+// TestDNSLookupPlan_Site_DoesNotOverrideDomain tests that default selection remains domain-wide.
+func TestDNSLookupPlan_Site_DoesNotOverrideDomain(t *testing.T) {
 	tm := NewServerTierManager(20 * time.Millisecond)
 
 	osServers := []string{"8.8.8.8"}
@@ -1107,12 +1104,17 @@ func TestDNSLookupPlan_Site_Overrides_Domain(t *testing.T) {
 		t.Fatal("expected domain servers without site preference")
 	}
 
-	// After setting site preference, should use site servers
+	// After setting site preference, default behavior should still use all domain servers
 	tm.SetSitePreference("example.com", "SITE-A")
 	preferred, fallback := tm.LookupPlan("example.com")
 
-	if len(preferred) != 1 || preferred[0] != siteServers[0] {
-		t.Fatal("expected site servers to be preferred")
+	if len(preferred) != 3 {
+		t.Fatal("expected domain servers to remain preferred")
+	}
+	for i, ip := range domainServers {
+		if preferred[i] != ip {
+			t.Fatalf("expected domain server %s at position %d, got %s", ip, i, preferred[i])
+		}
 	}
 	if len(fallback) != 0 {
 		t.Fatalf("expected 0 fallback servers, got %d", len(fallback))
