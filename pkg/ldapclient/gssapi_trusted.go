@@ -77,14 +77,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
 	}
 
-	krb5Service := krb5.DefaultService()
-	krb5Service.Configure(krb5.ServiceOptions{
-		DebugKrb5:                c.debugKrb5,
-		DebugKrb5Cache:           c.debugKrb5Cache,
-		DebugGSSAPI:              c.debugGSSAPI,
-		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
-	})
-	krb5Service.SetClientConfig(krb5Cfg)
+	krb5Service := krb5.PrepareDefaultService(krb5Cfg)
 
 	resolvedRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
 	if err != nil {

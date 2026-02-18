@@ -816,14 +816,7 @@ func formatTrustType(trustType int, forest bool, localDomain string) string {
 // initializeKerberosAuthenticator creates a new Kerberos authenticator using the refactored pkg/krb5 package.
 // This replaces the legacy bindGSSAPI function with a proper interface-based authenticator.
 func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
-	service := krb5.DefaultService()
-	service.Configure(krb5.ServiceOptions{
-		DebugKrb5:                config.DebugKrb5,
-		DebugKrb5Cache:           config.DebugKrb5Cache,
-		DebugGSSAPI:              config.DebugGSSAPI,
-		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
-	})
-	service.SetClientConfig(krb5.Config{
+	service := krb5.PrepareDefaultService(krb5.Config{
 		Keytab:                   config.KerberosKeytab,
 		Principal:                config.KerberosPrincipal,
 		ServiceSPN:               config.KerberosServiceSPN,
@@ -848,20 +841,21 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 	}
 
 	realm := strings.ToUpper(config.DNSDomain)
+	krbCfg := krb5.Config{
+		Keytab:                   config.KerberosKeytab,
+		Principal:                config.KerberosPrincipal,
+		ServiceSPN:               config.KerberosServiceSPN,
+		DNSDomain:                config.DNSDomain,
+		Domain:                   config.Domain,
+		DebugKrb5:                config.DebugKrb5,
+		DebugKrb5Cache:           config.DebugKrb5Cache,
+		DebugGSSAPI:              config.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
+	}
 
-	krb5Service := krb5.DefaultService()
+	krb5Service := krb5.PrepareDefaultService(krbCfg)
 	if authenticator != nil {
-		if err := authenticator.AuthenticateToServer(conn, krb5.Config{
-			Keytab:                   config.KerberosKeytab,
-			Principal:                config.KerberosPrincipal,
-			ServiceSPN:               config.KerberosServiceSPN,
-			DNSDomain:                config.DNSDomain,
-			Domain:                   config.Domain,
-			DebugKrb5:                config.DebugKrb5,
-			DebugKrb5Cache:           config.DebugKrb5Cache,
-			DebugGSSAPI:              config.DebugGSSAPI,
-			DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
-		}, serverHost, config.KerberosKDCOverride); err != nil {
+		if err := authenticator.AuthenticateToServer(conn, krbCfg, serverHost, config.KerberosKDCOverride); err != nil {
 			return fmt.Errorf("failed pre-authentication step: %v", err)
 		}
 	}
