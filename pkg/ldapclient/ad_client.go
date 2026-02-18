@@ -509,8 +509,8 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 	// Since OptimizeDNSServersForDomain() is only called for the primary domain ADClient,
 	// always set it as the default lookup domain when DCs are discovered and configured
 	tiers.SetDefaultLookupDomain(c.dnsDomain)
-	logging.Infof("DNS optimization: Discovered %d domain controllers for %s via Sites/Configuration topology",
-		len(resolvedIPs), c.dnsDomain)
+	logging.Infof("DNS optimization: Discovered %d domain controllers for %s via Sites/Configuration topology (%d IP addresses)",
+		len(sr.Entries), c.dnsDomain, len(resolvedIPs))
 
 	return nil
 }
