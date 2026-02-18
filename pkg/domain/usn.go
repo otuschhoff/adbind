@@ -1,0 +1,168 @@
+package domain
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+func (d *Domain) pollUSNLoop(interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+
+	for {
+		select {
+		case <-d.stopCh:
+			return
+		case <-t.C:
+			d.pollOnce()
+		}
+	}
+}
+
+func (d *Domain) pollOnce() {
+	d.mu.RLock()
+	clients := make(map[string]*ldapclient.ADClient, len(d.dcClients))
+	for fqdn, c := range d.dcClients {
+		clients[fqdn] = c
+	}
+	d.mu.RUnlock()
+
+	for fqdn, c := range clients {
+		if c == nil {
+			continue
+		}
+		usn, err := readHighestCommittedUSN(c)
+		if err != nil {
+			continue
+		}
+
+		var prev uint64
+		d.mu.RLock()
+		prev = d.lastUSN[fqdn]
+		d.mu.RUnlock()
+		if usn <= prev {
+			continue
+		}
+
+		d.mu.Lock()
+		d.lastUSN[fqdn] = usn
+		d.mu.Unlock()
+
+		// If the USN moved, refresh objects that we have previously served from cache.
+		d.refreshWatchedObjectsForDC(fqdn)
+	}
+}
+
+func readHighestCommittedUSN(c *ldapclient.ADClient) (uint64, error) {
+	conn := c.LDAPConn()
+	if conn == nil {
+		return 0, fmt.Errorf("ldap conn is nil")
+	}
+
+	// RootDSE is queried with empty base DN and base scope.
+	req := &ldap.SearchRequest{
+		BaseDN:       "",
+		Scope:        ldap.ScopeBaseObject,
+		DerefAliases: ldap.NeverDerefAliases,
+		SizeLimit:    1,
+		TimeLimit:    5,
+		TypesOnly:    false,
+		Filter:       "(objectClass=*)",
+		Attributes:   []string{"highestCommittedUSN"},
+	}
+
+	sr, err := conn.Search(req)
+	if err != nil {
+		return 0, err
+	}
+	if len(sr.Entries) == 0 {
+		return 0, fmt.Errorf("rootDSE search returned no entries")
+	}
+	val := strings.TrimSpace(sr.Entries[0].GetAttributeValue("highestCommittedUSN"))
+	if val == "" {
+		return 0, fmt.Errorf("highestCommittedUSN missing")
+	}
+	usn, err := strconv.ParseUint(val, 10, 64)
+	if err != nil {
+		return 0, err
+	}
+	return usn, nil
+}
+
+func (d *Domain) refreshWatchedObjectsForDC(dcFQDN string) {
+	d.mu.RLock()
+	client := d.dcClients[dcFQDN]
+	watched := make([]string, 0, len(d.watchedDN))
+	for dn := range d.watchedDN {
+		watched = append(watched, dn)
+	}
+	d.mu.RUnlock()
+
+	if client == nil || len(watched) == 0 {
+		return
+	}
+
+	conn := client.LDAPConn()
+	if conn == nil {
+		return
+	}
+
+	for _, dnLower := range watched {
+		rec, found, _ := ldapcache.LoadObjectRecordByDN(dnLower)
+		if !found {
+			continue
+		}
+
+		req := &ldap.SearchRequest{
+			BaseDN:       rec.DN,
+			Scope:        ldap.ScopeBaseObject,
+			DerefAliases: ldap.NeverDerefAliases,
+			SizeLimit:    1,
+			TimeLimit:    10,
+			TypesOnly:    false,
+			Filter:       "(objectClass=*)",
+			Attributes:   []string{"*", "+", "whenChanged", "uSNChanged", "uSNCreated"},
+		}
+
+		sr, err := conn.Search(req)
+		if err != nil {
+			continue
+		}
+		if len(sr.Entries) == 0 {
+			continue
+		}
+
+		ldapcache.SaveEntry(dcFQDN, sr.Entries[0])
+		d.idx.MaybeIndexRecord(ldapcache.ObjectRecord{
+			DN:         sr.Entries[0].DN,
+			Attributes: entryAttrsToLowerMap(sr.Entries[0]),
+		})
+	}
+
+	logging.Debugf("[DOMAIN] Refreshed %d watched objects for dc=%s", len(watched), dcFQDN)
+}
+
+func entryAttrsToLowerMap(e *ldap.Entry) map[string][]string {
+	m := make(map[string][]string)
+	if e == nil {
+		return m
+	}
+	for _, a := range e.Attributes {
+		if a == nil {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(a.Name))
+		if name == "" {
+			continue
+		}
+		m[name] = append([]string(nil), a.Values...)
+	}
+	return m
+}

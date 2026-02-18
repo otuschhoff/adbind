@@ -97,6 +97,15 @@ type ADClient struct {
 	trustDomain *trustdomain.TrustDomain
 }
 
+// LDAPConn returns the underlying LDAP connection.
+// It is intended for higher-level orchestration components (e.g. pkg/domain).
+func (c *ADClient) LDAPConn() *ldap.Conn {
+	if c == nil {
+		return nil
+	}
+	return c.conn
+}
+
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
 	Server       string
