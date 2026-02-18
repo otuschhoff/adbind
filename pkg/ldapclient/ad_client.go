@@ -1141,46 +1141,7 @@ func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
 		DebugGSSAPI:              config.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 	})
-
-	return service.NewAuthenticator()
-}
-
-// bindGSSAPIWithAuthenticator performs GSSAPI bind using the refactored Kerberos authenticator.
-// This is a bridge function that adapts the new interface to the legacy LDAP connection.
-func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator, resolver dns.Resolver) error {
-	_ = authenticator
-
-	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", config.DNSDomain)
-	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
-		return fmt.Errorf("kerberos keytab/principal required for GSSAPI bind")
-	}
-
-	// Discover KDC if needed
-	var kdcAddr string
-	if config.DNSDomain != "" {
-		kdc, err := dcrouter.DiscoverKDCWithResolver(config.DNSDomain, resolver)
-		if err == nil {
-			kdcAddr = kdc
-			logging.Infof("Auto-discovered KDC: %s", kdcAddr)
-		} else {
-			logging.Infof("[KRB5] KDC discovery failed: %v, will use default", err)
-		}
-	}
-	if config.KerberosKDCOverride != "" {
-		kdcAddr = config.KerberosKDCOverride
-		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
-	}
-
-	realm := strings.ToUpper(config.DNSDomain)
-	principalRealm := ""
-	if idx := strings.Index(config.KerberosPrincipal, "@"); idx != -1 {
-		principalRealm = config.KerberosPrincipal[idx+1:]
-	}
-	if principalRealm == "" {
-		principalRealm = realm
-	}
-
-	krb5Cfg := krb5.Config{
+	service.SetClientConfig(krb5.Config{
 		Keytab:                   config.KerberosKeytab,
 		Principal:                config.KerberosPrincipal,
 		ServiceSPN:               config.KerberosServiceSPN,
@@ -1190,7 +1151,23 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		DebugKrb5Cache:           config.DebugKrb5Cache,
 		DebugGSSAPI:              config.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
+	})
+
+	return service.NewAuthenticator()
+}
+
+// bindGSSAPIWithAuthenticator performs GSSAPI bind using the refactored Kerberos authenticator.
+// This is a bridge function that adapts the new interface to the legacy LDAP connection.
+func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator, resolver dns.Resolver) error {
+	_ = resolver
+	_ = authenticator
+
+	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", config.DNSDomain)
+	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
+		return fmt.Errorf("kerberos keytab/principal required for GSSAPI bind")
 	}
+
+	realm := strings.ToUpper(config.DNSDomain)
 
 	krb5Service := krb5.DefaultService()
 	krb5Service.Configure(krb5.ServiceOptions{
@@ -1199,18 +1176,17 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		DebugGSSAPI:              config.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 	})
-
-	replaceKDC := config.KerberosKDCOverride != ""
-	krbClient, fromCache, err := krb5Service.GetOrCreateClient(krb5Cfg, kdcAddr, replaceKDC)
-	if err != nil {
-		return fmt.Errorf("failed to initialize kerberos client: %v", err)
-	}
-
-	cacheKey := krb5Service.CacheKey(config.KerberosPrincipal, config.KerberosKeytab)
-	krbClient, err = krb5Service.EnsureLogin(krbClient, cacheKey, config.KerberosPrincipal, principalRealm, kdcAddr, fromCache)
-	if err != nil {
-		return err
-	}
+	krb5Service.SetClientConfig(krb5.Config{
+		Keytab:                   config.KerberosKeytab,
+		Principal:                config.KerberosPrincipal,
+		ServiceSPN:               config.KerberosServiceSPN,
+		DNSDomain:                config.DNSDomain,
+		Domain:                   config.Domain,
+		DebugKrb5:                config.DebugKrb5,
+		DebugKrb5Cache:           config.DebugKrb5Cache,
+		DebugGSSAPI:              config.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
+	})
 
 	desiredSPN := config.KerberosServiceSPN
 	if desiredSPN == "" {
@@ -1219,24 +1195,10 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		desiredSPN = fmt.Sprintf("%s@%s", desiredSPN, realm)
 	}
 
-	if config.DebugKrb5 {
-		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", desiredSPN, kdcAddr)
-	}
-
-	ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(krbClient, desiredSPN, "")
+	gssapiClient, err := krb5Service.GetGSSAPIClient(desiredSPN)
 	if err != nil {
-		return fmt.Errorf("failed to get service ticket for %s: %v", desiredSPN, err)
+		return fmt.Errorf("failed to get GSSAPI client for %s: %v", desiredSPN, err)
 	}
-
-	if config.DebugKrb5 {
-		expiry, _ := GetKrbTicketExpiry(krbClient, desiredSPN)
-		logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", desiredSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
-	}
-	if fromTicketCache && (config.DebugKrb5 || config.DebugKrb5Cache) {
-		logging.Infof("[KRB5] Using cached service ticket for %s", desiredSPN)
-	}
-
-	gssapiClient := krb5.NewGSSAPIClient(krbClient, ticket, ekey, config.DebugGSSAPI)
 	err = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
 		ServicePrincipalName: desiredSPN,
 		AuthZID:              "",

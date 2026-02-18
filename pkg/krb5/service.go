@@ -33,18 +33,20 @@ type ServiceOptions struct {
 
 // Service provides a singleton Kerberos service with centralized caching.
 type Service struct {
-	mu          sync.Mutex
-	cache       ClientCache
-	config      ConfigBuilder
-	ticketCache TicketCache
-	debugKrb5   bool
-	debugCache  bool
-	debugGSSAPI bool
-	debugSPN    bool
-	loginGroup  singleflight.Group
-	ticketGroup singleflight.Group
-	templates   map[string]clientTemplate
-	realmTpl    map[string]clientTemplate
+	mu           sync.Mutex
+	cache        ClientCache
+	config       ConfigBuilder
+	ticketCache  TicketCache
+	clientCfg    Config
+	hasClientCfg bool
+	debugKrb5    bool
+	debugCache   bool
+	debugGSSAPI  bool
+	debugSPN     bool
+	loginGroup   singleflight.Group
+	ticketGroup  singleflight.Group
+	templates    map[string]clientTemplate
+	realmTpl     map[string]clientTemplate
 }
 
 var (
@@ -101,6 +103,66 @@ func (s *Service) NewAuthenticator() Authenticator {
 // CacheKey returns the cache key for a principal/keytab pair.
 func (s *Service) CacheKey(principal, keytab string) string {
 	return s.config.MakeCacheKey(principal, keytab)
+}
+
+// SetClientConfig stores the default Kerberos client configuration used by singleton helpers.
+func (s *Service) SetClientConfig(cfg Config) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clientCfg = cfg
+	s.hasClientCfg = true
+}
+
+func (s *Service) getClientConfig() (Config, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hasClientCfg {
+		return Config{}, false
+	}
+	return s.clientCfg, true
+}
+
+// GetGSSAPIClient returns a GSSAPI client for the desired SPN using singleton-managed client/cache logic.
+func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
+	desiredSPN = strings.TrimSpace(desiredSPN)
+	if desiredSPN == "" {
+		return nil, fmt.Errorf("service principal name is empty")
+	}
+
+	cfg, ok := s.getClientConfig()
+	if !ok {
+		return nil, fmt.Errorf("kerberos service client config not set")
+	}
+	if cfg.Keytab == "" || cfg.Principal == "" {
+		return nil, fmt.Errorf("missing keytab or principal in kerberos service client config")
+	}
+
+	realm := strings.ToUpper(cfg.DNSDomain)
+	principalRealm := ""
+	if idx := strings.Index(cfg.Principal, "@"); idx != -1 {
+		principalRealm = cfg.Principal[idx+1:]
+	}
+	if principalRealm == "" {
+		principalRealm = realm
+	}
+
+	krbClient, fromCache, err := s.GetOrCreateClient(cfg, "", false)
+	if err != nil {
+		return nil, err
+	}
+
+	cacheKey := s.CacheKey(cfg.Principal, cfg.Keytab)
+	krbClient, err = s.EnsureLogin(krbClient, cacheKey, cfg.Principal, principalRealm, "", fromCache)
+	if err != nil {
+		return nil, err
+	}
+
+	ticket, ekey, _, err := s.GetServiceTicket(krbClient, desiredSPN, "")
+	if err != nil {
+		return nil, err
+	}
+
+	return NewGSSAPIClient(krbClient, ticket, ekey, s.debugGSSAPI), nil
 }
 
 // GetOrCreateClient returns a cached Kerberos client or creates a new one.
