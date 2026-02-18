@@ -11,7 +11,7 @@ import (
 	"github.com/dgraph-io/badger/v4"
 )
 
-const DefaultBadgerDir = "/var/lib/adbind/badger"
+const DefaultBadgerDir = "/varlib/adbind/db"
 
 type Store struct {
 	db  *badger.DB
