@@ -54,6 +54,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		DNSDomain:                c.dnsDomain,
 		Domain:                   c.domain,
 		DebugKrb5:                c.debugKrb5,
+		DebugKrb5Cache:           c.debugKrb5Cache,
 		DebugGSSAPI:              c.debugGSSAPI,
 		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
 	}
@@ -61,6 +62,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	krb5Service := krb5.DefaultService()
 	krb5Service.Configure(krb5.ServiceOptions{
 		DebugKrb5:                c.debugKrb5,
+		DebugKrb5Cache:           c.debugKrb5Cache,
 		DebugGSSAPI:              c.debugGSSAPI,
 		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
 	})
@@ -110,23 +112,63 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		}
 		spnCandidates = append(spnCandidates, spn)
 	} else {
-		shortHost := strings.Split(serverHost, ".")[0]
-		base := []string{
-			fmt.Sprintf("ldap/%s", serverHost),
-			fmt.Sprintf("ldap/%s", shortHost),
-			fmt.Sprintf("host/%s", serverHost),
-			fmt.Sprintf("host/%s", shortHost),
+		hostCandidates := make([]string, 0)
+		seenHosts := make(map[string]struct{})
+		addHost := func(host string) {
+			host = strings.TrimSuffix(strings.TrimSpace(host), ".")
+			if host == "" {
+				return
+			}
+			key := strings.ToLower(host)
+			if _, exists := seenHosts[key]; exists {
+				return
+			}
+			seenHosts[key] = struct{}{}
+			hostCandidates = append(hostCandidates, host)
 		}
-		if c.domain != "" {
-			base = append(base,
-				fmt.Sprintf("ldap/%s/%s", serverHost, c.domain),
-				fmt.Sprintf("ldap/%s/%s", shortHost, c.domain),
-				fmt.Sprintf("host/%s/%s", serverHost, c.domain),
-				fmt.Sprintf("host/%s/%s", shortHost, c.domain),
-			)
+
+		router := dcrouter.GetDomainRouter(targetDomain)
+		if selected, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
+			addHost(selected.FQDN)
 		}
-		for _, candidate := range base {
-			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", candidate, targetRealm))
+		for _, dc := range router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
+			addHost(dc.FQDN)
+		}
+
+		addHost(serverHost)
+		if short := strings.Split(serverHost, ".")[0]; short != "" {
+			addHost(short)
+		}
+
+		addSPN := func(service, host string) {
+			if service == "" || host == "" {
+				return
+			}
+			spnCandidates = append(spnCandidates, fmt.Sprintf("%s/%s@%s", service, host, targetRealm))
+		}
+
+		for _, host := range hostCandidates {
+			shortHost := strings.Split(host, ".")[0]
+			addSPN("ldap", host)
+			if shortHost != host {
+				addSPN("ldap", shortHost)
+			}
+			addSPN("host", host)
+			if shortHost != host {
+				addSPN("host", shortHost)
+			}
+			if c.domain != "" {
+				spnCandidates = append(spnCandidates,
+					fmt.Sprintf("ldap/%s/%s@%s", host, c.domain, targetRealm),
+					fmt.Sprintf("host/%s/%s@%s", host, c.domain, targetRealm),
+				)
+				if shortHost != host {
+					spnCandidates = append(spnCandidates,
+						fmt.Sprintf("ldap/%s/%s@%s", shortHost, c.domain, targetRealm),
+						fmt.Sprintf("host/%s/%s@%s", shortHost, c.domain, targetRealm),
+					)
+				}
+			}
 		}
 	}
 
@@ -160,7 +202,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
 			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
-		if fromTicketCache && c.debugKrb5 {
+		if fromTicketCache && (c.debugKrb5 || c.debugKrb5Cache) {
 			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
 		}
 		gssapiClient := krb5.NewGSSAPIClient(krbClient, ticket, ekey, c.debugGSSAPI)

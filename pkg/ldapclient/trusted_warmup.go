@@ -119,6 +119,7 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*client.Clie
 		DNSDomain:                c.dnsDomain,
 		Domain:                   c.domain,
 		DebugKrb5:                c.debugKrb5,
+		DebugKrb5Cache:           c.debugKrb5Cache,
 		DebugGSSAPI:              c.debugGSSAPI,
 		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
 	}
@@ -126,6 +127,7 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*client.Clie
 	krb5Service := krb5.DefaultService()
 	krb5Service.Configure(krb5.ServiceOptions{
 		DebugKrb5:                c.debugKrb5,
+		DebugKrb5Cache:           c.debugKrb5Cache,
 		DebugGSSAPI:              c.debugGSSAPI,
 		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
 	})

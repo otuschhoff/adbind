@@ -26,6 +26,7 @@ type clientTemplate struct {
 // ServiceOptions configures the singleton Kerberos service behavior.
 type ServiceOptions struct {
 	DebugKrb5                bool
+	DebugKrb5Cache           bool
 	DebugGSSAPI              bool
 	DebugGSSAPISPNCandidates bool
 }
@@ -37,6 +38,7 @@ type Service struct {
 	config      ConfigBuilder
 	ticketCache TicketCache
 	debugKrb5   bool
+	debugCache  bool
 	debugGSSAPI bool
 	debugSPN    bool
 	loginGroup  singleflight.Group
@@ -70,17 +72,19 @@ func (s *Service) Configure(opts ServiceOptions) {
 	defer s.mu.Unlock()
 
 	s.debugKrb5 = opts.DebugKrb5
+	s.debugCache = opts.DebugKrb5Cache
 	s.debugGSSAPI = opts.DebugGSSAPI
 	s.debugSPN = opts.DebugGSSAPISPNCandidates
+	cacheDebug := opts.DebugKrb5 || opts.DebugKrb5Cache
 
 	if s.cache != nil {
-		s.cache.SetDebug(opts.DebugKrb5)
+		s.cache.SetDebug(cacheDebug)
 	}
 	if s.config != nil {
 		s.config.SetDebug(opts.DebugKrb5)
 	}
 	if s.ticketCache != nil {
-		s.ticketCache.SetDebug(opts.DebugKrb5)
+		s.ticketCache.SetDebug(cacheDebug)
 	}
 }
 
@@ -301,10 +305,16 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 	}
 
 	if ticket, ekey, ok := krbClient.GetCachedTicket(spn); ok {
+		if s.debugCache {
+			logging.Infof("[KRB5-CACHE] TGS cache hit for SPN: %s", spn)
+		}
 		return ticket, ekey, true, nil
 	}
 	if requestSPN != spn {
 		if ticket, ekey, ok := krbClient.GetCachedTicket(requestSPN); ok {
+			if s.debugCache {
+				logging.Infof("[KRB5-CACHE] TGS cache hit for SPN: %s (requested as %s)", requestSPN, spn)
+			}
 			return ticket, ekey, true, nil
 		}
 	}
@@ -313,10 +323,16 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 
 	result, err, shared := s.ticketGroup.Do(groupKey, func() (interface{}, error) {
 		if ticket, ekey, ok := krbClient.GetCachedTicket(spn); ok {
+			if s.debugCache {
+				logging.Infof("[KRB5-CACHE] TGS cache hit for SPN: %s", spn)
+			}
 			return tgsResult{ticket: ticket, ekey: ekey, cached: true}, nil
 		}
 		if requestSPN != spn {
 			if ticket, ekey, ok := krbClient.GetCachedTicket(requestSPN); ok {
+				if s.debugCache {
+					logging.Infof("[KRB5-CACHE] TGS cache hit for SPN: %s (requested as %s)", requestSPN, spn)
+				}
 				return tgsResult{ticket: ticket, ekey: ekey, cached: true}, nil
 			}
 		}

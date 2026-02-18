@@ -96,6 +96,9 @@ type Config struct {
 	// DebugKrb5 enables detailed Kerberos protocol logging
 	DebugKrb5 bool
 
+	// DebugKrb5Cache enables Kerberos cache hit/miss logging
+	DebugKrb5Cache bool
+
 	// DebugGSSAPI enables GSSAPI authentication logging
 	DebugGSSAPI bool
 
