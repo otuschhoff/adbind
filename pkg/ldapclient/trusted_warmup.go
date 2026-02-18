@@ -95,10 +95,6 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*krb5.Servic
 	}
 
 	targetRealm := strings.ToUpper(targetDomain)
-	_, err := dcrouter.DiscoverKDC(joinedDomain)
-	if err != nil {
-		return nil, "", fmt.Errorf("failed to discover KDC for %s: %v", joinedDomain, err)
-	}
 
 	krb5Service := krb5.DefaultService()
 
