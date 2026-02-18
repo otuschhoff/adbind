@@ -1,22 +1,30 @@
 package persist
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/dgraph-io/badger/v4"
-	"github.com/dgraph-io/badger/v4/options"
+	bolt "go.etcd.io/bbolt"
 )
 
+// DefaultBadgerDir is kept for backward compatibility with existing configs and
+// logs. The bbolt-backed store will create/open a DB file under this directory.
 const DefaultBadgerDir = "/var/lib/adbind/db"
 
+const defaultBoltFilename = "adbind.db"
+
+var bucketKV = []byte("kv")
+
 type Store struct {
-	db  *badger.DB
-	dir string
+	db   *bolt.DB
+	path string
 }
 
 var (
@@ -62,29 +70,44 @@ func CloseGlobal() error {
 }
 
 func Open(dir string) (*Store, error) {
-	if dir == "" {
-		return nil, fmt.Errorf("badger directory is required")
-	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, fmt.Errorf("failed to create badger directory %s: %w", dir, err)
+	if strings.TrimSpace(dir) == "" {
+		return nil, fmt.Errorf("database path is required")
 	}
 
-	absDir, err := filepath.Abs(dir)
-	if err != nil {
-		return nil, fmt.Errorf("failed to resolve badger directory %s: %w", dir, err)
+	// Preserve the old contract: callers pass a directory (DefaultBadgerDir).
+	// If the provided path looks like a file, use it directly.
+	pathOrDir := strings.TrimSpace(dir)
+	var dbPath string
+	if strings.HasSuffix(pathOrDir, string(os.PathSeparator)) {
+		pathOrDir = strings.TrimSuffix(pathOrDir, string(os.PathSeparator))
+	}
+	if ext := strings.ToLower(filepath.Ext(pathOrDir)); ext == ".db" || ext == ".bolt" {
+		dbPath = pathOrDir
+	} else {
+		dbPath = filepath.Join(pathOrDir, defaultBoltFilename)
 	}
 
-	opts := badger.DefaultOptions(absDir)
-	// Badger compaction can show up as steady CPU even with low foreground request rates.
-	// Prefer lower background CPU usage over maximum throughput.
-	opts = opts.WithNumCompactors(2)
-	opts = opts.WithCompression(options.None)
-	opts.Logger = nil
-	db, err := badger.Open(opts)
+	absPath, err := filepath.Abs(dbPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open badger db %s: %w", absDir, err)
+		return nil, fmt.Errorf("failed to resolve database path %s: %w", dbPath, err)
 	}
-	return &Store{db: db, dir: absDir}, nil
+	if err := os.MkdirAll(filepath.Dir(absPath), 0755); err != nil {
+		return nil, fmt.Errorf("failed to create database directory %s: %w", filepath.Dir(absPath), err)
+	}
+
+	db, err := bolt.Open(absPath, 0600, &bolt.Options{Timeout: 1 * time.Second})
+	if err != nil {
+		return nil, fmt.Errorf("failed to open bbolt db %s: %w", absPath, err)
+	}
+	if err := db.Update(func(tx *bolt.Tx) error {
+		_, cErr := tx.CreateBucketIfNotExists(bucketKV)
+		return cErr
+	}); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("failed to initialize bbolt buckets: %w", err)
+	}
+
+	return &Store{db: db, path: absPath}, nil
 }
 
 func (s *Store) Close() error {
@@ -98,7 +121,34 @@ func (s *Store) Dir() string {
 	if s == nil {
 		return ""
 	}
-	return s.dir
+	return s.path
+}
+
+func encodeValue(expiry time.Time, payload []byte) []byte {
+	b := make([]byte, 8+len(payload))
+	var exp uint64
+	if !expiry.IsZero() {
+		exp = uint64(expiry.UTC().UnixNano())
+	}
+	binary.BigEndian.PutUint64(b[:8], exp)
+	copy(b[8:], payload)
+	return b
+}
+
+func decodeValue(v []byte) (time.Time, []byte) {
+	if len(v) < 8 {
+		// Defensive fallback: treat as legacy/no-expiry payload.
+		return time.Time{}, v
+	}
+	expNanos := binary.BigEndian.Uint64(v[:8])
+	if expNanos == 0 {
+		return time.Time{}, v[8:]
+	}
+	return time.Unix(0, int64(expNanos)).UTC(), v[8:]
+}
+
+func isExpired(expiry time.Time) bool {
+	return !expiry.IsZero() && time.Now().UTC().After(expiry)
 }
 
 func (s *Store) SetJSON(key string, value any) error {
@@ -109,8 +159,12 @@ func (s *Store) SetJSON(key string, value any) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal value for key %s: %w", key, err)
 	}
-	return s.db.Update(func(txn *badger.Txn) error {
-		return txn.Set([]byte(key), body)
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketKV)
+		if b == nil {
+			return fmt.Errorf("persist bucket missing")
+		}
+		return b.Put([]byte(key), encodeValue(time.Time{}, body))
 	})
 }
 
@@ -122,13 +176,15 @@ func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error
 	if err != nil {
 		return fmt.Errorf("failed to marshal value for key %s: %w", key, err)
 	}
-	ttl := time.Until(expiry)
-	if ttl <= 0 {
+	if isExpired(expiry) {
 		return s.Delete(key)
 	}
-	return s.db.Update(func(txn *badger.Txn) error {
-		entry := badger.NewEntry([]byte(key), body).WithTTL(ttl)
-		return txn.SetEntry(entry)
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketKV)
+		if b == nil {
+			return fmt.Errorf("persist bucket missing")
+		}
+		return b.Put([]byte(key), encodeValue(expiry, body))
 	})
 }
 
@@ -137,21 +193,30 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 		return false, nil
 	}
 	var payload []byte
-	err := s.db.View(func(txn *badger.Txn) error {
-		item, err := txn.Get([]byte(key))
-		if err != nil {
-			return err
+	found := false
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketKV)
+		if b == nil {
+			return fmt.Errorf("persist bucket missing")
 		}
-		return item.Value(func(v []byte) error {
-			payload = append([]byte(nil), v...)
+		v := b.Get([]byte(key))
+		if v == nil {
 			return nil
-		})
+		}
+		expiry, body := decodeValue(v)
+		if isExpired(expiry) {
+			_ = b.Delete([]byte(key))
+			return nil
+		}
+		payload = append([]byte(nil), body...)
+		found = true
+		return nil
 	})
 	if err != nil {
-		if err == badger.ErrKeyNotFound {
-			return false, nil
-		}
 		return false, err
+	}
+	if !found {
+		return false, nil
 	}
 	if err := json.Unmarshal(payload, out); err != nil {
 		return false, fmt.Errorf("failed to unmarshal key %s: %w", key, err)
@@ -163,8 +228,12 @@ func (s *Store) Delete(key string) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.db.Update(func(txn *badger.Txn) error {
-		return txn.Delete([]byte(key))
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketKV)
+		if b == nil {
+			return nil
+		}
+		return b.Delete([]byte(key))
 	})
 }
 
@@ -173,13 +242,14 @@ func (s *Store) DeletePrefix(prefix string) error {
 		return nil
 	}
 	prefixBytes := []byte(prefix)
-	return s.db.Update(func(txn *badger.Txn) error {
-		iterOpts := badger.DefaultIteratorOptions
-		iterOpts.PrefetchValues = false
-		it := txn.NewIterator(iterOpts)
-		defer it.Close()
-		for it.Seek(prefixBytes); it.ValidForPrefix(prefixBytes); it.Next() {
-			if err := txn.Delete(it.Item().KeyCopy(nil)); err != nil {
+	return s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketKV)
+		if b == nil {
+			return nil
+		}
+		c := b.Cursor()
+		for k, _ := c.Seek(prefixBytes); k != nil && bytes.HasPrefix(k, prefixBytes); k, _ = c.Next() {
+			if err := c.Delete(); err != nil {
 				return err
 			}
 		}
@@ -192,31 +262,43 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 		return nil
 	}
 	prefixBytes := []byte(prefix)
-	return s.db.View(func(txn *badger.Txn) error {
-		iterOpts := badger.DefaultIteratorOptions
-		iterOpts.PrefetchValues = true
-		it := txn.NewIterator(iterOpts)
-		defer it.Close()
+	type kv struct {
+		key  string
+		body []byte
+	}
+	items := make([]kv, 0)
 
-		for it.Seek(prefixBytes); it.ValidForPrefix(prefixBytes); it.Next() {
-			item := it.Item()
-			var payload []byte
-			if err := item.Value(func(v []byte) error {
-				payload = append([]byte(nil), v...)
-				return nil
-			}); err != nil {
-				return err
-			}
-			obj := dstFactory()
-			if err := json.Unmarshal(payload, obj); err != nil {
+	// Use a short Update transaction to prune expired entries while copying out
+	// unexpired payload bytes. Unmarshal + callbacks happen outside the txn.
+	if err := s.db.Update(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketKV)
+		if b == nil {
+			return nil
+		}
+		c := b.Cursor()
+		for k, v := c.Seek(prefixBytes); k != nil && bytes.HasPrefix(k, prefixBytes); k, v = c.Next() {
+			expiry, body := decodeValue(v)
+			if isExpired(expiry) {
+				_ = c.Delete()
 				continue
 			}
-			if err := onItem(string(item.Key()), obj); err != nil {
-				return err
-			}
+			items = append(items, kv{key: string(k), body: append([]byte(nil), body...)})
 		}
 		return nil
-	})
+	}); err != nil {
+		return err
+	}
+
+	for _, it := range items {
+		obj := dstFactory()
+		if err := json.Unmarshal(it.body, obj); err != nil {
+			continue
+		}
+		if err := onItem(it.key, obj); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Store) CountPrefix(prefix string) (int, error) {
@@ -225,13 +307,17 @@ func (s *Store) CountPrefix(prefix string) (int, error) {
 	}
 	prefixBytes := []byte(prefix)
 	count := 0
-	err := s.db.View(func(txn *badger.Txn) error {
-		iterOpts := badger.DefaultIteratorOptions
-		iterOpts.PrefetchValues = false
-		it := txn.NewIterator(iterOpts)
-		defer it.Close()
-
-		for it.Seek(prefixBytes); it.ValidForPrefix(prefixBytes); it.Next() {
+	err := s.db.View(func(tx *bolt.Tx) error {
+		b := tx.Bucket(bucketKV)
+		if b == nil {
+			return nil
+		}
+		c := b.Cursor()
+		for k, v := c.Seek(prefixBytes); k != nil && bytes.HasPrefix(k, prefixBytes); k, v = c.Next() {
+			expiry, _ := decodeValue(v)
+			if isExpired(expiry) {
+				continue
+			}
 			count++
 		}
 		return nil
