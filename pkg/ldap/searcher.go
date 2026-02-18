@@ -2,10 +2,11 @@ package ldap
 
 import (
 	"fmt"
+	"time"
+
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/stats"
-	"time"
 
 	"github.com/go-ldap/ldap/v3"
 )

@@ -16,7 +16,7 @@ import (
 
 const (
 	defaultResolverServiceAddr = "127.0.0.1:53"
-	defaultAnswerTTL          = 30
+	defaultAnswerTTL           = 30
 )
 
 // ResolverService exposes adbind's internal DNS resolver as a local UDP/TCP DNS service.
