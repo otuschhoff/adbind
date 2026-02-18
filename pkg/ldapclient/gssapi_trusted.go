@@ -24,28 +24,6 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	}
 
 	targetRealm := strings.ToUpper(targetDomain)
-	kdcJoined, err := dcrouter.DiscoverKDC(joinedDomain)
-	if err != nil {
-		return fmt.Errorf("failed to discover KDC for %s: %v", joinedDomain, err)
-	}
-	kdcTarget, err := dcrouter.DiscoverKDC(targetDomain)
-	if err != nil {
-		return fmt.Errorf("failed to discover KDC for %s: %v", targetDomain, err)
-	}
-	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", joinedDomain, kdcJoined)
-	logging.Infof("[KRB5] Auto-discovered KDC for %s: %s", targetDomain, kdcTarget)
-	if c.kerberosKDCOverride != "" {
-		kdcJoined = c.kerberosKDCOverride
-		logging.Infof("[KRB5] Using Kerberos KDC override for joined domain: %s", kdcJoined)
-	}
-
-	principalRealm = ""
-	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
-		principalRealm = c.kerberosPrincipal[idx+1:]
-	}
-	if principalRealm == "" {
-		principalRealm = joinedRealm
-	}
 
 	krb5Cfg := krb5.Config{
 		Keytab:                   c.kerberosKeytab,
@@ -66,29 +44,17 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		DebugGSSAPI:              c.debugGSSAPI,
 		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
 	})
-
-	replaceKDC := c.kerberosKDCOverride != ""
-	krbClient, fromCache, err := krb5Service.GetOrCreateClient(krb5Cfg, kdcJoined, replaceKDC)
-	if err != nil {
-		return fmt.Errorf("failed to initialize kerberos client: %v", err)
-	}
-
-	cacheKey := krb5Service.CacheKey(c.kerberosPrincipal, c.kerberosKeytab)
-	krbClient, err = krb5Service.EnsureLogin(krbClient, cacheKey, c.kerberosPrincipal, principalRealm, kdcJoined, fromCache)
-	if err != nil {
-		return err
-	}
-	_ = krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
-	krb5Service.EnsureRealmKDC(targetRealm, kdcTarget, false)
+	krb5Service.SetClientConfig(krb5Cfg)
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
 	if c.debugKrb5 {
 		logging.Infof("[KRB5] TGS-REQ spn=%s", crossRealmSPN)
 	}
-	if _, _, _, err := krb5Service.GetServiceTicket(crossRealmSPN); err != nil {
+	if _, err := krb5Service.GetGSSAPIClient(crossRealmSPN); err != nil {
 		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
+	_ = krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
 	if c.debugKrb5 {
 		expiry, _ := krb5Service.GetExpiry(crossRealmSPN)
 		logging.Infof("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, joinedRealm, FormatKrbExpiry(expiry))
@@ -177,9 +143,6 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	for _, spn := range spnCandidates {
 		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
 		ticketSPN := spn
-		if c.debugKrb5 {
-			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
-		}
 		ticket, _, fromTicketCache, err := krb5Service.GetServiceTicket(ticketSPN)
 		if err != nil {
 			lastErr = err
