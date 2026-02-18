@@ -193,8 +193,8 @@ func TestServerTierManager_LookupPlan_NoSite(t *testing.T) {
 	if len(preferred) != 2 {
 		t.Fatalf("expected 2 preferred servers, got %d", len(preferred))
 	}
-	if len(fallback) != 1 {
-		t.Fatalf("expected 1 fallback server, got %d", len(fallback))
+	if len(fallback) != 0 {
+		t.Fatalf("expected 0 fallback servers, got %d", len(fallback))
 	}
 }
 
@@ -216,8 +216,8 @@ func TestServerTierManager_LookupPlan_WithSite(t *testing.T) {
 	if len(preferred) != 1 || preferred[0] != "192.168.1.5" {
 		t.Fatalf("expected site server as preferred, got %v", preferred)
 	}
-	if len(fallback) != 2 {
-		t.Fatalf("expected 2 fallback servers, got %d", len(fallback))
+	if len(fallback) != 0 {
+		t.Fatalf("expected 0 fallback servers, got %d", len(fallback))
 	}
 }
 
@@ -522,12 +522,12 @@ func TestServerTierManager_LookupPlan_EmptyDomainServers(t *testing.T) {
 	// Query for domain with no servers set
 	preferred, fallback := tm.LookupPlan("empty.com")
 
-	// Should return OS servers as fallback
-	if len(preferred) != 0 {
-		t.Fatalf("expected empty preferred servers, got %d", len(preferred))
+	// Should return OS servers directly as preferred.
+	if len(preferred) != 2 {
+		t.Fatalf("expected 2 preferred bootstrap servers, got %d", len(preferred))
 	}
-	if len(fallback) != 2 {
-		t.Fatalf("expected 2 fallback servers, got %d", len(fallback))
+	if len(fallback) != 0 {
+		t.Fatalf("expected 0 fallback servers, got %d", len(fallback))
 	}
 }
 
@@ -881,15 +881,15 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 	// At startup, we use OS DNS servers to discover DCs
 	preferred, fallback := tm.LookupPlan(joinedDomain)
 
-	// Before domain discovery, should use OS servers
-	if len(preferred) != 0 {
-		t.Fatalf("Stage 1: expected 0 preferred servers (none configured), got %d", len(preferred))
+	// Before domain discovery, should use OS/bootstrap servers directly
+	if len(preferred) != 2 {
+		t.Fatalf("Stage 1: expected 2 bootstrap DNS servers, got %d", len(preferred))
 	}
-	if len(fallback) != 2 {
-		t.Fatalf("Stage 1: expected 2 bootstrap DNS servers, got %d", len(fallback))
+	if preferred[0] != bootstrapDNS[0] || preferred[1] != bootstrapDNS[1] {
+		t.Fatal("Stage 1: expected bootstrap DNS servers in preferred")
 	}
-	if fallback[0] != bootstrapDNS[0] || fallback[1] != bootstrapDNS[1] {
-		t.Fatal("Stage 1: expected bootstrap DNS servers in fallback")
+	if len(fallback) != 0 {
+		t.Fatalf("Stage 1: expected 0 fallback servers, got %d", len(fallback))
 	}
 	t.Log("✓ Stage 1: Bootstrap DNS servers ready for _ldap._tcp.dc._msdcs.example.com lookup")
 
@@ -909,8 +909,8 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 			t.Fatalf("Stage 2: expected DC %s at position %d, got %s", ip, i, preferred[i])
 		}
 	}
-	if len(fallback) != 2 {
-		t.Fatalf("Stage 2: expected 2 fallback servers, got %d", len(fallback))
+	if len(fallback) != 0 {
+		t.Fatalf("Stage 2: expected 0 fallback servers, got %d", len(fallback))
 	}
 	t.Log("✓ Stage 2: Domain DC discovery - now using 5 domain DCs instead of bootstrap DNS")
 
@@ -931,25 +931,22 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 			t.Fatalf("Stage 3: expected site DC %s at position %d, got %s", ip, i, preferred[i])
 		}
 	}
-	// Fallback should be all domain DCs (including site DCs as fallback)
-	// The implementation returns all domain servers as fallback, not just non-site servers
-	if len(fallback) != 5 {
-		t.Fatalf("Stage 3: expected 5 domain servers as fallback, got %d", len(fallback))
+	if len(fallback) != 0 {
+		t.Fatalf("Stage 3: expected 0 fallback servers, got %d", len(fallback))
 	}
-	t.Log("✓ Stage 3: Site detection - now using 2 site-local DCs as preferred with 3 domain DCs as fallback")
+	t.Log("✓ Stage 3: Site detection - now using 2 site-local DCs as preferred")
 
 	// === STAGE 4: Trusted Domain Lookup ===
 	// When looking up a trusted domain (no explicit config yet),
 	// we should still use joined domain DCs
 	preferred, fallback = tm.LookupPlan(trustedDomain)
 
-	// Before trusted domain discovery, should have no preferred servers for it
-	if len(preferred) != 0 {
-		t.Fatalf("Stage 4: expected 0 preferred servers for trusted domain, got %d", len(preferred))
+	// Should use bootstrap DNS directly since trusted domain not configured.
+	if len(preferred) != 2 {
+		t.Fatalf("Stage 4: expected 2 bootstrap DNS servers as preferred, got %d", len(preferred))
 	}
-	// Should use bootstrap DNS since trusted domain not configured
-	if len(fallback) != 2 {
-		t.Fatalf("Stage 4: expected 2 bootstrap DNS servers as fallback, got %d", len(fallback))
+	if len(fallback) != 0 {
+		t.Fatalf("Stage 4: expected 0 fallback servers, got %d", len(fallback))
 	}
 	t.Log("✓ Stage 4: Trusted domain lookup without explicit config uses bootstrap DNS (OS servers)")
 
@@ -984,8 +981,8 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 	t.Log("\n=== LIFECYCLE SUMMARY ===")
 	t.Log("Stage 1 (Bootstrap): Using 2 OS DNS servers for discovery")
 	t.Log("Stage 2 (Domain):    Using 5 joined domain DCs instead of OS DNS")
-	t.Log("Stage 3 (Site):      Using 2 site-local DCs preferred, 3 domain DCs as fallback")
-	t.Log("Stage 4 (Trusted):   Trusted domain lookups use 2 OS DNS servers (not discovered)")
+	t.Log("Stage 3 (Site):      Using 2 site-local DCs preferred")
+	t.Log("Stage 4 (Trusted):   Trusted domain lookups use 2 OS DNS servers directly")
 	t.Log("Stage 5 (TrustedDC): Trusted domain now uses 3 trusted domain DCs, joined domain unchanged")
 }
 
@@ -1014,7 +1011,7 @@ func TestDNSLookupPlan_DomainSpecific(t *testing.T) {
 
 	// Unknown domain should use OS servers
 	preferred, fallback := tm.LookupPlan("unknown.com")
-	if len(preferred) != 0 || len(fallback) != 1 || fallback[0] != osServers[0] {
+	if len(preferred) != 1 || preferred[0] != osServers[0] || len(fallback) != 0 {
 		t.Fatal("expected OS servers for unknown domain")
 	}
 }
@@ -1044,9 +1041,8 @@ func TestDNSLookupPlan_Site_Overrides_Domain(t *testing.T) {
 	if len(preferred) != 1 || preferred[0] != siteServers[0] {
 		t.Fatal("expected site servers to be preferred")
 	}
-	// Fallback should include all domain servers (including site servers as fallback)
-	if len(fallback) != 3 {
-		t.Fatalf("expected 3 domain servers as fallback, got %d", len(fallback))
+	if len(fallback) != 0 {
+		t.Fatalf("expected 0 fallback servers, got %d", len(fallback))
 	}
 }
 
