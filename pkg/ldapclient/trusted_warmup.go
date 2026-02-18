@@ -5,7 +5,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/jcmturner/gokrb5/v8/client"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -71,7 +70,7 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 
 	go func() {
 		defer wg.Done()
-		if _, _, _, err := c.ensureTrustedCrossRealmTGT(targetDomain); err != nil {
+		if _, _, err := c.ensureTrustedCrossRealmTGT(targetDomain); err != nil {
 			logging.Infof("[TRUST-WARMUP] Cross-realm TGT prefetch failed for %s: %v", targetDomain, err)
 		}
 	}()
@@ -79,11 +78,11 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 	wg.Wait()
 }
 
-func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*client.Client, *krb5.Service, string, error) {
+func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*krb5.Service, string, error) {
 	joinedDomain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(c.dnsDomain)), ".")
 	targetDomain = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(targetDomain)), ".")
 	if joinedDomain == "" || targetDomain == "" {
-		return nil, nil, "", fmt.Errorf("joined/target domain must be set")
+		return nil, "", fmt.Errorf("joined/target domain must be set")
 	}
 
 	joinedRealm := strings.ToUpper(joinedDomain)
@@ -96,69 +95,29 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*client.Clie
 	}
 
 	targetRealm := strings.ToUpper(targetDomain)
-	kdcJoined, err := dcrouter.DiscoverKDC(joinedDomain)
+	_, err := dcrouter.DiscoverKDC(joinedDomain)
 	if err != nil {
-		return nil, nil, "", fmt.Errorf("failed to discover KDC for %s: %v", joinedDomain, err)
-	}
-	if c.kerberosKDCOverride != "" {
-		kdcJoined = c.kerberosKDCOverride
-	}
-
-	principalRealm = ""
-	if idx := strings.Index(c.kerberosPrincipal, "@"); idx != -1 {
-		principalRealm = c.kerberosPrincipal[idx+1:]
-	}
-	if principalRealm == "" {
-		principalRealm = joinedRealm
-	}
-
-	krb5Cfg := krb5.Config{
-		Keytab:                   c.kerberosKeytab,
-		Principal:                c.kerberosPrincipal,
-		ServiceSPN:               c.kerberosServiceSPN,
-		DNSDomain:                c.dnsDomain,
-		Domain:                   c.domain,
-		DebugKrb5:                c.debugKrb5,
-		DebugKrb5Cache:           c.debugKrb5Cache,
-		DebugGSSAPI:              c.debugGSSAPI,
-		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
+		return nil, "", fmt.Errorf("failed to discover KDC for %s: %v", joinedDomain, err)
 	}
 
 	krb5Service := krb5.DefaultService()
-	krb5Service.Configure(krb5.ServiceOptions{
-		DebugKrb5:                c.debugKrb5,
-		DebugKrb5Cache:           c.debugKrb5Cache,
-		DebugGSSAPI:              c.debugGSSAPI,
-		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
-	})
-
-	replaceKDC := c.kerberosKDCOverride != ""
-	krbClient, fromCache, err := krb5Service.GetOrCreateClient(krb5Cfg, kdcJoined, replaceKDC)
-	if err != nil {
-		return nil, nil, "", fmt.Errorf("failed to initialize kerberos client: %v", err)
-	}
-
-	cacheKey := krb5Service.CacheKey(c.kerberosPrincipal, c.kerberosKeytab)
-	krbClient, err = krb5Service.EnsureLogin(krbClient, cacheKey, c.kerberosPrincipal, principalRealm, kdcJoined, fromCache)
-	if err != nil {
-		return nil, nil, "", err
-	}
+	krb5Service.SetClientConfig(krb5Cfg)
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
-	if _, _, _, err := krb5Service.GetServiceTicket(crossRealmSPN); err != nil {
-		return nil, nil, "", fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
+	if _, err := krb5Service.GetGSSAPIClient(crossRealmSPN); err != nil {
+		return nil, "", fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 
 	if c.debugKrb5 {
 		expiry, _ := krb5Service.GetExpiry(crossRealmSPN)
 		logging.Infof("[KRB5] Warmed cross-realm TGT %s (expires: %s)", crossRealmSPN, FormatKrbExpiry(expiry))
 	}
-	return krbClient, krb5Service, targetRealm, nil
+	return krb5Service, targetRealm, nil
 }
 
 func (c *ADClient) prefetchTrustedDomainLDAPTickets(targetDomain string, ldapDCs []dcrouter.DC) error {
-	_, krb5Service, targetRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
+	krb5Service, targetRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
 	if err != nil {
 		return err
 	}
