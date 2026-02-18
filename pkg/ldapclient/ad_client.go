@@ -308,9 +308,6 @@ func NewADClient(config Config) (*ADClient, error) {
 	// Get singleton DNS resolver (must be initialized in main)
 	dnsResolver := dns.GetResolver()
 
-	// Initialize Kerberos authenticator from refactored pkg/krb5
-	kerberosAuth := initializeKerberosAuthenticator(config)
-
 	server := config.Server
 	pageSize := config.PageSize
 	if pageSize <= 0 {
@@ -381,11 +378,7 @@ func NewADClient(config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
 		}
 
-		if kerberosAuth != nil {
-			err = bindGSSAPIWithAuthenticator(conn, config, serverHost, kerberosAuth, dnsResolver)
-		} else {
-			err = bindGSSAPI(conn, config, serverHost)
-		}
+		err = bindGSSAPIWithAuthenticator(conn, config, serverHost, initializeKerberosAuthenticator(config), dnsResolver)
 		if err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("failed to bind with GSSAPI: %v", err)
@@ -972,163 +965,6 @@ func formatTrustType(trustType int, forest bool, localDomain string) string {
 		return "Forest"
 	}
 	return "Trusted"
-}
-
-// bindGSSAPI performs GSSAPI/Kerberos authentication to LDAP.
-// It loads the keytab, discovers KDCs, and uses SASL GSSAPI mechanism.
-func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
-	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", cfg.DNSDomain)
-	// Discover KDC via DNS SRV, but prefer the LDAP server host when explicit
-	dnsResolver := dns.GetResolver()
-	kdcAddr, err := dcrouter.DiscoverKDCWithResolver(cfg.DNSDomain, dnsResolver)
-	if err != nil {
-		return fmt.Errorf("failed to discover KDC: %v", err)
-	}
-	logging.Infof("Auto-discovered KDC: %s", kdcAddr)
-	if cfg.KerberosKDCOverride != "" {
-		kdcAddr = cfg.KerberosKDCOverride
-		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
-	} else if cfg.Server != "" && serverHost != "" {
-		kdcAddr = fmt.Sprintf("%s:88", serverHost)
-		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
-	}
-
-	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
-	realm := strings.ToUpper(cfg.DNSDomain)
-	principalRealm := ""
-	if idx := strings.Index(cfg.KerberosPrincipal, "@"); idx != -1 {
-		principalRealm = cfg.KerberosPrincipal[idx+1:]
-	}
-	if principalRealm == "" {
-		principalRealm = realm
-	}
-
-	krb5Cfg := krb5.Config{
-		Keytab:                   cfg.KerberosKeytab,
-		Principal:                cfg.KerberosPrincipal,
-		ServiceSPN:               cfg.KerberosServiceSPN,
-		DNSDomain:                cfg.DNSDomain,
-		Domain:                   cfg.Domain,
-		DebugKrb5:                cfg.DebugKrb5,
-		DebugKrb5Cache:           cfg.DebugKrb5Cache,
-		DebugGSSAPI:              cfg.DebugGSSAPI,
-		DebugGSSAPISPNCandidates: cfg.DebugGSSAPISPNCandidates,
-	}
-
-	krb5Service := krb5.DefaultService()
-	krb5Service.Configure(krb5.ServiceOptions{
-		DebugKrb5:                cfg.DebugKrb5,
-		DebugKrb5Cache:           cfg.DebugKrb5Cache,
-		DebugGSSAPI:              cfg.DebugGSSAPI,
-		DebugGSSAPISPNCandidates: cfg.DebugGSSAPISPNCandidates,
-	})
-
-	replaceKDC := cfg.KerberosKDCOverride != "" || (cfg.Server != "" && serverHost != "")
-	krbClient, fromCache, err := krb5Service.GetOrCreateClient(krb5Cfg, kdcAddr, replaceKDC)
-	if err != nil {
-		return fmt.Errorf("failed to initialize kerberos client: %v", err)
-	}
-
-	cacheKey := krb5Service.CacheKey(cfg.KerberosPrincipal, cfg.KerberosKeytab)
-	krbClient, err = krb5Service.EnsureLogin(krbClient, cacheKey, cfg.KerberosPrincipal, principalRealm, kdcAddr, fromCache)
-	if err != nil {
-		return err
-	}
-
-	// Build LDAP service principal name (allow override when using aliases)
-	spnCandidates := []string{}
-	if cfg.KerberosServiceSPN != "" {
-		spn := cfg.KerberosServiceSPN
-		spnCandidates = append(spnCandidates, spn)
-		if !strings.Contains(spn, "@") {
-			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", spn, realm))
-		}
-	} else {
-		shortHost := strings.Split(serverHost, ".")[0]
-		spnCandidates = append(spnCandidates,
-			fmt.Sprintf("ldap/%s", serverHost),
-			fmt.Sprintf("ldap/%s", shortHost),
-			fmt.Sprintf("host/%s", serverHost),
-			fmt.Sprintf("host/%s", shortHost),
-		)
-		if cfg.Domain != "" {
-			spnCandidates = append(spnCandidates,
-				fmt.Sprintf("ldap/%s/%s", serverHost, cfg.Domain),
-				fmt.Sprintf("ldap/%s/%s", shortHost, cfg.Domain),
-				fmt.Sprintf("host/%s/%s", serverHost, cfg.Domain),
-				fmt.Sprintf("host/%s/%s", shortHost, cfg.Domain),
-			)
-		}
-		baseCandidates := append([]string(nil), spnCandidates...)
-		for _, candidate := range baseCandidates {
-			if !strings.Contains(candidate, "@") {
-				spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", candidate, realm))
-			}
-		}
-	}
-
-	logging.Infof("Performing GSSAPI bind with principal %s", cfg.KerberosPrincipal)
-	if cfg.DebugGSSAPI {
-		logging.Infof("[GSSAPI] Target LDAP server: %s", serverHost)
-	}
-	if cfg.DebugGSSAPISPNCandidates {
-		logging.Infof("[GSSAPI] SPN candidates: %s", strings.Join(spnCandidates, ", "))
-	}
-
-	// Enable LDAP debug logging if requested
-	if cfg.DebugLDAP {
-		conn.Debug = true
-		logging.Info("[LDAP] Packet logging enabled")
-	}
-
-	// Perform GSSAPI SASL bind using go-ldap's built-in support
-	// This handles the full RFC 4752 SASL GSSAPI mechanism:
-	// - AP-REQ/AP-REP exchange
-	// - GSS-API token wrapping
-	// - SASL security layer negotiation
-	var lastErr error
-	for _, spn := range spnCandidates {
-		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
-		ticketSPN := stripSPNRealm(spn)
-		if cfg.DebugKrb5 {
-			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
-		}
-		ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(krbClient, ticketSPN, "")
-		if err != nil {
-			lastErr = err
-			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
-				break
-			}
-			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
-			continue
-		}
-		if cfg.DebugKrb5 {
-			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
-			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
-		}
-		if fromTicketCache && (cfg.DebugKrb5 || cfg.DebugKrb5Cache) {
-			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
-		}
-
-		gssapiClient := krb5.NewGSSAPIClient(krbClient, ticket, ekey, cfg.DebugGSSAPI)
-		if cfg.DebugGSSAPI && !cfg.DebugKrb5 {
-			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
-		}
-		lastErr = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
-			ServicePrincipalName: spn,
-			AuthZID:              "",
-		}, []int{flags.APOptionMutualRequired})
-		if lastErr == nil {
-			logging.Infof("Successfully authenticated to AD LDAP with GSSAPI (%s)", spn)
-			return nil
-		}
-		break
-	}
-	if lastErr != nil {
-		return fmt.Errorf("GSSAPI bind failed: %v", lastErr)
-	}
-
-	return fmt.Errorf("GSSAPI bind failed: unknown error")
 }
 
 // initializeKerberosAuthenticator creates a new Kerberos authenticator using the refactored pkg/krb5 package.
