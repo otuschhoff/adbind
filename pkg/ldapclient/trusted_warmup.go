@@ -80,6 +80,10 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 	}()
 
 	wg.Wait()
+
+	if err := krb5.SyncLocalKrb5ConfForProxy(c.dnsDomain); err != nil {
+		logging.Debugf("[TRUST-WARMUP] KRB5 proxy krb5.conf sync skipped after %s warmup: %v", targetDomain, err)
+	}
 }
 
 func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, error) {
