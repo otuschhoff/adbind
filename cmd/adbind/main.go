@@ -132,6 +132,11 @@ func main() {
 				logger.Warnf("KRB5 proxy service disabled: %v", krbProxyErr)
 			} else {
 				logger.Infof("KRB5 proxy service enabled on :88 (UDP/TCP)")
+				defer func() {
+					if err := krb5.RestoreLocalKrb5ConfAfterProxy(ldapConfig.DNSDomain); err != nil {
+						logger.Warnf("KRB5 proxy shutdown krb5.conf restore skipped: %v", err)
+					}
+				}()
 				defer krbProxySvc.Close()
 			}
 
@@ -225,6 +230,9 @@ func main() {
 					}
 				}
 				if krbProxySvc != nil {
+					if err := krb5.RestoreLocalKrb5ConfAfterProxy(ldapConfig.DNSDomain); err != nil {
+						logger.Warnf("KRB5 proxy shutdown krb5.conf restore skipped: %v", err)
+					}
 					_ = krbProxySvc.Close()
 				}
 				srv.Stop()

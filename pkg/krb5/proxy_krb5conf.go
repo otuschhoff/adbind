@@ -59,6 +59,45 @@ func SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 	return nil
 }
 
+// RestoreLocalKrb5ConfAfterProxy rewrites /etc/krb5.conf with explicit detected KDCs per realm.
+// It is intended for proxy shutdown cleanup so Kerberos continues working without local proxy routing.
+func RestoreLocalKrb5ConfAfterProxy(primaryDomain string) error {
+	primary := normalizeDomainForConf(primaryDomain)
+	if primary == "" {
+		return fmt.Errorf("primary domain is required")
+	}
+
+	proxyConfigMu.Lock()
+	defer proxyConfigMu.Unlock()
+
+	realms := collectKrbRealms(primary)
+	if len(realms) == 0 {
+		return fmt.Errorf("no realms with KRB-enabled DCs discovered")
+	}
+
+	realmKDCs := make(map[string][]string, len(realms))
+	for _, realm := range realms {
+		domain := normalizeDomainForConf(realm)
+		kdcs := uniqueSortedKDCs(dcrouter.GetKRBServersForDomain(domain))
+		if len(kdcs) == 0 {
+			continue
+		}
+		realmKDCs[realm] = kdcs
+	}
+
+	if len(realmKDCs) == 0 {
+		return fmt.Errorf("no explicit KDCs available for discovered realms")
+	}
+
+	content := buildDirectKrb5Conf(primary, realms, realmKDCs)
+	if err := os.WriteFile(localKrb5ConfPath, []byte(content), 0644); err != nil {
+		return fmt.Errorf("failed to write %s: %w", localKrb5ConfPath, err)
+	}
+
+	logging.Infof("[KRB5-PROXY] Restored %s with explicit KDCs for %d realm(s): %s", localKrb5ConfPath, len(realmKDCs), strings.Join(realms, ", "))
+	return nil
+}
+
 func collectKrbRealms(primaryDomain string) []string {
 	knownDomains := dcrouter.GetKnownDomains()
 	realmSet := make(map[string]struct{}, len(knownDomains)+1)
@@ -127,6 +166,79 @@ func buildLocalKrb5Conf(primaryDomain string, realms []string) string {
 	}
 
 	return b.String()
+}
+
+func buildDirectKrb5Conf(primaryDomain string, realms []string, realmKDCs map[string][]string) string {
+	primaryRealm := strings.ToUpper(normalizeDomainForConf(primaryDomain))
+
+	b := &strings.Builder{}
+	b.WriteString("[libdefaults]\n")
+	b.WriteString(" default_realm = ")
+	b.WriteString(primaryRealm)
+	b.WriteString("\n")
+	b.WriteString(" dns_lookup_kdc = false\n")
+	b.WriteString(" dns_lookup_realm = false\n")
+	b.WriteString(" rdns = false\n\n")
+	b.WriteString(" default_tkt_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
+	b.WriteString(" default_tgs_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
+	b.WriteString(" permitted_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n\n")
+
+	b.WriteString("[realms]\n")
+	for _, realm := range realms {
+		kdcs := realmKDCs[realm]
+		if len(kdcs) == 0 {
+			continue
+		}
+		b.WriteString(" ")
+		b.WriteString(realm)
+		b.WriteString(" = {\n")
+		for _, kdc := range kdcs {
+			b.WriteString("  kdc = ")
+			b.WriteString(kdc)
+			b.WriteString("\n")
+		}
+		b.WriteString(" }\n")
+	}
+	b.WriteString("\n")
+
+	b.WriteString("[domain_realm]\n")
+	for _, realm := range realms {
+		if len(realmKDCs[realm]) == 0 {
+			continue
+		}
+		domain := strings.ToLower(realm)
+		b.WriteString(" .")
+		b.WriteString(domain)
+		b.WriteString(" = ")
+		b.WriteString(realm)
+		b.WriteString("\n")
+		b.WriteString(" ")
+		b.WriteString(domain)
+		b.WriteString(" = ")
+		b.WriteString(realm)
+		b.WriteString("\n")
+	}
+
+	return b.String()
+}
+
+func uniqueSortedKDCs(input []string) []string {
+	seen := make(map[string]struct{}, len(input))
+	result := make([]string, 0, len(input))
+	for _, raw := range input {
+		kdc := strings.TrimSpace(raw)
+		if kdc == "" {
+			continue
+		}
+		key := strings.ToLower(kdc)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		result = append(result, kdc)
+	}
+	sort.Strings(result)
+	return result
 }
 
 func normalizeDomainForConf(domain string) string {
