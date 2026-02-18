@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/sshconfig"
 	"github.com/spf13/cobra"
 )
 
@@ -160,11 +162,39 @@ func main() {
 				dcrouter.SetDCRouterDebug(true)
 			}
 
+			// SSH Kerberos/GSSAPI config is only enabled once the primary domain has KRB-capable DCs.
+			var sshKerberosOnce sync.Once
+			applySSHIfKerberosReady := func(trigger string) {
+				if ldapConfig.DNSDomain == "" {
+					return
+				}
+				router := dcrouter.GetDomainRouter(ldapConfig.DNSDomain)
+				krbDCs := router.GetAllDCsWithRole(dcrouter.DCRoleKRB)
+				if len(krbDCs) == 0 {
+					return
+				}
+				sshKerberosOnce.Do(func() {
+					logger.Infof("Enabling SSH Kerberos/GSSAPI config (trigger=%s krbDCs=%d)", trigger, len(krbDCs))
+					if err := sshconfig.ConfigureKerberosGSSAPI(); err != nil {
+						logger.Warnf("SSH Kerberos/GSSAPI config skipped: %v", err)
+					}
+				})
+			}
+			if ldapConfig.DNSDomain != "" {
+				router := dcrouter.GetDomainRouter(ldapConfig.DNSDomain)
+				router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
+					_ = host
+					_ = dc
+					applySSHIfKerberosReady("KRB-role callback")
+				})
+			}
+
 			// Initialize DC discovery for the primary/joined domain
 			if ldapConfig.DNSDomain != "" {
 				if err := dcrouter.DiscoverDomain(ldapConfig.DNSDomain); err != nil {
 					logger.Warnf("Initial domain discovery failed for %s: %v", ldapConfig.DNSDomain, err)
 				} else if krbProxySvc != nil {
+					applySSHIfKerberosReady("DiscoverDomain completion")
 					if err := krb5.SyncLocalKrb5ConfForProxy(ldapConfig.DNSDomain); err != nil {
 						logger.Warnf("KRB5 proxy krb5.conf sync skipped: %v", err)
 					}
@@ -174,6 +204,7 @@ func main() {
 						}
 					}
 				} else if dnsResolverSvc != nil {
+					applySSHIfKerberosReady("DiscoverDomain completion")
 					if err := dns.SyncLocalResolvConfForResolver(ldapConfig.DNSDomain); err != nil {
 						logger.Warnf("DNS resolver resolv.conf sync skipped: %v", err)
 					}
