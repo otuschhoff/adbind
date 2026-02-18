@@ -138,9 +138,16 @@ func DiscoverKDC(dnsDomain string) (string, error) {
 // DiscoverKDCWithResolver performs KDC discovery using the provided DNS resolver.
 // KEPT IN DCROUTER: Domain-context specific KDC discovery for the target domain.
 func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
+	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
+	if dnsDomain == "" {
+		return "", fmt.Errorf("domain name required for KDC discovery")
+	}
+
+	fallbackKDC := fmt.Sprintf("%s:88", dnsDomain)
+
 	if resolver == nil {
-		// Fallback to legacy discovery
-		return DiscoverKDC(dnsDomain)
+		// Non-recursive fallback when resolver is unavailable
+		return fallbackKDC, nil
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -150,8 +157,8 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 	service := "_kerberos._tcp." + dnsDomain
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	if err != nil {
-		// Fallback to legacy discovery on error
-		return DiscoverKDC(dnsDomain)
+		// Non-recursive fallback on lookup error
+		return fallbackKDC, nil
 	}
 
 	if len(addrs) == 0 {

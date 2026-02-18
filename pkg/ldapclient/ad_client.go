@@ -220,6 +220,7 @@ type ADClient struct {
 	kerberosKDCOverride       string
 	kerberosKrbtgtKDCOverride string
 	debugKrb5                 bool
+	debugKrb5Cache            bool
 	debugGSSAPI               bool
 	debugGSSAPISPNCandidates  bool
 	debugLDAP                 bool
@@ -265,6 +266,7 @@ type Config struct {
 	KerberosKrbtgtKDCOverride string
 	// Debug flags
 	DebugKrb5                bool // Enable detailed Kerberos dialog and packet logging
+	DebugKrb5Cache           bool // Enable Kerberos cache hit/miss logging
 	DebugGSSAPI              bool // Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)
 	DebugGSSAPISPNCandidates bool // Log GSSAPI SPN candidates
 	DebugLDAP                bool // Enable LDAP request/response packet logging
@@ -396,6 +398,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		kerberosKDCOverride:       config.KerberosKDCOverride,
 		kerberosKrbtgtKDCOverride: config.KerberosKrbtgtKDCOverride,
 		debugKrb5:                 config.DebugKrb5,
+		debugKrb5Cache:            config.DebugKrb5Cache,
 		debugGSSAPI:               config.DebugGSSAPI,
 		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
 		debugLDAP:                 config.DebugLDAP,
@@ -996,6 +999,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 		DNSDomain:                cfg.DNSDomain,
 		Domain:                   cfg.Domain,
 		DebugKrb5:                cfg.DebugKrb5,
+		DebugKrb5Cache:           cfg.DebugKrb5Cache,
 		DebugGSSAPI:              cfg.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: cfg.DebugGSSAPISPNCandidates,
 	}
@@ -1003,6 +1007,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	krb5Service := krb5.DefaultService()
 	krb5Service.Configure(krb5.ServiceOptions{
 		DebugKrb5:                cfg.DebugKrb5,
+		DebugKrb5Cache:           cfg.DebugKrb5Cache,
 		DebugGSSAPI:              cfg.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: cfg.DebugGSSAPISPNCandidates,
 	})
@@ -1090,7 +1095,7 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
 			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
-		if fromTicketCache && cfg.DebugKrb5 {
+		if fromTicketCache && (cfg.DebugKrb5 || cfg.DebugKrb5Cache) {
 			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
 		}
 
@@ -1121,6 +1126,7 @@ func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
 	service := krb5.DefaultService()
 	service.Configure(krb5.ServiceOptions{
 		DebugKrb5:                config.DebugKrb5,
+		DebugKrb5Cache:           config.DebugKrb5Cache,
 		DebugGSSAPI:              config.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 	})
@@ -1167,6 +1173,7 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		ServiceSPN:               config.KerberosServiceSPN,
 		DNSDomain:                config.DNSDomain,
 		DebugKrb5:                config.DebugKrb5,
+		DebugKrb5Cache:           config.DebugKrb5Cache,
 		DebugGSSAPI:              config.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 	}

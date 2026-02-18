@@ -35,6 +35,7 @@ func main() {
 		debugDNSLookups bool
 		debugDNSMgr     bool
 		debugDCRouter   bool
+		debugKrb5Cache  bool
 		gssapiSPN       string
 	)
 
@@ -46,7 +47,7 @@ func main() {
 		Version:       version,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Initialize logger with debug flag
-			debugEnabled := debugKrb5 || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
+			debugEnabled := debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
 			if err := logging.Init(debugEnabled); err != nil {
 				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
 			}
@@ -93,6 +94,7 @@ func main() {
 				NegativeDNSCacheTTL:      time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 				DNSFallbackWait:          time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
 				DebugKrb5:                debugKrb5,
+				DebugKrb5Cache:           debugKrb5Cache,
 				DebugGSSAPI:              debugGSSAPI,
 				DebugGSSAPISPNCandidates: debugGSSAPISPN,
 				DebugLDAP:                debugLDAP,
@@ -136,6 +138,9 @@ func main() {
 
 			if debugDNSCache {
 				logger.Info("DNS cache debugging enabled")
+			}
+			if debugKrb5Cache {
+				logger.Info("Kerberos cache debugging enabled")
 			}
 
 			if cfg.Kerberos != nil {
@@ -229,6 +234,7 @@ func main() {
 
 	rootCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
 	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
+	rootCmd.Flags().BoolVar(&debugKrb5Cache, "debug-krb5-cache", false, "Enable Kerberos cache hit/miss logging (client/TGT/TGS)")
 	rootCmd.Flags().BoolVar(&debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")
 	rootCmd.Flags().BoolVar(&debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")
 	rootCmd.Flags().BoolVar(&debugLDAP, "debug-ldap", false, "Enable LDAP request/response packet logging")
