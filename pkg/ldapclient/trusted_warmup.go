@@ -151,7 +151,7 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*client.Clie
 	}
 
 	if c.debugKrb5 {
-		expiry, _ := GetKrbTicketExpiry(krbClient, crossRealmSPN)
+		expiry, _ := krb5Service.GetExpiry(crossRealmSPN)
 		logging.Infof("[KRB5] Warmed cross-realm TGT %s (expires: %s)", crossRealmSPN, FormatKrbExpiry(expiry))
 	}
 	return krbClient, krb5Service, targetRealm, nil
@@ -179,7 +179,7 @@ func (c *ADClient) prefetchTrustedDomainLDAPTickets(targetDomain string, ldapDCs
 			continue
 		}
 		if c.debugKrb5 {
-			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
+			expiry, _ := krb5Service.GetExpiry(ticketSPN)
 			logging.Infof("[TRUST-WARMUP] Prefetched TGS for %s (expires: %s)", ticketSPN, FormatKrbExpiry(expiry))
 		}
 	}
