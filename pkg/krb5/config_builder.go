@@ -77,9 +77,6 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	// Enable host canonicalization for service ticket acquisition
 	if !cfg.LibDefaults.Canonicalize {
 		cfg.LibDefaults.Canonicalize = true
-		if cb.debug {
-			logging.Info("[KRB5-CONFIG] Enabled canonicalization")
-		}
 	}
 
 	// Set renewal lifetime based on ticket lifetime
@@ -89,9 +86,6 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 		} else {
 			// Default to 24 hours if not specified
 			cfg.LibDefaults.RenewLifetime = 24 * time.Hour
-		}
-		if cb.debug {
-			logging.Infof("[KRB5-CONFIG] Set renewal lifetime to %v", cfg.LibDefaults.RenewLifetime)
 		}
 	}
 

@@ -2,6 +2,7 @@ package dcrouter
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/netip"
 	"sort"
@@ -192,7 +193,11 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	r.mu.Unlock()
 
 	if r.debug {
-		logging.Debugf("[DCROUTER] Marked DC %s with role: %s (all roles: %s)", host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
+		if roleChanged {
+			logging.Debugf("[DCROUTER] Marked DC %s with role: %s (all roles: %s)", host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
+		} else {
+			logging.Debugf("[DCROUTER] DC %s already has role: %s (all roles: %s)", host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
+		}
 	}
 
 	// Fire callbacks for roles that were newly added
@@ -456,60 +461,71 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		return
 	}
 
-	if r.debug {
-		logging.Debugf("[DCROUTER] Starting DNS capability test for %s (IPs: %v)", dc.FQDN, dc.IPs)
-	}
-
-	// Use first available IP for testing
-	dcIP := dc.IPs[0]
-
-	// Create a direct resolver to the DC's IP
-	directResolver := &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-			d := net.Dialer{Timeout: 2 * time.Second}
-			return d.DialContext(ctx, network, net.JoinHostPort(dcIP.String(), "53"))
-		},
-	}
-
-	// Query the DC's FQDN via the direct resolver
-	directCtx, directCancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer directCancel()
-	directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
-	if err != nil {
+	key := fmt.Sprintf("rolecheck|dns|%s", strings.ToLower(host))
+	result, _, shared := roleCheckSingleflight.Do(key, func() (interface{}, error) {
 		if r.debug {
-			logging.Debugf("[DCROUTER] DNS capability test failed for %s (direct query to %s): %v", dc.FQDN, dcIP.String(), err)
+			logging.Debugf("[DCROUTER] Starting DNS capability test for %s (IPs: %v)", dc.FQDN, dc.IPs)
 		}
-		return
-	}
 
-	// Query the same FQDN via the DNS service singleton
-	singletonResolver := dns.GetResolver()
-	singletonCtx, singletonCancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer singletonCancel()
-	singletonAddrs, err := singletonResolver.LookupHost(singletonCtx, dc.FQDN)
-	if err != nil {
-		if r.debug {
-			logging.Debugf("[DCROUTER] DNS capability test failed for %s (singleton query): %v", dc.FQDN, err)
+		// Use first available IP for testing
+		dcIP := dc.IPs[0]
+
+		// Create a direct resolver to the DC's IP
+		directResolver := &net.Resolver{
+			PreferGo: true,
+			Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+				d := net.Dialer{Timeout: 2 * time.Second}
+				return d.DialContext(ctx, network, net.JoinHostPort(dcIP.String(), "53"))
+			},
 		}
-		return
-	}
 
-	// Compare results - if they have at least one address in common, DC is likely DNS-capable
-	for _, daddr := range directAddrs {
-		for _, saddr := range singletonAddrs {
-			if daddr == saddr {
-				// Mark this DC as DNS-capable
-				r.markDCRole(host, DCRoleDNS)
-				logging.Infof("[DCROUTER] DNS capability test passed for %s - marked as DNS-capable", dc.FQDN)
-				return
+		// Query the DC's FQDN via the direct resolver
+		directCtx, directCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer directCancel()
+		directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
+		if err != nil {
+			if r.debug {
+				logging.Debugf("[DCROUTER] DNS capability test failed for %s (direct query to %s): %v", dc.FQDN, dcIP.String(), err)
+			}
+			return false, nil
+		}
+
+		// Query the same FQDN via the DNS service singleton
+		singletonResolver := dns.GetResolver()
+		singletonCtx, singletonCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer singletonCancel()
+		singletonAddrs, err := singletonResolver.LookupHost(singletonCtx, dc.FQDN)
+		if err != nil {
+			if r.debug {
+				logging.Debugf("[DCROUTER] DNS capability test failed for %s (singleton query): %v", dc.FQDN, err)
+			}
+			return false, nil
+		}
+
+		// Compare results - if they have at least one address in common, DC is likely DNS-capable
+		for _, daddr := range directAddrs {
+			for _, saddr := range singletonAddrs {
+				if daddr == saddr {
+					return true, nil
+				}
 			}
 		}
-	}
 
-	if r.debug {
-		logging.Debugf("[DCROUTER] DNS capability test inconclusive for %s - direct results %v != singleton results %v",
-			dc.FQDN, directAddrs, singletonAddrs)
+		if r.debug {
+			logging.Debugf("[DCROUTER] DNS capability test inconclusive for %s - direct results %v != singleton results %v",
+				dc.FQDN, directAddrs, singletonAddrs)
+		}
+
+		return false, nil
+	})
+
+	dnsCapable, _ := result.(bool)
+	if r.debug && shared {
+		logging.Debugf("[DCROUTER] Reused in-flight DNS role check for %s", host)
+	}
+	if dnsCapable {
+		r.markDCRole(host, DCRoleDNS)
+		logging.Infof("[DCROUTER] DNS capability test passed for %s - marked as DNS-capable", dc.FQDN)
 	}
 }
 
