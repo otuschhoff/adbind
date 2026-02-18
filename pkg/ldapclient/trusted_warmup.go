@@ -101,7 +101,6 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*krb5.Servic
 	}
 
 	krb5Service := krb5.DefaultService()
-	krb5Service.SetClientConfig(krb5Cfg)
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
