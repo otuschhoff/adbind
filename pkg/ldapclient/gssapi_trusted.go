@@ -72,7 +72,8 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	}
 
 	cacheKey := krb5Service.CacheKey(c.kerberosPrincipal, c.kerberosKeytab)
-	if err := krb5Service.EnsureLogin(krbClient, cacheKey, c.kerberosPrincipal, principalRealm, kdcJoined, fromCache); err != nil {
+	krbClient, err = krb5Service.EnsureLogin(krbClient, cacheKey, c.kerberosPrincipal, principalRealm, kdcJoined, fromCache)
+	if err != nil {
 		return err
 	}
 	krb5Service.EnsureRealmKDC(krbClient, targetRealm, kdcTarget, false)

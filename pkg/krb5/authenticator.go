@@ -43,38 +43,21 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 
 	// Parse principal name (e.g., "user@REALM" -> "user", "REALM")
 	realm := strings.ToUpper(cfg.DNSDomain)
-	username := cfg.Principal
 	principalRealm := ""
 
 	if idx := strings.Index(cfg.Principal, "@"); idx != -1 {
-		username = cfg.Principal[:idx]
 		principalRealm = cfg.Principal[idx+1:]
 	}
 	if principalRealm == "" {
 		principalRealm = realm
 	}
 
-	// Load keytab
-	kt, err := a.loadKeytab(cfg.Keytab)
-	if err != nil {
-		return fmt.Errorf("failed to load keytab: %v", err)
-	}
-
-	// Get or create cached Kerberos client
 	cacheKey := a.config.MakeCacheKey(cfg.Principal, cfg.Keytab)
-	krbClient, fromCache, err := a.cache.GetOrCreate(cacheKey, func() (*client.Client, error) {
-		krb5conf := a.config.NewConfig()
-		krb5conf.LibDefaults.DNSLookupKDC = false
-		krb5conf.LibDefaults.DefaultRealm = realm
-		a.config.EnsureRealm(krb5conf, principalRealm, kdcAddr)
-		a.config.EnsureTGSOptions(krb5conf)
-		if a.debugKrb5 {
-			logging.Info("[KRB5] Debug logging enabled")
-		}
-		return client.NewWithKeytab(username, principalRealm, kt, krb5conf,
-			client.DisablePAFXFAST(true),
-		), nil
-	})
+	svc := a.serviceForAuth()
+
+	// Get or create cached Kerberos client through Service so KDC candidate templates
+	// are available for parallel AS/TGS racing.
+	krbClient, fromCache, err := svc.GetOrCreateClient(cfg, kdcAddr, true)
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
@@ -84,8 +67,8 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	}
 
 	// Perform login to get TGT
-	svc := a.serviceForAuth()
-	if err := svc.EnsureLogin(krbClient, cacheKey, cfg.Principal, principalRealm, kdcAddr, fromCache); err != nil {
+	krbClient, err = svc.EnsureLogin(krbClient, cacheKey, cfg.Principal, principalRealm, kdcAddr, fromCache)
+	if err != nil {
 		return err
 	}
 
