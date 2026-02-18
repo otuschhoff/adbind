@@ -34,6 +34,7 @@ type Handler struct {
 	trustDomainScanMu   sync.Mutex                     // Serializes trust domain scans
 	trustDomainScanCond *sync.Cond                     // Coordinates concurrent trust domain scans
 	trustDomainScanning bool                           // Indicates a scan is in progress
+	trustedWarmups      sync.Map                       // Tracks trusted-domain warmups already started
 	backgroundOnce      sync.Once                      // Ensures background scanners start once
 	dcCacheMu           sync.RWMutex                   // Protects dcCache
 	dcCache             map[string][]dcInfo            // Cached DCs keyed by DNS domain
