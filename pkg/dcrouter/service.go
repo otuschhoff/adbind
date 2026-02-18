@@ -1,6 +1,7 @@
 package dcrouter
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -15,7 +16,42 @@ var (
 	routerMu     sync.RWMutex
 	routers      = make(map[string]*Router)
 	debugEnabled bool
+	primaryDomain string
 )
+
+func normalizeDomain(d string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(d)), ".")
+}
+
+func domainLogPrefix(domain string) string {
+	normalized := normalizeDomain(domain)
+	if normalized == "" {
+		return "[DCROUTER]"
+	}
+
+	routerMu.RLock()
+	primary := primaryDomain
+	routerMu.RUnlock()
+
+	if primary == "" || normalized == primary {
+		return "[DCROUTER]"
+	}
+	return fmt.Sprintf("[DCROUTER:%s]", normalized)
+}
+
+// SetPrimaryDomain configures the primary AD DNS domain used for log-prefix differentiation.
+// Routers for non-primary domains (trusted domains) use [DCROUTER:<domain>] log prefix.
+func SetPrimaryDomain(dnsDomain string) {
+	normalized := normalizeDomain(dnsDomain)
+	if normalized == "" {
+		return
+	}
+	routerMu.Lock()
+	defer routerMu.Unlock()
+	if primaryDomain == "" {
+		primaryDomain = normalized
+	}
+}
 
 func init() {
 	dns.SetDCRouterDNSProvider(dnsProvider{})
@@ -71,13 +107,14 @@ func GetDomainRouter(dnsDomain string) *Router {
 		}
 		return router
 	}
-	key := strings.ToLower(dnsDomain)
+	key := normalizeDomain(dnsDomain)
 	routerMu.Lock()
 	defer routerMu.Unlock()
 	if router, ok := routers[key]; ok {
 		return router
 	}
 	router := NewRouter()
+	router.domain = key
 	if debugEnabled {
 		router.SetDebug(true)
 	}

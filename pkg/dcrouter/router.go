@@ -89,6 +89,7 @@ type Router struct {
 	mu            sync.RWMutex
 	entries       map[string]*dcEntry
 	order         []string
+	domain        string
 	localSiteName string
 	debug         bool
 
@@ -101,6 +102,10 @@ type Router struct {
 	onDcRoleRemoveKRB  OnDcRoleRemoveKRB
 	onDcRoleAddDNS     OnDcRoleAddDNS
 	onDcRoleRemoveDNS  OnDcRoleRemoveDNS
+}
+
+func (r *Router) logPrefix() string {
+	return domainLogPrefix(r.domain)
 }
 
 // NewRouter creates a new DC router.
@@ -116,7 +121,7 @@ func (r *Router) SetDebug(enabled bool) {
 	defer r.mu.Unlock()
 	r.debug = enabled
 	if enabled {
-		logging.Infof("[DCROUTER] Debug logging enabled for router")
+		logging.Infof("%s Debug logging enabled for router", r.logPrefix())
 	}
 }
 
@@ -176,7 +181,7 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	entry := r._ensureEntry(host)
 	isNewDC := len(entry.dc.IPs) == 0 && !entry.localSite
 	if isNewDC && r.debug {
-		logging.Debugf("[DCROUTER] Added new DC (role marking): %s (role: %s)", host, formatRoleSet(role))
+		logging.Debugf("%s Added new DC (role marking): %s (role: %s)", r.logPrefix(), host, formatRoleSet(role))
 	}
 
 	// Detect which role(s) were newly added
@@ -195,11 +200,11 @@ func (r *Router) markDCRole(host string, role DCRole) {
 
 	if r.debug {
 		if roleChanged {
-			logging.Debugf("[DCROUTER] Marked DC %s with role: %s (all roles: %s)", host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
+			logging.Debugf("%s Marked DC %s with role: %s (all roles: %s)", r.logPrefix(), host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
 		} else {
-			logging.Debugf("[DCROUTER] DC %s already has role: %s (all roles: %s)", host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
+			logging.Debugf("%s DC %s already has role: %s (all roles: %s)", r.logPrefix(), host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
 			if (role & DCRoleKRB) != 0 {
-				logging.Debugf("[DCROUTER] Backtrace for duplicate KRB role mark on %s:\n%s", host, strings.TrimSpace(string(debug.Stack())))
+				logging.Debugf("%s Backtrace for duplicate KRB role mark on %s:\n%s", r.logPrefix(), host, strings.TrimSpace(string(debug.Stack())))
 			}
 		}
 	}
@@ -237,7 +242,7 @@ func (r *Router) SetLocalSite(site string) {
 	oldSite := r.localSiteName
 	r.localSiteName = strings.ToLower(site)
 	if r.debug {
-		logging.Infof("[DCROUTER] Local site changed: %s -> %s", oldSite, r.localSiteName)
+		logging.Infof("%s Local site changed: %s -> %s", r.logPrefix(), oldSite, r.localSiteName)
 	}
 }
 
@@ -282,9 +287,9 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	r.mu.Unlock()
 
 	if r.debug {
-		logging.Infof("[DCROUTER] UpdateDomainSRV: configured %d DCs: %v", len(unique), unique)
+		logging.Infof("%s UpdateDomainSRV: configured %d DCs: %v", r.logPrefix(), len(unique), unique)
 		if len(oldOrder) > 0 && len(oldOrder) != len(unique) {
-			logging.Infof("[DCROUTER] DC set changed: was %d DCs, now %d DCs", len(oldOrder), len(unique))
+			logging.Infof("%s DC set changed: was %d DCs, now %d DCs", r.logPrefix(), len(oldOrder), len(unique))
 		}
 	}
 }
@@ -369,17 +374,17 @@ func (r *Router) GetLocalSiteDcWithRole(role DCRole) (DC, bool) {
 		// If role filter is set, check if DC has the role
 		if role != 0 && !dc.HasRole(role) {
 			if r.debug {
-				logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole: DC %s lacks required role %s (has %s)", dc.FQDN, formatRoleSet(role), formatRoleSet(dc.Roles))
+				logging.Debugf("%s GetLocalSiteDcWithRole: DC %s lacks required role %s (has %s)", r.logPrefix(), dc.FQDN, formatRoleSet(role), formatRoleSet(dc.Roles))
 			}
 			continue
 		}
 		if r.debug {
-			logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole(%s): selected %s (%v)", formatRoleSet(role), dc.FQDN, dc.IPs)
+			logging.Debugf("%s GetLocalSiteDcWithRole(%s): selected %s (%v)", r.logPrefix(), formatRoleSet(role), dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
 	if r.debug {
-		logging.Debugf("[DCROUTER] GetLocalSiteDcWithRole(%s): no local-site DCs available", formatRoleSet(role))
+		logging.Debugf("%s GetLocalSiteDcWithRole(%s): no local-site DCs available", r.logPrefix(), formatRoleSet(role))
 	}
 	return DC{}, false
 }
@@ -422,12 +427,12 @@ func (r *Router) GetDCWithRole(role DCRole) (DC, bool) {
 	if len(dcs) > 0 {
 		dc := dcs[0]
 		if r.debug {
-			logging.Debugf("[DCROUTER] GetDCWithRole(%s): selected fallback (non-local-site) %s (%v)", formatRoleSet(role), dc.FQDN, dc.IPs)
+			logging.Debugf("%s GetDCWithRole(%s): selected fallback (non-local-site) %s (%v)", r.logPrefix(), formatRoleSet(role), dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
 	if r.debug {
-		logging.Debugf("[DCROUTER] GetDCWithRole(%s): no DCs available", formatRoleSet(role))
+		logging.Debugf("%s GetDCWithRole(%s): no DCs available", r.logPrefix(), formatRoleSet(role))
 	}
 	return DC{}, false
 }
@@ -448,7 +453,7 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 	return r.collect(func(entry *dcEntry) bool {
 		if !entry.dc.HasRole(role) {
 			if r.debug {
-				logging.Debugf("[DCROUTER] GetAllDCsWithRole: filtering out DC %s (lacks role %s, has %s)", entry.dc.FQDN, formatRoleSet(role), formatRoleSet(entry.dc.Roles))
+				logging.Debugf("%s GetAllDCsWithRole: filtering out DC %s (lacks role %s, has %s)", r.logPrefix(), entry.dc.FQDN, formatRoleSet(role), formatRoleSet(entry.dc.Roles))
 			}
 			return false
 		}
@@ -468,7 +473,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 	key := fmt.Sprintf("rolecheck|dns|%s", strings.ToLower(host))
 	result, _, shared := roleCheckSingleflight.Do(key, func() (interface{}, error) {
 		if r.debug {
-			logging.Debugf("[DCROUTER] Starting DNS capability test for %s (IPs: %v)", dc.FQDN, dc.IPs)
+			logging.Debugf("%s Starting DNS capability test for %s (IPs: %v)", r.logPrefix(), dc.FQDN, dc.IPs)
 		}
 
 		// Use first available IP for testing
@@ -489,7 +494,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
 		if err != nil {
 			if r.debug {
-				logging.Debugf("[DCROUTER] DNS capability test failed for %s (direct query to %s): %v", dc.FQDN, dcIP.String(), err)
+				logging.Debugf("%s DNS capability test failed for %s (direct query to %s): %v", r.logPrefix(), dc.FQDN, dcIP.String(), err)
 			}
 			return false, nil
 		}
@@ -501,7 +506,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		singletonAddrs, err := singletonResolver.LookupHost(singletonCtx, dc.FQDN)
 		if err != nil {
 			if r.debug {
-				logging.Debugf("[DCROUTER] DNS capability test failed for %s (singleton query): %v", dc.FQDN, err)
+				logging.Debugf("%s DNS capability test failed for %s (singleton query): %v", r.logPrefix(), dc.FQDN, err)
 			}
 			return false, nil
 		}
@@ -516,8 +521,8 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		}
 
 		if r.debug {
-			logging.Debugf("[DCROUTER] DNS capability test inconclusive for %s - direct results %v != singleton results %v",
-				dc.FQDN, directAddrs, singletonAddrs)
+			logging.Debugf("%s DNS capability test inconclusive for %s - direct results %v != singleton results %v",
+				r.logPrefix(), dc.FQDN, directAddrs, singletonAddrs)
 		}
 
 		return false, nil
@@ -525,11 +530,11 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 
 	dnsCapable, _ := result.(bool)
 	if r.debug && shared {
-		logging.Debugf("[DCROUTER] Reused in-flight DNS role check for %s", host)
+		logging.Debugf("%s Reused in-flight DNS role check for %s", r.logPrefix(), host)
 	}
 	if dnsCapable {
 		r.markDCRole(host, DCRoleDNS)
-		logging.Infof("[DCROUTER] DNS capability test passed for %s - marked as DNS-capable", dc.FQDN)
+		logging.Infof("%s DNS capability test passed for %s - marked as DNS-capable", r.logPrefix(), dc.FQDN)
 	}
 }
 
@@ -575,7 +580,7 @@ func (r *Router) _addDC(host string, ips []string, localSite bool, eventType str
 	}
 
 	if isNewDC && r.debug {
-		logging.Debugf("[DCROUTER] Added new DC (%s): %s (IPs: %v)", eventType, host, entry.dc.IPs)
+		logging.Debugf("%s Added new DC (%s): %s (IPs: %v)", r.logPrefix(), eventType, host, entry.dc.IPs)
 	}
 
 	return isNewDC

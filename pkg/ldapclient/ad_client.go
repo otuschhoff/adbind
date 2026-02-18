@@ -307,6 +307,9 @@ type SiteSubnet = sitedetect.SiteSubnet
 func NewADClient(config Config) (*ADClient, error) {
 	// Get singleton DNS resolver (must be initialized in main)
 	dnsResolver := dns.GetResolver()
+	if config.DNSDomain != "" {
+		dcrouter.SetPrimaryDomain(config.DNSDomain)
+	}
 
 	server := config.Server
 	pageSize := config.PageSize
