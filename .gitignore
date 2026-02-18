@@ -60,3 +60,4 @@ cmd/krbdiag/
 test-config.yaml
 pass
 
+*.pprof

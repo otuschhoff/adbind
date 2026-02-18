@@ -587,8 +587,12 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 		logging.Debugf("[TRUSTED-LDAP] DiscoverDomain(%s) while waiting for LDAP DC failed: %v", domain, err)
 	}
 
-	dc := <-ready
-	return dc, nil
+	select {
+	case dc := <-ready:
+		return dc, nil
+	case <-time.After(30 * time.Second):
+		return dcrouter.DC{}, fmt.Errorf("timed out waiting for LDAP-enabled DC in trusted domain %s", domain)
+	}
 }
 
 func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*ldap.Conn, string, error) {
