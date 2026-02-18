@@ -64,20 +64,7 @@ func bindGSSAPIWithSPNCandidates(conn *ldap.Conn, krb5Service *krb5.Service, spn
 
 func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain string) error {
 	targetRealm := strings.ToUpper(targetDomain)
-
-	krb5Cfg := krb5.Config{
-		Keytab:                   c.kerberosKeytab,
-		Principal:                c.kerberosPrincipal,
-		ServiceSPN:               c.kerberosServiceSPN,
-		DNSDomain:                c.dnsDomain,
-		Domain:                   c.domain,
-		DebugKrb5:                c.debugKrb5,
-		DebugKrb5Cache:           c.debugKrb5Cache,
-		DebugGSSAPI:              c.debugGSSAPI,
-		DebugGSSAPISPNCandidates: c.debugGSSAPISPNCandidates,
-	}
-
-	krb5Service := krb5.PrepareDefaultService(krb5Cfg)
+	krb5Service := krb5.DefaultService()
 
 	resolvedRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
 	if err != nil {

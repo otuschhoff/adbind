@@ -39,6 +39,20 @@ func FormatKrbExpiry(expiry time.Time) string {
 	return expiry.UTC().Format(time.RFC3339)
 }
 
+func toKrb5Config(config Config) krb5.Config {
+	return krb5.Config{
+		Keytab:                   config.KerberosKeytab,
+		Principal:                config.KerberosPrincipal,
+		ServiceSPN:               config.KerberosServiceSPN,
+		DNSDomain:                config.DNSDomain,
+		Domain:                   config.Domain,
+		DebugKrb5:                config.DebugKrb5,
+		DebugKrb5Cache:           config.DebugKrb5Cache,
+		DebugGSSAPI:              config.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
+	}
+}
+
 // ADClient represents a connected LDAP client for Active Directory operations.
 type ADClient struct {
 	conn       *ldap.Conn
@@ -198,6 +212,10 @@ func NewADClient(config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("failed to establish STARTTLS on LDAP connection: %v", err)
 		}
 		logging.Infof("Upgraded LDAP connection with STARTTLS: %s", server)
+	}
+
+	if config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
+		krb5.PrepareDefaultService(toKrb5Config(config))
 	}
 
 	// Authenticate: always use GSSAPI unless explicit anonymous root-context override is enabled.
@@ -816,17 +834,7 @@ func formatTrustType(trustType int, forest bool, localDomain string) string {
 // initializeKerberosAuthenticator creates a new Kerberos authenticator using the refactored pkg/krb5 package.
 // This replaces the legacy bindGSSAPI function with a proper interface-based authenticator.
 func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
-	service := krb5.PrepareDefaultService(krb5.Config{
-		Keytab:                   config.KerberosKeytab,
-		Principal:                config.KerberosPrincipal,
-		ServiceSPN:               config.KerberosServiceSPN,
-		DNSDomain:                config.DNSDomain,
-		Domain:                   config.Domain,
-		DebugKrb5:                config.DebugKrb5,
-		DebugKrb5Cache:           config.DebugKrb5Cache,
-		DebugGSSAPI:              config.DebugGSSAPI,
-		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
-	})
+	service := krb5.DefaultService()
 
 	return service.NewAuthenticator()
 }
@@ -841,17 +849,7 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 	}
 
 	realm := strings.ToUpper(config.DNSDomain)
-	krbCfg := krb5.Config{
-		Keytab:                   config.KerberosKeytab,
-		Principal:                config.KerberosPrincipal,
-		ServiceSPN:               config.KerberosServiceSPN,
-		DNSDomain:                config.DNSDomain,
-		Domain:                   config.Domain,
-		DebugKrb5:                config.DebugKrb5,
-		DebugKrb5Cache:           config.DebugKrb5Cache,
-		DebugGSSAPI:              config.DebugGSSAPI,
-		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
-	}
+	krbCfg := toKrb5Config(config)
 
 	krb5Service := krb5.PrepareDefaultService(krbCfg)
 	if authenticator != nil {
