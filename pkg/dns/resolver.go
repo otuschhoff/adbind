@@ -430,25 +430,26 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 	for _, server := range servers {
 		go func(s string) {
 			queryStart := time.Now()
+			endpoint := normalizeDNSServerEndpoint(s, "53")
 			if r.debug {
-				logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (START)", service, s)
+				logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (START)", service, endpoint)
 			}
 			resolver := &net.Resolver{
 				PreferGo: true,
 				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 					d := net.Dialer{Timeout: 2 * time.Second}
-					return d.DialContext(ctx, "udp", s+":53")
+					return d.DialContext(ctx, "udp", endpoint)
 				},
 			}
 			cname, records, err := resolver.LookupSRV(ctx, "", "", service)
 			duration := time.Since(queryStart)
 			if err != nil {
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (ERROR in %v): %v", service, s, duration, err)
+					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (ERROR in %v): %v", service, endpoint, duration, err)
 				}
 			} else {
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s:53 (OK in %v): %d records", service, s, duration, len(records))
+					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (OK in %v): %d records", service, endpoint, duration, len(records))
 				}
 			}
 			resultCh <- srvResult{
@@ -471,7 +472,7 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 			if result.err == nil && result.records != nil {
 				totalDuration := time.Since(startTime)
 				if r.debug {
-					logging.Infof("[DNS-LOOKUP] SRV query %s: WINNER %s:53 (%v response, %v total)", service, result.server, result.duration, totalDuration)
+					logging.Infof("[DNS-LOOKUP] SRV query %s: WINNER %s (%v response, %v total)", service, normalizeDNSServerEndpoint(result.server, "53"), result.duration, totalDuration)
 				}
 				return result.cname, result.records, nil
 			}
@@ -530,25 +531,26 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 	for _, server := range servers {
 		go func(s string) {
 			queryStart := time.Now()
+			endpoint := normalizeDNSServerEndpoint(s, "53")
 			if r.debug {
-				logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s:53 (START)", hostname, s)
+				logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (START)", hostname, endpoint)
 			}
 			resolver := &net.Resolver{
 				PreferGo: true,
 				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 					d := net.Dialer{Timeout: 2 * time.Second}
-					return d.DialContext(ctx, "udp", s+":53")
+					return d.DialContext(ctx, "udp", endpoint)
 				},
 			}
 			addresses, err := resolver.LookupHost(ctx, hostname)
 			duration := time.Since(queryStart)
 			if err != nil {
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s:53 (ERROR in %v): %v", hostname, s, duration, err)
+					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (ERROR in %v): %v", hostname, endpoint, duration, err)
 				}
 			} else {
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s:53 (OK in %v): %v", hostname, s, duration, addresses)
+					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (OK in %v): %v", hostname, endpoint, duration, addresses)
 				}
 			}
 			resultCh <- hostResult{
@@ -570,7 +572,7 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 			if result.err == nil && result.addresses != nil {
 				totalDuration := time.Since(startTime)
 				if r.debug {
-					logging.Infof("[DNS-LOOKUP] A/AAAA query %s: WINNER %s:53 (%v response, %v total)", hostname, result.server, result.duration, totalDuration)
+					logging.Infof("[DNS-LOOKUP] A/AAAA query %s: WINNER %s (%v response, %v total)", hostname, normalizeDNSServerEndpoint(result.server, "53"), result.duration, totalDuration)
 				}
 				return result.addresses, nil
 			}
@@ -629,25 +631,26 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 	for _, server := range servers {
 		go func(s string) {
 			queryStart := time.Now()
+			endpoint := normalizeDNSServerEndpoint(s, "53")
 			if r.debug {
-				logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s:53 (START)", ipAddr, s)
+				logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (START)", ipAddr, endpoint)
 			}
 			resolver := &net.Resolver{
 				PreferGo: true,
 				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 					d := net.Dialer{Timeout: 2 * time.Second}
-					return d.DialContext(ctx, "udp", s+":53")
+					return d.DialContext(ctx, "udp", endpoint)
 				},
 			}
 			names, err := resolver.LookupAddr(ctx, ipAddr)
 			duration := time.Since(queryStart)
 			if err != nil {
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s:53 (ERROR in %v): %v", ipAddr, s, duration, err)
+					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (ERROR in %v): %v", ipAddr, endpoint, duration, err)
 				}
 			} else {
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s:53 (OK in %v): %v", ipAddr, s, duration, names)
+					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (OK in %v): %v", ipAddr, endpoint, duration, names)
 				}
 			}
 			resultCh <- addrResult{
@@ -669,7 +672,7 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 			if result.err == nil && result.names != nil {
 				totalDuration := time.Since(startTime)
 				if r.debug {
-					logging.Infof("[DNS-LOOKUP] PTR query %s: WINNER %s:53 (%v response, %v total)", ipAddr, result.server, result.duration, totalDuration)
+					logging.Infof("[DNS-LOOKUP] PTR query %s: WINNER %s (%v response, %v total)", ipAddr, normalizeDNSServerEndpoint(result.server, "53"), result.duration, totalDuration)
 				}
 				return result.names, nil
 			}
@@ -742,7 +745,7 @@ func SetFallbackWait(wait time.Duration) {
 
 // resolverForServer creates a DNS resolver for a specific nameserver.
 func resolverForServer(server string) *net.Resolver {
-	addr := net.JoinHostPort(server, "53")
+	addr := normalizeDNSServerEndpoint(server, "53")
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
@@ -750,6 +753,27 @@ func resolverForServer(server string) *net.Resolver {
 			return dialer.DialContext(ctx, network, addr)
 		},
 	}
+}
+
+func normalizeDNSServerEndpoint(server, defaultPort string) string {
+	trimmed := strings.TrimSpace(server)
+	if trimmed == "" {
+		return net.JoinHostPort("", defaultPort)
+	}
+
+	if host, port, err := net.SplitHostPort(trimmed); err == nil {
+		if port == "" {
+			port = defaultPort
+		}
+		return net.JoinHostPort(strings.Trim(host, "[]"), port)
+	}
+
+	bare := strings.Trim(trimmed, "[]")
+	if ip := net.ParseIP(bare); ip != nil {
+		return net.JoinHostPort(bare, defaultPort)
+	}
+
+	return net.JoinHostPort(trimmed, defaultPort)
 }
 
 // lookupSRVWithServers performs SRV lookup using the registered DNS lookup plan.

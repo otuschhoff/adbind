@@ -256,6 +256,31 @@ func TestResolver_CacheIntegration(t *testing.T) {
 	}
 }
 
+func TestNormalizeDNSServerEndpoint(t *testing.T) {
+	tests := []struct {
+		name     string
+		server   string
+		expected string
+	}{
+		{name: "ipv4 no port", server: "192.168.1.10", expected: "192.168.1.10:53"},
+		{name: "ipv4 with port", server: "192.168.1.10:1053", expected: "192.168.1.10:1053"},
+		{name: "ipv6 no port", server: "2001:db8::53", expected: "[2001:db8::53]:53"},
+		{name: "ipv6 bracket no port", server: "[2001:db8::53]", expected: "[2001:db8::53]:53"},
+		{name: "ipv6 with port", server: "[2001:db8::53]:1053", expected: "[2001:db8::53]:1053"},
+		{name: "hostname no port", server: "dns.example.com", expected: "dns.example.com:53"},
+		{name: "hostname with port", server: "dns.example.com:2053", expected: "dns.example.com:2053"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := normalizeDNSServerEndpoint(tc.server, "53")
+			if got != tc.expected {
+				t.Fatalf("normalizeDNSServerEndpoint(%q): expected %q, got %q", tc.server, tc.expected, got)
+			}
+		})
+	}
+}
+
 // TestRemoveServers tests the removeServers helper function.
 func TestRemoveServers(t *testing.T) {
 	source := []string{"dc1.example.com", "dc2.example.com", "dc3.example.com"}
