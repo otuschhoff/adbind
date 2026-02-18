@@ -1,0 +1,243 @@
+package domain
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/persist"
+)
+
+type Config struct {
+	DNSDomain string
+
+	KerberosKeytab    string
+	KerberosPrincipal string
+	UseTLS            bool
+
+	DebugLDAP bool
+
+	PollInterval time.Duration
+}
+
+type Domain struct {
+	dnsDomain string
+	baseDN    string
+
+	router *dcrouter.Router
+
+	mu        sync.RWMutex
+	dcClients map[string]*ldapclient.ADClient // fqdn(lower) -> client
+	lastUSN   map[string]uint64               // fqdn(lower) -> highestCommittedUSN
+	watchedDN map[string]struct{}             // dn(lower) -> watched
+
+	stopOnce sync.Once
+	stopCh   chan struct{}
+	wg       sync.WaitGroup
+
+	unsubLDAP func()
+
+	idx *index
+}
+
+func New(cfg Config) (*Domain, error) {
+	dnsDomain := normalizeDomain(cfg.DNSDomain)
+	if dnsDomain == "" {
+		return nil, fmt.Errorf("domain dns name is required")
+	}
+	if cfg.KerberosKeytab == "" || cfg.KerberosPrincipal == "" {
+		return nil, fmt.Errorf("kerberos keytab/principal required")
+	}
+	baseDN := domaininfo.DomainToBaseDN(dnsDomain)
+	if baseDN == "" {
+		return nil, fmt.Errorf("failed to derive base DN for %s", dnsDomain)
+	}
+
+	d := &Domain{
+		dnsDomain: dnsDomain,
+		baseDN:    baseDN,
+		router:    dcrouter.GetDomainRouter(dnsDomain),
+		dcClients: make(map[string]*ldapclient.ADClient),
+		lastUSN:   make(map[string]uint64),
+		watchedDN: make(map[string]struct{}),
+		stopCh:    make(chan struct{}),
+		idx:       newIndex(dnsDomain, persist.Global()),
+	}
+	return d, nil
+}
+
+func (d *Domain) DNSDomain() string { return d.dnsDomain }
+
+func (d *Domain) Start(ctx context.Context, cfg Config) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	interval := cfg.PollInterval
+	if interval <= 0 {
+		interval = 1 * time.Minute
+	}
+
+	// Ensure domain discovery has run at least once.
+	if err := dcrouter.DiscoverDomain(d.dnsDomain); err != nil {
+		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
+	}
+
+	// Connect to already-known LDAP DCs.
+	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
+		d.connectLDAPDC(cfg, dc)
+	}
+
+	// Subscribe to future LDAP DC discoveries.
+	d.unsubLDAP = d.router.AddOnDcRoleAddLDAP(func(host string, dc *dcrouter.DC) {
+		_ = host
+		if dc == nil {
+			return
+		}
+		d.connectLDAPDC(cfg, *dc)
+	})
+
+	// Best-effort rebuild of username/group indexes from existing persisted cache.
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		d.rebuildIndexesFromCache()
+	}()
+
+	// Start USN poller.
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		d.pollUSNLoop(interval)
+	}()
+
+	return nil
+}
+
+func (d *Domain) Close() error {
+	d.stopOnce.Do(func() {
+		close(d.stopCh)
+		if d.unsubLDAP != nil {
+			d.unsubLDAP()
+		}
+	})
+	d.wg.Wait()
+
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for fqdn, c := range d.dcClients {
+		if c != nil {
+			c.Close()
+		}
+		delete(d.dcClients, fqdn)
+	}
+	return nil
+}
+
+func (d *Domain) connectLDAPDC(cfg Config, dc dcrouter.DC) {
+	fqdn := strings.ToLower(strings.TrimSpace(dc.FQDN))
+	if fqdn == "" {
+		return
+	}
+
+	d.mu.RLock()
+	_, ok := d.dcClients[fqdn]
+	d.mu.RUnlock()
+	if ok {
+		return
+	}
+
+	server := fmt.Sprintf("ldap://%s:389", fqdn)
+	client, err := ldapclient.NewADClient(ldapclient.Config{
+		Server:            server,
+		BaseDN:            d.baseDN,
+		UseTLS:            cfg.UseTLS,
+		Domain:            "",
+		DNSDomain:         d.dnsDomain,
+		PageSize:          1000,
+		KerberosKeytab:    cfg.KerberosKeytab,
+		KerberosPrincipal: cfg.KerberosPrincipal,
+		DebugLDAP:         cfg.DebugLDAP,
+	})
+	if err != nil {
+		logging.Debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
+		return
+	}
+
+	d.mu.Lock()
+	if existing := d.dcClients[fqdn]; existing != nil {
+		client.Close()
+		d.mu.Unlock()
+		return
+	}
+	d.dcClients[fqdn] = client
+	d.mu.Unlock()
+
+	logging.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
+
+	// Initial USN snapshot.
+	if usn, err := readHighestCommittedUSN(client); err == nil {
+		d.mu.Lock()
+		d.lastUSN[fqdn] = usn
+		d.mu.Unlock()
+	}
+
+	// Proactively refresh currently watched objects against this new DC.
+	d.refreshWatchedObjectsForDC(fqdn)
+}
+
+func (d *Domain) pickClient() *ldapclient.ADClient {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	if len(d.dcClients) == 0 {
+		return nil
+	}
+	// Prefer local-site DC if present.
+	if dc, ok := d.router.GetLocalSiteDcWithRole(dcrouter.DCRoleLDAP); ok {
+		fqdn := strings.ToLower(strings.TrimSpace(dc.FQDN))
+		if fqdn != "" {
+			if c := d.dcClients[fqdn]; c != nil {
+				return c
+			}
+		}
+	}
+
+	keys := make([]string, 0, len(d.dcClients))
+	for fqdn := range d.dcClients {
+		keys = append(keys, fqdn)
+	}
+	sort.Strings(keys)
+	return d.dcClients[keys[0]]
+}
+
+func (d *Domain) watchDN(dn string) {
+	dn = strings.ToLower(strings.TrimSpace(dn))
+	if dn == "" {
+		return
+	}
+	d.mu.Lock()
+	d.watchedDN[dn] = struct{}{}
+	d.mu.Unlock()
+}
+
+func (d *Domain) rebuildIndexesFromCache() {
+	// Index rebuild is best-effort and only depends on persisted records.
+	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		if rec.DN == "" {
+			return nil
+		}
+		d.idx.MaybeIndexRecord(rec)
+		return nil
+	})
+}
+
+func normalizeDomain(domain string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+}

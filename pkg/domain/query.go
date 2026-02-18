@@ -1,0 +1,104 @@
+package domain
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+)
+
+func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return nil, fmt.Errorf("username is required")
+	}
+
+	if dn := d.idx.GetUserDNBySAM(username); dn != "" {
+		d.watchDN(dn)
+		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+		if err == nil && found {
+			if user := recordToUser(rec); user != nil && user.Username != "" {
+				return user, nil
+			}
+		}
+	}
+
+	client := d.pickClient()
+	if client == nil {
+		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	}
+
+	user, err := client.GetUserByName(username)
+	if err != nil {
+		return nil, err
+	}
+	if user != nil && user.DN != "" {
+		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
+		d.watchDN(user.DN)
+	}
+	return user, nil
+}
+
+func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, fmt.Errorf("group name is required")
+	}
+
+	if dn := d.idx.GetGroupDNBySAM(name); dn != "" {
+		d.watchDN(dn)
+		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+		if err == nil && found {
+			if grp := recordToGroup(rec); grp != nil && grp.Name != "" {
+				return grp, nil
+			}
+		}
+	}
+
+	client := d.pickClient()
+	if client == nil {
+		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	}
+
+	grp, err := client.GetGroupByName(name)
+	if err != nil {
+		return nil, err
+	}
+	if grp != nil && grp.DN != "" {
+		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
+		d.watchDN(grp.DN)
+	}
+	return grp, nil
+}
+
+func recordToUser(rec ldapcache.ObjectRecord) *ldapattr.UserInfo {
+	entry := recordToEntry(rec)
+	if entry == nil {
+		return nil
+	}
+	return ldapattr.EntryToUserInfo(entry)
+}
+
+func recordToGroup(rec ldapcache.ObjectRecord) *ldapattr.GroupInfo {
+	entry := recordToEntry(rec)
+	if entry == nil {
+		return nil
+	}
+	return ldapattr.EntryToGroupInfo(entry)
+}
+
+func recordToEntry(rec ldapcache.ObjectRecord) *ldap.Entry {
+	if strings.TrimSpace(rec.DN) == "" {
+		return nil
+	}
+	attrs := make([]*ldap.EntryAttribute, 0, len(rec.Attributes))
+	for k, v := range rec.Attributes {
+		if k == "" {
+			continue
+		}
+		attrs = append(attrs, &ldap.EntryAttribute{Name: k, Values: append([]string(nil), v...)})
+	}
+	return &ldap.Entry{DN: rec.DN, Attributes: attrs}
+}

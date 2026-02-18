@@ -24,6 +24,46 @@ type ObjectRecord struct {
 	SeenByDC     map[string]time.Time           `json:"seen_by_dc,omitempty"`
 }
 
+func keyForDN(dn string) string {
+	dn = strings.TrimSpace(dn)
+	if dn == "" {
+		return ""
+	}
+	return ldapObjectPrefix + strings.ToLower(dn)
+}
+
+// LoadObjectRecordByDN loads a cached/persisted record by DN.
+// Returns (record, found, error).
+func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
+	store := persist.Global()
+	if store == nil {
+		return ObjectRecord{}, false, nil
+	}
+	key := keyForDN(dn)
+	if key == "" {
+		return ObjectRecord{}, false, nil
+	}
+	var record ObjectRecord
+	found, err := store.GetJSON(key, &record)
+	return record, found, err
+}
+
+// IterateObjectRecords iterates over all persisted LDAP object records.
+// Expired records (if any) are skipped/cleaned up by the persistence layer.
+func IterateObjectRecords(onRecord func(record ObjectRecord) error) error {
+	store := persist.Global()
+	if store == nil {
+		return nil
+	}
+	return store.IterateJSONPrefix(ldapObjectPrefix, func() any { return &ObjectRecord{} }, func(_ string, value any) error {
+		rec, ok := value.(*ObjectRecord)
+		if !ok || rec == nil {
+			return nil
+		}
+		return onRecord(*rec)
+	})
+}
+
 func SaveEntries(dc string, entries []*ldap.Entry) {
 	for _, entry := range entries {
 		SaveEntry(dc, entry)
