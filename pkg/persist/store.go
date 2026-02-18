@@ -11,7 +11,7 @@ import (
 	"github.com/dgraph-io/badger/v4"
 )
 
-const DefaultBadgerDir = "/varlib/adbind/db"
+const DefaultBadgerDir = "/var/lib/adbind/db"
 
 type Store struct {
 	db  *badger.DB
@@ -212,4 +212,24 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 		}
 		return nil
 	})
+}
+
+func (s *Store) CountPrefix(prefix string) (int, error) {
+	if s == nil || s.db == nil {
+		return 0, nil
+	}
+	prefixBytes := []byte(prefix)
+	count := 0
+	err := s.db.View(func(txn *badger.Txn) error {
+		iterOpts := badger.DefaultIteratorOptions
+		iterOpts.PrefetchValues = false
+		it := txn.NewIterator(iterOpts)
+		defer it.Close()
+
+		for it.Seek(prefixBytes); it.ValidForPrefix(prefixBytes); it.Next() {
+			count++
+		}
+		return nil
+	})
+	return count, err
 }

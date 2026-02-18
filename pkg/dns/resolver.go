@@ -12,6 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -149,6 +150,7 @@ func loadOSDNSServersFromResolvConf() []string {
 // LookupSRV queries SRV records with fallback timing.
 // Preferred servers queried immediately, fallback servers after delay.
 func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*net.SRV, error) {
+	stats.IncDNS()
 	// Extract domain from service: _ldap._tcp.dc._msdcs.example.com -> example.com
 	domain := extractDomainFromService(service)
 
@@ -256,6 +258,7 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 
 // LookupHost queries A/AAAA records with fallback timing.
 func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, error) {
+	stats.IncDNS()
 	// Extract domain
 	domain := extractDomainFromHostname(hostname)
 
@@ -350,6 +353,7 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 
 // LookupAddr queries PTR records with fallback timing.
 func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, error) {
+	stats.IncDNS()
 	// Use singleflight to deduplicate concurrent requests
 	result, err, shared := r.addrGroup.Do(ipAddr, func() (interface{}, error) {
 		// PTR queries use the same servers as regular queries

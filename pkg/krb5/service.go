@@ -15,6 +15,7 @@ import (
 	"github.com/jcmturner/gokrb5/v8/types"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -414,6 +415,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 // GetServiceTicket returns a cached or newly acquired service ticket for the SPN.
 // Uses the singleton's active client (set via SetActiveClient or maintained during login/bind operations).
 func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
+	stats.IncKRB()
 	krbClient := s.getActiveClient()
 	if krbClient == nil {
 		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("kerberos client not available (not set via bind or GetGSSAPIClient)")

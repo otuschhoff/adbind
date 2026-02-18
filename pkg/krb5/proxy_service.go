@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	defaultKRBProxyAddr = ":88"
+	defaultKRBProxyAddr = "127.0.0.1:88"
 	kdcDialTimeout      = 2 * time.Second
 	kdcRequestTimeout   = 5 * time.Second
 )
@@ -30,7 +30,7 @@ type ProxyService struct {
 	wg      sync.WaitGroup
 }
 
-// StartProxyService starts UDP and TCP Kerberos proxy listeners on :88.
+// StartProxyService starts UDP and TCP Kerberos proxy listeners on localhost:88.
 // At least one listener must bind successfully.
 func StartProxyService() (*ProxyService, error) {
 	return StartProxyServiceWithAddr(defaultKRBProxyAddr)

@@ -21,6 +21,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/adbind/pkg/sshconfig"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/spf13/cobra"
 )
 
@@ -81,6 +82,10 @@ func main() {
 					}
 				}()
 			}
+
+			statsStop := make(chan struct{})
+			defer close(statsStop)
+			go stats.StartPeriodicStatsLogger(statsStop)
 
 			logger.Infof("Starting adbind version %s", version)
 			if cfg.Domain.NameAuto || cfg.Domain.Name == "" {

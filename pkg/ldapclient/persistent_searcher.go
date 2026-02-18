@@ -5,6 +5,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 type persistentSearcher struct {
@@ -17,6 +18,7 @@ func newPersistentSearcher(conn *ldap.Conn, serverHost string) *persistentSearch
 }
 
 func (s *persistentSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	stats.IncLDAP()
 	sr, err := s.conn.Search(searchRequest)
 	if err != nil {
 		return nil, err

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -33,6 +34,7 @@ func (s *searcher) Search(req *ldap.SearchRequest) ([]*ldap.Entry, error) {
 // Note: go-ldap doesn't support true context-based timeouts currently.
 // This method provides the interface for future compatibility.
 func (s *searcher) SearchWithContext(req *ldap.SearchRequest, timeout time.Duration) ([]*ldap.Entry, error) {
+	stats.IncLDAP()
 	if s.conn.GetConn() == nil {
 		return nil, fmt.Errorf("LDAP connection not available")
 	}
