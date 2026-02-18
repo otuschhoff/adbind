@@ -846,7 +846,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Listing all users")
 
-	users, err := h.adClient.ListUsers()
+	users, err := h.listUsers()
 	if err != nil {
 		logging.Infof("Failed to list users: %v", err)
 		return &protocol.WinbinddResponse{
@@ -882,7 +882,7 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Listing all groups")
 
-	groups, err := h.adClient.ListGroups()
+	groups, err := h.listGroups()
 	if err != nil {
 		logging.Infof("Failed to list groups: %v", err)
 		return &protocol.WinbinddResponse{
@@ -936,7 +936,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	logging.Infof("Getting groups for user: %s", username)
 
-	gids, err := h.adClient.GetUserGroups(username)
+	gids, err := h.getUserGroups(username)
 	if err != nil {
 		logging.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
@@ -984,7 +984,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 	logging.Infof("Getting SIDs for user: %s", username)
 
 	// Get user info to get user SID
-	userInfo, err := h.adClient.GetUserByName(username)
+	userInfo, err := h.getUserByName(username)
 	if err != nil {
 		logging.Infof("Failed to get user info for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
@@ -993,7 +993,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 	}
 
 	// Get user's groups
-	gids, err := h.adClient.GetUserGroups(username)
+	gids, err := h.getUserGroups(username)
 	if err != nil {
 		logging.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
@@ -1006,7 +1006,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 	sidList.WriteString(userInfo.SID)
 
 	for _, gid := range gids {
-		groupSid, err := h.adClient.GIDToSID(gid)
+		groupSid, err := h.gidToSID(gid)
 		if err == nil {
 			sidList.WriteString("\n")
 			sidList.WriteString(groupSid)
@@ -1029,7 +1029,7 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	logging.Infof("Looking up SID: %s", sid)
 
-	name, accountType, err := h.adClient.LookupSID(sid)
+	name, accountType, err := h.lookupSID(sid)
 	if err != nil {
 		logging.Infof("SID lookup failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
@@ -1072,7 +1072,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 
 	logging.Infof("Looking up name: %s", name)
 
-	sid, accountType, err := h.adClient.LookupName(name)
+	sid, accountType, err := h.lookupName(name)
 	if err != nil {
 		logging.Infof("Name lookup failed for %s: %v", name, err)
 		return &protocol.WinbinddResponse{
@@ -1100,7 +1100,7 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Converting SID to UID: %s", sid)
 
-	uid, err := h.adClient.SIDToUID(sid)
+	uid, err := h.sidToUID(sid)
 	if err != nil {
 		logging.Infof("SID to UID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
@@ -1131,7 +1131,7 @@ func (h *Handler) handleSidToGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Converting SID to GID: %s", sid)
 
-	gid, err := h.adClient.SIDToGID(sid)
+	gid, err := h.sidToGID(sid)
 	if err != nil {
 		logging.Infof("SID to GID conversion failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{
@@ -1162,7 +1162,7 @@ func (h *Handler) handleUidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Converting UID to SID: %d", uid)
 
-	sid, err := h.adClient.UIDToSID(uid)
+	sid, err := h.uidToSID(uid)
 	if err != nil {
 		logging.Infof("UID to SID conversion failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
@@ -1189,7 +1189,7 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Converting GID to SID: %d", gid)
 
-	sid, err := h.adClient.GIDToSID(gid)
+	sid, err := h.gidToSID(gid)
 	if err != nil {
 		logging.Infof("GID to SID conversion failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
@@ -1295,7 +1295,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 
 	// Try to get the netbios domain name from AD (with caching)
 	var netbiosName string
-	if !h.netbiosNameFetched && h.adClient != nil {
+	if !h.netbiosNameFetched && (h.domainObj != nil || h.adClient != nil) {
 		name, err := h.getNetbiosName()
 		h.netbiosNameFetched = true
 		if err != nil {
@@ -1322,7 +1322,7 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 
 	// Try to get domain SID from AD (with caching)
 	var domainSID string
-	if !h.domainSIDFetched && h.adClient != nil {
+	if !h.domainSIDFetched && (h.domainObj != nil || h.adClient != nil) {
 		sid, err := h.getDomainSID()
 		h.domainSIDFetched = true
 		if err != nil {
@@ -1365,8 +1365,8 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		if machineSID == "" {
 			if sid, err := getLocalMachineSID(); err == nil {
 				machineSID = sid
-			} else if h.adClient != nil {
-				if sid, err := h.adClient.GetComputerSID(hostname); err == nil {
+			} else {
+				if sid, err := h.getComputerSID(hostname); err == nil {
 					machineSID = sid
 				}
 			}
@@ -1503,7 +1503,7 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Looking up user by SID: %s", sid)
 
-	userInfo, err := h.adClient.GetUserBySID(sid)
+	userInfo, err := h.getUserBySID(sid)
 	if err != nil {
 		logging.Infof("User lookup by SID failed for %s: %v", sid, err)
 		return &protocol.WinbinddResponse{

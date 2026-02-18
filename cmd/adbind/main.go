@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldap"
@@ -299,6 +301,7 @@ func main() {
 			sigChan := make(chan os.Signal, 1)
 			signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 			var adClient *ldapclient.ADClient
+			var domainObj *domain.Domain
 			go func() {
 				<-sigChan
 				logger.Info("Shutting down...")
@@ -317,6 +320,9 @@ func main() {
 				srv.Stop()
 				if adClient != nil {
 					adClient.Close()
+				}
+				if domainObj != nil {
+					_ = domainObj.Close()
 				}
 				_ = persist.CloseGlobal()
 				os.Exit(0)
@@ -348,6 +354,30 @@ func main() {
 			logger.Infof("Connected to Active Directory: %s", cfg.LDAP.Server)
 			adClient.WarmupJoinedDomainLDAPTickets()
 
+			if cfg.Kerberos != nil && cfg.Kerberos.Keytab != "" && cfg.Kerberos.Principal != "" && cfg.Domain.DNSDomain != "" {
+				domainCfg := domain.Config{
+					DNSDomain:          cfg.Domain.DNSDomain,
+					KerberosKeytab:     cfg.Kerberos.Keytab,
+					KerberosPrincipal:  cfg.Kerberos.Principal,
+					UseTLS:             cfg.LDAP.UseTLS,
+					DebugLDAP:          debugLDAP,
+					PollInterval:       1 * time.Minute,
+				}
+				if d, err := domain.New(domainCfg); err != nil {
+					logger.Warnf("Domain object disabled: %v", err)
+				} else {
+					domainObj = d
+					if err := domainObj.Start(context.Background(), domainCfg); err != nil {
+						logger.Warnf("Domain object start failed: %v", err)
+						_ = domainObj.Close()
+						domainObj = nil
+					} else {
+						defer domainObj.Close()
+						logger.Infof("Domain object enabled for %s", cfg.Domain.DNSDomain)
+					}
+				}
+			}
+
 			// Optimize DNS servers by discovering and caching domain DCs
 			// This improves DNS lookup performance by using domain controllers as DNS servers
 			if err := adClient.OptimizeDNSServersForDomain(); err != nil {
@@ -356,6 +386,7 @@ func main() {
 			}
 
 			handler := handlers.NewHandlerWithLDAP(adClient, ldapClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+			handler.SetDomainObject(domainObj)
 			handler.StartBackgroundScanners()
 			deferredHandler.SetHandler(handler)
 
