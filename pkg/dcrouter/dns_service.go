@@ -87,6 +87,7 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 		// Fallback: try to connect directly to domain name on port 389
 		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
 	}
+	addrs = uniqueSRVRecords(addrs)
 
 	// Update domain servers and router from SRV records
 	UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
@@ -160,6 +161,7 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 		// Non-recursive fallback on lookup error
 		return fallbackKDC, nil
 	}
+	addrs = uniqueSRVRecords(addrs)
 
 	if len(addrs) == 0 {
 		return "", fmt.Errorf("no Kerberos SRV records found for %s", service)
@@ -214,6 +216,32 @@ func canDialTCP(host string, port uint16, timeout time.Duration) bool {
 	}
 	_ = conn.Close()
 	return true
+}
+
+func uniqueSRVRecords(records []*net.SRV) []*net.SRV {
+	if len(records) <= 1 {
+		return records
+	}
+
+	seen := make(map[string]struct{}, len(records))
+	unique := make([]*net.SRV, 0, len(records))
+	for _, record := range records {
+		if record == nil {
+			continue
+		}
+
+		key := strings.ToLower(strings.TrimSpace(record.Target)) + "|" +
+			strconv.FormatUint(uint64(record.Port), 10) + "|" +
+			strconv.FormatUint(uint64(record.Priority), 10) + "|" +
+			strconv.FormatUint(uint64(record.Weight), 10)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		unique = append(unique, record)
+	}
+
+	return unique
 }
 
 // DiscoverDomain discovers both LDAP DCs and Kerberos KDCs for a domain.
