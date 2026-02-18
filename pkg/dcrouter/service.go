@@ -13,9 +13,9 @@ import (
 type dnsProvider struct{}
 
 var (
-	routerMu     sync.RWMutex
-	routers      = make(map[string]*Router)
-	debugEnabled bool
+	routerMu      sync.RWMutex
+	routers       = make(map[string]*Router)
+	debugEnabled  bool
 	primaryDomain string
 )
 
