@@ -471,6 +471,9 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 		attemptCh := make(chan tgsAttempt, len(candidates))
 		for _, candidate := range candidates {
 			candidate := candidate
+			if s.debugKrb5 {
+				logging.Infof("[KRB5] TGS-REQ spn=%s request=%s realm=%s kdc=%s", spn, requestSPN, strings.ToUpper(routingRealm), candidate)
+			}
 			go func() {
 				attemptStart := time.Now()
 				attemptClient, cErr := s.newClientForKDC(template, candidate)
