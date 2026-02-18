@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"fmt"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -11,9 +12,16 @@ import (
 	"github.com/jcmturner/gokrb5/v8/keytab"
 	"github.com/jcmturner/gokrb5/v8/messages"
 	"github.com/jcmturner/gokrb5/v8/types"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"golang.org/x/sync/singleflight"
 )
+
+type clientTemplate struct {
+	principal string
+	keytab    string
+	realm     string
+}
 
 // ServiceOptions configures the singleton Kerberos service behavior.
 type ServiceOptions struct {
@@ -32,6 +40,9 @@ type Service struct {
 	debugGSSAPI bool
 	debugSPN    bool
 	loginGroup  singleflight.Group
+	ticketGroup singleflight.Group
+	templates   map[string]clientTemplate
+	realmTpl    map[string]clientTemplate
 }
 
 var (
@@ -46,6 +57,8 @@ func DefaultService() *Service {
 			cache:       NewMemoryClientCache(),
 			config:      NewConfigBuilder(),
 			ticketCache: NewTicketCache(),
+			templates:   make(map[string]clientTemplate),
+			realmTpl:    make(map[string]clientTemplate),
 		}
 	})
 	return defaultService
@@ -113,6 +126,18 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 	}
 
 	cacheKey := s.config.MakeCacheKey(cfg.Principal, cfg.Keytab)
+	template := clientTemplate{principal: cfg.Principal, keytab: cfg.Keytab, realm: strings.ToUpper(principalRealm)}
+	s.mu.Lock()
+	if s.templates == nil {
+		s.templates = make(map[string]clientTemplate)
+	}
+	if s.realmTpl == nil {
+		s.realmTpl = make(map[string]clientTemplate)
+	}
+	s.templates[cacheKey] = template
+	s.realmTpl[template.realm] = template
+	s.mu.Unlock()
+
 	krbClient, fromCache, err := s.cache.GetOrCreate(cacheKey, func() (*client.Client, error) {
 		krb5conf := s.config.NewConfig()
 		krb5conf.LibDefaults.DNSLookupKDC = false
@@ -140,9 +165,10 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 }
 
 // EnsureLogin ensures the client has a valid TGT, performing an AS exchange if needed.
-func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, realm, kdcAddr string, fromCache bool) error {
+// Returns the active logged-in client (which may be a replacement selected from parallel KDC attempts).
+func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, realm, kdcAddr string, fromCache bool) (*client.Client, error) {
 	if krbClient == nil {
-		return fmt.Errorf("kerberos client is nil")
+		return nil, fmt.Errorf("kerberos client is nil")
 	}
 
 	if fromCache {
@@ -151,7 +177,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 				if s.debugKrb5 {
 					logging.Infof("[KRB5] Using cached TGT for realm %s (expires: %s)", realm, s.ticketCache.FormatExpiry(expiry))
 				}
-				return nil
+				return krbClient, nil
 			}
 		}
 	}
@@ -160,7 +186,71 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 		cacheKey = s.CacheKey(principal, "")
 	}
 
-	_, err, shared := s.loginGroup.Do(cacheKey, func() (interface{}, error) {
+	result, err, shared := s.loginGroup.Do(cacheKey, func() (interface{}, error) {
+		template, ok := s.templateForCacheKey(cacheKey)
+		candidates := s.kdcCandidatesForRealm(realm, kdcAddr)
+
+		if ok && len(candidates) > 0 {
+			type loginResult struct {
+				client   *client.Client
+				err      error
+				kdc      string
+				duration time.Duration
+			}
+
+			raceStart := time.Now()
+			resultCh := make(chan loginResult, len(candidates))
+			for _, candidate := range candidates {
+				candidate := candidate
+				go func() {
+					attemptStart := time.Now()
+					attemptClient, cErr := s.newClientForKDC(template, candidate)
+					if cErr != nil {
+						resultCh <- loginResult{err: cErr, kdc: candidate, duration: time.Since(attemptStart)}
+						return
+					}
+					if s.debugKrb5 {
+						logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", principal, realm, candidate)
+					}
+					lErr := attemptClient.AffirmLogin()
+					resultCh <- loginResult{client: attemptClient, err: lErr, kdc: candidate, duration: time.Since(attemptStart)}
+				}()
+			}
+
+			var lastErr error
+			for i := 0; i < len(candidates); i++ {
+				res := <-resultCh
+				if s.debugKrb5 {
+					if res.err != nil {
+						logging.Infof("[KRB5] AS-RACE attempt kdc=%s duration=%s result=failed err=%v", res.kdc, res.duration, res.err)
+					} else {
+						logging.Infof("[KRB5] AS-RACE attempt kdc=%s duration=%s result=success", res.kdc, res.duration)
+					}
+				}
+				if res.err == nil && res.client != nil {
+					s.setCachedClient(cacheKey, res.client)
+					if s.debugKrb5 {
+						expiry, _ := s.ticketCache.GetTGTExpiry(res.client, realm)
+						logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
+							principal, realm, res.kdc, s.ticketCache.FormatExpiry(expiry))
+						logging.Infof("[KRB5] AS-RACE winner=%s winnerDuration=%s totalDuration=%s candidates=%d",
+							res.kdc, res.duration, time.Since(raceStart), len(candidates))
+					}
+					return res.client, nil
+				}
+				lastErr = res.err
+			}
+
+			if s.debugKrb5 {
+				logging.Infof("[KRB5] AS-RACE winner=none totalDuration=%s candidates=%d", time.Since(raceStart), len(candidates))
+			}
+
+			if lastErr != nil {
+				return nil, fmt.Errorf("kerberos login failed across %d KDCs: %v", len(candidates), lastErr)
+			}
+			return nil, fmt.Errorf("kerberos login failed across %d KDCs", len(candidates))
+		}
+
 		if s.debugKrb5 {
 			logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", principal, realm, kdcAddr)
 		}
@@ -175,14 +265,22 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 				principal, realm, kdcAddr, s.ticketCache.FormatExpiry(expiry))
 		}
 
-		return nil, nil
+		return krbClient, nil
 	})
 
 	if s.debugKrb5 && shared {
 		logging.Infof("[KRB5] Reused in-flight login for %s", principal)
 	}
 
-	return err
+	if err != nil {
+		return nil, err
+	}
+
+	if loggedInClient, ok := result.(*client.Client); ok && loggedInClient != nil {
+		krbClient = loggedInClient
+	}
+
+	return krbClient, nil
 }
 
 // GetServiceTicket returns a cached or newly acquired service ticket for the SPN.
@@ -192,20 +290,219 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("kerberos client is nil")
 	}
 
-	if kdcOverride != "" {
-		realm := realmForSPN(krbClient, spn)
-		if s.debugKrb5 {
-			logging.Infof("[KRB5] Using KDC override %s for realm %s", kdcOverride, realm)
-		}
-		ensureRealmKDCs(krbClient.Config, realm, []string{kdcOverride}, true)
-	}
-
 	if ticket, ekey, ok := krbClient.GetCachedTicket(spn); ok {
 		return ticket, ekey, true, nil
 	}
 
-	ticket, ekey, err := krbClient.GetServiceTicket(spn)
-	return ticket, ekey, false, err
+	realm := realmForSPN(krbClient, spn)
+	groupKey := fmt.Sprintf("tgs|%s|%s", strings.ToUpper(realm), spn)
+
+	result, err, shared := s.ticketGroup.Do(groupKey, func() (interface{}, error) {
+		if ticket, ekey, ok := krbClient.GetCachedTicket(spn); ok {
+			return tgsResult{ticket: ticket, ekey: ekey, cached: true}, nil
+		}
+
+		template, ok := s.templateForRealm(realm)
+		candidates := s.kdcCandidatesForRealm(realm, kdcOverride)
+		if !ok || len(candidates) == 0 {
+			if kdcOverride != "" {
+				if s.debugKrb5 {
+					logging.Infof("[KRB5] Using KDC override %s for realm %s", kdcOverride, realm)
+				}
+				ensureRealmKDCs(krbClient.Config, realm, []string{kdcOverride}, true)
+			}
+			ticket, ekey, gErr := krbClient.GetServiceTicket(spn)
+			if gErr != nil {
+				return nil, gErr
+			}
+			return tgsResult{ticket: ticket, ekey: ekey, cached: false}, nil
+		}
+
+		type tgsAttempt struct {
+			result tgsResult
+			err    error
+			kdc    string
+			dur    time.Duration
+		}
+
+		raceStart := time.Now()
+		attemptCh := make(chan tgsAttempt, len(candidates))
+		for _, candidate := range candidates {
+			candidate := candidate
+			go func() {
+				attemptStart := time.Now()
+				attemptClient, cErr := s.newClientForKDC(template, candidate)
+				if cErr != nil {
+					attemptCh <- tgsAttempt{err: cErr, kdc: candidate, dur: time.Since(attemptStart)}
+					return
+				}
+				if lErr := attemptClient.AffirmLogin(); lErr != nil {
+					attemptCh <- tgsAttempt{err: lErr, kdc: candidate, dur: time.Since(attemptStart)}
+					return
+				}
+				ticket, ekey, gErr := attemptClient.GetServiceTicket(spn)
+				if gErr != nil {
+					attemptCh <- tgsAttempt{err: gErr, kdc: candidate, dur: time.Since(attemptStart)}
+					return
+				}
+				attemptCh <- tgsAttempt{result: tgsResult{ticket: ticket, ekey: ekey, cached: false}, err: nil, kdc: candidate, dur: time.Since(attemptStart)}
+			}()
+		}
+
+		var lastErr error
+		for i := 0; i < len(candidates); i++ {
+			attempt := <-attemptCh
+			if s.debugKrb5 {
+				if attempt.err != nil {
+					logging.Infof("[KRB5] TGS-RACE attempt spn=%s kdc=%s duration=%s result=failed err=%v", spn, attempt.kdc, attempt.dur, attempt.err)
+				} else {
+					logging.Infof("[KRB5] TGS-RACE attempt spn=%s kdc=%s duration=%s result=success", spn, attempt.kdc, attempt.dur)
+				}
+			}
+			if attempt.err == nil {
+				if s.debugKrb5 {
+					logging.Infof("[KRB5] TGS-RACE winner spn=%s kdc=%s winnerDuration=%s totalDuration=%s candidates=%d",
+						spn, attempt.kdc, attempt.dur, time.Since(raceStart), len(candidates))
+				}
+				return attempt.result, nil
+			}
+			lastErr = attempt.err
+		}
+
+		if s.debugKrb5 {
+			logging.Infof("[KRB5] TGS-RACE winner=none spn=%s totalDuration=%s candidates=%d", spn, time.Since(raceStart), len(candidates))
+		}
+
+		if lastErr != nil {
+			return nil, lastErr
+		}
+		return nil, fmt.Errorf("failed to get service ticket for %s", spn)
+	})
+
+	if s.debugKrb5 && shared {
+		logging.Infof("[KRB5] Reused in-flight TGS request for %s", spn)
+	}
+
+	if err != nil {
+		return messages.Ticket{}, types.EncryptionKey{}, false, err
+	}
+
+	if r, ok := result.(tgsResult); ok {
+		return r.ticket, r.ekey, r.cached, nil
+	}
+
+	return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("invalid TGS result type")
+}
+
+type tgsResult struct {
+	ticket messages.Ticket
+	ekey   types.EncryptionKey
+	cached bool
+}
+
+func (s *Service) templateForCacheKey(cacheKey string) (clientTemplate, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	template, ok := s.templates[cacheKey]
+	return template, ok
+}
+
+func (s *Service) templateForRealm(realm string) (clientTemplate, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	template, ok := s.realmTpl[strings.ToUpper(realm)]
+	return template, ok
+}
+
+func (s *Service) setCachedClient(cacheKey string, krbClient *client.Client) {
+	if krbClient == nil {
+		return
+	}
+	if cache, ok := s.cache.(*memoryClientCache); ok {
+		cache.mu.Lock()
+		cache.clients[cacheKey] = krbClient
+		cache.mu.Unlock()
+	}
+}
+
+func (s *Service) newClientForKDC(template clientTemplate, kdc string) (*client.Client, error) {
+	if template.keytab == "" || template.principal == "" || template.realm == "" || kdc == "" {
+		return nil, fmt.Errorf("insufficient template/KDC data to build kerberos client")
+	}
+
+	username := template.principal
+	if idx := strings.Index(username, "@"); idx != -1 {
+		username = username[:idx]
+	}
+
+	kt, err := keytabLoad(template.keytab)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load keytab: %v", err)
+	}
+
+	krb5conf := s.config.NewConfig()
+	krb5conf.LibDefaults.DNSLookupKDC = false
+	krb5conf.LibDefaults.DefaultRealm = strings.ToUpper(template.realm)
+	ensureRealmKDCs(krb5conf, template.realm, []string{kdc}, true)
+	s.config.EnsureTGSOptions(krb5conf)
+
+	return client.NewWithKeytab(username, strings.ToUpper(template.realm), kt, krb5conf,
+		client.DisablePAFXFAST(true),
+	), nil
+}
+
+func (s *Service) kdcCandidatesForRealm(realm, kdcAddr string) []string {
+	candidates := make([]string, 0)
+	seen := make(map[string]struct{})
+
+	addCandidate := func(candidate string) {
+		normalized := normalizeKDCAddress(candidate)
+		if normalized == "" {
+			return
+		}
+		if _, ok := seen[normalized]; ok {
+			return
+		}
+		seen[normalized] = struct{}{}
+		candidates = append(candidates, normalized)
+	}
+
+	addCandidate(kdcAddr)
+
+	realmDomain := strings.ToLower(strings.TrimSuffix(realm, "."))
+	if realmDomain != "" {
+		router := dcrouter.GetDomainRouter(realmDomain)
+		for _, dc := range router.GetAllDCsWithRole(dcrouter.DCRoleKRB) {
+			if dc.FQDN != "" {
+				addCandidate(dc.FQDN)
+			}
+		}
+	}
+
+	return candidates
+}
+
+func normalizeKDCAddress(kdc string) string {
+	kdc = strings.TrimSpace(kdc)
+	if kdc == "" {
+		return ""
+	}
+
+	if _, _, err := net.SplitHostPort(kdc); err == nil {
+		return kdc
+	}
+
+	if strings.Count(kdc, ":") > 1 && !strings.HasPrefix(kdc, "[") {
+		return net.JoinHostPort(kdc, "88")
+	}
+
+	if strings.Contains(kdc, ":") {
+		if host, port, err := net.SplitHostPort("[" + kdc + "]"); err == nil {
+			return net.JoinHostPort(host, port)
+		}
+	}
+
+	return net.JoinHostPort(kdc, "88")
 }
 
 // EnsureRealmKDC updates the cached client configuration with the provided KDC.

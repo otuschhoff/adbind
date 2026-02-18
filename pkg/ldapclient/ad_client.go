@@ -1014,7 +1014,8 @@ func bindGSSAPI(conn *ldap.Conn, cfg Config, serverHost string) error {
 	}
 
 	cacheKey := krb5Service.CacheKey(cfg.KerberosPrincipal, cfg.KerberosKeytab)
-	if err := krb5Service.EnsureLogin(krbClient, cacheKey, cfg.KerberosPrincipal, principalRealm, kdcAddr, fromCache); err != nil {
+	krbClient, err = krb5Service.EnsureLogin(krbClient, cacheKey, cfg.KerberosPrincipal, principalRealm, kdcAddr, fromCache)
+	if err != nil {
 		return err
 	}
 
