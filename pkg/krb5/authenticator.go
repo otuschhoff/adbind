@@ -96,7 +96,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
 		}
 
-		_, _, _, err := svc.GetServiceTicket(krbClient, ticketSPN, "")
+		_, _, _, err := svc.GetServiceTicket(ticketSPN)
 		if err != nil {
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				logging.Infof("[GSSAPI] GetServiceTicket error for %s: %v", ticketSPN, err)
@@ -134,7 +134,7 @@ func (a *authenticator) GetServiceTicket(krbClient *client.Client, spn string, d
 	svc := a.serviceForAuth()
 	var ticket messages.Ticket
 	var err error
-	ticket, _, _, err = svc.GetServiceTicket(krbClient, spn, "")
+	ticket, _, _, err = svc.GetServiceTicket(spn)
 	if err != nil {
 		return nil, err
 	}

@@ -146,11 +146,7 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (*client.Clie
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
-	krbtgtKDC := kdcJoined
-	if c.kerberosKrbtgtKDCOverride != "" {
-		krbtgtKDC = c.kerberosKrbtgtKDCOverride
-	}
-	if _, _, _, err := krb5Service.GetServiceTicket(krbClient, crossRealmSPN, krbtgtKDC); err != nil {
+	if _, _, _, err := krb5Service.GetServiceTicket(crossRealmSPN); err != nil {
 		return nil, nil, "", fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 
@@ -178,7 +174,7 @@ func (c *ADClient) prefetchTrustedDomainLDAPTickets(targetDomain string, ldapDCs
 			continue
 		}
 		ticketSPN := fmt.Sprintf("ldap/%s@%s", host, targetRealm)
-		if _, _, _, err := krb5Service.GetServiceTicket(krbClient, ticketSPN, ""); err != nil {
+		if _, _, _, err := krb5Service.GetServiceTicket(ticketSPN); err != nil {
 			logging.Infof("[TRUST-WARMUP] Failed TGS prefetch for %s in %s: %v", host, targetDomain, err)
 			continue
 		}
