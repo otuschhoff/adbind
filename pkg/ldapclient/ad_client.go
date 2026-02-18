@@ -1038,23 +1038,6 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 	realm := strings.ToUpper(config.DNSDomain)
 
 	krb5Service := krb5.DefaultService()
-	krb5Service.Configure(krb5.ServiceOptions{
-		DebugKrb5:                config.DebugKrb5,
-		DebugKrb5Cache:           config.DebugKrb5Cache,
-		DebugGSSAPI:              config.DebugGSSAPI,
-		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
-	})
-	krb5Service.SetClientConfig(krb5.Config{
-		Keytab:                   config.KerberosKeytab,
-		Principal:                config.KerberosPrincipal,
-		ServiceSPN:               config.KerberosServiceSPN,
-		DNSDomain:                config.DNSDomain,
-		Domain:                   config.Domain,
-		DebugKrb5:                config.DebugKrb5,
-		DebugKrb5Cache:           config.DebugKrb5Cache,
-		DebugGSSAPI:              config.DebugGSSAPI,
-		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
-	})
 
 	desiredSPN := config.KerberosServiceSPN
 	if desiredSPN == "" {

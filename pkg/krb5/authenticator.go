@@ -52,8 +52,8 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 		principalRealm = realm
 	}
 
-	cacheKey := a.config.MakeCacheKey(cfg.Principal, cfg.Keytab)
 	svc := a.serviceForAuth()
+	cacheKey := svc.GetCacheKey(cfg.Principal)
 
 	// Get or create cached Kerberos client through Service so KDC candidate templates
 	// are available for parallel AS/TGS racing.
