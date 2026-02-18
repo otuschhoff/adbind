@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
@@ -16,6 +17,7 @@ import (
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
 	adClient            *ldapclient.ADClient
+	domainObj           *domain.Domain
 	ldapClient          ldap.Client // Injected LDAP client (can be nil for backward compatibility)
 	domain              string
 	dnsDomain           string
@@ -45,6 +47,10 @@ type Handler struct {
 	domainInfoStopChan  chan struct{}                  // Channel to signal domain info scanner to stop
 }
 
+func (h *Handler) SetDomainObject(d *domain.Domain) {
+	h.domainObj = d
+}
+
 type dcInfo struct {
 	Name string // Hostname of the DC
 	IP   string // IP address of the DC
@@ -63,6 +69,9 @@ type domainInfo struct {
 // Helper methods for ADClient calls (with fallback to ldapClient)
 
 func (h *Handler) getNetbiosName() (string, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetNetbiosName()
+	}
 	if h.adClient != nil {
 		return h.adClient.GetNetbiosName()
 	}
@@ -73,6 +82,9 @@ func (h *Handler) getNetbiosName() (string, error) {
 }
 
 func (h *Handler) getDomainSID() (string, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetDomainSID()
+	}
 	if h.adClient != nil {
 		return h.adClient.GetDomainSID()
 	}
@@ -83,6 +95,9 @@ func (h *Handler) getDomainSID() (string, error) {
 }
 
 func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetUser(username)
+	}
 	if h.adClient != nil {
 		return h.adClient.GetUserByName(username)
 	}
@@ -106,6 +121,9 @@ func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
 }
 
 func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetUserByUID(uid)
+	}
 	if h.adClient != nil {
 		return h.adClient.GetUserByUID(uid)
 	}
@@ -129,6 +147,9 @@ func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 }
 
 func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetGroup(groupname)
+	}
 	if h.adClient != nil {
 		return h.adClient.GetGroupByName(groupname)
 	}
@@ -149,6 +170,9 @@ func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error
 }
 
 func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetGroupByGID(gid)
+	}
 	if h.adClient != nil {
 		return h.adClient.GetGroupByGID(gid)
 	}
@@ -176,6 +200,116 @@ func (h *Handler) authenticateUser(username, password string) error {
 		return h.ldapClient.Authenticate(username, password)
 	}
 	return fmt.Errorf("neither ADClient nor ldapClient initialized")
+}
+
+func (h *Handler) listUsers() ([]*ldapclient.UserInfo, error) {
+	if h.domainObj != nil {
+		return h.domainObj.ListUsers()
+	}
+	if h.adClient != nil {
+		return h.adClient.ListUsers()
+	}
+	return nil, fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) listGroups() ([]*ldapclient.GroupInfo, error) {
+	if h.domainObj != nil {
+		return h.domainObj.ListGroups()
+	}
+	if h.adClient != nil {
+		return h.adClient.ListGroups()
+	}
+	return nil, fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) getUserGroups(username string) ([]uint32, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetUserGroups(username)
+	}
+	if h.adClient != nil {
+		return h.adClient.GetUserGroups(username)
+	}
+	return nil, fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) getUserBySID(sid string) (*ldapclient.UserInfo, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetUserBySID(sid)
+	}
+	if h.adClient != nil {
+		return h.adClient.GetUserBySID(sid)
+	}
+	return nil, fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) getComputerSID(hostname string) (string, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GetComputerSID(hostname)
+	}
+	if h.adClient != nil {
+		return h.adClient.GetComputerSID(hostname)
+	}
+	return "", fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) lookupSID(sid string) (name string, accountType int, err error) {
+	if h.domainObj != nil {
+		return h.domainObj.LookupSID(sid)
+	}
+	if h.adClient != nil {
+		return h.adClient.LookupSID(sid)
+	}
+	return "", 0, fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) lookupName(name string) (sid string, accountType int, err error) {
+	if h.domainObj != nil {
+		return h.domainObj.LookupName(name)
+	}
+	if h.adClient != nil {
+		return h.adClient.LookupName(name)
+	}
+	return "", 0, fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) sidToUID(sid string) (uint32, error) {
+	if h.domainObj != nil {
+		return h.domainObj.SIDToUID(sid)
+	}
+	if h.adClient != nil {
+		return h.adClient.SIDToUID(sid)
+	}
+	return 0, fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) sidToGID(sid string) (uint32, error) {
+	if h.domainObj != nil {
+		return h.domainObj.SIDToGID(sid)
+	}
+	if h.adClient != nil {
+		return h.adClient.SIDToGID(sid)
+	}
+	return 0, fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) uidToSID(uid uint32) (string, error) {
+	if h.domainObj != nil {
+		return h.domainObj.UIDToSID(uid)
+	}
+	if h.adClient != nil {
+		return h.adClient.UIDToSID(uid)
+	}
+	return "", fmt.Errorf("no domain object or AD client initialized")
+}
+
+func (h *Handler) gidToSID(gid uint32) (string, error) {
+	if h.domainObj != nil {
+		return h.domainObj.GIDToSID(gid)
+	}
+	if h.adClient != nil {
+		return h.adClient.GIDToSID(gid)
+	}
+	return "", fmt.Errorf("no domain object or AD client initialized")
 }
 
 // NewHandler creates a new Handler with an ADClient.
