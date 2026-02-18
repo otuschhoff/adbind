@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -129,8 +130,19 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 	router := GetDomainRouter(dnsDomain)
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
-		if host != "" {
+		if host == "" {
+			continue
+		}
+
+		port := uint16(88)
+		if addr.Port != 0 {
+			port = addr.Port
+		}
+
+		if canDialKerberosTCP(host, port) {
 			router.markDCRole(host, DCRoleKRB)
+		} else {
+			logging.Debugf("[DCROUTER] Skipping KRB role mark for %s:%d (TCP handshake failed)", host, port)
 		}
 	}
 
@@ -145,6 +157,20 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 	}
 
 	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
+}
+
+func canDialKerberosTCP(host string, port uint16) bool {
+	if host == "" {
+		return false
+	}
+
+	address := net.JoinHostPort(host, strconv.FormatUint(uint64(port), 10))
+	conn, err := net.DialTimeout("tcp", address, 2*time.Second)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 // DiscoverDomain discovers both LDAP DCs and Kerberos KDCs for a domain.
