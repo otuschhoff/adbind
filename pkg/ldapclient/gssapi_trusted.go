@@ -90,7 +90,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 	if c.debugKrb5 {
-		expiry, _ := GetKrbTicketExpiry(krbClient, crossRealmSPN)
+		expiry, _ := krb5Service.GetExpiry(crossRealmSPN)
 		logging.Infof("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, joinedRealm, FormatKrbExpiry(expiry))
 	}
 	logging.Infof("[KRB5] Acquired cross-realm TGT: %s", crossRealmTGT)
@@ -180,7 +180,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		if c.debugKrb5 {
 			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
 		}
-		ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(ticketSPN)
+		ticket, _, fromTicketCache, err := krb5Service.GetServiceTicket(ticketSPN)
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
@@ -190,13 +190,21 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 			continue
 		}
 		if c.debugKrb5 {
-			expiry, _ := GetKrbTicketExpiry(krbClient, ticketSPN)
+			expiry, _ := krb5Service.GetExpiry(ticketSPN)
 			logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
 		}
 		if fromTicketCache && (c.debugKrb5 || c.debugKrb5Cache) {
 			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
 		}
-		gssapiClient := krb5.NewGSSAPIClient(krbClient, ticket, ekey, c.debugGSSAPI)
+		gssapiClient, err := krb5Service.GetGSSAPIClient(ticketSPN)
+		if err != nil {
+			lastErr = err
+			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
+				break
+			}
+			logging.Infof("[GSSAPI] SPN not found in KDC database: %s", ticketSPN)
+			continue
+		}
 		if c.debugGSSAPI && !c.debugKrb5 {
 			logging.Infof("[KRB5] Ticket details: realm=%s sname=%s etype=%d kvno=%d", ticket.Realm, ticket.SName.PrincipalNameString(), ticket.EncPart.EType, ticket.EncPart.KVNO)
 		}
