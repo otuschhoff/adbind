@@ -7,6 +7,7 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"os/signal"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -47,6 +48,8 @@ func main() {
 		gssapiSPN         string
 		pprofEnabled      bool
 		pprofAddr         string
+		pprofBlockRate    int
+		pprofMutexFrac    int
 	)
 
 	rootCmd := &cobra.Command{
@@ -67,6 +70,14 @@ func main() {
 				addr := pprofAddr
 				if addr == "" {
 					addr = "127.0.0.1:6060"
+				}
+				if pprofBlockRate > 0 {
+					runtime.SetBlockProfileRate(pprofBlockRate)
+					logger.Infof("pprof block profiling enabled (rate=%d)", pprofBlockRate)
+				}
+				if pprofMutexFrac > 0 {
+					runtime.SetMutexProfileFraction(pprofMutexFrac)
+					logger.Infof("pprof mutex profiling enabled (fraction=%d)", pprofMutexFrac)
 				}
 				go func() {
 					logger.Infof("pprof enabled on http://%s/debug/pprof/", addr)
@@ -372,6 +383,8 @@ func main() {
 	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
 	rootCmd.Flags().BoolVar(&pprofEnabled, "pprof", false, "Enable pprof HTTP endpoint on localhost")
 	rootCmd.Flags().StringVar(&pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
+	rootCmd.Flags().IntVar(&pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")
+	rootCmd.Flags().IntVar(&pprofMutexFrac, "pprof-mutex-fraction", 0, "Enable mutex profiling with runtime.SetMutexProfileFraction (0=disabled; e.g. 5 profiles ~1/5 of contended mutex events)")
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
