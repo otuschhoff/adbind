@@ -719,9 +719,9 @@ func (h *Handler) checkDomainOnline(dnsDomain string) bool {
 
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
 
-	// Use adbind's internal resolver (cached + tiered) to avoid constant uncached OS resolver traffic.
-	resolver := dns.GetResolver()
-	_, addrs, err := resolver.LookupSRV(ctx, service)
+	// Uncached OS resolver check (intentional): this probes the environment directly.
+	resolver := &net.Resolver{}
+	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
 	return err == nil && len(addrs) > 0
 }
 
