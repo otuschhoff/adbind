@@ -699,6 +699,45 @@ func (c *ADClient) GetDomainGUID(dnsDomain string) (string, error) {
 	return c.domainInfo.GetDomainGUID(baseDN)
 }
 
+// waitForTrustedLDAPDC blocks until a trusted domain has an LDAP-enabled DC in the router.
+// Trusted domain operations must always target a concrete LDAP-enabled DC, never the bare domain name.
+func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
+	domain := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(dnsDomain)), ".")
+	if domain == "" {
+		return dcrouter.DC{}, fmt.Errorf("trusted domain DNS name is empty")
+	}
+
+	router := dcrouter.GetDomainRouter(domain)
+	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
+		return dc, nil
+	}
+
+	ready := make(chan dcrouter.DC, 1)
+	unsubscribe := router.AddOnDcRoleAddLDAP(func(host string, dc *dcrouter.DC) {
+		_ = host
+		if dc == nil || strings.TrimSpace(dc.FQDN) == "" {
+			return
+		}
+		select {
+		case ready <- *dc:
+		default:
+		}
+	})
+	defer unsubscribe()
+
+	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
+		return dc, nil
+	}
+
+	logging.Infof("[TRUSTED-LDAP] Waiting for LDAP-enabled DCs in trusted domain %s", domain)
+	if err := dcrouter.DiscoverDomain(domain); err != nil {
+		logging.Debugf("[TRUSTED-LDAP] DiscoverDomain(%s) while waiting for LDAP DC failed: %v", domain, err)
+	}
+
+	dc := <-ready
+	return dc, nil
+}
+
 // GetTrustedDomainGUID connects to a trusted domain via DNS SRV discovery and fetches its domain GUID.
 func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 	if dnsDomain == "" {
@@ -711,16 +750,11 @@ func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 		return "", fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	router := dcrouter.GetDomainRouter(dnsDomain)
-	dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
-	var server string
-	if !ok {
-		// No LDAP DC available in router, fall back to domain name
-		server = fmt.Sprintf("ldap://%s:389", dnsDomain)
-		logging.Debugf("No LDAP DC in router for %s, using domain fallback: %s", dnsDomain, server)
-	} else {
-		server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
+	dc, waitErr := c.waitForTrustedLDAPDC(dnsDomain)
+	if waitErr != nil {
+		return "", waitErr
 	}
+	server := fmt.Sprintf("ldap://%s:389", dc.FQDN)
 	serverHost := ldaputil.ExtractHostFromURL(server)
 
 	var conn *ldap.Conn
@@ -759,16 +793,11 @@ func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 		return nil, fmt.Errorf("joined domain DNS name is empty")
 	}
 
-	router := dcrouter.GetDomainRouter(dnsDomain)
-	dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
-	var server string
-	if !ok {
-		// No LDAP DC available in router, fall back to domain name
-		server = fmt.Sprintf("ldap://%s:389", dnsDomain)
-		logging.Debugf("No LDAP DC in router for %s, using domain fallback: %s", dnsDomain, server)
-	} else {
-		server = fmt.Sprintf("ldap://%s:389", dc.FQDN)
+	dc, waitErr := c.waitForTrustedLDAPDC(dnsDomain)
+	if waitErr != nil {
+		return nil, waitErr
 	}
+	server := fmt.Sprintf("ldap://%s:389", dc.FQDN)
 	serverHost := ldaputil.ExtractHostFromURL(server)
 
 	var conn *ldap.Conn
