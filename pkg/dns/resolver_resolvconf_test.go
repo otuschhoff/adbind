@@ -20,9 +20,9 @@ func TestPrependProxyNameserver(t *testing.T) {
 
 func TestBuildOrderedSearchDomains_PrimaryAlwaysFirst(t *testing.T) {
 	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
-		"example.com":      {"192.168.1.10"},
-		"trusted.local":    {"198.51.100.10"},
-		"legacy.internal":  {},
+		"example.com":       {"192.168.1.10"},
+		"trusted.local":     {"198.51.100.10"},
+		"legacy.internal":   {},
 		"other-trusted.net": {"203.0.113.10"},
 	}})
 	defer SetDCRouterDNSProvider(nil)

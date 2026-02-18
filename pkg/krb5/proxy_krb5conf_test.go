@@ -43,10 +43,10 @@ func TestBuildDirectKrb5Conf_UsesExplicitKDCs(t *testing.T) {
 		"example.com",
 		[]string{"EXAMPLE.COM", "TRUSTED.NET"},
 		map[string][]string{
-			"EXAMPLE.COM":  {"dc1.example.com", "dc2.example.com"},
-			"TRUSTED.NET":  {"kdc1.trusted.net"},
-			"MISSING.ORG":  {"ignored"},
-			"EXAMPLE.IGN":  nil,
+			"EXAMPLE.COM":   {"dc1.example.com", "dc2.example.com"},
+			"TRUSTED.NET":   {"kdc1.trusted.net"},
+			"MISSING.ORG":   {"ignored"},
+			"EXAMPLE.IGN":   nil,
 			"TRUSTED.EMPTY": {},
 		},
 	)
