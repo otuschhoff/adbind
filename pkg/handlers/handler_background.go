@@ -624,6 +624,8 @@ func (h *Handler) scanTrustDomains() {
 		return
 	}
 
+	previousTrusted := h.getTrustDomainsFromCache()
+
 	logging.Infof("Scanning trust domains from AD...")
 	trusted, err := h.adClient.ListTrustedDomains()
 	if err != nil {
@@ -651,7 +653,40 @@ func (h *Handler) scanTrustDomains() {
 	h.trustDomainLastScan = time.Now()
 	h.trustDomainCacheMu.Unlock()
 
+	h.processNewTrustedDomains(previousTrusted, trusted)
+
 	logging.Infof("Updated trust domain cache: %d domains, scanned at %s", len(trusted), h.trustDomainLastScan.Format(time.RFC3339))
+}
+
+func (h *Handler) processNewTrustedDomains(previous, current []ldapclient.TrustedDomainInfo) {
+	if h.adClient == nil {
+		return
+	}
+
+	known := make(map[string]struct{}, len(previous))
+	for _, td := range previous {
+		key := normalizeDomainKey(td.DNSDomain)
+		if key == "" {
+			continue
+		}
+		known[key] = struct{}{}
+	}
+
+	for _, td := range current {
+		domain := normalizeDomainKey(td.DNSDomain)
+		if domain == "" {
+			continue
+		}
+		if _, existed := known[domain]; existed {
+			continue
+		}
+		if _, alreadyStarted := h.trustedWarmups.LoadOrStore(domain, struct{}{}); alreadyStarted {
+			continue
+		}
+
+		logging.Infof("Discovered new trusted domain %s: starting DC/Kerberos warmup", domain)
+		go h.adClient.WarmupTrustedDomain(domain)
+	}
 }
 
 func formatTrustDomains(trusted []ldapclient.TrustedDomainInfo) string {

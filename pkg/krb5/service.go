@@ -290,28 +290,47 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("kerberos client is nil")
 	}
 
+	requestSPN, explicitRealm := splitSPNRealm(spn)
+	if requestSPN == "" {
+		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("service principal name is empty")
+	}
+
+	routingRealm := explicitRealm
+	if routingRealm == "" {
+		routingRealm = realmForSPN(krbClient, spn)
+	}
+
 	if ticket, ekey, ok := krbClient.GetCachedTicket(spn); ok {
 		return ticket, ekey, true, nil
 	}
+	if requestSPN != spn {
+		if ticket, ekey, ok := krbClient.GetCachedTicket(requestSPN); ok {
+			return ticket, ekey, true, nil
+		}
+	}
 
-	realm := realmForSPN(krbClient, spn)
-	groupKey := fmt.Sprintf("tgs|%s|%s", strings.ToUpper(realm), spn)
+	groupKey := fmt.Sprintf("tgs|%s|%s", strings.ToUpper(routingRealm), requestSPN)
 
 	result, err, shared := s.ticketGroup.Do(groupKey, func() (interface{}, error) {
 		if ticket, ekey, ok := krbClient.GetCachedTicket(spn); ok {
 			return tgsResult{ticket: ticket, ekey: ekey, cached: true}, nil
 		}
+		if requestSPN != spn {
+			if ticket, ekey, ok := krbClient.GetCachedTicket(requestSPN); ok {
+				return tgsResult{ticket: ticket, ekey: ekey, cached: true}, nil
+			}
+		}
 
-		template, ok := s.templateForRealm(realm)
-		candidates := s.kdcCandidatesForRealm(realm, kdcOverride)
+		candidates := s.ensureRealmKDCsForRequests(krbClient, routingRealm, kdcOverride)
+		template, ok := s.templateForRealm(routingRealm)
 		if !ok || len(candidates) == 0 {
 			if kdcOverride != "" {
 				if s.debugKrb5 {
-					logging.Infof("[KRB5] Using KDC override %s for realm %s", kdcOverride, realm)
+					logging.Infof("[KRB5] Using KDC override %s for realm %s", kdcOverride, routingRealm)
 				}
-				ensureRealmKDCs(krbClient.Config, realm, []string{kdcOverride}, true)
+				ensureRealmKDCs(krbClient.Config, routingRealm, []string{kdcOverride}, true)
 			}
-			ticket, ekey, gErr := krbClient.GetServiceTicket(spn)
+			ticket, ekey, gErr := krbClient.GetServiceTicket(requestSPN)
 			if gErr != nil {
 				return nil, gErr
 			}
@@ -340,7 +359,7 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 					attemptCh <- tgsAttempt{err: lErr, kdc: candidate, dur: time.Since(attemptStart)}
 					return
 				}
-				ticket, ekey, gErr := attemptClient.GetServiceTicket(spn)
+				ticket, ekey, gErr := attemptClient.GetServiceTicket(requestSPN)
 				if gErr != nil {
 					attemptCh <- tgsAttempt{err: gErr, kdc: candidate, dur: time.Since(attemptStart)}
 					return
@@ -354,15 +373,15 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 			attempt := <-attemptCh
 			if s.debugKrb5 {
 				if attempt.err != nil {
-					logging.Infof("[KRB5] TGS-RACE attempt spn=%s kdc=%s duration=%s result=failed err=%v", spn, attempt.kdc, attempt.dur, attempt.err)
+					logging.Infof("[KRB5] TGS-RACE attempt spn=%s request=%s realm=%s kdc=%s duration=%s result=failed err=%v", spn, requestSPN, strings.ToUpper(routingRealm), attempt.kdc, attempt.dur, attempt.err)
 				} else {
-					logging.Infof("[KRB5] TGS-RACE attempt spn=%s kdc=%s duration=%s result=success", spn, attempt.kdc, attempt.dur)
+					logging.Infof("[KRB5] TGS-RACE attempt spn=%s request=%s realm=%s kdc=%s duration=%s result=success", spn, requestSPN, strings.ToUpper(routingRealm), attempt.kdc, attempt.dur)
 				}
 			}
 			if attempt.err == nil {
 				if s.debugKrb5 {
-					logging.Infof("[KRB5] TGS-RACE winner spn=%s kdc=%s winnerDuration=%s totalDuration=%s candidates=%d",
-						spn, attempt.kdc, attempt.dur, time.Since(raceStart), len(candidates))
+					logging.Infof("[KRB5] TGS-RACE winner spn=%s request=%s realm=%s kdc=%s winnerDuration=%s totalDuration=%s candidates=%d",
+						spn, requestSPN, strings.ToUpper(routingRealm), attempt.kdc, attempt.dur, time.Since(raceStart), len(candidates))
 				}
 				return attempt.result, nil
 			}
@@ -370,13 +389,13 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 		}
 
 		if s.debugKrb5 {
-			logging.Infof("[KRB5] TGS-RACE winner=none spn=%s totalDuration=%s candidates=%d", spn, time.Since(raceStart), len(candidates))
+			logging.Infof("[KRB5] TGS-RACE winner=none spn=%s request=%s realm=%s totalDuration=%s candidates=%d", spn, requestSPN, strings.ToUpper(routingRealm), time.Since(raceStart), len(candidates))
 		}
 
 		if lastErr != nil {
 			return nil, lastErr
 		}
-		return nil, fmt.Errorf("failed to get service ticket for %s", spn)
+		return nil, fmt.Errorf("failed to get service ticket for %s", requestSPN)
 	})
 
 	if s.debugKrb5 && shared {
@@ -392,6 +411,19 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 	}
 
 	return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("invalid TGS result type")
+}
+
+func splitSPNRealm(spn string) (string, string) {
+	spn = strings.TrimSpace(spn)
+	if spn == "" {
+		return "", ""
+	}
+	if idx := strings.LastIndex(spn, "@"); idx != -1 {
+		service := strings.TrimSpace(spn[:idx])
+		realm := strings.TrimSpace(spn[idx+1:])
+		return service, strings.ToUpper(realm)
+	}
+	return spn, ""
 }
 
 type tgsResult struct {
@@ -471,14 +503,24 @@ func (s *Service) kdcCandidatesForRealm(realm, kdcAddr string) []string {
 
 	realmDomain := strings.ToLower(strings.TrimSuffix(realm, "."))
 	if realmDomain != "" {
-		router := dcrouter.GetDomainRouter(realmDomain)
-		for _, dc := range router.GetAllDCsWithRole(dcrouter.DCRoleKRB) {
-			if dc.FQDN != "" {
-				addCandidate(dc.FQDN)
-			}
+		for _, host := range dcrouter.GetKRBServersForDomain(realmDomain) {
+			addCandidate(host)
 		}
 	}
 
+	return candidates
+}
+
+func (s *Service) ensureRealmKDCsForRequests(krbClient *client.Client, realm, kdcOverride string) []string {
+	candidates := s.kdcCandidatesForRealm(realm, kdcOverride)
+	if krbClient == nil || krbClient.Config == nil || len(candidates) == 0 {
+		return candidates
+	}
+	replace := kdcOverride != ""
+	ensureRealmKDCs(krbClient.Config, realm, candidates, replace)
+	if s.debugKrb5 {
+		logging.Infof("[KRB5] Seeded realm %s with %d KDC candidates for requests", strings.ToUpper(realm), len(candidates))
+	}
 	return candidates
 }
 
@@ -512,6 +554,23 @@ func (s *Service) EnsureRealmKDC(krbClient *client.Client, realm, kdcAddr string
 		return
 	}
 	ensureRealmKDCs(krbClient.Config, realm, []string{kdcAddr}, replace)
+}
+
+// EnsureRealmKDCsFromDomain seeds a realm with KRB-enabled DCs discovered by dcrouter.
+// Returns the number of KDC entries configured for the realm.
+func (s *Service) EnsureRealmKDCsFromDomain(krbClient *client.Client, realmOrDomain string, replace bool) int {
+	if krbClient == nil || krbClient.Config == nil || realmOrDomain == "" {
+		return 0
+	}
+	candidates := s.kdcCandidatesForRealm(realmOrDomain, "")
+	if len(candidates) == 0 {
+		return 0
+	}
+	ensureRealmKDCs(krbClient.Config, realmOrDomain, candidates, replace)
+	if s.debugKrb5 {
+		logging.Infof("[KRB5] Seeded realm %s with %d KRB-enabled DCs from dcrouter", strings.ToUpper(realmOrDomain), len(candidates))
+	}
+	return len(candidates)
 }
 
 // ensureRealmKDCs updates the realm KDC list, optionally replacing existing entries.

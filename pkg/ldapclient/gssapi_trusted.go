@@ -76,6 +76,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	if err != nil {
 		return err
 	}
+	_ = krb5Service.EnsureRealmKDCsFromDomain(krbClient, targetRealm, false)
 	krb5Service.EnsureRealmKDC(krbClient, targetRealm, kdcTarget, false)
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
@@ -142,7 +143,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	var lastErr error
 	for _, spn := range spnCandidates {
 		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
-		ticketSPN := stripSPNRealm(spn)
+		ticketSPN := spn
 		if c.debugKrb5 {
 			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
 		}

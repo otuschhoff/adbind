@@ -101,3 +101,35 @@ func SetDCRouterDebug(enabled bool) {
 		logging.Infof("[DCROUTER] Global debug enabled (further routers created will have debug enabled)")
 	}
 }
+
+// GetKRBServersForDomain returns unique KRB-enabled DC hostnames for a domain.
+func GetKRBServersForDomain(dnsDomain string) []string {
+	normalizedDomain := strings.TrimSuffix(strings.ToLower(dnsDomain), ".")
+	if normalizedDomain == "" {
+		return nil
+	}
+
+	routerMu.RLock()
+	router, ok := routers[normalizedDomain]
+	routerMu.RUnlock()
+	if !ok {
+		return nil
+	}
+
+	dcs := router.GetAllDCsWithRole(DCRoleKRB)
+	servers := make([]string, 0, len(dcs))
+	seen := make(map[string]struct{})
+	for _, dc := range dcs {
+		host := strings.TrimSpace(dc.FQDN)
+		if host == "" {
+			continue
+		}
+		key := strings.ToLower(host)
+		if _, exists := seen[key]; exists {
+			continue
+		}
+		seen[key] = struct{}{}
+		servers = append(servers, host)
+	}
+	return servers
+}
