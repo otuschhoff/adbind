@@ -55,7 +55,7 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	}
 
 	seenHost := make(map[string]struct{})
-	resolved := []string{}
+	hosts := make([]string, 0, len(addrs))
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
 		if host == "" {
@@ -65,13 +65,56 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 			continue
 		}
 		seenHost[host] = struct{}{}
-		ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
-		ips, err := resolver.LookupHost(ctx, host)
-		cancel()
-		if err != nil {
+		hosts = append(hosts, host)
+	}
+
+	type hostLookupResult struct {
+		host string
+		ips  []string
+		err  error
+	}
+
+	results := make(chan hostLookupResult, len(hosts))
+	var wg sync.WaitGroup
+	concurrency := 8
+	if len(hosts) < concurrency {
+		concurrency = len(hosts)
+	}
+	if concurrency < 1 {
+		concurrency = 1
+	}
+	sem := make(chan struct{}, concurrency)
+
+	for _, host := range hosts {
+		host := host
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
+			ips, err := resolver.LookupHost(ctx, host)
+			cancel()
+			<-sem
+			results <- hostLookupResult{host: host, ips: ips, err: err}
+		}()
+	}
+
+	wg.Wait()
+	close(results)
+
+	ipByHost := make(map[string][]string, len(hosts))
+	for result := range results {
+		if result.err != nil {
 			continue
 		}
-		resolved = append(resolved, ips...)
+		ipByHost[result.host] = result.ips
+	}
+
+	resolved := []string{}
+	for _, host := range hosts {
+		if ips, ok := ipByHost[host]; ok {
+			resolved = append(resolved, ips...)
+		}
 	}
 	if len(resolved) == 0 {
 		return
