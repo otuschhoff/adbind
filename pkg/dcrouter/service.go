@@ -101,24 +101,31 @@ func (dnsProvider) DNSServers(domain string) []string {
 // Router manages domain controller selection and preference ordering per domain.
 func GetDomainRouter(dnsDomain string) *Router {
 	if dnsDomain == "" {
+		routerMu.RLock()
+		enableDebug := debugEnabled
+		routerMu.RUnlock()
+
 		router := NewRouter()
-		if debugEnabled {
+		if enableDebug {
 			router.SetDebug(true)
 		}
 		return router
 	}
 	key := normalizeDomain(dnsDomain)
 	routerMu.Lock()
-	defer routerMu.Unlock()
 	if router, ok := routers[key]; ok {
+		routerMu.Unlock()
 		return router
 	}
 	router := NewRouter()
 	router.domain = key
-	if debugEnabled {
+	routers[key] = router
+	enableDebug := debugEnabled
+	routerMu.Unlock()
+
+	if enableDebug {
 		router.SetDebug(true)
 	}
-	routers[key] = router
 	return router
 }
 
