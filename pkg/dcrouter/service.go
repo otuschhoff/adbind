@@ -1,17 +1,65 @@
 package dcrouter
 
 import (
+	"sort"
 	"strings"
 	"sync"
 
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
+
+type dnsProvider struct{}
 
 var (
 	routerMu     sync.RWMutex
 	routers      = make(map[string]*Router)
 	debugEnabled bool
 )
+
+func init() {
+	dns.SetDCRouterDNSProvider(dnsProvider{})
+}
+
+func (dnsProvider) Domains() []string {
+	routerMu.RLock()
+	defer routerMu.RUnlock()
+	domains := make([]string, 0, len(routers))
+	for domain := range routers {
+		domains = append(domains, domain)
+	}
+	sort.Strings(domains)
+	return domains
+}
+
+func (dnsProvider) DNSServers(domain string) []string {
+	normalizedDomain := strings.TrimSuffix(strings.ToLower(domain), ".")
+	if normalizedDomain == "" {
+		return nil
+	}
+
+	routerMu.RLock()
+	router, ok := routers[normalizedDomain]
+	routerMu.RUnlock()
+	if !ok {
+		return nil
+	}
+
+	dcs := router.GetAllDCsWithRole(DCRoleDNS)
+	servers := make([]string, 0)
+	seen := make(map[string]struct{})
+	for _, dc := range dcs {
+		for _, ip := range dc.IPs {
+			ipStr := ip.String()
+			if _, exists := seen[ipStr]; exists {
+				continue
+			}
+			seen[ipStr] = struct{}{}
+			servers = append(servers, ipStr)
+		}
+	}
+	return servers
+}
 
 // GetDomainRouter returns the DC router for a domain, creating one if needed.
 // Router manages domain controller selection and preference ordering per domain.

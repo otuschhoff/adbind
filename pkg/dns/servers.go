@@ -3,16 +3,22 @@ package dns
 import (
 	"bufio"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 )
 
+type DCRouterDNSProvider interface {
+	Domains() []string
+	DNSServers(domain string) []string
+}
+
 var (
 	dnsServerMu         sync.RWMutex
 	defaultDNSServers   []string
-	domainDNSServers    = make(map[string][]string)
 	primaryDNSDomain    string
 	defaultLookupDomain string
+	dcrouterProvider    DCRouterDNSProvider
 )
 
 func init() {
@@ -57,6 +63,19 @@ func DefaultDNSServers() []string {
 	return servers
 }
 
+func SetDCRouterDNSProvider(provider DCRouterDNSProvider) {
+	dnsServerMu.Lock()
+	dcrouterProvider = provider
+	dnsServerMu.Unlock()
+}
+
+func getDCRouterDNSProvider() DCRouterDNSProvider {
+	dnsServerMu.RLock()
+	provider := dcrouterProvider
+	dnsServerMu.RUnlock()
+	return provider
+}
+
 // SetPrimaryDNSDomain sets the primary DNS domain used for PTR lookups.
 func SetPrimaryDNSDomain(domain string) {
 	dnsServerMu.Lock()
@@ -87,41 +106,21 @@ func GetDefaultLookupDomain() string {
 
 // SetDomainDNSServers sets DNS servers for a specific domain.
 func SetDomainDNSServers(domain string, servers []string) {
-	if domain == "" || len(servers) == 0 {
-		return
-	}
-	normalized := strings.TrimSuffix(strings.ToLower(domain), ".")
-	unique := []string{}
-	seen := make(map[string]struct{})
-	for _, server := range servers {
-		if server == "" {
-			continue
-		}
-		if _, ok := seen[server]; ok {
-			continue
-		}
-		seen[server] = struct{}{}
-		unique = append(unique, server)
-	}
-	if len(unique) == 0 {
-		return
-	}
-	dnsServerMu.Lock()
-	domainDNSServers[normalized] = unique
-	dnsServerMu.Unlock()
+	// Deprecated: DNS servers are sourced dynamically from DCRouter.
+	// This method is retained for API compatibility only.
+	_, _ = domain, servers
 }
 
 // GetDomainDNSServers returns the DNS servers configured for a specific domain.
 func GetDomainDNSServers(domain string) []string {
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
 	if domain == "" {
 		return nil
 	}
-	servers, ok := domainDNSServers[strings.TrimSuffix(strings.ToLower(domain), ".")]
-	if !ok {
+	provider := getDCRouterDNSProvider()
+	if provider == nil {
 		return nil
 	}
+	servers := provider.DNSServers(strings.TrimSuffix(strings.ToLower(domain), "."))
 	result := make([]string, len(servers))
 	copy(result, servers)
 	return result
@@ -129,20 +128,26 @@ func GetDomainDNSServers(domain string) []string {
 
 // GetAllDomainDNSServers returns all configured domain-to-servers mappings.
 func GetAllDomainDNSServers() map[string][]string {
-	dnsServerMu.RLock()
-	defer dnsServerMu.RUnlock()
+	provider := getDCRouterDNSProvider()
+	if provider == nil {
+		return map[string][]string{}
+	}
 	result := make(map[string][]string)
-	for k, v := range domainDNSServers {
-		servers := make([]string, len(v))
-		copy(servers, v)
-		result[k] = servers
+	domains := provider.Domains()
+	sort.Strings(domains)
+	for _, domain := range domains {
+		servers := provider.DNSServers(domain)
+		if len(servers) == 0 {
+			continue
+		}
+		copied := make([]string, len(servers))
+		copy(copied, servers)
+		result[domain] = copied
 	}
 	return result
 }
 
 // ClearDomainDNSServers clears all domain-specific DNS server mappings.
 func ClearDomainDNSServers() {
-	dnsServerMu.Lock()
-	domainDNSServers = make(map[string][]string)
-	dnsServerMu.Unlock()
+	// Deprecated: DNS servers are sourced dynamically from DCRouter.
 }

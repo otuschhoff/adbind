@@ -7,6 +7,25 @@ import (
 	"time"
 )
 
+type staticDNSProvider struct {
+	domains map[string][]string
+}
+
+func (p *staticDNSProvider) Domains() []string {
+	result := make([]string, 0, len(p.domains))
+	for domain := range p.domains {
+		result = append(result, domain)
+	}
+	return result
+}
+
+func (p *staticDNSProvider) DNSServers(domain string) []string {
+	servers := p.domains[normalizeDomainKey(domain)]
+	result := make([]string, len(servers))
+	copy(result, servers)
+	return result
+}
+
 // TestMemoryCache_PositiveHit tests positive cache hits.
 func TestMemoryCache_PositiveHit(t *testing.T) {
 	cache := NewMemoryCache(1 * time.Hour)
@@ -586,30 +605,22 @@ func BenchmarkMemoryHostCache_Set(b *testing.B) {
 
 // TestGetDNSServersForName tests DNS server selection by hostname.
 func TestGetDNSServersForName(t *testing.T) {
-	// Save and restore global domain DNS servers to avoid test pollution
-	oldServers := GetAllDomainDNSServers()
-	defer func() {
-		ClearDomainDNSServers()
-		for domain, servers := range oldServers {
-			SetDomainDNSServers(domain, servers)
-		}
-	}()
-
-	// Test with configured domain servers
-	ClearDomainDNSServers()
-	SetDomainDNSServers("example.com", []string{"192.168.1.10", "192.168.1.11"})
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+		"example.com": {"192.168.1.10", "192.168.1.11"},
+	}})
+	defer SetDCRouterDNSProvider(nil)
+	defer SetDefaultLookupDomain("")
+	SetDefaultLookupDomain("example.com")
 
 	servers := GetDNSServersForName("test.example.com")
 	if len(servers) != 2 {
 		t.Fatalf("expected 2 servers for test.example.com, got %d", len(servers))
 	}
 
-	// Test with host that doesn't match any domain
-	ClearDomainDNSServers()
+	// Unknown names should use default lookup domain when available.
 	servers = GetDNSServersForName("unknown.test")
-	// Should return default servers
-	if len(servers) == 0 {
-		t.Fatal("expected default servers for unknown domain")
+	if len(servers) != 2 {
+		t.Fatalf("expected default lookup domain servers for unknown host, got %v", servers)
 	}
 }
 
@@ -640,23 +651,13 @@ func TestSetAndGetPrimaryDNSDomain(t *testing.T) {
 
 // TestSetAndGetDomainDNSServers tests domain DNS server configuration.
 func TestSetAndGetDomainDNSServers(t *testing.T) {
-	// Save and restore domain servers
-	oldServers := GetAllDomainDNSServers()
-	defer func() {
-		ClearDomainDNSServers()
-		for domain, servers := range oldServers {
-			SetDomainDNSServers(domain, servers)
-		}
-	}()
-
-	// Configure domain servers
 	domain := "example.com"
 	servers := []string{"192.168.1.10", "192.168.1.11"}
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+		domain: servers,
+	}})
+	defer SetDCRouterDNSProvider(nil)
 
-	ClearDomainDNSServers()
-	SetDomainDNSServers(domain, servers)
-
-	// Retrieve and verify
 	retrieved := GetDomainDNSServers(domain)
 	if len(retrieved) != 2 {
 		t.Fatalf("expected 2 servers, got %d", len(retrieved))
@@ -669,19 +670,11 @@ func TestSetAndGetDomainDNSServers(t *testing.T) {
 
 // TestGetAllDomainDNSServers tests retrieval of all configured domain servers.
 func TestGetAllDomainDNSServers(t *testing.T) {
-	// Save and restore
-	oldServers := GetAllDomainDNSServers()
-	defer func() {
-		ClearDomainDNSServers()
-		for domain, servers := range oldServers {
-			SetDomainDNSServers(domain, servers)
-		}
-	}()
-
-	// Configure multiple domains
-	ClearDomainDNSServers()
-	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
-	SetDomainDNSServers("test.com", []string{"192.168.2.10"})
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+		"example.com": {"192.168.1.10"},
+		"test.com":    {"192.168.2.10"},
+	}})
+	defer SetDCRouterDNSProvider(nil)
 
 	all := GetAllDomainDNSServers()
 	if len(all) < 2 {
@@ -695,24 +688,18 @@ func TestGetAllDomainDNSServers(t *testing.T) {
 
 // TestClearDomainDNSServers tests clearing all domain servers.
 func TestClearDomainDNSServers(t *testing.T) {
-	// Save and restore
-	oldServers := GetAllDomainDNSServers()
-	defer func() {
-		ClearDomainDNSServers()
-		for domain, servers := range oldServers {
-			SetDomainDNSServers(domain, servers)
-		}
-	}()
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+		"example.com": {"192.168.1.10"},
+		"test.com":    {"192.168.2.10"},
+	}})
+	defer SetDCRouterDNSProvider(nil)
 
-	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
-	SetDomainDNSServers("test.com", []string{"192.168.2.10"})
-
+	// Deprecated API is intentionally a no-op under DCRouter-backed server management.
 	ClearDomainDNSServers()
 
 	all := GetAllDomainDNSServers()
-	// After clearing, should be empty
-	if len(all) != 0 {
-		t.Fatalf("expected empty domain servers after clear, got %d", len(all))
+	if len(all) != 2 {
+		t.Fatalf("expected provider-backed servers to remain available, got %d", len(all))
 	}
 }
 
@@ -744,18 +731,11 @@ func TestLoadOSDNSServers(t *testing.T) {
 
 // TestDNSLookupPlanForName_DomainMatching tests domain suffix matching in lookup plan.
 func TestDNSLookupPlanForName_DomainMatching(t *testing.T) {
-	// Test domain suffix matching
-	oldServers := GetAllDomainDNSServers()
-	defer func() {
-		ClearDomainDNSServers()
-		for domain, servers := range oldServers {
-			SetDomainDNSServers(domain, servers)
-		}
-	}()
-
-	ClearDomainDNSServers()
-	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
-	SetDomainDNSServers("sub.example.com", []string{"192.168.2.10"})
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+		"example.com":     {"192.168.1.10"},
+		"sub.example.com": {"192.168.2.10"},
+	}})
+	defer SetDCRouterDNSProvider(nil)
 
 	// Test exact match
 	preferred, _ := GetDNSLookupPlanForName("test.example.com")
@@ -772,16 +752,10 @@ func TestDNSLookupPlanForName_DomainMatching(t *testing.T) {
 
 // TestDNSLookupPlanForName_CaseInsensitive tests case-insensitive domain matching.
 func TestDNSLookupPlanForName_CaseInsensitive(t *testing.T) {
-	oldServers := GetAllDomainDNSServers()
-	defer func() {
-		ClearDomainDNSServers()
-		for domain, servers := range oldServers {
-			SetDomainDNSServers(domain, servers)
-		}
-	}()
-
-	ClearDomainDNSServers()
-	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+		"example.com": {"192.168.1.10"},
+	}})
+	defer SetDCRouterDNSProvider(nil)
 
 	// Test with uppercase
 	preferred, _ := GetDNSLookupPlanForName("TEST.EXAMPLE.COM")
@@ -793,19 +767,16 @@ func TestDNSLookupPlanForName_CaseInsensitive(t *testing.T) {
 // TestDNSLookupPlanForAddr tests address lookup plan with primary domain.
 func TestDNSLookupPlanForAddr(t *testing.T) {
 	oldDomain := GetPrimaryDNSDomain()
-	oldServers := GetAllDomainDNSServers()
 	defer func() {
 		SetPrimaryDNSDomain(oldDomain)
-		ClearDomainDNSServers()
-		for domain, servers := range oldServers {
-			SetDomainDNSServers(domain, servers)
-		}
 	}()
+	defer SetDCRouterDNSProvider(nil)
 
 	// Set up primary domain with servers
 	SetPrimaryDNSDomain("example.com")
-	ClearDomainDNSServers()
-	SetDomainDNSServers("example.com", []string{"192.168.1.10"})
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+		"example.com": {"192.168.1.10"},
+	}})
 
 	preferred, _ := GetDNSLookupPlanForAddr()
 
@@ -814,6 +785,39 @@ func TestDNSLookupPlanForAddr(t *testing.T) {
 	}
 	if preferred[0] != "192.168.1.10" {
 		t.Fatal("expected configured domain server")
+	}
+}
+
+func TestDNSLookupPlanForName_TrustedDomainPoolsPrimaryAndTrusted(t *testing.T) {
+	oldPrimary := GetPrimaryDNSDomain()
+	defer SetPrimaryDNSDomain(oldPrimary)
+	defer SetDCRouterDNSProvider(nil)
+
+	SetPrimaryDNSDomain("primary.example.com")
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{
+		"primary.example.com": {"10.0.0.1", "10.0.0.2"},
+		"trusted.example.net": {"10.0.1.1"},
+	}})
+
+	preferred, _ := GetDNSLookupPlanForName("host.trusted.example.net")
+	if len(preferred) != 3 {
+		t.Fatalf("expected pooled primary+trusted DNS servers, got %v", preferred)
+	}
+	if preferred[0] != "10.0.0.1" || preferred[1] != "10.0.0.2" || preferred[2] != "10.0.1.1" {
+		t.Fatalf("unexpected pooled server ordering/content: %v", preferred)
+	}
+}
+
+func TestDNSLookupPlanForName_UsesBootstrapWhenNoDNSRoleDCs(t *testing.T) {
+	defer SetDCRouterDNSProvider(nil)
+	defer SetDefaultLookupDomain("")
+
+	SetDCRouterDNSProvider(&staticDNSProvider{domains: map[string][]string{}})
+	SetDefaultLookupDomain("example.com")
+
+	preferred, _ := GetDNSLookupPlanForName("host.example.com")
+	if len(preferred) == 0 {
+		t.Fatal("expected bootstrap DNS servers when no DNS-capable DCs are available")
 	}
 }
 
