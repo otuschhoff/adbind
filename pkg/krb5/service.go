@@ -649,7 +649,9 @@ func normalizeKDCAddress(kdc string) string {
 
 // EnsureRealmKDC updates the cached client configuration with the provided KDC.
 // If replace is true, the KDC list for the realm is replaced with kdcAddr.
-func (s *Service) EnsureRealmKDC(krbClient *client.Client, realm, kdcAddr string, replace bool) {
+// Uses the singleton's active client for configuration updates.
+func (s *Service) EnsureRealmKDC(realm, kdcAddr string, replace bool) {
+	krbClient := s.getActiveClient()
 	if krbClient == nil || krbClient.Config == nil || kdcAddr == "" {
 		return
 	}
