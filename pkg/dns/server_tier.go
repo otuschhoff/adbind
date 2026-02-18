@@ -126,16 +126,16 @@ func (tm *serverTierManager) LookupPlan(domain string) (preferred, fallback []st
 
 	if matchDomain != "" {
 		if site, ok := tm.siteName[matchDomain]; ok {
-		siteKey := matchDomain + ":" + site
-		if siteServers, exists := tm.siteServers[siteKey]; exists && len(siteServers) > 0 {
-			preferred = make([]string, len(siteServers))
-			copy(preferred, siteServers)
-			if tm.debug && len(preferred) > 0 {
-				logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (site)", domain, preferred)
+			siteKey := matchDomain + ":" + site
+			if siteServers, exists := tm.siteServers[siteKey]; exists && len(siteServers) > 0 {
+				preferred = make([]string, len(siteServers))
+				copy(preferred, siteServers)
+				if tm.debug && len(preferred) > 0 {
+					logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (site)", domain, preferred)
+				}
+				return
 			}
-			return
 		}
-	}
 		if domainServers, ok := tm.domainServers[matchDomain]; ok && len(domainServers) > 0 {
 			preferred = make([]string, len(domainServers))
 			copy(preferred, domainServers)
@@ -172,17 +172,17 @@ func (tm *serverTierManager) LookupPlanWithReason(domain string) (preferred, fal
 
 	if matchDomain != "" {
 		if site, ok := tm.siteName[matchDomain]; ok {
-		siteKey := matchDomain + ":" + site
-		if siteServers, exists := tm.siteServers[siteKey]; exists && len(siteServers) > 0 {
-			preferred = make([]string, len(siteServers))
-			copy(preferred, siteServers)
-			reason.PreferredReason = fmt.Sprintf("site-specific (%s)", site)
-			if tm.debug && len(preferred) > 0 {
-				logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (site)", domain, preferred)
+			siteKey := matchDomain + ":" + site
+			if siteServers, exists := tm.siteServers[siteKey]; exists && len(siteServers) > 0 {
+				preferred = make([]string, len(siteServers))
+				copy(preferred, siteServers)
+				reason.PreferredReason = fmt.Sprintf("site-specific (%s)", site)
+				if tm.debug && len(preferred) > 0 {
+					logging.Infof("[DNS-LOOKUP] Plan for %s: preferred=%v (site)", domain, preferred)
+				}
+				return
 			}
-			return
 		}
-	}
 		if domainServers, ok := tm.domainServers[matchDomain]; ok && len(domainServers) > 0 {
 			preferred = make([]string, len(domainServers))
 			copy(preferred, domainServers)

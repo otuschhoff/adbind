@@ -3,6 +3,7 @@
 package ldapclient
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -272,6 +273,7 @@ type Config struct {
 	DebugLDAP                bool // Enable LDAP request/response packet logging
 	DebugDNSCache            bool // Enable DNS cache operations logging
 	DebugDNSLookups          bool // Enable DNS lookup debug logging
+	AllowAnonymousRootBind   bool // Allow anonymous bind override (root context only)
 	NegativeDNSCacheTTL      time.Duration
 	DNSFallbackWait          time.Duration
 }
@@ -299,9 +301,9 @@ type TrustedDomainInfo struct {
 type SiteSubnet = sitedetect.SiteSubnet
 
 // NewADClient creates and connects a new Active Directory LDAP client.
-// It establishes a connection and binds with the provided credentials.
-// If Server is empty, attempts DNS SRV lookup for domain controllers.
-// Supports both simple bind (BindDN/BindPassword) and GSSAPI (Kerberos).
+// It always uses LDAP over ldap:// transport and performs GSSAPI bind by default.
+// If UseTLS is enabled, StartTLS is attempted on the LDAP connection.
+// Anonymous bind can be explicitly enabled for root-context-only scenarios.
 func NewADClient(config Config) (*ADClient, error) {
 	// Get singleton DNS resolver (must be initialized in main)
 	dnsResolver := dns.GetResolver()
@@ -333,9 +335,11 @@ func NewADClient(config Config) (*ADClient, error) {
 		}
 	}
 
-	// Ensure server URL has a scheme. Prefer ldap:// for GSSAPI.
-	forceLDAP := config.KerberosKeytab != "" && config.KerberosPrincipal != ""
-	server = ldaputil.NormalizeLDAPURL(server, config.UseTLS, forceLDAP)
+	// Always use ldap:// transport (StartTLS may still be attempted below).
+	if strings.HasPrefix(server, "ldaps://") {
+		server = "ldap://" + strings.TrimPrefix(server, "ldaps://")
+	}
+	server = ldaputil.NormalizeLDAPURL(server, false, true)
 
 	// Extract hostname for Kerberos SPN
 	serverHost := ldaputil.ExtractHostFromURL(server)
@@ -344,9 +348,7 @@ func NewADClient(config Config) (*ADClient, error) {
 	var err error
 
 	if config.DebugLDAP {
-		conn, err = dialLDAPWithCapture(server, config.UseTLS)
-	} else if config.UseTLS {
-		conn, err = ldap.DialURL("ldaps://" + strings.TrimPrefix(server, "ldap://"))
+		conn, err = dialLDAPWithCapture(server, false)
 	} else {
 		conn, err = ldap.DialURL(server)
 	}
@@ -358,13 +360,30 @@ func NewADClient(config Config) (*ADClient, error) {
 		logging.Infof("[LDAP] Packet capture enabled for %s", server)
 	}
 
-	// Authenticate: prefer GSSAPI if Kerberos config provided, otherwise simple bind
-	if config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
-		// Use new Kerberos authenticator if available
+	if config.UseTLS {
+		if err := conn.StartTLS(&tls.Config{}); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("failed to establish STARTTLS on LDAP connection: %v", err)
+		}
+		logging.Infof("Upgraded LDAP connection with STARTTLS: %s", server)
+	}
+
+	// Authenticate: always use GSSAPI unless explicit anonymous root-context override is enabled.
+	if config.AllowAnonymousRootBind {
+		if err := conn.UnauthenticatedBind(""); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("failed anonymous LDAP bind: %v", err)
+		}
+		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
+	} else {
+		if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
+			conn.Close()
+			return nil, fmt.Errorf("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
+		}
+
 		if kerberosAuth != nil {
 			err = bindGSSAPIWithAuthenticator(conn, config, serverHost, kerberosAuth, dnsResolver)
 		} else {
-			// Fallback to legacy bindGSSAPI
 			err = bindGSSAPI(conn, config, serverHost)
 		}
 		if err != nil {
@@ -372,14 +391,6 @@ func NewADClient(config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("failed to bind with GSSAPI: %v", err)
 		}
 		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
-	} else {
-		// Simple bind with service account
-		err = conn.Bind(config.BindDN, config.BindPassword)
-		if err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("failed to bind: %v", err)
-		}
-		logging.Infof("Authenticated to AD LDAP with simple bind (DN: %s)", config.BindDN)
 	}
 
 	logging.Infof("Connected to AD LDAP server: %s", server)
@@ -1137,15 +1148,12 @@ func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
 // bindGSSAPIWithAuthenticator performs GSSAPI bind using the refactored Kerberos authenticator.
 // This is a bridge function that adapts the new interface to the legacy LDAP connection.
 func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost string, authenticator krb5.Authenticator, resolver dns.Resolver) error {
-	if authenticator == nil {
-		// Fallback to legacy bindGSSAPI
-		return bindGSSAPI(conn, config, serverHost)
-	}
+	_ = authenticator
 
 	logging.Infof("[BIND-GSSAPI] Starting GSSAPI authentication for realm: %s", config.DNSDomain)
-
-	// Set debug flags on authenticator
-	authenticator.SetDebug(config.DebugKrb5, config.DebugGSSAPI, config.DebugGSSAPISPNCandidates)
+	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
+		return fmt.Errorf("kerberos keytab/principal required for GSSAPI bind")
+	}
 
 	// Discover KDC if needed
 	var kdcAddr string
@@ -1161,31 +1169,82 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 	if config.KerberosKDCOverride != "" {
 		kdcAddr = config.KerberosKDCOverride
 		logging.Infof("Using Kerberos KDC override: %s", kdcAddr)
-	} else if config.Server != "" && serverHost != "" {
-		kdcAddr = fmt.Sprintf("%s:88", serverHost)
-		logging.Infof("Using LDAP server as KDC: %s", kdcAddr)
 	}
 
-	// Attempt authentication - use config type from krb5 package
-	authConfig := krb5.Config{
+	realm := strings.ToUpper(config.DNSDomain)
+	principalRealm := ""
+	if idx := strings.Index(config.KerberosPrincipal, "@"); idx != -1 {
+		principalRealm = config.KerberosPrincipal[idx+1:]
+	}
+	if principalRealm == "" {
+		principalRealm = realm
+	}
+
+	krb5Cfg := krb5.Config{
 		Keytab:                   config.KerberosKeytab,
 		Principal:                config.KerberosPrincipal,
 		ServiceSPN:               config.KerberosServiceSPN,
 		DNSDomain:                config.DNSDomain,
+		Domain:                   config.Domain,
 		DebugKrb5:                config.DebugKrb5,
 		DebugKrb5Cache:           config.DebugKrb5Cache,
 		DebugGSSAPI:              config.DebugGSSAPI,
 		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
 	}
 
-	logging.Infof("Performing GSSAPI bind with principal %s", config.KerberosPrincipal)
-	if err := authenticator.AuthenticateToServer(conn, authConfig, serverHost, kdcAddr); err != nil {
+	krb5Service := krb5.DefaultService()
+	krb5Service.Configure(krb5.ServiceOptions{
+		DebugKrb5:                config.DebugKrb5,
+		DebugKrb5Cache:           config.DebugKrb5Cache,
+		DebugGSSAPI:              config.DebugGSSAPI,
+		DebugGSSAPISPNCandidates: config.DebugGSSAPISPNCandidates,
+	})
+
+	replaceKDC := config.KerberosKDCOverride != ""
+	krbClient, fromCache, err := krb5Service.GetOrCreateClient(krb5Cfg, kdcAddr, replaceKDC)
+	if err != nil {
+		return fmt.Errorf("failed to initialize kerberos client: %v", err)
+	}
+
+	cacheKey := krb5Service.CacheKey(config.KerberosPrincipal, config.KerberosKeytab)
+	krbClient, err = krb5Service.EnsureLogin(krbClient, cacheKey, config.KerberosPrincipal, principalRealm, kdcAddr, fromCache)
+	if err != nil {
 		return err
 	}
 
-	// AuthenticateToServer acquires the TGT and service tickets but doesn't perform
-	// the actual GSSAPI SASL bind operation. Now call bindGSSAPI to complete the bind.
-	// Since both functions use the same cache key format (principal|keytab), the cached
-	// Kerberos client from AuthenticateToServer will be reused, avoiding redundant AS-REQs.
-	return bindGSSAPI(conn, config, serverHost)
+	desiredSPN := config.KerberosServiceSPN
+	if desiredSPN == "" {
+		desiredSPN = fmt.Sprintf("ldap/%s@%s", serverHost, realm)
+	} else if !strings.Contains(desiredSPN, "@") {
+		desiredSPN = fmt.Sprintf("%s@%s", desiredSPN, realm)
+	}
+
+	if config.DebugKrb5 {
+		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", desiredSPN, kdcAddr)
+	}
+
+	ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(krbClient, desiredSPN, "")
+	if err != nil {
+		return fmt.Errorf("failed to get service ticket for %s: %v", desiredSPN, err)
+	}
+
+	if config.DebugKrb5 {
+		expiry, _ := GetKrbTicketExpiry(krbClient, desiredSPN)
+		logging.Infof("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", desiredSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, FormatKrbExpiry(expiry))
+	}
+	if fromTicketCache && (config.DebugKrb5 || config.DebugKrb5Cache) {
+		logging.Infof("[KRB5] Using cached service ticket for %s", desiredSPN)
+	}
+
+	gssapiClient := krb5.NewGSSAPIClient(krbClient, ticket, ekey, config.DebugGSSAPI)
+	err = conn.GSSAPIBindRequestWithAPOptions(gssapiClient, &ldap.GSSAPIBindRequest{
+		ServicePrincipalName: desiredSPN,
+		AuthZID:              "",
+	}, []int{flags.APOptionMutualRequired})
+	if err != nil {
+		return fmt.Errorf("GSSAPI bind failed for %s: %v", desiredSPN, err)
+	}
+
+	logging.Infof("Successfully authenticated to AD LDAP with GSSAPI (%s)", desiredSPN)
+	return nil
 }

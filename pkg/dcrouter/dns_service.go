@@ -153,8 +153,8 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Look up Kerberos KDC via SRV records
-	service := "_kerberos._tcp." + dnsDomain
+	// Look up Kerberos KDC via AD DC-scoped SRV records
+	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	if err != nil {
 		// Non-recursive fallback on lookup error
