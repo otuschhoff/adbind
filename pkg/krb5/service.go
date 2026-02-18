@@ -3,6 +3,7 @@ package krb5
 import (
 	"fmt"
 	"net"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -33,22 +34,23 @@ type ServiceOptions struct {
 
 // Service provides a singleton Kerberos service with centralized caching.
 type Service struct {
-	mu           sync.Mutex
-	cache        ClientCache
-	config       ConfigBuilder
-	ticketCache  TicketCache
-	cacheKeys    map[string]string
-	clientCfg    Config
-	hasClientCfg bool
-	activeClient *client.Client
-	debugKrb5    bool
-	debugCache   bool
-	debugGSSAPI  bool
-	debugSPN     bool
-	loginGroup   singleflight.Group
-	ticketGroup  singleflight.Group
-	templates    map[string]clientTemplate
-	realmTpl     map[string]clientTemplate
+	mu             sync.Mutex
+	cache          ClientCache
+	config         ConfigBuilder
+	ticketCache    TicketCache
+	cacheKeys      map[string]string
+	clientCfg      Config
+	hasClientCfg   bool
+	activeClient   *client.Client
+	activeCacheKey string
+	debugKrb5      bool
+	debugCache     bool
+	debugGSSAPI    bool
+	debugSPN       bool
+	loginGroup     singleflight.Group
+	ticketGroup    singleflight.Group
+	templates      map[string]clientTemplate
+	realmTpl       map[string]clientTemplate
 }
 
 var (
@@ -191,7 +193,7 @@ func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 		return nil, err
 	}
 
-	s.setActiveClient(krbClient)
+	s.setActiveClientWithCacheKey(krbClient, cacheKey)
 	ticket, ekey, _, err := s.GetServiceTicket(desiredSPN)
 	if err != nil {
 		return nil, err
@@ -275,6 +277,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 	if fromCache {
 		if expiry, ok := s.ticketCache.GetTGTExpiry(krbClient, realm); ok {
 			if time.Now().UTC().Before(expiry) {
+				s.setActiveClientWithCacheKey(krbClient, cacheKey)
 				s.SetCacheKey(principal)
 				if s.debugKrb5 {
 					logging.Infof("[KRB5] Using cached TGT for realm %s (expires: %s)", realm, s.ticketCache.FormatExpiry(expiry))
@@ -331,7 +334,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 				}
 				if res.err == nil && res.client != nil {
 					s.setCachedClient(cacheKey, res.client)
-					s.setActiveClient(res.client)
+					s.setActiveClientWithCacheKey(res.client, cacheKey)
 					s.SetCacheKey(principal)
 					if s.debugKrb5 {
 						expiry, _ := s.ticketCache.GetTGTExpiry(res.client, realm)
@@ -368,6 +371,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 			logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
 				principal, realm, kdcAddr, s.ticketCache.FormatExpiry(expiry))
 		}
+		s.setActiveClientWithCacheKey(krbClient, cacheKey)
 		s.SetCacheKey(principal)
 
 		return krbClient, nil
@@ -395,6 +399,7 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 	if krbClient == nil {
 		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("kerberos client not available (not set via bind or GetGSSAPIClient)")
 	}
+	activeCacheKey := s.getActiveCacheKey()
 
 	requestSPN, explicitRealm := splitSPNRealm(spn)
 	if requestSPN == "" {
@@ -437,6 +442,11 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 				}
 				return tgsResult{ticket: ticket, ekey: ekey, cached: true}, nil
 			}
+		}
+
+		if s.debugKrb5 {
+			logging.Infof("[KRB5] TGS backtrace for request spn=%s request=%s realm=%s:\n%s",
+				spn, requestSPN, strings.ToUpper(routingRealm), strings.TrimSpace(string(debug.Stack())))
 		}
 
 		candidates := s.ensureRealmKDCsForRequests(krbClient, routingRealm, "")
@@ -494,7 +504,10 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 			if attempt.err == nil {
 				if attempt.client != nil {
 					// Promote winning client so successful TGS is retained in singleton-visible cache.
-					s.setActiveClient(attempt.client)
+					s.setActiveClientWithCacheKey(attempt.client, activeCacheKey)
+					if activeCacheKey != "" {
+						s.setCachedClient(activeCacheKey, attempt.client)
+					}
 				}
 				if s.debugKrb5 {
 					logging.Infof("[KRB5] TGS-RACE winner spn=%s request=%s realm=%s kdc=%s winnerDuration=%s totalDuration=%s candidates=%d",
@@ -575,15 +588,28 @@ func (s *Service) setCachedClient(cacheKey string, krbClient *client.Client) {
 }
 
 func (s *Service) setActiveClient(krbClient *client.Client) {
+	s.setActiveClientWithCacheKey(krbClient, "")
+}
+
+func (s *Service) setActiveClientWithCacheKey(krbClient *client.Client, cacheKey string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.activeClient = krbClient
+	if cacheKey != "" {
+		s.activeCacheKey = cacheKey
+	}
 }
 
 func (s *Service) getActiveClient() *client.Client {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.activeClient
+}
+
+func (s *Service) getActiveCacheKey() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeCacheKey
 }
 
 // GetExpiry returns the expiry time for a cached service ticket SPN.
