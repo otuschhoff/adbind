@@ -3,6 +3,7 @@ package dns
 import (
 	"context"
 	"net"
+	"sync"
 	"testing"
 	"time"
 )
@@ -278,6 +279,53 @@ func TestNormalizeDNSServerEndpoint(t *testing.T) {
 				t.Fatalf("normalizeDNSServerEndpoint(%q): expected %q, got %q", tc.server, tc.expected, got)
 			}
 		})
+	}
+}
+
+func TestFilterDialableDNSServers_NoIPv6Interfaces(t *testing.T) {
+	origDetector := hasIPv6InterfacesFunc
+	origOnce := ipv6DetectOnce
+	origCached := hasIPv6Cached
+	defer func() {
+		hasIPv6InterfacesFunc = origDetector
+		ipv6DetectOnce = origOnce
+		hasIPv6Cached = origCached
+	}()
+
+	hasIPv6InterfacesFunc = func() bool { return false }
+	ipv6DetectOnce = sync.Once{}
+	hasIPv6Cached = false
+
+	servers := []string{"192.168.1.10", "2001:db8::53", "[2001:db8::54]:53", "dns.example.com"}
+	filtered := filterDialableDNSServers(servers)
+
+	if len(filtered) != 2 {
+		t.Fatalf("expected 2 dialable servers when IPv6 unavailable, got %v", filtered)
+	}
+	if filtered[0] != "192.168.1.10" || filtered[1] != "dns.example.com" {
+		t.Fatalf("unexpected filtered servers: %v", filtered)
+	}
+}
+
+func TestFilterDialableDNSServers_WithIPv6Interfaces(t *testing.T) {
+	origDetector := hasIPv6InterfacesFunc
+	origOnce := ipv6DetectOnce
+	origCached := hasIPv6Cached
+	defer func() {
+		hasIPv6InterfacesFunc = origDetector
+		ipv6DetectOnce = origOnce
+		hasIPv6Cached = origCached
+	}()
+
+	hasIPv6InterfacesFunc = func() bool { return true }
+	ipv6DetectOnce = sync.Once{}
+	hasIPv6Cached = false
+
+	servers := []string{"192.168.1.10", "2001:db8::53", "[2001:db8::54]:53", "dns.example.com"}
+	filtered := filterDialableDNSServers(servers)
+
+	if len(filtered) != 4 {
+		t.Fatalf("expected all servers dialable when IPv6 available, got %v", filtered)
 	}
 }
 
