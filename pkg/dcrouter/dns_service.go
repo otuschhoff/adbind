@@ -28,13 +28,13 @@ func markRoleAfterTCPCheck(router *Router, host string, port uint16, role DCRole
 
 	reachable, _ := result.(bool)
 	if router.debug && shared {
-		logging.Debugf("[DCROUTER] Reused in-flight %s role check for %s:%d", roleName(role), host, port)
+		logging.Debugf("%s Reused in-flight %s role check for %s:%d", router.logPrefix(), roleName(role), host, port)
 	}
 
 	if reachable {
 		router.markDCRole(host, role)
 	} else {
-		logging.Debugf("[DCROUTER] Skipping %s role mark for %s:%d (TCP handshake failed)", roleName(role), host, port)
+		logging.Debugf("%s Skipping %s role mark for %s:%d (TCP handshake failed)", router.logPrefix(), roleName(role), host, port)
 	}
 }
 
@@ -232,7 +232,7 @@ func DiscoverDomain(dnsDomain string) error {
 	go func() {
 		defer wg.Done()
 		if _, err := DiscoverDC(dnsDomain); err != nil {
-			logging.Warnf("[DCROUTER] LDAP DC discovery failed for %s: %v", dnsDomain, err)
+			logging.Warnf("%s LDAP DC discovery failed for %s: %v", domainLogPrefix(dnsDomain), dnsDomain, err)
 		}
 	}()
 
@@ -241,7 +241,7 @@ func DiscoverDomain(dnsDomain string) error {
 	go func() {
 		defer wg.Done()
 		if _, err := DiscoverKDC(dnsDomain); err != nil {
-			logging.Warnf("[DCROUTER] Kerberos KDC discovery failed for %s: %v", dnsDomain, err)
+			logging.Warnf("%s Kerberos KDC discovery failed for %s: %v", domainLogPrefix(dnsDomain), dnsDomain, err)
 		}
 	}()
 
