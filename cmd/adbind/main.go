@@ -113,6 +113,14 @@ func main() {
 				PrimaryDomain: ldapConfig.DNSDomain,
 			})
 
+			dnsResolverSvc, dnsSvcErr := dns.StartLocalResolverService()
+			if dnsSvcErr != nil {
+				logger.Warnf("DNS resolver service disabled: %v", dnsSvcErr)
+			} else {
+				logger.Infof("DNS resolver service enabled on localhost:53 (UDP/TCP)")
+				defer dnsResolverSvc.Close()
+			}
+
 			// Enable DC router debugging if requested
 			if debugDCRouter {
 				dcrouter.SetDCRouterDebug(true)
@@ -183,6 +191,9 @@ func main() {
 			go func() {
 				<-sigChan
 				logger.Info("Shutting down...")
+				if dnsResolverSvc != nil {
+					_ = dnsResolverSvc.Close()
+				}
 				srv.Stop()
 				if adClient != nil {
 					adClient.Close()
