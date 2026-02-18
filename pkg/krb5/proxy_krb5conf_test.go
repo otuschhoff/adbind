@@ -10,6 +10,9 @@ func TestBuildLocalKrb5Conf(t *testing.T) {
 
 	checks := []string{
 		"default_realm = EXAMPLE.COM",
+		"default_tkt_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96",
+		"default_tgs_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96",
+		"permitted_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96",
 		"EXAMPLE.COM = {",
 		"TRUSTED.NET = {",
 		"kdc = localhost",

@@ -794,6 +794,10 @@ func TestLoadOSDNSServers(t *testing.T) {
 	} else {
 		// Verify servers are valid IP addresses
 		for _, s := range servers {
+			if s == "0" {
+				// Reserved local-proxy marker used by adbind DNS resolver service.
+				continue
+			}
 			addr := net.ParseIP(s)
 			if addr == nil {
 				t.Fatalf("invalid IP in OS servers: %s", s)

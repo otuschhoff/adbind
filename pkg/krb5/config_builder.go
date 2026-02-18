@@ -15,6 +15,9 @@ type configBuilder struct {
 	debug bool
 }
 
+var strongEnctypeNames = []string{"aes256-cts-hmac-sha1-96", "aes128-cts-hmac-sha1-96"}
+var strongEnctypeIDs = []int32{18, 17}
+
 // NewConfigBuilder creates a new Kerberos configuration builder.
 func NewConfigBuilder() ConfigBuilder {
 	return &configBuilder{}
@@ -73,6 +76,15 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	if cfg == nil {
 		return
 	}
+
+	// Enforce strong crypto only (AES256/AES128). This affects both AS-REQ and TGS-REQ.
+	cfg.LibDefaults.AllowWeakCrypto = false
+	cfg.LibDefaults.DefaultTGSEnctypes = append([]string(nil), strongEnctypeNames...)
+	cfg.LibDefaults.DefaultTktEnctypes = append([]string(nil), strongEnctypeNames...)
+	cfg.LibDefaults.PermittedEnctypes = append([]string(nil), strongEnctypeNames...)
+	cfg.LibDefaults.DefaultTGSEnctypeIDs = append([]int32(nil), strongEnctypeIDs...)
+	cfg.LibDefaults.DefaultTktEnctypeIDs = append([]int32(nil), strongEnctypeIDs...)
+	cfg.LibDefaults.PermittedEnctypeIDs = append([]int32(nil), strongEnctypeIDs...)
 
 	// Enable host canonicalization for service ticket acquisition
 	if !cfg.LibDefaults.Canonicalize {
