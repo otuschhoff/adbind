@@ -101,6 +101,7 @@ type Router struct {
 	onDcRoleAddLDAPSub map[uint64]OnDcRoleAddLDAP
 	onDcRoleRemoveLDAP OnDcRoleRemoveLDAP
 	onDcRoleAddKRB     OnDcRoleAddKRB
+	onDcRoleAddKRBSub  map[uint64]OnDcRoleAddKRB
 	onDcRoleRemoveKRB  OnDcRoleRemoveKRB
 	onDcRoleAddDNS     OnDcRoleAddDNS
 	onDcRoleRemoveDNS  OnDcRoleRemoveDNS
@@ -115,6 +116,7 @@ func NewRouter() *Router {
 	return &Router{
 		entries:            make(map[string]*dcEntry),
 		onDcRoleAddLDAPSub: make(map[uint64]OnDcRoleAddLDAP),
+		onDcRoleAddKRBSub:  make(map[uint64]OnDcRoleAddKRB),
 	}
 }
 
@@ -171,6 +173,29 @@ func (r *Router) AddOnDcRoleAddLDAP(cb OnDcRoleAddLDAP) func() {
 	}
 }
 
+// AddOnDcRoleAddKRB registers an additional KRB-role-added listener without replacing the primary callback.
+// Returns an unsubscribe function to remove the listener.
+func (r *Router) AddOnDcRoleAddKRB(cb OnDcRoleAddKRB) func() {
+	if cb == nil {
+		return func() {}
+	}
+
+	r.mu.Lock()
+	if r.onDcRoleAddKRBSub == nil {
+		r.onDcRoleAddKRBSub = make(map[uint64]OnDcRoleAddKRB)
+	}
+	r.nextWatcherID++
+	id := r.nextWatcherID
+	r.onDcRoleAddKRBSub[id] = cb
+	r.mu.Unlock()
+
+	return func() {
+		r.mu.Lock()
+		delete(r.onDcRoleAddKRBSub, id)
+		r.mu.Unlock()
+	}
+}
+
 func (r *Router) SetOnDcRoleRemoveLDAP(cb OnDcRoleRemoveLDAP) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -223,10 +248,17 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	// Make a copy for callback firing
 	dcCopy := entry.dc
 	primaryOnDcRoleAddLDAP := r.onDcRoleAddLDAP
+	primaryOnDcRoleAddKRB := r.onDcRoleAddKRB
 	ldapSubs := make([]OnDcRoleAddLDAP, 0, len(r.onDcRoleAddLDAPSub))
 	for _, cb := range r.onDcRoleAddLDAPSub {
 		if cb != nil {
 			ldapSubs = append(ldapSubs, cb)
+		}
+	}
+	krbSubs := make([]OnDcRoleAddKRB, 0, len(r.onDcRoleAddKRBSub))
+	for _, cb := range r.onDcRoleAddKRBSub {
+		if cb != nil {
+			krbSubs = append(krbSubs, cb)
 		}
 	}
 	r.mu.Unlock()
@@ -254,8 +286,11 @@ func (r *Router) markDCRole(host string, role DCRole) {
 			}
 		}
 		if (role&DCRoleKRB) != 0 && (oldRoles&DCRoleKRB) == 0 {
-			if r.onDcRoleAddKRB != nil {
-				go r.onDcRoleAddKRB(host, &dcCopy)
+			if primaryOnDcRoleAddKRB != nil {
+				go primaryOnDcRoleAddKRB(host, &dcCopy)
+			}
+			for _, cb := range krbSubs {
+				go cb(host, &dcCopy)
 			}
 		}
 		if (role&DCRoleDNS) != 0 && (oldRoles&DCRoleDNS) == 0 {

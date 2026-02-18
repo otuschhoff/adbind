@@ -51,12 +51,12 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 		})
 	}
 
-	router.SetOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
+	router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
 		_ = host
 		_ = dc
 		tryPrefetchTrustedLdap("KRB-role callback")
 	})
-	router.SetOnDcRoleAddLDAP(func(host string, dc *dcrouter.DC) {
+	router.AddOnDcRoleAddLDAP(func(host string, dc *dcrouter.DC) {
 		_ = host
 		_ = dc
 		tryPrefetchTrustedLdap("LDAP-role callback")
