@@ -78,7 +78,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	if err != nil {
 		return err
 	}
-	_ = krb5Service.EnsureRealmKDCsFromDomain(krbClient, targetRealm, false)
+	_ = krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
 	krb5Service.EnsureRealmKDC(krbClient, targetRealm, kdcTarget, false)
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)

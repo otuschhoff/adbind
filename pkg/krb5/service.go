@@ -658,7 +658,9 @@ func (s *Service) EnsureRealmKDC(krbClient *client.Client, realm, kdcAddr string
 
 // EnsureRealmKDCsFromDomain seeds a realm with KRB-enabled DCs discovered by dcrouter.
 // Returns the number of KDC entries configured for the realm.
-func (s *Service) EnsureRealmKDCsFromDomain(krbClient *client.Client, realmOrDomain string, replace bool) int {
+// Uses the singleton's active client for configuration updates.
+func (s *Service) EnsureRealmKDCsFromDomain(realmOrDomain string, replace bool) int {
+	krbClient := s.getActiveClient()
 	if krbClient == nil || krbClient.Config == nil || realmOrDomain == "" {
 		return 0
 	}
