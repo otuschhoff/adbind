@@ -11,7 +11,32 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"golang.org/x/sync/singleflight"
 )
+
+var roleCheckSingleflight singleflight.Group
+
+func markRoleAfterTCPCheck(router *Router, host string, port uint16, role DCRole, dialFn func(string, uint16) bool) {
+	if router == nil || host == "" || dialFn == nil {
+		return
+	}
+
+	key := fmt.Sprintf("rolecheck|tcp|%s|%s|%d", strings.ToLower(host), roleName(role), port)
+	result, _, shared := roleCheckSingleflight.Do(key, func() (interface{}, error) {
+		return dialFn(host, port), nil
+	})
+
+	reachable, _ := result.(bool)
+	if router.debug && shared {
+		logging.Debugf("[DCROUTER] Reused in-flight %s role check for %s:%d", roleName(role), host, port)
+	}
+
+	if reachable {
+		router.markDCRole(host, role)
+	} else {
+		logging.Debugf("[DCROUTER] Skipping %s role mark for %s:%d (TCP handshake failed)", roleName(role), host, port)
+	}
+}
 
 // ResolveDCIPs resolves DC hostnames to IP addresses using DNS.
 // KEPT IN DCROUTER: Context-specific helper for DC operations.
@@ -85,11 +110,7 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 			port = addr.Port
 		}
 
-		if canDialLDAPTCP(host, port) {
-			router.markDCRole(host, DCRoleLDAP)
-		} else {
-			logging.Debugf("[DCROUTER] Skipping LDAP role mark for %s:%d (TCP handshake failed)", host, port)
-		}
+		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, canDialLDAPTCP)
 	}
 	UpdateRouterSite(dnsDomain, router)
 
@@ -150,11 +171,7 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 			port = addr.Port
 		}
 
-		if canDialKerberosTCP(host, port) {
-			router.markDCRole(host, DCRoleKRB)
-		} else {
-			logging.Debugf("[DCROUTER] Skipping KRB role mark for %s:%d (TCP handshake failed)", host, port)
-		}
+		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, canDialKerberosTCP)
 	}
 
 	// Use the first KDC
