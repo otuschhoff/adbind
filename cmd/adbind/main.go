@@ -24,19 +24,20 @@ var version = "v0.1.0+dev"
 
 func main() {
 	var (
-		configPath      string
-		debugKrb5       bool
-		debugGSSAPI     bool
-		debugGSSAPISPN  bool
-		debugLDAP       bool
-		debugSocket     bool
-		debugSockRq     bool
-		debugDNSCache   bool
-		debugDNSLookups bool
-		debugDNSMgr     bool
-		debugDCRouter   bool
-		debugKrb5Cache  bool
-		gssapiSPN       string
+		configPath        string
+		debugKrb5         bool
+		debugGSSAPI       bool
+		debugGSSAPISPN    bool
+		debugLDAP         bool
+		debugSocket       bool
+		debugSockRq       bool
+		debugDNSCache     bool
+		debugDNSLookups   bool
+		debugDNSMgr       bool
+		debugDCRouter     bool
+		debugKrb5Cache    bool
+		anonymousRootBind bool
+		gssapiSPN         string
 	)
 
 	rootCmd := &cobra.Command{
@@ -100,6 +101,7 @@ func main() {
 				DebugLDAP:                debugLDAP,
 				DebugDNSCache:            debugDNSCache,
 				DebugDNSLookups:          debugDNSLookups,
+				AllowAnonymousRootBind:   anonymousRootBind,
 			}
 			// Initialize singleton DNS resolver (must be done before creating AD client)
 			dns.InitializeGlobalResolver(dns.ResolverOptions{
@@ -244,6 +246,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
 	rootCmd.Flags().BoolVar(&debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")
 	rootCmd.Flags().BoolVar(&debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
+	rootCmd.Flags().BoolVar(&anonymousRootBind, "ldap-anonymous-root-bind", false, "Allow anonymous LDAP bind override (root context only)")
 	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
 
 	if err := rootCmd.Execute(); err != nil {
