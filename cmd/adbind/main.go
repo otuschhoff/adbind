@@ -282,6 +282,7 @@ func main() {
 			defer adClient.Close()
 
 			logger.Infof("Connected to Active Directory: %s", cfg.LDAP.Server)
+			adClient.WarmupJoinedDomainLDAPTickets()
 
 			// Optimize DNS servers by discovering and caching domain DCs
 			// This improves DNS lookup performance by using domain controllers as DNS servers
