@@ -83,19 +83,10 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 
 	crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", targetRealm, joinedRealm)
 	crossRealmSPN := stripSPNRealm(crossRealmTGT)
-	krbtgtKDC := kdcJoined
-	if c.kerberosKrbtgtKDCOverride != "" {
-		krbtgtKDC = c.kerberosKrbtgtKDCOverride
-	}
 	if c.debugKrb5 {
-		source := "joined-domain"
-		if c.kerberosKrbtgtKDCOverride != "" {
-			source = "override"
-		}
-		logging.Infof("[KRB5] krbtgt KDC selected: %s (source: %s)", krbtgtKDC, source)
-		logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, krbtgtKDC)
+		logging.Infof("[KRB5] TGS-REQ spn=%s", crossRealmSPN)
 	}
-	if _, _, _, err := krb5Service.GetServiceTicket(krbClient, crossRealmSPN, krbtgtKDC); err != nil {
+	if _, _, _, err := krb5Service.GetServiceTicket(crossRealmSPN); err != nil {
 		return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
 	}
 	if c.debugKrb5 {
@@ -189,7 +180,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		if c.debugKrb5 {
 			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcTarget)
 		}
-		ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(krbClient, ticketSPN, "")
+		ticket, ekey, fromTicketCache, err := krb5Service.GetServiceTicket(ticketSPN)
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {

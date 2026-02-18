@@ -39,6 +39,7 @@ type Service struct {
 	ticketCache  TicketCache
 	clientCfg    Config
 	hasClientCfg bool
+	activeClient *client.Client
 	debugKrb5    bool
 	debugCache   bool
 	debugGSSAPI  bool
@@ -157,7 +158,8 @@ func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 		return nil, err
 	}
 
-	ticket, ekey, _, err := s.GetServiceTicket(krbClient, desiredSPN, "")
+	s.setActiveClient(krbClient)
+	ticket, ekey, _, err := s.GetServiceTicket(desiredSPN)
 	if err != nil {
 		return nil, err
 	}
@@ -295,6 +297,7 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 				}
 				if res.err == nil && res.client != nil {
 					s.setCachedClient(cacheKey, res.client)
+					s.setActiveClient(res.client)
 					if s.debugKrb5 {
 						expiry, _ := s.ticketCache.GetTGTExpiry(res.client, realm)
 						logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
@@ -350,10 +353,11 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 }
 
 // GetServiceTicket returns a cached or newly acquired service ticket for the SPN.
-// If kdcOverride is provided, it replaces the realm KDC list for this request.
-func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride string) (messages.Ticket, types.EncryptionKey, bool, error) {
+// Uses the singleton's active client (set via SetActiveClient or maintained during login/bind operations).
+func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
+	krbClient := s.getActiveClient()
 	if krbClient == nil {
-		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("kerberos client is nil")
+		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("kerberos client not available (not set via bind or GetGSSAPIClient)")
 	}
 
 	requestSPN, explicitRealm := splitSPNRealm(spn)
@@ -399,15 +403,9 @@ func (s *Service) GetServiceTicket(krbClient *client.Client, spn, kdcOverride st
 			}
 		}
 
-		candidates := s.ensureRealmKDCsForRequests(krbClient, routingRealm, kdcOverride)
+		candidates := s.ensureRealmKDCsForRequests(krbClient, routingRealm, "")
 		template, ok := s.templateForRealm(routingRealm)
 		if !ok || len(candidates) == 0 {
-			if kdcOverride != "" {
-				if s.debugKrb5 {
-					logging.Infof("[KRB5] Using KDC override %s for realm %s", kdcOverride, routingRealm)
-				}
-				ensureRealmKDCs(krbClient.Config, routingRealm, []string{kdcOverride}, true)
-			}
 			ticket, ekey, gErr := krbClient.GetServiceTicket(requestSPN)
 			if gErr != nil {
 				return nil, gErr
@@ -533,6 +531,30 @@ func (s *Service) setCachedClient(cacheKey string, krbClient *client.Client) {
 		cache.clients[cacheKey] = krbClient
 		cache.mu.Unlock()
 	}
+}
+
+func (s *Service) setActiveClient(krbClient *client.Client) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.activeClient = krbClient
+}
+
+func (s *Service) getActiveClient() *client.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.activeClient
+}
+
+// GetExpiry returns the expiry time for a cached service ticket SPN.
+// It only checks cached tickets and does NOT initiate a TGS request.
+func (s *Service) GetExpiry(spn string) (time.Time, bool) {
+	krbClient := s.getActiveClient()
+	if krbClient == nil {
+		return time.Time{}, false
+	}
+
+	// Use the ticket cache to query expiry (only checks existing cache, doesn't request new tickets)
+	return s.ticketCache.GetTicketExpiry(krbClient, spn)
 }
 
 func (s *Service) newClientForKDC(template clientTemplate, kdc string) (*client.Client, error) {
