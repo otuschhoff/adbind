@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -197,6 +198,9 @@ func (r *Router) markDCRole(host string, role DCRole) {
 			logging.Debugf("[DCROUTER] Marked DC %s with role: %s (all roles: %s)", host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
 		} else {
 			logging.Debugf("[DCROUTER] DC %s already has role: %s (all roles: %s)", host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
+			if (role & DCRoleKRB) != 0 {
+				logging.Debugf("[DCROUTER] Backtrace for duplicate KRB role mark on %s:\n%s", host, strings.TrimSpace(string(debug.Stack())))
+			}
 		}
 	}
 
