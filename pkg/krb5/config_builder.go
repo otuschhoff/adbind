@@ -2,6 +2,7 @@ package krb5
 
 import (
 	"fmt"
+	runtimedebug "runtime/debug"
 	"strings"
 	"time"
 
@@ -109,6 +110,7 @@ func (cb *configBuilder) MakeCacheKey(principal, keytab string) string {
 	key := fmt.Sprintf("principal=%s|keytab=%s", principal, keytab)
 	if cb.debug {
 		logging.Infof("[KRB5-CONFIG] Generated cache key: %s", key)
+		logging.Infof("[KRB5-CONFIG] Backtrace for generated cache key:\n%s", strings.TrimSpace(string(runtimedebug.Stack())))
 	}
 	return key
 }
