@@ -37,6 +37,7 @@ func SetDomainSitePreference(domain string, site string) {
 	domainSiteName[lowerDomain] = site
 	siteMu.Unlock()
 	UpdateSiteDNSServersFromSRV(lowerDomain, site)
+	PersistStateToPersistStore()
 }
 
 // UpdateSiteDNSServersFromSRV discovers DNS servers for a site and caches them.
@@ -122,6 +123,7 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	siteMu.Lock()
 	siteDNSServers[strings.ToLower(dnsDomain)] = resolved
 	siteMu.Unlock()
+	PersistStateToPersistStore()
 }
 
 // GetSiteDNSServers returns the known DNS servers for a site.

@@ -17,6 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/domainsid"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -259,7 +260,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		debugGSSAPI:               config.DebugGSSAPI,
 		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
 		debugLDAP:                 config.DebugLDAP,
-		queryExecutor:             ldapquery.NewQueryExecutor(conn, config.BaseDN, int(pageSize)),
+		queryExecutor:             ldapquery.NewQueryExecutor(newPersistentSearcher(conn, serverHost), config.BaseDN, int(pageSize)),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
@@ -305,6 +306,7 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		logging.Warnf("Failed to discover domain controllers for DNS optimization: %v", err)
 		return err
 	}
+	ldapcache.SaveEntries(c.serverHost, sr.Entries)
 
 	if len(sr.Entries) == 0 {
 		logging.Warnf("No domain controllers found for DNS optimization")
@@ -392,6 +394,7 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 		logging.Warnf("Failed to query site %s for DNS optimization: %v", siteName, err)
 		return err
 	}
+	ldapcache.SaveEntries(c.serverHost, sr.Entries)
 
 	if len(sr.Entries) == 0 {
 		logging.Warnf("No servers found in site %s for DNS optimization", siteName)

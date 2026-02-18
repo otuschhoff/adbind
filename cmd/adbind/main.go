@@ -13,10 +13,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/spf13/cobra"
 )
@@ -63,6 +64,20 @@ func main() {
 
 			if err := cfg.Validate(); err != nil {
 				return fmt.Errorf("invalid configuration: %w", err)
+			}
+
+			if store, err := persist.InitializeGlobal(""); err != nil {
+				logger.Warnf("Persistent cache disabled: %v", err)
+			} else {
+				logger.Infof("Persistent cache enabled at %s", store.Dir())
+				if err := dcrouter.RestoreStateFromPersist(); err != nil {
+					logger.Warnf("Persistent DC state restore skipped: %v", err)
+				}
+				defer func() {
+					if err := persist.CloseGlobal(); err != nil {
+						logger.Warnf("Persistent cache close failed: %v", err)
+					}
+				}()
 			}
 
 			logger.Infof("Starting adbind version %s", version)
@@ -239,6 +254,7 @@ func main() {
 				if adClient != nil {
 					adClient.Close()
 				}
+				_ = persist.CloseGlobal()
 				os.Exit(0)
 			}()
 
