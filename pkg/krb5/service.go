@@ -12,6 +12,7 @@ import (
 	"github.com/jcmturner/gokrb5/v8/messages"
 	"github.com/jcmturner/gokrb5/v8/types"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"golang.org/x/sync/singleflight"
 )
 
 // ServiceOptions configures the singleton Kerberos service behavior.
@@ -23,20 +24,14 @@ type ServiceOptions struct {
 
 // Service provides a singleton Kerberos service with centralized caching.
 type Service struct {
-	mu            sync.Mutex
-	cache         ClientCache
-	config        ConfigBuilder
-	ticketCache   TicketCache
-	debugKrb5     bool
-	debugGSSAPI   bool
-	debugSPN      bool
-	loginMu       sync.Mutex
-	loginInFlight map[string]*loginFlight
-}
-
-type loginFlight struct {
-	done chan struct{}
-	err  error
+	mu          sync.Mutex
+	cache       ClientCache
+	config      ConfigBuilder
+	ticketCache TicketCache
+	debugKrb5   bool
+	debugGSSAPI bool
+	debugSPN    bool
+	loginGroup  singleflight.Group
 }
 
 var (
@@ -48,10 +43,9 @@ var (
 func DefaultService() *Service {
 	serviceOnce.Do(func() {
 		defaultService = &Service{
-			cache:         NewMemoryClientCache(),
-			config:        NewConfigBuilder(),
-			ticketCache:   NewTicketCache(),
-			loginInFlight: make(map[string]*loginFlight),
+			cache:       NewMemoryClientCache(),
+			config:      NewConfigBuilder(),
+			ticketCache: NewTicketCache(),
 		}
 	})
 	return defaultService
@@ -166,52 +160,29 @@ func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, rea
 		cacheKey = s.CacheKey(principal, "")
 	}
 
-	flight, leader := s.getOrStartLogin(cacheKey)
-	if !leader {
-		<-flight.done
-		return flight.err
+	_, err, shared := s.loginGroup.Do(cacheKey, func() (interface{}, error) {
+		if s.debugKrb5 {
+			logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", principal, realm, kdcAddr)
+		}
+
+		if err := krbClient.AffirmLogin(); err != nil {
+			return nil, fmt.Errorf("kerberos login failed: %v", err)
+		}
+
+		if s.debugKrb5 {
+			expiry, _ := s.ticketCache.GetTGTExpiry(krbClient, realm)
+			logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
+				principal, realm, kdcAddr, s.ticketCache.FormatExpiry(expiry))
+		}
+
+		return nil, nil
+	})
+
+	if s.debugKrb5 && shared {
+		logging.Infof("[KRB5] Reused in-flight login for %s", principal)
 	}
 
-	defer s.finishLogin(cacheKey, flight)
-
-	if s.debugKrb5 {
-		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", principal, realm, kdcAddr)
-	}
-
-	if err := krbClient.AffirmLogin(); err != nil {
-		flight.err = fmt.Errorf("kerberos login failed: %v", err)
-		return flight.err
-	}
-
-	if s.debugKrb5 {
-		expiry, _ := s.ticketCache.GetTGTExpiry(krbClient, realm)
-		logging.Infof("[KRB5] AS-REP principal=%s realm=%s kdc=%s (expires: %s)",
-			principal, realm, kdcAddr, s.ticketCache.FormatExpiry(expiry))
-	}
-
-	flight.err = nil
-	return nil
-}
-
-func (s *Service) getOrStartLogin(cacheKey string) (*loginFlight, bool) {
-	s.loginMu.Lock()
-	defer s.loginMu.Unlock()
-	if s.loginInFlight == nil {
-		s.loginInFlight = make(map[string]*loginFlight)
-	}
-	if existing, ok := s.loginInFlight[cacheKey]; ok {
-		return existing, false
-	}
-	flight := &loginFlight{done: make(chan struct{})}
-	s.loginInFlight[cacheKey] = flight
-	return flight, true
-}
-
-func (s *Service) finishLogin(cacheKey string, flight *loginFlight) {
-	s.loginMu.Lock()
-	delete(s.loginInFlight, cacheKey)
-	s.loginMu.Unlock()
-	close(flight.done)
+	return err
 }
 
 // GetServiceTicket returns a cached or newly acquired service ticket for the SPN.
