@@ -356,12 +356,12 @@ func main() {
 
 			if cfg.Kerberos != nil && cfg.Kerberos.Keytab != "" && cfg.Kerberos.Principal != "" && cfg.Domain.DNSDomain != "" {
 				domainCfg := domain.Config{
-					DNSDomain:          cfg.Domain.DNSDomain,
-					KerberosKeytab:     cfg.Kerberos.Keytab,
-					KerberosPrincipal:  cfg.Kerberos.Principal,
-					UseTLS:             cfg.LDAP.UseTLS,
-					DebugLDAP:          debugLDAP,
-					PollInterval:       1 * time.Minute,
+					DNSDomain:         cfg.Domain.DNSDomain,
+					KerberosKeytab:    cfg.Kerberos.Keytab,
+					KerberosPrincipal: cfg.Kerberos.Principal,
+					UseTLS:            cfg.LDAP.UseTLS,
+					DebugLDAP:         debugLDAP,
+					PollInterval:      1 * time.Minute,
 				}
 				if d, err := domain.New(domainCfg); err != nil {
 					logger.Warnf("Domain object disabled: %v", err)
