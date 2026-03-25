@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"net"
 	"os"
 	"os/exec"
 	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/protocol"
