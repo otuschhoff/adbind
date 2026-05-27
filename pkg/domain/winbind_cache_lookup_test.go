@@ -166,3 +166,141 @@ func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 		t.Fatalf("GetUserBySID user = %#v, want username alice", user)
 	}
 }
+
+func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	userEntry := &goLDAP.Entry{DN: "CN=alice,OU=Users,DC=testdomain,DC=local"}
+	userEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "person", "user"}},
+		{Name: "sAMAccountName", Values: []string{"alice"}},
+		{Name: "memberOf", Values: []string{"CN=devs,OU=Groups,DC=testdomain,DC=local", "CN=ops,OU=Groups,DC=testdomain,DC=local"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+
+	devsEntry := &goLDAP.Entry{DN: "CN=devs,OU=Groups,DC=testdomain,DC=local"}
+	devsEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "group"}},
+		{Name: "sAMAccountName", Values: []string{"devs"}},
+		{Name: "gidNumber", Values: []string{"3001"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", devsEntry)
+
+	opsEntry := &goLDAP.Entry{DN: "CN=ops,OU=Groups,DC=testdomain,DC=local"}
+	opsEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "group"}},
+		{Name: "sAMAccountName", Values: []string{"ops"}},
+		{Name: "gidNumber", Values: []string{"3002"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", opsEntry)
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	gids, err := d.GetUserGroups("alice")
+	if err != nil {
+		t.Fatalf("GetUserGroups returned error: %v", err)
+	}
+	if len(gids) != 2 {
+		t.Fatalf("GetUserGroups gids len = %d, want %d (%v)", len(gids), 2, gids)
+	}
+	if gids[0] != 3001 || gids[1] != 3002 {
+		t.Fatalf("GetUserGroups gids = %v, want [3001 3002]", gids)
+	}
+}
+
+func TestGetDomainSIDCacheFirstNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	domainEntry := &goLDAP.Entry{DN: "DC=testdomain,DC=local"}
+	domainEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "domainDNS"}},
+		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", domainEntry)
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	sid, err := d.GetDomainSID()
+	if err != nil {
+		t.Fatalf("GetDomainSID returned error: %v", err)
+	}
+	if sid != "S-1-5-21-5-7-6" {
+		t.Fatalf("GetDomainSID sid = %q, want %q", sid, "S-1-5-21-5-7-6")
+	}
+}
+
+func TestGetComputerSIDCacheFirstNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	computerEntry := &goLDAP.Entry{DN: "CN=HOST1,OU=Computers,DC=testdomain,DC=local"}
+	computerEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "computer"}},
+		{Name: "sAMAccountName", Values: []string{"HOST1$"}},
+		{Name: "dNSHostName", Values: []string{"host1.testdomain.local"}},
+		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-1101"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", computerEntry)
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	sid, err := d.GetComputerSID("host1")
+	if err != nil {
+		t.Fatalf("GetComputerSID returned error: %v", err)
+	}
+	if sid != "S-1-5-21-5-7-6-1101" {
+		t.Fatalf("GetComputerSID sid = %q, want %q", sid, "S-1-5-21-5-7-6-1101")
+	}
+}
+
+func TestGetNetbiosNameCacheFirstNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	crossRefEntry := &goLDAP.Entry{DN: "CN=TESTDOMAIN,CN=Partitions,CN=Configuration,DC=testdomain,DC=local"}
+	crossRefEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "crossRef"}},
+		{Name: "nETBIOSName", Values: []string{"TESTDOMAIN"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", crossRefEntry)
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	name, err := d.GetNetbiosName()
+	if err != nil {
+		t.Fatalf("GetNetbiosName returned error: %v", err)
+	}
+	if name != "TESTDOMAIN" {
+		t.Fatalf("GetNetbiosName name = %q, want %q", name, "TESTDOMAIN")
+	}
+}
