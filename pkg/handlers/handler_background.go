@@ -2,7 +2,6 @@ package handlers
 
 import (
 	"strings"
-	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
@@ -71,53 +70,5 @@ func (h *Handler) getDomainInfoSnapshot(domainKey string) domainInfo {
 	if h.domainObj != nil {
 		return h.domainObj.GetDomainInfo(domainKey)
 	}
-
-	if h.adClient == nil {
-		return domainInfo{}
-	}
-
-	key := normalizeDomainKey(domainKey)
-	if key == "" {
-		return domainInfo{}
-	}
-
-	return h.getDomainInfoFromADClient(key)
-}
-
-func (h *Handler) getDomainInfoFromADClient(key string) domainInfo {
-
-	joined := key == normalizeDomainKey(h.dnsDomain)
-	info := domainInfo{}
-	if joined {
-		if guid, err := h.adClient.GetDomainGUID(key); err == nil && guid != "" {
-			info.GUID = guid
-			info.GUIDFetched = true
-		}
-		if forest, err := h.adClient.GetForestName(); err == nil && forest != "" {
-			info.Forest = forest
-			info.ForestFetched = true
-		}
-		if sites, err := h.adClient.ListSites(); err == nil && len(sites) > 0 {
-			info.Sites = sites
-			info.SitesLastScan = time.Now().UTC()
-		}
-	} else {
-		if guid, err := h.adClient.GetTrustedDomainGUID(key); err == nil && guid != "" {
-			info.GUID = guid
-			info.GUIDFetched = true
-		}
-		if sites, err := h.adClient.GetTrustedDomainSites(key); err == nil && len(sites) > 0 {
-			info.Sites = sites
-			info.SitesLastScan = time.Now().UTC()
-		}
-		if forest, err := h.adClient.GetForestName(); err == nil && forest != "" {
-			if strings.HasSuffix(strings.ToLower(key), strings.ToLower(forest)) {
-				info.Forest = forest
-			} else {
-				info.Forest = key
-			}
-			info.ForestFetched = true
-		}
-	}
-	return info
+	return domainInfo{}
 }
