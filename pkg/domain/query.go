@@ -98,7 +98,30 @@ func recordToEntry(rec ldapcache.ObjectRecord) *ldap.Entry {
 		if k == "" {
 			continue
 		}
-		attrs = append(attrs, &ldap.EntryAttribute{Name: k, Values: append([]string(nil), v...)})
+		name := canonicalLDAPAttrName(k)
+		attrs = append(attrs, &ldap.EntryAttribute{Name: name, Values: append([]string(nil), v...)})
 	}
 	return &ldap.Entry{DN: rec.DN, Attributes: attrs}
+}
+
+func canonicalLDAPAttrName(name string) string {
+	name = strings.ToLower(strings.TrimSpace(name))
+	switch name {
+	case "samaccountname":
+		return "sAMAccountName"
+	case "uidnumber":
+		return "uidNumber"
+	case "gidnumber":
+		return "gidNumber"
+	case "displayname":
+		return "displayName"
+	case "unixhomedirectory":
+		return "unixHomeDirectory"
+	case "loginshell":
+		return "loginShell"
+	case "objectsid":
+		return "objectSid"
+	default:
+		return name
+	}
 }

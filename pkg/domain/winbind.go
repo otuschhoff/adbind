@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
 func (d *Domain) GetNetbiosName() (string, error) {
@@ -23,19 +24,81 @@ func (d *Domain) GetDomainSID() (string, error) {
 }
 
 func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {
+	users := make([]*ldapattr.UserInfo, 0)
+	if err := ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		if !containsFold(rec.Attributes["objectclass"], "user") {
+			return nil
+		}
+		user := recordToUser(rec)
+		if user == nil || user.Username == "" {
+			return nil
+		}
+		users = append(users, user)
+		d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+		d.watchDN(rec.DN)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if len(users) > 0 {
+		return users, nil
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.ListUsers()
+	users, err := client.ListUsers()
+	if err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		if user == nil || user.DN == "" {
+			continue
+		}
+		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
+		d.watchDN(user.DN)
+	}
+	return users, nil
 }
 
 func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
+	groups := make([]*ldapattr.GroupInfo, 0)
+	if err := ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		if !containsFold(rec.Attributes["objectclass"], "group") {
+			return nil
+		}
+		group := recordToGroup(rec)
+		if group == nil || group.Name == "" {
+			return nil
+		}
+		groups = append(groups, group)
+		d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+		d.watchDN(rec.DN)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if len(groups) > 0 {
+		return groups, nil
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.ListGroups()
+	groups, err := client.ListGroups()
+	if err != nil {
+		return nil, err
+	}
+	for _, group := range groups {
+		if group == nil || group.DN == "" {
+			continue
+		}
+		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
+		d.watchDN(group.DN)
+	}
+	return groups, nil
 }
 
 func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {

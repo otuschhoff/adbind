@@ -2,13 +2,17 @@ package handlers
 
 import (
 	"encoding/binary"
+	"path/filepath"
 	"os"
 	"strings"
 	"testing"
 
+	goLDAP "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -305,6 +309,125 @@ func TestHandleRequestCheckMachineAccountFailsWithoutBackends(t *testing.T) {
 	}
 	if resp.Result != protocol.WINBINDD_ERROR {
 		t.Fatalf("CHECK_MACHACC response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
+func TestHandleRequestGetGrEnt(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	groupEntry := &goLDAP.Entry{DN: "CN=devs,DC=testdomain,DC=local"}
+	groupEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "group"}},
+		{Name: "cn", Values: []string{"devs"}},
+		{Name: "sAMAccountName", Values: []string{"devs"}},
+		{Name: "gidNumber", Values: []string{"3001"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", groupEntry)
+	groupRec, found, err := ldapcache.LoadObjectRecordByDN("CN=devs,DC=testdomain,DC=local")
+	if err != nil {
+		t.Fatalf("LoadObjectRecordByDN(group) error = %v", err)
+	}
+	if !found {
+		t.Fatal("group fixture was not persisted")
+	}
+	groupHasClass := false
+	for _, class := range groupRec.Attributes["objectclass"] {
+		if strings.EqualFold(class, "group") {
+			groupHasClass = true
+			break
+		}
+	}
+	if !groupHasClass {
+		t.Fatalf("group fixture objectclass missing group: %#v", groupRec.Attributes["objectclass"])
+	}
+
+	domainObj, err := domain.New(domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+	handler.SetDomainObject(domainObj)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRENT}
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGRENT) returned error: %v", err)
+	}
+	if resp == nil || resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETGRENT response result = %v", resp)
+	}
+	count := binary.LittleEndian.Uint32(resp.Data[0:4])
+	if count != 1 {
+		t.Fatalf("GETGRENT count = %d, want 1", count)
+	}
+	if len(resp.ExtraData) == 0 {
+		t.Fatalf("GETGRENT expected packed data")
+	}
+}
+
+func TestHandleRequestGetPwEnt(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	userEntry := &goLDAP.Entry{DN: "CN=alice,DC=testdomain,DC=local"}
+	userEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "person", "user"}},
+		{Name: "cn", Values: []string{"alice"}},
+		{Name: "sAMAccountName", Values: []string{"alice"}},
+		{Name: "uidNumber", Values: []string{"1001"}},
+		{Name: "gidNumber", Values: []string{"1002"}},
+		{Name: "homeDirectory", Values: []string{"/home/alice"}},
+		{Name: "loginShell", Values: []string{"/bin/bash"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+	userRec, found, err := ldapcache.LoadObjectRecordByDN("CN=alice,DC=testdomain,DC=local")
+	if err != nil {
+		t.Fatalf("LoadObjectRecordByDN(user) error = %v", err)
+	}
+	if !found {
+		t.Fatal("user fixture was not persisted")
+	}
+	userHasClass := false
+	for _, class := range userRec.Attributes["objectclass"] {
+		if strings.EqualFold(class, "user") {
+			userHasClass = true
+			break
+		}
+	}
+	if !userHasClass {
+		t.Fatalf("user fixture objectclass missing user: %#v", userRec.Attributes["objectclass"])
+	}
+
+	domainObj, err := domain.New(domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+	handler.SetDomainObject(domainObj)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWENT}
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWENT) returned error: %v", err)
+	}
+	if resp == nil || resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETPWENT response result = %v", resp)
+	}
+	count := binary.LittleEndian.Uint32(resp.Data[0:4])
+	if count != 1 {
+		t.Fatalf("GETPWENT count = %d, want 1", count)
+	}
+	if len(resp.ExtraData) == 0 {
+		t.Fatalf("GETPWENT expected packed data")
 	}
 }
 
