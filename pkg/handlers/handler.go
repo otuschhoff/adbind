@@ -41,7 +41,6 @@ type handlerBackend interface {
 	GetUserByUID(uid uint32) (*ldapclient.UserInfo, error)
 	GetGroupByName(groupname string) (*ldapclient.GroupInfo, error)
 	GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error)
-	AuthenticateUser(username, password string) error
 	ListUsers() ([]*ldapclient.UserInfo, error)
 	ListGroups() ([]*ldapclient.GroupInfo, error)
 	GetUserGroups(username string) ([]uint32, error)
@@ -72,9 +71,6 @@ func (b domainBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, 
 }
 func (b domainBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	return b.domainObj.GetGroupByGID(gid)
-}
-func (b domainBackend) AuthenticateUser(username, password string) error {
-	return fmt.Errorf("domain backend does not support direct authentication")
 }
 func (b domainBackend) ListUsers() ([]*ldapclient.UserInfo, error) { return b.domainObj.ListUsers() }
 func (b domainBackend) ListGroups() ([]*ldapclient.GroupInfo, error) {
@@ -110,9 +106,6 @@ func (b adBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, erro
 	return b.adClient.GetGroupByName(groupname)
 }
 func (b adBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) { return b.adClient.GetGroupByGID(gid) }
-func (b adBackend) AuthenticateUser(username, password string) error {
-	return b.adClient.AuthenticateUser(username, password)
-}
 func (b adBackend) ListUsers() ([]*ldapclient.UserInfo, error) { return b.adClient.ListUsers() }
 func (b adBackend) ListGroups() ([]*ldapclient.GroupInfo, error) { return b.adClient.ListGroups() }
 func (b adBackend) GetUserGroups(username string) ([]uint32, error) {
@@ -162,9 +155,6 @@ func (b ldapBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 		return nil, err
 	}
 	return groupFromLDAP(groupInfo), nil
-}
-func (b ldapBackend) AuthenticateUser(username, password string) error {
-	return b.ldapClient.Authenticate(username, password)
 }
 func (b ldapBackend) ListUsers() ([]*ldapclient.UserInfo, error) {
 	return nil, fmt.Errorf("no domain object or AD client initialized")
