@@ -118,3 +118,46 @@ func TestGetTrustedDomainGUIDInvalidDomain(t *testing.T) {
 		t.Fatalf("GetTrustedDomainGUID expected validation error for blank domain")
 	}
 }
+
+func TestGetDomainInfoReturnsSnapshot(t *testing.T) {
+	lastScan := time.Now().UTC()
+	d := &Domain{
+		dnsDomain: "example.com",
+		domainInfoCache: map[string]*DomainInfo{
+			"example.com": {
+				GUID:          "11111111-2222-3333-4444-555555555555",
+				GUIDFetched:   true,
+				Forest:        "example.com",
+				ForestFetched: true,
+				Sites:         []string{"SiteA"},
+				ClientSite:    "SiteA",
+				SitesLastScan: lastScan,
+			},
+		},
+	}
+
+	info := d.GetDomainInfo("example.com")
+	if !info.GUIDFetched || info.GUID != "11111111-2222-3333-4444-555555555555" {
+		t.Fatalf("GetDomainInfo GUID = %#v", info)
+	}
+	if !info.ForestFetched || info.Forest != "example.com" {
+		t.Fatalf("GetDomainInfo Forest = %#v", info)
+	}
+	if len(info.Sites) != 1 || info.Sites[0] != "SiteA" {
+		t.Fatalf("GetDomainInfo Sites = %#v", info.Sites)
+	}
+	if info.ClientSite != "SiteA" {
+		t.Fatalf("GetDomainInfo ClientSite = %q, want %q", info.ClientSite, "SiteA")
+	}
+	if info.SitesLastScan.IsZero() {
+		t.Fatalf("GetDomainInfo SitesLastScan should be set")
+	}
+}
+
+func TestGetDomainInfoBlankDomain(t *testing.T) {
+	d := &Domain{dnsDomain: "example.com", domainInfoCache: map[string]*DomainInfo{}}
+	info := d.GetDomainInfo("   ")
+	if info.GUID != "" || info.Forest != "" || len(info.Sites) != 0 || info.ClientSite != "" || info.GUIDFetched || info.ForestFetched || !info.SitesLastScan.IsZero() {
+		t.Fatalf("GetDomainInfo(blank) = %#v, want empty values", info)
+	}
+}

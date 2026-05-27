@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -93,6 +94,57 @@ func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	return client.GetTrustedDomainSites(key)
+}
+
+func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
+	key := normalizeDomainKey(dnsDomain)
+	if key == "" {
+		return DomainInfo{}
+	}
+
+	info, _ := d.DomainInfoSnapshot(key)
+	joined := key == normalizeDomainKey(d.dnsDomain)
+
+	if !info.GUIDFetched || strings.TrimSpace(info.GUID) == "" {
+		var guid string
+		var err error
+		if joined {
+			guid, err = d.GetDomainGUID()
+		} else {
+			guid, err = d.GetTrustedDomainGUID(key)
+		}
+		if err == nil && guid != "" {
+			info.GUID = guid
+			info.GUIDFetched = true
+		}
+	}
+
+	if !info.ForestFetched || strings.TrimSpace(info.Forest) == "" {
+		if forest, err := d.GetForestName(); err == nil && forest != "" {
+			if joined || strings.HasSuffix(strings.ToLower(key), strings.ToLower(forest)) {
+				info.Forest = forest
+			} else {
+				info.Forest = key
+			}
+			info.ForestFetched = true
+		}
+	}
+
+	if info.SitesLastScan.IsZero() {
+		var sites []string
+		var err error
+		if joined {
+			sites, err = d.ListSites()
+		} else {
+			sites, err = d.GetTrustedDomainSites(key)
+		}
+		if err == nil && len(sites) > 0 {
+			info.Sites = sites
+			info.SitesLastScan = time.Now().UTC()
+		}
+	}
+
+	return info
 }
 
 func (d *Domain) ListSiteSubnets() ([]ldapclient.SiteSubnet, error) {
