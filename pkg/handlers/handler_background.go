@@ -1,8 +1,6 @@
 package handlers
 
 import (
-	"context"
-	"net"
 	"strings"
 	"time"
 
@@ -48,66 +46,16 @@ func (h *Handler) getDCsFromCache(domain string) []dcInfo {
 		return nil
 	}
 
-	if h.domainObj != nil {
-		entries := h.domainObj.DCSnapshot(domain)
-		if len(entries) == 0 {
-			return nil
-		}
-		result := make([]dcInfo, 0, len(entries))
-		for _, entry := range entries {
-			result = append(result, dcInfo{Name: entry.Name, IP: entry.IP})
-		}
-		return result
-	}
-
-	return h.lookupDomainDCs(domain)
-}
-
-func (h *Handler) lookupDomainDCs(domain string) []dcInfo {
-	if domain == "" {
+	if h.domainObj == nil {
 		return nil
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-
-	service := "_ldap._tcp.dc._msdcs." + domain
-	resolver := &net.Resolver{}
-	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
-	if err != nil || len(addrs) == 0 {
+	entries := h.domainObj.DCSnapshot(domain)
+	if len(entries) == 0 {
 		return nil
 	}
-
-	dcMap := make(map[string]dcInfo, len(addrs))
-	for _, srv := range addrs {
-		name := strings.TrimSuffix(srv.Target, ".")
-		if name == "" {
-			continue
-		}
-
-		ipAddrs, err := resolver.LookupIPAddr(ctx, name)
-		if err != nil || len(ipAddrs) == 0 {
-			continue
-		}
-
-		ip := ipAddrs[0].IP
-		for _, addr := range ipAddrs {
-			if addr.IP.To4() != nil {
-				ip = addr.IP
-				break
-			}
-		}
-
-		dcMap[strings.ToLower(name)] = dcInfo{Name: name, IP: ip.String()}
-	}
-
-	if len(dcMap) == 0 {
-		return nil
-	}
-
-	result := make([]dcInfo, 0, len(dcMap))
-	for _, dc := range dcMap {
-		result = append(result, dc)
+	result := make([]dcInfo, 0, len(entries))
+	for _, entry := range entries {
+		result = append(result, dcInfo{Name: entry.Name, IP: entry.IP})
 	}
 	return result
 }
