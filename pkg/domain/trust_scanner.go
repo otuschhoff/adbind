@@ -55,6 +55,21 @@ func (d *Domain) TrustedDomainsSnapshot() []ldapclient.TrustedDomainInfo {
 	return result
 }
 
+// UpsertTrustedDomains stores trusted-domain entries in the domain cache.
+func (d *Domain) UpsertTrustedDomains(entries []ldapclient.TrustedDomainInfo) {
+	if d == nil {
+		return
+	}
+
+	copyEntries := make([]ldapclient.TrustedDomainInfo, len(entries))
+	copy(copyEntries, entries)
+
+	d.trustCacheMu.Lock()
+	d.trustDomainCache = copyEntries
+	d.trustDomainAt = time.Now().UTC()
+	d.trustCacheMu.Unlock()
+}
+
 // TrustedDomainsLastScan returns the timestamp of the most recent trusted-domain scan.
 func (d *Domain) TrustedDomainsLastScan() time.Time {
 	if d == nil {

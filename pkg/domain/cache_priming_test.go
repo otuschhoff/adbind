@@ -2,6 +2,8 @@ package domain
 
 import (
 	"testing"
+
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
 func TestUpsertDomainInfoCopiesSites(t *testing.T) {
@@ -47,5 +49,23 @@ func TestUpsertDomainDCsCopiesEntries(t *testing.T) {
 	}
 	if cached[0].Name != "dc1.example.com" {
 		t.Fatalf("cached DC entry was mutated unexpectedly: %#v", cached[0])
+	}
+}
+
+func TestUpsertTrustedDomainsCopiesEntries(t *testing.T) {
+	d := &Domain{}
+
+	entries := []ldapclient.TrustedDomainInfo{{Domain: "CHILD", DNSDomain: "child.example.com", Online: true}}
+	d.UpsertTrustedDomains(entries)
+
+	// Mutate caller slice after upsert and ensure cache remains stable.
+	entries[0].DNSDomain = "mutated.example.com"
+
+	cached := d.TrustedDomainsSnapshot()
+	if len(cached) != 1 {
+		t.Fatalf("TrustedDomainsSnapshot len=%d, want 1", len(cached))
+	}
+	if cached[0].DNSDomain != "child.example.com" {
+		t.Fatalf("trusted domain entry was mutated unexpectedly: %#v", cached[0])
 	}
 }

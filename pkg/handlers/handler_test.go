@@ -8,6 +8,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -484,5 +485,29 @@ func TestHandleRequestDsGetDCName(t *testing.T) {
 	clientSite := protocol.ExtractString(resp.Data[1544:1800])
 	if clientSite != "Site1" {
 		t.Errorf("client_site_name = %q, want %q", clientSite, "Site1")
+	}
+}
+
+func TestNormalizeDomainForLookupUsesDomainTrustedCache(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+	domainObj, err := domain.New(domain.Config{
+		DNSDomain:         "testdomain.local",
+		KerberosKeytab:    "test.keytab",
+		KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL",
+	})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+	handler.SetDomainObject(domainObj)
+
+	domainObj.UpsertTrustedDomains([]ldapclient.TrustedDomainInfo{{
+		Domain:    "CHILD",
+		DNSDomain: "child.testdomain.local",
+		Online:    true,
+	}})
+
+	resolved := handler.normalizeDomainForLookup("CHILD")
+	if resolved != "child.testdomain.local" {
+		t.Fatalf("normalizeDomainForLookup(CHILD) = %q, want %q", resolved, "child.testdomain.local")
 	}
 }
