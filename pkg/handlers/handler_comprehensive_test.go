@@ -3,15 +3,21 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	dom "github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldap"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/testutil"
 )
 
-func newTestHandlerWithLDAP(domain, dnsDomain string, ldapClient ldap.Client) *Handler {
+func newTestHandlerWithLDAP(netbiosDomain, dnsDomain string, ldapClient ldap.Client) *Handler {
 	cfg := &config.Config{
 		Domain: config.DomainConfig{
 			DNSDomain:             dnsDomain,
@@ -21,7 +27,86 @@ func newTestHandlerWithLDAP(domain, dnsDomain string, ldapClient ldap.Client) *H
 		},
 	}
 
-	return NewHandlerWithLDAP(nil, ldapClient, domain, dnsDomain, testProtocolVersion, cfg)
+	domainObj, err := dom.New(dom.Config{
+		DNSDomain:          dnsDomain,
+		KerberosKeytab:     "test.keytab",
+		KerberosPrincipal:  "host/test@" + strings.ToUpper(dnsDomain),
+		SiteRescanInterval: 12,
+	})
+	if err != nil {
+		panic(err)
+	}
+	if persist.Global() == nil {
+		cacheDir, err := os.MkdirTemp("", "adbind-test-cache-*")
+		if err != nil {
+			panic(err)
+		}
+		if _, err := persist.InitializeGlobal(filepath.Join(cacheDir, "badger")); err != nil {
+			panic(err)
+		}
+	}
+
+	domainDN := "DC=" + strings.ReplaceAll(dnsDomain, ".", ",DC=")
+	domainObj.UpsertObjectRecord(domainDN, map[string][]string{
+		"objectClass": {"top", "domainDNS"},
+		"objectSid":   {"S-1-5-21-921433537-112512025-969971156"},
+	})
+	domainObj.UpsertObjectRecord("CN="+netbiosDomain+",CN=Partitions,CN=Configuration,"+domainDN, map[string][]string{
+		"objectClass": {"top", "crossRef"},
+		"nETBIOSName": {netbiosDomain},
+	})
+	if hostname, err := os.Hostname(); err == nil && hostname != "" {
+		shortHostname := hostname
+		if idx := strings.Index(shortHostname, "."); idx != -1 {
+			shortHostname = shortHostname[:idx]
+		}
+		hostDN := "CN=" + strings.ToUpper(shortHostname) + ",CN=Computers," + domainDN
+		domainObj.UpsertObjectRecord(hostDN, map[string][]string{
+			"objectClass":   {"top", "computer"},
+			"sAMAccountName": {strings.ToUpper(shortHostname) + "$"},
+			"objectSid":     {"S-1-5-21-921433537-112512025-969971156-1001"},
+			"dNSHostName":   {shortHostname + "." + dnsDomain},
+		})
+	}
+
+	if ldapClient != nil {
+		if users, err := ldapClient.ListUsers(); err == nil {
+			for _, user := range users {
+				if user == nil {
+					continue
+				}
+				domainObj.UpsertObjectRecord(user.DN, map[string][]string{
+					"objectClass":       {"top", "person", "user"},
+					"sAMAccountName":    {user.Username},
+					"objectSid":         {user.SID},
+					"uidNumber":         {fmt.Sprintf("%d", user.UID)},
+					"gidNumber":         {fmt.Sprintf("%d", user.GID)},
+						"displayName":       {user.Gecos},
+						"cn":                {user.Gecos},
+					"unixHomeDirectory": {user.HomeDirectory},
+					"loginShell":        {user.Shell},
+				})
+			}
+		}
+		if groups, err := ldapClient.ListGroups(); err == nil {
+			for _, group := range groups {
+				if group == nil {
+					continue
+				}
+				domainObj.UpsertObjectRecord(group.DN, map[string][]string{
+					"objectClass":    {"top", "group"},
+					"sAMAccountName": {group.Name},
+					"objectSid":      {group.SID},
+					"gidNumber":      {fmt.Sprintf("%d", group.GID)},
+					"member":         group.Members,
+				})
+			}
+		}
+	}
+
+	handler := NewHandlerWithLDAP(nil, ldapClient, netbiosDomain, dnsDomain, testProtocolVersion, cfg)
+	handler.SetDomainObject(domainObj)
+	return handler
 }
 
 func newMockLDAPClient(user *ldap.UserInfo, group *ldap.GroupInfo) *testutil.MockLDAPClient {
