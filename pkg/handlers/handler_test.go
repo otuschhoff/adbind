@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/testutil"
 )
 
 const testProtocolVersion = 32
@@ -515,13 +516,11 @@ func TestHandleNetbiosName(t *testing.T) {
 
 // TestHandleDomainNameWithADClient tests that WINBINDD_DOMAIN_NAME returns the netbios name from AD
 func TestHandleDomainNameWithADClient(t *testing.T) {
-	expectedNetbios := "ADNETBIOS"
+	expectedNetbios := "EXAMPLE"
 
-	// Create a handler directly with netbios name cached to simulate successful AD fetch
-	handler := newTestHandler("FALLBACK", "testdomain.local")
-	// Simulate successful AD fetch by setting the cache
-	handler.netbiosNameCache = expectedNetbios
-	handler.netbiosNameFetched = true
+	// Use injected LDAP client to provide netbios name.
+	ldapMock := testutil.NewMockLDAPClient()
+	handler := NewHandlerWithLDAP(nil, ldapMock, "FALLBACK", "testdomain.local", testProtocolVersion, &config.Config{})
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_DOMAIN_NAME,
@@ -539,7 +538,7 @@ func TestHandleDomainNameWithADClient(t *testing.T) {
 	// Extract domain name from response
 	domainStr := protocol.ExtractString(resp.Data[:])
 	if domainStr != expectedNetbios {
-		t.Errorf("DOMAIN_NAME returned %q, want %q (from cache)", domainStr, expectedNetbios)
+		t.Errorf("DOMAIN_NAME returned %q, want %q", domainStr, expectedNetbios)
 	}
 }
 
@@ -547,11 +546,8 @@ func TestHandleDomainNameWithADClient(t *testing.T) {
 func TestHandleDomainNameFallback(t *testing.T) {
 	expectedFallback := "FALLBACK"
 
-	// Create a handler with error state to simulate AD fetch failure
+	// No domain/ad/ldap provider: should fall back to configured domain.
 	handler := newTestHandler(expectedFallback, "testdomain.local")
-	// Simulate failed AD fetch
-	handler.netbiosNameFetched = true
-	handler.netbiosNameErr = os.ErrPermission
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_DOMAIN_NAME,
