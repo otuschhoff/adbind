@@ -276,6 +276,38 @@ func TestHandleRequestSetGrEnt(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCheckMachineAccount(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(CHECK_MACHACC) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(CHECK_MACHACC) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("CHECK_MACHACC response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+}
+
+func TestHandleRequestCheckMachineAccountFailsWithoutBackends(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	resp, err := handler.HandleRequest(req)
+	if err == nil {
+		t.Fatal("HandleRequest(CHECK_MACHACC) expected error without backend")
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(CHECK_MACHACC) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("CHECK_MACHACC response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
 // TestHandleInterfaceVersion tests the handleInterfaceVersion method directly
 func TestHandleInterfaceVersion(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
