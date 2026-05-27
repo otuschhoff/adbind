@@ -2,6 +2,7 @@ package domain
 
 import (
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -59,6 +60,34 @@ func (d *Domain) GetDomainSID() (string, error) {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	return client.GetDomainSID()
+}
+
+// CheckMachineAccount confirms that the domain SID and the local computer SID can be resolved.
+// The handler only supplies a fallback hostname label for the rare case where os.Hostname fails.
+func (d *Domain) CheckMachineAccount(hostnameFallback string) (domainSID, computerSID string, err error) {
+	domainSID, err = d.GetDomainSID()
+	if err != nil || strings.TrimSpace(domainSID) == "" {
+		return "", "", fmt.Errorf("domain SID unavailable: %w", err)
+	}
+
+	hostname, hostErr := os.Hostname()
+	if hostErr != nil || strings.TrimSpace(hostname) == "" {
+		hostname = strings.TrimSpace(hostnameFallback)
+	}
+	if hostname == "" {
+		return domainSID, "", fmt.Errorf("computer hostname unavailable: %w", hostErr)
+	}
+	if idx := strings.Index(hostname, "."); idx != -1 {
+		hostname = hostname[:idx]
+	}
+	hostname = strings.ToUpper(hostname)
+
+	computerSID, err = d.GetComputerSID(hostname)
+	if err != nil || strings.TrimSpace(computerSID) == "" {
+		return domainSID, "", fmt.Errorf("computer SID unavailable: %w", err)
+	}
+
+	return domainSID, computerSID, nil
 }
 
 func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {

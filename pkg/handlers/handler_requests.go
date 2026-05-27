@@ -1161,25 +1161,13 @@ func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.Wi
 // It checks that both the domain SID and the local computer SID are available.
 func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Machine account check requested")
-	if h.config == nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("handler config is required")
+	if h.domainObj == nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")
 	}
 
-	domainSID, err := h.getDomainSID()
-	if err != nil || strings.TrimSpace(domainSID) == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("machine account check failed: domain SID unavailable: %w", err)
-	}
-
-	hostname, err := os.Hostname()
-	if err != nil || hostname == "" {
-		hostname = h.domain
-	} else if idx := strings.Index(hostname, "."); idx != -1 {
-		hostname = hostname[:idx]
-	}
-
-	computerSID, err := h.getComputerSID(strings.ToUpper(hostname))
-	if err != nil || strings.TrimSpace(computerSID) == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("machine account check failed: computer SID unavailable: %w", err)
+	domainSID, computerSID, err := h.domainObj.CheckMachineAccount(h.domain)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("machine account check failed: %w", err)
 	}
 
 	logging.Infof("Machine account check ok: domainSID=%s computerSID=%s", domainSID, computerSID)

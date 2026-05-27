@@ -140,3 +140,45 @@ func TestListTrustedDomainsForWinbindBuildsOrderedEntries(t *testing.T) {
 		t.Fatalf("entries[4] = %#v, want offline trusted entry", entries[4])
 	}
 }
+
+func TestCheckMachineAccountUsesCachedSIDs(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	d := &Domain{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}
+	d.UpsertObjectRecord("DC=testdomain,DC=local", map[string][]string{
+		"objectClass": []string{"top", "domainDNS"},
+		"objectSid":   []string{"S-1-5-21-5-7-6-400"},
+	})
+
+	hostname, err := os.Hostname()
+	if err != nil || hostname == "" {
+		t.Fatalf("os.Hostname() = %q, %v", hostname, err)
+	}
+	shortHostname := hostname
+	if idx := strings.Index(shortHostname, "."); idx != -1 {
+		shortHostname = shortHostname[:idx]
+	}
+	shortHostname = strings.ToUpper(shortHostname)
+	d.UpsertObjectRecord("CN="+shortHostname+",CN=Computers,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    []string{"top", "computer"},
+		"sAMAccountName": []string{shortHostname + "$"},
+		"objectSid":      []string{"S-1-5-21-5-7-6-401"},
+		"dNSHostName":    []string{strings.ToLower(shortHostname) + ".testdomain.local"},
+	})
+
+	domainSID, computerSID, err := d.CheckMachineAccount("TESTDOMAIN")
+	if err != nil {
+		t.Fatalf("CheckMachineAccount returned error: %v", err)
+	}
+	if domainSID != "S-1-5-21-5-7-6-400" {
+		t.Fatalf("domainSID = %q, want %q", domainSID, "S-1-5-21-5-7-6-400")
+	}
+	if computerSID != "S-1-5-21-5-7-6-401" {
+		t.Fatalf("computerSID = %q, want %q", computerSID, "S-1-5-21-5-7-6-401")
+	}
+}
