@@ -670,9 +670,9 @@ func TestNormalizeDomainForLookupUsesDomainTrustedCache(t *testing.T) {
 		Online:    true,
 	}})
 
-	resolved := handler.normalizeDomainForLookup("CHILD")
+	resolved := domainObj.NormalizeDomainForLookup("CHILD", handler.config.Domain.NetbiosName)
 	if resolved != "child.testdomain.local" {
-		t.Fatalf("normalizeDomainForLookup(CHILD) = %q, want %q", resolved, "child.testdomain.local")
+		t.Fatalf("NormalizeDomainForLookup(CHILD) = %q, want %q", resolved, "child.testdomain.local")
 	}
 }
 

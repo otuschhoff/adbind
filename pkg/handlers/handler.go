@@ -27,13 +27,6 @@ func (h *Handler) SetDomainObject(d *domain.Domain) {
 	h.domainObj = d
 }
 
-type dcInfo struct {
-	Name string // Hostname of the DC
-	IP   string // IP address of the DC
-}
-
-type domainInfo = domain.DomainInfo
-
 type handlerBackend interface {
 	GetNetbiosName() (string, error)
 	GetDomainSID() (string, error)
@@ -76,11 +69,15 @@ func (b domainBackend) ListUsers() ([]*ldapclient.UserInfo, error) { return b.do
 func (b domainBackend) ListGroups() ([]*ldapclient.GroupInfo, error) {
 	return b.domainObj.ListGroups()
 }
-func (b domainBackend) GetUserGroups(username string) ([]uint32, error) { return b.domainObj.GetUserGroups(username) }
+func (b domainBackend) GetUserGroups(username string) ([]uint32, error) {
+	return b.domainObj.GetUserGroups(username)
+}
 func (b domainBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
 	return b.domainObj.GetUserBySID(sid)
 }
-func (b domainBackend) GetComputerSID(hostname string) (string, error) { return b.domainObj.GetComputerSID(hostname) }
+func (b domainBackend) GetComputerSID(hostname string) (string, error) {
+	return b.domainObj.GetComputerSID(hostname)
+}
 func (b domainBackend) LookupSID(sid string) (name string, accountType int, err error) {
 	return b.domainObj.LookupSID(sid)
 }
@@ -101,19 +98,29 @@ func (b adBackend) GetDomainSID() (string, error)   { return b.adClient.GetDomai
 func (b adBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
 	return b.adClient.GetUserByName(username)
 }
-func (b adBackend) GetUserByUID(uid uint32) (*ldapclient.UserInfo, error) { return b.adClient.GetUserByUID(uid) }
+func (b adBackend) GetUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
+	return b.adClient.GetUserByUID(uid)
+}
 func (b adBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
 	return b.adClient.GetGroupByName(groupname)
 }
-func (b adBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) { return b.adClient.GetGroupByGID(gid) }
-func (b adBackend) ListUsers() ([]*ldapclient.UserInfo, error) { return b.adClient.ListUsers() }
+func (b adBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
+	return b.adClient.GetGroupByGID(gid)
+}
+func (b adBackend) ListUsers() ([]*ldapclient.UserInfo, error)   { return b.adClient.ListUsers() }
 func (b adBackend) ListGroups() ([]*ldapclient.GroupInfo, error) { return b.adClient.ListGroups() }
 func (b adBackend) GetUserGroups(username string) ([]uint32, error) {
 	return b.adClient.GetUserGroups(username)
 }
-func (b adBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) { return b.adClient.GetUserBySID(sid) }
-func (b adBackend) GetComputerSID(hostname string) (string, error) { return b.adClient.GetComputerSID(hostname) }
-func (b adBackend) LookupSID(sid string) (name string, accountType int, err error) { return b.adClient.LookupSID(sid) }
+func (b adBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
+	return b.adClient.GetUserBySID(sid)
+}
+func (b adBackend) GetComputerSID(hostname string) (string, error) {
+	return b.adClient.GetComputerSID(hostname)
+}
+func (b adBackend) LookupSID(sid string) (name string, accountType int, err error) {
+	return b.adClient.LookupSID(sid)
+}
 func (b adBackend) LookupName(name string) (sid string, accountType int, err error) {
 	return b.adClient.LookupName(name)
 }

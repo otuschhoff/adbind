@@ -80,6 +80,42 @@ func (d *Domain) TrustedDomainsLastScan() time.Time {
 	return d.trustDomainAt
 }
 
+// NormalizeDomainForLookup resolves a requested domain name to the canonical DNS key.
+// It uses the joined domain, the configured NetBIOS override, and trusted-domain snapshots.
+func (d *Domain) NormalizeDomainForLookup(domainRequested, netbiosName string) string {
+	trimmed := strings.TrimSpace(domainRequested)
+	if trimmed == "" {
+		if d == nil {
+			return ""
+		}
+		return normalizeDomainKey(d.dnsDomain)
+	}
+
+	if strings.Contains(trimmed, ".") {
+		return normalizeDomainKey(trimmed)
+	}
+
+	if d != nil {
+		if strings.EqualFold(trimmed, d.dnsDomain) {
+			return normalizeDomainKey(d.dnsDomain)
+		}
+		if netbiosName != "" && strings.EqualFold(trimmed, netbiosName) {
+			return normalizeDomainKey(d.dnsDomain)
+		}
+
+		for _, td := range d.TrustedDomainsSnapshot() {
+			if strings.EqualFold(trimmed, td.Domain) && td.DNSDomain != "" {
+				return normalizeDomainKey(td.DNSDomain)
+			}
+			if strings.EqualFold(trimmed, td.DNSDomain) {
+				return normalizeDomainKey(td.DNSDomain)
+			}
+		}
+	}
+
+	return normalizeDomainKey(trimmed)
+}
+
 // RefreshTrustedDomains performs one trusted-domain refresh cycle.
 func (d *Domain) RefreshTrustedDomains() {
 	if d == nil {

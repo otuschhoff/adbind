@@ -69,3 +69,21 @@ func TestUpsertTrustedDomainsCopiesEntries(t *testing.T) {
 		t.Fatalf("trusted domain entry was mutated unexpectedly: %#v", cached[0])
 	}
 }
+
+func TestGetDCsUsesTrustedDomainNormalization(t *testing.T) {
+	d := &Domain{
+		dnsDomain: "testdomain.local",
+		dcCache:   make(map[string][]CachedDC),
+	}
+
+	d.UpsertTrustedDomains([]ldapclient.TrustedDomainInfo{{Domain: "CHILD", DNSDomain: "child.testdomain.local", Online: true}})
+	d.UpsertDomainDCs("child.testdomain.local", []CachedDC{{Name: "dc1.child.testdomain.local", IP: "192.0.2.20"}})
+
+	dcs := d.GetDCs("CHILD", "TESTDOMAIN")
+	if len(dcs) != 1 {
+		t.Fatalf("GetDCs len=%d, want 1", len(dcs))
+	}
+	if dcs[0].Name != "dc1.child.testdomain.local" || dcs[0].IP != "192.0.2.20" {
+		t.Fatalf("GetDCs returned %#v, want child DC entry", dcs[0])
+	}
+}
