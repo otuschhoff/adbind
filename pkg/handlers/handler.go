@@ -23,17 +23,15 @@ type Handler struct {
 	dnsDomain          string
 	protocolVersion    int
 	config             *config.Config
-	netbiosNameCache   string                 // Cache for the netbios domain name from AD
-	netbiosNameErr     error                  // Cache for any error when fetching netbios name
-	netbiosNameFetched bool                   // Flag to track if we've already tried to fetch
-	domainSIDCache     string                 // Cache for the domain SID from AD
-	domainSIDErr       error                  // Cache for any error when fetching domain SID
-	domainSIDFetched   bool                   // Flag to track if we've already tried to fetch
-	backgroundOnce     sync.Once              // Ensures background scanners start once
-	domainInfoCacheMu  sync.RWMutex           // Protects domainInfoCache
-	domainInfoCache    map[string]*domainInfo // Cached domain metadata keyed by DNS domain
-	domainInfoStopChan chan struct{}          // Channel to signal domain info scanner to stop
-	dcLookupOverride    func(string) []dcInfo  // Optional test hook for DC lookup
+	netbiosNameCache   string                          // Cache for the netbios domain name from AD
+	netbiosNameErr     error                           // Cache for any error when fetching netbios name
+	netbiosNameFetched bool                            // Flag to track if we've already tried to fetch
+	domainSIDCache     string                          // Cache for the domain SID from AD
+	domainSIDErr       error                           // Cache for any error when fetching domain SID
+	domainSIDFetched   bool                            // Flag to track if we've already tried to fetch
+	backgroundOnce     sync.Once                       // Ensures background scanners start once
+	dcLookupOverride   func(string) []dcInfo           // Optional test hook for DC lookup
+	domainInfoOverride func(string) (domainInfo, bool) // Optional test hook for domain info lookup
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {
@@ -45,15 +43,7 @@ type dcInfo struct {
 	IP   string // IP address of the DC
 }
 
-type domainInfo struct {
-	GUID          string    // Domain GUID
-	GUIDFetched   bool      // Whether GUID has been fetched
-	Forest        string    // Forest name
-	ForestFetched bool      // Whether forest name has been fetched
-	Sites         []string  // List of AD sites
-	ClientSite    string    // Client's AD site
-	SitesLastScan time.Time // When sites were last scanned
-}
+type domainInfo = domain.DomainInfo
 
 // Helper methods for ADClient calls (with fallback to ldapClient)
 
@@ -304,13 +294,11 @@ func (h *Handler) gidToSID(gid uint32) (string, error) {
 // NewHandler creates a new Handler with an ADClient.
 func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
 	h := &Handler{
-		adClient:           adClient,
-		domain:             domain,
-		dnsDomain:          dnsDomain,
-		protocolVersion:    protocolVersion,
-		config:             cfg,
-		domainInfoCache:    make(map[string]*domainInfo),
-		domainInfoStopChan: make(chan struct{}),
+		adClient:        adClient,
+		domain:          domain,
+		dnsDomain:       dnsDomain,
+		protocolVersion: protocolVersion,
+		config:          cfg,
 	}
 	return h
 }
@@ -335,8 +323,6 @@ func (h *Handler) StartBackgroundScanners() {
 				SiteRefreshInterval: siteInterval,
 				EnableCLDAP:         h.config.Domain.EnableCLDAP,
 			})
-		} else {
-			go h.backgroundDomainInfoScanner()
 		}
 	})
 }

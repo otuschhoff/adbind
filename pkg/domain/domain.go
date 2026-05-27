@@ -74,17 +74,17 @@ type Domain struct {
 	dnsOptimize    sync.Once
 	trustScanOnce  sync.Once
 
-	trustCacheMu      sync.RWMutex
-	trustDomainCache  []ldapclient.TrustedDomainInfo
-	trustDomainAt     time.Time
-	trustDomainScanMu sync.Mutex
-	trustDomainCond   *sync.Cond
-	trustDomainBusy   bool
-	trustedWarmups    sync.Map
-	dcScanOnce        sync.Once
-	dcCacheMu         sync.RWMutex
-	dcCache           map[string][]CachedDC
-	dcCacheAt         time.Time
+	trustCacheMu       sync.RWMutex
+	trustDomainCache   []ldapclient.TrustedDomainInfo
+	trustDomainAt      time.Time
+	trustDomainScanMu  sync.Mutex
+	trustDomainCond    *sync.Cond
+	trustDomainBusy    bool
+	trustedWarmups     sync.Map
+	dcScanOnce         sync.Once
+	dcCacheMu          sync.RWMutex
+	dcCache            map[string][]CachedDC
+	dcCacheAt          time.Time
 	domainInfoScanOnce sync.Once
 	domainInfoCacheMu  sync.RWMutex
 	domainInfoCache    map[string]*DomainInfo
@@ -106,21 +106,21 @@ func New(cfg Config) (*Domain, error) {
 	}
 
 	d := &Domain{
-		dnsDomain:     dnsDomain,
-		baseDN:        baseDN,
-		router:        dcrouter.GetDomainRouter(dnsDomain),
-		dcClients:     make(map[string]*ldapclient.ADClient),
-		lastUSN:       make(map[string]uint64),
-		watchedDN:     make(map[string]struct{}),
-		state:         StateCreated,
-		stateAt:       time.Now().UTC(),
-		stateHooks:    make(map[State]map[uint64]func(StateSnapshot)),
-		targetHooks:   make(map[Target]map[uint64]func(TargetSnapshot)),
-		targetWaiters: make(map[Target][]chan struct{}),
-		stopCh:        make(chan struct{}),
-		dcCache:       make(map[string][]CachedDC),
+		dnsDomain:       dnsDomain,
+		baseDN:          baseDN,
+		router:          dcrouter.GetDomainRouter(dnsDomain),
+		dcClients:       make(map[string]*ldapclient.ADClient),
+		lastUSN:         make(map[string]uint64),
+		watchedDN:       make(map[string]struct{}),
+		state:           StateCreated,
+		stateAt:         time.Now().UTC(),
+		stateHooks:      make(map[State]map[uint64]func(StateSnapshot)),
+		targetHooks:     make(map[Target]map[uint64]func(TargetSnapshot)),
+		targetWaiters:   make(map[Target][]chan struct{}),
+		stopCh:          make(chan struct{}),
+		dcCache:         make(map[string][]CachedDC),
 		domainInfoCache: make(map[string]*DomainInfo),
-		idx:           newIndex(dnsDomain, persist.Global()),
+		idx:             newIndex(dnsDomain, persist.Global()),
 	}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
 	return d, nil

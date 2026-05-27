@@ -404,15 +404,20 @@ func TestHandleDomainNameFallback(t *testing.T) {
 func TestHandleRequestDsGetDCName(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
-	// Pre-populate the cache with test domain info
-	handler.updateDomainInfo("testdomain.local", func(info *domainInfo) {
-		info.GUID = "12345678-1234-5678-1234-567812345678"
-		info.Forest = "forest.local"
-		info.Sites = []string{"Site1", "Site2"}
-		info.ClientSite = "Site1"
-		info.GUIDFetched = true
-		info.ForestFetched = true
-	})
+	// Provide deterministic domain info via test hook.
+	handler.domainInfoOverride = func(domain string) (domainInfo, bool) {
+		if domain != "testdomain.local" {
+			return domainInfo{}, false
+		}
+		return domainInfo{
+			GUID:          "12345678-1234-5678-1234-567812345678",
+			GUIDFetched:   true,
+			Forest:        "forest.local",
+			ForestFetched: true,
+			Sites:         []string{"Site1", "Site2"},
+			ClientSite:    "Site1",
+		}, true
+	}
 
 	// Provide deterministic DC lookup result via test hook.
 	handler.dcLookupOverride = func(domain string) []dcInfo {
