@@ -39,6 +39,14 @@ type Domain struct {
 	lastUSN   map[string]uint64               // fqdn(lower) -> highestCommittedUSN
 	watchedDN map[string]struct{}             // dn(lower) -> watched
 
+	stateMu       sync.RWMutex
+	state         State
+	stateAt       time.Time
+	nextHookID    uint64
+	stateHooks    map[State]map[uint64]func(StateSnapshot)
+	targetHooks   map[Target]map[uint64]func(TargetSnapshot)
+	targetWaiters map[Target][]chan struct{}
+
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	wg       sync.WaitGroup
@@ -68,6 +76,11 @@ func New(cfg Config) (*Domain, error) {
 		dcClients: make(map[string]*ldapclient.ADClient),
 		lastUSN:   make(map[string]uint64),
 		watchedDN: make(map[string]struct{}),
+		state:     StateCreated,
+		stateAt:   time.Now().UTC(),
+		stateHooks:    make(map[State]map[uint64]func(StateSnapshot)),
+		targetHooks:   make(map[Target]map[uint64]func(TargetSnapshot)),
+		targetWaiters: make(map[Target][]chan struct{}),
 		stopCh:    make(chan struct{}),
 		idx:       newIndex(dnsDomain, persist.Global()),
 	}
@@ -85,10 +98,13 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 		interval = 1 * time.Minute
 	}
 
+	d.setState(StateDCRouterReady)
+
 	// Ensure domain discovery has run at least once.
 	if err := dcrouter.DiscoverDomain(d.dnsDomain); err != nil {
 		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
 	}
+	d.setState(StateDiscovered)
 
 	// Connect to already-known LDAP DCs.
 	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
@@ -123,6 +139,7 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 
 func (d *Domain) Close() error {
 	d.stopOnce.Do(func() {
+		d.setState(StateStopped)
 		close(d.stopCh)
 		if d.unsubLDAP != nil {
 			d.unsubLDAP()
@@ -181,6 +198,8 @@ func (d *Domain) connectLDAPDC(cfg Config, dc dcrouter.DC) {
 	d.mu.Unlock()
 
 	logging.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
+	d.setState(StateLDAPOnline)
+	d.setState(StateOnline)
 
 	// Initial USN snapshot.
 	if usn, err := readHighestCommittedUSN(client); err == nil {

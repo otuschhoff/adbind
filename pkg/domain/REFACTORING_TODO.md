@@ -672,3 +672,67 @@ Optional lightweight HTTP reverse proxy for local services (web apps, APIs) requ
   8. Mount manager (complex, requires careful testing)
   9. SSH fallback (niche, consider external SSH + wrapper instead)
   10. Host alignment checker (operational tool, lower priority)
+
+---
+
+## Winbind Compatibility Gap Audit
+
+This is the immediate work list for reaching full winbind parity. The goal is to close protocol gaps, then validate behavior against a reference Samba winbind instance.
+
+### Current handler status
+Implemented and wired in `pkg/handlers/handler_requests.go`:
+- `WINBINDD_NULL` / `WINBINDD_PING`
+- `WINBINDD_INTERFACE_VERSION_OP` / `WINBINDD_INTERFACE_VERSION_QUERY`
+- `WINBINDD_INFO`
+- `WINBINDD_DOMAIN_NAME`
+- `WINBINDD_DOMAIN_INFO`
+- `WINBINDD_GETDCNAME`
+- `WINBINDD_DSGETDCNAME`
+- `WINBINDD_NETBIOS_NAME`
+- `WINBINDD_GETPWNAM`
+- `WINBINDD_GETPWUID`
+- `WINBINDD_GETGRNAM`
+- `WINBINDD_GETGRGID`
+- `WINBINDD_PAM_AUTH`
+- `WINBINDD_LIST_USERS`
+- `WINBINDD_LIST_GROUPS`
+- `WINBINDD_GETGROUPS`
+- `WINBINDD_GETUSERSIDS`
+- `WINBINDD_LOOKUPSID`
+- `WINBINDD_LOOKUPNAME`
+- `WINBINDD_SID_TO_UID`
+- `WINBINDD_SID_TO_GID`
+- `WINBINDD_UID_TO_SID`
+- `WINBINDD_GID_TO_SID`
+- `WINBINDD_ALLOCATE_UID` (currently returns explicit unsupported)
+- `WINBINDD_CHECK_MACHACC`
+- `WINBINDD_GETGRENT` (currently returns explicit unsupported)
+- `WINBINDD_GETPWENT` (currently returns explicit unsupported)
+- `WINBINDD_LIST_TRUSTDOM`
+- `WINBINDD_GETPWSID`
+
+### Immediate gaps to close
+1. `WINBINDD_SETGRENT` is present in `pkg/protocol` but has no handler branch.
+2. `WINBINDD_GETGRENT` and `WINBINDD_GETPWENT` are present but stubbed out with hard failures.
+3. `WINBINDD_ALLOCATE_GID` is not independently handled; the protocol constants need review because the current allocate opcodes appear collapsed.
+4. `WINBINDD_CHECK_MACHACC` is a placeholder success path and should verify machine account/trust state.
+5. `WINBINDD_DSGETDCNAME` and `WINBINDD_LIST_TRUSTDOM` still rely on cache-first fallback behavior that should be validated against Samba semantics.
+
+### Behavior parity work
+- Match Samba response codes for not-found, offline, and permission-denied cases.
+- Preserve exact response layouts for `DOMAIN_INFO`, `GETPWSID`, `LOOKUPSID`, `LOOKUPNAME`, `SID_TO_UID`, `SID_TO_GID`, `UID_TO_SID`, and `GID_TO_SID`.
+- Ensure trusted-domain ordering and online/offline status matches Samba expectations.
+- Verify `wbinfo -u`, `wbinfo -g`, `wbinfo --user-groups`, `wbinfo --sid-to-name`, `wbinfo --name-to-sid`, `wbinfo --uid-to-sid`, `wbinfo --gid-to-sid`, and `wbinfo -t` against a Samba reference.
+
+### Test coverage to add
+- Unit tests for every handler branch in `pkg/handlers/handler_requests.go`.
+- Protocol serialization tests for every response shape in `pkg/protocol`.
+- Integration tests for socket-level `WINBINDD_NULL`, `DOMAIN_NAME`, `DOMAIN_INFO`, and identity translation flows.
+- Golden parity tests that diff adbind output against Samba winbind for a fixed test domain.
+
+### Suggested execution order
+1. Fix the opcode/handler table first.
+2. Replace stubs for enumeration and machine-account checks.
+3. Add golden tests for the highest-value `wbinfo` flows.
+4. Tighten offline/cache behavior and trusted-domain handling.
+5. Expand parity to the remaining enumeration and admin commands.
