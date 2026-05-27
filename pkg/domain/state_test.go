@@ -157,3 +157,26 @@ func TestWaitForTargetKRBOnline(t *testing.T) {
 		t.Fatalf("WaitFor(TargetKRBOnline) error = %v", err)
 	}
 }
+
+func TestDNSAndKRBOnlineHelpers(t *testing.T) {
+	d := newTestDomain(t)
+	if d.DNSOnline() {
+		t.Fatal("DNSOnline() should be false before DNSReady")
+	}
+	if d.KRBOnline() {
+		t.Fatal("KRBOnline() should be false before KRBOnline state")
+	}
+
+	d.setState(StateDNSReady)
+	if !d.DNSOnline() {
+		t.Fatal("DNSOnline() should be true after DNSReady")
+	}
+	if d.KRBOnline() {
+		t.Fatal("KRBOnline() should still be false after DNSReady")
+	}
+
+	d.setState(StateKRBOnline)
+	if !d.KRBOnline() {
+		t.Fatal("KRBOnline() should be true after KRBOnline")
+	}
+}
