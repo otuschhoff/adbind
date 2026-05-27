@@ -227,18 +227,24 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	netbiosName := h.domain
-	if name, err := h.getNetbiosName(); err == nil && name != "" {
-		netbiosName = name
-	}
-
+	dnsDomainUpper := strings.ToUpper(h.dnsDomain)
 	domainSID := ""
-	if sid, err := h.getDomainSID(); err == nil {
+	if h.domainObj != nil {
+		summary := h.domainObj.ResolveWinbindDomainSummary(h.domain)
+		if summary.NetbiosName != "" {
+			netbiosName = summary.NetbiosName
+		}
+		if summary.DNSDomain != "" {
+			dnsDomainUpper = summary.DNSDomain
+		}
+		domainSID = summary.DomainSID
+	} else if sid, err := h.getDomainSID(); err == nil {
 		domainSID = sid
 	}
 
 	info := protocol.WinbinddDomainInfo{}
 	protocol.SetString(info.Name[:], netbiosName)
-	protocol.SetString(info.AltName[:], strings.ToUpper(h.dnsDomain))
+	protocol.SetString(info.AltName[:], dnsDomainUpper)
 	protocol.SetString(info.SID[:], domainSID)
 	info.NativeMode = 1
 	info.ActiveDirectory = 1
@@ -319,54 +325,21 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 		// Fall back to request-level domain if available
 		domainRequested = protocol.ExtractString(req.Domain[:])
 	}
-	if domainRequested == "" {
-		// If domain is not in request, use the machine's primary domain
-		// This matches Samba's behavior when winbindd is configured for a specific domain
-		domainRequested = h.dnsDomain
-		if domainRequested == "" {
-			logging.Infof("DsGetDCName: no domain specified in request and no primary domain configured")
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
-		}
-		logging.Infof("DsGetDCName: using primary domain from config: %s", domainRequested)
-	}
-	logging.Infof("DsGetDCName: extracted domain: '%s'", domainRequested)
-
-	// Normalize the domain for lookup
 	if h.domainObj == nil {
 		logging.Infof("DsGetDCName: no domain object available for domain lookup")
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 	}
-	normalizedDomain := h.domainObj.NormalizeDomainForLookup(domainRequested, h.config.Domain.NetbiosName)
 
-	// Get cached domain info using normalized lookup key so trusted short names
-	// (e.g. NETBIOS aliases) resolve to the canonical DNS domain cache entry.
-	info := h.domainObj.GetDomainInfo(normalizedDomain)
-
-	// If domain info is empty, try to use the requested domain or primary domain as fallback
-	if info.GUID == "" {
-		// Use the requested domain as forest name if not cached
-		if info.Forest == "" {
-			info.Forest = normalizedDomain
-			if normalizedDomain == "" {
-				info.Forest = h.dnsDomain
-			}
-		}
-		logging.Infof("DsGetDCName: using fallback domain info for %s (forest=%s)", normalizedDomain, info.Forest)
-	}
-
-	// Use cached DC info for the domain if available
-	dcs := h.domainObj.GetDCs(domainRequested, h.config.Domain.NetbiosName)
-
-	// If no DCs found, try primary domain fallback.
-	if len(dcs) == 0 {
-		logging.Infof("DsGetDCName: no DC information for domain: %s", domainRequested)
-		logging.Infof("DsGetDCName: no DC information available for domain: %s", normalizedDomain)
+	resolved, err := h.domainObj.ResolveDsGetDCName(domainRequested, h.config.Domain.NetbiosName)
+	if err != nil {
+		logging.Infof("DsGetDCName: %v", err)
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 	}
 
-	// Use the first cached DC
-	dcName := dcs[0].Name
-	dcIP := dcs[0].IP
+	domainRequested = resolved.RequestedDomain
+	info := resolved.Info
+	dcName := resolved.DC.Name
+	dcIP := resolved.DC.IP
 
 	// Prepare the response using fstring fields in Data buffer
 	// Response format matches struct in DSGETDCNAME_PROTOCOL.md:

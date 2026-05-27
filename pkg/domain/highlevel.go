@@ -9,6 +9,78 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
+// WinbindDomainSummary contains the values required to encode a DOMAIN_INFO response.
+type WinbindDomainSummary struct {
+	NetbiosName string
+	DNSDomain   string
+	DomainSID   string
+}
+
+// DsGetDCNameResult contains the values required to encode a DSGETDCNAME response.
+type DsGetDCNameResult struct {
+	RequestedDomain string
+	Info            DomainInfo
+	DC              CachedDC
+}
+
+// ResolveWinbindDomainSummary builds domain metadata for WINBINDD_DOMAIN_INFO.
+func (d *Domain) ResolveWinbindDomainSummary(netbiosFallback string) WinbindDomainSummary {
+	if d == nil {
+		return WinbindDomainSummary{}
+	}
+
+	netbiosName := strings.TrimSpace(netbiosFallback)
+	if name, err := d.GetNetbiosName(); err == nil && strings.TrimSpace(name) != "" {
+		netbiosName = strings.TrimSpace(name)
+	}
+
+	domainSID := ""
+	if sid, err := d.GetDomainSID(); err == nil {
+		domainSID = strings.TrimSpace(sid)
+	}
+
+	return WinbindDomainSummary{
+		NetbiosName: netbiosName,
+		DNSDomain:   strings.ToUpper(d.dnsDomain),
+		DomainSID:   domainSID,
+	}
+}
+
+// ResolveDsGetDCName gathers and normalizes lookup data for WINBINDD_DSGETDCNAME.
+func (d *Domain) ResolveDsGetDCName(domainRequested, netbiosOverride string) (DsGetDCNameResult, error) {
+	if d == nil {
+		return DsGetDCNameResult{}, fmt.Errorf("domain object is required")
+	}
+
+	requested := strings.TrimSpace(domainRequested)
+	if requested == "" {
+		requested = d.dnsDomain
+	}
+	if requested == "" {
+		return DsGetDCNameResult{}, fmt.Errorf("no domain specified")
+	}
+
+	normalized := d.NormalizeDomainForLookup(requested, netbiosOverride)
+	info := d.GetDomainInfo(normalized)
+	if strings.TrimSpace(info.Forest) == "" {
+		info.Forest = normalized
+		if info.Forest == "" {
+			info.Forest = d.dnsDomain
+		}
+	}
+
+	dcs := d.GetDCs(requested, netbiosOverride)
+	if len(dcs) == 0 {
+		return DsGetDCNameResult{}, fmt.Errorf("no DC information available for domain: %s", normalized)
+	}
+
+	return DsGetDCNameResult{
+		RequestedDomain: requested,
+		Info:            info,
+		DC:              dcs[0],
+	}, nil
+}
+
 func (d *Domain) GetForestName() (string, error) {
 	if info, ok := d.DomainInfoSnapshot(d.dnsDomain); ok {
 		if info.ForestFetched {

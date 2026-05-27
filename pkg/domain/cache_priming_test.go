@@ -182,3 +182,70 @@ func TestCheckMachineAccountUsesCachedSIDs(t *testing.T) {
 		t.Fatalf("computerSID = %q, want %q", computerSID, "S-1-5-21-5-7-6-401")
 	}
 }
+
+func TestResolveWinbindDomainSummaryUsesCachedValues(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	d := &Domain{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}
+	d.UpsertObjectRecord("DC=testdomain,DC=local", map[string][]string{
+		"objectClass": []string{"top", "domainDNS"},
+		"objectSid":   []string{"S-1-5-21-5-7-6-400"},
+	})
+	d.UpsertObjectRecord("CN=TESTDOMAIN,CN=Partitions,CN=Configuration,DC=testdomain,DC=local", map[string][]string{
+		"objectClass": []string{"top", "crossRef"},
+		"nETBIOSName": []string{"TESTDOMAIN"},
+	})
+
+	summary := d.ResolveWinbindDomainSummary("FALLBACK")
+	if summary.NetbiosName != "TESTDOMAIN" {
+		t.Fatalf("summary.NetbiosName = %q, want %q", summary.NetbiosName, "TESTDOMAIN")
+	}
+	if summary.DNSDomain != "TESTDOMAIN.LOCAL" {
+		t.Fatalf("summary.DNSDomain = %q, want %q", summary.DNSDomain, "TESTDOMAIN.LOCAL")
+	}
+	if summary.DomainSID != "S-1-5-21-5-7-6-400" {
+		t.Fatalf("summary.DomainSID = %q, want %q", summary.DomainSID, "S-1-5-21-5-7-6-400")
+	}
+}
+
+func TestResolveDsGetDCNameUsesNormalizedTrustedDomain(t *testing.T) {
+	d := &Domain{
+		dnsDomain:       "testdomain.local",
+		dcCache:         make(map[string][]CachedDC),
+		domainInfoCache: make(map[string]*DomainInfo),
+	}
+
+	d.UpsertTrustedDomains([]ldapclient.TrustedDomainInfo{{
+		Domain:    "CHILD",
+		DNSDomain: "child.testdomain.local",
+		Online:    true,
+	}})
+	d.UpsertDomainInfo("child.testdomain.local", DomainInfo{
+		GUID:          "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		GUIDFetched:   true,
+		Forest:        "testdomain.local",
+		ForestFetched: true,
+		Sites:         []string{"Child-Site"},
+		ClientSite:    "Child-Site",
+	})
+	d.UpsertDomainDCs("child.testdomain.local", []CachedDC{{Name: "CHILDDC.child.testdomain.local", IP: "192.168.2.50"}})
+
+	resolved, err := d.ResolveDsGetDCName("CHILD", "TESTDOMAIN")
+	if err != nil {
+		t.Fatalf("ResolveDsGetDCName returned error: %v", err)
+	}
+	if resolved.RequestedDomain != "CHILD" {
+		t.Fatalf("resolved.RequestedDomain = %q, want %q", resolved.RequestedDomain, "CHILD")
+	}
+	if resolved.Info.GUID != "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" {
+		t.Fatalf("resolved.Info.GUID = %q, want %q", resolved.Info.GUID, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	}
+	if resolved.DC.Name != "CHILDDC.child.testdomain.local" || resolved.DC.IP != "192.168.2.50" {
+		t.Fatalf("resolved.DC = %#v, want trusted-domain DC", resolved.DC)
+	}
+}
