@@ -511,3 +511,109 @@ func TestNormalizeDomainForLookupUsesDomainTrustedCache(t *testing.T) {
 		t.Fatalf("normalizeDomainForLookup(CHILD) = %q, want %q", resolved, "child.testdomain.local")
 	}
 }
+
+func TestHandleRequestDsGetDCNameTrustedDomainFromCache(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+	domainObj, err := domain.New(domain.Config{
+		DNSDomain:         "testdomain.local",
+		KerberosKeytab:    "test.keytab",
+		KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL",
+	})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+	handler.SetDomainObject(domainObj)
+
+	domainObj.UpsertTrustedDomains([]ldapclient.TrustedDomainInfo{{
+		Domain:    "CHILD",
+		DNSDomain: "child.testdomain.local",
+		Online:    true,
+	}})
+	domainObj.UpsertDomainInfo("child.testdomain.local", domain.DomainInfo{
+		GUID:          "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+		GUIDFetched:   true,
+		Forest:        "testdomain.local",
+		ForestFetched: true,
+		Sites:         []string{"Child-Site"},
+		ClientSite:    "Child-Site",
+	})
+	domainObj.UpsertDomainDCs("child.testdomain.local", []domain.CachedDC{{Name: "CHILDDC.child.testdomain.local", IP: "192.168.2.50"}})
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_DSGETDCNAME}
+	copy(req.Domain[:], "CHILD")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(DSGETDCNAME trusted) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(DSGETDCNAME trusted) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("DSGETDCNAME trusted response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	dcUNC := protocol.ExtractString(resp.Data[0:256])
+	if dcUNC != "\\\\CHILDDC.child.testdomain.local" {
+		t.Fatalf("dc_unc = %q, want %q", dcUNC, "\\\\CHILDDC.child.testdomain.local")
+	}
+	domainGUID := protocol.ExtractString(resp.Data[516:772])
+	if domainGUID != "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" {
+		t.Fatalf("domain_guid = %q, want %q", domainGUID, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	}
+	forestName := protocol.ExtractString(resp.Data[1028:1284])
+	if forestName != "testdomain.local" {
+		t.Fatalf("forest_name = %q, want %q", forestName, "testdomain.local")
+	}
+}
+
+func TestHandleRequestDsGetDCNameTrustedDomainFallsBackPrimaryDC(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+	domainObj, err := domain.New(domain.Config{
+		DNSDomain:         "testdomain.local",
+		KerberosKeytab:    "test.keytab",
+		KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL",
+	})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+	handler.SetDomainObject(domainObj)
+
+	domainObj.UpsertTrustedDomains([]ldapclient.TrustedDomainInfo{{
+		Domain:    "CHILD",
+		DNSDomain: "child.testdomain.local",
+		Online:    true,
+	}})
+	domainObj.UpsertDomainInfo("child.testdomain.local", domain.DomainInfo{
+		GUID:          "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+		GUIDFetched:   true,
+		Forest:        "testdomain.local",
+		ForestFetched: true,
+	})
+
+	// No trusted-domain DC entries on purpose; provide primary-domain DC fallback.
+	domainObj.UpsertDomainDCs("testdomain.local", []domain.CachedDC{{Name: "PDC.testdomain.local", IP: "192.168.1.10"}})
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_DSGETDCNAME}
+	copy(req.Domain[:], "CHILD")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(DSGETDCNAME trusted fallback) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(DSGETDCNAME trusted fallback) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("DSGETDCNAME trusted fallback response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	dcUNC := protocol.ExtractString(resp.Data[0:256])
+	if dcUNC != "\\\\PDC.testdomain.local" {
+		t.Fatalf("dc_unc = %q, want %q", dcUNC, "\\\\PDC.testdomain.local")
+	}
+	domainGUID := protocol.ExtractString(resp.Data[516:772])
+	if domainGUID != "bbbbbbbb-cccc-dddd-eeee-ffffffffffff" {
+		t.Fatalf("domain_guid = %q, want %q", domainGUID, "bbbbbbbb-cccc-dddd-eeee-ffffffffffff")
+	}
+}

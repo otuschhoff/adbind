@@ -386,14 +386,12 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 	}
 	logging.Infof("DsGetDCName: extracted domain: '%s'", domainRequested)
 
-	// Normalize the domain for lookup (lowercase, no trailing dot)
-	domainKey := normalizeDomainKey(domainRequested)
-
-	// Get the cached domain info
-	info := h.getDomainInfoSnapshot(domainKey)
-
 	// Normalize the domain for lookup
 	normalizedDomain := h.normalizeDomainForLookup(domainRequested)
+
+	// Get cached domain info using normalized lookup key so trusted short names
+	// (e.g. NETBIOS aliases) resolve to the canonical DNS domain cache entry.
+	info := h.getDomainInfoSnapshot(normalizedDomain)
 
 	// If domain info is empty, try to use the requested domain or primary domain as fallback
 	if info.GUID == "" {
