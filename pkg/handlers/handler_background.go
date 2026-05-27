@@ -125,49 +125,7 @@ func (h *Handler) getTrustDomainsFromCache() []ldapclient.TrustedDomainInfo {
 
 func (h *Handler) getDomainInfoSnapshot(domainKey string) domainInfo {
 	if h.domainObj != nil {
-		if info, ok := h.domainObj.DomainInfoSnapshot(domainKey); ok {
-			return info
-		}
-
-		key := normalizeDomainKey(domainKey)
-		if key == "" {
-			return domainInfo{}
-		}
-
-		joined := key == normalizeDomainKey(h.dnsDomain)
-		info := domainInfo{}
-		if joined {
-			if guid, err := h.domainObj.GetDomainGUID(); err == nil && guid != "" {
-				info.GUID = guid
-				info.GUIDFetched = true
-			}
-			if forest, err := h.domainObj.GetForestName(); err == nil && forest != "" {
-				info.Forest = forest
-				info.ForestFetched = true
-			}
-			if sites, err := h.domainObj.ListSites(); err == nil && len(sites) > 0 {
-				info.Sites = sites
-				info.SitesLastScan = time.Now().UTC()
-			}
-		} else {
-			if guid, err := h.domainObj.GetTrustedDomainGUID(key); err == nil && guid != "" {
-				info.GUID = guid
-				info.GUIDFetched = true
-			}
-			if sites, err := h.domainObj.GetTrustedDomainSites(key); err == nil && len(sites) > 0 {
-				info.Sites = sites
-				info.SitesLastScan = time.Now().UTC()
-			}
-			if forest, err := h.domainObj.GetForestName(); err == nil && forest != "" {
-				if strings.HasSuffix(strings.ToLower(key), strings.ToLower(forest)) {
-					info.Forest = forest
-				} else {
-					info.Forest = key
-				}
-				info.ForestFetched = true
-			}
-		}
-		return info
+		return h.domainObj.GetDomainInfo(domainKey)
 	}
 
 	if h.domainInfoOverride != nil {
