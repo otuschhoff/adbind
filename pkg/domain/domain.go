@@ -98,16 +98,37 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 		interval = 1 * time.Minute
 	}
 
-	d.setState(StateDCRouterReady)
+	if err := d.startDCRouter(cfg); err != nil {
+		return err
+	}
+	if err := d.startDiscovery(); err != nil {
+		return err
+	}
+	if err := d.startLDAPPool(cfg); err != nil {
+		return err
+	}
+	return d.startCacheRefresh(interval)
+}
 
+func (d *Domain) startDCRouter(cfg Config) error {
+	_ = cfg
+	d.setState(StateDCRouterReady)
+	return nil
+}
+
+func (d *Domain) startDiscovery() error {
 	// Ensure domain discovery has run at least once.
 	if err := dcrouter.DiscoverDomain(d.dnsDomain); err != nil {
 		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
 	}
 	d.setState(StateDiscovered)
+	return nil
+}
 
+func (d *Domain) startLDAPPool(cfg Config) error {
 	// Connect to already-known LDAP DCs.
-	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
+	dcs, _ := d.GetLdapDCs()
+	for _, dc := range dcs {
 		d.connectLDAPDC(cfg, dc)
 	}
 
@@ -119,7 +140,10 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 		}
 		d.connectLDAPDC(cfg, *dc)
 	})
+	return nil
+}
 
+func (d *Domain) startCacheRefresh(interval time.Duration) error {
 	// Best-effort rebuild of username/group indexes from existing persisted cache.
 	d.wg.Add(1)
 	go func() {
@@ -133,7 +157,6 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 		defer d.wg.Done()
 		d.pollUSNLoop(interval)
 	}()
-
 	return nil
 }
 
