@@ -60,6 +60,12 @@ type Domain struct {
 	stateMu       sync.RWMutex
 	state         State
 	stateAt       time.Time
+	stateStopped  bool
+	stateDCRouter bool
+	stateDNS      bool
+	stateDiscover bool
+	stateKRB      bool
+	stateLDAP     bool
 	nextHookID    uint64
 	stateHooks    map[State]map[uint64]func(StateSnapshot)
 	targetHooks   map[Target]map[uint64]func(TargetSnapshot)

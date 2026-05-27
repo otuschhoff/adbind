@@ -25,11 +25,15 @@ func (d *Domain) GetAllDCs() ([]dcrouter.DC, error) {
 }
 
 func (d *Domain) DNSOnline() bool {
-	return d.State() >= StateDNSReady
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	return d.targetSatisfiedLocked(TargetDNSOnline)
 }
 
 func (d *Domain) KRBOnline() bool {
-	return d.State() >= StateKRBOnline
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	return d.targetSatisfiedLocked(TargetKRBOnline)
 }
 
 func (d *Domain) getDCsForRole(role dcrouter.DCRole) []dcrouter.DC {
