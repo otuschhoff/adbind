@@ -133,6 +133,11 @@ func (h *Handler) getDomainInfoSnapshot(domainKey string) domainInfo {
 		return domainInfo{}
 	}
 
+	return h.getDomainInfoFromADClient(key)
+}
+
+func (h *Handler) getDomainInfoFromADClient(key string) domainInfo {
+
 	joined := key == normalizeDomainKey(h.dnsDomain)
 	info := domainInfo{}
 	if joined {
