@@ -16,35 +16,24 @@ import (
 // Handler implements the RequestHandler interface and processes winbindd commands.
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
-	adClient            *ldapclient.ADClient
-	domainObj           *domain.Domain
-	ldapClient          ldap.Client // Injected LDAP client (can be nil for backward compatibility)
-	domain              string
-	dnsDomain           string
-	protocolVersion     int
-	config              *config.Config
-	netbiosNameCache    string                         // Cache for the netbios domain name from AD
-	netbiosNameErr      error                          // Cache for any error when fetching netbios name
-	netbiosNameFetched  bool                           // Flag to track if we've already tried to fetch
-	domainSIDCache      string                         // Cache for the domain SID from AD
-	domainSIDErr        error                          // Cache for any error when fetching domain SID
-	domainSIDFetched    bool                           // Flag to track if we've already tried to fetch
-	trustDomainCacheMu  sync.RWMutex                   // Protects trustDomainCache
-	trustDomainCache    []ldapclient.TrustedDomainInfo // Cache of trust domains with online status
-	trustDomainLastScan time.Time                      // Time of last trust domain scan
-	trustDomainStopChan chan struct{}                  // Channel to signal background scanner to stop
-	trustDomainScanMu   sync.Mutex                     // Serializes trust domain scans
-	trustDomainScanCond *sync.Cond                     // Coordinates concurrent trust domain scans
-	trustDomainScanning bool                           // Indicates a scan is in progress
-	trustedWarmups      sync.Map                       // Tracks trusted-domain warmups already started
-	backgroundOnce      sync.Once                      // Ensures background scanners start once
-	dcCacheMu           sync.RWMutex                   // Protects dcCache
-	dcCache             map[string][]dcInfo            // Cached DCs keyed by DNS domain
-	dcCacheLastScan     time.Time                      // Time of last DC cache refresh
-	dcLookupStopChan    chan struct{}                  // Channel to signal DC lookup scanner to stop
-	domainInfoCacheMu   sync.RWMutex                   // Protects domainInfoCache
-	domainInfoCache     map[string]*domainInfo         // Cached domain metadata keyed by DNS domain
-	domainInfoStopChan  chan struct{}                  // Channel to signal domain info scanner to stop
+	adClient           *ldapclient.ADClient
+	domainObj          *domain.Domain
+	ldapClient         ldap.Client // Injected LDAP client (can be nil for backward compatibility)
+	domain             string
+	dnsDomain          string
+	protocolVersion    int
+	config             *config.Config
+	netbiosNameCache   string                 // Cache for the netbios domain name from AD
+	netbiosNameErr     error                  // Cache for any error when fetching netbios name
+	netbiosNameFetched bool                   // Flag to track if we've already tried to fetch
+	domainSIDCache     string                 // Cache for the domain SID from AD
+	domainSIDErr       error                  // Cache for any error when fetching domain SID
+	domainSIDFetched   bool                   // Flag to track if we've already tried to fetch
+	backgroundOnce     sync.Once              // Ensures background scanners start once
+	domainInfoCacheMu  sync.RWMutex           // Protects domainInfoCache
+	domainInfoCache    map[string]*domainInfo // Cached domain metadata keyed by DNS domain
+	domainInfoStopChan chan struct{}          // Channel to signal domain info scanner to stop
+	dcLookupOverride    func(string) []dcInfo  // Optional test hook for DC lookup
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {
@@ -315,18 +304,14 @@ func (h *Handler) gidToSID(gid uint32) (string, error) {
 // NewHandler creates a new Handler with an ADClient.
 func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
 	h := &Handler{
-		adClient:            adClient,
-		domain:              domain,
-		dnsDomain:           dnsDomain,
-		protocolVersion:     protocolVersion,
-		config:              cfg,
-		dcCache:             make(map[string][]dcInfo),
-		domainInfoCache:     make(map[string]*domainInfo),
-		trustDomainStopChan: make(chan struct{}),
-		dcLookupStopChan:    make(chan struct{}),
-		domainInfoStopChan:  make(chan struct{}),
+		adClient:           adClient,
+		domain:             domain,
+		dnsDomain:          dnsDomain,
+		protocolVersion:    protocolVersion,
+		config:             cfg,
+		domainInfoCache:    make(map[string]*domainInfo),
+		domainInfoStopChan: make(chan struct{}),
 	}
-	h.trustDomainScanCond = sync.NewCond(&h.trustDomainScanMu)
 	return h
 }
 
@@ -343,10 +328,9 @@ func (h *Handler) StartBackgroundScanners() {
 		if h.domainObj != nil {
 			interval := time.Duration(h.config.Domain.TrustDomainRescanMins) * time.Minute
 			h.domainObj.StartTrustDomainScanner(interval)
-		} else {
-			go h.backgroundTrustDomainScanner()
+			dcInterval := time.Duration(h.config.Domain.DCRescanMins) * time.Minute
+			h.domainObj.StartDomainDCScanner(dcInterval)
 		}
-		go h.backgroundDCLookupScanner()
 		go h.backgroundDomainInfoScanner()
 	})
 }

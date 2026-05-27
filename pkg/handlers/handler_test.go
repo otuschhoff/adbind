@@ -414,12 +414,13 @@ func TestHandleRequestDsGetDCName(t *testing.T) {
 		info.ForestFetched = true
 	})
 
-	// Pre-populate DC cache
-	handler.dcCacheMu.Lock()
-	handler.dcCache["testdomain.local"] = []dcInfo{
-		{Name: "DC01.testdomain.local", IP: "192.168.1.100"},
+	// Provide deterministic DC lookup result via test hook.
+	handler.dcLookupOverride = func(domain string) []dcInfo {
+		if domain != "testdomain.local" {
+			return nil
+		}
+		return []dcInfo{{Name: "DC01.testdomain.local", IP: "192.168.1.100"}}
 	}
-	handler.dcCacheMu.Unlock()
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_DSGETDCNAME,
