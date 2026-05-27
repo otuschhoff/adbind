@@ -94,12 +94,16 @@ func (b domainBackend) UIDToSID(uid uint32) (string, error) { return b.domainObj
 func (b domainBackend) GIDToSID(gid uint32) (string, error) { return b.domainObj.GIDToSID(gid) }
 
 type adBackend struct {
-	adClient *ldapclient.ADClient
+	adClient   *ldapclient.ADClient
+	ldapClient ldap.Client
 }
 
 func (b adBackend) GetNetbiosName() (string, error) { return b.adClient.GetNetbiosName() }
 func (b adBackend) GetDomainSID() (string, error)   { return b.adClient.GetDomainSID() }
 func (b adBackend) AuthenticateUser(username, password string) error {
+	if b.ldapClient != nil {
+		return b.ldapClient.Authenticate(username, password)
+	}
 	return b.adClient.AuthenticateUser(username, password)
 }
 func (b adBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
@@ -141,7 +145,7 @@ func (h *Handler) backend() (handlerBackend, error) {
 		return domainBackend{domainObj: h.domainObj}, nil
 	}
 	if h.adClient != nil {
-		return adBackend{adClient: h.adClient}, nil
+		return adBackend{adClient: h.adClient, ldapClient: h.ldapClient}, nil
 	}
 	return nil, fmt.Errorf("no backend initialized")
 }
@@ -198,7 +202,8 @@ func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 
 func (h *Handler) authenticateUser(username, password string) error {
 	if h.ldapClient != nil {
-		return h.ldapClient.Authenticate(username, password)
+		var b handlerBackend = adBackend{adClient: h.adClient, ldapClient: h.ldapClient}
+		return b.AuthenticateUser(username, password)
 	}
 	b, err := h.backend()
 	if err != nil {
