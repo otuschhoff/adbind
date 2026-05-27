@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"encoding/binary"
-	"path/filepath"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
