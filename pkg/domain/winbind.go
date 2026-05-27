@@ -103,6 +103,31 @@ func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
 }
 
 func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
+	if uid != 0 {
+		var cachedUser *ldapattr.UserInfo
+		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+			if cachedUser != nil {
+				return nil
+			}
+			if !containsFold(rec.Attributes["objectclass"], "user") {
+				return nil
+			}
+			user := recordToUser(rec)
+			if user == nil || user.UID == 0 {
+				return nil
+			}
+			if user.UID == uid {
+				cachedUser = user
+				d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+				d.watchDN(rec.DN)
+			}
+			return nil
+		})
+		if cachedUser != nil {
+			return cachedUser, nil
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -119,6 +144,31 @@ func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 }
 
 func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
+	if gid != 0 {
+		var cachedGroup *ldapattr.GroupInfo
+		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+			if cachedGroup != nil {
+				return nil
+			}
+			if !containsFold(rec.Attributes["objectclass"], "group") {
+				return nil
+			}
+			group := recordToGroup(rec)
+			if group == nil || group.GID == 0 {
+				return nil
+			}
+			if group.GID == gid {
+				cachedGroup = group
+				d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+				d.watchDN(rec.DN)
+			}
+			return nil
+		})
+		if cachedGroup != nil {
+			return cachedGroup, nil
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -143,6 +193,33 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 }
 
 func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
+	targetSID := strings.TrimSpace(sid)
+	if targetSID != "" {
+		var cachedUser *ldapattr.UserInfo
+		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+			if cachedUser != nil {
+				return nil
+			}
+			if !containsFold(rec.Attributes["objectclass"], "user") {
+				return nil
+			}
+			if !strings.EqualFold(recordSIDString(rec), targetSID) {
+				return nil
+			}
+			user := recordToUser(rec)
+			if user == nil || strings.TrimSpace(user.Username) == "" {
+				return nil
+			}
+			cachedUser = user
+			d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+			d.watchDN(rec.DN)
+			return nil
+		})
+		if cachedUser != nil {
+			return cachedUser, nil
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
