@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"os/exec"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -1289,102 +1288,11 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 // 5. Offline trusted/routed domains
 func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Listing trusted domains")
-
-	netbiosName := h.domain
-	if name, err := h.getNetbiosName(); err == nil && name != "" {
-		netbiosName = name
+	if h.domainObj == nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")
 	}
 
-	// Override with config netbios_name if specified
-	if h.config.Domain.NetbiosName != "" {
-		netbiosName = h.config.Domain.NetbiosName
-	}
-
-	domainSID := ""
-	if sid, err := h.getDomainSID(); err == nil {
-		domainSID = sid
-	}
-
-	entries := make([]ldapclient.TrustedDomainInfo, 0, 8)
-
-	// 1. Add BUILTIN entry
-	entries = append(entries, ldapclient.TrustedDomainInfo{
-		Domain:    "BUILTIN",
-		DNSDomain: "",
-		SID:       "S-1-5-32",
-		TrustType: "Local",
-		Inbound:   false,
-		Outbound:  false,
-		Forest:    false,
-		Online:    true,
-	})
-
-	// 2. Add local machine NetBIOS domain entry
-	if hostname, err := os.Hostname(); err == nil && hostname != "" {
-		if idx := strings.Index(hostname, "."); idx != -1 {
-			hostname = hostname[:idx]
-		}
-		hostname = strings.ToUpper(hostname)
-
-		machineSID := h.config.Domain.LocalSID // Use configured SID if available
-		if machineSID == "" {
-			if sid, err := getLocalMachineSID(); err == nil {
-				machineSID = sid
-			} else {
-				if sid, err := h.getComputerSID(hostname); err == nil {
-					machineSID = sid
-				}
-			}
-		}
-
-		entries = append(entries, ldapclient.TrustedDomainInfo{
-			Domain:    hostname,
-			DNSDomain: "",
-			SID:       machineSID,
-			TrustType: "Local",
-			Inbound:   false,
-			Outbound:  false,
-			Forest:    true,
-			Online:    true,
-		})
-	}
-
-	// 3. Add configured domain (we're joined to)
-	entries = append(entries, ldapclient.TrustedDomainInfo{
-		Domain:    netbiosName,
-		DNSDomain: h.dnsDomain,
-		SID:       domainSID,
-		TrustType: "Workstation",
-		Inbound:   true,
-		Outbound:  false,
-		Forest:    false,
-		Online:    true,
-	})
-
-	// 4 & 5. Add trusted/routed domains (from cache, no live discovery)
-	// The background scanner updates the cache periodically with online status
-	var onlineTrusted, offlineTrusted []ldapclient.TrustedDomainInfo
-	cached := []ldapclient.TrustedDomainInfo{}
-	if h.domainObj != nil {
-		cached = h.domainObj.TrustedDomainsSnapshot()
-	}
-	for _, domain := range cached {
-		// Normalize trust types for routed domains
-		if netbiosName != "" {
-			domain.TrustType = normalizeRoutedTrustType(domain.TrustType, netbiosName)
-		}
-
-		if domain.Online {
-			onlineTrusted = append(onlineTrusted, domain)
-		} else {
-			offlineTrusted = append(offlineTrusted, domain)
-		}
-	}
-
-	// Add online trusted domains
-	entries = append(entries, onlineTrusted...)
-	// Add offline trusted domains
-	entries = append(entries, offlineTrusted...)
+	entries := h.domainObj.ListTrustedDomainsForWinbind(h.config.Domain.NetbiosName, h.config.Domain.LocalSID)
 
 	var domainList strings.Builder
 	for i, entry := range entries {
@@ -1438,30 +1346,6 @@ func formatYesNo(value bool) string {
 		return "Yes"
 	}
 	return "No"
-}
-
-func getLocalMachineSID() (string, error) {
-	output, err := exec.Command("net", "getlocalsid").Output()
-	if err != nil {
-		return "", err
-	}
-	for _, field := range strings.Fields(string(output)) {
-		if strings.HasPrefix(field, "S-1-5-") {
-			return strings.TrimSpace(field), nil
-		}
-	}
-	return "", fmt.Errorf("local SID not found in net getlocalsid output")
-}
-
-func normalizeRoutedTrustType(trustType string, netbiosName string) string {
-	const prefix = "Routed (via "
-	if netbiosName == "" {
-		return trustType
-	}
-	if strings.HasPrefix(trustType, prefix) && strings.HasSuffix(trustType, ")") {
-		return fmt.Sprintf("Routed (via %s)", netbiosName)
-	}
-	return trustType
 }
 
 // handleGetPwSid looks up user information by Windows SID.

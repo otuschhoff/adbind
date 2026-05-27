@@ -2,7 +2,10 @@ package domain
 
 import (
 	"context"
+	"fmt"
 	"net"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -197,6 +200,117 @@ func (d *Domain) warmupNewTrustedDomains(client *ldapclient.ADClient, previous, 
 		logging.Infof("[DOMAIN] New trusted domain discovered: %s (starting warmup)", domain)
 		go client.WarmupTrustedDomain(domain)
 	}
+}
+
+// ListTrustedDomainsForWinbind returns trusted-domain entries in the order used by
+// the winbind LIST_TRUSTDOM response. The handler only serializes these entries.
+func (d *Domain) ListTrustedDomainsForWinbind(netbiosOverride, localSIDOverride string) []ldapclient.TrustedDomainInfo {
+	if d == nil {
+		return nil
+	}
+
+	netbiosName := strings.TrimSpace(netbiosOverride)
+	if netbiosName == "" {
+		if name, err := d.GetNetbiosName(); err == nil {
+			netbiosName = strings.TrimSpace(name)
+		}
+	}
+
+	domainSID := ""
+	if sid, err := d.GetDomainSID(); err == nil {
+		domainSID = strings.TrimSpace(sid)
+	}
+
+	entries := make([]ldapclient.TrustedDomainInfo, 0, 8)
+	entries = append(entries, ldapclient.TrustedDomainInfo{
+		Domain:    "BUILTIN",
+		DNSDomain: "",
+		SID:       "S-1-5-32",
+		TrustType: "Local",
+		Inbound:   false,
+		Outbound:  false,
+		Forest:    false,
+		Online:    true,
+	})
+
+	if hostname, err := os.Hostname(); err == nil && hostname != "" {
+		if idx := strings.Index(hostname, "."); idx != -1 {
+			hostname = hostname[:idx]
+		}
+		hostname = strings.ToUpper(hostname)
+
+		machineSID := strings.TrimSpace(localSIDOverride)
+		if machineSID == "" {
+			if sid, err := getLocalMachineSID(); err == nil {
+				machineSID = sid
+			} else if sid, err := d.GetComputerSID(hostname); err == nil {
+				machineSID = sid
+			}
+		}
+
+		entries = append(entries, ldapclient.TrustedDomainInfo{
+			Domain:    hostname,
+			DNSDomain: "",
+			SID:       machineSID,
+			TrustType: "Local",
+			Inbound:   false,
+			Outbound:  false,
+			Forest:    true,
+			Online:    true,
+		})
+	}
+
+	entries = append(entries, ldapclient.TrustedDomainInfo{
+		Domain:    netbiosName,
+		DNSDomain: d.dnsDomain,
+		SID:       domainSID,
+		TrustType: "Workstation",
+		Inbound:   true,
+		Outbound:  false,
+		Forest:    false,
+		Online:    true,
+	})
+
+	var onlineTrusted, offlineTrusted []ldapclient.TrustedDomainInfo
+	for _, domain := range d.TrustedDomainsSnapshot() {
+		if netbiosName != "" {
+			domain.TrustType = normalizeRoutedTrustType(domain.TrustType, netbiosName)
+		}
+
+		if domain.Online {
+			onlineTrusted = append(onlineTrusted, domain)
+		} else {
+			offlineTrusted = append(offlineTrusted, domain)
+		}
+	}
+
+	entries = append(entries, onlineTrusted...)
+	entries = append(entries, offlineTrusted...)
+	return entries
+}
+
+func getLocalMachineSID() (string, error) {
+	output, err := exec.Command("net", "getlocalsid").Output()
+	if err != nil {
+		return "", err
+	}
+	for _, field := range strings.Fields(string(output)) {
+		if strings.HasPrefix(field, "S-1-5-") {
+			return strings.TrimSpace(field), nil
+		}
+	}
+	return "", fmt.Errorf("local SID not found in net getlocalsid output")
+}
+
+func normalizeRoutedTrustType(trustType string, netbiosName string) string {
+	const prefix = "Routed (via "
+	if netbiosName == "" {
+		return trustType
+	}
+	if strings.HasPrefix(trustType, prefix) && strings.HasSuffix(trustType, ")") {
+		return fmt.Sprintf("Routed (via %s)", netbiosName)
+	}
+	return trustType
 }
 
 func normalizeDomainKey(domain string) string {
