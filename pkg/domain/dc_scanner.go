@@ -1,0 +1,257 @@
+package domain
+
+import (
+	"context"
+	"net"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+// CachedDC is a normalized DC cache entry for winbind handler lookups.
+type CachedDC struct {
+	Name string
+	IP   string
+}
+
+// StartDomainDCScanner starts periodic DC discovery/cache refresh owned by Domain.
+func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
+	if d == nil {
+		return
+	}
+	if rescanInterval <= 0 {
+		rescanInterval = 60 * time.Minute
+	}
+
+	d.dcScanOnce.Do(func() {
+		d.wg.Add(1)
+		go func() {
+			defer d.wg.Done()
+			logging.Infof("[DOMAIN] Starting DC lookup scanner (interval=%s)", rescanInterval)
+			d.RefreshDomainDCs()
+
+			ticker := time.NewTicker(rescanInterval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ticker.C:
+					d.RefreshDomainDCs()
+				case <-d.stopCh:
+					logging.Infof("[DOMAIN] Stopping DC lookup scanner")
+					return
+				}
+			}
+		}()
+	})
+}
+
+// RefreshDomainDCs performs one DC lookup/cache refresh cycle.
+func (d *Domain) RefreshDomainDCs() {
+	if d == nil {
+		return
+	}
+
+	domains := d.getDomainsForDCLookup()
+	if len(domains) == 0 {
+		return
+	}
+
+	oldCache := d.copyDCCache()
+	results := make(chan struct {
+		domain string
+		dcs    []CachedDC
+	}, len(domains))
+
+	var wg sync.WaitGroup
+	for _, domain := range domains {
+		wg.Add(1)
+		go func(targetDomain string) {
+			defer wg.Done()
+			results <- struct {
+				domain string
+				dcs    []CachedDC
+			}{domain: targetDomain, dcs: lookupDomainDCs(targetDomain)}
+		}(domain)
+	}
+
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+
+	newCache := make(map[string][]CachedDC, len(domains))
+	for res := range results {
+		if len(res.dcs) > 0 {
+			newCache[res.domain] = res.dcs
+			continue
+		}
+		if cached, ok := oldCache[res.domain]; ok {
+			newCache[res.domain] = cached
+		} else {
+			newCache[res.domain] = nil
+		}
+	}
+
+	d.dcCacheMu.Lock()
+	d.dcCache = newCache
+	d.dcCacheAt = time.Now().UTC()
+	d.dcCacheMu.Unlock()
+
+	d.updateDCRouters(oldCache, newCache, domains)
+}
+
+// DCSnapshot returns a copy of cached DCs for the requested domain.
+func (d *Domain) DCSnapshot(domain string) []CachedDC {
+	if d == nil {
+		return nil
+	}
+	domain = normalizeDomainKey(domain)
+	if domain == "" {
+		return nil
+	}
+
+	d.dcCacheMu.RLock()
+	defer d.dcCacheMu.RUnlock()
+	entries := d.dcCache[domain]
+	result := make([]CachedDC, len(entries))
+	copy(result, entries)
+	return result
+}
+
+func (d *Domain) getDomainsForDCLookup() []string {
+	domainSet := make(map[string]struct{})
+	if d.dnsDomain != "" {
+		domainSet[normalizeDomainKey(d.dnsDomain)] = struct{}{}
+	}
+	for _, td := range d.TrustedDomainsSnapshot() {
+		if td.DNSDomain == "" {
+			continue
+		}
+		domainSet[normalizeDomainKey(td.DNSDomain)] = struct{}{}
+	}
+	result := make([]string, 0, len(domainSet))
+	for domain := range domainSet {
+		result = append(result, domain)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func (d *Domain) copyDCCache() map[string][]CachedDC {
+	d.dcCacheMu.RLock()
+	defer d.dcCacheMu.RUnlock()
+
+	result := make(map[string][]CachedDC, len(d.dcCache))
+	for domain, entries := range d.dcCache {
+		if len(entries) == 0 {
+			result[domain] = nil
+			continue
+		}
+		copyEntries := make([]CachedDC, len(entries))
+		copy(copyEntries, entries)
+		result[domain] = copyEntries
+	}
+	return result
+}
+
+func (d *Domain) updateDCRouters(oldCache, newCache map[string][]CachedDC, domains []string) {
+	for _, domain := range domains {
+		newDCs := newCache[domain]
+		if len(newDCs) == 0 {
+			continue
+		}
+
+		router := dcrouter.GetDomainRouter(domain)
+		srvAddrs := make([]*net.SRV, 0, len(newDCs))
+		for _, dc := range newDCs {
+			srvAddrs = append(srvAddrs, &net.SRV{Target: dc.Name + ".", Port: 389})
+		}
+
+		router.UpdateDomainSRV(srvAddrs, func(host string) ([]string, error) {
+			for _, dc := range newDCs {
+				if strings.EqualFold(dc.Name, host) {
+					return []string{dc.IP}, nil
+				}
+			}
+			return nil, nil
+		})
+
+		oldDCs := oldCache[domain]
+		if dcSetChanged(oldDCs, newDCs) {
+			logging.Infof("[DOMAIN] DC set changed for %s: was %d now %d", domain, len(oldDCs), len(newDCs))
+		}
+	}
+}
+
+func dcSetChanged(oldDCs, newDCs []CachedDC) bool {
+	if len(oldDCs) != len(newDCs) {
+		return true
+	}
+
+	oldMap := make(map[string]string, len(oldDCs))
+	for _, dc := range oldDCs {
+		oldMap[strings.ToLower(dc.Name)] = strings.ToLower(dc.IP)
+	}
+	for _, dc := range newDCs {
+		if oldIP, exists := oldMap[strings.ToLower(dc.Name)]; !exists || oldIP != strings.ToLower(dc.IP) {
+			return true
+		}
+	}
+	return false
+}
+
+func lookupDomainDCs(domain string) []CachedDC {
+	if domain == "" {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	service := "_ldap._tcp.dc._msdcs." + domain
+	resolver := &net.Resolver{}
+	_, addrs, err := resolver.LookupSRV(ctx, "", "", service)
+	if err != nil || len(addrs) == 0 {
+		return nil
+	}
+
+	dcMap := make(map[string]CachedDC, len(addrs))
+	for _, srv := range addrs {
+		name := strings.TrimSuffix(srv.Target, ".")
+		if name == "" {
+			continue
+		}
+
+		ipAddrs, err := resolver.LookupIPAddr(ctx, name)
+		if err != nil || len(ipAddrs) == 0 {
+			continue
+		}
+
+		ip := ipAddrs[0].IP
+		for _, addr := range ipAddrs {
+			if addr.IP.To4() != nil {
+				ip = addr.IP
+				break
+			}
+		}
+
+		dcMap[strings.ToLower(name)] = CachedDC{Name: name, IP: ip.String()}
+	}
+
+	if len(dcMap) == 0 {
+		return nil
+	}
+
+	result := make([]CachedDC, 0, len(dcMap))
+	for _, dc := range dcMap {
+		result = append(result, dc)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name)
+	})
+	return result
+}

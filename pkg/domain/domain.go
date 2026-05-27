@@ -81,6 +81,10 @@ type Domain struct {
 	trustDomainCond   *sync.Cond
 	trustDomainBusy   bool
 	trustedWarmups    sync.Map
+	dcScanOnce        sync.Once
+	dcCacheMu         sync.RWMutex
+	dcCache           map[string][]CachedDC
+	dcCacheAt         time.Time
 
 	idx *index
 }
@@ -111,6 +115,7 @@ func New(cfg Config) (*Domain, error) {
 		targetHooks:   make(map[Target]map[uint64]func(TargetSnapshot)),
 		targetWaiters: make(map[Target][]chan struct{}),
 		stopCh:        make(chan struct{}),
+		dcCache:       make(map[string][]CachedDC),
 		idx:           newIndex(dnsDomain, persist.Global()),
 	}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
