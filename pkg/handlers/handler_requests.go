@@ -78,6 +78,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	case protocol.WINBINDD_GETGROUPS:
 		return h.handleGetGroups(req)
 
+	case protocol.WINBINDD_SETGRENT:
+		return h.handleNoop(req)
+
 	case protocol.WINBINDD_GETUSERSIDS:
 		return h.handleGetUserSids(req)
 

@@ -21,12 +21,12 @@ type Handler struct {
 	dnsDomain          string
 	protocolVersion    int
 	config             *config.Config
-	netbiosNameCache   string                          // Cache for the netbios domain name from AD
-	netbiosNameErr     error                           // Cache for any error when fetching netbios name
-	netbiosNameFetched bool                            // Flag to track if we've already tried to fetch
-	domainSIDCache     string                          // Cache for the domain SID from AD
-	domainSIDErr       error                           // Cache for any error when fetching domain SID
-	domainSIDFetched   bool                            // Flag to track if we've already tried to fetch
+	netbiosNameCache   string // Cache for the netbios domain name from AD
+	netbiosNameErr     error  // Cache for any error when fetching netbios name
+	netbiosNameFetched bool   // Flag to track if we've already tried to fetch
+	domainSIDCache     string // Cache for the domain SID from AD
+	domainSIDErr       error  // Cache for any error when fetching domain SID
+	domainSIDFetched   bool   // Flag to track if we've already tried to fetch
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {
