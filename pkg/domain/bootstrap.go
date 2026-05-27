@@ -1,0 +1,74 @@
+package domain
+
+import (
+	"context"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+)
+
+// BootstrapOptions carries runtime debug/tuning knobs from process startup.
+type BootstrapOptions struct {
+	DebugLDAP       bool
+	DebugKrb5       bool
+	DebugKrb5Cache  bool
+	DebugGSSAPI     bool
+	DebugGSSAPISPN  bool
+	DebugDNSCache   bool
+	DebugDNSLookups bool
+	DebugDNSMgr     bool
+	PollInterval    time.Duration
+}
+
+// BuildConfigFromApp translates app config + runtime flags to domain config.
+// The bool return value indicates whether domain lifecycle is enabled.
+func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool) {
+	if cfg == nil || cfg.Kerberos == nil {
+		return Config{}, false
+	}
+	if cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" || cfg.Domain.DNSDomain == "" {
+		return Config{}, false
+	}
+
+	pollInterval := opts.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = 1 * time.Minute
+	}
+
+	return Config{
+		DNSDomain:           cfg.Domain.DNSDomain,
+		KerberosKeytab:      cfg.Kerberos.Keytab,
+		KerberosPrincipal:   cfg.Kerberos.Principal,
+		UseTLS:              cfg.LDAP.UseTLS,
+		DebugLDAP:           opts.DebugLDAP,
+		NegativeDNSCacheTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+		DNSFallbackWait:     time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+		DebugKrb5:           opts.DebugKrb5,
+		DebugKrb5Cache:      opts.DebugKrb5Cache,
+		DebugGSSAPI:         opts.DebugGSSAPI,
+		DebugGSSAPISPN:      opts.DebugGSSAPISPN,
+		DebugDNSCache:       opts.DebugDNSCache,
+		DebugDNSLookups:     opts.DebugDNSLookups,
+		DebugDNSMgr:         opts.DebugDNSMgr,
+		PollInterval:        pollInterval,
+	}, true
+}
+
+// StartFromApp constructs and starts a Domain from application config.
+// Returns (nil, nil) when domain lifecycle is not enabled.
+func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
+	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
+	if !enabled {
+		return nil, nil
+	}
+
+	d, err := New(domainCfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.Start(ctx, domainCfg); err != nil {
+		_ = d.Close()
+		return nil, err
+	}
+	return d, nil
+}
