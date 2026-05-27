@@ -1261,30 +1261,85 @@ func (h *Handler) handleNoop(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 
 // handleGetGrEnt returns the next group entry for enumeration.
 // This is used by getgrent() to iterate through all groups.
-// For simplicity, we return an error to indicate enumeration is not supported via this method.
 func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Group enumeration requested (use LIST_GROUPS instead)")
 
-	// Enumeration via GETGRENT is complex (requires maintaining state)
-	// Clients should use LIST_GROUPS for getting all groups
-	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_ERROR,
-		StructVersion: 2,
-	}, fmt.Errorf("group enumeration not supported, use LIST_GROUPS")
+	groups, err := h.enumerateGroups()
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
+
+	resp, packErr := packGroupEnumeration(groups)
+	if packErr != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, packErr
+	}
+	return resp, nil
 }
 
 // handleGetPwEnt returns the next passwd entry for enumeration.
 // This is used by getpwent() to iterate through all users.
-// For simplicity, we return an error to indicate enumeration is not supported via this method.
 func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("User enumeration requested (use LIST_USERS instead)")
 
-	// Enumeration via GETPWENT is complex (requires maintaining state)
-	// Clients should use LIST_USERS for getting all users
-	return &protocol.WinbinddResponse{
-		Result:        protocol.WINBINDD_ERROR,
-		StructVersion: 2,
-	}, fmt.Errorf("user enumeration not supported, use LIST_USERS")
+	users, err := h.enumerateUsers()
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
+
+	resp, packErr := packUserEnumeration(users)
+	if packErr != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, packErr
+	}
+	return resp, nil
+}
+
+func (h *Handler) enumerateUsers() ([]*ldapclient.UserInfo, error) {
+	return h.listUsers()
+}
+
+func (h *Handler) enumerateGroups() ([]*ldapclient.GroupInfo, error) {
+	return h.listGroups()
+}
+
+func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddResponse, error) {
+	buf := new(bytes.Buffer)
+	for _, user := range users {
+		if user == nil {
+			continue
+		}
+		passwd := protocol.Winpasswd{PWUID: user.UID, PWGID: user.GID}
+		protocol.SetString(passwd.PWName[:], user.Username)
+		protocol.SetString(passwd.PWPasswd[:], "x")
+		protocol.SetString(passwd.PWGecos[:], user.Gecos)
+		protocol.SetString(passwd.PWDir[:], user.HomeDirectory)
+		protocol.SetString(passwd.PWShell[:], user.Shell)
+		if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
+			return nil, err
+		}
+	}
+
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: buf.Bytes()}
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
+	return resp, nil
+}
+
+func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddResponse, error) {
+	buf := new(bytes.Buffer)
+	for _, group := range groups {
+		if group == nil {
+			continue
+		}
+		entry := protocol.Wingroup{GRGID: group.GID, NumGrMem: uint32(len(group.Members))}
+		protocol.SetString(entry.GRName[:], group.Name)
+		protocol.SetString(entry.GRPasswd[:], "x")
+		if err := binary.Write(buf, binary.LittleEndian, entry); err != nil {
+			return nil, err
+		}
+	}
+
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: buf.Bytes()}
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
+	return resp, nil
 }
 
 // handleListTrustDom returns a list of trusted domains in the proper order:

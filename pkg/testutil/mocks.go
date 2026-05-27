@@ -483,12 +483,24 @@ func (m *MockLDAPClient) GetUserGroups(userDN string) ([]uint32, error) {
 
 // ListUsers returns empty list (stub for now)
 func (m *MockLDAPClient) ListUsers() ([]*ldap.UserInfo, error) {
-	return []*ldap.UserInfo{}, nil
+	m.UserSearcher.mu.RLock()
+	defer m.UserSearcher.mu.RUnlock()
+	result := make([]*ldap.UserInfo, 0, len(m.UserSearcher.Users))
+	for _, user := range m.UserSearcher.Users {
+		result = append(result, user)
+	}
+	return result, nil
 }
 
 // ListGroups returns empty list (stub for now)
 func (m *MockLDAPClient) ListGroups() ([]*ldap.GroupInfo, error) {
-	return []*ldap.GroupInfo{}, nil
+	m.GroupSearcher.mu.RLock()
+	defer m.GroupSearcher.mu.RUnlock()
+	result := make([]*ldap.GroupInfo, 0, len(m.GroupSearcher.Groups))
+	for _, group := range m.GroupSearcher.Groups {
+		result = append(result, group)
+	}
+	return result, nil
 }
 
 // LookupSID delegates to SIDResolver
