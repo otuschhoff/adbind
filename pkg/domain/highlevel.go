@@ -10,6 +10,14 @@ import (
 )
 
 func (d *Domain) GetForestName() (string, error) {
+	if info, ok := d.DomainInfoSnapshot(d.dnsDomain); ok {
+		if info.ForestFetched {
+			if forest := strings.TrimSpace(info.Forest); forest != "" {
+				return forest, nil
+			}
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -18,6 +26,14 @@ func (d *Domain) GetForestName() (string, error) {
 }
 
 func (d *Domain) GetDomainGUID() (string, error) {
+	if info, ok := d.DomainInfoSnapshot(d.dnsDomain); ok {
+		if info.GUIDFetched {
+			if guid := strings.TrimSpace(info.GUID); guid != "" {
+				return guid, nil
+			}
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -26,6 +42,12 @@ func (d *Domain) GetDomainGUID() (string, error) {
 }
 
 func (d *Domain) ListSites() ([]string, error) {
+	if info, ok := d.DomainInfoSnapshot(d.dnsDomain); ok {
+		if !info.SitesLastScan.IsZero() {
+			return append([]string(nil), info.Sites...), nil
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
