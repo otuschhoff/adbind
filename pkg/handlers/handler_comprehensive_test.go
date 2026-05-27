@@ -62,10 +62,10 @@ func newTestHandlerWithLDAP(netbiosDomain, dnsDomain string, ldapClient ldap.Cli
 		}
 		hostDN := "CN=" + strings.ToUpper(shortHostname) + ",CN=Computers," + domainDN
 		domainObj.UpsertObjectRecord(hostDN, map[string][]string{
-			"objectClass":   {"top", "computer"},
+			"objectClass":    {"top", "computer"},
 			"sAMAccountName": {strings.ToUpper(shortHostname) + "$"},
-			"objectSid":     {"S-1-5-21-921433537-112512025-969971156-1001"},
-			"dNSHostName":   {shortHostname + "." + dnsDomain},
+			"objectSid":      {"S-1-5-21-921433537-112512025-969971156-1001"},
+			"dNSHostName":    {shortHostname + "." + dnsDomain},
 		})
 	}
 
@@ -81,8 +81,8 @@ func newTestHandlerWithLDAP(netbiosDomain, dnsDomain string, ldapClient ldap.Cli
 					"objectSid":         {user.SID},
 					"uidNumber":         {fmt.Sprintf("%d", user.UID)},
 					"gidNumber":         {fmt.Sprintf("%d", user.GID)},
-						"displayName":       {user.Gecos},
-						"cn":                {user.Gecos},
+					"displayName":       {user.Gecos},
+					"cn":                {user.Gecos},
 					"unixHomeDirectory": {user.HomeDirectory},
 					"loginShell":        {user.Shell},
 				})

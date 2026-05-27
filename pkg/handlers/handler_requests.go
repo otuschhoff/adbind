@@ -189,8 +189,6 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 	netbiosName := h.domain
 	if name, err := h.getNetbiosName(); err == nil && name != "" {
 		netbiosName = name
-	} else if err != nil {
-		logging.Infof("Using configured domain name due to AD fetch error: %v", err)
 	}
 
 	protocol.SetString(resp.Data[:], netbiosName)
@@ -232,15 +230,11 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 	netbiosName := h.domain
 	if name, err := h.getNetbiosName(); err == nil && name != "" {
 		netbiosName = name
-	} else if err != nil {
-		logging.Infof("Using configured domain name due to AD fetch error: %v", err)
 	}
 
 	domainSID := ""
 	if sid, err := h.getDomainSID(); err == nil {
 		domainSID = sid
-	} else if err != nil {
-		logging.Infof("Using empty domain SID due to AD fetch error: %v", err)
 	}
 
 	info := protocol.WinbinddDomainInfo{}
@@ -269,13 +263,15 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 		StructVersion: 2,
 	}
 
-	// Extract the domain name from the request and normalize for lookup
+	// Extract the domain name from the request and let Domain resolve the canonical DC list.
 	domainRequested := protocol.ExtractString(req.Domain[:])
-	lookupDomain := h.normalizeDomainForLookup(domainRequested)
-
-	dcs := h.getDCsFromCache(lookupDomain)
+	if h.domainObj == nil {
+		logging.Infof("No domain object available for domain lookup: %s", domainRequested)
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+	}
+	dcs := h.domainObj.GetDCs(domainRequested, h.config.Domain.NetbiosName)
 	if len(dcs) == 0 {
-		logging.Infof("No cached DC information available for domain: %s (lookup=%s)", domainRequested, lookupDomain)
+		logging.Infof("No cached DC information available for domain: %s", domainRequested)
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 	}
 
@@ -337,11 +333,15 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 	logging.Infof("DsGetDCName: extracted domain: '%s'", domainRequested)
 
 	// Normalize the domain for lookup
-	normalizedDomain := h.normalizeDomainForLookup(domainRequested)
+	if h.domainObj == nil {
+		logging.Infof("DsGetDCName: no domain object available for domain lookup")
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+	}
+	normalizedDomain := h.domainObj.NormalizeDomainForLookup(domainRequested, h.config.Domain.NetbiosName)
 
 	// Get cached domain info using normalized lookup key so trusted short names
 	// (e.g. NETBIOS aliases) resolve to the canonical DNS domain cache entry.
-	info := h.getDomainInfoSnapshot(normalizedDomain)
+	info := h.domainObj.GetDomainInfo(normalizedDomain)
 
 	// If domain info is empty, try to use the requested domain or primary domain as fallback
 	if info.GUID == "" {
@@ -356,21 +356,13 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 	}
 
 	// Use cached DC info for the domain if available
-	dcs := h.getDCsFromCache(normalizedDomain)
+	dcs := h.domainObj.GetDCs(domainRequested, h.config.Domain.NetbiosName)
 
 	// If no DCs found, try primary domain fallback.
 	if len(dcs) == 0 {
 		logging.Infof("DsGetDCName: no DC information for domain: %s", domainRequested)
-		if h.dnsDomain != "" && h.dnsDomain != normalizedDomain {
-			logging.Infof("DsGetDCName: trying primary domain fallback: %s", h.dnsDomain)
-			primaryKey := normalizeDomainKey(h.dnsDomain)
-			dcs = h.getDCsFromCache(primaryKey)
-		}
-
-		if len(dcs) == 0 {
-			logging.Infof("DsGetDCName: no DC information available for domain: %s", normalizedDomain)
-			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
-		}
+		logging.Infof("DsGetDCName: no DC information available for domain: %s", normalizedDomain)
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 	}
 
 	// Use the first cached DC
@@ -1301,8 +1293,6 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	netbiosName := h.domain
 	if name, err := h.getNetbiosName(); err == nil && name != "" {
 		netbiosName = name
-	} else if err != nil {
-		logging.Infof("Using configured domain name due to AD fetch error: %v", err)
 	}
 
 	// Override with config netbios_name if specified
@@ -1313,8 +1303,6 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	domainSID := ""
 	if sid, err := h.getDomainSID(); err == nil {
 		domainSID = sid
-	} else if err != nil {
-		logging.Infof("Using empty domain SID due to AD fetch error: %v", err)
 	}
 
 	entries := make([]ldapclient.TrustedDomainInfo, 0, 8)
@@ -1376,7 +1364,10 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 	// 4 & 5. Add trusted/routed domains (from cache, no live discovery)
 	// The background scanner updates the cache periodically with online status
 	var onlineTrusted, offlineTrusted []ldapclient.TrustedDomainInfo
-	cached := h.getTrustDomainsFromCache()
+	cached := []ldapclient.TrustedDomainInfo{}
+	if h.domainObj != nil {
+		cached = h.domainObj.TrustedDomainsSnapshot()
+	}
 	for _, domain := range cached {
 		// Normalize trust types for routed domains
 		if netbiosName != "" {

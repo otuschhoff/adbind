@@ -122,6 +122,29 @@ func (d *Domain) DCSnapshot(domain string) []CachedDC {
 	return result
 }
 
+// GetDCs returns cached DCs for a request domain, applying domain normalization and fallback.
+func (d *Domain) GetDCs(domainRequested, netbiosName string) []CachedDC {
+	if d == nil {
+		return nil
+	}
+
+	lookupDomain := d.NormalizeDomainForLookup(domainRequested, netbiosName)
+	if lookupDomain == "" {
+		return nil
+	}
+
+	if dcs := d.DCSnapshot(lookupDomain); len(dcs) > 0 {
+		return dcs
+	}
+
+	primaryDomain := normalizeDomainKey(d.dnsDomain)
+	if primaryDomain != "" && primaryDomain != lookupDomain {
+		return d.DCSnapshot(primaryDomain)
+	}
+
+	return nil
+}
+
 // UpsertDomainDCs stores DC entries in the domain cache for the given domain.
 func (d *Domain) UpsertDomainDCs(domain string, entries []CachedDC) {
 	if d == nil {
