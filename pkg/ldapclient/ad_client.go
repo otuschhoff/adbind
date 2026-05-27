@@ -269,7 +269,7 @@ func NewADClient(config Config) (*ADClient, error) {
 		debugGSSAPI:               config.DebugGSSAPI,
 		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
 		debugLDAP:                 config.DebugLDAP,
-		queryExecutor:             ldapquery.NewQueryExecutor(newPersistentSearcher(conn, serverHost), config.BaseDN, int(pageSize)),
+		queryExecutor:             ldapquery.NewQueryExecutor(newPersistentSearcher(conn, serverHost, config.DebugLDAP), config.BaseDN, int(pageSize)),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
@@ -310,6 +310,7 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		Attributes:   []string{"dNSHostName"},
 	}
 
+	logLDAPSearchRequest(c.debugLDAP, c.serverHost, searchRequest)
 	sr, err := c.conn.Search(searchRequest)
 	if err != nil {
 		logging.Warnf("Failed to discover domain controllers for DNS optimization: %v", err)
@@ -398,6 +399,7 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 		Attributes:   []string{"serverReferenceBL"},
 	}
 
+	logLDAPSearchRequest(c.debugLDAP, c.serverHost, searchRequest)
 	sr, err := c.conn.Search(searchRequest)
 	if err != nil {
 		logging.Warnf("Failed to query site %s for DNS optimization: %v", siteName, err)
