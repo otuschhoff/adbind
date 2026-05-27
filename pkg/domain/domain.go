@@ -39,6 +39,11 @@ type Config struct {
 	DebugDNSMgr         bool
 
 	PollInterval time.Duration
+
+	TrustDomainRescanInterval time.Duration
+	DCRescanInterval          time.Duration
+	SiteRescanInterval        time.Duration
+	EnableCLDAP               bool
 }
 
 type Domain struct {
@@ -143,7 +148,20 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 	if err := d.startDiscoveryAndBindings(cfg); err != nil {
 		return err
 	}
-	return d.startCacheRefresh(interval)
+	if err := d.startCacheRefresh(interval); err != nil {
+		return err
+	}
+	d.startManagedScanners(cfg)
+	return nil
+}
+
+func (d *Domain) startManagedScanners(cfg Config) {
+	d.StartTrustDomainScanner(cfg.TrustDomainRescanInterval)
+	d.StartDomainDCScanner(cfg.DCRescanInterval)
+	d.StartDomainInfoScanner(DomainInfoScannerOptions{
+		SiteRefreshInterval: cfg.SiteRescanInterval,
+		EnableCLDAP:         cfg.EnableCLDAP,
+	})
 }
 
 func (d *Domain) startDCRouter(cfg Config) error {

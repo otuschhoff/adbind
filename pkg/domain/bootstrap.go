@@ -51,6 +51,10 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		DebugDNSLookups:     opts.DebugDNSLookups,
 		DebugDNSMgr:         opts.DebugDNSMgr,
 		PollInterval:        pollInterval,
+		TrustDomainRescanInterval: time.Duration(cfg.Domain.TrustDomainRescanMins) * time.Minute,
+		DCRescanInterval:          time.Duration(cfg.Domain.DCRescanMins) * time.Minute,
+		SiteRescanInterval:        time.Duration(cfg.Domain.SiteRescanMins) * time.Minute,
+		EnableCLDAP:               cfg.Domain.EnableCLDAP,
 	}, true
 }
 
