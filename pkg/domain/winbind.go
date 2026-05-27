@@ -90,6 +90,14 @@ func (d *Domain) CheckMachineAccount(hostnameFallback string) (domainSID, comput
 	return domainSID, computerSID, nil
 }
 
+func (d *Domain) AuthenticateUser(username, password string) error {
+	client := d.pickClient()
+	if client == nil {
+		return fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	}
+	return client.AuthenticateUser(username, password)
+}
+
 func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {
 	users := make([]*ldapattr.UserInfo, 0)
 	if err := ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {

@@ -30,6 +30,7 @@ func (h *Handler) SetDomainObject(d *domain.Domain) {
 type handlerBackend interface {
 	GetNetbiosName() (string, error)
 	GetDomainSID() (string, error)
+	AuthenticateUser(username, password string) error
 	GetUserByName(username string) (*ldapclient.UserInfo, error)
 	GetUserByUID(uid uint32) (*ldapclient.UserInfo, error)
 	GetGroupByName(groupname string) (*ldapclient.GroupInfo, error)
@@ -53,6 +54,9 @@ type domainBackend struct {
 
 func (b domainBackend) GetNetbiosName() (string, error) { return b.domainObj.GetNetbiosName() }
 func (b domainBackend) GetDomainSID() (string, error)   { return b.domainObj.GetDomainSID() }
+func (b domainBackend) AuthenticateUser(username, password string) error {
+	return b.domainObj.AuthenticateUser(username, password)
+}
 func (b domainBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
 	return b.domainObj.GetUser(username)
 }
@@ -95,6 +99,9 @@ type adBackend struct {
 
 func (b adBackend) GetNetbiosName() (string, error) { return b.adClient.GetNetbiosName() }
 func (b adBackend) GetDomainSID() (string, error)   { return b.adClient.GetDomainSID() }
+func (b adBackend) AuthenticateUser(username, password string) error {
+	return b.adClient.AuthenticateUser(username, password)
+}
 func (b adBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
 	return b.adClient.GetUserByName(username)
 }
@@ -190,13 +197,14 @@ func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 }
 
 func (h *Handler) authenticateUser(username, password string) error {
-	if h.adClient != nil {
-		return h.adClient.AuthenticateUser(username, password)
-	}
 	if h.ldapClient != nil {
 		return h.ldapClient.Authenticate(username, password)
 	}
-	return fmt.Errorf("neither ADClient nor ldapClient initialized")
+	b, err := h.backend()
+	if err != nil {
+		return fmt.Errorf("neither ADClient nor ldapClient initialized")
+	}
+	return b.AuthenticateUser(username, password)
 }
 
 func (h *Handler) listUsers() ([]*ldapclient.UserInfo, error) {
