@@ -12,14 +12,17 @@ type Target int
 const (
 	StateCreated State = iota
 	StateDCRouterReady
+	StateDNSReady
 	StateDiscovered
+	StateKRBOnline
 	StateLDAPOnline
 	StateOnline
 	StateStopped
 )
 
 const (
-	TargetLDAPOnline Target = iota
+	TargetDNSOnline Target = iota
+	TargetLDAPOnline
 	TargetOnline
 )
 
@@ -42,8 +45,12 @@ func (s State) String() string {
 		return "created"
 	case StateDCRouterReady:
 		return "dcrouter-ready"
+	case StateDNSReady:
+		return "dns-ready"
 	case StateDiscovered:
 		return "discovered"
+	case StateKRBOnline:
+		return "krb-online"
 	case StateLDAPOnline:
 		return "ldap-online"
 	case StateOnline:
@@ -57,6 +64,8 @@ func (s State) String() string {
 
 func (t Target) String() string {
 	switch t {
+	case TargetDNSOnline:
+		return "dns-online"
 	case TargetLDAPOnline:
 		return "ldap-online"
 	case TargetOnline:
@@ -217,6 +226,8 @@ func targetSatisfied(state State, target Target) bool {
 		return false
 	}
 	switch target {
+	case TargetDNSOnline:
+		return stateRank(state) >= stateRank(StateDNSReady)
 	case TargetLDAPOnline:
 		return stateRank(state) >= stateRank(StateLDAPOnline)
 	case TargetOnline:
@@ -239,14 +250,18 @@ func stateRank(state State) int {
 		return 0
 	case StateDCRouterReady:
 		return 1
-	case StateDiscovered:
+	case StateDNSReady:
 		return 2
-	case StateLDAPOnline:
+	case StateDiscovered:
 		return 3
-	case StateOnline:
+	case StateKRBOnline:
 		return 4
-	case StateStopped:
+	case StateLDAPOnline:
 		return 5
+	case StateOnline:
+		return 6
+	case StateStopped:
+		return 7
 	default:
 		return -1
 	}
