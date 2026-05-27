@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
-	"net"
 	"os"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -369,7 +369,7 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 
 	// dc_address_type: 1 for INET (IP), 2 for NETBIOS
 	addrType := uint32(1) // INET - IP address
-	if !isValidIP(dcIP) {
+	if !netutil.IsValidIP(dcIP) {
 		addrType = 2 // NETBIOS
 	}
 	binary.Write(buf, binary.LittleEndian, addrType)
@@ -417,47 +417,6 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 		domainRequested, dcUNC, info.GUID, info.Forest, info.ClientSite)
 
 	return resp, nil
-}
-
-// isValidIP checks if a string is a valid IPv4 or IPv6 address
-func isValidIP(ip string) bool {
-	return net.ParseIP(ip) != nil
-}
-
-func getLocalIPv4() (net.IP, error) {
-	ifaces, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
-	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
-			continue
-		}
-		addrs, err := iface.Addrs()
-		if err != nil {
-			continue
-		}
-		for _, addr := range addrs {
-			var ip net.IP
-			switch v := addr.(type) {
-			case *net.IPNet:
-				ip = v.IP
-			case *net.IPAddr:
-				ip = v.IP
-			}
-			if ip == nil {
-				continue
-			}
-			ip = ip.To4()
-			if ip == nil {
-				continue
-			}
-			if ip.IsGlobalUnicast() {
-				return ip, nil
-			}
-		}
-	}
-	return nil, fmt.Errorf("no suitable IPv4 address found")
 }
 
 // handleGetPwNam looks up user by name
