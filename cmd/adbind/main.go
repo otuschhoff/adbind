@@ -153,37 +153,24 @@ func main() {
 				AllowAnonymousRootBind:   anonymousRootBind,
 			}
 			var domainObj *domain.Domain
-			if cfg.Kerberos != nil && cfg.Kerberos.Keytab != "" && cfg.Kerberos.Principal != "" && cfg.Domain.DNSDomain != "" {
-				domainCfg := domain.Config{
-					DNSDomain:           cfg.Domain.DNSDomain,
-					KerberosKeytab:      cfg.Kerberos.Keytab,
-					KerberosPrincipal:   cfg.Kerberos.Principal,
-					UseTLS:              cfg.LDAP.UseTLS,
-					DebugLDAP:           debugLDAP,
-					NegativeDNSCacheTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
-					DNSFallbackWait:     time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
-					DebugKrb5:           debugKrb5,
-					DebugKrb5Cache:      debugKrb5Cache,
-					DebugGSSAPI:         debugGSSAPI,
-					DebugGSSAPISPN:      debugGSSAPISPN,
-					DebugDNSCache:       debugDNSCache,
-					DebugDNSLookups:     debugDNSLookups,
-					DebugDNSMgr:         debugDNSMgr,
-					PollInterval:        1 * time.Minute,
-				}
-				if d, err := domain.New(domainCfg); err != nil {
-					logger.Warnf("Domain object disabled: %v", err)
-				} else {
-					domainObj = d
-					if err := domainObj.Start(context.Background(), domainCfg); err != nil {
-						logger.Warnf("Domain object start failed: %v", err)
-						_ = domainObj.Close()
-						domainObj = nil
-					} else {
-						defer domainObj.Close()
-						logger.Infof("Domain object enabled for %s", cfg.Domain.DNSDomain)
-					}
-				}
+			var domainErr error
+			domainObj, domainErr = domain.StartFromApp(context.Background(), cfg, domain.BootstrapOptions{
+				DebugLDAP:       debugLDAP,
+				DebugKrb5:       debugKrb5,
+				DebugKrb5Cache:  debugKrb5Cache,
+				DebugGSSAPI:     debugGSSAPI,
+				DebugGSSAPISPN:  debugGSSAPISPN,
+				DebugDNSCache:   debugDNSCache,
+				DebugDNSLookups: debugDNSLookups,
+				DebugDNSMgr:     debugDNSMgr,
+				PollInterval:    1 * time.Minute,
+			})
+			if domainErr != nil {
+				logger.Warnf("Domain object disabled: %v", domainErr)
+			}
+			if domainObj != nil {
+				defer domainObj.Close()
+				logger.Infof("Domain object enabled for %s", domainObj.DNSDomain())
 			}
 
 			// Enable DC router debugging if requested
