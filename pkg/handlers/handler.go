@@ -122,110 +122,12 @@ func (b adBackend) SIDToGID(sid string) (uint32, error) { return b.adClient.SIDT
 func (b adBackend) UIDToSID(uid uint32) (string, error) { return b.adClient.UIDToSID(uid) }
 func (b adBackend) GIDToSID(gid uint32) (string, error) { return b.adClient.GIDToSID(gid) }
 
-type ldapBackend struct {
-	ldapClient ldap.Client
-}
-
-func (b ldapBackend) GetNetbiosName() (string, error) { return b.ldapClient.GetNetbiosName() }
-func (b ldapBackend) GetDomainSID() (string, error)   { return b.ldapClient.GetDomainSID() }
-func (b ldapBackend) GetUserByName(username string) (*ldapclient.UserInfo, error) {
-	userInfo, err := b.ldapClient.GetUserByName(username)
-	if err != nil {
-		return nil, err
-	}
-	return userFromLDAP(userInfo), nil
-}
-func (b ldapBackend) GetUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
-	userInfo, err := b.ldapClient.GetUserByUID(uid)
-	if err != nil {
-		return nil, err
-	}
-	return userFromLDAP(userInfo), nil
-}
-func (b ldapBackend) GetGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
-	groupInfo, err := b.ldapClient.GetGroupByName(groupname)
-	if err != nil {
-		return nil, err
-	}
-	return groupFromLDAP(groupInfo), nil
-}
-func (b ldapBackend) GetGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
-	groupInfo, err := b.ldapClient.GetGroupByGID(gid)
-	if err != nil {
-		return nil, err
-	}
-	return groupFromLDAP(groupInfo), nil
-}
-func (b ldapBackend) ListUsers() ([]*ldapclient.UserInfo, error) {
-	return nil, fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) ListGroups() ([]*ldapclient.GroupInfo, error) {
-	return nil, fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) GetUserGroups(username string) ([]uint32, error) {
-	return nil, fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
-	return nil, fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) GetComputerSID(hostname string) (string, error) { return b.ldapClient.GetComputerSID(hostname) }
-func (b ldapBackend) LookupSID(sid string) (name string, accountType int, err error) {
-	return "", 0, fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) LookupName(name string) (sid string, accountType int, err error) {
-	return "", 0, fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) SIDToUID(sid string) (uint32, error) {
-	return 0, fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) SIDToGID(sid string) (uint32, error) {
-	return 0, fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) UIDToSID(uid uint32) (string, error) {
-	return "", fmt.Errorf("no domain object or AD client initialized")
-}
-func (b ldapBackend) GIDToSID(gid uint32) (string, error) {
-	return "", fmt.Errorf("no domain object or AD client initialized")
-}
-
-func userFromLDAP(userInfo *ldap.UserInfo) *ldapclient.UserInfo {
-	if userInfo == nil {
-		return nil
-	}
-	return &ldapclient.UserInfo{
-		Username:      userInfo.Username,
-		UID:           userInfo.UID,
-		GID:           userInfo.GID,
-		Gecos:         userInfo.Gecos,
-		HomeDirectory: userInfo.HomeDirectory,
-		Shell:         userInfo.Shell,
-		SID:           userInfo.SID,
-		DN:            userInfo.DN,
-	}
-}
-
-func groupFromLDAP(groupInfo *ldap.GroupInfo) *ldapclient.GroupInfo {
-	if groupInfo == nil {
-		return nil
-	}
-	return &ldapclient.GroupInfo{
-		Name:    groupInfo.Name,
-		GID:     groupInfo.GID,
-		SID:     groupInfo.SID,
-		Members: groupInfo.Members,
-		DN:      groupInfo.DN,
-	}
-}
-
 func (h *Handler) backend() (handlerBackend, error) {
 	if h.domainObj != nil {
 		return domainBackend{domainObj: h.domainObj}, nil
 	}
 	if h.adClient != nil {
 		return adBackend{adClient: h.adClient}, nil
-	}
-	if h.ldapClient != nil {
-		return ldapBackend{ldapClient: h.ldapClient}, nil
 	}
 	return nil, fmt.Errorf("no backend initialized")
 }

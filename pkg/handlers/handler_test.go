@@ -14,7 +14,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/protocol"
-	"github.com/otuschhoff/adbind/pkg/testutil"
 )
 
 const testProtocolVersion = 32
@@ -514,13 +513,11 @@ func TestHandleNetbiosName(t *testing.T) {
 	}
 }
 
-// TestHandleDomainNameWithADClient tests that WINBINDD_DOMAIN_NAME returns the netbios name from AD
+// TestHandleDomainNameWithADClient tests that WINBINDD_DOMAIN_NAME returns the domain-backed netbios name
 func TestHandleDomainNameWithADClient(t *testing.T) {
 	expectedNetbios := "EXAMPLE"
 
-	// Use injected LDAP client to provide netbios name.
-	ldapMock := testutil.NewMockLDAPClient()
-	handler := NewHandlerWithLDAP(nil, ldapMock, "FALLBACK", "testdomain.local", testProtocolVersion, &config.Config{})
+	handler := newTestHandler(expectedNetbios, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_DOMAIN_NAME,
