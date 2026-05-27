@@ -269,17 +269,29 @@ func (d *Domain) startLDAPPool(cfg Config) error {
 }
 
 func (d *Domain) startCacheRefresh(interval time.Duration) error {
-	// Best-effort rebuild of username/group indexes from existing persisted cache.
+	// Delay cache refresh startup until LDAP is available.
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
-		d.rebuildIndexesFromCache()
-	}()
 
-	// Start USN poller.
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() {
+			select {
+			case <-d.stopCh:
+				cancel()
+			case <-ctx.Done():
+			}
+		}()
+
+		if err := d.WaitFor(ctx, TargetLDAPOnline); err != nil {
+			return
+		}
+
+		// Best-effort rebuild of username/group indexes from existing persisted cache.
+		d.rebuildIndexesFromCache()
+
+		// Start USN poller after LDAP readiness target is reached.
 		d.pollUSNLoop(interval)
 	}()
 	return nil
