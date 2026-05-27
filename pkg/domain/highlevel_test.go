@@ -71,3 +71,50 @@ func TestGetForestNameNoCacheNoClientErrors(t *testing.T) {
 		t.Fatalf("GetForestName expected error without cache or client")
 	}
 }
+
+func TestGetTrustedDomainGUIDCacheFirstNoClient(t *testing.T) {
+	d := &Domain{
+		dnsDomain: "example.com",
+		domainInfoCache: map[string]*DomainInfo{
+			"child.example.com": {
+				GUID:        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+				GUIDFetched: true,
+			},
+		},
+	}
+
+	guid, err := d.GetTrustedDomainGUID("child.example.com")
+	if err != nil {
+		t.Fatalf("GetTrustedDomainGUID returned error: %v", err)
+	}
+	if guid != "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" {
+		t.Fatalf("GetTrustedDomainGUID = %q, want %q", guid, "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")
+	}
+}
+
+func TestGetTrustedDomainSitesCacheFirstNoClient(t *testing.T) {
+	d := &Domain{
+		dnsDomain: "example.com",
+		domainInfoCache: map[string]*DomainInfo{
+			"child.example.com": {
+				Sites:         []string{"Child-Site-A", "Child-Site-B"},
+				SitesLastScan: time.Now().UTC(),
+			},
+		},
+	}
+
+	sites, err := d.GetTrustedDomainSites("child.example.com")
+	if err != nil {
+		t.Fatalf("GetTrustedDomainSites returned error: %v", err)
+	}
+	if len(sites) != 2 || sites[0] != "Child-Site-A" || sites[1] != "Child-Site-B" {
+		t.Fatalf("GetTrustedDomainSites = %#v, want %#v", sites, []string{"Child-Site-A", "Child-Site-B"})
+	}
+}
+
+func TestGetTrustedDomainGUIDInvalidDomain(t *testing.T) {
+	d := &Domain{dnsDomain: "example.com", domainInfoCache: map[string]*DomainInfo{}}
+	if _, err := d.GetTrustedDomainGUID("   "); err == nil {
+		t.Fatalf("GetTrustedDomainGUID expected validation error for blank domain")
+	}
+}

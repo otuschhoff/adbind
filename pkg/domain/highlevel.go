@@ -55,6 +55,46 @@ func (d *Domain) ListSites() ([]string, error) {
 	return client.ListSites()
 }
 
+func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (string, error) {
+	key := normalizeDomainKey(dnsDomain)
+	if key == "" {
+		return "", fmt.Errorf("trusted domain is required")
+	}
+
+	if info, ok := d.DomainInfoSnapshot(key); ok {
+		if info.GUIDFetched {
+			if guid := strings.TrimSpace(info.GUID); guid != "" {
+				return guid, nil
+			}
+		}
+	}
+
+	client := d.pickClient()
+	if client == nil {
+		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	}
+	return client.GetTrustedDomainGUID(key)
+}
+
+func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
+	key := normalizeDomainKey(dnsDomain)
+	if key == "" {
+		return nil, fmt.Errorf("trusted domain is required")
+	}
+
+	if info, ok := d.DomainInfoSnapshot(key); ok {
+		if !info.SitesLastScan.IsZero() {
+			return append([]string(nil), info.Sites...), nil
+		}
+	}
+
+	client := d.pickClient()
+	if client == nil {
+		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	}
+	return client.GetTrustedDomainSites(key)
+}
+
 func (d *Domain) ListSiteSubnets() ([]ldapclient.SiteSubnet, error) {
 	client := d.pickClient()
 	if client == nil {
