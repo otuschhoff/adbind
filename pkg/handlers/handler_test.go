@@ -260,6 +260,22 @@ func TestHandleRequestUnhandledCommand(t *testing.T) {
 	}
 }
 
+func TestHandleRequestSetGrEnt(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_SETGRENT}
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(SETGRENT) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(SETGRENT) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("SETGRENT response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+}
+
 // TestHandleInterfaceVersion tests the handleInterfaceVersion method directly
 func TestHandleInterfaceVersion(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
