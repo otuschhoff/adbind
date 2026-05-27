@@ -271,14 +271,6 @@ func main() {
 			defer adClient.Close()
 
 			logger.Infof("Connected to Active Directory: %s", cfg.LDAP.Server)
-			adClient.WarmupJoinedDomainLDAPTickets()
-
-			// Optimize DNS servers by discovering and caching domain DCs
-			// This improves DNS lookup performance by using domain controllers as DNS servers
-			if err := adClient.OptimizeDNSServersForDomain(); err != nil {
-				logger.Warnf("Failed to optimize DNS servers: %v", err)
-				// Continue anyway - this is not a critical error
-			}
 
 			handler := handlers.NewHandlerWithLDAP(adClient, ldapClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
 			handler.SetDomainObject(domainObj)
