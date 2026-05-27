@@ -72,6 +72,15 @@ type Domain struct {
 	sshOnce        sync.Once
 	joinedWarmup   sync.Once
 	dnsOptimize    sync.Once
+	trustScanOnce  sync.Once
+
+	trustCacheMu      sync.RWMutex
+	trustDomainCache  []ldapclient.TrustedDomainInfo
+	trustDomainAt     time.Time
+	trustDomainScanMu sync.Mutex
+	trustDomainCond   *sync.Cond
+	trustDomainBusy   bool
+	trustedWarmups    sync.Map
 
 	idx *index
 }
@@ -104,6 +113,7 @@ func New(cfg Config) (*Domain, error) {
 		stopCh:        make(chan struct{}),
 		idx:           newIndex(dnsDomain, persist.Global()),
 	}
+	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
 	return d, nil
 }
 

@@ -340,7 +340,12 @@ func NewHandlerWithLDAP(adClient *ldapclient.ADClient, ldapClient ldap.Client, d
 // StartBackgroundScanners launches periodic background refresh loops.
 func (h *Handler) StartBackgroundScanners() {
 	h.backgroundOnce.Do(func() {
-		go h.backgroundTrustDomainScanner()
+		if h.domainObj != nil {
+			interval := time.Duration(h.config.Domain.TrustDomainRescanMins) * time.Minute
+			h.domainObj.StartTrustDomainScanner(interval)
+		} else {
+			go h.backgroundTrustDomainScanner()
+		}
 		go h.backgroundDCLookupScanner()
 		go h.backgroundDomainInfoScanner()
 	})
