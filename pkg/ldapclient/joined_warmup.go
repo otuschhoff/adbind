@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
@@ -31,7 +32,7 @@ func (c *ADClient) WarmupJoinedDomainLDAPTickets() {
 	krb5Service := krb5.DefaultService()
 
 	go func() {
-		if err := dcrouter.DiscoverDomain(joinedDomain); err != nil {
+		if err := discovery.EnsureDomainDiscovered(joinedDomain); err != nil {
 			logging.Infof("[JOIN-WARMUP] DiscoverDomain failed for %s: %v", joinedDomain, err)
 		}
 
