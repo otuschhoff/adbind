@@ -223,6 +223,9 @@ func (h *Handler) getComputerSID(hostname string) (string, error) {
 	if h.adClient != nil {
 		return h.adClient.GetComputerSID(hostname)
 	}
+	if h.ldapClient != nil {
+		return h.ldapClient.GetComputerSID(hostname)
+	}
 	return "", fmt.Errorf("no domain object or AD client initialized")
 }
 

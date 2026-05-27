@@ -1219,14 +1219,32 @@ func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.Wi
 	}, fmt.Errorf("dynamic GID allocation not supported")
 }
 
-// handleCheckMachineAccount verifies if the machine account is valid.
-// This is used to check domain membership and trust relationships.
-// For now, we always return success as this is typically a domain controller check.
+// handleCheckMachineAccount verifies if the machine account can be resolved.
+// It checks that both the domain SID and the local computer SID are available.
 func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Machine account check requested")
+	if h.config == nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("handler config is required")
+	}
 
-	// In a full implementation, this would verify the machine account credentials
-	// For now, return success
+	domainSID, err := h.getDomainSID()
+	if err != nil || strings.TrimSpace(domainSID) == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("machine account check failed: domain SID unavailable: %w", err)
+	}
+
+	hostname, err := os.Hostname()
+	if err != nil || hostname == "" {
+		hostname = h.domain
+	} else if idx := strings.Index(hostname, "."); idx != -1 {
+		hostname = hostname[:idx]
+	}
+
+	computerSID, err := h.getComputerSID(strings.ToUpper(hostname))
+	if err != nil || strings.TrimSpace(computerSID) == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("machine account check failed: computer SID unavailable: %w", err)
+	}
+
+	logging.Infof("Machine account check ok: domainSID=%s computerSID=%s", domainSID, computerSID)
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
