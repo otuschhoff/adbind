@@ -4,8 +4,6 @@ package handlers
 
 import (
 	"fmt"
-	"sync"
-	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
@@ -29,7 +27,6 @@ type Handler struct {
 	domainSIDCache     string                          // Cache for the domain SID from AD
 	domainSIDErr       error                           // Cache for any error when fetching domain SID
 	domainSIDFetched   bool                            // Flag to track if we've already tried to fetch
-	backgroundOnce     sync.Once                       // Ensures background scanners start once
 	dcLookupOverride   func(string) []dcInfo           // Optional test hook for DC lookup
 	domainInfoOverride func(string) (domainInfo, bool) // Optional test hook for domain info lookup
 }
@@ -308,21 +305,4 @@ func NewHandlerWithLDAP(adClient *ldapclient.ADClient, ldapClient ldap.Client, d
 	h := NewHandler(adClient, domain, dnsDomain, protocolVersion, cfg)
 	h.ldapClient = ldapClient
 	return h
-}
-
-// StartBackgroundScanners launches periodic background refresh loops.
-func (h *Handler) StartBackgroundScanners() {
-	h.backgroundOnce.Do(func() {
-		if h.domainObj != nil {
-			interval := time.Duration(h.config.Domain.TrustDomainRescanMins) * time.Minute
-			h.domainObj.StartTrustDomainScanner(interval)
-			dcInterval := time.Duration(h.config.Domain.DCRescanMins) * time.Minute
-			h.domainObj.StartDomainDCScanner(dcInterval)
-			siteInterval := time.Duration(h.config.Domain.SiteRescanMins) * time.Minute
-			h.domainObj.StartDomainInfoScanner(domain.DomainInfoScannerOptions{
-				SiteRefreshInterval: siteInterval,
-				EnableCLDAP:         h.config.Domain.EnableCLDAP,
-			})
-		}
-	})
 }
