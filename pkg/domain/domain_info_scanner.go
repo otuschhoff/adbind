@@ -1,7 +1,6 @@
 package domain
 
 import (
-	"net"
 	"os"
 	"strings"
 	"sync"
@@ -10,6 +9,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 // DomainInfo contains cached domain metadata used by request handlers.
@@ -197,7 +197,7 @@ func (d *Domain) refreshDomainInfoForDomain(client *ldapclient.ADClient, target 
 	clientSite := ""
 	if target.joined {
 		subnetDetect := func() {
-			if ip, ipErr := getLocalIPv4(); ipErr == nil {
+			if ip, ipErr := netutil.GetLocalIPv4(); ipErr == nil {
 				if site, detectErr := client.DetectClientSiteBySubnet(ip); detectErr == nil {
 					clientSite = site
 				}
@@ -273,15 +273,4 @@ func (d *Domain) updateDomainInfo(domainKey string, update func(*DomainInfo)) {
 		d.domainInfoCache[domainKey] = info
 	}
 	update(info)
-}
-
-func getLocalIPv4() (net.IP, error) {
-	conn, err := net.Dial("udp", "8.8.8.8:80")
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-
-	localAddr := conn.LocalAddr().(*net.UDPAddr)
-	return localAddr.IP, nil
 }
