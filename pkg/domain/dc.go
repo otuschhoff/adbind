@@ -24,6 +24,14 @@ func (d *Domain) GetAllDCs() ([]dcrouter.DC, error) {
 	return d.getDCsForRole(0), nil
 }
 
+func (d *Domain) DNSOnline() bool {
+	return d.State() >= StateDNSReady
+}
+
+func (d *Domain) KRBOnline() bool {
+	return d.State() >= StateKRBOnline
+}
+
 func (d *Domain) getDCsForRole(role dcrouter.DCRole) []dcrouter.DC {
 	if d.router == nil {
 		return nil
