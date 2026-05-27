@@ -171,16 +171,26 @@ func (d *Domain) setState(state State) {
 
 	d.stateMu.Lock()
 	prevState := d.state
-	if stateRank(state) <= stateRank(prevState) {
+	prevTarget := map[Target]bool{
+		TargetDNSOnline:  d.targetSatisfiedLocked(TargetDNSOnline),
+		TargetKRBOnline:  d.targetSatisfiedLocked(TargetKRBOnline),
+		TargetLDAPOnline: d.targetSatisfiedLocked(TargetLDAPOnline),
+		TargetOnline:     d.targetSatisfiedLocked(TargetOnline),
+	}
+
+	d.applyStateSignalLocked(state)
+	nextState := d.deriveStateLocked()
+	if nextState == prevState {
 		d.stateMu.Unlock()
 		return
 	}
-	d.state = state
+
+	d.state = nextState
 	d.stateAt = now
-	snap := StateSnapshot{Domain: d.dnsDomain, State: state, At: now}
+	snap := StateSnapshot{Domain: d.dnsDomain, State: nextState, At: now}
 
 	stateHooks := make([]func(StateSnapshot), 0)
-	if hooks := d.stateHooks[state]; hooks != nil {
+	if hooks := d.stateHooks[nextState]; hooks != nil {
 		for _, hook := range hooks {
 			stateHooks = append(stateHooks, hook)
 		}
@@ -197,13 +207,13 @@ func (d *Domain) setState(state State) {
 		seenTargets[target] = struct{}{}
 	}
 	for target := range seenTargets {
-		if targetSatisfied(prevState, target) || !targetSatisfied(state, target) {
+		if prevTarget[target] || !d.targetSatisfiedLocked(target) {
 			continue
 		}
 		if hooks := d.targetHooks[target]; hooks != nil {
 			for _, hook := range hooks {
 				targetFns = append(targetFns, hook)
-				targetCalls = append(targetCalls, TargetSnapshot{Domain: d.dnsDomain, Target: target, State: state, At: now})
+				targetCalls = append(targetCalls, TargetSnapshot{Domain: d.dnsDomain, Target: target, State: nextState, At: now})
 			}
 		}
 		waiters = append(waiters, d.targetWaiters[target]...)
@@ -223,47 +233,62 @@ func (d *Domain) setState(state State) {
 	}
 }
 
-func (d *Domain) targetSatisfiedLocked(target Target) bool {
-	return targetSatisfied(d.state, target)
+func (d *Domain) applyStateSignalLocked(state State) {
+	switch state {
+	case StateStopped:
+		d.stateStopped = true
+	case StateDCRouterReady:
+		d.stateDCRouter = true
+	case StateDNSReady:
+		d.stateDNS = true
+	case StateDiscovered:
+		d.stateDiscover = true
+	case StateKRBOnline:
+		d.stateKRB = true
+	case StateLDAPOnline:
+		d.stateLDAP = true
+	}
 }
 
-func targetSatisfied(state State, target Target) bool {
-	if state == StateStopped {
+func (d *Domain) deriveStateLocked() State {
+	if d.stateStopped {
+		return StateStopped
+	}
+	if d.stateLDAP && (d.stateDNS || d.stateKRB) {
+		return StateOnline
+	}
+	if d.stateLDAP {
+		return StateLDAPOnline
+	}
+	if d.stateKRB {
+		return StateKRBOnline
+	}
+	if d.stateDiscover {
+		return StateDiscovered
+	}
+	if d.stateDNS {
+		return StateDNSReady
+	}
+	if d.stateDCRouter {
+		return StateDCRouterReady
+	}
+	return StateCreated
+}
+
+func (d *Domain) targetSatisfiedLocked(target Target) bool {
+	if d.stateStopped {
 		return false
 	}
 	switch target {
 	case TargetDNSOnline:
-		return stateRank(state) >= stateRank(StateDNSReady)
+		return d.stateDNS
 	case TargetKRBOnline:
-		return stateRank(state) >= stateRank(StateKRBOnline)
+		return d.stateKRB
 	case TargetLDAPOnline:
-		return stateRank(state) >= stateRank(StateLDAPOnline)
+		return d.stateLDAP
 	case TargetOnline:
-		return stateRank(state) >= stateRank(StateOnline)
+		return d.stateLDAP && (d.stateDNS || d.stateKRB)
 	default:
 		return false
-	}
-}
-
-func stateRank(state State) int {
-	switch state {
-	case StateCreated:
-		return 0
-	case StateDCRouterReady:
-		return 1
-	case StateDNSReady:
-		return 2
-	case StateDiscovered:
-		return 3
-	case StateKRBOnline:
-		return 4
-	case StateLDAPOnline:
-		return 5
-	case StateOnline:
-		return 6
-	case StateStopped:
-		return 7
-	default:
-		return -1
 	}
 }
