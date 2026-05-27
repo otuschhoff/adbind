@@ -274,7 +274,11 @@ func main() {
 
 			handler := handlers.NewHandlerWithLDAP(adClient, ldapClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
 			handler.SetDomainObject(domainObj)
-			handler.StartBackgroundScanners()
+			if domainObj != nil {
+				domainObj.StartBackgroundScannersWhenReady(context.Background(), handler)
+			} else {
+				handler.StartBackgroundScanners()
+			}
 			deferredHandler.SetHandler(handler)
 
 			logger.Info("Server started successfully")
