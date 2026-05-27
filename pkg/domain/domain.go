@@ -70,6 +70,8 @@ type Domain struct {
 	dnsResolverSvc *dns.ResolverService
 	krbProxySvc    *krb5.ProxyService
 	sshOnce        sync.Once
+	joinedWarmup   sync.Once
+	dnsOptimize    sync.Once
 
 	idx *index
 }
@@ -334,6 +336,8 @@ func (d *Domain) connectLDAPDC(cfg Config, dc dcrouter.DC) {
 	d.mu.Unlock()
 
 	logging.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
+	d.triggerJoinedDomainWarmup(client, fqdn)
+	d.triggerDomainDNSOptimization(client, fqdn)
 	d.setState(StateLDAPOnline)
 	d.setState(StateOnline)
 
@@ -346,6 +350,29 @@ func (d *Domain) connectLDAPDC(cfg Config, dc dcrouter.DC) {
 
 	// Proactively refresh currently watched objects against this new DC.
 	d.refreshWatchedObjectsForDC(fqdn)
+}
+
+func (d *Domain) triggerJoinedDomainWarmup(client *ldapclient.ADClient, dcFQDN string) {
+	if client == nil {
+		return
+	}
+	d.joinedWarmup.Do(func() {
+		logging.Infof("[DOMAIN] Starting joined-domain LDAP ticket warmup (dc=%s)", dcFQDN)
+		client.WarmupJoinedDomainLDAPTickets()
+	})
+}
+
+func (d *Domain) triggerDomainDNSOptimization(client *ldapclient.ADClient, dcFQDN string) {
+	if client == nil {
+		return
+	}
+	d.dnsOptimize.Do(func() {
+		if err := client.OptimizeDNSServersForDomain(); err != nil {
+			logging.Warnf("[DOMAIN] DNS optimization skipped for %s via %s: %v", d.dnsDomain, dcFQDN, err)
+			return
+		}
+		logging.Infof("[DOMAIN] DNS optimization applied for %s via %s", d.dnsDomain, dcFQDN)
+	})
 }
 
 func (d *Domain) pickClient() *ldapclient.ADClient {
