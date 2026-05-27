@@ -167,6 +167,46 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 }
 
 func (d *Domain) LookupSID(sid string) (name string, accountType int, err error) {
+	targetSID := strings.TrimSpace(sid)
+	if targetSID != "" {
+		cachedName := ""
+		cachedType := 0
+		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+			if cachedName != "" {
+				return nil
+			}
+			recSID := recordSIDString(rec)
+			if recSID == "" || !strings.EqualFold(recSID, targetSID) {
+				return nil
+			}
+
+			attrs := rec.Attributes
+			if attrs == nil {
+				return nil
+			}
+			cachedName = strings.TrimSpace(firstNonEmpty(attrs["samaccountname"]))
+			if cachedName == "" {
+				return nil
+			}
+
+			isUser := containsFold(attrs["objectclass"], "user")
+			isGroup := containsFold(attrs["objectclass"], "group")
+			if isUser {
+				cachedType = 1
+				d.idx.set(idxUserSAMPrefix, cachedName, rec.DN)
+				d.watchDN(rec.DN)
+			} else if isGroup {
+				cachedType = 2
+				d.idx.set(idxGroupSAMPrefix, cachedName, rec.DN)
+				d.watchDN(rec.DN)
+			}
+			return nil
+		})
+		if cachedName != "" {
+			return cachedName, cachedType, nil
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return "", 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -175,11 +215,66 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 }
 
 func (d *Domain) LookupName(name string) (sid string, accountType int, err error) {
+	targetName := strings.TrimSpace(name)
+	if targetName != "" {
+		cachedSID := ""
+		cachedType := 0
+		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+			if cachedSID != "" {
+				return nil
+			}
+			attrs := rec.Attributes
+			if attrs == nil {
+				return nil
+			}
+			sam := strings.TrimSpace(firstNonEmpty(attrs["samaccountname"]))
+			if sam == "" || !strings.EqualFold(sam, targetName) {
+				return nil
+			}
+
+			recSID := recordSIDString(rec)
+			if recSID == "" {
+				return nil
+			}
+			cachedSID = recSID
+
+			isUser := containsFold(attrs["objectclass"], "user")
+			isGroup := containsFold(attrs["objectclass"], "group")
+			if isUser {
+				cachedType = 1
+				d.idx.set(idxUserSAMPrefix, sam, rec.DN)
+				d.watchDN(rec.DN)
+			} else if isGroup {
+				cachedType = 2
+				d.idx.set(idxGroupSAMPrefix, sam, rec.DN)
+				d.watchDN(rec.DN)
+			}
+			return nil
+		})
+		if cachedSID != "" {
+			return cachedSID, cachedType, nil
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return "", 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	return client.LookupName(name)
+}
+
+func recordSIDString(rec ldapcache.ObjectRecord) string {
+	if rec.Attributes == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(firstNonEmpty(rec.Attributes["objectsid"]))
+	if raw == "" {
+		return ""
+	}
+	if strings.HasPrefix(strings.ToUpper(raw), "S-") {
+		return raw
+	}
+	return strings.TrimSpace(ldapattr.ExtractSID(raw))
 }
 
 func (d *Domain) SIDToUID(sid string) (uint32, error) {
