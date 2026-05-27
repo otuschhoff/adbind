@@ -9,16 +9,22 @@ import (
 )
 
 type persistentSearcher struct {
-	conn *ldap.Conn
-	dc   string
+	conn      *ldap.Conn
+	dc        string
+	debugLDAP bool
 }
 
-func newPersistentSearcher(conn *ldap.Conn, serverHost string) *persistentSearcher {
-	return &persistentSearcher{conn: conn, dc: strings.ToLower(strings.TrimSpace(serverHost))}
+func newPersistentSearcher(conn *ldap.Conn, serverHost string, debugLDAP bool) *persistentSearcher {
+	return &persistentSearcher{
+		conn:      conn,
+		dc:        strings.ToLower(strings.TrimSpace(serverHost)),
+		debugLDAP: debugLDAP,
+	}
 }
 
 func (s *persistentSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	stats.IncLDAP()
+	logLDAPSearchRequest(s.debugLDAP, s.dc, searchRequest)
 	sr, err := s.conn.Search(searchRequest)
 	if err != nil {
 		return nil, err
