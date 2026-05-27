@@ -602,6 +602,11 @@ func (h *Handler) backgroundTrustDomainScanner() {
 
 // scanTrustDomains queries AD for trust domains and checks their online status in parallel
 func (h *Handler) scanTrustDomains() {
+	if h.domainObj != nil {
+		h.domainObj.RefreshTrustedDomains()
+		return
+	}
+
 	h.trustDomainScanMu.Lock()
 	if h.trustDomainScanning {
 		for h.trustDomainScanning {
@@ -727,6 +732,10 @@ func (h *Handler) checkDomainOnline(dnsDomain string) bool {
 
 // getTrustDomainsFromCache returns the cached trust domains
 func (h *Handler) getTrustDomainsFromCache() []ldapclient.TrustedDomainInfo {
+	if h.domainObj != nil {
+		return h.domainObj.TrustedDomainsSnapshot()
+	}
+
 	h.trustDomainCacheMu.RLock()
 	defer h.trustDomainCacheMu.RUnlock()
 
