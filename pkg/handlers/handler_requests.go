@@ -189,7 +189,7 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 	// Try to get the netbios domain name from AD (with caching)
 	var netbiosName string
 
-	if !h.netbiosNameFetched && h.adClient != nil {
+	if !h.netbiosNameFetched && (h.domainObj != nil || h.adClient != nil) {
 		// Fetch and cache the netbios name from AD
 		name, err := h.getNetbiosName()
 		h.netbiosNameFetched = true
@@ -278,7 +278,7 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 
 	// Try to get domain SID from AD (with caching)
 	var domainSID string
-	if !h.domainSIDFetched && h.adClient != nil {
+	if !h.domainSIDFetched && (h.domainObj != nil || h.adClient != nil) {
 		sid, err := h.getDomainSID()
 		h.domainSIDFetched = true
 		if err != nil {
