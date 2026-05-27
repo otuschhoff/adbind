@@ -85,6 +85,9 @@ type Domain struct {
 	dcCacheMu         sync.RWMutex
 	dcCache           map[string][]CachedDC
 	dcCacheAt         time.Time
+	domainInfoScanOnce sync.Once
+	domainInfoCacheMu  sync.RWMutex
+	domainInfoCache    map[string]*DomainInfo
 
 	idx *index
 }
@@ -116,6 +119,7 @@ func New(cfg Config) (*Domain, error) {
 		targetWaiters: make(map[Target][]chan struct{}),
 		stopCh:        make(chan struct{}),
 		dcCache:       make(map[string][]CachedDC),
+		domainInfoCache: make(map[string]*DomainInfo),
 		idx:           newIndex(dnsDomain, persist.Global()),
 	}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)

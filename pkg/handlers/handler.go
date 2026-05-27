@@ -330,7 +330,13 @@ func (h *Handler) StartBackgroundScanners() {
 			h.domainObj.StartTrustDomainScanner(interval)
 			dcInterval := time.Duration(h.config.Domain.DCRescanMins) * time.Minute
 			h.domainObj.StartDomainDCScanner(dcInterval)
+			siteInterval := time.Duration(h.config.Domain.SiteRescanMins) * time.Minute
+			h.domainObj.StartDomainInfoScanner(domain.DomainInfoScannerOptions{
+				SiteRefreshInterval: siteInterval,
+				EnableCLDAP:         h.config.Domain.EnableCLDAP,
+			})
+		} else {
+			go h.backgroundDomainInfoScanner()
 		}
-		go h.backgroundDomainInfoScanner()
 	})
 }

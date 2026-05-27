@@ -242,6 +242,21 @@ func (h *Handler) getDomainsForInfoLookup() []domainInfoTarget {
 }
 
 func (h *Handler) getDomainInfoSnapshot(domainKey string) domainInfo {
+	if h.domainObj != nil {
+		if info, ok := h.domainObj.DomainInfoSnapshot(domainKey); ok {
+			return domainInfo{
+				GUID:          info.GUID,
+				GUIDFetched:   info.GUIDFetched,
+				Forest:        info.Forest,
+				ForestFetched: info.ForestFetched,
+				Sites:         append([]string(nil), info.Sites...),
+				ClientSite:    info.ClientSite,
+				SitesLastScan: info.SitesLastScan,
+			}
+		}
+		return domainInfo{}
+	}
+
 	h.domainInfoCacheMu.RLock()
 	defer h.domainInfoCacheMu.RUnlock()
 
@@ -256,6 +271,10 @@ func (h *Handler) getDomainInfoSnapshot(domainKey string) domainInfo {
 }
 
 func (h *Handler) updateDomainInfo(domainKey string, update func(*domainInfo)) {
+	if h.domainObj != nil {
+		return
+	}
+
 	h.domainInfoCacheMu.Lock()
 	defer h.domainInfoCacheMu.Unlock()
 
