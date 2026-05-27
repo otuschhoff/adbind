@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
@@ -164,47 +163,9 @@ func (d *Domain) ListTrustedDomains() ([]ldapclient.TrustedDomainInfo, error) {
 }
 
 func (d *Domain) GetAllUsers() ([]*ldapattr.UserInfo, error) {
-	users := make([]*ldapattr.UserInfo, 0)
-	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
-		attrs := rec.Attributes
-		if attrs == nil {
-			return nil
-		}
-		if !containsFold(attrs["objectclass"], "user") {
-			return nil
-		}
-		if firstNonEmpty(attrs["samaccountname"]) == "" {
-			return nil
-		}
-		user := recordToUser(rec)
-		if user == nil || strings.TrimSpace(user.Username) == "" {
-			return nil
-		}
-		users = append(users, user)
-		return nil
-	})
-	return users, nil
+	return d.ListUsers()
 }
 
 func (d *Domain) GetAllGroups() ([]*ldapattr.GroupInfo, error) {
-	groups := make([]*ldapattr.GroupInfo, 0)
-	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
-		attrs := rec.Attributes
-		if attrs == nil {
-			return nil
-		}
-		if !containsFold(attrs["objectclass"], "group") {
-			return nil
-		}
-		if firstNonEmpty(attrs["samaccountname"]) == "" {
-			return nil
-		}
-		grp := recordToGroup(rec)
-		if grp == nil || strings.TrimSpace(grp.Name) == "" {
-			return nil
-		}
-		groups = append(groups, grp)
-		return nil
-	})
-	return groups, nil
+	return d.ListGroups()
 }
