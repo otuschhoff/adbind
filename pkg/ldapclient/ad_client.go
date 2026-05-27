@@ -26,6 +26,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitequery"
 	"github.com/otuschhoff/adbind/pkg/trustdomain"
+	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 )
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
@@ -594,7 +595,7 @@ func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
 	}
 
 	logging.Infof("[TRUSTED-LDAP] Waiting for LDAP-enabled DCs in trusted domain %s", domain)
-	if err := dcrouter.DiscoverDomain(domain); err != nil {
+	if err := discovery.EnsureDomainDiscovered(domain); err != nil {
 		logging.Debugf("[TRUSTED-LDAP] DiscoverDomain(%s) while waiting for LDAP DC failed: %v", domain, err)
 	}
 

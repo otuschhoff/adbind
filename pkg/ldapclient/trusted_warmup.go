@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -67,7 +68,7 @@ func (c *ADClient) WarmupTrustedDomain(targetDomain string) {
 
 	go func() {
 		defer wg.Done()
-		if err := dcrouter.DiscoverDomain(targetDomain); err != nil {
+		if err := discovery.EnsureDomainDiscovered(targetDomain); err != nil {
 			logging.Infof("[TRUST-WARMUP] DiscoverDomain failed for %s: %v", targetDomain, err)
 		}
 		tryPrefetchTrustedLdap("DiscoverDomain completion")

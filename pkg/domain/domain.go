@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/krb5"
@@ -194,7 +195,7 @@ func (d *Domain) startDiscoveryAndBindings(cfg Config) error {
 
 func (d *Domain) startDiscovery() error {
 	// Ensure domain discovery has run at least once.
-	if err := dcrouter.DiscoverDomain(d.dnsDomain); err != nil {
+	if err := discovery.EnsureDomainDiscovered(d.dnsDomain); err != nil {
 		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
 	}
 	d.setState(StateDiscovered)
