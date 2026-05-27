@@ -9,14 +9,14 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
-	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/krb5"
-	"github.com/otuschhoff/adbind/pkg/sshconfig"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/sshconfig"
 )
 
 type Config struct {
@@ -88,19 +88,19 @@ func New(cfg Config) (*Domain, error) {
 	}
 
 	d := &Domain{
-		dnsDomain: dnsDomain,
-		baseDN:    baseDN,
-		router:    dcrouter.GetDomainRouter(dnsDomain),
-		dcClients: make(map[string]*ldapclient.ADClient),
-		lastUSN:   make(map[string]uint64),
-		watchedDN: make(map[string]struct{}),
-		state:     StateCreated,
-		stateAt:   time.Now().UTC(),
+		dnsDomain:     dnsDomain,
+		baseDN:        baseDN,
+		router:        dcrouter.GetDomainRouter(dnsDomain),
+		dcClients:     make(map[string]*ldapclient.ADClient),
+		lastUSN:       make(map[string]uint64),
+		watchedDN:     make(map[string]struct{}),
+		state:         StateCreated,
+		stateAt:       time.Now().UTC(),
 		stateHooks:    make(map[State]map[uint64]func(StateSnapshot)),
 		targetHooks:   make(map[Target]map[uint64]func(TargetSnapshot)),
 		targetWaiters: make(map[Target][]chan struct{}),
-		stopCh:    make(chan struct{}),
-		idx:       newIndex(dnsDomain, persist.Global()),
+		stopCh:        make(chan struct{}),
+		idx:           newIndex(dnsDomain, persist.Global()),
 	}
 	return d, nil
 }

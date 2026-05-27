@@ -9,10 +9,10 @@ import (
 func newTestDomain(t *testing.T) *Domain {
 	t.Helper()
 	d, err := New(Config{
-		DNSDomain:          "example.local",
-		KerberosKeytab:     "/tmp/test.keytab",
-		KerberosPrincipal:  "host/example.local@EXAMPLE.LOCAL",
-		PollInterval:       time.Second,
+		DNSDomain:         "example.local",
+		KerberosKeytab:    "/tmp/test.keytab",
+		KerberosPrincipal: "host/example.local@EXAMPLE.LOCAL",
+		PollInterval:      time.Second,
 	})
 	if err != nil {
 		t.Fatalf("New() error = %v", err)
