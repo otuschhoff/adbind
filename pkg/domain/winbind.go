@@ -9,6 +9,23 @@ import (
 )
 
 func (d *Domain) GetNetbiosName() (string, error) {
+	var cachedName string
+	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		if cachedName != "" {
+			return nil
+		}
+		name := strings.TrimSpace(firstNonEmpty(rec.Attributes["netbiosname"]))
+		if name == "" {
+			return nil
+		}
+		cachedName = name
+		d.watchDN(rec.DN)
+		return nil
+	})
+	if cachedName != "" {
+		return cachedName, nil
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -17,6 +34,26 @@ func (d *Domain) GetNetbiosName() (string, error) {
 }
 
 func (d *Domain) GetDomainSID() (string, error) {
+	var cachedSID string
+	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		if cachedSID != "" {
+			return nil
+		}
+		if !containsFold(rec.Attributes["objectclass"], "domaindns") {
+			return nil
+		}
+		sid := strings.TrimSpace(recordSIDString(rec))
+		if sid == "" {
+			return nil
+		}
+		cachedSID = sid
+		d.watchDN(rec.DN)
+		return nil
+	})
+	if cachedSID != "" {
+		return cachedSID, nil
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -185,6 +222,61 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 }
 
 func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
+	userSAM := strings.TrimSpace(username)
+	if userSAM != "" {
+		var memberOf []string
+		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+			if len(memberOf) > 0 {
+				return nil
+			}
+			if !containsFold(rec.Attributes["objectclass"], "user") {
+				return nil
+			}
+			sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
+			if sam == "" || !strings.EqualFold(sam, userSAM) {
+				return nil
+			}
+			memberOf = append([]string(nil), rec.Attributes["memberof"]...)
+			d.idx.set(idxUserSAMPrefix, sam, rec.DN)
+			d.watchDN(rec.DN)
+			return nil
+		})
+
+		if memberOf != nil {
+			if len(memberOf) == 0 {
+				return []uint32{}, nil
+			}
+
+			gids := make([]uint32, 0, len(memberOf))
+			missingGroup := false
+			for _, groupDN := range memberOf {
+				groupDN = strings.TrimSpace(groupDN)
+				if groupDN == "" {
+					continue
+				}
+
+				rec, found, err := ldapcache.LoadObjectRecordByDN(groupDN)
+				if err != nil || !found {
+					missingGroup = true
+					continue
+				}
+				grp := recordToGroup(rec)
+				if grp == nil || grp.GID == 0 {
+					continue
+				}
+				gids = append(gids, grp.GID)
+				if strings.TrimSpace(grp.Name) != "" {
+					d.idx.set(idxGroupSAMPrefix, grp.Name, rec.DN)
+				}
+				d.watchDN(rec.DN)
+			}
+
+			if !missingGroup {
+				return gids, nil
+			}
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
@@ -236,6 +328,44 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 }
 
 func (d *Domain) GetComputerSID(hostname string) (string, error) {
+	host := strings.TrimSpace(hostname)
+	hostUpper := strings.ToUpper(host)
+	hostUpperNoDollar := strings.TrimSuffix(hostUpper, "$")
+
+	if hostUpperNoDollar != "" {
+		var cachedSID string
+		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+			if cachedSID != "" {
+				return nil
+			}
+			if !containsFold(rec.Attributes["objectclass"], "computer") {
+				return nil
+			}
+
+			sam := strings.ToUpper(strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"])))
+			dnsHost := strings.ToUpper(strings.TrimSpace(firstNonEmpty(rec.Attributes["dnshostname"])))
+			if sam == "" && dnsHost == "" {
+				return nil
+			}
+
+			samNoDollar := strings.TrimSuffix(sam, "$")
+			if sam != hostUpperNoDollar+"$" && samNoDollar != hostUpperNoDollar && dnsHost != hostUpper {
+				return nil
+			}
+
+			sid := strings.TrimSpace(recordSIDString(rec))
+			if sid == "" {
+				return nil
+			}
+			cachedSID = sid
+			d.watchDN(rec.DN)
+			return nil
+		})
+		if cachedSID != "" {
+			return cachedSID, nil
+		}
+	}
+
 	client := d.pickClient()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
