@@ -99,3 +99,61 @@ func TestWaitForTargetLDAPOnline(t *testing.T) {
 		t.Fatal("timed out waiting for transition goroutine")
 	}
 }
+
+func TestTargetHooksEmitCorrectTargets(t *testing.T) {
+	d := newTestDomain(t)
+
+	dnsCh := make(chan TargetSnapshot, 1)
+	krbCh := make(chan TargetSnapshot, 1)
+
+	_ = d.OnTarget(TargetDNSOnline, func(s TargetSnapshot) {
+		dnsCh <- s
+	})
+	_ = d.OnTarget(TargetKRBOnline, func(s TargetSnapshot) {
+		krbCh <- s
+	})
+
+	d.setState(StateDNSReady)
+
+	select {
+	case snap := <-dnsCh:
+		if snap.Target != TargetDNSOnline {
+			t.Fatalf("dns target hook target = %v, want %v", snap.Target, TargetDNSOnline)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for dns target hook")
+	}
+
+	select {
+	case <-krbCh:
+		t.Fatal("krb target hook fired before krb-online state")
+	default:
+	}
+
+	d.setState(StateKRBOnline)
+
+	select {
+	case snap := <-krbCh:
+		if snap.Target != TargetKRBOnline {
+			t.Fatalf("krb target hook target = %v, want %v", snap.Target, TargetKRBOnline)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for krb target hook")
+	}
+}
+
+func TestWaitForTargetKRBOnline(t *testing.T) {
+	d := newTestDomain(t)
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		d.setState(StateKRBOnline)
+	}()
+
+	if err := d.WaitFor(ctx, TargetKRBOnline); err != nil {
+		t.Fatalf("WaitFor(TargetKRBOnline) error = %v", err)
+	}
+}

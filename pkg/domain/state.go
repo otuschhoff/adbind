@@ -22,6 +22,7 @@ const (
 
 const (
 	TargetDNSOnline Target = iota
+	TargetKRBOnline
 	TargetLDAPOnline
 	TargetOnline
 )
@@ -66,6 +67,8 @@ func (t Target) String() string {
 	switch t {
 	case TargetDNSOnline:
 		return "dns-online"
+	case TargetKRBOnline:
+		return "krb-online"
 	case TargetLDAPOnline:
 		return "ldap-online"
 	case TargetOnline:
@@ -183,7 +186,8 @@ func (d *Domain) setState(state State) {
 		}
 	}
 
-	targetHooks := make([]func(TargetSnapshot), 0)
+	targetCalls := make([]TargetSnapshot, 0)
+	targetFns := make([]func(TargetSnapshot), 0)
 	waiters := make([]chan struct{}, 0)
 	seenTargets := make(map[Target]struct{})
 	for target := range d.targetHooks {
@@ -198,7 +202,8 @@ func (d *Domain) setState(state State) {
 		}
 		if hooks := d.targetHooks[target]; hooks != nil {
 			for _, hook := range hooks {
-				targetHooks = append(targetHooks, hook)
+				targetFns = append(targetFns, hook)
+				targetCalls = append(targetCalls, TargetSnapshot{Domain: d.dnsDomain, Target: target, State: state, At: now})
 			}
 		}
 		waiters = append(waiters, d.targetWaiters[target]...)
@@ -209,8 +214,9 @@ func (d *Domain) setState(state State) {
 	for _, hook := range stateHooks {
 		go hook(snap)
 	}
-	for _, hook := range targetHooks {
-		go hook(TargetSnapshot{Domain: d.dnsDomain, Target: targetForState(state), State: state, At: now})
+	for i, hook := range targetFns {
+		snap := targetCalls[i]
+		go hook(snap)
 	}
 	for _, ch := range waiters {
 		close(ch)
@@ -228,6 +234,8 @@ func targetSatisfied(state State, target Target) bool {
 	switch target {
 	case TargetDNSOnline:
 		return stateRank(state) >= stateRank(StateDNSReady)
+	case TargetKRBOnline:
+		return stateRank(state) >= stateRank(StateKRBOnline)
 	case TargetLDAPOnline:
 		return stateRank(state) >= stateRank(StateLDAPOnline)
 	case TargetOnline:
@@ -235,13 +243,6 @@ func targetSatisfied(state State, target Target) bool {
 	default:
 		return false
 	}
-}
-
-func targetForState(state State) Target {
-	if stateRank(state) >= stateRank(StateOnline) {
-		return TargetOnline
-	}
-	return TargetLDAPOnline
 }
 
 func stateRank(state State) int {
