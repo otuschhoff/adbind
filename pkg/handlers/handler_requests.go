@@ -186,31 +186,11 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 		StructVersion: 2,
 	}
 
-	// Try to get the netbios domain name from AD (with caching)
-	var netbiosName string
-
-	if !h.netbiosNameFetched && (h.domainObj != nil || h.adClient != nil) {
-		// Fetch and cache the netbios name from AD
-		name, err := h.getNetbiosName()
-		h.netbiosNameFetched = true
-		if err != nil {
-			h.netbiosNameErr = err
-			logging.Infof("Failed to fetch netbios domain name from AD: %v", err)
-		} else {
-			h.netbiosNameCache = name
-		}
-	}
-
-	// Use cached netbios name if available, otherwise fall back to configured domain
-	if h.netbiosNameCache != "" {
-		netbiosName = h.netbiosNameCache
-	} else if h.netbiosNameErr != nil {
-		// If we had an error fetching, fall back to configured domain
-		logging.Infof("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
-		netbiosName = h.domain
-	} else {
-		// If no AD client or haven't tried yet, use configured domain
-		netbiosName = h.domain
+	netbiosName := h.domain
+	if name, err := h.getNetbiosName(); err == nil && name != "" {
+		netbiosName = name
+	} else if err != nil {
+		logging.Infof("Using configured domain name due to AD fetch error: %v", err)
 	}
 
 	protocol.SetString(resp.Data[:], netbiosName)
@@ -249,51 +229,18 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 		StructVersion: 2,
 	}
 
-	// Try to get the netbios domain name from AD (with caching)
-	var netbiosName string
-
-	if !h.netbiosNameFetched && h.adClient != nil {
-		// Fetch and cache the netbios name from AD
-		name, err := h.getNetbiosName()
-		h.netbiosNameFetched = true
-		if err != nil {
-			h.netbiosNameErr = err
-			logging.Infof("Failed to fetch netbios domain name from AD: %v", err)
-		} else {
-			h.netbiosNameCache = name
-		}
+	netbiosName := h.domain
+	if name, err := h.getNetbiosName(); err == nil && name != "" {
+		netbiosName = name
+	} else if err != nil {
+		logging.Infof("Using configured domain name due to AD fetch error: %v", err)
 	}
 
-	// Use cached netbios name if available, otherwise fall back to configured domain
-	if h.netbiosNameCache != "" {
-		netbiosName = h.netbiosNameCache
-	} else if h.netbiosNameErr != nil {
-		// If we had an error fetching, fall back to configured domain
-		logging.Infof("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
-		netbiosName = h.domain
-	} else {
-		// If no AD client or haven't tried yet, use configured domain
-		netbiosName = h.domain
-	}
-
-	// Try to get domain SID from AD (with caching)
-	var domainSID string
-	if !h.domainSIDFetched && (h.domainObj != nil || h.adClient != nil) {
-		sid, err := h.getDomainSID()
-		h.domainSIDFetched = true
-		if err != nil {
-			h.domainSIDErr = err
-			logging.Infof("Failed to fetch domain SID from AD: %v", err)
-		} else {
-			h.domainSIDCache = sid
-		}
-	}
-
-	if h.domainSIDCache != "" {
-		domainSID = h.domainSIDCache
-	} else if h.domainSIDErr != nil {
-		logging.Infof("Using empty domain SID due to AD fetch error: %v", h.domainSIDErr)
-		domainSID = ""
+	domainSID := ""
+	if sid, err := h.getDomainSID(); err == nil {
+		domainSID = sid
+	} else if err != nil {
+		logging.Infof("Using empty domain SID due to AD fetch error: %v", err)
 	}
 
 	info := protocol.WinbinddDomainInfo{}
@@ -1351,26 +1298,11 @@ func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddRes
 func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	logging.Infof("Listing trusted domains")
 
-	// Try to get the netbios domain name from AD (with caching)
-	var netbiosName string
-	if !h.netbiosNameFetched && (h.domainObj != nil || h.adClient != nil) {
-		name, err := h.getNetbiosName()
-		h.netbiosNameFetched = true
-		if err != nil {
-			h.netbiosNameErr = err
-			logging.Infof("Failed to fetch netbios domain name from AD: %v", err)
-		} else {
-			h.netbiosNameCache = name
-		}
-	}
-
-	if h.netbiosNameCache != "" {
-		netbiosName = h.netbiosNameCache
-	} else if h.netbiosNameErr != nil {
-		logging.Infof("Using configured domain name due to AD fetch error: %v", h.netbiosNameErr)
-		netbiosName = h.domain
-	} else {
-		netbiosName = h.domain
+	netbiosName := h.domain
+	if name, err := h.getNetbiosName(); err == nil && name != "" {
+		netbiosName = name
+	} else if err != nil {
+		logging.Infof("Using configured domain name due to AD fetch error: %v", err)
 	}
 
 	// Override with config netbios_name if specified
@@ -1378,24 +1310,11 @@ func (h *Handler) handleListTrustDom(req *protocol.WinbinddRequest) (*protocol.W
 		netbiosName = h.config.Domain.NetbiosName
 	}
 
-	// Try to get domain SID from AD (with caching)
-	var domainSID string
-	if !h.domainSIDFetched && (h.domainObj != nil || h.adClient != nil) {
-		sid, err := h.getDomainSID()
-		h.domainSIDFetched = true
-		if err != nil {
-			h.domainSIDErr = err
-			logging.Infof("Failed to fetch domain SID from AD: %v", err)
-		} else {
-			h.domainSIDCache = sid
-		}
-	}
-
-	if h.domainSIDCache != "" {
-		domainSID = h.domainSIDCache
-	} else if h.domainSIDErr != nil {
-		logging.Infof("Using empty domain SID due to AD fetch error: %v", h.domainSIDErr)
-		domainSID = ""
+	domainSID := ""
+	if sid, err := h.getDomainSID(); err == nil {
+		domainSID = sid
+	} else if err != nil {
+		logging.Infof("Using empty domain SID due to AD fetch error: %v", err)
 	}
 
 	entries := make([]ldapclient.TrustedDomainInfo, 0, 8)
