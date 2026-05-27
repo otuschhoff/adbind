@@ -9,23 +9,19 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
-	"sync"
 	"syscall"
 	"time"
 
 	ldapv3 "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
-	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
-	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/server"
-	"github.com/otuschhoff/adbind/pkg/sshconfig"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/spf13/cobra"
 )
@@ -156,94 +152,43 @@ func main() {
 				DebugDNSLookups:          debugDNSLookups,
 				AllowAnonymousRootBind:   anonymousRootBind,
 			}
-			// Initialize singleton DNS resolver (must be done before creating AD client)
-			dns.InitializeGlobalResolver(dns.ResolverOptions{
-				NegativeTTL:   ldapConfig.NegativeDNSCacheTTL,
-				FallbackWait:  ldapConfig.DNSFallbackWait,
-				DebugCache:    ldapConfig.DebugDNSCache,
-				DebugLookups:  ldapConfig.DebugDNSLookups,
-				DebugManager:  debugDNSMgr,
-				PrimaryDomain: ldapConfig.DNSDomain,
-			})
-
-			dnsResolverSvc, dnsSvcErr := dns.StartLocalResolverService()
-			if dnsSvcErr != nil {
-				logger.Warnf("DNS resolver service disabled: %v", dnsSvcErr)
-			} else {
-				logger.Infof("DNS resolver service enabled on localhost:53 (UDP/TCP)")
-				defer dnsResolverSvc.Close()
-				defer func() {
-					if err := dns.RemoveProxyNameserverFromResolvConf(); err != nil {
-						logger.Warnf("DNS resolver shutdown resolv.conf cleanup skipped: %v", err)
+			var domainObj *domain.Domain
+			if cfg.Kerberos != nil && cfg.Kerberos.Keytab != "" && cfg.Kerberos.Principal != "" && cfg.Domain.DNSDomain != "" {
+				domainCfg := domain.Config{
+					DNSDomain:           cfg.Domain.DNSDomain,
+					KerberosKeytab:      cfg.Kerberos.Keytab,
+					KerberosPrincipal:   cfg.Kerberos.Principal,
+					UseTLS:              cfg.LDAP.UseTLS,
+					DebugLDAP:           debugLDAP,
+					NegativeDNSCacheTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+					DNSFallbackWait:     time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+					DebugKrb5:           debugKrb5,
+					DebugKrb5Cache:      debugKrb5Cache,
+					DebugGSSAPI:         debugGSSAPI,
+					DebugGSSAPISPN:      debugGSSAPISPN,
+					DebugDNSCache:       debugDNSCache,
+					DebugDNSLookups:     debugDNSLookups,
+					DebugDNSMgr:         debugDNSMgr,
+					PollInterval:        1 * time.Minute,
+				}
+				if d, err := domain.New(domainCfg); err != nil {
+					logger.Warnf("Domain object disabled: %v", err)
+				} else {
+					domainObj = d
+					if err := domainObj.Start(context.Background(), domainCfg); err != nil {
+						logger.Warnf("Domain object start failed: %v", err)
+						_ = domainObj.Close()
+						domainObj = nil
+					} else {
+						defer domainObj.Close()
+						logger.Infof("Domain object enabled for %s", cfg.Domain.DNSDomain)
 					}
-				}()
-			}
-
-			krbProxySvc, krbProxyErr := krb5.StartProxyService()
-			if krbProxyErr != nil {
-				logger.Warnf("KRB5 proxy service disabled: %v", krbProxyErr)
-			} else {
-				logger.Infof("KRB5 proxy service enabled on :88 (UDP/TCP)")
-				defer func() {
-					if err := krb5.RestoreLocalKrb5ConfAfterProxy(ldapConfig.DNSDomain); err != nil {
-						logger.Warnf("KRB5 proxy shutdown krb5.conf restore skipped: %v", err)
-					}
-				}()
-				defer krbProxySvc.Close()
+				}
 			}
 
 			// Enable DC router debugging if requested
 			if debugDCRouter {
 				dcrouter.SetDCRouterDebug(true)
-			}
-
-			// SSH Kerberos/GSSAPI config is only enabled once the primary domain has KRB-capable DCs.
-			var sshKerberosOnce sync.Once
-			applySSHIfKerberosReady := func(trigger string) {
-				if ldapConfig.DNSDomain == "" {
-					return
-				}
-				router := dcrouter.GetDomainRouter(ldapConfig.DNSDomain)
-				krbDCs := router.GetAllDCsWithRole(dcrouter.DCRoleKRB)
-				if len(krbDCs) == 0 {
-					return
-				}
-				sshKerberosOnce.Do(func() {
-					logger.Infof("Enabling SSH Kerberos/GSSAPI config (trigger=%s krbDCs=%d)", trigger, len(krbDCs))
-					if err := sshconfig.ConfigureKerberosGSSAPI(); err != nil {
-						logger.Warnf("SSH Kerberos/GSSAPI config skipped: %v", err)
-					}
-				})
-			}
-			if ldapConfig.DNSDomain != "" {
-				router := dcrouter.GetDomainRouter(ldapConfig.DNSDomain)
-				router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
-					_ = host
-					_ = dc
-					applySSHIfKerberosReady("KRB-role callback")
-				})
-			}
-
-			// Initialize DC discovery for the primary/joined domain
-			if ldapConfig.DNSDomain != "" {
-				if err := dcrouter.DiscoverDomain(ldapConfig.DNSDomain); err != nil {
-					logger.Warnf("Initial domain discovery failed for %s: %v", ldapConfig.DNSDomain, err)
-				} else if krbProxySvc != nil {
-					applySSHIfKerberosReady("DiscoverDomain completion")
-					if err := krb5.SyncLocalKrb5ConfForProxy(ldapConfig.DNSDomain); err != nil {
-						logger.Warnf("KRB5 proxy krb5.conf sync skipped: %v", err)
-					}
-					if dnsResolverSvc != nil {
-						if err := dns.SyncLocalResolvConfForResolver(ldapConfig.DNSDomain); err != nil {
-							logger.Warnf("DNS resolver resolv.conf sync skipped: %v", err)
-						}
-					}
-				} else if dnsResolverSvc != nil {
-					applySSHIfKerberosReady("DiscoverDomain completion")
-					if err := dns.SyncLocalResolvConfForResolver(ldapConfig.DNSDomain); err != nil {
-						logger.Warnf("DNS resolver resolv.conf sync skipped: %v", err)
-					}
-				}
 			}
 
 			deferredHandler := server.NewDeferredHandler()
@@ -301,22 +246,9 @@ func main() {
 			sigChan := make(chan os.Signal, 1)
 			signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
 			var adClient *ldapclient.ADClient
-			var domainObj *domain.Domain
 			go func() {
 				<-sigChan
 				logger.Info("Shutting down...")
-				if dnsResolverSvc != nil {
-					_ = dnsResolverSvc.Close()
-					if err := dns.RemoveProxyNameserverFromResolvConf(); err != nil {
-						logger.Warnf("DNS resolver shutdown resolv.conf cleanup skipped: %v", err)
-					}
-				}
-				if krbProxySvc != nil {
-					if err := krb5.RestoreLocalKrb5ConfAfterProxy(ldapConfig.DNSDomain); err != nil {
-						logger.Warnf("KRB5 proxy shutdown krb5.conf restore skipped: %v", err)
-					}
-					_ = krbProxySvc.Close()
-				}
 				srv.Stop()
 				if adClient != nil {
 					adClient.Close()
@@ -353,30 +285,6 @@ func main() {
 
 			logger.Infof("Connected to Active Directory: %s", cfg.LDAP.Server)
 			adClient.WarmupJoinedDomainLDAPTickets()
-
-			if cfg.Kerberos != nil && cfg.Kerberos.Keytab != "" && cfg.Kerberos.Principal != "" && cfg.Domain.DNSDomain != "" {
-				domainCfg := domain.Config{
-					DNSDomain:         cfg.Domain.DNSDomain,
-					KerberosKeytab:    cfg.Kerberos.Keytab,
-					KerberosPrincipal: cfg.Kerberos.Principal,
-					UseTLS:            cfg.LDAP.UseTLS,
-					DebugLDAP:         debugLDAP,
-					PollInterval:      1 * time.Minute,
-				}
-				if d, err := domain.New(domainCfg); err != nil {
-					logger.Warnf("Domain object disabled: %v", err)
-				} else {
-					domainObj = d
-					if err := domainObj.Start(context.Background(), domainCfg); err != nil {
-						logger.Warnf("Domain object start failed: %v", err)
-						_ = domainObj.Close()
-						domainObj = nil
-					} else {
-						defer domainObj.Close()
-						logger.Infof("Domain object enabled for %s", cfg.Domain.DNSDomain)
-					}
-				}
-			}
 
 			// Optimize DNS servers by discovering and caching domain DCs
 			// This improves DNS lookup performance by using domain controllers as DNS servers

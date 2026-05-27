@@ -10,9 +10,12 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/sshconfig"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -24,6 +27,16 @@ type Config struct {
 	UseTLS            bool
 
 	DebugLDAP bool
+
+	NegativeDNSCacheTTL time.Duration
+	DNSFallbackWait     time.Duration
+	DebugKrb5           bool
+	DebugKrb5Cache      bool
+	DebugGSSAPI         bool
+	DebugGSSAPISPN      bool
+	DebugDNSCache       bool
+	DebugDNSLookups     bool
+	DebugDNSMgr         bool
 
 	PollInterval time.Duration
 }
@@ -52,6 +65,11 @@ type Domain struct {
 	wg       sync.WaitGroup
 
 	unsubLDAP func()
+	unsubKRB  func()
+
+	dnsResolverSvc *dns.ResolverService
+	krbProxySvc    *krb5.ProxyService
+	sshOnce        sync.Once
 
 	idx *index
 }
@@ -101,10 +119,7 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 	if err := d.startDCRouter(cfg); err != nil {
 		return err
 	}
-	if err := d.startDiscovery(); err != nil {
-		return err
-	}
-	if err := d.startLDAPPool(cfg); err != nil {
+	if err := d.startDiscoveryAndBindings(cfg); err != nil {
 		return err
 	}
 	return d.startCacheRefresh(interval)
@@ -116,12 +131,77 @@ func (d *Domain) startDCRouter(cfg Config) error {
 	return nil
 }
 
+func (d *Domain) startDiscoveryAndBindings(cfg Config) error {
+	if err := d.startDNSInfrastructure(cfg); err != nil {
+		return err
+	}
+	if err := d.startKRBInfrastructure(cfg); err != nil {
+		return err
+	}
+	if err := d.startDiscovery(); err != nil {
+		return err
+	}
+	if err := d.startLDAPPool(cfg); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (d *Domain) startDiscovery() error {
 	// Ensure domain discovery has run at least once.
 	if err := dcrouter.DiscoverDomain(d.dnsDomain); err != nil {
 		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
 	}
 	d.setState(StateDiscovered)
+	return nil
+}
+
+func (d *Domain) startDNSInfrastructure(cfg Config) error {
+	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		NegativeTTL:   cfg.NegativeDNSCacheTTL,
+		FallbackWait:  cfg.DNSFallbackWait,
+		DebugCache:    cfg.DebugDNSCache,
+		DebugLookups:  cfg.DebugDNSLookups,
+		DebugManager:  cfg.DebugDNSMgr,
+		PrimaryDomain: d.dnsDomain,
+	})
+
+	svc, err := dns.StartLocalResolverService()
+	if err != nil {
+		logging.Infof("[DOMAIN] DNS resolver service disabled: %v", err)
+		return nil
+	}
+	d.dnsResolverSvc = svc
+	logging.Infof("[DOMAIN] DNS resolver service enabled on localhost:53 (UDP/TCP)")
+	if err := dns.SyncLocalResolvConfForResolver(d.dnsDomain); err != nil {
+		logging.Warnf("[DOMAIN] DNS resolver resolv.conf sync skipped: %v", err)
+	}
+	d.setState(StateDNSReady)
+	return nil
+}
+
+func (d *Domain) startKRBInfrastructure(cfg Config) error {
+	_ = cfg
+	svc, err := krb5.StartProxyService()
+	if err != nil {
+		logging.Infof("[DOMAIN] KRB5 proxy service disabled: %v", err)
+		return nil
+	}
+	d.krbProxySvc = svc
+	logging.Infof("[DOMAIN] KRB5 proxy service enabled on :88 (UDP/TCP)")
+	if err := krb5.SyncLocalKrb5ConfForProxy(d.dnsDomain); err != nil {
+		logging.Warnf("[DOMAIN] KRB5 proxy krb5.conf sync skipped: %v", err)
+	}
+	d.setState(StateKRBOnline)
+	d.enableSSHKerberosOnce("KRB proxy service")
+
+	if d.router != nil {
+		d.unsubKRB = d.router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
+			_ = host
+			_ = dc
+			d.enableSSHKerberosOnce("KRB-role callback")
+		})
+	}
 	return nil
 }
 
@@ -167,11 +247,28 @@ func (d *Domain) Close() error {
 		if d.unsubLDAP != nil {
 			d.unsubLDAP()
 		}
+		if d.unsubKRB != nil {
+			d.unsubKRB()
+		}
 	})
 	d.wg.Wait()
 
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.dnsResolverSvc != nil {
+		_ = d.dnsResolverSvc.Close()
+		if err := dns.RemoveProxyNameserverFromResolvConf(); err != nil {
+			logging.Warnf("[DOMAIN] DNS resolver shutdown resolv.conf cleanup skipped: %v", err)
+		}
+		d.dnsResolverSvc = nil
+	}
+	if d.krbProxySvc != nil {
+		_ = d.krbProxySvc.Close()
+		if err := krb5.RestoreLocalKrb5ConfAfterProxy(d.dnsDomain); err != nil {
+			logging.Warnf("[DOMAIN] KRB5 proxy shutdown krb5.conf restore skipped: %v", err)
+		}
+		d.krbProxySvc = nil
+	}
 	for fqdn, c := range d.dcClients {
 		if c != nil {
 			c.Close()
@@ -179,6 +276,22 @@ func (d *Domain) Close() error {
 		delete(d.dcClients, fqdn)
 	}
 	return nil
+}
+
+func (d *Domain) enableSSHKerberosOnce(trigger string) {
+	if d.dnsDomain == "" {
+		return
+	}
+	dcs, _ := d.GetKrbDCs()
+	if len(dcs) == 0 {
+		return
+	}
+	d.sshOnce.Do(func() {
+		logging.Infof("[DOMAIN] Enabling SSH Kerberos/GSSAPI config (trigger=%s krbDCs=%d)", trigger, len(dcs))
+		if err := sshconfig.ConfigureKerberosGSSAPI(); err != nil {
+			logging.Warnf("[DOMAIN] SSH Kerberos/GSSAPI config skipped: %v", err)
+		}
+	})
 }
 
 func (d *Domain) connectLDAPDC(cfg Config, dc dcrouter.DC) {
