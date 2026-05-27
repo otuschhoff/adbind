@@ -27,8 +27,6 @@ type Handler struct {
 	domainSIDCache     string                          // Cache for the domain SID from AD
 	domainSIDErr       error                           // Cache for any error when fetching domain SID
 	domainSIDFetched   bool                            // Flag to track if we've already tried to fetch
-	dcLookupOverride   func(string) []dcInfo           // Optional test hook for DC lookup
-	domainInfoOverride func(string) (domainInfo, bool) // Optional test hook for domain info lookup
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {

@@ -122,6 +122,25 @@ func (d *Domain) DCSnapshot(domain string) []CachedDC {
 	return result
 }
 
+// UpsertDomainDCs stores DC entries in the domain cache for the given domain.
+func (d *Domain) UpsertDomainDCs(domain string, entries []CachedDC) {
+	if d == nil {
+		return
+	}
+	key := normalizeDomainKey(domain)
+	if key == "" {
+		return
+	}
+
+	copyEntries := make([]CachedDC, len(entries))
+	copy(copyEntries, entries)
+
+	d.dcCacheMu.Lock()
+	d.dcCache[key] = copyEntries
+	d.dcCacheAt = time.Now().UTC()
+	d.dcCacheMu.Unlock()
+}
+
 func (d *Domain) getDomainsForDCLookup() []string {
 	domainSet := make(map[string]struct{})
 	if d.dnsDomain != "" {

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
@@ -403,29 +404,26 @@ func TestHandleDomainNameFallback(t *testing.T) {
 // TestHandleRequestDsGetDCName tests handling WINBINDD_DSGETDCNAME requests
 func TestHandleRequestDsGetDCName(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
-
-	// Provide deterministic domain info via test hook.
-	handler.domainInfoOverride = func(domain string) (domainInfo, bool) {
-		if domain != "testdomain.local" {
-			return domainInfo{}, false
-		}
-		return domainInfo{
-			GUID:          "12345678-1234-5678-1234-567812345678",
-			GUIDFetched:   true,
-			Forest:        "forest.local",
-			ForestFetched: true,
-			Sites:         []string{"Site1", "Site2"},
-			ClientSite:    "Site1",
-		}, true
+	domainObj, err := domain.New(domain.Config{
+		DNSDomain:          "testdomain.local",
+		KerberosKeytab:     "test.keytab",
+		KerberosPrincipal:  "host/test@TESTDOMAIN.LOCAL",
+		SiteRescanInterval: 12,
+	})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
 	}
+	handler.SetDomainObject(domainObj)
 
-	// Provide deterministic DC lookup result via test hook.
-	handler.dcLookupOverride = func(domain string) []dcInfo {
-		if domain != "testdomain.local" {
-			return nil
-		}
-		return []dcInfo{{Name: "DC01.testdomain.local", IP: "192.168.1.100"}}
-	}
+	domainObj.UpsertDomainInfo("testdomain.local", domain.DomainInfo{
+		GUID:          "12345678-1234-5678-1234-567812345678",
+		GUIDFetched:   true,
+		Forest:        "forest.local",
+		ForestFetched: true,
+		Sites:         []string{"Site1", "Site2"},
+		ClientSite:    "Site1",
+	})
+	domainObj.UpsertDomainDCs("testdomain.local", []domain.CachedDC{{Name: "DC01.testdomain.local", IP: "192.168.1.100"}})
 
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_DSGETDCNAME,

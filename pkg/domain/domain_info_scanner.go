@@ -89,6 +89,24 @@ func (d *Domain) DomainInfoSnapshot(domain string) (DomainInfo, bool) {
 	return snapshot, true
 }
 
+// UpsertDomainInfo stores domain metadata in the domain cache.
+func (d *Domain) UpsertDomainInfo(domain string, info DomainInfo) {
+	if d == nil {
+		return
+	}
+	key := normalizeDomainKey(domain)
+	if key == "" {
+		return
+	}
+
+	copyInfo := info
+	copyInfo.Sites = append([]string(nil), info.Sites...)
+
+	d.domainInfoCacheMu.Lock()
+	d.domainInfoCache[key] = &copyInfo
+	d.domainInfoCacheMu.Unlock()
+}
+
 func (d *Domain) refreshDomainInfo(siteInterval time.Duration, enableCLDAP bool) {
 	client := d.pickClient()
 	if client == nil {

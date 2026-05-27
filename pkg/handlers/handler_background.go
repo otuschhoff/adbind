@@ -60,10 +60,6 @@ func (h *Handler) getDCsFromCache(domain string) []dcInfo {
 		return result
 	}
 
-	if h.dcLookupOverride != nil {
-		return h.dcLookupOverride(domain)
-	}
-
 	return h.lookupDomainDCs(domain)
 }
 
@@ -126,12 +122,6 @@ func (h *Handler) getTrustDomainsFromCache() []ldapclient.TrustedDomainInfo {
 func (h *Handler) getDomainInfoSnapshot(domainKey string) domainInfo {
 	if h.domainObj != nil {
 		return h.domainObj.GetDomainInfo(domainKey)
-	}
-
-	if h.domainInfoOverride != nil {
-		if info, ok := h.domainInfoOverride(domainKey); ok {
-			return info
-		}
 	}
 
 	if h.adClient == nil {
