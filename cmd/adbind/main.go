@@ -12,12 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	ldapv3 "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
-	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
@@ -247,20 +245,6 @@ func main() {
 				os.Exit(0)
 			}()
 
-			// Create LDAP subsystem with components
-			// Create a mock connection provider for now (will be wired with real LDAP conn in future)
-			ldapConnProvider := &mockLDAPConnProvider{
-				conn:      nil, // Will be provided when real LDAP integration happens
-				baseDN:    ldapConfig.BaseDN,
-				domain:    ldapConfig.Domain,
-				dnsDomain: ldapConfig.DNSDomain,
-				pageSize:  ldapConfig.PageSize,
-			}
-			ldapClient := ldap.NewClient(ldapConnProvider)
-			ldapClient.SetDebug(ldapConfig.DebugLDAP)
-
-			logger.Info("LDAP subsystem initialized")
-
 			// Create AD client
 			adClient, err = ldapclient.NewADClient(ldapConfig)
 			if err != nil {
@@ -272,7 +256,7 @@ func main() {
 
 			logger.Infof("Connected to Active Directory: %s", cfg.LDAP.Server)
 
-			handler := handlers.NewHandlerWithLDAP(adClient, ldapClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+			handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
 			handler.SetDomainObject(domainObj)
 			deferredHandler.SetHandler(handler)
 
@@ -307,37 +291,4 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-}
-
-// mockLDAPConnProvider is a temporary placeholder for LDAP connection provider.
-// This will be replaced with actual LDAP connection once handler integration is complete.
-type mockLDAPConnProvider struct {
-	conn      *ldapv3.Conn // Real LDAP connection when available
-	baseDN    string
-	domain    string
-	dnsDomain string
-	pageSize  int
-}
-
-func (m *mockLDAPConnProvider) GetConn() *ldapv3.Conn {
-	return m.conn
-}
-
-func (m *mockLDAPConnProvider) GetBaseDN() string {
-	return m.baseDN
-}
-
-func (m *mockLDAPConnProvider) GetDomain() string {
-	return m.domain
-}
-
-func (m *mockLDAPConnProvider) GetDNSDomain() string {
-	return m.dnsDomain
-}
-
-func (m *mockLDAPConnProvider) GetPageSize() int {
-	if m.pageSize <= 0 {
-		return 1000
-	}
-	return m.pageSize
 }
