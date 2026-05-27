@@ -410,34 +410,17 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 	// Use cached DC info for the domain if available
 	dcs := h.getDCsFromCache(normalizedDomain)
 
-	// If no DCs found in cache, try to lookup live or use primary domain as fallback
+	// If no DCs found, try primary domain fallback.
 	if len(dcs) == 0 {
-		logging.Infof("DsGetDCName: no cached DC information for domain: %s", domainRequested)
-
-		// Try to do a live lookup of DCs for this domain
-		liveDCs := h.lookupDomainDCs(normalizedDomain)
-		if len(liveDCs) > 0 {
-			logging.Infof("DsGetDCName: found %d DCs via live lookup for domain: %s", len(liveDCs), normalizedDomain)
-			dcs = liveDCs
-		} else {
-			// Try to use the domain controller from the primary domain as fallback
-			if h.dnsDomain != "" && h.dnsDomain != normalizedDomain {
-				logging.Infof("DsGetDCName: no DCs found for %s, trying primary domain: %s", domainRequested, h.dnsDomain)
-				primaryKey := normalizeDomainKey(h.dnsDomain)
-				dcs = h.getDCsFromCache(primaryKey)
-
-				// If primary domain cache is also empty, try live lookup
-				if len(dcs) == 0 {
-					dcs = h.lookupDomainDCs(primaryKey)
-					if len(dcs) > 0 {
-						logging.Infof("DsGetDCName: found %d DCs via live lookup for primary domain: %s", len(dcs), primaryKey)
-					}
-				}
-			}
+		logging.Infof("DsGetDCName: no DC information for domain: %s", domainRequested)
+		if h.dnsDomain != "" && h.dnsDomain != normalizedDomain {
+			logging.Infof("DsGetDCName: trying primary domain fallback: %s", h.dnsDomain)
+			primaryKey := normalizeDomainKey(h.dnsDomain)
+			dcs = h.getDCsFromCache(primaryKey)
 		}
 
 		if len(dcs) == 0 {
-			logging.Infof("DsGetDCName: no DC information available for domain: %s (no cache, no live lookup)", normalizedDomain)
+			logging.Infof("DsGetDCName: no DC information available for domain: %s", normalizedDomain)
 			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
 		}
 	}
