@@ -14,6 +14,17 @@ const (
 	dnsHostPrefix = "dns:host:"
 )
 
+// FlushPersistentCaches removes all persisted DNS cache entries.
+func FlushPersistentCaches(store *persist.Store) error {
+	if store == nil {
+		return nil
+	}
+	if err := store.DeletePrefix(dnsSRVPrefix); err != nil {
+		return err
+	}
+	return store.DeletePrefix(dnsHostPrefix)
+}
+
 type persistedSRVRecord struct {
 	Target   string `json:"target"`
 	Port     uint16 `json:"port"`

@@ -100,6 +100,15 @@ func SaveEntries(dc string, entries []*ldap.Entry) {
 	}
 }
 
+// FlushAll removes all persisted LDAP object cache entries.
+func FlushAll() error {
+	store := persist.Global()
+	if store == nil {
+		return nil
+	}
+	return store.DeletePrefix(ldapObjectPrefix)
+}
+
 func SaveEntry(dc string, entry *ldap.Entry) {
 	if entry == nil {
 		debugf("write skipped reason=nil-entry")
