@@ -375,3 +375,25 @@ func TestExtractResponseAttributesLookupNameCompat(t *testing.T) {
 		t.Fatalf("account_type attribute = %q, want %q", got, "1")
 	}
 }
+
+func TestExtractLookupNameComponents_NullSeparatedDomainAndUser(t *testing.T) {
+	var req protocol.WinbinddRequest
+	copy(req.User[40:], []byte("LABD\x00user01\x00"))
+
+	domain, user := extractLookupNameComponents(&req)
+	if domain != "LABD" {
+		t.Fatalf("domain = %q, want %q", domain, "LABD")
+	}
+	if user != "user01" {
+		t.Fatalf("user = %q, want %q", user, "user01")
+	}
+}
+
+func TestExtractLookupNameFromUserField_NullSeparatedDomainAndUser(t *testing.T) {
+	var req protocol.WinbinddRequest
+	copy(req.User[40:], []byte("LABD\x00user01\x00"))
+
+	if got := extractLookupNameFromUserField(&req); got != "user01" {
+		t.Fatalf("extractLookupNameFromUserField() = %q, want %q", got, "user01")
+	}
+}
