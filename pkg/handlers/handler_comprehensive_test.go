@@ -625,6 +625,43 @@ func TestHandlerGetGrNam(t *testing.T) {
 	if got := binary.LittleEndian.Uint32(resp.Data[516:520]); got != uint32(len(group.Members)) {
 		t.Fatalf("members = %d, want %d", got, len(group.Members))
 	}
+
+	wantMembers := strings.Join(group.Members, ",")
+	if got := string(resp.ExtraData); got != wantMembers {
+		t.Fatalf("extra members = %q, want %q", got, wantMembers)
+	}
+}
+
+func TestHandlerGetGrNamMemberDNFallbackToLowerNames(t *testing.T) {
+	group := &ldap.GroupInfo{
+		Name: "unix-team",
+		GID:  5000,
+		Members: []string{
+			"CN=UNIX Username: alice,OU=Users,DC=example,DC=com",
+			"CN=Bob Example,OU=Users,DC=example,DC=com",
+			"CN=UNIX Username: tool,OU=Users,DC=example,DC=com",
+		},
+		SID: "S-1-5-32-3",
+		DN:  "cn=unix-team,dc=example,dc=com",
+	}
+
+	client := newMockLDAPClient(nil, group)
+	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
+	protocol.SetString(req.User[40:], "EXAMPLE\\unix-team")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGRNAM) failed: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETGRNAM result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	if got := string(resp.ExtraData); got != "alice,bob example,tool" {
+		t.Fatalf("extra members = %q, want %q", got, "alice,bob example,tool")
+	}
 }
 
 func TestHandlerGetGrGid(t *testing.T) {

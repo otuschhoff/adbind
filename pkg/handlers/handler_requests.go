@@ -604,6 +604,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		GRGID:    groupInfo.GID,
 		NumGrMem: uint32(len(groupInfo.Members)),
 	}
+	normalizedMembers := h.normalizeGroupMembers(groupInfo.Members)
 
 	protocol.SetString(group.GRName[:], groupInfo.Name)
 	protocol.SetString(group.GRPasswd[:], "x")
@@ -611,6 +612,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
+		ExtraData:     []byte(strings.Join(normalizedMembers, ",")),
 	}
 
 	copy(resp.Data[:], group.GRName[:])
