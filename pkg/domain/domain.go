@@ -50,8 +50,11 @@ type Config struct {
 type Domain struct {
 	dnsDomain string
 	baseDN    string
+	cfg       Config
 
 	router *dcrouter.Router
+
+	dnsEnsureMu sync.Mutex
 
 	mu        sync.RWMutex
 	dcClients map[string]*ldapclient.ADClient // fqdn(lower) -> client
@@ -120,6 +123,7 @@ func New(cfg Config) (*Domain, error) {
 	d := &Domain{
 		dnsDomain:       dnsDomain,
 		baseDN:          baseDN,
+		cfg:             cfg,
 		router:          dcrouter.GetDomainRouter(dnsDomain),
 		dcClients:       make(map[string]*ldapclient.ADClient),
 		lastUSN:         make(map[string]uint64),
@@ -205,6 +209,38 @@ func (d *Domain) startDiscovery() error {
 	}
 	d.setState(StateDiscovered)
 	return nil
+}
+
+// EnsureDNS ensures DNS resolver infrastructure is online for this domain.
+// It is safe to call repeatedly.
+func (d *Domain) EnsureDNS(ctx context.Context) error {
+	if d.DNSOnline() {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	d.dnsEnsureMu.Lock()
+	defer d.dnsEnsureMu.Unlock()
+
+	if d.DNSOnline() {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := d.startDNSInfrastructure(d.cfg); err != nil {
+		return err
+	}
+	if !d.DNSOnline() {
+		return fmt.Errorf("dns resolver service unavailable")
+	}
+	return d.WaitFor(ctx, TargetDNSOnline)
 }
 
 func (d *Domain) startDNSInfrastructure(cfg Config) error {

@@ -180,3 +180,30 @@ func TestDNSAndKRBOnlineHelpers(t *testing.T) {
 		t.Fatal("KRBOnline() should be true after KRBOnline")
 	}
 }
+
+func TestEnsureDNSFastPathWhenAlreadyOnline(t *testing.T) {
+	d := newTestDomain(t)
+	d.setState(StateDNSReady)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := d.EnsureDNS(ctx); err != nil {
+		t.Fatalf("EnsureDNS() fast-path error = %v", err)
+	}
+}
+
+func TestEnsureDNSRespectsCanceledContextWhenOffline(t *testing.T) {
+	d := newTestDomain(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := d.EnsureDNS(ctx)
+	if err == nil {
+		t.Fatal("EnsureDNS() expected context cancellation error, got nil")
+	}
+	if err != context.Canceled {
+		t.Fatalf("EnsureDNS() error = %v, want %v", err, context.Canceled)
+	}
+}
