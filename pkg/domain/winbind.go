@@ -560,7 +560,9 @@ func recordSIDString(rec ldapcache.ObjectRecord) string {
 	if strings.HasPrefix(strings.ToUpper(raw), "S-") {
 		return raw
 	}
-	return strings.TrimSpace(ldapattr.ExtractSID(raw))
+	// Cached records are JSON-encoded. Binary objectSid bytes can be mangled when
+	// persisted as strings, so only trust canonical textual SIDs from cache.
+	return ""
 }
 
 func (d *Domain) SIDToUID(sid string) (uint32, error) {

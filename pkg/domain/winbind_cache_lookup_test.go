@@ -218,6 +218,31 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 	}
 }
 
+func TestRecordSIDString_RejectsNonCanonicalSID(t *testing.T) {
+	rec := ldapcache.ObjectRecord{
+		Attributes: map[string][]string{
+			"objectsid": {"\x01\x05\x00\x00\x00\x00\x00\x05"},
+		},
+	}
+
+	if got := recordSIDString(rec); got != "" {
+		t.Fatalf("recordSIDString() = %q, want empty for non-canonical SID", got)
+	}
+}
+
+func TestRecordSIDString_AcceptsCanonicalSID(t *testing.T) {
+	want := "S-1-5-21-5-7-6-7507"
+	rec := ldapcache.ObjectRecord{
+		Attributes: map[string][]string{
+			"objectsid": {want},
+		},
+	}
+
+	if got := recordSIDString(rec); got != want {
+		t.Fatalf("recordSIDString() = %q, want %q", got, want)
+	}
+}
+
 func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
