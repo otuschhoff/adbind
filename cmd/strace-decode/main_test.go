@@ -397,3 +397,17 @@ func TestExtractLookupNameFromUserField_NullSeparatedDomainAndUser(t *testing.T)
 		t.Fatalf("extractLookupNameFromUserField() = %q, want %q", got, "user01")
 	}
 }
+
+func TestExtractLookupNameComponents_UsernameAfterZeroGap(t *testing.T) {
+	var req protocol.WinbinddRequest
+	copy(req.User[40:], []byte("LABD\x00"))
+	copy(req.Group[40:], []byte("user01\x00"))
+
+	domain, user := extractLookupNameComponents(&req)
+	if domain != "LABD" {
+		t.Fatalf("domain = %q, want %q", domain, "LABD")
+	}
+	if user != "user01" {
+		t.Fatalf("user = %q, want %q", user, "user01")
+	}
+}
