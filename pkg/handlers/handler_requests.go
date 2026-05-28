@@ -24,6 +24,10 @@ const (
 // HandleRequest processes a winbindd request and returns a response.
 // It routes the request to the appropriate handler based on the command code.
 func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	start := time.Now()
+	h.beginCallStats(req)
+	defer h.finishCallStats(req, req.Cmd, time.Since(start))
+
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
@@ -461,6 +465,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("Looking up user: %s", username)
 
 	userInfo, cacheDur, ldapDur, err = h.getUserByNameTimed(username)
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("User lookup failed for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
@@ -523,6 +528,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("Looking up user by UID: %d", uid)
 
 	userInfo, cacheDur, ldapDur, err = h.getUserByUIDTimed(uid)
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("User lookup by UID failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
@@ -586,6 +592,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("Looking up group: %s", groupname)
 
 	groupInfo, cacheDur, ldapDur, err = h.getGroupByNameTimed(groupname)
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("Group lookup failed for %s: %v", groupname, err)
 		return &protocol.WinbinddResponse{
@@ -658,6 +665,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("Looking up group by GID: %d", gid)
 
 	groupInfo, cacheDur, ldapDur, err = h.getGroupByGIDTimed(gid)
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("Group lookup by GID failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
@@ -682,6 +690,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 			groupInfo = fullGroup
 			cacheDur += extraCacheDur
 			ldapDur += extraLDAPDur
+			h.setCurrentCallDurations(req, cacheDur, ldapDur)
 		}
 	}
 
@@ -848,6 +857,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	logging.Infof("Getting groups for user: %s", username)
 
 	gids, cacheDur, ldapDur, err = h.getUserGroupsTimed(username)
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{

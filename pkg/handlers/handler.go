@@ -5,6 +5,7 @@ package handlers
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	gldap "github.com/go-ldap/ldap/v3"
@@ -13,6 +14,7 @@ import (
 	adldap "github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // Handler implements the RequestHandler interface and processes winbindd commands.
@@ -26,6 +28,13 @@ type Handler struct {
 	protocolVersion int
 	config          *config.Config
 	logCallDuration bool
+	logCallStats    bool
+
+	callStatsInterval time.Duration
+	callStatsMu       sync.Mutex
+	callStats         map[uint32]*callAggregate
+	callInFlight      map[*protocol.WinbinddRequest]callDurBreakdown
+	callStatsStop     chan struct{}
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {
