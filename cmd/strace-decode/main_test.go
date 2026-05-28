@@ -320,3 +320,36 @@ func loadExpectedGIDs(path string) ([]uint32, error) {
 	}
 	return gids, nil
 }
+
+func TestExtractTrailingNonZeroSuffix(t *testing.T) {
+	payload := make([]byte, 4000)
+	binary.LittleEndian.PutUint32(payload[:4], 14)
+	tail := []byte{0x50, 0x63, 0x51, 0x90, 0xef, 0x55, 0x00, 0x00}
+	copy(payload[3992:], tail)
+
+	offset, gotTail := extractTrailingNonZeroSuffix(payload, 4)
+	if offset != 3992 {
+		t.Fatalf("unexpected offset: got=%d want=3992", offset)
+	}
+	if !bytes.Equal(gotTail, tail) {
+		t.Fatalf("unexpected tail: got=%x want=%x", gotTail, tail)
+	}
+}
+
+func TestParseUint32ListLE(t *testing.T) {
+	data := []byte{
+		0x01, 0x00, 0x00, 0x00,
+		0xff, 0x00, 0x00, 0x00,
+		0x78, 0x56, 0x34, 0x12,
+	}
+	values := parseUint32ListLE(data)
+	want := []uint32{1, 255, 0x12345678}
+	if len(values) != len(want) {
+		t.Fatalf("unexpected value count: got=%d want=%d", len(values), len(want))
+	}
+	for i := range want {
+		if values[i] != want[i] {
+			t.Fatalf("unexpected value at index %d: got=%d want=%d", i, values[i], want[i])
+		}
+	}
+}

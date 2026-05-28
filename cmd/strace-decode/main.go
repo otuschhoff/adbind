@@ -1145,6 +1145,25 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		}
 	case protocol.WINBINDD_GETGROUPS:
 		if len(payload) >= 4 {
+			headerCount := int(binary.LittleEndian.Uint32(payload[:4]))
+			offset, tail := extractTrailingNonZeroSuffix(payload, 4)
+			if len(tail) > 0 {
+				attrs["data_tail_offset"] = fmt.Sprintf("%d", offset)
+				attrs["data_tail_len"] = fmt.Sprintf("%d", len(tail))
+				attrs["data_tail_hex"] = formatBytesPreview(tail, 0)
+				if len(tail)%4 == 0 {
+					tailU32 := parseUint32ListLE(tail)
+					attrs["data_tail_u32"] = formatUint32List(tailU32)
+					if headerCount > 0 && len(tailU32) == headerCount {
+						attrs["gids_from_data_tail"] = formatUint32List(tailU32)
+					}
+				}
+				if len(tail) == 8 {
+					attrs["data_tail_u64_le"] = fmt.Sprintf("0x%016x", binary.LittleEndian.Uint64(tail))
+				}
+			}
+		}
+		if len(payload) >= 4 {
 			attrs["gid_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
 		}
 		gids, err := parseGIDsFromExtra(extra)
@@ -2082,8 +2101,24 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			fmt.Printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
 		}
 	case protocol.WINBINDD_GETGROUPS:
+		headerCount := 0
 		if len(payload) >= 4 {
-			fmt.Printf("  info: gid_count_header=%d\n", binary.LittleEndian.Uint32(payload[:4]))
+			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
+			fmt.Printf("  info: gid_count_header=%d\n", headerCount)
+			offset, tail := extractTrailingNonZeroSuffix(payload, 4)
+			if len(tail) > 0 {
+				fmt.Printf("  info: data_tail_nonzero offset=%d len=%d hex=%s\n", offset, len(tail), formatBytesPreview(tail, 0))
+				if len(tail)%4 == 0 {
+					tailU32 := parseUint32ListLE(tail)
+					fmt.Printf("  info: data_tail_u32=%s\n", formatUint32List(tailU32))
+					if headerCount > 0 && len(tailU32) == headerCount {
+						fmt.Printf("  info: gids_from_data_tail=%s\n", formatUint32List(tailU32))
+					}
+				}
+				if len(tail) == 8 {
+					fmt.Printf("  info: data_tail_u64_le=0x%016x\n", binary.LittleEndian.Uint64(tail))
+				}
+			}
 		}
 		gids, err := parseGIDsFromExtra(extra)
 		if err != nil {
@@ -2180,6 +2215,53 @@ func parseGIDsFromExtra(extra []byte) ([]uint32, error) {
 		gids = append(gids, binary.LittleEndian.Uint32(extra[offset:offset+4]))
 	}
 	return gids, nil
+}
+
+func parseUint32ListLE(data []byte) []uint32 {
+	if len(data) < 4 {
+		return nil
+	}
+	count := len(data) / 4
+	values := make([]uint32, 0, count)
+	for offset := 0; offset+4 <= len(data); offset += 4 {
+		values = append(values, binary.LittleEndian.Uint32(data[offset:offset+4]))
+	}
+	return values
+}
+
+func extractTrailingNonZeroSuffix(payload []byte, startOffset int) (int, []byte) {
+	if len(payload) == 0 || startOffset >= len(payload) {
+		return 0, nil
+	}
+	if startOffset < 0 {
+		startOffset = 0
+	}
+
+	lastNonZero := -1
+	for i := len(payload) - 1; i >= startOffset; i-- {
+		if payload[i] != 0 {
+			lastNonZero = i
+			break
+		}
+	}
+	if lastNonZero < 0 {
+		return 0, nil
+	}
+
+	start := lastNonZero
+	for start >= startOffset && payload[start] != 0 {
+		start--
+	}
+	start++
+
+	rawLen := lastNonZero - start + 1
+	alignedLen := ((rawLen + 3) / 4) * 4
+	end := start + alignedLen
+	if end > len(payload) {
+		end = len(payload)
+	}
+
+	return start, payload[start:end]
 }
 
 func formatUint32List(values []uint32) string {
