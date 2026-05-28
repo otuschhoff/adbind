@@ -680,8 +680,11 @@ func (s *Server) handleConnection(conn net.Conn) {
 		resp, err := s.handler.HandleRequest(req)
 		if err != nil {
 			logging.Infof("Error handling request: %v", err)
-			resp = &protocol.WinbinddResponse{
-				Result: protocol.WINBINDD_ERROR,
+			if resp == nil {
+				resp = &protocol.WinbinddResponse{
+					Result:        protocol.WINBINDD_ERROR,
+					StructVersion: 2,
+				}
 			}
 		}
 

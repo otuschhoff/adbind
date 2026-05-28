@@ -14,6 +14,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+const (
+	// Compatibility aliases observed in some Samba traces.
+	compatWinbinddLookupSid  uint32 = 21
+	compatWinbinddLookupName uint32 = 22
+)
+
 // HandleRequest processes a winbindd request and returns a response.
 // It routes the request to the appropriate handler based on the command code.
 func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
@@ -86,7 +92,13 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	case protocol.WINBINDD_LOOKUPSID:
 		return h.handleLookupSid(req)
 
+	case compatWinbinddLookupSid:
+		return h.handleLookupSid(req)
+
 	case protocol.WINBINDD_LOOKUPNAME:
+		return h.handleLookupName(req)
+
+	case compatWinbinddLookupName:
 		return h.handleLookupName(req)
 
 	case protocol.WINBINDD_SID_TO_UID:
@@ -913,8 +925,11 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 
 // handleLookupName converts an account name to a Windows SID.
 func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// Name can be in Domain or User field depending on request type
-	name := protocol.ExtractString(req.User[:])
+	// For LOOKUPNAME, wbinfo typically places the target at User[40:] like GETPWNAM.
+	name := protocol.ExtractString(req.User[40:])
+	if name == "" {
+		name = protocol.ExtractString(req.User[:])
+	}
 	if name == "" {
 		name = protocol.ExtractString(req.Data[:])
 	}

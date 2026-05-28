@@ -9,6 +9,7 @@ import (
 
 	goLDAP "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -309,6 +310,85 @@ func TestHandleRequestCheckMachineAccountFailsWithoutBackends(t *testing.T) {
 	}
 	if resp.Result != protocol.WINBINDD_ERROR {
 		t.Fatalf("CHECK_MACHACC response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
+func TestHandleRequestLookupNameCompatParsesUser40(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "alice",
+		SID:           "S-1-5-21-749-139-949-1001",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=Alice,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/alice",
+		Shell:         "/bin/bash",
+		Gecos:         "Alice",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: 22}
+	copy(req.User[:], "wbinfo")
+	copy(req.User[40:], "TESTDOMAIN\\alice")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(LOOKUPNAME compat) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(LOOKUPNAME compat) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("LOOKUPNAME compat response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("LOOKUPNAME compat structVersion = %d, want 2", resp.StructVersion)
+	}
+
+	gotSID := protocol.ExtractString(resp.Data[0:256])
+	if gotSID != user.SID {
+		t.Fatalf("LOOKUPNAME compat SID = %q, want %q", gotSID, user.SID)
+	}
+	if gotType := binary.LittleEndian.Uint32(resp.Data[256:260]); gotType != 1 {
+		t.Fatalf("LOOKUPNAME compat account type = %d, want 1", gotType)
+	}
+}
+
+func TestHandleRequestLookupSidCompat(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "alice",
+		SID:           "S-1-5-21-749-139-949-1001",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=Alice,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/alice",
+		Shell:         "/bin/bash",
+		Gecos:         "Alice",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: 21}
+	copy(req.Data[:], user.SID)
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(LOOKUPSID compat) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(LOOKUPSID compat) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("LOOKUPSID compat response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("LOOKUPSID compat structVersion = %d, want 2", resp.StructVersion)
+	}
+
+	gotName := protocol.ExtractString(resp.Data[0:256])
+	if gotName != "TESTDOMAIN\\"+user.Username {
+		t.Fatalf("LOOKUPSID compat name = %q, want %q", gotName, "TESTDOMAIN\\"+user.Username)
+	}
+	if gotType := binary.LittleEndian.Uint32(resp.Data[256:260]); gotType != 1 {
+		t.Fatalf("LOOKUPSID compat account type = %d, want 1", gotType)
 	}
 }
 
