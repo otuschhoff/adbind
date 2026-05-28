@@ -102,3 +102,22 @@ func TestMockHandler_CustomFunction(t *testing.T) {
 		t.Errorf("HandleRequest() Result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
 	}
 }
+
+func TestCmdName_KnownCommands(t *testing.T) {
+	tests := []struct {
+		cmd  uint32
+		want string
+	}{
+		{cmd: protocol.WINBINDD_DOMAIN_INFO, want: "WINBINDD_DOMAIN_INFO"},
+		{cmd: protocol.WINBINDD_DSGETDCNAME, want: "WINBINDD_DSGETDCNAME"},
+		{cmd: protocol.WINBINDD_GETDCNAME, want: "WINBINDD_GETDCNAME"},
+		{cmd: 21, want: "WINBINDD_LOOKUPSID"},
+		{cmd: 22, want: "WINBINDD_LOOKUPNAME"},
+	}
+
+	for _, tt := range tests {
+		if got := cmdName(tt.cmd); got != tt.want {
+			t.Fatalf("cmdName(%d) = %q, want %q", tt.cmd, got, tt.want)
+		}
+	}
+}
