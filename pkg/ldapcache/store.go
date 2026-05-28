@@ -2,9 +2,11 @@ package ldapcache
 
 import (
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -14,6 +16,19 @@ var variantAttrs = map[string]struct{}{
 	"whenchanged": {},
 	"usnchanged":  {},
 	"usncreated":  {},
+}
+
+var debugEnabled atomic.Bool
+
+// SetDebug enables verbose LDAP cache logging for reads/writes/misses.
+func SetDebug(enabled bool) {
+	debugEnabled.Store(enabled)
+}
+
+func debugf(format string, args ...any) {
+	if debugEnabled.Load() {
+		logging.Debugf("[LDAPCACHE] "+format, args...)
+	}
 }
 
 type ObjectRecord struct {
@@ -37,14 +52,25 @@ func keyForDN(dn string) string {
 func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
 	store := persist.Global()
 	if store == nil {
+		debugf("read miss dn=%q reason=no-store", dn)
 		return ObjectRecord{}, false, nil
 	}
 	key := keyForDN(dn)
 	if key == "" {
+		debugf("read miss dn=%q reason=empty-dn", dn)
 		return ObjectRecord{}, false, nil
 	}
 	var record ObjectRecord
 	found, err := store.GetJSON(key, &record)
+	if err != nil {
+		debugf("read error dn=%q err=%v", dn, err)
+		return record, found, err
+	}
+	if !found {
+		debugf("read miss dn=%q", dn)
+		return record, found, err
+	}
+	debugf("read hit dn=%q attrs=%d seenByDC=%d", record.DN, len(record.Attributes), len(record.SeenByDC))
 	return record, found, err
 }
 
@@ -53,13 +79,16 @@ func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
 func IterateObjectRecords(onRecord func(record ObjectRecord) error) error {
 	store := persist.Global()
 	if store == nil {
+		debugf("iterate skipped reason=no-store")
 		return nil
 	}
+	debugf("iterate start prefix=%q", ldapObjectPrefix)
 	return store.IterateJSONPrefix(ldapObjectPrefix, func() any { return &ObjectRecord{} }, func(_ string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
 			return nil
 		}
+		debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
 		return onRecord(*rec)
 	})
 }
@@ -72,14 +101,17 @@ func SaveEntries(dc string, entries []*ldap.Entry) {
 
 func SaveEntry(dc string, entry *ldap.Entry) {
 	if entry == nil {
+		debugf("write skipped reason=nil-entry")
 		return
 	}
 	store := persist.Global()
 	if store == nil {
+		debugf("write skipped dn=%q reason=no-store", entry.DN)
 		return
 	}
 	dn := strings.TrimSpace(entry.DN)
 	if dn == "" {
+		debugf("write skipped reason=empty-dn")
 		return
 	}
 	dc = strings.ToLower(strings.TrimSpace(dc))
@@ -95,7 +127,10 @@ func SaveEntry(dc string, entry *ldap.Entry) {
 		PerDCVariant: map[string]map[string][]string{},
 		SeenByDC:     map[string]time.Time{},
 	}
-	_, _ = store.GetJSON(key, &record)
+	foundExisting, err := store.GetJSON(key, &record)
+	if err != nil {
+		debugf("write pre-read error dn=%q err=%v", dn, err)
+	}
 
 	if record.Attributes == nil {
 		record.Attributes = map[string][]string{}
@@ -131,5 +166,9 @@ func SaveEntry(dc string, entry *ldap.Entry) {
 		record.Attributes[name] = values
 	}
 
-	_ = store.SetJSON(key, &record)
+	if err := store.SetJSON(key, &record); err != nil {
+		debugf("write error dn=%q dc=%q err=%v", dn, dc, err)
+		return
+	}
+	debugf("write dn=%q dc=%q attrs=%d variantAttrs=%d existing=%t", dn, dc, len(record.Attributes), len(record.PerDCVariant[dc]), foundExisting)
 }
