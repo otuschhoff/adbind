@@ -61,3 +61,4 @@ test-config.yaml
 pass
 
 *.pprof
+log/*
