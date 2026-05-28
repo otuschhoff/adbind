@@ -149,7 +149,7 @@ func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
 
-	d.idx.setGroupSummaryByGID(3001, "devs", 6, "CN=devs,DC=testdomain,DC=local")
+	d.idx.setGroupSummaryByGID(3001, "devs", []string{"a", "b", "c", "d", "e", "f"}, "CN=devs,DC=testdomain,DC=local")
 
 	group, err := d.GetGroupByGID(3001)
 	if err != nil {
@@ -176,7 +176,7 @@ func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
 
-	d.idx.setGroupSummaryByGID(3001, "devs", 6, "CN=devs,DC=testdomain,DC=local")
+	d.idx.setGroupSummaryByGID(3001, "devs", []string{"a", "b", "c", "d", "e", "f"}, "CN=devs,DC=testdomain,DC=local")
 
 	group, dur, err := d.GetGroupByGIDTimed(3001)
 	if err != nil {

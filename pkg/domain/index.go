@@ -12,6 +12,7 @@ import (
 const (
 	idxUserSAMPrefix     = "domain:idx:user:sam:v1:"
 	idxGroupSAMPrefix    = "domain:idx:group:sam:v1:"
+	idxGroupSAMGIDPrefix = "domain:idx:group:samgid:v1:"
 	idxUserUIDPrefix     = "domain:idx:user:uid:v1:"
 	idxGroupGIDPrefix    = "domain:idx:group:gid:v1:"
 	idxGroupGIDHotPrefix = "domain:idx:group:gid:hot:v1:"
@@ -28,6 +29,7 @@ type index struct {
 	mu          sync.RWMutex
 	userSAM     map[string]string          // sam(lower) -> dn
 	groupSAM    map[string]string          // sam(lower) -> dn
+	groupSAMGID map[string]uint32          // sam(lower) -> gid
 	userUID     map[uint32]string          // uid -> dn
 	groupGID    map[uint32]string          // gid -> dn
 	groupGIDHot map[uint32]groupGIDSummary // gid -> hot summary
@@ -39,6 +41,7 @@ type index struct {
 
 type groupGIDSummary struct {
 	SAM         string
+	Members     []string
 	MemberCount int
 	DN          string
 }
@@ -56,9 +59,10 @@ type uint32ListValue struct {
 }
 
 type groupGIDSummaryValue struct {
-	SAM         string `json:"sam"`
-	MemberCount uint32 `json:"member_count"`
-	DN          string `json:"dn,omitempty"`
+	SAM         string   `json:"sam"`
+	Members     []string `json:"members,omitempty"`
+	MemberCount uint32   `json:"member_count"`
+	DN          string   `json:"dn,omitempty"`
 }
 
 func newIndex(dnsDomain string, store *persist.Store) *index {
@@ -67,6 +71,7 @@ func newIndex(dnsDomain string, store *persist.Store) *index {
 		store:       store,
 		userSAM:     make(map[string]string),
 		groupSAM:    make(map[string]string),
+		groupSAMGID: make(map[string]uint32),
 		userUID:     make(map[uint32]string),
 		groupGID:    make(map[uint32]string),
 		groupGIDHot: make(map[uint32]groupGIDSummary),
@@ -160,6 +165,34 @@ func (i *index) GetGroupDNBySAM(sam string) string {
 	return dn
 }
 
+func (i *index) GetGroupGIDBySAM(sam string) uint32 {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	if sam == "" {
+		return 0
+	}
+	i.mu.RLock()
+	if gid := i.groupSAMGID[sam]; gid != 0 {
+		i.mu.RUnlock()
+		return gid
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return 0
+	}
+
+	var v numericIndexValue
+	found, _ := i.store.GetJSON(i.key(idxGroupSAMGIDPrefix, sam), &v)
+	if !found || v.Value == 0 {
+		return 0
+	}
+
+	i.mu.Lock()
+	i.groupSAMGID[sam] = v.Value
+	i.mu.Unlock()
+	return v.Value
+}
+
 func (i *index) GetUserDNByUID(uid uint32) string {
 	if uid == 0 {
 		return ""
@@ -226,7 +259,7 @@ func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 	i.mu.RLock()
 	if s, ok := i.groupGIDHot[gid]; ok {
 		i.mu.RUnlock()
-		return s, true
+		return cloneGroupGIDSummary(s), true
 	}
 	i.mu.RUnlock()
 
@@ -245,11 +278,14 @@ func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 		return groupGIDSummary{}, false
 	}
 
-	s := groupGIDSummary{SAM: sam, MemberCount: int(v.MemberCount), DN: strings.TrimSpace(v.DN)}
+	s := groupGIDSummary{SAM: sam, Members: i.normalizeMembersForSummary(v.Members), MemberCount: int(v.MemberCount), DN: strings.TrimSpace(v.DN)}
+	if len(s.Members) > 0 {
+		s.MemberCount = len(s.Members)
+	}
 	i.mu.Lock()
 	i.groupGIDHot[gid] = s
 	i.mu.Unlock()
-	return s, true
+	return cloneGroupGIDSummary(s), true
 }
 
 func (i *index) GetSAMByDN(dn string) string {
@@ -397,6 +433,22 @@ func (i *index) set(prefix string, sam string, dn string) {
 	_ = i.store.SetJSON(i.key(prefix, sam), indexValue{DN: dn})
 }
 
+func (i *index) setGroupSAMGID(sam string, gid uint32) {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	if sam == "" || gid == 0 {
+		return
+	}
+
+	i.mu.Lock()
+	i.groupSAMGID[sam] = gid
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.key(idxGroupSAMGIDPrefix, sam), numericIndexValue{Value: gid})
+}
+
 func (i *index) setUserUID(uid uint32, dn string) {
 	dn = strings.TrimSpace(dn)
 	if uid == 0 || dn == "" {
@@ -427,14 +479,16 @@ func (i *index) setGroupGID(gid uint32, dn string) {
 	_ = i.store.SetJSON(i.numericKey(idxGroupGIDPrefix, gid), indexValue{DN: dn})
 }
 
-func (i *index) setGroupSummaryByGID(gid uint32, sam string, memberCount int, dn string) {
+func (i *index) setGroupSummaryByGID(gid uint32, sam string, members []string, dn string) {
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	dn = strings.TrimSpace(dn)
-	if gid == 0 || sam == "" || memberCount < 0 {
+	if gid == 0 || sam == "" {
 		return
 	}
+	memberSAMs := i.normalizeMembersForSummary(members)
+	memberCount := len(memberSAMs)
 
-	s := groupGIDSummary{SAM: sam, MemberCount: memberCount, DN: dn}
+	s := groupGIDSummary{SAM: sam, Members: memberSAMs, MemberCount: memberCount, DN: dn}
 	i.mu.Lock()
 	i.groupGIDHot[gid] = s
 	i.mu.Unlock()
@@ -444,6 +498,7 @@ func (i *index) setGroupSummaryByGID(gid uint32, sam string, memberCount int, dn
 	}
 	_ = i.store.SetJSON(i.numericKey(idxGroupGIDHotPrefix, gid), groupGIDSummaryValue{
 		SAM:         sam,
+		Members:     append([]string(nil), memberSAMs...),
 		MemberCount: uint32(memberCount),
 		DN:          dn,
 	})
@@ -544,10 +599,80 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 	if isGroup {
 		i.set(idxGroupSAMPrefix, sam, rec.DN)
 		if gid := parseUint32Value(firstNonEmpty(attrs["gidnumber"])); gid != 0 {
+			i.setGroupSAMGID(sam, gid)
 			i.setGroupGID(gid, rec.DN)
-			i.setGroupSummaryByGID(gid, sam, len(attrs["member"]), rec.DN)
+			i.setGroupSummaryByGID(gid, sam, attrs["member"], rec.DN)
 		}
 	}
+}
+
+func (i *index) normalizeMembersForSummary(members []string) []string {
+	if len(members) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(members))
+	for _, raw := range members {
+		member := strings.TrimSpace(raw)
+		if member == "" {
+			continue
+		}
+		out = append(out, i.resolveMemberSAMLower(member))
+	}
+	return out
+}
+
+func (i *index) resolveMemberSAMLower(member string) string {
+	member = strings.TrimSpace(member)
+	if member == "" {
+		return ""
+	}
+
+	if !looksLikeLDAPDN(member) {
+		return strings.ToLower(member)
+	}
+
+	if sam := i.GetSAMByDN(member); sam != "" {
+		return strings.ToLower(sam)
+	}
+
+	if rec, found, err := ldapcache.LoadObjectRecordByDN(member); err == nil && found {
+		if vals := rec.Attributes["samaccountname"]; len(vals) > 0 {
+			sam := strings.ToLower(strings.TrimSpace(vals[0]))
+			if sam != "" {
+				i.setDNSAM(member, sam)
+				return sam
+			}
+		}
+	}
+
+	fallback := member
+	upper := strings.ToUpper(fallback)
+	if strings.HasPrefix(upper, "CN=") {
+		fallback = fallback[3:]
+		if idx := strings.Index(fallback, ","); idx != -1 {
+			fallback = fallback[:idx]
+		}
+	}
+	if idx := strings.Index(fallback, ":"); idx != -1 {
+		fallback = fallback[idx+1:]
+	}
+	fallback = strings.TrimSpace(fallback)
+	if fallback == "" {
+		fallback = member
+	}
+	return strings.ToLower(fallback)
+}
+
+func cloneGroupGIDSummary(in groupGIDSummary) groupGIDSummary {
+	out := in
+	if len(in.Members) > 0 {
+		out.Members = append([]string(nil), in.Members...)
+	}
+	return out
+}
+
+func looksLikeLDAPDN(value string) bool {
+	return strings.Contains(value, "=") && strings.Contains(value, ",")
 }
 
 func parseUint32Value(raw string) uint32 {

@@ -47,11 +47,22 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 		return nil, fmt.Errorf("group name is required")
 	}
 
+	if gid := d.idx.GetGroupGIDBySAM(name); gid != 0 {
+		if summary, ok := d.idx.GetGroupSummaryByGID(gid); ok {
+			if summary.DN != "" {
+				d.watchDN(summary.DN)
+			}
+			return &ldapattr.GroupInfo{Name: summary.SAM, GID: gid, Members: summary.Members, DN: summary.DN}, nil
+		}
+	}
+
 	if dn := d.idx.GetGroupDNBySAM(name); dn != "" {
 		d.watchDN(dn)
 		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 		if err == nil && found {
 			if grp := recordToGroup(rec); grp != nil && grp.Name != "" {
+				d.idx.setGroupSAMGID(grp.Name, grp.GID)
+				d.idx.setGroupSummaryByGID(grp.GID, grp.Name, grp.Members, rec.DN)
 				return grp, nil
 			}
 		}
@@ -68,6 +79,8 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 	}
 	if grp != nil && grp.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
+		d.idx.setGroupSAMGID(grp.Name, grp.GID)
+		d.idx.setGroupSummaryByGID(grp.GID, grp.Name, grp.Members, grp.DN)
 		d.watchDN(grp.DN)
 	}
 	return grp, nil
