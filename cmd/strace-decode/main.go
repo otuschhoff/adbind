@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -108,6 +109,7 @@ func main() {
 	rootCmd.PersistentFlags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
 	rootCmd.PersistentFlags().BoolVar(&noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
 	rootCmd.PersistentFlags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
+	rootCmd.PersistentFlags().BoolVar(&dumpPacketHex, "dump-packet", false, "Print full packet hexdumps in decode output")
 	compareCmd.Flags().StringVar(&refFilePath, "ref-file", "", "Path to the reference strace recording file")
 
 	rootCmd.AddCommand(showCmd, compareCmd, liveTestCmd)
@@ -273,6 +275,8 @@ const (
 	compatWinbinddLookupSid  uint32 = 21
 	compatWinbinddLookupName uint32 = 22
 )
+
+var dumpPacketHex bool
 
 func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	refArgs, refPackets, err := parseStrace(refPath)
@@ -1069,7 +1073,13 @@ func extractRequestAttributes(data []byte) map[string]string {
 			attrs["target_name"] = formatString(name)
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
-		name := extractRequestTargetName(req)
+		domain, name := extractLookupNameComponents(req)
+		if domain != "" {
+			attrs["lookup_domain"] = formatString(domain)
+		}
+		if name == "" {
+			name = extractRequestTargetName(req)
+		}
 		if name == "" {
 			name = protocol.ExtractString(req.Data[:])
 		}
@@ -1927,7 +1937,20 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(user))
 		printFieldStyled(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, yellowValue, yellow)
 	}
-	if lookup := extractLookupNameFromUserField(req); lookup != "" {
+	if req.Cmd == protocol.WINBINDD_LOOKUPNAME || req.Cmd == compatWinbinddLookupName {
+		domain, name := extractLookupNameComponents(req)
+		baseOffset := 24 + protocol.FSTRING_LEN + 40
+		if domain != "" {
+			printSubField(baseOffset, "User[40:] domain", "string", len(domain)+1, formatString(domain))
+		}
+		if name != "" {
+			nameOffset := baseOffset
+			if domain != "" {
+				nameOffset += len(domain) + 1
+			}
+			printSubField(nameOffset, "User[...] name", "string", len(name)+1, formatString(name))
+		}
+	} else if lookup := extractLookupNameFromUserField(req); lookup != "" {
 		printSubField(24+protocol.FSTRING_LEN+40, "User[40:]", "string", len(lookup)+1, formatString(lookup))
 	}
 	if group == "" {
@@ -1958,7 +1981,11 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 
 	extraOffset := dataOffset + 1024
 	if req.ExtraLen > 0 {
-		printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 0))
+		printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 64))
+	}
+
+	if dumpPacketHex {
+		printPacketHexDump("request", data)
 	}
 
 	printRequestDerived(req)
@@ -1985,7 +2012,10 @@ func printRequestDerived(req *protocol.WinbinddRequest) {
 			fmt.Printf("  derived: target_domain=%s\n", formatString(domain))
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
-		name := extractRequestTargetName(req)
+		_, name := extractLookupNameComponents(req)
+		if name == "" {
+			name = extractRequestTargetName(req)
+		}
 		if name == "" {
 			name = protocol.ExtractString(req.Data[:])
 		}
@@ -2001,11 +2031,36 @@ func printRequestDerived(req *protocol.WinbinddRequest) {
 }
 
 func extractLookupNameFromUserField(req *protocol.WinbinddRequest) string {
-	lookup := protocol.ExtractString(req.User[40:])
+	_, lookup := extractLookupNameComponents(req)
 	if lookup == "" || lookup == "wbinfo" {
 		return ""
 	}
 	return lookup
+}
+
+func extractLookupNameComponents(req *protocol.WinbinddRequest) (string, string) {
+	buf := req.User[40:]
+	first := protocol.ExtractString(buf)
+	if first == "" || first == "wbinfo" {
+		return "", ""
+	}
+
+	next := len(first) + 1
+	if next < len(buf) {
+		second := protocol.ExtractString(buf[next:])
+		if second != "" && second != "wbinfo" {
+			return first, second
+		}
+	}
+
+	if idx := strings.LastIndex(first, "\\"); idx >= 0 {
+		if idx+1 < len(first) {
+			return first[:idx], first[idx+1:]
+		}
+		return first[:idx], ""
+	}
+
+	return "", first
 }
 
 func extractRequestTargetName(req *protocol.WinbinddRequest) string {
@@ -2070,7 +2125,7 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 		printField(8, "TrustdomCnt", "uint32", 4, fmt.Sprintf("%d", trustdomCnt))
 		// Print remaining Data bytes
 		remainingData := payload[4:]
-		dataValue := formatBytesPreview(remainingData, 0)
+		dataValue := formatBytesPreview(remainingData, 64)
 		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
 			if allZeros {
 				printFieldGrey(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
@@ -2082,7 +2137,7 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 		}
 	} else {
 		// Standard Data field for other commands
-		dataValue := formatBytesPreview(payload, 0)
+		dataValue := formatBytesPreview(payload, 64)
 		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
 			if allZeros {
 				printFieldGrey(8, "Data", "byte[4000]", len(payload), styledValue)
@@ -2095,7 +2150,11 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 	}
 
 	if len(extra) > 0 {
-		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 0))
+		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
+	}
+
+	if dumpPacketHex {
+		printPacketHexDump("response", data)
 	}
 
 	printResponseSubstructure(lastCmd, payload, extra)
@@ -2650,6 +2709,14 @@ func formatBytesPreview(data []byte, limit int) string {
 		data = data[:limit]
 	}
 	return fmt.Sprintf("%x", data)
+}
+
+func printPacketHexDump(label string, data []byte) {
+	if len(data) == 0 {
+		fmt.Printf("  hexdump (%s): <empty>\n", label)
+		return
+	}
+	fmt.Printf("  hexdump (%s):\n%s", label, hex.Dump(data))
 }
 
 func printField(offset int, name string, typ string, length int, value string) {
