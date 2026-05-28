@@ -295,6 +295,12 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 	userSAM := strings.TrimSpace(username)
 	if userSAM != "" {
+		if gids := d.idx.GetUserGroupsBySAM(userSAM); gids != nil {
+			return gids, nil
+		}
+	}
+
+	if userSAM != "" {
 		var memberOf []string
 		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 			if len(memberOf) > 0 {
@@ -366,6 +372,7 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 			}
 
 			if !missingGroup {
+				d.idx.setUserGroupsBySAM(userSAM, gids)
 				return gids, nil
 			}
 		}
@@ -375,7 +382,11 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.GetUserGroups(username)
+	gids, err := client.GetUserGroups(username)
+	if err == nil && userSAM != "" {
+		d.idx.setUserGroupsBySAM(userSAM, gids)
+	}
+	return gids, err
 }
 
 func isSecurityEnabledGroupType(groupTypeRaw string) bool {

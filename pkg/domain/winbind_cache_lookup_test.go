@@ -218,6 +218,57 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 	}
 }
 
+func TestGetUserGroupsIndexCacheNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	d.idx.setUserGroupsBySAM("alice", []uint32{3001, 3002})
+
+	gids, err := d.GetUserGroups("alice")
+	if err != nil {
+		t.Fatalf("GetUserGroups returned error: %v", err)
+	}
+	if len(gids) != 2 || gids[0] != 3001 || gids[1] != 3002 {
+		t.Fatalf("GetUserGroups gids = %v, want [3001 3002]", gids)
+	}
+}
+
+func TestGetUserGroupsTimedIndexCacheNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	d.idx.setUserGroupsBySAM("alice", []uint32{3001, 3002})
+
+	gids, dur, err := d.GetUserGroupsTimed("alice")
+	if err != nil {
+		t.Fatalf("GetUserGroupsTimed returned error: %v", err)
+	}
+	if len(gids) != 2 || gids[0] != 3001 || gids[1] != 3002 {
+		t.Fatalf("GetUserGroupsTimed gids = %v, want [3001 3002]", gids)
+	}
+	if dur.LDAP != 0 {
+		t.Fatalf("GetUserGroupsTimed LDAP duration = %v, want 0", dur.LDAP)
+	}
+}
+
 func TestRecordSIDString_RejectsNonCanonicalSID(t *testing.T) {
 	rec := ldapcache.ObjectRecord{
 		Attributes: map[string][]string{

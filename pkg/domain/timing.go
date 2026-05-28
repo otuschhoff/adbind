@@ -228,6 +228,13 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 	cacheStart := time.Now()
 	userSAM := strings.TrimSpace(username)
 	if userSAM != "" {
+		if gids := d.idx.GetUserGroupsBySAM(userSAM); gids != nil {
+			dur.Cache += time.Since(cacheStart)
+			return gids, dur, nil
+		}
+	}
+
+	if userSAM != "" {
 		var memberOf []string
 		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 			if len(memberOf) > 0 {
@@ -298,6 +305,7 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 			}
 
 			if !missingGroup {
+				d.idx.setUserGroupsBySAM(userSAM, gids)
 				dur.Cache += time.Since(cacheStart)
 				return gids, dur, nil
 			}
@@ -313,5 +321,8 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 	ldapStart := time.Now()
 	gids, err := client.GetUserGroups(username)
 	dur.LDAP += time.Since(ldapStart)
+	if err == nil && userSAM != "" {
+		d.idx.setUserGroupsBySAM(userSAM, gids)
+	}
 	return gids, dur, err
 }

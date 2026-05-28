@@ -17,6 +17,7 @@ const (
 	idxDNSAMPrefix    = "domain:idx:dn:sam:v1:"
 	idxDNUIDPrefix    = "domain:idx:dn:uid:v1:"
 	idxDNGIDPrefix    = "domain:idx:dn:gid:v1:"
+	idxUserGroupsPrefix = "domain:idx:user:groups:v1:"
 )
 
 type index struct {
@@ -31,6 +32,7 @@ type index struct {
 	dnSAM    map[string]string // dn(lower) -> sam(lower)
 	dnUID    map[string]uint32 // dn(lower) -> uid
 	dnGID    map[string]uint32 // dn(lower) -> gid
+	userGroups map[string][]uint32 // sam(lower) -> gids
 }
 
 type indexValue struct {
@@ -39,6 +41,10 @@ type indexValue struct {
 
 type numericIndexValue struct {
 	Value uint32 `json:"value"`
+}
+
+type uint32ListValue struct {
+	Values []uint32 `json:"values"`
 }
 
 func newIndex(dnsDomain string, store *persist.Store) *index {
@@ -52,6 +58,7 @@ func newIndex(dnsDomain string, store *persist.Store) *index {
 		dnSAM:     make(map[string]string),
 		dnUID:     make(map[string]uint32),
 		dnGID:     make(map[string]uint32),
+		userGroups: make(map[string][]uint32),
 	}
 }
 
@@ -288,6 +295,37 @@ func (i *index) GetGIDByDN(dn string) uint32 {
 	return v.Value
 }
 
+func (i *index) GetUserGroupsBySAM(sam string) []uint32 {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	if sam == "" {
+		return nil
+	}
+
+	i.mu.RLock()
+	if gids, ok := i.userGroups[sam]; ok {
+		out := append([]uint32(nil), gids...)
+		i.mu.RUnlock()
+		return out
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return nil
+	}
+
+	var v uint32ListValue
+	found, _ := i.store.GetJSON(i.key(idxUserGroupsPrefix, sam), &v)
+	if !found {
+		return nil
+	}
+
+	out := append([]uint32(nil), v.Values...)
+	i.mu.Lock()
+	i.userGroups[sam] = append([]uint32(nil), out...)
+	i.mu.Unlock()
+	return out
+}
+
 func (i *index) set(prefix string, sam string, dn string) {
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	dn = strings.TrimSpace(dn)
@@ -387,6 +425,23 @@ func (i *index) setDNGID(dn string, gid uint32) {
 		return
 	}
 	_ = i.store.SetJSON(i.dnKey(idxDNGIDPrefix, dn), numericIndexValue{Value: gid})
+}
+
+func (i *index) setUserGroupsBySAM(sam string, gids []uint32) {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	if sam == "" {
+		return
+	}
+
+	cloned := append([]uint32(nil), gids...)
+	i.mu.Lock()
+	i.userGroups[sam] = cloned
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.key(idxUserGroupsPrefix, sam), uint32ListValue{Values: cloned})
 }
 
 func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
