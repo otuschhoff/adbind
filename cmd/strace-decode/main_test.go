@@ -2,7 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 func TestParsePacketFilter(t *testing.T) {
@@ -231,4 +239,84 @@ func TestDecodeStraceStringEscapes(t *testing.T) {
 	if !bytes.Equal(data, want) {
 		t.Fatalf("unexpected decode bytes: %v", data)
 	}
+}
+
+func TestParseGIDsFromGetGroupsResponseMatchesWbinfoOut(t *testing.T) {
+	stracePath := filepath.Join("..", "..", "test", "strace", "wbinfo-r", "winbind-reference.strace")
+	wbinfoOutPath := filepath.Join("..", "..", "test", "strace", "wbinfo-r", "wbinfo.out")
+
+	_, packets, err := parseStrace(stracePath)
+	if err != nil {
+		t.Fatalf("parseStrace failed: %v", err)
+	}
+
+	comparable := collectComparablePackets(packets, nil, nil, true, false)
+	if len(comparable) == 0 {
+		t.Fatalf("no comparable packets found in %s", stracePath)
+	}
+
+	respData, found := findGetGroupsResponse(comparable)
+	if !found {
+		t.Fatalf("GETGROUPS response packet not found in %s", stracePath)
+	}
+
+	payload, extra := splitResponsePayload(respData)
+	if len(payload) < 4 {
+		t.Fatalf("GETGROUPS payload too short: %d", len(payload))
+	}
+
+	expected, err := loadExpectedGIDs(wbinfoOutPath)
+	if err != nil {
+		t.Fatalf("failed to read expected gids: %v", err)
+	}
+
+	actual, err := parseGIDsFromExtra(extra)
+	if err != nil {
+		t.Fatalf("parseGIDsFromExtra failed: %v", err)
+	}
+
+	countHeader := int(binary.LittleEndian.Uint32(payload[:4]))
+	if countHeader != len(actual) {
+		t.Fatalf("gid count mismatch header=%d parsed=%d", countHeader, len(actual))
+	}
+
+	if len(expected) != len(actual) {
+		t.Fatalf("gid count mismatch expected=%d actual=%d\nexpected=%v\nactual=%v", len(expected), len(actual), expected, actual)
+	}
+
+	for i := range expected {
+		if expected[i] != actual[i] {
+			t.Fatalf("gid mismatch at index %d expected=%d actual=%d\nexpected=%v\nactual=%v", i, expected[i], actual[i], expected, actual)
+		}
+	}
+}
+
+func findGetGroupsResponse(packets []comparePacket) ([]byte, bool) {
+	for i := 0; i+1 < len(packets); i++ {
+		if packets[i].op == "write" && packets[i].cmd == protocol.WINBINDD_GETGROUPS && packets[i+1].op == "read" {
+			return packets[i+1].data, true
+		}
+	}
+	return nil, false
+}
+
+func loadExpectedGIDs(path string) ([]uint32, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	gids := make([]uint32, 0, len(lines))
+	for idx, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		value, err := strconv.ParseUint(line, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("%s:%d: parse gid %q: %w", path, idx+1, line, err)
+		}
+		gids = append(gids, uint32(value))
+	}
+	return gids, nil
 }
