@@ -268,6 +268,12 @@ type comparePacket struct {
 	packetNum int
 }
 
+const (
+	// Some Samba builds emit LOOKUP commands with raw IDs 21/22.
+	compatWinbinddLookupSid  uint32 = 21
+	compatWinbinddLookupName uint32 = 22
+)
+
 func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	refArgs, refPackets, err := parseStrace(refPath)
 	if err != nil {
@@ -1062,6 +1068,19 @@ func extractRequestAttributes(data []byte) map[string]string {
 		if name != "" {
 			attrs["target_name"] = formatString(name)
 		}
+	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+		name := extractRequestTargetName(req)
+		if name == "" {
+			name = protocol.ExtractString(req.Data[:])
+		}
+		if name != "" {
+			attrs["lookup_name"] = formatString(name)
+		}
+	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+		sid := protocol.ExtractString(req.Data[:])
+		if sid != "" {
+			attrs["lookup_sid"] = formatString(sid)
+		}
 	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
 		uid := binary.LittleEndian.Uint32(req.User[40:44])
 		if uid == 0 {
@@ -1197,6 +1216,20 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 			if len(summaries) > 0 {
 				attrs["trustdom_sample"] = formatListSample(summaries, 5)
 			}
+		}
+	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+		if sid := protocol.ExtractString(payload[:]); sid != "" {
+			attrs["sid"] = formatString(sid)
+		}
+		if len(payload) > 256 {
+			attrs["account_type"] = fmt.Sprintf("%d", payload[256])
+		}
+	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+		if name := protocol.ExtractString(payload[:]); name != "" {
+			attrs["name"] = formatString(name)
+		}
+		if len(payload) > 256 {
+			attrs["account_type"] = fmt.Sprintf("%d", payload[256])
 		}
 	}
 
@@ -1951,6 +1984,19 @@ func printRequestDerived(req *protocol.WinbinddRequest) {
 		if domain != "" {
 			fmt.Printf("  derived: target_domain=%s\n", formatString(domain))
 		}
+	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+		name := extractRequestTargetName(req)
+		if name == "" {
+			name = protocol.ExtractString(req.Data[:])
+		}
+		if name != "" {
+			fmt.Printf("  derived: lookup_name=%s\n", formatString(name))
+		}
+	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+		sid := protocol.ExtractString(req.Data[:])
+		if sid != "" {
+			fmt.Printf("  derived: lookup_sid=%s\n", formatString(sid))
+		}
 	}
 }
 
@@ -2146,6 +2192,20 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 					formatString(entry.Status),
 				)
 			}
+		}
+	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+		if sid := protocol.ExtractString(payload[:]); sid != "" {
+			fmt.Printf("  info: sid=%s\n", formatString(sid))
+		}
+		if len(payload) > 256 {
+			fmt.Printf("  info: account_type=%d\n", payload[256])
+		}
+	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
+		if name := protocol.ExtractString(payload[:]); name != "" {
+			fmt.Printf("  info: name=%s\n", formatString(name))
+		}
+		if len(payload) > 256 {
+			fmt.Printf("  info: account_type=%d\n", payload[256])
 		}
 	}
 }
@@ -2722,6 +2782,10 @@ func commandName(cmd uint32) string {
 	case protocol.WINBINDD_LOOKUPSID:
 		return "WINBINDD_LOOKUPSID"
 	case protocol.WINBINDD_LOOKUPNAME:
+		return "WINBINDD_LOOKUPNAME"
+	case compatWinbinddLookupSid:
+		return "WINBINDD_LOOKUPSID"
+	case compatWinbinddLookupName:
 		return "WINBINDD_LOOKUPNAME"
 	case protocol.WINBINDD_SID_TO_UID:
 		return "WINBINDD_SID_TO_UID"
