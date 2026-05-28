@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
@@ -38,6 +39,7 @@ func main() {
 		debugDNSLookups   bool
 		debugDNSMgr       bool
 		debugDCRouter     bool
+		debugLDAPCache    bool
 		debugKrb5Cache    bool
 		anonymousRootBind bool
 		gssapiSPN         string
@@ -55,11 +57,12 @@ func main() {
 		Version:       version,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Initialize logger with debug flag
-			debugEnabled := debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
+			debugEnabled := debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
 			if err := logging.Init(debugEnabled); err != nil {
 				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
 			}
 			logger := logging.Default()
+			ldapcache.SetDebug(debugLDAPCache)
 
 			if pprofEnabled {
 				addr := pprofAddr
@@ -187,6 +190,9 @@ func main() {
 			if debugKrb5Cache {
 				logger.Info("Kerberos cache debugging enabled")
 			}
+			if debugLDAPCache {
+				logger.Info("LDAP cache debugging enabled")
+			}
 
 			if cfg.Kerberos != nil {
 				if gssapiSPN != "" {
@@ -266,6 +272,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")
 	rootCmd.Flags().BoolVar(&debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")
 	rootCmd.Flags().BoolVar(&debugLDAP, "debug-ldap", false, "Enable LDAP request/response packet logging")
+	rootCmd.Flags().BoolVar(&debugLDAPCache, "debug-ldap-cache", false, "Enable LDAP cache read/write/miss logging")
 	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
 	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
