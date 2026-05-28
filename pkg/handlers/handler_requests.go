@@ -925,8 +925,11 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 
 // handleLookupName converts an account name to a Windows SID.
 func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	// For LOOKUPNAME, wbinfo typically places the target at User[40:] like GETPWNAM.
-	name := protocol.ExtractString(req.User[40:])
+	// For LOOKUPNAME, some wbinfo packets place domain in User[40:] and username in Group[40:].
+	name := protocol.ExtractString(req.Group[40:])
+	if name == "" {
+		name = protocol.ExtractString(req.User[40:])
+	}
 	if name == "" {
 		name = protocol.ExtractString(req.User[:])
 	}
