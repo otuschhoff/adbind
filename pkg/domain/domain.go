@@ -177,6 +177,7 @@ func (d *Domain) startManagedScanners(cfg Config) {
 
 func (d *Domain) startDCRouter(cfg Config) error {
 	_ = cfg
+	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 	d.setState(StateDCRouterReady)
 	return nil
 }

@@ -13,12 +13,18 @@ type DCRouterDNSProvider interface {
 	DNSServers(domain string) []string
 }
 
+// TopologyDNSProvider exposes domain->DNS server snapshots to dns lookup planning.
+type TopologyDNSProvider interface {
+	Domains() []string
+	DNSServers(domain string) []string
+}
+
 var (
 	dnsServerMu         sync.RWMutex
 	defaultDNSServers   []string
 	primaryDNSDomain    string
 	defaultLookupDomain string
-	dcrouterProvider    DCRouterDNSProvider
+	topologyProvider    TopologyDNSProvider
 )
 
 func init() {
@@ -63,16 +69,30 @@ func DefaultDNSServers() []string {
 	return servers
 }
 
-func SetDCRouterDNSProvider(provider DCRouterDNSProvider) {
+func SetTopologyDNSProvider(provider TopologyDNSProvider) {
 	dnsServerMu.Lock()
-	dcrouterProvider = provider
+	topologyProvider = provider
 	dnsServerMu.Unlock()
 }
 
-func getDCRouterDNSProvider() DCRouterDNSProvider {
+func getTopologyDNSProvider() TopologyDNSProvider {
 	dnsServerMu.RLock()
-	provider := dcrouterProvider
+	provider := topologyProvider
 	dnsServerMu.RUnlock()
+	return provider
+}
+
+// SetDCRouterDNSProvider is a compatibility alias for SetTopologyDNSProvider.
+func SetDCRouterDNSProvider(provider DCRouterDNSProvider) {
+	SetTopologyDNSProvider(provider)
+}
+
+// getDCRouterDNSProvider is a compatibility alias for getTopologyDNSProvider.
+func getDCRouterDNSProvider() DCRouterDNSProvider {
+	provider := getTopologyDNSProvider()
+	if provider == nil {
+		return nil
+	}
 	return provider
 }
 
@@ -116,7 +136,7 @@ func GetDomainDNSServers(domain string) []string {
 	if domain == "" {
 		return nil
 	}
-	provider := getDCRouterDNSProvider()
+	provider := getTopologyDNSProvider()
 	if provider == nil {
 		return nil
 	}
@@ -128,7 +148,7 @@ func GetDomainDNSServers(domain string) []string {
 
 // GetAllDomainDNSServers returns all configured domain-to-servers mappings.
 func GetAllDomainDNSServers() map[string][]string {
-	provider := getDCRouterDNSProvider()
+	provider := getTopologyDNSProvider()
 	if provider == nil {
 		return map[string][]string{}
 	}
