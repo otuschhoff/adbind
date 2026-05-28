@@ -163,6 +163,19 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 
 	cacheStart := time.Now()
 	if gid != 0 {
+		if summary, ok := d.idx.GetGroupSummaryByGID(gid); ok {
+			if summary.DN != "" {
+				d.watchDN(summary.DN)
+			}
+			dur.Cache += time.Since(cacheStart)
+			return &ldapattr.GroupInfo{
+				Name:    summary.SAM,
+				GID:     gid,
+				Members: make([]string, summary.MemberCount),
+				DN:      summary.DN,
+			}, dur, nil
+		}
+
 		if dn := d.idx.GetGroupDNByGID(gid); dn != "" {
 			d.watchDN(dn)
 			rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
@@ -170,6 +183,7 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 				if group := recordToGroup(rec); group != nil && group.GID == gid {
 					d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
 					d.idx.setGroupGID(group.GID, rec.DN)
+					d.idx.setGroupSummaryByGID(group.GID, group.Name, len(group.Members), rec.DN)
 					dur.Cache += time.Since(cacheStart)
 					return group, dur, nil
 				}
@@ -192,6 +206,7 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 				cachedGroup = group
 				d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
 				d.idx.setGroupGID(group.GID, rec.DN)
+				d.idx.setGroupSummaryByGID(group.GID, group.Name, len(group.Members), rec.DN)
 				d.watchDN(rec.DN)
 			}
 			return nil
@@ -217,6 +232,7 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 	if grp != nil && grp.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
 		d.idx.setGroupGID(grp.GID, grp.DN)
+		d.idx.setGroupSummaryByGID(grp.GID, grp.Name, len(grp.Members), grp.DN)
 		d.watchDN(grp.DN)
 	}
 	return grp, dur, nil

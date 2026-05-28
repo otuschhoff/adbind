@@ -136,6 +136,63 @@ func TestGetGroupByGIDCacheFirstNoClient(t *testing.T) {
 	}
 }
 
+func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	d.idx.setGroupSummaryByGID(3001, "devs", 6, "CN=devs,DC=testdomain,DC=local")
+
+	group, err := d.GetGroupByGID(3001)
+	if err != nil {
+		t.Fatalf("GetGroupByGID returned error: %v", err)
+	}
+	if group == nil || group.Name != "devs" {
+		t.Fatalf("GetGroupByGID group = %#v, want name devs", group)
+	}
+	if len(group.Members) != 6 {
+		t.Fatalf("GetGroupByGID members len = %d, want %d", len(group.Members), 6)
+	}
+}
+
+func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	d.idx.setGroupSummaryByGID(3001, "devs", 6, "CN=devs,DC=testdomain,DC=local")
+
+	group, dur, err := d.GetGroupByGIDTimed(3001)
+	if err != nil {
+		t.Fatalf("GetGroupByGIDTimed returned error: %v", err)
+	}
+	if group == nil || group.Name != "devs" {
+		t.Fatalf("GetGroupByGIDTimed group = %#v, want name devs", group)
+	}
+	if len(group.Members) != 6 {
+		t.Fatalf("GetGroupByGIDTimed members len = %d, want %d", len(group.Members), 6)
+	}
+	if dur.LDAP != 0 {
+		t.Fatalf("GetGroupByGIDTimed LDAP duration = %v, want 0", dur.LDAP)
+	}
+}
+
 func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
