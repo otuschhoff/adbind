@@ -547,25 +547,13 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		StructVersion: 2,
 	}
 
-	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
-	copy(resp.Data[:256], passwd.PWName[:])
+	// Serialize Winpasswd struct exactly like GETPWNAM to preserve wire layout.
+	buf := new(bytes.Buffer)
+	if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
 
-	// UID and GID come right after the name
-	resp.Data[256] = byte(passwd.PWUID)
-	resp.Data[257] = byte(passwd.PWUID >> 8)
-	resp.Data[258] = byte(passwd.PWUID >> 16)
-	resp.Data[259] = byte(passwd.PWUID >> 24)
-
-	resp.Data[260] = byte(passwd.PWGID)
-	resp.Data[261] = byte(passwd.PWGID >> 8)
-	resp.Data[262] = byte(passwd.PWGID >> 16)
-	resp.Data[263] = byte(passwd.PWGID >> 24)
-
-	// Then passwd and remaining fields
-	copy(resp.Data[264:520], passwd.PWPasswd[:])
-	copy(resp.Data[520:776], passwd.PWGecos[:])
-	copy(resp.Data[776:1032], passwd.PWDir[:])
-	copy(resp.Data[1032:1288], passwd.PWShell[:])
+	copy(resp.Data[:], buf.Bytes())
 
 	logging.Infof("User found by UID: %s (UID: %d)%s", userInfo.Username, uid, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 

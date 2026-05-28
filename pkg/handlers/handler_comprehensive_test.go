@@ -573,22 +573,31 @@ func TestHandlerGetPwUid(t *testing.T) {
 		t.Fatalf("GETPWUID result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
 
-	if got := protocol.ExtractString(resp.Data[0:256]); got != user.Username {
+	var passwd protocol.Winpasswd
+	reader := bytes.NewReader(resp.Data[:])
+	if err := binary.Read(reader, binary.LittleEndian, &passwd); err != nil {
+		t.Fatalf("failed to decode passwd response: %v", err)
+	}
+
+	if got := protocol.ExtractString(passwd.PWName[:]); got != user.Username {
 		t.Fatalf("username = %q, want %q", got, user.Username)
 	}
-	if got := binary.LittleEndian.Uint32(resp.Data[256:260]); got != user.UID {
-		t.Fatalf("uid = %d, want %d", got, user.UID)
+	if got := protocol.ExtractString(passwd.PWPasswd[:]); got != "x" {
+		t.Fatalf("passwd = %q, want %q", got, "x")
 	}
-	if got := binary.LittleEndian.Uint32(resp.Data[260:264]); got != user.GID {
-		t.Fatalf("gid = %d, want %d", got, user.GID)
+	if passwd.PWUID != user.UID {
+		t.Fatalf("uid = %d, want %d", passwd.PWUID, user.UID)
 	}
-	if got := protocol.ExtractString(resp.Data[520:776]); got != user.Gecos {
+	if passwd.PWGID != user.GID {
+		t.Fatalf("gid = %d, want %d", passwd.PWGID, user.GID)
+	}
+	if got := protocol.ExtractString(passwd.PWGecos[:]); got != user.Gecos {
 		t.Fatalf("gecos = %q, want %q", got, user.Gecos)
 	}
-	if got := protocol.ExtractString(resp.Data[776:1032]); got != user.HomeDirectory {
+	if got := protocol.ExtractString(passwd.PWDir[:]); got != user.HomeDirectory {
 		t.Fatalf("home = %q, want %q", got, user.HomeDirectory)
 	}
-	if got := protocol.ExtractString(resp.Data[1032:1288]); got != user.Shell {
+	if got := protocol.ExtractString(passwd.PWShell[:]); got != user.Shell {
 		t.Fatalf("shell = %q, want %q", got, user.Shell)
 	}
 }
