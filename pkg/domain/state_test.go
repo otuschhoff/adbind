@@ -207,3 +207,30 @@ func TestEnsureDNSRespectsCanceledContextWhenOffline(t *testing.T) {
 		t.Fatalf("EnsureDNS() error = %v, want %v", err, context.Canceled)
 	}
 }
+
+func TestEnsureKRBFastPathWhenAlreadyOnline(t *testing.T) {
+	d := newTestDomain(t)
+	d.setState(StateKRBOnline)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := d.EnsureKRB(ctx); err != nil {
+		t.Fatalf("EnsureKRB() fast-path error = %v", err)
+	}
+}
+
+func TestEnsureKRBRespectsCanceledContextWhenOffline(t *testing.T) {
+	d := newTestDomain(t)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	err := d.EnsureKRB(ctx)
+	if err == nil {
+		t.Fatal("EnsureKRB() expected context cancellation error, got nil")
+	}
+	if err != context.Canceled {
+		t.Fatalf("EnsureKRB() error = %v, want %v", err, context.Canceled)
+	}
+}

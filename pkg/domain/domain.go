@@ -55,6 +55,7 @@ type Domain struct {
 	router *dcrouter.Router
 
 	dnsEnsureMu sync.Mutex
+	krbEnsureMu sync.Mutex
 
 	mu        sync.RWMutex
 	dcClients map[string]*ldapclient.ADClient // fqdn(lower) -> client
@@ -243,6 +244,38 @@ func (d *Domain) EnsureDNS(ctx context.Context) error {
 	return d.WaitFor(ctx, TargetDNSOnline)
 }
 
+// EnsureKRB ensures KRB infrastructure is online for this domain.
+// It is safe to call repeatedly.
+func (d *Domain) EnsureKRB(ctx context.Context) error {
+	if d.KRBOnline() {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	d.krbEnsureMu.Lock()
+	defer d.krbEnsureMu.Unlock()
+
+	if d.KRBOnline() {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	if err := d.startKRBInfrastructure(d.cfg); err != nil {
+		return err
+	}
+	if !d.KRBOnline() {
+		return fmt.Errorf("krb infrastructure unavailable")
+	}
+	return d.WaitFor(ctx, TargetKRBOnline)
+}
+
 func (d *Domain) startDNSInfrastructure(cfg Config) error {
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		NegativeTTL:   cfg.NegativeDNSCacheTTL,
@@ -269,9 +302,28 @@ func (d *Domain) startDNSInfrastructure(cfg Config) error {
 
 func (d *Domain) startKRBInfrastructure(cfg Config) error {
 	_ = cfg
+	if d.router != nil && d.unsubKRB == nil {
+		d.unsubKRB = d.router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
+			_ = host
+			_ = dc
+			d.setState(StateKRBOnline)
+			d.enableSSHKerberosOnce("KRB-role callback")
+		})
+	}
+
+	if d.hasKRBRoleDCs() {
+		d.setState(StateKRBOnline)
+	}
+
+	if d.krbProxySvc != nil {
+		d.enableSSHKerberosOnce("KRB proxy service")
+		return nil
+	}
+
 	svc, err := krb5.StartProxyService()
 	if err != nil {
 		logging.Infof("[DOMAIN] KRB5 proxy service disabled: %v", err)
+		d.enableSSHKerberosOnce("KRB proxy service unavailable")
 		return nil
 	}
 	d.krbProxySvc = svc
@@ -279,17 +331,13 @@ func (d *Domain) startKRBInfrastructure(cfg Config) error {
 	if err := krb5.SyncLocalKrb5ConfForProxy(d.dnsDomain); err != nil {
 		logging.Warnf("[DOMAIN] KRB5 proxy krb5.conf sync skipped: %v", err)
 	}
-	d.setState(StateKRBOnline)
 	d.enableSSHKerberosOnce("KRB proxy service")
-
-	if d.router != nil {
-		d.unsubKRB = d.router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
-			_ = host
-			_ = dc
-			d.enableSSHKerberosOnce("KRB-role callback")
-		})
-	}
 	return nil
+}
+
+func (d *Domain) hasKRBRoleDCs() bool {
+	dcs, _ := d.GetKrbDCs()
+	return len(dcs) > 0
 }
 
 func (d *Domain) startLDAPPool(cfg Config) error {
