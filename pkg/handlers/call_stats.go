@@ -19,11 +19,13 @@ type callAggregate struct {
 	totalNs uint64
 	cacheNs uint64
 	ldapNs  uint64
+	appNs   uint64
 
 	lastCount   uint64
 	lastTotalNs uint64
 	lastCacheNs uint64
 	lastLDAPNs  uint64
+	lastAppNs   uint64
 }
 
 func (h *Handler) SetLogCallStats(enabled bool, interval time.Duration) {
@@ -46,8 +48,15 @@ func (h *Handler) SetLogCallStats(enabled bool, interval time.Duration) {
 			close(h.callStatsStop)
 			h.callStatsStop = nil
 		}
+		h.callStatsStartedAt = time.Time{}
+		h.callStatsLastAt = time.Time{}
 		h.callStatsMu.Unlock()
 		return
+	}
+	if h.callStatsStartedAt.IsZero() {
+		now := time.Now()
+		h.callStatsStartedAt = now
+		h.callStatsLastAt = now
 	}
 
 	if h.callStatsStop != nil {
@@ -137,6 +146,12 @@ func (h *Handler) finishCallStats(req *protocol.WinbinddRequest, cmd uint32, tot
 	agg.totalNs += uint64(total)
 	agg.cacheNs += uint64(breakdown.cache)
 	agg.ldapNs += uint64(breakdown.ldap)
+
+	app := total - breakdown.cache - breakdown.ldap
+	if app < 0 {
+		app = 0
+	}
+	agg.appNs += uint64(app)
 }
 
 func (h *Handler) logCallStatsSnapshot() {
@@ -144,6 +159,13 @@ func (h *Handler) logCallStatsSnapshot() {
 	defer h.callStatsMu.Unlock()
 	if !h.logCallStats || len(h.callStats) == 0 {
 		return
+	}
+	now := time.Now()
+	if h.callStatsStartedAt.IsZero() {
+		h.callStatsStartedAt = now
+	}
+	if h.callStatsLastAt.IsZero() {
+		h.callStatsLastAt = now
 	}
 
 	keys := make([]uint32, 0, len(h.callStats))
@@ -157,19 +179,36 @@ func (h *Handler) logCallStatsSnapshot() {
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
 
+	cumulativeWindowSec := now.Sub(h.callStatsStartedAt).Seconds()
+	if cumulativeWindowSec <= 0 {
+		cumulativeWindowSec = h.callStatsInterval.Seconds()
+		if cumulativeWindowSec <= 0 {
+			cumulativeWindowSec = 1
+		}
+	}
+	intervalWindowSec := now.Sub(h.callStatsLastAt).Seconds()
+	if intervalWindowSec <= 0 {
+		intervalWindowSec = h.callStatsInterval.Seconds()
+		if intervalWindowSec <= 0 {
+			intervalWindowSec = 1
+		}
+	}
+
 	logging.Infof("[CALL-STATS] cumulative averages")
 	for _, cmd := range keys {
 		agg := h.callStats[cmd]
 		if agg == nil || agg.count == 0 {
 			continue
 		}
-		logging.Infof("[CALL-STATS][all] cmd=%d (%s) count=%d avg_total=%s avg_cache=%s avg_ldap=%s",
+		logging.Infof("[CALL-STATS][all] cmd=%d (%s) count=%d calls_sec=%.3f avg_total=%s avg_cache=%s avg_ldap=%s avg_app=%s",
 			cmd,
 			callCommandName(cmd),
 			agg.count,
-			avgDuration(agg.totalNs, agg.count),
-			avgDuration(agg.cacheNs, agg.count),
-			avgDuration(agg.ldapNs, agg.count),
+			float64(agg.count)/cumulativeWindowSec,
+			formatAvgDurationMs(agg.totalNs, agg.count),
+			formatAvgDurationMs(agg.cacheNs, agg.count),
+			formatAvgDurationMs(agg.ldapNs, agg.count),
+			formatAvgDurationMs(agg.appNs, agg.count),
 		)
 	}
 
@@ -183,25 +222,30 @@ func (h *Handler) logCallStatsSnapshot() {
 		deltaTotal := agg.totalNs - agg.lastTotalNs
 		deltaCache := agg.cacheNs - agg.lastCacheNs
 		deltaLDAP := agg.ldapNs - agg.lastLDAPNs
+		deltaApp := agg.appNs - agg.lastAppNs
 
 		if deltaCount == 0 {
 			continue
 		}
 
-		logging.Infof("[CALL-STATS][delta] cmd=%d (%s) count=%d avg_total=%s avg_cache=%s avg_ldap=%s",
+		logging.Infof("[CALL-STATS][delta] cmd=%d (%s) count=%d calls_sec=%.3f avg_total=%s avg_cache=%s avg_ldap=%s avg_app=%s",
 			cmd,
 			callCommandName(cmd),
 			deltaCount,
-			avgDuration(deltaTotal, deltaCount),
-			avgDuration(deltaCache, deltaCount),
-			avgDuration(deltaLDAP, deltaCount),
+			float64(deltaCount)/intervalWindowSec,
+			formatAvgDurationMs(deltaTotal, deltaCount),
+			formatAvgDurationMs(deltaCache, deltaCount),
+			formatAvgDurationMs(deltaLDAP, deltaCount),
+			formatAvgDurationMs(deltaApp, deltaCount),
 		)
 
 		agg.lastCount = agg.count
 		agg.lastTotalNs = agg.totalNs
 		agg.lastCacheNs = agg.cacheNs
 		agg.lastLDAPNs = agg.ldapNs
+		agg.lastAppNs = agg.appNs
 	}
+	h.callStatsLastAt = now
 }
 
 func avgDuration(totalNs uint64, count uint64) time.Duration {
@@ -209,6 +253,11 @@ func avgDuration(totalNs uint64, count uint64) time.Duration {
 		return 0
 	}
 	return time.Duration(totalNs / count)
+}
+
+func formatAvgDurationMs(totalNs uint64, count uint64) string {
+	avg := avgDuration(totalNs, count)
+	return fmt.Sprintf("%.1f ms", avg.Seconds()*1000.0)
 }
 
 func callCommandName(cmd uint32) string {
