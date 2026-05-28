@@ -318,6 +318,16 @@ func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error
 	return b.GetGroupByName(groupname)
 }
 
+func (h *Handler) getGroupByNameTimed(groupname string) (*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
+	if h.domainObj != nil {
+		grp, dur, err := h.domainObj.GetGroupTimed(groupname)
+		return grp, dur.Cache, dur.LDAP, err
+	}
+	start := time.Now()
+	grp, err := h.getGroupByName(groupname)
+	return grp, 0, time.Since(start), err
+}
+
 func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	b, err := h.backend()
 	if err != nil {

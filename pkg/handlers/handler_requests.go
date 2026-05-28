@@ -575,6 +575,12 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetGrNam looks up group information by group name.
 // It queries Active Directory and returns group structure data.
 func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	start := time.Now()
+	var cacheDur time.Duration
+	var ldapDur time.Duration
+	var groupInfo *ldapclient.GroupInfo
+	var err error
+
 	// For GETGRNAM, group name is stored at User[40:]
 	// (same structure as GETPWNAM - calling process at 0-33, padding 34-39, target at 40+)
 	groupname := protocol.ExtractString(req.User[40:])
@@ -591,7 +597,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Looking up group: %s", groupname)
 
-	groupInfo, err := h.getGroupByName(groupname)
+	groupInfo, cacheDur, ldapDur, err = h.getGroupByNameTimed(groupname)
 	if err != nil {
 		logging.Infof("Group lookup failed for %s: %v", groupname, err)
 		return &protocol.WinbinddResponse{
@@ -626,7 +632,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp.Data[518] = byte(group.NumGrMem >> 16)
 	resp.Data[519] = byte(group.NumGrMem >> 24)
 
-	logging.Infof("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
+	logging.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }

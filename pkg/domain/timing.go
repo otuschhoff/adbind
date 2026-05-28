@@ -16,6 +16,45 @@ type CallDurations struct {
 	LDAP  time.Duration
 }
 
+func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations, error) {
+	var dur CallDurations
+
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, dur, fmt.Errorf("group name is required")
+	}
+
+	cacheStart := time.Now()
+	if dn := d.idx.GetGroupDNBySAM(name); dn != "" {
+		d.watchDN(dn)
+		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+		if err == nil && found {
+			if grp := recordToGroup(rec); grp != nil && grp.Name != "" {
+				dur.Cache += time.Since(cacheStart)
+				return grp, dur, nil
+			}
+		}
+	}
+	dur.Cache += time.Since(cacheStart)
+
+	client := d.pickClient()
+	if client == nil {
+		return nil, dur, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	}
+
+	ldapStart := time.Now()
+	grp, err := client.GetGroupByName(name)
+	dur.LDAP += time.Since(ldapStart)
+	if err != nil {
+		return nil, dur, err
+	}
+	if grp != nil && grp.DN != "" {
+		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
+		d.watchDN(grp.DN)
+	}
+	return grp, dur, nil
+}
+
 func (d *Domain) GetUserTimed(username string) (*ldapattr.UserInfo, CallDurations, error) {
 	var dur CallDurations
 
