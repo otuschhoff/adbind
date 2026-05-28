@@ -246,7 +246,7 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 			return &ldapattr.GroupInfo{
 				Name:    summary.SAM,
 				GID:     gid,
-				Members: make([]string, summary.MemberCount),
+				Members: summary.Members,
 				DN:      summary.DN,
 			}, nil
 		}
@@ -257,8 +257,9 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 			if err == nil && found {
 				if group := recordToGroup(rec); group != nil && group.GID == gid {
 					d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+					d.idx.setGroupSAMGID(group.Name, group.GID)
 					d.idx.setGroupGID(group.GID, rec.DN)
-					d.idx.setGroupSummaryByGID(group.GID, group.Name, len(group.Members), rec.DN)
+					d.idx.setGroupSummaryByGID(group.GID, group.Name, group.Members, rec.DN)
 					return group, nil
 				}
 			}
@@ -279,8 +280,9 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 			if group.GID == gid {
 				cachedGroup = group
 				d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+				d.idx.setGroupSAMGID(group.Name, group.GID)
 				d.idx.setGroupGID(group.GID, rec.DN)
-				d.idx.setGroupSummaryByGID(group.GID, group.Name, len(group.Members), rec.DN)
+				d.idx.setGroupSummaryByGID(group.GID, group.Name, group.Members, rec.DN)
 				d.watchDN(rec.DN)
 			}
 			return nil
@@ -300,8 +302,9 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 	}
 	if grp != nil && grp.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
+		d.idx.setGroupSAMGID(grp.Name, grp.GID)
 		d.idx.setGroupGID(grp.GID, grp.DN)
-		d.idx.setGroupSummaryByGID(grp.GID, grp.Name, len(grp.Members), grp.DN)
+		d.idx.setGroupSummaryByGID(grp.GID, grp.Name, grp.Members, grp.DN)
 		d.watchDN(grp.DN)
 	}
 	return grp, nil
