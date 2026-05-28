@@ -349,6 +349,14 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			continue
 		}
 
+		if reqAttrs := extractRequestAttributes(refPkt.data); reqAttrs != nil {
+			if targetName, ok := reqAttrs["target_name"]; ok {
+				fmt.Printf("  request target_name: %s\n", targetName)
+			} else if userLookup, ok := reqAttrs["user_lookup"]; ok {
+				fmt.Printf("  request user_lookup: %s\n", userLookup)
+			}
+		}
+
 		if _, err := conn.Write(refPkt.data); err != nil {
 			return fmt.Errorf("failed to send request: %w", err)
 		}
@@ -392,6 +400,11 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			fmt.Printf("  %s\n", color.New(color.Bold, color.FgRed).Sprint("RESPONSE MISMATCH"))
 			fmt.Printf("  reference length: %d bytes\n", len(refResp.data))
 			fmt.Printf("  live length: %d bytes\n", len(liveResponse))
+
+			fmt.Printf("\n  reference request:\n")
+			if _, err := decodeRequest(refPkt.data, refPkt.cmd, nil); err != nil {
+				fmt.Printf("    error decoding: %v\n", err)
+			}
 
 			// Decode both responses
 			fmt.Printf("\n  reference response:\n")
@@ -1032,6 +1045,9 @@ func extractRequestAttributes(data []byte) map[string]string {
 	attrs["extra_len"] = fmt.Sprintf("%d", req.ExtraLen)
 	attrs["domain"] = formatString(protocol.ExtractString(req.Domain[:]))
 	attrs["user"] = formatString(protocol.ExtractString(req.User[:]))
+	if lookup := extractLookupNameFromUserField(req); lookup != "" {
+		attrs["user_lookup"] = formatString(lookup)
+	}
 	attrs["group"] = formatString(protocol.ExtractString(req.Group[:]))
 	attrs["uid"] = fmt.Sprintf("%d", req.UID)
 	attrs["gid"] = fmt.Sprintf("%d", req.GID)
@@ -1041,11 +1057,8 @@ func extractRequestAttributes(data []byte) map[string]string {
 	}
 
 	switch req.Cmd {
-	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM:
-		name := protocol.ExtractString(req.User[40:])
-		if name == "" {
-			name = protocol.ExtractString(req.Data[:])
-		}
+	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
+		name := extractRequestTargetName(req)
 		if name != "" {
 			attrs["target_name"] = formatString(name)
 		}
@@ -1851,6 +1864,9 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(user))
 		printFieldStyled(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, yellowValue, yellow)
 	}
+	if lookup := extractLookupNameFromUserField(req); lookup != "" {
+		printSubField(24+protocol.FSTRING_LEN+40, "User[40:]", "string", len(lookup)+1, formatString(lookup))
+	}
 	if group == "" {
 		printFieldGrey(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, formatString(group))
 	} else {
@@ -1879,7 +1895,7 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 
 	extraOffset := dataOffset + 1024
 	if req.ExtraLen > 0 {
-		printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 64))
+		printField(extraOffset, "ExtraData", fmt.Sprintf("byte[%d]", req.ExtraLen), int(req.ExtraLen), formatBytesPreview(req.ExtraData, 0))
 	}
 
 	printRequestDerived(req)
@@ -1889,11 +1905,8 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 
 func printRequestDerived(req *protocol.WinbinddRequest) {
 	switch req.Cmd {
-	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM:
-		name := protocol.ExtractString(req.User[40:])
-		if name == "" {
-			name = protocol.ExtractString(req.Data[:])
-		}
+	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
+		name := extractRequestTargetName(req)
 		if name != "" {
 			fmt.Printf("  derived: target_name=%s\n", formatString(name))
 		}
@@ -1909,6 +1922,24 @@ func printRequestDerived(req *protocol.WinbinddRequest) {
 			fmt.Printf("  derived: target_domain=%s\n", formatString(domain))
 		}
 	}
+}
+
+func extractLookupNameFromUserField(req *protocol.WinbinddRequest) string {
+	lookup := protocol.ExtractString(req.User[40:])
+	if lookup == "" || lookup == "wbinfo" {
+		return ""
+	}
+	return lookup
+}
+
+func extractRequestTargetName(req *protocol.WinbinddRequest) string {
+	if lookup := extractLookupNameFromUserField(req); lookup != "" {
+		return lookup
+	}
+	if user := protocol.ExtractString(req.User[:]); user != "" && user != "wbinfo" {
+		return user
+	}
+	return protocol.ExtractString(req.Data[:])
 }
 
 // decodeResponse prints a field-by-field response breakdown for a cmd.
@@ -1963,7 +1994,7 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 		printField(8, "TrustdomCnt", "uint32", 4, fmt.Sprintf("%d", trustdomCnt))
 		// Print remaining Data bytes
 		remainingData := payload[4:]
-		dataValue := formatBytesPreview(remainingData, 64)
+		dataValue := formatBytesPreview(remainingData, 0)
 		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
 			if allZeros {
 				printFieldGrey(12, "Data", fmt.Sprintf("byte[%d]", len(remainingData)), len(remainingData), styledValue)
@@ -1975,7 +2006,7 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 		}
 	} else {
 		// Standard Data field for other commands
-		dataValue := formatBytesPreview(payload, 64)
+		dataValue := formatBytesPreview(payload, 0)
 		if styledValue, allZeros, ok := styleDataZeros(dataValue); ok {
 			if allZeros {
 				printFieldGrey(8, "Data", "byte[4000]", len(payload), styledValue)
@@ -1988,7 +2019,7 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 	}
 
 	if len(extra) > 0 {
-		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 64))
+		printField(4008, "ExtraData", fmt.Sprintf("byte[%d]", len(extra)), len(extra), formatBytesPreview(extra, 0))
 	}
 
 	printResponseSubstructure(lastCmd, payload, extra)
@@ -2427,7 +2458,7 @@ func formatBytesPreview(data []byte, limit int) string {
 	if len(data) == 0 {
 		return "<empty>"
 	}
-	if len(data) > limit {
+	if limit > 0 && len(data) > limit {
 		data = data[:limit]
 	}
 	return fmt.Sprintf("%x", data)
