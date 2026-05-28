@@ -218,7 +218,7 @@ func (d *Domain) ListTrustedDomainsForWinbind(netbiosOverride, localSIDOverride 
 
 	domainSID := ""
 	if sid, err := d.GetDomainSID(); err == nil {
-		domainSID = strings.TrimSpace(sid)
+		domainSID = strings.TrimSpace(string(sid))
 	}
 
 	entries := make([]ldapclient.TrustedDomainInfo, 0, 8)

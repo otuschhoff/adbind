@@ -53,7 +53,13 @@ type domainBackend struct {
 }
 
 func (b domainBackend) GetNetbiosName() (string, error) { return b.domainObj.GetNetbiosName() }
-func (b domainBackend) GetDomainSID() (string, error)   { return b.domainObj.GetDomainSID() }
+func (b domainBackend) GetDomainSID() (string, error) {
+	sid, err := b.domainObj.GetDomainSID()
+	if err != nil {
+		return "", err
+	}
+	return string(sid), nil
+}
 func (b domainBackend) AuthenticateUser(username, password string) error {
 	return b.domainObj.AuthenticateUser(username, password)
 }

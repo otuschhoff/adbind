@@ -36,7 +36,7 @@ func (d *Domain) ResolveWinbindDomainSummary(netbiosFallback string) WinbindDoma
 
 	domainSID := ""
 	if sid, err := d.GetDomainSID(); err == nil {
-		domainSID = strings.TrimSpace(sid)
+		domainSID = strings.TrimSpace(string(sid))
 	}
 
 	return WinbindDomainSummary{
@@ -97,11 +97,11 @@ func (d *Domain) GetForestName() (string, error) {
 	return client.GetForestName()
 }
 
-func (d *Domain) GetDomainGUID() (string, error) {
+func (d *Domain) GetDomainGUID() (GUID, error) {
 	if info, ok := d.DomainInfoSnapshot(d.dnsDomain); ok {
 		if info.GUIDFetched {
 			if guid := strings.TrimSpace(info.GUID); guid != "" {
-				return guid, nil
+				return GUID(guid), nil
 			}
 		}
 	}
@@ -110,7 +110,27 @@ func (d *Domain) GetDomainGUID() (string, error) {
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.GetDomainGUID(d.dnsDomain)
+	guid, err := client.GetDomainGUID(d.dnsDomain)
+	if err != nil {
+		return "", err
+	}
+	return GUID(strings.TrimSpace(guid)), nil
+}
+
+func (d *Domain) GetSites() ([]AdSite, error) {
+	names, err := d.ListSites()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]AdSite, 0, len(names))
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		result = append(result, AdSite{Name: name})
+	}
+	return result, nil
 }
 
 func (d *Domain) ListSites() ([]string, error) {
@@ -127,7 +147,7 @@ func (d *Domain) ListSites() ([]string, error) {
 	return client.ListSites()
 }
 
-func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (string, error) {
+func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
 	key := normalizeDomainKey(dnsDomain)
 	if key == "" {
 		return "", fmt.Errorf("trusted domain is required")
@@ -136,7 +156,7 @@ func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 	if info, ok := d.DomainInfoSnapshot(key); ok {
 		if info.GUIDFetched {
 			if guid := strings.TrimSpace(info.GUID); guid != "" {
-				return guid, nil
+				return GUID(guid), nil
 			}
 		}
 	}
@@ -145,7 +165,11 @@ func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (string, error) {
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.GetTrustedDomainGUID(key)
+	guid, err := client.GetTrustedDomainGUID(key)
+	if err != nil {
+		return "", err
+	}
+	return GUID(strings.TrimSpace(guid)), nil
 }
 
 func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
@@ -177,7 +201,7 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 	joined := key == normalizeDomainKey(d.dnsDomain)
 
 	if !info.GUIDFetched || strings.TrimSpace(info.GUID) == "" {
-		var guid string
+		var guid GUID
 		var err error
 		if joined {
 			guid, err = d.GetDomainGUID()
@@ -185,7 +209,7 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 			guid, err = d.GetTrustedDomainGUID(key)
 		}
 		if err == nil && guid != "" {
-			info.GUID = guid
+			info.GUID = string(guid)
 			info.GUIDFetched = true
 		}
 	}
@@ -224,6 +248,22 @@ func (d *Domain) ListSiteSubnets() ([]ldapclient.SiteSubnet, error) {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	return client.ListSiteSubnets()
+}
+
+func (d *Domain) GetSubnets() ([]AdSubnet, error) {
+	subnets, err := d.ListSiteSubnets()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]AdSubnet, 0, len(subnets))
+	for _, s := range subnets {
+		cidr := ""
+		if s.Subnet != nil {
+			cidr = s.Subnet.String()
+		}
+		result = append(result, AdSubnet{Site: s.Site, CIDR: cidr})
+	}
+	return result, nil
 }
 
 func (d *Domain) ListTrustedDomains() ([]ldapclient.TrustedDomainInfo, error) {

@@ -34,7 +34,7 @@ func (d *Domain) GetNetbiosName() (string, error) {
 	return client.GetNetbiosName()
 }
 
-func (d *Domain) GetDomainSID() (string, error) {
+func (d *Domain) GetDomainSID() (SID, error) {
 	var cachedSID string
 	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 		if cachedSID != "" {
@@ -52,23 +52,28 @@ func (d *Domain) GetDomainSID() (string, error) {
 		return nil
 	})
 	if cachedSID != "" {
-		return cachedSID, nil
+		return SID(cachedSID), nil
 	}
 
 	client := d.pickClient()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.GetDomainSID()
+	sid, err := client.GetDomainSID()
+	if err != nil {
+		return "", err
+	}
+	return SID(strings.TrimSpace(sid)), nil
 }
 
 // CheckMachineAccount confirms that the domain SID and the local computer SID can be resolved.
 // The handler only supplies a fallback hostname label for the rare case where os.Hostname fails.
 func (d *Domain) CheckMachineAccount(hostnameFallback string) (domainSID, computerSID string, err error) {
-	domainSID, err = d.GetDomainSID()
-	if err != nil || strings.TrimSpace(domainSID) == "" {
+	sid, err := d.GetDomainSID()
+	if err != nil || strings.TrimSpace(string(sid)) == "" {
 		return "", "", fmt.Errorf("domain SID unavailable: %w", err)
 	}
+	domainSID = string(sid)
 
 	hostname, hostErr := os.Hostname()
 	if hostErr != nil || strings.TrimSpace(hostname) == "" {
@@ -84,10 +89,10 @@ func (d *Domain) CheckMachineAccount(hostnameFallback string) (domainSID, comput
 
 	computerSID, err = d.GetComputerSID(hostname)
 	if err != nil || strings.TrimSpace(computerSID) == "" {
-		return domainSID, "", fmt.Errorf("computer SID unavailable: %w", err)
+		return string(domainSID), "", fmt.Errorf("computer SID unavailable: %w", err)
 	}
 
-	return domainSID, computerSID, nil
+	return string(domainSID), computerSID, nil
 }
 
 func (d *Domain) AuthenticateUser(username, password string) error {
