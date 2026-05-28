@@ -25,6 +25,35 @@ Non-goals (for this refactor phase)
 
 ---
 
+## Next Session TODO
+
+1. Implement authentication flow end-to-end
+- Finalize auth path wiring and error handling in request handlers.
+- Add targeted tests for successful auth, invalid credentials, and backend failures.
+
+2. Implement missing `wbinfo` test cases
+- Audit current `wbinfo` command coverage and list missing parity scenarios.
+- Add integration and handler tests for uncovered commands and edge cases.
+
+3. Implement `wbinfo -P`
+- Add protocol/handler implementation for `wbinfo -P` behavior.
+- Ensure output and exit code parity with Samba expectations.
+
+4. Improve call-stats presentation and units
+- Reformat call stats output into aligned table-style columns.
+- Rename `calls_sec` to `calls_hr`.
+- Display `calls_hr` as integer only (`%d`).
+
+5. Add LDAP server pool with internal cache
+- Introduce LDAP server manager cache similar to DNS/KRB server selection.
+- Reuse cached server state for selection, health tracking, and failover decisions.
+
+6. Add `--log-ldap-stats` flag
+- Add CLI/config flag to enable periodic LDAP per-server stats logging.
+- Log average bind time, average query time, error counters/rates, and total queries per LDAP server.
+
+---
+
 ## Target architecture
 
 ### 1) Domain lifecycle as an explicit state machine
