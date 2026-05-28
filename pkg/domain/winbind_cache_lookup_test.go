@@ -188,6 +188,7 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 		{Name: "objectClass", Values: []string{"top", "group"}},
 		{Name: "sAMAccountName", Values: []string{"devs"}},
 		{Name: "gidNumber", Values: []string{"3001"}},
+		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
 	ldapcache.SaveEntry("dc1.testdomain.local", devsEntry)
 
@@ -196,6 +197,7 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 		{Name: "objectClass", Values: []string{"top", "group"}},
 		{Name: "sAMAccountName", Values: []string{"ops"}},
 		{Name: "gidNumber", Values: []string{"3002"}},
+		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
 	ldapcache.SaveEntry("dc1.testdomain.local", opsEntry)
 
@@ -213,6 +215,79 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 	}
 	if gids[0] != 3001 || gids[1] != 3002 {
 		t.Fatalf("GetUserGroups gids = %v, want [3001 3002]", gids)
+	}
+}
+
+func TestGetUserGroupsCacheSkipsNonPosixAndDeduplicates(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	userEntry := &goLDAP.Entry{DN: "CN=alice,OU=Users,DC=testdomain,DC=local"}
+	userEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "person", "user"}},
+		{Name: "sAMAccountName", Values: []string{"alice"}},
+		{Name: "memberOf", Values: []string{
+			"CN=devs,OU=Groups,DC=testdomain,DC=local",
+			"CN=dist-list,OU=Groups,DC=testdomain,DC=local",
+			"CN=legacy-a,OU=Groups,DC=testdomain,DC=local",
+			"CN=legacy-b,OU=Groups,DC=testdomain,DC=local",
+			"CN=devs,OU=Groups,DC=testdomain,DC=local",
+		}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+
+	devsEntry := &goLDAP.Entry{DN: "CN=devs,OU=Groups,DC=testdomain,DC=local"}
+	devsEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "group"}},
+		{Name: "sAMAccountName", Values: []string{"devs"}},
+		{Name: "gidNumber", Values: []string{"3001"}},
+		{Name: "groupType", Values: []string{"-2147483646"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", devsEntry)
+
+	distList := &goLDAP.Entry{DN: "CN=dist-list,OU=Groups,DC=testdomain,DC=local"}
+	distList.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "group"}},
+		{Name: "sAMAccountName", Values: []string{"dist-list"}},
+		{Name: "gidNumber", Values: []string{"50001"}},
+		{Name: "groupType", Values: []string{"2"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", distList)
+
+	legacyA := &goLDAP.Entry{DN: "CN=legacy-a,OU=Groups,DC=testdomain,DC=local"}
+	legacyA.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "group"}},
+		{Name: "sAMAccountName", Values: []string{"legacy-a"}},
+		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-2001"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", legacyA)
+
+	legacyB := &goLDAP.Entry{DN: "CN=legacy-b,OU=Groups,DC=testdomain,DC=local"}
+	legacyB.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "group"}},
+		{Name: "sAMAccountName", Values: []string{"legacy-b"}},
+		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-2002"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", legacyB)
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	gids, err := d.GetUserGroups("alice")
+	if err != nil {
+		t.Fatalf("GetUserGroups returned error: %v", err)
+	}
+	if len(gids) != 1 {
+		t.Fatalf("GetUserGroups gids len = %d, want %d (%v)", len(gids), 1, gids)
+	}
+	if gids[0] != 3001 {
+		t.Fatalf("GetUserGroups gids = %v, want [3001]", gids)
 	}
 }
 

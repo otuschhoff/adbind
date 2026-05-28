@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -290,6 +291,7 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 			}
 
 			gids := make([]uint32, 0, len(memberOf))
+			seenGIDs := make(map[uint32]struct{}, len(memberOf))
 			missingGroup := false
 			for _, groupDN := range memberOf {
 				groupDN = strings.TrimSpace(groupDN)
@@ -302,11 +304,33 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 					missingGroup = true
 					continue
 				}
-				grp := recordToGroup(rec)
-				if grp == nil || grp.GID == 0 {
+
+				// Exclude distribution groups: include only security-enabled groups.
+				groupTypeRaw := strings.TrimSpace(firstNonEmpty(rec.Attributes["grouptype"]))
+				if !isSecurityEnabledGroupType(groupTypeRaw) {
 					continue
 				}
-				gids = append(gids, grp.GID)
+
+				// WINBINDD_GETGROUPS should include only explicit POSIX groups.
+				gidRaw := strings.TrimSpace(firstNonEmpty(rec.Attributes["gidnumber"]))
+				if gidRaw == "" {
+					continue
+				}
+				gidParsed, parseErr := strconv.ParseUint(gidRaw, 10, 32)
+				if parseErr != nil || gidParsed == 0 {
+					continue
+				}
+				gid := uint32(gidParsed)
+				if _, exists := seenGIDs[gid]; exists {
+					continue
+				}
+				seenGIDs[gid] = struct{}{}
+
+				grp := recordToGroup(rec)
+				if grp == nil {
+					continue
+				}
+				gids = append(gids, gid)
 				if strings.TrimSpace(grp.Name) != "" {
 					d.idx.set(idxGroupSAMPrefix, grp.Name, rec.DN)
 				}
@@ -324,6 +348,19 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	return client.GetUserGroups(username)
+}
+
+func isSecurityEnabledGroupType(groupTypeRaw string) bool {
+	groupTypeRaw = strings.TrimSpace(groupTypeRaw)
+	if groupTypeRaw == "" {
+		return false
+	}
+	v, err := strconv.ParseInt(groupTypeRaw, 10, 32)
+	if err != nil {
+		return false
+	}
+	groupType := uint32(int32(v))
+	return (groupType & 0x80000000) != 0
 }
 
 func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {

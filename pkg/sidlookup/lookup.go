@@ -2,6 +2,8 @@ package sidlookup
 
 import (
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -187,6 +189,7 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 	}
 
 	var gids []uint32
+	seenGIDs := make(map[uint32]struct{}, len(memberOfDNs))
 	for _, groupDN := range memberOfDNs {
 		// Look up each group to get its GID (only POSIX groups with gidNumber)
 		groupFilter := fmt.Sprintf("(distinguishedName=%s)", ldap.EscapeFilter(groupDN))
@@ -198,7 +201,7 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 			0,
 			false,
 			groupFilter,
-			[]string{"gidNumber"},
+			[]string{"gidNumber", "groupType"},
 			nil,
 		)
 
@@ -209,14 +212,37 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 
 		if len(groupResult.Entries) > 0 {
 			entry := groupResult.Entries[0]
+			if !isSecurityEnabledGroupType(entry.GetAttributeValue("groupType")) {
+				continue
+			}
 			// Only include groups that have gidNumber set (POSIX groups)
 			if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
 				var gid uint32
 				fmt.Sscanf(gidStr, "%d", &gid)
+				if gid == 0 {
+					continue
+				}
+				if _, exists := seenGIDs[gid]; exists {
+					continue
+				}
+				seenGIDs[gid] = struct{}{}
 				gids = append(gids, gid)
 			}
 		}
 	}
 
 	return gids, nil
+}
+
+func isSecurityEnabledGroupType(groupTypeRaw string) bool {
+	groupTypeRaw = strings.TrimSpace(groupTypeRaw)
+	if groupTypeRaw == "" {
+		return false
+	}
+	v, err := strconv.ParseInt(groupTypeRaw, 10, 32)
+	if err != nil {
+		return false
+	}
+	groupType := uint32(int32(v))
+	return (groupType & 0x80000000) != 0
 }

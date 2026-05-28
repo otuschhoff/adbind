@@ -1,0 +1,86 @@
+package sidlookup
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/go-ldap/ldap/v3"
+)
+
+type mockSearcher struct {
+	results map[string]*ldap.SearchResult
+}
+
+func (m *mockSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if result, ok := m.results[searchRequest.Filter]; ok {
+		return result, nil
+	}
+	return &ldap.SearchResult{}, nil
+}
+
+func TestGetUserGroupsFiltersDistributionAndDeduplicates(t *testing.T) {
+	baseDN := "DC=example,DC=com"
+	username := "alice"
+
+	secDN := "CN=sec,OU=Groups,DC=example,DC=com"
+	distDN := "CN=dist,OU=Groups,DC=example,DC=com"
+	sec2DN := "CN=sec2,OU=Groups,DC=example,DC=com"
+
+	userFilter := fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username))
+	secFilter := fmt.Sprintf("(distinguishedName=%s)", ldap.EscapeFilter(secDN))
+	distFilter := fmt.Sprintf("(distinguishedName=%s)", ldap.EscapeFilter(distDN))
+	sec2Filter := fmt.Sprintf("(distinguishedName=%s)", ldap.EscapeFilter(sec2DN))
+
+	searcher := &mockSearcher{
+		results: map[string]*ldap.SearchResult{
+			userFilter: {
+				Entries: []*ldap.Entry{{
+					DN: "CN=alice,OU=Users,DC=example,DC=com",
+					Attributes: []*ldap.EntryAttribute{
+						{Name: "memberOf", Values: []string{secDN, distDN, secDN, sec2DN}},
+					},
+				}},
+			},
+			secFilter: {
+				Entries: []*ldap.Entry{{
+					DN: secDN,
+					Attributes: []*ldap.EntryAttribute{
+						{Name: "gidNumber", Values: []string{"50004"}},
+						{Name: "groupType", Values: []string{"-2147483646"}},
+					},
+				}},
+			},
+			distFilter: {
+				Entries: []*ldap.Entry{{
+					DN: distDN,
+					Attributes: []*ldap.EntryAttribute{
+						{Name: "gidNumber", Values: []string{"50001"}},
+						{Name: "groupType", Values: []string{"2"}},
+					},
+				}},
+			},
+			sec2Filter: {
+				Entries: []*ldap.Entry{{
+					DN: sec2DN,
+					Attributes: []*ldap.EntryAttribute{
+						{Name: "gidNumber", Values: []string{"50006"}},
+						{Name: "groupType", Values: []string{"-2147483644"}},
+					},
+				}},
+			},
+		},
+	}
+
+	lookup := NewLookup(searcher, baseDN)
+	gids, err := lookup.GetUserGroups(username)
+	if err != nil {
+		t.Fatalf("GetUserGroups returned error: %v", err)
+	}
+
+	if len(gids) != 2 {
+		t.Fatalf("GetUserGroups len = %d, want 2 (%v)", len(gids), gids)
+	}
+	if gids[0] != 50004 || gids[1] != 50006 {
+		t.Fatalf("GetUserGroups gids = %v, want [50004 50006]", gids)
+	}
+}

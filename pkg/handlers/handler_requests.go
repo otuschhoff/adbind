@@ -811,9 +811,10 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:    protocol.WINBINDD_OK,
-		ExtraData: extraData,
-		ExtraLen:  uint32(len(extraData)),
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     extraData,
+		ExtraLen:      uint32(len(extraData)),
 	}
 
 	// Store count in first 4 bytes of Data as uint32 (little-endian)
