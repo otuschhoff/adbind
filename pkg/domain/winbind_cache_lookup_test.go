@@ -193,6 +193,48 @@ func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
 	}
 }
 
+func TestListGroupsFromPersistedSummaryIndexNoClient(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	seed, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+	seed.idx.setGroupSAMGID("devs", 3001)
+	seed.idx.setGroupSummaryByGID(3001, "devs", []string{"alice", "bob"}, "CN=devs,DC=testdomain,DC=local")
+
+	// Recreate the domain so enumeration comes from persisted summary indexes, not in-memory state.
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	groups, err := d.ListGroups()
+	if err != nil {
+		t.Fatalf("ListGroups returned error: %v", err)
+	}
+	if len(groups) != 1 {
+		t.Fatalf("ListGroups len = %d, want 1", len(groups))
+	}
+	if groups[0] == nil || groups[0].Name != "devs" {
+		t.Fatalf("ListGroups[0] = %#v, want group devs", groups[0])
+	}
+	if groups[0].GID != 3001 {
+		t.Fatalf("ListGroups[0].GID = %d, want 3001", groups[0].GID)
+	}
+	if len(groups[0].Members) != 2 {
+		t.Fatalf("ListGroups[0].Members len = %d, want 2", len(groups[0].Members))
+	}
+	if groups[0].Members[0] != "alice" || groups[0].Members[1] != "bob" {
+		t.Fatalf("ListGroups[0].Members = %#v, want [alice bob]", groups[0].Members)
+	}
+}
+
 func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()

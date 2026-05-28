@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -286,6 +287,63 @@ func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 	i.groupGIDHot[gid] = s
 	i.mu.Unlock()
 	return cloneGroupGIDSummary(s), true
+}
+
+func (i *index) ListGroupSummaries() []groupGIDSummary {
+	i.mu.RLock()
+	if len(i.groupGIDHot) > 0 {
+		summaries := make([]groupGIDSummary, 0, len(i.groupGIDHot))
+		for _, summary := range i.groupGIDHot {
+			if summary.SAM == "" {
+				continue
+			}
+			summaries = append(summaries, cloneGroupGIDSummary(summary))
+		}
+		i.mu.RUnlock()
+		sort.Slice(summaries, func(a, b int) bool {
+			return summaries[a].SAM < summaries[b].SAM
+		})
+		return summaries
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return nil
+	}
+
+	prefix := idxGroupGIDHotPrefix + i.dnsDomain + ":"
+	summaries := make([]groupGIDSummary, 0)
+	_ = i.store.IterateJSONPrefix(prefix, func() any { return &groupGIDSummaryValue{} }, func(_ string, value any) error {
+		stored, ok := value.(*groupGIDSummaryValue)
+		if !ok || stored == nil {
+			return nil
+		}
+		sam := strings.ToLower(strings.TrimSpace(stored.SAM))
+		if sam == "" {
+			return nil
+		}
+		summary := groupGIDSummary{
+			SAM:         sam,
+			Members:     i.normalizeMembersForSummary(stored.Members),
+			MemberCount: int(stored.MemberCount),
+			DN:          strings.TrimSpace(stored.DN),
+		}
+		if len(summary.Members) > 0 {
+			summary.MemberCount = len(summary.Members)
+		}
+		summaries = append(summaries, summary)
+		return nil
+	})
+
+	if len(summaries) == 0 {
+		return nil
+	}
+
+	sort.Slice(summaries, func(a, b int) bool {
+		return summaries[a].SAM < summaries[b].SAM
+	})
+
+	return summaries
 }
 
 func (i *index) GetSAMByDN(dn string) string {

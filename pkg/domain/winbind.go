@@ -144,6 +144,34 @@ func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {
 }
 
 func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
+	if summaries := d.idx.ListGroupSummaries(); len(summaries) > 0 {
+		groups := make([]*ldapattr.GroupInfo, 0, len(summaries))
+		for _, summary := range summaries {
+			if summary.SAM == "" {
+				continue
+			}
+			members := summary.Members
+			if len(members) == 0 && summary.MemberCount > 0 {
+				members = make([]string, summary.MemberCount)
+			}
+			groups = append(groups, &ldapattr.GroupInfo{
+				Name:    summary.SAM,
+				Members: append([]string(nil), members...),
+				DN:      summary.DN,
+			})
+			if summary.DN != "" {
+				d.idx.set(idxGroupSAMPrefix, summary.SAM, summary.DN)
+				d.watchDN(summary.DN)
+			}
+			if gid := d.idx.GetGroupGIDBySAM(summary.SAM); gid != 0 {
+				groups[len(groups)-1].GID = gid
+			}
+		}
+		if len(groups) > 0 {
+			return groups, nil
+		}
+	}
+
 	groups := make([]*ldapattr.GroupInfo, 0)
 	if err := ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "group") {
