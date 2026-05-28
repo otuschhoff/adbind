@@ -102,6 +102,9 @@ type Domain struct {
 	dcCacheMu          sync.RWMutex
 	dcCache            map[string][]CachedDC
 	dcCacheAt          time.Time
+	dnSAMVerifyMu      sync.Mutex
+	dnSAMVerifyPending map[string]struct{}
+	dnSAMVerifyLast    map[string]time.Time
 	domainInfoScanOnce sync.Once
 	domainInfoCacheMu  sync.RWMutex
 	domainInfoCache    map[string]*DomainInfo
@@ -137,6 +140,8 @@ func New(cfg Config) (*Domain, error) {
 		targetWaiters:   make(map[Target][]chan struct{}),
 		stopCh:          make(chan struct{}),
 		dcCache:         make(map[string][]CachedDC),
+		dnSAMVerifyPending: make(map[string]struct{}),
+		dnSAMVerifyLast:    make(map[string]time.Time),
 		domainInfoCache: make(map[string]*DomainInfo),
 		idx:             newIndex(dnsDomain, persist.Global()),
 	}
@@ -162,6 +167,7 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 	if err := d.startDCRouter(cfg); err != nil {
 		return err
 	}
+	d.startDNSAMVerificationLoop()
 	// Warm persisted indexes early so cache-first lookups are fast before LDAP comes online.
 	d.rebuildIndexesFromCache()
 	if err := d.startDiscoveryAndBindings(cfg); err != nil {
