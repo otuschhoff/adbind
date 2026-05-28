@@ -8,6 +8,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
 func (d *Domain) GetNetbiosName() (string, error) {
@@ -249,11 +250,9 @@ func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 		}
 	}
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	user, err := client.GetUserByUID(uid)
+	user, err := withLDAPFailover(d, fmt.Sprintf("user lookup for uid %d", uid), fmt.Sprintf("%d", uid), func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+		return client.GetUserByUID(uid)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -324,11 +323,9 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 		}
 	}
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	grp, err := client.GetGroupByGID(gid)
+	grp, err := withLDAPFailover(d, fmt.Sprintf("group lookup for gid %d", gid), fmt.Sprintf("%d", gid), func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+		return client.GetGroupByGID(gid)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -428,11 +425,9 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 		}
 	}
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	gids, err := client.GetUserGroups(username)
+	gids, err := withLDAPFailover(d, "user group lookup for "+username, username, func(client *ldapclient.ADClient) ([]uint32, error) {
+		return client.GetUserGroups(username)
+	})
 	if err == nil && userSAM != "" {
 		d.idx.setUserGroupsBySAM(userSAM, gids)
 	}

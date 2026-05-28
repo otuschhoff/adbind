@@ -8,6 +8,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
 // CallDurations tracks where request time was spent.
@@ -53,14 +54,10 @@ func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations,
 	}
 	dur.Cache += time.Since(cacheStart)
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, dur, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-
-	ldapStart := time.Now()
-	grp, err := client.GetGroupByName(name)
-	dur.LDAP += time.Since(ldapStart)
+	grp, ldapDur, err := withLDAPFailoverTimed(d, "group lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+		return client.GetGroupByName(name)
+	})
+	dur.LDAP += ldapDur
 	if err != nil {
 		return nil, dur, err
 	}
@@ -94,14 +91,10 @@ func (d *Domain) GetUserTimed(username string) (*ldapattr.UserInfo, CallDuration
 	}
 	dur.Cache += time.Since(cacheStart)
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, dur, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-
-	ldapStart := time.Now()
-	user, err := client.GetUserByName(username)
-	dur.LDAP += time.Since(ldapStart)
+	user, ldapDur, err := withLDAPFailoverTimed(d, "user lookup for "+username, username, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+		return client.GetUserByName(username)
+	})
+	dur.LDAP += ldapDur
 	if err != nil {
 		return nil, dur, err
 	}
@@ -157,14 +150,10 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 	}
 	dur.Cache += time.Since(cacheStart)
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, dur, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-
-	ldapStart := time.Now()
-	user, err := client.GetUserByUID(uid)
-	dur.LDAP += time.Since(ldapStart)
+	user, ldapDur, err := withLDAPFailoverTimed(d, fmt.Sprintf("user lookup for uid %d", uid), fmt.Sprintf("%d", uid), func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+		return client.GetUserByUID(uid)
+	})
+	dur.LDAP += ldapDur
 	if err != nil {
 		return nil, dur, err
 	}
@@ -242,14 +231,10 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 	}
 	dur.Cache += time.Since(cacheStart)
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, dur, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-
-	ldapStart := time.Now()
-	grp, err := client.GetGroupByGID(gid)
-	dur.LDAP += time.Since(ldapStart)
+	grp, ldapDur, err := withLDAPFailoverTimed(d, fmt.Sprintf("group lookup for gid %d", gid), fmt.Sprintf("%d", gid), func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+		return client.GetGroupByGID(gid)
+	})
+	dur.LDAP += ldapDur
 	if err != nil {
 		return nil, dur, err
 	}
@@ -354,14 +339,10 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 	}
 	dur.Cache += time.Since(cacheStart)
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, dur, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-
-	ldapStart := time.Now()
-	gids, err := client.GetUserGroups(username)
-	dur.LDAP += time.Since(ldapStart)
+	gids, ldapDur, err := withLDAPFailoverTimed(d, "user group lookup for "+username, username, func(client *ldapclient.ADClient) ([]uint32, error) {
+		return client.GetUserGroups(username)
+	})
+	dur.LDAP += ldapDur
 	if err == nil && userSAM != "" {
 		d.idx.setUserGroupsBySAM(userSAM, gids)
 	}
