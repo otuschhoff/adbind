@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
@@ -159,6 +160,21 @@ func SaveEntry(dc string, entry *ldap.Entry) {
 			continue
 		}
 		values := append([]string(nil), attr.Values...)
+		if name == "objectsid" {
+			rawValues := entry.GetRawAttributeValues(attr.Name)
+			if len(rawValues) > 0 {
+				canonical := make([]string, 0, len(rawValues))
+				for _, raw := range rawValues {
+					sid := strings.TrimSpace(ldapattr.ExtractSID(string(raw)))
+					if sid != "" {
+						canonical = append(canonical, sid)
+					}
+				}
+				if len(canonical) > 0 {
+					values = canonical
+				}
+			}
+		}
 		if _, variant := variantAttrs[name]; variant {
 			record.PerDCVariant[dc][name] = values
 			continue
