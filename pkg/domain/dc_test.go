@@ -44,3 +44,18 @@ func TestToAdDC_LocalSiteAndCopy(t *testing.T) {
 		t.Fatalf("expected toAdDC to copy IPs slice")
 	}
 }
+
+func TestDomainRouterAccessor(t *testing.T) {
+	d, err := New(Config{
+		DNSDomain:         "example.com",
+		KerberosKeytab:    "/tmp/test.keytab",
+		KerberosPrincipal: "host/example.com@EXAMPLE.COM",
+	})
+	if err != nil {
+		t.Fatalf("New() failed: %v", err)
+	}
+
+	if d.Router() == nil {
+		t.Fatalf("expected Router() to return non-nil router")
+	}
+}

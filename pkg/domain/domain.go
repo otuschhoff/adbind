@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
-	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -139,6 +139,10 @@ func New(cfg Config) (*Domain, error) {
 }
 
 func (d *Domain) DNSDomain() string { return d.dnsDomain }
+
+// Router exposes the underlying dcrouter for transitional callers.
+// Prefer Domain DC getters for new code paths.
+func (d *Domain) Router() *dcrouter.Router { return d.router }
 
 func (d *Domain) Start(ctx context.Context, cfg Config) error {
 	if ctx == nil {
