@@ -1137,11 +1137,22 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		for key, value := range decodeWingroupAttributes(payload, extra) {
 			attrs[key] = value
 		}
-	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS, protocol.WINBINDD_GETGROUPS:
+	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
 			attrs["list_count"] = fmt.Sprintf("%d", len(list))
 			attrs["list_sample"] = formatListSample(list, 5)
+		}
+	case protocol.WINBINDD_GETGROUPS:
+		if len(payload) >= 4 {
+			attrs["gid_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+		}
+		gids, err := parseGIDsFromExtra(extra)
+		if err != nil {
+			attrs["gid_parse_error"] = err.Error()
+		} else {
+			attrs["gid_count_extra"] = fmt.Sprintf("%d", len(gids))
+			attrs["gids"] = formatUint32List(gids)
 		}
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		if len(payload) >= 4 {
@@ -2065,10 +2076,20 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 		if err := decodeWingroup(payload, extra); err != nil {
 			fmt.Printf("  info: group decode failed: %v\n", err)
 		}
-	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS, protocol.WINBINDD_GETGROUPS:
+	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
 		if len(extra) > 0 {
 			list := parseStringList(extra)
 			fmt.Printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
+		}
+	case protocol.WINBINDD_GETGROUPS:
+		if len(payload) >= 4 {
+			fmt.Printf("  info: gid_count_header=%d\n", binary.LittleEndian.Uint32(payload[:4]))
+		}
+		gids, err := parseGIDsFromExtra(extra)
+		if err != nil {
+			fmt.Printf("  info: gid parse failed: %v\n", err)
+		} else {
+			fmt.Printf("  info: gid_count_extra=%d gids=%s\n", len(gids), formatUint32List(gids))
 		}
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		if len(payload) >= 4 {
@@ -2145,6 +2166,31 @@ func parseTrustDomEntries(data []byte) []trustDomEntry {
 		entries = append(entries, entry)
 	}
 	return entries
+}
+
+func parseGIDsFromExtra(extra []byte) ([]uint32, error) {
+	if len(extra) == 0 {
+		return nil, nil
+	}
+	if len(extra)%4 != 0 {
+		return nil, fmt.Errorf("extra data length %d is not divisible by 4", len(extra))
+	}
+	gids := make([]uint32, 0, len(extra)/4)
+	for offset := 0; offset < len(extra); offset += 4 {
+		gids = append(gids, binary.LittleEndian.Uint32(extra[offset:offset+4]))
+	}
+	return gids, nil
+}
+
+func formatUint32List(values []uint32) string {
+	if len(values) == 0 {
+		return "[]"
+	}
+	items := make([]string, 0, len(values))
+	for _, value := range values {
+		items = append(items, strconv.FormatUint(uint64(value), 10))
+	}
+	return "[" + strings.Join(items, ", ") + "]"
 }
 
 func decodeDomainInfo(payload []byte) error {
