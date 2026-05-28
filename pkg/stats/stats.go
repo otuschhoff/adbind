@@ -20,11 +20,25 @@ var (
 	dnsRequests  atomic.Uint64
 	krbRequests  atomic.Uint64
 	ldapRequests atomic.Uint64
+
+	dnsCacheHits    atomic.Uint64
+	dnsCacheMisses  atomic.Uint64
+	krbCacheHits    atomic.Uint64
+	krbCacheMisses  atomic.Uint64
+	ldapCacheHits   atomic.Uint64
+	ldapCacheMisses atomic.Uint64
 )
 
 func IncDNS()  { dnsRequests.Add(1) }
 func IncKRB()  { krbRequests.Add(1) }
 func IncLDAP() { ldapRequests.Add(1) }
+
+func IncDNSCacheHit()   { dnsCacheHits.Add(1) }
+func IncDNSCacheMiss()  { dnsCacheMisses.Add(1) }
+func IncKRBCacheHit()   { krbCacheHits.Add(1) }
+func IncKRBCacheMiss()  { krbCacheMisses.Add(1) }
+func IncLDAPCacheHit()  { ldapCacheHits.Add(1) }
+func IncLDAPCacheMiss() { ldapCacheMisses.Add(1) }
 
 func StartPeriodicStatsLogger(stop <-chan struct{}) {
 	StartPeriodicStatsLoggerWithInterval(time.Minute, stop)
@@ -83,6 +97,12 @@ func StartPeriodicStatsLoggerWithInterval(interval time.Duration, stop <-chan st
 			dnsEntries := 0
 			krbEntries := 0
 			ldapEntries := 0
+			dnsHits := dnsCacheHits.Load()
+			dnsMisses := dnsCacheMisses.Load()
+			krbHits := krbCacheHits.Load()
+			krbMisses := krbCacheMisses.Load()
+			ldapHits := ldapCacheHits.Load()
+			ldapMisses := ldapCacheMisses.Load()
 			if store != nil {
 				if c, err := store.CountPrefix(dnsSRVPrefix); err == nil {
 					dnsEntries += c
@@ -101,8 +121,9 @@ func StartPeriodicStatsLoggerWithInterval(interval time.Duration, stop <-chan st
 				}
 			}
 
-			logger.Infof("[STATS] cache_entries dns=%d krb=%d ldap=%d | rps_60s dns=%.2f krb=%.2f ldap=%.2f | rps_avg dns=%.2f krb=%.2f ldap=%.2f",
+			logger.Infof("[STATS] cache_entries dns=%d krb=%d ldap=%d | cache_hm dns=%d/%d krb=%d/%d ldap=%d/%d | rps_60s dns=%.2f krb=%.2f ldap=%.2f | rps_avg dns=%.2f krb=%.2f ldap=%.2f",
 				dnsEntries, krbEntries, ldapEntries,
+				dnsHits, dnsMisses, krbHits, krbMisses, ldapHits, ldapMisses,
 				dnsRPS, krbRPS, ldapRPS,
 				dnsAvg, krbAvg, ldapAvg,
 			)

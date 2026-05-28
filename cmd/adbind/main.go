@@ -54,6 +54,7 @@ func main() {
 		flushLDAPCache    bool
 		flushDNSCache     bool
 		flushCache        bool
+		logCallDuration   bool
 	)
 
 	rootCmd := &cobra.Command{
@@ -290,6 +291,7 @@ func main() {
 
 			handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
 			handler.SetDomainObject(domainObj)
+			handler.SetLogCallDuration(logCallDuration)
 			deferredHandler.SetHandler(handler)
 
 			logger.Info("Server started successfully")
@@ -311,6 +313,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&flushLDAPCache, "flush-ldap-cache", false, "Flush LDAP cache at startup")
 	rootCmd.Flags().BoolVar(&flushDNSCache, "flush-dns-cache", false, "Flush DNS cache at startup")
 	rootCmd.Flags().BoolVar(&flushCache, "flush-cache", false, "Flush all caches at startup")
+	rootCmd.Flags().BoolVar(&logCallDuration, "log-call-duration", false, "Append call duration breakdown (total/cache/ldap) to response logs")
 	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
 	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")

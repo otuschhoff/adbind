@@ -9,6 +9,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 const ldapObjectPrefix = "ldap:obj:v1:"
@@ -54,11 +55,13 @@ func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
 	store := persist.Global()
 	if store == nil {
 		debugf("read miss dn=%q reason=no-store", dn)
+		stats.IncLDAPCacheMiss()
 		return ObjectRecord{}, false, nil
 	}
 	key := keyForDN(dn)
 	if key == "" {
 		debugf("read miss dn=%q reason=empty-dn", dn)
+		stats.IncLDAPCacheMiss()
 		return ObjectRecord{}, false, nil
 	}
 	var record ObjectRecord
@@ -69,9 +72,11 @@ func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
 	}
 	if !found {
 		debugf("read miss dn=%q", dn)
+		stats.IncLDAPCacheMiss()
 		return record, found, err
 	}
 	debugf("read hit dn=%q attrs=%d seenByDC=%d", record.DN, len(record.Attributes), len(record.SeenByDC))
+	stats.IncLDAPCacheHit()
 	return record, found, err
 }
 

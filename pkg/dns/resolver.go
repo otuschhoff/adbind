@@ -158,6 +158,7 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 	cacheKey := service
 	if records, isNegative, isExpired := r.cache.Get(cacheKey); !isExpired {
 		if isNegative {
+			stats.IncDNSCacheHit()
 			return "", nil, &net.DNSError{
 				Err:        "no such host",
 				IsNotFound: true,
@@ -165,9 +166,11 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 			}
 		}
 		if records != nil {
+			stats.IncDNSCacheHit()
 			return "", records, nil
 		}
 	}
+	stats.IncDNSCacheMiss()
 
 	// Use singleflight to deduplicate concurrent requests
 	result, err, shared := r.srvGroup.Do(cacheKey, func() (interface{}, error) {
@@ -265,6 +268,7 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 	// Check cache
 	if addresses, isNegative, isExpired := r.hostCache.Get(hostname); !isExpired {
 		if isNegative {
+			stats.IncDNSCacheHit()
 			return nil, &net.DNSError{
 				Err:        "no such host",
 				IsNotFound: true,
@@ -272,9 +276,11 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 			}
 		}
 		if addresses != nil {
+			stats.IncDNSCacheHit()
 			return addresses, nil
 		}
 	}
+	stats.IncDNSCacheMiss()
 
 	// Use singleflight to deduplicate concurrent requests
 	result, err, shared := r.hostGroup.Do(hostname, func() (interface{}, error) {

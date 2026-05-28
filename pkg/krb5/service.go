@@ -447,6 +447,7 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 	}
 
 	if ticket, ekey, ok := krbClient.GetCachedTicket(spn); ok {
+		stats.IncKRBCacheHit()
 		if s.debugCache {
 			logging.Infof("[KRB5-CACHE] TGS cache hit for SPN: %s", spn)
 		}
@@ -454,12 +455,14 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 	}
 	if requestSPN != spn {
 		if ticket, ekey, ok := krbClient.GetCachedTicket(requestSPN); ok {
+			stats.IncKRBCacheHit()
 			if s.debugCache {
 				logging.Infof("[KRB5-CACHE] TGS cache hit for SPN: %s (requested as %s)", requestSPN, spn)
 			}
 			return ticket, ekey, true, nil
 		}
 	}
+	stats.IncKRBCacheMiss()
 
 	groupKey := fmt.Sprintf("tgs|%s|%s", strings.ToUpper(routingRealm), requestSPN)
 
