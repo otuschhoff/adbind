@@ -99,6 +99,19 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 
 	cacheStart := time.Now()
 	if uid != 0 {
+		if dn := d.idx.GetUserDNByUID(uid); dn != "" {
+			d.watchDN(dn)
+			rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+			if err == nil && found {
+				if user := recordToUser(rec); user != nil && user.UID == uid {
+					d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+					d.idx.setUserUID(user.UID, rec.DN)
+					dur.Cache += time.Since(cacheStart)
+					return user, dur, nil
+				}
+			}
+		}
+
 		var cachedUser *ldapattr.UserInfo
 		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 			if cachedUser != nil {
@@ -114,6 +127,7 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 			if user.UID == uid {
 				cachedUser = user
 				d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+				d.idx.setUserUID(user.UID, rec.DN)
 				d.watchDN(rec.DN)
 			}
 			return nil
@@ -138,6 +152,7 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 	}
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
+		d.idx.setUserUID(user.UID, user.DN)
 		d.watchDN(user.DN)
 	}
 	return user, dur, nil
@@ -148,6 +163,19 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 
 	cacheStart := time.Now()
 	if gid != 0 {
+		if dn := d.idx.GetGroupDNByGID(gid); dn != "" {
+			d.watchDN(dn)
+			rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+			if err == nil && found {
+				if group := recordToGroup(rec); group != nil && group.GID == gid {
+					d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+					d.idx.setGroupGID(group.GID, rec.DN)
+					dur.Cache += time.Since(cacheStart)
+					return group, dur, nil
+				}
+			}
+		}
+
 		var cachedGroup *ldapattr.GroupInfo
 		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 			if cachedGroup != nil {
@@ -163,6 +191,7 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 			if group.GID == gid {
 				cachedGroup = group
 				d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+				d.idx.setGroupGID(group.GID, rec.DN)
 				d.watchDN(rec.DN)
 			}
 			return nil
@@ -187,6 +216,7 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 	}
 	if grp != nil && grp.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
+		d.idx.setGroupGID(grp.GID, grp.DN)
 		d.watchDN(grp.DN)
 	}
 	return grp, dur, nil

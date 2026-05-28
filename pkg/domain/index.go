@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 
@@ -11,6 +12,8 @@ import (
 const (
 	idxUserSAMPrefix  = "domain:idx:user:sam:v1:"
 	idxGroupSAMPrefix = "domain:idx:group:sam:v1:"
+	idxUserUIDPrefix  = "domain:idx:user:uid:v1:"
+	idxGroupGIDPrefix = "domain:idx:group:gid:v1:"
 )
 
 type index struct {
@@ -20,6 +23,8 @@ type index struct {
 	mu       sync.RWMutex
 	userSAM  map[string]string // sam(lower) -> dn
 	groupSAM map[string]string // sam(lower) -> dn
+	userUID  map[uint32]string // uid -> dn
+	groupGID map[uint32]string // gid -> dn
 }
 
 type indexValue struct {
@@ -32,6 +37,8 @@ func newIndex(dnsDomain string, store *persist.Store) *index {
 		store:     store,
 		userSAM:   make(map[string]string),
 		groupSAM:  make(map[string]string),
+		userUID:   make(map[uint32]string),
+		groupGID:  make(map[uint32]string),
 	}
 }
 
@@ -41,6 +48,13 @@ func (i *index) key(prefix, sam string) string {
 		return ""
 	}
 	return prefix + i.dnsDomain + ":" + sam
+}
+
+func (i *index) numericKey(prefix string, n uint32) string {
+	if n == 0 {
+		return ""
+	}
+	return prefix + i.dnsDomain + ":" + strconv.FormatUint(uint64(n), 10)
 }
 
 func (i *index) GetUserDNBySAM(sam string) string {
@@ -103,6 +117,64 @@ func (i *index) GetGroupDNBySAM(sam string) string {
 	return dn
 }
 
+func (i *index) GetUserDNByUID(uid uint32) string {
+	if uid == 0 {
+		return ""
+	}
+	i.mu.RLock()
+	if dn := i.userUID[uid]; dn != "" {
+		i.mu.RUnlock()
+		return dn
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return ""
+	}
+	var v indexValue
+	found, _ := i.store.GetJSON(i.numericKey(idxUserUIDPrefix, uid), &v)
+	if !found {
+		return ""
+	}
+	dn := strings.TrimSpace(v.DN)
+	if dn == "" {
+		return ""
+	}
+	i.mu.Lock()
+	i.userUID[uid] = dn
+	i.mu.Unlock()
+	return dn
+}
+
+func (i *index) GetGroupDNByGID(gid uint32) string {
+	if gid == 0 {
+		return ""
+	}
+	i.mu.RLock()
+	if dn := i.groupGID[gid]; dn != "" {
+		i.mu.RUnlock()
+		return dn
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return ""
+	}
+	var v indexValue
+	found, _ := i.store.GetJSON(i.numericKey(idxGroupGIDPrefix, gid), &v)
+	if !found {
+		return ""
+	}
+	dn := strings.TrimSpace(v.DN)
+	if dn == "" {
+		return ""
+	}
+	i.mu.Lock()
+	i.groupGID[gid] = dn
+	i.mu.Unlock()
+	return dn
+}
+
 func (i *index) set(prefix string, sam string, dn string) {
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	dn = strings.TrimSpace(dn)
@@ -125,6 +197,36 @@ func (i *index) set(prefix string, sam string, dn string) {
 	_ = i.store.SetJSON(i.key(prefix, sam), indexValue{DN: dn})
 }
 
+func (i *index) setUserUID(uid uint32, dn string) {
+	dn = strings.TrimSpace(dn)
+	if uid == 0 || dn == "" {
+		return
+	}
+	i.mu.Lock()
+	i.userUID[uid] = dn
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.numericKey(idxUserUIDPrefix, uid), indexValue{DN: dn})
+}
+
+func (i *index) setGroupGID(gid uint32, dn string) {
+	dn = strings.TrimSpace(dn)
+	if gid == 0 || dn == "" {
+		return
+	}
+	i.mu.Lock()
+	i.groupGID[gid] = dn
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.numericKey(idxGroupGIDPrefix, gid), indexValue{DN: dn})
+}
+
 func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 	attrs := rec.Attributes
 	if attrs == nil {
@@ -140,10 +242,28 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 	isGroup := containsFold(objClasses, "group")
 	if isUser {
 		i.set(idxUserSAMPrefix, sam, rec.DN)
+		if uid := parseUint32Value(firstNonEmpty(attrs["uidnumber"])); uid != 0 {
+			i.setUserUID(uid, rec.DN)
+		}
 	}
 	if isGroup {
 		i.set(idxGroupSAMPrefix, sam, rec.DN)
+		if gid := parseUint32Value(firstNonEmpty(attrs["gidnumber"])); gid != 0 {
+			i.setGroupGID(gid, rec.DN)
+		}
 	}
+}
+
+func parseUint32Value(raw string) uint32 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	v, err := strconv.ParseUint(raw, 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint32(v)
 }
 
 func firstNonEmpty(values []string) string {
