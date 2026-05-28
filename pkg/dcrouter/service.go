@@ -53,8 +53,9 @@ func SetPrimaryDomain(dnsDomain string) {
 	}
 }
 
-func init() {
-	dns.SetDCRouterDNSProvider(dnsProvider{})
+// DNSProvider returns the router-backed DNS topology provider.
+func DNSProvider() dns.TopologyDNSProvider {
+	return dnsProvider{}
 }
 
 func (dnsProvider) Domains() []string {
