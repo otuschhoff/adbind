@@ -5,6 +5,9 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
@@ -17,6 +20,7 @@ type BootstrapOptions struct {
 	DebugDNSCache   bool
 	DebugDNSLookups bool
 	DebugDNSMgr     bool
+	DebugDCRouter   bool
 	PollInterval    time.Duration
 }
 
@@ -64,6 +68,16 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
 		return nil, nil
+	}
+
+	if opts.DebugDCRouter {
+		dcrouter.SetDCRouterDebug(true)
+	}
+
+	if persist.Global() != nil {
+		if err := dcrouter.RestoreStateFromPersist(); err != nil {
+			logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", err)
+		}
 	}
 
 	d, err := New(domainCfg)

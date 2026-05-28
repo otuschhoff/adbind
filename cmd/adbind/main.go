@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -97,9 +96,6 @@ func main() {
 				logger.Warnf("Persistent cache disabled: %v", err)
 			} else {
 				logger.Infof("Persistent cache enabled at %s", store.Dir())
-				if err := dcrouter.RestoreStateFromPersist(); err != nil {
-					logger.Warnf("Persistent DC state restore skipped: %v", err)
-				}
 				defer func() {
 					if err := persist.CloseGlobal(); err != nil {
 						logger.Warnf("Persistent cache close failed: %v", err)
@@ -161,6 +157,7 @@ func main() {
 				DebugDNSCache:   debugDNSCache,
 				DebugDNSLookups: debugDNSLookups,
 				DebugDNSMgr:     debugDNSMgr,
+				DebugDCRouter:   debugDCRouter,
 				PollInterval:    1 * time.Minute,
 			})
 			if domainErr != nil {
@@ -169,11 +166,6 @@ func main() {
 			if domainObj != nil {
 				defer domainObj.Close()
 				logger.Infof("Domain object enabled for %s", domainObj.DNSDomain())
-			}
-
-			// Enable DC router debugging if requested
-			if debugDCRouter {
-				dcrouter.SetDCRouterDebug(true)
 			}
 
 			deferredHandler := server.NewDeferredHandler()
