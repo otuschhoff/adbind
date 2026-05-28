@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
@@ -40,7 +39,7 @@ func SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 		return fmt.Errorf("krb5 proxy service is not running")
 	}
 
-	primaryKDCs := dcrouter.GetKRBServersForDomain(primary)
+	primaryKDCs := krbServersForDomain(primary)
 	if len(primaryKDCs) == 0 {
 		return fmt.Errorf("primary domain %s has no KRB-enabled DCs", primary)
 	}
@@ -78,7 +77,7 @@ func RestoreLocalKrb5ConfAfterProxy(primaryDomain string) error {
 	realmKDCs := make(map[string][]string, len(realms))
 	for _, realm := range realms {
 		domain := normalizeDomainForConf(realm)
-		kdcs := uniqueSortedKDCs(dcrouter.GetKRBServersForDomain(domain))
+		kdcs := uniqueSortedKDCs(krbServersForDomain(domain))
 		if len(kdcs) == 0 {
 			continue
 		}
@@ -99,7 +98,7 @@ func RestoreLocalKrb5ConfAfterProxy(primaryDomain string) error {
 }
 
 func collectKrbRealms(primaryDomain string) []string {
-	knownDomains := dcrouter.GetKnownDomains()
+	knownDomains := knownDomains()
 	realmSet := make(map[string]struct{}, len(knownDomains)+1)
 
 	for _, domain := range knownDomains {
@@ -107,13 +106,13 @@ func collectKrbRealms(primaryDomain string) []string {
 		if normalized == "" {
 			continue
 		}
-		if len(dcrouter.GetKRBServersForDomain(normalized)) == 0 {
+		if len(krbServersForDomain(normalized)) == 0 {
 			continue
 		}
 		realmSet[strings.ToUpper(normalized)] = struct{}{}
 	}
 
-	if len(dcrouter.GetKRBServersForDomain(primaryDomain)) > 0 {
+	if len(krbServersForDomain(primaryDomain)) > 0 {
 		realmSet[strings.ToUpper(primaryDomain)] = struct{}{}
 	}
 
