@@ -18,6 +18,58 @@ type SAMAccountType int64
 type InstanceType uint32
 type AdDateTime time.Time
 type NTSecurityDescriptor []byte
+type DCRole = dcrouter.DCRole
+
+type AdUser struct {
+	SAM         string
+	DN          LdapDN
+	SID         SID
+	UID         uint32
+	GID         uint32
+	DisplayName string
+	Home        string
+	Shell       string
+	UAC         UserAccountControl
+	WhenChanged AdDateTime
+	NTSD        *NTSecurityDescriptor
+}
+
+type AdGroup struct {
+	SAM         string
+	DN          LdapDN
+	SID         SID
+	GID         uint32
+	Members     []LdapDN
+	WhenChanged AdDateTime
+}
+
+type AdSubnet struct {
+	Site string
+	CIDR string
+}
+
+type AdSite struct {
+	Name    string
+	DN      LdapDN
+	Subnets []AdSubnet
+}
+
+type AdTrustedDomain struct {
+	Netbios   string
+	DNS       string
+	SID       SID
+	TrustType string
+	Inbound   bool
+	Outbound  bool
+	Forest    bool
+	Online    bool
+}
+
+type AdOU struct {
+	Name        string
+	DN          LdapDN
+	WhenChanged AdDateTime
+}
 
 // AdDC is the domain-layer representation of a discovered domain controller.
 // It is intentionally decoupled from dcrouter internals so domain getters can
@@ -25,7 +77,7 @@ type NTSecurityDescriptor []byte
 type AdDC struct {
 	FQDN      string
 	IPs       []netip.Addr
-	Roles     dcrouter.DCRole
+	Roles     DCRole
 	LocalSite bool
 }
 
