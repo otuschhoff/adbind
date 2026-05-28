@@ -243,10 +243,14 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 			if summary.DN != "" {
 				d.watchDN(summary.DN)
 			}
+			members := summary.Members
+			if len(members) == 0 && summary.MemberCount > 0 {
+				members = make([]string, summary.MemberCount)
+			}
 			return &ldapattr.GroupInfo{
 				Name:    summary.SAM,
 				GID:     gid,
-				Members: summary.Members,
+				Members: members,
 				DN:      summary.DN,
 			}, nil
 		}
