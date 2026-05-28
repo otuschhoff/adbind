@@ -9,9 +9,9 @@ import (
 )
 
 const (
-	dnSAMVerifyInterval    = 30 * time.Second
-	dnSAMVerifyMinInterval = 2 * time.Minute
-	dnSAMVerifyBatchSize   = 256
+	dnIndexVerifyInterval    = 30 * time.Second
+	dnIndexVerifyMinInterval = 2 * time.Minute
+	dnIndexVerifyBatchSize   = 256
 )
 
 // GetSAMAccountNameByDN resolves a DN to lowercase sAMAccountName.
@@ -24,7 +24,7 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) string {
 
 	indexedSAM := d.idx.GetSAMByDN(dn)
 	if indexedSAM != "" {
-		d.scheduleDNSAMVerification(dn)
+		d.scheduleDNIndexVerification(dn)
 		return indexedSAM
 	}
 
@@ -69,12 +69,112 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) string {
 	return strings.ToLower(sam)
 }
 
+// GetUIDByDN resolves a DN to uidNumber using dn->uid fast path first.
+func (d *Domain) GetUIDByDN(dn string) uint32 {
+	dn = strings.TrimSpace(dn)
+	if dn == "" {
+		return 0
+	}
+
+	if indexedUID := d.idx.GetUIDByDN(dn); indexedUID != 0 {
+		d.scheduleDNIndexVerification(dn)
+		return indexedUID
+	}
+
+	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
+		if uid := parseUint32Value(firstNonEmpty(rec.Attributes["uidnumber"])); uid != 0 {
+			d.idx.setDNUID(rec.DN, uid)
+			return uid
+		}
+	}
+
+	client := d.pickClient()
+	if client == nil || client.LDAPConn() == nil {
+		return 0
+	}
+
+	req := gldap.NewSearchRequest(
+		dn,
+		gldap.ScopeBaseObject,
+		gldap.NeverDerefAliases,
+		1,
+		5,
+		false,
+		"(objectClass=*)",
+		[]string{"uidNumber"},
+		nil,
+	)
+
+	sr, err := client.LDAPConn().Search(req)
+	if err != nil || len(sr.Entries) == 0 {
+		return 0
+	}
+
+	uid := parseUint32Value(strings.TrimSpace(sr.Entries[0].GetAttributeValue("uidNumber")))
+	if uid == 0 {
+		return 0
+	}
+
+	d.idx.setDNUID(dn, uid)
+	return uid
+}
+
+// GetGIDByDN resolves a DN to gidNumber using dn->gid fast path first.
+func (d *Domain) GetGIDByDN(dn string) uint32 {
+	dn = strings.TrimSpace(dn)
+	if dn == "" {
+		return 0
+	}
+
+	if indexedGID := d.idx.GetGIDByDN(dn); indexedGID != 0 {
+		d.scheduleDNIndexVerification(dn)
+		return indexedGID
+	}
+
+	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
+		if gid := parseUint32Value(firstNonEmpty(rec.Attributes["gidnumber"])); gid != 0 {
+			d.idx.setDNGID(rec.DN, gid)
+			return gid
+		}
+	}
+
+	client := d.pickClient()
+	if client == nil || client.LDAPConn() == nil {
+		return 0
+	}
+
+	req := gldap.NewSearchRequest(
+		dn,
+		gldap.ScopeBaseObject,
+		gldap.NeverDerefAliases,
+		1,
+		5,
+		false,
+		"(objectClass=*)",
+		[]string{"gidNumber"},
+		nil,
+	)
+
+	sr, err := client.LDAPConn().Search(req)
+	if err != nil || len(sr.Entries) == 0 {
+		return 0
+	}
+
+	gid := parseUint32Value(strings.TrimSpace(sr.Entries[0].GetAttributeValue("gidNumber")))
+	if gid == 0 {
+		return 0
+	}
+
+	d.idx.setDNGID(dn, gid)
+	return gid
+}
+
 func (d *Domain) startDNSAMVerificationLoop() {
 	d.wg.Add(1)
 	go func() {
 		defer d.wg.Done()
 
-		ticker := time.NewTicker(dnSAMVerifyInterval)
+		ticker := time.NewTicker(dnIndexVerifyInterval)
 		defer ticker.Stop()
 
 		for {
@@ -82,13 +182,13 @@ func (d *Domain) startDNSAMVerificationLoop() {
 			case <-d.stopCh:
 				return
 			case <-ticker.C:
-				d.runDNSAMVerificationBatch(dnSAMVerifyBatchSize)
+				d.runDNIndexVerificationBatch(dnIndexVerifyBatchSize)
 			}
 		}
 	}()
 }
 
-func (d *Domain) scheduleDNSAMVerification(dn string) {
+func (d *Domain) scheduleDNIndexVerification(dn string) {
 	dn = strings.ToLower(strings.TrimSpace(dn))
 	if dn == "" {
 		return
@@ -98,7 +198,7 @@ func (d *Domain) scheduleDNSAMVerification(dn string) {
 	d.dnSAMVerifyMu.Lock()
 	defer d.dnSAMVerifyMu.Unlock()
 
-	if last := d.dnSAMVerifyLast[dn]; !last.IsZero() && now.Sub(last) < dnSAMVerifyMinInterval {
+	if last := d.dnSAMVerifyLast[dn]; !last.IsZero() && now.Sub(last) < dnIndexVerifyMinInterval {
 		return
 	}
 	if _, exists := d.dnSAMVerifyPending[dn]; exists {
@@ -107,7 +207,7 @@ func (d *Domain) scheduleDNSAMVerification(dn string) {
 	d.dnSAMVerifyPending[dn] = struct{}{}
 }
 
-func (d *Domain) runDNSAMVerificationBatch(limit int) {
+func (d *Domain) runDNIndexVerificationBatch(limit int) {
 	if limit <= 0 {
 		return
 	}
@@ -127,27 +227,37 @@ func (d *Domain) runDNSAMVerificationBatch(limit int) {
 	d.dnSAMVerifyMu.Unlock()
 
 	for _, dn := range dns {
-		d.verifyDNSAMMapping(dn)
+		d.verifyDNIndexMappings(dn)
 	}
 }
 
-func (d *Domain) verifyDNSAMMapping(dn string) {
+func (d *Domain) verifyDNIndexMappings(dn string) {
 	dn = strings.TrimSpace(dn)
 	if dn == "" {
 		return
 	}
 
 	indexedSAM := d.idx.GetSAMByDN(dn)
-	if indexedSAM == "" {
+	indexedUID := d.idx.GetUIDByDN(dn)
+	indexedGID := d.idx.GetGIDByDN(dn)
+	if indexedSAM == "" && indexedUID == 0 && indexedGID == 0 {
 		return
 	}
 
 	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
 		sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
-		if sam != "" {
+		uid := parseUint32Value(firstNonEmpty(rec.Attributes["uidnumber"]))
+		gid := parseUint32Value(firstNonEmpty(rec.Attributes["gidnumber"]))
+		if sam != "" || uid != 0 || gid != 0 {
 			lowerSAM := strings.ToLower(sam)
-			if lowerSAM != indexedSAM {
+			if lowerSAM != "" && lowerSAM != indexedSAM {
 				d.idx.setDNSAM(rec.DN, lowerSAM)
+			}
+			if uid != 0 && uid != indexedUID {
+				d.idx.setDNUID(rec.DN, uid)
+			}
+			if gid != 0 && gid != indexedGID {
+				d.idx.setDNGID(rec.DN, gid)
 			}
 			return
 		}
@@ -166,7 +276,7 @@ func (d *Domain) verifyDNSAMMapping(dn string) {
 		5,
 		false,
 		"(objectClass=*)",
-		[]string{"sAMAccountName"},
+		[]string{"sAMAccountName", "uidNumber", "gidNumber"},
 		nil,
 	)
 
@@ -176,9 +286,16 @@ func (d *Domain) verifyDNSAMMapping(dn string) {
 	}
 
 	sam := strings.TrimSpace(sr.Entries[0].GetAttributeValue("sAMAccountName"))
-	if sam == "" {
-		return
-	}
+	uid := parseUint32Value(strings.TrimSpace(sr.Entries[0].GetAttributeValue("uidNumber")))
+	gid := parseUint32Value(strings.TrimSpace(sr.Entries[0].GetAttributeValue("gidNumber")))
 
-	d.idx.setDNSAM(dn, sam)
+	if sam != "" {
+		d.idx.setDNSAM(dn, sam)
+	}
+	if uid != 0 {
+		d.idx.setDNUID(dn, uid)
+	}
+	if gid != 0 {
+		d.idx.setDNGID(dn, gid)
+	}
 }
