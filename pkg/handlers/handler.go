@@ -43,6 +43,13 @@ func (h *Handler) durationSuffix(total, cache, ldap time.Duration) string {
 	return fmt.Sprintf(" [duration: total=%dms cache=%dms ldap=%dms]", total.Milliseconds(), cache.Milliseconds(), ldap.Milliseconds())
 }
 
+func (h *Handler) memberNormalizationSuffix(d time.Duration) string {
+	if !h.logCallDuration {
+		return ""
+	}
+	return fmt.Sprintf(" [members=%dms]", d.Milliseconds())
+}
+
 func (h *Handler) normalizeGroupMembers(members []string) []string {
 	if len(members) == 0 {
 		return nil
@@ -95,6 +102,12 @@ func looksLikeLDAPDN(value string) bool {
 }
 
 func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
+	if h.domainObj != nil {
+		if sam := h.domainObj.GetSAMAccountNameByDN(dn); sam != "" {
+			return sam
+		}
+	}
+
 	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
 		if vals := rec.Attributes["samaccountname"]; len(vals) > 0 {
 			if sam := strings.TrimSpace(vals[0]); sam != "" {

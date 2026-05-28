@@ -162,6 +162,8 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 	if err := d.startDCRouter(cfg); err != nil {
 		return err
 	}
+	// Warm persisted indexes early so cache-first lookups are fast before LDAP comes online.
+	d.rebuildIndexesFromCache()
 	if err := d.startDiscoveryAndBindings(cfg); err != nil {
 		return err
 	}
