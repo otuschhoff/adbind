@@ -711,6 +711,10 @@ func TestHandlerGetGrGid(t *testing.T) {
 	if wingroup.NumGrMem != uint32(len(group.Members)) {
 		t.Fatalf("members = %d, want %d", wingroup.NumGrMem, len(group.Members))
 	}
+
+	if got := string(resp.ExtraData); got != "carol" {
+		t.Fatalf("extra members = %q, want %q", got, "carol")
+	}
 }
 
 func TestHandlerPamAuth(t *testing.T) {
