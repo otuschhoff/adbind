@@ -45,6 +45,7 @@ type Config struct {
 	DCRescanInterval          time.Duration
 	SiteRescanInterval        time.Duration
 	EnableCLDAP               bool
+	DisableLDAPAutoRefresh    bool
 }
 
 type Domain struct {
@@ -359,6 +360,11 @@ func (d *Domain) startLDAPPool(cfg Config) error {
 }
 
 func (d *Domain) startCacheRefresh(interval time.Duration) error {
+	if d.cfg.DisableLDAPAutoRefresh {
+		logging.Infof("[DOMAIN] LDAP auto-refresh disabled by configuration")
+		return nil
+	}
+
 	// Delay cache refresh startup until LDAP is available.
 	d.wg.Add(1)
 	go func() {
@@ -493,8 +499,10 @@ func (d *Domain) connectLDAPDC(cfg Config, dc AdDC) {
 		d.mu.Unlock()
 	}
 
-	// Proactively refresh currently watched objects against this new DC.
-	d.refreshWatchedObjectsForDC(fqdn)
+	// Proactively refresh watched objects only when auto-refresh is enabled.
+	if !d.cfg.DisableLDAPAutoRefresh {
+		d.refreshWatchedObjectsForDC(fqdn)
+	}
 }
 
 func (d *Domain) triggerJoinedDomainWarmup(client *ldapclient.ADClient, dcFQDN string) {

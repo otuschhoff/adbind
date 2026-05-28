@@ -12,16 +12,17 @@ import (
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
 type BootstrapOptions struct {
-	DebugLDAP       bool
-	DebugKrb5       bool
-	DebugKrb5Cache  bool
-	DebugGSSAPI     bool
-	DebugGSSAPISPN  bool
-	DebugDNSCache   bool
-	DebugDNSLookups bool
-	DebugDNSMgr     bool
-	DebugDCRouter   bool
-	PollInterval    time.Duration
+	DebugLDAP         bool
+	DebugKrb5         bool
+	DebugKrb5Cache    bool
+	DebugGSSAPI       bool
+	DebugGSSAPISPN    bool
+	DebugDNSCache     bool
+	DebugDNSLookups   bool
+	DebugDNSMgr       bool
+	DebugDCRouter     bool
+	PollInterval      time.Duration
+	NoLDAPAutoRefresh bool
 }
 
 // BuildConfigFromApp translates app config + runtime flags to domain config.
@@ -59,6 +60,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		DCRescanInterval:          time.Duration(cfg.Domain.DCRescanMins) * time.Minute,
 		SiteRescanInterval:        time.Duration(cfg.Domain.SiteRescanMins) * time.Minute,
 		EnableCLDAP:               cfg.Domain.EnableCLDAP,
+		DisableLDAPAutoRefresh:    opts.NoLDAPAutoRefresh,
 	}, true
 }
 

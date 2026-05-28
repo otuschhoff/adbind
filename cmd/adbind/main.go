@@ -49,6 +49,7 @@ func main() {
 		pprofMutexFrac    int
 		logFile           string
 		logFileAutoSuffix bool
+		noLDAPAutoRefresh bool
 	)
 
 	rootCmd := &cobra.Command{
@@ -161,16 +162,17 @@ func main() {
 			var domainObj *domain.Domain
 			var domainErr error
 			domainObj, domainErr = domain.StartFromApp(context.Background(), cfg, domain.BootstrapOptions{
-				DebugLDAP:       debugLDAP,
-				DebugKrb5:       debugKrb5,
-				DebugKrb5Cache:  debugKrb5Cache,
-				DebugGSSAPI:     debugGSSAPI,
-				DebugGSSAPISPN:  debugGSSAPISPN,
-				DebugDNSCache:   debugDNSCache,
-				DebugDNSLookups: debugDNSLookups,
-				DebugDNSMgr:     debugDNSMgr,
-				DebugDCRouter:   debugDCRouter,
-				PollInterval:    1 * time.Minute,
+				DebugLDAP:         debugLDAP,
+				DebugKrb5:         debugKrb5,
+				DebugKrb5Cache:    debugKrb5Cache,
+				DebugGSSAPI:       debugGSSAPI,
+				DebugGSSAPISPN:    debugGSSAPISPN,
+				DebugDNSCache:     debugDNSCache,
+				DebugDNSLookups:   debugDNSLookups,
+				DebugDNSMgr:       debugDNSMgr,
+				DebugDCRouter:     debugDCRouter,
+				PollInterval:      1 * time.Minute,
+				NoLDAPAutoRefresh: noLDAPAutoRefresh,
 			})
 			if domainErr != nil {
 				logger.Warnf("Domain object disabled: %v", domainErr)
@@ -282,6 +284,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")
 	rootCmd.Flags().BoolVar(&debugLDAP, "debug-ldap", false, "Enable LDAP request/response packet logging")
 	rootCmd.Flags().BoolVar(&debugLDAPCache, "debug-ldap-cache", false, "Enable LDAP cache read/write/miss logging")
+	rootCmd.Flags().BoolVar(&noLDAPAutoRefresh, "no-ldap-auto-refresh", false, "Disable background LDAP object auto-refresh from DCs")
 	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
 	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
