@@ -5,8 +5,10 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coreos/go-systemd/v22/journal"
 )
@@ -18,8 +20,11 @@ type Logger struct {
 	warnLog          *log.Logger
 	errorLog         *log.Logger
 	debugLog         *log.Logger
+	fileLog          *os.File
+	mirrorFilePath   string
 	useJournal       bool
 	useStdout        bool
+	useFile          bool
 	journalEnabled   bool
 	journalConnected bool
 	debugEnabled     bool
@@ -32,6 +37,13 @@ var (
 
 // Severity levels understood by systemd journal
 type Severity int
+
+// Options configures logger initialization behavior.
+type Options struct {
+	Debug          bool
+	MirrorFilePath string
+	AutoSuffixFile bool
+}
 
 const (
 	SevDebug Severity = 7
@@ -46,9 +58,14 @@ const (
 // Init initializes the global logger. Should be called early in main().
 // debugFlag enables debug-level logging.
 func Init(debugFlag bool) error {
+	return InitWithOptions(Options{Debug: debugFlag})
+}
+
+// InitWithOptions initializes the global logger with advanced options.
+func InitWithOptions(opts Options) error {
 	var err error
 	loggerOnce.Do(func() {
-		defaultLogger, err = NewLogger(debugFlag)
+		defaultLogger, err = NewLoggerWithOptions(opts)
 	})
 	return err
 }
@@ -57,8 +74,13 @@ func Init(debugFlag bool) error {
 // It detects whether running under systemd and configures output accordingly.
 // debugFlag enables debug-level logging.
 func NewLogger(debugFlag bool) (*Logger, error) {
+	return NewLoggerWithOptions(Options{Debug: debugFlag})
+}
+
+// NewLoggerWithOptions creates a new logger instance with advanced options.
+func NewLoggerWithOptions(opts Options) (*Logger, error) {
 	l := &Logger{
-		debugEnabled: debugFlag,
+		debugEnabled: opts.Debug,
 	}
 
 	// Detect if running under systemd
@@ -92,7 +114,36 @@ func NewLogger(debugFlag bool) (*Logger, error) {
 	l.errorLog = log.New(l.newWriter(SevError), "", log.LstdFlags)
 	l.debugLog = log.New(l.newWriter(SevDebug), "", log.LstdFlags)
 
+	if strings.TrimSpace(opts.MirrorFilePath) != "" {
+		resolvedPath := strings.TrimSpace(opts.MirrorFilePath)
+		if opts.AutoSuffixFile {
+			resolvedPath = withTimestampSuffix(resolvedPath, time.Now().UTC())
+		}
+		if dir := filepath.Dir(resolvedPath); dir != "" && dir != "." {
+			if err := os.MkdirAll(dir, 0755); err != nil {
+				return nil, fmt.Errorf("failed to create log directory %q: %w", dir, err)
+			}
+		}
+		fh, err := os.OpenFile(resolvedPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open log file %q: %w", resolvedPath, err)
+		}
+		l.fileLog = fh
+		l.mirrorFilePath = resolvedPath
+		l.useFile = true
+	}
+
 	return l, nil
+}
+
+func withTimestampSuffix(path string, ts time.Time) string {
+	ext := filepath.Ext(path)
+	base := strings.TrimSuffix(path, ext)
+	suffix := ts.Format("20060102-150405")
+	if ext == "" {
+		return base + "-" + suffix
+	}
+	return base + "-" + suffix + ext
 }
 
 // newWriter creates a writer that handles both journal and stdout output
@@ -189,6 +240,9 @@ type multiWriter struct {
 }
 
 func (mw *multiWriter) Write(p []byte) (int, error) {
+	mw.logger.mu.Lock()
+	defer mw.logger.mu.Unlock()
+
 	msg := strings.TrimSuffix(string(p), "\n")
 
 	// Write to stdout if configured
@@ -207,13 +261,33 @@ func (mw *multiWriter) Write(p []byte) (int, error) {
 		}
 	}
 
+	if mw.logger.useFile && mw.logger.fileLog != nil {
+		if _, err := fmt.Fprintln(mw.logger.fileLog, msg); err != nil {
+			fmt.Fprintf(os.Stderr, "file log write failed: %v\n", err)
+		}
+	}
+
 	return len(p), nil
 }
 
 // Close closes the logger and releases resources
 func (l *Logger) Close() error {
-	// Currently nothing to close, but keep for future extensibility
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.fileLog != nil {
+		err := l.fileLog.Close()
+		l.fileLog = nil
+		l.useFile = false
+		return err
+	}
 	return nil
+}
+
+// MirrorFilePath returns the active mirror log file path if configured.
+func (l *Logger) MirrorFilePath() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.mirrorFilePath
 }
 
 // Convenience functions that operate on the default logger

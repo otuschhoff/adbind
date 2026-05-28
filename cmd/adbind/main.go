@@ -47,6 +47,8 @@ func main() {
 		pprofAddr         string
 		pprofBlockRate    int
 		pprofMutexFrac    int
+		logFile           string
+		logFileAutoSuffix bool
 	)
 
 	rootCmd := &cobra.Command{
@@ -58,10 +60,17 @@ func main() {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			// Initialize logger with debug flag
 			debugEnabled := debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
-			if err := logging.Init(debugEnabled); err != nil {
+			if err := logging.InitWithOptions(logging.Options{
+				Debug:          debugEnabled,
+				MirrorFilePath: logFile,
+				AutoSuffixFile: logFileAutoSuffix,
+			}); err != nil {
 				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
 			}
 			logger := logging.Default()
+			if mirrorPath := logger.MirrorFilePath(); mirrorPath != "" {
+				logger.Infof("Log mirroring enabled: %s", mirrorPath)
+			}
 			ldapcache.SetDebug(debugLDAPCache)
 
 			if pprofEnabled {
@@ -285,6 +294,8 @@ func main() {
 	rootCmd.Flags().StringVar(&pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
 	rootCmd.Flags().IntVar(&pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")
 	rootCmd.Flags().IntVar(&pprofMutexFrac, "pprof-mutex-fraction", 0, "Enable mutex profiling with runtime.SetMutexProfileFraction (0=disabled; e.g. 5 profiles ~1/5 of contended mutex events)")
+	rootCmd.Flags().StringVar(&logFile, "log-file", "", "Mirror all logs to a file path (append mode)")
+	rootCmd.Flags().BoolVar(&logFileAutoSuffix, "log-file-auto-suffix", false, "Auto-suffix --log-file with adbind start timestamp (YYYYMMDD-HHMMSS)")
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
