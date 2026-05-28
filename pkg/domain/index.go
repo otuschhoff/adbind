@@ -14,6 +14,7 @@ const (
 	idxGroupSAMPrefix = "domain:idx:group:sam:v1:"
 	idxUserUIDPrefix  = "domain:idx:user:uid:v1:"
 	idxGroupGIDPrefix = "domain:idx:group:gid:v1:"
+	idxDNSAMPrefix    = "domain:idx:dn:sam:v1:"
 )
 
 type index struct {
@@ -25,6 +26,7 @@ type index struct {
 	groupSAM map[string]string // sam(lower) -> dn
 	userUID  map[uint32]string // uid -> dn
 	groupGID map[uint32]string // gid -> dn
+	dnSAM    map[string]string // dn(lower) -> sam(lower)
 }
 
 type indexValue struct {
@@ -39,6 +41,7 @@ func newIndex(dnsDomain string, store *persist.Store) *index {
 		groupSAM:  make(map[string]string),
 		userUID:   make(map[uint32]string),
 		groupGID:  make(map[uint32]string),
+		dnSAM:     make(map[string]string),
 	}
 }
 
@@ -55,6 +58,14 @@ func (i *index) numericKey(prefix string, n uint32) string {
 		return ""
 	}
 	return prefix + i.dnsDomain + ":" + strconv.FormatUint(uint64(n), 10)
+}
+
+func (i *index) dnKey(prefix, dn string) string {
+	dn = strings.ToLower(strings.TrimSpace(dn))
+	if dn == "" {
+		return ""
+	}
+	return prefix + i.dnsDomain + ":" + dn
 }
 
 func (i *index) GetUserDNBySAM(sam string) string {
@@ -175,6 +186,40 @@ func (i *index) GetGroupDNByGID(gid uint32) string {
 	return dn
 }
 
+func (i *index) GetSAMByDN(dn string) string {
+	dn = strings.ToLower(strings.TrimSpace(dn))
+	if dn == "" {
+		return ""
+	}
+
+	i.mu.RLock()
+	if sam := i.dnSAM[dn]; sam != "" {
+		i.mu.RUnlock()
+		return sam
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return ""
+	}
+
+	var v indexValue
+	found, _ := i.store.GetJSON(i.dnKey(idxDNSAMPrefix, dn), &v)
+	if !found {
+		return ""
+	}
+
+	sam := strings.ToLower(strings.TrimSpace(v.DN))
+	if sam == "" {
+		return ""
+	}
+
+	i.mu.Lock()
+	i.dnSAM[dn] = sam
+	i.mu.Unlock()
+	return sam
+}
+
 func (i *index) set(prefix string, sam string, dn string) {
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	dn = strings.TrimSpace(dn)
@@ -227,6 +272,23 @@ func (i *index) setGroupGID(gid uint32, dn string) {
 	_ = i.store.SetJSON(i.numericKey(idxGroupGIDPrefix, gid), indexValue{DN: dn})
 }
 
+func (i *index) setDNSAM(dn, sam string) {
+	dn = strings.ToLower(strings.TrimSpace(dn))
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	if dn == "" || sam == "" {
+		return
+	}
+
+	i.mu.Lock()
+	i.dnSAM[dn] = sam
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.dnKey(idxDNSAMPrefix, dn), indexValue{DN: sam})
+}
+
 func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 	attrs := rec.Attributes
 	if attrs == nil {
@@ -237,6 +299,7 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 	if sam == "" {
 		return
 	}
+	i.setDNSAM(rec.DN, sam)
 
 	isUser := containsFold(objClasses, "user")
 	isGroup := containsFold(objClasses, "group")

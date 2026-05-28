@@ -610,7 +610,9 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		GRGID:    groupInfo.GID,
 		NumGrMem: uint32(len(groupInfo.Members)),
 	}
+	memberStart := time.Now()
 	normalizedMembers := h.normalizeGroupMembers(groupInfo.Members)
+	memberDur := time.Since(memberStart)
 
 	protocol.SetString(group.GRName[:], groupInfo.Name)
 	protocol.SetString(group.GRPasswd[:], "x")
@@ -632,7 +634,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp.Data[518] = byte(group.NumGrMem >> 16)
 	resp.Data[519] = byte(group.NumGrMem >> 24)
 
-	logging.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
+	logging.Infof("Group found: %s (GID: %d, members: %d)%s%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur), h.memberNormalizationSuffix(memberDur))
 
 	return resp, nil
 }
