@@ -834,11 +834,17 @@ func cmdName(cmd uint32) string {
 		return "WINBINDD_PAM_AUTH"
 	case protocol.WINBINDD_GETGROUPS:
 		return "WINBINDD_GETGROUPS"
+	case protocol.WINBINDD_SETGRENT:
+		return "WINBINDD_SETGRENT"
 	case protocol.WINBINDD_GETUSERSIDS:
 		return "WINBINDD_GETUSERSIDS"
 	case protocol.WINBINDD_LOOKUPSID:
 		return "WINBINDD_LOOKUPSID"
+	case 21:
+		return "WINBINDD_LOOKUPSID"
 	case protocol.WINBINDD_LOOKUPNAME:
+		return "WINBINDD_LOOKUPNAME"
+	case 22:
 		return "WINBINDD_LOOKUPNAME"
 	case protocol.WINBINDD_SID_TO_UID:
 		return "WINBINDD_SID_TO_UID"
@@ -864,6 +870,12 @@ func cmdName(cmd uint32) string {
 		return "WINBINDD_INTERFACE_VERSION_OP"
 	case protocol.WINBINDD_DOMAIN_NAME:
 		return "WINBINDD_DOMAIN_NAME"
+	case protocol.WINBINDD_DOMAIN_INFO:
+		return "WINBINDD_DOMAIN_INFO"
+	case protocol.WINBINDD_DSGETDCNAME:
+		return "WINBINDD_DSGETDCNAME"
+	case protocol.WINBINDD_GETDCNAME:
+		return "WINBINDD_GETDCNAME"
 	case protocol.WINBINDD_NETBIOS_NAME:
 		return "WINBINDD_NETBIOS_NAME"
 	case protocol.WINBINDD_GETGRENT:
