@@ -2,25 +2,26 @@ package domain
 
 import (
 	"fmt"
+	"net/netip"
 	"sort"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 )
 
-func (d *Domain) GetLdapDCs() ([]dcrouter.DC, error) {
+func (d *Domain) GetLdapDCs() ([]AdDC, error) {
 	return d.getDCsForRole(dcrouter.DCRoleLDAP), nil
 }
 
-func (d *Domain) GetKrbDCs() ([]dcrouter.DC, error) {
+func (d *Domain) GetKrbDCs() ([]AdDC, error) {
 	return d.getDCsForRole(dcrouter.DCRoleKRB), nil
 }
 
-func (d *Domain) GetDnsDCs() ([]dcrouter.DC, error) {
+func (d *Domain) GetDnsDCs() ([]AdDC, error) {
 	return d.getDCsForRole(dcrouter.DCRoleDNS), nil
 }
 
-func (d *Domain) GetAllDCs() ([]dcrouter.DC, error) {
+func (d *Domain) GetAllDCs() ([]AdDC, error) {
 	return d.getDCsForRole(0), nil
 }
 
@@ -36,17 +37,70 @@ func (d *Domain) KRBOnline() bool {
 	return d.targetSatisfiedLocked(TargetKRBOnline)
 }
 
-func (d *Domain) getDCsForRole(role dcrouter.DCRole) []dcrouter.DC {
+func (d *Domain) getDCsForRole(role dcrouter.DCRole) []AdDC {
 	if d.router == nil {
 		return nil
 	}
-	if role == 0 {
-		return append([]dcrouter.DC(nil), d.router.GetAllDCs()...)
+
+	localSiteFQDN := ""
+	if localDC, ok := d.router.GetLocalSiteDcWithRole(0); ok {
+		localSiteFQDN = strings.ToLower(strings.TrimSpace(localDC.FQDN))
 	}
-	return append([]dcrouter.DC(nil), d.router.GetAllDCsWithRole(role)...)
+
+	var snapshot []dcrouter.DC
+	if role == 0 {
+		snapshot = append([]dcrouter.DC(nil), d.router.GetAllDCs()...)
+	} else {
+		snapshot = append([]dcrouter.DC(nil), d.router.GetAllDCsWithRole(role)...)
+	}
+
+	result := make([]AdDC, 0, len(snapshot))
+	for _, dc := range snapshot {
+		result = append(result, toAdDC(dc, localSiteFQDN))
+	}
+	stableSortAdDCs(result)
+	return result
 }
 
-func (d *Domain) getLocalSiteLDAPClient() *dcrouter.DC {
+func stableSortAdDCs(dcs []AdDC) {
+	sort.SliceStable(dcs, func(i, j int) bool {
+		if dcs[i].LocalSite != dcs[j].LocalSite {
+			return dcs[i].LocalSite
+		}
+
+		fqdnI := strings.ToLower(strings.TrimSpace(dcs[i].FQDN))
+		fqdnJ := strings.ToLower(strings.TrimSpace(dcs[j].FQDN))
+		if fqdnI != fqdnJ {
+			return fqdnI < fqdnJ
+		}
+
+		if len(dcs[i].IPs) != len(dcs[j].IPs) {
+			return len(dcs[i].IPs) < len(dcs[j].IPs)
+		}
+
+		for idx := 0; idx < len(dcs[i].IPs); idx++ {
+			ipI := dcs[i].IPs[idx].String()
+			ipJ := dcs[j].IPs[idx].String()
+			if ipI != ipJ {
+				return ipI < ipJ
+			}
+		}
+
+		return dcs[i].Roles < dcs[j].Roles
+	})
+}
+
+func toAdDC(dc dcrouter.DC, localSiteFQDN string) AdDC {
+	fqdn := strings.TrimSpace(dc.FQDN)
+	return AdDC{
+		FQDN:      fqdn,
+		IPs:       append([]netip.Addr(nil), dc.IPs...),
+		Roles:     dc.Roles,
+		LocalSite: strings.EqualFold(fqdn, localSiteFQDN),
+	}
+}
+
+func (d *Domain) getLocalSiteLDAPClient() *AdDC {
 	if d.router == nil {
 		return nil
 	}
@@ -54,10 +108,11 @@ func (d *Domain) getLocalSiteLDAPClient() *dcrouter.DC {
 	if !ok {
 		return nil
 	}
-	return &dc
+	converted := toAdDC(dc, strings.ToLower(strings.TrimSpace(dc.FQDN)))
+	return &converted
 }
 
-func (d *Domain) dcSummary(dcs []dcrouter.DC) string {
+func (d *Domain) dcSummary(dcs []AdDC) string {
 	if len(dcs) == 0 {
 		return ""
 	}
