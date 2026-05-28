@@ -4,11 +4,14 @@ package handlers
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
+	gldap "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
-	"github.com/otuschhoff/adbind/pkg/ldap"
+	adldap "github.com/otuschhoff/adbind/pkg/ldap"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
@@ -17,7 +20,7 @@ import (
 type Handler struct {
 	adClient        *ldapclient.ADClient
 	domainObj       *domain.Domain
-	ldapClient      ldap.Client // Injected LDAP client (can be nil for backward compatibility)
+	ldapClient      adldap.Client // Injected LDAP client (can be nil for backward compatibility)
 	domain          string
 	dnsDomain       string
 	protocolVersion int
@@ -38,6 +41,90 @@ func (h *Handler) durationSuffix(total, cache, ldap time.Duration) string {
 		return ""
 	}
 	return fmt.Sprintf(" [duration: total=%dms cache=%dms ldap=%dms]", total.Milliseconds(), cache.Milliseconds(), ldap.Milliseconds())
+}
+
+func (h *Handler) normalizeGroupMembers(members []string) []string {
+	if len(members) == 0 {
+		return nil
+	}
+
+	normalized := make([]string, 0, len(members))
+	for _, member := range members {
+		normalized = append(normalized, h.normalizeGroupMember(member))
+	}
+
+	return normalized
+}
+
+func (h *Handler) normalizeGroupMember(member string) string {
+	member = strings.TrimSpace(member)
+	if member == "" {
+		return ""
+	}
+
+	if !looksLikeLDAPDN(member) {
+		return strings.ToLower(member)
+	}
+
+	if sam := h.lookupSAMAccountNameByDN(member); sam != "" {
+		return strings.ToLower(sam)
+	}
+
+	// Fallback when samAccountName lookup is unavailable: trim DN to CN-ish token.
+	fallback := member
+	upper := strings.ToUpper(fallback)
+	if strings.HasPrefix(upper, "CN=") {
+		fallback = fallback[3:]
+		if idx := strings.Index(fallback, ","); idx != -1 {
+			fallback = fallback[:idx]
+		}
+	}
+	if idx := strings.Index(fallback, ":"); idx != -1 {
+		fallback = fallback[idx+1:]
+	}
+	fallback = strings.TrimSpace(fallback)
+	if fallback == "" {
+		fallback = member
+	}
+
+	return strings.ToLower(fallback)
+}
+
+func looksLikeLDAPDN(value string) bool {
+	return strings.Contains(value, "=") && strings.Contains(value, ",")
+}
+
+func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
+	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
+		if vals := rec.Attributes["samaccountname"]; len(vals) > 0 {
+			if sam := strings.TrimSpace(vals[0]); sam != "" {
+				return sam
+			}
+		}
+	}
+
+	if h.adClient == nil || h.adClient.LDAPConn() == nil {
+		return ""
+	}
+
+	req := gldap.NewSearchRequest(
+		dn,
+		gldap.ScopeBaseObject,
+		gldap.NeverDerefAliases,
+		1,
+		5,
+		false,
+		"(objectClass=*)",
+		[]string{"sAMAccountName"},
+		nil,
+	)
+
+	sr, err := h.adClient.LDAPConn().Search(req)
+	if err != nil || len(sr.Entries) == 0 {
+		return ""
+	}
+
+	return strings.TrimSpace(sr.Entries[0].GetAttributeValue("sAMAccountName"))
 }
 
 type handlerBackend interface {
@@ -114,7 +201,7 @@ func (b domainBackend) GIDToSID(gid uint32) (string, error) { return b.domainObj
 
 type adBackend struct {
 	adClient   *ldapclient.ADClient
-	ldapClient ldap.Client
+	ldapClient adldap.Client
 }
 
 func (b adBackend) GetNetbiosName() (string, error) { return b.adClient.GetNetbiosName() }
@@ -372,7 +459,7 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 }
 
 // NewHandlerWithLDAP creates a new Handler with an injected LDAP client.
-func NewHandlerWithLDAP(adClient *ldapclient.ADClient, ldapClient ldap.Client, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
+func NewHandlerWithLDAP(adClient *ldapclient.ADClient, ldapClient adldap.Client, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
 	h := NewHandler(adClient, domain, dnsDomain, protocolVersion, cfg)
 	h.ldapClient = ldapClient
 	return h
