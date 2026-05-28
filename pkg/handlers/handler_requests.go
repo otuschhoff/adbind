@@ -603,6 +603,9 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
+	groupInfo = h.refreshGroupMembersIfNeeded(groupInfo, &cacheDur, &ldapDur)
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
+
 	group := protocol.Wingroup{
 		GRGID:    groupInfo.GID,
 		NumGrMem: uint32(len(groupInfo.Members)),
@@ -676,25 +679,8 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	// Summary-only cache entries may preserve member count but not concrete member names.
-	// Resolve by name once to recover full member values for ExtraData serialization.
-	needMemberRefresh := len(groupInfo.Members) > 0
-	if needMemberRefresh {
-		for _, member := range groupInfo.Members {
-			if strings.TrimSpace(member) != "" {
-				needMemberRefresh = false
-				break
-			}
-		}
-	}
-	if needMemberRefresh && strings.TrimSpace(groupInfo.Name) != "" {
-		if fullGroup, extraCacheDur, extraLDAPDur, refreshErr := h.getGroupByNameTimed(groupInfo.Name); refreshErr == nil && fullGroup != nil {
-			groupInfo = fullGroup
-			cacheDur += extraCacheDur
-			ldapDur += extraLDAPDur
-			h.setCurrentCallDurations(req, cacheDur, ldapDur)
-		}
-	}
+	groupInfo = h.refreshGroupMembersIfNeeded(groupInfo, &cacheDur, &ldapDur)
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 
 	group := protocol.Wingroup{
 		GRGID:    groupInfo.GID,

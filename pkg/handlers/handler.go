@@ -74,6 +74,39 @@ func (h *Handler) normalizeGroupMembers(members []string) []string {
 	return normalized
 }
 
+func membersNeedRefresh(members []string) bool {
+	if len(members) == 0 {
+		return false
+	}
+	for _, member := range members {
+		if strings.TrimSpace(member) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *Handler) refreshGroupMembersIfNeeded(groupInfo *ldapclient.GroupInfo, cacheDur *time.Duration, ldapDur *time.Duration) *ldapclient.GroupInfo {
+	if groupInfo == nil {
+		return groupInfo
+	}
+	if !membersNeedRefresh(groupInfo.Members) || strings.TrimSpace(groupInfo.Name) == "" {
+		return groupInfo
+	}
+
+	fullGroup, extraCacheDur, extraLDAPDur, err := h.getGroupByNameTimed(groupInfo.Name)
+	if err != nil || fullGroup == nil {
+		return groupInfo
+	}
+	if cacheDur != nil {
+		*cacheDur += extraCacheDur
+	}
+	if ldapDur != nil {
+		*ldapDur += extraLDAPDur
+	}
+	return fullGroup
+}
+
 func (h *Handler) normalizeGroupMember(member string) string {
 	member = strings.TrimSpace(member)
 	if member == "" {

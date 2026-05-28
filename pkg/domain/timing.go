@@ -30,8 +30,12 @@ func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations,
 			if summary.DN != "" {
 				d.watchDN(summary.DN)
 			}
+			members := summary.Members
+			if len(members) == 0 && summary.MemberCount > 0 {
+				members = make([]string, summary.MemberCount)
+			}
 			dur.Cache += time.Since(cacheStart)
-			return &ldapattr.GroupInfo{Name: summary.SAM, GID: gid, Members: summary.Members, DN: summary.DN}, dur, nil
+			return &ldapattr.GroupInfo{Name: summary.SAM, GID: gid, Members: members, DN: summary.DN}, dur, nil
 		}
 	}
 
@@ -181,11 +185,15 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 			if summary.DN != "" {
 				d.watchDN(summary.DN)
 			}
+			members := summary.Members
+			if len(members) == 0 && summary.MemberCount > 0 {
+				members = make([]string, summary.MemberCount)
+			}
 			dur.Cache += time.Since(cacheStart)
 			return &ldapattr.GroupInfo{
 				Name:    summary.SAM,
 				GID:     gid,
-				Members: summary.Members,
+				Members: members,
 				DN:      summary.DN,
 			}, dur, nil
 		}
