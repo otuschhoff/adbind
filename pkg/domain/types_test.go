@@ -56,3 +56,33 @@ func TestParseGeneralizedTime(t *testing.T) {
 		t.Fatalf("unexpected parsed date: %s", parsed)
 	}
 }
+
+func TestParseFileTime(t *testing.T) {
+	t.Run("normal value", func(t *testing.T) {
+		// 2026-05-27 12:30:45 UTC in FILETIME ticks.
+		ts, err := ParseFileTime("133929666450000000")
+		if err != nil {
+			t.Fatalf("ParseFileTime returned error: %v", err)
+		}
+		parsed := time.Time(ts)
+		if parsed.Year() != 2025 || parsed.Month() != 5 || parsed.Day() != 29 {
+			t.Fatalf("unexpected parsed filetime date: %s", parsed)
+		}
+	})
+
+	t.Run("never sentinel", func(t *testing.T) {
+		ts, err := ParseFileTime("9223372036854775807")
+		if err != nil {
+			t.Fatalf("ParseFileTime returned error: %v", err)
+		}
+		if !time.Time(ts).IsZero() {
+			t.Fatalf("expected zero time for sentinel value, got %s", time.Time(ts))
+		}
+	})
+
+	t.Run("invalid", func(t *testing.T) {
+		if _, err := ParseFileTime("not-a-number"); err == nil {
+			t.Fatal("expected ParseFileTime to fail for invalid input")
+		}
+	})
+}

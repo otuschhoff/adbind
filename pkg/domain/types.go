@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -140,4 +141,31 @@ func ParseGeneralizedTime(value string) (AdDateTime, error) {
 	}
 
 	return AdDateTime{}, fmt.Errorf("unsupported generalized time format: %q", value)
+}
+
+// ParseFileTime parses a Windows FILETIME value (100ns ticks since 1601-01-01 UTC).
+// Common LDAP sentinel values 0 and 9223372036854775807 are treated as zero time.
+func ParseFileTime(value string) (AdDateTime, error) {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return AdDateTime{}, fmt.Errorf("filetime is empty")
+	}
+
+	raw, err := strconv.ParseInt(v, 10, 64)
+	if err != nil {
+		return AdDateTime{}, fmt.Errorf("invalid filetime value %q: %w", value, err)
+	}
+	if raw < 0 {
+		return AdDateTime{}, fmt.Errorf("filetime must be non-negative")
+	}
+	if raw == 0 || raw == 9223372036854775807 {
+		return AdDateTime{}, nil
+	}
+
+	const ticksPerSecond = int64(10000000)
+	const windowsToUnixSeconds = int64(11644473600)
+
+	sec := raw/ticksPerSecond - windowsToUnixSeconds
+	nsec := (raw % ticksPerSecond) * 100
+	return AdDateTime(time.Unix(sec, nsec).UTC()), nil
 }
