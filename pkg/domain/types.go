@@ -2,9 +2,11 @@ package domain
 
 import (
 	"fmt"
+	"net/netip"
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
@@ -16,6 +18,16 @@ type SAMAccountType int64
 type InstanceType uint32
 type AdDateTime time.Time
 type NTSecurityDescriptor []byte
+
+// AdDC is the domain-layer representation of a discovered domain controller.
+// It is intentionally decoupled from dcrouter internals so domain getters can
+// expose stable caller-facing metadata.
+type AdDC struct {
+	FQDN      string
+	IPs       []netip.Addr
+	Roles     dcrouter.DCRole
+	LocalSite bool
+}
 
 // ParseSID accepts either binary SID bytes ([]byte) or encoded LDAP SID bytes (string).
 func ParseSID(value any) (SID, error) {

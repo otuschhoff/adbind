@@ -264,7 +264,7 @@ func (d *Domain) startLDAPPool(cfg Config) error {
 		if dc == nil {
 			return
 		}
-		d.connectLDAPDC(cfg, *dc)
+		d.connectLDAPDC(cfg, toAdDC(*dc, ""))
 	})
 	return nil
 }
@@ -352,7 +352,7 @@ func (d *Domain) enableSSHKerberosOnce(trigger string) {
 	})
 }
 
-func (d *Domain) connectLDAPDC(cfg Config, dc dcrouter.DC) {
+func (d *Domain) connectLDAPDC(cfg Config, dc AdDC) {
 	fqdn := strings.ToLower(strings.TrimSpace(dc.FQDN))
 	if fqdn == "" {
 		return
