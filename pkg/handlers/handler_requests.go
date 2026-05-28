@@ -26,7 +26,9 @@ const (
 func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	start := time.Now()
 	h.beginCallStats(req)
-	defer h.finishCallStats(req, req.Cmd, time.Since(start))
+	defer func() {
+		h.finishCallStats(req, req.Cmd, time.Since(start))
+	}()
 
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,

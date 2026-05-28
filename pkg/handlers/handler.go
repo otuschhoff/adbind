@@ -30,11 +30,13 @@ type Handler struct {
 	logCallDuration bool
 	logCallStats    bool
 
-	callStatsInterval time.Duration
-	callStatsMu       sync.Mutex
-	callStats         map[uint32]*callAggregate
-	callInFlight      map[*protocol.WinbinddRequest]callDurBreakdown
-	callStatsStop     chan struct{}
+	callStatsInterval  time.Duration
+	callStatsMu        sync.Mutex
+	callStats          map[uint32]*callAggregate
+	callInFlight       map[*protocol.WinbinddRequest]callDurBreakdown
+	callStatsStop      chan struct{}
+	callStatsStartedAt time.Time
+	callStatsLastAt    time.Time
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {
