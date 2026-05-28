@@ -10,29 +10,37 @@ import (
 )
 
 const (
-	idxUserSAMPrefix  = "domain:idx:user:sam:v1:"
-	idxGroupSAMPrefix = "domain:idx:group:sam:v1:"
-	idxUserUIDPrefix  = "domain:idx:user:uid:v1:"
-	idxGroupGIDPrefix = "domain:idx:group:gid:v1:"
-	idxDNSAMPrefix    = "domain:idx:dn:sam:v1:"
-	idxDNUIDPrefix    = "domain:idx:dn:uid:v1:"
-	idxDNGIDPrefix    = "domain:idx:dn:gid:v1:"
-	idxUserGroupsPrefix = "domain:idx:user:groups:v1:"
+	idxUserSAMPrefix     = "domain:idx:user:sam:v1:"
+	idxGroupSAMPrefix    = "domain:idx:group:sam:v1:"
+	idxUserUIDPrefix     = "domain:idx:user:uid:v1:"
+	idxGroupGIDPrefix    = "domain:idx:group:gid:v1:"
+	idxGroupGIDHotPrefix = "domain:idx:group:gid:hot:v1:"
+	idxDNSAMPrefix       = "domain:idx:dn:sam:v1:"
+	idxDNUIDPrefix       = "domain:idx:dn:uid:v1:"
+	idxDNGIDPrefix       = "domain:idx:dn:gid:v1:"
+	idxUserGroupsPrefix  = "domain:idx:user:groups:v1:"
 )
 
 type index struct {
 	dnsDomain string
 	store     *persist.Store
 
-	mu       sync.RWMutex
-	userSAM  map[string]string // sam(lower) -> dn
-	groupSAM map[string]string // sam(lower) -> dn
-	userUID  map[uint32]string // uid -> dn
-	groupGID map[uint32]string // gid -> dn
-	dnSAM    map[string]string // dn(lower) -> sam(lower)
-	dnUID    map[string]uint32 // dn(lower) -> uid
-	dnGID    map[string]uint32 // dn(lower) -> gid
-	userGroups map[string][]uint32 // sam(lower) -> gids
+	mu          sync.RWMutex
+	userSAM     map[string]string          // sam(lower) -> dn
+	groupSAM    map[string]string          // sam(lower) -> dn
+	userUID     map[uint32]string          // uid -> dn
+	groupGID    map[uint32]string          // gid -> dn
+	groupGIDHot map[uint32]groupGIDSummary // gid -> hot summary
+	dnSAM       map[string]string          // dn(lower) -> sam(lower)
+	dnUID       map[string]uint32          // dn(lower) -> uid
+	dnGID       map[string]uint32          // dn(lower) -> gid
+	userGroups  map[string][]uint32        // sam(lower) -> gids
+}
+
+type groupGIDSummary struct {
+	SAM         string
+	MemberCount int
+	DN          string
 }
 
 type indexValue struct {
@@ -47,18 +55,25 @@ type uint32ListValue struct {
 	Values []uint32 `json:"values"`
 }
 
+type groupGIDSummaryValue struct {
+	SAM         string `json:"sam"`
+	MemberCount uint32 `json:"member_count"`
+	DN          string `json:"dn,omitempty"`
+}
+
 func newIndex(dnsDomain string, store *persist.Store) *index {
 	return &index{
-		dnsDomain: dnsDomain,
-		store:     store,
-		userSAM:   make(map[string]string),
-		groupSAM:  make(map[string]string),
-		userUID:   make(map[uint32]string),
-		groupGID:  make(map[uint32]string),
-		dnSAM:     make(map[string]string),
-		dnUID:     make(map[string]uint32),
-		dnGID:     make(map[string]uint32),
-		userGroups: make(map[string][]uint32),
+		dnsDomain:   dnsDomain,
+		store:       store,
+		userSAM:     make(map[string]string),
+		groupSAM:    make(map[string]string),
+		userUID:     make(map[uint32]string),
+		groupGID:    make(map[uint32]string),
+		groupGIDHot: make(map[uint32]groupGIDSummary),
+		dnSAM:       make(map[string]string),
+		dnUID:       make(map[string]uint32),
+		dnGID:       make(map[string]uint32),
+		userGroups:  make(map[string][]uint32),
 	}
 }
 
@@ -201,6 +216,40 @@ func (i *index) GetGroupDNByGID(gid uint32) string {
 	i.groupGID[gid] = dn
 	i.mu.Unlock()
 	return dn
+}
+
+func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
+	if gid == 0 {
+		return groupGIDSummary{}, false
+	}
+
+	i.mu.RLock()
+	if s, ok := i.groupGIDHot[gid]; ok {
+		i.mu.RUnlock()
+		return s, true
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return groupGIDSummary{}, false
+	}
+
+	var v groupGIDSummaryValue
+	found, _ := i.store.GetJSON(i.numericKey(idxGroupGIDHotPrefix, gid), &v)
+	if !found {
+		return groupGIDSummary{}, false
+	}
+
+	sam := strings.ToLower(strings.TrimSpace(v.SAM))
+	if sam == "" {
+		return groupGIDSummary{}, false
+	}
+
+	s := groupGIDSummary{SAM: sam, MemberCount: int(v.MemberCount), DN: strings.TrimSpace(v.DN)}
+	i.mu.Lock()
+	i.groupGIDHot[gid] = s
+	i.mu.Unlock()
+	return s, true
 }
 
 func (i *index) GetSAMByDN(dn string) string {
@@ -378,6 +427,28 @@ func (i *index) setGroupGID(gid uint32, dn string) {
 	_ = i.store.SetJSON(i.numericKey(idxGroupGIDPrefix, gid), indexValue{DN: dn})
 }
 
+func (i *index) setGroupSummaryByGID(gid uint32, sam string, memberCount int, dn string) {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	dn = strings.TrimSpace(dn)
+	if gid == 0 || sam == "" || memberCount < 0 {
+		return
+	}
+
+	s := groupGIDSummary{SAM: sam, MemberCount: memberCount, DN: dn}
+	i.mu.Lock()
+	i.groupGIDHot[gid] = s
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.numericKey(idxGroupGIDHotPrefix, gid), groupGIDSummaryValue{
+		SAM:         sam,
+		MemberCount: uint32(memberCount),
+		DN:          dn,
+	})
+}
+
 func (i *index) setDNSAM(dn, sam string) {
 	dn = strings.ToLower(strings.TrimSpace(dn))
 	sam = strings.ToLower(strings.TrimSpace(sam))
@@ -474,6 +545,7 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 		i.set(idxGroupSAMPrefix, sam, rec.DN)
 		if gid := parseUint32Value(firstNonEmpty(attrs["gidnumber"])); gid != 0 {
 			i.setGroupGID(gid, rec.DN)
+			i.setGroupSummaryByGID(gid, sam, len(attrs["member"]), rec.DN)
 		}
 	}
 }
