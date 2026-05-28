@@ -13,6 +13,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/domainsid"
 	"github.com/otuschhoff/adbind/pkg/krb5"
@@ -26,7 +27,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitequery"
 	"github.com/otuschhoff/adbind/pkg/trustdomain"
-	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 )
 
 // SetDomainSitePreference records the client site name and primes site-scoped DNS servers.
