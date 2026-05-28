@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -50,6 +51,9 @@ func main() {
 		logFile           string
 		logFileAutoSuffix bool
 		noLDAPAutoRefresh bool
+		flushLDAPCache    bool
+		flushDNSCache     bool
+		flushCache        bool
 	)
 
 	rootCmd := &cobra.Command{
@@ -59,6 +63,11 @@ func main() {
 		SilenceErrors: true,
 		Version:       version,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if flushCache {
+				flushLDAPCache = true
+				flushDNSCache = true
+			}
+
 			// Initialize logger with debug flag
 			debugEnabled := debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP || debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter
 			if err := logging.InitWithOptions(logging.Options{
@@ -109,6 +118,20 @@ func main() {
 				logger.Warnf("Persistent cache disabled: %v", err)
 			} else {
 				logger.Infof("Persistent cache enabled at %s", store.Dir())
+				if flushLDAPCache {
+					if err := ldapcache.FlushAll(); err != nil {
+						logger.Warnf("Failed to flush LDAP cache at startup: %v", err)
+					} else {
+						logger.Infof("Flushed LDAP cache at startup")
+					}
+				}
+				if flushDNSCache {
+					if err := dns.FlushPersistentCaches(store); err != nil {
+						logger.Warnf("Failed to flush DNS cache at startup: %v", err)
+					} else {
+						logger.Infof("Flushed DNS cache at startup")
+					}
+				}
 				defer func() {
 					if err := persist.CloseGlobal(); err != nil {
 						logger.Warnf("Persistent cache close failed: %v", err)
@@ -285,6 +308,9 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugLDAP, "debug-ldap", false, "Enable LDAP request/response packet logging")
 	rootCmd.Flags().BoolVar(&debugLDAPCache, "debug-ldap-cache", false, "Enable LDAP cache read/write/miss logging")
 	rootCmd.Flags().BoolVar(&noLDAPAutoRefresh, "no-ldap-auto-refresh", false, "Disable background LDAP object auto-refresh from DCs")
+	rootCmd.Flags().BoolVar(&flushLDAPCache, "flush-ldap-cache", false, "Flush LDAP cache at startup")
+	rootCmd.Flags().BoolVar(&flushDNSCache, "flush-dns-cache", false, "Flush DNS cache at startup")
+	rootCmd.Flags().BoolVar(&flushCache, "flush-cache", false, "Flush all caches at startup")
 	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
 	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
