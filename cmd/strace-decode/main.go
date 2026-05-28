@@ -1943,7 +1943,9 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		if domain != "" {
 			printSubField(baseOffset, "User[40:] domain", "string", len(domain)+1, formatString(domain))
 		}
-		if name != "" {
+		if groupName := extractLookupNameFromGroupField(req); groupName != "" {
+			printSubField(24+protocol.FSTRING_LEN*2+40, "Group[40:] name", "string", len(groupName)+1, formatString(groupName))
+		} else if name != "" {
 			nameOffset := baseOffset
 			if domain != "" {
 				nameOffset += len(domain) + 1
@@ -2038,18 +2040,44 @@ func extractLookupNameFromUserField(req *protocol.WinbinddRequest) string {
 	return lookup
 }
 
+func extractLookupNameFromGroupField(req *protocol.WinbinddRequest) string {
+	lookup := protocol.ExtractString(req.Group[40:])
+	if lookup == "" || lookup == "wbinfo" {
+		return ""
+	}
+	return lookup
+}
+
 func extractLookupNameComponents(req *protocol.WinbinddRequest) (string, string) {
+	domain := protocol.ExtractString(req.User[40:])
+	if domain == "wbinfo" {
+		domain = ""
+	}
+
+	if groupName := extractLookupNameFromGroupField(req); groupName != "" {
+		return domain, groupName
+	}
+
 	buf := req.User[40:]
 	first := protocol.ExtractString(buf)
 	if first == "" || first == "wbinfo" {
-		return "", ""
+		return domain, ""
 	}
 
-	next := len(first) + 1
-	if next < len(buf) {
-		second := protocol.ExtractString(buf[next:])
-		if second != "" && second != "wbinfo" {
-			return first, second
+	searchFrom := len(first) + 1
+	if searchFrom < len(buf) {
+		for i := searchFrom; i < len(buf); {
+			if buf[i] == 0 {
+				i++
+				continue
+			}
+			second := protocol.ExtractString(buf[i:])
+			if second != "" && second != "wbinfo" {
+				return first, second
+			}
+			for i < len(buf) && buf[i] != 0 {
+				i++
+			}
 		}
 	}
 
@@ -2060,6 +2088,9 @@ func extractLookupNameComponents(req *protocol.WinbinddRequest) (string, string)
 		return first[:idx], ""
 	}
 
+	if domain != "" {
+		return domain, first
+	}
 	return "", first
 }
 
