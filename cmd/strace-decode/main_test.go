@@ -353,3 +353,25 @@ func TestParseUint32ListLE(t *testing.T) {
 		}
 	}
 }
+
+func TestCommandNameCompatLookupName(t *testing.T) {
+	if got := commandName(22); got != "WINBINDD_LOOKUPNAME" {
+		t.Fatalf("commandName(22) = %q, want %q", got, "WINBINDD_LOOKUPNAME")
+	}
+}
+
+func TestExtractResponseAttributesLookupNameCompat(t *testing.T) {
+	resp := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	copy(resp[8:], []byte("S-1-5-21-5-7-6-7507\x00"))
+	resp[8+256] = 1
+
+	attrs := extractResponseAttributes(resp, 22)
+	if got := attrs["sid"]; got != "\"S-1-5-21-5-7-6-7507\"" {
+		t.Fatalf("sid attribute = %q, want %q", got, "\"S-1-5-21-5-7-6-7507\"")
+	}
+	if got := attrs["account_type"]; got != "1" {
+		t.Fatalf("account_type attribute = %q, want %q", got, "1")
+	}
+}
