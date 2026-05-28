@@ -4,6 +4,7 @@ package handlers
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
@@ -21,10 +22,22 @@ type Handler struct {
 	dnsDomain       string
 	protocolVersion int
 	config          *config.Config
+	logCallDuration bool
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {
 	h.domainObj = d
+}
+
+func (h *Handler) SetLogCallDuration(enabled bool) {
+	h.logCallDuration = enabled
+}
+
+func (h *Handler) durationSuffix(total, cache, ldap time.Duration) string {
+	if !h.logCallDuration {
+		return ""
+	}
+	return fmt.Sprintf(" [duration: total=%dms cache=%dms ldap=%dms]", total.Milliseconds(), cache.Milliseconds(), ldap.Milliseconds())
 }
 
 type handlerBackend interface {
@@ -182,12 +195,32 @@ func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
 	return b.GetUserByName(username)
 }
 
+func (h *Handler) getUserByNameTimed(username string) (*ldapclient.UserInfo, time.Duration, time.Duration, error) {
+	if h.domainObj != nil {
+		user, dur, err := h.domainObj.GetUserTimed(username)
+		return user, dur.Cache, dur.LDAP, err
+	}
+	start := time.Now()
+	user, err := h.getUserByName(username)
+	return user, 0, time.Since(start), err
+}
+
 func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 	}
 	return b.GetUserByUID(uid)
+}
+
+func (h *Handler) getUserByUIDTimed(uid uint32) (*ldapclient.UserInfo, time.Duration, time.Duration, error) {
+	if h.domainObj != nil {
+		user, dur, err := h.domainObj.GetUserByUIDTimed(uid)
+		return user, dur.Cache, dur.LDAP, err
+	}
+	start := time.Now()
+	user, err := h.getUserByUID(uid)
+	return user, 0, time.Since(start), err
 }
 
 func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
@@ -204,6 +237,16 @@ func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 	}
 	return b.GetGroupByGID(gid)
+}
+
+func (h *Handler) getGroupByGIDTimed(gid uint32) (*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
+	if h.domainObj != nil {
+		grp, dur, err := h.domainObj.GetGroupByGIDTimed(gid)
+		return grp, dur.Cache, dur.LDAP, err
+	}
+	start := time.Now()
+	grp, err := h.getGroupByGID(gid)
+	return grp, 0, time.Since(start), err
 }
 
 func (h *Handler) authenticateUser(username, password string) error {
@@ -240,6 +283,16 @@ func (h *Handler) getUserGroups(username string) ([]uint32, error) {
 		return nil, fmt.Errorf("no domain object or AD client initialized")
 	}
 	return b.GetUserGroups(username)
+}
+
+func (h *Handler) getUserGroupsTimed(username string) ([]uint32, time.Duration, time.Duration, error) {
+	if h.domainObj != nil {
+		gids, dur, err := h.domainObj.GetUserGroupsTimed(username)
+		return gids, dur.Cache, dur.LDAP, err
+	}
+	start := time.Now()
+	gids, err := h.getUserGroups(username)
+	return gids, 0, time.Since(start), err
 }
 
 func (h *Handler) getUserBySID(sid string) (*ldapclient.UserInfo, error) {

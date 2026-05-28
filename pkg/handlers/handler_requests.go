@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
 
@@ -433,6 +434,12 @@ func (h *Handler) handleDsGetDCName(req *protocol.WinbinddRequest) (*protocol.Wi
 
 // handleGetPwNam looks up user by name
 func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	start := time.Now()
+	var cacheDur time.Duration
+	var ldapDur time.Duration
+	var userInfo *ldapclient.UserInfo
+	var err error
+
 	// For GETPWNAM, username is stored at User[40:]
 	// Position 0-33: calling process name ("wbinfo")
 	// Position 34-39: 6 bytes padding
@@ -453,7 +460,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Looking up user: %s", username)
 
-	userInfo, err := h.getUserByName(username)
+	userInfo, cacheDur, ldapDur, err = h.getUserByNameTimed(username)
 	if err != nil {
 		logging.Infof("User lookup failed for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
@@ -494,7 +501,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	// Copy serialized data to response
 	copy(resp.Data[:], serialized)
 
-	logging.Infof("User found: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
+	logging.Infof("User found: %s (UID: %d, GID: %d)%s", userInfo.Username, userInfo.UID, userInfo.GID, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
@@ -502,6 +509,12 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetPwUid looks up user information by POSIX UID.
 // It queries Active Directory and returns passwd structure data.
 func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	start := time.Now()
+	var cacheDur time.Duration
+	var ldapDur time.Duration
+	var userInfo *ldapclient.UserInfo
+	var err error
+
 	uid := binary.LittleEndian.Uint32(req.User[40:44])
 	if uid == 0 {
 		uid = req.UID
@@ -509,7 +522,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Looking up user by UID: %d", uid)
 
-	userInfo, err := h.getUserByUID(uid)
+	userInfo, cacheDur, ldapDur, err = h.getUserByUIDTimed(uid)
 	if err != nil {
 		logging.Infof("User lookup by UID failed for %d: %v", uid, err)
 		return &protocol.WinbinddResponse{
@@ -554,7 +567,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	copy(resp.Data[776:1032], passwd.PWDir[:])
 	copy(resp.Data[1032:1288], passwd.PWShell[:])
 
-	logging.Infof("User found by UID: %s (UID: %d)", userInfo.Username, uid)
+	logging.Infof("User found by UID: %s (UID: %d)%s", userInfo.Username, uid, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
@@ -619,6 +632,12 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleGetGrGid looks up group information by POSIX GID.
 // It queries Active Directory and returns group structure data.
 func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	start := time.Now()
+	var cacheDur time.Duration
+	var ldapDur time.Duration
+	var groupInfo *ldapclient.GroupInfo
+	var err error
+
 	// GETGRGID requests store the binary GID at User[40:44].
 	gid := binary.LittleEndian.Uint32(req.User[40:44])
 	if gid == 0 {
@@ -640,7 +659,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	logging.Infof("Looking up group by GID: %d", gid)
 
-	groupInfo, err := h.getGroupByGID(gid)
+	groupInfo, cacheDur, ldapDur, err = h.getGroupByGIDTimed(gid)
 	if err != nil {
 		logging.Infof("Group lookup by GID failed for %d: %v", gid, err)
 		return &protocol.WinbinddResponse{
@@ -671,7 +690,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	serialized := buf.Bytes()
 	copy(resp.Data[:], serialized)
 
-	logging.Infof("Group found: %s (GID: %d, members: %d)", groupInfo.Name, groupInfo.GID, len(groupInfo.Members))
+	logging.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
@@ -783,6 +802,12 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 // handleGetGroups returns the list of groups a user belongs to.
 // Returns the groups as an array of GIDs in the extra data.
 func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	start := time.Now()
+	var cacheDur time.Duration
+	var ldapDur time.Duration
+	var gids []uint32
+	var err error
+
 	// For GETGROUPS, username is stored at User[40:] (like GETPWNAM)
 	// Position 0-33: calling process name ("wbinfo")
 	// Position 34-39: 6 bytes padding
@@ -803,7 +828,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	logging.Infof("Getting groups for user: %s", username)
 
-	gids, err := h.getUserGroups(username)
+	gids, cacheDur, ldapDur, err = h.getUserGroupsTimed(username)
 	if err != nil {
 		logging.Infof("Failed to get groups for %s: %v", username, err)
 		return &protocol.WinbinddResponse{
@@ -832,7 +857,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	// Store count in first 4 bytes of Data as uint32 (little-endian)
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(gids)))
 
-	logging.Infof("Found %d groups for user %s: %v", len(gids), username, gids)
+	logging.Infof("Found %d groups for user %s: %v%s", len(gids), username, gids, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }
