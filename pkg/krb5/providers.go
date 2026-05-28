@@ -1,0 +1,97 @@
+package krb5
+
+import (
+	"sync"
+
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domain/discovery"
+)
+
+// TopologyProvider exposes domain/DC topology needed by krb5.
+// Default implementation is backed by dcrouter.
+type TopologyProvider interface {
+	KRBServersForDomain(domain string) []string
+	KnownDomains() []string
+}
+
+// DiscoveryProvider exposes domain discovery needed by krb5 proxy flows.
+// Default implementation is backed by pkg/domain/discovery.
+type DiscoveryProvider interface {
+	EnsureDomainDiscovered(domain string) error
+}
+
+type defaultTopologyProvider struct{}
+
+func (defaultTopologyProvider) KRBServersForDomain(domain string) []string {
+	return dcrouter.GetKRBServersForDomain(domain)
+}
+
+func (defaultTopologyProvider) KnownDomains() []string {
+	return dcrouter.GetKnownDomains()
+}
+
+type defaultDiscoveryProvider struct{}
+
+func (defaultDiscoveryProvider) EnsureDomainDiscovered(domain string) error {
+	return discovery.EnsureDomainDiscovered(domain)
+}
+
+var (
+	providerMu           sync.RWMutex
+	topologyProvider     TopologyProvider  = defaultTopologyProvider{}
+	discoveryProviderRef DiscoveryProvider = defaultDiscoveryProvider{}
+)
+
+// SetTopologyProvider overrides the topology provider used by krb5 package.
+// Passing nil resets to the default dcrouter-backed provider.
+func SetTopologyProvider(p TopologyProvider) {
+	providerMu.Lock()
+	defer providerMu.Unlock()
+	if p == nil {
+		topologyProvider = defaultTopologyProvider{}
+		return
+	}
+	topologyProvider = p
+}
+
+// SetDiscoveryProvider overrides the discovery provider used by krb5 package.
+// Passing nil resets to the default domain/discovery-backed provider.
+func SetDiscoveryProvider(p DiscoveryProvider) {
+	providerMu.Lock()
+	defer providerMu.Unlock()
+	if p == nil {
+		discoveryProviderRef = defaultDiscoveryProvider{}
+		return
+	}
+	discoveryProviderRef = p
+}
+
+func krbServersForDomain(domain string) []string {
+	providerMu.RLock()
+	p := topologyProvider
+	providerMu.RUnlock()
+	if p == nil {
+		return nil
+	}
+	return p.KRBServersForDomain(domain)
+}
+
+func knownDomains() []string {
+	providerMu.RLock()
+	p := topologyProvider
+	providerMu.RUnlock()
+	if p == nil {
+		return nil
+	}
+	return p.KnownDomains()
+}
+
+func ensureDiscovered(domain string) error {
+	providerMu.RLock()
+	p := discoveryProviderRef
+	providerMu.RUnlock()
+	if p == nil {
+		return nil
+	}
+	return p.EnsureDomainDiscovered(domain)
+}

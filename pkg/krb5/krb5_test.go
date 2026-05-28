@@ -1,6 +1,7 @@
 package krb5
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -236,5 +237,43 @@ func BenchmarkAuthenticator_StripSPNRealm(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		auth.StripSPNRealm("ldap/server.com@REALM.COM")
+	}
+}
+
+type testTopologyProvider struct {
+	servers map[string][]string
+}
+
+func (p testTopologyProvider) KRBServersForDomain(domain string) []string {
+	if p.servers == nil {
+		return nil
+	}
+	return append([]string(nil), p.servers[domain]...)
+}
+
+func (p testTopologyProvider) KnownDomains() []string {
+	if p.servers == nil {
+		return nil
+	}
+	result := make([]string, 0, len(p.servers))
+	for domain := range p.servers {
+		result = append(result, domain)
+	}
+	return result
+}
+
+func TestServiceKDCCandidatesUseTopologyProvider(t *testing.T) {
+	SetTopologyProvider(testTopologyProvider{servers: map[string][]string{
+		"example.com": {"dc2.example.com", "dc1.example.com"},
+	}})
+	t.Cleanup(func() {
+		SetTopologyProvider(nil)
+	})
+
+	s := &Service{}
+	candidates := s.kdcCandidatesForRealm("EXAMPLE.COM", "")
+	want := []string{"dc2.example.com:88", "dc1.example.com:88"}
+	if !reflect.DeepEqual(candidates, want) {
+		t.Fatalf("unexpected candidates: got=%v want=%v", candidates, want)
 	}
 }

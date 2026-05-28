@@ -13,7 +13,6 @@ import (
 	"github.com/jcmturner/gokrb5/v8/keytab"
 	"github.com/jcmturner/gokrb5/v8/messages"
 	"github.com/jcmturner/gokrb5/v8/types"
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"golang.org/x/sync/singleflight"
@@ -724,7 +723,7 @@ func (s *Service) kdcCandidatesForRealm(realm, kdcAddr string) []string {
 
 	realmDomain := strings.ToLower(strings.TrimSuffix(realm, "."))
 	if realmDomain != "" {
-		for _, host := range dcrouter.GetKRBServersForDomain(realmDomain) {
+		for _, host := range krbServersForDomain(realmDomain) {
 			addCandidate(host)
 		}
 	}

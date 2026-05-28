@@ -11,9 +11,7 @@ import (
 	"time"
 
 	"github.com/jcmturner/gokrb5/v8/messages"
-	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
-	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
@@ -221,15 +219,15 @@ func kdcCandidatesForRealm(realm string) []string {
 		return nil
 	}
 
-	servers := dcrouter.GetKRBServersForDomain(domain)
+	servers := krbServersForDomain(domain)
 	if len(servers) == 0 {
-		_ = discovery.EnsureDomainDiscovered(domain)
-		servers = dcrouter.GetKRBServersForDomain(domain)
+		_ = ensureDiscovered(domain)
+		servers = krbServersForDomain(domain)
 	}
 
 	if len(servers) == 0 {
 		if primary := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(dns.GetPrimaryDNSDomain())), "."); primary != "" && primary != domain {
-			_ = discovery.EnsureDomainDiscovered(primary)
+			_ = ensureDiscovered(primary)
 		}
 	}
 
