@@ -111,6 +111,10 @@ func GetResolver() Resolver {
 	return globalResolver
 }
 
+func IsResolverInitialized() bool {
+	return globalResolver != nil
+}
+
 // GetServerTierManager returns the ServerTierManager from the resolver.
 // This allows external code to configure DNS servers after initialization.
 func (r *resolver) GetServerTierManager() ServerTierManager {

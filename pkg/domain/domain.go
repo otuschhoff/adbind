@@ -112,6 +112,17 @@ type Domain struct {
 	idx *index
 }
 
+type ldapClientCandidate struct {
+	fqdn   string
+	client *ldapclient.ADClient
+}
+
+type ldapQueryResult[T any] struct {
+	fqdn   string
+	result T
+	err    error
+}
+
 func New(cfg Config) (*Domain, error) {
 	dnsDomain := normalizeDomain(cfg.DNSDomain)
 	if dnsDomain == "" {
@@ -537,27 +548,175 @@ func (d *Domain) triggerDomainDNSOptimization(client *ldapclient.ADClient, dcFQD
 }
 
 func (d *Domain) pickClient() *ldapclient.ADClient {
+	clients := d.orderedLDAPClients()
+	if len(clients) == 0 {
+		return nil
+	}
+	return clients[0].client
+}
+
+func (d *Domain) orderedLDAPClients() []ldapClientCandidate {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if len(d.dcClients) == 0 {
 		return nil
 	}
-	// Prefer local-site DC if present.
+
+	ordered := make([]ldapClientCandidate, 0, len(d.dcClients))
+	seen := make(map[string]struct{}, len(d.dcClients))
+
 	if dc, ok := d.router.GetLocalSiteDcWithRole(dcrouter.DCRoleLDAP); ok {
 		fqdn := strings.ToLower(strings.TrimSpace(dc.FQDN))
 		if fqdn != "" {
 			if c := d.dcClients[fqdn]; c != nil {
-				return c
+				ordered = append(ordered, ldapClientCandidate{fqdn: fqdn, client: c})
+				seen[fqdn] = struct{}{}
 			}
 		}
 	}
 
 	keys := make([]string, 0, len(d.dcClients))
-	for fqdn := range d.dcClients {
+	for fqdn, client := range d.dcClients {
+		if client == nil {
+			continue
+		}
+		if _, ok := seen[fqdn]; ok {
+			continue
+		}
 		keys = append(keys, fqdn)
 	}
 	sort.Strings(keys)
-	return d.dcClients[keys[0]]
+	for _, fqdn := range keys {
+		ordered = append(ordered, ldapClientCandidate{fqdn: fqdn, client: d.dcClients[fqdn]})
+	}
+
+	return ordered
+}
+
+func isRetryableLDAPError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "connection closed") ||
+		strings.Contains(msg, "network error") ||
+		strings.Contains(msg, "closed network connection") ||
+		strings.Contains(msg, "broken pipe") ||
+		strings.Contains(msg, "connection reset by peer") ||
+		strings.Contains(msg, "eof")
+}
+
+func (d *Domain) retireLDAPClient(fqdn string, err error) {
+	fqdn = strings.ToLower(strings.TrimSpace(fqdn))
+	if fqdn == "" {
+		return
+	}
+
+	d.mu.Lock()
+	client := d.dcClients[fqdn]
+	if client != nil {
+		delete(d.dcClients, fqdn)
+		delete(d.lastUSN, fqdn)
+	}
+	d.mu.Unlock()
+
+	if client != nil {
+		client.Close()
+		logging.Warnf("[DOMAIN] Retired LDAP DC domain=%s dc=%s after retryable network error: %v", d.dnsDomain, fqdn, err)
+	}
+
+	if discoveryErr := d.ensureDomainRediscovered(); discoveryErr != nil {
+		logging.Debugf("[DOMAIN] Rediscovery after LDAP client retirement failed for %s: %v", d.dnsDomain, discoveryErr)
+	}
+	if dc, ok := d.router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
+		d.connectLDAPDC(d.cfg, toAdDC(dc, ""))
+	}
+	if localDC, ok := d.router.GetLocalSiteDcWithRole(dcrouter.DCRoleLDAP); ok {
+		d.connectLDAPDC(d.cfg, toAdDC(localDC, ""))
+	}
+	if cachedDCs, getErr := d.GetLdapDCs(); getErr == nil {
+		for _, cached := range cachedDCs {
+			d.connectLDAPDC(d.cfg, cached)
+		}
+	}
+}
+
+func (d *Domain) ensureDomainRediscovered() (err error) {
+	if !dns.IsResolverInitialized() {
+		return fmt.Errorf("rediscovery unavailable: DNS resolver not initialized")
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("rediscovery unavailable: %v", recovered)
+		}
+	}()
+	return discovery.EnsureDomainDiscovered(d.dnsDomain)
+}
+
+func logLDAPQueryFailure(d *Domain, opName string, target string, fqdn string, err error) {
+	logging.Warnf("[DOMAIN] %s failed domain=%s target=%s dc=%s err=%v while querying LDAP DCs in parallel", opName, d.dnsDomain, target, fqdn, err)
+}
+
+func handleLDAPQueryFailure[T any](d *Domain, opName string, target string, res ldapQueryResult[T]) {
+	if res.err == nil {
+		return
+	}
+	if isRetryableLDAPError(res.err) {
+		d.retireLDAPClient(res.fqdn, res.err)
+	}
+	logLDAPQueryFailure(d, opName, target, res.fqdn, res.err)
+}
+
+func withLDAPFailover[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (T, error) {
+	result, _, err := withLDAPFailoverTimed(d, opName, target, fn)
+	return result, err
+}
+
+func withLDAPFailoverTimed[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (T, time.Duration, error) {
+	var zero T
+	clients := d.orderedLDAPClients()
+	if len(clients) == 0 {
+		return zero, 0, fmt.Errorf("%s failed: no LDAP DC connection available for domain %s", opName, d.dnsDomain)
+	}
+
+	results := make(chan ldapQueryResult[T], len(clients))
+	start := time.Now()
+	for _, candidate := range clients {
+		go func(candidate ldapClientCandidate) {
+			result, err := fn(candidate.client)
+			results <- ldapQueryResult[T]{fqdn: candidate.fqdn, result: result, err: err}
+		}(candidate)
+	}
+
+	failures := make([]string, 0, len(clients))
+	for idx := 0; idx < len(clients); idx++ {
+		res := <-results
+		if res.err == nil {
+			if idx < len(clients)-1 {
+				remaining := len(clients) - idx - 1
+				go func() {
+					for drain := 0; drain < remaining; drain++ {
+						late := <-results
+						handleLDAPQueryFailure(d, opName, target, late)
+					}
+				}()
+			}
+			ldapDur := time.Since(start)
+			if len(failures) == 0 {
+				if len(clients) > 1 {
+					logging.Infof("[DOMAIN] %s succeeded via LDAP DC domain=%s target=%s dc=%s after querying %d LDAP DCs in parallel", opName, d.dnsDomain, target, res.fqdn, len(clients))
+				}
+			} else {
+				logging.Infof("[DOMAIN] %s succeeded via LDAP DC domain=%s target=%s dc=%s after failures from: %s", opName, d.dnsDomain, target, res.fqdn, strings.Join(failures, "; "))
+			}
+			return res.result, ldapDur, nil
+		}
+
+		handleLDAPQueryFailure(d, opName, target, res)
+		failures = append(failures, fmt.Sprintf("%s: %v", res.fqdn, res.err))
+	}
+
+	return zero, time.Since(start), fmt.Errorf("%s failed across %d LDAP DCs for %s: %s", opName, len(clients), target, strings.Join(failures, "; "))
 }
 
 func (d *Domain) watchDN(dn string) {

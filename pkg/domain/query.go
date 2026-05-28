@@ -7,6 +7,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
 func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
@@ -25,12 +26,9 @@ func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
 		}
 	}
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-
-	user, err := client.GetUserByName(username)
+	user, err := withLDAPFailover(d, "user lookup for "+username, username, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+		return client.GetUserByName(username)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -72,12 +70,9 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 		}
 	}
 
-	client := d.pickClient()
-	if client == nil {
-		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-
-	grp, err := client.GetGroupByName(name)
+	grp, err := withLDAPFailover(d, "group lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+		return client.GetGroupByName(name)
+	})
 	if err != nil {
 		return nil, err
 	}
