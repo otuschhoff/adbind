@@ -666,10 +666,30 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
+	// Summary-only cache entries may preserve member count but not concrete member names.
+	// Resolve by name once to recover full member values for ExtraData serialization.
+	needMemberRefresh := len(groupInfo.Members) > 0
+	if needMemberRefresh {
+		for _, member := range groupInfo.Members {
+			if strings.TrimSpace(member) != "" {
+				needMemberRefresh = false
+				break
+			}
+		}
+	}
+	if needMemberRefresh && strings.TrimSpace(groupInfo.Name) != "" {
+		if fullGroup, extraCacheDur, extraLDAPDur, refreshErr := h.getGroupByNameTimed(groupInfo.Name); refreshErr == nil && fullGroup != nil {
+			groupInfo = fullGroup
+			cacheDur += extraCacheDur
+			ldapDur += extraLDAPDur
+		}
+	}
+
 	group := protocol.Wingroup{
 		GRGID:    groupInfo.GID,
 		NumGrMem: uint32(len(groupInfo.Members)),
 	}
+	normalizedMembers := h.normalizeGroupMembers(groupInfo.Members)
 
 	protocol.SetString(group.GRName[:], groupInfo.Name)
 	protocol.SetString(group.GRPasswd[:], "x")
@@ -677,6 +697,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
+		ExtraData:     []byte(strings.Join(normalizedMembers, ",")),
 	}
 
 	// Serialize Wingroup struct using binary.Write() like GETPWNAM
