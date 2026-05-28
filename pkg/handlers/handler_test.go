@@ -353,6 +353,47 @@ func TestHandleRequestLookupNameCompatParsesUser40(t *testing.T) {
 	}
 }
 
+func TestHandleRequestLookupNameCompatParsesGroup40(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	handler := newTestHandlerWithLDAP("LABD", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: 22}
+	copy(req.User[:], "wbinfo")
+	copy(req.User[40:], "LABD")
+	copy(req.Group[40:], "user01")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(LOOKUPNAME compat group40) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(LOOKUPNAME compat group40) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("LOOKUPNAME compat group40 response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("LOOKUPNAME compat group40 structVersion = %d, want 2", resp.StructVersion)
+	}
+
+	gotSID := protocol.ExtractString(resp.Data[0:256])
+	if gotSID != user.SID {
+		t.Fatalf("LOOKUPNAME compat group40 SID = %q, want %q", gotSID, user.SID)
+	}
+	if gotType := binary.LittleEndian.Uint32(resp.Data[256:260]); gotType != 1 {
+		t.Fatalf("LOOKUPNAME compat group40 account type = %d, want 1", gotType)
+	}
+}
+
 func TestHandleRequestLookupSidCompat(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "alice",
