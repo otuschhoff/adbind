@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
@@ -23,6 +24,8 @@ const (
 	idxDNUIDPrefix        = "domain:idx:dn:uid:v1:"
 	idxDNGIDPrefix        = "domain:idx:dn:gid:v1:"
 	idxUserGroupsPrefix   = "domain:idx:user:groups:v1:"
+	idxListUsersMetaKey   = "domain:idx:listusers:meta:v1:"
+	idxListGroupsMetaKey  = "domain:idx:listgroups:meta:v1:"
 )
 
 type index struct {
@@ -70,6 +73,10 @@ type groupGIDSummaryValue struct {
 	DN          string   `json:"dn,omitempty"`
 }
 
+type indexTimestampValue struct {
+	Unix int64 `json:"unix"`
+}
+
 func newIndex(dnsDomain string, store *persist.Store) *index {
 	return &index{
 		dnsDomain:    dnsDomain,
@@ -102,6 +109,13 @@ func (i *index) numericKey(prefix string, n uint32) string {
 		return ""
 	}
 	return prefix + i.dnsDomain + ":" + strconv.FormatUint(uint64(n), 10)
+}
+
+func (i *index) metaKey(prefix string) string {
+	if strings.TrimSpace(i.dnsDomain) == "" {
+		return ""
+	}
+	return prefix + i.dnsDomain
 }
 
 func (i *index) dnKey(prefix, dn string) string {
@@ -547,6 +561,55 @@ func (i *index) clearListGroupSAM(sam string) {
 		return
 	}
 	_ = i.store.Delete(i.key(idxListGroupSAMPrefix, sam))
+}
+
+func (i *index) GetListUsersRefreshedAt() time.Time {
+	return i.getMetaTimestamp(idxListUsersMetaKey)
+}
+
+func (i *index) SetListUsersRefreshedAt(ts time.Time) {
+	i.setMetaTimestamp(idxListUsersMetaKey, ts)
+}
+
+func (i *index) GetListGroupsRefreshedAt() time.Time {
+	return i.getMetaTimestamp(idxListGroupsMetaKey)
+}
+
+func (i *index) SetListGroupsRefreshedAt(ts time.Time) {
+	i.setMetaTimestamp(idxListGroupsMetaKey, ts)
+}
+
+func (i *index) getMetaTimestamp(prefix string) time.Time {
+	if i.store == nil {
+		return time.Time{}
+	}
+	key := i.metaKey(prefix)
+	if key == "" {
+		return time.Time{}
+	}
+
+	var v indexTimestampValue
+	found, _ := i.store.GetJSON(key, &v)
+	if !found || v.Unix <= 0 {
+		return time.Time{}
+	}
+
+	return time.Unix(v.Unix, 0).UTC()
+}
+
+func (i *index) setMetaTimestamp(prefix string, ts time.Time) {
+	if i.store == nil {
+		return
+	}
+	key := i.metaKey(prefix)
+	if key == "" {
+		return
+	}
+	if ts.IsZero() {
+		_ = i.store.Delete(key)
+		return
+	}
+	_ = i.store.SetJSON(key, indexTimestampValue{Unix: ts.UTC().Unix()})
 }
 
 func (i *index) GetSAMByDN(dn string) string {
