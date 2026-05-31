@@ -303,6 +303,58 @@ func wbinfoInvocationHasSIDToUID() bool {
 	return false
 }
 
+func wbinfoInvocationHasGetDCName() bool {
+	for _, arg := range currentWbinfoInvocation {
+		if arg == "--getdcname" || strings.HasPrefix(arg, "--getdcname=") {
+			return true
+		}
+	}
+	return false
+}
+
+func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+
+	domain := strings.TrimSpace(protocol.ExtractString(req.Domain[:]))
+	if domain != "" && domain != "wbinfo" {
+		return domain
+	}
+
+	domain = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
+	if domain != "" && domain != "wbinfo" {
+		return domain
+	}
+
+	return ""
+}
+
+func isCompatGetDCNameRequest(req *protocol.WinbinddRequest) bool {
+	if req == nil || req.Cmd != protocol.WINBINDD_GETPWENT {
+		return false
+	}
+	if wbinfoInvocationHasGetDCName() {
+		return true
+	}
+	user := protocol.ExtractString(req.User[:])
+	if user != "" && user != "wbinfo" {
+		return false
+	}
+	domain := extractGetDCNameTargetDomain(req)
+	if domain == "" {
+		return false
+	}
+	return strings.Contains(domain, ".")
+}
+
+func isGetDCNameCommand(cmd uint32) bool {
+	if cmd == protocol.WINBINDD_GETDCNAME {
+		return true
+	}
+	return cmd == protocol.WINBINDD_GETPWENT && wbinfoInvocationHasGetDCName()
+}
+
 func extractSIDToUIDSideband(req *protocol.WinbinddRequest, raw []byte) (string, bool) {
 	if req == nil || req.Cmd != protocol.WINBINDD_PING {
 		return "", false
@@ -332,6 +384,9 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 	if req == nil {
 		return "UNKNOWN"
 	}
+	if isCompatGetDCNameRequest(req) {
+		return "WINBINDD_GETDCNAME"
+	}
 	if req.Cmd == protocol.WINBINDD_PING {
 		if _, ok := extractSIDToUIDSideband(req, raw); ok || wbinfoInvocationHasSIDToUID() {
 			return "WINBINDD_SID2XID"
@@ -341,6 +396,9 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 }
 
 func commandNameForResponse(cmd uint32, extra []byte) string {
+	if isGetDCNameCommand(cmd) {
+		return "WINBINDD_GETDCNAME"
+	}
 	if cmd == protocol.WINBINDD_PING {
 		if _, _, ok := parseSID2XIDExtra(extra); ok || wbinfoInvocationHasSIDToUID() {
 			return "WINBINDD_SID2XID"
@@ -573,7 +631,7 @@ func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string)
 }
 
 func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, string) {
-	if refPkt.cmd != protocol.WINBINDD_GETDCNAME {
+	if !isGetDCNameCommand(refPkt.cmd) {
 		return false, ""
 	}
 	if refPkt.op != "write" {
@@ -587,14 +645,14 @@ func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, s
 	if err != nil {
 		return false, ""
 	}
-	domain := strings.TrimSuffix(strings.TrimSpace(protocol.ExtractString(req.Domain[:])), ".")
+	domain := strings.TrimSuffix(strings.TrimSpace(extractGetDCNameTargetDomain(req)), ".")
 	if domain == "" {
 		return false, ""
 	}
 
-	_, extra := splitResponsePayload(liveResponse)
-	dcName, dcIP := parseGetDCNameExtra(extra)
-	if dcName == "" || dcIP == "" {
+	payload, extra := splitResponsePayload(liveResponse)
+	dcName, dcIP := parseGetDCNameResult(payload, extra)
+	if dcName == "" {
 		return false, ""
 	}
 
@@ -620,6 +678,10 @@ func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, s
 		return false, ""
 	}
 
+	if dcIP == "" {
+		return true, fmt.Sprintf("WINBINDD_GETDCNAME is inherently unpredictable; live DC %s matches DNS SRV for %s", dcName, domain)
+	}
+
 	addrsResp, err := resolver.LookupIPAddr(ctx, dcName)
 	if err != nil || len(addrsResp) == 0 {
 		return false, ""
@@ -632,6 +694,31 @@ func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, s
 	}
 
 	return false, ""
+}
+
+func parseGetDCNameResult(payload []byte, extra []byte) (string, string) {
+	var dcName string
+	var dcIP string
+
+	if len(payload) >= protocol.FSTRING_LEN {
+		dcName = strings.TrimSpace(protocol.ExtractString(payload[:protocol.FSTRING_LEN]))
+	} else {
+		dcName = strings.TrimSpace(protocol.ExtractString(payload))
+	}
+
+	if len(payload) >= 2*protocol.FSTRING_LEN {
+		dcIP = strings.TrimSpace(protocol.ExtractString(payload[protocol.FSTRING_LEN : 2*protocol.FSTRING_LEN]))
+	}
+
+	extraName, extraIP := parseGetDCNameExtra(extra)
+	if dcName == "" {
+		dcName = extraName
+	}
+	if dcIP == "" {
+		dcIP = extraIP
+	}
+
+	return dcName, dcIP
 }
 
 func parseGetDCNameExtra(extra []byte) (string, string) {
@@ -1189,6 +1276,18 @@ func extractRequestAttributes(data []byte) map[string]string {
 			attrs["user_lookup"] = formatString(sid)
 			attrs["lookup_sid"] = formatString(sid)
 		}
+	case protocol.WINBINDD_GETPWENT:
+		if isCompatGetDCNameRequest(req) {
+			domain := extractGetDCNameTargetDomain(req)
+			if domain != "" {
+				attrs["target_domain"] = formatString(domain)
+			}
+		}
+	case protocol.WINBINDD_GETDCNAME:
+		domain := extractGetDCNameTargetDomain(req)
+		if domain != "" {
+			attrs["target_domain"] = formatString(domain)
+		}
 	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
 		uid := binary.LittleEndian.Uint32(req.User[40:44])
 		if uid == 0 {
@@ -1273,6 +1372,20 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		for key, value := range decodeGetDCNameAttributes(payload, extra) {
 			attrs[key] = value
 		}
+	case protocol.WINBINDD_GETPWENT:
+		if isGetDCNameCommand(cmd) {
+			for key, value := range decodeGetDCNameAttributes(payload, extra) {
+				attrs[key] = value
+			}
+			break
+		}
+		for key, value := range decodeWinpasswdAttributes(payload) {
+			attrs[key] = value
+		}
+	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
+		for key, value := range decodeWinpasswdAttributes(payload) {
+			attrs[key] = value
+		}
 	case protocol.WINBINDD_DSGETDCNAME:
 		for key, value := range decodeDsGetDCNameAttributes(payload) {
 			attrs[key] = value
@@ -1298,10 +1411,6 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		if len(payload) >= 4 {
 			ver := binary.LittleEndian.Uint32(payload[:4])
 			attrs["interface_version"] = fmt.Sprintf("%d", ver)
-		}
-	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETPWSID:
-		for key, value := range decodeWinpasswdAttributes(payload) {
-			attrs[key] = value
 		}
 	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
 		for key, value := range decodeWingroupAttributes(payload, extra) {
@@ -1447,28 +1556,14 @@ func decodeDomainInfoAttributes(payload []byte) map[string]string {
 
 func decodeGetDCNameAttributes(payload []byte, extra []byte) map[string]string {
 	attrs := make(map[string]string)
-	var dcInfo protocol.WinbinddDCInfo
-	size := binary.Size(dcInfo)
-	if size <= 0 || len(payload) < size {
-		attrs["dc_info_error"] = fmt.Sprintf("need %d bytes, have %d", size, len(payload))
+	dcName, dcIP := parseGetDCNameResult(payload, extra)
+	if dcName == "" {
+		attrs["dc_info_error"] = "missing dc_name"
 		return attrs
 	}
-	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &dcInfo); err != nil {
-		attrs["dc_info_error"] = err.Error()
-		return attrs
-	}
-
-	attrs["num_dcs"] = fmt.Sprintf("%d", dcInfo.NumDCs)
-
-	// Parse DC name and IP from extra data (newline-terminated strings)
-	if len(extra) > 0 {
-		lines := bytes.Split(extra, []byte{'\n'})
-		if len(lines) >= 1 && len(lines[0]) > 0 {
-			attrs["dc_name"] = formatString(string(lines[0]))
-		}
-		if len(lines) >= 2 && len(lines[1]) > 0 {
-			attrs["dc_ip"] = formatString(string(lines[1]))
-		}
+	attrs["dc_name"] = formatString(dcName)
+	if dcIP != "" {
+		attrs["dc_ip"] = formatString(dcIP)
 	}
 
 	return attrs
@@ -2213,8 +2308,11 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 			uid = req.UID
 		}
 		fmt.Printf("  derived: target_id=%d\n", uid)
-	case protocol.WINBINDD_DSGETDCNAME, protocol.WINBINDD_GETDCNAME:
-		domain := protocol.ExtractString(req.Domain[:])
+	case protocol.WINBINDD_DSGETDCNAME, protocol.WINBINDD_GETDCNAME, protocol.WINBINDD_GETPWENT:
+		if req.Cmd == protocol.WINBINDD_GETPWENT && !isCompatGetDCNameRequest(req) {
+			break
+		}
+		domain := extractGetDCNameTargetDomain(req)
 		if domain != "" {
 			fmt.Printf("  derived: target_domain=%s\n", formatString(domain))
 		}
@@ -2571,6 +2669,16 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 	case protocol.WINBINDD_GETDCNAME:
 		if err := decodeGetDCName(payload, extra); err != nil {
 			fmt.Printf("  info: dc_info decode failed: %v\n", err)
+		}
+	case protocol.WINBINDD_GETPWENT:
+		if isGetDCNameCommand(cmd) {
+			if err := decodeGetDCName(payload, extra); err != nil {
+				fmt.Printf("  info: dc_info decode failed: %v\n", err)
+			}
+			break
+		}
+		if err := decodeWinpasswd(payload); err != nil {
+			fmt.Printf("  info: passwd decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_DSGETDCNAME:
 		if err := decodeDsGetDCName(payload); err != nil {
@@ -2973,31 +3081,15 @@ func decodeDomainInfo(payload []byte) error {
 }
 
 func decodeGetDCName(payload []byte, extra []byte) error {
-	var dcInfo protocol.WinbinddDCInfo
-	size := binary.Size(dcInfo)
-	if size <= 0 || len(payload) < size {
-		return fmt.Errorf("need %d bytes, have %d", size, len(payload))
-	}
-	if err := binary.Read(bytes.NewReader(payload[:size]), binary.LittleEndian, &dcInfo); err != nil {
-		return err
+	dcName, dcIP := parseGetDCNameResult(payload, extra)
+	if dcName == "" {
+		return fmt.Errorf("missing dc_name")
 	}
 
 	fmt.Printf("  dc_info:\n")
-	printSubField(0, "NumDCs", "uint32", 4, fmt.Sprintf("%d", dcInfo.NumDCs))
-
-	// Parse DC name and IP from extra data (newline-terminated strings)
-	if len(extra) > 0 {
-		lines := bytes.Split(extra, []byte{'\n'})
-		offset := 4
-		if len(lines) >= 1 && len(lines[0]) > 0 {
-			dcName := formatString(string(lines[0]))
-			printSubField(offset, "DCName", "string", len(lines[0])+1, dcName)
-			offset += len(lines[0]) + 1
-		}
-		if len(lines) >= 2 && len(lines[1]) > 0 {
-			dcIP := formatString(string(lines[1]))
-			printSubField(offset, "DCIP", "string", len(lines[1])+1, dcIP)
-		}
+	printSubField(0, "DCName", fmt.Sprintf("fstring[%d]", protocol.FSTRING_LEN), protocol.FSTRING_LEN, formatString(dcName))
+	if dcIP != "" {
+		printSubField(protocol.FSTRING_LEN, "DCIP", fmt.Sprintf("fstring[%d]", protocol.FSTRING_LEN), protocol.FSTRING_LEN, formatString(dcIP))
 	}
 
 	return nil
