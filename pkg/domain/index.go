@@ -12,6 +12,7 @@ import (
 
 const (
 	idxUserSAMPrefix     = "domain:idx:user:sam:v1:"
+	idxListUserSAMPrefix = "domain:idx:listusers:sam:v1:"
 	idxGroupSAMPrefix    = "domain:idx:group:sam:v1:"
 	idxGroupSAMGIDPrefix = "domain:idx:group:samgid:v1:"
 	idxUserUIDPrefix     = "domain:idx:user:uid:v1:"
@@ -29,6 +30,7 @@ type index struct {
 
 	mu          sync.RWMutex
 	userSAM     map[string]string          // sam(lower) -> dn
+	listUserSAM map[string]struct{}        // sam(lower) -> eligible for LIST_USERS
 	groupSAM    map[string]string          // sam(lower) -> dn
 	groupSAMGID map[string]uint32          // sam(lower) -> gid
 	userUID     map[uint32]string          // uid -> dn
@@ -71,6 +73,7 @@ func newIndex(dnsDomain string, store *persist.Store) *index {
 		dnsDomain:   dnsDomain,
 		store:       store,
 		userSAM:     make(map[string]string),
+		listUserSAM: make(map[string]struct{}),
 		groupSAM:    make(map[string]string),
 		groupSAMGID: make(map[string]uint32),
 		userUID:     make(map[uint32]string),
@@ -344,6 +347,128 @@ func (i *index) ListGroupSummaries() []groupGIDSummary {
 	})
 
 	return summaries
+}
+
+func (i *index) ListUserSAMs() []string {
+	i.mu.RLock()
+	if len(i.userSAM) > 0 {
+		sams := make([]string, 0, len(i.userSAM))
+		for sam := range i.userSAM {
+			if sam == "" {
+				continue
+			}
+			sams = append(sams, sam)
+		}
+		i.mu.RUnlock()
+		sort.Strings(sams)
+		return sams
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return nil
+	}
+
+	prefix := idxUserSAMPrefix + i.dnsDomain + ":"
+	sams := make([]string, 0)
+	_ = i.store.IterateJSONPrefix(prefix, func() any { return &indexValue{} }, func(key string, value any) error {
+		sam := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, prefix)))
+		if sam == "" {
+			return nil
+		}
+		sams = append(sams, sam)
+		if stored, ok := value.(*indexValue); ok && stored != nil {
+			dn := strings.TrimSpace(stored.DN)
+			if dn != "" {
+				i.mu.Lock()
+				i.userSAM[sam] = dn
+				i.mu.Unlock()
+			}
+		}
+		return nil
+	})
+
+	if len(sams) == 0 {
+		return nil
+	}
+
+	sort.Strings(sams)
+	return sams
+}
+
+func (i *index) ListEligibleUserSAMs() []string {
+	i.mu.RLock()
+	if len(i.listUserSAM) > 0 {
+		sams := make([]string, 0, len(i.listUserSAM))
+		for sam := range i.listUserSAM {
+			if sam == "" {
+				continue
+			}
+			sams = append(sams, sam)
+		}
+		i.mu.RUnlock()
+		sort.Strings(sams)
+		return sams
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return nil
+	}
+
+	prefix := idxListUserSAMPrefix + i.dnsDomain + ":"
+	sams := make([]string, 0)
+	_ = i.store.IterateJSONPrefix(prefix, func() any { return &indexValue{} }, func(key string, _ any) error {
+		sam := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, prefix)))
+		if sam == "" {
+			return nil
+		}
+		sams = append(sams, sam)
+		i.mu.Lock()
+		i.listUserSAM[sam] = struct{}{}
+		i.mu.Unlock()
+		return nil
+	})
+
+	if len(sams) == 0 {
+		return nil
+	}
+
+	sort.Strings(sams)
+	return sams
+}
+
+func (i *index) setListUserSAM(sam string, dn string) {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	dn = strings.TrimSpace(dn)
+	if sam == "" {
+		return
+	}
+
+	i.mu.Lock()
+	i.listUserSAM[sam] = struct{}{}
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.key(idxListUserSAMPrefix, sam), indexValue{DN: dn})
+}
+
+func (i *index) clearListUserSAM(sam string) {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	if sam == "" {
+		return
+	}
+
+	i.mu.Lock()
+	delete(i.listUserSAM, sam)
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.Delete(i.key(idxListUserSAMPrefix, sam))
 }
 
 func (i *index) GetSAMByDN(dn string) string {
@@ -652,6 +777,11 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 		i.set(idxUserSAMPrefix, sam, rec.DN)
 		if uid := parseUint32Value(firstNonEmpty(attrs["uidnumber"])); uid != 0 {
 			i.setUserUID(uid, rec.DN)
+		}
+		if isEligibleListUserRecord(rec) {
+			i.setListUserSAM(sam, rec.DN)
+		} else {
+			i.clearListUserSAM(sam)
 		}
 	}
 	if isGroup {

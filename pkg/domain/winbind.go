@@ -3,9 +3,12 @@ package domain
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -106,9 +109,34 @@ func (d *Domain) AuthenticateUser(username, password string) error {
 }
 
 func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {
+	users, _, _, err := d.listUsersWithDurations()
+	return users, err
+}
+
+func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, time.Duration, error) {
+	cacheStart := time.Now()
+	if sams := d.idx.ListEligibleUserSAMs(); len(sams) > 0 {
+		users := make([]*ldapattr.UserInfo, 0, len(sams))
+		for _, sam := range sams {
+			if sam == "" {
+				continue
+			}
+			users = append(users, &ldapattr.UserInfo{Username: sam})
+		}
+		if len(users) > 0 {
+			return users, time.Since(cacheStart), 0, nil
+		}
+	}
+
 	users := make([]*ldapattr.UserInfo, 0)
 	if err := ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "user") {
+			return nil
+		}
+		if !isEligibleListUserRecord(rec) {
+			if sam := firstNonEmpty(rec.Attributes["samaccountname"]); sam != "" {
+				d.idx.clearListUserSAM(sam)
+			}
 			return nil
 		}
 		user := recordToUser(rec)
@@ -117,30 +145,113 @@ func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {
 		}
 		users = append(users, user)
 		d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+		d.idx.setListUserSAM(user.Username, rec.DN)
 		d.watchDN(rec.DN)
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, time.Since(cacheStart), 0, err
 	}
 	if len(users) > 0 {
-		return users, nil
+		sort.Slice(users, func(i, j int) bool {
+			return users[i].Username < users[j].Username
+		})
+		return users, time.Since(cacheStart), 0, nil
 	}
+
+	cacheDur := time.Since(cacheStart)
 
 	client := d.pickClient()
 	if client == nil {
-		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+		return nil, cacheDur, 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	users, err := client.ListUsers()
+	ldapStart := time.Now()
+	users, err := d.listEligibleUsersFromLDAP(client)
+	ldapDur := time.Since(ldapStart)
 	if err != nil {
-		return nil, err
+		return nil, cacheDur, ldapDur, err
 	}
 	for _, user := range users {
 		if user == nil || user.DN == "" {
 			continue
 		}
+		rec, found, loadErr := ldapcache.LoadObjectRecordByDN(user.DN)
+		if loadErr != nil || !found || !isEligibleListUserRecord(rec) {
+			d.idx.clearListUserSAM(user.Username)
+			continue
+		}
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
+		d.idx.setListUserSAM(user.Username, user.DN)
 		d.watchDN(user.DN)
 	}
+
+	if sams := d.idx.ListEligibleUserSAMs(); len(sams) > 0 {
+		filtered := make([]*ldapattr.UserInfo, 0, len(sams))
+		for _, sam := range sams {
+			if sam == "" {
+				continue
+			}
+			filtered = append(filtered, &ldapattr.UserInfo{Username: sam})
+		}
+		if len(filtered) > 0 {
+			return filtered, cacheDur, ldapDur, nil
+		}
+	}
+
+	return nil, cacheDur, ldapDur, nil
+}
+
+func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
+	conn := client.LDAPConn()
+	if conn == nil {
+		return nil, fmt.Errorf("ldap conn is nil")
+	}
+
+	req := &ldap.SearchRequest{
+		BaseDN:       d.baseDN,
+		Scope:        ldap.ScopeWholeSubtree,
+		DerefAliases: ldap.NeverDerefAliases,
+		SizeLimit:    0,
+		TimeLimit:    20,
+		TypesOnly:    false,
+		Filter:       "(&(objectClass=user)(objectCategory=person)(uidNumber>=1)(gidNumber=*)(loginShell=*))",
+		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
+	}
+
+	sr, err := conn.Search(req)
+	if err != nil {
+		return nil, err
+	}
+	if len(sr.Entries) == 0 {
+		return nil, nil
+	}
+
+	users := make([]*ldapattr.UserInfo, 0, len(sr.Entries))
+	for _, entry := range sr.Entries {
+		if entry == nil {
+			continue
+		}
+		attrs := entryAttrsToLowerMap(entry)
+		rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
+		if !isEligibleListUserRecord(rec) {
+			if sam := firstNonEmpty(attrs["samaccountname"]); sam != "" {
+				d.idx.clearListUserSAM(sam)
+			}
+			continue
+		}
+
+		ldapcache.SaveEntry(d.dnsDomain, entry)
+		d.idx.MaybeIndexRecord(rec)
+
+		user := ldapattr.EntryToUserInfo(entry)
+		if user == nil || strings.TrimSpace(user.Username) == "" {
+			continue
+		}
+		users = append(users, &ldapattr.UserInfo{Username: strings.ToLower(strings.TrimSpace(user.Username))})
+	}
+
+	sort.Slice(users, func(i, j int) bool {
+		return users[i].Username < users[j].Username
+	})
 	return users, nil
 }
 

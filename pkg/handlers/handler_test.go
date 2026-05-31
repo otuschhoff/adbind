@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	goLDAP "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -241,6 +242,37 @@ func TestHandleRequestInfo(t *testing.T) {
 	infoStr := protocol.ExtractString(resp.Data[1 : 1+protocol.FSTRING_LEN])
 	if infoStr == "" {
 		t.Error("INFO returned empty version string")
+	}
+}
+
+func TestListUsersCacheGetSet(t *testing.T) {
+	h := newTestHandler("TESTDOMAIN", "testdomain.local")
+	h.listUsersCacheTTL = time.Minute
+
+	h.listUsersCacheSet([]byte("alice,bob"), 2)
+	resp, ok := h.listUsersCacheGet()
+	if !ok {
+		t.Fatal("listUsersCacheGet() miss, want hit")
+	}
+	if got := string(resp.ExtraData); got != "alice,bob" {
+		t.Fatalf("cached payload = %q, want %q", got, "alice,bob")
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 2 {
+		t.Fatalf("cached count = %d, want 2", got)
+	}
+}
+
+func TestListUsersCacheExpiry(t *testing.T) {
+	h := newTestHandler("TESTDOMAIN", "testdomain.local")
+	h.listUsersCacheTTL = 10 * time.Millisecond
+
+	h.listUsersCacheSet([]byte("alice"), 1)
+	h.listUsersCacheMu.Lock()
+	h.listUsersCacheExpiresAt = time.Now().Add(-time.Second)
+	h.listUsersCacheMu.Unlock()
+
+	if _, ok := h.listUsersCacheGet(); ok {
+		t.Fatal("listUsersCacheGet() hit after expiry, want miss")
 	}
 }
 
