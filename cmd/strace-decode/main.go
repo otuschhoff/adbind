@@ -196,6 +196,10 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			}
 
 			if req, err := protocol.ParseRequest(data); err == nil {
+				if merged, sidebandUntil := appendXIDsToSIDsSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+					data = merged
+					consumedUntil = sidebandUntil
+				}
 				currentCmd = req.Cmd
 				lastCmd = currentCmd
 				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
@@ -218,6 +222,10 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			}
 			// For read packets, use lastCmd
 			shouldShow = len(cmdFilter) == 0 || cmdFilter[lastCmd]
+		}
+
+		if consumedUntil > i {
+			i = consumedUntil
 		}
 
 		if !shouldShow {
@@ -620,6 +628,10 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 				continue
 			}
 			if req, err := protocol.ParseRequest(data); err == nil {
+				if merged, sidebandUntil := appendXIDsToSIDsSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+					data = merged
+					consumedUntil = sidebandUntil
+				}
 				currentCmd = req.Cmd
 				lastCmd = currentCmd
 				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
@@ -639,6 +651,10 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 			}
 			currentCmd = lastCmd
 			shouldShow = len(cmdFilter) == 0 || cmdFilter[lastCmd]
+		}
+
+		if consumedUntil > i {
+			i = consumedUntil
 		}
 
 		if !shouldShow {
@@ -1069,6 +1085,10 @@ func extractRequestAttributes(data []byte) map[string]string {
 	if req.ExtraLen > 0 {
 		attrs["extra_preview"] = formatBytesPreview(req.ExtraData, 64)
 	}
+	var sideband []byte
+	if int(req.Length) > 0 && len(data) > int(req.Length) {
+		sideband = data[int(req.Length):]
+	}
 
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
@@ -1101,6 +1121,24 @@ func extractRequestAttributes(data []byte) map[string]string {
 			uid = req.UID
 		}
 		attrs["target_id"] = fmt.Sprintf("%d", uid)
+	case compatWinbinddXIDsToSIDs:
+		xids := parseXIDList(sideband)
+		if len(xids) > 0 {
+			attrs["xid_count"] = fmt.Sprintf("%d", len(xids))
+			attrs["xid_sample"] = formatListSample(xids, 5)
+			if len(xids) == 1 {
+				if kind, id, ok := parseXIDToken(xids[0]); ok {
+					switch kind {
+					case 'G':
+						attrs["target_gid"] = fmt.Sprintf("%d", id)
+					case 'U':
+						attrs["target_uid"] = fmt.Sprintf("%d", id)
+					case 'B':
+						attrs["target_uid_gid"] = fmt.Sprintf("%d", id)
+					}
+				}
+			}
+		}
 	}
 
 	return attrs
@@ -1483,7 +1521,11 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 			if lastWriteWasELF {
 				continue
 			}
-			if _, err := protocol.ParseRequest(data); err == nil {
+			if req, err := protocol.ParseRequest(data); err == nil {
+				if merged, sidebandUntil := appendXIDsToSIDsSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+					data = merged
+					consumedUntil = sidebandUntil
+				}
 				shouldShow = true // Write packets passed packet filter, consider them valid for counting
 			} else {
 				shouldShow = false
@@ -1500,6 +1542,10 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 				continue
 			}
 			shouldShow = true
+		}
+
+		if consumedUntil > i {
+			i = consumedUntil
 		}
 
 		if shouldShow {
@@ -1608,6 +1654,15 @@ func collectCommonUIDGID(packets []stracePacket) *uidGidInfo {
 		if err != nil {
 			continue
 		}
+		if merged, sidebandUntil := appendXIDsToSIDsSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+			data = merged
+			consumedUntil = sidebandUntil
+			i = consumedUntil
+			req, err = protocol.ParseRequest(data)
+			if err != nil {
+				continue
+			}
+		}
 		if common == nil {
 			common = &uidGidInfo{uid: req.UID, gid: req.GID}
 			continue
@@ -1623,7 +1678,11 @@ func packetDeclaredLength(data []byte) (uint32, bool) {
 	if len(data) < 4 {
 		return 0, false
 	}
-	return binary.LittleEndian.Uint32(data[0:4]), true
+	declared := binary.LittleEndian.Uint32(data[0:4])
+	if declared < 24 || declared > protocol.WINBINDD_MAX_EXTRA_DATA+4096 {
+		return 0, false
+	}
+	return declared, true
 }
 
 func appendFollowingPackets(packets []stracePacket, start int, targetLen int) ([]byte, int) {
@@ -2004,12 +2063,12 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		printPacketHexDump("request", data)
 	}
 
-	printRequestDerived(req)
+	printRequestDerived(req, data)
 
 	return req.Cmd, nil
 }
 
-func printRequestDerived(req *protocol.WinbinddRequest) {
+func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
 		name := extractRequestTargetName(req)
@@ -2042,6 +2101,27 @@ func printRequestDerived(req *protocol.WinbinddRequest) {
 		sid := protocol.ExtractString(req.Data[:])
 		if sid != "" {
 			fmt.Printf("  derived: lookup_sid=%s\n", formatString(sid))
+		}
+	case compatWinbinddXIDsToSIDs:
+		if int(req.Length) <= 0 || len(raw) <= int(req.Length) {
+			return
+		}
+		xids := parseXIDList(raw[int(req.Length):])
+		if len(xids) == 0 {
+			return
+		}
+		fmt.Printf("  derived: xids_count=%d sample=%s\n", len(xids), formatListSample(xids, 5))
+		if len(xids) == 1 {
+			if kind, id, ok := parseXIDToken(xids[0]); ok {
+				switch kind {
+				case 'G':
+					fmt.Printf("  derived: target_gid=%d\n", id)
+				case 'U':
+					fmt.Printf("  derived: target_uid=%d\n", id)
+				case 'B':
+					fmt.Printf("  derived: target_uid_gid=%d\n", id)
+				}
+			}
 		}
 	}
 }
@@ -2106,6 +2186,78 @@ func extractLookupNameComponents(req *protocol.WinbinddRequest) (string, string)
 		return domain, first
 	}
 	return "", first
+}
+
+func parseXIDList(data []byte) []string {
+	trimmed := bytes.TrimRight(data, "\x00")
+	if len(trimmed) == 0 {
+		return nil
+	}
+
+	parts := splitNonEmpty(string(trimmed), "\n")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if _, _, ok := parseXIDToken(part); !ok {
+			continue
+		}
+		out = append(out, strings.ToUpper(part))
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func parseXIDToken(token string) (byte, uint32, bool) {
+	if len(token) < 2 {
+		return 0, 0, false
+	}
+	kind := token[0]
+	if kind >= 'a' && kind <= 'z' {
+		kind = kind - 'a' + 'A'
+	}
+	if kind != 'U' && kind != 'G' && kind != 'B' {
+		return 0, 0, false
+	}
+	for i := 1; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return 0, 0, false
+		}
+	}
+	v, err := strconv.ParseUint(token[1:], 10, 32)
+	if err != nil {
+		return 0, 0, false
+	}
+	return kind, uint32(v), true
+}
+
+func appendXIDsToSIDsSideband(packets []stracePacket, start int, data []byte, req *protocol.WinbinddRequest) ([]byte, int) {
+	if req == nil || req.Cmd != compatWinbinddXIDsToSIDs {
+		return data, start
+	}
+	if start+1 >= len(packets) || packets[start+1].op != "write" {
+		return data, start
+	}
+
+	next := packets[start+1].data
+	if len(next) == 0 {
+		return data, start
+	}
+	if _, ok := packetDeclaredLength(next); ok {
+		return data, start
+	}
+	if len(parseXIDList(next)) == 0 {
+		return data, start
+	}
+
+	merged := make([]byte, len(data), len(data)+len(next))
+	copy(merged, data)
+	merged = append(merged, next...)
+	return merged, start + 1
 }
 
 func extractRequestTargetName(req *protocol.WinbinddRequest) string {
