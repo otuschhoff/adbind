@@ -1338,6 +1338,10 @@ func (h *Handler) handleAllocateGid(req *protocol.WinbinddRequest) (*protocol.Wi
 // handleCheckMachineAccount verifies if the machine account can be resolved.
 // It checks that both the domain SID and the local computer SID are available.
 func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if ridList := parseCmd23RIDList(req); len(ridList) > 0 {
+		return h.handleLookupRIDsCompat(req, ridList)
+	}
+
 	logging.Infof("Machine account check requested")
 	if h.domainObj == nil {
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")
@@ -1353,6 +1357,104 @@ func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*pro
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}, nil
+}
+
+func parseCmd23RIDList(req *protocol.WinbinddRequest) []uint32 {
+	if req == nil {
+		return nil
+	}
+
+	rids := make([]uint32, 0, 4)
+	seen := make(map[uint32]struct{}, 4)
+	appendRID := func(rid uint32) {
+		if rid == 0 {
+			return
+		}
+		if _, ok := seen[rid]; ok {
+			return
+		}
+		seen[rid] = struct{}{}
+		rids = append(rids, rid)
+	}
+
+	if req.ExtraLen > 0 && len(req.ExtraData) > 0 {
+		payload := strings.TrimSpace(strings.TrimRight(string(req.ExtraData), "\x00"))
+		if payload != "" {
+			tokens := strings.FieldsFunc(payload, func(r rune) bool {
+				return r == '\n' || r == ',' || r == ' ' || r == '\t' || r == '\r'
+			})
+			for _, token := range tokens {
+				v, err := strconv.ParseUint(strings.TrimSpace(token), 10, 32)
+				if err != nil {
+					continue
+				}
+				appendRID(uint32(v))
+			}
+		}
+	}
+
+	if rid := binary.LittleEndian.Uint32(req.Data[:4]); rid != 0 {
+		appendRID(rid)
+	}
+
+	return rids
+}
+
+func (h *Handler) lookupRIDsDomainName() string {
+	if name, err := h.getNetbiosName(); err == nil && strings.TrimSpace(name) != "" {
+		return strings.TrimSpace(name)
+	}
+	if h.config != nil {
+		if name := strings.TrimSpace(h.config.Domain.NetbiosName); name != "" {
+			return name
+		}
+		if !h.config.Domain.NameAuto {
+			if name := strings.TrimSpace(h.domain); name != "" {
+				return name
+			}
+		}
+	}
+	return strings.TrimSpace(h.domain)
+}
+
+func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList []uint32) (*protocol.WinbinddResponse, error) {
+	domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	if domainSID == "" {
+		if sid, err := h.getDomainSID(); err == nil {
+			domainSID = strings.TrimSpace(sid)
+		}
+	}
+	if domainSID == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("lookuprids missing domain SID")
+	}
+
+	var extra bytes.Buffer
+	resolved := 0
+	for _, rid := range ridList {
+		targetSID := fmt.Sprintf("%s-%d", domainSID, rid)
+		name, accountType, err := h.lookupSID(targetSID)
+		if err != nil || strings.TrimSpace(name) == "" {
+			continue
+		}
+		if accountType <= 0 {
+			accountType = 1
+		}
+		fmt.Fprintf(&extra, "%d %s\n", accountType, strings.TrimSpace(name))
+		resolved++
+	}
+	if resolved == 0 {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("lookuprids resolved no accounts")
+	}
+	extra.WriteByte(0)
+
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	if domainName := h.lookupRIDsDomainName(); domainName != "" {
+		protocol.SetString(resp.Data[:], domainName)
+	}
+	resp.ExtraData = extra.Bytes()
+
+	logging.Infof("LOOKUPRIDS cmd23 resolved %d entries for domain SID %s", resolved, domainSID)
+	return resp, nil
 }
 
 // handleNoop returns success for commands that expect an empty response.
