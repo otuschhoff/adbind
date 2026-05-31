@@ -883,9 +883,18 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 // handleListGroups returns a comma-separated list of all Active Directory groups.
 // The list is returned in the ExtraData field of the response.
 func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	start := time.Now()
 	logging.Infof("Listing all groups")
+	if cachedResp, ok := h.listGroupsCacheGet(); ok {
+		cacheDur := time.Since(start)
+		h.setCurrentCallDurations(req, cacheDur, 0)
+		count := binary.LittleEndian.Uint32(cachedResp.Data[0:4])
+		logging.Infof("Listed %d groups%s [cache-hit]", count, h.durationSuffix(time.Since(start), cacheDur, 0))
+		return cachedResp, nil
+	}
 
-	groups, err := h.listGroups()
+	groups, cacheDur, ldapDur, err := h.listGroupsTimed()
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("Failed to list groups: %v", err)
 		return &protocol.WinbinddResponse{
@@ -910,8 +919,9 @@ func (h *Handler) handleListGroups(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(groups)))
+	h.listGroupsCacheSet(resp.ExtraData, uint32(len(groups)))
 
-	logging.Infof("Listed %d groups", len(groups))
+	logging.Infof("Listed %d groups%s", len(groups), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }

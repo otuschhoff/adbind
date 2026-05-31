@@ -44,6 +44,12 @@ type Handler struct {
 	listUsersCacheExpiresAt time.Time
 	listUsersCachePayload   []byte
 	listUsersCacheCount     uint32
+
+	listGroupsCacheMu        sync.Mutex
+	listGroupsCacheTTL       time.Duration
+	listGroupsCacheExpiresAt time.Time
+	listGroupsCachePayload   []byte
+	listGroupsCacheCount     uint32
 }
 
 func (h *Handler) SetDomainObject(d *domain.Domain) {
@@ -486,6 +492,54 @@ func (h *Handler) listGroups() ([]*ldapclient.GroupInfo, error) {
 	return b.ListGroups()
 }
 
+func (h *Handler) listGroupsTimed() ([]*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
+	if h.domainObj != nil {
+		groups, dur, err := h.domainObj.ListGroupsTimed()
+		return groups, dur.Cache, dur.LDAP, err
+	}
+	start := time.Now()
+	groups, err := h.listGroups()
+	return groups, 0, time.Since(start), err
+}
+
+func (h *Handler) listGroupsCacheGet() (*protocol.WinbinddResponse, bool) {
+	h.listGroupsCacheMu.Lock()
+	defer h.listGroupsCacheMu.Unlock()
+
+	if h.listGroupsCacheTTL <= 0 {
+		return nil, false
+	}
+	if h.listGroupsCacheExpiresAt.IsZero() || time.Now().After(h.listGroupsCacheExpiresAt) {
+		h.listGroupsCachePayload = nil
+		h.listGroupsCacheCount = 0
+		h.listGroupsCacheExpiresAt = time.Time{}
+		return nil, false
+	}
+	if len(h.listGroupsCachePayload) == 0 {
+		return nil, false
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     append([]byte(nil), h.listGroupsCachePayload...),
+	}
+	binary.LittleEndian.PutUint32(resp.Data[0:4], h.listGroupsCacheCount)
+	return resp, true
+}
+
+func (h *Handler) listGroupsCacheSet(payload []byte, count uint32) {
+	h.listGroupsCacheMu.Lock()
+	defer h.listGroupsCacheMu.Unlock()
+
+	if h.listGroupsCacheTTL <= 0 {
+		return
+	}
+	h.listGroupsCachePayload = append(h.listGroupsCachePayload[:0], payload...)
+	h.listGroupsCacheCount = count
+	h.listGroupsCacheExpiresAt = time.Now().Add(h.listGroupsCacheTTL)
+}
+
 func (h *Handler) getUserGroups(username string) ([]uint32, error) {
 	b, err := h.backend()
 	if err != nil {
@@ -571,12 +625,13 @@ func (h *Handler) gidToSID(gid uint32) (string, error) {
 // NewHandler creates a new Handler with an ADClient.
 func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
 	h := &Handler{
-		adClient:          adClient,
-		domain:            domain,
-		dnsDomain:         dnsDomain,
-		protocolVersion:   protocolVersion,
-		config:            cfg,
-		listUsersCacheTTL: 30 * time.Second,
+		adClient:           adClient,
+		domain:             domain,
+		dnsDomain:          dnsDomain,
+		protocolVersion:    protocolVersion,
+		config:             cfg,
+		listUsersCacheTTL:  30 * time.Second,
+		listGroupsCacheTTL: 30 * time.Second,
 	}
 	return h
 }

@@ -22,6 +22,11 @@ func (d *Domain) ListUsersTimed() ([]*ldapattr.UserInfo, CallDurations, error) {
 	return users, CallDurations{Cache: cacheDur, LDAP: ldapDur}, err
 }
 
+func (d *Domain) ListGroupsTimed() ([]*ldapattr.GroupInfo, CallDurations, error) {
+	groups, cacheDur, ldapDur, err := d.listGroupsWithDurations()
+	return groups, CallDurations{Cache: cacheDur, LDAP: ldapDur}, err
+}
+
 func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations, error) {
 	var dur CallDurations
 

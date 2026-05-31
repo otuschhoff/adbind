@@ -276,6 +276,37 @@ func TestListUsersCacheExpiry(t *testing.T) {
 	}
 }
 
+func TestListGroupsCacheGetSet(t *testing.T) {
+	h := newTestHandler("TESTDOMAIN", "testdomain.local")
+	h.listGroupsCacheTTL = time.Minute
+
+	h.listGroupsCacheSet([]byte("devs,ops"), 2)
+	resp, ok := h.listGroupsCacheGet()
+	if !ok {
+		t.Fatal("listGroupsCacheGet() miss, want hit")
+	}
+	if got := string(resp.ExtraData); got != "devs,ops" {
+		t.Fatalf("cached payload = %q, want %q", got, "devs,ops")
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 2 {
+		t.Fatalf("cached count = %d, want 2", got)
+	}
+}
+
+func TestListGroupsCacheExpiry(t *testing.T) {
+	h := newTestHandler("TESTDOMAIN", "testdomain.local")
+	h.listGroupsCacheTTL = 10 * time.Millisecond
+
+	h.listGroupsCacheSet([]byte("devs"), 1)
+	h.listGroupsCacheMu.Lock()
+	h.listGroupsCacheExpiresAt = time.Now().Add(-time.Second)
+	h.listGroupsCacheMu.Unlock()
+
+	if _, ok := h.listGroupsCacheGet(); ok {
+		t.Fatal("listGroupsCacheGet() hit after expiry, want miss")
+	}
+}
+
 func TestHandleRequestPingDCCompat31(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 
