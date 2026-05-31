@@ -837,9 +837,18 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 // handleListUsers returns a comma-separated list of all Active Directory users.
 // The list is returned in the ExtraData field of the response.
 func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	start := time.Now()
 	logging.Infof("Listing all users")
+	if cachedResp, ok := h.listUsersCacheGet(); ok {
+		cacheDur := time.Since(start)
+		h.setCurrentCallDurations(req, cacheDur, 0)
+		count := binary.LittleEndian.Uint32(cachedResp.Data[0:4])
+		logging.Infof("Listed %d users%s [cache-hit]", count, h.durationSuffix(time.Since(start), cacheDur, 0))
+		return cachedResp, nil
+	}
 
-	users, err := h.listUsers()
+	users, cacheDur, ldapDur, err := h.listUsersTimed()
+	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("Failed to list users: %v", err)
 		return &protocol.WinbinddResponse{
@@ -864,8 +873,9 @@ func (h *Handler) handleListUsers(req *protocol.WinbinddRequest) (*protocol.Winb
 	}
 
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(users)))
+	h.listUsersCacheSet(resp.ExtraData, uint32(len(users)))
 
-	logging.Infof("Listed %d users", len(users))
+	logging.Infof("Listed %d users%s", len(users), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
 }

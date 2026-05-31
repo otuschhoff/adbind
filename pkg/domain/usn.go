@@ -51,6 +51,8 @@ func (d *Domain) pollOnce() {
 			continue
 		}
 
+		d.refreshListUsersByUSNDelta(fqdn, prev)
+
 		d.mu.Lock()
 		d.lastUSN[fqdn] = usn
 		d.mu.Unlock()
@@ -58,6 +60,56 @@ func (d *Domain) pollOnce() {
 		// If the USN moved, refresh objects that we have previously served from cache.
 		d.refreshWatchedObjectsForDC(fqdn)
 	}
+}
+
+func (d *Domain) refreshListUsersByUSNDelta(dcFQDN string, prevUSN uint64) {
+	d.mu.RLock()
+	client := d.dcClients[dcFQDN]
+	d.mu.RUnlock()
+	if client == nil || prevUSN == 0 {
+		return
+	}
+
+	conn := client.LDAPConn()
+	if conn == nil {
+		return
+	}
+
+	minUSN := prevUSN + 1
+	filter := fmt.Sprintf("(&(objectClass=user)(objectCategory=person)(uSNChanged>=%d))", minUSN)
+	req := &ldap.SearchRequest{
+		BaseDN:       d.baseDN,
+		Scope:        ldap.ScopeWholeSubtree,
+		DerefAliases: ldap.NeverDerefAliases,
+		SizeLimit:    0,
+		TimeLimit:    20,
+		TypesOnly:    false,
+		Filter:       filter,
+		Attributes:   []string{"*", "+", "whenChanged", "uSNChanged", "uSNCreated"},
+	}
+
+	sr, err := conn.Search(req)
+	if err != nil {
+		logging.Debugf("[DOMAIN] LIST_USERS USN delta refresh failed dc=%s minUSN=%d err=%v", dcFQDN, minUSN, err)
+		return
+	}
+	if len(sr.Entries) == 0 {
+		return
+	}
+
+	updated := 0
+	for _, entry := range sr.Entries {
+		if entry == nil {
+			continue
+		}
+		attrs := entryAttrsToLowerMap(entry)
+		rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
+		ldapcache.SaveEntry(dcFQDN, entry)
+		d.idx.MaybeIndexRecord(rec)
+		updated++
+	}
+
+	logging.Debugf("[DOMAIN] LIST_USERS USN delta refresh updated=%d dc=%s minUSN=%d", updated, dcFQDN, minUSN)
 }
 
 func readHighestCommittedUSN(c *ldapclient.ADClient) (uint64, error) {

@@ -17,6 +17,11 @@ type CallDurations struct {
 	LDAP  time.Duration
 }
 
+func (d *Domain) ListUsersTimed() ([]*ldapattr.UserInfo, CallDurations, error) {
+	users, cacheDur, ldapDur, err := d.listUsersWithDurations()
+	return users, CallDurations{Cache: cacheDur, LDAP: ldapDur}, err
+}
+
 func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations, error) {
 	var dur CallDurations
 

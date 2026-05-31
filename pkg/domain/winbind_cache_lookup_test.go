@@ -266,6 +266,56 @@ func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 	}
 }
 
+func TestListUsersReturnsOnlyEligibleADUsers(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	d.UpsertObjectRecord("CN=alice,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "person", "user"},
+		"objectCategory": {"CN=Person,CN=Schema,CN=Configuration,DC=testdomain,DC=local"},
+		"sAMAccountName": {"alice"},
+		"uidNumber":      {"1001"},
+		"gidNumber":      {"0"},
+		"loginShell":     {"/bin/bash"},
+	})
+	d.UpsertObjectRecord("CN=bob,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "person", "user"},
+		"objectCategory": {"CN=Person,CN=Schema,CN=Configuration,DC=testdomain,DC=local"},
+		"sAMAccountName": {"bob"},
+		"uidNumber":      {"0"},
+		"gidNumber":      {"100"},
+		"loginShell":     {"/bin/bash"},
+	})
+	d.UpsertObjectRecord("CN=carol,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "person", "user"},
+		"objectCategory": {"CN=Person,CN=Schema,CN=Configuration,DC=testdomain,DC=local"},
+		"sAMAccountName": {"carol"},
+		"uidNumber":      {"1003"},
+		"gidNumber":      {"100"},
+		"loginShell":     {""},
+	})
+
+	users, err := d.ListUsers()
+	if err != nil {
+		t.Fatalf("ListUsers returned error: %v", err)
+	}
+	if len(users) != 1 {
+		t.Fatalf("ListUsers len = %d, want 1", len(users))
+	}
+	if users[0] == nil || users[0].Username != "alice" {
+		t.Fatalf("ListUsers[0] = %#v, want username alice", users[0])
+	}
+}
+
 func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
