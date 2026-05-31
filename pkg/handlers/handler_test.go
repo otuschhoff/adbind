@@ -866,6 +866,44 @@ func TestHandleRequestCmd44CompatGetUserSIDsBySID(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCmd45CompatGetUserDomGroupsBySID(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: 45}
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[40:], []byte(user.SID+"\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd45 GETUSERDOMGROUPS compat) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd45 GETUSERDOMGROUPS compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("cmd45 GETUSERDOMGROUPS compat structVersion = %d, want 2", resp.StructVersion)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 1 {
+		t.Fatalf("cmd45 GETUSERDOMGROUPS compat count header = %d, want %d", got, 1)
+	}
+	if got := string(resp.ExtraData); got != user.SID {
+		t.Fatalf("cmd45 GETUSERDOMGROUPS compat extra_data = %q, want %q", got, user.SID)
+	}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, getUserDomGroupsCompatDataTail[:]) {
+		t.Fatalf("cmd45 GETUSERDOMGROUPS compat data tail = %v, want %v", got, getUserDomGroupsCompatDataTail)
+	}
+}
+
 func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "user01",

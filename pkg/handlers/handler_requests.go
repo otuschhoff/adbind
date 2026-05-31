@@ -26,6 +26,7 @@ const (
 	compatWinbinddPing       uint32 = 32
 	compatWinbinddInfo       uint32 = 33
 	compatWinbinddGetUserSIDs uint32 = 44
+	compatWinbinddGetUserDomGroups uint32 = 45
 )
 
 // Samba 4.22 captured traces include non-zero bytes in Data[3992:4000] for
@@ -35,6 +36,7 @@ var (
 	lookupRIDsCompatDataTail = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
 	sidToUIDCompatDataTail   = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getUserSIDsCompatDataTail = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
+	getUserDomGroupsCompatDataTail = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 )
 
 // HandleRequest processes a winbindd request and returns a response.
@@ -134,6 +136,10 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return h.handleGetUserSids(req)
 
 	case compatWinbinddGetUserSIDs:
+		effectiveCmd = protocol.WINBINDD_GETUSERSIDS
+		return h.handleGetUserSids(req)
+
+	case compatWinbinddGetUserDomGroups:
 		effectiveCmd = protocol.WINBINDD_GETUSERSIDS
 		return h.handleGetUserSids(req)
 
@@ -1139,6 +1145,8 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(sids)))
 		if req.Cmd == compatWinbinddGetUserSIDs {
 			copy(resp.Data[3992:4000], getUserSIDsCompatDataTail[:])
+		} else if req.Cmd == compatWinbinddGetUserDomGroups {
+			copy(resp.Data[3992:4000], getUserDomGroupsCompatDataTail[:])
 		}
 		logging.Infof("Found %d SIDs for user %s via SID token groups", len(sids), username)
 		return resp, nil
@@ -1190,6 +1198,8 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(sids)))
 	if req.Cmd == compatWinbinddGetUserSIDs {
 		copy(resp.Data[3992:4000], getUserSIDsCompatDataTail[:])
+	} else if req.Cmd == compatWinbinddGetUserDomGroups {
+		copy(resp.Data[3992:4000], getUserDomGroupsCompatDataTail[:])
 	}
 
 	logging.Infof("Found %d SIDs for user %s", len(sids), username)
