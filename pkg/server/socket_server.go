@@ -673,8 +673,8 @@ func (s *Server) handleConnection(conn net.Conn) {
 			return
 		}
 
-		if req.Cmd == protocol.WINBINDD_XIDS_TO_SIDS && req.ExtraLen == 0 {
-			if sideband := readXIDsToSIDsSideband(conn, reader); len(sideband) > 0 {
+		if req.ExtraLen == 0 {
+			if sideband := readRequestSideband(conn, reader, req.Cmd); len(sideband) > 0 {
 				req.ExtraData = sideband
 				req.ExtraLen = uint32(len(sideband))
 			}
@@ -731,7 +731,18 @@ func (s *Server) handleConnection(conn net.Conn) {
 }
 
 func readXIDsToSIDsSideband(conn net.Conn, reader *bufio.Reader) []byte {
+	return readRequestSideband(conn, reader, protocol.WINBINDD_XIDS_TO_SIDS)
+}
+
+func readLookupRIDSSideband(conn net.Conn, reader *bufio.Reader) []byte {
+	return readRequestSideband(conn, reader, protocol.WINBINDD_CHECK_MACHACC)
+}
+
+func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte {
 	if conn == nil || reader == nil {
+		return nil
+	}
+	if cmd != protocol.WINBINDD_XIDS_TO_SIDS && cmd != protocol.WINBINDD_CHECK_MACHACC {
 		return nil
 	}
 
@@ -744,8 +755,15 @@ func readXIDsToSIDsSideband(conn net.Conn, reader *bufio.Reader) []byte {
 	if err != nil || len(first) == 0 {
 		return nil
 	}
-	if !isXIDPrefix(first[0]) {
-		return nil
+	switch cmd {
+	case protocol.WINBINDD_XIDS_TO_SIDS:
+		if !isXIDPrefix(first[0]) {
+			return nil
+		}
+	case protocol.WINBINDD_CHECK_MACHACC:
+		if !isRIDPrefix(first[0]) {
+			return nil
+		}
 	}
 
 	const maxSideband = 4096
@@ -764,8 +782,15 @@ func readXIDsToSIDsSideband(conn net.Conn, reader *bufio.Reader) []byte {
 	if len(sideband) == 0 || sideband[len(sideband)-1] != 0 {
 		return nil
 	}
-	if !isValidXIDsToSIDsSideband(sideband) {
-		return nil
+	switch cmd {
+	case protocol.WINBINDD_XIDS_TO_SIDS:
+		if !isValidXIDsToSIDsSideband(sideband) {
+			return nil
+		}
+	case protocol.WINBINDD_CHECK_MACHACC:
+		if !isValidLookupRIDSSideband(sideband) {
+			return nil
+		}
 	}
 	return sideband
 }
@@ -777,6 +802,10 @@ func isXIDPrefix(b byte) bool {
 	default:
 		return false
 	}
+}
+
+func isRIDPrefix(b byte) bool {
+	return b >= '0' && b <= '9'
 }
 
 func isValidXIDsToSIDsSideband(data []byte) bool {
@@ -791,6 +820,31 @@ func isValidXIDsToSIDsSideband(data []byte) bool {
 			continue
 		}
 		if _, ok := parseSocketXIDToken(token); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidLookupRIDSSideband(data []byte) bool {
+	trimmed := strings.TrimSpace(strings.TrimRight(string(data), "\x00"))
+	if trimmed == "" {
+		return false
+	}
+
+	tokens := strings.FieldsFunc(trimmed, func(r rune) bool {
+		return r == '\n' || r == ',' || r == ' ' || r == '\t' || r == '\r'
+	})
+	if len(tokens) == 0 {
+		return false
+	}
+
+	for _, token := range tokens {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			continue
+		}
+		if _, err := strconv.ParseUint(token, 10, 32); err != nil {
 			return false
 		}
 	}

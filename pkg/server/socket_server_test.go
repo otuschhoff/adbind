@@ -156,3 +156,34 @@ func TestReadXIDsToSIDsSideband_InvalidPrefix(t *testing.T) {
 		t.Fatalf("readXIDsToSIDsSideband() = %q, want nil", got)
 	}
 }
+
+func TestReadLookupRIDSSideband_Valid(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	want := []byte("7507\n\x00")
+	go func() {
+		_, _ = clientConn.Write(want)
+	}()
+
+	got := readLookupRIDSSideband(serverConn, bufio.NewReader(serverConn))
+	if !bytes.Equal(got, want) {
+		t.Fatalf("readLookupRIDSSideband() = %q, want %q", got, want)
+	}
+}
+
+func TestReadLookupRIDSSideband_InvalidToken(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	go func() {
+		_, _ = clientConn.Write([]byte("75x7\n\x00"))
+	}()
+
+	got := readLookupRIDSSideband(serverConn, bufio.NewReader(serverConn))
+	if len(got) != 0 {
+		t.Fatalf("readLookupRIDSSideband() = %q, want nil", got)
+	}
+}
