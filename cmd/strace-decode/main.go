@@ -1313,11 +1313,20 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 			attrs["account_type"] = fmt.Sprintf("%d", payload[256])
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
-		if name := protocol.ExtractString(payload[:]); name != "" {
-			attrs["name"] = formatString(name)
+		if len(payload) >= protocol.FSTRING_LEN {
+			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
+			if domain != "" {
+				attrs["domain"] = formatString(domain)
+			}
 		}
-		if len(payload) > 256 {
-			attrs["account_type"] = fmt.Sprintf("%d", payload[256])
+		if len(payload) >= protocol.FSTRING_LEN*2 {
+			name := protocol.ExtractString(payload[protocol.FSTRING_LEN : protocol.FSTRING_LEN*2])
+			if name != "" {
+				attrs["name"] = formatString(name)
+			}
+		}
+		if len(payload) >= protocol.FSTRING_LEN*2+4 {
+			attrs["account_type"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4]))
 		}
 	}
 
@@ -2555,11 +2564,20 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			fmt.Printf("  info: account_type=%d\n", payload[256])
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
-		if name := protocol.ExtractString(payload[:]); name != "" {
-			fmt.Printf("  info: name=%s\n", formatString(name))
+		if len(payload) >= protocol.FSTRING_LEN {
+			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
+			if domain != "" {
+				fmt.Printf("  info: domain=%s\n", formatString(domain))
+			}
 		}
-		if len(payload) > 256 {
-			fmt.Printf("  info: account_type=%d\n", payload[256])
+		if len(payload) >= protocol.FSTRING_LEN*2 {
+			name := protocol.ExtractString(payload[protocol.FSTRING_LEN : protocol.FSTRING_LEN*2])
+			if name != "" {
+				fmt.Printf("  info: name=%s\n", formatString(name))
+			}
+		}
+		if len(payload) >= protocol.FSTRING_LEN*2+4 {
+			fmt.Printf("  info: account_type=%d\n", binary.LittleEndian.Uint32(payload[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4]))
 		}
 	}
 }
