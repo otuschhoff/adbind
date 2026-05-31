@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 func TestCallsPerHour(t *testing.T) {
@@ -69,5 +71,11 @@ func TestFormatAvgDurationMs_AtThresholdFormatsMilliseconds(t *testing.T) {
 	got := formatAvgDurationMs(50_000, 1)
 	if got != "0.1 ms" {
 		t.Fatalf("formatAvgDurationMs(50000,1) = %q, want %q", got, "0.1 ms")
+	}
+}
+
+func TestCallCommandName_Cmd23UsesLookupRIDsLabel(t *testing.T) {
+	if got := callCommandName(protocol.WINBINDD_CHECK_MACHACC); got != "WINBINDD_LOOKUPRIDS" {
+		t.Fatalf("callCommandName(cmd23) = %q, want %q", got, "WINBINDD_LOOKUPRIDS")
 	}
 }

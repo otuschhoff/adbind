@@ -115,6 +115,7 @@ func TestCmdName_KnownCommands(t *testing.T) {
 		{cmd: protocol.WINBINDD_DSGETDCNAME, want: "WINBINDD_DSGETDCNAME"},
 		{cmd: protocol.WINBINDD_GETDCNAME, want: "WINBINDD_GETDCNAME"},
 		{cmd: protocol.WINBINDD_XIDS_TO_SIDS, want: "WINBINDD_XIDS_TO_SIDS"},
+		{cmd: protocol.WINBINDD_CHECK_MACHACC, want: "WINBINDD_LOOKUPRIDS"},
 		{cmd: 21, want: "WINBINDD_LOOKUPSID"},
 		{cmd: 22, want: "WINBINDD_LOOKUPNAME"},
 	}
