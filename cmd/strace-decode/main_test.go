@@ -874,6 +874,40 @@ func findSID2XIDResponse(packets []comparePacket) ([]byte, bool) {
 	return nil, false
 }
 
+func TestExtractRequestAttributesGetPwSidCompat(t *testing.T) {
+	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	var req protocol.WinbinddRequest
+	req.Length = uint32(requestSize)
+	req.Cmd = compatWinbinddGetPwSid
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
+
+	buf := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
+	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
+	binary.LittleEndian.PutUint32(buf[8:12], req.OrigCmd)
+	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
+	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
+	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
+	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
+	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["cmd"]; got != "3 (WINBINDD_GETPWSID)" {
+		t.Fatalf("cmd attribute = %q, want %q", got, "3 (WINBINDD_GETPWSID)")
+	}
+	if got := attrs["target_sid"]; got != "\"S-1-5-21-5-7-6-7507\"" {
+		t.Fatalf("target_sid attribute = %q, want %q", got, "\"S-1-5-21-5-7-6-7507\"")
+	}
+	if got := commandNameForResponse(compatWinbinddGetPwSid, nil); got != "WINBINDD_GETPWSID" {
+		t.Fatalf("commandNameForResponse() = %q, want %q", got, "WINBINDD_GETPWSID")
+	}
+}
+
 func TestExtractRequestAttributesGetUserSIDsCompat(t *testing.T) {
 	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
 	var req protocol.WinbinddRequest
@@ -957,9 +991,71 @@ func TestParseGetUserSIDsFromReferenceStrace(t *testing.T) {
 	}
 }
 
+func TestParseGetPwSidFromReferenceStrace(t *testing.T) {
+	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
+	const wantPasswdLine = "user01:*:10001:5000:Example User One (Consultant):/fme/users/user01:/bin/bash"
+
+	stracePath := filepath.Join("..", "..", "test", "strace", "wbinfo--user-sidinfo", "winbind-reference.strace")
+	_, packets, err := parseStrace(stracePath)
+	if err != nil {
+		t.Fatalf("parseStrace failed: %v", err)
+	}
+
+	comparable := collectComparablePackets(packets, nil, nil, true, false)
+	var reqData []byte
+	respData, found := findCompatGetPwSidResponse(comparable)
+	if !found {
+		t.Fatalf("GETPWSID response packet not found in %s", stracePath)
+	}
+	for _, packet := range comparable {
+		if packet.op == "write" && packet.cmd == compatWinbinddGetPwSid {
+			reqData = packet.data
+			break
+		}
+	}
+	if reqData == nil {
+		t.Fatalf("GETPWSID request packet not found in %s", stracePath)
+	}
+
+	reqAttrs := extractRequestAttributes(reqData)
+	if got := reqAttrs["cmd"]; got != "3 (WINBINDD_GETPWSID)" {
+		t.Fatalf("request cmd = %q, want %q", got, "3 (WINBINDD_GETPWSID)")
+	}
+	if got := reqAttrs["target_sid"]; got != strconv.Quote(wantSID) {
+		t.Fatalf("request target_sid = %q, want %q", got, strconv.Quote(wantSID))
+	}
+
+	attrs := extractResponseAttributes(respData, compatWinbinddGetPwSid)
+	if got := attrs["pw_name"]; got != strconv.Quote("user01") {
+		t.Fatalf("pw_name = %q, want %q", got, strconv.Quote("user01"))
+	}
+	if got := attrs["pw_uid"]; got != "10001" {
+		t.Fatalf("pw_uid = %q, want %q", got, "10001")
+	}
+	if got := attrs["pw_gid"]; got != "5000" {
+		t.Fatalf("pw_gid = %q, want %q", got, "5000")
+	}
+	if got := attrs["passwd_line"]; got != strconv.Quote(wantPasswdLine) {
+		t.Fatalf("passwd_line = %q, want %q", got, strconv.Quote(wantPasswdLine))
+	}
+}
+
 func findCompatGetUserSIDsResponse(packets []comparePacket) ([]byte, bool) {
 	for i := 0; i+1 < len(packets); i++ {
 		if packets[i].op != "write" || packets[i].cmd != compatWinbinddGetUserSIDs {
+			continue
+		}
+		if packets[i+1].op != "read" {
+			continue
+		}
+		return packets[i+1].data, true
+	}
+	return nil, false
+}
+
+func findCompatGetPwSidResponse(packets []comparePacket) ([]byte, bool) {
+	for i := 0; i+1 < len(packets); i++ {
+		if packets[i].op != "write" || packets[i].cmd != compatWinbinddGetPwSid {
 			continue
 		}
 		if packets[i+1].op != "read" {
