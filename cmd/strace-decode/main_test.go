@@ -366,6 +366,12 @@ func TestCommandNamePingDC(t *testing.T) {
 	}
 }
 
+func TestCommandNameXIDsToSIDs(t *testing.T) {
+	if got := commandName(26); got != "WINBINDD_XIDS_TO_SIDS" {
+		t.Fatalf("commandName(26) = %q, want %q", got, "WINBINDD_XIDS_TO_SIDS")
+	}
+}
+
 func TestExtractResponseAttributesPingDC(t *testing.T) {
 	resp := make([]byte, 4008+29)
 	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
@@ -378,6 +384,22 @@ func TestExtractResponseAttributesPingDC(t *testing.T) {
 	}
 	if got := attrs["dc_count"]; got != "1" {
 		t.Fatalf("dc_count = %q, want %q", got, "1")
+	}
+}
+
+func TestExtractResponseAttributesXIDsToSIDs(t *testing.T) {
+	sid := "S-1-5-21-647557796-3002075530-702996772-20948"
+	resp := make([]byte, 4008+len(sid)+2)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	copy(resp[4008:], []byte(sid+"\n\x00"))
+
+	attrs := extractResponseAttributes(resp, 26)
+	if got := attrs["sid_count"]; got != "1" {
+		t.Fatalf("sid_count = %q, want %q", got, "1")
+	}
+	if got := attrs["sid_sample"]; got != "[\"S-1-5-21-647557796-3002075530-702996772-20948\"]" {
+		t.Fatalf("sid_sample = %q, unexpected", got)
 	}
 }
 
