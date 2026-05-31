@@ -410,6 +410,16 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 	return commandName(cmd)
 }
 
+func resolveEffectiveResponseCmd(cmd uint32, cmdName string) uint32 {
+	if cmdName == "WINBINDD_GETDCNAME" {
+		return protocol.WINBINDD_GETDCNAME
+	}
+	if isGetDCNameCommand(cmd) {
+		return protocol.WINBINDD_GETDCNAME
+	}
+	return cmd
+}
+
 func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	refArgs, refPackets, err := parseStrace(refPath)
 	if err != nil {
@@ -1068,8 +1078,8 @@ func printDataAttributeDiffs(ref comparePacket, target comparePacket) {
 		refAttrs = extractRequestAttributes(ref.data)
 		targetAttrs = extractRequestAttributes(target.data)
 	} else {
-		refAttrs = extractResponseAttributes(ref.data, ref.cmd)
-		targetAttrs = extractResponseAttributes(target.data, target.cmd)
+		refAttrs = extractResponseAttributesForCmd(ref.data, ref.cmd, ref.cmdName)
+		targetAttrs = extractResponseAttributesForCmd(target.data, target.cmd, target.cmdName)
 	}
 	if len(refAttrs) == 0 && len(targetAttrs) == 0 {
 		return
@@ -1326,11 +1336,16 @@ func extractRequestAttributes(data []byte) map[string]string {
 }
 
 func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
+	return extractResponseAttributesForCmd(data, cmd, "")
+}
+
+func extractResponseAttributesForCmd(data []byte, cmd uint32, cmdName string) map[string]string {
 	attrs := make(map[string]string)
 	if len(data) < 8 {
 		attrs["error"] = fmt.Sprintf("short response: %d bytes", len(data))
 		return attrs
 	}
+	effectiveCmd := resolveEffectiveResponseCmd(cmd, cmdName)
 	length := binary.LittleEndian.Uint32(data[0:4])
 	structVersion := binary.LittleEndian.Uint32(data[4:8])
 	attrs["length"] = fmt.Sprintf("%d", length)
@@ -1352,7 +1367,7 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		attrs["extra_preview"] = formatBytesPreview(extra, 64)
 	}
 
-	switch cmd {
+	switch effectiveCmd {
 	case protocol.WINBINDD_INFO:
 		if len(payload) >= 1+protocol.FSTRING_LEN {
 			attrs["separator"] = fmt.Sprintf("%q", payload[0])
@@ -1373,12 +1388,6 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 			attrs[key] = value
 		}
 	case protocol.WINBINDD_GETPWENT:
-		if isGetDCNameCommand(cmd) {
-			for key, value := range decodeGetDCNameAttributes(payload, extra) {
-				attrs[key] = value
-			}
-			break
-		}
 		for key, value := range decodeWinpasswdAttributes(payload) {
 			attrs[key] = value
 		}
@@ -2583,6 +2592,7 @@ func decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
 	if cmdName == "" {
 		cmdName = commandNameForResponse(lastCmd, extra)
 	}
+	effectiveCmd := resolveEffectiveResponseCmd(lastCmd, cmdName)
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
 	fmt.Printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdNameStyled)
 
@@ -2644,7 +2654,7 @@ func decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
 		printPacketHexDump("response", data)
 	}
 
-	printResponseSubstructure(lastCmd, payload, extra)
+	printResponseSubstructure(effectiveCmd, payload, extra)
 
 	return nil
 }
