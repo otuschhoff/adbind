@@ -809,6 +809,43 @@ func TestHandleDomainNameFallback(t *testing.T) {
 	}
 }
 
+func TestHandleDomainNameFallbackPrefersConfiguredNetbiosName(t *testing.T) {
+	// Simulate auto-derived Domain.Name (first DNS label) being wrong for NetBIOS.
+	handler := newTestHandler("EU", "eu.example.com")
+	handler.config.Domain.NetbiosName = "LABD"
+
+	resp, err := handler.HandleRequest(&protocol.WinbinddRequest{Cmd: protocol.WINBINDD_DOMAIN_NAME})
+	if err != nil {
+		t.Fatalf("HandleRequest(DOMAIN_NAME) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(DOMAIN_NAME) returned nil response")
+	}
+
+	if got := protocol.ExtractString(resp.Data[:]); got != "LABD" {
+		t.Fatalf("DOMAIN_NAME returned %q, want %q", got, "LABD")
+	}
+}
+
+func TestHandleDomainNameDoesNotUseAutoDerivedDomainName(t *testing.T) {
+	// Domain.Name may be auto-derived from DNS first label (EU), which is not
+	// authoritative for cmd34. Without a real/configured NetBIOS name, return error.
+	handler := newTestHandler("EU", "eu.example.com")
+	handler.config.Domain.NameAuto = true
+	handler.config.Domain.NetbiosName = ""
+
+	resp, err := handler.HandleRequest(&protocol.WinbinddRequest{Cmd: protocol.WINBINDD_DOMAIN_NAME})
+	if err == nil {
+		t.Fatal("HandleRequest(DOMAIN_NAME) expected error when only auto-derived Domain.Name is available")
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(DOMAIN_NAME) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("DOMAIN_NAME result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
 // TestHandleRequestDsGetDCName tests handling WINBINDD_DSGETDCNAME requests
 func TestHandleRequestDsGetDCName(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
