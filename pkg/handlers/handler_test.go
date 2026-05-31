@@ -597,7 +597,7 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 21}
-	copy(req.Data[:], user.SID)
+	copy(req.User[40:], user.SID)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -613,11 +613,16 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 		t.Fatalf("LOOKUPSID compat structVersion = %d, want 2", resp.StructVersion)
 	}
 
-	gotName := protocol.ExtractString(resp.Data[0:256])
-	if gotName != "TESTDOMAIN\\"+user.Username {
-		t.Fatalf("LOOKUPSID compat name = %q, want %q", gotName, "TESTDOMAIN\\"+user.Username)
+	expectedDomain := handler.lookupRIDsDomainName()
+	gotDomain := protocol.ExtractString(resp.Data[0:256])
+	if gotDomain != expectedDomain {
+		t.Fatalf("LOOKUPSID compat domain = %q, want %q", gotDomain, expectedDomain)
 	}
-	if gotType := binary.LittleEndian.Uint32(resp.Data[256:260]); gotType != 1 {
+	gotName := protocol.ExtractString(resp.Data[256:512])
+	if gotName != user.Username {
+		t.Fatalf("LOOKUPSID compat name = %q, want %q", gotName, user.Username)
+	}
+	if gotType := binary.LittleEndian.Uint32(resp.Data[512:516]); gotType != 1 {
 		t.Fatalf("LOOKUPSID compat account type = %d, want 1", gotType)
 	}
 }

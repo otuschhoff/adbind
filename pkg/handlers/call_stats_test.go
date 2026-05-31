@@ -79,3 +79,9 @@ func TestCallCommandName_Cmd23UsesLookupRIDsLabel(t *testing.T) {
 		t.Fatalf("callCommandName(cmd23) = %q, want %q", got, "WINBINDD_LOOKUPRIDS")
 	}
 }
+
+func TestCallCommandName_Cmd21UsesLookupSIDLabel(t *testing.T) {
+	if got := callCommandName(21); got != "WINBINDD_LOOKUPSID" {
+		t.Fatalf("callCommandName(cmd21) = %q, want %q", got, "WINBINDD_LOOKUPSID")
+	}
+}

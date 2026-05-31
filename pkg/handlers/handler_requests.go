@@ -999,7 +999,10 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 
 // handleLookupSid converts a Windows SID to an account name.
 func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	sid := protocol.ExtractString(req.Data[:])
+	sid := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	if sid == "" {
+		sid = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
+	}
 
 	logging.Infof("Looking up SID: %s", sid)
 
@@ -1017,14 +1020,19 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 		StructVersion: 2,
 	}
 
-	// Format: DOMAIN\name
-	fullName := fmt.Sprintf("%s\\%s", h.domain, name)
-	protocol.SetString(resp.Data[:], fullName)
+	// cmd21 LOOKUPSID response layout:
+	//   data[0:256]   = domain
+	//   data[256:512] = samAccountName
+	//   data[512:516] = account_type (uint32 LE)
+	domainName := h.lookupRIDsDomainName()
+	if domainName == "" {
+		domainName = strings.TrimSpace(h.domain)
+	}
+	protocol.SetString(resp.Data[0:protocol.FSTRING_LEN], domainName)
+	protocol.SetString(resp.Data[protocol.FSTRING_LEN:protocol.FSTRING_LEN*2], strings.TrimSpace(name))
+	binary.LittleEndian.PutUint32(resp.Data[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4], uint32(accountType))
 
-	// Store account type in extra field (1=user, 2=group)
-	resp.Data[256] = byte(accountType)
-
-	logging.Infof("SID %s resolved to %s (type %d)", sid, fullName, accountType)
+	logging.Infof("SID %s resolved to %s\\%s (type %d)", sid, domainName, name, accountType)
 
 	return resp, nil
 }
