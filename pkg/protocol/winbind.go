@@ -48,6 +48,8 @@ const (
 	WINBINDD_CHECK_MACHACC = 23
 	// WINBINDD_PING is a health check command
 	WINBINDD_PING = 25
+	// WINBINDD_XIDS_TO_SIDS converts Unix UID/GID tokens to SID strings.
+	WINBINDD_XIDS_TO_SIDS = 26
 	// WINBINDD_INFO returns server information
 	WINBINDD_INFO = 33
 	// WINBINDD_INTERFACE_VERSION_OP returns the protocol version

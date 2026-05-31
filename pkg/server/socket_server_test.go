@@ -1,6 +1,9 @@
 package server
 
 import (
+	"bufio"
+	"bytes"
+	"net"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -111,6 +114,7 @@ func TestCmdName_KnownCommands(t *testing.T) {
 		{cmd: protocol.WINBINDD_DOMAIN_INFO, want: "WINBINDD_DOMAIN_INFO"},
 		{cmd: protocol.WINBINDD_DSGETDCNAME, want: "WINBINDD_DSGETDCNAME"},
 		{cmd: protocol.WINBINDD_GETDCNAME, want: "WINBINDD_GETDCNAME"},
+		{cmd: protocol.WINBINDD_XIDS_TO_SIDS, want: "WINBINDD_XIDS_TO_SIDS"},
 		{cmd: 21, want: "WINBINDD_LOOKUPSID"},
 		{cmd: 22, want: "WINBINDD_LOOKUPNAME"},
 	}
@@ -119,5 +123,36 @@ func TestCmdName_KnownCommands(t *testing.T) {
 		if got := cmdName(tt.cmd); got != tt.want {
 			t.Fatalf("cmdName(%d) = %q, want %q", tt.cmd, got, tt.want)
 		}
+	}
+}
+
+func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	want := []byte("G7001\n\x00")
+	go func() {
+		_, _ = clientConn.Write(want)
+	}()
+
+	got := readXIDsToSIDsSideband(serverConn, bufio.NewReader(serverConn))
+	if !bytes.Equal(got, want) {
+		t.Fatalf("readXIDsToSIDsSideband() = %q, want %q", got, want)
+	}
+}
+
+func TestReadXIDsToSIDsSideband_InvalidPrefix(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	go func() {
+		_, _ = clientConn.Write([]byte("X7001\n\x00"))
+	}()
+
+	got := readXIDsToSIDsSideband(serverConn, bufio.NewReader(serverConn))
+	if len(got) != 0 {
+		t.Fatalf("readXIDsToSIDsSideband() = %q, want nil", got)
 	}
 }

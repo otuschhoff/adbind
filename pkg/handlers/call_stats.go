@@ -312,6 +312,8 @@ func callCommandName(cmd uint32) string {
 		return "WINBINDD_CHECK_MACHACC"
 	case protocol.WINBINDD_PING:
 		return "WINBINDD_PING"
+	case protocol.WINBINDD_XIDS_TO_SIDS:
+		return "WINBINDD_XIDS_TO_SIDS"
 	case protocol.WINBINDD_INFO:
 		return "WINBINDD_INFO"
 	case protocol.WINBINDD_INTERFACE_VERSION_OP:

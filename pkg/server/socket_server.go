@@ -3,6 +3,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
@@ -624,6 +625,7 @@ func (s *Server) ensureSocketDir(dir string) error {
 // handleConnection handles a single client connection
 func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
+	reader := bufio.NewReader(conn)
 
 	responseCounter := 0
 	for {
@@ -633,7 +635,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 			logging.Infof("[SOCK-REQ] Waiting for next request... (#%d)", responseCounter)
 		}
 		lengthBuf := make([]byte, 4)
-		_, err := io.ReadFull(conn, lengthBuf)
+		_, err := io.ReadFull(reader, lengthBuf)
 		if err != nil {
 			if err != io.EOF {
 				logging.Infof("Error reading length: %v", err)
@@ -657,7 +659,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		copy(requestData, lengthBuf)
 
 		if remainingLen > 0 {
-			_, err = io.ReadFull(conn, requestData[4:])
+			_, err = io.ReadFull(reader, requestData[4:])
 			if err != nil {
 				logging.Infof("Error reading request data: %v", err)
 				return
@@ -669,6 +671,13 @@ func (s *Server) handleConnection(conn net.Conn) {
 		if err != nil {
 			logging.Infof("Error parsing request: %v", err)
 			return
+		}
+
+		if req.Cmd == protocol.WINBINDD_XIDS_TO_SIDS && req.ExtraLen == 0 {
+			if sideband := readXIDsToSIDsSideband(conn, reader); len(sideband) > 0 {
+				req.ExtraData = sideband
+				req.ExtraLen = uint32(len(sideband))
+			}
 		}
 
 		if s.debugReq {
@@ -719,6 +728,92 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 		// Continue serving more requests on this connection
 	}
+}
+
+func readXIDsToSIDsSideband(conn net.Conn, reader *bufio.Reader) []byte {
+	if conn == nil || reader == nil {
+		return nil
+	}
+
+	if err := conn.SetReadDeadline(time.Now().Add(5 * time.Millisecond)); err != nil {
+		return nil
+	}
+	defer conn.SetReadDeadline(time.Time{})
+
+	first, err := reader.Peek(1)
+	if err != nil || len(first) == 0 {
+		return nil
+	}
+	if !isXIDPrefix(first[0]) {
+		return nil
+	}
+
+	const maxSideband = 4096
+	sideband := make([]byte, 0, 64)
+	for len(sideband) < maxSideband {
+		b, readErr := reader.ReadByte()
+		if readErr != nil {
+			return nil
+		}
+		sideband = append(sideband, b)
+		if b == 0 {
+			break
+		}
+	}
+
+	if len(sideband) == 0 || sideband[len(sideband)-1] != 0 {
+		return nil
+	}
+	if !isValidXIDsToSIDsSideband(sideband) {
+		return nil
+	}
+	return sideband
+}
+
+func isXIDPrefix(b byte) bool {
+	switch b {
+	case 'U', 'u', 'G', 'g', 'B', 'b':
+		return true
+	default:
+		return false
+	}
+}
+
+func isValidXIDsToSIDsSideband(data []byte) bool {
+	trimmed := strings.TrimSpace(strings.TrimRight(string(data), "\x00"))
+	if trimmed == "" {
+		return false
+	}
+
+	for _, token := range strings.Split(trimmed, "\n") {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			continue
+		}
+		if _, ok := parseSocketXIDToken(token); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func parseSocketXIDToken(token string) (uint32, bool) {
+	if len(token) < 2 {
+		return 0, false
+	}
+	if !isXIDPrefix(token[0]) {
+		return 0, false
+	}
+	for i := 1; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return 0, false
+		}
+	}
+	v, err := strconv.ParseUint(token[1:], 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(v), true
 }
 
 func requestSummary(req *protocol.WinbinddRequest) string {
@@ -868,6 +963,8 @@ func cmdName(cmd uint32) string {
 		return "WINBINDD_CHECK_MACHACC"
 	case protocol.WINBINDD_PING:
 		return "WINBINDD_PING"
+	case protocol.WINBINDD_XIDS_TO_SIDS:
+		return "WINBINDD_XIDS_TO_SIDS"
 	case protocol.WINBINDD_INFO:
 		return "WINBINDD_INFO"
 	case protocol.WINBINDD_INTERFACE_VERSION_OP:
