@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"path/filepath"
@@ -412,6 +413,10 @@ func TestHandleRequestCmd23LookupRIDsFromData(t *testing.T) {
 	}
 	if got := string(resp.ExtraData); got != "1 user01\n\x00" {
 		t.Fatalf("cmd23 LOOKUPRIDS extra_data = %q, want %q", got, "1 user01\\n\\x00")
+	}
+	wantTail := []byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, wantTail) {
+		t.Fatalf("cmd23 LOOKUPRIDS data tail = %v, want %v", got, wantTail)
 	}
 }
 
