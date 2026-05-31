@@ -13,6 +13,7 @@ var (
 	siteMu         = sync.RWMutex{}
 	siteDNSServers = make(map[string][]string)
 	domainSiteName = make(map[string]string)
+	domainSiteIP   = make(map[string]string)
 )
 
 // GetDomainSite returns the site name for a domain.
@@ -26,18 +27,50 @@ func GetDomainSite(dnsDomain string) string {
 	return domainSiteName[key]
 }
 
+// GetDomainSiteMatchedIP returns the local IP that was matched when the site was detected.
+func GetDomainSiteMatchedIP(dnsDomain string) string {
+	if dnsDomain == "" {
+		return ""
+	}
+	key := strings.ToLower(dnsDomain)
+	siteMu.RLock()
+	defer siteMu.RUnlock()
+	return domainSiteIP[key]
+}
+
 // SetDomainSitePreference records the client site name and discovers site-scoped DNS servers.
 // This should be called to establish site affinity for a domain.
 func SetDomainSitePreference(domain string, site string) {
+	SetDomainSitePreferenceWithMatchedIP(domain, site, "")
+}
+
+// SetDomainSitePreferenceWithMatchedIP records the client site name and matched local IP,
+// then refreshes site-scoped DNS servers and router-local site DCs.
+func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string) {
 	if domain == "" || site == "" {
 		return
 	}
+	lowerDomain := storeDomainSitePreference(domain, site, matchedIP)
+	UpdateSiteDNSServersFromSRV(lowerDomain, site)
+	UpdateRouterSite(lowerDomain, GetDomainRouter(lowerDomain))
+	PersistStateToPersistStore()
+}
+
+func storeDomainSitePreference(domain string, site string, matchedIP string) string {
 	lowerDomain := strings.ToLower(domain)
+	if lowerDomain == "" || site == "" {
+		return ""
+	}
 	siteMu.Lock()
 	domainSiteName[lowerDomain] = site
+	if matchedIP = strings.TrimSpace(matchedIP); matchedIP != "" {
+		domainSiteIP[lowerDomain] = matchedIP
+	} else {
+		delete(domainSiteIP, lowerDomain)
+	}
 	siteMu.Unlock()
-	UpdateSiteDNSServersFromSRV(lowerDomain, site)
 	PersistStateToPersistStore()
+	return lowerDomain
 }
 
 // UpdateSiteDNSServersFromSRV discovers DNS servers for a site and caches them.

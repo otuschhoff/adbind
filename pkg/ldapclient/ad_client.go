@@ -35,6 +35,11 @@ func SetDomainSitePreference(domain string, site string) {
 	dcrouter.SetDomainSitePreference(domain, site)
 }
 
+// SetDomainSitePreferenceWithMatchedIP records the client site name and matched local IP.
+func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string) {
+	dcrouter.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP)
+}
+
 func FormatKrbExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
 		return "unknown"

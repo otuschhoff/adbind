@@ -64,7 +64,7 @@ type DomainConfig struct {
 	NetbiosName           string `yaml:"netbios_name"`             // Optional: override NetBIOS domain name
 	TrustDomainRescanMins int    `yaml:"trust_domain_rescan_mins"` // Optional: rescan interval in minutes (default 60)
 	DCRescanMins          int    `yaml:"dc_rescan_mins"`           // Optional: DC DNS re-lookup interval in minutes (default 60)
-	SiteRescanMins        int    `yaml:"site_rescan_mins"`         // Optional: site refresh interval in minutes (default 720)
+	SiteRescanMins        int    `yaml:"site_rescan_mins"`         // Optional: site refresh interval in minutes (default 1440)
 	EnableCLDAP           bool   `yaml:"enable_cldap"`             // Optional: enable CLDAP site detection (default false)
 	NameAuto              bool   `yaml:"-"`
 }
@@ -135,9 +135,9 @@ func LoadConfig(path string) (*Config, error) {
 		config.Domain.DCRescanMins = 60
 	}
 
-	// Default site refresh interval (12 hours)
+	// Default site refresh interval (24 hours)
 	if config.Domain.SiteRescanMins == 0 {
-		config.Domain.SiteRescanMins = 12 * 60
+		config.Domain.SiteRescanMins = 24 * 60
 	}
 
 	return &config, nil

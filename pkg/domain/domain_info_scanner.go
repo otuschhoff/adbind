@@ -42,7 +42,7 @@ func (d *Domain) StartDomainInfoScanner(opts DomainInfoScannerOptions) {
 	}
 	interval := opts.SiteRefreshInterval
 	if interval <= 0 {
-		interval = 12 * time.Hour
+		interval = 24 * time.Hour
 	}
 
 	d.domainInfoScanOnce.Do(func() {
@@ -195,11 +195,13 @@ func (d *Domain) refreshDomainInfoForDomain(client *ldapclient.ADClient, target 
 	}
 
 	clientSite := ""
+	matchedIP := ""
 	if target.joined {
 		subnetDetect := func() {
 			if ip, ipErr := netutil.GetLocalIPv4(); ipErr == nil {
 				if site, detectErr := client.DetectClientSiteBySubnet(ip); detectErr == nil {
 					clientSite = site
+					matchedIP = ip.String()
 				}
 			}
 		}
@@ -214,6 +216,7 @@ func (d *Domain) refreshDomainInfoForDomain(client *ldapclient.ADClient, target 
 			_, site, cldapErr := client.GetClientSiteWithFallback(localAddr)
 			if cldapErr == nil {
 				clientSite = site
+				matchedIP = localAddr
 			}
 			if clientSite == "" {
 				subnetDetect()
@@ -224,7 +227,7 @@ func (d *Domain) refreshDomainInfoForDomain(client *ldapclient.ADClient, target 
 	}
 
 	if target.joined && clientSite != "" {
-		ldapclient.SetDomainSitePreference(target.domain, clientSite)
+		ldapclient.SetDomainSitePreferenceWithMatchedIP(target.domain, clientSite, matchedIP)
 		_ = client.OptimizeDNSServersForSite(clientSite)
 	}
 
