@@ -1,0 +1,52 @@
+package handlers
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestCallsPerHour(t *testing.T) {
+	tests := []struct {
+		name      string
+		count     uint64
+		windowSec float64
+		want      int64
+	}{
+		{name: "zero count", count: 0, windowSec: 10, want: 0},
+		{name: "zero window", count: 10, windowSec: 0, want: 0},
+		{name: "one per second", count: 60, windowSec: 60, want: 3600},
+		{name: "half per second", count: 1, windowSec: 2, want: 1800},
+		{name: "rounded", count: 1, windowSec: 7, want: 514},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := callsPerHour(tt.count, tt.windowSec)
+			if got != tt.want {
+				t.Fatalf("callsPerHour(%d, %f) = %d, want %d", tt.count, tt.windowSec, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCallStatsHeaderAndDataLineFormat(t *testing.T) {
+	header := callStatsHeaderLine("all")
+	if !strings.Contains(header, "calls_hr") {
+		t.Fatalf("header missing calls_hr: %q", header)
+	}
+	if strings.Contains(header, "calls_sec") {
+		t.Fatalf("header should not contain calls_sec: %q", header)
+	}
+
+	line := callStatsDataLine("all", 31, "WINBINDD_PING_DC", 42, 3600, "1.0 ms", "0.2 ms", "0.3 ms", "0.5 ms")
+	if strings.Contains(line, "calls_sec") {
+		t.Fatalf("data line should not contain calls_sec: %q", line)
+	}
+
+	// Ensure calls_hr is rendered as integer (no decimal point in that column token).
+	integerColumn := regexp.MustCompile(`\s3600\s`)
+	if !integerColumn.MatchString(line) {
+		t.Fatalf("expected integer calls_hr column in line: %q", line)
+	}
+}
