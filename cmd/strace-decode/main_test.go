@@ -372,6 +372,12 @@ func TestCommandNameXIDsToSIDs(t *testing.T) {
 	}
 }
 
+func TestCommandNameLookupRIDs(t *testing.T) {
+	if got := commandName(23); got != "WINBINDD_LOOKUPRIDS" {
+		t.Fatalf("commandName(23) = %q, want %q", got, "WINBINDD_LOOKUPRIDS")
+	}
+}
+
 func TestExtractResponseAttributesPingDC(t *testing.T) {
 	resp := make([]byte, 4008+29)
 	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
@@ -409,10 +415,10 @@ func TestParseCheckMachAccExtra(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("entry count = %d, want %d", len(entries), 2)
 	}
-	if entries[0].RID != 1 || entries[0].Name != "user01" {
+	if entries[0].RID != 1 || entries[0].SAMAccountName != "user01" {
 		t.Fatalf("first entry = %+v, want rid=1 name=user01", entries[0])
 	}
-	if entries[1].RID != 2 || entries[1].Name != "machine$" {
+	if entries[1].RID != 2 || entries[1].SAMAccountName != "machine$" {
 		t.Fatalf("second entry = %+v, want rid=2 name=machine$", entries[1])
 	}
 }
@@ -431,8 +437,36 @@ func TestExtractResponseAttributesCheckMachAcc(t *testing.T) {
 	if got := attrs["machine_account_entries"]; got != "1" {
 		t.Fatalf("machine_account_entries = %q, want %q", got, "1")
 	}
-	if got := attrs["machine_account_sample"]; got != "[\"rid=1 name=\\\"user01\\\"\"]" {
+	if got := attrs["machine_account_sample"]; got != "[\"rid=1 samaccountname=\\\"user01\\\"\"]" {
 		t.Fatalf("machine_account_sample = %q, unexpected", got)
+	}
+}
+
+func TestExtractRIDFromSID(t *testing.T) {
+	rid, ok := extractRIDFromSID("S-1-5-21-5-7-6-7507")
+	if !ok {
+		t.Fatal("extractRIDFromSID returned ok=false")
+	}
+	if rid != 7507 {
+		t.Fatalf("extractRIDFromSID rid = %d, want %d", rid, 7507)
+	}
+}
+
+func TestExtractRequestAttributesCheckMachAccRIDFromData(t *testing.T) {
+	reqLen := 2136
+	buf := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	copy(buf[280:], []byte("wbinfo\x00"))
+	copy(buf[320:], []byte("S-1-5-21-5-7-6\x00"))
+	binary.LittleEndian.PutUint32(buf[800:804], 7507)
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["target_rid"]; got != "7507" {
+		t.Fatalf("target_rid = %q, want %q", got, "7507")
+	}
+	if got := attrs["request_domain_sid"]; got != "\"S-1-5-21-5-7-6\"" {
+		t.Fatalf("request_domain_sid = %q, unexpected", got)
 	}
 }
 
