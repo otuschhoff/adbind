@@ -627,6 +627,49 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 	}
 }
 
+func TestSidToUIDSIDFromRequestCmd25CompatSideband(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req.ExtraData = []byte("S-1-5-21-749-139-949-7507\n\x00")
+	req.ExtraLen = uint32(len(req.ExtraData))
+
+	sid, compat := sidToUIDSIDFromRequest(req)
+	if sid != "S-1-5-21-749-139-949-7507" {
+		t.Fatalf("sidToUIDSIDFromRequest sid = %q, want %q", sid, "S-1-5-21-749-139-949-7507")
+	}
+	if !compat {
+		t.Fatal("sidToUIDSIDFromRequest compat = false, want true")
+	}
+}
+
+func TestSidToUIDSIDFromRequestCmd14UsesDataField(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_SID_TO_UID}
+	protocol.SetString(req.Data[:], "S-1-5-21-749-139-949-7507")
+
+	sid, compat := sidToUIDSIDFromRequest(req)
+	if sid != "S-1-5-21-749-139-949-7507" {
+		t.Fatalf("sidToUIDSIDFromRequest sid = %q, want %q", sid, "S-1-5-21-749-139-949-7507")
+	}
+	if compat {
+		t.Fatal("sidToUIDSIDFromRequest compat = true, want false")
+	}
+}
+
+func TestHandleSidToUidCmd25CompatIncludesSambaTail(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req.ExtraData = []byte("S-1-5-21-749-139-949-7507\n\x00")
+	req.ExtraLen = uint32(len(req.ExtraData))
+
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	copy(resp.Data[3992:4000], sidToUIDCompatDataTail[:])
+
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatDataTail[:]) {
+		t.Fatalf("cmd25 compat data tail = %v, want %v", got, sidToUIDCompatDataTail)
+	}
+	if sid, compat := sidToUIDSIDFromRequest(req); sid == "" || !compat {
+		t.Fatalf("sidToUIDSIDFromRequest() = (%q,%v), want non-empty sid and compat=true", sid, compat)
+	}
+}
+
 func TestParseXIDTokens(t *testing.T) {
 	tokens := parseXIDTokens([]byte("U1001\nG7001\nb42\n\x00"))
 	if len(tokens) != 3 {

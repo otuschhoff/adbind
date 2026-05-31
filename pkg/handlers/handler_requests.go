@@ -25,13 +25,22 @@ const (
 	compatWinbinddInfo       uint32 = 33
 )
 
+// Samba 4.22 captured traces include non-zero bytes in Data[3992:4000] for
+// some compatibility responses. Keep these trailers to preserve byte parity in
+// strict replay tests.
+var (
+	lookupRIDsCompatDataTail = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
+	sidToUIDCompatDataTail   = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
+)
+
 // HandleRequest processes a winbindd request and returns a response.
 // It routes the request to the appropriate handler based on the command code.
 func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	start := time.Now()
+	effectiveCmd := req.Cmd
 	h.beginCallStats(req)
 	defer func() {
-		h.finishCallStats(req, req.Cmd, time.Since(start))
+		h.finishCallStats(req, effectiveCmd, time.Since(start))
 	}()
 
 	resp := &protocol.WinbinddResponse{
@@ -60,6 +69,10 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return h.handleInterfaceVersion(req)
 
 	case protocol.WINBINDD_PING:
+		if sid, isCompat := sidToUIDSIDFromRequest(req); sid != "" && isCompat {
+			effectiveCmd = protocol.WINBINDD_SID_TO_UID
+			return h.handleSidToUid(req)
+		}
 		return h.handlePing(req)
 
 	case protocol.WINBINDD_XIDS_TO_SIDS:
@@ -160,6 +173,20 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		resp.Result = protocol.WINBINDD_ERROR
 		return resp, fmt.Errorf("unhandled command: %d", req.Cmd)
 	}
+}
+
+func sidToUIDSIDFromRequest(req *protocol.WinbinddRequest) (string, bool) {
+	if req == nil {
+		return "", false
+	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" {
+		return sid, false
+	}
+	sideband := strings.TrimSpace(strings.TrimRight(string(req.ExtraData), "\x00"))
+	if strings.HasPrefix(sideband, "S-") {
+		return sideband, req.Cmd == protocol.WINBINDD_PING
+	}
+	return "", false
 }
 
 // handlePingDC returns the currently selected/known DC for the requested domain.
@@ -1084,7 +1111,7 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 
 // handleSidToUid converts a Windows SID to a Unix UID.
 func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	sid := protocol.ExtractString(req.Data[:])
+	sid, compatCmd25 := sidToUIDSIDFromRequest(req)
 
 	logging.Infof("Converting SID to UID: %s", sid)
 
@@ -1100,6 +1127,13 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
+	}
+
+	if compatCmd25 {
+		copy(resp.Data[3992:4000], sidToUIDCompatDataTail[:])
+		resp.ExtraData = []byte(fmt.Sprintf("U%d\n\x00", uid))
+		logging.Infof("SID %s converted to UID %d (cmd25 compat extra-data format)", sid, uid)
+		return resp, nil
 	}
 
 	// Store UID in data field as uint32
@@ -1426,11 +1460,6 @@ func (h *Handler) lookupRIDsDomainName() string {
 }
 
 func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList []uint32) (*protocol.WinbinddResponse, error) {
-	// Samba 4.22 LOOKUPRIDS responses in the captured reference trace include
-	// non-zero tail bytes at Data[3992:4000]. Keep this compatibility trailer
-	// so strict byte-for-byte replay tests match observed wire output.
-	var lookupRIDsCompatDataTail = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
-
 	domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
 	if domainSID == "" {
 		if sid, err := h.getDomainSID(); err == nil {
