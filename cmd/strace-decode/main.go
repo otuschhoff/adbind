@@ -125,6 +125,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	if err != nil {
 		return err
 	}
+	currentWbinfoInvocation = append([]string(nil), args...)
 
 	if len(args) > 0 {
 		fmt.Printf("wbinfo invocation: %s\n", strings.Join(args, " "))
@@ -289,6 +290,7 @@ const (
 )
 
 var dumpPacketHex bool
+var currentWbinfoInvocation []string
 
 func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	refArgs, refPackets, err := parseStrace(refPath)
@@ -1121,6 +1123,14 @@ func extractRequestAttributes(data []byte) map[string]string {
 			uid = req.UID
 		}
 		attrs["target_id"] = fmt.Sprintf("%d", uid)
+	case protocol.WINBINDD_CHECK_MACHACC:
+		domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+		if domainSID != "" {
+			attrs["request_domain_sid"] = formatString(domainSID)
+		}
+		if rid, ok := extractCheckMachAccRID(req, sideband); ok {
+			attrs["target_rid"] = fmt.Sprintf("%d", rid)
+		}
 	case compatWinbinddXIDsToSIDs:
 		xids := parseXIDList(sideband)
 		if len(xids) > 0 {
@@ -2041,6 +2051,10 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 			}
 			printSubField(nameOffset, "User[...] name", "string", len(name)+1, formatString(name))
 		}
+	} else if req.Cmd == protocol.WINBINDD_CHECK_MACHACC {
+		if domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:])); domainSID != "" {
+			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
+		}
 	} else if lookup := extractLookupNameFromUserField(req); lookup != "" {
 		printSubField(24+protocol.FSTRING_LEN+40, "User[40:]", "string", len(lookup)+1, formatString(lookup))
 	}
@@ -2117,6 +2131,18 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 		sid := protocol.ExtractString(req.Data[:])
 		if sid != "" {
 			fmt.Printf("  derived: lookup_sid=%s\n", formatString(sid))
+		}
+	case protocol.WINBINDD_CHECK_MACHACC:
+		domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+		if domainSID != "" {
+			fmt.Printf("  derived: request_domain_sid=%s\n", formatString(domainSID))
+		}
+		var sideband []byte
+		if int(req.Length) > 0 && len(raw) > int(req.Length) {
+			sideband = raw[int(req.Length):]
+		}
+		if rid, ok := extractCheckMachAccRID(req, sideband); ok {
+			fmt.Printf("  derived: target_rid=%d\n", rid)
 		}
 	case compatWinbinddXIDsToSIDs:
 		if int(req.Length) <= 0 || len(raw) <= int(req.Length) {
@@ -2517,18 +2543,18 @@ type trustDomEntry struct {
 	Status    string
 }
 
-type checkMachAccEntry struct {
-	RID  uint32
-	Name string
-	Raw  string
+	type checkMachAccEntry struct {
+	RID            uint32
+	SAMAccountName string
+	Raw            string
 }
 
 func (e checkMachAccEntry) summary() string {
-	if e.Name != "" {
+	if e.SAMAccountName != "" {
 		if e.RID != 0 {
-			return fmt.Sprintf("rid=%d name=%s", e.RID, formatString(e.Name))
+			return fmt.Sprintf("rid=%d samaccountname=%s", e.RID, formatString(e.SAMAccountName))
 		}
-		return fmt.Sprintf("name=%s", formatString(e.Name))
+		return fmt.Sprintf("samaccountname=%s", formatString(e.SAMAccountName))
 	}
 	if e.RID != 0 {
 		return fmt.Sprintf("rid=%d", e.RID)
@@ -2555,14 +2581,75 @@ func parseCheckMachAccExtra(extra []byte) []checkMachAccEntry {
 		if rid, err := strconv.ParseUint(parts[0], 10, 32); err == nil {
 			entry.RID = uint32(rid)
 			if len(parts) > 1 {
-				entry.Name = strings.Join(parts[1:], " ")
+				entry.SAMAccountName = strings.Join(parts[1:], " ")
 			}
 		} else {
-			entry.Name = line
+			entry.SAMAccountName = line
 		}
 		entries = append(entries, entry)
 	}
 	return entries
+}
+
+func extractCheckMachAccRID(req *protocol.WinbinddRequest, sideband []byte) (uint32, bool) {
+	if req == nil {
+		return 0, false
+	}
+	if rid := binary.LittleEndian.Uint32(req.Data[:4]); rid > 0 {
+		return rid, true
+	}
+	if len(sideband) > 0 {
+		lines := parseStringList(sideband)
+		if len(lines) > 0 {
+			first := strings.Fields(strings.TrimSpace(lines[0]))
+			if len(first) > 0 {
+				if rid, err := strconv.ParseUint(first[0], 10, 32); err == nil {
+					return uint32(rid), true
+				}
+			}
+		}
+	}
+	if rid, ok := extractRIDFromWbinfoArgs(currentWbinfoInvocation); ok {
+		return rid, true
+	}
+	return 0, false
+}
+
+func extractRIDFromSID(sid string) (uint32, bool) {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return 0, false
+	}
+	lastDash := strings.LastIndex(sid, "-")
+	if lastDash <= 0 || lastDash == len(sid)-1 {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(sid[lastDash+1:], 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(v), true
+}
+
+func extractRIDFromWbinfoArgs(args []string) (uint32, bool) {
+	if len(args) == 0 {
+		return 0, false
+	}
+	for i := 0; i < len(args); i++ {
+		arg := strings.TrimSpace(args[i])
+		if arg != "-R" && arg != "--lookup-rids" && arg != "--rid-to-name" {
+			continue
+		}
+		if i+1 >= len(args) {
+			return 0, false
+		}
+		v, err := strconv.ParseUint(strings.TrimSpace(args[i+1]), 10, 32)
+		if err != nil {
+			return 0, false
+		}
+		return uint32(v), true
+	}
+	return 0, false
 }
 
 func parseTrustDomEntries(data []byte) []trustDomEntry {
@@ -3189,7 +3276,7 @@ func commandName(cmd uint32) string {
 	case protocol.WINBINDD_ALLOCATE_UID:
 		return "WINBINDD_ALLOCATE_UID"
 	case protocol.WINBINDD_CHECK_MACHACC:
-		return "WINBINDD_CHECK_MACHACC"
+		return "WINBINDD_LOOKUPRIDS"
 	case protocol.WINBINDD_PING:
 		return "WINBINDD_PING"
 	case protocol.WINBINDD_INFO:
