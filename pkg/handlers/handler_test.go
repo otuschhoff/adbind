@@ -243,6 +243,72 @@ func TestHandleRequestInfo(t *testing.T) {
 	}
 }
 
+func TestHandleRequestPingDCCompat31(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+
+	domainObj, err := domain.New(domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+	domainObj.UpsertDomainDCs("testdomain.local", []domain.CachedDC{{Name: "dc1.testdomain.local", IP: "10.0.0.1"}})
+	handler.SetDomainObject(domainObj)
+
+	req := &protocol.WinbinddRequest{Cmd: 31}
+	copy(req.Domain[:], "TESTDOMAIN")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd=31) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd=31) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd=31 response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := protocol.ExtractString(resp.ExtraData); got != "dc1.testdomain.local" {
+		t.Fatalf("cmd=31 extra_data dc = %q, want %q", got, "dc1.testdomain.local")
+	}
+}
+
+func TestHandleRequestPingCompat32(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+
+	req := &protocol.WinbinddRequest{Cmd: 32}
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd=32) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd=32) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd=32 response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != uint32(testProtocolVersion) {
+		t.Fatalf("cmd=32 version = %d, want %d", got, testProtocolVersion)
+	}
+}
+
+func TestHandleRequestInfoCompat33(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+
+	req := &protocol.WinbinddRequest{Cmd: 33}
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd=33) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd=33) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd=33 response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.Data[0] != byte('\\') {
+		t.Fatalf("cmd=33 separator = %q, want %q", resp.Data[0], byte('\\'))
+	}
+}
+
 // TestHandleRequestUnhandledCommand tests handling of unhandled commands
 func TestHandleRequestUnhandledCommand(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
@@ -475,12 +541,12 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 	handler.SetDomainObject(domainObj)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRENT}
-	resp, err := handler.HandleRequest(req)
+	resp, err := handler.handleGetGrEnt(req)
 	if err != nil {
-		t.Fatalf("HandleRequest(GETGRENT) returned error: %v", err)
+		t.Fatalf("handleGetGrEnt() returned error: %v", err)
 	}
 	if resp == nil || resp.Result != protocol.WINBINDD_OK {
-		t.Fatalf("GETGRENT response result = %v", resp)
+		t.Fatalf("handleGetGrEnt response result = %v", resp)
 	}
 	count := binary.LittleEndian.Uint32(resp.Data[0:4])
 	if count != 1 {
