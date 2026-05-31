@@ -108,6 +108,8 @@ type Domain struct {
 	domainInfoScanOnce sync.Once
 	domainInfoCacheMu  sync.RWMutex
 	domainInfoCache    map[string]*DomainInfo
+	listGroupsWarmMu   sync.Mutex
+	listGroupsWarmed   bool
 
 	idx *index
 }

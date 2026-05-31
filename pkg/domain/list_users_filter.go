@@ -65,6 +65,11 @@ func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
 		return false
 	}
 
+	groupTypeRaw := strings.TrimSpace(firstNonEmpty(attrs["grouptype"]))
+	if !isSecurityEnabledGroupType(groupTypeRaw) {
+		return false
+	}
+
 	return true
 }
 
