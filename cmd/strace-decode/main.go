@@ -197,7 +197,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 			}
 
 			if req, err := protocol.ParseRequest(data); err == nil {
-				if merged, sidebandUntil := appendXIDsToSIDsSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+				if merged, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
 					data = merged
 					consumedUntil = sidebandUntil
 				}
@@ -630,7 +630,7 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 				continue
 			}
 			if req, err := protocol.ParseRequest(data); err == nil {
-				if merged, sidebandUntil := appendXIDsToSIDsSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+				if merged, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
 					data = merged
 					consumedUntil = sidebandUntil
 				}
@@ -1128,7 +1128,7 @@ func extractRequestAttributes(data []byte) map[string]string {
 		if domainSID != "" {
 			attrs["request_domain_sid"] = formatString(domainSID)
 		}
-		if rid, ok := extractCheckMachAccRID(req); ok {
+		if rid, ok := extractCheckMachAccRID(req, data); ok {
 			attrs["target_rid"] = fmt.Sprintf("%d", rid)
 		}
 	case compatWinbinddXIDsToSIDs:
@@ -1548,7 +1548,7 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 				continue
 			}
 			if req, err := protocol.ParseRequest(data); err == nil {
-				if merged, sidebandUntil := appendXIDsToSIDsSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+				if merged, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
 					data = merged
 					consumedUntil = sidebandUntil
 				}
@@ -1680,7 +1680,7 @@ func collectCommonUIDGID(packets []stracePacket) *uidGidInfo {
 		if err != nil {
 			continue
 		}
-		if merged, sidebandUntil := appendXIDsToSIDsSideband(packets, i, data, req); sidebandUntil > consumedUntil {
+		if merged, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
 			data = merged
 			consumedUntil = sidebandUntil
 			i = consumedUntil
@@ -2137,7 +2137,7 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 		if domainSID != "" {
 			fmt.Printf("  derived: request_domain_sid=%s\n", formatString(domainSID))
 		}
-		if rid, ok := extractCheckMachAccRID(req); ok {
+		if rid, ok := extractCheckMachAccRID(req, raw); ok {
 			fmt.Printf("  derived: target_rid=%d\n", rid)
 		}
 	case compatWinbinddXIDsToSIDs:
@@ -2273,8 +2273,11 @@ func parseXIDToken(token string) (byte, uint32, bool) {
 	return kind, uint32(v), true
 }
 
-func appendXIDsToSIDsSideband(packets []stracePacket, start int, data []byte, req *protocol.WinbinddRequest) ([]byte, int) {
-	if req == nil || req.Cmd != compatWinbinddXIDsToSIDs {
+func appendRequestSideband(packets []stracePacket, start int, data []byte, req *protocol.WinbinddRequest) ([]byte, int) {
+	if req == nil {
+		return data, start
+	}
+	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC {
 		return data, start
 	}
 	if start+1 >= len(packets) || packets[start+1].op != "write" {
@@ -2288,7 +2291,15 @@ func appendXIDsToSIDsSideband(packets []stracePacket, start int, data []byte, re
 	if _, ok := packetDeclaredLength(next); ok {
 		return data, start
 	}
-	if len(parseXIDList(next)) == 0 {
+
+	validSideband := false
+	switch req.Cmd {
+	case compatWinbinddXIDsToSIDs:
+		validSideband = len(parseXIDList(next)) > 0
+	case protocol.WINBINDD_CHECK_MACHACC:
+		validSideband = len(parseRIDList(next)) > 0
+	}
+	if !validSideband {
 		return data, start
 	}
 
@@ -2296,6 +2307,31 @@ func appendXIDsToSIDsSideband(packets []stracePacket, start int, data []byte, re
 	copy(merged, data)
 	merged = append(merged, next...)
 	return merged, start + 1
+}
+
+func parseRIDList(data []byte) []uint32 {
+	trimmed := bytes.TrimRight(data, "\x00")
+	if len(trimmed) == 0 {
+		return nil
+	}
+
+	parts := splitNonEmpty(string(trimmed), "\n")
+	out := make([]uint32, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		v, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			continue
+		}
+		out = append(out, uint32(v))
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func extractRequestTargetName(req *protocol.WinbinddRequest) string {
@@ -2587,9 +2623,15 @@ func parseCheckMachAccExtra(extra []byte) []checkMachAccEntry {
 	return entries
 }
 
-func extractCheckMachAccRID(req *protocol.WinbinddRequest) (uint32, bool) {
+func extractCheckMachAccRID(req *protocol.WinbinddRequest, raw []byte) (uint32, bool) {
 	if req == nil {
 		return 0, false
+	}
+	if int(req.Length) > 0 && len(raw) > int(req.Length) {
+		rids := parseRIDList(raw[int(req.Length):])
+		if len(rids) > 0 {
+			return rids[0], true
+		}
 	}
 	if rid := binary.LittleEndian.Uint32(req.Data[:4]); rid > 0 {
 		return rid, true

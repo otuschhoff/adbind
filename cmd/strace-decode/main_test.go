@@ -470,6 +470,21 @@ func TestExtractRequestAttributesCheckMachAccRIDFromData(t *testing.T) {
 	}
 }
 
+func TestExtractRequestAttributesCheckMachAccRIDFromSideband(t *testing.T) {
+	reqLen := 2136
+	buf := make([]byte, reqLen+6)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	copy(buf[280:], []byte("wbinfo\x00"))
+	copy(buf[320:], []byte("S-1-5-21-5-7-6\x00"))
+	copy(buf[reqLen:], []byte("7507\n\x00"))
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["target_rid"]; got != "7507" {
+		t.Fatalf("target_rid = %q, want %q", got, "7507")
+	}
+}
+
 func TestExtractRIDFromWbinfoArgsSIDValue(t *testing.T) {
 	rid, ok := extractRIDFromWbinfoArgs([]string{"wbinfo", "-R", "S-1-5-21-5-7-6-7507"})
 	if !ok {
@@ -530,6 +545,33 @@ func TestExtractRequestAttributesXIDsToSIDsWithSideband(t *testing.T) {
 	}
 	if got := attrs["target_gid"]; got != "7001" {
 		t.Fatalf("target_gid = %q, want %q", got, "7001")
+	}
+}
+
+func TestAppendRequestSidebandCheckMachAcc(t *testing.T) {
+	reqLen := 2136
+	base := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_CHECK_MACHACC)
+
+	packets := []stracePacket{
+		{op: "write", data: base, line: 1},
+		{op: "write", data: []byte("7507\n\x00"), line: 2},
+	}
+	req, err := protocol.ParseRequest(base)
+	if err != nil {
+		t.Fatalf("ParseRequest failed: %v", err)
+	}
+
+	merged, consumedUntil := appendRequestSideband(packets, 0, base, req)
+	if consumedUntil != 1 {
+		t.Fatalf("consumedUntil = %d, want 1", consumedUntil)
+	}
+	if len(merged) != reqLen+6 {
+		t.Fatalf("merged length = %d, want %d", len(merged), reqLen+6)
+	}
+	if !bytes.Equal(merged[reqLen:], []byte("7507\n\x00")) {
+		t.Fatalf("merged sideband = %q, want %q", merged[reqLen:], []byte("7507\n\x00"))
 	}
 }
 
