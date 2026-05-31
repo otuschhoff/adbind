@@ -46,6 +46,28 @@ func isEligibleListUserRecord(rec ldapcache.ObjectRecord) bool {
 	return true
 }
 
+func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
+	attrs := rec.Attributes
+	if len(attrs) == 0 {
+		return false
+	}
+
+	if !containsFold(attrs["objectclass"], "group") {
+		return false
+	}
+
+	if strings.TrimSpace(firstNonEmpty(attrs["samaccountname"])) == "" {
+		return false
+	}
+
+	gid, ok := parseLDAPInt64(firstNonEmpty(attrs["gidnumber"]))
+	if !ok || gid < 0 {
+		return false
+	}
+
+	return true
+}
+
 func parseLDAPInt64(raw string) (int64, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

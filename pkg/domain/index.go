@@ -11,35 +11,37 @@ import (
 )
 
 const (
-	idxUserSAMPrefix     = "domain:idx:user:sam:v1:"
-	idxListUserSAMPrefix = "domain:idx:listusers:sam:v1:"
-	idxGroupSAMPrefix    = "domain:idx:group:sam:v1:"
-	idxGroupSAMGIDPrefix = "domain:idx:group:samgid:v1:"
-	idxUserUIDPrefix     = "domain:idx:user:uid:v1:"
-	idxGroupGIDPrefix    = "domain:idx:group:gid:v1:"
-	idxGroupGIDHotPrefix = "domain:idx:group:gid:hot:v1:"
-	idxDNSAMPrefix       = "domain:idx:dn:sam:v1:"
-	idxDNUIDPrefix       = "domain:idx:dn:uid:v1:"
-	idxDNGIDPrefix       = "domain:idx:dn:gid:v1:"
-	idxUserGroupsPrefix  = "domain:idx:user:groups:v1:"
+	idxUserSAMPrefix      = "domain:idx:user:sam:v1:"
+	idxListUserSAMPrefix  = "domain:idx:listusers:sam:v1:"
+	idxListGroupSAMPrefix = "domain:idx:listgroups:sam:v1:"
+	idxGroupSAMPrefix     = "domain:idx:group:sam:v1:"
+	idxGroupSAMGIDPrefix  = "domain:idx:group:samgid:v1:"
+	idxUserUIDPrefix      = "domain:idx:user:uid:v1:"
+	idxGroupGIDPrefix     = "domain:idx:group:gid:v1:"
+	idxGroupGIDHotPrefix  = "domain:idx:group:gid:hot:v1:"
+	idxDNSAMPrefix        = "domain:idx:dn:sam:v1:"
+	idxDNUIDPrefix        = "domain:idx:dn:uid:v1:"
+	idxDNGIDPrefix        = "domain:idx:dn:gid:v1:"
+	idxUserGroupsPrefix   = "domain:idx:user:groups:v1:"
 )
 
 type index struct {
 	dnsDomain string
 	store     *persist.Store
 
-	mu          sync.RWMutex
-	userSAM     map[string]string          // sam(lower) -> dn
-	listUserSAM map[string]struct{}        // sam(lower) -> eligible for LIST_USERS
-	groupSAM    map[string]string          // sam(lower) -> dn
-	groupSAMGID map[string]uint32          // sam(lower) -> gid
-	userUID     map[uint32]string          // uid -> dn
-	groupGID    map[uint32]string          // gid -> dn
-	groupGIDHot map[uint32]groupGIDSummary // gid -> hot summary
-	dnSAM       map[string]string          // dn(lower) -> sam(lower)
-	dnUID       map[string]uint32          // dn(lower) -> uid
-	dnGID       map[string]uint32          // dn(lower) -> gid
-	userGroups  map[string][]uint32        // sam(lower) -> gids
+	mu           sync.RWMutex
+	userSAM      map[string]string          // sam(lower) -> dn
+	listUserSAM  map[string]struct{}        // sam(lower) -> eligible for LIST_USERS
+	listGroupSAM map[string]struct{}        // sam(lower) -> eligible for LIST_GROUPS
+	groupSAM     map[string]string          // sam(lower) -> dn
+	groupSAMGID  map[string]uint32          // sam(lower) -> gid
+	userUID      map[uint32]string          // uid -> dn
+	groupGID     map[uint32]string          // gid -> dn
+	groupGIDHot  map[uint32]groupGIDSummary // gid -> hot summary
+	dnSAM        map[string]string          // dn(lower) -> sam(lower)
+	dnUID        map[string]uint32          // dn(lower) -> uid
+	dnGID        map[string]uint32          // dn(lower) -> gid
+	userGroups   map[string][]uint32        // sam(lower) -> gids
 }
 
 type groupGIDSummary struct {
@@ -70,19 +72,20 @@ type groupGIDSummaryValue struct {
 
 func newIndex(dnsDomain string, store *persist.Store) *index {
 	return &index{
-		dnsDomain:   dnsDomain,
-		store:       store,
-		userSAM:     make(map[string]string),
-		listUserSAM: make(map[string]struct{}),
-		groupSAM:    make(map[string]string),
-		groupSAMGID: make(map[string]uint32),
-		userUID:     make(map[uint32]string),
-		groupGID:    make(map[uint32]string),
-		groupGIDHot: make(map[uint32]groupGIDSummary),
-		dnSAM:       make(map[string]string),
-		dnUID:       make(map[string]uint32),
-		dnGID:       make(map[string]uint32),
-		userGroups:  make(map[string][]uint32),
+		dnsDomain:    dnsDomain,
+		store:        store,
+		userSAM:      make(map[string]string),
+		listUserSAM:  make(map[string]struct{}),
+		listGroupSAM: make(map[string]struct{}),
+		groupSAM:     make(map[string]string),
+		groupSAMGID:  make(map[string]uint32),
+		userUID:      make(map[uint32]string),
+		groupGID:     make(map[uint32]string),
+		groupGIDHot:  make(map[uint32]groupGIDSummary),
+		dnSAM:        make(map[string]string),
+		dnUID:        make(map[string]uint32),
+		dnGID:        make(map[string]uint32),
+		userGroups:   make(map[string][]uint32),
 	}
 }
 
@@ -438,6 +441,48 @@ func (i *index) ListEligibleUserSAMs() []string {
 	return sams
 }
 
+func (i *index) ListEligibleGroupSAMs() []string {
+	i.mu.RLock()
+	if len(i.listGroupSAM) > 0 {
+		sams := make([]string, 0, len(i.listGroupSAM))
+		for sam := range i.listGroupSAM {
+			if sam == "" {
+				continue
+			}
+			sams = append(sams, sam)
+		}
+		i.mu.RUnlock()
+		sort.Strings(sams)
+		return sams
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return nil
+	}
+
+	prefix := idxListGroupSAMPrefix + i.dnsDomain + ":"
+	sams := make([]string, 0)
+	_ = i.store.IterateJSONPrefix(prefix, func() any { return &indexValue{} }, func(key string, _ any) error {
+		sam := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, prefix)))
+		if sam == "" {
+			return nil
+		}
+		sams = append(sams, sam)
+		i.mu.Lock()
+		i.listGroupSAM[sam] = struct{}{}
+		i.mu.Unlock()
+		return nil
+	})
+
+	if len(sams) == 0 {
+		return nil
+	}
+
+	sort.Strings(sams)
+	return sams
+}
+
 func (i *index) setListUserSAM(sam string, dn string) {
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	dn = strings.TrimSpace(dn)
@@ -469,6 +514,39 @@ func (i *index) clearListUserSAM(sam string) {
 		return
 	}
 	_ = i.store.Delete(i.key(idxListUserSAMPrefix, sam))
+}
+
+func (i *index) setListGroupSAM(sam string, dn string) {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	dn = strings.TrimSpace(dn)
+	if sam == "" {
+		return
+	}
+
+	i.mu.Lock()
+	i.listGroupSAM[sam] = struct{}{}
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.key(idxListGroupSAMPrefix, sam), indexValue{DN: dn})
+}
+
+func (i *index) clearListGroupSAM(sam string) {
+	sam = strings.ToLower(strings.TrimSpace(sam))
+	if sam == "" {
+		return
+	}
+
+	i.mu.Lock()
+	delete(i.listGroupSAM, sam)
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.Delete(i.key(idxListGroupSAMPrefix, sam))
 }
 
 func (i *index) GetSAMByDN(dn string) string {
@@ -790,6 +868,11 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 			i.setGroupSAMGID(sam, gid)
 			i.setGroupGID(gid, rec.DN)
 			i.setGroupSummaryByGID(gid, sam, attrs["member"], rec.DN)
+		}
+		if isEligibleListGroupRecord(rec) {
+			i.setListGroupSAM(sam, rec.DN)
+		} else {
+			i.clearListGroupSAM(sam)
 		}
 	}
 }

@@ -256,6 +256,25 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 }
 
 func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
+	groups, _, _, err := d.listGroupsWithDurations()
+	return groups, err
+}
+
+func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration, time.Duration, error) {
+	cacheStart := time.Now()
+	if sams := d.idx.ListEligibleGroupSAMs(); len(sams) > 0 {
+		groups := make([]*ldapattr.GroupInfo, 0, len(sams))
+		for _, sam := range sams {
+			if sam == "" {
+				continue
+			}
+			groups = append(groups, &ldapattr.GroupInfo{Name: sam})
+		}
+		if len(groups) > 0 {
+			return groups, time.Since(cacheStart), 0, nil
+		}
+	}
+
 	if summaries := d.idx.ListGroupSummaries(); len(summaries) > 0 {
 		groups := make([]*ldapattr.GroupInfo, 0, len(summaries))
 		for _, summary := range summaries {
@@ -280,7 +299,7 @@ func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
 			}
 		}
 		if len(groups) > 0 {
-			return groups, nil
+			return groups, time.Since(cacheStart), 0, nil
 		}
 	}
 
@@ -289,36 +308,125 @@ func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
 		if !containsFold(rec.Attributes["objectclass"], "group") {
 			return nil
 		}
+		if !isEligibleListGroupRecord(rec) {
+			if sam := firstNonEmpty(rec.Attributes["samaccountname"]); sam != "" {
+				d.idx.clearListGroupSAM(sam)
+			}
+			return nil
+		}
 		group := recordToGroup(rec)
 		if group == nil || group.Name == "" {
 			return nil
 		}
 		groups = append(groups, group)
 		d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+		d.idx.setListGroupSAM(group.Name, rec.DN)
 		d.watchDN(rec.DN)
 		return nil
 	}); err != nil {
-		return nil, err
+		return nil, time.Since(cacheStart), 0, err
 	}
 	if len(groups) > 0 {
-		return groups, nil
+		sort.Slice(groups, func(i, j int) bool {
+			return groups[i].Name < groups[j].Name
+		})
+		return groups, time.Since(cacheStart), 0, nil
 	}
+
+	cacheDur := time.Since(cacheStart)
 
 	client := d.pickClient()
 	if client == nil {
-		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+		return nil, cacheDur, 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	groups, err := client.ListGroups()
+	ldapStart := time.Now()
+	groups, err := d.listEligibleGroupsFromLDAP(client)
+	ldapDur := time.Since(ldapStart)
 	if err != nil {
-		return nil, err
+		return nil, cacheDur, ldapDur, err
 	}
 	for _, group := range groups {
 		if group == nil || group.DN == "" {
 			continue
 		}
+		rec, found, loadErr := ldapcache.LoadObjectRecordByDN(group.DN)
+		if loadErr != nil || !found || !isEligibleListGroupRecord(rec) {
+			d.idx.clearListGroupSAM(group.Name)
+			continue
+		}
 		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
+		d.idx.setListGroupSAM(group.Name, group.DN)
 		d.watchDN(group.DN)
 	}
+
+	if sams := d.idx.ListEligibleGroupSAMs(); len(sams) > 0 {
+		filtered := make([]*ldapattr.GroupInfo, 0, len(sams))
+		for _, sam := range sams {
+			if sam == "" {
+				continue
+			}
+			filtered = append(filtered, &ldapattr.GroupInfo{Name: sam})
+		}
+		if len(filtered) > 0 {
+			return filtered, cacheDur, ldapDur, nil
+		}
+	}
+
+	return nil, cacheDur, ldapDur, nil
+}
+
+func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {
+	conn := client.LDAPConn()
+	if conn == nil {
+		return nil, fmt.Errorf("ldap conn is nil")
+	}
+
+	req := &ldap.SearchRequest{
+		BaseDN:       d.baseDN,
+		Scope:        ldap.ScopeWholeSubtree,
+		DerefAliases: ldap.NeverDerefAliases,
+		SizeLimit:    0,
+		TimeLimit:    20,
+		TypesOnly:    false,
+		Filter:       "(&(objectClass=group)(gidNumber=*))",
+		Attributes:   []string{"sAMAccountName", "gidNumber", "member", "objectSid", "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
+	}
+
+	sr, err := conn.Search(req)
+	if err != nil {
+		return nil, err
+	}
+	if len(sr.Entries) == 0 {
+		return nil, nil
+	}
+
+	groups := make([]*ldapattr.GroupInfo, 0, len(sr.Entries))
+	for _, entry := range sr.Entries {
+		if entry == nil {
+			continue
+		}
+		attrs := entryAttrsToLowerMap(entry)
+		rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
+		if !isEligibleListGroupRecord(rec) {
+			if sam := firstNonEmpty(attrs["samaccountname"]); sam != "" {
+				d.idx.clearListGroupSAM(sam)
+			}
+			continue
+		}
+
+		ldapcache.SaveEntry(d.dnsDomain, entry)
+		d.idx.MaybeIndexRecord(rec)
+
+		group := ldapattr.EntryToGroupInfo(entry)
+		if group == nil || strings.TrimSpace(group.Name) == "" {
+			continue
+		}
+		groups = append(groups, &ldapattr.GroupInfo{Name: strings.ToLower(strings.TrimSpace(group.Name))})
+	}
+
+	sort.Slice(groups, func(i, j int) bool {
+		return groups[i].Name < groups[j].Name
+	})
 	return groups, nil
 }
 

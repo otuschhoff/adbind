@@ -316,6 +316,41 @@ func TestListUsersReturnsOnlyEligibleADUsers(t *testing.T) {
 	}
 }
 
+func TestListGroupsReturnsOnlyEligibleADGroups(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	d.UpsertObjectRecord("CN=devs,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "group"},
+		"sAMAccountName": {"devs"},
+		"gidNumber":      {"100"},
+	})
+	d.UpsertObjectRecord("CN=nogid,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "group"},
+		"sAMAccountName": {"nogid"},
+	})
+
+	groups, err := d.ListGroups()
+	if err != nil {
+		t.Fatalf("ListGroups returned error: %v", err)
+	}
+	if len(groups) != 1 {
+		t.Fatalf("ListGroups len = %d, want 1", len(groups))
+	}
+	if groups[0] == nil || groups[0].Name != "devs" {
+		t.Fatalf("ListGroups[0] = %#v, want name devs", groups[0])
+	}
+}
+
 func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
