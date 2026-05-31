@@ -18,6 +18,7 @@ import (
 
 const (
 	// Compatibility aliases observed in some Samba traces.
+	compatWinbinddGetPwSid  uint32 = 3
 	compatWinbinddLookupSid  uint32 = 21
 	compatWinbinddLookupName uint32 = 22
 	compatWinbinddSID2XID    uint32 = 25_001
@@ -53,6 +54,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	// Raw command compatibility overrides for traces/clients using Samba enum IDs.
 	switch req.Cmd {
+	case compatWinbinddGetPwSid:
+		effectiveCmd = protocol.WINBINDD_GETPWSID
+		return h.handleGetPwSid(req)
 	case compatWinbinddPingDC:
 		return h.handlePingDC(req)
 	case compatWinbinddPing:
@@ -1874,7 +1878,13 @@ func formatYesNo(value bool) string {
 // handleGetPwSid looks up user information by Windows SID.
 // This is similar to handleGetPwNam but uses SID instead of name.
 func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	sid := protocol.ExtractString(req.Data[:])
+	sid := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	if sid == "" || sid == "wbinfo" {
+		sid = strings.TrimSpace(protocol.ExtractString(req.User[:]))
+	}
+	if sid == "" || sid == "wbinfo" {
+		sid = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
+	}
 
 	logging.Infof("Looking up user by SID: %s", sid)
 
@@ -1894,7 +1904,7 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	protocol.SetString(passwd.PWName[:], userInfo.Username)
-	protocol.SetString(passwd.PWPasswd[:], "x")
+	protocol.SetString(passwd.PWPasswd[:], "*")
 	protocol.SetString(passwd.PWGecos[:], userInfo.Gecos)
 	protocol.SetString(passwd.PWDir[:], userInfo.HomeDirectory)
 	protocol.SetString(passwd.PWShell[:], userInfo.Shell)
@@ -1905,25 +1915,12 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		StructVersion: 2,
 	}
 
-	// Layout: name(0-255), uid(256-259), gid(260-263), passwd(264-519), gecos(520-775), dir(776-1031), shell(1032-1287)
-	copy(resp.Data[:256], passwd.PWName[:])
-
-	// UID and GID come right after the name
-	resp.Data[256] = byte(passwd.PWUID)
-	resp.Data[257] = byte(passwd.PWUID >> 8)
-	resp.Data[258] = byte(passwd.PWUID >> 16)
-	resp.Data[259] = byte(passwd.PWUID >> 24)
-
-	resp.Data[260] = byte(passwd.PWGID)
-	resp.Data[261] = byte(passwd.PWGID >> 8)
-	resp.Data[262] = byte(passwd.PWGID >> 16)
-	resp.Data[263] = byte(passwd.PWGID >> 24)
-
-	// Then passwd and remaining fields
-	copy(resp.Data[264:520], passwd.PWPasswd[:])
-	copy(resp.Data[520:776], passwd.PWGecos[:])
-	copy(resp.Data[776:1032], passwd.PWDir[:])
-	copy(resp.Data[1032:1288], passwd.PWShell[:])
+	// Serialize Winpasswd struct in canonical wire layout.
+	buf := new(bytes.Buffer)
+	if err := binary.Write(buf, binary.LittleEndian, passwd); err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+	}
+	copy(resp.Data[:], buf.Bytes())
 
 	logging.Infof("User found by SID: %s (UID: %d, GID: %d)", userInfo.Username, userInfo.UID, userInfo.GID)
 
