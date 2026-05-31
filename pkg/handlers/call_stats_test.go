@@ -41,7 +41,7 @@ func TestCallStatsHeaderAndDataLineFormat(t *testing.T) {
 		t.Fatalf("header should not contain calls_sec: %q", header)
 	}
 
-	line := callStatsDataLine("all", 31, "WINBINDD_PING_DC", 42, 3600, "1.0 ms", "0.2 ms", "0.3 ms", "0.5 ms")
+	line := callStatsDataLine("all", 31, "WINBINDD_PING_DC", 42, 3600, "1.0 ms", " .2 ms", " .3 ms", " .5 ms")
 	if strings.Contains(line, "calls_sec") {
 		t.Fatalf("data line should not contain calls_sec: %q", line)
 	}
@@ -69,8 +69,8 @@ func TestFormatAvgDurationMs_ZeroUsesEmptyString(t *testing.T) {
 
 func TestFormatAvgDurationMs_AtThresholdFormatsMilliseconds(t *testing.T) {
 	got := formatAvgDurationMs(50_000, 1)
-	if got != "0.1 ms" {
-		t.Fatalf("formatAvgDurationMs(50000,1) = %q, want %q", got, "0.1 ms")
+	if got != " .1 ms" {
+		t.Fatalf("formatAvgDurationMs(50000,1) = %q, want %q", got, " .1 ms")
 	}
 }
 

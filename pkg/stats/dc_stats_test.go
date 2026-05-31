@@ -37,7 +37,7 @@ func TestFormatDCAvgDurationMs_ZeroUsesEmptyString(t *testing.T) {
 
 func TestFormatDCAvgDurationMs_AtThresholdFormatsMilliseconds(t *testing.T) {
 	got := formatDCAvgDurationMs(50_000, 1)
-	if got != "0.1 ms" {
-		t.Fatalf("formatDCAvgDurationMs(50000,1) = %q, want %q", got, "0.1 ms")
+	if got != " .1 ms" {
+		t.Fatalf("formatDCAvgDurationMs(50000,1) = %q, want %q", got, " .1 ms")
 	}
 }
