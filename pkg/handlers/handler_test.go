@@ -733,6 +733,67 @@ func TestHandleSidToUidCmd25CompatIncludesSambaTail(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCmd25CompatSID2XIDUserResponse(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req.ExtraData = []byte(user.SID + "\n\x00")
+	req.ExtraLen = uint32(len(req.ExtraData))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd25 SID2XID user) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd25 SID2XID user result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := string(resp.ExtraData); got != "U1001\n\x00" {
+		t.Fatalf("cmd25 SID2XID user extra_data = %q, want %q", got, "U1001\\n\\x00")
+	}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatDataTail[:]) {
+		t.Fatalf("cmd25 SID2XID user data tail = %v, want %v", got, sidToUIDCompatDataTail)
+	}
+}
+
+func TestHandleRequestCmd25CompatSID2XIDGroupResponse(t *testing.T) {
+	group := &ldap.GroupInfo{
+		Name:    "devops",
+		SID:     "S-1-5-21-749-139-949-8888",
+		GID:     7001,
+		DN:      "CN=devops,CN=Users,DC=testdomain,DC=local",
+		Members: []string{"user01"},
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req.ExtraData = []byte(group.SID + "\n\x00")
+	req.ExtraLen = uint32(len(req.ExtraData))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd25 SID2XID group) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd25 SID2XID group result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := string(resp.ExtraData); got != "G7001\n\x00" {
+		t.Fatalf("cmd25 SID2XID group extra_data = %q, want %q", got, "G7001\\n\\x00")
+	}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatDataTail[:]) {
+		t.Fatalf("cmd25 SID2XID group data tail = %v, want %v", got, sidToUIDCompatDataTail)
+	}
+}
+
 func TestParseXIDTokens(t *testing.T) {
 	tokens := parseXIDTokens([]byte("U1001\nG7001\nb42\n\x00"))
 	if len(tokens) != 3 {
