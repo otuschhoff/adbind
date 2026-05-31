@@ -1218,6 +1218,22 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 			attrs["list_count"] = fmt.Sprintf("%d", len(list))
 			attrs["list_sample"] = formatListSample(list, 5)
 		}
+	case protocol.WINBINDD_CHECK_MACHACC:
+		if len(payload) >= protocol.FSTRING_LEN {
+			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
+			if domain != "" {
+				attrs["domain"] = formatString(domain)
+			}
+		}
+		entries := parseCheckMachAccExtra(extra)
+		if len(entries) > 0 {
+			attrs["machine_account_entries"] = fmt.Sprintf("%d", len(entries))
+			sample := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				sample = append(sample, entry.summary())
+			}
+			attrs["machine_account_sample"] = formatListSample(sample, 5)
+		}
 	case compatWinbinddXIDsToSIDs:
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
@@ -2406,6 +2422,21 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			list := parseStringList(extra)
 			fmt.Printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
 		}
+	case protocol.WINBINDD_CHECK_MACHACC:
+		if len(payload) >= protocol.FSTRING_LEN {
+			domain := protocol.ExtractString(payload[:protocol.FSTRING_LEN])
+			if domain != "" {
+				fmt.Printf("  info: domain=%s\n", formatString(domain))
+			}
+		}
+		entries := parseCheckMachAccExtra(extra)
+		if len(entries) > 0 {
+			sample := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				sample = append(sample, entry.summary())
+			}
+			fmt.Printf("  info: machine_account_entries=%d sample=%s\n", len(entries), formatListSample(sample, 5))
+		}
 	case compatWinbinddXIDsToSIDs:
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
@@ -2484,6 +2515,54 @@ type trustDomEntry struct {
 	Outbound  string
 	Forest    string
 	Status    string
+}
+
+type checkMachAccEntry struct {
+	RID  uint32
+	Name string
+	Raw  string
+}
+
+func (e checkMachAccEntry) summary() string {
+	if e.Name != "" {
+		if e.RID != 0 {
+			return fmt.Sprintf("rid=%d name=%s", e.RID, formatString(e.Name))
+		}
+		return fmt.Sprintf("name=%s", formatString(e.Name))
+	}
+	if e.RID != 0 {
+		return fmt.Sprintf("rid=%d", e.RID)
+	}
+	return formatString(e.Raw)
+}
+
+func parseCheckMachAccExtra(extra []byte) []checkMachAccEntry {
+	lines := parseStringList(extra)
+	if len(lines) == 0 {
+		return nil
+	}
+	entries := make([]checkMachAccEntry, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		entry := checkMachAccEntry{Raw: line}
+		parts := strings.Fields(line)
+		if len(parts) == 0 {
+			continue
+		}
+		if rid, err := strconv.ParseUint(parts[0], 10, 32); err == nil {
+			entry.RID = uint32(rid)
+			if len(parts) > 1 {
+				entry.Name = strings.Join(parts[1:], " ")
+			}
+		} else {
+			entry.Name = line
+		}
+		entries = append(entries, entry)
+	}
+	return entries
 }
 
 func parseTrustDomEntries(data []byte) []trustDomEntry {
