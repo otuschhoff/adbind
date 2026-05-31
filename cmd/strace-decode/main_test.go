@@ -403,6 +403,39 @@ func TestExtractResponseAttributesXIDsToSIDs(t *testing.T) {
 	}
 }
 
+func TestParseCheckMachAccExtra(t *testing.T) {
+	extra := []byte("1 user01\n2 machine$\n\x00")
+	entries := parseCheckMachAccExtra(extra)
+	if len(entries) != 2 {
+		t.Fatalf("entry count = %d, want %d", len(entries), 2)
+	}
+	if entries[0].RID != 1 || entries[0].Name != "user01" {
+		t.Fatalf("first entry = %+v, want rid=1 name=user01", entries[0])
+	}
+	if entries[1].RID != 2 || entries[1].Name != "machine$" {
+		t.Fatalf("second entry = %+v, want rid=2 name=machine$", entries[1])
+	}
+}
+
+func TestExtractResponseAttributesCheckMachAcc(t *testing.T) {
+	resp := make([]byte, 4008+10)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	copy(resp[8:], []byte("LABD\x00"))
+	copy(resp[4008:], []byte("1 user01\n\x00"))
+
+	attrs := extractResponseAttributes(resp, protocol.WINBINDD_CHECK_MACHACC)
+	if got := attrs["domain"]; got != "\"LABD\"" {
+		t.Fatalf("domain = %q, want %q", got, "\"LABD\"")
+	}
+	if got := attrs["machine_account_entries"]; got != "1" {
+		t.Fatalf("machine_account_entries = %q, want %q", got, "1")
+	}
+	if got := attrs["machine_account_sample"]; got != "[\"rid=1 name=\\\"user01\\\"\"]" {
+		t.Fatalf("machine_account_sample = %q, unexpected", got)
+	}
+}
+
 func TestExtractRequestAttributesXIDsToSIDsWithSideband(t *testing.T) {
 	reqLen := 2136
 	buf := make([]byte, reqLen+7)
