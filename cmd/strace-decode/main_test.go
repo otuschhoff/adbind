@@ -601,6 +601,26 @@ func TestExtractResponseAttributesLookupNameCompat(t *testing.T) {
 	}
 }
 
+func TestExtractResponseAttributesLookupSIDCompat(t *testing.T) {
+	resp := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	copy(resp[8:], []byte("LABD\x00"))
+	copy(resp[8+protocol.FSTRING_LEN:], []byte("user01\x00"))
+	binary.LittleEndian.PutUint32(resp[8+protocol.FSTRING_LEN*2:8+protocol.FSTRING_LEN*2+4], 1)
+
+	attrs := extractResponseAttributes(resp, 21)
+	if got := attrs["domain"]; got != "\"LABD\"" {
+		t.Fatalf("domain attribute = %q, want %q", got, "\"LABD\"")
+	}
+	if got := attrs["name"]; got != "\"user01\"" {
+		t.Fatalf("name attribute = %q, want %q", got, "\"user01\"")
+	}
+	if got := attrs["account_type"]; got != "1" {
+		t.Fatalf("account_type attribute = %q, want %q", got, "1")
+	}
+}
+
 func TestExtractLookupNameComponents_NullSeparatedDomainAndUser(t *testing.T) {
 	var req protocol.WinbinddRequest
 	copy(req.User[40:], []byte("LABD\x00user01\x00"))
