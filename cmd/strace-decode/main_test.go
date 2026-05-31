@@ -593,6 +593,83 @@ func TestCollectComparablePacketsPingSIDToUIDCommandName(t *testing.T) {
 	}
 }
 
+func TestExtractRequestAttributesCmd36GetDCNameCompat(t *testing.T) {
+	reqLen := 2136
+	buf := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_GETPWENT)
+	copy(buf[280:], []byte("wbinfo\x00"))
+	copy(buf[800:], []byte("eu.example.com\x00"))
+
+	prev := append([]string(nil), currentWbinfoInvocation...)
+	currentWbinfoInvocation = []string{"wbinfo", "--getdcname=eu.example.com"}
+	t.Cleanup(func() {
+		currentWbinfoInvocation = prev
+	})
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["cmd"]; got != "36 (WINBINDD_GETDCNAME)" {
+		t.Fatalf("cmd = %q, want %q", got, "36 (WINBINDD_GETDCNAME)")
+	}
+	if got := attrs["target_domain"]; got != "\"eu.example.com\"" {
+		t.Fatalf("target_domain = %q, want %q", got, "\"eu.example.com\"")
+	}
+}
+
+func TestExtractResponseAttributesCmd36GetDCNamePayloadFQDN(t *testing.T) {
+	resp := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	copy(resp[8:], []byte("LABD1-SDC19.eu.example.com\x00"))
+
+	prev := append([]string(nil), currentWbinfoInvocation...)
+	currentWbinfoInvocation = []string{"wbinfo", "--getdcname=eu.example.com"}
+	t.Cleanup(func() {
+		currentWbinfoInvocation = prev
+	})
+
+	attrs := extractResponseAttributes(resp, protocol.WINBINDD_GETPWENT)
+	if got := attrs["dc_name"]; got != "\"LABD1-SDC19.eu.example.com\"" {
+		t.Fatalf("dc_name = %q, want %q", got, "\"LABD1-SDC19.eu.example.com\"")
+	}
+}
+
+func TestCollectComparablePacketsCmd36GetDCNameCommandName(t *testing.T) {
+	reqLen := 2136
+	req := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(req[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(req[4:8], protocol.WINBINDD_GETPWENT)
+	copy(req[280:], []byte("wbinfo\x00"))
+	copy(req[800:], []byte("eu.example.com\x00"))
+
+	resp := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	copy(resp[8:], []byte("LABD1-SDC19.eu.example.com\x00"))
+
+	prev := append([]string(nil), currentWbinfoInvocation...)
+	currentWbinfoInvocation = []string{"wbinfo", "--getdcname=eu.example.com"}
+	t.Cleanup(func() {
+		currentWbinfoInvocation = prev
+	})
+
+	packets := []stracePacket{
+		{op: "write", data: req, line: 1},
+		{op: "read", data: resp, line: 2},
+	}
+
+	comparable := collectComparablePackets(packets, nil, nil, false, false)
+	if len(comparable) != 2 {
+		t.Fatalf("len(comparable) = %d, want 2", len(comparable))
+	}
+	if got := comparable[0].cmdName; got != "WINBINDD_GETDCNAME" {
+		t.Fatalf("write cmdName = %q, want %q", got, "WINBINDD_GETDCNAME")
+	}
+	if got := comparable[1].cmdName; got != "WINBINDD_GETDCNAME" {
+		t.Fatalf("read cmdName = %q, want %q", got, "WINBINDD_GETDCNAME")
+	}
+}
+
 func TestAppendRequestSidebandCheckMachAcc(t *testing.T) {
 	reqLen := 2136
 	base := make([]byte, reqLen)
