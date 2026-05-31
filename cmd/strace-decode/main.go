@@ -2701,7 +2701,7 @@ type trustDomEntry struct {
 	Status    string
 }
 
-	type checkMachAccEntry struct {
+type checkMachAccEntry struct {
 	RID            uint32
 	SAMAccountName string
 	Raw            string

@@ -35,22 +35,10 @@ Non-goals (for this refactor phase)
 - Audit current `wbinfo` command coverage and list missing parity scenarios.
 - Add integration and handler tests for uncovered commands and edge cases.
 
-3. Implement `wbinfo -P`
-- Add protocol/handler implementation for `wbinfo -P` behavior.
-- Ensure output and exit code parity with Samba expectations.
-
-4. Improve call-stats presentation and units
-- Reformat call stats output into aligned table-style columns.
-- Rename `calls_sec` to `calls_hr`.
-- Display `calls_hr` as integer only (`%d`).
 
 5. Add LDAP server pool with internal cache
 - Introduce LDAP server manager cache similar to DNS/KRB server selection.
 - Reuse cached server state for selection, health tracking, and failover decisions.
-
-6. Add `--log-ldap-stats` flag
-- Add CLI/config flag to enable periodic LDAP per-server stats logging.
-- Log average bind time, average query time, error counters/rates, and total queries per LDAP server.
 
 ---
 
