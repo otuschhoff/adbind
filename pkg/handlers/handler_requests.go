@@ -1003,6 +1003,12 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	if sid == "" {
 		sid = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
 	}
+	if sid == "" {
+		return &protocol.WinbinddResponse{
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
+		}, fmt.Errorf("empty SID for LOOKUPSID")
+	}
 
 	logging.Infof("Looking up SID: %s", sid)
 
@@ -1028,11 +1034,18 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	if domainName == "" {
 		domainName = strings.TrimSpace(h.domain)
 	}
+	resolvedName := strings.TrimSpace(name)
+	if idx := strings.Index(resolvedName, "\\"); idx > 0 {
+		if domainFromName := strings.TrimSpace(resolvedName[:idx]); domainFromName != "" {
+			domainName = domainFromName
+		}
+		resolvedName = strings.TrimSpace(resolvedName[idx+1:])
+	}
 	protocol.SetString(resp.Data[0:protocol.FSTRING_LEN], domainName)
-	protocol.SetString(resp.Data[protocol.FSTRING_LEN:protocol.FSTRING_LEN*2], strings.TrimSpace(name))
+	protocol.SetString(resp.Data[protocol.FSTRING_LEN:protocol.FSTRING_LEN*2], resolvedName)
 	binary.LittleEndian.PutUint32(resp.Data[protocol.FSTRING_LEN*2:protocol.FSTRING_LEN*2+4], uint32(accountType))
 
-	logging.Infof("SID %s resolved to %s\\%s (type %d)", sid, domainName, name, accountType)
+	logging.Infof("SID %s resolved to %s\\%s (type %d)", sid, domainName, resolvedName, accountType)
 
 	return resp, nil
 }
