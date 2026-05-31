@@ -274,6 +274,8 @@ const (
 	// Some Samba builds emit LOOKUP commands with raw IDs 21/22.
 	compatWinbinddLookupSid  uint32 = 21
 	compatWinbinddLookupName uint32 = 22
+	// In Samba's enum winbindd_cmd, raw cmd 31 is WINBINDD_PING_DC.
+	compatWinbinddPingDC uint32 = 31
 )
 
 var dumpPacketHex bool
@@ -1162,8 +1164,12 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		for key, value := range decodeWinpasswdAttributes(payload) {
 			attrs[key] = value
 		}
-	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID, protocol.WINBINDD_GETGRENT:
+	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
 		for key, value := range decodeWingroupAttributes(payload, extra) {
+			attrs[key] = value
+		}
+	case compatWinbinddPingDC:
+		for key, value := range decodePingDCAttributes(payload, extra) {
 			attrs[key] = value
 		}
 	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
@@ -2227,9 +2233,13 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 		if err := decodeWinpasswd(payload); err != nil {
 			fmt.Printf("  info: passwd decode failed: %v\n", err)
 		}
-	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID, protocol.WINBINDD_GETGRENT:
+	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
 		if err := decodeWingroup(payload, extra); err != nil {
 			fmt.Printf("  info: group decode failed: %v\n", err)
+		}
+	case compatWinbinddPingDC:
+		if err := decodePingDC(payload, extra); err != nil {
+			fmt.Printf("  info: ping_dc decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_LIST_USERS, protocol.WINBINDD_LIST_GROUPS:
 		if len(extra) > 0 {
@@ -2662,6 +2672,35 @@ func decodeWingroup(payload []byte, extra []byte) error {
 	return nil
 }
 
+func decodePingDCAttributes(payload []byte, extra []byte) map[string]string {
+	attrs := make(map[string]string)
+
+	if len(payload) >= 4 {
+		attrs["dc_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+	}
+
+	dcs := parseStringList(extra)
+	if len(dcs) > 0 {
+		attrs["dc_count"] = fmt.Sprintf("%d", len(dcs))
+		attrs["dc_sample"] = formatListSample(dcs, 5)
+		attrs["connected_dc"] = formatString(dcs[0])
+	}
+
+	return attrs
+}
+
+func decodePingDC(payload []byte, extra []byte) error {
+	dcs := parseStringList(extra)
+	if len(dcs) == 0 {
+		fmt.Printf("  dc_info: connected_dc=%s\n", formatString(""))
+		return nil
+	}
+
+	fmt.Printf("  dc_info: connected_dc=%s\n", formatString(dcs[0]))
+	fmt.Printf("  dc_list: count=%d sample=%s\n", len(dcs), formatListSample(dcs, 5))
+	return nil
+}
+
 func parseStringList(data []byte) []string {
 	trimmed := bytes.TrimRight(data, "\x00")
 	if len(trimmed) == 0 {
@@ -2859,6 +2898,8 @@ func styleDataZeros(value string) (string, bool, bool) {
 
 func commandName(cmd uint32) string {
 	switch cmd {
+	case compatWinbinddPingDC:
+		return "WINBINDD_PING_DC"
 	case protocol.WINBINDD_NULL:
 		return "WINBINDD_NULL"
 	case protocol.WINBINDD_GETPWNAM:
@@ -2919,8 +2960,6 @@ func commandName(cmd uint32) string {
 		return "WINBINDD_DSGETDCNAME"
 	case protocol.WINBINDD_NETBIOS_NAME:
 		return "WINBINDD_NETBIOS_NAME"
-	case protocol.WINBINDD_GETGRENT:
-		return "WINBINDD_GETGRENT"
 	case protocol.WINBINDD_INTERFACE_VERSION_QUERY:
 		return "WINBINDD_INTERFACE_VERSION_QUERY"
 	case protocol.WINBINDD_GETPWENT:

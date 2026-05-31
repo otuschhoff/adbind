@@ -360,6 +360,27 @@ func TestCommandNameCompatLookupName(t *testing.T) {
 	}
 }
 
+func TestCommandNamePingDC(t *testing.T) {
+	if got := commandName(31); got != "WINBINDD_PING_DC" {
+		t.Fatalf("commandName(31) = %q, want %q", got, "WINBINDD_PING_DC")
+	}
+}
+
+func TestExtractResponseAttributesPingDC(t *testing.T) {
+	resp := make([]byte, 4008+29)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	copy(resp[4008:], []byte("LABD1-SDC19.eu.example.com\x00"))
+
+	attrs := extractResponseAttributes(resp, 31)
+	if got := attrs["connected_dc"]; got != "\"LABD1-SDC19.eu.example.com\"" {
+		t.Fatalf("connected_dc = %q, want %q", got, "\"LABD1-SDC19.eu.example.com\"")
+	}
+	if got := attrs["dc_count"]; got != "1" {
+		t.Fatalf("dc_count = %q, want %q", got, "1")
+	}
+}
+
 func TestExtractResponseAttributesLookupNameCompat(t *testing.T) {
 	resp := make([]byte, 4008)
 	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
