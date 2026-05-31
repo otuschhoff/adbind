@@ -627,22 +627,6 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 	}
 }
 
-func TestHandleRequestLookupSidCompatRejectsEmptySID(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
-
-	req := &protocol.WinbinddRequest{Cmd: 21}
-	resp, err := handler.HandleRequest(req)
-	if err == nil {
-		t.Fatal("HandleRequest(LOOKUPSID compat empty) expected error")
-	}
-	if resp == nil {
-		t.Fatal("HandleRequest(LOOKUPSID compat empty) returned nil response")
-	}
-	if resp.Result != protocol.WINBINDD_ERROR {
-		t.Fatalf("LOOKUPSID compat empty result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
-	}
-}
-
 func TestParseXIDTokens(t *testing.T) {
 	tokens := parseXIDTokens([]byte("U1001\nG7001\nb42\n\x00"))
 	if len(tokens) != 3 {

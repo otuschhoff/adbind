@@ -971,12 +971,6 @@ func min(a, b int) int {
 	return b
 }
 
-const (
-	// Some Samba traces emit LOOKUP commands with raw IDs 21/22.
-	compatWinbinddLookupSid  uint32 = 21
-	compatWinbinddLookupName uint32 = 22
-)
-
 func cmdName(cmd uint32) string {
 	switch cmd {
 	case protocol.WINBINDD_NULL:
@@ -999,11 +993,11 @@ func cmdName(cmd uint32) string {
 		return "WINBINDD_GETUSERSIDS"
 	case protocol.WINBINDD_LOOKUPSID:
 		return "WINBINDD_LOOKUPSID"
-	case compatWinbinddLookupSid:
+	case 21:
 		return "WINBINDD_LOOKUPSID"
 	case protocol.WINBINDD_LOOKUPNAME:
 		return "WINBINDD_LOOKUPNAME"
-	case compatWinbinddLookupName:
+	case 22:
 		return "WINBINDD_LOOKUPNAME"
 	case protocol.WINBINDD_SID_TO_UID:
 		return "WINBINDD_SID_TO_UID"
