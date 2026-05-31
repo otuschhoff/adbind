@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,6 +61,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	case protocol.WINBINDD_PING:
 		return h.handlePing(req)
+
+	case protocol.WINBINDD_XIDS_TO_SIDS:
+		return h.handleXIDsToSIDs(req)
 
 	case protocol.WINBINDD_INFO:
 		return h.handleInfo(req)
@@ -1166,6 +1170,119 @@ func (h *Handler) handleGidToSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("GID %d converted to SID %s", gid, sid)
 
 	return resp, nil
+}
+
+// handleXIDsToSIDs converts newline-delimited XID tokens (U<uid>/G<gid>/B<id>) to SID strings.
+// Request payload is expected in ExtraData when present.
+func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	xids := parseXIDTokens(req.ExtraData)
+	if len(xids) == 0 {
+		// Some callers may pass token strings in the fixed data area.
+		xids = parseXIDTokens(req.Data[:])
+	}
+	if len(xids) == 0 {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("xids_to_sids request contained no valid XID tokens")
+	}
+
+	sids := make([]string, 0, len(xids))
+	for _, xid := range xids {
+		switch xid.kind {
+		case 'U':
+			sid, err := h.uidToSID(xid.id)
+			if err != nil {
+				logging.Infof("XIDS_TO_SIDS uid conversion failed for %d: %v", xid.id, err)
+				continue
+			}
+			sids = append(sids, sid)
+		case 'G':
+			sid, err := h.gidToSID(xid.id)
+			if err != nil {
+				logging.Infof("XIDS_TO_SIDS gid conversion failed for %d: %v", xid.id, err)
+				continue
+			}
+			sids = append(sids, sid)
+		case 'B':
+			uidSID, uidErr := h.uidToSID(xid.id)
+			gidSID, gidErr := h.gidToSID(xid.id)
+			if uidErr != nil && gidErr != nil {
+				logging.Infof("XIDS_TO_SIDS both conversion failed for %d: uidErr=%v gidErr=%v", xid.id, uidErr, gidErr)
+				continue
+			}
+			if uidErr == nil {
+				sids = append(sids, uidSID)
+			}
+			if gidErr == nil && gidSID != uidSID {
+				sids = append(sids, gidSID)
+			}
+		}
+	}
+
+	if len(sids) == 0 {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("xids_to_sids request resolved no SIDs")
+	}
+
+	return &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     []byte(strings.Join(sids, "\n")),
+	}, nil
+}
+
+type xidToken struct {
+	kind byte
+	id   uint32
+}
+
+func parseXIDTokens(payload []byte) []xidToken {
+	trimmed := strings.TrimSpace(strings.TrimRight(string(payload), "\x00"))
+	if trimmed == "" {
+		return nil
+	}
+
+	parts := strings.Split(trimmed, "\n")
+	out := make([]xidToken, 0, len(parts))
+	for _, token := range parts {
+		token = strings.TrimSpace(token)
+		if token == "" {
+			continue
+		}
+		xid, ok := parseXIDToken(token)
+		if !ok {
+			continue
+		}
+		out = append(out, xid)
+	}
+
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func parseXIDToken(token string) (xidToken, bool) {
+	if len(token) < 2 {
+		return xidToken{}, false
+	}
+	kind := token[0]
+	if kind >= 'a' && kind <= 'z' {
+		kind = kind - 'a' + 'A'
+	}
+	if kind != 'U' && kind != 'G' && kind != 'B' {
+		return xidToken{}, false
+	}
+
+	for i := 1; i < len(token); i++ {
+		if token[i] < '0' || token[i] > '9' {
+			return xidToken{}, false
+		}
+	}
+
+	v, err := strconv.ParseUint(token[1:], 10, 32)
+	if err != nil {
+		return xidToken{}, false
+	}
+
+	return xidToken{kind: kind, id: uint32(v)}, true
 }
 
 // handleAllocateUid allocates a new UID from the ID pool.

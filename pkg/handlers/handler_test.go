@@ -499,6 +499,52 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 	}
 }
 
+func TestParseXIDTokens(t *testing.T) {
+	tokens := parseXIDTokens([]byte("U1001\nG7001\nb42\n\x00"))
+	if len(tokens) != 3 {
+		t.Fatalf("parseXIDTokens length = %d, want 3", len(tokens))
+	}
+	if tokens[0].kind != 'U' || tokens[0].id != 1001 {
+		t.Fatalf("token[0] = (%c,%d), want (U,1001)", tokens[0].kind, tokens[0].id)
+	}
+	if tokens[1].kind != 'G' || tokens[1].id != 7001 {
+		t.Fatalf("token[1] = (%c,%d), want (G,7001)", tokens[1].kind, tokens[1].id)
+	}
+	if tokens[2].kind != 'B' || tokens[2].id != 42 {
+		t.Fatalf("token[2] = (%c,%d), want (B,42)", tokens[2].kind, tokens[2].id)
+	}
+}
+
+func TestParseXIDTokenRejectsInvalid(t *testing.T) {
+	if _, ok := parseXIDToken("X7001"); ok {
+		t.Fatal("parseXIDToken accepted invalid prefix")
+	}
+	if _, ok := parseXIDToken("G7O01"); ok {
+		t.Fatal("parseXIDToken accepted non-digit payload")
+	}
+	if _, ok := parseXIDToken("G"); ok {
+		t.Fatal("parseXIDToken accepted too-short token")
+	}
+}
+
+func TestHandleRequestXIDsToSIDsInvalidPayload(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_XIDS_TO_SIDS}
+	req.ExtraData = []byte("not-a-token\n")
+
+	resp, err := handler.HandleRequest(req)
+	if err == nil {
+		t.Fatal("HandleRequest(XIDS_TO_SIDS invalid) expected error")
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(XIDS_TO_SIDS invalid) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("XIDS_TO_SIDS invalid response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
 func TestHandleRequestGetGrEnt(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
