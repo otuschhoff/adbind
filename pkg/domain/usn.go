@@ -51,8 +51,8 @@ func (d *Domain) pollOnce() {
 			continue
 		}
 
-		d.refreshListUsersByUSNDelta(fqdn, prev)
-		d.refreshListGroupsByUSNDelta(fqdn, prev)
+		_ = d.refreshListUsersByUSNDelta(fqdn, prev)
+		_ = d.refreshListGroupsByUSNDelta(fqdn, prev)
 
 		d.mu.Lock()
 		d.lastUSN[fqdn] = usn
@@ -63,17 +63,17 @@ func (d *Domain) pollOnce() {
 	}
 }
 
-func (d *Domain) refreshListUsersByUSNDelta(dcFQDN string, prevUSN uint64) {
+func (d *Domain) refreshListUsersByUSNDelta(dcFQDN string, prevUSN uint64) error {
 	d.mu.RLock()
 	client := d.dcClients[dcFQDN]
 	d.mu.RUnlock()
 	if client == nil || prevUSN == 0 {
-		return
+		return nil
 	}
 
 	conn := client.LDAPConn()
 	if conn == nil {
-		return
+		return fmt.Errorf("ldap conn is nil")
 	}
 
 	minUSN := prevUSN + 1
@@ -92,10 +92,10 @@ func (d *Domain) refreshListUsersByUSNDelta(dcFQDN string, prevUSN uint64) {
 	sr, err := conn.Search(req)
 	if err != nil {
 		logging.Debugf("[DOMAIN] LIST_USERS USN delta refresh failed dc=%s minUSN=%d err=%v", dcFQDN, minUSN, err)
-		return
+		return err
 	}
 	if len(sr.Entries) == 0 {
-		return
+		return nil
 	}
 
 	updated := 0
@@ -111,19 +111,20 @@ func (d *Domain) refreshListUsersByUSNDelta(dcFQDN string, prevUSN uint64) {
 	}
 
 	logging.Debugf("[DOMAIN] LIST_USERS USN delta refresh updated=%d dc=%s minUSN=%d", updated, dcFQDN, minUSN)
+	return nil
 }
 
-func (d *Domain) refreshListGroupsByUSNDelta(dcFQDN string, prevUSN uint64) {
+func (d *Domain) refreshListGroupsByUSNDelta(dcFQDN string, prevUSN uint64) error {
 	d.mu.RLock()
 	client := d.dcClients[dcFQDN]
 	d.mu.RUnlock()
 	if client == nil || prevUSN == 0 {
-		return
+		return nil
 	}
 
 	conn := client.LDAPConn()
 	if conn == nil {
-		return
+		return fmt.Errorf("ldap conn is nil")
 	}
 
 	minUSN := prevUSN + 1
@@ -142,10 +143,10 @@ func (d *Domain) refreshListGroupsByUSNDelta(dcFQDN string, prevUSN uint64) {
 	sr, err := conn.Search(req)
 	if err != nil {
 		logging.Debugf("[DOMAIN] LIST_GROUPS USN delta refresh failed dc=%s minUSN=%d err=%v", dcFQDN, minUSN, err)
-		return
+		return err
 	}
 	if len(sr.Entries) == 0 {
-		return
+		return nil
 	}
 
 	updated := 0
@@ -161,6 +162,52 @@ func (d *Domain) refreshListGroupsByUSNDelta(dcFQDN string, prevUSN uint64) {
 	}
 
 	logging.Debugf("[DOMAIN] LIST_GROUPS USN delta refresh updated=%d dc=%s minUSN=%d", updated, dcFQDN, minUSN)
+	return nil
+}
+
+func (d *Domain) maxCachedUSNForUsers() uint64 {
+	var maxUSN uint64
+	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		if !containsFold(rec.Attributes["objectclass"], "user") {
+			return nil
+		}
+		usn := recordUSNChanged(rec)
+		if usn > maxUSN {
+			maxUSN = usn
+		}
+		return nil
+	})
+	return maxUSN
+}
+
+func (d *Domain) maxCachedUSNForGroups() uint64 {
+	var maxUSN uint64
+	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		if !containsFold(rec.Attributes["objectclass"], "group") {
+			return nil
+		}
+		usn := recordUSNChanged(rec)
+		if usn > maxUSN {
+			maxUSN = usn
+		}
+		return nil
+	})
+	return maxUSN
+}
+
+func recordUSNChanged(rec ldapcache.ObjectRecord) uint64 {
+	raw := strings.TrimSpace(firstNonEmpty(rec.Attributes["usnchanged"]))
+	if raw == "" {
+		raw = strings.TrimSpace(firstNonEmpty(rec.Attributes["usncreated"]))
+	}
+	if raw == "" {
+		return 0
+	}
+	v, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return v
 }
 
 func readHighestCommittedUSN(c *ldapclient.ADClient) (uint64, error) {
