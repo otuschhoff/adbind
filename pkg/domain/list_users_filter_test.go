@@ -52,6 +52,7 @@ func TestIsEligibleListGroupRecord(t *testing.T) {
 			"objectclass":    {"top", "group"},
 			"samaccountname": {"devs"},
 			"gidnumber":      {"0"},
+			"grouptype":      {"-2147483646"},
 		},
 	}
 
@@ -71,6 +72,13 @@ func TestIsEligibleListGroupRecord(t *testing.T) {
 	negativeGID.Attributes["gidnumber"] = []string{"-1"}
 	if isEligibleListGroupRecord(negativeGID) {
 		t.Fatal("gidNumber=-1 considered eligible, want false")
+	}
+
+	nonSecurity := base
+	nonSecurity.Attributes = cloneAttrs(base.Attributes)
+	nonSecurity.Attributes["grouptype"] = []string{"2"}
+	if isEligibleListGroupRecord(nonSecurity) {
+		t.Fatal("distribution group considered eligible, want false")
 	}
 }
 

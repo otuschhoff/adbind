@@ -262,6 +262,14 @@ func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
 
 func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration, time.Duration, error) {
 	cacheStart := time.Now()
+
+	warmCacheDur, warmLDAPDur, warmErr := d.ensureListGroupsIndexWarm()
+	if warmErr != nil {
+		return nil, warmCacheDur, warmLDAPDur, warmErr
+	}
+	cacheBase := time.Since(cacheStart) + warmCacheDur
+	ldapBase := warmLDAPDur
+
 	if sams := d.idx.ListEligibleGroupSAMs(); len(sams) > 0 {
 		groups := make([]*ldapattr.GroupInfo, 0, len(sams))
 		for _, sam := range sams {
@@ -271,7 +279,7 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 			groups = append(groups, &ldapattr.GroupInfo{Name: sam})
 		}
 		if len(groups) > 0 {
-			return groups, time.Since(cacheStart), 0, nil
+			return groups, cacheBase, ldapBase, nil
 		}
 	}
 
@@ -299,7 +307,7 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 			}
 		}
 		if len(groups) > 0 {
-			return groups, time.Since(cacheStart), 0, nil
+			return groups, cacheBase, ldapBase, nil
 		}
 	}
 
@@ -324,24 +332,24 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		d.watchDN(rec.DN)
 		return nil
 	}); err != nil {
-		return nil, time.Since(cacheStart), 0, err
+		return nil, cacheBase, ldapBase, err
 	}
 	if len(groups) > 0 {
 		sort.Slice(groups, func(i, j int) bool {
 			return groups[i].Name < groups[j].Name
 		})
-		return groups, time.Since(cacheStart), 0, nil
+		return groups, cacheBase, ldapBase, nil
 	}
 
-	cacheDur := time.Since(cacheStart)
+	cacheDur := cacheBase
 
 	client := d.pickClient()
 	if client == nil {
-		return nil, cacheDur, 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	ldapStart := time.Now()
 	groups, err := d.listEligibleGroupsFromLDAP(client)
-	ldapDur := time.Since(ldapStart)
+	ldapDur := ldapBase + time.Since(ldapStart)
 	if err != nil {
 		return nil, cacheDur, ldapDur, err
 	}
@@ -375,6 +383,41 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 	return nil, cacheDur, ldapDur, nil
 }
 
+func (d *Domain) ensureListGroupsIndexWarm() (time.Duration, time.Duration, error) {
+	cacheStart := time.Now()
+
+	d.listGroupsWarmMu.Lock()
+	defer d.listGroupsWarmMu.Unlock()
+
+	if d.listGroupsWarmed {
+		return time.Since(cacheStart), 0, nil
+	}
+
+	client := d.pickClient()
+	if client == nil {
+		return time.Since(cacheStart), 0, nil
+	}
+
+	ldapStart := time.Now()
+	groups, err := d.listEligibleGroupsFromLDAP(client)
+	ldapDur := time.Since(ldapStart)
+	if err != nil {
+		return time.Since(cacheStart), ldapDur, err
+	}
+
+	for _, group := range groups {
+		if group == nil || group.DN == "" {
+			continue
+		}
+		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
+		d.idx.setListGroupSAM(group.Name, group.DN)
+		d.watchDN(group.DN)
+	}
+
+	d.listGroupsWarmed = true
+	return time.Since(cacheStart), ldapDur, nil
+}
+
 func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {
 	conn := client.LDAPConn()
 	if conn == nil {
@@ -388,8 +431,8 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 		SizeLimit:    0,
 		TimeLimit:    20,
 		TypesOnly:    false,
-		Filter:       "(&(objectClass=group)(gidNumber=*))",
-		Attributes:   []string{"sAMAccountName", "gidNumber", "member", "objectSid", "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
+		Filter:       "(&(objectClass=group)(gidNumber=*)(groupType:1.2.840.113556.1.4.803:=2147483648))",
+		Attributes:   []string{"sAMAccountName", "gidNumber", "groupType", "member", "objectSid", "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
 	sr, err := conn.Search(req)
@@ -421,7 +464,7 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 		if group == nil || strings.TrimSpace(group.Name) == "" {
 			continue
 		}
-		groups = append(groups, &ldapattr.GroupInfo{Name: strings.ToLower(strings.TrimSpace(group.Name))})
+		groups = append(groups, &ldapattr.GroupInfo{Name: strings.ToLower(strings.TrimSpace(group.Name)), DN: strings.TrimSpace(group.DN)})
 	}
 
 	sort.Slice(groups, func(i, j int) bool {

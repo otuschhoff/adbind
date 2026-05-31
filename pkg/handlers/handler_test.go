@@ -803,6 +803,7 @@ func TestHandleRequestGetGrEnt(t *testing.T) {
 		{Name: "cn", Values: []string{"devs"}},
 		{Name: "sAMAccountName", Values: []string{"devs"}},
 		{Name: "gidNumber", Values: []string{"3001"}},
+		{Name: "groupType", Values: []string{"-2147483646"}},
 	}
 	ldapcache.SaveEntry("dc1.testdomain.local", groupEntry)
 	groupRec, found, err := ldapcache.LoadObjectRecordByDN("CN=devs,DC=testdomain,DC=local")

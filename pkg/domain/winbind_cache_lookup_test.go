@@ -333,10 +333,12 @@ func TestListGroupsReturnsOnlyEligibleADGroups(t *testing.T) {
 		"objectClass":    {"top", "group"},
 		"sAMAccountName": {"devs"},
 		"gidNumber":      {"100"},
+		"groupType":      {"-2147483646"},
 	})
 	d.UpsertObjectRecord("CN=nogid,DC=testdomain,DC=local", map[string][]string{
 		"objectClass":    {"top", "group"},
 		"sAMAccountName": {"nogid"},
+		"groupType":      {"-2147483646"},
 	})
 
 	groups, err := d.ListGroups()
