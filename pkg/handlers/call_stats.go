@@ -355,7 +355,7 @@ func callCommandName(cmd uint32) string {
 	case protocol.WINBINDD_LIST_TRUSTDOM:
 		return "WINBINDD_LIST_TRUSTDOM"
 	case protocol.WINBINDD_CHECK_MACHACC:
-		return "WINBINDD_CHECK_MACHACC"
+		return "WINBINDD_LOOKUPRIDS"
 	case protocol.WINBINDD_PING:
 		return "WINBINDD_PING"
 	case protocol.WINBINDD_XIDS_TO_SIDS:
