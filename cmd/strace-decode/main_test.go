@@ -470,6 +470,49 @@ func TestExtractRequestAttributesCheckMachAccRIDFromData(t *testing.T) {
 	}
 }
 
+func TestExtractRIDFromWbinfoArgsSIDValue(t *testing.T) {
+	rid, ok := extractRIDFromWbinfoArgs([]string{"wbinfo", "-R", "S-1-5-21-5-7-6-7507"})
+	if !ok {
+		t.Fatal("extractRIDFromWbinfoArgs returned ok=false")
+	}
+	if rid != 7507 {
+		t.Fatalf("extractRIDFromWbinfoArgs rid = %d, want %d", rid, 7507)
+	}
+}
+
+func TestExtractRIDFromWbinfoArgsSIDValueEqualsForm(t *testing.T) {
+	rid, ok := extractRIDFromWbinfoArgs([]string{"wbinfo", "--lookup-rids=S-1-5-21-5-7-6-1"})
+	if !ok {
+		t.Fatal("extractRIDFromWbinfoArgs returned ok=false")
+	}
+	if rid != 1 {
+		t.Fatalf("extractRIDFromWbinfoArgs rid = %d, want %d", rid, 1)
+	}
+}
+
+func TestExtractRequestAttributesCheckMachAccRIDDoesNotUseWbinfoArgs(t *testing.T) {
+	reqLen := 2136
+	buf := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	copy(buf[280:], []byte("wbinfo\x00"))
+	copy(buf[320:], []byte("S-1-5-21-5-7-6\x00"))
+
+	prev := append([]string(nil), currentWbinfoInvocation...)
+	currentWbinfoInvocation = []string{"wbinfo", "-R", "S-1-5-21-5-7-6-1"}
+	t.Cleanup(func() {
+		currentWbinfoInvocation = prev
+	})
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["target_rid"]; got != "" {
+		t.Fatalf("target_rid = %q, want empty when RID is not in request data", got)
+	}
+	if got := attrs["request_domain_sid"]; got != "\"S-1-5-21-5-7-6\"" {
+		t.Fatalf("request_domain_sid = %q, unexpected", got)
+	}
+}
+
 func TestExtractRequestAttributesXIDsToSIDsWithSideband(t *testing.T) {
 	reqLen := 2136
 	buf := make([]byte, reqLen+7)

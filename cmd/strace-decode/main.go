@@ -1128,7 +1128,7 @@ func extractRequestAttributes(data []byte) map[string]string {
 		if domainSID != "" {
 			attrs["request_domain_sid"] = formatString(domainSID)
 		}
-		if rid, ok := extractCheckMachAccRID(req, sideband); ok {
+		if rid, ok := extractCheckMachAccRID(req); ok {
 			attrs["target_rid"] = fmt.Sprintf("%d", rid)
 		}
 	case compatWinbinddXIDsToSIDs:
@@ -2137,11 +2137,7 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 		if domainSID != "" {
 			fmt.Printf("  derived: request_domain_sid=%s\n", formatString(domainSID))
 		}
-		var sideband []byte
-		if int(req.Length) > 0 && len(raw) > int(req.Length) {
-			sideband = raw[int(req.Length):]
-		}
-		if rid, ok := extractCheckMachAccRID(req, sideband); ok {
+		if rid, ok := extractCheckMachAccRID(req); ok {
 			fmt.Printf("  derived: target_rid=%d\n", rid)
 		}
 	case compatWinbinddXIDsToSIDs:
@@ -2591,26 +2587,21 @@ func parseCheckMachAccExtra(extra []byte) []checkMachAccEntry {
 	return entries
 }
 
-func extractCheckMachAccRID(req *protocol.WinbinddRequest, sideband []byte) (uint32, bool) {
+func extractCheckMachAccRID(req *protocol.WinbinddRequest) (uint32, bool) {
 	if req == nil {
 		return 0, false
 	}
 	if rid := binary.LittleEndian.Uint32(req.Data[:4]); rid > 0 {
 		return rid, true
 	}
-	if len(sideband) > 0 {
-		lines := parseStringList(sideband)
-		if len(lines) > 0 {
-			first := strings.Fields(strings.TrimSpace(lines[0]))
-			if len(first) > 0 {
-				if rid, err := strconv.ParseUint(first[0], 10, 32); err == nil {
-					return uint32(rid), true
-				}
+	// Some traces place a full SID (including RID) in the request user payload.
+	// Ignore large domain SID components and only accept plausible RID tails.
+	if sid := strings.TrimSpace(protocol.ExtractString(req.User[40:])); sid != "" {
+		if parts := strings.Split(sid, "-"); len(parts) >= 8 {
+			if rid, ok := extractRIDFromSID(sid); ok && rid <= 0x00FFFFFF {
+				return rid, true
 			}
 		}
-	}
-	if rid, ok := extractRIDFromWbinfoArgs(currentWbinfoInvocation); ok {
-		return rid, true
 	}
 	return 0, false
 }
@@ -2637,17 +2628,29 @@ func extractRIDFromWbinfoArgs(args []string) (uint32, bool) {
 	}
 	for i := 0; i < len(args); i++ {
 		arg := strings.TrimSpace(args[i])
-		if arg != "-R" && arg != "--lookup-rids" && arg != "--rid-to-name" {
+		value := ""
+		switch {
+		case arg == "-R" || arg == "--lookup-rids" || arg == "--rid-to-name":
+			if i+1 >= len(args) {
+				return 0, false
+			}
+			value = strings.TrimSpace(args[i+1])
+		case strings.HasPrefix(arg, "--lookup-rids="):
+			value = strings.TrimSpace(strings.TrimPrefix(arg, "--lookup-rids="))
+		case strings.HasPrefix(arg, "--rid-to-name="):
+			value = strings.TrimSpace(strings.TrimPrefix(arg, "--rid-to-name="))
+		default:
 			continue
 		}
-		if i+1 >= len(args) {
-			return 0, false
+
+		v, err := strconv.ParseUint(value, 10, 32)
+		if err == nil {
+			return uint32(v), true
 		}
-		v, err := strconv.ParseUint(strings.TrimSpace(args[i+1]), 10, 32)
-		if err != nil {
-			return 0, false
+		if rid, ok := extractRIDFromSID(value); ok {
+			return rid, true
 		}
-		return uint32(v), true
+		return 0, false
 	}
 	return 0, false
 }
