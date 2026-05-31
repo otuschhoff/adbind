@@ -15,6 +15,13 @@ import (
 )
 
 func (d *Domain) GetNetbiosName() (string, error) {
+	d.domainMetaMu.RLock()
+	if cached := strings.TrimSpace(d.cachedNetbiosName); cached != "" {
+		d.domainMetaMu.RUnlock()
+		return cached, nil
+	}
+	d.domainMetaMu.RUnlock()
+
 	var cachedName string
 	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 		if cachedName != "" {
@@ -29,6 +36,9 @@ func (d *Domain) GetNetbiosName() (string, error) {
 		return nil
 	})
 	if cachedName != "" {
+		d.domainMetaMu.Lock()
+		d.cachedNetbiosName = cachedName
+		d.domainMetaMu.Unlock()
 		return cachedName, nil
 	}
 
@@ -36,10 +46,27 @@ func (d *Domain) GetNetbiosName() (string, error) {
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
-	return client.GetNetbiosName()
+	name, err := client.GetNetbiosName()
+	if err != nil {
+		return "", err
+	}
+	name = strings.TrimSpace(name)
+	if name != "" {
+		d.domainMetaMu.Lock()
+		d.cachedNetbiosName = name
+		d.domainMetaMu.Unlock()
+	}
+	return name, nil
 }
 
 func (d *Domain) GetDomainSID() (SID, error) {
+	d.domainMetaMu.RLock()
+	if cached := strings.TrimSpace(string(d.cachedDomainSID)); cached != "" {
+		d.domainMetaMu.RUnlock()
+		return SID(cached), nil
+	}
+	d.domainMetaMu.RUnlock()
+
 	var cachedSID string
 	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 		if cachedSID != "" {
@@ -57,6 +84,9 @@ func (d *Domain) GetDomainSID() (SID, error) {
 		return nil
 	})
 	if cachedSID != "" {
+		d.domainMetaMu.Lock()
+		d.cachedDomainSID = SID(cachedSID)
+		d.domainMetaMu.Unlock()
 		return SID(cachedSID), nil
 	}
 
@@ -68,7 +98,13 @@ func (d *Domain) GetDomainSID() (SID, error) {
 	if err != nil {
 		return "", err
 	}
-	return SID(strings.TrimSpace(sid)), nil
+	sid = strings.TrimSpace(sid)
+	if sid != "" {
+		d.domainMetaMu.Lock()
+		d.cachedDomainSID = SID(sid)
+		d.domainMetaMu.Unlock()
+	}
+	return SID(sid), nil
 }
 
 // CheckMachineAccount confirms that the domain SID and the local computer SID can be resolved.
@@ -848,6 +884,28 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 
 func (d *Domain) LookupName(name string) (sid string, accountType int, err error) {
 	targetName := strings.TrimSpace(name)
+	if targetName != "" {
+		if dn := d.idx.GetUserDNBySAM(targetName); dn != "" {
+			d.watchDN(dn)
+			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
+			if recErr == nil && found {
+				if sid := strings.TrimSpace(recordSIDString(rec)); sid != "" {
+					return sid, 1, nil
+				}
+			}
+		}
+
+		if dn := d.idx.GetGroupDNBySAM(targetName); dn != "" {
+			d.watchDN(dn)
+			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
+			if recErr == nil && found {
+				if sid := strings.TrimSpace(recordSIDString(rec)); sid != "" {
+					return sid, 2, nil
+				}
+			}
+		}
+	}
+
 	if targetName != "" {
 		cachedSID := ""
 		cachedType := 0

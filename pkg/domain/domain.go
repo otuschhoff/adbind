@@ -110,6 +110,9 @@ type Domain struct {
 	domainInfoCache    map[string]*DomainInfo
 	listGroupsWarmMu   sync.Mutex
 	listGroupsWarmed   bool
+	domainMetaMu       sync.RWMutex
+	cachedNetbiosName  string
+	cachedDomainSID    SID
 
 	idx *index
 }
