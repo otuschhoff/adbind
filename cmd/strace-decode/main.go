@@ -274,6 +274,8 @@ const (
 	// Some Samba builds emit LOOKUP commands with raw IDs 21/22.
 	compatWinbinddLookupSid  uint32 = 21
 	compatWinbinddLookupName uint32 = 22
+	// In Samba's enum winbindd_cmd, raw cmd 26 is WINBINDD_XIDS_TO_SIDS.
+	compatWinbinddXIDsToSIDs uint32 = 26
 	// In Samba's enum winbindd_cmd, raw cmd 31 is WINBINDD_PING_DC.
 	compatWinbinddPingDC uint32 = 31
 )
@@ -1177,6 +1179,12 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 			list := parseStringList(extra)
 			attrs["list_count"] = fmt.Sprintf("%d", len(list))
 			attrs["list_sample"] = formatListSample(list, 5)
+		}
+	case compatWinbinddXIDsToSIDs:
+		if len(extra) > 0 {
+			sids := parseStringList(extra)
+			attrs["sid_count"] = fmt.Sprintf("%d", len(sids))
+			attrs["sid_sample"] = formatListSample(sids, 5)
 		}
 	case protocol.WINBINDD_GETGROUPS:
 		if len(payload) >= 4 {
@@ -2246,6 +2254,11 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			list := parseStringList(extra)
 			fmt.Printf("  info: list_count=%d sample=%s\n", len(list), formatListSample(list, 5))
 		}
+	case compatWinbinddXIDsToSIDs:
+		if len(extra) > 0 {
+			sids := parseStringList(extra)
+			fmt.Printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
+		}
 	case protocol.WINBINDD_GETGROUPS:
 		headerCount := 0
 		if len(payload) >= 4 {
@@ -2898,6 +2911,8 @@ func styleDataZeros(value string) (string, bool, bool) {
 
 func commandName(cmd uint32) string {
 	switch cmd {
+	case compatWinbinddXIDsToSIDs:
+		return "WINBINDD_XIDS_TO_SIDS"
 	case compatWinbinddPingDC:
 		return "WINBINDD_PING_DC"
 	case protocol.WINBINDD_NULL:
