@@ -250,9 +250,27 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 		StructVersion: 2,
 	}
 
-	netbiosName := h.domain
+	netbiosName := ""
+	if h.config != nil {
+		netbiosName = strings.TrimSpace(h.config.Domain.NetbiosName)
+	}
 	if name, err := h.getNetbiosName(); err == nil && name != "" {
 		netbiosName = name
+	}
+	if netbiosName == "" {
+		nameAuto := false
+		if h.config != nil {
+			nameAuto = h.config.Domain.NameAuto
+		}
+		// Only use legacy fallback when domain name was explicitly configured,
+		// not when it was auto-derived from DNS first label.
+		if !nameAuto {
+			netbiosName = strings.TrimSpace(h.domain)
+		}
+	}
+	if netbiosName == "" {
+		resp.Result = protocol.WINBINDD_ERROR
+		return resp, fmt.Errorf("netbios domain name unavailable")
 	}
 
 	protocol.SetString(resp.Data[:], netbiosName)
