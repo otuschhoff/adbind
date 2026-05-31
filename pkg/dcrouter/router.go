@@ -383,6 +383,7 @@ func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 		r.upsertLocalSite(host, ips)
 	}
 	r.SetLocalSite(site)
+	PersistStateToPersistStore()
 }
 
 func resolveHostsParallel(hosts []string, resolve func(host string) ([]string, error)) map[string][]string {

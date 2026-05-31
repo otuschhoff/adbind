@@ -32,6 +32,7 @@ type persistedRouter struct {
 
 type persistedSiteState struct {
 	DomainSiteName map[string]string   `json:"domain_site_name"`
+	DomainSiteIP   map[string]string   `json:"domain_site_ip"`
 	SiteDNSServers map[string][]string `json:"site_dns_servers"`
 	UpdatedAt      time.Time           `json:"updated_at"`
 }
@@ -129,6 +130,14 @@ func RestoreStateFromPersist() error {
 			}
 			domainSiteName[kk] = v
 		}
+		domainSiteIP = make(map[string]string, len(siteSnap.DomainSiteIP))
+		for k, v := range siteSnap.DomainSiteIP {
+			kk := strings.ToLower(strings.TrimSpace(k))
+			if kk == "" {
+				continue
+			}
+			domainSiteIP[kk] = strings.TrimSpace(v)
+		}
 		siteDNSServers = make(map[string][]string, len(siteSnap.SiteDNSServers))
 		for k, v := range siteSnap.SiteDNSServers {
 			kk := strings.ToLower(strings.TrimSpace(k))
@@ -139,6 +148,10 @@ func RestoreStateFromPersist() error {
 			siteDNSServers[kk] = cp
 		}
 		siteMu.Unlock()
+
+		for domain := range domainSiteName {
+			UpdateRouterSite(domain, GetDomainRouter(domain))
+		}
 
 		logging.Infof("[DCROUTER] Restored site state from persistent cache")
 	}
@@ -187,9 +200,12 @@ func PersistStateToPersistStore() {
 	_ = store.SetJSON(dcrouterRoutersKey, snaps)
 
 	siteMu.RLock()
-	siteSnap := persistedSiteState{DomainSiteName: make(map[string]string, len(domainSiteName)), SiteDNSServers: make(map[string][]string, len(siteDNSServers)), UpdatedAt: time.Now().UTC()}
+	siteSnap := persistedSiteState{DomainSiteName: make(map[string]string, len(domainSiteName)), DomainSiteIP: make(map[string]string, len(domainSiteIP)), SiteDNSServers: make(map[string][]string, len(siteDNSServers)), UpdatedAt: time.Now().UTC()}
 	for k, v := range domainSiteName {
 		siteSnap.DomainSiteName[k] = v
+	}
+	for k, v := range domainSiteIP {
+		siteSnap.DomainSiteIP[k] = v
 	}
 	for k, v := range siteDNSServers {
 		siteSnap.SiteDNSServers[k] = append([]string(nil), v...)

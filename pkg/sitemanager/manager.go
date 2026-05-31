@@ -23,6 +23,11 @@ func SetDomainSitePreference(domain string, site string, defaultDNSServers []str
 	dcrouter.SetDomainSitePreference(domain, site)
 }
 
+// SetDomainSitePreferenceWithMatchedIP records the client site name and matched local IP.
+func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string) {
+	dcrouter.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP)
+}
+
 // UpdateSiteDNSServersFromSRV discovers DNS servers for a site and caches them.
 func UpdateSiteDNSServersFromSRV(dnsDomain string, site string, defaultDNSServers []string, getDNSServersForName func(string) []string) {
 	dcrouter.UpdateSiteDNSServersFromSRV(dnsDomain, site)

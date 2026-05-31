@@ -78,6 +78,9 @@ domain:
 				if !c.LDAP.UseTLS {
 					t.Error("LDAP.UseTLS = false, want true")
 				}
+				if c.Domain.SiteRescanMins != 24*60 {
+					t.Errorf("Domain.SiteRescanMins = %d, want %d", c.Domain.SiteRescanMins, 24*60)
+				}
 			},
 		},
 		{
