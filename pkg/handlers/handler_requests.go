@@ -1224,8 +1224,16 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
-		ExtraData:     []byte(strings.Join(sids, "\n")),
+		ExtraData:     formatXIDsToSIDsExtraData(sids),
 	}, nil
+}
+
+func formatXIDsToSIDsExtraData(sids []string) []byte {
+	if len(sids) == 0 {
+		return nil
+	}
+	formatted := strings.Join(sids, "\n") + "\n\x00"
+	return []byte(formatted)
 }
 
 type xidToken struct {
