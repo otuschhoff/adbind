@@ -776,6 +776,11 @@ func (c *ADClient) GetUserBySID(sid string) (*UserInfo, error) {
 	return (*UserInfo)(userInfo), nil
 }
 
+// GetUserSIDsBySID returns full SID membership for a user SID (user SID + token group SIDs).
+func (c *ADClient) GetUserSIDsBySID(sid string) ([]string, error) {
+	return c.sidLookup.GetUserSIDsBySID(sid)
+}
+
 // LookupSID converts a Windows SID string to a name.
 // Returns the account name and type (1=user, 2=group).
 func (c *ADClient) LookupSID(sid string) (name string, accountType int, err error) {

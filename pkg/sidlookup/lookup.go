@@ -69,6 +69,101 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	return l.converter.UserFromEntry(result.Entries[0]), nil
 }
 
+// GetUserSIDsBySID returns full SID membership for a user SID using tokenGroups.
+func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
+	filter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid))
+	searchRequest := ldap.NewSearchRequest(
+		l.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"objectSid", "distinguishedName"},
+		nil,
+	)
+
+	result, err := l.searcher.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("user SID expansion failed: %v", err)
+	}
+	if len(result.Entries) == 0 {
+		return nil, fmt.Errorf("user not found with SID: %s", sid)
+	}
+
+	entry := result.Entries[0]
+	userDN := strings.TrimSpace(entry.DN)
+	if userDN == "" {
+		userDN = strings.TrimSpace(entry.GetAttributeValue("distinguishedName"))
+	}
+	if userDN == "" {
+		return nil, fmt.Errorf("user SID expansion failed: missing DN for SID: %s", sid)
+	}
+
+	tokenRequest := ldap.NewSearchRequest(
+		userDN,
+		ldap.ScopeBaseObject,
+		ldap.NeverDerefAliases,
+		1,
+		0,
+		false,
+		"(objectClass=*)",
+		[]string{"objectSid", "tokenGroups"},
+		nil,
+	)
+
+	tokenResult, err := l.searcher.Search(tokenRequest)
+	if err != nil {
+		return nil, fmt.Errorf("user SID expansion failed: %v", err)
+	}
+	if len(tokenResult.Entries) == 0 {
+		return nil, fmt.Errorf("user SID expansion failed: no tokenGroups entry for SID: %s", sid)
+	}
+
+	entry = tokenResult.Entries[0]
+	sids := make([]string, 0, 32)
+	seen := make(map[string]struct{}, 32)
+	appendSID := func(candidate string) {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			return
+		}
+		if _, exists := seen[candidate]; exists {
+			return
+		}
+		seen[candidate] = struct{}{}
+		sids = append(sids, candidate)
+	}
+
+	objectSID := strings.TrimSpace(entry.GetAttributeValue("objectSid"))
+	if !strings.HasPrefix(objectSID, "S-") {
+		objectSID = strings.TrimSpace(ldapattr.ExtractSID(objectSID))
+	}
+	appendSID(objectSID)
+
+	for _, raw := range entry.GetRawAttributeValues("tokenGroups") {
+		appendSID(ldapattr.ExtractSID(string(raw)))
+	}
+
+	// Some LDAP servers expose tokenGroups as already-formatted strings.
+	if len(sids) <= 1 {
+		for _, value := range entry.GetAttributeValues("tokenGroups") {
+			tokenSID := strings.TrimSpace(value)
+			if !strings.HasPrefix(tokenSID, "S-") {
+				tokenSID = strings.TrimSpace(ldapattr.ExtractSID(tokenSID))
+			}
+			appendSID(tokenSID)
+		}
+	}
+
+	if len(sids) == 0 {
+		return nil, fmt.Errorf("no SID memberships found for SID: %s", sid)
+	}
+
+	return sids, nil
+}
+
 // LookupSID converts a Windows SID to an account name and type.
 // Returns the account name and type (1=user, 2=group).
 func (l *Lookup) LookupSID(sid string) (name string, accountType int, err error) {

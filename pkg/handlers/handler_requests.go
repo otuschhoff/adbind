@@ -24,6 +24,7 @@ const (
 	compatWinbinddPingDC     uint32 = 31
 	compatWinbinddPing       uint32 = 32
 	compatWinbinddInfo       uint32 = 33
+	compatWinbinddGetUserSIDs uint32 = 44
 )
 
 // Samba 4.22 captured traces include non-zero bytes in Data[3992:4000] for
@@ -32,6 +33,7 @@ const (
 var (
 	lookupRIDsCompatDataTail = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
 	sidToUIDCompatDataTail   = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
+	getUserSIDsCompatDataTail = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 )
 
 // HandleRequest processes a winbindd request and returns a response.
@@ -125,6 +127,10 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return h.handleNoop(req)
 
 	case protocol.WINBINDD_GETUSERSIDS:
+		return h.handleGetUserSids(req)
+
+	case compatWinbinddGetUserSIDs:
+		effectiveCmd = protocol.WINBINDD_GETUSERSIDS
 		return h.handleGetUserSids(req)
 
 	case protocol.WINBINDD_LOOKUPSID:
@@ -1056,53 +1062,133 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 // handleGetUserSids returns the SIDs for a user (user SID + group SIDs).
 // This is similar to handleGetGroups but returns SIDs instead of GIDs.
 func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	username := protocol.ExtractString(req.User[:])
-
-	// Strip domain prefix if present
-	if idx := strings.Index(username, "\\"); idx != -1 {
-		username = username[idx+1:]
-	} else if idx := strings.Index(username, "@"); idx != -1 {
-		username = username[:idx]
+	targetSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	if targetSID == "wbinfo" {
+		targetSID = ""
 	}
 
-	logging.Infof("Getting SIDs for user: %s", username)
+	var (
+		username string
+		userInfo *ldapclient.UserInfo
+		err      error
+	)
 
-	// Get user info to get user SID
-	userInfo, err := h.getUserByName(username)
-	if err != nil {
-		logging.Infof("Failed to get user info for %s: %v", username, err)
-		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
-		}, err
+	if targetSID != "" {
+		logging.Infof("Getting SIDs for user SID: %s", targetSID)
+		userInfo, err = h.getUserBySID(targetSID)
+		if err != nil {
+			logging.Infof("Failed to get user info for SID %s: %v", targetSID, err)
+			return &protocol.WinbinddResponse{
+				Result: protocol.WINBINDD_ERROR,
+			}, err
+		}
+		username = userInfo.Username
+	} else {
+		username = protocol.ExtractString(req.User[:])
+		if username == "" || username == "wbinfo" {
+			username = protocol.ExtractString(req.User[40:])
+		}
+		if username == "" || username == "wbinfo" {
+			username = protocol.ExtractString(req.Data[:])
+		}
+
+		// Strip domain prefix if present
+		if idx := strings.Index(username, "\\"); idx != -1 {
+			username = username[idx+1:]
+		} else if idx := strings.Index(username, "@"); idx != -1 {
+			username = username[:idx]
+		}
+
+		logging.Infof("Getting SIDs for user: %s", username)
+
+		userInfo, err = h.getUserByName(username)
+		if err != nil {
+			logging.Infof("Failed to get user info for %s: %v", username, err)
+			return &protocol.WinbinddResponse{
+				Result: protocol.WINBINDD_ERROR,
+			}, err
+		}
+	}
+
+	if username == "" {
+		username = userInfo.Username
+	}
+	userSID := strings.TrimSpace(userInfo.SID)
+	if userSID == "" && targetSID != "" {
+		userSID = targetSID
+	}
+	if userSID == "" && username != "" {
+		if lookedUpSID, _, lookupErr := h.lookupName(username); lookupErr == nil {
+			userSID = strings.TrimSpace(lookedUpSID)
+		}
+	}
+	if userSID == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, fmt.Errorf("no SID found for user %s", username)
+	}
+
+	if sids, sidErr := h.getUserSIDsBySID(userSID); sidErr == nil && len(sids) > 0 {
+		resp := &protocol.WinbinddResponse{
+			Result:        protocol.WINBINDD_OK,
+			StructVersion: 2,
+			ExtraData:     []byte(strings.Join(sids, "\n")),
+		}
+		binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(sids)))
+		if req.Cmd == compatWinbinddGetUserSIDs {
+			copy(resp.Data[3992:4000], getUserSIDsCompatDataTail[:])
+		}
+		logging.Infof("Found %d SIDs for user %s via SID token groups", len(sids), username)
+		return resp, nil
 	}
 
 	// Get user's groups
 	gids, err := h.getUserGroups(username)
 	if err != nil {
-		logging.Infof("Failed to get groups for %s: %v", username, err)
-		return &protocol.WinbinddResponse{
-			Result: protocol.WINBINDD_ERROR,
-		}, err
+		if h.ldapClient != nil {
+			logging.Infof("Group lookup via primary backend failed for %s, falling back to injected LDAP client: %v", username, err)
+			gids, err = h.ldapClient.GetUserGroups(username)
+		}
+		if err != nil {
+			logging.Infof("Failed to get groups for %s: %v", username, err)
+			return &protocol.WinbinddResponse{
+				Result: protocol.WINBINDD_ERROR,
+			}, err
+		}
 	}
 
 	// Build SID list: user SID + group SIDs
-	var sidList strings.Builder
-	sidList.WriteString(userInfo.SID)
+	sids := make([]string, 0, 1+len(gids))
+	seenSIDs := make(map[string]struct{}, 1+len(gids))
+	appendSID := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		if _, ok := seenSIDs[s]; ok {
+			return
+		}
+		seenSIDs[s] = struct{}{}
+		sids = append(sids, s)
+	}
+	appendSID(userSID)
 
 	for _, gid := range gids {
 		groupSid, err := h.gidToSID(gid)
 		if err == nil {
-			sidList.WriteString("\n")
-			sidList.WriteString(groupSid)
+			appendSID(groupSid)
 		}
 	}
 
 	resp := &protocol.WinbinddResponse{
-		Result:    protocol.WINBINDD_OK,
-		ExtraData: []byte(sidList.String()),
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     []byte(strings.Join(sids, "\n")),
+	}
+	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(sids)))
+	if req.Cmd == compatWinbinddGetUserSIDs {
+		copy(resp.Data[3992:4000], getUserSIDsCompatDataTail[:])
 	}
 
-	logging.Infof("Found %d SIDs for user %s", 1+len(gids), username)
+	logging.Infof("Found %d SIDs for user %s", len(sids), username)
 
 	return resp, nil
 }

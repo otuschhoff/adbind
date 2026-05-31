@@ -794,6 +794,78 @@ func TestHandleRequestCmd25CompatSID2XIDGroupResponse(t *testing.T) {
 	}
 }
 
+func TestHandleRequestGetUserSIDsIncludesCountHeader(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETUSERSIDS}
+	copy(req.User[:], []byte("user01\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETUSERSIDS) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETUSERSIDS result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("GETUSERSIDS structVersion = %d, want 2", resp.StructVersion)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 1 {
+		t.Fatalf("GETUSERSIDS count header = %d, want %d", got, 1)
+	}
+	if got := string(resp.ExtraData); got != user.SID {
+		t.Fatalf("GETUSERSIDS extra_data = %q, want %q", got, user.SID)
+	}
+}
+
+func TestHandleRequestCmd44CompatGetUserSIDsBySID(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: 44}
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[40:], []byte(user.SID+"\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd44 GETUSERSIDS compat) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd44 GETUSERSIDS compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("cmd44 GETUSERSIDS compat structVersion = %d, want 2", resp.StructVersion)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 1 {
+		t.Fatalf("cmd44 GETUSERSIDS compat count header = %d, want %d", got, 1)
+	}
+	if got := string(resp.ExtraData); got != user.SID {
+		t.Fatalf("cmd44 GETUSERSIDS compat extra_data = %q, want %q", got, user.SID)
+	}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, getUserSIDsCompatDataTail[:]) {
+		t.Fatalf("cmd44 GETUSERSIDS compat data tail = %v, want %v", got, getUserSIDsCompatDataTail)
+	}
+}
+
 func TestParseXIDTokens(t *testing.T) {
 	tokens := parseXIDTokens([]byte("U1001\nG7001\nb42\n\x00"))
 	if len(tokens) != 3 {

@@ -12,6 +12,10 @@ type mockSearcher struct {
 }
 
 func (m *mockSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	key := fmt.Sprintf("%s|%d|%s", searchRequest.BaseDN, searchRequest.Scope, searchRequest.Filter)
+	if result, ok := m.results[key]; ok {
+		return result, nil
+	}
 	if result, ok := m.results[searchRequest.Filter]; ok {
 		return result, nil
 	}
@@ -82,5 +86,56 @@ func TestGetUserGroupsFiltersDistributionAndDeduplicates(t *testing.T) {
 	}
 	if gids[0] != 50004 || gids[1] != 50006 {
 		t.Fatalf("GetUserGroups gids = %v, want [50004 50006]", gids)
+	}
+}
+
+func TestGetUserSIDsBySIDUsesBaseDNTokenGroupsLookup(t *testing.T) {
+	baseDN := "DC=example,DC=com"
+	targetSID := "S-1-5-21-5-7-6-7507"
+	userDN := "CN=user01,OU=Users,DC=example,DC=com"
+
+	userFilter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(targetSID))
+	userKey := fmt.Sprintf("%s|%d|%s", baseDN, ldap.ScopeWholeSubtree, userFilter)
+	tokenKey := fmt.Sprintf("%s|%d|%s", userDN, ldap.ScopeBaseObject, "(objectClass=*)")
+
+	searcher := &mockSearcher{
+		results: map[string]*ldap.SearchResult{
+			userKey: {
+				Entries: []*ldap.Entry{{
+					DN: userDN,
+					Attributes: []*ldap.EntryAttribute{
+						{Name: "objectSid", Values: []string{targetSID}},
+					},
+				}},
+			},
+			tokenKey: {
+				Entries: []*ldap.Entry{{
+					DN: userDN,
+					Attributes: []*ldap.EntryAttribute{
+						{Name: "objectSid", Values: []string{targetSID}},
+						{Name: "tokenGroups", Values: []string{"S-1-5-21-5-7-6-513", "S-1-5-21-7-7-9-6000"}},
+					},
+				}},
+			},
+		},
+	}
+
+	lookup := NewLookup(searcher, baseDN)
+	sids, err := lookup.GetUserSIDsBySID(targetSID)
+	if err != nil {
+		t.Fatalf("GetUserSIDsBySID returned error: %v", err)
+	}
+
+	if len(sids) != 3 {
+		t.Fatalf("GetUserSIDsBySID len = %d, want 3 (%v)", len(sids), sids)
+	}
+	if sids[0] != targetSID {
+		t.Fatalf("GetUserSIDsBySID first SID = %q, want %q", sids[0], targetSID)
+	}
+	if sids[1] != "S-1-5-21-5-7-6-513" {
+		t.Fatalf("GetUserSIDsBySID tokenGroups[0] = %q, want %q", sids[1], "S-1-5-21-5-7-6-513")
+	}
+	if sids[2] != "S-1-5-21-7-7-9-6000" {
+		t.Fatalf("GetUserSIDsBySID tokenGroups[1] = %q, want %q", sids[2], "S-1-5-21-7-7-9-6000")
 	}
 }

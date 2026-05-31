@@ -830,6 +830,21 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	return user, nil
 }
 
+func (d *Domain) GetUserSIDsBySID(sid string) ([]string, error) {
+	targetSID := strings.TrimSpace(sid)
+	if targetSID == "" {
+		return nil, fmt.Errorf("user SID is required")
+	}
+
+	sids, err := withLDAPFailover(d, "user SID expansion for "+targetSID, targetSID, func(client *ldapclient.ADClient) ([]string, error) {
+		return client.GetUserSIDsBySID(targetSID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sids, nil
+}
+
 func (d *Domain) GetComputerSID(hostname string) (string, error) {
 	host := strings.TrimSpace(hostname)
 	hostUpper := strings.ToUpper(host)
