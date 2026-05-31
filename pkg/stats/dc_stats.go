@@ -130,16 +130,23 @@ func logDCStatsSnapshot() {
 
 	logger := logging.Default()
 	logger.Infof("[DC-STATS] cumulative averages")
+	logger.Infof("%s", dcStatsHeaderLine("all"))
 	for _, key := range keys {
 		agg := dcStats[key]
-		avgMS := 0.0
-		if agg.Count > 0 {
-			avgMS = float64(agg.TotalNS) / float64(agg.Count) / float64(time.Millisecond)
-		}
-		logger.Infof("[DC-STATS][all] dc=%s cat=%s method=%s op=%s count=%d errors=%d avg=%.1f ms", key.DC, key.Category, key.Method, key.Op, agg.Count, agg.Errors, avgMS)
+		logger.Infof("%s", dcStatsDataLine(
+			"all",
+			key.DC,
+			key.Category,
+			key.Method,
+			key.Op,
+			agg.Count,
+			agg.Errors,
+			formatDCAvgDurationMs(agg.TotalNS, agg.Count),
+		))
 	}
 
 	logger.Infof("[DC-STATS] interval averages (since last print)")
+	logger.Infof("%s", dcStatsHeaderLine("delta"))
 	for _, key := range keys {
 		cur := dcStats[key]
 		prev := dcStatsLast[key]
@@ -149,8 +156,16 @@ func logDCStatsSnapshot() {
 		}
 		deltaErrors := cur.Errors - prev.Errors
 		deltaNS := cur.TotalNS - prev.TotalNS
-		avgMS := float64(deltaNS) / float64(deltaCount) / float64(time.Millisecond)
-		logger.Infof("[DC-STATS][delta] dc=%s cat=%s method=%s op=%s count=%d errors=%d avg=%.1f ms", key.DC, key.Category, key.Method, key.Op, deltaCount, deltaErrors, avgMS)
+		logger.Infof("%s", dcStatsDataLine(
+			"delta",
+			key.DC,
+			key.Category,
+			key.Method,
+			key.Op,
+			deltaCount,
+			deltaErrors,
+			formatDCAvgDurationMs(deltaNS, deltaCount),
+		))
 		dcStatsLast[key] = cur
 	}
 
@@ -167,4 +182,44 @@ func formatDCStatError(dc, op string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("dc=%s op=%s: %w", dc, op, err)
+}
+
+func dcStatsHeaderLine(kind string) string {
+	return fmt.Sprintf("[DC-STATS][%s] %-24s %-8s %-22s %-26s %8s %8s %10s",
+		kind,
+		"dc",
+		"cat",
+		"method",
+		"op",
+		"count",
+		"errors",
+		"avg",
+	)
+}
+
+func dcStatsDataLine(kind, dc, category, method, op string, count, errors uint64, avg string) string {
+	return fmt.Sprintf("[DC-STATS][%s] %-24.24s %-8.8s %-22.22s %-26.26s %8d %8d %10s",
+		kind,
+		dc,
+		category,
+		method,
+		op,
+		count,
+		errors,
+		avg,
+	)
+}
+
+func formatDCAvgDurationMs(totalNs uint64, count uint64) string {
+	if count == 0 {
+		return ""
+	}
+	avg := time.Duration(totalNs / count)
+	if avg == 0 {
+		return ""
+	}
+	if avg < 50*time.Microsecond {
+		return "  <   "
+	}
+	return fmt.Sprintf("%.1f ms", avg.Seconds()*1000.0)
 }
