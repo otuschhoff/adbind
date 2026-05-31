@@ -3,11 +3,13 @@ package krb5
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/jcmturner/gokrb5/v8/client"
 	"github.com/jcmturner/gokrb5/v8/keytab"
 	"github.com/jcmturner/gokrb5/v8/messages"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // authenticator implements Authenticator for GSSAPI-based authentication.
@@ -67,7 +69,9 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	}
 
 	// Perform login to get TGT
+	asStart := time.Now()
 	krbClient, err = svc.EnsureLogin(krbClient, cacheKey, cfg.Principal, principalRealm, kdcAddr, fromCache)
+	stats.ObserveDCKRBAS(serverHost, kdcAddr, time.Since(asStart), err)
 	if err != nil {
 		return err
 	}
@@ -96,7 +100,9 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 			logging.Infof("[KRB5] TGS-REQ spn=%s kdc=%s", ticketSPN, kdcAddr)
 		}
 
+		tgsStart := time.Now()
 		_, _, _, err := svc.GetServiceTicket(ticketSPN)
+		stats.ObserveDCKRBTGS(serverHost, ticketSPN, time.Since(tgsStart), err)
 		if err != nil {
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
 				logging.Infof("[GSSAPI] GetServiceTicket error for %s: %v", ticketSPN, err)

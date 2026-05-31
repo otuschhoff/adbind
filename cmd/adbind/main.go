@@ -57,6 +57,8 @@ func main() {
 		logCallDuration   bool
 		logCallStats      bool
 		logCallStatsIntvl int
+		logDCStats        bool
+		logDCStatsIntvl   int
 	)
 
 	rootCmd := &cobra.Command{
@@ -145,6 +147,9 @@ func main() {
 			statsStop := make(chan struct{})
 			defer close(statsStop)
 			go stats.StartPeriodicStatsLogger(statsStop)
+			if logDCStats {
+				go stats.StartPeriodicDCStatsLoggerWithInterval(time.Duration(logDCStatsIntvl)*time.Second, statsStop)
+			}
 
 			logger.Infof("Starting adbind version %s", version)
 			if cfg.Domain.NameAuto || cfg.Domain.Name == "" {
@@ -319,6 +324,8 @@ func main() {
 	rootCmd.Flags().BoolVar(&logCallDuration, "log-call-duration", false, "Append call duration breakdown (total/cache/ldap) to response logs")
 	rootCmd.Flags().BoolVar(&logCallStats, "log-wb-stats", false, "Periodically print per-command call count and avg durations (total/cache/ldap)")
 	rootCmd.Flags().IntVar(&logCallStatsIntvl, "log-wb-stats-interval", 60, "Winbind stats print interval in seconds")
+	rootCmd.Flags().BoolVar(&logDCStats, "log-dc-stats", false, "Periodically print per-DC operation stats (TCP/KRB/DNS/LDAP)")
+	rootCmd.Flags().IntVar(&logDCStatsIntvl, "log-dc-stats-interval", 60, "DC stats print interval in seconds")
 	rootCmd.Flags().BoolVar(&logCallStats, "log-call-stats", false, "Deprecated: use --log-wb-stats")
 	_ = rootCmd.Flags().MarkDeprecated("log-call-stats", "use --log-wb-stats instead")
 	rootCmd.Flags().IntVar(&logCallStatsIntvl, "log-call-stats-interval", 60, "Deprecated: use --log-wb-stats-interval")

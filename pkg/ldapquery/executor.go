@@ -2,9 +2,11 @@ package ldapquery
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // Searcher defines the interface for LDAP search operations.
@@ -18,6 +20,11 @@ type QueryExecutor struct {
 	pageSize  int
 	baseDN    string
 	converter EntryConverter
+	dcName    string
+}
+
+type dcNameProvider interface {
+	DCName() string
 }
 
 // EntryConverter defines how LDAP entries are converted to application types.
@@ -39,19 +46,36 @@ func (d *DefaultEntryConverter) GroupFromEntry(entry *ldap.Entry) *ldapattr.Grou
 
 // NewQueryExecutor creates a QueryExecutor with default settings.
 func NewQueryExecutor(searcher Searcher, baseDN string, pageSize int) *QueryExecutor {
+	dcName := ""
+	if provider, ok := searcher.(dcNameProvider); ok {
+		dcName = provider.DCName()
+	}
 	return &QueryExecutor{
 		searcher:  searcher,
 		baseDN:    baseDN,
 		pageSize:  pageSize,
 		converter: &DefaultEntryConverter{},
+		dcName:    dcName,
 	}
+}
+
+func (qe *QueryExecutor) dc() string {
+	return qe.dcName
+}
+
+func (qe *QueryExecutor) observe(queryType, method string, start time.Time, err error) {
+	stats.ObserveDCLDAPQuery(qe.dc(), queryType, method, time.Since(start), err)
 }
 
 // SearchWithPaging executes an LDAP search with pagination support.
 // If pageSize <= 0, returns all results without paging.
 func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
+	start := time.Now()
+	method := "QueryExecutor.SearchWithPaging"
+	queryType := "search.paged"
 	if qe.pageSize <= 0 {
 		sr, err := qe.searcher.Search(searchRequest)
+		qe.observe(queryType, method, start, err)
 		if err != nil {
 			return nil, err
 		}
@@ -65,6 +89,7 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 		searchRequest.Controls = []ldap.Control{pagingControl}
 		sr, err := qe.searcher.Search(searchRequest)
 		if err != nil {
+			qe.observe(queryType, method, start, err)
 			return nil, err
 		}
 		entries = append(entries, sr.Entries...)
@@ -77,12 +102,14 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 		pagingControl.SetCookie(pagingResult.Cookie)
 	}
 
+	qe.observe(queryType, method, start, nil)
 	return entries, nil
 }
 
 // GetUserByName retrieves a user by username.
 // Returns the first matching user or error if not found.
 func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, error) {
+	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
@@ -93,6 +120,7 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 	)
 
 	sr, err := qe.searcher.Search(searchRequest)
+	qe.observe("user.by_samaccountname", "QueryExecutor.GetUserByName", start, err)
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
@@ -107,6 +135,7 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 // GetUserByUID retrieves a user by POSIX UID.
 // Returns the first matching user or error if not found.
 func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
+	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
@@ -117,6 +146,7 @@ func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 	)
 
 	sr, err := qe.searcher.Search(searchRequest)
+	qe.observe("user.by_uid", "QueryExecutor.GetUserByUID", start, err)
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
@@ -131,6 +161,7 @@ func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 // GetGroupByName retrieves a group by group name.
 // Returns the first matching group or error if not found.
 func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, error) {
+	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
@@ -140,6 +171,7 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 	)
 
 	sr, err := qe.searcher.Search(searchRequest)
+	qe.observe("group.by_samaccountname", "QueryExecutor.GetGroupByName", start, err)
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
@@ -154,6 +186,7 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 // GetGroupByGID retrieves a group by POSIX GID.
 // Returns the first matching group or error if not found.
 func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
+	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
@@ -163,6 +196,7 @@ func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) 
 	)
 
 	sr, err := qe.searcher.Search(searchRequest)
+	qe.observe("group.by_gid", "QueryExecutor.GetGroupByGID", start, err)
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
@@ -177,6 +211,7 @@ func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) 
 // ListUsers returns all users from AD matching the user filter.
 // Uses pagination if configured.
 func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
+	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
@@ -187,6 +222,7 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 	)
 
 	entries, err := qe.SearchWithPaging(searchRequest)
+	qe.observe("user.list_all", "QueryExecutor.ListUsers", start, err)
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
@@ -202,6 +238,7 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 // ListGroups returns all groups from AD.
 // Uses pagination if configured.
 func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
+	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
@@ -211,6 +248,7 @@ func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	)
 
 	entries, err := qe.SearchWithPaging(searchRequest)
+	qe.observe("group.list_all", "QueryExecutor.ListGroups", start, err)
 	if err != nil {
 		return nil, fmt.Errorf("search failed: %v", err)
 	}
