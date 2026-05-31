@@ -14,6 +14,13 @@ type persistentSearcher struct {
 	debugLDAP bool
 }
 
+func (s *persistentSearcher) DCName() string {
+	if s == nil {
+		return ""
+	}
+	return s.dc
+}
+
 func newPersistentSearcher(conn *ldap.Conn, serverHost string, debugLDAP bool) *persistentSearcher {
 	return &persistentSearcher{
 		conn:      conn,

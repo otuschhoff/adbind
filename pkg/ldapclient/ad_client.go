@@ -26,6 +26,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 	"github.com/otuschhoff/adbind/pkg/sitequery"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/trustdomain"
 )
 
@@ -203,12 +204,14 @@ func NewADClient(config Config) (*ADClient, error) {
 
 	var conn *ldap.Conn
 	var err error
+	tcpStart := time.Now()
 
 	if config.DebugLDAP {
 		conn, err = dialLDAPWithCapture(server, false)
 	} else {
 		conn, err = ldap.DialURL(server)
 	}
+	stats.ObserveDCTCPHandshake(serverHost, "ldap_dial", time.Since(tcpStart), err)
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to LDAP: %v", err)
@@ -242,7 +245,9 @@ func NewADClient(config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
 		}
 
+		krbAuthStart := time.Now()
 		err = bindGSSAPIWithAuthenticator(conn, config, serverHost, initializeKerberosAuthenticator(config))
+		stats.ObserveDCKRBAS(serverHost, config.KerberosKDCOverride, time.Since(krbAuthStart), err)
 		if err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("failed to bind with GSSAPI: %v", err)

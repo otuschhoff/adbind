@@ -11,6 +11,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/stats"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -82,7 +83,9 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 	defer cancel()
 
 	// Query using the provided resolver (which handles caching internally)
+	dnsStart := time.Now()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
+	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverDCWithResolver", time.Since(dnsStart), err)
 	if err != nil || len(addrs) == 0 {
 		// Fallback: try to connect directly to domain name on port 389
 		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
@@ -156,7 +159,9 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 
 	// Look up Kerberos KDC via AD DC-scoped SRV records
 	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
+	dnsStart := time.Now()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
+	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverKDCWithResolver", time.Since(dnsStart), err)
 	if err != nil {
 		// Non-recursive fallback on lookup error
 		return fallbackKDC, nil
@@ -210,7 +215,9 @@ func canDialTCP(host string, port uint16, timeout time.Duration) bool {
 	}
 
 	address := net.JoinHostPort(host, strconv.FormatUint(uint64(port), 10))
+	start := time.Now()
 	conn, err := net.DialTimeout("tcp", address, timeout)
+	stats.ObserveDCTCPHandshake(host, fmt.Sprintf("role_check:%d", port), time.Since(start), err)
 	if err != nil {
 		return false
 	}
