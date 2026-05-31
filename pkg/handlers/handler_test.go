@@ -866,6 +866,114 @@ func TestHandleRequestCmd44CompatGetUserSIDsBySID(t *testing.T) {
 	}
 }
 
+func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           10001,
+		GID:           5000,
+		DN:            "CN=User01,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/fme/users/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "Example User One (Consultant)",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	expected, err := handler.getUserBySID(user.SID)
+	if err != nil {
+		t.Fatalf("getUserBySID() returned error: %v", err)
+	}
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWSID}
+	copy(req.Data[:], []byte(user.SID+"\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWSID) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETPWSID response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("GETPWSID structVersion = %d, want 2", resp.StructVersion)
+	}
+
+	var passwd protocol.Winpasswd
+	if err := binary.Read(bytes.NewReader(resp.Data[:binary.Size(passwd)]), binary.LittleEndian, &passwd); err != nil {
+		t.Fatalf("failed to decode Winpasswd: %v", err)
+	}
+	if got := protocol.ExtractString(passwd.PWName[:]); got != expected.Username {
+		t.Fatalf("PWName = %q, want %q", got, expected.Username)
+	}
+	if got := protocol.ExtractString(passwd.PWPasswd[:]); got != "*" {
+		t.Fatalf("PWPasswd = %q, want %q", got, "*")
+	}
+	if passwd.PWUID != expected.UID {
+		t.Fatalf("PWUID = %d, want %d", passwd.PWUID, expected.UID)
+	}
+	if passwd.PWGID != expected.GID {
+		t.Fatalf("PWGID = %d, want %d", passwd.PWGID, expected.GID)
+	}
+	if got := protocol.ExtractString(passwd.PWGecos[:]); got != expected.Gecos {
+		t.Fatalf("PWGecos = %q, want %q", got, expected.Gecos)
+	}
+	if got := protocol.ExtractString(passwd.PWDir[:]); got != expected.HomeDirectory {
+		t.Fatalf("PWDir = %q, want %q", got, expected.HomeDirectory)
+	}
+	if got := protocol.ExtractString(passwd.PWShell[:]); got != expected.Shell {
+		t.Fatalf("PWShell = %q, want %q", got, expected.Shell)
+	}
+}
+
+func TestHandleRequestCmd3CompatGetPwSidReadsSIDFromUser40(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           10001,
+		GID:           5000,
+		DN:            "CN=User01,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/fme/users/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "Example User One (Consultant)",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	expected, err := handler.getUserBySID(user.SID)
+	if err != nil {
+		t.Fatalf("getUserBySID() returned error: %v", err)
+	}
+
+	req := &protocol.WinbinddRequest{Cmd: 3}
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[40:], []byte(user.SID+"\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd3 GETPWSID compat) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd3 GETPWSID compat response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("cmd3 GETPWSID compat structVersion = %d, want 2", resp.StructVersion)
+	}
+
+	var passwd protocol.Winpasswd
+	if err := binary.Read(bytes.NewReader(resp.Data[:binary.Size(passwd)]), binary.LittleEndian, &passwd); err != nil {
+		t.Fatalf("failed to decode Winpasswd: %v", err)
+	}
+	if got := protocol.ExtractString(passwd.PWName[:]); got != expected.Username {
+		t.Fatalf("PWName = %q, want %q", got, expected.Username)
+	}
+	if got := protocol.ExtractString(passwd.PWPasswd[:]); got != "*" {
+		t.Fatalf("PWPasswd = %q, want %q", got, "*")
+	}
+	if passwd.PWUID != expected.UID {
+		t.Fatalf("PWUID = %d, want %d", passwd.PWUID, expected.UID)
+	}
+	if passwd.PWGID != expected.GID {
+		t.Fatalf("PWGID = %d, want %d", passwd.PWGID, expected.GID)
+	}
+}
+
 func TestParseXIDTokens(t *testing.T) {
 	tokens := parseXIDTokens([]byte("U1001\nG7001\nb42\n\x00"))
 	if len(tokens) != 3 {
