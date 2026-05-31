@@ -742,7 +742,7 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 	if conn == nil || reader == nil {
 		return nil
 	}
-	if cmd != protocol.WINBINDD_XIDS_TO_SIDS && cmd != protocol.WINBINDD_CHECK_MACHACC {
+	if cmd != protocol.WINBINDD_XIDS_TO_SIDS && cmd != protocol.WINBINDD_CHECK_MACHACC && cmd != protocol.WINBINDD_PING {
 		return nil
 	}
 
@@ -762,6 +762,10 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 		}
 	case protocol.WINBINDD_CHECK_MACHACC:
 		if !isRIDPrefix(first[0]) {
+			return nil
+		}
+	case protocol.WINBINDD_PING:
+		if first[0] != 'S' {
 			return nil
 		}
 	}
@@ -791,8 +795,28 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 		if !isValidLookupRIDSSideband(sideband) {
 			return nil
 		}
+	case protocol.WINBINDD_PING:
+		if !isValidSIDToUIDSideband(sideband) {
+			return nil
+		}
 	}
 	return sideband
+}
+
+func isValidSIDToUIDSideband(data []byte) bool {
+	trimmed := strings.TrimSpace(strings.TrimRight(string(data), "\x00"))
+	if trimmed == "" {
+		return false
+	}
+	return strings.HasPrefix(trimmed, "S-")
+}
+
+func sidToUIDSideband(data []byte) string {
+	trimmed := strings.TrimSpace(strings.TrimRight(string(data), "\x00"))
+	if strings.HasPrefix(trimmed, "S-") {
+		return trimmed
+	}
+	return ""
 }
 
 func isXIDPrefix(b byte) bool {
@@ -878,7 +902,7 @@ func requestSummary(req *protocol.WinbinddRequest) string {
 
 	b.WriteString("WinbinddRequest {\n")
 	b.WriteString(fmt.Sprintf("  %-11s %d (0x%08x)\n", "Length:", req.Length, req.Length))
-	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Cmd:", req.Cmd, cmdName(req.Cmd)))
+	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Cmd:", req.Cmd, cmdNameForRequest(req)))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "OrigCmd:", req.OrigCmd))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "Pid:", req.Pid))
 	b.WriteString(fmt.Sprintf("  %-11s 0x%08x (%s)\n", "Flags:", req.Flags, formatFlags(req.Flags)))
@@ -1046,6 +1070,18 @@ func cmdName(cmd uint32) string {
 	default:
 		return fmt.Sprintf("UNKNOWN_%d", cmd)
 	}
+}
+
+func cmdNameForRequest(req *protocol.WinbinddRequest) string {
+	if req != nil && req.Cmd == protocol.WINBINDD_PING {
+		if sidToUIDSideband(req.ExtraData) != "" {
+			return "WINBINDD_SID_TO_UID"
+		}
+	}
+	if req == nil {
+		return "UNKNOWN"
+	}
+	return cmdName(req.Cmd)
 }
 
 func resultName(result uint32) string {

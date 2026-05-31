@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -186,5 +187,46 @@ func TestReadLookupRIDSSideband_InvalidToken(t *testing.T) {
 	got := readLookupRIDSSideband(serverConn, bufio.NewReader(serverConn))
 	if len(got) != 0 {
 		t.Fatalf("readLookupRIDSSideband() = %q, want nil", got)
+	}
+}
+
+func TestReadRequestSidebandSIDToUID_Valid(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	want := []byte("S-1-5-21-5-7-6-7507\n\x00")
+	go func() {
+		_, _ = clientConn.Write(want)
+	}()
+
+	got := readRequestSideband(serverConn, bufio.NewReader(serverConn), protocol.WINBINDD_PING)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("readRequestSideband(cmd25) = %q, want %q", got, want)
+	}
+}
+
+func TestReadRequestSidebandSIDToUID_InvalidPrefix(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	go func() {
+		_, _ = clientConn.Write([]byte("U10001\n\x00"))
+	}()
+
+	got := readRequestSideband(serverConn, bufio.NewReader(serverConn), protocol.WINBINDD_PING)
+	if len(got) != 0 {
+		t.Fatalf("readRequestSideband(cmd25 invalid) = %q, want nil", got)
+	}
+}
+
+func TestRequestSummaryCmd25SIDToUIDName(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req.ExtraData = []byte("S-1-5-21-5-7-6-7507\n\x00")
+
+	summary := requestSummary(req)
+	if !strings.Contains(summary, "Cmd:        25 (WINBINDD_SID_TO_UID)") {
+		t.Fatalf("requestSummary missing SID_TO_UID cmd name:\n%s", summary)
 	}
 }
