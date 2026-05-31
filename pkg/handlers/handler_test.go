@@ -379,6 +379,79 @@ func TestHandleRequestCheckMachineAccountFailsWithoutBackends(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCmd23LookupRIDsFromData(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=eu,DC=example,DC=com",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	client := newMockLDAPClient(user, nil)
+	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	binary.LittleEndian.PutUint32(req.Data[:4], 7507)
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd23 LOOKUPRIDS data) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd23 LOOKUPRIDS data) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd23 LOOKUPRIDS response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := protocol.ExtractString(resp.Data[:]); got != "EXAMPLE" {
+		t.Fatalf("cmd23 LOOKUPRIDS domain = %q, want %q", got, "EXAMPLE")
+	}
+	if got := string(resp.ExtraData); got != "1 user01\n\x00" {
+		t.Fatalf("cmd23 LOOKUPRIDS extra_data = %q, want %q", got, "1 user01\\n\\x00")
+	}
+}
+
+func TestHandleRequestCmd23LookupRIDsFromExtraData(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=eu,DC=example,DC=com",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	client := newMockLDAPClient(user, nil)
+	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	req.ExtraData = []byte("7507\n\x00")
+	req.ExtraLen = uint32(len(req.ExtraData))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd23 LOOKUPRIDS extra_data) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd23 LOOKUPRIDS extra_data) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd23 LOOKUPRIDS response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := protocol.ExtractString(resp.Data[:]); got != "EXAMPLE" {
+		t.Fatalf("cmd23 LOOKUPRIDS domain = %q, want %q", got, "EXAMPLE")
+	}
+	if got := string(resp.ExtraData); got != "1 user01\n\x00" {
+		t.Fatalf("cmd23 LOOKUPRIDS extra_data = %q, want %q", got, "1 user01\\n\\x00")
+	}
+}
+
 func TestHandleRequestLookupNameCompatParsesUser40(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "alice",
