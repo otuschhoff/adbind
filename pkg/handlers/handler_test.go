@@ -545,6 +545,16 @@ func TestHandleRequestXIDsToSIDsInvalidPayload(t *testing.T) {
 	}
 }
 
+func TestHandleXIDsToSIDsFormatsExtraDataTerminator(t *testing.T) {
+	got := formatXIDsToSIDsExtraData([]string{"S-1-5-21-5-7-6-7001"})
+	if len(got) < 2 || got[len(got)-2] != '\n' || got[len(got)-1] != 0 {
+		t.Fatalf("formatted cmd26 payload missing newline+NUL terminator: %v", got)
+	}
+	if string(got) != "S-1-5-21-5-7-6-7001\n\x00" {
+		t.Fatalf("formatted cmd26 payload = %q", string(got))
+	}
+}
+
 func TestHandleRequestGetGrEnt(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()

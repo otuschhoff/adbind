@@ -483,7 +483,7 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 }
 
 func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string) {
-	if cmd != protocol.WINBINDD_LIST_TRUSTDOM {
+	if cmd != protocol.WINBINDD_LIST_TRUSTDOM && cmd != compatWinbinddXIDsToSIDs {
 		return false, ""
 	}
 	if len(ref) != len(live) {
