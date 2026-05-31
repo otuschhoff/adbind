@@ -970,6 +970,38 @@ func TestHandleRequestGetPwEnt(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCmd36CompatGetDCNameReturnsFQDNInData(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+
+	domainObj, err := domain.New(domain.Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+	domainObj.UpsertDomainDCs("eu.example.com", []domain.CachedDC{{Name: "LABD1-SDC19.eu.example.com", IP: "10.0.0.19"}})
+	handler.SetDomainObject(domainObj)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWENT}
+	copy(req.Domain[:], "eu.example.com")
+	copy(req.User[:], "wbinfo")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd36 compat GETDCNAME) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd36 compat GETDCNAME) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd36 compat GETDCNAME result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := protocol.ExtractString(resp.Data[:protocol.FSTRING_LEN]); got != "LABD1-SDC19.eu.example.com" {
+		t.Fatalf("cmd36 compat GETDCNAME dc fqdn = %q, want %q", got, "LABD1-SDC19.eu.example.com")
+	}
+	if len(resp.ExtraData) != 0 {
+		t.Fatalf("cmd36 compat GETDCNAME extra_data len = %d, want 0", len(resp.ExtraData))
+	}
+}
+
 // TestHandleInterfaceVersion tests the handleInterfaceVersion method directly
 func TestHandleInterfaceVersion(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")

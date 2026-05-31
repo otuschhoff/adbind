@@ -161,6 +161,10 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return h.handleGetGrEnt(req)
 
 	case protocol.WINBINDD_GETPWENT:
+		if isCompatGetDCNameCmd36(req) {
+			effectiveCmd = protocol.WINBINDD_GETDCNAME
+			return h.handleGetDCNameCmd36Compat(req)
+		}
 		return h.handleGetPwEnt(req)
 
 	case protocol.WINBINDD_LIST_TRUSTDOM:
@@ -188,6 +192,36 @@ func sidToUIDSIDFromRequest(req *protocol.WinbinddRequest) (string, bool) {
 		return sideband, req.Cmd == protocol.WINBINDD_PING
 	}
 	return "", false
+}
+
+func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+	domain := strings.TrimSpace(protocol.ExtractString(req.Domain[:]))
+	if domain != "" && domain != "wbinfo" {
+		return domain
+	}
+	domain = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
+	if domain != "" && domain != "wbinfo" {
+		return domain
+	}
+	return ""
+}
+
+func isCompatGetDCNameCmd36(req *protocol.WinbinddRequest) bool {
+	if req == nil || req.Cmd != protocol.WINBINDD_GETPWENT {
+		return false
+	}
+	user := strings.TrimSpace(protocol.ExtractString(req.User[:]))
+	if user != "" && user != "wbinfo" {
+		return false
+	}
+	domain := extractGetDCNameTargetDomain(req)
+	if domain == "" {
+		return false
+	}
+	return strings.Contains(domain, ".")
 }
 
 // handlePingDC returns the currently selected/known DC for the requested domain.
@@ -418,6 +452,34 @@ func (h *Handler) handleGetDCName(req *protocol.WinbinddRequest) (*protocol.Winb
 
 	logging.Infof("GetDCName requested for domain: %s, returning DC: %s (%s)", domainRequested, dcName, dcIP)
 
+	return resp, nil
+}
+
+func (h *Handler) handleGetDCNameCmd36Compat(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	domainRequested := extractGetDCNameTargetDomain(req)
+	if domainRequested == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+	}
+	if h.domainObj == nil {
+		logging.Infof("No domain object available for cmd36 getdcname compatibility lookup: %s", domainRequested)
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+	}
+
+	dcs := h.domainObj.GetDCs(domainRequested, h.config.Domain.NetbiosName)
+	if len(dcs) == 0 {
+		logging.Infof("No cached DC information available for cmd36 getdcname compatibility lookup: %s", domainRequested)
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+	}
+
+	dcName := strings.TrimSpace(dcs[0].Name)
+	if dcName == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, nil
+	}
+
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	protocol.SetString(resp.Data[:protocol.FSTRING_LEN], dcName)
+
+	logging.Infof("GetDCName(cmd36 compat) requested for domain: %s, returning DC: %s", domainRequested, dcName)
 	return resp, nil
 }
 
