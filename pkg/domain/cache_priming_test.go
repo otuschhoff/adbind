@@ -5,9 +5,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 func TestUpsertDomainInfoCopiesSites(t *testing.T) {
@@ -89,6 +91,33 @@ func TestGetDCsUsesTrustedDomainNormalization(t *testing.T) {
 	}
 	if dcs[0].Name != "dc1.child.testdomain.local" || dcs[0].IP != "192.0.2.20" {
 		t.Fatalf("GetDCs returned %#v, want child DC entry", dcs[0])
+	}
+}
+
+func TestGetDCsPrefersBestRatedDC(t *testing.T) {
+	d := &Domain{
+		dnsDomain: "example.com",
+		dcCache:   make(map[string][]CachedDC),
+	}
+	d.UpsertDomainDCs("example.com", []CachedDC{
+		{Name: "dc-slow.example.com", IP: "192.0.2.10"},
+		{Name: "dc-fast.example.com", IP: "192.0.2.11"},
+	})
+
+	stats.ObserveDCTCPHandshake("dc-slow.example.com", "ldap_dial", 60*time.Millisecond, nil)
+	stats.ObserveDCKRBAS("dc-slow.example.com", "dc-slow", 70*time.Millisecond, nil)
+	stats.ObserveDCLDAPQuery("dc-slow.example.com", "rootdse", "search", 80*time.Millisecond, nil)
+
+	stats.ObserveDCTCPHandshake("dc-fast.example.com", "ldap_dial", 5*time.Millisecond, nil)
+	stats.ObserveDCKRBAS("dc-fast.example.com", "dc-fast", 7*time.Millisecond, nil)
+	stats.ObserveDCLDAPQuery("dc-fast.example.com", "rootdse", "search", 9*time.Millisecond, nil)
+
+	dcs := d.GetDCs("example.com", "EXAMPLE")
+	if len(dcs) != 2 {
+		t.Fatalf("GetDCs len=%d, want 2", len(dcs))
+	}
+	if dcs[0].Name != "dc-fast.example.com" {
+		t.Fatalf("GetDCs[0] = %#v, want fastest rated DC first", dcs[0])
 	}
 }
 

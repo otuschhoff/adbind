@@ -2,6 +2,7 @@ package stats
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -23,10 +24,32 @@ type dcOpAggregate struct {
 	TotalNS uint64
 }
 
+type dcRating struct {
+	TCPAvgMS        float64
+	KRBAvgMS        float64
+	LDAPAvgMS       float64
+	TCPFailureEMA   float64
+	GeneralErrorEMA float64
+	Samples         uint64
+	UpdatedAt       time.Time
+}
+
 var (
 	dcStatsMu   sync.Mutex
 	dcStats     = make(map[dcOpKey]dcOpAggregate)
 	dcStatsLast = make(map[dcOpKey]dcOpAggregate)
+	dcRatings   = make(map[string]dcRating)
+)
+
+const (
+	dcRatingLatencyAlpha = 0.35
+	dcRatingPenaltyAlpha = 0.45
+	tcpWeight            = 0.55
+	krbWeight            = 0.25
+	ldapWeight           = 0.20
+	unknownLatencyMS     = 2500.0
+	tcpFailurePenaltyMS  = 12000.0
+	errorPenaltyMS       = 2500.0
 )
 
 func normalizeDC(dc string) string {
@@ -46,8 +69,9 @@ func normalizeLabel(v, fallback string) string {
 }
 
 func recordDCOperation(dc, category, op, method string, dur time.Duration, err error) {
+	normalizedDC := normalizeDC(dc)
 	key := dcOpKey{
-		DC:       normalizeDC(dc),
+		DC:       normalizedDC,
 		Category: normalizeLabel(category, "other"),
 		Op:       normalizeLabel(op, "unspecified"),
 		Method:   normalizeLabel(method, "n/a"),
@@ -63,7 +87,69 @@ func recordDCOperation(dc, category, op, method string, dur time.Duration, err e
 		agg.TotalNS += uint64(dur.Nanoseconds())
 	}
 	dcStats[key] = agg
+	updateDCRatingLocked(normalizedDC, key.Category, dur, err)
 	dcStatsMu.Unlock()
+}
+
+func updateEMA(current *float64, sample, alpha float64) {
+	if *current == 0 {
+		*current = sample
+		return
+	}
+	*current = alpha*sample + (1-alpha)*(*current)
+}
+
+func updateDCRatingLocked(dc, category string, dur time.Duration, err error) {
+	rating := dcRatings[dc]
+	if dur > 0 {
+		latencyMS := float64(dur) / float64(time.Millisecond)
+		switch category {
+		case "tcp":
+			updateEMA(&rating.TCPAvgMS, latencyMS, dcRatingLatencyAlpha)
+		case "krb":
+			updateEMA(&rating.KRBAvgMS, latencyMS, dcRatingLatencyAlpha)
+		case "ldap":
+			updateEMA(&rating.LDAPAvgMS, latencyMS, dcRatingLatencyAlpha)
+		}
+	}
+
+	tcpFailureSample := 0.0
+	generalErrorSample := 0.0
+	if err != nil {
+		if category == "tcp" {
+			tcpFailureSample = 1.0
+		} else {
+			generalErrorSample = 1.0
+		}
+	}
+	updateEMA(&rating.TCPFailureEMA, tcpFailureSample, dcRatingPenaltyAlpha)
+	updateEMA(&rating.GeneralErrorEMA, generalErrorSample, dcRatingPenaltyAlpha)
+	rating.Samples++
+	rating.UpdatedAt = time.Now().UTC()
+	dcRatings[dc] = rating
+}
+
+func ratedLatency(avg float64) float64 {
+	if avg <= 0 || math.IsNaN(avg) || math.IsInf(avg, 0) {
+		return unknownLatencyMS
+	}
+	return avg
+}
+
+func scoreDCRating(rating dcRating) float64 {
+	base := tcpWeight*ratedLatency(rating.TCPAvgMS) + krbWeight*ratedLatency(rating.KRBAvgMS) + ldapWeight*ratedLatency(rating.LDAPAvgMS)
+	penalty := rating.TCPFailureEMA*tcpFailurePenaltyMS + rating.GeneralErrorEMA*errorPenaltyMS
+	return base + penalty
+}
+
+func DCRatingScore(dc string) (float64, bool) {
+	dcStatsMu.Lock()
+	defer dcStatsMu.Unlock()
+	rating, ok := dcRatings[normalizeDC(dc)]
+	if !ok || rating.Samples == 0 {
+		return 0, false
+	}
+	return scoreDCRating(rating), true
 }
 
 func ObserveDCTCPHandshake(dc, op string, dur time.Duration, err error) {
