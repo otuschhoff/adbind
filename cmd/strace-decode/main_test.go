@@ -548,6 +548,51 @@ func TestExtractRequestAttributesXIDsToSIDsWithSideband(t *testing.T) {
 	}
 }
 
+func TestExtractRequestAttributesPingWithSIDToUIDSideband(t *testing.T) {
+	reqLen := 2136
+	buf := make([]byte, reqLen+50)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_PING)
+	copy(buf[280:], []byte("wbinfo\x00"))
+	copy(buf[reqLen:], []byte("S-1-5-21-5-7-6-7507\n\x00"))
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["cmd"]; got != "25 (WINBINDD_SID_TO_UID)" {
+		t.Fatalf("cmd = %q, want %q", got, "25 (WINBINDD_SID_TO_UID)")
+	}
+	if got := attrs["lookup_sid"]; got != "\"S-1-5-21-5-7-6-7507\"" {
+		t.Fatalf("lookup_sid = %q, want %q", got, "\"S-1-5-21-5-7-6-7507\"")
+	}
+}
+
+func TestCollectComparablePacketsPingSIDToUIDCommandName(t *testing.T) {
+	reqLen := 2136
+	base := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_PING)
+
+	resp := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+
+	packets := []stracePacket{
+		{op: "write", data: base, line: 1},
+		{op: "write", data: []byte("S-1-5-21-5-7-6-7507\n\x00"), line: 2},
+		{op: "read", data: resp, line: 3},
+	}
+
+	comparable := collectComparablePackets(packets, nil, nil, false, false)
+	if len(comparable) != 2 {
+		t.Fatalf("len(comparable) = %d, want 2", len(comparable))
+	}
+	if got := comparable[0].cmdName; got != "WINBINDD_SID_TO_UID" {
+		t.Fatalf("write cmdName = %q, want %q", got, "WINBINDD_SID_TO_UID")
+	}
+	if got := comparable[1].cmdName; got != "WINBINDD_SID_TO_UID" {
+		t.Fatalf("read cmdName = %q, want %q", got, "WINBINDD_SID_TO_UID")
+	}
+}
+
 func TestAppendRequestSidebandCheckMachAcc(t *testing.T) {
 	reqLen := 2136
 	base := make([]byte, reqLen)
@@ -646,6 +691,22 @@ func TestExtractResponseAttributesLookupSIDCompat(t *testing.T) {
 	}
 	if got := attrs["account_type"]; got != "1" {
 		t.Fatalf("account_type attribute = %q, want %q", got, "1")
+	}
+}
+
+func TestExtractResponseAttributesPingSIDToUIDExtra(t *testing.T) {
+	resp := make([]byte, 4016)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	binary.LittleEndian.PutUint32(resp[8:12], 33)
+	copy(resp[4008:], []byte("U10001\n\x00"))
+
+	attrs := extractResponseAttributes(resp, protocol.WINBINDD_PING)
+	if got := attrs["uid"]; got != "10001" {
+		t.Fatalf("uid attribute = %q, want %q", got, "10001")
+	}
+	if got := attrs["interface_version"]; got != "" {
+		t.Fatalf("interface_version = %q, want empty when UID token is present", got)
 	}
 }
 

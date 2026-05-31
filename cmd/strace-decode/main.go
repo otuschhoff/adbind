@@ -147,6 +147,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	var foundFirstWrite bool
 
 	var lastCmd uint32
+	var lastCmdName string
 	var validPacketNum int // Counter for valid packets only
 	for i := 0; i < len(packets); i++ {
 		pkt := packets[i]
@@ -203,6 +204,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 				}
 				currentCmd = req.Cmd
 				lastCmd = currentCmd
+				lastCmdName = commandNameForRequest(req, data)
 				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
 			} else {
 				shouldShow = false
@@ -260,7 +262,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 				fmt.Printf("  decode error: %v\n", err)
 			}
 		case "read":
-			if err := decodeResponse(data, lastCmd); err != nil {
+			if err := decodeResponse(data, lastCmd, lastCmdName); err != nil {
 				fmt.Printf("  decode error: %v\n", err)
 			}
 		}
@@ -291,6 +293,68 @@ const (
 
 var dumpPacketHex bool
 var currentWbinfoInvocation []string
+
+func wbinfoInvocationHasSIDToUID() bool {
+	for _, arg := range currentWbinfoInvocation {
+		if arg == "-S" || strings.HasPrefix(arg, "--sid-to-uid") {
+			return true
+		}
+	}
+	return false
+}
+
+func extractSIDToUIDSideband(req *protocol.WinbinddRequest, raw []byte) (string, bool) {
+	if req == nil || req.Cmd != protocol.WINBINDD_PING {
+		return "", false
+	}
+	if int(req.Length) <= 0 || len(raw) <= int(req.Length) {
+		return "", false
+	}
+	trimmed := strings.TrimSpace(strings.TrimRight(string(raw[int(req.Length):]), "\x00"))
+	if trimmed == "" || !strings.HasPrefix(trimmed, "S-") {
+		return "", false
+	}
+	return trimmed, true
+}
+
+func parseSIDToUIDExtra(extra []byte) (uint32, bool) {
+	if len(extra) == 0 {
+		return 0, false
+	}
+	token := strings.TrimSpace(strings.TrimRight(string(extra), "\x00"))
+	if token == "" {
+		return 0, false
+	}
+	kind, id, ok := parseXIDToken(token)
+	if !ok || kind != 'U' {
+		return 0, false
+	}
+	return id, true
+}
+
+func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
+	if req == nil {
+		return "UNKNOWN"
+	}
+	if req.Cmd == protocol.WINBINDD_PING {
+		if _, ok := extractSIDToUIDSideband(req, raw); ok || wbinfoInvocationHasSIDToUID() {
+			return "WINBINDD_SID_TO_UID"
+		}
+	}
+	return commandName(req.Cmd)
+}
+
+func commandNameForResponse(cmd uint32, extra []byte) string {
+	if cmd == protocol.WINBINDD_PING {
+		if _, ok := parseSIDToUIDExtra(extra); ok || wbinfoInvocationHasSIDToUID() {
+			return "WINBINDD_SID_TO_UID"
+		}
+	}
+	if cmd == 0 {
+		return "unknown"
+	}
+	return commandName(cmd)
+}
 
 func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
 	refArgs, refPackets, err := parseStrace(refPath)
@@ -432,12 +496,12 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 
 			// Decode both responses
 			fmt.Printf("\n  reference response:\n")
-			if err := decodeResponse(refResp.data, refPkt.cmd); err != nil {
+			if err := decodeResponse(refResp.data, refPkt.cmd, refResp.cmdName); err != nil {
 				fmt.Printf("    error decoding: %v\n", err)
 			}
 
 			fmt.Printf("\n  live response:\n")
-			if err := decodeResponse(liveResponse, refPkt.cmd); err != nil {
+			if err := decodeResponse(liveResponse, refPkt.cmd, refResp.cmdName); err != nil {
 				fmt.Printf("    error decoding: %v\n", err)
 			}
 
@@ -593,6 +657,7 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 	var lastWriteWasELF bool
 	var foundFirstWrite bool
 	var lastCmd uint32
+	var lastCmdName string
 	var validPacketNum int
 
 	for i := 0; i < len(packets); i++ {
@@ -636,6 +701,7 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 				}
 				currentCmd = req.Cmd
 				lastCmd = currentCmd
+				lastCmdName = commandNameForRequest(req, data)
 				shouldShow = len(cmdFilter) == 0 || cmdFilter[currentCmd]
 			} else {
 				shouldShow = false
@@ -671,9 +737,14 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 			continue
 		}
 
-		cmdName := commandName(currentCmd)
-		if currentCmd == 0 && pkt.op == "read" {
-			cmdName = "unknown"
+		cmdName := lastCmdName
+		if pkt.op == "write" {
+			cmdName = commandName(currentCmd)
+			if req, err := protocol.ParseRequest(data); err == nil {
+				cmdName = commandNameForRequest(req, data)
+			}
+		} else if cmdName == "" {
+			cmdName = commandNameForResponse(currentCmd, nil)
 		}
 		out = append(out, comparePacket{
 			op:        pkt.op,
@@ -1067,7 +1138,7 @@ func extractRequestAttributes(data []byte) map[string]string {
 		return attrs
 	}
 	attrs["length"] = fmt.Sprintf("%d", req.Length)
-	attrs["cmd"] = fmt.Sprintf("%d (%s)", req.Cmd, commandName(req.Cmd))
+	attrs["cmd"] = fmt.Sprintf("%d (%s)", req.Cmd, commandNameForRequest(req, data))
 	attrs["orig_cmd"] = fmt.Sprintf("%d (%s)", req.OrigCmd, commandName(req.OrigCmd))
 	attrs["pid"] = fmt.Sprintf("%d", req.Pid)
 	attrs["flags"] = fmt.Sprintf("0x%08x", req.Flags)
@@ -1115,6 +1186,11 @@ func extractRequestAttributes(data []byte) map[string]string {
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
 		sid := protocol.ExtractString(req.Data[:])
 		if sid != "" {
+			attrs["lookup_sid"] = formatString(sid)
+		}
+	case protocol.WINBINDD_PING:
+		if sid, ok := extractSIDToUIDSideband(req, data); ok {
+			attrs["user_lookup"] = formatString(sid)
 			attrs["lookup_sid"] = formatString(sid)
 		}
 	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
@@ -1206,6 +1282,12 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 			attrs[key] = value
 		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
+		if cmd == protocol.WINBINDD_PING {
+			if uid, ok := parseSIDToUIDExtra(extra); ok {
+				attrs["uid"] = fmt.Sprintf("%d", uid)
+				break
+			}
+		}
 		if len(payload) >= 4 {
 			ver := binary.LittleEndian.Uint32(payload[:4])
 			attrs["interface_version"] = fmt.Sprintf("%d", ver)
@@ -2004,7 +2086,7 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		return 0, err
 	}
 
-	cmdName := commandName(req.Cmd)
+	cmdName := commandNameForRequest(req, data)
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
 	fmt.Printf("  request: cmd=%d (%s)\n", req.Cmd, cmdNameStyled)
 
@@ -2063,6 +2145,10 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 	} else if req.Cmd == protocol.WINBINDD_CHECK_MACHACC {
 		if domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:])); domainSID != "" {
 			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
+		}
+	} else if req.Cmd == protocol.WINBINDD_PING {
+		if sid, ok := extractSIDToUIDSideband(req, data); ok {
+			printSubField(int(req.Length), "sideband SID", "string", len(sid)+1, formatString(sid))
 		}
 	} else if lookup := extractLookupNameFromUserField(req); lookup != "" {
 		printSubField(24+protocol.FSTRING_LEN+40, "User[40:]", "string", len(lookup)+1, formatString(lookup))
@@ -2148,6 +2234,10 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 		}
 		if rid, ok := extractCheckMachAccRID(req, raw); ok {
 			fmt.Printf("  derived: target_rid=%d\n", rid)
+		}
+	case protocol.WINBINDD_PING:
+		if sid, ok := extractSIDToUIDSideband(req, raw); ok {
+			fmt.Printf("  derived: lookup_sid=%s\n", formatString(sid))
 		}
 	case compatWinbinddXIDsToSIDs:
 		if int(req.Length) <= 0 || len(raw) <= int(req.Length) {
@@ -2366,7 +2456,7 @@ func extractRequestTargetName(req *protocol.WinbinddRequest) string {
 }
 
 // decodeResponse prints a field-by-field response breakdown for a cmd.
-func decodeResponse(data []byte, lastCmd uint32) error {
+func decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
 	if len(data) < 8 {
 		return fmt.Errorf("response too short: %d bytes", len(data))
 	}
@@ -2384,9 +2474,9 @@ func decodeResponse(data []byte, lastCmd uint32) error {
 		extra = data[dataStart+4000:]
 	}
 
-	cmdName := commandName(lastCmd)
-	if lastCmd == 0 {
-		cmdName = "unknown"
+	cmdName := cmdNameOverride
+	if cmdName == "" {
+		cmdName = commandNameForResponse(lastCmd, extra)
 	}
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
 	fmt.Printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdNameStyled)
@@ -2480,6 +2570,12 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			fmt.Printf("  info: dsgetdcname decode failed: %v\n", err)
 		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
+		if cmd == protocol.WINBINDD_PING {
+			if uid, ok := parseSIDToUIDExtra(extra); ok {
+				fmt.Printf("  info: uid=%d\n", uid)
+				break
+			}
+		}
 		if len(payload) >= 4 {
 			ver := binary.LittleEndian.Uint32(payload[:4])
 			fmt.Printf("  info: interface_version=%d\n", ver)
