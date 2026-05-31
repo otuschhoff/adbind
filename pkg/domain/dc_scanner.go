@@ -10,6 +10,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // CachedDC is a normalized DC cache entry for winbind handler lookups.
@@ -134,15 +135,45 @@ func (d *Domain) GetDCs(domainRequested, netbiosName string) []CachedDC {
 	}
 
 	if dcs := d.DCSnapshot(lookupDomain); len(dcs) > 0 {
+		sortCachedDCsByRating(dcs)
 		return dcs
 	}
 
 	primaryDomain := normalizeDomainKey(d.dnsDomain)
 	if primaryDomain != "" && primaryDomain != lookupDomain {
-		return d.DCSnapshot(primaryDomain)
+		dcs := d.DCSnapshot(primaryDomain)
+		sortCachedDCsByRating(dcs)
+		return dcs
 	}
 
 	return nil
+}
+
+func sortCachedDCsByRating(dcs []CachedDC) {
+	if len(dcs) < 2 {
+		return
+	}
+	sort.SliceStable(dcs, func(i, j int) bool {
+		leftScore, leftOK := stats.DCRatingScore(dcs[i].Name)
+		if !leftOK && dcs[i].IP != "" {
+			leftScore, leftOK = stats.DCRatingScore(dcs[i].IP)
+		}
+		rightScore, rightOK := stats.DCRatingScore(dcs[j].Name)
+		if !rightOK && dcs[j].IP != "" {
+			rightScore, rightOK = stats.DCRatingScore(dcs[j].IP)
+		}
+
+		if leftOK && rightOK {
+			if leftScore == rightScore {
+				return false
+			}
+			return leftScore < rightScore
+		}
+		if leftOK != rightOK {
+			return leftOK
+		}
+		return false
+	})
 }
 
 // UpsertDomainDCs stores DC entries in the domain cache for the given domain.
