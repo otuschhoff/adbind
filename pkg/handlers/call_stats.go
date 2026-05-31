@@ -297,6 +297,12 @@ func avgDuration(totalNs uint64, count uint64) time.Duration {
 
 func formatAvgDurationMs(totalNs uint64, count uint64) string {
 	avg := avgDuration(totalNs, count)
+	if avg == 0 {
+		return ""
+	}
+	if avg < 50*time.Microsecond {
+		return "  <   "
+	}
 	return fmt.Sprintf("%.1f ms", avg.Seconds()*1000.0)
 }
 
