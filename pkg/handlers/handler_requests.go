@@ -20,6 +20,7 @@ const (
 	// Compatibility aliases observed in some Samba traces.
 	compatWinbinddLookupSid  uint32 = 21
 	compatWinbinddLookupName uint32 = 22
+	compatWinbinddSID2XID    uint32 = 25_001
 	compatWinbinddPingDC     uint32 = 31
 	compatWinbinddPing       uint32 = 32
 	compatWinbinddInfo       uint32 = 33
@@ -70,7 +71,7 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 
 	case protocol.WINBINDD_PING:
 		if sid, isCompat := sidToUIDSIDFromRequest(req); sid != "" && isCompat {
-			effectiveCmd = protocol.WINBINDD_SID_TO_UID
+			effectiveCmd = compatWinbinddSID2XID
 			return h.handleSidToUid(req)
 		}
 		return h.handlePing(req)
@@ -1132,6 +1133,9 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 // handleSidToUid converts a Windows SID to a Unix UID.
 func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	sid, compatCmd25 := sidToUIDSIDFromRequest(req)
+	if compatCmd25 {
+		return h.handleSidToXIDCompat(sid)
+	}
 
 	logging.Infof("Converting SID to UID: %s", sid)
 
@@ -1149,13 +1153,6 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		StructVersion: 2,
 	}
 
-	if compatCmd25 {
-		copy(resp.Data[3992:4000], sidToUIDCompatDataTail[:])
-		resp.ExtraData = []byte(fmt.Sprintf("U%d\n\x00", uid))
-		logging.Infof("SID %s converted to UID %d (cmd25 compat extra-data format)", sid, uid)
-		return resp, nil
-	}
-
 	// Store UID in data field as uint32
 	resp.Data[0] = byte(uid)
 	resp.Data[1] = byte(uid >> 8)
@@ -1165,6 +1162,53 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("SID %s converted to UID %d", sid, uid)
 
 	return resp, nil
+}
+
+// handleSidToXIDCompat emits cmd25 SID2XID responses as newline-delimited
+// XID tokens in extra_data, preferring user identity and falling back to group.
+func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, error) {
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+	}
+	copy(resp.Data[3992:4000], sidToUIDCompatDataTail[:])
+
+	if user, userErr := h.getUserBySID(sid); userErr == nil && user != nil {
+		resp.ExtraData = []byte(fmt.Sprintf("U%d\n\x00", user.UID))
+		logging.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, user.UID)
+		return resp, nil
+	}
+
+	if name, accountType, lookupErr := h.lookupSID(sid); lookupErr == nil {
+		if accountType == 1 {
+			if user, userErr := h.getUserByName(name); userErr == nil && user != nil {
+				resp.ExtraData = []byte(fmt.Sprintf("U%d\n\x00", user.UID))
+				logging.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, user.UID)
+				return resp, nil
+			}
+		}
+		if accountType == 2 {
+			if group, groupErr := h.getGroupByName(name); groupErr == nil && group != nil {
+				resp.ExtraData = []byte(fmt.Sprintf("G%d\n\x00", group.GID))
+				logging.Infof("SID %s converted to GID %d (cmd25 SID2XID compat extra-data format)", sid, group.GID)
+				return resp, nil
+			}
+		}
+	}
+
+	if uid, uidErr := h.sidToUID(sid); uidErr == nil {
+		resp.ExtraData = []byte(fmt.Sprintf("U%d\n\x00", uid))
+		logging.Infof("SID %s converted to UID %d (cmd25 SID2XID compat extra-data format)", sid, uid)
+		return resp, nil
+	}
+
+	if gid, gidErr := h.sidToGID(sid); gidErr == nil {
+		resp.ExtraData = []byte(fmt.Sprintf("G%d\n\x00", gid))
+		logging.Infof("SID %s converted to GID %d (cmd25 SID2XID compat extra-data format)", sid, gid)
+		return resp, nil
+	}
+
+	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("sid2xid conversion failed for %s", sid)
 }
 
 // handleSidToGid converts a Windows SID to a Unix GID.
