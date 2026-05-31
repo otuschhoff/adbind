@@ -289,6 +289,8 @@ const (
 	compatWinbinddXIDsToSIDs uint32 = 26
 	// In Samba's enum winbindd_cmd, raw cmd 31 is WINBINDD_PING_DC.
 	compatWinbinddPingDC uint32 = 31
+	// In some Samba traces, raw cmd 44 is WINBINDD_GETUSERSIDS.
+	compatWinbinddGetUserSIDs uint32 = 44
 )
 
 var dumpPacketHex bool
@@ -355,6 +357,22 @@ func isGetDCNameCommand(cmd uint32) bool {
 	return cmd == protocol.WINBINDD_GETPWENT && wbinfoInvocationHasGetDCName()
 }
 
+func extractGetUserSIDsSID(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.User[40:])); sid != "" && sid != "wbinfo" {
+		return sid
+	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.User[:])); sid != "" && sid != "wbinfo" {
+		return sid
+	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" && sid != "wbinfo" {
+		return sid
+	}
+	return ""
+}
+
 func extractSIDToUIDSideband(req *protocol.WinbinddRequest, raw []byte) (string, bool) {
 	if req == nil || req.Cmd != protocol.WINBINDD_PING {
 		return "", false
@@ -384,6 +402,9 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 	if req == nil {
 		return "UNKNOWN"
 	}
+	if req.Cmd == compatWinbinddGetUserSIDs {
+		return "WINBINDD_GETUSERSIDS"
+	}
 	if isCompatGetDCNameRequest(req) {
 		return "WINBINDD_GETDCNAME"
 	}
@@ -399,6 +420,9 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 	if isGetDCNameCommand(cmd) {
 		return "WINBINDD_GETDCNAME"
 	}
+	if cmd == compatWinbinddGetUserSIDs {
+		return "WINBINDD_GETUSERSIDS"
+	}
 	if cmd == protocol.WINBINDD_PING {
 		if _, _, ok := parseSID2XIDExtra(extra); ok || wbinfoInvocationHasSIDToUID() {
 			return "WINBINDD_SID2XID"
@@ -413,6 +437,9 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 func resolveEffectiveResponseCmd(cmd uint32, cmdName string) uint32 {
 	if cmdName == "WINBINDD_GETDCNAME" {
 		return protocol.WINBINDD_GETDCNAME
+	}
+	if cmdName == "WINBINDD_GETUSERSIDS" || cmd == compatWinbinddGetUserSIDs {
+		return protocol.WINBINDD_GETUSERSIDS
 	}
 	if isGetDCNameCommand(cmd) {
 		return protocol.WINBINDD_GETDCNAME
@@ -1262,6 +1289,11 @@ func extractRequestAttributes(data []byte) map[string]string {
 		if name != "" {
 			attrs["target_name"] = formatString(name)
 		}
+	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs:
+		sid := extractGetUserSIDsSID(req)
+		if sid != "" {
+			attrs["target_sid"] = formatString(sid)
+		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
 		domain, name := extractLookupNameComponents(req)
 		if domain != "" {
@@ -1456,6 +1488,18 @@ func extractResponseAttributesForCmd(data []byte, cmd uint32, cmdName string) ma
 			sids := parseStringList(extra)
 			attrs["sid_count"] = fmt.Sprintf("%d", len(sids))
 			attrs["sid_sample"] = formatListSample(sids, 5)
+		}
+	case protocol.WINBINDD_GETUSERSIDS:
+		if len(payload) >= 4 {
+			attrs["sid_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+		}
+		if len(extra) > 0 {
+			sids := parseStringList(extra)
+			attrs["sid_count"] = fmt.Sprintf("%d", len(sids))
+			attrs["sid_sample"] = formatListSample(sids, 5)
+			if len(sids) > 0 {
+				attrs["user_sid"] = formatString(sids[0])
+			}
 		}
 	case protocol.WINBINDD_GETGROUPS:
 		if len(payload) >= 4 {
@@ -2261,6 +2305,10 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
 			printSubField(int(req.Length), "sideband SID", "string", len(sid)+1, formatString(sid))
 		}
+	} else if req.Cmd == protocol.WINBINDD_GETUSERSIDS || req.Cmd == compatWinbinddGetUserSIDs {
+		if sid := extractGetUserSIDsSID(req); sid != "" {
+			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] sid", "string", len(sid)+1, formatString(sid))
+		}
 	} else if lookup := extractLookupNameFromUserField(req); lookup != "" {
 		printSubField(24+protocol.FSTRING_LEN+40, "User[40:]", "string", len(lookup)+1, formatString(lookup))
 	}
@@ -2352,6 +2400,10 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 	case protocol.WINBINDD_PING:
 		if sid, ok := extractSIDToUIDSideband(req, raw); ok {
 			fmt.Printf("  derived: lookup_sid=%s\n", formatString(sid))
+		}
+	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs:
+		if sid := extractGetUserSIDsSID(req); sid != "" {
+			fmt.Printf("  derived: target_sid=%s\n", formatString(sid))
 		}
 	case compatWinbinddXIDsToSIDs:
 		if int(req.Length) <= 0 || len(raw) <= int(req.Length) {
@@ -2748,6 +2800,19 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 		if len(extra) > 0 {
 			sids := parseStringList(extra)
 			fmt.Printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
+		}
+	case protocol.WINBINDD_GETUSERSIDS:
+		headerCount := 0
+		if len(payload) >= 4 {
+			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
+			fmt.Printf("  info: sid_count_header=%d\n", headerCount)
+		}
+		if len(extra) > 0 {
+			sids := parseStringList(extra)
+			fmt.Printf("  info: sid_count=%d sample=%s\n", len(sids), formatListSample(sids, 5))
+			if len(sids) > 0 {
+				fmt.Printf("  info: user_sid=%s\n", formatString(sids[0]))
+			}
 		}
 	case protocol.WINBINDD_GETGROUPS:
 		headerCount := 0
@@ -3516,6 +3581,8 @@ func styleDataZeros(value string) (string, bool, bool) {
 
 func commandName(cmd uint32) string {
 	switch cmd {
+	case compatWinbinddGetUserSIDs:
+		return "WINBINDD_GETUSERSIDS"
 	case compatWinbinddXIDsToSIDs:
 		return "WINBINDD_XIDS_TO_SIDS"
 	case compatWinbinddPingDC:
