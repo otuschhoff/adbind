@@ -19,6 +19,9 @@ const (
 	// Compatibility aliases observed in some Samba traces.
 	compatWinbinddLookupSid  uint32 = 21
 	compatWinbinddLookupName uint32 = 22
+	compatWinbinddPingDC     uint32 = 31
+	compatWinbinddPing       uint32 = 32
+	compatWinbinddInfo       uint32 = 33
 )
 
 // HandleRequest processes a winbindd request and returns a response.
@@ -33,6 +36,16 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
+	}
+
+	// Raw command compatibility overrides for traces/clients using Samba enum IDs.
+	switch req.Cmd {
+	case compatWinbinddPingDC:
+		return h.handlePingDC(req)
+	case compatWinbinddPing:
+		return h.handlePing(req)
+	case compatWinbinddInfo:
+		return h.handleInfo(req)
 	}
 
 	switch req.Cmd {
@@ -143,6 +156,35 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		resp.Result = protocol.WINBINDD_ERROR
 		return resp, fmt.Errorf("unhandled command: %d", req.Cmd)
 	}
+}
+
+// handlePingDC returns the currently selected/known DC for the requested domain.
+// The response shape follows observed WINBINDD_PING_DC captures: empty fixed data
+// and a NUL-terminated DC name in extra_data.
+func (h *Handler) handlePingDC(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if h.domainObj == nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")
+	}
+
+	domainRequested := protocol.ExtractString(req.Domain[:])
+	dcs := h.domainObj.GetDCs(domainRequested, h.config.Domain.NetbiosName)
+	if len(dcs) == 0 {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("no DC information available for domain: %s", domainRequested)
+	}
+
+	dcName := strings.TrimSpace(dcs[0].Name)
+	if dcName == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("empty DC name for domain: %s", domainRequested)
+	}
+
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     append([]byte(dcName), 0),
+	}
+
+	logging.Infof("PingDC requested for domain %s, returning dc=%s", domainRequested, dcName)
+	return resp, nil
 }
 
 // handleInterfaceVersion returns the winbind interface version

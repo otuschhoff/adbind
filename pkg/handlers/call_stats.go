@@ -261,6 +261,16 @@ func formatAvgDurationMs(totalNs uint64, count uint64) string {
 }
 
 func callCommandName(cmd uint32) string {
+	if cmd == compatWinbinddPingDC {
+		return "WINBINDD_PING_DC"
+	}
+	if cmd == compatWinbinddPing {
+		return "WINBINDD_PING"
+	}
+	if cmd == compatWinbinddInfo {
+		return "WINBINDD_INFO"
+	}
+
 	switch cmd {
 	case protocol.WINBINDD_NULL:
 		return "WINBINDD_NULL"
