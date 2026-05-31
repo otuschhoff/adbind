@@ -108,3 +108,50 @@ func TestIndexMaybeIndexRecordMaintainsEligibleListUsers(t *testing.T) {
 		t.Fatalf("ListEligibleUserSAMs after invalid update = %#v, want empty", eligible)
 	}
 }
+
+func TestIndexUserAndGroupSIDSettersAndGetters(t *testing.T) {
+	idx := newIndex("testdomain.local", nil)
+	userDN := "CN=alice,DC=testdomain,DC=local"
+	groupDN := "CN=devs,DC=testdomain,DC=local"
+
+	idx.setUserSID("S-1-5-21-5-7-6-1001", userDN)
+	idx.setGroupSID("S-1-5-21-5-7-6-2001", groupDN)
+
+	if got := idx.GetUserDNBySID("s-1-5-21-5-7-6-1001"); got != userDN {
+		t.Fatalf("GetUserDNBySID = %q, want %q", got, userDN)
+	}
+	if got := idx.GetGroupDNBySID("S-1-5-21-5-7-6-2001"); got != groupDN {
+		t.Fatalf("GetGroupDNBySID = %q, want %q", got, groupDN)
+	}
+}
+
+func TestIndexMaybeIndexRecordPopulatesSIDIndexes(t *testing.T) {
+	idx := newIndex("testdomain.local", nil)
+
+	userRec := ldapcache.ObjectRecord{
+		DN: "CN=alice,DC=testdomain,DC=local",
+		Attributes: map[string][]string{
+			"objectclass":    {"top", "person", "user"},
+			"samaccountname": {"alice"},
+			"objectsid":      {"S-1-5-21-5-7-6-1001"},
+		},
+	}
+	groupRec := ldapcache.ObjectRecord{
+		DN: "CN=devs,DC=testdomain,DC=local",
+		Attributes: map[string][]string{
+			"objectclass":    {"top", "group"},
+			"samaccountname": {"devs"},
+			"objectsid":      {"S-1-5-21-5-7-6-2001"},
+		},
+	}
+
+	idx.MaybeIndexRecord(userRec)
+	idx.MaybeIndexRecord(groupRec)
+
+	if got := idx.GetUserDNBySID("S-1-5-21-5-7-6-1001"); got != userRec.DN {
+		t.Fatalf("GetUserDNBySID(user) = %q, want %q", got, userRec.DN)
+	}
+	if got := idx.GetGroupDNBySID("S-1-5-21-5-7-6-2001"); got != groupRec.DN {
+		t.Fatalf("GetGroupDNBySID(group) = %q, want %q", got, groupRec.DN)
+	}
+}
