@@ -221,5 +221,9 @@ func formatDCAvgDurationMs(totalNs uint64, count uint64) string {
 	if avg < 50*time.Microsecond {
 		return "  <   "
 	}
-	return fmt.Sprintf("%.1f ms", avg.Seconds()*1000.0)
+	formatted := fmt.Sprintf("%.1f ms", avg.Seconds()*1000.0)
+	if strings.HasPrefix(formatted, "0.") {
+		formatted = " " + formatted[1:]
+	}
+	return formatted
 }
