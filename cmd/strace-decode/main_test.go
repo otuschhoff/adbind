@@ -557,8 +557,8 @@ func TestExtractRequestAttributesPingWithSIDToUIDSideband(t *testing.T) {
 	copy(buf[reqLen:], []byte("S-1-5-21-5-7-6-7507\n\x00"))
 
 	attrs := extractRequestAttributes(buf)
-	if got := attrs["cmd"]; got != "25 (WINBINDD_SID_TO_UID)" {
-		t.Fatalf("cmd = %q, want %q", got, "25 (WINBINDD_SID_TO_UID)")
+	if got := attrs["cmd"]; got != "25 (WINBINDD_SID2XID)" {
+		t.Fatalf("cmd = %q, want %q", got, "25 (WINBINDD_SID2XID)")
 	}
 	if got := attrs["lookup_sid"]; got != "\"S-1-5-21-5-7-6-7507\"" {
 		t.Fatalf("lookup_sid = %q, want %q", got, "\"S-1-5-21-5-7-6-7507\"")
@@ -585,11 +585,11 @@ func TestCollectComparablePacketsPingSIDToUIDCommandName(t *testing.T) {
 	if len(comparable) != 2 {
 		t.Fatalf("len(comparable) = %d, want 2", len(comparable))
 	}
-	if got := comparable[0].cmdName; got != "WINBINDD_SID_TO_UID" {
-		t.Fatalf("write cmdName = %q, want %q", got, "WINBINDD_SID_TO_UID")
+	if got := comparable[0].cmdName; got != "WINBINDD_SID2XID" {
+		t.Fatalf("write cmdName = %q, want %q", got, "WINBINDD_SID2XID")
 	}
-	if got := comparable[1].cmdName; got != "WINBINDD_SID_TO_UID" {
-		t.Fatalf("read cmdName = %q, want %q", got, "WINBINDD_SID_TO_UID")
+	if got := comparable[1].cmdName; got != "WINBINDD_SID2XID" {
+		t.Fatalf("read cmdName = %q, want %q", got, "WINBINDD_SID2XID")
 	}
 }
 
@@ -705,9 +705,96 @@ func TestExtractResponseAttributesPingSIDToUIDExtra(t *testing.T) {
 	if got := attrs["uid"]; got != "10001" {
 		t.Fatalf("uid attribute = %q, want %q", got, "10001")
 	}
+	if got := attrs["xid_type_abbrev"]; got != "U" {
+		t.Fatalf("xid_type_abbrev = %q, want %q", got, "U")
+	}
+	if got := attrs["xid_type"]; got != "user" {
+		t.Fatalf("xid_type = %q, want %q", got, "user")
+	}
+	if got := attrs["xid"]; got != "10001" {
+		t.Fatalf("xid = %q, want %q", got, "10001")
+	}
 	if got := attrs["interface_version"]; got != "" {
 		t.Fatalf("interface_version = %q, want empty when UID token is present", got)
 	}
+}
+
+func TestExtractResponseAttributesPingSID2XIDGroupExtra(t *testing.T) {
+	resp := make([]byte, 4015)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	binary.LittleEndian.PutUint32(resp[8:12], 33)
+	copy(resp[4008:], []byte("G7001\n\x00"))
+
+	attrs := extractResponseAttributes(resp, protocol.WINBINDD_PING)
+	if got := attrs["gid"]; got != "7001" {
+		t.Fatalf("gid attribute = %q, want %q", got, "7001")
+	}
+	if got := attrs["xid_type_abbrev"]; got != "G" {
+		t.Fatalf("xid_type_abbrev = %q, want %q", got, "G")
+	}
+	if got := attrs["xid_type"]; got != "group" {
+		t.Fatalf("xid_type = %q, want %q", got, "group")
+	}
+	if got := attrs["xid"]; got != "7001" {
+		t.Fatalf("xid = %q, want %q", got, "7001")
+	}
+}
+
+func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
+	tests := []struct {
+		name       string
+		folder     string
+		wantAbbrev string
+		wantID     string
+		wantType   string
+	}{
+		{name: "wbinfo -S user", folder: "wbinfo-S", wantAbbrev: "U", wantID: "10001", wantType: "user"},
+		{name: "wbinfo -Y group", folder: "wbinfo-Y", wantAbbrev: "G", wantID: "7001", wantType: "group"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			stracePath := filepath.Join("..", "..", "test", "strace", tt.folder, "winbind-reference.strace")
+			_, packets, err := parseStrace(stracePath)
+			if err != nil {
+				t.Fatalf("parseStrace failed: %v", err)
+			}
+
+			comparable := collectComparablePackets(packets, nil, nil, true, false)
+			respData, found := findSID2XIDResponse(comparable)
+			if !found {
+				t.Fatalf("SID2XID response packet not found in %s", stracePath)
+			}
+
+			attrs := extractResponseAttributes(respData, protocol.WINBINDD_PING)
+			if got := attrs["xid_type_abbrev"]; got != tt.wantAbbrev {
+				t.Fatalf("xid_type_abbrev = %q, want %q", got, tt.wantAbbrev)
+			}
+			if got := attrs["xid"]; got != tt.wantID {
+				t.Fatalf("xid = %q, want %q", got, tt.wantID)
+			}
+			if got := attrs["xid_type"]; got != tt.wantType {
+				t.Fatalf("xid_type = %q, want %q", got, tt.wantType)
+			}
+		})
+	}
+}
+
+func findSID2XIDResponse(packets []comparePacket) ([]byte, bool) {
+	for i := 0; i+1 < len(packets); i++ {
+		if packets[i].op != "write" || packets[i].cmd != protocol.WINBINDD_PING {
+			continue
+		}
+		if packets[i+1].op != "read" {
+			continue
+		}
+		_, extra := splitResponsePayload(packets[i+1].data)
+		if _, _, ok := parseSID2XIDExtra(extra); ok {
+			return packets[i+1].data, true
+		}
+	}
+	return nil, false
 }
 
 func TestExtractLookupNameComponents_NullSeparatedDomainAndUser(t *testing.T) {

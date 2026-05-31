@@ -317,19 +317,15 @@ func extractSIDToUIDSideband(req *protocol.WinbinddRequest, raw []byte) (string,
 	return trimmed, true
 }
 
-func parseSIDToUIDExtra(extra []byte) (uint32, bool) {
+func parseSID2XIDExtra(extra []byte) (byte, uint32, bool) {
 	if len(extra) == 0 {
-		return 0, false
+		return 0, 0, false
 	}
 	token := strings.TrimSpace(strings.TrimRight(string(extra), "\x00"))
 	if token == "" {
-		return 0, false
+		return 0, 0, false
 	}
-	kind, id, ok := parseXIDToken(token)
-	if !ok || kind != 'U' {
-		return 0, false
-	}
-	return id, true
+	return parseXIDToken(token)
 }
 
 func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
@@ -338,7 +334,7 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 	}
 	if req.Cmd == protocol.WINBINDD_PING {
 		if _, ok := extractSIDToUIDSideband(req, raw); ok || wbinfoInvocationHasSIDToUID() {
-			return "WINBINDD_SID_TO_UID"
+			return "WINBINDD_SID2XID"
 		}
 	}
 	return commandName(req.Cmd)
@@ -346,8 +342,8 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 
 func commandNameForResponse(cmd uint32, extra []byte) string {
 	if cmd == protocol.WINBINDD_PING {
-		if _, ok := parseSIDToUIDExtra(extra); ok || wbinfoInvocationHasSIDToUID() {
-			return "WINBINDD_SID_TO_UID"
+		if _, _, ok := parseSID2XIDExtra(extra); ok || wbinfoInvocationHasSIDToUID() {
+			return "WINBINDD_SID2XID"
 		}
 	}
 	if cmd == 0 {
@@ -1283,8 +1279,19 @@ func extractResponseAttributes(data []byte, cmd uint32) map[string]string {
 		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
 		if cmd == protocol.WINBINDD_PING {
-			if uid, ok := parseSIDToUIDExtra(extra); ok {
-				attrs["uid"] = fmt.Sprintf("%d", uid)
+			if kind, xid, ok := parseSID2XIDExtra(extra); ok {
+				attrs["xid_type_abbrev"] = string(kind)
+				attrs["xid"] = fmt.Sprintf("%d", xid)
+				switch kind {
+				case 'U':
+					attrs["xid_type"] = "user"
+					attrs["uid"] = fmt.Sprintf("%d", xid)
+				case 'G':
+					attrs["xid_type"] = "group"
+					attrs["gid"] = fmt.Sprintf("%d", xid)
+				default:
+					attrs["xid_type"] = "unknown"
+				}
 				break
 			}
 		}
@@ -2571,8 +2578,15 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 		}
 	case protocol.WINBINDD_INTERFACE_VERSION_OP, protocol.WINBINDD_INTERFACE_VERSION_QUERY, protocol.WINBINDD_PING, protocol.WINBINDD_NULL:
 		if cmd == protocol.WINBINDD_PING {
-			if uid, ok := parseSIDToUIDExtra(extra); ok {
-				fmt.Printf("  info: uid=%d\n", uid)
+			if kind, xid, ok := parseSID2XIDExtra(extra); ok {
+				switch kind {
+				case 'U':
+					fmt.Printf("  info: xid_type_abbrev=%c xid_type=user xid=%d uid=%d\n", kind, xid, xid)
+				case 'G':
+					fmt.Printf("  info: xid_type_abbrev=%c xid_type=group xid=%d gid=%d\n", kind, xid, xid)
+				default:
+					fmt.Printf("  info: xid_type_abbrev=%c xid_type=unknown xid=%d\n", kind, xid)
+				}
 				break
 			}
 		}
