@@ -16,6 +16,8 @@ const (
 	idxListUserSAMPrefix  = "domain:idx:listusers:sam:v1:"
 	idxListGroupSAMPrefix = "domain:idx:listgroups:sam:v1:"
 	idxGroupSAMPrefix     = "domain:idx:group:sam:v1:"
+	idxUserSIDPrefix      = "domain:idx:user:sid:v1:"
+	idxGroupSIDPrefix     = "domain:idx:group:sid:v1:"
 	idxGroupSAMGIDPrefix  = "domain:idx:group:samgid:v1:"
 	idxUserUIDPrefix      = "domain:idx:user:uid:v1:"
 	idxGroupGIDPrefix     = "domain:idx:group:gid:v1:"
@@ -37,6 +39,8 @@ type index struct {
 	listUserSAM  map[string]struct{}        // sam(lower) -> eligible for LIST_USERS
 	listGroupSAM map[string]struct{}        // sam(lower) -> eligible for LIST_GROUPS
 	groupSAM     map[string]string          // sam(lower) -> dn
+	userSID      map[string]string          // sid(lower) -> dn
+	groupSID     map[string]string          // sid(lower) -> dn
 	groupSAMGID  map[string]uint32          // sam(lower) -> gid
 	userUID      map[uint32]string          // uid -> dn
 	groupGID     map[uint32]string          // gid -> dn
@@ -85,6 +89,8 @@ func newIndex(dnsDomain string, store *persist.Store) *index {
 		listUserSAM:  make(map[string]struct{}),
 		listGroupSAM: make(map[string]struct{}),
 		groupSAM:     make(map[string]string),
+		userSID:      make(map[string]string),
+		groupSID:     make(map[string]string),
 		groupSAMGID:  make(map[string]uint32),
 		userUID:      make(map[uint32]string),
 		groupGID:     make(map[uint32]string),
@@ -102,6 +108,17 @@ func (i *index) key(prefix, sam string) string {
 		return ""
 	}
 	return prefix + i.dnsDomain + ":" + sam
+}
+
+func normalizeSIDKey(sid string) string {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return ""
+	}
+	if !strings.HasPrefix(strings.ToUpper(sid), "S-") {
+		return ""
+	}
+	return strings.ToLower(sid)
 }
 
 func (i *index) numericKey(prefix string, n uint32) string {
@@ -182,6 +199,70 @@ func (i *index) GetGroupDNBySAM(sam string) string {
 	}
 	i.mu.Lock()
 	i.groupSAM[sam] = dn
+	i.mu.Unlock()
+	return dn
+}
+
+func (i *index) GetUserDNBySID(sid string) string {
+	sid = normalizeSIDKey(sid)
+	if sid == "" {
+		return ""
+	}
+
+	i.mu.RLock()
+	if dn := i.userSID[sid]; dn != "" {
+		i.mu.RUnlock()
+		return dn
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return ""
+	}
+	var v indexValue
+	found, _ := i.store.GetJSON(i.key(idxUserSIDPrefix, sid), &v)
+	if !found {
+		return ""
+	}
+	dn := strings.TrimSpace(v.DN)
+	if dn == "" {
+		return ""
+	}
+
+	i.mu.Lock()
+	i.userSID[sid] = dn
+	i.mu.Unlock()
+	return dn
+}
+
+func (i *index) GetGroupDNBySID(sid string) string {
+	sid = normalizeSIDKey(sid)
+	if sid == "" {
+		return ""
+	}
+
+	i.mu.RLock()
+	if dn := i.groupSID[sid]; dn != "" {
+		i.mu.RUnlock()
+		return dn
+	}
+	i.mu.RUnlock()
+
+	if i.store == nil {
+		return ""
+	}
+	var v indexValue
+	found, _ := i.store.GetJSON(i.key(idxGroupSIDPrefix, sid), &v)
+	if !found {
+		return ""
+	}
+	dn := strings.TrimSpace(v.DN)
+	if dn == "" {
+		return ""
+	}
+
+	i.mu.Lock()
+	i.groupSID[sid] = dn
 	i.mu.Unlock()
 	return dn
 }
@@ -757,6 +838,40 @@ func (i *index) set(prefix string, sam string, dn string) {
 	_ = i.store.SetJSON(i.key(prefix, sam), indexValue{DN: dn})
 }
 
+func (i *index) setUserSID(sid, dn string) {
+	sid = normalizeSIDKey(sid)
+	dn = strings.TrimSpace(dn)
+	if sid == "" || dn == "" {
+		return
+	}
+
+	i.mu.Lock()
+	i.userSID[sid] = dn
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.key(idxUserSIDPrefix, sid), indexValue{DN: dn})
+}
+
+func (i *index) setGroupSID(sid, dn string) {
+	sid = normalizeSIDKey(sid)
+	dn = strings.TrimSpace(dn)
+	if sid == "" || dn == "" {
+		return
+	}
+
+	i.mu.Lock()
+	i.groupSID[sid] = dn
+	i.mu.Unlock()
+
+	if i.store == nil {
+		return
+	}
+	_ = i.store.SetJSON(i.key(idxGroupSIDPrefix, sid), indexValue{DN: dn})
+}
+
 func (i *index) setGroupSAMGID(sam string, gid uint32) {
 	sam = strings.ToLower(strings.TrimSpace(sam))
 	if sam == "" || gid == 0 {
@@ -914,8 +1029,10 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 
 	isUser := containsFold(objClasses, "user")
 	isGroup := containsFold(objClasses, "group")
+	canonicalSID := normalizeSIDKey(firstNonEmpty(attrs["objectsid"]))
 	if isUser {
 		i.set(idxUserSAMPrefix, sam, rec.DN)
+		i.setUserSID(canonicalSID, rec.DN)
 		if uid := parseUint32Value(firstNonEmpty(attrs["uidnumber"])); uid != 0 {
 			i.setUserUID(uid, rec.DN)
 		}
@@ -927,6 +1044,7 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 	}
 	if isGroup {
 		i.set(idxGroupSAMPrefix, sam, rec.DN)
+		i.setGroupSID(canonicalSID, rec.DN)
 		if gid := parseUint32Value(firstNonEmpty(attrs["gidnumber"])); gid != 0 {
 			i.setGroupSAMGID(sam, gid)
 			i.setGroupGID(gid, rec.DN)

@@ -790,6 +790,20 @@ func isSecurityEnabledGroupType(groupTypeRaw string) bool {
 func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	targetSID := strings.TrimSpace(sid)
 	if targetSID != "" {
+		if dn := d.idx.GetUserDNBySID(targetSID); dn != "" {
+			d.watchDN(dn)
+			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
+			if recErr == nil && found {
+				recSID := recordSIDString(rec)
+				if recSID != "" && strings.EqualFold(recSID, targetSID) {
+					if user := recordToUser(rec); user != nil && strings.TrimSpace(user.Username) != "" {
+						d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+						return user, nil
+					}
+				}
+			}
+		}
+
 		var cachedUser *ldapattr.UserInfo
 		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 			if cachedUser != nil {
@@ -798,7 +812,8 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 			if !containsFold(rec.Attributes["objectclass"], "user") {
 				return nil
 			}
-			if !strings.EqualFold(recordSIDString(rec), targetSID) {
+			recSID := recordSIDString(rec)
+			if !strings.EqualFold(recSID, targetSID) {
 				return nil
 			}
 			user := recordToUser(rec)
@@ -807,6 +822,7 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 			}
 			cachedUser = user
 			d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+			d.idx.setUserSID(recSID, rec.DN)
 			d.watchDN(rec.DN)
 			return nil
 		})
@@ -825,6 +841,7 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	}
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
+		d.idx.setUserSID(user.SID, user.DN)
 		d.watchDN(user.DN)
 	}
 	return user, nil
@@ -894,6 +911,36 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 func (d *Domain) LookupSID(sid string) (name string, accountType int, err error) {
 	targetSID := strings.TrimSpace(sid)
 	if targetSID != "" {
+		if dn := d.idx.GetUserDNBySID(targetSID); dn != "" {
+			d.watchDN(dn)
+			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
+			if recErr == nil && found {
+				recSID := recordSIDString(rec)
+				if recSID != "" && strings.EqualFold(recSID, targetSID) {
+					cachedName := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
+					if cachedName != "" {
+						d.idx.set(idxUserSAMPrefix, cachedName, rec.DN)
+						return cachedName, 1, nil
+					}
+				}
+			}
+		}
+
+		if dn := d.idx.GetGroupDNBySID(targetSID); dn != "" {
+			d.watchDN(dn)
+			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
+			if recErr == nil && found {
+				recSID := recordSIDString(rec)
+				if recSID != "" && strings.EqualFold(recSID, targetSID) {
+					cachedName := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
+					if cachedName != "" {
+						d.idx.set(idxGroupSAMPrefix, cachedName, rec.DN)
+						return cachedName, 2, nil
+					}
+				}
+			}
+		}
+
 		cachedName := ""
 		cachedType := 0
 		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
@@ -919,10 +966,12 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 			if isUser {
 				cachedType = 1
 				d.idx.set(idxUserSAMPrefix, cachedName, rec.DN)
+				d.idx.setUserSID(recSID, rec.DN)
 				d.watchDN(rec.DN)
 			} else if isGroup {
 				cachedType = 2
 				d.idx.set(idxGroupSAMPrefix, cachedName, rec.DN)
+				d.idx.setGroupSID(recSID, rec.DN)
 				d.watchDN(rec.DN)
 			}
 			return nil
@@ -1029,6 +1078,20 @@ func recordSIDString(rec ldapcache.ObjectRecord) string {
 func (d *Domain) SIDToUID(sid string) (uint32, error) {
 	targetSID := strings.TrimSpace(sid)
 	if targetSID != "" {
+		if dn := d.idx.GetUserDNBySID(targetSID); dn != "" {
+			d.watchDN(dn)
+			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
+			if recErr == nil && found {
+				recSID := recordSIDString(rec)
+				if recSID != "" && strings.EqualFold(recSID, targetSID) {
+					if user := recordToUser(rec); user != nil && user.UID != 0 {
+						d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+						return user.UID, nil
+					}
+				}
+			}
+		}
+
 		var cachedUID uint32
 		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 			if !containsFold(rec.Attributes["objectclass"], "user") {
@@ -1041,6 +1104,7 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 			if strings.EqualFold(strings.TrimSpace(user.SID), targetSID) {
 				cachedUID = user.UID
 				d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
+				d.idx.setUserSID(user.SID, rec.DN)
 				d.watchDN(rec.DN)
 			}
 			return nil
@@ -1060,6 +1124,20 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 func (d *Domain) SIDToGID(sid string) (uint32, error) {
 	targetSID := strings.TrimSpace(sid)
 	if targetSID != "" {
+		if dn := d.idx.GetGroupDNBySID(targetSID); dn != "" {
+			d.watchDN(dn)
+			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
+			if recErr == nil && found {
+				recSID := recordSIDString(rec)
+				if recSID != "" && strings.EqualFold(recSID, targetSID) {
+					if group := recordToGroup(rec); group != nil && group.GID != 0 {
+						d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+						return group.GID, nil
+					}
+				}
+			}
+		}
+
 		var cachedGID uint32
 		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
 			if !containsFold(rec.Attributes["objectclass"], "group") {
@@ -1072,6 +1150,7 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 			if strings.EqualFold(strings.TrimSpace(group.SID), targetSID) {
 				cachedGID = group.GID
 				d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
+				d.idx.setGroupSID(group.SID, rec.DN)
 				d.watchDN(rec.DN)
 			}
 			return nil
