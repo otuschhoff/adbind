@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -195,24 +196,27 @@ func (h *Handler) logCallStatsSnapshot() {
 	}
 
 	logging.Infof("[CALL-STATS] cumulative averages")
+	logging.Infof("%s", callStatsHeaderLine("all"))
 	for _, cmd := range keys {
 		agg := h.callStats[cmd]
 		if agg == nil || agg.count == 0 {
 			continue
 		}
-		logging.Infof("[CALL-STATS][all] cmd=%d (%s) count=%d calls_sec=%.3f avg_total=%s avg_cache=%s avg_ldap=%s avg_app=%s",
+		logging.Infof("%s", callStatsDataLine(
+			"all",
 			cmd,
 			callCommandName(cmd),
 			agg.count,
-			float64(agg.count)/cumulativeWindowSec,
+			callsPerHour(agg.count, cumulativeWindowSec),
 			formatAvgDurationMs(agg.totalNs, agg.count),
 			formatAvgDurationMs(agg.cacheNs, agg.count),
 			formatAvgDurationMs(agg.ldapNs, agg.count),
 			formatAvgDurationMs(agg.appNs, agg.count),
-		)
+		))
 	}
 
 	logging.Infof("[CALL-STATS] interval averages (since last print)")
+	logging.Infof("%s", callStatsHeaderLine("delta"))
 	for _, cmd := range keys {
 		agg := h.callStats[cmd]
 		if agg == nil {
@@ -228,16 +232,17 @@ func (h *Handler) logCallStatsSnapshot() {
 			continue
 		}
 
-		logging.Infof("[CALL-STATS][delta] cmd=%d (%s) count=%d calls_sec=%.3f avg_total=%s avg_cache=%s avg_ldap=%s avg_app=%s",
+		logging.Infof("%s", callStatsDataLine(
+			"delta",
 			cmd,
 			callCommandName(cmd),
 			deltaCount,
-			float64(deltaCount)/intervalWindowSec,
+			callsPerHour(deltaCount, intervalWindowSec),
 			formatAvgDurationMs(deltaTotal, deltaCount),
 			formatAvgDurationMs(deltaCache, deltaCount),
 			formatAvgDurationMs(deltaLDAP, deltaCount),
 			formatAvgDurationMs(deltaApp, deltaCount),
-		)
+		))
 
 		agg.lastCount = agg.count
 		agg.lastTotalNs = agg.totalNs
@@ -246,6 +251,41 @@ func (h *Handler) logCallStatsSnapshot() {
 		agg.lastAppNs = agg.appNs
 	}
 	h.callStatsLastAt = now
+}
+
+func callsPerHour(count uint64, windowSec float64) int64 {
+	if count == 0 || windowSec <= 0 {
+		return 0
+	}
+	return int64(math.Round(float64(count) * 3600 / windowSec))
+}
+
+func callStatsHeaderLine(kind string) string {
+	return fmt.Sprintf("[CALL-STATS][%s] %-4s %-28s %8s %8s %10s %10s %10s %10s",
+		kind,
+		"cmd",
+		"name",
+		"count",
+		"calls_hr",
+		"avg_total",
+		"avg_cache",
+		"avg_ldap",
+		"avg_app",
+	)
+}
+
+func callStatsDataLine(kind string, cmd uint32, name string, count uint64, callsHr int64, avgTotal, avgCache, avgLDAP, avgApp string) string {
+	return fmt.Sprintf("[CALL-STATS][%s] %-4d %-28.28s %8d %8d %10s %10s %10s %10s",
+		kind,
+		cmd,
+		name,
+		count,
+		callsHr,
+		avgTotal,
+		avgCache,
+		avgLDAP,
+		avgApp,
+	)
 }
 
 func avgDuration(totalNs uint64, count uint64) time.Duration {
