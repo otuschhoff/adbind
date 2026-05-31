@@ -403,6 +403,36 @@ func TestExtractResponseAttributesXIDsToSIDs(t *testing.T) {
 	}
 }
 
+func TestExtractRequestAttributesXIDsToSIDsWithSideband(t *testing.T) {
+	reqLen := 2136
+	buf := make([]byte, reqLen+7)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(buf[4:8], 26)
+	copy(buf[280:], []byte("wbinfo\x00"))
+	copy(buf[reqLen:], []byte("G7001\n\x00"))
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["xid_count"]; got != "1" {
+		t.Fatalf("xid_count = %q, want %q", got, "1")
+	}
+	if got := attrs["xid_sample"]; got != "[\"G7001\"]" {
+		t.Fatalf("xid_sample = %q, want %q", got, "[\"G7001\"]")
+	}
+	if got := attrs["target_gid"]; got != "7001" {
+		t.Fatalf("target_gid = %q, want %q", got, "7001")
+	}
+}
+
+func TestParseXIDToken(t *testing.T) {
+	kind, id, ok := parseXIDToken("g7001")
+	if !ok {
+		t.Fatalf("parseXIDToken returned ok=false")
+	}
+	if kind != 'G' || id != 7001 {
+		t.Fatalf("parseXIDToken = (%c,%d), want (G,7001)", kind, id)
+	}
+}
+
 func TestExtractResponseAttributesLookupNameCompat(t *testing.T) {
 	resp := make([]byte, 4008)
 	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
