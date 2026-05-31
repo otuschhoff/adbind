@@ -575,6 +575,34 @@ func TestAppendRequestSidebandCheckMachAcc(t *testing.T) {
 	}
 }
 
+func TestAppendRequestSidebandPingWithSIDPayload(t *testing.T) {
+	reqLen := 2136
+	base := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_PING)
+
+	payload := []byte("S-1-5-21-647557796-3002075530-702996772-7507\n\x00")
+	packets := []stracePacket{
+		{op: "write", data: base, line: 1},
+		{op: "write", data: payload, line: 2},
+	}
+	req, err := protocol.ParseRequest(base)
+	if err != nil {
+		t.Fatalf("ParseRequest failed: %v", err)
+	}
+
+	merged, consumedUntil := appendRequestSideband(packets, 0, base, req)
+	if consumedUntil != 1 {
+		t.Fatalf("consumedUntil = %d, want 1", consumedUntil)
+	}
+	if len(merged) != reqLen+len(payload) {
+		t.Fatalf("merged length = %d, want %d", len(merged), reqLen+len(payload))
+	}
+	if !bytes.Equal(merged[reqLen:], payload) {
+		t.Fatalf("merged sideband = %q, want %q", merged[reqLen:], payload)
+	}
+}
+
 func TestParseXIDToken(t *testing.T) {
 	kind, id, ok := parseXIDToken("g7001")
 	if !ok {

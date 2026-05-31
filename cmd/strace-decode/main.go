@@ -2286,7 +2286,7 @@ func appendRequestSideband(packets []stracePacket, start int, data []byte, req *
 	if req == nil {
 		return data, start
 	}
-	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC {
+	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC && req.Cmd != protocol.WINBINDD_PING {
 		return data, start
 	}
 	if start+1 >= len(packets) || packets[start+1].op != "write" {
@@ -2307,6 +2307,10 @@ func appendRequestSideband(packets []stracePacket, start int, data []byte, req *
 		validSideband = len(parseXIDList(next)) > 0
 	case protocol.WINBINDD_CHECK_MACHACC:
 		validSideband = len(parseRIDList(next)) > 0
+	case protocol.WINBINDD_PING:
+		// Some traces (e.g. wbinfo -S) carry SID lookup payload as newline sideband
+		// immediately after cmd 25 requests.
+		validSideband = isSIDSideband(next)
 	}
 	if !validSideband {
 		return data, start
@@ -2316,6 +2320,14 @@ func appendRequestSideband(packets []stracePacket, start int, data []byte, req *
 	copy(merged, data)
 	merged = append(merged, next...)
 	return merged, start + 1
+}
+
+func isSIDSideband(data []byte) bool {
+	trimmed := strings.TrimSpace(strings.TrimRight(string(data), "\x00"))
+	if trimmed == "" {
+		return false
+	}
+	return strings.HasPrefix(trimmed, "S-")
 }
 
 func parseRIDList(data []byte) []uint32 {
