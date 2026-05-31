@@ -6,6 +6,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
@@ -75,6 +76,17 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	if opts.DebugDCRouter {
 		dcrouter.SetDCRouterDebug(true)
 	}
+
+	// RestoreStateFromPersist may trigger site-based SRV refreshes that use the
+	// singleton DNS resolver. Initialize it before restore to avoid startup panics.
+	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		NegativeTTL:   domainCfg.NegativeDNSCacheTTL,
+		FallbackWait:  domainCfg.DNSFallbackWait,
+		DebugCache:    domainCfg.DebugDNSCache,
+		DebugLookups:  domainCfg.DebugDNSLookups,
+		DebugManager:  domainCfg.DebugDNSMgr,
+		PrimaryDomain: domainCfg.DNSDomain,
+	})
 
 	if persist.Global() != nil {
 		if err := dcrouter.RestoreStateFromPersist(); err != nil {

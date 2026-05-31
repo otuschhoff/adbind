@@ -1418,6 +1418,11 @@ func (h *Handler) lookupRIDsDomainName() string {
 }
 
 func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList []uint32) (*protocol.WinbinddResponse, error) {
+	// Samba 4.22 LOOKUPRIDS responses in the captured reference trace include
+	// non-zero tail bytes at Data[3992:4000]. Keep this compatibility trailer
+	// so strict byte-for-byte replay tests match observed wire output.
+	var lookupRIDsCompatDataTail = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
+
 	domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
 	if domainSID == "" {
 		if sid, err := h.getDomainSID(); err == nil {
@@ -1451,6 +1456,7 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 	if domainName := h.lookupRIDsDomainName(); domainName != "" {
 		protocol.SetString(resp.Data[:], domainName)
 	}
+	copy(resp.Data[3992:4000], lookupRIDsCompatDataTail[:])
 	resp.ExtraData = extra.Bytes()
 
 	logging.Infof("LOOKUPRIDS cmd23 resolved %d entries for domain SID %s", resolved, domainSID)

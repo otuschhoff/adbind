@@ -82,6 +82,9 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
 	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
 	defer cancel()
+	if !dns.IsResolverInitialized() {
+		return
+	}
 	resolver := dns.GetResolver()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	if err != nil || len(addrs) == 0 {
@@ -210,6 +213,9 @@ func UpdateRouterSite(dnsDomain string, router *Router) {
 	service := fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain)
 	ctx, cancel := context.WithTimeout(context.Background(), dns.LookupTimeout)
 	defer cancel()
+	if !dns.IsResolverInitialized() {
+		return
+	}
 	resolver := dns.GetResolver()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	if err != nil || len(addrs) == 0 {
