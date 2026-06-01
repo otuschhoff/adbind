@@ -330,6 +330,9 @@ func callCommandName(cmd uint32) string {
 	if cmd == compatWinbinddSID2XID {
 		return "WINBINDD_SID2XID"
 	}
+	if cmd == compatWinbinddGetSidAliases {
+		return "WINBINDD_GETSIDALIASES"
+	}
 
 	switch cmd {
 	case protocol.WINBINDD_NULL:

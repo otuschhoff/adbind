@@ -91,3 +91,9 @@ func TestCallCommandName_Cmd25CompatUsesSID2XIDLabel(t *testing.T) {
 		t.Fatalf("callCommandName(cmd25 compat) = %q, want %q", got, "WINBINDD_SID2XID")
 	}
 }
+
+func TestCallCommandName_Cmd46CompatUsesGetSIDAliasesLabel(t *testing.T) {
+	if got := callCommandName(compatWinbinddGetSidAliases); got != "WINBINDD_GETSIDALIASES" {
+		t.Fatalf("callCommandName(cmd46 compat) = %q, want %q", got, "WINBINDD_GETSIDALIASES")
+	}
+}
