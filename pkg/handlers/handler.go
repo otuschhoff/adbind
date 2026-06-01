@@ -210,6 +210,7 @@ type handlerBackend interface {
 	GetUserGroups(username string) ([]uint32, error)
 	GetUserBySID(sid string) (*ldapclient.UserInfo, error)
 	GetUserSIDsBySID(sid string) ([]string, error)
+	GetUserAliasSIDsBySID(sid string) ([]string, error)
 	GetComputerSID(hostname string) (string, error)
 	LookupSID(sid string) (name string, accountType int, err error)
 	LookupName(name string) (sid string, accountType int, err error)
@@ -258,6 +259,9 @@ func (b domainBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
 }
 func (b domainBackend) GetUserSIDsBySID(sid string) ([]string, error) {
 	return b.domainObj.GetUserSIDsBySID(sid)
+}
+func (b domainBackend) GetUserAliasSIDsBySID(sid string) ([]string, error) {
+	return b.domainObj.GetUserAliasSIDsBySID(sid)
 }
 func (b domainBackend) GetComputerSID(hostname string) (string, error) {
 	return b.domainObj.GetComputerSID(hostname)
@@ -308,6 +312,9 @@ func (b adBackend) GetUserBySID(sid string) (*ldapclient.UserInfo, error) {
 }
 func (b adBackend) GetUserSIDsBySID(sid string) ([]string, error) {
 	return b.adClient.GetUserSIDsBySID(sid)
+}
+func (b adBackend) GetUserAliasSIDsBySID(sid string) ([]string, error) {
+	return b.adClient.GetUserAliasSIDsBySID(sid)
 }
 func (b adBackend) GetComputerSID(hostname string) (string, error) {
 	return b.adClient.GetComputerSID(hostname)
@@ -579,6 +586,14 @@ func (h *Handler) getUserSIDsBySID(sid string) ([]string, error) {
 		return nil, fmt.Errorf("no domain object or AD client initialized")
 	}
 	return b.GetUserSIDsBySID(sid)
+}
+
+func (h *Handler) getUserAliasSIDsBySID(sid string) ([]string, error) {
+	b, err := h.backend()
+	if err != nil {
+		return nil, fmt.Errorf("no domain object or AD client initialized")
+	}
+	return b.GetUserAliasSIDsBySID(sid)
 }
 
 func (h *Handler) getComputerSID(hostname string) (string, error) {
