@@ -1040,6 +1040,9 @@ func TestAllowCmd43ResponseMismatch_AllowsAndSummarizes(t *testing.T) {
 	if !strings.Contains(note, "cmd43 response differs") || !strings.Contains(note, "continuing") {
 		t.Fatalf("note = %q, want cmd43 one-line continuation message", note)
 	}
+	if !strings.Contains(note, `ref_netbios="LABD1-TL1"`) || !strings.Contains(note, `live_netbios=""`) {
+		t.Fatalf("note = %q, want ref/live netbios names", note)
+	}
 }
 
 func TestAllowCmd43ResponseMismatch_RejectsNonCmd43(t *testing.T) {
