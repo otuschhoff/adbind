@@ -2669,6 +2669,14 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		if domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:])); domainSID != "" {
 			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
 		}
+	} else if req.Cmd == protocol.WINBINDD_GETGROUPS {
+		if target := extractFieldValue(req.User[:], 40); target != "" && target != "wbinfo" {
+			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] target", "string", len(target)+1, formatString(target))
+		} else if target := extractFieldValue(req.User[:], 32); target != "" && target != "wbinfo" {
+			printSubField(24+protocol.FSTRING_LEN+32, "User[32:] target", "string", len(target)+1, formatString(target))
+		} else if target := extractFieldValue(req.Group[:], 40); target != "" && target != "wbinfo" {
+			printSubField(24+protocol.FSTRING_LEN*2+40, "Group[40:] target", "string", len(target)+1, formatString(target))
+		}
 	} else if req.Cmd == protocol.WINBINDD_PING {
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
 			printSubField(int(req.Length), "sideband SID", "string", len(sid)+1, formatString(sid))
@@ -2999,10 +3007,26 @@ func extractRequestTargetName(req *protocol.WinbinddRequest) string {
 	if lookup := extractLookupNameFromUserField(req); lookup != "" {
 		return lookup
 	}
+	if user40 := extractFieldValue(req.User[:], 40); user40 != "" && user40 != "wbinfo" {
+		return user40
+	}
+	if user32 := extractFieldValue(req.User[:], 32); user32 != "" && user32 != "wbinfo" {
+		return user32
+	}
+	if group40 := extractFieldValue(req.Group[:], 40); group40 != "" && group40 != "wbinfo" {
+		return group40
+	}
 	if user := protocol.ExtractString(req.User[:]); user != "" && user != "wbinfo" {
 		return user
 	}
 	return protocol.ExtractString(req.Data[:])
+}
+
+func extractFieldValue(field []byte, offset int) string {
+	if offset < 0 || offset >= len(field) {
+		return ""
+	}
+	return protocol.ExtractString(field[offset:])
 }
 
 // decodeResponse prints a field-by-field response breakdown for a cmd.

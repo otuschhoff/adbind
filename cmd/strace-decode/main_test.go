@@ -1727,3 +1727,24 @@ func TestExtractLookupNameFromGroupField_Offset32Layout(t *testing.T) {
 		t.Fatalf("extractLookupNameFromGroupField() = %q, want %q", got, "woifnwf")
 	}
 }
+
+func TestExtractRequestTargetName_GetGroupsOffset32Layout(t *testing.T) {
+	var req protocol.WinbinddRequest
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[32:], []byte("woifnwf\x00"))
+
+	if got := extractRequestTargetName(&req); got != "woifnwf" {
+		t.Fatalf("extractRequestTargetName() = %q, want %q", got, "woifnwf")
+	}
+}
+
+func TestExtractRequestTargetName_PrefersUser40OverUser32(t *testing.T) {
+	var req protocol.WinbinddRequest
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[32:], []byte("from32\x00"))
+	copy(req.User[40:], []byte("from40\x00"))
+
+	if got := extractRequestTargetName(&req); got != "from40" {
+		t.Fatalf("extractRequestTargetName() = %q, want %q", got, "from40")
+	}
+}
