@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -320,12 +321,22 @@ func (h *Handler) handleInfo(req *protocol.WinbinddRequest) (*protocol.WinbinddR
 		StructVersion: 2,
 	}
 
-	// winbindd_info: separator byte + samba_version fstring (256 bytes).
+	// winbindd_info: separator byte + version fstring (256 bytes).
 	resp.Data[0] = byte('\\')
-	// Match Samba winbindd version string for wire compatibility.
-	protocol.SetString(resp.Data[1:1+protocol.FSTRING_LEN], "4.22.6-Debian-4.22.6+dfsg-0+deb13u1")
+	protocol.SetString(resp.Data[1:1+protocol.FSTRING_LEN], adbindInfoVersionString())
 
 	return resp, nil
+}
+
+func adbindInfoVersionString() string {
+	version := "dev"
+	if info, ok := debug.ReadBuildInfo(); ok {
+		v := strings.TrimSpace(info.Main.Version)
+		if v != "" && v != "(devel)" {
+			version = v
+		}
+	}
+	return "adbind-" + version
 }
 
 // handleDomainName returns the NetBIOS domain name fetched from AD
