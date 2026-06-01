@@ -1185,6 +1185,27 @@ func TestHandleXIDsToSIDsFormatsExtraDataTerminator(t *testing.T) {
 	}
 }
 
+func TestHandleRequestXIDsToSIDsNotFoundReturnsDashPlaceholder(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_XIDS_TO_SIDS}
+	req.ExtraData = []byte("G12345\n")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(XIDS_TO_SIDS missing gid) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(XIDS_TO_SIDS missing gid) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("XIDS_TO_SIDS missing gid response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := string(resp.ExtraData); got != "-\n\x00" {
+		t.Fatalf("XIDS_TO_SIDS missing gid extra_data = %q, want %q", got, "-\\n\\x00")
+	}
+}
+
 func TestHandleRequestGetGrEnt(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
