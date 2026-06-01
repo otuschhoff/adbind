@@ -3,6 +3,8 @@ package testutil
 import (
 	"context"
 	"net"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -476,9 +478,33 @@ func (m *MockLDAPClient) GetGroupByGID(gid uint32) (*ldap.GroupInfo, error) {
 	return groupInfo, err
 }
 
-// GetUserGroups returns empty list (stub for now)
+// GetUserGroups derives gids from seeded group memberships.
 func (m *MockLDAPClient) GetUserGroups(userDN string) ([]uint32, error) {
-	return []uint32{}, nil
+	m.GroupSearcher.mu.RLock()
+	defer m.GroupSearcher.mu.RUnlock()
+
+	userDN = strings.TrimSpace(userDN)
+	if userDN == "" {
+		return []uint32{}, nil
+	}
+
+	gids := make([]uint32, 0, len(m.GroupSearcher.Groups))
+	for _, group := range m.GroupSearcher.Groups {
+		if group == nil {
+			continue
+		}
+		for _, member := range group.Members {
+			if strings.EqualFold(strings.TrimSpace(member), userDN) {
+				gids = append(gids, group.GID)
+				break
+			}
+		}
+	}
+	if len(gids) == 0 {
+		return []uint32{}, nil
+	}
+	sort.Slice(gids, func(i, j int) bool { return gids[i] < gids[j] })
+	return gids, nil
 }
 
 // ListUsers returns empty list (stub for now)

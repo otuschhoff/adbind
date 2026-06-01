@@ -904,6 +904,121 @@ func TestHandleRequestCmd45CompatGetUserDomGroupsBySID(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCmd46CompatGetSidAliasesBySID(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	client := newMockLDAPClient(user, nil)
+
+	const (
+		alias1SID = "S-1-5-21-749-139-949-26265"
+		alias2SID = "S-1-5-21-749-139-949-23161"
+		alias3SID = "S-1-5-21-749-139-949-12774"
+		alias4SID = "S-1-5-21-749-139-949-23170"
+	)
+	client.GroupSearcher.SetGroup("Alias1", &ldap.GroupInfo{Name: "Alias1", SID: alias1SID, GID: 26265, DN: "CN=Alias1,CN=Users,DC=testdomain,DC=local", Members: []string{user.Username}})
+	client.GroupSearcher.SetGroup("Alias2", &ldap.GroupInfo{Name: "Alias2", SID: alias2SID, GID: 23161, DN: "CN=Alias2,CN=Users,DC=testdomain,DC=local", Members: []string{user.Username}})
+	client.GroupSearcher.SetGroup("Alias3", &ldap.GroupInfo{Name: "Alias3", SID: alias3SID, GID: 12774, DN: "CN=Alias3,CN=Users,DC=testdomain,DC=local", Members: []string{user.Username}})
+	client.GroupSearcher.SetGroup("Alias4", &ldap.GroupInfo{Name: "Alias4", SID: alias4SID, GID: 23170, DN: "CN=Alias4,CN=Users,DC=testdomain,DC=local", Members: []string{user.Username}})
+
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", client)
+	handler.domainObj.UpsertObjectRecord(user.DN, map[string][]string{
+		"objectClass":       {"top", "person", "user"},
+		"sAMAccountName":    {user.Username},
+		"objectSid":         {user.SID},
+		"uidNumber":         {"1001"},
+		"gidNumber":         {"1001"},
+		"displayName":       {user.Gecos},
+		"cn":                {user.Gecos},
+		"unixHomeDirectory": {user.HomeDirectory},
+		"loginShell":        {user.Shell},
+		"memberOf": {
+			"CN=Alias1,CN=Users,DC=testdomain,DC=local",
+			"CN=Alias2,CN=Users,DC=testdomain,DC=local",
+			"CN=Alias3,CN=Users,DC=testdomain,DC=local",
+			"CN=Alias4,CN=Users,DC=testdomain,DC=local",
+		},
+	})
+	handler.domainObj.UpsertObjectRecord("CN=Alias1,CN=Users,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "group"},
+		"sAMAccountName": {"Alias1"},
+		"objectSid":      {alias1SID},
+		"gidNumber":      {"26265"},
+		"groupType":      {"-2147483646"},
+	})
+	handler.domainObj.UpsertObjectRecord("CN=Alias2,CN=Users,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "group"},
+		"sAMAccountName": {"Alias2"},
+		"objectSid":      {alias2SID},
+		"gidNumber":      {"23161"},
+		"groupType":      {"-2147483646"},
+	})
+	handler.domainObj.UpsertObjectRecord("CN=Alias3,CN=Users,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "group"},
+		"sAMAccountName": {"Alias3"},
+		"objectSid":      {alias3SID},
+		"gidNumber":      {"12774"},
+		"groupType":      {"-2147483646"},
+	})
+	handler.domainObj.UpsertObjectRecord("CN=Alias4,CN=Users,DC=testdomain,DC=local", map[string][]string{
+		"objectClass":    {"top", "group"},
+		"sAMAccountName": {"Alias4"},
+		"objectSid":      {alias4SID},
+		"gidNumber":      {"23170"},
+		"groupType":      {"-2147483646"},
+	})
+
+	req := &protocol.WinbinddRequest{Cmd: compatWinbinddGetSidAliases}
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[40:], []byte(user.SID+"\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd46 GETSIDALIASES compat) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd46 GETSIDALIASES compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("cmd46 GETSIDALIASES compat structVersion = %d, want 2", resp.StructVersion)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 4 {
+		t.Fatalf("cmd46 GETSIDALIASES compat count header = %d, want %d", got, 4)
+	}
+	gotAliases := strings.Split(string(resp.ExtraData), "\n")
+	if len(gotAliases) != 4 {
+		t.Fatalf("cmd46 GETSIDALIASES compat alias count = %d, want %d", len(gotAliases), 4)
+	}
+	wantAliases := map[string]struct{}{
+		alias1SID: {},
+		alias2SID: {},
+		alias3SID: {},
+		alias4SID: {},
+	}
+	for _, aliasSID := range gotAliases {
+		if _, ok := wantAliases[aliasSID]; !ok {
+			t.Fatalf("cmd46 GETSIDALIASES compat unexpected alias SID %q in %q", aliasSID, string(resp.ExtraData))
+		}
+		delete(wantAliases, aliasSID)
+	}
+	if len(wantAliases) != 0 {
+		t.Fatalf("cmd46 GETSIDALIASES compat missing aliases: %v", wantAliases)
+	}
+	if strings.Contains(string(resp.ExtraData), user.SID) {
+		t.Fatalf("cmd46 GETSIDALIASES compat extra_data unexpectedly contains source SID %q", user.SID)
+	}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, getSidAliasesCompatDataTail[:]) {
+		t.Fatalf("cmd46 GETSIDALIASES compat data tail = %v, want %v", got, getSidAliasesCompatDataTail)
+	}
+}
+
 func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "user01",

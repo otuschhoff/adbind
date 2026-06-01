@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ const (
 	compatWinbinddInfo       uint32 = 33
 	compatWinbinddGetUserSIDs uint32 = 44
 	compatWinbinddGetUserDomGroups uint32 = 45
+	compatWinbinddGetSidAliases uint32 = 46
 )
 
 // Samba 4.22 captured traces include non-zero bytes in Data[3992:4000] for
@@ -37,6 +39,7 @@ var (
 	sidToUIDCompatDataTail   = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getUserSIDsCompatDataTail = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getUserDomGroupsCompatDataTail = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
+	getSidAliasesCompatDataTail = [8]byte{0xa0, 0xdc, 0x4f, 0x90, 0xef, 0x55, 0x00, 0x00}
 )
 
 // HandleRequest processes a winbindd request and returns a response.
@@ -142,6 +145,10 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	case compatWinbinddGetUserDomGroups:
 		effectiveCmd = protocol.WINBINDD_GETUSERSIDS
 		return h.handleGetUserSids(req)
+
+	case compatWinbinddGetSidAliases:
+		effectiveCmd = compatWinbinddGetSidAliases
+		return h.handleGetSidAliases(req)
 
 	case protocol.WINBINDD_LOOKUPSID:
 		return h.handleLookupSid(req)
@@ -1072,6 +1079,44 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 // handleGetUserSids returns the SIDs for a user (user SID + group SIDs).
 // This is similar to handleGetGroups but returns SIDs instead of GIDs.
 func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	username, userSID, userInfo, err := h.resolveUserSIDExpansionTarget(req)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+	}
+	if username == "" {
+		username = userInfo.Username
+	}
+
+	sids, err := h.collectUserSIDList(username, userSID, true)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+	}
+
+	resp := buildSIDListResponse(req.Cmd, sids)
+	logging.Infof("Found %d SIDs for user %s", len(sids), username)
+	return resp, nil
+}
+
+func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	username, userSID, userInfo, err := h.resolveUserSIDExpansionTarget(req)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+	}
+	if username == "" {
+		username = userInfo.Username
+	}
+
+	sids, err := h.collectUserSIDList(username, userSID, false)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+	}
+
+	resp := buildSIDListResponse(req.Cmd, sids)
+	logging.Infof("Found %d SID aliases for user %s", len(sids), username)
+	return resp, nil
+}
+
+func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (string, string, *ldapclient.UserInfo, error) {
 	targetSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
 	if targetSID == "wbinfo" {
 		targetSID = ""
@@ -1088,9 +1133,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		userInfo, err = h.getUserBySID(targetSID)
 		if err != nil {
 			logging.Infof("Failed to get user info for SID %s: %v", targetSID, err)
-			return &protocol.WinbinddResponse{
-				Result: protocol.WINBINDD_ERROR,
-			}, err
+			return "", "", nil, err
 		}
 		username = userInfo.Username
 	} else {
@@ -1102,7 +1145,6 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 			username = protocol.ExtractString(req.Data[:])
 		}
 
-		// Strip domain prefix if present
 		if idx := strings.Index(username, "\\"); idx != -1 {
 			username = username[idx+1:]
 		} else if idx := strings.Index(username, "@"); idx != -1 {
@@ -1114,9 +1156,7 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		userInfo, err = h.getUserByName(username)
 		if err != nil {
 			logging.Infof("Failed to get user info for %s: %v", username, err)
-			return &protocol.WinbinddResponse{
-				Result: protocol.WINBINDD_ERROR,
-			}, err
+			return "", "", nil, err
 		}
 	}
 
@@ -1133,26 +1173,36 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		}
 	}
 	if userSID == "" {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, fmt.Errorf("no SID found for user %s", username)
+		return "", "", nil, fmt.Errorf("no SID found for user %s", username)
 	}
 
+	return username, userSID, userInfo, nil
+}
+
+func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool) ([]string, error) {
 	if sids, sidErr := h.getUserSIDsBySID(userSID); sidErr == nil && len(sids) > 0 {
-		resp := &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_OK,
-			StructVersion: 2,
-			ExtraData:     []byte(strings.Join(sids, "\n")),
+		if includeUser {
+			return sids, nil
 		}
-		binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(sids)))
-		if req.Cmd == compatWinbinddGetUserSIDs {
-			copy(resp.Data[3992:4000], getUserSIDsCompatDataTail[:])
-		} else if req.Cmd == compatWinbinddGetUserDomGroups {
-			copy(resp.Data[3992:4000], getUserDomGroupsCompatDataTail[:])
+		filtered := make([]string, 0, len(sids))
+		for _, sid := range sids {
+			sid = strings.TrimSpace(sid)
+			if sid == "" || strings.EqualFold(sid, userSID) {
+				continue
+			}
+			filtered = append(filtered, sid)
 		}
-		logging.Infof("Found %d SIDs for user %s via SID token groups", len(sids), username)
-		return resp, nil
+		if len(filtered) > 0 {
+			return filtered, nil
+		}
 	}
 
-	// Get user's groups
+	if !includeUser {
+		if sids := h.collectAliasSIDsFromLDAPClient(username, userSID); len(sids) > 0 {
+			return sids, nil
+		}
+	}
+
 	gids, err := h.getUserGroups(username)
 	if err != nil {
 		if h.ldapClient != nil {
@@ -1161,15 +1211,12 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		}
 		if err != nil {
 			logging.Infof("Failed to get groups for %s: %v", username, err)
-			return &protocol.WinbinddResponse{
-				Result: protocol.WINBINDD_ERROR,
-			}, err
+			return nil, err
 		}
 	}
 
-	// Build SID list: user SID + group SIDs
-	sids := make([]string, 0, 1+len(gids))
-	seenSIDs := make(map[string]struct{}, 1+len(gids))
+	sids := make([]string, 0, len(gids)+1)
+	seenSIDs := make(map[string]struct{}, len(gids)+1)
 	appendSID := func(s string) {
 		s = strings.TrimSpace(s)
 		if s == "" {
@@ -1181,30 +1228,90 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 		seenSIDs[s] = struct{}{}
 		sids = append(sids, s)
 	}
-	appendSID(userSID)
-
+	if includeUser {
+		appendSID(userSID)
+	}
 	for _, gid := range gids {
 		groupSid, err := h.gidToSID(gid)
 		if err == nil {
 			appendSID(groupSid)
 		}
 	}
+	if len(sids) == 0 {
+		return nil, fmt.Errorf("no SID aliases found for user %s", username)
+	}
+	return sids, nil
+}
 
+func (h *Handler) collectAliasSIDsFromLDAPClient(username, userSID string) []string {
+	if h.ldapClient == nil {
+		return nil
+	}
+	groups, err := h.ldapClient.ListGroups()
+	if err != nil {
+		return nil
+	}
+
+	username = strings.TrimSpace(username)
+	userSID = strings.TrimSpace(userSID)
+	if username == "" && userSID == "" {
+		return nil
+	}
+
+	seen := make(map[string]struct{}, len(groups))
+	aliases := make([]string, 0, len(groups))
+	for _, group := range groups {
+		if group == nil {
+			continue
+		}
+		matched := false
+		for _, member := range group.Members {
+			member = strings.TrimSpace(member)
+			if member == "" {
+				continue
+			}
+			if strings.EqualFold(member, username) || strings.EqualFold(member, userSID) {
+				matched = true
+				break
+			}
+			if idx := strings.LastIndex(member, "\\"); idx >= 0 && idx+1 < len(member) && strings.EqualFold(member[idx+1:], username) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			continue
+		}
+		sid := strings.TrimSpace(group.SID)
+		if sid == "" || strings.EqualFold(sid, userSID) {
+			continue
+		}
+		if _, ok := seen[sid]; ok {
+			continue
+		}
+		seen[sid] = struct{}{}
+		aliases = append(aliases, sid)
+	}
+	sort.Strings(aliases)
+	return aliases
+}
+
+func buildSIDListResponse(cmd uint32, sids []string) *protocol.WinbinddResponse {
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 		ExtraData:     []byte(strings.Join(sids, "\n")),
 	}
 	binary.LittleEndian.PutUint32(resp.Data[0:4], uint32(len(sids)))
-	if req.Cmd == compatWinbinddGetUserSIDs {
+	switch cmd {
+	case compatWinbinddGetUserSIDs:
 		copy(resp.Data[3992:4000], getUserSIDsCompatDataTail[:])
-	} else if req.Cmd == compatWinbinddGetUserDomGroups {
+	case compatWinbinddGetUserDomGroups:
 		copy(resp.Data[3992:4000], getUserDomGroupsCompatDataTail[:])
+	case compatWinbinddGetSidAliases:
+		copy(resp.Data[3992:4000], getSidAliasesCompatDataTail[:])
 	}
-
-	logging.Infof("Found %d SIDs for user %s", len(sids), username)
-
-	return resp, nil
+	return resp
 }
 
 // handleLookupSid converts a Windows SID to an account name.
