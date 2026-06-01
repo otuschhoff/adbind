@@ -169,6 +169,83 @@ func TestParseCommandFilter(t *testing.T) {
 	}
 }
 
+func TestParseIgnoreCmdMismatchFilter(t *testing.T) {
+	tests := []struct {
+		name      string
+		input     string
+		wantCmds  []uint32
+		wantError bool
+	}{
+		{
+			name:     "empty filter",
+			input:    "",
+			wantCmds: []uint32{},
+		},
+		{
+			name:     "single command",
+			input:    "46",
+			wantCmds: []uint32{46},
+		},
+		{
+			name:     "multiple commands",
+			input:    "44,45,46",
+			wantCmds: []uint32{44, 45, 46},
+		},
+		{
+			name:     "range",
+			input:    "100-103",
+			wantCmds: []uint32{100, 101, 102, 103},
+		},
+		{
+			name:     "mixed single and range",
+			input:    "46,100-102",
+			wantCmds: []uint32{46, 100, 101, 102},
+		},
+		{
+			name:     "whitespace handling",
+			input:    " 46 , 100 - 102 ",
+			wantCmds: []uint32{46, 100, 101, 102},
+		},
+		{
+			name:      "invalid range order",
+			input:     "102-100",
+			wantError: true,
+		},
+		{
+			name:      "invalid range format",
+			input:     "5-7-6",
+			wantError: true,
+		},
+		{
+			name:      "non numeric",
+			input:     "abc",
+			wantError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			filter, err := parseIgnoreCmdMismatchFilter(tt.input)
+			if (err != nil) != tt.wantError {
+				t.Fatalf("parseIgnoreCmdMismatchFilter() error = %v, wantError %v", err, tt.wantError)
+			}
+			if tt.wantError {
+				return
+			}
+
+			for _, cmd := range tt.wantCmds {
+				if !filter[cmd] {
+					t.Fatalf("expected cmd %d to be included", cmd)
+				}
+			}
+
+			if len(filter) != len(tt.wantCmds) {
+				t.Fatalf("expected %d commands, got %d", len(tt.wantCmds), len(filter))
+			}
+		})
+	}
+}
+
 func TestParseExecveArgs(t *testing.T) {
 	line := "123 execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"-u\", \"--foo=bar\"], 0x0) = 0"
 	args, ok := parseExecveArgs(line)
