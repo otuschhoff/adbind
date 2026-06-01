@@ -1118,6 +1118,13 @@ func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.
 
 func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (string, string, *ldapclient.UserInfo, error) {
 	targetSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	if req.Cmd == compatWinbinddGetSidAliases {
+		sidebandSID := strings.TrimSpace(strings.TrimRight(string(req.ExtraData), "\x00"))
+		sidebandSID = strings.TrimSuffix(sidebandSID, "\n")
+		if strings.HasPrefix(sidebandSID, "S-") {
+			targetSID = sidebandSID
+		}
+	}
 	if targetSID == "wbinfo" {
 		targetSID = ""
 	}
@@ -1180,6 +1187,16 @@ func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (
 }
 
 func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool) ([]string, error) {
+	if !includeUser {
+		if aliasSIDs, aliasErr := h.getUserAliasSIDsBySID(userSID); aliasErr == nil && len(aliasSIDs) > 0 {
+			return aliasSIDs, nil
+		}
+		if sids := h.collectAliasSIDsFromLDAPClient(username, userSID); len(sids) > 0 {
+			return sids, nil
+		}
+		return nil, fmt.Errorf("no SID aliases found for user %s", username)
+	}
+
 	if sids, sidErr := h.getUserSIDsBySID(userSID); sidErr == nil && len(sids) > 0 {
 		if includeUser {
 			return sids, nil
@@ -1194,12 +1211,6 @@ func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool)
 		}
 		if len(filtered) > 0 {
 			return filtered, nil
-		}
-	}
-
-	if !includeUser {
-		if sids := h.collectAliasSIDsFromLDAPClient(username, userSID); len(sids) > 0 {
-			return sids, nil
 		}
 	}
 

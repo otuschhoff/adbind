@@ -781,6 +781,11 @@ func (c *ADClient) GetUserSIDsBySID(sid string) ([]string, error) {
 	return c.sidLookup.GetUserSIDsBySID(sid)
 }
 
+// GetUserAliasSIDsBySID returns only alias SID memberships for a user SID.
+func (c *ADClient) GetUserAliasSIDsBySID(sid string) ([]string, error) {
+	return c.sidLookup.GetUserAliasSIDsBySID(sid)
+}
+
 // LookupSID converts a Windows SID string to a name.
 // Returns the account name and type (1=user, 2=group).
 func (c *ADClient) LookupSID(sid string) (name string, accountType int, err error) {

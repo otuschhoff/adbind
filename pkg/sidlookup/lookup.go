@@ -164,6 +164,91 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 	return sids, nil
 }
 
+// GetUserAliasSIDsBySID returns only alias SID memberships for a user SID.
+// Alias memberships are domain-local security groups (groupType 0x80000004).
+func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
+	allSIDs, err := l.GetUserSIDsBySID(sid)
+	if err != nil {
+		return nil, err
+	}
+
+	targetSID := strings.TrimSpace(sid)
+	candidates := make([]string, 0, len(allSIDs))
+	for _, candidate := range allSIDs {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" || strings.EqualFold(candidate, targetSID) {
+			continue
+		}
+		candidates = append(candidates, candidate)
+	}
+	if len(candidates) == 0 {
+		return []string{}, nil
+	}
+
+	filterParts := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		filterParts = append(filterParts, fmt.Sprintf("(objectSid=%s)", ldap.EscapeFilter(candidate)))
+	}
+	filter := fmt.Sprintf("(&(objectClass=group)(|%s))", strings.Join(filterParts, ""))
+
+	searchRequest := ldap.NewSearchRequest(
+		l.baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		filter,
+		[]string{"objectSid", "groupType"},
+		nil,
+	)
+
+	result, err := l.searcher.Search(searchRequest)
+	if err != nil {
+		return nil, fmt.Errorf("alias SID expansion failed: %v", err)
+	}
+
+	const (
+		groupTypeSecurityEnabled = uint32(0x80000000)
+		groupTypeDomainLocal    = uint32(0x00000004)
+	)
+
+	seen := make(map[string]struct{}, len(result.Entries))
+	aliases := make([]string, 0, len(result.Entries))
+	for _, entry := range result.Entries {
+		if entry == nil {
+			continue
+		}
+		groupTypeRaw := strings.TrimSpace(entry.GetAttributeValue("groupType"))
+		if groupTypeRaw == "" {
+			continue
+		}
+		v, parseErr := strconv.ParseInt(groupTypeRaw, 10, 32)
+		if parseErr != nil {
+			continue
+		}
+		groupType := uint32(int32(v))
+		if (groupType&groupTypeSecurityEnabled) == 0 || (groupType&groupTypeDomainLocal) == 0 {
+			continue
+		}
+
+		aliasSID := strings.TrimSpace(entry.GetAttributeValue("objectSid"))
+		if !strings.HasPrefix(aliasSID, "S-") {
+			aliasSID = strings.TrimSpace(ldapattr.ExtractSID(aliasSID))
+		}
+		if aliasSID == "" || strings.EqualFold(aliasSID, targetSID) {
+			continue
+		}
+		if _, ok := seen[aliasSID]; ok {
+			continue
+		}
+		seen[aliasSID] = struct{}{}
+		aliases = append(aliases, aliasSID)
+	}
+
+	return aliases, nil
+}
+
 // LookupSID converts a Windows SID to an account name and type.
 // Returns the account name and type (1=user, 2=group).
 func (l *Lookup) LookupSID(sid string) (name string, accountType int, err error) {

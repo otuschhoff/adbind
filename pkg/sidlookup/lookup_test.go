@@ -139,3 +139,70 @@ func TestGetUserSIDsBySIDUsesBaseDNTokenGroupsLookup(t *testing.T) {
 		t.Fatalf("GetUserSIDsBySID tokenGroups[1] = %q, want %q", sids[2], "S-1-5-21-7-7-9-6000")
 	}
 }
+
+func TestGetUserAliasSIDsBySIDFiltersDomainLocalSecurityGroups(t *testing.T) {
+	baseDN := "DC=example,DC=com"
+	targetSID := "S-1-5-21-5-7-6-7507"
+	userDN := "CN=user01,OU=Users,DC=example,DC=com"
+	aliasSID := "S-1-5-21-5-7-6-26265"
+	globalSID := "S-1-5-21-5-7-6-513"
+
+	userFilter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(targetSID))
+	userKey := fmt.Sprintf("%s|%d|%s", baseDN, ldap.ScopeWholeSubtree, userFilter)
+	tokenKey := fmt.Sprintf("%s|%d|%s", userDN, ldap.ScopeBaseObject, "(objectClass=*)")
+	groupFilter := fmt.Sprintf("(&(objectClass=group)(|(objectSid=%s)(objectSid=%s)))", ldap.EscapeFilter(aliasSID), ldap.EscapeFilter(globalSID))
+	groupKey := fmt.Sprintf("%s|%d|%s", baseDN, ldap.ScopeWholeSubtree, groupFilter)
+
+	searcher := &mockSearcher{
+		results: map[string]*ldap.SearchResult{
+			userKey: {
+				Entries: []*ldap.Entry{{
+					DN: userDN,
+					Attributes: []*ldap.EntryAttribute{
+						{Name: "objectSid", Values: []string{targetSID}},
+					},
+				}},
+			},
+			tokenKey: {
+				Entries: []*ldap.Entry{{
+					DN: userDN,
+					Attributes: []*ldap.EntryAttribute{
+						{Name: "objectSid", Values: []string{targetSID}},
+						{Name: "tokenGroups", Values: []string{aliasSID, globalSID}},
+					},
+				}},
+			},
+			groupKey: {
+				Entries: []*ldap.Entry{
+					{
+						DN: "CN=AliasGroup,OU=Groups,DC=example,DC=com",
+						Attributes: []*ldap.EntryAttribute{
+							{Name: "objectSid", Values: []string{aliasSID}},
+							{Name: "groupType", Values: []string{"-2147483644"}},
+						},
+					},
+					{
+						DN: "CN=GlobalGroup,OU=Groups,DC=example,DC=com",
+						Attributes: []*ldap.EntryAttribute{
+							{Name: "objectSid", Values: []string{globalSID}},
+							{Name: "groupType", Values: []string{"-2147483646"}},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	lookup := NewLookup(searcher, baseDN)
+	aliases, err := lookup.GetUserAliasSIDsBySID(targetSID)
+	if err != nil {
+		t.Fatalf("GetUserAliasSIDsBySID returned error: %v", err)
+	}
+
+	if len(aliases) != 1 {
+		t.Fatalf("GetUserAliasSIDsBySID len = %d, want 1 (%v)", len(aliases), aliases)
+	}
+	if aliases[0] != aliasSID {
+		t.Fatalf("GetUserAliasSIDsBySID[0] = %q, want %q", aliases[0], aliasSID)
+	}
+}

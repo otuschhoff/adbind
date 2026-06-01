@@ -977,7 +977,9 @@ func TestHandleRequestCmd46CompatGetSidAliasesBySID(t *testing.T) {
 
 	req := &protocol.WinbinddRequest{Cmd: compatWinbinddGetSidAliases}
 	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte(user.SID+"\x00"))
+	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	req.ExtraData = []byte(user.SID + "\n\x00")
+	req.ExtraLen = uint32(len(req.ExtraData))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {

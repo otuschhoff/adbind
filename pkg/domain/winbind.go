@@ -862,6 +862,21 @@ func (d *Domain) GetUserSIDsBySID(sid string) ([]string, error) {
 	return sids, nil
 }
 
+func (d *Domain) GetUserAliasSIDsBySID(sid string) ([]string, error) {
+	targetSID := strings.TrimSpace(sid)
+	if targetSID == "" {
+		return nil, fmt.Errorf("user SID is required")
+	}
+
+	sids, err := withLDAPFailover(d, "user alias SID expansion for "+targetSID, targetSID, func(client *ldapclient.ADClient) ([]string, error) {
+		return client.GetUserAliasSIDsBySID(targetSID)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return sids, nil
+}
+
 func (d *Domain) GetComputerSID(hostname string) (string, error) {
 	host := strings.TrimSpace(hostname)
 	hostUpper := strings.ToUpper(host)
