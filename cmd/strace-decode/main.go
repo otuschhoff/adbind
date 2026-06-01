@@ -806,7 +806,7 @@ func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, s
 }
 
 func allowInterfaceVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
-	if !isInterfaceVersionCommand(cmd) {
+	if !isInterfaceVersionResponseCommand(cmd) {
 		return false, ""
 	}
 
@@ -834,8 +834,11 @@ func allowInterfaceVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bo
 	return true, fmt.Sprintf("interface_version differs (ref=%s live=%s), continuing", refVersion, liveVersion)
 }
 
-func isInterfaceVersionCommand(cmd uint32) bool {
-	return cmd == protocol.WINBINDD_INTERFACE_VERSION_OP || cmd == protocol.WINBINDD_INTERFACE_VERSION_QUERY
+func isInterfaceVersionResponseCommand(cmd uint32) bool {
+	return cmd == protocol.WINBINDD_NULL ||
+		cmd == protocol.WINBINDD_INTERFACE_VERSION_OP ||
+		cmd == protocol.WINBINDD_INTERFACE_VERSION_QUERY ||
+		cmd == protocol.WINBINDD_PING
 }
 
 func parseGetDCNameResult(payload []byte, extra []byte) (string, string) {

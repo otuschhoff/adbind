@@ -914,6 +914,25 @@ func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
 	}
 }
 
+func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiffForNullCmd(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	binary.LittleEndian.PutUint32(ref[8:12], 31)
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	binary.LittleEndian.PutUint32(live[8:12], 33)
+
+	ok, note := allowInterfaceVersionOnlyVariation(protocol.WINBINDD_NULL, ref, live)
+	if !ok {
+		t.Fatalf("allowInterfaceVersionOnlyVariation(WINBINDD_NULL) = false, want true")
+	}
+	if !strings.Contains(note, "interface_version differs") {
+		t.Fatalf("note = %q, want interface_version message", note)
+	}
+}
+
 func TestAllowInterfaceVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
 	ref := make([]byte, 4008)
 	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
