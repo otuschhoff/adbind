@@ -837,11 +837,8 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	}
 
 	if gid == 0 {
-		logging.Infof("Invalid GID in request")
-		return &protocol.WinbinddResponse{
-			Result:        protocol.WINBINDD_ERROR,
-			StructVersion: 2,
-		}, fmt.Errorf("invalid GID")
+		logging.Infof("GETGRGID request resolved to gid=0; returning not-found response shape")
+		return getGrGidNotFoundResponse(), nil
 	}
 
 	logging.Infof("Looking up group by GID: %d", gid)
@@ -850,6 +847,9 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("Group lookup by GID failed for %d: %v", gid, err)
+		if isNotFoundLookupError(err) {
+			return getGrGidNotFoundResponse(), nil
+		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -886,6 +886,21 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
+}
+
+func getGrGidNotFoundResponse() *protocol.WinbinddResponse {
+	// Samba traces for GETGRGID not-found use struct_version=0 with empty payload.
+	return &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 0,
+	}
+}
+
+func isNotFoundLookupError(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "not found")
 }
 
 // handlePamAuth performs PAM-style authentication for a user.
