@@ -895,6 +895,58 @@ func TestExtractResponseAttributesPingSID2XIDGroupExtra(t *testing.T) {
 	}
 }
 
+func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	binary.LittleEndian.PutUint32(ref[8:12], 32)
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	binary.LittleEndian.PutUint32(live[8:12], 33)
+
+	ok, note := allowInterfaceVersionOnlyVariation(protocol.WINBINDD_INTERFACE_VERSION_OP, ref, live)
+	if !ok {
+		t.Fatalf("allowInterfaceVersionOnlyVariation() = false, want true")
+	}
+	if !strings.Contains(note, "interface_version differs") {
+		t.Fatalf("note = %q, want interface_version message", note)
+	}
+}
+
+func TestAllowInterfaceVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	binary.LittleEndian.PutUint32(ref[8:12], 32)
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	binary.LittleEndian.PutUint32(live[8:12], 33)
+	binary.LittleEndian.PutUint32(live[4:8], 3)
+
+	ok, _ := allowInterfaceVersionOnlyVariation(protocol.WINBINDD_INTERFACE_VERSION_QUERY, ref, live)
+	if ok {
+		t.Fatalf("allowInterfaceVersionOnlyVariation() = true, want false when struct_version differs")
+	}
+}
+
+func TestAllowInterfaceVersionOnlyVariation_RejectsNonInterfaceCmd(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	binary.LittleEndian.PutUint32(ref[8:12], 32)
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	binary.LittleEndian.PutUint32(live[8:12], 33)
+
+	ok, _ := allowInterfaceVersionOnlyVariation(protocol.WINBINDD_GETPWUID, ref, live)
+	if ok {
+		t.Fatalf("allowInterfaceVersionOnlyVariation() = true, want false for non-interface-version cmd")
+	}
+}
+
 func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 	tests := []struct {
 		name       string

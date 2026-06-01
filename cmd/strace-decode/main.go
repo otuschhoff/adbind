@@ -631,6 +631,9 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		} else if ok, hint := allowWinbindGarbageDiff(refPkt.cmd, refResp.data, liveResponse); ok {
 			fmt.Printf("  response matches reference ✓ (%s)\n", hint)
 			i++ // Skip the next reference packet since we already processed it
+		} else if ok, note := allowInterfaceVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
+			fmt.Printf("  note: %s\n", note)
+			i++ // Skip the next reference packet since we already processed it
 		} else if ok, note := allowGetDCNameVariation(refPkt, liveResponse); ok {
 			fmt.Printf("  response VARIATION ~\n\n")
 			fmt.Printf("  %s\n", color.New(color.Bold, color.FgYellow).Sprint("RESPONSE VARIATION"))
@@ -800,6 +803,39 @@ func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, s
 	}
 
 	return false, ""
+}
+
+func allowInterfaceVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
+	if !isInterfaceVersionCommand(cmd) {
+		return false, ""
+	}
+
+	refAttrs := extractResponseAttributesForCmd(ref, cmd, "")
+	liveAttrs := extractResponseAttributesForCmd(live, cmd, "")
+	refVersion, refOK := refAttrs["interface_version"]
+	liveVersion, liveOK := liveAttrs["interface_version"]
+	if !refOK || !liveOK || refVersion == "" || liveVersion == "" || refVersion == liveVersion {
+		return false, ""
+	}
+
+	keys := collectAttributeKeys(refAttrs, liveAttrs)
+	for _, key := range keys {
+		switch key {
+		case "interface_version", "data_preview", "extra_preview":
+			continue
+		}
+		refVal, refExists := refAttrs[key]
+		liveVal, liveExists := liveAttrs[key]
+		if refExists != liveExists || refVal != liveVal {
+			return false, ""
+		}
+	}
+
+	return true, fmt.Sprintf("interface_version differs (ref=%s live=%s), continuing", refVersion, liveVersion)
+}
+
+func isInterfaceVersionCommand(cmd uint32) bool {
+	return cmd == protocol.WINBINDD_INTERFACE_VERSION_OP || cmd == protocol.WINBINDD_INTERFACE_VERSION_QUERY
 }
 
 func parseGetDCNameResult(payload []byte, extra []byte) (string, string) {
