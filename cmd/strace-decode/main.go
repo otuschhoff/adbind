@@ -2775,19 +2775,25 @@ func extractLookupNameFromUserField(req *protocol.WinbinddRequest) string {
 	return lookup
 }
 
-func extractLookupNameFromGroupField(req *protocol.WinbinddRequest) string {
-	lookup := protocol.ExtractString(req.Group[40:])
-	if lookup == "" || lookup == "wbinfo" {
-		return ""
+func extractLookupFieldValue(field []byte) string {
+	for _, offset := range []int{40, 32, 0} {
+		if offset >= len(field) {
+			continue
+		}
+		value := protocol.ExtractString(field[offset:])
+		if value != "" && value != "wbinfo" {
+			return value
+		}
 	}
-	return lookup
+	return ""
+}
+
+func extractLookupNameFromGroupField(req *protocol.WinbinddRequest) string {
+	return extractLookupFieldValue(req.Group[:])
 }
 
 func extractLookupNameComponents(req *protocol.WinbinddRequest) (string, string) {
-	domain := protocol.ExtractString(req.User[40:])
-	if domain == "wbinfo" {
-		domain = ""
-	}
+	domain := extractLookupFieldValue(req.User[:])
 
 	if groupName := extractLookupNameFromGroupField(req); groupName != "" {
 		return domain, groupName

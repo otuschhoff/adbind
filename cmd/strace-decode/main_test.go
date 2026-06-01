@@ -1651,3 +1651,27 @@ func TestExtractLookupNameComponents_UsernameAfterZeroGap(t *testing.T) {
 		t.Fatalf("user = %q, want %q", user, "user01")
 	}
 }
+
+func TestExtractLookupNameComponents_Offset32Layout(t *testing.T) {
+	var req protocol.WinbinddRequest
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[32:], []byte("LABD\x00"))
+	copy(req.Group[32:], []byte("woifnwf\x00"))
+
+	domain, user := extractLookupNameComponents(&req)
+	if domain != "LABD" {
+		t.Fatalf("domain = %q, want %q", domain, "LABD")
+	}
+	if user != "woifnwf" {
+		t.Fatalf("user = %q, want %q", user, "woifnwf")
+	}
+}
+
+func TestExtractLookupNameFromGroupField_Offset32Layout(t *testing.T) {
+	var req protocol.WinbinddRequest
+	copy(req.Group[32:], []byte("woifnwf\x00"))
+
+	if got := extractLookupNameFromGroupField(&req); got != "woifnwf" {
+		t.Fatalf("extractLookupNameFromGroupField() = %q, want %q", got, "woifnwf")
+	}
+}
