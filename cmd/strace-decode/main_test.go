@@ -966,6 +966,61 @@ func TestAllowInterfaceVersionOnlyVariation_RejectsNonInterfaceCmd(t *testing.T)
 	}
 }
 
+func TestAllowInfoVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	ref[8] = '\\'
+	copy(ref[9:], []byte("4.22.6\x00"))
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	copy(live[9:], []byte("adbind-dev\x00"))
+
+	ok, note := allowInfoVersionOnlyVariation(protocol.WINBINDD_INFO, ref, live)
+	if !ok {
+		t.Fatalf("allowInfoVersionOnlyVariation() = false, want true")
+	}
+	if !strings.Contains(note, "cmd33 version differs") {
+		t.Fatalf("note = %q, want cmd33 version message", note)
+	}
+}
+
+func TestAllowInfoVersionOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	ref[8] = '\\'
+	copy(ref[9:], []byte("4.22.6\x00"))
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	copy(live[9:], []byte("adbind-dev\x00"))
+	live[8] = '/'
+
+	ok, _ := allowInfoVersionOnlyVariation(protocol.WINBINDD_INFO, ref, live)
+	if ok {
+		t.Fatalf("allowInfoVersionOnlyVariation() = true, want false when non-version fields differ")
+	}
+}
+
+func TestAllowInfoVersionOnlyVariation_RejectsNonInfoCmd(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	ref[8] = '\\'
+	copy(ref[9:], []byte("4.22.6\x00"))
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	copy(live[9:], []byte("adbind-dev\x00"))
+
+	ok, _ := allowInfoVersionOnlyVariation(protocol.WINBINDD_GETPWNAM, ref, live)
+	if ok {
+		t.Fatalf("allowInfoVersionOnlyVariation() = true, want false for non-cmd33")
+	}
+}
+
 func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 	tests := []struct {
 		name       string
