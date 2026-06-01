@@ -1055,6 +1055,65 @@ func TestAllowCmd43ResponseMismatch_RejectsNonCmd43(t *testing.T) {
 	}
 }
 
+func TestAllowDomainInfoDNSCaseOnlyVariation_AllowsCaseOnlyDiff(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	copy(ref[8:], []byte("LABD\x00"))
+	copy(ref[8+256:], []byte("eu.example.com\x00"))
+	copy(ref[8+512:], []byte("S-1-5-21-647557796-3002075530-702996772\x00"))
+	ref[8+768] = 1
+	ref[8+769] = 1
+	ref[8+770] = 1
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	copy(live[8+256:], []byte("EU.EXAMPLE.COM\x00"))
+
+	ok, note := allowDomainInfoDNSCaseOnlyVariation(protocol.WINBINDD_DOMAIN_INFO, ref, live)
+	if !ok {
+		t.Fatalf("allowDomainInfoDNSCaseOnlyVariation() = false, want true")
+	}
+	if !strings.Contains(note, "cmd35 dns_domain differs only in case") || !strings.Contains(note, "continuing") {
+		t.Fatalf("note = %q, want cmd35 case-only continuation message", note)
+	}
+	if !strings.Contains(note, `ref_dns_domain="eu.example.com"`) || !strings.Contains(note, `live_dns_domain="EU.EXAMPLE.COM"`) {
+		t.Fatalf("note = %q, want ref/live dns domain values", note)
+	}
+}
+
+func TestAllowDomainInfoDNSCaseOnlyVariation_RejectsOtherFieldDiff(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	copy(ref[8:], []byte("LABD\x00"))
+	copy(ref[8+256:], []byte("eu.example.com\x00"))
+	copy(ref[8+512:], []byte("S-1-5-21-647557796-3002075530-702996772\x00"))
+	ref[8+768] = 1
+	ref[8+769] = 1
+	ref[8+770] = 1
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	copy(live[8+256:], []byte("EU.EXAMPLE.COM\x00"))
+	copy(live[8+512:], []byte("S-1-5-21-5-7-6\x00"))
+
+	ok, _ := allowDomainInfoDNSCaseOnlyVariation(protocol.WINBINDD_DOMAIN_INFO, ref, live)
+	if ok {
+		t.Fatalf("allowDomainInfoDNSCaseOnlyVariation() = true, want false when SID differs")
+	}
+}
+
+func TestAllowDomainInfoDNSCaseOnlyVariation_RejectsNonCmd35(t *testing.T) {
+	ref := []byte{1, 2, 3}
+	live := []byte{1, 9, 3}
+
+	ok, _ := allowDomainInfoDNSCaseOnlyVariation(protocol.WINBINDD_INFO, ref, live)
+	if ok {
+		t.Fatalf("allowDomainInfoDNSCaseOnlyVariation() = true, want false for non-cmd35")
+	}
+}
+
 func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 	tests := []struct {
 		name       string

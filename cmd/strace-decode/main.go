@@ -688,6 +688,9 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		} else if ok, note := allowCmd43ResponseMismatch(refPkt.cmd, refResp.data, liveResponse); ok {
 			fmt.Printf("  note: %s\n", note)
 			i++ // Skip the next reference packet since we already processed it
+		} else if ok, note := allowDomainInfoDNSCaseOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
+			fmt.Printf("  note: %s\n", note)
+			i++ // Skip the next reference packet since we already processed it
 		} else if ok, note := allowGetDCNameVariation(refPkt, liveResponse); ok {
 			fmt.Printf("  response VARIATION ~\n\n")
 			fmt.Printf("  %s\n", color.New(color.Bold, color.FgYellow).Sprint("RESPONSE VARIATION"))
@@ -940,6 +943,39 @@ func allowCmd43ResponseMismatch(cmd uint32, ref []byte, live []byte) (bool, stri
 	}
 
 	return true, fmt.Sprintf("cmd43 response differs (ref_netbios=%s live_netbios=%s), continuing", refName, liveName)
+}
+
+func allowDomainInfoDNSCaseOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
+	if cmd != protocol.WINBINDD_DOMAIN_INFO {
+		return false, ""
+	}
+
+	if bytes.Equal(ref, live) {
+		return false, ""
+	}
+
+	refAttrs := extractResponseAttributesForCmd(ref, cmd, "")
+	liveAttrs := extractResponseAttributesForCmd(live, cmd, "")
+	refDNS, refOK := refAttrs["dns_domain"]
+	liveDNS, liveOK := liveAttrs["dns_domain"]
+	if !refOK || !liveOK || refDNS == "" || liveDNS == "" || strings.EqualFold(refDNS, liveDNS) == false {
+		return false, ""
+	}
+
+	keys := collectAttributeKeys(refAttrs, liveAttrs)
+	for _, key := range keys {
+		switch key {
+		case "dns_domain", "data_preview", "extra_preview":
+			continue
+		}
+		refVal, refExists := refAttrs[key]
+		liveVal, liveExists := liveAttrs[key]
+		if refExists != liveExists || refVal != liveVal {
+			return false, ""
+		}
+	}
+
+	return true, fmt.Sprintf("cmd35 dns_domain differs only in case (ref_dns_domain=%s live_dns_domain=%s), continuing", refDNS, liveDNS)
 }
 
 func isInterfaceVersionResponseCommand(cmd uint32) bool {
