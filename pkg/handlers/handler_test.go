@@ -1206,6 +1206,36 @@ func TestHandleRequestXIDsToSIDsNotFoundReturnsDashPlaceholder(t *testing.T) {
 	}
 }
 
+func TestIsNotFoundLookupError(t *testing.T) {
+	if !isNotFoundLookupError(protocolError("group not found: gid=12345")) {
+		t.Fatalf("isNotFoundLookupError(group not found) = false, want true")
+	}
+	if isNotFoundLookupError(protocolError("no LDAP DC connection available")) {
+		t.Fatalf("isNotFoundLookupError(no LDAP DC) = true, want false")
+	}
+}
+
+type protocolError string
+
+func (e protocolError) Error() string { return string(e) }
+
+func TestHandleRequestGetGrGidZeroInputUsesNotFoundShape(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGRGID gid=0) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETGRGID gid=0) returned nil response")
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("GETGRGID gid=0 structVersion = %d, want 0", resp.StructVersion)
+	}
+}
+
 func TestHandleRequestGetGrEnt(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
