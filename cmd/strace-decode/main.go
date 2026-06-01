@@ -926,22 +926,20 @@ func allowCmd43ResponseMismatch(cmd uint32, ref []byte, live []byte) (bool, stri
 		return false, ""
 	}
 
-	firstDiff := -1
-	minLen := len(ref)
-	if len(live) < minLen {
-		minLen = len(live)
-	}
-	for i := 0; i < minLen; i++ {
-		if ref[i] != live[i] {
-			firstDiff = i
-			break
+	refName := "<missing>"
+	liveName := "<missing>"
+	if attrs := extractResponseAttributesForCmd(ref, protocol.WINBINDD_NETBIOS_NAME, "WINBINDD_NETBIOS_NAME"); attrs != nil {
+		if name, ok := attrs["name"]; ok {
+			refName = name
 		}
 	}
-	if firstDiff == -1 {
-		firstDiff = minLen
+	if attrs := extractResponseAttributesForCmd(live, protocol.WINBINDD_NETBIOS_NAME, "WINBINDD_NETBIOS_NAME"); attrs != nil {
+		if name, ok := attrs["name"]; ok {
+			liveName = name
+		}
 	}
 
-	return true, fmt.Sprintf("cmd43 response differs (ref_len=%d live_len=%d first_diff=%d), continuing", len(ref), len(live), firstDiff)
+	return true, fmt.Sprintf("cmd43 response differs (ref_netbios=%s live_netbios=%s), continuing", refName, liveName)
 }
 
 func isInterfaceVersionResponseCommand(cmd uint32) bool {
