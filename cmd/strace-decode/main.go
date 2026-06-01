@@ -332,6 +332,42 @@ func wbinfoInvocationHasGetDCName() bool {
 	return false
 }
 
+func wbinfoInvocationHasNameToSid() bool {
+	for _, arg := range currentWbinfoInvocation {
+		if arg == "-n" || strings.HasPrefix(arg, "--name-to-sid") {
+			return true
+		}
+	}
+	return false
+}
+
+func isCompatCmd43NetbiosNameRequest(req *protocol.WinbinddRequest) bool {
+	if req == nil || req.Cmd != protocol.WINBINDD_ALLOCATE_UID {
+		return false
+	}
+	if !wbinfoInvocationHasNameToSid() {
+		return false
+	}
+	user := strings.TrimSpace(protocol.ExtractString(req.User[:]))
+	if user != "" && user != "wbinfo" {
+		return false
+	}
+	return true
+}
+
+func remapRequestForLiveCompat(raw []byte) []byte {
+	if len(raw) < 8 {
+		return raw
+	}
+	req, err := protocol.ParseRequest(raw)
+	if err != nil || !isCompatCmd43NetbiosNameRequest(req) {
+		return raw
+	}
+	remapped := append([]byte(nil), raw...)
+	binary.LittleEndian.PutUint32(remapped[4:8], protocol.WINBINDD_NETBIOS_NAME)
+	return remapped
+}
+
 func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
 	if req == nil {
 		return ""
@@ -441,6 +477,9 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 	if req == nil {
 		return "UNKNOWN"
 	}
+	if isCompatCmd43NetbiosNameRequest(req) {
+		return "WINBINDD_NETBIOS_NAME"
+	}
 	if req.Cmd == compatWinbinddGetPwSid {
 		return "WINBINDD_GETPWSID"
 	}
@@ -468,6 +507,9 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 	if isGetDCNameCommand(cmd) {
 		return "WINBINDD_GETDCNAME"
 	}
+	if cmd == protocol.WINBINDD_ALLOCATE_UID && wbinfoInvocationHasNameToSid() {
+		return "WINBINDD_NETBIOS_NAME"
+	}
 	if cmd == compatWinbinddGetPwSid {
 		return "WINBINDD_GETPWSID"
 	}
@@ -494,6 +536,9 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 func resolveEffectiveResponseCmd(cmd uint32, cmdName string) uint32 {
 	if cmdName == "WINBINDD_GETDCNAME" {
 		return protocol.WINBINDD_GETDCNAME
+	}
+	if cmdName == "WINBINDD_NETBIOS_NAME" {
+		return protocol.WINBINDD_NETBIOS_NAME
 	}
 	if cmdName == "WINBINDD_GETPWSID" || cmd == compatWinbinddGetPwSid {
 		return protocol.WINBINDD_GETPWSID
@@ -561,6 +606,7 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 	if err != nil {
 		return err
 	}
+	currentWbinfoInvocation = append([]string(nil), refArgs...)
 
 	if len(refArgs) > 0 {
 		fmt.Printf("reference invocation: %s\n", strings.Join(refArgs, " "))
@@ -599,7 +645,9 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			}
 		}
 
-		if _, err := conn.Write(refPkt.data); err != nil {
+		requestToSend := remapRequestForLiveCompat(refPkt.data)
+
+		if _, err := conn.Write(requestToSend); err != nil {
 			return fmt.Errorf("failed to send request: %w", err)
 		}
 
