@@ -189,7 +189,6 @@ func TestHandleRequestDomainInfo(t *testing.T) {
 func TestHandleRequestNetbiosName(t *testing.T) {
 	expectedDomain := "TESTDOMAIN"
 	handler := newTestHandler(expectedDomain, "testdomain.local")
-
 	req := &protocol.WinbinddRequest{
 		Cmd: protocol.WINBINDD_NETBIOS_NAME,
 	}
@@ -212,6 +211,37 @@ func TestHandleRequestNetbiosName(t *testing.T) {
 	expected := expectedNetbiosName(expectedDomain)
 	if netbiosStr != expected {
 		t.Errorf("NETBIOS_NAME returned %q, want %q", netbiosStr, expected)
+	}
+}
+
+func TestHandleRequestAllocateUIDCompat_UsesNetbiosStatsKey(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+	handler.logCallStats = true
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	copy(req.User[:], []byte("wbinfo\x00"))
+
+	_, _ = handler.HandleRequest(req)
+
+	if _, ok := handler.callStats[protocol.WINBINDD_NETBIOS_NAME]; !ok {
+		t.Fatalf("callStats missing key %d (WINBINDD_NETBIOS_NAME)", protocol.WINBINDD_NETBIOS_NAME)
+	}
+	if _, ok := handler.callStats[protocol.WINBINDD_ALLOCATE_UID]; ok {
+		t.Fatalf("callStats unexpectedly used key %d (WINBINDD_ALLOCATE_UID)", protocol.WINBINDD_ALLOCATE_UID)
+	}
+}
+
+func TestHandleRequestAllocateUIDNonCompat_KeepsAllocateUIDStatsKey(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+	handler.logCallStats = true
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	copy(req.User[:], []byte("service-account\x00"))
+
+	_, _ = handler.HandleRequest(req)
+
+	if _, ok := handler.callStats[protocol.WINBINDD_ALLOCATE_UID]; !ok {
+		t.Fatalf("callStats missing key %d (WINBINDD_ALLOCATE_UID)", protocol.WINBINDD_ALLOCATE_UID)
 	}
 }
 
