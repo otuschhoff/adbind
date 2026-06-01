@@ -1077,6 +1077,67 @@ func findSID2XIDResponse(packets []comparePacket) ([]byte, bool) {
 	return nil, false
 }
 
+func makeRequestWithCmdAndUser(cmd uint32, user string) []byte {
+	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	buf := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
+	binary.LittleEndian.PutUint32(buf[4:8], cmd)
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte(user+"\x00"))
+	return buf
+}
+
+func TestCmd43NameToSidCompatCommandNames(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"wbinfo", "-n", "DOMAIN\\user"}
+
+	var req protocol.WinbinddRequest
+	req.Cmd = protocol.WINBINDD_ALLOCATE_UID
+	copy(req.User[:], []byte("wbinfo\x00"))
+
+	if got := commandNameForRequest(&req, nil); got != "WINBINDD_NETBIOS_NAME" {
+		t.Fatalf("commandNameForRequest() = %q, want %q", got, "WINBINDD_NETBIOS_NAME")
+	}
+	if got := commandNameForResponse(protocol.WINBINDD_ALLOCATE_UID, nil); got != "WINBINDD_NETBIOS_NAME" {
+		t.Fatalf("commandNameForResponse() = %q, want %q", got, "WINBINDD_NETBIOS_NAME")
+	}
+	if got := resolveEffectiveResponseCmd(protocol.WINBINDD_ALLOCATE_UID, "WINBINDD_NETBIOS_NAME"); got != protocol.WINBINDD_NETBIOS_NAME {
+		t.Fatalf("resolveEffectiveResponseCmd() = %d, want %d", got, protocol.WINBINDD_NETBIOS_NAME)
+	}
+}
+
+func TestRemapRequestForLiveCompatCmd43NameToSid(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"wbinfo", "-n", "DOMAIN\\user"}
+
+	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_ALLOCATE_UID, "wbinfo")
+	remapped := remapRequestForLiveCompat(raw)
+
+	if got := binary.LittleEndian.Uint32(raw[4:8]); got != protocol.WINBINDD_ALLOCATE_UID {
+		t.Fatalf("original cmd modified to %d, want %d", got, protocol.WINBINDD_ALLOCATE_UID)
+	}
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_NETBIOS_NAME {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_NETBIOS_NAME)
+	}
+}
+
+func TestRemapRequestForLiveCompatCmd43NonNameToSidUnchanged(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"wbinfo", "-S", "S-1-5-21-5-7-6-1000"}
+
+	raw := makeRequestWithCmdAndUser(protocol.WINBINDD_ALLOCATE_UID, "wbinfo")
+	remapped := remapRequestForLiveCompat(raw)
+
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_ALLOCATE_UID {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_ALLOCATE_UID)
+	}
+}
+
 func TestExtractRequestAttributesGetPwSidCompat(t *testing.T) {
 	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
 	var req protocol.WinbinddRequest
