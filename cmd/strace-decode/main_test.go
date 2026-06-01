@@ -1021,6 +1021,37 @@ func TestAllowInfoVersionOnlyVariation_RejectsNonInfoCmd(t *testing.T) {
 	}
 }
 
+func TestAllowCmd43ResponseMismatch_AllowsAndSummarizes(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 2)
+	copy(ref[8:], []byte("LABD1-TL1\x00"))
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	for i := 8; i < 16; i++ {
+		live[i] = 0
+	}
+
+	ok, note := allowCmd43ResponseMismatch(protocol.WINBINDD_ALLOCATE_UID, ref, live)
+	if !ok {
+		t.Fatalf("allowCmd43ResponseMismatch() = false, want true")
+	}
+	if !strings.Contains(note, "cmd43 response differs") || !strings.Contains(note, "continuing") {
+		t.Fatalf("note = %q, want cmd43 one-line continuation message", note)
+	}
+}
+
+func TestAllowCmd43ResponseMismatch_RejectsNonCmd43(t *testing.T) {
+	ref := []byte{1, 2, 3}
+	live := []byte{1, 9, 3}
+
+	ok, _ := allowCmd43ResponseMismatch(protocol.WINBINDD_NETBIOS_NAME, ref, live)
+	if ok {
+		t.Fatalf("allowCmd43ResponseMismatch() = true, want false for non-cmd43")
+	}
+}
+
 func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 	tests := []struct {
 		name       string

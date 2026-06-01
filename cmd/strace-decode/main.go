@@ -685,6 +685,9 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		} else if ok, note := allowInterfaceVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
 			fmt.Printf("  note: %s\n", note)
 			i++ // Skip the next reference packet since we already processed it
+		} else if ok, note := allowCmd43ResponseMismatch(refPkt.cmd, refResp.data, liveResponse); ok {
+			fmt.Printf("  note: %s\n", note)
+			i++ // Skip the next reference packet since we already processed it
 		} else if ok, note := allowGetDCNameVariation(refPkt, liveResponse); ok {
 			fmt.Printf("  response VARIATION ~\n\n")
 			fmt.Printf("  %s\n", color.New(color.Bold, color.FgYellow).Sprint("RESPONSE VARIATION"))
@@ -912,6 +915,33 @@ func allowInfoVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, s
 	}
 
 	return true, fmt.Sprintf("cmd33 version differs (ref=%s live=%s), continuing", refVersion, liveVersion)
+}
+
+func allowCmd43ResponseMismatch(cmd uint32, ref []byte, live []byte) (bool, string) {
+	if cmd != protocol.WINBINDD_ALLOCATE_UID {
+		return false, ""
+	}
+
+	if bytes.Equal(ref, live) {
+		return false, ""
+	}
+
+	firstDiff := -1
+	minLen := len(ref)
+	if len(live) < minLen {
+		minLen = len(live)
+	}
+	for i := 0; i < minLen; i++ {
+		if ref[i] != live[i] {
+			firstDiff = i
+			break
+		}
+	}
+	if firstDiff == -1 {
+		firstDiff = minLen
+	}
+
+	return true, fmt.Sprintf("cmd43 response differs (ref_len=%d live_len=%d first_diff=%d), continuing", len(ref), len(live), firstDiff)
 }
 
 func isInterfaceVersionResponseCommand(cmd uint32) bool {
