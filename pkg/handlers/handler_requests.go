@@ -768,12 +768,20 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		groupname = groupname[idx+1:]
 	}
 
+	if strings.TrimSpace(groupname) == "" {
+		logging.Infof("GETGRNAM request resolved to empty group name; returning not-found response shape")
+		return getGroupNotFoundResponse(), nil
+	}
+
 	logging.Infof("Looking up group: %s", groupname)
 
 	groupInfo, cacheDur, ldapDur, err = h.getGroupByNameTimed(groupname)
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("Group lookup failed for %s: %v", groupname, err)
+		if isNotFoundLookupError(err) {
+			return getGroupNotFoundResponse(), nil
+		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -838,7 +846,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	if gid == 0 {
 		logging.Infof("GETGRGID request resolved to gid=0; returning not-found response shape")
-		return getGrGidNotFoundResponse(), nil
+		return getGroupNotFoundResponse(), nil
 	}
 
 	logging.Infof("Looking up group by GID: %d", gid)
@@ -848,7 +856,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	if err != nil {
 		logging.Infof("Group lookup by GID failed for %d: %v", gid, err)
 		if isNotFoundLookupError(err) {
-			return getGrGidNotFoundResponse(), nil
+			return getGroupNotFoundResponse(), nil
 		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
@@ -888,8 +896,8 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	return resp, nil
 }
 
-func getGrGidNotFoundResponse() *protocol.WinbinddResponse {
-	// Samba traces for GETGRGID not-found use struct_version=0 with empty payload.
+func getGroupNotFoundResponse() *protocol.WinbinddResponse {
+	// Samba traces for GETGRNAM/GETGRGID not-found use struct_version=0 with empty payload.
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_ERROR,
 		StructVersion: 0,
