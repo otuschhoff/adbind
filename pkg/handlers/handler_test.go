@@ -243,6 +243,9 @@ func TestHandleRequestInfo(t *testing.T) {
 	if infoStr == "" {
 		t.Error("INFO returned empty version string")
 	}
+	if !strings.HasPrefix(infoStr, "adbind-") {
+		t.Errorf("INFO version string = %q, want prefix %q", infoStr, "adbind-")
+	}
 }
 
 func TestListUsersCacheGetSet(t *testing.T) {
