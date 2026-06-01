@@ -1595,6 +1595,7 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 			sid, err := h.uidToSID(xid.id)
 			if err != nil {
 				logging.Infof("XIDS_TO_SIDS uid conversion failed for %d: %v", xid.id, err)
+				sids = append(sids, "-")
 				continue
 			}
 			sids = append(sids, sid)
@@ -1602,6 +1603,7 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 			sid, err := h.gidToSID(xid.id)
 			if err != nil {
 				logging.Infof("XIDS_TO_SIDS gid conversion failed for %d: %v", xid.id, err)
+				sids = append(sids, "-")
 				continue
 			}
 			sids = append(sids, sid)
@@ -1610,6 +1612,7 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 			gidSID, gidErr := h.gidToSID(xid.id)
 			if uidErr != nil && gidErr != nil {
 				logging.Infof("XIDS_TO_SIDS both conversion failed for %d: uidErr=%v gidErr=%v", xid.id, uidErr, gidErr)
+				sids = append(sids, "-")
 				continue
 			}
 			if uidErr == nil {
@@ -1619,10 +1622,6 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 				sids = append(sids, gidSID)
 			}
 		}
-	}
-
-	if len(sids) == 0 {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("xids_to_sids request resolved no SIDs")
 	}
 
 	return &protocol.WinbinddResponse{
