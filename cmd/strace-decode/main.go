@@ -34,6 +34,7 @@ func main() {
 	var refFilePath string
 	var packetFilter string
 	var cmdFilter string
+	var ignoreCmdMismatchFilter string
 	var noWaitForWrite bool
 	var enableTextFilter bool
 
@@ -57,6 +58,9 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("invalid --cmd filter: %w", err)
 			}
+			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
+				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
+			}
 			return run(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
 		},
 	}
@@ -79,6 +83,9 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("invalid --cmd filter: %w", err)
 			}
+			if _, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter); err != nil {
+				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
+			}
 			return compareStrace(refFilePath, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
 		},
 	}
@@ -100,13 +107,18 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("invalid --cmd filter: %w", err)
 			}
-			return liveTest(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter)
+			ignoreCmdMismatches, err := parseIgnoreCmdMismatchFilter(ignoreCmdMismatchFilter)
+			if err != nil {
+				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
+			}
+			return liveTest(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter, ignoreCmdMismatches)
 		},
 	}
 
 	rootCmd.PersistentFlags().StringVar(&filePath, "file", "", "Path to the strace recording file")
 	rootCmd.PersistentFlags().StringVar(&packetFilter, "packet", "", "Filter packets by number (e.g., '1,3,6-9')")
 	rootCmd.PersistentFlags().StringVar(&cmdFilter, "cmd", "", "Filter by command number (e.g., '0,18')")
+	rootCmd.PersistentFlags().StringVar(&ignoreCmdMismatchFilter, "ignore-cmd-mismatch", "", "Do not halt on response mismatches for these cmd IDs (e.g., '46,100-105'); mismatches are logged and execution continues")
 	rootCmd.PersistentFlags().BoolVar(&noWaitForWrite, "no-wait-for-write", false, "Show reads before the first write syscall")
 	rootCmd.PersistentFlags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
 	rootCmd.PersistentFlags().BoolVar(&dumpPacketHex, "dump-packet", false, "Print full packet hexdumps in decode output")
@@ -544,7 +556,7 @@ func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFi
 }
 
 // liveTest sends requests from a strace to the live winbind pipe and compares responses
-func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool) error {
+func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFirstWrite bool, filterText bool, ignoreCmdMismatch map[uint32]bool) error {
 	refArgs, refPackets, err := parseStrace(refPath)
 	if err != nil {
 		return err
@@ -682,6 +694,12 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			printByteDiffView("Data", refData, liveData)
 			printByteDiffView("ExtraData", refExtra, liveExtra)
 
+			if ignoreCmdMismatch[refPkt.cmd] {
+				fmt.Printf("\n  %s\n", color.New(color.Bold, color.FgYellow).Sprint("MISMATCH IGNORED"))
+				fmt.Printf("  reason: cmd %d is configured by --ignore-cmd-mismatch\n", refPkt.cmd)
+				i++ // Skip the next reference packet since we already processed it
+				continue
+			}
 			return fmt.Errorf("response mismatch at packet %d", packetNum)
 		}
 	}
@@ -2137,6 +2155,58 @@ func parseCommandFilter(filter string) (map[uint32]bool, error) {
 			return nil, fmt.Errorf("invalid command number: %q", part)
 		}
 
+		result[uint32(num)] = true
+	}
+
+	return result, nil
+}
+
+// parseIgnoreCmdMismatchFilter parses a command ID list with optional ranges,
+// such as "46,100-105", into a map keyed by cmd ID.
+func parseIgnoreCmdMismatchFilter(filter string) (map[uint32]bool, error) {
+	if strings.TrimSpace(filter) == "" {
+		return make(map[uint32]bool), nil
+	}
+
+	result := make(map[uint32]bool)
+	parts := strings.Split(filter, ",")
+
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+
+		if strings.Contains(part, "-") {
+			rangeParts := strings.Split(part, "-")
+			if len(rangeParts) != 2 {
+				return nil, fmt.Errorf("invalid range: %q", part)
+			}
+
+			start, err := strconv.ParseUint(strings.TrimSpace(rangeParts[0]), 10, 32)
+			if err != nil {
+				return nil, fmt.Errorf("invalid range start in %q: %w", part, err)
+			}
+
+			end, err := strconv.ParseUint(strings.TrimSpace(rangeParts[1]), 10, 32)
+			if err != nil {
+				return nil, fmt.Errorf("invalid range end in %q: %w", part, err)
+			}
+
+			if start > end {
+				return nil, fmt.Errorf("invalid range %d-%d: start > end", start, end)
+			}
+
+			for i := start; i <= end; i++ {
+				result[uint32(i)] = true
+			}
+			continue
+		}
+
+		num, err := strconv.ParseUint(part, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid command number: %q", part)
+		}
 		result[uint32(num)] = true
 	}
 
