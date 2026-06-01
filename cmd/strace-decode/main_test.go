@@ -1021,6 +1021,58 @@ func TestAllowInfoVersionOnlyVariation_RejectsNonInfoCmd(t *testing.T) {
 	}
 }
 
+func TestAllowLookupNameNotFoundStructVersionVariation_AllowsStructVersionOnlyDiff(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 0)
+	ref[8+256] = 0
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	binary.LittleEndian.PutUint32(live[4:8], 2)
+
+	ok, note := allowLookupNameNotFoundStructVersionVariation(protocol.WINBINDD_LOOKUPNAME, ref, live)
+	if !ok {
+		t.Fatalf("allowLookupNameNotFoundStructVersionVariation() = false, want true")
+	}
+	if !strings.Contains(note, "cmd22 not-found struct_version differs") || !strings.Contains(note, "continuing") {
+		t.Fatalf("note = %q, want cmd22 not-found continuation message", note)
+	}
+}
+
+func TestAllowLookupNameNotFoundStructVersionVariation_RejectsFoundResponse(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 0)
+	ref[8+256] = 1
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	binary.LittleEndian.PutUint32(live[4:8], 2)
+
+	ok, _ := allowLookupNameNotFoundStructVersionVariation(protocol.WINBINDD_LOOKUPNAME, ref, live)
+	if ok {
+		t.Fatalf("allowLookupNameNotFoundStructVersionVariation() = true, want false for found response")
+	}
+}
+
+func TestAllowLookupNameNotFoundStructVersionVariation_RejectsOtherPayloadDiff(t *testing.T) {
+	ref := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
+	binary.LittleEndian.PutUint32(ref[4:8], 0)
+	ref[8+256] = 0
+
+	live := make([]byte, len(ref))
+	copy(live, ref)
+	binary.LittleEndian.PutUint32(live[4:8], 2)
+	live[8+128] = 1
+
+	ok, _ := allowLookupNameNotFoundStructVersionVariation(protocol.WINBINDD_LOOKUPNAME, ref, live)
+	if ok {
+		t.Fatalf("allowLookupNameNotFoundStructVersionVariation() = true, want false when non-struct bytes differ")
+	}
+}
+
 func TestAllowCmd43ResponseMismatch_AllowsAndSummarizes(t *testing.T) {
 	ref := make([]byte, 4008)
 	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))

@@ -685,6 +685,9 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		} else if ok, note := allowInterfaceVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
 			fmt.Printf("  note: %s\n", note)
 			i++ // Skip the next reference packet since we already processed it
+		} else if ok, note := allowLookupNameNotFoundStructVersionVariation(refPkt.cmd, refResp.data, liveResponse); ok {
+			fmt.Printf("  note: %s\n", note)
+			i++ // Skip the next reference packet since we already processed it
 		} else if ok, note := allowCmd43ResponseMismatch(refPkt.cmd, refResp.data, liveResponse); ok {
 			fmt.Printf("  note: %s\n", note)
 			i++ // Skip the next reference packet since we already processed it
@@ -918,6 +921,41 @@ func allowInfoVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, s
 	}
 
 	return true, fmt.Sprintf("cmd33 version differs (ref=%s live=%s), continuing", refVersion, liveVersion)
+}
+
+func allowLookupNameNotFoundStructVersionVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
+	if cmd != protocol.WINBINDD_LOOKUPNAME && cmd != compatWinbinddLookupName {
+		return false, ""
+	}
+	if len(ref) != len(live) || len(ref) < 8 {
+		return false, ""
+	}
+
+	refAttrs := extractResponseAttributesForCmd(ref, cmd, "")
+	liveAttrs := extractResponseAttributesForCmd(live, cmd, "")
+	if refAttrs["account_type"] != "0" || liveAttrs["account_type"] != "0" {
+		return false, ""
+	}
+	if refAttrs["sid"] != "" || liveAttrs["sid"] != "" {
+		return false, ""
+	}
+
+	refStruct := binary.LittleEndian.Uint32(ref[4:8])
+	liveStruct := binary.LittleEndian.Uint32(live[4:8])
+	if refStruct == liveStruct {
+		return false, ""
+	}
+
+	refNormalized := make([]byte, len(ref))
+	liveNormalized := make([]byte, len(live))
+	copy(refNormalized, ref)
+	copy(liveNormalized, live)
+	copy(liveNormalized[4:8], refNormalized[4:8])
+	if !bytes.Equal(refNormalized, liveNormalized) {
+		return false, ""
+	}
+
+	return true, fmt.Sprintf("cmd22 not-found struct_version differs (ref=%d live=%d), continuing", refStruct, liveStruct)
 }
 
 func allowCmd43ResponseMismatch(cmd uint32, ref []byte, live []byte) (bool, string) {
