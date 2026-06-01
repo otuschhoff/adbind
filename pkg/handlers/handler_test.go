@@ -679,6 +679,25 @@ func TestHandleRequestLookupNameCompatParsesGroup40(t *testing.T) {
 	}
 }
 
+func TestGetLookupNameNotFoundResponseUsesSambaShape(t *testing.T) {
+	resp := getLookupNameNotFoundResponse()
+	if resp == nil {
+		t.Fatal("getLookupNameNotFoundResponse() returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("LOOKUPNAME not-found response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("LOOKUPNAME not-found structVersion = %d, want 0", resp.StructVersion)
+	}
+	if gotSID := protocol.ExtractString(resp.Data[0:256]); gotSID != "" {
+		t.Fatalf("LOOKUPNAME not-found SID = %q, want empty", gotSID)
+	}
+	if gotType := resp.Data[256]; gotType != 0 {
+		t.Fatalf("LOOKUPNAME not-found account type = %d, want 0", gotType)
+	}
+}
+
 func TestHandleRequestLookupSidCompat(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "alice",
@@ -1242,6 +1261,12 @@ func TestHandleRequestXIDsToSIDsNotFoundReturnsDashPlaceholder(t *testing.T) {
 func TestIsNotFoundLookupError(t *testing.T) {
 	if !isNotFoundLookupError(protocolError("group not found: gid=12345")) {
 		t.Fatalf("isNotFoundLookupError(group not found) = false, want true")
+	}
+	if !isNotFoundLookupError(protocolError("LDAP Result Code 32 \"No Such Object\": not found")) {
+		t.Fatalf("isNotFoundLookupError(ldap no such object) = false, want true")
+	}
+	if !isNotFoundLookupError(protocolError("ldap error 32: object missing")) {
+		t.Fatalf("isNotFoundLookupError(ldap error 32) = false, want true")
 	}
 	if isNotFoundLookupError(protocolError("no LDAP DC connection available")) {
 		t.Fatalf("isNotFoundLookupError(no LDAP DC) = true, want false")

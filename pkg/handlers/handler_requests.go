@@ -946,7 +946,11 @@ func isNotFoundLookupError(err error) bool {
 	if err == nil {
 		return false
 	}
-	return strings.Contains(strings.ToLower(err.Error()), "not found")
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "no such object") ||
+		strings.Contains(msg, "result code 32") ||
+		strings.Contains(msg, "ldap error 32")
 }
 
 // handlePamAuth performs PAM-style authentication for a user.
@@ -1452,6 +1456,9 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	sid, accountType, err := h.lookupName(name)
 	if err != nil {
 		logging.Infof("Name lookup failed for %s: %v", name, err)
+		if isNotFoundLookupError(err) {
+			return getLookupNameNotFoundResponse(), nil
+		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1469,6 +1476,14 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	logging.Infof("Name %s resolved to SID %s (type %d)", name, sid, accountType)
 
 	return resp, nil
+}
+
+func getLookupNameNotFoundResponse() *protocol.WinbinddResponse {
+	// Samba traces for LOOKUPNAME not-found use struct_version=0 with empty payload.
+	return &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 0,
+	}
 }
 
 // handleSidToUid converts a Windows SID to a Unix UID.
