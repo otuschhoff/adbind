@@ -631,6 +631,9 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		} else if ok, hint := allowWinbindGarbageDiff(refPkt.cmd, refResp.data, liveResponse); ok {
 			fmt.Printf("  response matches reference ✓ (%s)\n", hint)
 			i++ // Skip the next reference packet since we already processed it
+		} else if ok, note := allowInfoVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
+			fmt.Printf("  note: %s\n", note)
+			i++ // Skip the next reference packet since we already processed it
 		} else if ok, note := allowInterfaceVersionOnlyVariation(refPkt.cmd, refResp.data, liveResponse); ok {
 			fmt.Printf("  note: %s\n", note)
 			i++ // Skip the next reference packet since we already processed it
@@ -832,6 +835,35 @@ func allowInterfaceVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bo
 	}
 
 	return true, fmt.Sprintf("interface_version differs (ref=%s live=%s), continuing", refVersion, liveVersion)
+}
+
+func allowInfoVersionOnlyVariation(cmd uint32, ref []byte, live []byte) (bool, string) {
+	if cmd != protocol.WINBINDD_INFO {
+		return false, ""
+	}
+
+	refAttrs := extractResponseAttributesForCmd(ref, cmd, "")
+	liveAttrs := extractResponseAttributesForCmd(live, cmd, "")
+	refVersion, refOK := refAttrs["version"]
+	liveVersion, liveOK := liveAttrs["version"]
+	if !refOK || !liveOK || refVersion == "" || liveVersion == "" || refVersion == liveVersion {
+		return false, ""
+	}
+
+	keys := collectAttributeKeys(refAttrs, liveAttrs)
+	for _, key := range keys {
+		switch key {
+		case "version", "data_preview", "extra_preview":
+			continue
+		}
+		refVal, refExists := refAttrs[key]
+		liveVal, liveExists := liveAttrs[key]
+		if refExists != liveExists || refVal != liveVal {
+			return false, ""
+		}
+	}
+
+	return true, fmt.Sprintf("cmd33 version differs (ref=%s live=%s), continuing", refVersion, liveVersion)
 }
 
 func isInterfaceVersionResponseCommand(cmd uint32) bool {
