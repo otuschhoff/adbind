@@ -1088,6 +1088,12 @@ func cmdNameForRequest(req *protocol.WinbinddRequest) string {
 			return "WINBINDD_SID_TO_UID"
 		}
 	}
+	if req != nil && req.Cmd == protocol.WINBINDD_ALLOCATE_UID {
+		user := strings.TrimSpace(protocol.ExtractString(req.User[:]))
+		if user == "" || user == "wbinfo" {
+			return "WINBINDD_NETBIOS_NAME"
+		}
+	}
 	if req == nil {
 		return "UNKNOWN"
 	}

@@ -128,6 +128,24 @@ func TestCmdName_KnownCommands(t *testing.T) {
 	}
 }
 
+func TestCmdNameForRequest_Cmd43CompatUsesNetbiosName(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	copy(req.User[:], []byte("wbinfo\x00"))
+
+	if got := cmdNameForRequest(req); got != "WINBINDD_NETBIOS_NAME" {
+		t.Fatalf("cmdNameForRequest(cmd43 compat) = %q, want %q", got, "WINBINDD_NETBIOS_NAME")
+	}
+}
+
+func TestCmdNameForRequest_Cmd43NonCompatKeepsAllocateUID(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	copy(req.User[:], []byte("service-account\x00"))
+
+	if got := cmdNameForRequest(req); got != "WINBINDD_ALLOCATE_UID" {
+		t.Fatalf("cmdNameForRequest(cmd43 non-compat) = %q, want %q", got, "WINBINDD_ALLOCATE_UID")
+	}
+}
+
 func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer serverConn.Close()

@@ -176,6 +176,9 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return h.handleGidToSid(req)
 
 	case protocol.WINBINDD_ALLOCATE_UID:
+		if isCompatCmd43NetbiosNameReq(req) {
+			effectiveCmd = protocol.WINBINDD_NETBIOS_NAME
+		}
 		return h.handleAllocateUid(req)
 
 	case protocol.WINBINDD_CHECK_MACHACC:
@@ -246,6 +249,14 @@ func isCompatGetDCNameCmd36(req *protocol.WinbinddRequest) bool {
 		return false
 	}
 	return strings.Contains(domain, ".")
+}
+
+func isCompatCmd43NetbiosNameReq(req *protocol.WinbinddRequest) bool {
+	if req == nil || req.Cmd != protocol.WINBINDD_ALLOCATE_UID {
+		return false
+	}
+	user := strings.TrimSpace(protocol.ExtractString(req.User[:]))
+	return user == "" || user == "wbinfo"
 }
 
 // handlePingDC returns the currently selected/known DC for the requested domain.
