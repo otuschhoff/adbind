@@ -641,12 +641,20 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		username = username[:idx]
 	}
 
+	if strings.TrimSpace(username) == "" {
+		logging.Infof("GETPWNAM request resolved to empty username; returning not-found response shape")
+		return getPasswdNotFoundResponse(), nil
+	}
+
 	logging.Infof("Looking up user: %s", username)
 
 	userInfo, cacheDur, ldapDur, err = h.getUserByNameTimed(username)
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 	if err != nil {
 		logging.Infof("User lookup failed for %s: %v", username, err)
+		if isNotFoundLookupError(err) {
+			return getPasswdNotFoundResponse(), nil
+		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -688,6 +696,14 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	logging.Infof("User found: %s (UID: %d, GID: %d)%s", userInfo.Username, userInfo.UID, userInfo.GID, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
+}
+
+func getPasswdNotFoundResponse() *protocol.WinbinddResponse {
+	// Samba traces for GETPWNAM not-found use struct_version=0 with empty passwd payload.
+	return &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 0,
+	}
 }
 
 // handleGetPwUid looks up user information by POSIX UID.
