@@ -1236,6 +1236,26 @@ func TestHandleRequestGetGrGidZeroInputUsesNotFoundShape(t *testing.T) {
 	}
 }
 
+func TestHandleRequestGetGrNamEmptyInputUsesNotFoundShape(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGRNAM empty) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETGRNAM empty) returned nil response")
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("GETGRNAM empty structVersion = %d, want 0", resp.StructVersion)
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("GETGRNAM empty result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
 func TestHandleRequestGetGrEnt(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
