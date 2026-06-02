@@ -1397,12 +1397,19 @@ func (h *Handler) handleLookupSid(req *protocol.WinbinddRequest) (*protocol.Winb
 	if sid == "" {
 		sid = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
 	}
+	if sid == "" || !strings.HasPrefix(sid, "S-") {
+		logging.Infof("LOOKUPSID received malformed SID %q, returning not-found compatibility response", sid)
+		return getLookupSidNotFoundResponse(), nil
+	}
 
 	logging.Infof("Looking up SID: %s", sid)
 
 	name, accountType, err := h.lookupSID(sid)
 	if err != nil {
 		logging.Infof("SID lookup failed for %s: %v", sid, err)
+		if isNotFoundLookupError(err) {
+			return getLookupSidNotFoundResponse(), nil
+		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
@@ -1481,6 +1488,14 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 
 func getLookupNameNotFoundResponse() *protocol.WinbinddResponse {
 	// Samba traces for LOOKUPNAME not-found use struct_version=0 with empty payload.
+	return &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 0,
+	}
+}
+
+func getLookupSidNotFoundResponse() *protocol.WinbinddResponse {
+	// Samba traces for LOOKUPSID not-found use struct_version=0 with empty payload.
 	return &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_ERROR,
 		StructVersion: 0,

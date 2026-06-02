@@ -793,6 +793,58 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 	}
 }
 
+func TestGetLookupSidNotFoundResponseUsesSambaShape(t *testing.T) {
+	resp := getLookupSidNotFoundResponse()
+	if resp == nil {
+		t.Fatal("getLookupSidNotFoundResponse() returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("LOOKUPSID not-found response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("LOOKUPSID not-found structVersion = %d, want 0", resp.StructVersion)
+	}
+	if gotDomain := protocol.ExtractString(resp.Data[0:256]); gotDomain != "" {
+		t.Fatalf("LOOKUPSID not-found domain = %q, want empty", gotDomain)
+	}
+	if gotName := protocol.ExtractString(resp.Data[256:512]); gotName != "" {
+		t.Fatalf("LOOKUPSID not-found name = %q, want empty", gotName)
+	}
+	if gotType := binary.LittleEndian.Uint32(resp.Data[512:516]); gotType != 0 {
+		t.Fatalf("LOOKUPSID not-found account type = %d, want 0", gotType)
+	}
+}
+
+func TestHandleRequestLookupSidCompatNotFoundUsesSambaShape(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: 21}
+	copy(req.User[40:], "-647557796-3002075530-702996772-12749")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(LOOKUPSID compat not found) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(LOOKUPSID compat not found) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("LOOKUPSID compat not-found response result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("LOOKUPSID compat not-found structVersion = %d, want 0", resp.StructVersion)
+	}
+	if gotDomain := protocol.ExtractString(resp.Data[0:256]); gotDomain != "" {
+		t.Fatalf("LOOKUPSID compat not-found domain = %q, want empty", gotDomain)
+	}
+	if gotName := protocol.ExtractString(resp.Data[256:512]); gotName != "" {
+		t.Fatalf("LOOKUPSID compat not-found name = %q, want empty", gotName)
+	}
+	if gotType := binary.LittleEndian.Uint32(resp.Data[512:516]); gotType != 0 {
+		t.Fatalf("LOOKUPSID compat not-found account type = %d, want 0", gotType)
+	}
+}
+
 func TestSidToUIDSIDFromRequestCmd25CompatSideband(t *testing.T) {
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
 	req.ExtraData = []byte("S-1-5-21-749-139-949-7507\n\x00")
