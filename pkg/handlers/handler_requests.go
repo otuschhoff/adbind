@@ -39,6 +39,7 @@ var (
 	lookupRIDsCompatDataTail         = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
 	lookupRIDsCompatNotFoundDataTail = [8]byte{0xf0, 0x0f, 0xc8, 0xa8, 0x8d, 0x55, 0x00, 0x00}
 	sidToUIDCompatDataTail           = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
+	sidToUIDCompatNotFoundDataTail   = [8]byte{0xe0, 0xab, 0xc2, 0xa8, 0x8d, 0x55, 0x00, 0x00}
 	getUserSIDsCompatDataTail        = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getUserDomGroupsCompatDataTail   = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getSidAliasesCompatDataTail      = [8]byte{0xa0, 0xdc, 0x4f, 0x90, 0xef, 0x55, 0x00, 0x00}
@@ -1580,7 +1581,17 @@ func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, 
 		return resp, nil
 	}
 
-	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("sid2xid conversion failed for %s", sid)
+	return getSidToUIDCompatNotFoundResponse(), nil
+}
+
+func getSidToUIDCompatNotFoundResponse() *protocol.WinbinddResponse {
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+		ExtraData:     []byte("\n\x00"),
+	}
+	copy(resp.Data[3992:4000], sidToUIDCompatNotFoundDataTail[:])
+	return resp
 }
 
 // handleSidToGid converts a Windows SID to a Unix GID.

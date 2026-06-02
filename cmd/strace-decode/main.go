@@ -653,8 +653,7 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		}
 
 		requestToSend := remapRequestForLiveCompat(refPkt.data)
-
-		if _, err := conn.Write(requestToSend); err != nil {
+		if err := writeWinbindRequest(conn, requestToSend); err != nil {
 			return fmt.Errorf("failed to send request: %w", err)
 		}
 
@@ -822,6 +821,30 @@ func readWinbindResponse(conn net.Conn) ([]byte, error) {
 		return nil, err
 	}
 	return buf, nil
+}
+
+func writeWinbindRequest(conn net.Conn, raw []byte) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	req, err := protocol.ParseRequest(raw)
+	if err != nil {
+		_, writeErr := conn.Write(raw)
+		return writeErr
+	}
+	wireLen := int(req.Length)
+	if wireLen <= 0 || wireLen > len(raw) {
+		wireLen = len(raw)
+	}
+	if _, err := conn.Write(raw[:wireLen]); err != nil {
+		return err
+	}
+	if wireLen < len(raw) {
+		if _, err := conn.Write(raw[wireLen:]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, string) {

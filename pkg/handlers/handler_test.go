@@ -949,6 +949,53 @@ func TestHandleRequestCmd25CompatSID2XIDGroupResponse(t *testing.T) {
 	}
 }
 
+func TestGetSidToUIDCompatNotFoundResponseUsesSambaShape(t *testing.T) {
+	resp := getSidToUIDCompatNotFoundResponse()
+	if resp == nil {
+		t.Fatal("getSidToUIDCompatNotFoundResponse() returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd25 not-found response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("cmd25 not-found structVersion = %d, want 2", resp.StructVersion)
+	}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatNotFoundDataTail[:]) {
+		t.Fatalf("cmd25 not-found data tail = %v, want %v", got, sidToUIDCompatNotFoundDataTail)
+	}
+	if got := string(resp.ExtraData); got != "\n\x00" {
+		t.Fatalf("cmd25 not-found extra_data = %q, want %q", got, "\\n\\x00")
+	}
+}
+
+func TestHandleRequestCmd25CompatSID2XIDNotFoundMatchesSambaShape(t *testing.T) {
+	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
+	req.ExtraData = []byte("S-1-5-21-647557796-3002075530-702996772-12749\n\x00")
+	req.ExtraLen = uint32(len(req.ExtraData))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd25 SID2XID not found) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd25 SID2XID not found) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd25 SID2XID not-found result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("cmd25 SID2XID not-found structVersion = %d, want 2", resp.StructVersion)
+	}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, sidToUIDCompatNotFoundDataTail[:]) {
+		t.Fatalf("cmd25 SID2XID not-found data tail = %v, want %v", got, sidToUIDCompatNotFoundDataTail)
+	}
+	if got := string(resp.ExtraData); got != "\n\x00" {
+		t.Fatalf("cmd25 SID2XID not-found extra_data = %q, want %q", got, "\\n\\x00")
+	}
+}
+
 func TestHandleRequestGetUserSIDsIncludesCountHeader(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "user01",
