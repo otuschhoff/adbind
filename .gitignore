@@ -62,4 +62,5 @@ pass
 
 *.pprof
 log/*
+/test/strace/*
 /test/strace-fail/*
