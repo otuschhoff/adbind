@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,6 +14,17 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
+
+type recordingConn struct {
+	net.Conn
+	writes [][]byte
+}
+
+func (c *recordingConn) Write(p []byte) (int, error) {
+	copyBuf := append([]byte(nil), p...)
+	c.writes = append(c.writes, copyBuf)
+	return c.Conn.Write(p)
+}
 
 func TestParsePacketFilter(t *testing.T) {
 	tests := []struct {
@@ -1284,6 +1296,41 @@ func TestReadWinbindResponseReadsDeclaredLength(t *testing.T) {
 	}
 	if resp[4008] != 0x0a {
 		t.Fatalf("readWinbindResponse() extra byte = 0x%02x, want 0x0a", resp[4008])
+	}
+}
+
+func TestWriteWinbindRequestSplitsTrailingSideband(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	recorder := &recordingConn{Conn: client}
+	raw := make([]byte, 2128+46)
+	binary.LittleEndian.PutUint32(raw[0:4], 2128)
+	binary.LittleEndian.PutUint32(raw[4:8], protocol.WINBINDD_PING)
+	copy(raw[2128:], []byte("S-1-5-21-647557796-3002075530-702996772-12749"))
+
+	go func() {
+		_ = writeWinbindRequest(recorder, raw)
+		_ = recorder.Close()
+	}()
+
+	declared := make([]byte, 2128)
+	if _, err := io.ReadFull(server, declared); err != nil {
+		t.Fatalf("failed to read declared request bytes: %v", err)
+	}
+	sideband := make([]byte, 46)
+	if _, err := io.ReadFull(server, sideband); err != nil {
+		t.Fatalf("failed to read sideband bytes: %v", err)
+	}
+	if len(recorder.writes) != 2 {
+		t.Fatalf("writeWinbindRequest() writes = %d, want 2", len(recorder.writes))
+	}
+	if !bytes.Equal(recorder.writes[0], raw[:2128]) {
+		t.Fatalf("writeWinbindRequest() first write mismatch")
+	}
+	if !bytes.Equal(recorder.writes[1], raw[2128:]) {
+		t.Fatalf("writeWinbindRequest() sideband write mismatch")
 	}
 }
 
