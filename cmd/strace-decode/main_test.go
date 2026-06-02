@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -1249,6 +1250,40 @@ func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 				t.Fatalf("xid_type = %q, want %q", got, tt.wantType)
 			}
 		})
+	}
+}
+
+func TestReadWinbindResponseReadsDeclaredLength(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	defer server.Close()
+
+	go func() {
+		buf := make([]byte, 4010)
+		binary.LittleEndian.PutUint32(buf[0:4], 4010)
+		binary.LittleEndian.PutUint32(buf[4:8], 2)
+		buf[4008] = 0x0a
+		_, _ = server.Write(buf[:8])
+		_, _ = server.Write(buf[8:4008])
+		_, _ = server.Write(buf[4008:])
+		_ = server.Close()
+	}()
+
+	resp, err := readWinbindResponse(client)
+	if err != nil {
+		t.Fatalf("readWinbindResponse() returned error: %v", err)
+	}
+	if len(resp) != 4010 {
+		t.Fatalf("readWinbindResponse() length = %d, want 4010", len(resp))
+	}
+	if got := binary.LittleEndian.Uint32(resp[0:4]); got != 4010 {
+		t.Fatalf("readWinbindResponse() header length = %d, want 4010", got)
+	}
+	if got := binary.LittleEndian.Uint32(resp[4:8]); got != 2 {
+		t.Fatalf("readWinbindResponse() structVersion = %d, want 2", got)
+	}
+	if resp[4008] != 0x0a {
+		t.Fatalf("readWinbindResponse() extra byte = 0x%02x, want 0x0a", resp[4008])
 	}
 }
 
