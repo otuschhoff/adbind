@@ -425,19 +425,34 @@ func extractGetUserSIDsSID(req *protocol.WinbinddRequest, raw []byte) string {
 	if req == nil {
 		return ""
 	}
+	candidates := make([]string, 0, 6)
 	if int(req.Length) > 0 && len(raw) > int(req.Length) {
-		if sid := strings.TrimSpace(strings.TrimRight(string(raw[int(req.Length):]), "\x00")); sid != "" && sid != "wbinfo" && strings.HasPrefix(sid, "S-") {
+		if sid := strings.TrimSpace(strings.TrimRight(string(raw[int(req.Length):]), "\x00")); sid != "" && sid != "wbinfo" {
+			candidates = append(candidates, sid)
+		}
+	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.User[32:])); sid != "" && sid != "wbinfo" {
+		candidates = append(candidates, sid)
+	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.User[40:])); sid != "" && sid != "wbinfo" {
+		candidates = append(candidates, sid)
+	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.User[:])); sid != "" && sid != "wbinfo" {
+		candidates = append(candidates, sid)
+	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" && sid != "wbinfo" {
+		candidates = append(candidates, sid)
+	}
+
+	for _, sid := range candidates {
+		if strings.HasPrefix(sid, "S-") {
 			return sid
 		}
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[40:])); sid != "" && sid != "wbinfo" {
-		return sid
-	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[:])); sid != "" && sid != "wbinfo" {
-		return sid
-	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" && sid != "wbinfo" {
-		return sid
+	for _, sid := range candidates {
+		if sid != "" {
+			return sid
+		}
 	}
 	return ""
 }

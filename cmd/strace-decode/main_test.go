@@ -1664,6 +1664,36 @@ func TestParseGetUserSIDsFromReferenceStrace(t *testing.T) {
 	}
 }
 
+func TestParseGetUserSIDsFromFailReferenceStraceCmd45UsesFullSID(t *testing.T) {
+	const wantSID = "S-1-5-21-647557796-3002075530-702996772-12749"
+
+	stracePath := filepath.Join("..", "..", "test", "strace-fail", "wbinfo--user-sids", "winbind-reference.strace")
+	_, packets, err := parseStrace(stracePath)
+	if err != nil {
+		t.Fatalf("parseStrace failed: %v", err)
+	}
+
+	comparable := collectComparablePackets(packets, nil, nil, true, false)
+	var reqData []byte
+	for _, packet := range comparable {
+		if packet.op == "write" && packet.cmd == compatWinbinddGetUserDomGroups {
+			reqData = packet.data
+			break
+		}
+	}
+	if reqData == nil {
+		t.Fatalf("GETUSERDOMGROUPS request packet not found in %s", stracePath)
+	}
+
+	reqAttrs := extractRequestAttributes(reqData)
+	if got := reqAttrs["cmd"]; got != "45 (WINBINDD_GETUSERDOMGROUPS)" {
+		t.Fatalf("request cmd = %q, want %q", got, "45 (WINBINDD_GETUSERDOMGROUPS)")
+	}
+	if got := reqAttrs["target_sid"]; got != strconv.Quote(wantSID) {
+		t.Fatalf("request target_sid = %q, want %q", got, strconv.Quote(wantSID))
+	}
+}
+
 func TestParseGetPwSidFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
 	const wantPasswdLine = "user01:*:10001:5000:Example User One (Consultant):/fme/users/user01:/bin/bash"
