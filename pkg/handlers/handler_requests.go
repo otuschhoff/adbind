@@ -2160,6 +2160,9 @@ func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	userInfo, err := h.getUserBySID(sid)
 	if err != nil {
 		logging.Infof("User lookup by SID failed for %s: %v", sid, err)
+		if isNotFoundLookupError(err) {
+			return getPasswdNotFoundResponse(), nil
+		}
 		return &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
