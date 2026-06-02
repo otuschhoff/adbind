@@ -446,6 +446,9 @@ func extractGetPwSidTargetSID(req *protocol.WinbinddRequest) string {
 	if req == nil {
 		return ""
 	}
+	if sid := strings.TrimSpace(protocol.ExtractString(req.User[32:])); sid != "" && sid != "wbinfo" {
+		return sid
+	}
 	if sid := strings.TrimSpace(protocol.ExtractString(req.User[40:])); sid != "" && sid != "wbinfo" {
 		return sid
 	}
@@ -1622,8 +1625,10 @@ func extractRequestAttributes(data []byte) map[string]string {
 	attrs["extra_len"] = fmt.Sprintf("%d", req.ExtraLen)
 	attrs["domain"] = formatString(protocol.ExtractString(req.Domain[:]))
 	attrs["user"] = formatString(protocol.ExtractString(req.User[:]))
-	if lookup := extractLookupNameFromUserField(req); lookup != "" {
+	if req.Cmd != protocol.WINBINDD_LOOKUPSID && req.Cmd != compatWinbinddLookupSid {
+		if lookup := extractLookupNameFromUserField(req); lookup != "" {
 		attrs["user_lookup"] = formatString(lookup)
+		}
 	}
 	attrs["group"] = formatString(protocol.ExtractString(req.Group[:]))
 	attrs["uid"] = fmt.Sprintf("%d", req.UID)
@@ -1668,9 +1673,9 @@ func extractRequestAttributes(data []byte) map[string]string {
 			attrs["lookup_name"] = formatString(name)
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
-		sid := protocol.ExtractString(req.Data[:])
+		sid := extractGetPwSidTargetSID(req)
 		if sid != "" {
-			attrs["lookup_sid"] = formatString(sid)
+			attrs["target_sid"] = formatString(sid)
 		}
 	case protocol.WINBINDD_PING:
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
@@ -2753,6 +2758,10 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		}
 	} else if req.Cmd == protocol.WINBINDD_GETUSERSIDS || req.Cmd == compatWinbinddGetUserSIDs || req.Cmd == compatWinbinddGetUserDomGroups || isCompatGetSidAliasesCmd(req.Cmd) {
 		if sid := extractGetUserSIDsSID(req, data); sid != "" {
+			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] sid", "string", len(sid)+1, formatString(sid))
+		}
+	} else if req.Cmd == protocol.WINBINDD_LOOKUPSID || req.Cmd == compatWinbinddLookupSid {
+		if sid := extractGetPwSidTargetSID(req); sid != "" {
 			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
 	} else if lookup := extractLookupNameFromUserField(req); lookup != "" {

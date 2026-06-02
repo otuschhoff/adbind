@@ -1445,6 +1445,40 @@ func TestExtractRequestAttributesGetPwSidCompat(t *testing.T) {
 	}
 }
 
+func TestExtractRequestAttributesLookupSIDCompat(t *testing.T) {
+	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	var req protocol.WinbinddRequest
+	req.Length = uint32(requestSize)
+	req.Cmd = compatWinbinddLookupSid
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[32:], []byte("S-1-5-21-5-7-6-7507\x00"))
+
+	buf := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
+	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
+	binary.LittleEndian.PutUint32(buf[8:12], req.OrigCmd)
+	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
+	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
+	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
+	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
+	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["cmd"]; got != "21 (WINBINDD_LOOKUPSID)" {
+		t.Fatalf("cmd attribute = %q, want %q", got, "21 (WINBINDD_LOOKUPSID)")
+	}
+	if got := attrs["target_sid"]; got != strconv.Quote("S-1-5-21-5-7-6-7507") {
+		t.Fatalf("target_sid attribute = %q, want %q", got, strconv.Quote("S-1-5-21-5-7-6-7507"))
+	}
+	if _, ok := attrs["user_lookup"]; ok {
+		t.Fatalf("user_lookup attribute unexpectedly present: %q", attrs["user_lookup"])
+	}
+}
+
 func TestExtractRequestAttributesGetUserSIDsCompat(t *testing.T) {
 	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
 	var req protocol.WinbinddRequest
