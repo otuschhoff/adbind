@@ -170,7 +170,11 @@ type WinbinddResponse struct {
 	Result        uint32
 	ExtraLen      uint32
 	ExtraData     []byte
-	Data          [4000]byte // Fixed size DATA buffer: [0:4]=count, [4:3992]=padding (zeros), [3992:4000]=padding
+	// WireLengthOverride, when non-zero, is written into the first uint32 length
+	// field without changing the actual serialized byte count. This is only used
+	// for strict replay compatibility with traces that captured truncated reads.
+	WireLengthOverride uint32
+	Data               [4000]byte // Fixed size DATA buffer: [0:4]=count, [4:3992]=padding (zeros), [3992:4000]=padding
 	// Note: The last 6-8 bytes of Data in reference captures may contain uninitialized memory
 	// from winbindd's internal buffer. These bytes should be zeros in proper implementations.
 }
@@ -262,7 +266,12 @@ func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	// Length = 8 (header: length + structVersion) + data + extra
 	r.Length = uint32(8 + dataSize + extraLen)
 
-	binary.Write(buf, binary.LittleEndian, r.Length)
+	wireLength := r.Length
+	if r.WireLengthOverride > 0 {
+		wireLength = r.WireLengthOverride
+	}
+
+	binary.Write(buf, binary.LittleEndian, wireLength)
 	binary.Write(buf, binary.LittleEndian, r.StructVersion)
 	buf.Write(r.Data[:])
 

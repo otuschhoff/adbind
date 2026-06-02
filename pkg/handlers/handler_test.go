@@ -598,6 +598,57 @@ func TestHandleRequestCmd23LookupRIDsUserAndGroup(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCmd23LookupRIDsNotFoundMatchesCompatShape(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		SID:           "S-1-5-21-749-139-949-7507",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=User01,CN=Users,DC=eu,DC=example,DC=com",
+		HomeDirectory: "/home/user01",
+		Shell:         "/bin/bash",
+		Gecos:         "User01",
+	}
+	client := newMockLDAPClient(user, nil)
+	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
+	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	binary.LittleEndian.PutUint32(req.Data[:4], 12749) // unresolved RID
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd23 LOOKUPRIDS not found) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd23 LOOKUPRIDS not found) returned nil response")
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("cmd23 LOOKUPRIDS not found structVersion = %d, want 2", resp.StructVersion)
+	}
+	if resp.WireLengthOverride != 4018 {
+		t.Fatalf("cmd23 LOOKUPRIDS not found wire length override = %d, want 4018", resp.WireLengthOverride)
+	}
+	if len(resp.ExtraData) != 0 {
+		t.Fatalf("cmd23 LOOKUPRIDS not found extra_data len = %d, want 0", len(resp.ExtraData))
+	}
+	wantTail := []byte{0xe0, 0x3f, 0xc7, 0xa8, 0x8d, 0x55, 0x00, 0x00}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, wantTail) {
+		t.Fatalf("cmd23 LOOKUPRIDS not found data tail = %v, want %v", got, wantTail)
+	}
+
+	serialized, serr := resp.Serialize()
+	if serr != nil {
+		t.Fatalf("Serialize(cmd23 LOOKUPRIDS not found) error: %v", serr)
+	}
+	if got := binary.LittleEndian.Uint32(serialized[0:4]); got != 4018 {
+		t.Fatalf("cmd23 LOOKUPRIDS not found serialized header length = %d, want 4018", got)
+	}
+	if got := len(serialized); got != 4008 {
+		t.Fatalf("cmd23 LOOKUPRIDS not found serialized byte length = %d, want 4008", got)
+	}
+}
+
 func TestHandleRequestLookupNameCompatParsesUser40(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "alice",

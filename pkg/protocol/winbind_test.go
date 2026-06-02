@@ -2,6 +2,7 @@ package protocol
 
 import (
 	"bytes"
+	"encoding/binary"
 	"testing"
 )
 
@@ -218,6 +219,28 @@ func TestSerialize(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSerializeWireLengthOverride(t *testing.T) {
+	resp := &WinbinddResponse{
+		StructVersion:      2,
+		WireLengthOverride: 4018,
+	}
+
+	data, err := resp.Serialize()
+	if err != nil {
+		t.Fatalf("Serialize() error = %v", err)
+	}
+
+	if got := binary.LittleEndian.Uint32(data[0:4]); got != 4018 {
+		t.Fatalf("wire length header = %d, want %d", got, 4018)
+	}
+	if got := len(data); got != 4008 {
+		t.Fatalf("serialized length = %d, want %d", got, 4008)
+	}
+	if got := resp.Length; got != 4008 {
+		t.Fatalf("response Length field = %d, want %d", got, 4008)
 	}
 }
 
