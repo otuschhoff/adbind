@@ -37,7 +37,7 @@ const (
 // strict replay tests.
 var (
 	lookupRIDsCompatDataTail         = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
-	lookupRIDsCompatNotFoundDataTail = [8]byte{0xe0, 0x3f, 0xc7, 0xa8, 0x8d, 0x55, 0x00, 0x00}
+	lookupRIDsCompatNotFoundDataTail = [8]byte{0xf0, 0x0f, 0xc8, 0xa8, 0x8d, 0x55, 0x00, 0x00}
 	sidToUIDCompatDataTail           = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getUserSIDsCompatDataTail        = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getUserDomGroupsCompatDataTail   = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
@@ -1922,12 +1922,12 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 }
 
 func getLookupRIDsNotFoundResponse() *protocol.WinbinddResponse {
-	// Samba traces for cmd23 not-found can expose a header length larger than
-	// the captured bytes and non-zero trailer bytes in Data[3992:4000].
+	// Samba cmd23 not-found traces carry a synthetic machine-account row in
+	// extra_data: "8 (null)\n\x00".
 	resp := &protocol.WinbinddResponse{
-		Result:             protocol.WINBINDD_ERROR,
-		StructVersion:      2,
-		WireLengthOverride: 4018,
+		Result:        protocol.WINBINDD_ERROR,
+		StructVersion: 2,
+		ExtraData:     []byte("8 (null)\n\x00"),
 	}
 	copy(resp.Data[3992:4000], lookupRIDsCompatNotFoundDataTail[:])
 	return resp

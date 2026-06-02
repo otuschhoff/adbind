@@ -626,13 +626,13 @@ func TestHandleRequestCmd23LookupRIDsNotFoundMatchesCompatShape(t *testing.T) {
 	if resp.StructVersion != 2 {
 		t.Fatalf("cmd23 LOOKUPRIDS not found structVersion = %d, want 2", resp.StructVersion)
 	}
-	if resp.WireLengthOverride != 4018 {
-		t.Fatalf("cmd23 LOOKUPRIDS not found wire length override = %d, want 4018", resp.WireLengthOverride)
+	if resp.WireLengthOverride != 0 {
+		t.Fatalf("cmd23 LOOKUPRIDS not found wire length override = %d, want 0", resp.WireLengthOverride)
 	}
-	if len(resp.ExtraData) != 0 {
-		t.Fatalf("cmd23 LOOKUPRIDS not found extra_data len = %d, want 0", len(resp.ExtraData))
+	if got := string(resp.ExtraData); got != "8 (null)\n\x00" {
+		t.Fatalf("cmd23 LOOKUPRIDS not found extra_data = %q, want %q", got, "8 (null)\\n\\x00")
 	}
-	wantTail := []byte{0xe0, 0x3f, 0xc7, 0xa8, 0x8d, 0x55, 0x00, 0x00}
+	wantTail := []byte{0xf0, 0x0f, 0xc8, 0xa8, 0x8d, 0x55, 0x00, 0x00}
 	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, wantTail) {
 		t.Fatalf("cmd23 LOOKUPRIDS not found data tail = %v, want %v", got, wantTail)
 	}
@@ -644,8 +644,8 @@ func TestHandleRequestCmd23LookupRIDsNotFoundMatchesCompatShape(t *testing.T) {
 	if got := binary.LittleEndian.Uint32(serialized[0:4]); got != 4018 {
 		t.Fatalf("cmd23 LOOKUPRIDS not found serialized header length = %d, want 4018", got)
 	}
-	if got := len(serialized); got != 4008 {
-		t.Fatalf("cmd23 LOOKUPRIDS not found serialized byte length = %d, want 4008", got)
+	if got := len(serialized); got != 4018 {
+		t.Fatalf("cmd23 LOOKUPRIDS not found serialized byte length = %d, want 4018", got)
 	}
 }
 
