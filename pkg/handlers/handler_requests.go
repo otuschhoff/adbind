@@ -182,6 +182,7 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 	case protocol.WINBINDD_ALLOCATE_UID:
 		if isCompatCmd43NetbiosNameReq(req) {
 			effectiveCmd = protocol.WINBINDD_NETBIOS_NAME
+			return h.handleNetbiosName(req)
 		}
 		return h.handleAllocateUid(req)
 

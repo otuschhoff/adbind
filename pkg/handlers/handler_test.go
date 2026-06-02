@@ -231,6 +231,34 @@ func TestHandleRequestAllocateUIDCompat_UsesNetbiosStatsKey(t *testing.T) {
 	}
 }
 
+func TestHandleRequestAllocateUIDCompat_ReturnsNetbiosName(t *testing.T) {
+	expectedDomain := "TESTDOMAIN"
+	handler := newTestHandler(expectedDomain, "testdomain.local")
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
+	copy(req.User[:], []byte("wbinfo\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd43 NETBIOS_NAME compat) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd43 NETBIOS_NAME compat) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd43 NETBIOS_NAME compat result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("cmd43 NETBIOS_NAME compat structVersion = %d, want 2", resp.StructVersion)
+	}
+
+	got := protocol.ExtractString(resp.Data[:])
+	want := expectedNetbiosName(expectedDomain)
+	if got != want {
+		t.Fatalf("cmd43 NETBIOS_NAME compat returned %q, want %q", got, want)
+	}
+}
+
 func TestHandleRequestAllocateUIDNonCompat_KeepsAllocateUIDStatsKey(t *testing.T) {
 	handler := newTestHandler("TESTDOMAIN", "testdomain.local")
 	handler.logCallStats = true
