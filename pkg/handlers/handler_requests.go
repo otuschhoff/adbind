@@ -1195,6 +1195,13 @@ func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.
 }
 
 func getSidAliasesEmptyResponse(cmd uint32) *protocol.WinbinddResponse {
+	if cmd == compatWinbinddGetSidAliases {
+		// Samba cmd46 not-found traces use struct_version=0 and no extra_data.
+		return &protocol.WinbinddResponse{
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 0,
+		}
+	}
 	resp := buildSIDListResponse(cmd, nil)
 	resp.ExtraData = []byte{0}
 	return resp
