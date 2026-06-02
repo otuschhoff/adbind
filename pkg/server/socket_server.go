@@ -739,12 +739,13 @@ func readLookupRIDSSideband(conn net.Conn, reader *bufio.Reader) []byte {
 }
 
 const compatWinbinddGetSidAliasesCmd uint32 = 46
+const compatWinbinddGetSidAliasesCmdV2 uint32 = 47
 
 func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte {
 	if conn == nil || reader == nil {
 		return nil
 	}
-	if cmd != protocol.WINBINDD_XIDS_TO_SIDS && cmd != protocol.WINBINDD_CHECK_MACHACC && cmd != protocol.WINBINDD_PING && cmd != compatWinbinddGetSidAliasesCmd {
+	if cmd != protocol.WINBINDD_XIDS_TO_SIDS && cmd != protocol.WINBINDD_CHECK_MACHACC && cmd != protocol.WINBINDD_PING && cmd != compatWinbinddGetSidAliasesCmd && cmd != compatWinbinddGetSidAliasesCmdV2 {
 		return nil
 	}
 
@@ -770,7 +771,7 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 		if first[0] != 'S' {
 			return nil
 		}
-	case compatWinbinddGetSidAliasesCmd:
+	case compatWinbinddGetSidAliasesCmd, compatWinbinddGetSidAliasesCmdV2:
 		if first[0] != 'S' {
 			return nil
 		}
@@ -805,7 +806,7 @@ func readRequestSideband(conn net.Conn, reader *bufio.Reader, cmd uint32) []byte
 		if !isValidSIDToUIDSideband(sideband) {
 			return nil
 		}
-	case compatWinbinddGetSidAliasesCmd:
+	case compatWinbinddGetSidAliasesCmd, compatWinbinddGetSidAliasesCmdV2:
 		if !isValidSIDToUIDSideband(sideband) {
 			return nil
 		}

@@ -1547,6 +1547,40 @@ func TestExtractRequestAttributesGetSidAliasesCompat(t *testing.T) {
 	}
 }
 
+func TestExtractRequestAttributesGetSidAliasesCompatRaw47(t *testing.T) {
+	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	var req protocol.WinbinddRequest
+	req.Length = uint32(requestSize)
+	req.Cmd = compatWinbinddGetSidAliasesV2
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
+
+	buf := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
+	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
+	binary.LittleEndian.PutUint32(buf[8:12], req.OrigCmd)
+	binary.LittleEndian.PutUint32(buf[12:16], req.Pid)
+	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
+	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
+	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
+	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
+	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["cmd"]; got != "47 (WINBINDD_GETSIDALIASES)" {
+		t.Fatalf("cmd attribute = %q, want %q", got, "47 (WINBINDD_GETSIDALIASES)")
+	}
+	if got := attrs["target_sid"]; got != strconv.Quote("S-1-5-21-5-7-6-7507") {
+		t.Fatalf("target_sid attribute = %q, want %q", got, strconv.Quote("S-1-5-21-5-7-6-7507"))
+	}
+	if got := commandNameForResponse(compatWinbinddGetSidAliasesV2, nil); got != "WINBINDD_GETSIDALIASES" {
+		t.Fatalf("commandNameForResponse() = %q, want %q", got, "WINBINDD_GETSIDALIASES")
+	}
+}
+
 func TestParseGetUserSIDsFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
 
@@ -1744,6 +1778,38 @@ func TestParseGetSidAliasesFromReferenceStrace(t *testing.T) {
 	}
 }
 
+func TestCollectComparablePacketsGetSidAliasesRaw47KeepsSidebandAttached(t *testing.T) {
+	stracePath := filepath.Join("..", "..", "test", "strace-fail", "wbinfo--sid-aliases", "winbind-reference.strace")
+	_, packets, err := parseStrace(stracePath)
+	if err != nil {
+		t.Fatalf("parseStrace failed: %v", err)
+	}
+
+	comparable := collectComparablePackets(packets, nil, nil, true, false)
+	for i := 0; i < len(comparable); i++ {
+		packet := comparable[i]
+		if packet.op != "write" || !isCompatGetSidAliasesCmd(packet.cmd) {
+			continue
+		}
+		reqAttrs := extractRequestAttributes(packet.data)
+		if got := reqAttrs["cmd"]; got != "47 (WINBINDD_GETSIDALIASES)" {
+			t.Fatalf("cmd attribute = %q, want %q", got, "47 (WINBINDD_GETSIDALIASES)")
+		}
+		if got := reqAttrs["target_sid"]; got != strconv.Quote("S-1-5-21-647557796-3002075530-702996772-12749") {
+			t.Fatalf("target_sid attribute = %q, want %q", got, strconv.Quote("S-1-5-21-647557796-3002075530-702996772-12749"))
+		}
+		if i+1 >= len(comparable) || comparable[i+1].op != "read" {
+			nextOp := "<end>"
+			if i+1 < len(comparable) {
+				nextOp = comparable[i+1].op
+			}
+			t.Fatalf("next packet after GETSIDALIASES write is %q, want read", nextOp)
+		}
+		return
+	}
+	t.Fatalf("GETSIDALIASES write packet not found in %s", stracePath)
+}
+
 func findCompatGetUserSIDsResponse(packets []comparePacket) ([]byte, bool) {
 	for i := 0; i+1 < len(packets); i++ {
 		if packets[i].op != "write" || packets[i].cmd != compatWinbinddGetUserSIDs {
@@ -1785,7 +1851,7 @@ func findCompatGetUserDomGroupsResponse(packets []comparePacket) ([]byte, bool) 
 
 func findCompatGetSidAliasesResponse(packets []comparePacket) ([]byte, bool) {
 	for i := 0; i+1 < len(packets); i++ {
-		if packets[i].op != "write" || packets[i].cmd != compatWinbinddGetSidAliases {
+		if packets[i].op != "write" || !isCompatGetSidAliasesCmd(packets[i].cmd) {
 			continue
 		}
 		if packets[i+1].op != "read" {

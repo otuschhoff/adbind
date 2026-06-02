@@ -330,7 +330,7 @@ func callCommandName(cmd uint32) string {
 	if cmd == compatWinbinddSID2XID {
 		return "WINBINDD_SID2XID"
 	}
-	if cmd == compatWinbinddGetSidAliases {
+	if cmd == compatWinbinddGetSidAliases || cmd == compatWinbinddGetSidAliasesV2 {
 		return "WINBINDD_GETSIDALIASES"
 	}
 
