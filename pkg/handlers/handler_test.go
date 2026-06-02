@@ -1395,6 +1395,33 @@ func TestHandleRequestCmd47CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.
 	}
 }
 
+func TestHandleRequestCmd46CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	req := &protocol.WinbinddRequest{Cmd: compatWinbinddGetSidAliases}
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[40:], []byte("-647557796-3002075530-702996772-12749\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd46 GETSIDALIASES not-found) returned error: %v", err)
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("cmd46 GETSIDALIASES not-found result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("cmd46 GETSIDALIASES not-found structVersion = %d, want 0", resp.StructVersion)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 0 {
+		t.Fatalf("cmd46 GETSIDALIASES not-found count header = %d, want 0", got)
+	}
+	if len(resp.ExtraData) != 0 {
+		t.Fatalf("cmd46 GETSIDALIASES not-found extra_data len = %d, want 0", len(resp.ExtraData))
+	}
+	if got := append([]byte(nil), resp.Data[3992:4000]...); !bytes.Equal(got, make([]byte, 8)) {
+		t.Fatalf("cmd46 GETSIDALIASES not-found data tail = %v, want all zero", got)
+	}
+}
+
 func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "user01",
