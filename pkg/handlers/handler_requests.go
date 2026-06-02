@@ -20,27 +20,28 @@ import (
 
 const (
 	// Compatibility aliases observed in some Samba traces.
-	compatWinbinddGetPwSid  uint32 = 3
-	compatWinbinddLookupSid  uint32 = 21
-	compatWinbinddLookupName uint32 = 22
-	compatWinbinddSID2XID    uint32 = 25_001
-	compatWinbinddPingDC     uint32 = 31
-	compatWinbinddPing       uint32 = 32
-	compatWinbinddInfo       uint32 = 33
-	compatWinbinddGetUserSIDs uint32 = 44
+	compatWinbinddGetPwSid         uint32 = 3
+	compatWinbinddLookupSid        uint32 = 21
+	compatWinbinddLookupName       uint32 = 22
+	compatWinbinddSID2XID          uint32 = 25_001
+	compatWinbinddPingDC           uint32 = 31
+	compatWinbinddPing             uint32 = 32
+	compatWinbinddInfo             uint32 = 33
+	compatWinbinddGetUserSIDs      uint32 = 44
 	compatWinbinddGetUserDomGroups uint32 = 45
-	compatWinbinddGetSidAliases uint32 = 46
+	compatWinbinddGetSidAliases    uint32 = 46
 )
 
 // Samba 4.22 captured traces include non-zero bytes in Data[3992:4000] for
 // some compatibility responses. Keep these trailers to preserve byte parity in
 // strict replay tests.
 var (
-	lookupRIDsCompatDataTail = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
-	sidToUIDCompatDataTail   = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
-	getUserSIDsCompatDataTail = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
-	getUserDomGroupsCompatDataTail = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
-	getSidAliasesCompatDataTail = [8]byte{0xa0, 0xdc, 0x4f, 0x90, 0xef, 0x55, 0x00, 0x00}
+	lookupRIDsCompatDataTail         = [8]byte{0xe0, 0xbc, 0x5c, 0x90, 0xef, 0x55, 0x00, 0x00}
+	lookupRIDsCompatNotFoundDataTail = [8]byte{0xe0, 0x3f, 0xc7, 0xa8, 0x8d, 0x55, 0x00, 0x00}
+	sidToUIDCompatDataTail           = [8]byte{0x50, 0x37, 0x56, 0x90, 0xef, 0x55, 0x00, 0x00}
+	getUserSIDsCompatDataTail        = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
+	getUserDomGroupsCompatDataTail   = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
+	getSidAliasesCompatDataTail      = [8]byte{0xa0, 0xdc, 0x4f, 0x90, 0xef, 0x55, 0x00, 0x00}
 )
 
 // HandleRequest processes a winbindd request and returns a response.
@@ -1904,7 +1905,8 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 		resolved++
 	}
 	if resolved == 0 {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("lookuprids resolved no accounts")
+		logging.Infof("LOOKUPRIDS cmd23 found no accounts for domain SID %s", domainSID)
+		return getLookupRIDsNotFoundResponse(), nil
 	}
 	extra.WriteByte(0)
 
@@ -1917,6 +1919,18 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 
 	logging.Infof("LOOKUPRIDS cmd23 resolved %d entries for domain SID %s", resolved, domainSID)
 	return resp, nil
+}
+
+func getLookupRIDsNotFoundResponse() *protocol.WinbinddResponse {
+	// Samba traces for cmd23 not-found can expose a header length larger than
+	// the captured bytes and non-zero trailer bytes in Data[3992:4000].
+	resp := &protocol.WinbinddResponse{
+		Result:             protocol.WINBINDD_ERROR,
+		StructVersion:      2,
+		WireLengthOverride: 4018,
+	}
+	copy(resp.Data[3992:4000], lookupRIDsCompatNotFoundDataTail[:])
+	return resp
 }
 
 // handleNoop returns success for commands that expect an empty response.
