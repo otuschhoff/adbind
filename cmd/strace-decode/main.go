@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"sort"
@@ -657,13 +658,11 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			return fmt.Errorf("failed to send request: %w", err)
 		}
 
-		// Read response from live winbind
-		responseBuf := make([]byte, 8192)
-		n, err := conn.Read(responseBuf)
+		// Read the full response declared by the winbind header.
+		liveResponse, err := readWinbindResponse(conn)
 		if err != nil {
 			return fmt.Errorf("failed to read response: %w", err)
 		}
-		liveResponse := responseBuf[:n]
 
 		// Get expected response from reference strace
 		// The next read packet should be the response
@@ -803,6 +802,26 @@ func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string)
 		return false, ""
 	}
 	return true, "ignored winbindd padding garbage in Data[3992:3997]"
+}
+
+func readWinbindResponse(conn net.Conn) ([]byte, error) {
+	header := make([]byte, 8)
+	if _, err := io.ReadFull(conn, header); err != nil {
+		return nil, err
+	}
+	length := int(binary.LittleEndian.Uint32(header[0:4]))
+	if length < len(header) {
+		length = len(header)
+	}
+	buf := make([]byte, length)
+	copy(buf, header)
+	if length == len(header) {
+		return buf, nil
+	}
+	if _, err := io.ReadFull(conn, buf[len(header):]); err != nil {
+		return nil, err
+	}
+	return buf, nil
 }
 
 func allowGetDCNameVariation(refPkt comparePacket, liveResponse []byte) (bool, string) {
