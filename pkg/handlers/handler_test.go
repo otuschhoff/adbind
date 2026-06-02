@@ -1608,6 +1608,9 @@ func TestHandleRequestXIDsToSIDsNotFoundReturnsDashPlaceholder(t *testing.T) {
 }
 
 func TestIsNotFoundLookupError(t *testing.T) {
+	if !isNotFoundLookupError(protocolError("user not found with SID: S-1-5-21-5-7-6-7507")) {
+		t.Fatalf("isNotFoundLookupError(user not found with SID) = false, want true")
+	}
 	if !isNotFoundLookupError(protocolError("group not found: gid=12345")) {
 		t.Fatalf("isNotFoundLookupError(group not found) = false, want true")
 	}
