@@ -183,11 +183,13 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 		if ok && int(declaredLen) > len(data) {
 			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
 			if len(data) != int(declaredLen) {
-				// Only warn if this is not obviously non-protocol data (e.g., text files)
-				if pkt.op != "read" || !isTextLikeData(packets[i].data) {
-					warnPacketAppendFailure(i+1, pkt.op, int(declaredLen), len(data))
+				if pkt.op == "write" {
+					// Only warn if this is not obviously non-protocol data (e.g., text files)
+					if !isTextLikeData(packets[i].data) {
+						warnPacketAppendFailure(i+1, pkt.op, int(declaredLen), len(data))
+					}
+					continue
 				}
-				continue
 			}
 		}
 
@@ -640,6 +642,10 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		if reqAttrs := extractRequestAttributes(refPkt.data); reqAttrs != nil {
 			if targetName, ok := reqAttrs["target_name"]; ok {
 				fmt.Printf("  request target_name: %s\n", targetName)
+			} else if targetSID, ok := reqAttrs["target_sid"]; ok {
+				fmt.Printf("  request target_sid: %s\n", targetSID)
+			} else if domainSID, ok := reqAttrs["request_domain_sid"]; ok {
+				fmt.Printf("  request domain_sid: %s\n", domainSID)
 			} else if userLookup, ok := reqAttrs["user_lookup"]; ok {
 				fmt.Printf("  request user_lookup: %s\n", userLookup)
 			}
@@ -1088,7 +1094,9 @@ func collectComparablePackets(packets []stracePacket, filter map[int]bool, cmdFi
 		if ok && int(declaredLen) > len(data) {
 			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
 			if len(data) != int(declaredLen) {
-				continue
+				if pkt.op == "write" {
+					continue
+				}
 			}
 		}
 
@@ -1632,7 +1640,7 @@ func extractRequestAttributes(data []byte) map[string]string {
 		}
 		attrs["target_id"] = fmt.Sprintf("%d", uid)
 	case protocol.WINBINDD_CHECK_MACHACC:
-		domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+		domainSID := extractCheckMachAccDomainSID(req)
 		if domainSID != "" {
 			attrs["request_domain_sid"] = formatString(domainSID)
 		}
@@ -2093,7 +2101,9 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 		if ok && int(declaredLen) > len(data) {
 			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
 			if len(data) != int(declaredLen) {
-				continue
+				if pkt.op == "write" {
+					continue
+				}
 			}
 		}
 
@@ -2666,7 +2676,7 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 			printSubField(nameOffset, "User[...] name", "string", len(name)+1, formatString(name))
 		}
 	} else if req.Cmd == protocol.WINBINDD_CHECK_MACHACC {
-		if domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:])); domainSID != "" {
+		if domainSID := extractCheckMachAccDomainSID(req); domainSID != "" {
 			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
 		}
 	} else if req.Cmd == protocol.WINBINDD_GETGROUPS {
@@ -2774,7 +2784,7 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 			fmt.Printf("  derived: target_sid=%s\n", formatString(sid))
 		}
 	case protocol.WINBINDD_CHECK_MACHACC:
-		domainSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+		domainSID := extractCheckMachAccDomainSID(req)
 		if domainSID != "" {
 			fmt.Printf("  derived: request_domain_sid=%s\n", formatString(domainSID))
 		}
@@ -3382,7 +3392,7 @@ func extractCheckMachAccRID(req *protocol.WinbinddRequest, raw []byte) (uint32, 
 	}
 	// Some traces place a full SID (including RID) in the request user payload.
 	// Ignore large domain SID components and only accept plausible RID tails.
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[40:])); sid != "" {
+	if sid := extractCheckMachAccDomainSID(req); sid != "" {
 		if parts := strings.Split(sid, "-"); len(parts) >= 8 {
 			if rid, ok := extractRIDFromSID(sid); ok && rid <= 0x00FFFFFF {
 				return rid, true
@@ -3390,6 +3400,38 @@ func extractCheckMachAccRID(req *protocol.WinbinddRequest, raw []byte) (uint32, 
 		}
 	}
 	return 0, false
+}
+
+func extractCheckMachAccDomainSID(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+
+	candidates := []string{
+		strings.TrimSpace(protocol.ExtractString(req.User[40:])),
+		strings.TrimSpace(extractFieldValue(req.Group[:], 40)),
+		strings.TrimSpace(extractFieldValue(req.User[:], 32)),
+		strings.TrimSpace(protocol.ExtractString(req.Group[:])),
+		strings.TrimSpace(protocol.ExtractString(req.User[:])),
+	}
+
+	for _, candidate := range candidates {
+		if candidate == "" || candidate == "wbinfo" {
+			continue
+		}
+		if strings.HasPrefix(candidate, "S-") {
+			return candidate
+		}
+	}
+
+	for _, candidate := range candidates {
+		if candidate == "" || candidate == "wbinfo" {
+			continue
+		}
+		return candidate
+	}
+
+	return ""
 }
 
 func extractRIDFromSID(sid string) (uint32, bool) {
