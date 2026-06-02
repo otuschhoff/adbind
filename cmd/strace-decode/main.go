@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/fatih/color"
+	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/spf13/cobra"
 )
@@ -312,6 +313,8 @@ const (
 	compatWinbinddGetUserDomGroups uint32 = 45
 	// In some Samba traces, raw cmd 46 is WINBINDD_GETSIDALIASES.
 	compatWinbinddGetSidAliases uint32 = 46
+	// Some newer captures use raw cmd 47 for the same request.
+	compatWinbinddGetSidAliasesV2 uint32 = 47
 )
 
 var dumpPacketHex bool
@@ -369,6 +372,10 @@ func remapRequestForLiveCompat(raw []byte) []byte {
 	remapped := append([]byte(nil), raw...)
 	binary.LittleEndian.PutUint32(remapped[4:8], protocol.WINBINDD_NETBIOS_NAME)
 	return remapped
+}
+
+func isCompatGetSidAliasesCmd(cmd uint32) bool {
+	return cmd == compatWinbinddGetSidAliases || cmd == compatWinbinddGetSidAliasesV2
 }
 
 func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
@@ -492,7 +499,7 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 	if req.Cmd == compatWinbinddGetUserDomGroups {
 		return "WINBINDD_GETUSERDOMGROUPS"
 	}
-	if req.Cmd == compatWinbinddGetSidAliases {
+	if isCompatGetSidAliasesCmd(req.Cmd) {
 		return "WINBINDD_GETSIDALIASES"
 	}
 	if isCompatGetDCNameRequest(req) {
@@ -522,7 +529,7 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 	if cmd == compatWinbinddGetUserDomGroups {
 		return "WINBINDD_GETUSERDOMGROUPS"
 	}
-	if cmd == compatWinbinddGetSidAliases {
+	if isCompatGetSidAliasesCmd(cmd) {
 		return "WINBINDD_GETSIDALIASES"
 	}
 	if cmd == protocol.WINBINDD_PING {
@@ -615,8 +622,8 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		fmt.Printf("reference invocation: %s\n", strings.Join(refArgs, " "))
 	}
 
-	// Connect to winbind pipe
-	sockPath := "/var/run/samba/winbindd/pipe"
+	// Connect to winbind pipe.
+	sockPath := liveTestSocketPath()
 	conn, err := net.Dial("unix", sockPath)
 	if err != nil {
 		return fmt.Errorf("failed to connect to %s: %w", sockPath, err)
@@ -773,6 +780,13 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 
 	fmt.Printf("\nall %d request/response pairs matched! ✓\n", packetNum/2)
 	return nil
+}
+
+func liveTestSocketPath() string {
+	if cfg, err := config.LoadConfig("config.yaml"); err == nil && strings.TrimSpace(cfg.SocketPath) != "" {
+		return cfg.SocketPath
+	}
+	return "/run/samba/winbindd/pipe"
 }
 
 func allowWinbindGarbageDiff(cmd uint32, ref []byte, live []byte) (bool, string) {
@@ -1634,7 +1648,7 @@ func extractRequestAttributes(data []byte) map[string]string {
 		if sid != "" {
 			attrs["target_sid"] = formatString(sid)
 		}
-	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases:
+	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		sid := extractGetUserSIDsSID(req, data)
 		if sid != "" {
 			attrs["target_sid"] = formatString(sid)
@@ -1846,7 +1860,7 @@ func extractResponseAttributesForCmd(data []byte, cmd uint32, cmdName string) ma
 				attrs["user_sid"] = formatString(sids[0])
 			}
 		}
-	case compatWinbinddGetSidAliases:
+	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		if len(payload) >= 4 {
 			attrs["sid_count_header"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
 		}
@@ -2737,7 +2751,7 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		if sid := extractGetPwSidTargetSID(req); sid != "" {
 			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
-	} else if req.Cmd == protocol.WINBINDD_GETUSERSIDS || req.Cmd == compatWinbinddGetUserSIDs || req.Cmd == compatWinbinddGetUserDomGroups || req.Cmd == compatWinbinddGetSidAliases {
+	} else if req.Cmd == protocol.WINBINDD_GETUSERSIDS || req.Cmd == compatWinbinddGetUserSIDs || req.Cmd == compatWinbinddGetUserDomGroups || isCompatGetSidAliasesCmd(req.Cmd) {
 		if sid := extractGetUserSIDsSID(req, data); sid != "" {
 			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
@@ -2837,7 +2851,7 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 		if sid, ok := extractSIDToUIDSideband(req, raw); ok {
 			fmt.Printf("  derived: lookup_sid=%s\n", formatString(sid))
 		}
-	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases:
+	case protocol.WINBINDD_GETUSERSIDS, compatWinbinddGetUserSIDs, compatWinbinddGetUserDomGroups, compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		if sid := extractGetUserSIDsSID(req, raw); sid != "" {
 			fmt.Printf("  derived: target_sid=%s\n", formatString(sid))
 		}
@@ -2984,7 +2998,7 @@ func appendRequestSideband(packets []stracePacket, start int, data []byte, req *
 	if req == nil {
 		return data, start
 	}
-	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC && req.Cmd != protocol.WINBINDD_PING && req.Cmd != compatWinbinddGetSidAliases {
+	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC && req.Cmd != protocol.WINBINDD_PING && !isCompatGetSidAliasesCmd(req.Cmd) {
 		return data, start
 	}
 	if start+1 >= len(packets) || packets[start+1].op != "write" {
@@ -3009,7 +3023,7 @@ func appendRequestSideband(packets []stracePacket, start int, data []byte, req *
 		// Some traces (e.g. wbinfo -S) carry SID lookup payload as newline sideband
 		// immediately after cmd 25 requests.
 		validSideband = isSIDSideband(next)
-	case compatWinbinddGetSidAliases:
+	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		validSideband = isSIDSideband(next)
 	}
 	if !validSideband {
@@ -3274,7 +3288,7 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 				fmt.Printf("  info: user_sid=%s\n", formatString(sids[0]))
 			}
 		}
-	case compatWinbinddGetSidAliases:
+	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		headerCount := 0
 		if len(payload) >= 4 {
 			headerCount = int(binary.LittleEndian.Uint32(payload[:4]))
@@ -4102,6 +4116,8 @@ func commandName(cmd uint32) string {
 	case compatWinbinddGetUserDomGroups:
 		return "WINBINDD_GETUSERDOMGROUPS"
 	case compatWinbinddGetSidAliases:
+		return "WINBINDD_GETSIDALIASES"
+	case compatWinbinddGetSidAliasesV2:
 		return "WINBINDD_GETSIDALIASES"
 	case compatWinbinddXIDsToSIDs:
 		return "WINBINDD_XIDS_TO_SIDS"

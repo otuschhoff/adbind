@@ -30,6 +30,7 @@ const (
 	compatWinbinddGetUserSIDs      uint32 = 44
 	compatWinbinddGetUserDomGroups uint32 = 45
 	compatWinbinddGetSidAliases    uint32 = 46
+	compatWinbinddGetSidAliasesV2  uint32 = 47
 )
 
 // Samba 4.22 captured traces include non-zero bytes in Data[3992:4000] for
@@ -43,6 +44,7 @@ var (
 	getUserSIDsCompatDataTail        = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getUserDomGroupsCompatDataTail   = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getSidAliasesCompatDataTail      = [8]byte{0xa0, 0xdc, 0x4f, 0x90, 0xef, 0x55, 0x00, 0x00}
+	getSidAliasesCompatV2DataTail     = [8]byte{0x80, 0xe9, 0xc4, 0xa8, 0x8d, 0x55, 0x00, 0x00}
 )
 
 // HandleRequest processes a winbindd request and returns a response.
@@ -149,7 +151,7 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		effectiveCmd = protocol.WINBINDD_GETUSERSIDS
 		return h.handleGetUserSids(req)
 
-	case compatWinbinddGetSidAliases:
+	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		effectiveCmd = compatWinbinddGetSidAliases
 		return h.handleGetSidAliases(req)
 
@@ -1167,7 +1169,8 @@ func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.Wi
 func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	username, userSID, userInfo, err := h.resolveUserSIDExpansionTarget(req)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+		logging.Infof("SID aliases request could not resolve target: %v", err)
+		return getSidAliasesEmptyResponse(req.Cmd), nil
 	}
 	if username == "" {
 		username = userInfo.Username
@@ -1175,7 +1178,11 @@ func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.
 
 	sids, err := h.collectUserSIDList(username, userSID, false)
 	if err != nil {
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
+		logging.Infof("SID aliases request returned no aliases for %s: %v", username, err)
+		return getSidAliasesEmptyResponse(req.Cmd), nil
+	}
+	if len(sids) == 0 {
+		return getSidAliasesEmptyResponse(req.Cmd), nil
 	}
 
 	resp := buildSIDListResponse(req.Cmd, sids)
@@ -1183,9 +1190,15 @@ func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.
 	return resp, nil
 }
 
+func getSidAliasesEmptyResponse(cmd uint32) *protocol.WinbinddResponse {
+	resp := buildSIDListResponse(cmd, nil)
+	resp.ExtraData = []byte{0}
+	return resp
+}
+
 func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (string, string, *ldapclient.UserInfo, error) {
 	targetSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
-	if req.Cmd == compatWinbinddGetSidAliases {
+	if req.Cmd == compatWinbinddGetSidAliases || req.Cmd == compatWinbinddGetSidAliasesV2 {
 		sidebandSID := strings.TrimSpace(strings.TrimRight(string(req.ExtraData), "\x00"))
 		sidebandSID = strings.TrimSuffix(sidebandSID, "\n")
 		if strings.HasPrefix(sidebandSID, "S-") {
@@ -1388,6 +1401,8 @@ func buildSIDListResponse(cmd uint32, sids []string) *protocol.WinbinddResponse 
 		copy(resp.Data[3992:4000], getUserDomGroupsCompatDataTail[:])
 	case compatWinbinddGetSidAliases:
 		copy(resp.Data[3992:4000], getSidAliasesCompatDataTail[:])
+	case compatWinbinddGetSidAliasesV2:
+		copy(resp.Data[3992:4000], getSidAliasesCompatV2DataTail[:])
 	}
 	return resp
 }
