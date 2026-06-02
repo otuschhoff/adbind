@@ -562,6 +562,21 @@ func TestExtractRequestAttributesCheckMachAccRIDFromSideband(t *testing.T) {
 	}
 }
 
+func TestExtractRequestAttributesCheckMachAccDomainSIDFromGroupField(t *testing.T) {
+	reqLen := 2136
+	buf := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_CHECK_MACHACC)
+	copy(buf[280:], []byte("wbinfo\x00"))
+	copy(buf[320:], []byte("-647557796-3002075530-702996772\x00"))
+	copy(buf[576:], []byte("S-1-5-21-647557796-3002075530-702996772\x00"))
+
+	attrs := extractRequestAttributes(buf)
+	if got := attrs["request_domain_sid"]; got != "\"S-1-5-21-647557796-3002075530-702996772\"" {
+		t.Fatalf("request_domain_sid = %q, unexpected", got)
+	}
+}
+
 func TestExtractRIDFromWbinfoArgsSIDValue(t *testing.T) {
 	rid, ok := extractRIDFromWbinfoArgs([]string{"wbinfo", "-R", "S-1-5-21-5-7-6-7507"})
 	if !ok {
@@ -667,6 +682,37 @@ func TestCollectComparablePacketsPingSIDToUIDCommandName(t *testing.T) {
 	}
 	if got := comparable[1].cmdName; got != "WINBINDD_SID2XID" {
 		t.Fatalf("read cmdName = %q, want %q", got, "WINBINDD_SID2XID")
+	}
+}
+
+func TestCollectComparablePacketsRetainsTruncatedReadAfterCheckMachAccSideband(t *testing.T) {
+	reqLen := 2128
+	base := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_CHECK_MACHACC)
+
+	resp := make([]byte, 4008)
+	binary.LittleEndian.PutUint32(resp[0:4], 4018) // Declared length larger than captured read
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+
+	packets := []stracePacket{
+		{op: "write", data: base, line: 1},
+		{op: "write", data: []byte("12749\n\x00"), line: 2},
+		{op: "read", data: resp, line: 3},
+	}
+
+	comparable := collectComparablePackets(packets, nil, nil, false, false)
+	if len(comparable) != 2 {
+		t.Fatalf("len(comparable) = %d, want 2", len(comparable))
+	}
+	if comparable[0].op != "write" || comparable[0].cmd != protocol.WINBINDD_CHECK_MACHACC {
+		t.Fatalf("first packet = op=%s cmd=%d, want write cmd=%d", comparable[0].op, comparable[0].cmd, protocol.WINBINDD_CHECK_MACHACC)
+	}
+	if comparable[1].op != "read" {
+		t.Fatalf("second packet op = %s, want read", comparable[1].op)
+	}
+	if len(comparable[1].data) != len(resp) {
+		t.Fatalf("second packet len = %d, want %d", len(comparable[1].data), len(resp))
 	}
 }
 
