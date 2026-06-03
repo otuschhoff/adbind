@@ -67,6 +67,10 @@ type RequestHandler interface {
 	HandleRequest(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
 }
 
+type protocolVersionProvider interface {
+	EffectiveProtocolVersion() int
+}
+
 func NewDeferredHandler() *DeferredHandler {
 	return &DeferredHandler{ready: make(chan struct{})}
 }
@@ -737,7 +741,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 		if s.debugReq {
 			logging.Infof("[SOCK-REQ] Received command: %d from PID: %d", req.Cmd, req.Pid)
-			logging.Infof("[SOCK-REQ] Request: %s", requestSummary(req))
+			logging.Infof("[SOCK-REQ] Request: %s", requestSummaryWithProtocol(req, s.effectiveProtocolVersion()))
 		}
 
 		// Handle request
@@ -1084,6 +1088,10 @@ func parseSocketXIDToken(token string) (uint32, bool) {
 }
 
 func requestSummary(req *protocol.WinbinddRequest) string {
+	return requestSummaryWithProtocol(req, 0)
+}
+
+func requestSummaryWithProtocol(req *protocol.WinbinddRequest, protocolVersion int) string {
 	b := strings.Builder{}
 	fstring := func(v []byte) string {
 		return protocol.ExtractString(v)
@@ -1091,7 +1099,7 @@ func requestSummary(req *protocol.WinbinddRequest) string {
 
 	b.WriteString("WinbinddRequest {\n")
 	b.WriteString(fmt.Sprintf("  %-11s %d (0x%08x)\n", "Length:", req.Length, req.Length))
-	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Cmd:", req.Cmd, cmdNameForRequest(req)))
+	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Cmd:", req.Cmd, cmdNameForRequestWithProtocol(req, protocolVersion)))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "OrigCmd:", req.OrigCmd))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "Pid:", req.Pid))
 	b.WriteString(fmt.Sprintf("  %-11s 0x%08x (%s)\n", "Flags:", req.Flags, formatFlags(req.Flags)))
@@ -1262,6 +1270,13 @@ func cmdName(cmd uint32) string {
 }
 
 func cmdNameForRequest(req *protocol.WinbinddRequest) string {
+	return cmdNameForRequestWithProtocol(req, 0)
+}
+
+func cmdNameForRequestWithProtocol(req *protocol.WinbinddRequest, protocolVersion int) string {
+	if req != nil && req.Cmd == protocol.WINBINDD_LOOKUPNAME && protocolVersion == 31 {
+		return "WINBINDD_PAM_AUTH"
+	}
 	if req != nil && req.Cmd == protocol.WINBINDD_PING {
 		if sidToUIDSideband(req.ExtraData) != "" {
 			return "WINBINDD_SID_TO_UID"
@@ -1277,6 +1292,16 @@ func cmdNameForRequest(req *protocol.WinbinddRequest) string {
 		return "UNKNOWN"
 	}
 	return cmdName(req.Cmd)
+}
+
+func (s *Server) effectiveProtocolVersion() int {
+	if s == nil || s.handler == nil {
+		return 0
+	}
+	if provider, ok := s.handler.(protocolVersionProvider); ok {
+		return provider.EffectiveProtocolVersion()
+	}
+	return 0
 }
 
 func resultName(result uint32) string {

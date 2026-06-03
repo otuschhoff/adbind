@@ -148,6 +148,23 @@ func TestCmdNameForRequest_Cmd43NonCompatKeepsAllocateUID(t *testing.T) {
 	}
 }
 
+func TestCmdNameForRequestWithProtocol_Cmd13Proto31UsesPamAuth(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+
+	if got := cmdNameForRequestWithProtocol(req, 31); got != "WINBINDD_PAM_AUTH" {
+		t.Fatalf("cmdNameForRequestWithProtocol(cmd13, proto31) = %q, want %q", got, "WINBINDD_PAM_AUTH")
+	}
+}
+
+func TestRequestSummaryWithProtocol_Cmd13Proto31UsesPamAuth(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+
+	summary := requestSummaryWithProtocol(req, 31)
+	if !strings.Contains(summary, "Cmd:        13 (WINBINDD_PAM_AUTH)") {
+		t.Fatalf("requestSummaryWithProtocol missing proto31 cmd13 PAM_AUTH name:\n%s", summary)
+	}
+}
+
 func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer serverConn.Close()
