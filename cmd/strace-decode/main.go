@@ -365,8 +365,17 @@ func wbinfoInvocationHasKrb5Auth() bool {
 	return false
 }
 
+func wbinfoInvocationHasPamLogon() bool {
+	for _, arg := range currentWbinfoInvocation {
+		if strings.HasPrefix(arg, "--pam-logon") {
+			return true
+		}
+	}
+	return false
+}
+
 func wbinfoInvocationHasCompatCmd13PamAuth() bool {
-	return wbinfoInvocationHasAuthenticate() || wbinfoInvocationHasKrb5Auth()
+	return wbinfoInvocationHasAuthenticate() || wbinfoInvocationHasKrb5Auth() || wbinfoInvocationHasPamLogon()
 }
 
 func extractCompatCmd13AuthUsername(req *protocol.WinbinddRequest) string {
