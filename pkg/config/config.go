@@ -12,6 +12,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const defaultKerberosKeytabPath = "/etc/krb5.keytab"
+
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
@@ -124,6 +126,21 @@ func LoadConfig(path string) (*Config, error) {
 	// Default page size for LDAP paging
 	if config.LDAP.PageSize == 0 {
 		config.LDAP.PageSize = 1000
+	}
+
+	// Default Kerberos settings when Kerberos is requested, or when no LDAP bind
+	// credentials are provided (Kerberos becomes the implicit auth path).
+	hasBindCreds := strings.TrimSpace(config.LDAP.BindDN) != "" && strings.TrimSpace(config.LDAP.BindPassword) != ""
+	if config.Kerberos != nil || !hasBindCreds {
+		if config.Kerberos == nil {
+			config.Kerberos = &KerberosConfig{}
+		}
+		if strings.TrimSpace(config.Kerberos.Keytab) == "" {
+			config.Kerberos.Keytab = defaultKerberosKeytabPath
+		}
+		if strings.TrimSpace(config.Kerberos.Principal) == "" {
+			config.Kerberos.Principal = defaultMachinePrincipal(config.Domain.DNSDomain, config.Domain.Name)
+		}
 	}
 
 	// Default trust domain rescan interval (60 minutes)
@@ -262,4 +279,31 @@ func getDomainFromReverseDNS() string {
 
 	// Return everything after the first component
 	return strings.Join(parts[1:], ".")
+}
+
+func defaultMachinePrincipal(dnsDomain string, domainName string) string {
+	realm := strings.ToUpper(strings.TrimSpace(dnsDomain))
+	if realm == "" {
+		realm = strings.ToUpper(strings.TrimSpace(domainName))
+	}
+	if realm == "" {
+		return ""
+	}
+
+	hostname, err := os.Hostname()
+	if err != nil {
+		return ""
+	}
+	hostname = strings.TrimSpace(hostname)
+	if hostname == "" {
+		return ""
+	}
+
+	short := strings.Split(hostname, ".")[0]
+	short = strings.ToUpper(strings.TrimSpace(short))
+	if short == "" {
+		return ""
+	}
+
+	return short + "$@" + realm
 }
