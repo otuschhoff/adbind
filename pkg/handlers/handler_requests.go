@@ -63,6 +63,10 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		StructVersion: 2,
 	}
 
+	if h.EffectiveProtocolVersion() == 31 {
+		return h.handleProto31Request(req, resp, &effectiveCmd)
+	}
+
 	// Raw command compatibility overrides for traces/clients using Samba enum IDs.
 	switch req.Cmd {
 	case compatWinbinddGetPwSid:
@@ -214,6 +218,174 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		logging.Infof("Unhandled command: %d", req.Cmd)
 		resp.Result = protocol.WINBINDD_ERROR
 		return resp, fmt.Errorf("unhandled command: %d", req.Cmd)
+	}
+}
+
+func (h *Handler) handleProto31Request(req *protocol.WinbinddRequest, resp *protocol.WinbinddResponse, effectiveCmd *uint32) (*protocol.WinbinddResponse, error) {
+	if req == nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("nil request")
+	}
+
+	switch req.Cmd {
+	case 0:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_INTERFACE_VERSION_OP
+		}
+		return h.handleInterfaceVersion(req)
+	case 1:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETPWNAM
+		}
+		return h.handleGetPwNam(req)
+	case 2:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETPWUID
+		}
+		return h.handleGetPwUid(req)
+	case 3:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETPWSID
+		}
+		return h.handleGetPwSid(req)
+	case 4:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETGRNAM
+		}
+		return h.handleGetGrNam(req)
+	case 5:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETGRGID
+		}
+		return h.handleGetGrGid(req)
+	case 6:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETGROUPS
+		}
+		return h.handleGetGroups(req)
+	case 7, 8, 10, 11, 48:
+		return h.handleNoop(req)
+	case 9:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETPWENT
+		}
+		return h.handleGetPwEnt(req)
+	case 12:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETGRENT
+		}
+		return h.handleGetGrEnt(req)
+	case 13, 14:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_PAM_AUTH
+		}
+		return h.handlePamAuth(req)
+	case 16:
+		return h.handleNoop(req)
+	case 18:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_LIST_USERS
+		}
+		return h.handleListUsers(req)
+	case 19:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_LIST_GROUPS
+		}
+		return h.handleListGroups(req)
+	case 20:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_LIST_TRUSTDOM
+		}
+		return h.handleListTrustDom(req)
+	case 21:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_LOOKUPSID
+		}
+		return h.handleLookupSid(req)
+	case 22:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_LOOKUPNAME
+		}
+		return h.handleLookupName(req)
+	case 23, 29:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_CHECK_MACHACC
+		}
+		return h.handleCheckMachineAccount(req)
+	case 26:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_XIDS_TO_SIDS
+		}
+		return h.handleXIDsToSIDs(req)
+	case 27:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_ALLOCATE_UID
+		}
+		return h.handleAllocateUid(req)
+	case 28:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_ALLOCATE_GID
+		}
+		return h.handleAllocateGid(req)
+	case 31:
+		if effectiveCmd != nil {
+			*effectiveCmd = compatWinbinddPingDC
+		}
+		return h.handlePingDC(req)
+	case 32:
+		if effectiveCmd != nil {
+			*effectiveCmd = compatWinbinddPing
+		}
+		return h.handlePing(req)
+	case 33:
+		if effectiveCmd != nil {
+			*effectiveCmd = compatWinbinddInfo
+		}
+		return h.handleInfo(req)
+	case 34:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_DOMAIN_NAME
+		}
+		return h.handleDomainName(req)
+	case 35:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_DOMAIN_INFO
+		}
+		return h.handleDomainInfo(req)
+	case 36:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETDCNAME
+		}
+		return h.handleGetDCName(req)
+	case 37:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_DSGETDCNAME
+		}
+		return h.handleDsGetDCName(req)
+	case 43:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_NETBIOS_NAME
+		}
+		return h.handleNetbiosName(req)
+	case 45:
+		if effectiveCmd != nil {
+			*effectiveCmd = protocol.WINBINDD_GETUSERSIDS
+		}
+		return h.handleGetUserSids(req)
+	case 46:
+		if effectiveCmd != nil {
+			*effectiveCmd = compatWinbinddGetUserDomGroups
+		}
+		return h.handleGetUserSids(req)
+	case 47:
+		if effectiveCmd != nil {
+			*effectiveCmd = compatWinbinddGetSidAliases
+		}
+		return h.handleGetSidAliases(req)
+	default:
+		name := protocol.Proto31CommandName(req.Cmd)
+		logging.Infof("Unhandled proto31 command: %d (%s)", req.Cmd, name)
+		resp.Result = protocol.WINBINDD_ERROR
+		return resp, fmt.Errorf("unhandled proto31 command: %d (%s)", req.Cmd, name)
 	}
 }
 
