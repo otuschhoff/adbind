@@ -589,6 +589,10 @@ func (c *ADClient) searchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.
 	return c.queryExecutor.SearchWithPaging(searchRequest)
 }
 
+func (c *ADClient) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
+	return c.searchWithPaging(searchRequest)
+}
+
 // Helper functions
 
 func (c *ADClient) entryToUserInfo(entry *ldap.Entry) *UserInfo {
