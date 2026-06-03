@@ -61,6 +61,7 @@ func main() {
 		logDCStats        bool
 		logDCStatsIntvl   int
 		dnsFallback       string
+		recordSocketDir   string
 	)
 
 	rootCmd := &cobra.Command{
@@ -234,6 +235,12 @@ func main() {
 			}
 			srv.SetDebugSocketSetup(debugSocket)
 			srv.SetDebugSocketRequests(debugSockRq)
+			if err := srv.SetRecordSocketDir(recordSocketDir); err != nil {
+				return fmt.Errorf("failed to initialize socket recording: %w", err)
+			}
+			if strings.TrimSpace(recordSocketDir) != "" {
+				logger.Infof("Socket conversation recording enabled: %s", recordSocketDir)
+			}
 
 			if debugDNSCache {
 				logger.Info("DNS cache debugging enabled")
@@ -341,6 +348,7 @@ func main() {
 	_ = rootCmd.Flags().MarkDeprecated("log-call-stats-interval", "use --log-wb-stats-interval instead")
 	rootCmd.Flags().BoolVar(&debugSocket, "debug-socket-setup", false, "Enable verbose socket setup logging")
 	rootCmd.Flags().BoolVar(&debugSockRq, "debug-socket-req", false, "Enable verbose socket request/response logging")
+	rootCmd.Flags().StringVar(&recordSocketDir, "record-socket", "", "Record each socket conversation to one file in the given directory")
 	rootCmd.Flags().BoolVar(&debugDNSCache, "debug-dns-cache", false, "Enable DNS cache operation logging")
 	rootCmd.Flags().BoolVar(&debugDNSLookups, "debug-dns-lookups", false, "Enable DNS lookup debug logging")
 	rootCmd.Flags().BoolVar(&debugDNSMgr, "debug-dns-manager", false, "Enable DNS manager tier debugging")

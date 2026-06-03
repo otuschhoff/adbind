@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"bytes"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -277,5 +279,75 @@ func TestRequestSummaryCmd25SIDToUIDName(t *testing.T) {
 	summary := requestSummary(req)
 	if !strings.Contains(summary, "Cmd:        25 (WINBINDD_SID_TO_UID)") {
 		t.Fatalf("requestSummary missing SID_TO_UID cmd name:\n%s", summary)
+	}
+}
+
+func TestSetRecordSocketDirCreatesDirectory(t *testing.T) {
+	tmp := t.TempDir()
+	server, err := NewServer("/tmp/test.sock", &mockHandler{})
+	if err != nil {
+		t.Fatalf("NewServer() error: %v", err)
+	}
+
+	recordDir := filepath.Join(tmp, "sock-records", "nested")
+	if err := server.SetRecordSocketDir(recordDir); err != nil {
+		t.Fatalf("SetRecordSocketDir() error: %v", err)
+	}
+	if server.recordDir == "" {
+		t.Fatal("SetRecordSocketDir() did not set server.recordDir")
+	}
+	if _, err := os.Stat(server.recordDir); err != nil {
+		t.Fatalf("record directory not created: %v", err)
+	}
+}
+
+func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
+	dir := t.TempDir()
+	recorder, err := newSocketConversationRecorder(dir, nil)
+	if err != nil {
+		t.Fatalf("newSocketConversationRecorder() error: %v", err)
+	}
+	if recorder == nil {
+		t.Fatal("newSocketConversationRecorder() returned nil recorder")
+	}
+
+	req := &protocol.WinbinddRequest{Length: 2128, Cmd: protocol.WINBINDD_PING}
+	resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+	respRaw, err := resp.Serialize()
+	if err != nil {
+		t.Fatalf("Serialize() error: %v", err)
+	}
+
+	if err := recorder.RecordRequest(1, req, []byte{0x01, 0x02, 0x03}); err != nil {
+		t.Fatalf("RecordRequest() error: %v", err)
+	}
+	if err := recorder.RecordResponse(1, resp, respRaw); err != nil {
+		t.Fatalf("RecordResponse() error: %v", err)
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatalf("Close() error: %v", err)
+	}
+
+	matches, err := filepath.Glob(filepath.Join(dir, "conversation-*.log"))
+	if err != nil {
+		t.Fatalf("Glob() error: %v", err)
+	}
+	if len(matches) != 1 {
+		t.Fatalf("conversation files = %d, want 1", len(matches))
+	}
+
+	content, err := os.ReadFile(matches[0])
+	if err != nil {
+		t.Fatalf("ReadFile() error: %v", err)
+	}
+	text := string(content)
+	if !strings.Contains(text, "=== request #1") {
+		t.Fatalf("record file missing request marker:\n%s", text)
+	}
+	if !strings.Contains(text, "=== response #1") {
+		t.Fatalf("record file missing response marker:\n%s", text)
+	}
+	if !strings.Contains(text, "WINBINDD_PING") {
+		t.Fatalf("record file missing command summary:\n%s", text)
 	}
 }

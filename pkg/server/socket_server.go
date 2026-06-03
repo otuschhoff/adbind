@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -49,7 +50,16 @@ type Server struct {
 	createdDir  bool
 	debugSetup  bool
 	debugReq    bool
+	recordDir   string
 }
+
+type socketConversationRecorder struct {
+	file    *os.File
+	path    string
+	started time.Time
+}
+
+var socketConversationSeq uint64
 
 // RequestHandler defines the interface for handling winbindd requests.
 // Implementations must process requests and return appropriate responses.
@@ -123,6 +133,25 @@ func (s *Server) SetDebugSocketSetup(enabled bool) {
 // SetDebugSocketRequests enables verbose request/response logging.
 func (s *Server) SetDebugSocketRequests(enabled bool) {
 	s.debugReq = enabled
+}
+
+// SetRecordSocketDir enables per-connection socket conversation recording.
+// Each accepted socket connection is written to one file in this directory.
+func (s *Server) SetRecordSocketDir(dir string) error {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		s.recordDir = ""
+		return nil
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return fmt.Errorf("failed to resolve record-socket dir: %v", err)
+	}
+	if err := os.MkdirAll(absDir, 0755); err != nil {
+		return fmt.Errorf("failed to create record-socket dir %s: %v", absDir, err)
+	}
+	s.recordDir = absDir
+	return nil
 }
 
 // Start begins listening on the Unix socket and accepting connections.
@@ -627,6 +656,23 @@ func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 
+	var recorder *socketConversationRecorder
+	if s.recordDir != "" {
+		rec, err := newSocketConversationRecorder(s.recordDir, conn)
+		if err != nil {
+			logging.Infof("Socket conversation recording disabled for this connection: %v", err)
+		} else {
+			recorder = rec
+		}
+	}
+	if recorder != nil {
+		defer func() {
+			if err := recorder.Close(); err != nil {
+				logging.Infof("Socket recorder close failed: %v", err)
+			}
+		}()
+	}
+
 	responseCounter := 0
 	for {
 		responseCounter++
@@ -673,10 +719,19 @@ func (s *Server) handleConnection(conn net.Conn) {
 			return
 		}
 
+		requestOnWire := append([]byte(nil), requestData...)
 		if req.ExtraLen == 0 {
 			if sideband := readRequestSideband(conn, reader, req.Cmd); len(sideband) > 0 {
 				req.ExtraData = sideband
 				req.ExtraLen = uint32(len(sideband))
+				requestOnWire = append(requestOnWire, sideband...)
+			}
+		}
+		if recorder != nil {
+			if err := recorder.RecordRequest(responseCounter, req, requestOnWire); err != nil {
+				logging.Infof("Socket recorder write request failed, disabling recorder: %v", err)
+				_ = recorder.Close()
+				recorder = nil
 			}
 		}
 
@@ -707,6 +762,13 @@ func (s *Server) handleConnection(conn net.Conn) {
 			logging.Infof("Error serializing response: %v", err)
 			return
 		}
+		if recorder != nil {
+			if err := recorder.RecordResponse(responseCounter, resp, respData); err != nil {
+				logging.Infof("Socket recorder write response failed, disabling recorder: %v", err)
+				_ = recorder.Close()
+				recorder = nil
+			}
+		}
 		if s.debugReq {
 			logging.Infof("[SOCK-REQ] Response #%d - After Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
 			logging.Infof("[SOCK-REQ] Response #%d - After Serialize(), respData[272-279]=%v", responseCounter, respData[272:280])
@@ -728,6 +790,122 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 		// Continue serving more requests on this connection
 	}
+}
+
+func newSocketConversationRecorder(dir string, conn net.Conn) (*socketConversationRecorder, error) {
+	if strings.TrimSpace(dir) == "" {
+		return nil, nil
+	}
+	id := atomic.AddUint64(&socketConversationSeq, 1)
+	stamp := time.Now().UTC().Format("20060102-150405.000000000")
+	peer := "unknown"
+	if conn != nil && conn.RemoteAddr() != nil {
+		peer = sanitizeRecorderToken(conn.RemoteAddr().String())
+	}
+	name := fmt.Sprintf("conversation-%s-%06d-%s.log", stamp, id, peer)
+	path := filepath.Join(dir, name)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	if err != nil {
+		return nil, err
+	}
+	rec := &socketConversationRecorder{file: f, path: path, started: time.Now().UTC()}
+	if err := rec.writeHeader(conn); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return rec, nil
+}
+
+func sanitizeRecorderToken(value string) string {
+	if value == "" {
+		return "unknown"
+	}
+	var b strings.Builder
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '.' || r == '_' || r == '-' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	clean := strings.Trim(b.String(), "._-")
+	if clean == "" {
+		clean = "unknown"
+	}
+	if len(clean) > 64 {
+		clean = clean[:64]
+	}
+	return clean
+}
+
+func (r *socketConversationRecorder) writeHeader(conn net.Conn) error {
+	if r == nil || r.file == nil {
+		return nil
+	}
+	local := ""
+	remote := ""
+	if conn != nil {
+		if conn.LocalAddr() != nil {
+			local = conn.LocalAddr().String()
+		}
+		if conn.RemoteAddr() != nil {
+			remote = conn.RemoteAddr().String()
+		}
+	}
+	_, err := fmt.Fprintf(r.file,
+		"socket_conversation_start=%s\nlocal_addr=%q\nremote_addr=%q\n\n",
+		r.started.Format(time.RFC3339Nano), local, remote)
+	return err
+}
+
+func (r *socketConversationRecorder) RecordRequest(seq int, req *protocol.WinbinddRequest, raw []byte) error {
+	if r == nil || r.file == nil {
+		return nil
+	}
+	if _, err := fmt.Fprintf(r.file, "=== request #%d ts=%s ===\n", seq, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	if req != nil {
+		if _, err := fmt.Fprintln(r.file, requestSummary(req)); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintln(r.file, "<nil request>"); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(r.file, "raw_len=%d\nraw_hex=%s\n\n", len(raw), hex.EncodeToString(raw)); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *socketConversationRecorder) RecordResponse(seq int, resp *protocol.WinbinddResponse, raw []byte) error {
+	if r == nil || r.file == nil {
+		return nil
+	}
+	if _, err := fmt.Fprintf(r.file, "=== response #%d ts=%s ===\n", seq, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+		return err
+	}
+	if resp != nil {
+		if _, err := fmt.Fprintln(r.file, responseSummary(resp, raw)); err != nil {
+			return err
+		}
+	} else if _, err := fmt.Fprintln(r.file, "<nil response>"); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(r.file, "raw_len=%d\nraw_hex=%s\n\n", len(raw), hex.EncodeToString(raw)); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (r *socketConversationRecorder) Close() error {
+	if r == nil || r.file == nil {
+		return nil
+	}
+	_, _ = fmt.Fprintf(r.file, "socket_conversation_end=%s\n", time.Now().UTC().Format(time.RFC3339Nano))
+	err := r.file.Close()
+	r.file = nil
+	return err
 }
 
 func readXIDsToSIDsSideband(conn net.Conn, reader *bufio.Reader) []byte {
