@@ -1002,6 +1002,7 @@ func TestExtractResponseAttributesPamAuth(t *testing.T) {
 	binary.LittleEndian.PutUint32(resp[8:12], 0)
 	copy(resp[12:12+protocol.FSTRING_LEN], []byte("NT_STATUS_OK\x00"))
 	copy(resp[12+protocol.FSTRING_LEN:12+protocol.FSTRING_LEN*2], []byte("The operation completed successfully.\x00"))
+	copy(resp[700:700+18], []byte("FILE:/tmp/krb5cc_0\x00"))
 	copy(resp[4008:], []byte("0x00001AB1:0x00000007\nS-1-5-21-5-7-6-7507:0x20000007\n\x00"))
 
 	attrs := extractResponseAttributes(resp, protocol.WINBINDD_PAM_AUTH)
@@ -1026,6 +1027,78 @@ func TestExtractResponseAttributesPamAuth(t *testing.T) {
 	}
 	if !strings.Contains(decodedSample, "RESOURCE") {
 		t.Fatalf("pam_extra_decoded_sample missing RESOURCE flag decode: %q", decodedSample)
+	}
+	if got := attrs["pam_data_nonzero_regions"]; got != "3" {
+		t.Fatalf("pam_data_nonzero_regions = %q, want %q", got, "3")
+	}
+	if got := attrs["pam_data_tail_nonzero_regions"]; got != "1" {
+		t.Fatalf("pam_data_tail_nonzero_regions = %q, want %q", got, "1")
+	}
+}
+
+func TestFindNonZeroRegions(t *testing.T) {
+	payload := []byte{0x00, 'A', 'B', 0x00, 0x01, 0x02, 0x00, 0x00, 'x'}
+	regions := findNonZeroRegions(payload, 0)
+	if len(regions) != 3 {
+		t.Fatalf("region count = %d, want 3", len(regions))
+	}
+	if regions[0].offset != 1 || string(regions[0].data) != "AB" {
+		t.Fatalf("region[0] = offset %d data %q, want offset 1 data %q", regions[0].offset, string(regions[0].data), "AB")
+	}
+	if regions[1].offset != 4 || !bytes.Equal(regions[1].data, []byte{0x01, 0x02}) {
+		t.Fatalf("region[1] = offset %d data %x, want offset 4 data 0102", regions[1].offset, regions[1].data)
+	}
+	if regions[2].offset != 8 || string(regions[2].data) != "x" {
+		t.Fatalf("region[2] = offset %d data %q, want offset 8 data %q", regions[2].offset, string(regions[2].data), "x")
+	}
+}
+
+func TestDescribePamAuthDataRegion(t *testing.T) {
+	if got := describePamAuthDataRegion([]byte("FILE:/tmp/krb5cc_0")); !strings.Contains(got, "text=") {
+		t.Fatalf("text region decode missing text= prefix: %q", got)
+	}
+	if got := describePamAuthDataRegion([]byte{0x01, 0x00, 0x00, 0x00}); !strings.Contains(got, "u32le=[0x00000001]") {
+		t.Fatalf("binary region decode missing u32 list: %q", got)
+	}
+}
+
+func TestPamAuthFieldForOffset(t *testing.T) {
+	field, ok := pamAuthFieldForOffset(920)
+	if !ok {
+		t.Fatalf("pamAuthFieldForOffset(920) not found")
+	}
+	if field.name != "auth.info3.dom_sid" {
+		t.Fatalf("field.name = %q, want %q", field.name, "auth.info3.dom_sid")
+	}
+
+	field, ok = pamAuthFieldForOffset(3224)
+	if !ok {
+		t.Fatalf("pamAuthFieldForOffset(3224) not found")
+	}
+	if field.name != "auth.info6.dns_domainname" {
+		t.Fatalf("field.name = %q, want %q", field.name, "auth.info6.dns_domainname")
+	}
+}
+
+func TestDescribePamAuthFieldValue(t *testing.T) {
+	payload := make([]byte, 4000)
+	copy(payload[920:920+protocol.FSTRING_LEN], []byte("S-1-5-21-5-7-6\x00"))
+	binary.LittleEndian.PutUint32(payload[900:904], 513)
+
+	field, ok := pamAuthFieldForOffset(920)
+	if !ok {
+		t.Fatalf("pamAuthFieldForOffset(920) not found")
+	}
+	if got := describePamAuthFieldValue(payload, field); !strings.Contains(got, "S-1-5-21-5-7-6") {
+		t.Fatalf("describePamAuthFieldValue() = %q, want dom_sid text", got)
+	}
+
+	field, ok = pamAuthFieldForOffset(900)
+	if !ok {
+		t.Fatalf("pamAuthFieldForOffset(900) not found")
+	}
+	if got := describePamAuthFieldValue(payload, field); !strings.Contains(got, "u32=513") {
+		t.Fatalf("describePamAuthFieldValue() = %q, want u32=513", got)
 	}
 }
 

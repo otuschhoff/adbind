@@ -2185,7 +2185,7 @@ func decodeGetDCNameAttributes(payload []byte, extra []byte) map[string]string {
 func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]string {
 	attrs := make(map[string]string)
 	if len(payload) >= 4 {
-		attrs["pam_error"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+		attrs["nt_status_code"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
 	}
 	statusOffset := 4
 	if len(payload) >= statusOffset+protocol.FSTRING_LEN {
@@ -2199,6 +2199,15 @@ func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]st
 			attrs["pam_message"] = formatString(message)
 		}
 	}
+	pamErrorOffset := messageOffset + protocol.FSTRING_LEN
+	if len(payload) >= pamErrorOffset+4 {
+		attrs["pam_error"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[pamErrorOffset:pamErrorOffset+4]))
+	}
+	regions := findNonZeroRegions(payload, 0)
+	attrs["pam_data_nonzero_regions"] = fmt.Sprintf("%d", len(regions))
+	tailStart := pamErrorOffset
+	tailRegions := findNonZeroRegions(payload, tailStart)
+	attrs["pam_data_tail_nonzero_regions"] = fmt.Sprintf("%d", len(tailRegions))
 	if len(extra) > 0 {
 		entries := parseStringList(extra)
 		attrs["pam_extra_entries"] = fmt.Sprintf("%d", len(entries))
@@ -2224,6 +2233,123 @@ type pamAuthExtraEntry struct {
 	hasRID        bool
 	attrMask      uint32
 	flags         []string
+}
+
+type nonZeroRegion struct {
+	offset int
+	data   []byte
+}
+
+type pamAuthFieldDef struct {
+	name   string
+	offset int
+	size   int
+	kind   string
+}
+
+var pamAuthResponseFieldDefs = buildPamAuthResponseFieldDefs()
+
+func buildPamAuthResponseFieldDefs() []pamAuthFieldDef {
+	f := protocol.FSTRING_LEN
+	defs := []pamAuthFieldDef{
+		{name: "auth.nt_status", offset: 0, size: 4, kind: "u32"},
+		{name: "auth.nt_status_string", offset: 4, size: f, kind: "fstring"},
+		{name: "auth.error_string", offset: 4 + f, size: f, kind: "fstring"},
+		{name: "auth.pam_error", offset: 4 + f + f, size: 4, kind: "u32"},
+		{name: "auth.user_session_key", offset: 4 + f + f + 4, size: 16, kind: "bytes"},
+		{name: "auth.first_8_lm_hash", offset: 4 + f + f + 4 + 16, size: 8, kind: "bytes"},
+		{name: "auth.krb5ccname", offset: 4 + f + f + 4 + 16 + 8, size: f, kind: "fstring"},
+		{name: "auth.reject_reason", offset: 4 + f + f + 4 + 16 + 8 + f, size: 4, kind: "u32"},
+		{name: "auth.authoritative", offset: 4 + f + f + 4 + 16 + 8 + f + 4, size: 1, kind: "u8"},
+		{name: "auth.validation_level", offset: 4 + f + f + 4 + 16 + 8 + f + 4 + 2, size: 2, kind: "u16"},
+		{name: "auth.policy.min_length_password", offset: 808, size: 4, kind: "u32"},
+		{name: "auth.policy.password_history", offset: 812, size: 4, kind: "u32"},
+		{name: "auth.policy.password_properties", offset: 816, size: 4, kind: "u32"},
+		{name: "auth.policy.padding", offset: 820, size: 4, kind: "u32"},
+		{name: "auth.policy.expire", offset: 824, size: 8, kind: "time64"},
+		{name: "auth.policy.min_passwordage", offset: 832, size: 8, kind: "time64"},
+		{name: "auth.info3.logon_time", offset: 840, size: 8, kind: "time64"},
+		{name: "auth.info3.logoff_time", offset: 848, size: 8, kind: "time64"},
+		{name: "auth.info3.kickoff_time", offset: 856, size: 8, kind: "time64"},
+		{name: "auth.info3.pass_last_set_time", offset: 864, size: 8, kind: "time64"},
+		{name: "auth.info3.pass_can_change_time", offset: 872, size: 8, kind: "time64"},
+		{name: "auth.info3.pass_must_change_time", offset: 880, size: 8, kind: "time64"},
+		{name: "auth.info3.logon_count", offset: 888, size: 4, kind: "u32"},
+		{name: "auth.info3.bad_pw_count", offset: 892, size: 4, kind: "u32"},
+		{name: "auth.info3.user_rid", offset: 896, size: 4, kind: "u32"},
+		{name: "auth.info3.group_rid", offset: 900, size: 4, kind: "u32"},
+		{name: "auth.info3.num_groups", offset: 904, size: 4, kind: "u32"},
+		{name: "auth.info3.user_flgs", offset: 908, size: 4, kind: "u32"},
+		{name: "auth.info3.acct_flags", offset: 912, size: 4, kind: "u32"},
+		{name: "auth.info3.num_other_sids", offset: 916, size: 4, kind: "u32"},
+		{name: "auth.info3.dom_sid", offset: 920, size: f, kind: "fstring"},
+		{name: "auth.info3.user_name", offset: 920 + f, size: f, kind: "fstring"},
+		{name: "auth.info3.full_name", offset: 920 + f*2, size: f, kind: "fstring"},
+		{name: "auth.info3.logon_script", offset: 920 + f*3, size: f, kind: "fstring"},
+		{name: "auth.info3.profile_path", offset: 920 + f*4, size: f, kind: "fstring"},
+		{name: "auth.info3.home_dir", offset: 920 + f*5, size: f, kind: "fstring"},
+		{name: "auth.info3.dir_drive", offset: 920 + f*6, size: f, kind: "fstring"},
+		{name: "auth.info3.logon_srv", offset: 920 + f*7, size: f, kind: "fstring"},
+		{name: "auth.info3.logon_dom", offset: 920 + f*8, size: f, kind: "fstring"},
+		{name: "auth.info6.dns_domainname", offset: 3224, size: f, kind: "fstring"},
+		{name: "auth.info6.principal_name", offset: 3224 + f, size: f, kind: "fstring"},
+		{name: "auth.unix_username", offset: 3224 + f*2, size: f, kind: "fstring"},
+	}
+	return defs
+}
+
+func pamAuthFieldForOffset(offset int) (pamAuthFieldDef, bool) {
+	for _, field := range pamAuthResponseFieldDefs {
+		if offset >= field.offset && offset < field.offset+field.size {
+			return field, true
+		}
+	}
+	return pamAuthFieldDef{}, false
+}
+
+func describePamAuthFieldValue(payload []byte, field pamAuthFieldDef) string {
+	if field.offset < 0 || field.offset >= len(payload) {
+		return ""
+	}
+	end := field.offset + field.size
+	if end > len(payload) {
+		end = len(payload)
+	}
+	if end <= field.offset {
+		return ""
+	}
+	value := payload[field.offset:end]
+
+	switch field.kind {
+	case "fstring":
+		text := protocol.ExtractString(value)
+		if text == "" {
+			return "text=\"\""
+		}
+		return fmt.Sprintf("text=%s", strconv.Quote(text))
+	case "u32":
+		if len(value) >= 4 {
+			return fmt.Sprintf("u32=%d (0x%08X)", binary.LittleEndian.Uint32(value[:4]), binary.LittleEndian.Uint32(value[:4]))
+		}
+	case "u16":
+		if len(value) >= 2 {
+			v := binary.LittleEndian.Uint16(value[:2])
+			return fmt.Sprintf("u16=%d (0x%04X)", v, v)
+		}
+	case "u8":
+		if len(value) >= 1 {
+			return fmt.Sprintf("u8=%d (0x%02X)", value[0], value[0])
+		}
+	case "time64":
+		if len(value) >= 8 {
+			v := binary.LittleEndian.Uint64(value[:8])
+			return fmt.Sprintf("time64=0x%016X", v)
+		}
+	case "bytes":
+		return fmt.Sprintf("hex=%s", hex.EncodeToString(value))
+	}
+
+	return fmt.Sprintf("hex=%s", hex.EncodeToString(value))
 }
 
 func parsePamAuthExtraEntries(lines []string) ([]pamAuthExtraEntry, int) {
@@ -3642,6 +3768,9 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 		}
 	case protocol.WINBINDD_PAM_AUTH:
 		attrs := decodePamAuthResponseAttributes(payload, extra)
+		if ntStatusCode, ok := attrs["nt_status_code"]; ok {
+			fmt.Printf("  info: nt_status_code=%s\n", ntStatusCode)
+		}
 		if pamError, ok := attrs["pam_error"]; ok {
 			fmt.Printf("  info: pam_error=%s\n", pamError)
 		}
@@ -3667,6 +3796,13 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 		if malformed, ok := attrs["pam_extra_malformed"]; ok {
 			fmt.Printf("  info: extra_malformed=%s\n", malformed)
 		}
+		if regionCount, ok := attrs["pam_data_nonzero_regions"]; ok {
+			fmt.Printf("  info: data_nonzero_regions=%s\n", regionCount)
+		}
+		if tailRegionCount, ok := attrs["pam_data_tail_nonzero_regions"]; ok {
+			fmt.Printf("  info: data_tail_nonzero_regions=%s\n", tailRegionCount)
+		}
+		printPamAuthDataNonZeroRegions(payload)
 	case compatWinbinddPingDC:
 		if err := decodePingDC(payload, extra); err != nil {
 			fmt.Printf("  info: ping_dc decode failed: %v\n", err)
@@ -4026,6 +4162,91 @@ func parseUint32ListLE(data []byte) []uint32 {
 		values = append(values, binary.LittleEndian.Uint32(data[offset:offset+4]))
 	}
 	return values
+}
+
+func findNonZeroRegions(data []byte, startOffset int) []nonZeroRegion {
+	if len(data) == 0 || startOffset >= len(data) {
+		return nil
+	}
+	if startOffset < 0 {
+		startOffset = 0
+	}
+
+	regions := make([]nonZeroRegion, 0, 8)
+	inRegion := false
+	regionStart := startOffset
+
+	for i := startOffset; i < len(data); i++ {
+		if data[i] != 0 {
+			if !inRegion {
+				inRegion = true
+				regionStart = i
+			}
+			continue
+		}
+		if inRegion {
+			regions = append(regions, nonZeroRegion{offset: regionStart, data: append([]byte(nil), data[regionStart:i]...)})
+			inRegion = false
+		}
+	}
+
+	if inRegion {
+		regions = append(regions, nonZeroRegion{offset: regionStart, data: append([]byte(nil), data[regionStart:]...)})
+	}
+
+	return regions
+}
+
+func printPamAuthDataNonZeroRegions(payload []byte) {
+	regions := findNonZeroRegions(payload, 0)
+	for _, region := range regions {
+		if field, ok := pamAuthFieldForOffset(region.offset); ok {
+			fmt.Printf("  info: %s @%d len=%d %s\n", field.name, region.offset, len(region.data), describePamAuthFieldValue(payload, field))
+			continue
+		}
+		fmt.Printf("  info: auth.unknown @%d len=%d %s\n", region.offset, len(region.data), describePamAuthDataRegion(region.data))
+	}
+}
+
+func describePamAuthDataRegion(data []byte) string {
+	if len(data) == 0 {
+		return "hex="
+	}
+	if isASCIITextRegion(data) {
+		return fmt.Sprintf("text=%s", strconv.Quote(string(data)))
+	}
+
+	parts := []string{fmt.Sprintf("hex=%s", hex.EncodeToString(data))}
+	if len(data)%4 == 0 && len(data) <= 64 {
+		values := parseUint32ListLE(data)
+		if len(values) > 0 {
+			hexValues := make([]string, 0, len(values))
+			for _, value := range values {
+				hexValues = append(hexValues, fmt.Sprintf("0x%08X", value))
+			}
+			parts = append(parts, fmt.Sprintf("u32le=[%s]", strings.Join(hexValues, ", ")))
+		}
+	}
+	if len(data) == 8 {
+		parts = append(parts, fmt.Sprintf("u64le=0x%016X", binary.LittleEndian.Uint64(data)))
+	}
+
+	return strings.Join(parts, " ")
+}
+
+func isASCIITextRegion(data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	for _, b := range data {
+		if b == '\t' || b == '\n' || b == '\r' {
+			continue
+		}
+		if b < 32 || b > 126 {
+			return false
+		}
+	}
+	return true
 }
 
 func extractTrailingNonZeroSuffix(payload []byte, startOffset int) (int, []byte) {
