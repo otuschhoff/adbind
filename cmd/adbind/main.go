@@ -59,6 +59,7 @@ func main() {
 		logCallStatsIntvl int
 		logDCStats        bool
 		logDCStatsIntvl   int
+		dnsFallback       string
 	)
 
 	rootCmd := &cobra.Command{
@@ -193,17 +194,18 @@ func main() {
 			var domainObj *domain.Domain
 			var domainErr error
 			domainObj, domainErr = domain.StartFromApp(context.Background(), cfg, domain.BootstrapOptions{
-				DebugLDAP:         debugLDAP,
-				DebugKrb5:         debugKrb5,
-				DebugKrb5Cache:    debugKrb5Cache,
-				DebugGSSAPI:       debugGSSAPI,
-				DebugGSSAPISPN:    debugGSSAPISPN,
-				DebugDNSCache:     debugDNSCache,
-				DebugDNSLookups:   debugDNSLookups,
-				DebugDNSMgr:       debugDNSMgr,
-				DebugDCRouter:     debugDCRouter,
-				PollInterval:      1 * time.Minute,
-				NoLDAPAutoRefresh: noLDAPAutoRefresh,
+				DebugLDAP:            debugLDAP,
+				DebugKrb5:            debugKrb5,
+				DebugKrb5Cache:       debugKrb5Cache,
+				DebugGSSAPI:          debugGSSAPI,
+				DebugGSSAPISPN:       debugGSSAPISPN,
+				DebugDNSCache:        debugDNSCache,
+				DebugDNSLookups:      debugDNSLookups,
+				DebugDNSMgr:          debugDNSMgr,
+				DebugDCRouter:        debugDCRouter,
+				PollInterval:         1 * time.Minute,
+				NoLDAPAutoRefresh:    noLDAPAutoRefresh,
+				DNSBootstrapFallback: dnsFallback,
 			})
 			if domainErr != nil {
 				logger.Warnf("Domain object disabled: %v", domainErr)
@@ -338,6 +340,7 @@ func main() {
 	rootCmd.Flags().BoolVar(&debugDCRouter, "debug-dcrouter", false, "Enable DC router state and action logging")
 	rootCmd.Flags().BoolVar(&anonymousRootBind, "ldap-anonymous-root-bind", false, "Allow anonymous LDAP bind override (root context only)")
 	rootCmd.Flags().StringVar(&gssapiSPN, "gssapi-spn", "", "Override GSSAPI service SPN (e.g., ldap/host@REALM)")
+	rootCmd.Flags().StringVar(&dnsFallback, "dns-fallback", "", "DNS bootstrap fallback server IP used when cache and /etc/resolv.conf are unusable")
 	rootCmd.Flags().BoolVar(&pprofEnabled, "pprof", false, "Enable pprof HTTP endpoint on localhost")
 	rootCmd.Flags().StringVar(&pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
 	rootCmd.Flags().IntVar(&pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")

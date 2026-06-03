@@ -60,8 +60,22 @@ func NewResolverWithOptions(opts ResolverOptions) Resolver {
 	tierManager := NewServerTierManager(opts.FallbackWait)
 	tierManager.SetDebug(opts.DebugManager)
 
-	// Load OS DNS servers
-	osServers := loadOSDNSServersFromResolvConf()
+	// Seed domain DNS servers from persisted topology first.
+	domainServerCount := seedTierManagerFromTopology(tierManager)
+
+	// Load usable OS DNS servers.
+	osServers := sanitizeBootstrapDNSServers(loadOSDNSServersFromResolvConf())
+	if len(osServers) == 0 && domainServerCount == 0 {
+		fallback := strings.TrimSpace(opts.BootstrapFallbackDNS)
+		if fallback != "" {
+			if !isUsableBootstrapDNSServer(fallback) {
+				logging.Warnf("[DNS-SERVERS] Ignoring invalid --dns-fallback value %q", fallback)
+			} else {
+				osServers = []string{fallback}
+				logging.Infof("[DNS-SERVERS] Using configured DNS bootstrap fallback server: %s", fallback)
+			}
+		}
+	}
 	tierManager.SetOSServers(osServers)
 
 	// Create config for resolver
@@ -74,6 +88,15 @@ func NewResolverWithOptions(opts ResolverOptions) Resolver {
 	}
 
 	return NewResolver(srvCache, hostCache, tierManager, cfg)
+}
+
+// RefreshGlobalResolverDomainServersFromTopology reloads resolver domain-server tiers
+// from the current topology provider state. It is safe to call repeatedly.
+func RefreshGlobalResolverDomainServersFromTopology() {
+	if globalResolver == nil {
+		return
+	}
+	seedTierManagerFromTopology(globalResolver.GetServerTierManager())
 }
 
 // ============================================================================
@@ -149,6 +172,66 @@ func loadOSDNSServersFromResolvConf() []string {
 		}
 	}
 	return servers
+}
+
+func seedTierManagerFromTopology(tm ServerTierManager) int {
+	if tm == nil {
+		return 0
+	}
+	provider := getTopologyDNSProvider()
+	if provider == nil {
+		return 0
+	}
+	total := 0
+	for _, domain := range provider.Domains() {
+		servers := sanitizeBootstrapDNSServers(provider.DNSServers(domain))
+		if len(servers) == 0 {
+			continue
+		}
+		tm.SetDomainServers(domain, servers)
+		total += len(servers)
+	}
+	return total
+}
+
+func sanitizeBootstrapDNSServers(servers []string) []string {
+	if len(servers) == 0 {
+		return nil
+	}
+	result := make([]string, 0, len(servers))
+	seen := make(map[string]struct{}, len(servers))
+	for _, server := range servers {
+		s := strings.TrimSpace(server)
+		if !isUsableBootstrapDNSServer(s) {
+			continue
+		}
+		k := strings.ToLower(s)
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		result = append(result, s)
+	}
+	return result
+}
+
+func isUsableBootstrapDNSServer(server string) bool {
+	server = strings.TrimSpace(server)
+	if server == "" {
+		return false
+	}
+	lower := strings.ToLower(server)
+	if lower == "0" || lower == "localhost" {
+		return false
+	}
+	ip := net.ParseIP(server)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() || ip.IsUnspecified() {
+		return false
+	}
+	return true
 }
 
 // LookupSRV queries SRV records with fallback timing.
