@@ -758,6 +758,38 @@ func TestHandleRequestLookupNameCompatParsesGroup40(t *testing.T) {
 	}
 }
 
+func TestHandleRequestLookupNameIgnoresNSSWinbindCallerTag(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "alice",
+		SID:           "S-1-5-21-749-139-949-1001",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=Alice,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/alice",
+		Shell:         "/bin/bash",
+		Gecos:         "Alice",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: compatWinbinddLookupName}
+	copy(req.User[:], "nss_winbind")
+	copy(req.Data[:], "alice")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(LOOKUPNAME caller-tag user field) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(LOOKUPNAME caller-tag user field) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("LOOKUPNAME caller-tag user field result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if gotSID := protocol.ExtractString(resp.Data[0:256]); gotSID != user.SID {
+		t.Fatalf("LOOKUPNAME caller-tag user field SID = %q, want %q", gotSID, user.SID)
+	}
+}
+
 func TestGetLookupNameNotFoundResponseUsesSambaShape(t *testing.T) {
 	resp := getLookupNameNotFoundResponse()
 	if resp == nil {
@@ -1038,7 +1070,8 @@ func TestHandleRequestGetUserSIDsIncludesCountHeader(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETUSERSIDS}
-	copy(req.User[:], []byte("user01\x00"))
+	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.User[40:], []byte("user01\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1480,6 +1513,24 @@ func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
 	}
 }
 
+func TestHandleRequestGetPwSidIgnoresNSSWinbindCallerTag(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWSID}
+	copy(req.User[:], []byte("nss_winbind\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWSID caller-tag only) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETPWSID caller-tag only) returned nil response")
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("GETPWSID caller-tag only structVersion = %d, want 0", resp.StructVersion)
+	}
+}
+
 func TestHandleRequestCmd3CompatGetPwSidReadsSIDFromUser40(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "user01",
@@ -1685,6 +1736,43 @@ func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
 	}
 	if got := string(resp.ExtraData); got != "carol\x00" {
 		t.Fatalf("extra members = %q, want %q", got, "carol\\x00")
+	}
+}
+
+func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGROUPS}
+	protocol.SetString(req.User[:], "nss_winbind")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGROUPS caller-tag only) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETGROUPS caller-tag only) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETGROUPS caller-tag only result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 0 {
+		t.Fatalf("GETGROUPS caller-tag only count = %d, want 0", got)
+	}
+	if len(resp.ExtraData) != 0 {
+		t.Fatalf("GETGROUPS caller-tag only extra_data length = %d, want 0", len(resp.ExtraData))
+	}
+}
+
+func TestExtractGetGroupsUsernameDoesNotFallbackToFullUserField(t *testing.T) {
+	req := &protocol.WinbinddRequest{}
+	protocol.SetString(req.User[:], "alice")
+
+	username, callerTag := extractGetGroupsUsername(req)
+	if username != "" {
+		t.Fatalf("extractGetGroupsUsername username = %q, want empty", username)
+	}
+	if callerTag != "alice" {
+		t.Fatalf("extractGetGroupsUsername callerTag = %q, want %q", callerTag, "alice")
 	}
 }
 

@@ -44,7 +44,7 @@ var (
 	getUserSIDsCompatDataTail        = [8]byte{0xe0, 0x65, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getUserDomGroupsCompatDataTail   = [8]byte{0x40, 0x69, 0x58, 0x90, 0xef, 0x55, 0x00, 0x00}
 	getSidAliasesCompatDataTail      = [8]byte{0xa0, 0xdc, 0x4f, 0x90, 0xef, 0x55, 0x00, 0x00}
-	getSidAliasesCompatV2DataTail     = [8]byte{0x80, 0xe9, 0xc4, 0xa8, 0x8d, 0x55, 0x00, 0x00}
+	getSidAliasesCompatV2DataTail    = [8]byte{0x80, 0xe9, 0xc4, 0xa8, 0x8d, 0x55, 0x00, 0x00}
 	getGrGidCompatDataTail           = [8]byte{0x00, 0xb5, 0xc6, 0xa8, 0x8d, 0x55, 0x00, 0x00}
 )
 
@@ -232,11 +232,11 @@ func extractGetDCNameTargetDomain(req *protocol.WinbinddRequest) string {
 		return ""
 	}
 	domain := strings.TrimSpace(protocol.ExtractString(req.Domain[:]))
-	if domain != "" && domain != "wbinfo" {
+	if domain != "" && !isKnownWinbindClientTag(domain) {
 		return domain
 	}
 	domain = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
-	if domain != "" && domain != "wbinfo" {
+	if domain != "" && !isKnownWinbindClientTag(domain) {
 		return domain
 	}
 	return ""
@@ -247,7 +247,7 @@ func isCompatGetDCNameCmd36(req *protocol.WinbinddRequest) bool {
 		return false
 	}
 	user := strings.TrimSpace(protocol.ExtractString(req.User[:]))
-	if user != "" && user != "wbinfo" {
+	if user != "" && !isKnownWinbindClientTag(user) {
 		return false
 	}
 	domain := extractGetDCNameTargetDomain(req)
@@ -262,7 +262,7 @@ func isCompatCmd43NetbiosNameReq(req *protocol.WinbinddRequest) bool {
 		return false
 	}
 	user := strings.TrimSpace(protocol.ExtractString(req.User[:]))
-	return user == "" || user == "wbinfo"
+	return user == "" || isKnownWinbindClientTag(user)
 }
 
 // handlePingDC returns the currently selected/known DC for the requested domain.
@@ -999,7 +999,10 @@ func isNotFoundLookupError(err error) bool {
 // handlePamAuth performs PAM-style authentication for a user.
 // It validates credentials against Active Directory via LDAP bind.
 func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	username := protocol.ExtractString(req.User[:])
+	username := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	if username == "" {
+		username = strings.TrimSpace(protocol.ExtractString(req.Data[256:]))
+	}
 	password := protocol.ExtractString(req.Data[:])
 
 	// Strip domain prefix
@@ -1007,6 +1010,10 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		username = username[idx+1:]
 	} else if idx := strings.Index(username, "@"); idx != -1 {
 		username = username[:idx]
+	}
+
+	if username == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("empty username in PAM auth request")
 	}
 
 	logging.Infof("PAM authentication request for user: %s", username)
@@ -1129,15 +1136,18 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	var gids []uint32
 	var err error
 
-	// For GETGROUPS, username is stored at User[40:] (like GETPWNAM)
-	// Position 0-33: calling process name ("wbinfo")
-	// Position 34-39: 6 bytes padding
-	// Position 40+: actual username to lookup
-	username := protocol.ExtractString(req.User[40:])
-
-	// Fallback: try full User field if username is empty
+	// For GETGROUPS, username is typically stored at User[40:] while User[0:]
+	// may carry the caller implementation tag (for example "nss_winbind").
+	username, callerTag := extractGetGroupsUsername(req)
 	if username == "" {
-		username = protocol.ExtractString(req.User[:])
+		resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+		binary.LittleEndian.PutUint32(resp.Data[0:4], 0)
+		if callerTag != "" {
+			logging.Infof("GETGROUPS request contains caller tag %q without username; returning empty group list", callerTag)
+		} else {
+			logging.Infof("GETGROUPS request contains no username; returning empty group list")
+		}
+		return resp, nil
 	}
 
 	// Strip domain prefix if present
@@ -1182,6 +1192,33 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	logging.Infof("Found %d groups for user %s: %v%s", len(gids), username, gids, h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
 	return resp, nil
+}
+
+func extractGetGroupsUsername(req *protocol.WinbinddRequest) (username string, callerTag string) {
+	if req == nil {
+		return "", ""
+	}
+
+	callerTag = strings.TrimSpace(protocol.ExtractString(req.User[:]))
+	username = strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	if username != "" {
+		return username, callerTag
+	}
+
+	return "", callerTag
+}
+
+func isKnownWinbindClientTag(tag string) bool {
+	tag = strings.ToLower(strings.TrimSpace(tag))
+	if tag == "" {
+		return false
+	}
+
+	if tag == "nss_winbind" || tag == "pam_winbind" || tag == "wbinfo" || tag == "winbindd" {
+		return true
+	}
+
+	return strings.HasPrefix(tag, "libnss_winbind") || strings.HasPrefix(tag, "libpam_winbind")
 }
 
 // handleGetUserSids returns the SIDs for a user (user SID + group SIDs).
@@ -1243,15 +1280,23 @@ func getSidAliasesEmptyResponse(cmd uint32) *protocol.WinbinddResponse {
 }
 
 func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (string, string, *ldapclient.UserInfo, error) {
-	targetSID := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	targetValue := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
+	targetSID := ""
+	usernameFromRequest := ""
+	if strings.HasPrefix(targetValue, "S-") {
+		targetSID = targetValue
+	} else {
+		usernameFromRequest = targetValue
+	}
 	if req.Cmd == compatWinbinddGetSidAliases || req.Cmd == compatWinbinddGetSidAliasesV2 {
 		sidebandSID := strings.TrimSpace(strings.TrimRight(string(req.ExtraData), "\x00"))
 		sidebandSID = strings.TrimSuffix(sidebandSID, "\n")
 		if strings.HasPrefix(sidebandSID, "S-") {
 			targetSID = sidebandSID
+			usernameFromRequest = ""
 		}
 	}
-	if targetSID == "wbinfo" {
+	if isKnownWinbindClientTag(targetSID) {
 		targetSID = ""
 	}
 
@@ -1270,12 +1315,16 @@ func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (
 		}
 		username = userInfo.Username
 	} else {
-		username = protocol.ExtractString(req.User[:])
-		if username == "" || username == "wbinfo" {
-			username = protocol.ExtractString(req.User[40:])
-		}
-		if username == "" || username == "wbinfo" {
+		username = usernameFromRequest
+		if username == "" || isKnownWinbindClientTag(username) {
 			username = protocol.ExtractString(req.Data[:])
+		}
+		if isKnownWinbindClientTag(username) {
+			username = ""
+		}
+
+		if strings.TrimSpace(username) == "" {
+			return "", "", nil, fmt.Errorf("no user identity in SID expansion request")
 		}
 
 		if idx := strings.Index(username, "\\"); idx != -1 {
@@ -1506,9 +1555,6 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	name := protocol.ExtractString(req.Group[40:])
 	if name == "" {
 		name = protocol.ExtractString(req.User[40:])
-	}
-	if name == "" {
-		name = protocol.ExtractString(req.User[:])
 	}
 	if name == "" {
 		name = protocol.ExtractString(req.Data[:])
@@ -2183,11 +2229,14 @@ func formatYesNo(value bool) string {
 // This is similar to handleGetPwNam but uses SID instead of name.
 func (h *Handler) handleGetPwSid(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	sid := strings.TrimSpace(protocol.ExtractString(req.User[40:]))
-	if sid == "" || sid == "wbinfo" {
-		sid = strings.TrimSpace(protocol.ExtractString(req.User[:]))
-	}
-	if sid == "" || sid == "wbinfo" {
+	if sid == "" || isKnownWinbindClientTag(sid) {
 		sid = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
+	}
+	if isKnownWinbindClientTag(sid) {
+		sid = ""
+	}
+	if sid == "" {
+		return getPasswdNotFoundResponse(), nil
 	}
 
 	logging.Infof("Looking up user by SID: %s", sid)
