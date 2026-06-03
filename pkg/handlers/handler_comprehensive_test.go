@@ -811,7 +811,8 @@ func TestHandlerPamAuth(t *testing.T) {
 			handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", tt.client)
 
 			req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH}
-			protocol.SetString(req.User[:], tt.username)
+			protocol.SetString(req.User[:], "pam_winbind")
+			protocol.SetString(req.User[40:], tt.username)
 			protocol.SetString(req.Data[:], tt.password)
 
 			resp, err := handler.HandleRequest(req)
