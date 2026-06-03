@@ -1151,6 +1151,7 @@ func formatPamAuthTokenEntries(userSID string, sids []string, aliasSet map[strin
 		return nil
 	}
 	userRID, hasUserRID := sidRID(userSID)
+	userDomain, hasUserDomain := sidDomain(userSID)
 	if aliasSet == nil {
 		aliasSet = make(map[string]struct{})
 	}
@@ -1181,7 +1182,9 @@ func formatPamAuthTokenEntries(userSID string, sids []string, aliasSet map[strin
 		}
 
 		if rid, ok := sidRID(principal); ok {
-			principal = fmt.Sprintf("0x%08X", rid)
+			if domain, hasDomain := sidDomain(principal); hasUserDomain && hasDomain && strings.EqualFold(domain, userDomain) {
+				principal = fmt.Sprintf("0x%08X", rid)
+			}
 		}
 
 		entry := fmt.Sprintf("%s:0x%08X", principal, attr)
@@ -1239,6 +1242,21 @@ func sidRID(sid string) (uint32, bool) {
 		return 0, false
 	}
 	return uint32(v), true
+}
+
+func sidDomain(sid string) (string, bool) {
+	sid = strings.TrimSpace(sid)
+	if sid == "" || !strings.HasPrefix(strings.ToUpper(sid), "S-") {
+		return "", false
+	}
+	idx := strings.LastIndex(sid, "-")
+	if idx <= 0 || idx >= len(sid)-1 {
+		return "", false
+	}
+	if _, err := strconv.ParseUint(sid[idx+1:], 10, 32); err != nil {
+		return "", false
+	}
+	return sid[:idx], true
 }
 
 // handleListUsers returns a comma-separated list of all Active Directory users.
