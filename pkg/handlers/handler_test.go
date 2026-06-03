@@ -1779,7 +1779,7 @@ func TestFormatPamAuthTokenEntries(t *testing.T) {
 
 	want := []string{
 		"0x000007D2:0x00000007",
-		"0x00000BBB:0x20000007",
+		"S-1-5-21-710-131-606-3003:0x20000007",
 	}
 
 	if len(entries) != len(want) {
@@ -1832,6 +1832,7 @@ func TestFormatPamAuthTokenEntriesConvertsSIDToRIDWithExplicitAttr(t *testing.T)
 			"S-1-5-21-749-139-949-35830:0x20000007",
 			"S-1-5-21-749-139-949-35830:0x20000007",
 			"S-1-5-21-749-139-949-38637",
+			"S-1-5-21-710-131-606-3003:0x00000007",
 		},
 		nil,
 	)
@@ -1839,6 +1840,7 @@ func TestFormatPamAuthTokenEntriesConvertsSIDToRIDWithExplicitAttr(t *testing.T)
 	want := []string{
 		"0x00008BF6:0x20000007",
 		"0x000096ED:0x00000007",
+		"S-1-5-21-710-131-606-3003:0x00000007",
 	}
 
 	if len(entries) != len(want) {
@@ -1848,6 +1850,15 @@ func TestFormatPamAuthTokenEntriesConvertsSIDToRIDWithExplicitAttr(t *testing.T)
 		if entries[i] != want[i] {
 			t.Fatalf("entries[%d] = %q, want %q", i, entries[i], want[i])
 		}
+	}
+}
+
+func TestSidDomain(t *testing.T) {
+	if got, ok := sidDomain("S-1-5-21-749-139-949-7507"); !ok || got != "S-1-5-21-749-139-949" {
+		t.Fatalf("sidDomain(valid) = (%q, %v), want (%q, true)", got, ok, "S-1-5-21-749-139-949")
+	}
+	if got, ok := sidDomain("RID-7507"); ok || got != "" {
+		t.Fatalf("sidDomain(invalid) = (%q, %v), want (\"\", false)", got, ok)
 	}
 }
 
