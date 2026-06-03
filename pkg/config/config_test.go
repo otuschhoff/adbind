@@ -248,7 +248,7 @@ func TestValidate(t *testing.T) {
 		{
 			name: "Protocol version too low",
 			config: &Config{
-				ProtocolVersion: 31,
+				ProtocolVersion: 30,
 				LDAP: LDAPConfig{
 					BindDN:       "CN=svc,DC=example,DC=com",
 					BindPassword: "password",
@@ -258,7 +258,7 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "protocol_version must be between 32 and 33 (got 31)",
+			errMsg:  "protocol_version must be between 31 and 33 (got 30)",
 		},
 		{
 			name: "Protocol version too high",
@@ -273,7 +273,7 @@ func TestValidate(t *testing.T) {
 				},
 			},
 			wantErr: true,
-			errMsg:  "protocol_version must be between 32 and 33 (got 34)",
+			errMsg:  "protocol_version must be between 31 and 33 (got 34)",
 		},
 		{
 			name:    "Empty config",

@@ -15,8 +15,9 @@ const (
 	WINBINDD_NULL = 0
 
 	// Supported protocol versions (constants, not command codes):
-	// Version 32: Samba 4.16.10-4.16.x
-	// Version 33: Samba 4.17+ (current)
+	// Version 31: legacy compatibility mode
+	// Version 32: compatibility mode
+	// Version 33: current default mode
 
 	// WINBINDD_GETPWNAM retrieves user information by username
 	WINBINDD_GETPWNAM = 1
