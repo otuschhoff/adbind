@@ -115,19 +115,19 @@ const (
 
 // WinbinddRequest represents a winbindd protocol request from NSS/PAM libraries.
 type WinbinddRequest struct {
-	Length    uint32
-	Cmd       uint32
-	OrigCmd   uint32
-	Pid       uint32
-	Flags     uint32
-	ExtraLen  uint32
-	ExtraData []byte
-	Domain    [256]byte
-	User      [256]byte
-	Group     [256]byte
-	UID       uint32
-	GID       uint32
-	Data      [1024]byte
+	Length     uint32
+	Cmd        uint32
+	OrigCmd    uint32
+	Pid        uint32
+	Flags      uint32
+	ExtraLen   uint32
+	ExtraData  []byte
+	Domain     [256]byte
+	Agent      [256]byte
+	AgentExtra [256]byte
+	UID        uint32
+	GID        uint32
+	Data       [1024]byte
 }
 
 // GetFstringAt extracts a null-terminated string at a specific byte offset within the request.
@@ -142,8 +142,8 @@ func (r *WinbinddRequest) GetFstringAt(offset int, length int) string {
 	// Build a contiguous view of all the fields
 	allData := make([]byte, 0, 256*3+8+1024)
 	allData = append(allData, r.Domain[:]...)
-	allData = append(allData, r.User[:]...)
-	allData = append(allData, r.Group[:]...)
+	allData = append(allData, r.Agent[:]...)
+	allData = append(allData, r.AgentExtra[:]...)
 	uidBytes := make([]byte, 4)
 	gidBytes := make([]byte, 4)
 	binary.LittleEndian.PutUint32(uidBytes, r.UID)
@@ -238,8 +238,8 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 
 	// Read fixed-size fields
 	buf.Read(req.Domain[:])
-	buf.Read(req.User[:])
-	buf.Read(req.Group[:])
+	buf.Read(req.Agent[:])
+	buf.Read(req.AgentExtra[:])
 	binary.Read(buf, binary.LittleEndian, &req.UID)
 	binary.Read(buf, binary.LittleEndian, &req.GID)
 	buf.Read(req.Data[:])

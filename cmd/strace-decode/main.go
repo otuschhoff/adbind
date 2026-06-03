@@ -354,7 +354,7 @@ func isCompatCmd43NetbiosNameRequest(req *protocol.WinbinddRequest) bool {
 	if !wbinfoInvocationHasNameToSid() {
 		return false
 	}
-	user := strings.TrimSpace(protocol.ExtractString(req.User[:]))
+	user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
 	if user != "" && user != "wbinfo" {
 		return false
 	}
@@ -403,7 +403,7 @@ func isCompatGetDCNameRequest(req *protocol.WinbinddRequest) bool {
 	if wbinfoInvocationHasGetDCName() {
 		return true
 	}
-	user := protocol.ExtractString(req.User[:])
+	user := protocol.ExtractString(req.Agent[:])
 	if user != "" && user != "wbinfo" {
 		return false
 	}
@@ -431,13 +431,13 @@ func extractGetUserSIDsSID(req *protocol.WinbinddRequest, raw []byte) string {
 			candidates = append(candidates, sid)
 		}
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[32:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[32:])); sid != "" && sid != "wbinfo" {
 		candidates = append(candidates, sid)
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[40:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[40:])); sid != "" && sid != "wbinfo" {
 		candidates = append(candidates, sid)
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[:])); sid != "" && sid != "wbinfo" {
 		candidates = append(candidates, sid)
 	}
 	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" && sid != "wbinfo" {
@@ -461,13 +461,13 @@ func extractGetPwSidTargetSID(req *protocol.WinbinddRequest) string {
 	if req == nil {
 		return ""
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[32:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[32:])); sid != "" && sid != "wbinfo" {
 		return sid
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[40:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[40:])); sid != "" && sid != "wbinfo" {
 		return sid
 	}
-	if sid := strings.TrimSpace(protocol.ExtractString(req.User[:])); sid != "" && sid != "wbinfo" {
+	if sid := strings.TrimSpace(protocol.ExtractString(req.Agent[:])); sid != "" && sid != "wbinfo" {
 		return sid
 	}
 	if sid := strings.TrimSpace(protocol.ExtractString(req.Data[:])); sid != "" && sid != "wbinfo" {
@@ -672,8 +672,8 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 				fmt.Printf("  request target_sid: %s\n", targetSID)
 			} else if domainSID, ok := reqAttrs["request_domain_sid"]; ok {
 				fmt.Printf("  request domain_sid: %s\n", domainSID)
-			} else if userLookup, ok := reqAttrs["user_lookup"]; ok {
-				fmt.Printf("  request user_lookup: %s\n", userLookup)
+			} else if agentLookup, ok := reqAttrs["agent_lookup"]; ok {
+				fmt.Printf("  request agent_lookup: %s\n", agentLookup)
 			}
 		}
 
@@ -1639,13 +1639,13 @@ func extractRequestAttributes(data []byte) map[string]string {
 	}
 	attrs["extra_len"] = fmt.Sprintf("%d", req.ExtraLen)
 	attrs["domain"] = formatString(protocol.ExtractString(req.Domain[:]))
-	attrs["user"] = formatString(protocol.ExtractString(req.User[:]))
+	attrs["agent"] = formatString(protocol.ExtractString(req.Agent[:]))
 	if req.Cmd != protocol.WINBINDD_LOOKUPSID && req.Cmd != compatWinbinddLookupSid {
-		if lookup := extractLookupNameFromUserField(req); lookup != "" {
-		attrs["user_lookup"] = formatString(lookup)
+		if lookup := extractLookupNameFromAgentField(req); lookup != "" {
+			attrs["agent_lookup"] = formatString(lookup)
 		}
 	}
-	attrs["group"] = formatString(protocol.ExtractString(req.Group[:]))
+	attrs["agent_extra"] = formatString(protocol.ExtractString(req.AgentExtra[:]))
 	attrs["uid"] = fmt.Sprintf("%d", req.UID)
 	attrs["gid"] = fmt.Sprintf("%d", req.GID)
 	attrs["data_preview"] = formatDataValue(req.Data[:])
@@ -1694,7 +1694,7 @@ func extractRequestAttributes(data []byte) map[string]string {
 		}
 	case protocol.WINBINDD_PING:
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
-			attrs["user_lookup"] = formatString(sid)
+			attrs["agent_lookup"] = formatString(sid)
 			attrs["lookup_sid"] = formatString(sid)
 		}
 	case protocol.WINBINDD_GETPWENT:
@@ -1710,7 +1710,7 @@ func extractRequestAttributes(data []byte) map[string]string {
 			attrs["target_domain"] = formatString(domain)
 		}
 	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
-		uid := binary.LittleEndian.Uint32(req.User[40:44])
+		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
 		if uid == 0 {
 			uid = req.UID
 		}
@@ -2721,47 +2721,47 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 	printFieldConditional(20, "ExtraLen", "uint32", 4, fmt.Sprintf("%d", req.ExtraLen), req.ExtraLen == 0)
 
 	domain := protocol.ExtractString(req.Domain[:])
-	user := protocol.ExtractString(req.User[:])
-	group := protocol.ExtractString(req.Group[:])
+	agent := protocol.ExtractString(req.Agent[:])
+	agentExtra := protocol.ExtractString(req.AgentExtra[:])
 	if domain == "" {
 		printFieldGrey(24, "Domain", "fstring[256]", 256, formatString(domain))
 	} else {
 		domainValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(domain))
 		printField(24, "Domain", "fstring[256]", 256, domainValue)
 	}
-	if user == "wbinfo" {
-		printFieldGrey(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, formatString(user))
+	if agent == "wbinfo" {
+		printFieldGrey(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, formatString(agent))
 	} else {
 		yellow := color.New(color.FgYellow)
-		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(user))
-		printFieldStyled(24+protocol.FSTRING_LEN, "User", "fstring[256]", 256, yellowValue, yellow)
+		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(agent))
+		printFieldStyled(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, yellowValue, yellow)
 	}
 	if req.Cmd == protocol.WINBINDD_LOOKUPNAME || req.Cmd == compatWinbinddLookupName {
 		domain, name := extractLookupNameComponents(req)
 		baseOffset := 24 + protocol.FSTRING_LEN + 40
 		if domain != "" {
-			printSubField(baseOffset, "User[40:] domain", "string", len(domain)+1, formatString(domain))
+			printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
 		}
-		if groupName := extractLookupNameFromGroupField(req); groupName != "" {
-			printSubField(24+protocol.FSTRING_LEN*2+40, "Group[40:] name", "string", len(groupName)+1, formatString(groupName))
+		if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
+			printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
 		} else if name != "" {
 			nameOffset := baseOffset
 			if domain != "" {
 				nameOffset += len(domain) + 1
 			}
-			printSubField(nameOffset, "User[...] name", "string", len(name)+1, formatString(name))
+			printSubField(nameOffset, "Agent[...] name", "string", len(name)+1, formatString(name))
 		}
 	} else if req.Cmd == protocol.WINBINDD_CHECK_MACHACC {
 		if domainSID := extractCheckMachAccDomainSID(req); domainSID != "" {
-			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
+			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] domain_sid", "string", len(domainSID)+1, formatString(domainSID))
 		}
 	} else if req.Cmd == protocol.WINBINDD_GETGROUPS {
-		if target := extractFieldValue(req.User[:], 40); target != "" && target != "wbinfo" {
-			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] target", "string", len(target)+1, formatString(target))
-		} else if target := extractFieldValue(req.User[:], 32); target != "" && target != "wbinfo" {
-			printSubField(24+protocol.FSTRING_LEN+32, "User[32:] target", "string", len(target)+1, formatString(target))
-		} else if target := extractFieldValue(req.Group[:], 40); target != "" && target != "wbinfo" {
-			printSubField(24+protocol.FSTRING_LEN*2+40, "Group[40:] target", "string", len(target)+1, formatString(target))
+		if target := extractFieldValue(req.Agent[:], 40); target != "" && target != "wbinfo" {
+			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] target", "string", len(target)+1, formatString(target))
+		} else if target := extractFieldValue(req.Agent[:], 32); target != "" && target != "wbinfo" {
+			printSubField(24+protocol.FSTRING_LEN+32, "Agent[32:] target", "string", len(target)+1, formatString(target))
+		} else if target := extractFieldValue(req.AgentExtra[:], 40); target != "" && target != "wbinfo" {
+			printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] target", "string", len(target)+1, formatString(target))
 		}
 	} else if req.Cmd == protocol.WINBINDD_PING {
 		if sid, ok := extractSIDToUIDSideband(req, data); ok {
@@ -2769,24 +2769,24 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		}
 	} else if req.Cmd == protocol.WINBINDD_GETPWSID || req.Cmd == compatWinbinddGetPwSid {
 		if sid := extractGetPwSidTargetSID(req); sid != "" {
-			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] sid", "string", len(sid)+1, formatString(sid))
+			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
 	} else if req.Cmd == protocol.WINBINDD_GETUSERSIDS || req.Cmd == compatWinbinddGetUserSIDs || req.Cmd == compatWinbinddGetUserDomGroups || isCompatGetSidAliasesCmd(req.Cmd) {
 		if sid := extractGetUserSIDsSID(req, data); sid != "" {
-			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] sid", "string", len(sid)+1, formatString(sid))
+			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
 	} else if req.Cmd == protocol.WINBINDD_LOOKUPSID || req.Cmd == compatWinbinddLookupSid {
 		if sid := extractGetPwSidTargetSID(req); sid != "" {
-			printSubField(24+protocol.FSTRING_LEN+40, "User[40:] sid", "string", len(sid)+1, formatString(sid))
+			printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] sid", "string", len(sid)+1, formatString(sid))
 		}
-	} else if lookup := extractLookupNameFromUserField(req); lookup != "" {
-		printSubField(24+protocol.FSTRING_LEN+40, "User[40:]", "string", len(lookup)+1, formatString(lookup))
+	} else if lookup := extractLookupNameFromAgentField(req); lookup != "" {
+		printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:]", "string", len(lookup)+1, formatString(lookup))
 	}
-	if group == "" {
-		printFieldGrey(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, formatString(group))
+	if agentExtra == "" {
+		printFieldGrey(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, formatString(agentExtra))
 	} else {
-		groupValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(group))
-		printField(24+protocol.FSTRING_LEN*2, "Group", "fstring[256]", 256, groupValue)
+		groupValue := color.New(color.Bold, color.Underline).Sprintf("%s", formatString(agentExtra))
+		printField(24+protocol.FSTRING_LEN*2, "AgentExtra", "fstring[256]", 256, groupValue)
 	}
 	if commonIDs != nil {
 		printFieldGrey(24+protocol.FSTRING_LEN*3, "UID", "uint32", 4, fmt.Sprintf("%d", req.UID))
@@ -2830,7 +2830,7 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 			fmt.Printf("  derived: target_name=%s\n", formatString(name))
 		}
 	case protocol.WINBINDD_GETPWUID, protocol.WINBINDD_GETGRGID:
-		uid := binary.LittleEndian.Uint32(req.User[40:44])
+		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
 		if uid == 0 {
 			uid = req.UID
 		}
@@ -2903,7 +2903,7 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 	}
 }
 
-func extractLookupNameFromUserField(req *protocol.WinbinddRequest) string {
+func extractLookupNameFromAgentField(req *protocol.WinbinddRequest) string {
 	_, lookup := extractLookupNameComponents(req)
 	if lookup == "" || lookup == "wbinfo" {
 		return ""
@@ -2924,18 +2924,18 @@ func extractLookupFieldValue(field []byte) string {
 	return ""
 }
 
-func extractLookupNameFromGroupField(req *protocol.WinbinddRequest) string {
-	return extractLookupFieldValue(req.Group[:])
+func extractLookupNameFromAgentExtraField(req *protocol.WinbinddRequest) string {
+	return extractLookupFieldValue(req.AgentExtra[:])
 }
 
 func extractLookupNameComponents(req *protocol.WinbinddRequest) (string, string) {
-	domain := extractLookupFieldValue(req.User[:])
+	domain := extractLookupFieldValue(req.Agent[:])
 
-	if groupName := extractLookupNameFromGroupField(req); groupName != "" {
+	if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
 		return domain, groupName
 	}
 
-	buf := req.User[40:]
+	buf := req.Agent[40:]
 	first := protocol.ExtractString(buf)
 	if first == "" || first == "wbinfo" {
 		return domain, ""
@@ -3094,19 +3094,19 @@ func parseRIDList(data []byte) []uint32 {
 }
 
 func extractRequestTargetName(req *protocol.WinbinddRequest) string {
-	if lookup := extractLookupNameFromUserField(req); lookup != "" {
+	if lookup := extractLookupNameFromAgentField(req); lookup != "" {
 		return lookup
 	}
-	if user40 := extractFieldValue(req.User[:], 40); user40 != "" && user40 != "wbinfo" {
+	if user40 := extractFieldValue(req.Agent[:], 40); user40 != "" && user40 != "wbinfo" {
 		return user40
 	}
-	if user32 := extractFieldValue(req.User[:], 32); user32 != "" && user32 != "wbinfo" {
+	if user32 := extractFieldValue(req.Agent[:], 32); user32 != "" && user32 != "wbinfo" {
 		return user32
 	}
-	if group40 := extractFieldValue(req.Group[:], 40); group40 != "" && group40 != "wbinfo" {
+	if group40 := extractFieldValue(req.AgentExtra[:], 40); group40 != "" && group40 != "wbinfo" {
 		return group40
 	}
-	if user := protocol.ExtractString(req.User[:]); user != "" && user != "wbinfo" {
+	if user := protocol.ExtractString(req.Agent[:]); user != "" && user != "wbinfo" {
 		return user
 	}
 	return protocol.ExtractString(req.Data[:])
@@ -3488,11 +3488,11 @@ func extractCheckMachAccDomainSID(req *protocol.WinbinddRequest) string {
 	}
 
 	candidates := []string{
-		strings.TrimSpace(protocol.ExtractString(req.User[40:])),
-		strings.TrimSpace(extractFieldValue(req.Group[:], 40)),
-		strings.TrimSpace(extractFieldValue(req.User[:], 32)),
-		strings.TrimSpace(protocol.ExtractString(req.Group[:])),
-		strings.TrimSpace(protocol.ExtractString(req.User[:])),
+		strings.TrimSpace(protocol.ExtractString(req.Agent[40:])),
+		strings.TrimSpace(extractFieldValue(req.AgentExtra[:], 40)),
+		strings.TrimSpace(extractFieldValue(req.Agent[:], 32)),
+		strings.TrimSpace(protocol.ExtractString(req.AgentExtra[:])),
+		strings.TrimSpace(protocol.ExtractString(req.Agent[:])),
 	}
 
 	for _, candidate := range candidates {
