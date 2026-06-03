@@ -828,6 +828,28 @@ func TestHandlerPamAuth(t *testing.T) {
 			if resp.Result != tt.wantCode {
 				t.Fatalf("result = %d, want %d", resp.Result, tt.wantCode)
 			}
+
+			gotPamErr := binary.LittleEndian.Uint32(resp.Data[0:4])
+			gotStatus := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN])
+			gotMessage := protocol.ExtractString(resp.Data[4+protocol.FSTRING_LEN : 4+2*protocol.FSTRING_LEN])
+			if tt.wantError {
+				if gotPamErr == 0 {
+					t.Fatalf("pam_error = %d, want non-zero on auth failure", gotPamErr)
+				}
+				if gotStatus != "NT_STATUS_LOGON_FAILURE" {
+					t.Fatalf("nt_status = %q, want %q", gotStatus, "NT_STATUS_LOGON_FAILURE")
+				}
+			} else {
+				if gotPamErr != 0 {
+					t.Fatalf("pam_error = %d, want 0", gotPamErr)
+				}
+				if gotStatus != "NT_STATUS_OK" {
+					t.Fatalf("nt_status = %q, want %q", gotStatus, "NT_STATUS_OK")
+				}
+				if gotMessage == "" {
+					t.Fatal("pam_message is empty, want non-empty success message")
+				}
+			}
 		})
 	}
 }

@@ -983,11 +983,8 @@ func isNotFoundLookupError(err error) bool {
 // handlePamAuth performs PAM-style authentication for a user.
 // It validates credentials against Active Directory via LDAP bind.
 func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	username := strings.TrimSpace(protocol.ExtractString(req.Agent[40:]))
-	if username == "" {
-		username = strings.TrimSpace(protocol.ExtractString(req.Data[256:]))
-	}
-	password := protocol.ExtractString(req.Data[:])
+	username := extractPamAuthUsername(req)
+	password := extractPamAuthPassword(req)
 
 	// Strip domain prefix
 	if idx := strings.Index(username, "\\"); idx != -1 {
@@ -1005,18 +1002,199 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 	err := h.authenticateUser(username, password)
 	if err != nil {
 		logging.Infof("Authentication failed for %s: %v", username, err)
-		return &protocol.WinbinddResponse{
+		resp := &protocol.WinbinddResponse{
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
-		}, err
+		}
+		setPamAuthResponseData(resp, 1, "NT_STATUS_LOGON_FAILURE", "Logon failure")
+		return resp, err
 	}
 
 	logging.Infof("Authentication successful for user: %s", username)
 
-	return &protocol.WinbinddResponse{
+	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
-	}, nil
+	}
+	setPamAuthResponseData(resp, 0, "NT_STATUS_OK", "The operation completed successfully.")
+
+	if extraEntries, err := h.buildPamAuthExtraEntries(username); err != nil {
+		logging.Infof("PAM auth SID expansion unavailable for %s: %v", username, err)
+	} else if len(extraEntries) > 0 {
+		resp.ExtraData = formatPamAuthExtraData(extraEntries)
+	}
+
+	return resp, nil
+}
+
+func extractPamAuthUsername(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+
+	candidateFromField := func(field []byte) string {
+		candidate := strings.TrimSpace(protocol.ExtractString(field))
+		if candidate == "" || isKnownWinbindClientTag(candidate) {
+			return ""
+		}
+		return candidate
+	}
+
+	for _, field := range [][]byte{
+		req.Agent[40:],
+		req.Agent[32:],
+		req.AgentExtra[40:],
+		req.AgentExtra[32:],
+		req.Data[256:],
+	} {
+		if username := candidateFromField(field); username != "" {
+			if idx := strings.Index(username, "\\"); idx != -1 {
+				username = username[idx+1:]
+			} else if idx := strings.Index(username, "@"); idx != -1 {
+				username = username[:idx]
+			}
+			username = strings.TrimSpace(username)
+			if username != "" {
+				return username
+			}
+		}
+	}
+
+	return ""
+}
+
+func extractPamAuthPassword(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+
+	full := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[32:]))
+	if full != "" && !isKnownWinbindClientTag(full) {
+		return full
+	}
+
+	prefix := strings.TrimSpace(protocol.ExtractString(req.Data[:]))
+	tail := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[40:]))
+	if tail != "" && isKnownWinbindClientTag(tail) {
+		tail = ""
+	}
+
+	if prefix == "" {
+		return tail
+	}
+	if tail == "" {
+		return prefix
+	}
+	return prefix + tail
+}
+
+func setPamAuthResponseData(resp *protocol.WinbinddResponse, pamError uint32, ntStatus, message string) {
+	if resp == nil {
+		return
+	}
+	binary.LittleEndian.PutUint32(resp.Data[0:4], pamError)
+	protocol.SetString(resp.Data[4:4+protocol.FSTRING_LEN], ntStatus)
+	protocol.SetString(resp.Data[4+protocol.FSTRING_LEN:4+2*protocol.FSTRING_LEN], message)
+}
+
+func (h *Handler) buildPamAuthExtraEntries(username string) ([]string, error) {
+	if strings.TrimSpace(username) == "" {
+		return nil, fmt.Errorf("empty username")
+	}
+
+	userSID := ""
+	if userInfo, err := h.getUserByName(username); err == nil && userInfo != nil {
+		userSID = strings.TrimSpace(userInfo.SID)
+	}
+	if userSID == "" && h.ldapClient != nil {
+		if userInfo, err := h.ldapClient.GetUserByName(username); err == nil && userInfo != nil {
+			userSID = strings.TrimSpace(userInfo.SID)
+		}
+	}
+	if userSID == "" {
+		if lookedUpSID, _, err := h.lookupName(username); err == nil {
+			userSID = strings.TrimSpace(lookedUpSID)
+		}
+	}
+	if userSID == "" {
+		return nil, fmt.Errorf("no SID found for user %s", username)
+	}
+
+	sids, err := h.collectUserSIDList(username, userSID, true)
+	if err != nil {
+		return nil, err
+	}
+	return formatPamAuthTokenEntries(userSID, sids), nil
+}
+
+func formatPamAuthExtraData(entries []string) []byte {
+	if len(entries) == 0 {
+		return nil
+	}
+	return []byte(strings.Join(entries, "\n") + "\n\x00")
+}
+
+func formatPamAuthTokenEntries(userSID string, sids []string) []string {
+	if len(sids) == 0 {
+		return nil
+	}
+
+	userDomainSID := sidDomainPrefix(userSID)
+	seen := make(map[string]struct{}, len(sids))
+	entries := make([]string, 0, len(sids))
+	for _, sid := range sids {
+		sid = strings.TrimSpace(sid)
+		if sid == "" {
+			continue
+		}
+
+		principal := sid
+		attr := uint32(0x20000007)
+		if rid, ok := sidRID(sid); ok && userDomainSID != "" && strings.EqualFold(sidDomainPrefix(sid), userDomainSID) {
+			principal = fmt.Sprintf("0x%08X", rid)
+			attr = 0x00000007
+		}
+
+		entry := fmt.Sprintf("%s:0x%08X", principal, attr)
+		if _, ok := seen[entry]; ok {
+			continue
+		}
+		seen[entry] = struct{}{}
+		entries = append(entries, entry)
+	}
+
+	return entries
+}
+
+func sidDomainPrefix(sid string) string {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return ""
+	}
+	idx := strings.LastIndex(sid, "-")
+	if idx <= 0 || idx >= len(sid)-1 {
+		return ""
+	}
+	if _, err := strconv.ParseUint(sid[idx+1:], 10, 32); err != nil {
+		return ""
+	}
+	return sid[:idx]
+}
+
+func sidRID(sid string) (uint32, bool) {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return 0, false
+	}
+	idx := strings.LastIndex(sid, "-")
+	if idx <= 0 || idx >= len(sid)-1 {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(sid[idx+1:], 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(v), true
 }
 
 // handleListUsers returns a comma-separated list of all Active Directory users.

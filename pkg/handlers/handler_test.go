@@ -1763,6 +1763,66 @@ func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
 	}
 }
 
+func TestFormatPamAuthTokenEntries(t *testing.T) {
+	entries := formatPamAuthTokenEntries(
+		"S-1-5-21-749-139-949-1001",
+		[]string{
+			"S-1-5-21-749-139-949-1001",
+			"S-1-5-21-749-139-949-2002",
+			"S-1-5-21-710-131-606-3003",
+			"S-1-5-21-749-139-949-2002",
+		},
+	)
+
+	want := []string{
+		"0x000003E9:0x00000007",
+		"0x000007D2:0x00000007",
+		"S-1-5-21-710-131-606-3003:0x20000007",
+	}
+
+	if len(entries) != len(want) {
+		t.Fatalf("entry count = %d, want %d (%v)", len(entries), len(want), entries)
+	}
+	for i := range want {
+		if entries[i] != want[i] {
+			t.Fatalf("entries[%d] = %q, want %q", i, entries[i], want[i])
+		}
+	}
+}
+
+func TestExtractPamAuthUsernameFromCompatOffsets(t *testing.T) {
+	var req protocol.WinbinddRequest
+	protocol.SetString(req.Agent[:], "wbinfo")
+	protocol.SetString(req.Agent[32:], "EXAMPLE\\dana")
+
+	if got := extractPamAuthUsername(&req); got != "dana" {
+		t.Fatalf("extractPamAuthUsername(agent[32]) = %q, want %q", got, "dana")
+	}
+
+	var reqExtra protocol.WinbinddRequest
+	protocol.SetString(reqExtra.Agent[:], "wbinfo")
+	protocol.SetString(reqExtra.AgentExtra[40:], "dana")
+
+	if got := extractPamAuthUsername(&reqExtra); got != "dana" {
+		t.Fatalf("extractPamAuthUsername(agentExtra[40]) = %q, want %q", got, "dana")
+	}
+}
+
+func TestExtractPamAuthPasswordFromCompatLayouts(t *testing.T) {
+	var reqFull protocol.WinbinddRequest
+	protocol.SetString(reqFull.AgentExtra[32:], "AUTHMASK00001")
+	if got := extractPamAuthPassword(&reqFull); got != "AUTHMASK00001" {
+		t.Fatalf("extractPamAuthPassword(full@agentExtra[32]) = %q, want %q", got, "AUTHMASK00001")
+	}
+
+	var reqSplit protocol.WinbinddRequest
+	protocol.SetString(reqSplit.Data[:], "AUTHMASK0")
+	protocol.SetString(reqSplit.AgentExtra[40:], "TAIL9")
+	if got := extractPamAuthPassword(&reqSplit); got != "AUTHMASK0TAIL9" {
+		t.Fatalf("extractPamAuthPassword(prefix+tail) = %q, want %q", got, "AUTHMASK0TAIL9")
+	}
+}
+
 func TestExtractGetGroupsUsernameDoesNotFallbackToFullUserField(t *testing.T) {
 	req := &protocol.WinbinddRequest{}
 	protocol.SetString(req.Agent[:], "alice")
