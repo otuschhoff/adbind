@@ -787,6 +787,36 @@ func TestHandleRequestCmd13Proto32AuthShapeStaysLookupName(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCmd9Proto31MapsToGetPwEnt(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "alice",
+		SID:           "S-1-5-21-749-139-949-1001",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=Alice,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/alice",
+		Shell:         "/bin/bash",
+		Gecos:         "Alice",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler.protocolVersion = 31
+
+	req := &protocol.WinbinddRequest{Cmd: 9}
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd9 proto31) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd9 proto31) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd9 proto31 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 1 {
+		t.Fatalf("cmd9 proto31 user count = %d, want 1", got)
+	}
+}
+
 func TestHandleRequestCmd13Proto31LookupNameShapeRoutesToPamAuth(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "alice",

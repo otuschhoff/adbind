@@ -170,6 +170,25 @@ func TestParseRequest(t *testing.T) {
 	}
 }
 
+func TestProto31CommandName(t *testing.T) {
+	tests := []struct {
+		cmd  uint32
+		want string
+	}{
+		{0, "WINBINDD_INTERFACE_VERSION"},
+		{9, "WINBINDD_GETPWENT"},
+		{31, "WINBINDD_PING_DC"},
+		{43, "WINBINDD_NETBIOS_NAME"},
+		{58, "WINBINDD_CCACHE_SAVE"},
+	}
+
+	for _, tt := range tests {
+		if got := Proto31CommandName(tt.cmd); got != tt.want {
+			t.Fatalf("Proto31CommandName(%d) = %q, want %q", tt.cmd, got, tt.want)
+		}
+	}
+}
+
 func TestParseRequestDecodesGetPwUidFromNSSWinbindOverlay(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	binary.Write(buf, binary.LittleEndian, uint32(0))

@@ -165,6 +165,15 @@ func TestRequestSummaryWithProtocol_Cmd13Proto31UsesPamAuth(t *testing.T) {
 	}
 }
 
+func TestRequestSummaryWithProtocol_Cmd9Proto31UsesGetPwEnt(t *testing.T) {
+	req := &protocol.WinbinddRequest{Cmd: 9}
+
+	summary := requestSummaryWithProtocol(req, 31)
+	if !strings.Contains(summary, "Cmd:        9 (WINBINDD_GETPWENT)") {
+		t.Fatalf("requestSummaryWithProtocol missing proto31 cmd9 GETPWENT name:\n%s", summary)
+	}
+}
+
 func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
 	serverConn, clientConn := net.Pipe()
 	defer serverConn.Close()

@@ -75,6 +75,133 @@ const (
 	NUM_CMDS = 50
 )
 
+// Proto31CommandName returns the Samba 4.16.10 (interface version 31)
+// command symbol for a raw command ID.
+func Proto31CommandName(cmd uint32) string {
+	switch cmd {
+	case 0:
+		return "WINBINDD_INTERFACE_VERSION"
+	case 1:
+		return "WINBINDD_GETPWNAM"
+	case 2:
+		return "WINBINDD_GETPWUID"
+	case 3:
+		return "WINBINDD_GETPWSID"
+	case 4:
+		return "WINBINDD_GETGRNAM"
+	case 5:
+		return "WINBINDD_GETGRGID"
+	case 6:
+		return "WINBINDD_GETGROUPS"
+	case 7:
+		return "WINBINDD_SETPWENT"
+	case 8:
+		return "WINBINDD_ENDPWENT"
+	case 9:
+		return "WINBINDD_GETPWENT"
+	case 10:
+		return "WINBINDD_SETGRENT"
+	case 11:
+		return "WINBINDD_ENDGRENT"
+	case 12:
+		return "WINBINDD_GETGRENT"
+	case 13:
+		return "WINBINDD_PAM_AUTH"
+	case 14:
+		return "WINBINDD_PAM_AUTH_CRAP"
+	case 15:
+		return "WINBINDD_PAM_CHAUTHTOK"
+	case 16:
+		return "WINBINDD_PAM_LOGOFF"
+	case 17:
+		return "WINBINDD_PAM_CHNG_PSWD_AUTH_CRAP"
+	case 18:
+		return "WINBINDD_LIST_USERS"
+	case 19:
+		return "WINBINDD_LIST_GROUPS"
+	case 20:
+		return "WINBINDD_LIST_TRUSTDOM"
+	case 21:
+		return "WINBINDD_LOOKUPSID"
+	case 22:
+		return "WINBINDD_LOOKUPNAME"
+	case 23:
+		return "WINBINDD_LOOKUPRIDS"
+	case 24:
+		return "WINBINDD_LOOKUPSIDS"
+	case 25:
+		return "WINBINDD_SIDS_TO_XIDS"
+	case 26:
+		return "WINBINDD_XIDS_TO_SIDS"
+	case 27:
+		return "WINBINDD_ALLOCATE_UID"
+	case 28:
+		return "WINBINDD_ALLOCATE_GID"
+	case 29:
+		return "WINBINDD_CHECK_MACHACC"
+	case 30:
+		return "WINBINDD_CHANGE_MACHACC"
+	case 31:
+		return "WINBINDD_PING_DC"
+	case 32:
+		return "WINBINDD_PING"
+	case 33:
+		return "WINBINDD_INFO"
+	case 34:
+		return "WINBINDD_DOMAIN_NAME"
+	case 35:
+		return "WINBINDD_DOMAIN_INFO"
+	case 36:
+		return "WINBINDD_GETDCNAME"
+	case 37:
+		return "WINBINDD_DSGETDCNAME"
+	case 38:
+		return "WINBINDD_DC_INFO"
+	case 39:
+		return "WINBINDD_SHOW_SEQUENCE"
+	case 40:
+		return "WINBINDD_WINS_BYIP"
+	case 41:
+		return "WINBINDD_WINS_BYNAME"
+	case 42:
+		return "WINBINDD_GETGRLST"
+	case 43:
+		return "WINBINDD_NETBIOS_NAME"
+	case 44:
+		return "WINBINDD_PRIV_PIPE_DIR"
+	case 45:
+		return "WINBINDD_GETUSERSIDS"
+	case 46:
+		return "WINBINDD_GETUSERDOMGROUPS"
+	case 47:
+		return "WINBINDD_GETSIDALIASES"
+	case 48:
+		return "WINBINDD_INIT_CONNECTION"
+	case 49:
+		return "WINBINDD_DUAL_SID2UID"
+	case 50:
+		return "WINBINDD_DUAL_SID2GID"
+	case 51:
+		return "WINBINDD_DUAL_SIDS2XIDS"
+	case 52:
+		return "WINBINDD_DUAL_UID2SID"
+	case 53:
+		return "WINBINDD_DUAL_GID2SID"
+	case 54:
+		return "WINBINDD_DUAL_USERINFO"
+	case 55:
+		return "WINBINDD_DUAL_GETSIDALIASES"
+	case 56:
+		return "WINBINDD_DUAL_NDRCMD"
+	case 57:
+		return "WINBINDD_CCACHE_NTLMAUTH"
+	case 58:
+		return "WINBINDD_CCACHE_SAVE"
+	default:
+		return fmt.Sprintf("UNKNOWN_%d", cmd)
+	}
+}
+
 // Response flags control various aspects of the response behavior
 const (
 	WBFLAG_PAM_INFO3_NDR        = 0x0001

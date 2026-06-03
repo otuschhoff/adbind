@@ -1274,6 +1274,15 @@ func cmdNameForRequest(req *protocol.WinbinddRequest) string {
 }
 
 func cmdNameForRequestWithProtocol(req *protocol.WinbinddRequest, protocolVersion int) string {
+	if req != nil && protocolVersion == 31 {
+		if req.Cmd == protocol.WINBINDD_PING {
+			if sidToUIDSideband(req.ExtraData) != "" {
+				return "WINBINDD_SID_TO_UID"
+			}
+		}
+		return protocol.Proto31CommandName(req.Cmd)
+	}
+
 	if req != nil && req.Cmd == protocol.WINBINDD_LOOKUPNAME && protocolVersion == 31 {
 		return "WINBINDD_PAM_AUTH"
 	}
