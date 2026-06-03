@@ -123,12 +123,12 @@ func EntryToGroupInfo(entry *ldap.Entry) *GroupInfo {
 		groupInfo.GID = RIDToGID(entry.GetAttributeValue("objectSid"))
 	}
 
-	if memberUIDs := entry.GetAttributeValues("memberUid"); len(memberUIDs) > 0 {
+	if members := entry.GetAttributeValues("member"); len(members) > 0 {
+		groupInfo.Members = members
+	} else if memberUIDs := entry.GetAttributeValues("memberUid"); len(memberUIDs) > 0 {
 		groupInfo.Members = memberUIDs
 	} else if sfuMemberUIDs := entry.GetAttributeValues("msSFU30MemberUid"); len(sfuMemberUIDs) > 0 {
 		groupInfo.Members = sfuMemberUIDs
-	} else {
-		groupInfo.Members = entry.GetAttributeValues("member")
 	}
 	groupInfo.SID = ExtractSID(entry.GetAttributeValue("objectSid"))
 

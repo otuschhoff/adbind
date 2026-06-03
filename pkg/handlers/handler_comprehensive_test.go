@@ -692,7 +692,7 @@ func TestHandlerGetGrNam(t *testing.T) {
 	}
 }
 
-func TestHandlerGetGrNamMemberDNFallbackToLowerNames(t *testing.T) {
+func TestHandlerGetGrNamMemberDNRequiresSAMResolution(t *testing.T) {
 	group := &ldap.GroupInfo{
 		Name: "unix-team",
 		GID:  5000,
@@ -719,8 +719,8 @@ func TestHandlerGetGrNamMemberDNFallbackToLowerNames(t *testing.T) {
 		t.Fatalf("GETGRNAM result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
 
-	if got := string(resp.ExtraData); got != "alice,bob example,tool" {
-		t.Fatalf("extra members = %q, want %q", got, "alice,bob example,tool")
+	if got := string(resp.ExtraData); got != "" {
+		t.Fatalf("extra members = %q, want empty string when SAM resolution fails", got)
 	}
 }
 

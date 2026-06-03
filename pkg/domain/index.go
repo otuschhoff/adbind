@@ -1074,7 +1074,9 @@ func (i *index) normalizeMembersForSummary(members []string) []string {
 		if member == "" {
 			continue
 		}
-		out = append(out, i.resolveMemberSAMLower(member))
+		if sam := i.resolveMemberSAMLower(member); sam != "" {
+			out = append(out, sam)
+		}
 	}
 	return out
 }
@@ -1086,7 +1088,10 @@ func (i *index) resolveMemberSAMLower(member string) string {
 	}
 
 	if !looksLikeLDAPDN(member) {
-		return strings.ToLower(member)
+		if isLikelySAMAccountName(member) {
+			return strings.ToLower(member)
+		}
+		return ""
 	}
 
 	if sam := i.GetSAMByDN(member); sam != "" {
@@ -1096,29 +1101,27 @@ func (i *index) resolveMemberSAMLower(member string) string {
 	if rec, found, err := ldapcache.LoadObjectRecordByDN(member); err == nil && found {
 		if vals := rec.Attributes["samaccountname"]; len(vals) > 0 {
 			sam := strings.ToLower(strings.TrimSpace(vals[0]))
-			if sam != "" {
+			if isLikelySAMAccountName(sam) {
 				i.setDNSAM(member, sam)
 				return sam
 			}
 		}
 	}
 
-	fallback := member
-	upper := strings.ToUpper(fallback)
-	if strings.HasPrefix(upper, "CN=") {
-		fallback = fallback[3:]
-		if idx := strings.Index(fallback, ","); idx != -1 {
-			fallback = fallback[:idx]
-		}
+	// Preserve unresolved DN tokens so later request-time normalization can
+	// still resolve them via live/cache SAM lookups without CN/display fallbacks.
+	return member
+}
+
+func isLikelySAMAccountName(value string) bool {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return false
 	}
-	if idx := strings.Index(fallback, ":"); idx != -1 {
-		fallback = fallback[idx+1:]
+	if strings.ContainsAny(v, " ,=\\") {
+		return false
 	}
-	fallback = strings.TrimSpace(fallback)
-	if fallback == "" {
-		fallback = member
-	}
-	return strings.ToLower(fallback)
+	return true
 }
 
 func cloneGroupGIDSummary(in groupGIDSummary) groupGIDSummary {
