@@ -3030,12 +3030,12 @@ func parseStrace(path string) ([]string, []stracePacket, error) {
 
 // parseExecveArgs returns wbinfo argv details from an execve strace line.
 func parseExecveArgs(line string) ([]string, bool) {
-	if !strings.Contains(line, "execve(") {
+	execIdx := strings.Index(line, "execve(")
+	if execIdx == -1 {
 		return nil, false
 	}
-	open := strings.Index(line, "[")
-	close := strings.Index(line, "]")
-	if open == -1 || close == -1 || close <= open {
+	open, close, ok := findExecveArgvSpan(line, execIdx)
+	if !ok {
 		return nil, false
 	}
 	segment := line[open+1 : close]
@@ -3047,6 +3047,38 @@ func parseExecveArgs(line string) ([]string, bool) {
 		return nil, false
 	}
 	return args, true
+}
+
+func findExecveArgvSpan(line string, execIdx int) (int, int, bool) {
+	start := strings.Index(line[execIdx:], "[")
+	if start == -1 {
+		return 0, 0, false
+	}
+	open := execIdx + start
+	inQuote := false
+	escaped := false
+	for i := open; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inQuote = !inQuote
+			continue
+		}
+		if inQuote {
+			continue
+		}
+		if ch == ']' {
+			return open, i, true
+		}
+	}
+	return 0, 0, false
 }
 
 // parseQuotedList splits a quoted, comma-delimited argv list.
