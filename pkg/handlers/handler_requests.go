@@ -1124,7 +1124,19 @@ func (h *Handler) buildPamAuthExtraEntries(username string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return formatPamAuthTokenEntries(userSID, sids), nil
+
+	aliasSet := make(map[string]struct{}, 16)
+	if aliasSIDs, aliasErr := h.collectUserSIDList(username, userSID, false); aliasErr == nil {
+		for _, sid := range aliasSIDs {
+			sid = strings.TrimSpace(sid)
+			if sid == "" {
+				continue
+			}
+			aliasSet[sid] = struct{}{}
+		}
+	}
+
+	return formatPamAuthTokenEntries(sids, aliasSet), nil
 }
 
 func formatPamAuthExtraData(entries []string) []byte {
@@ -1134,25 +1146,31 @@ func formatPamAuthExtraData(entries []string) []byte {
 	return []byte(strings.Join(entries, "\n") + "\n\x00")
 }
 
-func formatPamAuthTokenEntries(userSID string, sids []string) []string {
+func formatPamAuthTokenEntries(sids []string, aliasSet map[string]struct{}) []string {
 	if len(sids) == 0 {
 		return nil
 	}
-
-	userDomainSID := sidDomainPrefix(userSID)
+	if aliasSet == nil {
+		aliasSet = make(map[string]struct{})
+	}
 	seen := make(map[string]struct{}, len(sids))
 	entries := make([]string, 0, len(sids))
-	for _, sid := range sids {
-		sid = strings.TrimSpace(sid)
-		if sid == "" {
+	for _, token := range sids {
+		principal, attr, hasExplicitAttr := parsePamAuthTokenEntry(token)
+		principal = strings.TrimSpace(principal)
+		if principal == "" {
 			continue
 		}
 
-		principal := sid
-		attr := uint32(0x20000007)
-		if rid, ok := sidRID(sid); ok && userDomainSID != "" && strings.EqualFold(sidDomainPrefix(sid), userDomainSID) {
-			principal = fmt.Sprintf("0x%08X", rid)
+		if !hasExplicitAttr {
 			attr = 0x00000007
+			if _, isAlias := aliasSet[principal]; isAlias {
+				attr = 0x20000007
+			}
+		}
+
+		if rid, ok := sidRID(principal); ok {
+			principal = fmt.Sprintf("0x%08X", rid)
 		}
 
 		entry := fmt.Sprintf("%s:0x%08X", principal, attr)
@@ -1166,19 +1184,34 @@ func formatPamAuthTokenEntries(userSID string, sids []string) []string {
 	return entries
 }
 
-func sidDomainPrefix(sid string) string {
-	sid = strings.TrimSpace(sid)
-	if sid == "" {
-		return ""
+func parsePamAuthTokenEntry(raw string) (string, uint32, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", 0, false
 	}
-	idx := strings.LastIndex(sid, "-")
-	if idx <= 0 || idx >= len(sid)-1 {
-		return ""
+
+	parts := strings.SplitN(raw, ":", 2)
+	if len(parts) != 2 {
+		return raw, 0, false
 	}
-	if _, err := strconv.ParseUint(sid[idx+1:], 10, 32); err != nil {
-		return ""
+
+	principal := strings.TrimSpace(parts[0])
+	attrRaw := strings.TrimSpace(parts[1])
+	if principal == "" || attrRaw == "" {
+		return raw, 0, false
 	}
-	return sid[:idx]
+
+	base := 10
+	if strings.HasPrefix(attrRaw, "0x") || strings.HasPrefix(attrRaw, "0X") {
+		base = 16
+		attrRaw = attrRaw[2:]
+	}
+	v, err := strconv.ParseUint(attrRaw, base, 32)
+	if err != nil {
+		return raw, 0, false
+	}
+
+	return principal, uint32(v), true
 }
 
 func sidRID(sid string) (uint32, bool) {
