@@ -170,6 +170,60 @@ func TestParseRequest(t *testing.T) {
 	}
 }
 
+func TestParseRequestDecodesGetPwUidFromNSSWinbindOverlay(t *testing.T) {
+	buf := bytes.NewBuffer(nil)
+	binary.Write(buf, binary.LittleEndian, uint32(0))
+	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETPWUID))
+	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETPWUID))
+	binary.Write(buf, binary.LittleEndian, uint32(1))
+	binary.Write(buf, binary.LittleEndian, uint32(0x00020000))
+	binary.Write(buf, binary.LittleEndian, uint32(0))
+	buf.Write(make([]byte, 256))
+	agent := make([]byte, 256)
+	SetString(agent, "nss_winbind")
+	binary.LittleEndian.PutUint32(agent[32:36], 5018)
+	buf.Write(agent)
+	buf.Write(make([]byte, 256))
+	binary.Write(buf, binary.LittleEndian, uint32(0))
+	binary.Write(buf, binary.LittleEndian, uint32(0))
+	buf.Write(make([]byte, 1024))
+
+	req, err := ParseRequest(buf.Bytes())
+	if err != nil {
+		t.Fatalf("ParseRequest() error = %v", err)
+	}
+	if req.UID != 5018 {
+		t.Fatalf("ParseRequest() UID = %d, want 5018", req.UID)
+	}
+}
+
+func TestParseRequestDecodesGetGrGidFromNSSWinbindOverlay(t *testing.T) {
+	buf := bytes.NewBuffer(nil)
+	binary.Write(buf, binary.LittleEndian, uint32(0))
+	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETGRGID))
+	binary.Write(buf, binary.LittleEndian, uint32(WINBINDD_GETGRGID))
+	binary.Write(buf, binary.LittleEndian, uint32(1))
+	binary.Write(buf, binary.LittleEndian, uint32(0x00020000))
+	binary.Write(buf, binary.LittleEndian, uint32(0))
+	buf.Write(make([]byte, 256))
+	agent := make([]byte, 256)
+	SetString(agent, "nss_winbind")
+	binary.LittleEndian.PutUint32(agent[32:36], 5032)
+	buf.Write(agent)
+	buf.Write(make([]byte, 256))
+	binary.Write(buf, binary.LittleEndian, uint32(0))
+	binary.Write(buf, binary.LittleEndian, uint32(0))
+	buf.Write(make([]byte, 1024))
+
+	req, err := ParseRequest(buf.Bytes())
+	if err != nil {
+		t.Fatalf("ParseRequest() error = %v", err)
+	}
+	if req.GID != 5032 {
+		t.Fatalf("ParseRequest() GID = %d, want 5032", req.GID)
+	}
+}
+
 // TestSerialize tests the WinbinddResponse.Serialize function
 func TestSerialize(t *testing.T) {
 	tests := []struct {

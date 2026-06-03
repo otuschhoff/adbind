@@ -1818,6 +1818,7 @@ func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
 	protocol.SetString(req.Agent[:], "nss_winbind")
 	req.Flags = 0x00020000
 	binary.LittleEndian.PutUint32(req.Agent[32:36], group.GID)
+	req.GID = group.GID
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1843,6 +1844,50 @@ func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
 	}
 	if got := string(resp.ExtraData); got != "carol\x00" {
 		t.Fatalf("extra members = %q, want %q", got, "carol\\x00")
+	}
+}
+
+func TestHandleRequestGetPwUidNSSWinbindOffset32Layout(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user03",
+		UID:           5018,
+		GID:           22100,
+		Gecos:         "Example User Three",
+		HomeDirectory: "/home/user03",
+		Shell:         "/bin/bash",
+		SID:           "S-1-5-21-749-139-949-5018",
+		DN:            "CN=Example User Three,OU=Users,DC=example,DC=com",
+	}
+
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
+	protocol.SetString(req.Agent[:], "nss_winbind")
+	req.Flags = 0x00020000
+	binary.LittleEndian.PutUint32(req.Agent[32:36], user.UID)
+	req.UID = user.UID
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWUID nss_winbind offset32) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETPWUID nss_winbind offset32) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETPWUID nss_winbind offset32 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	var passwd protocol.Winpasswd
+	reader := bytes.NewReader(resp.Data[:])
+	if err := binary.Read(reader, binary.LittleEndian, &passwd); err != nil {
+		t.Fatalf("failed to decode passwd response: %v", err)
+	}
+	if got := protocol.ExtractString(passwd.PWName[:]); got != user.Username {
+		t.Fatalf("PWName = %q, want %q", got, user.Username)
+	}
+	if passwd.PWUID != user.UID {
+		t.Fatalf("PWUID = %d, want %d", passwd.PWUID, user.UID)
 	}
 }
 

@@ -749,10 +749,7 @@ func (h *Handler) handleGetPwUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	var userInfo *ldapclient.UserInfo
 	var err error
 
-	uid := binary.LittleEndian.Uint32(req.Agent[40:44])
-	if uid == 0 {
-		uid = req.UID
-	}
+	uid := req.UID
 
 	logging.Infof("Looking up user by UID: %d", uid)
 
@@ -879,23 +876,7 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 	var groupInfo *ldapclient.GroupInfo
 	var err error
 
-	// GETGRGID requests usually store binary GID at Agent[40:44], but
-	// nss_winbind traces also encode it at Agent[32:36] with flags 0x00020000.
-	gid := binary.LittleEndian.Uint32(req.Agent[40:44])
-	if gid == 0 {
-		userField := protocol.ExtractString(req.Agent[:])
-		if req.Flags == 0x00020000 || strings.EqualFold(userField, "nss_winbind") {
-			gid = binary.LittleEndian.Uint32(req.Agent[32:36])
-		}
-	}
-	if gid == 0 {
-		gidStr := protocol.ExtractString(req.AgentExtra[40:])
-		if gidStr != "" {
-			fmt.Sscanf(gidStr, "%d", &gid)
-		} else {
-			gid = req.GID
-		}
-	}
+	gid := req.GID
 
 	if gid == 0 {
 		logging.Infof("GETGRGID request resolved to gid=0; returning not-found response shape")

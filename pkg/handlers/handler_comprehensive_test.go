@@ -582,7 +582,7 @@ func TestHandlerGetPwUid(t *testing.T) {
 	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
-	binary.LittleEndian.PutUint32(req.Agent[40:44], user.UID)
+	req.UID = user.UID
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -633,7 +633,7 @@ func TestHandlerGetPwUidNotFoundUsesEmptyPasswdShape(t *testing.T) {
 	handler := NewHandlerWithLDAP(newEmptyADClientForTests(), newMockLDAPClient(nil, nil), "EXAMPLE", "example.com", testProtocolVersion, cfg)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
-	binary.LittleEndian.PutUint32(req.Agent[40:44], 12345)
+	req.UID = 12345
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -737,7 +737,7 @@ func TestHandlerGetGrGid(t *testing.T) {
 	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
-	binary.LittleEndian.PutUint32(req.Agent[40:44], group.GID)
+	req.GID = group.GID
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
