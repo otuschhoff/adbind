@@ -194,7 +194,9 @@ func (h *Handler) normalizeGroupMembers(members []string) []string {
 
 	normalized := make([]string, 0, len(members))
 	for _, member := range members {
-		normalized = append(normalized, h.normalizeGroupMember(member))
+		if sam := h.normalizeGroupMember(member); sam != "" {
+			normalized = append(normalized, sam)
+		}
 	}
 
 	return normalized
@@ -240,50 +242,31 @@ func (h *Handler) normalizeGroupMember(member string) string {
 	}
 
 	if !looksLikeLDAPDN(member) {
-		return strings.ToLower(member)
-	}
-
-	// Preserve LDAP member ordering for unix-account style DNs without relying
-	// on index lookups that may return stale remapped SAM values.
-	cn := member
-	upper := strings.ToUpper(cn)
-	if strings.HasPrefix(upper, "CN=") {
-		cn = cn[3:]
-		if idx := strings.Index(cn, ","); idx != -1 {
-			cn = cn[:idx]
+		if isLikelySAMAccountName(member) {
+			return strings.ToLower(member)
 		}
-		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(cn)), "UNIX USERNAME:") {
-			parts := strings.SplitN(cn, ":", 2)
-			if len(parts) == 2 {
-				if sam := strings.TrimSpace(parts[1]); sam != "" {
-					return strings.ToLower(sam)
-				}
-			}
-		}
+		return ""
 	}
 
 	if sam := h.lookupSAMAccountNameByDN(member); sam != "" {
-		return strings.ToLower(sam)
-	}
-
-	// Fallback when samAccountName lookup is unavailable: trim DN to CN-ish token.
-	fallback := member
-	upperFallback := strings.ToUpper(fallback)
-	if strings.HasPrefix(upperFallback, "CN=") {
-		fallback = fallback[3:]
-		if idx := strings.Index(fallback, ","); idx != -1 {
-			fallback = fallback[:idx]
+		sam = strings.TrimSpace(sam)
+		if isLikelySAMAccountName(sam) {
+			return strings.ToLower(sam)
 		}
 	}
-	if idx := strings.Index(fallback, ":"); idx != -1 {
-		fallback = fallback[idx+1:]
-	}
-	fallback = strings.TrimSpace(fallback)
-	if fallback == "" {
-		fallback = member
-	}
 
-	return strings.ToLower(fallback)
+	return ""
+}
+
+func isLikelySAMAccountName(value string) bool {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return false
+	}
+	if strings.ContainsAny(v, " ,=\\") {
+		return false
+	}
+	return true
 }
 
 func looksLikeLDAPDN(value string) bool {
