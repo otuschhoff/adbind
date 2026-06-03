@@ -378,6 +378,17 @@ func wbinfoInvocationHasCompatCmd13PamAuth() bool {
 	return wbinfoInvocationHasAuthenticate() || wbinfoInvocationHasKrb5Auth() || wbinfoInvocationHasPamLogon()
 }
 
+func hasCompatCmd13PamAuthAgent(req *protocol.WinbinddRequest) bool {
+	if req == nil {
+		return false
+	}
+	agent := strings.ToLower(strings.TrimSpace(protocol.ExtractString(req.Agent[:])))
+	if agent == "" {
+		return false
+	}
+	return strings.Contains(agent, "pam_winbind")
+}
+
 func extractCompatCmd13AuthUsername(req *protocol.WinbinddRequest) string {
 	if req == nil {
 		return ""
@@ -448,7 +459,7 @@ func isCompatCmd13PamAuthRequest(req *protocol.WinbinddRequest) bool {
 	if req == nil || req.Cmd != protocol.WINBINDD_LOOKUPNAME {
 		return false
 	}
-	if !wbinfoInvocationHasCompatCmd13PamAuth() {
+	if !wbinfoInvocationHasCompatCmd13PamAuth() && !hasCompatCmd13PamAuthAgent(req) {
 		return false
 	}
 	return extractCompatCmd13AuthUsername(req) != ""
