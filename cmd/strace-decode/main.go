@@ -1985,6 +1985,10 @@ func extractResponseAttributesForCmd(data []byte, cmd uint32, cmdName string) ma
 		for key, value := range decodeWingroupAttributes(payload, extra) {
 			attrs[key] = value
 		}
+	case protocol.WINBINDD_PAM_AUTH:
+		for key, value := range decodePamAuthResponseAttributes(payload, extra) {
+			attrs[key] = value
+		}
 	case compatWinbinddPingDC:
 		for key, value := range decodePingDCAttributes(payload, extra) {
 			attrs[key] = value
@@ -2159,6 +2163,33 @@ func decodeGetDCNameAttributes(payload []byte, extra []byte) map[string]string {
 		attrs["dc_ip"] = formatString(dcIP)
 	}
 
+	return attrs
+}
+
+func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]string {
+	attrs := make(map[string]string)
+	if len(payload) >= 4 {
+		attrs["pam_error"] = fmt.Sprintf("%d", binary.LittleEndian.Uint32(payload[:4]))
+	}
+	statusOffset := 4
+	if len(payload) >= statusOffset+protocol.FSTRING_LEN {
+		if status := protocol.ExtractString(payload[statusOffset : statusOffset+protocol.FSTRING_LEN]); status != "" {
+			attrs["nt_status"] = formatString(status)
+		}
+	}
+	messageOffset := statusOffset + protocol.FSTRING_LEN
+	if len(payload) >= messageOffset+protocol.FSTRING_LEN {
+		if message := protocol.ExtractString(payload[messageOffset : messageOffset+protocol.FSTRING_LEN]); message != "" {
+			attrs["pam_message"] = formatString(message)
+		}
+	}
+	if len(extra) > 0 {
+		entries := parseStringList(extra)
+		attrs["pam_extra_entries"] = fmt.Sprintf("%d", len(entries))
+		if len(entries) > 0 {
+			attrs["pam_extra_sample"] = formatListSample(entries, 5)
+		}
+	}
 	return attrs
 }
 
@@ -3454,6 +3485,24 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 	case protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGRGID:
 		if err := decodeWingroup(payload, extra); err != nil {
 			fmt.Printf("  info: group decode failed: %v\n", err)
+		}
+	case protocol.WINBINDD_PAM_AUTH:
+		attrs := decodePamAuthResponseAttributes(payload, extra)
+		if pamError, ok := attrs["pam_error"]; ok {
+			fmt.Printf("  info: pam_error=%s\n", pamError)
+		}
+		if ntStatus, ok := attrs["nt_status"]; ok {
+			fmt.Printf("  info: nt_status=%s\n", ntStatus)
+		}
+		if pamMessage, ok := attrs["pam_message"]; ok {
+			fmt.Printf("  info: message=%s\n", pamMessage)
+		}
+		if extraEntries, ok := attrs["pam_extra_entries"]; ok {
+			if sample, hasSample := attrs["pam_extra_sample"]; hasSample {
+				fmt.Printf("  info: extra_entries=%s sample=%s\n", extraEntries, sample)
+			} else {
+				fmt.Printf("  info: extra_entries=%s\n", extraEntries)
+			}
 		}
 	case compatWinbinddPingDC:
 		if err := decodePingDC(payload, extra); err != nil {
