@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -13,17 +14,18 @@ import (
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
 type BootstrapOptions struct {
-	DebugLDAP         bool
-	DebugKrb5         bool
-	DebugKrb5Cache    bool
-	DebugGSSAPI       bool
-	DebugGSSAPISPN    bool
-	DebugDNSCache     bool
-	DebugDNSLookups   bool
-	DebugDNSMgr       bool
-	DebugDCRouter     bool
-	PollInterval      time.Duration
-	NoLDAPAutoRefresh bool
+	DebugLDAP            bool
+	DebugKrb5            bool
+	DebugKrb5Cache       bool
+	DebugGSSAPI          bool
+	DebugGSSAPISPN       bool
+	DebugDNSCache        bool
+	DebugDNSLookups      bool
+	DebugDNSMgr          bool
+	DebugDCRouter        bool
+	PollInterval         time.Duration
+	NoLDAPAutoRefresh    bool
+	DNSBootstrapFallback string
 }
 
 // BuildConfigFromApp translates app config + runtime flags to domain config.
@@ -49,6 +51,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		DebugLDAP:                 opts.DebugLDAP,
 		NegativeDNSCacheTTL:       time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		DNSFallbackWait:           time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,
+		DNSBootstrapFallback:      strings.TrimSpace(opts.DNSBootstrapFallback),
 		DebugKrb5:                 opts.DebugKrb5,
 		DebugKrb5Cache:            opts.DebugKrb5Cache,
 		DebugGSSAPI:               opts.DebugGSSAPI,
@@ -76,22 +79,25 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	if opts.DebugDCRouter {
 		dcrouter.SetDCRouterDebug(true)
 	}
+	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
 
 	// RestoreStateFromPersist may trigger site-based SRV refreshes that use the
 	// singleton DNS resolver. Initialize it before restore to avoid startup panics.
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
-		NegativeTTL:   domainCfg.NegativeDNSCacheTTL,
-		FallbackWait:  domainCfg.DNSFallbackWait,
-		DebugCache:    domainCfg.DebugDNSCache,
-		DebugLookups:  domainCfg.DebugDNSLookups,
-		DebugManager:  domainCfg.DebugDNSMgr,
-		PrimaryDomain: domainCfg.DNSDomain,
+		NegativeTTL:          domainCfg.NegativeDNSCacheTTL,
+		FallbackWait:         domainCfg.DNSFallbackWait,
+		DebugCache:           domainCfg.DebugDNSCache,
+		DebugLookups:         domainCfg.DebugDNSLookups,
+		DebugManager:         domainCfg.DebugDNSMgr,
+		PrimaryDomain:        domainCfg.DNSDomain,
+		BootstrapFallbackDNS: domainCfg.DNSBootstrapFallback,
 	})
 
 	if persist.Global() != nil {
 		if err := dcrouter.RestoreStateFromPersist(); err != nil {
 			logging.Warnf("[DOMAIN] Persistent DC state restore skipped: %v", err)
 		}
+		dns.RefreshGlobalResolverDomainServersFromTopology()
 	}
 
 	d, err := New(domainCfg)

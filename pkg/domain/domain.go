@@ -29,15 +29,16 @@ type Config struct {
 
 	DebugLDAP bool
 
-	NegativeDNSCacheTTL time.Duration
-	DNSFallbackWait     time.Duration
-	DebugKrb5           bool
-	DebugKrb5Cache      bool
-	DebugGSSAPI         bool
-	DebugGSSAPISPN      bool
-	DebugDNSCache       bool
-	DebugDNSLookups     bool
-	DebugDNSMgr         bool
+	NegativeDNSCacheTTL  time.Duration
+	DNSFallbackWait      time.Duration
+	DNSBootstrapFallback string
+	DebugKrb5            bool
+	DebugKrb5Cache       bool
+	DebugGSSAPI          bool
+	DebugGSSAPISPN       bool
+	DebugDNSCache        bool
+	DebugDNSLookups      bool
+	DebugDNSMgr          bool
 
 	PollInterval time.Duration
 
@@ -303,12 +304,13 @@ func (d *Domain) EnsureKRB(ctx context.Context) error {
 
 func (d *Domain) startDNSInfrastructure(cfg Config) error {
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
-		NegativeTTL:   cfg.NegativeDNSCacheTTL,
-		FallbackWait:  cfg.DNSFallbackWait,
-		DebugCache:    cfg.DebugDNSCache,
-		DebugLookups:  cfg.DebugDNSLookups,
-		DebugManager:  cfg.DebugDNSMgr,
-		PrimaryDomain: d.dnsDomain,
+		NegativeTTL:          cfg.NegativeDNSCacheTTL,
+		FallbackWait:         cfg.DNSFallbackWait,
+		DebugCache:           cfg.DebugDNSCache,
+		DebugLookups:         cfg.DebugDNSLookups,
+		DebugManager:         cfg.DebugDNSMgr,
+		PrimaryDomain:        d.dnsDomain,
+		BootstrapFallbackDNS: cfg.DNSBootstrapFallback,
 	})
 
 	svc, err := dns.StartLocalResolverService()

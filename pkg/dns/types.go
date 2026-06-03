@@ -144,6 +144,10 @@ type ResolverOptions struct {
 
 	// PrimaryDomain is the domain to use for queries without explicit domain (optional)
 	PrimaryDomain string
+
+	// BootstrapFallbackDNS is an optional DNS server IP used only when
+	// no cached DNS-role DC servers exist and OS resolv.conf has no usable servers.
+	BootstrapFallbackDNS string
 }
 
 // cacheEntry represents a single DNS cache entry.

@@ -276,6 +276,7 @@ func (r *Router) markDCRole(host string, role DCRole) {
 
 	// Fire callbacks for roles that were newly added
 	if roleChanged {
+		PersistStateToPersistStore()
 		// Check which new roles were added
 		if (role&DCRoleLDAP) != 0 && (oldRoles&DCRoleLDAP) == 0 {
 			if primaryOnDcRoleAddLDAP != nil {
@@ -356,6 +357,7 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	oldOrder := r.order
 	r.order = unique
 	r.mu.Unlock()
+	PersistStateToPersistStore()
 
 	if r.debug {
 		logging.Infof("%s UpdateDomainSRV: configured %d DCs: %v", r.logPrefix(), len(unique), unique)
