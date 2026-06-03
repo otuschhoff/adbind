@@ -1858,11 +1858,51 @@ func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
 	if resp.Result != protocol.WINBINDD_OK {
 		t.Fatalf("GETGROUPS caller-tag only result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("GETGROUPS caller-tag only structVersion = %d, want 0", resp.StructVersion)
+	}
 	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 0 {
 		t.Fatalf("GETGROUPS caller-tag only count = %d, want 0", got)
 	}
 	if len(resp.ExtraData) != 0 {
 		t.Fatalf("GETGROUPS caller-tag only extra_data length = %d, want 0", len(resp.ExtraData))
+	}
+}
+
+func TestHandleRequestGetGroupsEmptyResultUsesStructVersionZero(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "root",
+		UID:           0,
+		GID:           0,
+		DN:            "CN=root,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/root",
+		Shell:         "/bin/bash",
+		Gecos:         "root",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGROUPS}
+	protocol.SetString(req.Agent[:], "nss_winbind")
+	protocol.SetString(req.Agent[32:], "root")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGROUPS empty result) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETGROUPS empty result) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETGROUPS empty result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("GETGROUPS empty result structVersion = %d, want 0", resp.StructVersion)
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 0 {
+		t.Fatalf("GETGROUPS empty result count = %d, want 0", got)
+	}
+	if len(resp.ExtraData) != 0 {
+		t.Fatalf("GETGROUPS empty result extra_data length = %d, want 0", len(resp.ExtraData))
 	}
 }
 
