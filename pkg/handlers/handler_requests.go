@@ -277,14 +277,7 @@ func (h *Handler) isCompatCmd13PamAuthReq(req *protocol.WinbinddRequest) bool {
 	if version == 0 {
 		version = int(protocol.DefaultProtocolVersion)
 	}
-	if version != 31 {
-		return false
-	}
-	agent := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
-	if agent != "" && !isKnownWinbindClientTag(agent) {
-		return false
-	}
-	return extractPamAuthUsername(req) != "" && extractPamAuthPassword(req) != ""
+	return version == 31
 }
 
 // handlePingDC returns the currently selected/known DC for the requested domain.
