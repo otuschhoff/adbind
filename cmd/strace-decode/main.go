@@ -356,6 +356,19 @@ func wbinfoInvocationHasAuthenticate() bool {
 	return false
 }
 
+func wbinfoInvocationHasKrb5Auth() bool {
+	for _, arg := range currentWbinfoInvocation {
+		if strings.HasPrefix(arg, "--krb5auth") {
+			return true
+		}
+	}
+	return false
+}
+
+func wbinfoInvocationHasCompatCmd13PamAuth() bool {
+	return wbinfoInvocationHasAuthenticate() || wbinfoInvocationHasKrb5Auth()
+}
+
 func extractCompatCmd13AuthUsername(req *protocol.WinbinddRequest) string {
 	if req == nil {
 		return ""
@@ -426,7 +439,7 @@ func isCompatCmd13PamAuthRequest(req *protocol.WinbinddRequest) bool {
 	if req == nil || req.Cmd != protocol.WINBINDD_LOOKUPNAME {
 		return false
 	}
-	if !wbinfoInvocationHasAuthenticate() {
+	if !wbinfoInvocationHasCompatCmd13PamAuth() {
 		return false
 	}
 	return extractCompatCmd13AuthUsername(req) != ""
@@ -643,7 +656,7 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 }
 
 func commandNameForResponse(cmd uint32, extra []byte) string {
-	if cmd == protocol.WINBINDD_LOOKUPNAME && wbinfoInvocationHasAuthenticate() {
+	if cmd == protocol.WINBINDD_LOOKUPNAME && wbinfoInvocationHasCompatCmd13PamAuth() {
 		return "WINBINDD_PAM_AUTH"
 	}
 	if isGetDCNameCommand(cmd) {
