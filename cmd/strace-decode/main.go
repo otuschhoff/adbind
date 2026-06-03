@@ -140,6 +140,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 		return err
 	}
 	currentWbinfoInvocation = append([]string(nil), args...)
+	setCurrentTraceProtocolVersion(packets)
 
 	if len(args) > 0 {
 		fmt.Printf("wbinfo invocation: %s\n", strings.Join(args, " "))
@@ -319,6 +320,59 @@ const (
 
 var dumpPacketHex bool
 var currentWbinfoInvocation []string
+var currentTraceProtocolVersion uint32
+
+func setCurrentTraceProtocolVersion(packets []stracePacket) {
+	currentTraceProtocolVersion = 0
+	if ver, ok := inferProtocolVersionFromPackets(packets); ok {
+		currentTraceProtocolVersion = ver
+	}
+}
+
+func inferProtocolVersionFromPackets(packets []stracePacket) (uint32, bool) {
+	var lastWriteWasELF bool
+	var lastCmd uint32
+
+	for i := 0; i < len(packets); i++ {
+		pkt := packets[i]
+		data := pkt.data
+
+		declaredLen, ok := packetDeclaredLength(data)
+		consumedUntil := i
+		if ok && int(declaredLen) > len(data) {
+			data, consumedUntil = appendFollowingPackets(packets, i, int(declaredLen))
+		}
+		if consumedUntil > i {
+			i = consumedUntil
+		}
+
+		if pkt.op == "write" {
+			lastWriteWasELF = isELFMagic(data)
+			if lastWriteWasELF {
+				continue
+			}
+			if req, err := protocol.ParseRequest(data); err == nil {
+				lastCmd = req.Cmd
+			}
+			continue
+		}
+
+		if lastWriteWasELF {
+			lastWriteWasELF = false
+			continue
+		}
+		if isEmptyRead(data) || !isInterfaceVersionResponseCommand(lastCmd) || len(data) < 12 {
+			continue
+		}
+
+		ver := binary.LittleEndian.Uint32(data[8:12])
+		if ver >= 31 && ver <= 33 {
+			return ver, true
+		}
+	}
+
+	return 0, false
+}
 
 func wbinfoInvocationHasSIDToUID() bool {
 	for _, arg := range currentWbinfoInvocation {
@@ -458,6 +512,9 @@ func maskAuthPassword(value string) string {
 func isCompatCmd13PamAuthRequest(req *protocol.WinbinddRequest) bool {
 	if req == nil || req.Cmd != protocol.WINBINDD_LOOKUPNAME {
 		return false
+	}
+	if currentTraceProtocolVersion == 31 {
+		return true
 	}
 	if !wbinfoInvocationHasCompatCmd13PamAuth() && !hasCompatCmd13PamAuthAgent(req) {
 		return false
@@ -676,7 +733,7 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 }
 
 func commandNameForResponse(cmd uint32, extra []byte) string {
-	if cmd == protocol.WINBINDD_LOOKUPNAME && wbinfoInvocationHasCompatCmd13PamAuth() {
+	if cmd == protocol.WINBINDD_LOOKUPNAME && (currentTraceProtocolVersion == 31 || wbinfoInvocationHasCompatCmd13PamAuth()) {
 		return "WINBINDD_PAM_AUTH"
 	}
 	if isGetDCNameCommand(cmd) {
@@ -751,7 +808,11 @@ func compareStrace(refPath string, targetPath string, filter map[int]bool, cmdFi
 		fmt.Printf("target invocation: %s\n", strings.Join(targetArgs, " "))
 	}
 
+	currentWbinfoInvocation = append([]string(nil), refArgs...)
+	setCurrentTraceProtocolVersion(refPackets)
 	refComparable := collectComparablePackets(refPackets, filter, cmdFilter, waitForFirstWrite, filterText)
+	currentWbinfoInvocation = append([]string(nil), targetArgs...)
+	setCurrentTraceProtocolVersion(targetPackets)
 	targetComparable := collectComparablePackets(targetPackets, filter, cmdFilter, waitForFirstWrite, filterText)
 
 	fmt.Printf("reference packets: %d\n", len(refComparable))
@@ -785,6 +846,7 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		return err
 	}
 	currentWbinfoInvocation = append([]string(nil), refArgs...)
+	setCurrentTraceProtocolVersion(refPackets)
 
 	if len(refArgs) > 0 {
 		fmt.Printf("reference invocation: %s\n", strings.Join(refArgs, " "))
