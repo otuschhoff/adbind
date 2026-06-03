@@ -282,7 +282,7 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 }
 
 func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
-	minimalReq := &ldap.SearchRequest{
+	req := &ldap.SearchRequest{
 		BaseDN:       d.baseDN,
 		Scope:        ldap.ScopeWholeSubtree,
 		DerefAliases: ldap.NeverDerefAliases,
@@ -290,10 +290,10 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		TimeLimit:    20,
 		TypesOnly:    false,
 		Filter:       "(&(objectClass=user)(objectCategory=person))",
-		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
+		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
-	entries, err := client.SearchWithPaging(minimalReq)
+	entries, err := client.SearchWithPaging(req)
 	if err != nil {
 		return nil, err
 	}
@@ -301,15 +301,8 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		return nil, nil
 	}
 
-	fullAttrs := []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"}
-	type candidate struct {
-		dn  string
-		sam string
-	}
 	totalEntries := len(entries)
-	minimalEligible := 0
-	candidates := make([]candidate, 0, len(entries))
-	seenCandidates := make(map[string]struct{}, len(entries))
+	eligible := 0
 	seenUsers := make(map[string]struct{}, len(entries))
 	users := make([]*ldapattr.UserInfo, 0, len(entries))
 	for _, entry := range entries {
@@ -324,7 +317,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 			}
 			continue
 		}
-		minimalEligible++
+		eligible++
 
 		ldapcache.SaveEntry(d.dnsDomain, entry)
 		d.idx.MaybeIndexRecord(rec)
@@ -337,51 +330,14 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		if dn == "" {
 			continue
 		}
-		key := sam + "\x00" + strings.ToLower(dn)
-		if _, seen := seenCandidates[key]; !seen {
-			candidates = append(candidates, candidate{dn: dn, sam: sam})
-			seenCandidates[key] = struct{}{}
-		}
 		if _, seen := seenUsers[sam]; !seen {
 			users = append(users, &ldapattr.UserInfo{Username: sam, DN: dn})
 			seenUsers[sam] = struct{}{}
 		}
 	}
 
-	hydratedEligible := 0
-	hydratedFailed := 0
-	for _, c := range candidates {
-		hydrateReq := &ldap.SearchRequest{
-			BaseDN:       c.dn,
-			Scope:        ldap.ScopeBaseObject,
-			DerefAliases: ldap.NeverDerefAliases,
-			SizeLimit:    1,
-			TimeLimit:    20,
-			TypesOnly:    false,
-			Filter:       "(objectClass=*)",
-			Attributes:   fullAttrs,
-		}
-
-		hydratedEntries, hydrateErr := client.SearchWithPaging(hydrateReq)
-		if hydrateErr != nil || len(hydratedEntries) == 0 || hydratedEntries[0] == nil {
-			hydratedFailed++
-			continue
-		}
-		hydratedEntry := hydratedEntries[0]
-		hydratedAttrs := entryAttrsToLowerMap(hydratedEntry)
-		hydratedRec := ldapcache.ObjectRecord{DN: hydratedEntry.DN, Attributes: hydratedAttrs}
-		if !isEligibleListUserWithPOSIXRecord(hydratedRec) {
-			hydratedFailed++
-			continue
-		}
-		hydratedEligible++
-
-		ldapcache.SaveEntry(d.dnsDomain, hydratedEntry)
-		d.idx.MaybeIndexRecord(hydratedRec)
-	}
-
-	logging.Debugf("[DOMAIN] LIST_USERS LDAP phase stats total_entries=%d minimal_eligible=%d candidates=%d hydrated_eligible=%d hydrated_failed=%d returned=%d",
-		totalEntries, minimalEligible, len(candidates), hydratedEligible, hydratedFailed, len(users))
+	logging.Debugf("[DOMAIN] LIST_USERS LDAP phase stats total_entries=%d eligible=%d returned=%d",
+		totalEntries, eligible, len(users))
 
 	sort.Slice(users, func(i, j int) bool {
 		return users[i].Username < users[j].Username
