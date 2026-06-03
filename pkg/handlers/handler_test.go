@@ -2217,6 +2217,25 @@ func TestFilterExcludedUsers(t *testing.T) {
 	}
 }
 
+func TestFilterExcludedUsersForList(t *testing.T) {
+	users := []*ldapclient.UserInfo{
+		{Username: "root", UID: 0},
+		{Username: "alice", UID: 0},
+		{Username: "svc", UID: 0},
+	}
+
+	filtered := filterExcludedUsersForList(users)
+	if len(filtered) != 2 {
+		t.Fatalf("filterExcludedUsersForList len = %d, want 2", len(filtered))
+	}
+	if filtered[0].Username != "alice" {
+		t.Fatalf("filterExcludedUsersForList[0] = %q, want %q", filtered[0].Username, "alice")
+	}
+	if filtered[1].Username != "svc" {
+		t.Fatalf("filterExcludedUsersForList[1] = %q, want %q", filtered[1].Username, "svc")
+	}
+}
+
 func TestFilterExcludedGroups(t *testing.T) {
 	groups := []*ldapclient.GroupInfo{
 		{Name: "root", GID: 0},
@@ -2230,6 +2249,25 @@ func TestFilterExcludedGroups(t *testing.T) {
 	}
 	if filtered[0].Name != "devs" {
 		t.Fatalf("filterExcludedGroups[0] = %q, want %q", filtered[0].Name, "devs")
+	}
+}
+
+func TestFilterExcludedGroupsForList(t *testing.T) {
+	groups := []*ldapclient.GroupInfo{
+		{Name: "root", GID: 0},
+		{Name: "devs", GID: 0},
+		{Name: "ops", GID: 0},
+	}
+
+	filtered := filterExcludedGroupsForList(groups)
+	if len(filtered) != 2 {
+		t.Fatalf("filterExcludedGroupsForList len = %d, want 2", len(filtered))
+	}
+	if filtered[0].Name != "devs" {
+		t.Fatalf("filterExcludedGroupsForList[0] = %q, want %q", filtered[0].Name, "devs")
+	}
+	if filtered[1].Name != "ops" {
+		t.Fatalf("filterExcludedGroupsForList[1] = %q, want %q", filtered[1].Name, "ops")
 	}
 }
 

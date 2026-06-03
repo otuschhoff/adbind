@@ -29,6 +29,15 @@ func isEligibleListUserRecord(rec ldapcache.ObjectRecord) bool {
 		return false
 	}
 
+	return true
+}
+
+func isEligibleListUserWithPOSIXRecord(rec ldapcache.ObjectRecord) bool {
+	if !isEligibleListUserRecord(rec) {
+		return false
+	}
+
+	attrs := rec.Attributes
 	uid, ok := parseLDAPInt64(firstNonEmpty(attrs["uidnumber"]))
 	if !ok || uid <= 0 {
 		return false
@@ -62,7 +71,7 @@ func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
 	}
 
 	groupTypeRaw := strings.TrimSpace(firstNonEmpty(attrs["grouptype"]))
-	if !isSecurityEnabledGroupType(groupTypeRaw) {
+	if groupTypeRaw != "" && !isSecurityEnabledGroupType(groupTypeRaw) {
 		return false
 	}
 

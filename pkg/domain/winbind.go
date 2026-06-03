@@ -12,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const listIndexTrustTTL = 24 * time.Hour
@@ -214,6 +215,7 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 	if err != nil {
 		return nil, cacheDur, ldapDur, err
 	}
+	verified := make([]*ldapattr.UserInfo, 0, len(users))
 	for _, user := range users {
 		if user == nil || user.DN == "" {
 			continue
@@ -226,6 +228,41 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
 		d.idx.setListUserSAM(user.Username, user.DN)
 		d.watchDN(user.DN)
+		verified = append(verified, &ldapattr.UserInfo{Username: user.Username})
+	}
+
+	if len(verified) > 0 {
+		sort.Slice(verified, func(i, j int) bool {
+			return verified[i].Username < verified[j].Username
+		})
+		return verified, cacheDur, ldapDur, nil
+	}
+
+	// Fall back to directly returning LDAP-derived user names if the
+	// cache/index revalidation round-trip could not be reconstructed.
+	if len(users) > 0 {
+		fallback := make([]*ldapattr.UserInfo, 0, len(users))
+		seen := make(map[string]struct{}, len(users))
+		for _, user := range users {
+			if user == nil {
+				continue
+			}
+			username := strings.ToLower(strings.TrimSpace(user.Username))
+			if username == "" {
+				continue
+			}
+			if _, ok := seen[username]; ok {
+				continue
+			}
+			fallback = append(fallback, &ldapattr.UserInfo{Username: username})
+			seen[username] = struct{}{}
+		}
+		if len(fallback) > 0 {
+			sort.Slice(fallback, func(i, j int) bool {
+				return fallback[i].Username < fallback[j].Username
+			})
+			return fallback, cacheDur, ldapDur, nil
+		}
 	}
 
 	if sams := d.idx.ListEligibleUserSAMs(); len(sams) > 0 {
@@ -245,7 +282,7 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 }
 
 func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
-	req := &ldap.SearchRequest{
+	minimalReq := &ldap.SearchRequest{
 		BaseDN:       d.baseDN,
 		Scope:        ldap.ScopeWholeSubtree,
 		DerefAliases: ldap.NeverDerefAliases,
@@ -253,10 +290,10 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		TimeLimit:    20,
 		TypesOnly:    false,
 		Filter:       "(&(objectClass=user)(objectCategory=person))",
-		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
+		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
-	entries, err := client.SearchWithPaging(req)
+	entries, err := client.SearchWithPaging(minimalReq)
 	if err != nil {
 		return nil, err
 	}
@@ -264,6 +301,16 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		return nil, nil
 	}
 
+	fullAttrs := []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"}
+	type candidate struct {
+		dn  string
+		sam string
+	}
+	totalEntries := len(entries)
+	minimalEligible := 0
+	candidates := make([]candidate, 0, len(entries))
+	seenCandidates := make(map[string]struct{}, len(entries))
+	seenUsers := make(map[string]struct{}, len(entries))
 	users := make([]*ldapattr.UserInfo, 0, len(entries))
 	for _, entry := range entries {
 		if entry == nil {
@@ -271,22 +318,70 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		}
 		attrs := entryAttrsToLowerMap(entry)
 		rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
-		if !isEligibleListUserRecord(rec) {
+		if !isEligibleListUserWithPOSIXRecord(rec) {
 			if sam := firstNonEmpty(attrs["samaccountname"]); sam != "" {
 				d.idx.clearListUserSAM(sam)
 			}
 			continue
 		}
+		minimalEligible++
 
 		ldapcache.SaveEntry(d.dnsDomain, entry)
 		d.idx.MaybeIndexRecord(rec)
 
-		user := ldapattr.EntryToUserInfo(entry)
-		if user == nil || strings.TrimSpace(user.Username) == "" {
+		sam := strings.ToLower(strings.TrimSpace(firstNonEmpty(attrs["samaccountname"])))
+		if sam == "" {
 			continue
 		}
-		users = append(users, &ldapattr.UserInfo{Username: strings.ToLower(strings.TrimSpace(user.Username))})
+		dn := strings.TrimSpace(entry.DN)
+		if dn == "" {
+			continue
+		}
+		key := sam + "\x00" + strings.ToLower(dn)
+		if _, seen := seenCandidates[key]; !seen {
+			candidates = append(candidates, candidate{dn: dn, sam: sam})
+			seenCandidates[key] = struct{}{}
+		}
+		if _, seen := seenUsers[sam]; !seen {
+			users = append(users, &ldapattr.UserInfo{Username: sam, DN: dn})
+			seenUsers[sam] = struct{}{}
+		}
 	}
+
+	hydratedEligible := 0
+	hydratedFailed := 0
+	for _, c := range candidates {
+		hydrateReq := &ldap.SearchRequest{
+			BaseDN:       c.dn,
+			Scope:        ldap.ScopeBaseObject,
+			DerefAliases: ldap.NeverDerefAliases,
+			SizeLimit:    1,
+			TimeLimit:    20,
+			TypesOnly:    false,
+			Filter:       "(objectClass=*)",
+			Attributes:   fullAttrs,
+		}
+
+		hydratedEntries, hydrateErr := client.SearchWithPaging(hydrateReq)
+		if hydrateErr != nil || len(hydratedEntries) == 0 || hydratedEntries[0] == nil {
+			hydratedFailed++
+			continue
+		}
+		hydratedEntry := hydratedEntries[0]
+		hydratedAttrs := entryAttrsToLowerMap(hydratedEntry)
+		hydratedRec := ldapcache.ObjectRecord{DN: hydratedEntry.DN, Attributes: hydratedAttrs}
+		if !isEligibleListUserWithPOSIXRecord(hydratedRec) {
+			hydratedFailed++
+			continue
+		}
+		hydratedEligible++
+
+		ldapcache.SaveEntry(d.dnsDomain, hydratedEntry)
+		d.idx.MaybeIndexRecord(hydratedRec)
+	}
+
+	logging.Debugf("[DOMAIN] LIST_USERS LDAP phase stats total_entries=%d minimal_eligible=%d candidates=%d hydrated_eligible=%d hydrated_failed=%d returned=%d",
+		totalEntries, minimalEligible, len(candidates), hydratedEligible, hydratedFailed, len(users))
 
 	sort.Slice(users, func(i, j int) bool {
 		return users[i].Username < users[j].Username
@@ -390,6 +485,7 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 	if err != nil {
 		return nil, cacheDur, ldapDur, err
 	}
+	verified := make([]*ldapattr.GroupInfo, 0, len(groups))
 	for _, group := range groups {
 		if group == nil || group.DN == "" {
 			continue
@@ -402,6 +498,41 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
 		d.idx.setListGroupSAM(group.Name, group.DN)
 		d.watchDN(group.DN)
+		verified = append(verified, &ldapattr.GroupInfo{Name: group.Name})
+	}
+
+	if len(verified) > 0 {
+		sort.Slice(verified, func(i, j int) bool {
+			return verified[i].Name < verified[j].Name
+		})
+		return verified, cacheDur, ldapDur, nil
+	}
+
+	// Fall back to directly returning LDAP-derived group names if the
+	// cache/index revalidation round-trip could not be reconstructed.
+	if len(groups) > 0 {
+		fallback := make([]*ldapattr.GroupInfo, 0, len(groups))
+		seen := make(map[string]struct{}, len(groups))
+		for _, group := range groups {
+			if group == nil {
+				continue
+			}
+			name := strings.ToLower(strings.TrimSpace(group.Name))
+			if name == "" {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			fallback = append(fallback, &ldapattr.GroupInfo{Name: name})
+			seen[name] = struct{}{}
+		}
+		if len(fallback) > 0 {
+			sort.Slice(fallback, func(i, j int) bool {
+				return fallback[i].Name < fallback[j].Name
+			})
+			return fallback, cacheDur, ldapDur, nil
+		}
 	}
 
 	if sams := d.idx.ListEligibleGroupSAMs(); len(sams) > 0 {
@@ -495,7 +626,7 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 		SizeLimit:    0,
 		TimeLimit:    20,
 		TypesOnly:    false,
-		Filter:       "(&(objectClass=group)(gidNumber=*)(groupType:1.2.840.113556.1.4.803:=2147483648))",
+		Filter:       "(objectClass=group)",
 		Attributes:   []string{"sAMAccountName", "gidNumber", "groupType", "member", "objectSid", "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
@@ -765,11 +896,20 @@ func isSecurityEnabledGroupType(groupTypeRaw string) bool {
 	if groupTypeRaw == "" {
 		return false
 	}
-	v, err := strconv.ParseInt(groupTypeRaw, 10, 32)
-	if err != nil {
-		return false
+	var groupType uint32
+	if strings.HasPrefix(groupTypeRaw, "-") {
+		v, err := strconv.ParseInt(groupTypeRaw, 10, 32)
+		if err != nil {
+			return false
+		}
+		groupType = uint32(int32(v))
+	} else {
+		v, err := strconv.ParseUint(groupTypeRaw, 10, 32)
+		if err != nil {
+			return false
+		}
+		groupType = uint32(v)
 	}
-	groupType := uint32(int32(v))
 	return (groupType & 0x80000000) != 0
 }
 

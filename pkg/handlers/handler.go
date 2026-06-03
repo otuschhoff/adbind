@@ -125,6 +125,23 @@ func filterExcludedUsers(users []*ldapclient.UserInfo) []*ldapclient.UserInfo {
 	return filtered
 }
 
+func filterExcludedUsersForList(users []*ldapclient.UserInfo) []*ldapclient.UserInfo {
+	if len(users) == 0 {
+		return users
+	}
+	filtered := make([]*ldapclient.UserInfo, 0, len(users))
+	for _, user := range users {
+		if user == nil {
+			continue
+		}
+		if isExcludedUserName(user.Username) {
+			continue
+		}
+		filtered = append(filtered, user)
+	}
+	return filtered
+}
+
 func filterExcludedGroups(groups []*ldapclient.GroupInfo) []*ldapclient.GroupInfo {
 	if len(groups) == 0 {
 		return groups
@@ -132,6 +149,23 @@ func filterExcludedGroups(groups []*ldapclient.GroupInfo) []*ldapclient.GroupInf
 	filtered := make([]*ldapclient.GroupInfo, 0, len(groups))
 	for _, group := range groups {
 		if isExcludedGroupInfo(group) {
+			continue
+		}
+		filtered = append(filtered, group)
+	}
+	return filtered
+}
+
+func filterExcludedGroupsForList(groups []*ldapclient.GroupInfo) []*ldapclient.GroupInfo {
+	if len(groups) == 0 {
+		return groups
+	}
+	filtered := make([]*ldapclient.GroupInfo, 0, len(groups))
+	for _, group := range groups {
+		if group == nil {
+			continue
+		}
+		if isExcludedGroupName(group.Name) {
 			continue
 		}
 		filtered = append(filtered, group)
@@ -613,13 +647,13 @@ func (h *Handler) listUsers() ([]*ldapclient.UserInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return filterExcludedUsers(users), nil
+	return filterExcludedUsersForList(users), nil
 }
 
 func (h *Handler) listUsersTimed() ([]*ldapclient.UserInfo, time.Duration, time.Duration, error) {
 	if h.domainObj != nil {
 		users, dur, err := h.domainObj.ListUsersTimed()
-		return filterExcludedUsers(users), dur.Cache, dur.LDAP, err
+		return filterExcludedUsersForList(users), dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
 	users, err := h.listUsers()
@@ -673,13 +707,13 @@ func (h *Handler) listGroups() ([]*ldapclient.GroupInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	return filterExcludedGroups(groups), nil
+	return filterExcludedGroupsForList(groups), nil
 }
 
 func (h *Handler) listGroupsTimed() ([]*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
 	if h.domainObj != nil {
 		groups, dur, err := h.domainObj.ListGroupsTimed()
-		return filterExcludedGroups(groups), dur.Cache, dur.LDAP, err
+		return filterExcludedGroupsForList(groups), dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
 	groups, err := h.listGroups()

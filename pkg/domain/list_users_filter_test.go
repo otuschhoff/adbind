@@ -26,15 +26,15 @@ func TestIsEligibleListUserRecord(t *testing.T) {
 	uidZero := base
 	uidZero.Attributes = cloneAttrs(base.Attributes)
 	uidZero.Attributes["uidnumber"] = []string{"0"}
-	if isEligibleListUserRecord(uidZero) {
-		t.Fatal("uidNumber=0 considered eligible, want false")
+	if !isEligibleListUserRecord(uidZero) {
+		t.Fatal("uidNumber=0 considered ineligible, want true")
 	}
 
 	gidNegative := base
 	gidNegative.Attributes = cloneAttrs(base.Attributes)
 	gidNegative.Attributes["gidnumber"] = []string{"-1"}
-	if isEligibleListUserRecord(gidNegative) {
-		t.Fatal("gidNumber=-1 considered eligible, want false")
+	if !isEligibleListUserRecord(gidNegative) {
+		t.Fatal("gidNumber=-1 considered ineligible, want true")
 	}
 
 	noShell := base
@@ -42,6 +42,37 @@ func TestIsEligibleListUserRecord(t *testing.T) {
 	noShell.Attributes["loginshell"] = []string{""}
 	if !isEligibleListUserRecord(noShell) {
 		t.Fatal("empty loginShell considered ineligible, want true")
+	}
+}
+
+func TestIsEligibleListUserWithPOSIXRecord(t *testing.T) {
+	base := ldapcache.ObjectRecord{
+		DN: "CN=alice,DC=testdomain,DC=local",
+		Attributes: map[string][]string{
+			"objectclass":    {"top", "person", "user"},
+			"objectcategory": {"CN=Person,CN=Schema,CN=Configuration,DC=testdomain,DC=local"},
+			"samaccountname": {"alice"},
+			"uidnumber":      {"1001"},
+			"gidnumber":      {"0"},
+		},
+	}
+
+	if !isEligibleListUserWithPOSIXRecord(base) {
+		t.Fatal("isEligibleListUserWithPOSIXRecord(base) = false, want true")
+	}
+
+	missingUID := base
+	missingUID.Attributes = cloneAttrs(base.Attributes)
+	delete(missingUID.Attributes, "uidnumber")
+	if isEligibleListUserWithPOSIXRecord(missingUID) {
+		t.Fatal("missing uidNumber considered eligible, want false")
+	}
+
+	missingGID := base
+	missingGID.Attributes = cloneAttrs(base.Attributes)
+	delete(missingGID.Attributes, "gidnumber")
+	if isEligibleListUserWithPOSIXRecord(missingGID) {
+		t.Fatal("missing gidNumber considered eligible, want false")
 	}
 }
 
@@ -79,6 +110,20 @@ func TestIsEligibleListGroupRecord(t *testing.T) {
 	nonSecurity.Attributes["grouptype"] = []string{"2"}
 	if isEligibleListGroupRecord(nonSecurity) {
 		t.Fatal("distribution group considered eligible, want false")
+	}
+
+	unsignedSecurity := base
+	unsignedSecurity.Attributes = cloneAttrs(base.Attributes)
+	unsignedSecurity.Attributes["grouptype"] = []string{"2147483650"}
+	if !isEligibleListGroupRecord(unsignedSecurity) {
+		t.Fatal("unsigned security-enabled groupType considered ineligible, want true")
+	}
+
+	missingGroupType := base
+	missingGroupType.Attributes = cloneAttrs(base.Attributes)
+	delete(missingGroupType.Attributes, "grouptype")
+	if !isEligibleListGroupRecord(missingGroupType) {
+		t.Fatal("missing groupType considered ineligible, want true")
 	}
 }
 
