@@ -135,7 +135,12 @@ func main() {
 					if err := ldapcache.FlushAll(); err != nil {
 						logger.Warnf("Failed to flush LDAP cache at startup: %v", err)
 					} else {
-						logger.Infof("Flushed LDAP cache at startup")
+						logger.Infof("Flushed LDAP object cache at startup")
+					}
+					if err := store.DeletePrefix("domain:idx:"); err != nil {
+						logger.Warnf("Failed to flush domain index cache at startup: %v", err)
+					} else {
+						logger.Infof("Flushed domain index cache at startup")
 					}
 				}
 				if flushDNSCache {
