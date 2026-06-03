@@ -2890,14 +2890,14 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive
 		domain, name := extractLookupNameComponents(req)
 		if isCompatCmd13PamAuthRequest(req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
 			if user := extractCompatCmd13AuthUsername(req); user != "" {
-				printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] username", "string", len(user)+1, formatString(user))
+				printSubField(24+protocol.FSTRING_LEN+40, "Username", "string", len(user)+1, formatString(user))
 			}
 			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
 				value := pass
 				if !showSensitiveOutput {
 					value = maskAuthPassword(pass)
 				}
-				printSubField(24+protocol.FSTRING_LEN*3+8, "Data[:] password", "string", len(value)+1, formatString(value))
+				printSubField(24+protocol.FSTRING_LEN*3+8, "Password", "string", len(value)+1, formatString(value))
 			}
 		} else {
 			baseOffset := 24 + protocol.FSTRING_LEN + 40
