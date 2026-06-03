@@ -787,7 +787,7 @@ func TestHandleRequestCmd13Proto32AuthShapeStaysLookupName(t *testing.T) {
 	}
 }
 
-func TestHandleRequestCmd13Proto31LookupNameShapeStaysLookupName(t *testing.T) {
+func TestHandleRequestCmd13Proto31LookupNameShapeRoutesToPamAuth(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "alice",
 		SID:           "S-1-5-21-749-139-949-1001",
@@ -804,6 +804,7 @@ func TestHandleRequestCmd13Proto31LookupNameShapeStaysLookupName(t *testing.T) {
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
 	protocol.SetString(req.Agent[:], "wbinfo")
 	protocol.SetString(req.Agent[40:], "alice")
+	protocol.SetString(req.Data[:], "secret")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -812,11 +813,14 @@ func TestHandleRequestCmd13Proto31LookupNameShapeStaysLookupName(t *testing.T) {
 	if resp == nil {
 		t.Fatal("HandleRequest(cmd13 proto31 lookup-shape) returned nil response")
 	}
-	if got := protocol.ExtractString(resp.Data[0:256]); got != user.SID {
-		t.Fatalf("cmd13 proto31 lookup-shape SID = %q, want %q", got, user.SID)
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd13 proto31 lookup-shape result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
-	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got == "NT_STATUS_OK" {
-		t.Fatalf("cmd13 proto31 lookup-shape unexpectedly routed to PAM_AUTH")
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got != "NT_STATUS_OK" {
+		t.Fatalf("cmd13 proto31 lookup-shape nt_status = %q, want %q", got, "NT_STATUS_OK")
+	}
+	if got := protocol.ExtractString(resp.Data[0:256]); got == user.SID {
+		t.Fatalf("cmd13 proto31 lookup-shape was handled as LOOKUPNAME, got SID %q", got)
 	}
 }
 
