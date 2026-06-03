@@ -2222,3 +2222,22 @@ func TestNormalizeListEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestCanonicalizePamAuthEntry(t *testing.T) {
+	entry := "S-1-5-21-749-139-949-35830:0x20000007"
+	got := canonicalizePamAuthEntry(entry)
+	want := "0x00008BF6:0x20000007"
+	if got != want {
+		t.Fatalf("canonicalizePamAuthEntry() = %q, want %q", got, want)
+	}
+}
+
+func TestNormalizePamAuthEntriesForDiff_SIDAndRIDEquivalent(t *testing.T) {
+	ref := []string{"S-1-5-21-749-139-949-35830:0x20000007"}
+	live := []string{"0x00008BF6:0x20000007"}
+
+	onlyRef, onlyLive := diffListEntries(normalizePamAuthEntriesForDiff(ref), normalizePamAuthEntriesForDiff(live))
+	if len(onlyRef) != 0 || len(onlyLive) != 0 {
+		t.Fatalf("expected equivalent normalized lists, got onlyRef=%v onlyLive=%v", onlyRef, onlyLive)
+	}
+}
