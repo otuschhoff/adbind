@@ -874,6 +874,9 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			if err := decodeResponse(liveResponse, refPkt.cmd, refResp.cmdName); err != nil {
 				fmt.Printf("    error decoding: %v\n", err)
 			}
+			if resolveEffectiveResponseCmd(refPkt.cmd, refResp.cmdName) == protocol.WINBINDD_PAM_AUTH {
+				printPamAuthExtraEntryDiff(refResp.data, liveResponse)
+			}
 
 			// Show byte-by-byte comparison for first difference
 			// First check if the difference is only in the Length field (first 4 bytes)
@@ -4359,6 +4362,86 @@ func formatListSample(items []string, limit int) string {
 		quoted = append(quoted, strconv.QuoteToASCII(item))
 	}
 	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+func printPamAuthExtraEntryDiff(refResp []byte, liveResp []byte) {
+	_, refExtra := splitResponsePayload(refResp)
+	_, liveExtra := splitResponsePayload(liveResp)
+
+	refEntries := normalizeListEntries(parseStringList(refExtra))
+	liveEntries := normalizeListEntries(parseStringList(liveExtra))
+	onlyRef, onlyLive := diffListEntries(refEntries, liveEntries)
+
+	if len(onlyRef) == 0 && len(onlyLive) == 0 {
+		fmt.Printf("\n  cmd13 extra_entries diff:\n")
+		fmt.Printf("  only_in_ref: 0\n")
+		fmt.Printf("  only_in_live: 0\n")
+		return
+	}
+
+	fmt.Printf("\n  cmd13 extra_entries diff:\n")
+	if len(onlyRef) > 0 {
+		fmt.Printf("  only_in_ref: %d sample=%s\n", len(onlyRef), formatListSample(onlyRef, 10))
+	} else {
+		fmt.Printf("  only_in_ref: 0\n")
+	}
+	if len(onlyLive) > 0 {
+		fmt.Printf("  only_in_live: %d sample=%s\n", len(onlyLive), formatListSample(onlyLive, 10))
+	} else {
+		fmt.Printf("  only_in_live: 0\n")
+	}
+}
+
+func normalizeListEntries(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+func diffListEntries(refEntries []string, liveEntries []string) ([]string, []string) {
+	refCount := make(map[string]int, len(refEntries))
+	liveCount := make(map[string]int, len(liveEntries))
+
+	for _, entry := range refEntries {
+		refCount[entry]++
+	}
+	for _, entry := range liveEntries {
+		liveCount[entry]++
+	}
+
+	onlyRef := make([]string, 0)
+	onlyLive := make([]string, 0)
+
+	for entry, count := range refCount {
+		delta := count - liveCount[entry]
+		if delta > 0 {
+			if delta == 1 {
+				onlyRef = append(onlyRef, entry)
+			} else {
+				onlyRef = append(onlyRef, fmt.Sprintf("%s (x%d)", entry, delta))
+			}
+		}
+	}
+	for entry, count := range liveCount {
+		delta := count - refCount[entry]
+		if delta > 0 {
+			if delta == 1 {
+				onlyLive = append(onlyLive, entry)
+			} else {
+				onlyLive = append(onlyLive, fmt.Sprintf("%s (x%d)", entry, delta))
+			}
+		}
+	}
+
+	sort.Strings(onlyRef)
+	sort.Strings(onlyLive)
+	return onlyRef, onlyLive
 }
 
 func formatDataValue(data []byte) string {
