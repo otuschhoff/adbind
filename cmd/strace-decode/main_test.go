@@ -276,6 +276,43 @@ func TestParseExecveArgs(t *testing.T) {
 	if _, ok := parseExecveArgs(other); ok {
 		t.Fatalf("expected non-wbinfo execve to be ignored")
 	}
+
+	pidPrefixed := "[pid 34567] execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"--pam-logon\", \"alice%secret\"], 0x7ffd) = 0"
+	args, ok = parseExecveArgs(pidPrefixed)
+	if !ok {
+		t.Fatalf("expected pid-prefixed execve args to parse")
+	}
+	if len(args) != 3 {
+		t.Fatalf("expected 3 args from pid-prefixed execve, got %d", len(args))
+	}
+	if args[0] != "wbinfo" || args[1] != "--pam-logon" || args[2] != "alice%secret" {
+		t.Fatalf("unexpected pid-prefixed args: %v", args)
+	}
+}
+
+func TestParseStraceCapturesWbinfoArgsFromSudoStyleTrace(t *testing.T) {
+	dir := t.TempDir()
+	stracePath := filepath.Join(dir, "wb-sudo-ok.strace")
+	content := strings.Join([]string{
+		"[pid 1000] execve(\"/usr/bin/sudo\", [\"sudo\", \"wbinfo\", \"--ping\"], 0x7fff) = 0",
+		"[pid 1001] execve(\"/usr/bin/wbinfo\", [\"wbinfo\", \"--ping\"], 0x7fff) = 0",
+		"[pid 1001] write(3, \"\\10\\0\\0\\0\", 4) = 4",
+		"[pid 1001] read(3, \"\\10\\0\\0\\0\", 4) = 4",
+	}, "\n") + "\n"
+	if err := os.WriteFile(stracePath, []byte(content), 0644); err != nil {
+		t.Fatalf("WriteFile() failed: %v", err)
+	}
+
+	args, packets, err := parseStrace(stracePath)
+	if err != nil {
+		t.Fatalf("parseStrace() failed: %v", err)
+	}
+	if len(args) != 2 || args[0] != "wbinfo" || args[1] != "--ping" {
+		t.Fatalf("unexpected wbinfo args from sudo-style trace: %v", args)
+	}
+	if len(packets) != 2 {
+		t.Fatalf("expected 2 packets, got %d", len(packets))
+	}
 }
 
 func TestParsePacketLine(t *testing.T) {
