@@ -1136,7 +1136,7 @@ func (h *Handler) buildPamAuthExtraEntries(username string) ([]string, error) {
 		}
 	}
 
-	return formatPamAuthTokenEntries(sids, aliasSet), nil
+	return formatPamAuthTokenEntries(userSID, sids, aliasSet), nil
 }
 
 func formatPamAuthExtraData(entries []string) []byte {
@@ -1146,10 +1146,11 @@ func formatPamAuthExtraData(entries []string) []byte {
 	return []byte(strings.Join(entries, "\n") + "\n\x00")
 }
 
-func formatPamAuthTokenEntries(sids []string, aliasSet map[string]struct{}) []string {
+func formatPamAuthTokenEntries(userSID string, sids []string, aliasSet map[string]struct{}) []string {
 	if len(sids) == 0 {
 		return nil
 	}
+	userRID, hasUserRID := sidRID(userSID)
 	if aliasSet == nil {
 		aliasSet = make(map[string]struct{})
 	}
@@ -1166,6 +1167,16 @@ func formatPamAuthTokenEntries(sids []string, aliasSet map[string]struct{}) []st
 			attr = 0x00000007
 			if _, isAlias := aliasSet[principal]; isAlias {
 				attr = 0x20000007
+			}
+		}
+
+		rid, hasRID := sidRID(principal)
+		if hasRID {
+			if hasUserRID && rid == userRID {
+				continue
+			}
+			if rid == 545 && (attr&0x20000000) != 0 {
+				continue
 			}
 		}
 
