@@ -522,16 +522,55 @@ func (c *ADClient) AuthenticateUser(username, password string) error {
 	if err != nil {
 		return err
 	}
+	if userInfo == nil || strings.TrimSpace(userInfo.DN) == "" {
+		return fmt.Errorf("authentication failed: user %s has no bind DN", username)
+	}
+	if strings.TrimSpace(password) == "" {
+		return fmt.Errorf("authentication failed: empty password")
+	}
+
+	conn, err := c.openAuthBindConn()
+	if err != nil {
+		return fmt.Errorf("authentication failed: %v", err)
+	}
+	defer conn.Close()
 
 	// Try to bind with user credentials
-	err = c.conn.Bind(userInfo.DN, password)
+	err = conn.Bind(userInfo.DN, password)
 	if err != nil {
 		return fmt.Errorf("authentication failed: %v", err)
 	}
 
-	// Rebind with service account
-	// Note: In production, you'd want a connection pool
 	return nil
+}
+
+func (c *ADClient) openAuthBindConn() (*ldap.Conn, error) {
+	if c == nil || strings.TrimSpace(c.serverHost) == "" {
+		return nil, fmt.Errorf("missing LDAP server host")
+	}
+
+	server := fmt.Sprintf("ldap://%s:389", strings.TrimSpace(c.serverHost))
+	var (
+		conn *ldap.Conn
+		err  error
+	)
+	if c.debugLDAP {
+		conn, err = dialLDAPWithCapture(server, false)
+	} else {
+		conn, err = ldap.DialURL(server)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to LDAP for auth bind: %v", err)
+	}
+
+	if c.useTLS {
+		if err := conn.StartTLS(&tls.Config{}); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("failed to establish STARTTLS for auth bind: %v", err)
+		}
+	}
+
+	return conn, nil
 }
 
 // ListUsers retrieves all user accounts from Active Directory.
