@@ -1627,7 +1627,7 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	// may carry the caller implementation tag (for example "nss_winbind").
 	username, callerTag := extractGetGroupsUsername(req)
 	if username == "" {
-		resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}
+		resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 0}
 		binary.LittleEndian.PutUint32(resp.Data[0:4], 0)
 		if callerTag != "" {
 			logging.Infof("GETGROUPS request contains caller tag %q without username; returning empty group list", callerTag)
@@ -1666,9 +1666,14 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 		extraData[offset+3] = byte(gid >> 24)
 	}
 
+	structVersion := uint32(2)
+	if len(gids) == 0 {
+		structVersion = 0
+	}
+
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
-		StructVersion: 2,
+		StructVersion: structVersion,
 		ExtraData:     extraData,
 		ExtraLen:      uint32(len(extraData)),
 	}
