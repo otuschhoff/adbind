@@ -32,7 +32,7 @@ func (u *userSearcher) GetUserByName(username string) (*UserInfo, error) {
 		u.conn.GetBaseDN(),
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username)),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
 			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
 		nil,
 	)
@@ -59,7 +59,7 @@ func (u *userSearcher) GetUserByUID(uid uint32) (*UserInfo, error) {
 		u.conn.GetBaseDN(),
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(uidNumber=%d))", uid),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
 			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
 		nil,
 	)
@@ -86,7 +86,7 @@ func (u *userSearcher) GetUserBySID(sid string) (*UserInfo, error) {
 		u.conn.GetBaseDN(),
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid)),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
 			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
 		nil,
 	)
@@ -113,7 +113,7 @@ func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
 		u.conn.GetBaseDN(),
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		"(&(objectClass=user)(objectCategory=person))",
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
 			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
 		nil,
 	)

@@ -20,10 +20,12 @@ type EntryConverter interface {
 }
 
 // DefaultEntryConverter uses ldapattr package for conversions.
-type DefaultEntryConverter struct{}
+type DefaultEntryConverter struct {
+	homeDirBasePath string
+}
 
 func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) *ldapattr.UserInfo {
-	return ldapattr.EntryToUserInfo(entry)
+	return ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
 }
 
 // Lookup provides SID/name resolution operations.
@@ -34,11 +36,11 @@ type Lookup struct {
 }
 
 // NewLookup creates a Lookup handler with the given LDAP searcher.
-func NewLookup(searcher Searcher, baseDN string) *Lookup {
+func NewLookup(searcher Searcher, baseDN string, homeDirBasePath string) *Lookup {
 	return &Lookup{
 		searcher:  searcher,
 		baseDN:    baseDN,
-		converter: &DefaultEntryConverter{},
+		converter: &DefaultEntryConverter{homeDirBasePath: homeDirBasePath},
 	}
 }
 
@@ -53,7 +55,7 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 		0,
 		false,
 		filter,
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory", "loginShell", "objectSid", "cn", "displayName"},
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "cn", "displayName"},
 		nil,
 	)
 

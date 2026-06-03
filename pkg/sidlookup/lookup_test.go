@@ -75,7 +75,7 @@ func TestGetUserGroupsFiltersDistributionAndDeduplicates(t *testing.T) {
 		},
 	}
 
-	lookup := NewLookup(searcher, baseDN)
+	lookup := NewLookup(searcher, baseDN, "")
 	gids, err := lookup.GetUserGroups(username)
 	if err != nil {
 		t.Fatalf("GetUserGroups returned error: %v", err)
@@ -120,7 +120,7 @@ func TestGetUserSIDsBySIDUsesBaseDNTokenGroupsLookup(t *testing.T) {
 		},
 	}
 
-	lookup := NewLookup(searcher, baseDN)
+	lookup := NewLookup(searcher, baseDN, "")
 	sids, err := lookup.GetUserSIDsBySID(targetSID)
 	if err != nil {
 		t.Fatalf("GetUserSIDsBySID returned error: %v", err)
@@ -193,7 +193,7 @@ func TestGetUserAliasSIDsBySIDFiltersDomainLocalSecurityGroups(t *testing.T) {
 		},
 	}
 
-	lookup := NewLookup(searcher, baseDN)
+	lookup := NewLookup(searcher, baseDN, "")
 	aliases, err := lookup.GetUserAliasSIDsBySID(targetSID)
 	if err != nil {
 		t.Fatalf("GetUserAliasSIDsBySID returned error: %v", err)

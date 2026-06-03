@@ -33,6 +33,7 @@ type LDAPConfig struct {
 	BindDN       string `yaml:"bind_dn"`
 	BindPassword string `yaml:"bind_password"`
 	BaseDN       string `yaml:"base_dn"` // Optional: auto-generated from dns_domain if not set
+	HomeDirBase  string `yaml:"home_dir_base_path"` // Optional: fallback base path for derived home directories (default /home)
 	UseTLS       bool   `yaml:"use_tls"`
 	PageSize     int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
 }
@@ -127,6 +128,9 @@ func LoadConfig(path string) (*Config, error) {
 	if config.LDAP.PageSize == 0 {
 		config.LDAP.PageSize = 1000
 	}
+
+	// Default and normalize fallback home directory base path
+	config.LDAP.HomeDirBase = normalizeHomeDirBasePath(config.LDAP.HomeDirBase)
 
 	// Default Kerberos settings when Kerberos is requested, or when no LDAP bind
 	// credentials are provided (Kerberos becomes the implicit auth path).
@@ -306,4 +310,19 @@ func defaultMachinePrincipal(dnsDomain string, domainName string) string {
 	}
 
 	return short + "$@" + realm
+}
+
+func normalizeHomeDirBasePath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return "/home"
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	path = strings.TrimRight(path, "/")
+	if path == "" {
+		return "/"
+	}
+	return path
 }
