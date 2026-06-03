@@ -995,6 +995,30 @@ func TestExtractResponseAttributesPingSID2XIDGroupExtra(t *testing.T) {
 	}
 }
 
+func TestExtractResponseAttributesPamAuth(t *testing.T) {
+	resp := make([]byte, 4096)
+	binary.LittleEndian.PutUint32(resp[0:4], uint32(len(resp)))
+	binary.LittleEndian.PutUint32(resp[4:8], 2)
+	binary.LittleEndian.PutUint32(resp[8:12], 0)
+	copy(resp[12:12+protocol.FSTRING_LEN], []byte("NT_STATUS_OK\x00"))
+	copy(resp[12+protocol.FSTRING_LEN:12+protocol.FSTRING_LEN*2], []byte("The operation completed successfully.\x00"))
+	copy(resp[4008:], []byte("0x00001AB1:0x00000007\n0x000067BC:0x00000007\n\x00"))
+
+	attrs := extractResponseAttributes(resp, protocol.WINBINDD_PAM_AUTH)
+	if got := attrs["pam_error"]; got != "0" {
+		t.Fatalf("pam_error = %q, want %q", got, "0")
+	}
+	if got := attrs["nt_status"]; got != strconv.Quote("NT_STATUS_OK") {
+		t.Fatalf("nt_status = %q, want %q", got, strconv.Quote("NT_STATUS_OK"))
+	}
+	if got := attrs["pam_message"]; got != strconv.Quote("The operation completed successfully.") {
+		t.Fatalf("pam_message = %q, want %q", got, strconv.Quote("The operation completed successfully."))
+	}
+	if got := attrs["pam_extra_entries"]; got != "2" {
+		t.Fatalf("pam_extra_entries = %q, want %q", got, "2")
+	}
+}
+
 func TestAllowInterfaceVersionOnlyVariation_AllowsVersionDiff(t *testing.T) {
 	ref := make([]byte, 4008)
 	binary.LittleEndian.PutUint32(ref[0:4], uint32(len(ref)))
