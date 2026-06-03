@@ -1728,6 +1728,116 @@ func TestHandleRequestGetPwNamEmptyInputUsesNotFoundShape(t *testing.T) {
 	}
 }
 
+func TestHandleRequestGetPwNamRootExcluded(t *testing.T) {
+	rootUser := &ldap.UserInfo{
+		Username:      "root",
+		UID:           0,
+		GID:           0,
+		DN:            "CN=root,DC=example,DC=com",
+		HomeDirectory: "/root",
+		Shell:         "/bin/bash",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(rootUser, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
+	copy(req.User[40:], []byte("root\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWNAM root) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETPWNAM root) returned nil response")
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("GETPWNAM root structVersion = %d, want 0", resp.StructVersion)
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("GETPWNAM root result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
+func TestHandleRequestGetPwUidZeroExcluded(t *testing.T) {
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
+	binary.LittleEndian.PutUint32(req.User[40:44], 0)
+	req.UID = 0
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWUID uid=0) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETPWUID uid=0) returned nil response")
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("GETPWUID uid=0 structVersion = %d, want 0", resp.StructVersion)
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("GETPWUID uid=0 result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
+func TestHandleRequestGetGrNamRootExcluded(t *testing.T) {
+	rootGroup := &ldap.GroupInfo{
+		Name:    "root",
+		GID:     0,
+		DN:      "CN=root,DC=example,DC=com",
+		Members: []string{"root"},
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, rootGroup))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
+	copy(req.User[40:], []byte("root\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGRNAM root) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETGRNAM root) returned nil response")
+	}
+	if resp.StructVersion != 0 {
+		t.Fatalf("GETGRNAM root structVersion = %d, want 0", resp.StructVersion)
+	}
+	if resp.Result != protocol.WINBINDD_ERROR {
+		t.Fatalf("GETGRNAM root result = %d, want %d", resp.Result, protocol.WINBINDD_ERROR)
+	}
+}
+
+func TestFilterExcludedUsers(t *testing.T) {
+	users := []*ldapclient.UserInfo{
+		{Username: "root", UID: 0},
+		{Username: "alice", UID: 1001},
+		{Username: "svc", UID: 0},
+	}
+
+	filtered := filterExcludedUsers(users)
+	if len(filtered) != 1 {
+		t.Fatalf("filterExcludedUsers len = %d, want 1", len(filtered))
+	}
+	if filtered[0].Username != "alice" {
+		t.Fatalf("filterExcludedUsers[0] = %q, want %q", filtered[0].Username, "alice")
+	}
+}
+
+func TestFilterExcludedGroups(t *testing.T) {
+	groups := []*ldapclient.GroupInfo{
+		{Name: "root", GID: 0},
+		{Name: "devs", GID: 2001},
+		{Name: "ops", GID: 0},
+	}
+
+	filtered := filterExcludedGroups(groups)
+	if len(filtered) != 1 {
+		t.Fatalf("filterExcludedGroups len = %d, want 1", len(filtered))
+	}
+	if filtered[0].Name != "devs" {
+		t.Fatalf("filterExcludedGroups[0] = %q, want %q", filtered[0].Name, "devs")
+	}
+}
+
 func TestHandleRequestGetGrEnt(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()

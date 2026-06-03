@@ -74,6 +74,78 @@ func (h *Handler) memberNormalizationSuffix(d time.Duration) string {
 	return fmt.Sprintf(" [members=%dms]", d.Milliseconds())
 }
 
+func isExcludedUserName(username string) bool {
+	return strings.EqualFold(strings.TrimSpace(username), "root")
+}
+
+func isExcludedGroupName(groupname string) bool {
+	return strings.EqualFold(strings.TrimSpace(groupname), "root")
+}
+
+func isExcludedUserInfo(user *ldapclient.UserInfo) bool {
+	if user == nil {
+		return false
+	}
+	return user.UID == 0 || isExcludedUserName(user.Username)
+}
+
+func isExcludedGroupInfo(group *ldapclient.GroupInfo) bool {
+	if group == nil {
+		return false
+	}
+	return group.GID == 0 || isExcludedGroupName(group.Name)
+}
+
+func excludedUserNotFoundError() error {
+	return fmt.Errorf("user not found: excluded root/uid0 entry")
+}
+
+func excludedGroupNotFoundError() error {
+	return fmt.Errorf("group not found: excluded root/gid0 entry")
+}
+
+func filterExcludedUsers(users []*ldapclient.UserInfo) []*ldapclient.UserInfo {
+	if len(users) == 0 {
+		return users
+	}
+	filtered := make([]*ldapclient.UserInfo, 0, len(users))
+	for _, user := range users {
+		if isExcludedUserInfo(user) {
+			continue
+		}
+		filtered = append(filtered, user)
+	}
+	return filtered
+}
+
+func filterExcludedGroups(groups []*ldapclient.GroupInfo) []*ldapclient.GroupInfo {
+	if len(groups) == 0 {
+		return groups
+	}
+	filtered := make([]*ldapclient.GroupInfo, 0, len(groups))
+	for _, group := range groups {
+		if isExcludedGroupInfo(group) {
+			continue
+		}
+		filtered = append(filtered, group)
+	}
+	return filtered
+}
+
+func filterExcludedGIDs(gids []uint32) []uint32 {
+	if len(gids) == 0 {
+		return gids
+	}
+	filtered := make([]uint32, 0, len(gids))
+	for _, gid := range gids {
+		if gid == 0 {
+			continue
+		}
+		filtered = append(filtered, gid)
+	}
+	return filtered
+}
+
 func (h *Handler) normalizeGroupMembers(members []string) []string {
 	if len(members) == 0 {
 		return nil
@@ -378,16 +450,32 @@ func (h *Handler) getDomainSID() (string, error) {
 }
 
 func (h *Handler) getUserByName(username string) (*ldapclient.UserInfo, error) {
+	if isExcludedUserName(username) {
+		return nil, excludedUserNotFoundError()
+	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 	}
-	return b.GetUserByName(username)
+	user, err := b.GetUserByName(username)
+	if err != nil {
+		return nil, err
+	}
+	if isExcludedUserInfo(user) {
+		return nil, excludedUserNotFoundError()
+	}
+	return user, nil
 }
 
 func (h *Handler) getUserByNameTimed(username string) (*ldapclient.UserInfo, time.Duration, time.Duration, error) {
+	if isExcludedUserName(username) {
+		return nil, 0, 0, excludedUserNotFoundError()
+	}
 	if h.domainObj != nil {
 		user, dur, err := h.domainObj.GetUserTimed(username)
+		if err == nil && isExcludedUserInfo(user) {
+			return nil, dur.Cache, dur.LDAP, excludedUserNotFoundError()
+		}
 		return user, dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
@@ -396,16 +484,32 @@ func (h *Handler) getUserByNameTimed(username string) (*ldapclient.UserInfo, tim
 }
 
 func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
+	if uid == 0 {
+		return nil, excludedUserNotFoundError()
+	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 	}
-	return b.GetUserByUID(uid)
+	user, err := b.GetUserByUID(uid)
+	if err != nil {
+		return nil, err
+	}
+	if isExcludedUserInfo(user) {
+		return nil, excludedUserNotFoundError()
+	}
+	return user, nil
 }
 
 func (h *Handler) getUserByUIDTimed(uid uint32) (*ldapclient.UserInfo, time.Duration, time.Duration, error) {
+	if uid == 0 {
+		return nil, 0, 0, excludedUserNotFoundError()
+	}
 	if h.domainObj != nil {
 		user, dur, err := h.domainObj.GetUserByUIDTimed(uid)
+		if err == nil && isExcludedUserInfo(user) {
+			return nil, dur.Cache, dur.LDAP, excludedUserNotFoundError()
+		}
 		return user, dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
@@ -414,16 +518,32 @@ func (h *Handler) getUserByUIDTimed(uid uint32) (*ldapclient.UserInfo, time.Dura
 }
 
 func (h *Handler) getGroupByName(groupname string) (*ldapclient.GroupInfo, error) {
+	if isExcludedGroupName(groupname) {
+		return nil, excludedGroupNotFoundError()
+	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 	}
-	return b.GetGroupByName(groupname)
+	group, err := b.GetGroupByName(groupname)
+	if err != nil {
+		return nil, err
+	}
+	if isExcludedGroupInfo(group) {
+		return nil, excludedGroupNotFoundError()
+	}
+	return group, nil
 }
 
 func (h *Handler) getGroupByNameTimed(groupname string) (*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
+	if isExcludedGroupName(groupname) {
+		return nil, 0, 0, excludedGroupNotFoundError()
+	}
 	if h.domainObj != nil {
 		grp, dur, err := h.domainObj.GetGroupTimed(groupname)
+		if err == nil && isExcludedGroupInfo(grp) {
+			return nil, dur.Cache, dur.LDAP, excludedGroupNotFoundError()
+		}
 		return grp, dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
@@ -432,16 +552,32 @@ func (h *Handler) getGroupByNameTimed(groupname string) (*ldapclient.GroupInfo, 
 }
 
 func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
+	if gid == 0 {
+		return nil, excludedGroupNotFoundError()
+	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
 	}
-	return b.GetGroupByGID(gid)
+	group, err := b.GetGroupByGID(gid)
+	if err != nil {
+		return nil, err
+	}
+	if isExcludedGroupInfo(group) {
+		return nil, excludedGroupNotFoundError()
+	}
+	return group, nil
 }
 
 func (h *Handler) getGroupByGIDTimed(gid uint32) (*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
+	if gid == 0 {
+		return nil, 0, 0, excludedGroupNotFoundError()
+	}
 	if h.domainObj != nil {
 		grp, dur, err := h.domainObj.GetGroupByGIDTimed(gid)
+		if err == nil && isExcludedGroupInfo(grp) {
+			return nil, dur.Cache, dur.LDAP, excludedGroupNotFoundError()
+		}
 		return grp, dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
@@ -466,13 +602,17 @@ func (h *Handler) listUsers() ([]*ldapclient.UserInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.ListUsers()
+	users, err := b.ListUsers()
+	if err != nil {
+		return nil, err
+	}
+	return filterExcludedUsers(users), nil
 }
 
 func (h *Handler) listUsersTimed() ([]*ldapclient.UserInfo, time.Duration, time.Duration, error) {
 	if h.domainObj != nil {
 		users, dur, err := h.domainObj.ListUsersTimed()
-		return users, dur.Cache, dur.LDAP, err
+		return filterExcludedUsers(users), dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
 	users, err := h.listUsers()
@@ -522,13 +662,17 @@ func (h *Handler) listGroups() ([]*ldapclient.GroupInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.ListGroups()
+	groups, err := b.ListGroups()
+	if err != nil {
+		return nil, err
+	}
+	return filterExcludedGroups(groups), nil
 }
 
 func (h *Handler) listGroupsTimed() ([]*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
 	if h.domainObj != nil {
 		groups, dur, err := h.domainObj.ListGroupsTimed()
-		return groups, dur.Cache, dur.LDAP, err
+		return filterExcludedGroups(groups), dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
 	groups, err := h.listGroups()
@@ -574,17 +718,27 @@ func (h *Handler) listGroupsCacheSet(payload []byte, count uint32) {
 }
 
 func (h *Handler) getUserGroups(username string) ([]uint32, error) {
+	if isExcludedUserName(username) {
+		return []uint32{}, nil
+	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.GetUserGroups(username)
+	gids, err := b.GetUserGroups(username)
+	if err != nil {
+		return nil, err
+	}
+	return filterExcludedGIDs(gids), nil
 }
 
 func (h *Handler) getUserGroupsTimed(username string) ([]uint32, time.Duration, time.Duration, error) {
+	if isExcludedUserName(username) {
+		return []uint32{}, 0, 0, nil
+	}
 	if h.domainObj != nil {
 		gids, dur, err := h.domainObj.GetUserGroupsTimed(username)
-		return gids, dur.Cache, dur.LDAP, err
+		return filterExcludedGIDs(gids), dur.Cache, dur.LDAP, err
 	}
 	start := time.Now()
 	gids, err := h.getUserGroups(username)
@@ -596,7 +750,14 @@ func (h *Handler) getUserBySID(sid string) (*ldapclient.UserInfo, error) {
 	if err != nil {
 		return nil, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.GetUserBySID(sid)
+	user, err := b.GetUserBySID(sid)
+	if err != nil {
+		return nil, err
+	}
+	if isExcludedUserInfo(user) {
+		return nil, excludedUserNotFoundError()
+	}
+	return user, nil
 }
 
 func (h *Handler) getUserSIDsBySID(sid string) ([]string, error) {
@@ -644,7 +805,14 @@ func (h *Handler) sidToUID(sid string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.SIDToUID(sid)
+	uid, err := b.SIDToUID(sid)
+	if err != nil {
+		return 0, err
+	}
+	if uid == 0 {
+		return 0, excludedUserNotFoundError()
+	}
+	return uid, nil
 }
 
 func (h *Handler) sidToGID(sid string) (uint32, error) {
@@ -652,10 +820,20 @@ func (h *Handler) sidToGID(sid string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("no domain object or AD client initialized")
 	}
-	return b.SIDToGID(sid)
+	gid, err := b.SIDToGID(sid)
+	if err != nil {
+		return 0, err
+	}
+	if gid == 0 {
+		return 0, excludedGroupNotFoundError()
+	}
+	return gid, nil
 }
 
 func (h *Handler) uidToSID(uid uint32) (string, error) {
+	if uid == 0 {
+		return "", excludedUserNotFoundError()
+	}
 	b, err := h.backend()
 	if err != nil {
 		return "", fmt.Errorf("no domain object or AD client initialized")
@@ -664,6 +842,9 @@ func (h *Handler) uidToSID(uid uint32) (string, error) {
 }
 
 func (h *Handler) gidToSID(gid uint32) (string, error) {
+	if gid == 0 {
+		return "", excludedGroupNotFoundError()
+	}
 	b, err := h.backend()
 	if err != nil {
 		return "", fmt.Errorf("no domain object or AD client initialized")
