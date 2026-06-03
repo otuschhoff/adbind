@@ -717,6 +717,109 @@ func TestHandleRequestLookupNameCompatParsesUser40(t *testing.T) {
 	}
 }
 
+func TestHandleRequestCmd13Proto31AuthShapeRoutesToPamAuth(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "alice",
+		SID:           "S-1-5-21-749-139-949-1001",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=Alice,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/alice",
+		Shell:         "/bin/bash",
+		Gecos:         "Alice",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler.protocolVersion = 31
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+	protocol.SetString(req.Agent[:], "wbinfo")
+	protocol.SetString(req.Agent[40:], "alice")
+	protocol.SetString(req.Data[:], "secret")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd13 proto31 auth-shape) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd13 proto31 auth-shape) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("cmd13 proto31 auth-shape result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got != "NT_STATUS_OK" {
+		t.Fatalf("cmd13 proto31 auth-shape nt_status = %q, want %q", got, "NT_STATUS_OK")
+	}
+	if got := protocol.ExtractString(resp.Data[0:256]); got == user.SID {
+		t.Fatalf("cmd13 proto31 auth-shape was handled as LOOKUPNAME, got SID %q", got)
+	}
+}
+
+func TestHandleRequestCmd13Proto32AuthShapeStaysLookupName(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "alice",
+		SID:           "S-1-5-21-749-139-949-1001",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=Alice,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/alice",
+		Shell:         "/bin/bash",
+		Gecos:         "Alice",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+	protocol.SetString(req.Agent[:], "wbinfo")
+	protocol.SetString(req.Agent[40:], "alice")
+	protocol.SetString(req.Data[:], "secret")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd13 proto32 auth-shape) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd13 proto32 auth-shape) returned nil response")
+	}
+	if got := protocol.ExtractString(resp.Data[0:256]); got != user.SID {
+		t.Fatalf("cmd13 proto32 auth-shape SID = %q, want %q", got, user.SID)
+	}
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got == "NT_STATUS_OK" {
+		t.Fatalf("cmd13 proto32 auth-shape unexpectedly routed to PAM_AUTH")
+	}
+}
+
+func TestHandleRequestCmd13Proto31LookupNameShapeStaysLookupName(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "alice",
+		SID:           "S-1-5-21-749-139-949-1001",
+		UID:           1001,
+		GID:           1001,
+		DN:            "CN=Alice,CN=Users,DC=testdomain,DC=local",
+		HomeDirectory: "/home/alice",
+		Shell:         "/bin/bash",
+		Gecos:         "Alice",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler.protocolVersion = 31
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
+	protocol.SetString(req.Agent[:], "wbinfo")
+	protocol.SetString(req.Agent[40:], "alice")
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(cmd13 proto31 lookup-shape) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(cmd13 proto31 lookup-shape) returned nil response")
+	}
+	if got := protocol.ExtractString(resp.Data[0:256]); got != user.SID {
+		t.Fatalf("cmd13 proto31 lookup-shape SID = %q, want %q", got, user.SID)
+	}
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got == "NT_STATUS_OK" {
+		t.Fatalf("cmd13 proto31 lookup-shape unexpectedly routed to PAM_AUTH")
+	}
+}
+
 func TestHandleRequestLookupNameCompatParsesGroup40(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "user01",
