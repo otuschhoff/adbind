@@ -163,6 +163,10 @@ func (h *Handler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.Winbin
 		return h.handleLookupSid(req)
 
 	case protocol.WINBINDD_LOOKUPNAME:
+		if h.isCompatCmd13PamAuthReq(req) {
+			effectiveCmd = protocol.WINBINDD_PAM_AUTH
+			return h.handlePamAuth(req)
+		}
 		return h.handleLookupName(req)
 
 	case compatWinbinddLookupName:
@@ -263,6 +267,24 @@ func isCompatCmd43NetbiosNameReq(req *protocol.WinbinddRequest) bool {
 	}
 	user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
 	return user == "" || isKnownWinbindClientTag(user)
+}
+
+func (h *Handler) isCompatCmd13PamAuthReq(req *protocol.WinbinddRequest) bool {
+	if req == nil || req.Cmd != protocol.WINBINDD_LOOKUPNAME {
+		return false
+	}
+	version := h.protocolVersion
+	if version == 0 {
+		version = int(protocol.DefaultProtocolVersion)
+	}
+	if version != 31 {
+		return false
+	}
+	agent := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
+	if agent != "" && !isKnownWinbindClientTag(agent) {
+		return false
+	}
+	return extractPamAuthUsername(req) != "" && extractPamAuthPassword(req) != ""
 }
 
 // handlePingDC returns the currently selected/known DC for the requested domain.
