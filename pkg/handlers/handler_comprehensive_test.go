@@ -853,3 +853,63 @@ func TestHandlerPamAuth(t *testing.T) {
 		})
 	}
 }
+
+func TestHandlePamAuthPopulatesKrb5AndInfoFields(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user01",
+		UID:           1001,
+		GID:           513,
+		Gecos:         "User One, Example",
+		HomeDirectory: "/fme/users/user01",
+		Shell:         "/bin/bash",
+		SID:           "S-1-5-21-647557796-3002075530-702996772-7507",
+		DN:            "cn=user01,dc=example,dc=com",
+	}
+
+	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", newMockLDAPClient(user, nil))
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH, UID: 0}
+	protocol.SetString(req.Agent[:], "wbinfo")
+	protocol.SetString(req.Agent[40:], "user01")
+	protocol.SetString(req.Data[:], "secret")
+	req.ExtraData = []byte("\x00\x00FILE\x00")
+	req.ExtraLen = uint32(len(req.ExtraData))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(PAM_AUTH krb5) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(PAM_AUTH krb5) returned nil response")
+	}
+
+	if got := protocol.ExtractString(resp.Data[544 : 544+protocol.FSTRING_LEN]); got != "FILE:/tmp/krb5cc_0" {
+		t.Fatalf("krb5ccname = %q, want %q", got, "FILE:/tmp/krb5cc_0")
+	}
+	if got := resp.Data[804]; got != 1 {
+		t.Fatalf("authoritative = %d, want 1", got)
+	}
+	if got := binary.LittleEndian.Uint16(resp.Data[806:808]); got != 6 {
+		t.Fatalf("validation_level = %d, want 6", got)
+	}
+	if got := protocol.ExtractString(resp.Data[920 : 920+protocol.FSTRING_LEN]); got == "" {
+		t.Fatal("info3.dom_sid is empty, want non-empty")
+	}
+	if got := protocol.ExtractString(resp.Data[1176 : 1176+protocol.FSTRING_LEN]); got != "user01" {
+		t.Fatalf("info3.user_name = %q, want %q", got, "user01")
+	}
+	if got := protocol.ExtractString(resp.Data[1432 : 1432+protocol.FSTRING_LEN]); got != "User One, Example" {
+		t.Fatalf("info3.full_name = %q, want %q", got, "User One, Example")
+	}
+	if got := protocol.ExtractString(resp.Data[2200 : 2200+protocol.FSTRING_LEN]); got != "/fme/users/user01" {
+		t.Fatalf("info3.home_dir = %q, want %q", got, "/fme/users/user01")
+	}
+	if got := protocol.ExtractString(resp.Data[2968 : 2968+protocol.FSTRING_LEN]); got == "" {
+		t.Fatal("info3.logon_dom is empty, want non-empty")
+	}
+	if got := protocol.ExtractString(resp.Data[3224 : 3224+protocol.FSTRING_LEN]); got != "EU.EXAMPLE.COM" {
+		t.Fatalf("info6.dns_domainname = %q, want %q", got, "EU.EXAMPLE.COM")
+	}
+	if got := protocol.ExtractString(resp.Data[3480 : 3480+protocol.FSTRING_LEN]); got != "user01@eu.example.com" {
+		t.Fatalf("info6.principal_name = %q, want %q", got, "user01@eu.example.com")
+	}
+}
