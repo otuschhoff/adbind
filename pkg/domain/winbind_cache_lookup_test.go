@@ -308,11 +308,14 @@ func TestListUsersReturnsOnlyEligibleADUsers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListUsers returned error: %v", err)
 	}
-	if len(users) != 1 {
-		t.Fatalf("ListUsers len = %d, want 1", len(users))
+	if len(users) != 2 {
+		t.Fatalf("ListUsers len = %d, want 2", len(users))
 	}
 	if users[0] == nil || users[0].Username != "alice" {
 		t.Fatalf("ListUsers[0] = %#v, want username alice", users[0])
+	}
+	if users[1] == nil || users[1].Username != "carol" {
+		t.Fatalf("ListUsers[1] = %#v, want username carol", users[1])
 	}
 }
 

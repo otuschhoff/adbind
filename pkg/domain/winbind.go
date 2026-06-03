@@ -259,7 +259,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		SizeLimit:    0,
 		TimeLimit:    20,
 		TypesOnly:    false,
-		Filter:       "(&(objectClass=user)(objectCategory=person)(uidNumber>=1)(gidNumber=*)(loginShell=*))",
+		Filter:       "(&(objectClass=user)(objectCategory=person)(uidNumber>=1)(gidNumber=*))",
 		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 

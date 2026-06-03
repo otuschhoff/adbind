@@ -39,10 +39,6 @@ func isEligibleListUserRecord(rec ldapcache.ObjectRecord) bool {
 		return false
 	}
 
-	if strings.TrimSpace(firstNonEmpty(attrs["loginshell"])) == "" {
-		return false
-	}
-
 	return true
 }
 
