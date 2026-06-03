@@ -130,14 +130,33 @@ func (h *Handler) normalizeGroupMember(member string) string {
 		return strings.ToLower(member)
 	}
 
+	// Preserve LDAP member ordering for unix-account style DNs without relying
+	// on index lookups that may return stale remapped SAM values.
+	cn := member
+	upper := strings.ToUpper(cn)
+	if strings.HasPrefix(upper, "CN=") {
+		cn = cn[3:]
+		if idx := strings.Index(cn, ","); idx != -1 {
+			cn = cn[:idx]
+		}
+		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(cn)), "UNIX USERNAME:") {
+			parts := strings.SplitN(cn, ":", 2)
+			if len(parts) == 2 {
+				if sam := strings.TrimSpace(parts[1]); sam != "" {
+					return strings.ToLower(sam)
+				}
+			}
+		}
+	}
+
 	if sam := h.lookupSAMAccountNameByDN(member); sam != "" {
 		return strings.ToLower(sam)
 	}
 
 	// Fallback when samAccountName lookup is unavailable: trim DN to CN-ish token.
 	fallback := member
-	upper := strings.ToUpper(fallback)
-	if strings.HasPrefix(upper, "CN=") {
+	upperFallback := strings.ToUpper(fallback)
+	if strings.HasPrefix(upperFallback, "CN=") {
 		fallback = fallback[3:]
 		if idx := strings.Index(fallback, ","); idx != -1 {
 			fallback = fallback[:idx]
