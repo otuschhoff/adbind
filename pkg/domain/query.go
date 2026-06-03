@@ -20,7 +20,7 @@ func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
 		d.watchDN(dn)
 		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 		if err == nil && found {
-			if user := recordToUser(rec); user != nil && user.Username != "" {
+			if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.Username != "" {
 				return user, nil
 			}
 		}
@@ -85,12 +85,12 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 	return grp, nil
 }
 
-func recordToUser(rec ldapcache.ObjectRecord) *ldapattr.UserInfo {
+func recordToUser(rec ldapcache.ObjectRecord, homeDirBasePath string) *ldapattr.UserInfo {
 	entry := recordToEntry(rec)
 	if entry == nil {
 		return nil
 	}
-	return ldapattr.EntryToUserInfo(entry)
+	return ldapattr.EntryToUserInfoWithHomeDirBase(entry, homeDirBasePath)
 }
 
 func recordToGroup(rec ldapcache.ObjectRecord) *ldapattr.GroupInfo {
@@ -127,6 +127,8 @@ func canonicalLDAPAttrName(name string) string {
 		return "gidNumber"
 	case "displayname":
 		return "displayName"
+	case "homedirectory":
+		return "homeDirectory"
 	case "unixhomedirectory":
 		return "unixHomeDirectory"
 	case "loginshell":

@@ -22,6 +22,7 @@ import (
 
 type Config struct {
 	DNSDomain string
+	HomeDirBasePath string
 
 	KerberosKeytab    string
 	KerberosPrincipal string
@@ -490,6 +491,7 @@ func (d *Domain) connectLDAPDC(cfg Config, dc AdDC) {
 	client, err := ldapclient.NewADClient(ldapclient.Config{
 		Server:            server,
 		BaseDN:            d.baseDN,
+		HomeDirBasePath:   cfg.HomeDirBasePath,
 		UseTLS:            cfg.UseTLS,
 		Domain:            "",
 		DNSDomain:         d.dnsDomain,

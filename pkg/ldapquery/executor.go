@@ -34,10 +34,12 @@ type EntryConverter interface {
 }
 
 // DefaultEntryConverter uses ldapattr package for conversions.
-type DefaultEntryConverter struct{}
+type DefaultEntryConverter struct {
+	homeDirBasePath string
+}
 
 func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) *ldapattr.UserInfo {
-	return ldapattr.EntryToUserInfo(entry)
+	return ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
 }
 
 func (d *DefaultEntryConverter) GroupFromEntry(entry *ldap.Entry) *ldapattr.GroupInfo {
@@ -46,6 +48,11 @@ func (d *DefaultEntryConverter) GroupFromEntry(entry *ldap.Entry) *ldapattr.Grou
 
 // NewQueryExecutor creates a QueryExecutor with default settings.
 func NewQueryExecutor(searcher Searcher, baseDN string, pageSize int) *QueryExecutor {
+	return NewQueryExecutorWithHomeDirBase(searcher, baseDN, pageSize, "")
+}
+
+// NewQueryExecutorWithHomeDirBase creates a QueryExecutor with a configurable fallback home-directory base path.
+func NewQueryExecutorWithHomeDirBase(searcher Searcher, baseDN string, pageSize int, homeDirBasePath string) *QueryExecutor {
 	dcName := ""
 	if provider, ok := searcher.(dcNameProvider); ok {
 		dcName = provider.DCName()
@@ -54,7 +61,7 @@ func NewQueryExecutor(searcher Searcher, baseDN string, pageSize int) *QueryExec
 		searcher:  searcher,
 		baseDN:    baseDN,
 		pageSize:  pageSize,
-		converter: &DefaultEntryConverter{},
+		converter: &DefaultEntryConverter{homeDirBasePath: homeDirBasePath},
 		dcName:    dcName,
 	}
 }
@@ -114,7 +121,7 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username)),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
 			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
 		nil,
 	)
@@ -140,7 +147,7 @@ func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=user)(uidNumber=%d))", uid),
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
 			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
 		nil,
 	)
@@ -216,7 +223,7 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		"(&(objectClass=user)(objectCategory=person))",
-		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "unixHomeDirectory",
+		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
 			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
 		nil,
 	)

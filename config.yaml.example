@@ -12,6 +12,7 @@ ldap:
   bind_dn: CN=svc_bind,CN=Users,DC=example,DC=com
   bind_password: changeme
   # base_dn: DC=example,DC=com         # Optional: auto-generated from dns_domain if not set
+  # home_dir_base_path: /home          # Optional: fallback base when LDAP homeDirectory is missing
   use_tls: false
 
 # Kerberos/GSSAPI authentication (optional, replaces bind_dn/bind_password)

@@ -185,7 +185,7 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 			}
 			return nil
 		}
-		user := recordToUser(rec)
+		user := recordToUser(rec, d.cfg.HomeDirBasePath)
 		if user == nil || user.Username == "" {
 			return nil
 		}
@@ -260,7 +260,7 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		TimeLimit:    20,
 		TypesOnly:    false,
 		Filter:       "(&(objectClass=user)(objectCategory=person)(uidNumber>=1)(gidNumber=*)(loginShell=*))",
-		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
+		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
 	sr, err := conn.Search(req)
@@ -557,7 +557,7 @@ func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 			d.watchDN(dn)
 			rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 			if err == nil && found {
-				if user := recordToUser(rec); user != nil && user.UID == uid {
+				if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.UID == uid {
 					d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
 					d.idx.setUserUID(user.UID, rec.DN)
 					return user, nil
@@ -573,7 +573,7 @@ func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 			if !containsFold(rec.Attributes["objectclass"], "user") {
 				return nil
 			}
-			user := recordToUser(rec)
+			user := recordToUser(rec, d.cfg.HomeDirBasePath)
 			if user == nil || user.UID == 0 {
 				return nil
 			}
@@ -796,7 +796,7 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 			if recErr == nil && found {
 				recSID := recordSIDString(rec)
 				if recSID != "" && strings.EqualFold(recSID, targetSID) {
-					if user := recordToUser(rec); user != nil && strings.TrimSpace(user.Username) != "" {
+					if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && strings.TrimSpace(user.Username) != "" {
 						d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
 						return user, nil
 					}
@@ -816,7 +816,7 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 			if !strings.EqualFold(recSID, targetSID) {
 				return nil
 			}
-			user := recordToUser(rec)
+			user := recordToUser(rec, d.cfg.HomeDirBasePath)
 			if user == nil || strings.TrimSpace(user.Username) == "" {
 				return nil
 			}
@@ -1099,7 +1099,7 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 			if recErr == nil && found {
 				recSID := recordSIDString(rec)
 				if recSID != "" && strings.EqualFold(recSID, targetSID) {
-					if user := recordToUser(rec); user != nil && user.UID != 0 {
+					if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.UID != 0 {
 						d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
 						return user.UID, nil
 					}
@@ -1112,7 +1112,7 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 			if !containsFold(rec.Attributes["objectclass"], "user") {
 				return nil
 			}
-			user := recordToUser(rec)
+			user := recordToUser(rec, d.cfg.HomeDirBasePath)
 			if user == nil || user.UID == 0 {
 				return nil
 			}
@@ -1189,7 +1189,7 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 			if !containsFold(rec.Attributes["objectclass"], "user") {
 				return nil
 			}
-			user := recordToUser(rec)
+			user := recordToUser(rec, d.cfg.HomeDirBasePath)
 			if user == nil || user.UID == 0 {
 				return nil
 			}

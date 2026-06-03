@@ -182,6 +182,7 @@ func main() {
 				BindDN:                   cfg.LDAP.BindDN,
 				BindPassword:             cfg.LDAP.BindPassword,
 				BaseDN:                   cfg.LDAP.BaseDN,
+				HomeDirBasePath:          cfg.LDAP.HomeDirBase,
 				UseTLS:                   cfg.LDAP.UseTLS,
 				Domain:                   cfg.Domain.Name,
 				DNSDomain:                cfg.Domain.DNSDomain,

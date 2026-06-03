@@ -93,7 +93,7 @@ func (d *Domain) GetUserTimed(username string) (*ldapattr.UserInfo, CallDuration
 		d.watchDN(dn)
 		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 		if err == nil && found {
-			if user := recordToUser(rec); user != nil && user.Username != "" {
+			if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.Username != "" {
 				dur.Cache += time.Since(cacheStart)
 				return user, dur, nil
 			}
@@ -124,7 +124,7 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 			d.watchDN(dn)
 			rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 			if err == nil && found {
-				if user := recordToUser(rec); user != nil && user.UID == uid {
+				if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.UID == uid {
 					d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
 					d.idx.setUserUID(user.UID, rec.DN)
 					dur.Cache += time.Since(cacheStart)
@@ -141,7 +141,7 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 			if !containsFold(rec.Attributes["objectclass"], "user") {
 				return nil
 			}
-			user := recordToUser(rec)
+			user := recordToUser(rec, d.cfg.HomeDirBasePath)
 			if user == nil || user.UID == 0 {
 				return nil
 			}

@@ -141,6 +141,7 @@ type Config struct {
 	AllowAnonymousRootBind   bool // Allow anonymous bind override (root context only)
 	NegativeDNSCacheTTL      time.Duration
 	DNSFallbackWait          time.Duration
+	HomeDirBasePath          string
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
@@ -280,9 +281,9 @@ func NewADClient(config Config) (*ADClient, error) {
 		debugGSSAPI:               config.DebugGSSAPI,
 		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
 		debugLDAP:                 config.DebugLDAP,
-		queryExecutor:             ldapquery.NewQueryExecutor(newPersistentSearcher(conn, serverHost, config.DebugLDAP), config.BaseDN, int(pageSize)),
+		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, serverHost, config.DebugLDAP), config.BaseDN, int(pageSize), config.HomeDirBasePath),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
-		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN),
+		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN, config.HomeDirBasePath),
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
 		siteQuery:                 sitequery.NewSiteQuery(conn, config.BaseDN),
 		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),

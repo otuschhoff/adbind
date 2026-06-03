@@ -17,21 +17,20 @@ func TestLoadConfig(t *testing.T) {
 	}{
 		{
 			name: "Valid complete config",
-			yamlContent: `
-socket_path: /var/run/test/pipe
-protocol_version: 32
-ldap:
-  server: ldap://dc.example.com:389
-  bind_dn: CN=svc_account,CN=Users,DC=example,DC=com
-  bind_password: secret123
-  base_dn: DC=example,DC=com
-  use_tls: false
-domain:
-  name: EXAMPLE
-  dns_domain: example.com
-dns_cache:
-  dns_fallback: 10.10.10.53
-`,
+			yamlContent: "socket_path: /var/run/test/pipe\n" +
+				"protocol_version: 32\n" +
+				"ldap:\n" +
+				"  server: ldap://dc.example.com:389\n" +
+				"  bind_dn: CN=svc_account,CN=Users,DC=example,DC=com\n" +
+				"  bind_password: secret123\n" +
+				"  base_dn: DC=example,DC=com\n" +
+				"  home_dir_base_path: /fme/users\n" +
+				"  use_tls: false\n" +
+				"domain:\n" +
+				"  name: EXAMPLE\n" +
+				"  dns_domain: example.com\n" +
+				"dns_cache:\n" +
+				"  dns_fallback: 10.10.10.53\n",
 			wantErr: false,
 			checkFunc: func(t *testing.T, c *Config) {
 				if c.SocketPath != "/var/run/test/pipe" {
@@ -48,6 +47,9 @@ dns_cache:
 				}
 				if c.LDAP.BaseDN != "DC=example,DC=com" {
 					t.Errorf("LDAP.BaseDN = %q, want %q", c.LDAP.BaseDN, "DC=example,DC=com")
+				}
+				if c.LDAP.HomeDirBase != "/fme/users" {
+					t.Errorf("LDAP.HomeDirBase = %q, want %q", c.LDAP.HomeDirBase, "/fme/users")
 				}
 				if c.Domain.Name != "EXAMPLE" {
 					t.Errorf("Domain.Name = %q, want %q", c.Domain.Name, "EXAMPLE")
@@ -81,11 +83,34 @@ domain:
 				if c.ProtocolVersion != 33 {
 					t.Errorf("ProtocolVersion = %d, want default %d", c.ProtocolVersion, 33)
 				}
+				if c.LDAP.HomeDirBase != "/home" {
+					t.Errorf("LDAP.HomeDirBase = %q, want default %q", c.LDAP.HomeDirBase, "/home")
+				}
 				if !c.LDAP.UseTLS {
 					t.Error("LDAP.UseTLS = false, want true")
 				}
 				if c.Domain.SiteRescanMins != 24*60 {
 					t.Errorf("Domain.SiteRescanMins = %d, want %d", c.Domain.SiteRescanMins, 24*60)
+				}
+			},
+		},
+		{
+			name: "Home dir base path normalization",
+			yamlContent: `
+ldap:
+  server: ldap://dc.test.local
+  bind_dn: CN=test,DC=test,DC=local
+  bind_password: pass
+  base_dn: DC=test,DC=local
+  home_dir_base_path: fme/users/
+domain:
+  name: TEST
+  dns_domain: test.local
+`,
+			wantErr: false,
+			checkFunc: func(t *testing.T, c *Config) {
+				if c.LDAP.HomeDirBase != "/fme/users" {
+					t.Errorf("LDAP.HomeDirBase = %q, want %q", c.LDAP.HomeDirBase, "/fme/users")
 				}
 			},
 		},

@@ -9,6 +9,8 @@ import (
 	"github.com/go-ldap/ldap/v3"
 )
 
+const defaultHomeDirBasePath = "/home"
+
 // UserInfo represents POSIX user information from Active Directory.
 type UserInfo struct {
 	Username      string
@@ -34,6 +36,11 @@ type GroupInfo struct {
 // Maps POSIX and AD attributes to application-level user information.
 // Uses UID/GID from POSIX attributes if available, otherwise derives from SID RID.
 func EntryToUserInfo(entry *ldap.Entry) *UserInfo {
+	return EntryToUserInfoWithHomeDirBase(entry, defaultHomeDirBasePath)
+}
+
+// EntryToUserInfoWithHomeDirBase converts an LDAP entry to UserInfo with a configurable fallback home directory base path.
+func EntryToUserInfoWithHomeDirBase(entry *ldap.Entry, homeDirBasePath string) *UserInfo {
 	userInfo := &UserInfo{
 		Username: entry.GetAttributeValue("sAMAccountName"),
 		DN:       entry.DN,
@@ -61,7 +68,7 @@ func EntryToUserInfo(entry *ldap.Entry) *UserInfo {
 		userInfo.HomeDirectory = entry.GetAttributeValue("unixHomeDirectory")
 	}
 	if userInfo.HomeDirectory == "" {
-		userInfo.HomeDirectory = fmt.Sprintf("/home/%s", strings.ToLower(userInfo.Username))
+		userInfo.HomeDirectory = DeriveHomeDirectory(strings.ToLower(userInfo.Username), homeDirBasePath)
 	}
 
 	userInfo.Shell = entry.GetAttributeValue("loginShell")
@@ -72,6 +79,34 @@ func EntryToUserInfo(entry *ldap.Entry) *UserInfo {
 	userInfo.SID = ExtractSID(entry.GetAttributeValue("objectSid"))
 
 	return userInfo
+}
+
+// DeriveHomeDirectory builds a fallback home directory from username and base path.
+func DeriveHomeDirectory(username string, homeDirBasePath string) string {
+	base := normalizeHomeDirBasePath(homeDirBasePath)
+	username = strings.TrimSpace(username)
+	if username == "" {
+		return base
+	}
+	if base == "/" {
+		return "/" + username
+	}
+	return base + "/" + username
+}
+
+func normalizeHomeDirBasePath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return defaultHomeDirBasePath
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	path = strings.TrimRight(path, "/")
+	if path == "" {
+		return "/"
+	}
+	return path
 }
 
 // EntryToGroupInfo converts an LDAP entry to GroupInfo.
