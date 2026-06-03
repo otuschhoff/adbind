@@ -894,6 +894,12 @@ func TestAppendRequestSidebandCmd13AuthenticateWithPasswordPrefix(t *testing.T) 
 	if got := extractCompatCmd13AuthPassword(req, merged); got != "AUTHMASK0TAIL9" {
 		t.Fatalf("extractCompatCmd13AuthPassword(merged) = %q, want %q", got, "AUTHMASK0TAIL9")
 	}
+	if attrs := extractRequestAttributes(merged); attrs["auth_password"] != strconv.Quote("******") {
+		t.Fatalf("extractRequestAttributes(masked)[auth_password] = %q, want %q", attrs["auth_password"], strconv.Quote("******"))
+	}
+	if attrs := extractRequestAttributes(merged, true); attrs["auth_password"] != strconv.Quote("AUTHMASK0TAIL9") {
+		t.Fatalf("extractRequestAttributes(live)[auth_password] = %q, want %q", attrs["auth_password"], strconv.Quote("AUTHMASK0TAIL9"))
+	}
 }
 
 func TestParseXIDToken(t *testing.T) {

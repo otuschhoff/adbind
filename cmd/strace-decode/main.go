@@ -782,7 +782,7 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			continue
 		}
 
-		if reqAttrs := extractRequestAttributes(refPkt.data); reqAttrs != nil {
+		if reqAttrs := extractRequestAttributes(refPkt.data, false); reqAttrs != nil {
 			if targetName, ok := reqAttrs["target_name"]; ok {
 				fmt.Printf("  request target_name: %s\n", targetName)
 			} else if authUser, ok := reqAttrs["auth_username"]; ok {
@@ -797,6 +797,11 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		}
 
 		requestToSend := remapRequestForLiveCompat(refPkt.data)
+		if reqAttrs := extractRequestAttributes(requestToSend, true); reqAttrs != nil {
+			if authPass, ok := reqAttrs["auth_password"]; ok && authPass != "" {
+				fmt.Printf("  request auth_password: %s\n", authPass)
+			}
+		}
 		if err := writeWinbindRequest(conn, requestToSend); err != nil {
 			return fmt.Errorf("failed to send request: %w", err)
 		}
@@ -855,7 +860,7 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 			fmt.Printf("  live length: %d bytes\n", len(liveResponse))
 
 			fmt.Printf("\n  reference request:\n")
-			if _, err := decodeRequest(refPkt.data, refPkt.cmd, nil); err != nil {
+			if _, err := decodeRequest(refPkt.data, refPkt.cmd, nil, true); err != nil {
 				fmt.Printf("    error decoding: %v\n", err)
 			}
 
@@ -1593,8 +1598,8 @@ func printDataAttributeDiffs(ref comparePacket, target comparePacket) {
 	var refAttrs map[string]string
 	var targetAttrs map[string]string
 	if ref.op == "write" {
-		refAttrs = extractRequestAttributes(ref.data)
-		targetAttrs = extractRequestAttributes(target.data)
+		refAttrs = extractRequestAttributes(ref.data, false)
+		targetAttrs = extractRequestAttributes(target.data, false)
 	} else {
 		refAttrs = extractResponseAttributesForCmd(ref.data, ref.cmd, ref.cmdName)
 		targetAttrs = extractResponseAttributesForCmd(target.data, target.cmd, target.cmdName)
@@ -1737,7 +1742,8 @@ func attributeDiff(refAttrs map[string]string, targetAttrs map[string]string, ke
 	return refVal, targetVal, true
 }
 
-func extractRequestAttributes(data []byte) map[string]string {
+func extractRequestAttributes(data []byte, showSensitive ...bool) map[string]string {
+	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	attrs := make(map[string]string)
 	if len(data) < 24 {
 		attrs["error"] = fmt.Sprintf("short request: %d bytes", len(data))
@@ -1798,10 +1804,11 @@ func extractRequestAttributes(data []byte) map[string]string {
 				attrs["auth_username"] = formatString(user)
 			}
 			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
-				attrs["auth_password"] = formatString(maskAuthPassword(pass))
-			}
-			if passTail := extractCompatCmd13AuthPasswordTail(req); passTail != "" {
-				attrs["auth_password_tail"] = formatString(passTail)
+				if showSensitiveOutput {
+					attrs["auth_password"] = formatString(pass)
+				} else {
+					attrs["auth_password"] = formatString(maskAuthPassword(pass))
+				}
 			}
 			break
 		}
@@ -1823,10 +1830,11 @@ func extractRequestAttributes(data []byte) map[string]string {
 			attrs["auth_username"] = formatString(user)
 		}
 		if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
-			attrs["auth_password"] = formatString(maskAuthPassword(pass))
-		}
-		if passTail := extractCompatCmd13AuthPasswordTail(req); passTail != "" {
-			attrs["auth_password_tail"] = formatString(passTail)
+			if showSensitiveOutput {
+				attrs["auth_password"] = formatString(pass)
+			} else {
+				attrs["auth_password"] = formatString(maskAuthPassword(pass))
+			}
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
 		sid := extractGetPwSidTargetSID(req)
@@ -2830,7 +2838,8 @@ func decodeStraceString(line string, start int) ([]byte, int, error) {
 }
 
 // decodeRequest prints a field-by-field request breakdown and returns cmd.
-func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, error) {
+func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive ...bool) (uint32, error) {
+	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	req, err := protocol.ParseRequest(data)
 	if err != nil {
 		return 0, err
@@ -2884,11 +2893,11 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 				printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] username", "string", len(user)+1, formatString(user))
 			}
 			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
-				masked := maskAuthPassword(pass)
-				printSubField(24+protocol.FSTRING_LEN*3+8, "Data[:] password", "string", len(masked)+1, formatString(masked))
-			}
-			if passTail := extractCompatCmd13AuthPasswordTail(req); passTail != "" {
-				printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] password_tail", "string", len(passTail)+1, formatString(passTail))
+				value := pass
+				if !showSensitiveOutput {
+					value = maskAuthPassword(pass)
+				}
+				printSubField(24+protocol.FSTRING_LEN*3+8, "Data[:] password", "string", len(value)+1, formatString(value))
 			}
 		} else {
 			baseOffset := 24 + protocol.FSTRING_LEN + 40
@@ -2971,12 +2980,13 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		printPacketHexDump("request", data)
 	}
 
-	printRequestDerived(req, data)
+	printRequestDerived(req, data, showSensitiveOutput)
 
 	return req.Cmd, nil
 }
 
-func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
+func printRequestDerived(req *protocol.WinbinddRequest, raw []byte, showSensitive ...bool) {
+	showSensitiveOutput := len(showSensitive) > 0 && showSensitive[0]
 	switch req.Cmd {
 	case protocol.WINBINDD_GETPWNAM, protocol.WINBINDD_GETGRNAM, protocol.WINBINDD_GETGROUPS:
 		name := extractRequestTargetName(req)
@@ -3003,10 +3013,11 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 				fmt.Printf("  derived: auth_username=%s\n", formatString(user))
 			}
 			if pass := extractCompatCmd13AuthPassword(req, raw); pass != "" {
-				fmt.Printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
-			}
-			if passTail := extractCompatCmd13AuthPasswordTail(req); passTail != "" {
-				fmt.Printf("  derived: auth_password_tail=%s\n", formatString(passTail))
+				if showSensitiveOutput {
+					fmt.Printf("  derived: auth_password=%s\n", formatString(pass))
+				} else {
+					fmt.Printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
+				}
 			}
 			break
 		}
