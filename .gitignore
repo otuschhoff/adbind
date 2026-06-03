@@ -64,3 +64,4 @@ log/*
 /test/*
 /.tmp-go-cache/*
 /.tmp-go-tmp/*
+*.strace
