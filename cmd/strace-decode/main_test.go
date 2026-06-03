@@ -350,6 +350,32 @@ func TestParsePacketLine(t *testing.T) {
 	if ok || op != "" || data != nil {
 		t.Fatalf("expected non-packet line to be ignored")
 	}
+
+	pidPrefixedWrite := "3513132 21:25:07.403909 write(6, \"P\\10\\0\\0\", 4) = 4 <0.000030>"
+	op, data, ok, err = parsePacketLine(pidPrefixedWrite)
+	if err != nil {
+		t.Fatalf("unexpected error for pid-prefixed write: %v", err)
+	}
+	if !ok || op != "write" {
+		t.Fatalf("expected pid-prefixed write packet, got ok=%v op=%q", ok, op)
+	}
+	want = []byte{'P', 8, 0, 0}
+	if !bytes.Equal(data, want) {
+		t.Fatalf("unexpected pid-prefixed write bytes: %v", data)
+	}
+
+	pidPrefixedRead := "3513132 21:25:07.404097 read(8, \"\\250\\17\\0\\0\", 4) = 4 <0.000018>"
+	op, data, ok, err = parsePacketLine(pidPrefixedRead)
+	if err != nil {
+		t.Fatalf("unexpected error for pid-prefixed read: %v", err)
+	}
+	if !ok || op != "read" {
+		t.Fatalf("expected pid-prefixed read packet, got ok=%v op=%q", ok, op)
+	}
+	want = []byte{0xa8, 0x0f, 0x00, 0x00}
+	if !bytes.Equal(data, want) {
+		t.Fatalf("unexpected pid-prefixed read bytes: %v", data)
+	}
 }
 
 func TestDecodeStraceStringEscapes(t *testing.T) {

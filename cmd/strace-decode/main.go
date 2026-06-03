@@ -3109,22 +3109,9 @@ func parseQuotedList(segment string) []string {
 
 // parsePacketLine decodes a single fd=3 read/write strace line.
 func parsePacketLine(line string) (string, []byte, bool, error) {
-	const writePrefix = "write(3, \""
-	const readPrefix = "read(3, \""
-
-	idx := strings.Index(line, writePrefix)
-	op := ""
-	start := 0
-	if idx != -1 {
-		op = "write"
-		start = idx + len(writePrefix)
-	} else {
-		idx = strings.Index(line, readPrefix)
-		if idx == -1 {
-			return "", nil, false, nil
-		}
-		op = "read"
-		start = idx + len(readPrefix)
+	op, start, ok := findPacketStringStart(line)
+	if !ok {
+		return "", nil, false, nil
 	}
 
 	data, end, err := decodeStraceString(line, start)
@@ -3135,6 +3122,44 @@ func parsePacketLine(line string) (string, []byte, bool, error) {
 		return "", nil, false, errors.New("unterminated string")
 	}
 	return op, data, true, nil
+}
+
+func findPacketStringStart(line string) (string, int, bool) {
+	if start, ok := findPacketStringStartForOp(line, "write"); ok {
+		return "write", start, true
+	}
+	if start, ok := findPacketStringStartForOp(line, "read"); ok {
+		return "read", start, true
+	}
+	return "", 0, false
+}
+
+func findPacketStringStartForOp(line, op string) (int, bool) {
+	idx := strings.Index(line, op+"(")
+	if idx == -1 {
+		return 0, false
+	}
+	i := idx + len(op) + 1
+	if i >= len(line) || line[i] < '0' || line[i] > '9' {
+		return 0, false
+	}
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	for i < len(line) && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || line[i] != ',' {
+		return 0, false
+	}
+	i++
+	for i < len(line) && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || line[i] != '"' {
+		return 0, false
+	}
+	return i + 1, true
 }
 
 // decodeStraceString unescapes strace C-style strings and octal escapes.
