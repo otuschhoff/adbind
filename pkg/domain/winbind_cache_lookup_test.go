@@ -136,6 +136,68 @@ func TestGetGroupByGIDCacheFirstNoClient(t *testing.T) {
 	}
 }
 
+func TestGetUserByUIDCacheFirstNormalizesUsernameLowercase(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	userEntry := &goLDAP.Entry{DN: "CN=User01,DC=testdomain,DC=local"}
+	userEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "person", "user"}},
+		{Name: "sAMAccountName", Values: []string{"USER01"}},
+		{Name: "uidNumber", Values: []string{"10001"}},
+		{Name: "gidNumber", Values: []string{"5000"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	user, err := d.GetUserByUID(10001)
+	if err != nil {
+		t.Fatalf("GetUserByUID returned error: %v", err)
+	}
+	if user == nil || user.Username != "user01" {
+		t.Fatalf("GetUserByUID user = %#v, want username user01", user)
+	}
+}
+
+func TestGetGroupByGIDCacheFirstNormalizesGroupNameLowercase(t *testing.T) {
+	_ = persist.CloseGlobal()
+	defer persist.CloseGlobal()
+	storeDir := t.TempDir()
+	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
+		t.Fatalf("persist.InitializeGlobal() error = %v", err)
+	}
+
+	groupEntry := &goLDAP.Entry{DN: "CN=RES_UNIX_IT,DC=testdomain,DC=local"}
+	groupEntry.Attributes = []*goLDAP.EntryAttribute{
+		{Name: "objectClass", Values: []string{"top", "group"}},
+		{Name: "sAMAccountName", Values: []string{"RES_UNIX_IT"}},
+		{Name: "gidNumber", Values: []string{"5000"}},
+		{Name: "groupType", Values: []string{"-2147483646"}},
+	}
+	ldapcache.SaveEntry("dc1.testdomain.local", groupEntry)
+
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatalf("domain.New() failed: %v", err)
+	}
+
+	group, err := d.GetGroupByGID(5000)
+	if err != nil {
+		t.Fatalf("GetGroupByGID returned error: %v", err)
+	}
+	if group == nil || group.Name != "res_unix_it" {
+		t.Fatalf("GetGroupByGID group = %#v, want name res_unix_it", group)
+	}
+}
+
 func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()

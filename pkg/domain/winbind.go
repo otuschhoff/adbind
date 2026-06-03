@@ -669,6 +669,7 @@ func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	user = normalizeUserInfoCase(user)
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
 		d.idx.setUserUID(user.UID, user.DN)
@@ -742,6 +743,7 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	grp = normalizeGroupInfoCase(grp)
 	if grp != nil && grp.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
 		d.idx.setGroupSAMGID(grp.Name, grp.GID)

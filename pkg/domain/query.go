@@ -21,7 +21,7 @@ func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
 		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 		if err == nil && found {
 			if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.Username != "" {
-				return user, nil
+				return normalizeUserInfoCase(user), nil
 			}
 		}
 	}
@@ -32,6 +32,7 @@ func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	user = normalizeUserInfoCase(user)
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
 		d.watchDN(user.DN)
@@ -54,7 +55,7 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 			if len(members) == 0 && summary.MemberCount > 0 {
 				members = make([]string, summary.MemberCount)
 			}
-			return &ldapattr.GroupInfo{Name: summary.SAM, GID: gid, Members: members, DN: summary.DN}, nil
+			return normalizeGroupInfoCase(&ldapattr.GroupInfo{Name: summary.SAM, GID: gid, Members: members, DN: summary.DN}), nil
 		}
 	}
 
@@ -63,6 +64,7 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 		if err == nil && found {
 			if grp := recordToGroup(rec); grp != nil && grp.Name != "" {
+				grp = normalizeGroupInfoCase(grp)
 				d.idx.setGroupSAMGID(grp.Name, grp.GID)
 				d.idx.setGroupSummaryByGID(grp.GID, grp.Name, grp.Members, rec.DN)
 				return grp, nil
@@ -76,6 +78,7 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 	if err != nil {
 		return nil, err
 	}
+	grp = normalizeGroupInfoCase(grp)
 	if grp != nil && grp.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
 		d.idx.setGroupSAMGID(grp.Name, grp.GID)
@@ -90,7 +93,7 @@ func recordToUser(rec ldapcache.ObjectRecord, homeDirBasePath string) *ldapattr.
 	if entry == nil {
 		return nil
 	}
-	return ldapattr.EntryToUserInfoWithHomeDirBase(entry, homeDirBasePath)
+	return normalizeUserInfoCase(ldapattr.EntryToUserInfoWithHomeDirBase(entry, homeDirBasePath))
 }
 
 func recordToGroup(rec ldapcache.ObjectRecord) *ldapattr.GroupInfo {
@@ -98,7 +101,23 @@ func recordToGroup(rec ldapcache.ObjectRecord) *ldapattr.GroupInfo {
 	if entry == nil {
 		return nil
 	}
-	return ldapattr.EntryToGroupInfo(entry)
+	return normalizeGroupInfoCase(ldapattr.EntryToGroupInfo(entry))
+}
+
+func normalizeUserInfoCase(user *ldapattr.UserInfo) *ldapattr.UserInfo {
+	if user == nil {
+		return nil
+	}
+	user.Username = strings.ToLower(strings.TrimSpace(user.Username))
+	return user
+}
+
+func normalizeGroupInfoCase(group *ldapattr.GroupInfo) *ldapattr.GroupInfo {
+	if group == nil {
+		return nil
+	}
+	group.Name = strings.ToLower(strings.TrimSpace(group.Name))
+	return group
 }
 
 func recordToEntry(rec ldapcache.ObjectRecord) *ldap.Entry {

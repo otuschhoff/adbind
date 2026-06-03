@@ -167,6 +167,7 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 	if err != nil {
 		return nil, dur, err
 	}
+	user = normalizeUserInfoCase(user)
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
 		d.idx.setUserUID(user.UID, user.DN)
@@ -248,6 +249,7 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 	if err != nil {
 		return nil, dur, err
 	}
+	grp = normalizeGroupInfoCase(grp)
 	if grp != nil && grp.DN != "" {
 		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
 		d.idx.setGroupSAMGID(grp.Name, grp.GID)
