@@ -219,7 +219,7 @@ func TestHandleRequestAllocateUIDCompat_UsesNetbiosStatsKey(t *testing.T) {
 	handler.logCallStats = true
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
-	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
 
 	_, _ = handler.HandleRequest(req)
 
@@ -236,7 +236,7 @@ func TestHandleRequestAllocateUIDCompat_ReturnsNetbiosName(t *testing.T) {
 	handler := newTestHandler(expectedDomain, "testdomain.local")
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
-	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -264,7 +264,7 @@ func TestHandleRequestAllocateUIDNonCompat_KeepsAllocateUIDStatsKey(t *testing.T
 	handler.logCallStats = true
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_ALLOCATE_UID}
-	copy(req.User[:], []byte("service-account\x00"))
+	copy(req.Agent[:], []byte("service-account\x00"))
 
 	_, _ = handler.HandleRequest(req)
 
@@ -519,7 +519,7 @@ func TestHandleRequestCmd23LookupRIDsFromData(t *testing.T) {
 	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
-	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	binary.LittleEndian.PutUint32(req.Data[:4], 7507)
 
 	resp, err := handler.HandleRequest(req)
@@ -559,7 +559,7 @@ func TestHandleRequestCmd23LookupRIDsFromExtraData(t *testing.T) {
 	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
-	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte("7507\n\x00")
 	req.ExtraLen = uint32(len(req.ExtraData))
 
@@ -604,7 +604,7 @@ func TestHandleRequestCmd23LookupRIDsUserAndGroup(t *testing.T) {
 	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
-	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte("7507\n8888\n\x00")
 	req.ExtraLen = uint32(len(req.ExtraData))
 
@@ -641,7 +641,7 @@ func TestHandleRequestCmd23LookupRIDsNotFoundMatchesCompatShape(t *testing.T) {
 	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
-	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	binary.LittleEndian.PutUint32(req.Data[:4], 12749) // unresolved RID
 
 	resp, err := handler.HandleRequest(req)
@@ -691,8 +691,8 @@ func TestHandleRequestLookupNameCompatParsesUser40(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 22}
-	copy(req.User[:], "wbinfo")
-	copy(req.User[40:], "TESTDOMAIN\\alice")
+	copy(req.Agent[:], "wbinfo")
+	copy(req.Agent[40:], "TESTDOMAIN\\alice")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -731,9 +731,9 @@ func TestHandleRequestLookupNameCompatParsesGroup40(t *testing.T) {
 	handler := newTestHandlerWithLDAP("LABD", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 22}
-	copy(req.User[:], "wbinfo")
-	copy(req.User[40:], "LABD")
-	copy(req.Group[40:], "user01")
+	copy(req.Agent[:], "wbinfo")
+	copy(req.Agent[40:], "LABD")
+	copy(req.AgentExtra[40:], "user01")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -772,7 +772,7 @@ func TestHandleRequestLookupNameIgnoresNSSWinbindCallerTag(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: compatWinbinddLookupName}
-	copy(req.User[:], "nss_winbind")
+	copy(req.Agent[:], "nss_winbind")
 	copy(req.Data[:], "alice")
 
 	resp, err := handler.HandleRequest(req)
@@ -823,7 +823,7 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 21}
-	copy(req.User[40:], user.SID)
+	copy(req.Agent[40:], user.SID)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -879,7 +879,7 @@ func TestHandleRequestLookupSidCompatNotFoundUsesSambaShape(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 21}
-	copy(req.User[40:], "-647557796-3002075530-702996772-12749")
+	copy(req.Agent[40:], "-647557796-3002075530-702996772-12749")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1070,8 +1070,8 @@ func TestHandleRequestGetUserSIDsIncludesCountHeader(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETUSERSIDS}
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("user01\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("user01\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1105,8 +1105,8 @@ func TestHandleRequestCmd44CompatGetUserSIDsBySID(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 44}
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte(user.SID+"\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte(user.SID+"\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1143,8 +1143,8 @@ func TestHandleRequestCmd45CompatGetUserDomGroupsBySID(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 45}
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte(user.SID+"\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte(user.SID+"\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1239,8 +1239,8 @@ func TestHandleRequestCmd46CompatGetSidAliasesBySID(t *testing.T) {
 	})
 
 	req := &protocol.WinbinddRequest{Cmd: compatWinbinddGetSidAliases}
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte(user.SID + "\n\x00")
 	req.ExtraLen = uint32(len(req.ExtraData))
 
@@ -1356,8 +1356,8 @@ func TestHandleRequestCmd47CompatGetSidAliasesBySID(t *testing.T) {
 	})
 
 	req := &protocol.WinbinddRequest{Cmd: 47}
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("S-1-5-21-749-139-949\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
 	req.ExtraData = []byte(user.SID + "\n\x00")
 	req.ExtraLen = uint32(len(req.ExtraData))
 
@@ -1404,8 +1404,8 @@ func TestHandleRequestCmd47CompatGetSidAliasesBySID(t *testing.T) {
 func TestHandleRequestCmd47CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 	req := &protocol.WinbinddRequest{Cmd: 47}
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("S-1-5-21-749-139-949-99999\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949-99999\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1431,8 +1431,8 @@ func TestHandleRequestCmd47CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.
 func TestHandleRequestCmd46CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 	req := &protocol.WinbinddRequest{Cmd: compatWinbinddGetSidAliases}
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("-647557796-3002075530-702996772-12749\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("-647557796-3002075530-702996772-12749\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1517,7 +1517,7 @@ func TestHandleRequestGetPwSidIgnoresNSSWinbindCallerTag(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWSID}
-	copy(req.User[:], []byte("nss_winbind\x00"))
+	copy(req.Agent[:], []byte("nss_winbind\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1549,8 +1549,8 @@ func TestHandleRequestCmd3CompatGetPwSidReadsSIDFromUser40(t *testing.T) {
 	}
 
 	req := &protocol.WinbinddRequest{Cmd: 3}
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte(user.SID+"\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte(user.SID+"\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1708,9 +1708,9 @@ func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
-	protocol.SetString(req.User[:], "nss_winbind")
+	protocol.SetString(req.Agent[:], "nss_winbind")
 	req.Flags = 0x00020000
-	binary.LittleEndian.PutUint32(req.User[32:36], group.GID)
+	binary.LittleEndian.PutUint32(req.Agent[32:36], group.GID)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1743,7 +1743,7 @@ func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGROUPS}
-	protocol.SetString(req.User[:], "nss_winbind")
+	protocol.SetString(req.Agent[:], "nss_winbind")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1765,7 +1765,7 @@ func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
 
 func TestExtractGetGroupsUsernameDoesNotFallbackToFullUserField(t *testing.T) {
 	req := &protocol.WinbinddRequest{}
-	protocol.SetString(req.User[:], "alice")
+	protocol.SetString(req.Agent[:], "alice")
 
 	username, callerTag := extractGetGroupsUsername(req)
 	if username != "" {
@@ -1828,7 +1828,7 @@ func TestHandleRequestGetPwNamRootExcluded(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(rootUser, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
-	copy(req.User[40:], []byte("root\x00"))
+	copy(req.Agent[40:], []byte("root\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -1849,7 +1849,7 @@ func TestHandleRequestGetPwUidZeroExcluded(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
-	binary.LittleEndian.PutUint32(req.User[40:44], 0)
+	binary.LittleEndian.PutUint32(req.Agent[40:44], 0)
 	req.UID = 0
 
 	resp, err := handler.HandleRequest(req)
@@ -1877,7 +1877,7 @@ func TestHandleRequestGetGrNamRootExcluded(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, rootGroup))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
-	copy(req.User[40:], []byte("root\x00"))
+	copy(req.Agent[40:], []byte("root\x00"))
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -2058,7 +2058,7 @@ func TestHandleRequestCmd36CompatGetDCNameReturnsFQDNInData(t *testing.T) {
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWENT}
 	copy(req.Domain[:], "eu.example.com")
-	copy(req.User[:], "wbinfo")
+	copy(req.Agent[:], "wbinfo")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {

@@ -533,7 +533,7 @@ func TestHandlerGetPwNam(t *testing.T) {
 	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
-	protocol.SetString(req.User[40:], "EXAMPLE\\alice")
+	protocol.SetString(req.Agent[40:], "EXAMPLE\\alice")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -582,7 +582,7 @@ func TestHandlerGetPwUid(t *testing.T) {
 	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
-	binary.LittleEndian.PutUint32(req.User[40:44], user.UID)
+	binary.LittleEndian.PutUint32(req.Agent[40:44], user.UID)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -633,7 +633,7 @@ func TestHandlerGetPwUidNotFoundUsesEmptyPasswdShape(t *testing.T) {
 	handler := NewHandlerWithLDAP(newEmptyADClientForTests(), newMockLDAPClient(nil, nil), "EXAMPLE", "example.com", testProtocolVersion, cfg)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
-	binary.LittleEndian.PutUint32(req.User[40:44], 12345)
+	binary.LittleEndian.PutUint32(req.Agent[40:44], 12345)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -666,7 +666,7 @@ func TestHandlerGetGrNam(t *testing.T) {
 	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
-	protocol.SetString(req.User[40:], "EXAMPLE\\devs")
+	protocol.SetString(req.Agent[40:], "EXAMPLE\\devs")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -709,7 +709,7 @@ func TestHandlerGetGrNamMemberDNFallbackToLowerNames(t *testing.T) {
 	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
-	protocol.SetString(req.User[40:], "EXAMPLE\\unix-team")
+	protocol.SetString(req.Agent[40:], "EXAMPLE\\unix-team")
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -737,7 +737,7 @@ func TestHandlerGetGrGid(t *testing.T) {
 	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
-	binary.LittleEndian.PutUint32(req.User[40:44], group.GID)
+	binary.LittleEndian.PutUint32(req.Agent[40:44], group.GID)
 
 	resp, err := handler.HandleRequest(req)
 	if err != nil {
@@ -811,8 +811,8 @@ func TestHandlerPamAuth(t *testing.T) {
 			handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", tt.client)
 
 			req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH}
-			protocol.SetString(req.User[:], "pam_winbind")
-			protocol.SetString(req.User[40:], tt.username)
+			protocol.SetString(req.Agent[:], "pam_winbind")
+			protocol.SetString(req.Agent[40:], tt.username)
 			protocol.SetString(req.Data[:], tt.password)
 
 			resp, err := handler.HandleRequest(req)

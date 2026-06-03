@@ -1367,7 +1367,7 @@ func TestCmd43NameToSidCompatCommandNames(t *testing.T) {
 
 	var req protocol.WinbinddRequest
 	req.Cmd = protocol.WINBINDD_ALLOCATE_UID
-	copy(req.User[:], []byte("wbinfo\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
 
 	if got := commandNameForRequest(&req, nil); got != "WINBINDD_NETBIOS_NAME" {
 		t.Fatalf("commandNameForRequest() = %q, want %q", got, "WINBINDD_NETBIOS_NAME")
@@ -1416,8 +1416,8 @@ func TestExtractRequestAttributesGetPwSidCompat(t *testing.T) {
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetPwSid
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
 
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
@@ -1427,8 +1427,8 @@ func TestExtractRequestAttributesGetPwSidCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
 	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
 	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
@@ -1450,8 +1450,8 @@ func TestExtractRequestAttributesLookupSIDCompat(t *testing.T) {
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddLookupSid
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[32:], []byte("S-1-5-21-5-7-6-7507\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[32:], []byte("S-1-5-21-5-7-6-7507\x00"))
 
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
@@ -1461,8 +1461,8 @@ func TestExtractRequestAttributesLookupSIDCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
 	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
 	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
@@ -1474,8 +1474,8 @@ func TestExtractRequestAttributesLookupSIDCompat(t *testing.T) {
 	if got := attrs["target_sid"]; got != strconv.Quote("S-1-5-21-5-7-6-7507") {
 		t.Fatalf("target_sid attribute = %q, want %q", got, strconv.Quote("S-1-5-21-5-7-6-7507"))
 	}
-	if _, ok := attrs["user_lookup"]; ok {
-		t.Fatalf("user_lookup attribute unexpectedly present: %q", attrs["user_lookup"])
+	if _, ok := attrs["agent_lookup"]; ok {
+		t.Fatalf("agent_lookup attribute unexpectedly present: %q", attrs["agent_lookup"])
 	}
 }
 
@@ -1484,8 +1484,8 @@ func TestExtractRequestAttributesGetUserSIDsCompat(t *testing.T) {
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetUserSIDs
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
 
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
@@ -1495,8 +1495,8 @@ func TestExtractRequestAttributesGetUserSIDsCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
 	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
 	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
@@ -1518,8 +1518,8 @@ func TestExtractRequestAttributesGetUserDomGroupsCompat(t *testing.T) {
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetUserDomGroups
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
 
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
@@ -1529,8 +1529,8 @@ func TestExtractRequestAttributesGetUserDomGroupsCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
 	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
 	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
@@ -1552,8 +1552,8 @@ func TestExtractRequestAttributesGetSidAliasesCompat(t *testing.T) {
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetSidAliases
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
 
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
@@ -1563,8 +1563,8 @@ func TestExtractRequestAttributesGetSidAliasesCompat(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
 	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
 	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
@@ -1586,8 +1586,8 @@ func TestExtractRequestAttributesGetSidAliasesCompatRaw47(t *testing.T) {
 	var req protocol.WinbinddRequest
 	req.Length = uint32(requestSize)
 	req.Cmd = compatWinbinddGetSidAliasesV2
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("S-1-5-21-5-7-6-7507\x00"))
 
 	buf := make([]byte, requestSize)
 	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
@@ -1597,8 +1597,8 @@ func TestExtractRequestAttributesGetSidAliasesCompatRaw47(t *testing.T) {
 	binary.LittleEndian.PutUint32(buf[16:20], req.Flags)
 	binary.LittleEndian.PutUint32(buf[20:24], req.ExtraLen)
 	copy(buf[24:24+protocol.FSTRING_LEN], req.Domain[:])
-	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.User[:])
-	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.Group[:])
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3:24+protocol.FSTRING_LEN*3+4], req.UID)
 	binary.LittleEndian.PutUint32(buf[24+protocol.FSTRING_LEN*3+4:24+protocol.FSTRING_LEN*3+8], req.GID)
 	copy(buf[24+protocol.FSTRING_LEN*3+8:], req.Data[:])
@@ -1928,7 +1928,7 @@ func findCompatGetSidAliasesResponse(packets []comparePacket) ([]byte, bool) {
 
 func TestExtractLookupNameComponents_NullSeparatedDomainAndUser(t *testing.T) {
 	var req protocol.WinbinddRequest
-	copy(req.User[40:], []byte("LABD\x00user01\x00"))
+	copy(req.Agent[40:], []byte("LABD\x00user01\x00"))
 
 	domain, user := extractLookupNameComponents(&req)
 	if domain != "LABD" {
@@ -1939,19 +1939,19 @@ func TestExtractLookupNameComponents_NullSeparatedDomainAndUser(t *testing.T) {
 	}
 }
 
-func TestExtractLookupNameFromUserField_NullSeparatedDomainAndUser(t *testing.T) {
+func TestExtractLookupNameFromAgentField_NullSeparatedDomainAndUser(t *testing.T) {
 	var req protocol.WinbinddRequest
-	copy(req.User[40:], []byte("LABD\x00user01\x00"))
+	copy(req.Agent[40:], []byte("LABD\x00user01\x00"))
 
-	if got := extractLookupNameFromUserField(&req); got != "user01" {
-		t.Fatalf("extractLookupNameFromUserField() = %q, want %q", got, "user01")
+	if got := extractLookupNameFromAgentField(&req); got != "user01" {
+		t.Fatalf("extractLookupNameFromAgentField() = %q, want %q", got, "user01")
 	}
 }
 
 func TestExtractLookupNameComponents_UsernameAfterZeroGap(t *testing.T) {
 	var req protocol.WinbinddRequest
-	copy(req.User[40:], []byte("LABD\x00"))
-	copy(req.Group[40:], []byte("user01\x00"))
+	copy(req.Agent[40:], []byte("LABD\x00"))
+	copy(req.AgentExtra[40:], []byte("user01\x00"))
 
 	domain, user := extractLookupNameComponents(&req)
 	if domain != "LABD" {
@@ -1964,9 +1964,9 @@ func TestExtractLookupNameComponents_UsernameAfterZeroGap(t *testing.T) {
 
 func TestExtractLookupNameComponents_Offset32Layout(t *testing.T) {
 	var req protocol.WinbinddRequest
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[32:], []byte("LABD\x00"))
-	copy(req.Group[32:], []byte("woifnwf\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[32:], []byte("LABD\x00"))
+	copy(req.AgentExtra[32:], []byte("woifnwf\x00"))
 
 	domain, user := extractLookupNameComponents(&req)
 	if domain != "LABD" {
@@ -1977,19 +1977,19 @@ func TestExtractLookupNameComponents_Offset32Layout(t *testing.T) {
 	}
 }
 
-func TestExtractLookupNameFromGroupField_Offset32Layout(t *testing.T) {
+func TestExtractLookupNameFromAgentExtraField_Offset32Layout(t *testing.T) {
 	var req protocol.WinbinddRequest
-	copy(req.Group[32:], []byte("woifnwf\x00"))
+	copy(req.AgentExtra[32:], []byte("woifnwf\x00"))
 
-	if got := extractLookupNameFromGroupField(&req); got != "woifnwf" {
-		t.Fatalf("extractLookupNameFromGroupField() = %q, want %q", got, "woifnwf")
+	if got := extractLookupNameFromAgentExtraField(&req); got != "woifnwf" {
+		t.Fatalf("extractLookupNameFromAgentExtraField() = %q, want %q", got, "woifnwf")
 	}
 }
 
 func TestExtractRequestTargetName_GetGroupsOffset32Layout(t *testing.T) {
 	var req protocol.WinbinddRequest
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[32:], []byte("woifnwf\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[32:], []byte("woifnwf\x00"))
 
 	if got := extractRequestTargetName(&req); got != "woifnwf" {
 		t.Fatalf("extractRequestTargetName() = %q, want %q", got, "woifnwf")
@@ -1998,9 +1998,9 @@ func TestExtractRequestTargetName_GetGroupsOffset32Layout(t *testing.T) {
 
 func TestExtractRequestTargetName_PrefersUser40OverUser32(t *testing.T) {
 	var req protocol.WinbinddRequest
-	copy(req.User[:], []byte("wbinfo\x00"))
-	copy(req.User[32:], []byte("from32\x00"))
-	copy(req.User[40:], []byte("from40\x00"))
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[32:], []byte("from32\x00"))
+	copy(req.Agent[40:], []byte("from40\x00"))
 
 	if got := extractRequestTargetName(&req); got != "from40" {
 		t.Fatalf("extractRequestTargetName() = %q, want %q", got, "from40")

@@ -920,13 +920,13 @@ func requestSummary(req *protocol.WinbinddRequest) string {
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", req.ExtraLen))
 
 	domain := fstring(req.Domain[:])
-	user := fstring(req.User[:])
-	group := fstring(req.Group[:])
+	user := fstring(req.Agent[:])
+	group := fstring(req.AgentExtra[:])
 	data := fstring(req.Data[:])
 
 	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Domain:", domain))
-	b.WriteString(fmt.Sprintf("  %-11s %q\n", "User:", user))
-	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Group:", group))
+	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Agent:", user))
+	b.WriteString(fmt.Sprintf("  %-11s %q\n", "AgentExtra:", group))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "UID:", req.UID))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "GID:", req.GID))
 	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Data:", data))
@@ -1090,7 +1090,7 @@ func cmdNameForRequest(req *protocol.WinbinddRequest) string {
 		}
 	}
 	if req != nil && req.Cmd == protocol.WINBINDD_ALLOCATE_UID {
-		user := strings.TrimSpace(protocol.ExtractString(req.User[:]))
+		user := strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
 		if user == "" || user == "wbinfo" {
 			return "WINBINDD_NETBIOS_NAME"
 		}
