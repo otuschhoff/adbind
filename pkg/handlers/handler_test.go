@@ -1765,6 +1765,7 @@ func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
 
 func TestFormatPamAuthTokenEntries(t *testing.T) {
 	entries := formatPamAuthTokenEntries(
+		"S-1-5-21-749-139-949-1001",
 		[]string{
 			"S-1-5-21-749-139-949-1001",
 			"S-1-5-21-749-139-949-2002",
@@ -1777,7 +1778,6 @@ func TestFormatPamAuthTokenEntries(t *testing.T) {
 	)
 
 	want := []string{
-		"0x000003E9:0x00000007",
 		"0x000007D2:0x00000007",
 		"0x00000BBB:0x20000007",
 	}
@@ -1827,6 +1827,7 @@ func TestExtractPamAuthPasswordFromCompatLayouts(t *testing.T) {
 
 func TestFormatPamAuthTokenEntriesConvertsSIDToRIDWithExplicitAttr(t *testing.T) {
 	entries := formatPamAuthTokenEntries(
+		"S-1-5-21-749-139-949-9999",
 		[]string{
 			"S-1-5-21-749-139-949-35830:0x20000007",
 			"S-1-5-21-749-139-949-35830:0x20000007",
@@ -1840,6 +1841,30 @@ func TestFormatPamAuthTokenEntriesConvertsSIDToRIDWithExplicitAttr(t *testing.T)
 		"0x000096ED:0x00000007",
 	}
 
+	if len(entries) != len(want) {
+		t.Fatalf("entry count = %d, want %d (%v)", len(entries), len(want), entries)
+	}
+	for i := range want {
+		if entries[i] != want[i] {
+			t.Fatalf("entries[%d] = %q, want %q", i, entries[i], want[i])
+		}
+	}
+}
+
+func TestFormatPamAuthTokenEntriesExcludesUserRIDAndResource545(t *testing.T) {
+	entries := formatPamAuthTokenEntries(
+		"S-1-5-21-749-139-949-7507",
+		[]string{
+			"S-1-5-21-749-139-949-7507",
+			"S-1-5-21-749-139-949-545",
+			"S-1-5-21-749-139-949-2002",
+		},
+		map[string]struct{}{
+			"S-1-5-21-749-139-949-545": {},
+		},
+	)
+
+	want := []string{"0x000007D2:0x00000007"}
 	if len(entries) != len(want) {
 		t.Fatalf("entry count = %d, want %d (%v)", len(entries), len(want), entries)
 	}
