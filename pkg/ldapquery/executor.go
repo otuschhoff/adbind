@@ -166,7 +166,7 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=group)(sAMAccountName=%s))", ldap.EscapeFilter(groupname)),
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "distinguishedName"},
+		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
 		nil,
 	)
 
@@ -191,7 +191,7 @@ func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) 
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		fmt.Sprintf("(&(objectClass=group)(gidNumber=%d))", gid),
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "distinguishedName"},
+		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
 		nil,
 	)
 
@@ -243,7 +243,7 @@ func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
 		"(objectClass=group)",
-		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "distinguishedName"},
+		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
 		nil,
 	)
 

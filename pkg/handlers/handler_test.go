@@ -1646,6 +1646,48 @@ func TestHandleRequestGetGrGidZeroInputUsesNotFoundShape(t *testing.T) {
 	}
 }
 
+func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
+	group := &ldap.GroupInfo{
+		Name:    "ops",
+		GID:     5032,
+		Members: []string{"carol"},
+		SID:     "S-1-5-32-2",
+		DN:      "cn=ops,dc=example,dc=com",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
+	protocol.SetString(req.User[:], "nss_winbind")
+	req.Flags = 0x00020000
+	binary.LittleEndian.PutUint32(req.User[32:36], group.GID)
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETGRGID nss_winbind offset32) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETGRGID nss_winbind offset32) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETGRGID nss_winbind offset32 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+
+	var wingroup protocol.Wingroup
+	reader := bytes.NewReader(resp.Data[:])
+	if err := binary.Read(reader, binary.LittleEndian, &wingroup); err != nil {
+		t.Fatalf("failed to decode group response: %v", err)
+	}
+	if got := protocol.ExtractString(wingroup.GRName[:]); got != group.Name {
+		t.Fatalf("group name = %q, want %q", got, group.Name)
+	}
+	if wingroup.GRGID != group.GID {
+		t.Fatalf("gid = %d, want %d", wingroup.GRGID, group.GID)
+	}
+	if got := string(resp.ExtraData); got != "carol\x00" {
+		t.Fatalf("extra members = %q, want %q", got, "carol\\x00")
+	}
+}
+
 func TestHandleRequestGetGrNamEmptyInputUsesNotFoundShape(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 

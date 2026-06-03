@@ -1046,9 +1046,15 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 		i.set(idxGroupSAMPrefix, sam, rec.DN)
 		i.setGroupSID(canonicalSID, rec.DN)
 		if gid := parseUint32Value(firstNonEmpty(attrs["gidnumber"])); gid != 0 {
+			members := attrs["member"]
+			if memberUIDs := attrs["memberuid"]; len(memberUIDs) > 0 {
+				members = memberUIDs
+			} else if sfuMemberUIDs := attrs["mssfu30memberuid"]; len(sfuMemberUIDs) > 0 {
+				members = sfuMemberUIDs
+			}
 			i.setGroupSAMGID(sam, gid)
 			i.setGroupGID(gid, rec.DN)
-			i.setGroupSummaryByGID(gid, sam, attrs["member"], rec.DN)
+			i.setGroupSummaryByGID(gid, sam, members, rec.DN)
 		}
 		if isEligibleListGroupRecord(rec) {
 			i.setListGroupSAM(sam, rec.DN)

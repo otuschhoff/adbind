@@ -763,8 +763,8 @@ func TestHandlerGetGrGid(t *testing.T) {
 		t.Fatalf("members = %d, want %d", wingroup.NumGrMem, len(group.Members))
 	}
 
-	if got := string(resp.ExtraData); got != "carol" {
-		t.Fatalf("extra members = %q, want %q", got, "carol")
+	if got := string(resp.ExtraData); got != "carol\x00" {
+		t.Fatalf("extra members = %q, want %q", got, "carol\\x00")
 	}
 }
 
