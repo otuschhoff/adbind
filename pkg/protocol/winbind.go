@@ -263,18 +263,43 @@ func decodeCommandOverlayFields(req *WinbinddRequest) {
 
 	switch req.Cmd {
 	case WINBINDD_GETPWUID:
-		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
-		if isNSSWinbindLayout(req) {
-			uid = binary.LittleEndian.Uint32(req.Agent[32:36])
-		}
-		req.UID = uid
+		req.UID = decodeRequestedID(req, req.UID)
 	case WINBINDD_GETGRGID:
-		gid := binary.LittleEndian.Uint32(req.Agent[40:44])
-		if isNSSWinbindLayout(req) {
-			gid = binary.LittleEndian.Uint32(req.Agent[32:36])
-		}
-		req.GID = gid
+		req.GID = decodeRequestedID(req, req.GID)
 	}
+}
+
+func decodeRequestedID(req *WinbinddRequest, canonical uint32) uint32 {
+	if req == nil {
+		return canonical
+	}
+
+	// In the 2136-byte request layout, command-specific numeric arguments are at
+	// the start of command data, which maps to Agent[40:44] in this parser.
+	commandDataID := binary.LittleEndian.Uint32(req.Agent[40:44])
+	if req.Length >= 2136 {
+		if commandDataID != 0 {
+			return commandDataID
+		}
+		if canonical != 0 {
+			return canonical
+		}
+	} else {
+		if canonical != 0 {
+			return canonical
+		}
+		if commandDataID != 0 {
+			return commandDataID
+		}
+	}
+
+	if isNSSWinbindLayout(req) {
+		if compatID := binary.LittleEndian.Uint32(req.Agent[32:36]); compatID != 0 {
+			return compatID
+		}
+	}
+
+	return canonical
 }
 
 func isNSSWinbindLayout(req *WinbinddRequest) bool {
