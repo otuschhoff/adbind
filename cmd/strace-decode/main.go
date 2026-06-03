@@ -2189,8 +2189,146 @@ func decodePamAuthResponseAttributes(payload []byte, extra []byte) map[string]st
 		if len(entries) > 0 {
 			attrs["pam_extra_sample"] = formatListSample(entries, 5)
 		}
+		decodedEntries, malformedCount := parsePamAuthExtraEntries(entries)
+		if len(decodedEntries) > 0 {
+			attrs["pam_extra_attr_counts"] = formatPamAuthAttrCounts(decodedEntries)
+			attrs["pam_extra_decoded_sample"] = formatPamAuthDecodedSample(decodedEntries, 5)
+		}
+		if malformedCount > 0 {
+			attrs["pam_extra_malformed"] = fmt.Sprintf("%d", malformedCount)
+		}
 	}
 	return attrs
+}
+
+type pamAuthExtraEntry struct {
+	principal     string
+	principalType string
+	rid           uint32
+	hasRID        bool
+	attrMask      uint32
+	flags         []string
+}
+
+func parsePamAuthExtraEntries(lines []string) ([]pamAuthExtraEntry, int) {
+	decoded := make([]pamAuthExtraEntry, 0, len(lines))
+	malformed := 0
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts := strings.SplitN(line, ":", 2)
+		if len(parts) != 2 {
+			malformed++
+			continue
+		}
+		principal := strings.TrimSpace(parts[0])
+		maskText := strings.TrimSpace(parts[1])
+		if principal == "" || maskText == "" {
+			malformed++
+			continue
+		}
+		mask64, err := strconv.ParseUint(maskText, 0, 32)
+		if err != nil {
+			malformed++
+			continue
+		}
+		entry := pamAuthExtraEntry{
+			principal: principal,
+			attrMask:  uint32(mask64),
+			flags:     decodeTokenGroupAttrFlags(uint32(mask64)),
+		}
+		if strings.HasPrefix(strings.ToLower(principal), "0x") {
+			if rid64, err := strconv.ParseUint(principal, 0, 32); err == nil {
+				entry.principalType = "rid"
+				entry.rid = uint32(rid64)
+				entry.hasRID = true
+			} else {
+				entry.principalType = "hex"
+			}
+		} else if strings.HasPrefix(principal, "S-") {
+			entry.principalType = "sid"
+		} else {
+			entry.principalType = "unknown"
+		}
+		decoded = append(decoded, entry)
+	}
+	return decoded, malformed
+}
+
+func decodeTokenGroupAttrFlags(mask uint32) []string {
+	type bitName struct {
+		mask uint32
+		name string
+	}
+	known := []bitName{
+		{0x00000001, "MANDATORY"},
+		{0x00000002, "ENABLED_BY_DEFAULT"},
+		{0x00000004, "ENABLED"},
+		{0x00000008, "OWNER"},
+		{0x00000010, "USE_FOR_DENY_ONLY"},
+		{0x00000020, "INTEGRITY"},
+		{0x00000040, "INTEGRITY_ENABLED"},
+		{0x20000000, "RESOURCE"},
+		{0xC0000000, "LOGON_ID"},
+	}
+	flags := make([]string, 0, len(known))
+	remaining := mask
+	for _, bit := range known {
+		if bit.mask == 0 {
+			continue
+		}
+		if (mask & bit.mask) == bit.mask {
+			flags = append(flags, bit.name)
+			remaining &^= bit.mask
+		}
+	}
+	if remaining != 0 {
+		flags = append(flags, fmt.Sprintf("UNKNOWN(0x%08X)", remaining))
+	}
+	if len(flags) == 0 {
+		flags = append(flags, "NONE")
+	}
+	return flags
+}
+
+func formatPamAuthAttrCounts(entries []pamAuthExtraEntry) string {
+	if len(entries) == 0 {
+		return "[]"
+	}
+	counts := make(map[uint32]int)
+	for _, entry := range entries {
+		counts[entry.attrMask]++
+	}
+	masks := make([]uint32, 0, len(counts))
+	for mask := range counts {
+		masks = append(masks, mask)
+	}
+	sort.Slice(masks, func(i, j int) bool { return masks[i] < masks[j] })
+	parts := make([]string, 0, len(masks))
+	for _, mask := range masks {
+		parts = append(parts, fmt.Sprintf("0x%08X=%d", mask, counts[mask]))
+	}
+	return "[" + strings.Join(parts, ", ") + "]"
+}
+
+func formatPamAuthDecodedSample(entries []pamAuthExtraEntry, limit int) string {
+	if len(entries) == 0 {
+		return "[]"
+	}
+	if limit > 0 && len(entries) > limit {
+		entries = entries[:limit]
+	}
+	items := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		principalDesc := entry.principal
+		if entry.principalType == "rid" && entry.hasRID {
+			principalDesc = fmt.Sprintf("RID 0x%08X (%d)", entry.rid, entry.rid)
+		}
+		items = append(items, fmt.Sprintf("%s attrs=0x%08X [%s]", principalDesc, entry.attrMask, strings.Join(entry.flags, ", ")))
+	}
+	return formatListSample(items, limit)
 }
 
 // decodeDsGetDCNameAttributes decodes WINBINDD_DSGETDCNAME response attributes
@@ -3503,6 +3641,15 @@ func printResponseSubstructure(cmd uint32, payload []byte, extra []byte) {
 			} else {
 				fmt.Printf("  info: extra_entries=%s\n", extraEntries)
 			}
+		}
+		if counts, ok := attrs["pam_extra_attr_counts"]; ok {
+			fmt.Printf("  info: extra_attr_counts=%s\n", counts)
+		}
+		if decodedSample, ok := attrs["pam_extra_decoded_sample"]; ok {
+			fmt.Printf("  info: extra_decoded_sample=%s\n", decodedSample)
+		}
+		if malformed, ok := attrs["pam_extra_malformed"]; ok {
+			fmt.Printf("  info: extra_malformed=%s\n", malformed)
 		}
 	case compatWinbinddPingDC:
 		if err := decodePingDC(payload, extra); err != nil {

@@ -1002,7 +1002,7 @@ func TestExtractResponseAttributesPamAuth(t *testing.T) {
 	binary.LittleEndian.PutUint32(resp[8:12], 0)
 	copy(resp[12:12+protocol.FSTRING_LEN], []byte("NT_STATUS_OK\x00"))
 	copy(resp[12+protocol.FSTRING_LEN:12+protocol.FSTRING_LEN*2], []byte("The operation completed successfully.\x00"))
-	copy(resp[4008:], []byte("0x00001AB1:0x00000007\n0x000067BC:0x00000007\n\x00"))
+	copy(resp[4008:], []byte("0x00001AB1:0x00000007\nS-1-5-21-5-7-6-7507:0x20000007\n\x00"))
 
 	attrs := extractResponseAttributes(resp, protocol.WINBINDD_PAM_AUTH)
 	if got := attrs["pam_error"]; got != "0" {
@@ -1016,6 +1016,16 @@ func TestExtractResponseAttributesPamAuth(t *testing.T) {
 	}
 	if got := attrs["pam_extra_entries"]; got != "2" {
 		t.Fatalf("pam_extra_entries = %q, want %q", got, "2")
+	}
+	if got := attrs["pam_extra_attr_counts"]; got != "[0x00000007=1, 0x20000007=1]" {
+		t.Fatalf("pam_extra_attr_counts = %q, want %q", got, "[0x00000007=1, 0x20000007=1]")
+	}
+	decodedSample := attrs["pam_extra_decoded_sample"]
+	if !strings.Contains(decodedSample, "RID 0x00001AB1 (6833)") {
+		t.Fatalf("pam_extra_decoded_sample missing RID decode: %q", decodedSample)
+	}
+	if !strings.Contains(decodedSample, "RESOURCE") {
+		t.Fatalf("pam_extra_decoded_sample missing RESOURCE flag decode: %q", decodedSample)
 	}
 }
 
