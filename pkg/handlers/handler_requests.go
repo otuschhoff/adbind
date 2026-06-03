@@ -1006,7 +1006,13 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
 		}
-		setPamAuthResponseData(resp, 1, "NT_STATUS_LOGON_FAILURE", "Logon failure")
+		if isWrongPasswordAuthError(err) {
+			resp.StructVersion = 0
+			setPamAuthResponseData(resp, 0xC000006A, 7, "NT_STATUS_WRONG_PASSWORD", "When trying to update a password, this return status indicates that the value provided as the current password is not correct.")
+			setPamAuthAuthoritative(resp, 1)
+		} else {
+			setPamAuthResponseData(resp, 1, 1, "NT_STATUS_LOGON_FAILURE", "Logon failure")
+		}
 		return resp, err
 	}
 
@@ -1016,7 +1022,7 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
 	}
-	setPamAuthResponseData(resp, 0, "NT_STATUS_OK", "The operation completed successfully.")
+	setPamAuthResponseData(resp, 0, 0, "NT_STATUS_OK", "The operation completed successfully.")
 
 	var extraEntries []string
 	if extraEntries, err := h.buildPamAuthExtraEntries(username); err != nil {
@@ -1091,16 +1097,35 @@ func extractPamAuthPassword(req *protocol.WinbinddRequest) string {
 	return prefix + tail
 }
 
-func setPamAuthResponseData(resp *protocol.WinbinddResponse, pamError uint32, ntStatus, message string) {
+func setPamAuthResponseData(resp *protocol.WinbinddResponse, ntStatusCode uint32, pamError uint32, ntStatus, message string) {
 	if resp == nil {
 		return
 	}
-	// Samba auth_reply starts with nt_status numeric; keep this as 0 for success/error parity with current behavior.
-	binary.LittleEndian.PutUint32(resp.Data[0:4], pamError)
+	binary.LittleEndian.PutUint32(resp.Data[0:4], ntStatusCode)
 	protocol.SetString(resp.Data[4:4+protocol.FSTRING_LEN], ntStatus)
 	protocol.SetString(resp.Data[4+protocol.FSTRING_LEN:4+2*protocol.FSTRING_LEN], message)
 	// Canonical pam_error field location in Samba auth_reply.
 	binary.LittleEndian.PutUint32(resp.Data[4+2*protocol.FSTRING_LEN:4+2*protocol.FSTRING_LEN+4], pamError)
+}
+
+func setPamAuthAuthoritative(resp *protocol.WinbinddResponse, authoritative uint8) {
+	if resp == nil {
+		return
+	}
+	const authAuthoritativeOffset = 4 + protocol.FSTRING_LEN + protocol.FSTRING_LEN + 4 + 16 + 8 + protocol.FSTRING_LEN + 4
+	resp.Data[authAuthoritativeOffset] = authoritative
+}
+
+func isWrongPasswordAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "invalid credentials") ||
+		strings.Contains(msg, "ldap error 49") ||
+		strings.Contains(msg, "ldap result code 49") ||
+		strings.Contains(msg, "wrong password") ||
+		strings.Contains(msg, "data 52e")
 }
 
 func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse, req *protocol.WinbinddRequest, username string, entries []string) {

@@ -787,6 +787,8 @@ func TestHandlerPamAuth(t *testing.T) {
 		password  string
 		wantError bool
 		wantCode  uint32
+		wantNT    uint32
+		wantPAM   uint32
 	}{
 		{
 			name:      "auth success",
@@ -795,6 +797,8 @@ func TestHandlerPamAuth(t *testing.T) {
 			password:  "secret",
 			wantError: false,
 			wantCode:  protocol.WINBINDD_OK,
+			wantNT:    0,
+			wantPAM:   0,
 		},
 		{
 			name:      "auth missing user",
@@ -803,6 +807,8 @@ func TestHandlerPamAuth(t *testing.T) {
 			password:  "secret",
 			wantError: true,
 			wantCode:  protocol.WINBINDD_ERROR,
+			wantNT:    1,
+			wantPAM:   1,
 		},
 	}
 
@@ -829,20 +835,21 @@ func TestHandlerPamAuth(t *testing.T) {
 				t.Fatalf("result = %d, want %d", resp.Result, tt.wantCode)
 			}
 
-			gotPamErr := binary.LittleEndian.Uint32(resp.Data[0:4])
+			gotNTStatusCode := binary.LittleEndian.Uint32(resp.Data[0:4])
+			gotPamErr := binary.LittleEndian.Uint32(resp.Data[516:520])
 			gotStatus := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN])
 			gotMessage := protocol.ExtractString(resp.Data[4+protocol.FSTRING_LEN : 4+2*protocol.FSTRING_LEN])
+			if gotNTStatusCode != tt.wantNT {
+				t.Fatalf("nt_status_code = 0x%08x, want 0x%08x", gotNTStatusCode, tt.wantNT)
+			}
+			if gotPamErr != tt.wantPAM {
+				t.Fatalf("pam_error = %d, want %d", gotPamErr, tt.wantPAM)
+			}
 			if tt.wantError {
-				if gotPamErr == 0 {
-					t.Fatalf("pam_error = %d, want non-zero on auth failure", gotPamErr)
-				}
 				if gotStatus != "NT_STATUS_LOGON_FAILURE" {
 					t.Fatalf("nt_status = %q, want %q", gotStatus, "NT_STATUS_LOGON_FAILURE")
 				}
 			} else {
-				if gotPamErr != 0 {
-					t.Fatalf("pam_error = %d, want 0", gotPamErr)
-				}
 				if gotStatus != "NT_STATUS_OK" {
 					t.Fatalf("nt_status = %q, want %q", gotStatus, "NT_STATUS_OK")
 				}
@@ -851,6 +858,41 @@ func TestHandlerPamAuth(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPamAuthWrongPasswordHelpers(t *testing.T) {
+	resp := &protocol.WinbinddResponse{}
+	setPamAuthResponseData(resp, 0xC000006A, 7, "NT_STATUS_WRONG_PASSWORD", "When trying to update a password, this return status indicates that the value provided as the current password is not correct.")
+	setPamAuthAuthoritative(resp, 1)
+
+	if got := binary.LittleEndian.Uint32(resp.Data[0:4]); got != 0xC000006A {
+		t.Fatalf("nt_status_code = 0x%08x, want 0xC000006A", got)
+	}
+	if got := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN]); got != "NT_STATUS_WRONG_PASSWORD" {
+		t.Fatalf("nt_status = %q, want %q", got, "NT_STATUS_WRONG_PASSWORD")
+	}
+	if got := binary.LittleEndian.Uint32(resp.Data[516:520]); got != 7 {
+		t.Fatalf("pam_error = %d, want 7", got)
+	}
+	if got := resp.Data[804]; got != 1 {
+		t.Fatalf("authoritative = %d, want 1", got)
+	}
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "invalid credentials", err: fmt.Errorf("ldap error 49: invalid credentials"), want: true},
+		{name: "ldap result code 49", err: fmt.Errorf("LDAP Result Code 49 \"Invalid Credentials\""), want: true},
+		{name: "ad 52e", err: fmt.Errorf("AcceptSecurityContext error, data 52e, v2580"), want: true},
+		{name: "other error", err: fmt.Errorf("backend unavailable"), want: false},
+	} {
+		if got := isWrongPasswordAuthError(tc.err); got != tc.want {
+			t.Fatalf("isWrongPasswordAuthError(%s) = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
