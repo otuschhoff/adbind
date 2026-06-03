@@ -152,13 +152,11 @@ func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {
 }
 
 func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, time.Duration, error) {
-	cacheStart := time.Now()
-
 	refreshCacheDur, refreshLDAPDur, refreshErr := d.ensureListUsersIndexFresh()
 	if refreshErr != nil {
 		return nil, refreshCacheDur, refreshLDAPDur, refreshErr
 	}
-	cacheBase := time.Since(cacheStart) + refreshCacheDur
+	cacheBase := refreshCacheDur
 	ldapBase := refreshLDAPDur
 
 	if sams := d.idx.ListEligibleUserSAMs(); len(sams) > 0 {
@@ -247,11 +245,6 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 }
 
 func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
-	conn := client.LDAPConn()
-	if conn == nil {
-		return nil, fmt.Errorf("ldap conn is nil")
-	}
-
 	req := &ldap.SearchRequest{
 		BaseDN:       d.baseDN,
 		Scope:        ldap.ScopeWholeSubtree,
@@ -259,20 +252,20 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 		SizeLimit:    0,
 		TimeLimit:    20,
 		TypesOnly:    false,
-		Filter:       "(&(objectClass=user)(objectCategory=person)(uidNumber>=1)(gidNumber=*))",
+		Filter:       "(&(objectClass=user)(objectCategory=person))",
 		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
-	sr, err := conn.Search(req)
+	entries, err := client.SearchWithPaging(req)
 	if err != nil {
 		return nil, err
 	}
-	if len(sr.Entries) == 0 {
+	if len(entries) == 0 {
 		return nil, nil
 	}
 
-	users := make([]*ldapattr.UserInfo, 0, len(sr.Entries))
-	for _, entry := range sr.Entries {
+	users := make([]*ldapattr.UserInfo, 0, len(entries))
+	for _, entry := range entries {
 		if entry == nil {
 			continue
 		}
@@ -307,13 +300,11 @@ func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
 }
 
 func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration, time.Duration, error) {
-	cacheStart := time.Now()
-
 	refreshCacheDur, refreshLDAPDur, refreshErr := d.ensureListGroupsIndexFresh()
 	if refreshErr != nil {
 		return nil, refreshCacheDur, refreshLDAPDur, refreshErr
 	}
-	cacheBase := time.Since(cacheStart) + refreshCacheDur
+	cacheBase := refreshCacheDur
 	ldapBase := refreshLDAPDur
 
 	if sams := d.idx.ListEligibleGroupSAMs(); len(sams) > 0 {
@@ -497,11 +488,6 @@ func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, err
 }
 
 func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {
-	conn := client.LDAPConn()
-	if conn == nil {
-		return nil, fmt.Errorf("ldap conn is nil")
-	}
-
 	req := &ldap.SearchRequest{
 		BaseDN:       d.baseDN,
 		Scope:        ldap.ScopeWholeSubtree,
@@ -513,16 +499,16 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 		Attributes:   []string{"sAMAccountName", "gidNumber", "groupType", "member", "objectSid", "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
 	}
 
-	sr, err := conn.Search(req)
+	entries, err := client.SearchWithPaging(req)
 	if err != nil {
 		return nil, err
 	}
-	if len(sr.Entries) == 0 {
+	if len(entries) == 0 {
 		return nil, nil
 	}
 
-	groups := make([]*ldapattr.GroupInfo, 0, len(sr.Entries))
-	for _, entry := range sr.Entries {
+	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
+	for _, entry := range entries {
 		if entry == nil {
 			continue
 		}
