@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"syscall"
 	"time"
 
@@ -120,6 +121,11 @@ func main() {
 				return fmt.Errorf("invalid configuration: %w", err)
 			}
 
+			effectiveDNSFallback := strings.TrimSpace(dnsFallback)
+			if effectiveDNSFallback == "" {
+				effectiveDNSFallback = strings.TrimSpace(cfg.DNSCache.DNSFallback)
+			}
+
 			if store, err := persist.InitializeGlobal(""); err != nil {
 				logger.Warnf("Persistent cache disabled: %v", err)
 			} else {
@@ -205,7 +211,7 @@ func main() {
 				DebugDCRouter:        debugDCRouter,
 				PollInterval:         1 * time.Minute,
 				NoLDAPAutoRefresh:    noLDAPAutoRefresh,
-				DNSBootstrapFallback: dnsFallback,
+				DNSBootstrapFallback: effectiveDNSFallback,
 			})
 			if domainErr != nil {
 				logger.Warnf("Domain object disabled: %v", domainErr)

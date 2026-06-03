@@ -28,6 +28,8 @@ ldap:
 domain:
   name: EXAMPLE
   dns_domain: example.com
+dns_cache:
+  dns_fallback: 10.10.10.53
 `,
 			wantErr: false,
 			checkFunc: func(t *testing.T, c *Config) {
@@ -51,6 +53,9 @@ domain:
 				}
 				if c.Domain.DNSDomain != "example.com" {
 					t.Errorf("Domain.DNSDomain = %q, want %q", c.Domain.DNSDomain, "example.com")
+				}
+				if c.DNSCache.DNSFallback != "10.10.10.53" {
+					t.Errorf("DNSCache.DNSFallback = %q, want %q", c.DNSCache.DNSFallback, "10.10.10.53")
 				}
 			},
 		},

@@ -51,8 +51,9 @@ type KerberosConfig struct {
 
 // DNSCacheConfig holds settings for DNS caching.
 type DNSCacheConfig struct {
-	NegativeTTLMins   int `yaml:"negative_ttl_mins"`    // Optional: negative cache TTL in minutes (default 60)
-	DNSFallbackWaitMS int `yaml:"dns_fallback_wait_ms"` // Optional: wait before fallback to all DC DNS servers (default 20)
+	NegativeTTLMins   int    `yaml:"negative_ttl_mins"`    // Optional: negative cache TTL in minutes (default 60)
+	DNSFallbackWaitMS int    `yaml:"dns_fallback_wait_ms"` // Optional: wait before fallback to all DC DNS servers (default 20)
+	DNSFallback       string `yaml:"dns_fallback"`         // Optional: bootstrap DNS server IP when cache/resolv.conf are unusable
 }
 
 // DomainConfig holds Active Directory domain identification settings.
