@@ -781,34 +781,46 @@ func TestHandlerPamAuth(t *testing.T) {
 	}
 
 	tests := []struct {
-		name      string
-		client    *testutil.MockLDAPClient
-		username  string
-		password  string
-		wantError bool
-		wantCode  uint32
-		wantNT    uint32
-		wantPAM   uint32
+		name         string
+		client       *testutil.MockLDAPClient
+		username     string
+		password     string
+		wantError    bool
+		wantCode     uint32
+		wantStruct   uint32
+		wantNT       uint32
+		wantPAM      uint32
+		wantStatus   string
+		wantMessage  string
+		wantAuthByte uint8
 	}{
 		{
-			name:      "auth success",
-			client:    newMockLDAPClient(user, nil),
-			username:  "EXAMPLE\\dana",
-			password:  "secret",
-			wantError: false,
-			wantCode:  protocol.WINBINDD_OK,
-			wantNT:    0,
-			wantPAM:   0,
+			name:         "auth success",
+			client:       newMockLDAPClient(user, nil),
+			username:     "EXAMPLE\\dana",
+			password:     "secret",
+			wantError:    false,
+			wantCode:     protocol.WINBINDD_OK,
+			wantStruct:   2,
+			wantNT:       0,
+			wantPAM:      0,
+			wantStatus:   "NT_STATUS_OK",
+			wantMessage:  "The operation completed successfully.",
+			wantAuthByte: 1,
 		},
 		{
-			name:      "auth missing user",
-			client:    newMockLDAPClient(nil, nil),
-			username:  "EXAMPLE\\missing",
-			password:  "secret",
-			wantError: true,
-			wantCode:  protocol.WINBINDD_ERROR,
-			wantNT:    1,
-			wantPAM:   1,
+			name:         "auth missing user",
+			client:       newMockLDAPClient(nil, nil),
+			username:     "EXAMPLE\\missing",
+			password:     "secret",
+			wantError:    true,
+			wantCode:     protocol.WINBINDD_ERROR,
+			wantStruct:   0,
+			wantNT:       0xC0000064,
+			wantPAM:      10,
+			wantStatus:   "NT_STATUS_NO_SUCH_USER",
+			wantMessage:  "The specified account does not exist.",
+			wantAuthByte: 1,
 		},
 	}
 
@@ -834,28 +846,29 @@ func TestHandlerPamAuth(t *testing.T) {
 			if resp.Result != tt.wantCode {
 				t.Fatalf("result = %d, want %d", resp.Result, tt.wantCode)
 			}
+			if resp.StructVersion != tt.wantStruct {
+				t.Fatalf("struct_version = %d, want %d", resp.StructVersion, tt.wantStruct)
+			}
 
 			gotNTStatusCode := binary.LittleEndian.Uint32(resp.Data[0:4])
 			gotPamErr := binary.LittleEndian.Uint32(resp.Data[516:520])
 			gotStatus := protocol.ExtractString(resp.Data[4 : 4+protocol.FSTRING_LEN])
 			gotMessage := protocol.ExtractString(resp.Data[4+protocol.FSTRING_LEN : 4+2*protocol.FSTRING_LEN])
+			gotAuthByte := resp.Data[804]
 			if gotNTStatusCode != tt.wantNT {
 				t.Fatalf("nt_status_code = 0x%08x, want 0x%08x", gotNTStatusCode, tt.wantNT)
 			}
 			if gotPamErr != tt.wantPAM {
 				t.Fatalf("pam_error = %d, want %d", gotPamErr, tt.wantPAM)
 			}
-			if tt.wantError {
-				if gotStatus != "NT_STATUS_LOGON_FAILURE" {
-					t.Fatalf("nt_status = %q, want %q", gotStatus, "NT_STATUS_LOGON_FAILURE")
-				}
-			} else {
-				if gotStatus != "NT_STATUS_OK" {
-					t.Fatalf("nt_status = %q, want %q", gotStatus, "NT_STATUS_OK")
-				}
-				if gotMessage == "" {
-					t.Fatal("pam_message is empty, want non-empty success message")
-				}
+			if gotStatus != tt.wantStatus {
+				t.Fatalf("nt_status = %q, want %q", gotStatus, tt.wantStatus)
+			}
+			if gotMessage != tt.wantMessage {
+				t.Fatalf("message = %q, want %q", gotMessage, tt.wantMessage)
+			}
+			if gotAuthByte != tt.wantAuthByte {
+				t.Fatalf("authoritative = %d, want %d", gotAuthByte, tt.wantAuthByte)
 			}
 		})
 	}
@@ -892,6 +905,22 @@ func TestPamAuthWrongPasswordHelpers(t *testing.T) {
 	} {
 		if got := isWrongPasswordAuthError(tc.err); got != tc.want {
 			t.Fatalf("isWrongPasswordAuthError(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "not found", err: fmt.Errorf("ldap error 32: object not found"), want: true},
+		{name: "result code 32", err: fmt.Errorf("LDAP Result Code 32 \"No Such Object\""), want: true},
+		{name: "no such user", err: fmt.Errorf("no such user in directory"), want: true},
+		{name: "wrong password", err: fmt.Errorf("invalid credentials"), want: false},
+	} {
+		if got := isNoSuchUserAuthError(tc.err); got != tc.want {
+			t.Fatalf("isNoSuchUserAuthError(%s) = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

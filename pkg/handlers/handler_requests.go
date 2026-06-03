@@ -1006,7 +1006,11 @@ func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.Winbin
 			Result:        protocol.WINBINDD_ERROR,
 			StructVersion: 2,
 		}
-		if isWrongPasswordAuthError(err) {
+		if isNoSuchUserAuthError(err) {
+			resp.StructVersion = 0
+			setPamAuthResponseData(resp, 0xC0000064, 10, "NT_STATUS_NO_SUCH_USER", "The specified account does not exist.")
+			setPamAuthAuthoritative(resp, 1)
+		} else if isWrongPasswordAuthError(err) {
 			resp.StructVersion = 0
 			setPamAuthResponseData(resp, 0xC000006A, 7, "NT_STATUS_WRONG_PASSWORD", "When trying to update a password, this return status indicates that the value provided as the current password is not correct.")
 			setPamAuthAuthoritative(resp, 1)
@@ -1126,6 +1130,19 @@ func isWrongPasswordAuthError(err error) bool {
 		strings.Contains(msg, "ldap result code 49") ||
 		strings.Contains(msg, "wrong password") ||
 		strings.Contains(msg, "data 52e")
+}
+
+func isNoSuchUserAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "no such user") ||
+		strings.Contains(msg, "no such object") ||
+		strings.Contains(msg, "ldap error 32") ||
+		strings.Contains(msg, "ldap result code 32") ||
+		strings.Contains(msg, "result code 32")
 }
 
 func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse, req *protocol.WinbinddRequest, username string, entries []string) {
