@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -85,6 +86,34 @@ domain:
 				}
 				if c.Domain.SiteRescanMins != 24*60 {
 					t.Errorf("Domain.SiteRescanMins = %d, want %d", c.Domain.SiteRescanMins, 24*60)
+				}
+			},
+		},
+		{
+			name: "Kerberos defaults keytab and principal",
+			yamlContent: `
+ldap:
+  use_tls: true
+domain:
+  dns_domain: example.com
+kerberos: {}
+`,
+			wantErr: false,
+			checkFunc: func(t *testing.T, c *Config) {
+				if c.Kerberos == nil {
+					t.Fatal("Kerberos config is nil, want defaults applied")
+				}
+				if c.Kerberos.Keytab != "/etc/krb5.keytab" {
+					t.Errorf("Kerberos.Keytab = %q, want %q", c.Kerberos.Keytab, "/etc/krb5.keytab")
+				}
+				hostname, err := os.Hostname()
+				if err != nil {
+					t.Fatalf("os.Hostname() error: %v", err)
+				}
+				short := strings.ToUpper(strings.Split(strings.TrimSpace(hostname), ".")[0])
+				wantPrincipal := short + "$@EXAMPLE.COM"
+				if c.Kerberos.Principal != wantPrincipal {
+					t.Errorf("Kerberos.Principal = %q, want %q", c.Kerberos.Principal, wantPrincipal)
 				}
 			},
 		},

@@ -16,6 +16,9 @@ ldap:
 
 # Kerberos/GSSAPI authentication (optional, replaces bind_dn/bind_password)
 # When configured, uses GSSAPI for LDAP authentication instead of simple bind
+# Defaults when omitted:
+#   keytab -> /etc/krb5.keytab
+#   principal -> <SHORTNAME>$@<REALM> (SHORTNAME from hostname, REALM from dns_domain uppercased)
 # kerberos:
 #   keytab: /etc/adbind/adbind.keytab      # Path to MIT krb5 keytab file
 #   principal: host/server.example.com@EXAMPLE.COM  # Client principal name
