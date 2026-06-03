@@ -4368,8 +4368,8 @@ func printPamAuthExtraEntryDiff(refResp []byte, liveResp []byte) {
 	_, refExtra := splitResponsePayload(refResp)
 	_, liveExtra := splitResponsePayload(liveResp)
 
-	refEntries := normalizeListEntries(parseStringList(refExtra))
-	liveEntries := normalizeListEntries(parseStringList(liveExtra))
+	refEntries := normalizePamAuthEntriesForDiff(parseStringList(refExtra))
+	liveEntries := normalizePamAuthEntriesForDiff(parseStringList(liveExtra))
 	onlyRef, onlyLive := diffListEntries(refEntries, liveEntries)
 
 	if len(onlyRef) == 0 && len(onlyLive) == 0 {
@@ -4402,6 +4402,78 @@ func normalizeListEntries(entries []string) []string {
 		out = append(out, entry)
 	}
 	return out
+}
+
+func normalizePamAuthEntriesForDiff(entries []string) []string {
+	trimmed := normalizeListEntries(entries)
+	out := make([]string, 0, len(trimmed))
+	for _, entry := range trimmed {
+		out = append(out, canonicalizePamAuthEntry(entry))
+	}
+	return out
+}
+
+func canonicalizePamAuthEntry(entry string) string {
+	entry = strings.TrimSpace(entry)
+	if entry == "" {
+		return ""
+	}
+
+	parts := strings.SplitN(entry, ":", 2)
+	if len(parts) != 2 {
+		return entry
+	}
+
+	principal := strings.TrimSpace(parts[0])
+	maskText := strings.TrimSpace(parts[1])
+	if principal == "" || maskText == "" {
+		return entry
+	}
+
+	if rid, ok := sidRIDValue(principal); ok {
+		principal = fmt.Sprintf("0x%08X", rid)
+	} else if rid, ok := parseUint32Auto(principal); ok {
+		principal = fmt.Sprintf("0x%08X", rid)
+	}
+
+	if mask, ok := parseUint32Auto(maskText); ok {
+		maskText = fmt.Sprintf("0x%08X", mask)
+	}
+
+	return principal + ":" + maskText
+}
+
+func sidRIDValue(value string) (uint32, bool) {
+	value = strings.TrimSpace(value)
+	if !strings.HasPrefix(value, "S-") {
+		return 0, false
+	}
+	idx := strings.LastIndex(value, "-")
+	if idx <= 0 || idx+1 >= len(value) {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(value[idx+1:], 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(v), true
+}
+
+func parseUint32Auto(value string) (uint32, bool) {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return 0, false
+	}
+	base := 10
+	if strings.HasPrefix(v, "0x") || strings.HasPrefix(v, "0X") {
+		base = 16
+		v = v[2:]
+	}
+	u, err := strconv.ParseUint(v, base, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(u), true
 }
 
 func diffListEntries(refEntries []string, liveEntries []string) ([]string, []string) {
