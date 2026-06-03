@@ -2179,3 +2179,46 @@ func TestExtractRequestTargetName_PrefersUser40OverUser32(t *testing.T) {
 		t.Fatalf("extractRequestTargetName() = %q, want %q", got, "from40")
 	}
 }
+
+func TestDiffListEntries(t *testing.T) {
+	ref := []string{"A", "B", "B", "C"}
+	live := []string{"B", "C", "D", "D"}
+
+	onlyRef, onlyLive := diffListEntries(ref, live)
+
+	wantOnlyRef := []string{"A", "B"}
+	wantOnlyLive := []string{"D (x2)"}
+
+	if len(onlyRef) != len(wantOnlyRef) {
+		t.Fatalf("len(onlyRef) = %d, want %d (%v)", len(onlyRef), len(wantOnlyRef), onlyRef)
+	}
+	for i := range wantOnlyRef {
+		if onlyRef[i] != wantOnlyRef[i] {
+			t.Fatalf("onlyRef[%d] = %q, want %q", i, onlyRef[i], wantOnlyRef[i])
+		}
+	}
+
+	if len(onlyLive) != len(wantOnlyLive) {
+		t.Fatalf("len(onlyLive) = %d, want %d (%v)", len(onlyLive), len(wantOnlyLive), onlyLive)
+	}
+	for i := range wantOnlyLive {
+		if onlyLive[i] != wantOnlyLive[i] {
+			t.Fatalf("onlyLive[%d] = %q, want %q", i, onlyLive[i], wantOnlyLive[i])
+		}
+	}
+}
+
+func TestNormalizeListEntries(t *testing.T) {
+	entries := []string{"", "  ", "  foo", "bar  ", " baz "}
+	got := normalizeListEntries(entries)
+	want := []string{"foo", "bar", "baz"}
+
+	if len(got) != len(want) {
+		t.Fatalf("len(got) = %d, want %d (%v)", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
