@@ -651,16 +651,7 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	var userInfo *ldapclient.UserInfo
 	var err error
 
-	// For GETPWNAM, username is stored at Agent[40:]
-	// Position 0-33: calling process name ("wbinfo")
-	// Position 34-39: 6 bytes padding
-	// Position 40+: actual username to lookup ("user01")
-	username := protocol.ExtractString(req.Agent[40:])
-
-	// Fallback: try Data field if username is empty
-	if username == "" {
-		username = protocol.ExtractString(req.Data[:])
-	}
+	username := extractTargetNameFromRequest(req)
 
 	// Strip domain prefix if present (DOMAIN\user or user@domain)
 	if idx := strings.Index(username, "\\"); idx != -1 {
@@ -801,14 +792,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	var groupInfo *ldapclient.GroupInfo
 	var err error
 
-	// For GETGRNAM, group name is stored at Agent[40:]
-	// (same structure as GETPWNAM - calling process at 0-33, padding 34-39, target at 40+)
-	groupname := protocol.ExtractString(req.Agent[40:])
-
-	// Fallback: try Data field if groupname is empty
-	if groupname == "" {
-		groupname = protocol.ExtractString(req.Data[:])
-	}
+	groupname := extractTargetNameFromRequest(req)
 
 	// Strip domain prefix if present
 	if idx := strings.Index(groupname, "\\"); idx != -1 {
@@ -1200,12 +1184,36 @@ func extractGetGroupsUsername(req *protocol.WinbinddRequest) (username string, c
 	}
 
 	callerTag = strings.TrimSpace(protocol.ExtractString(req.Agent[:]))
-	username = strings.TrimSpace(protocol.ExtractString(req.Agent[40:]))
+	username = extractTargetNameFromRequest(req)
 	if username != "" {
 		return username, callerTag
 	}
 
 	return "", callerTag
+}
+
+func extractTargetNameFromRequest(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+
+	for _, field := range [][]byte{req.Agent[40:], req.Agent[32:], req.AgentExtra[40:], req.Data[:]} {
+		target := strings.TrimSpace(protocol.ExtractString(field))
+		if target == "" || isKnownWinbindClientTag(target) {
+			continue
+		}
+		if idx := strings.Index(target, "\\"); idx != -1 {
+			target = target[idx+1:]
+		} else if idx := strings.Index(target, "@"); idx != -1 {
+			target = target[:idx]
+		}
+		target = strings.TrimSpace(target)
+		if target != "" {
+			return target
+		}
+	}
+
+	return ""
 }
 
 func isKnownWinbindClientTag(tag string) bool {

@@ -1845,6 +1845,43 @@ func TestHandleRequestGetPwNamRootExcluded(t *testing.T) {
 	}
 }
 
+func TestHandleRequestGetPwNamUsesOffset32TargetName(t *testing.T) {
+	user := &ldap.UserInfo{
+		Username:      "user03",
+		UID:           5018,
+		GID:           22100,
+		DN:            "CN=user03,DC=example,DC=com",
+		HomeDirectory: "/home/user03",
+		Shell:         "/bin/tcsh",
+	}
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+
+	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
+	copy(req.Agent[32:], []byte("user03\x00"))
+	copy(req.Agent[:], []byte("nss_winbind\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(GETPWNAM offset32) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(GETPWNAM offset32) returned nil response")
+	}
+	if resp.StructVersion != 2 {
+		t.Fatalf("GETPWNAM offset32 structVersion = %d, want 2", resp.StructVersion)
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("GETPWNAM offset32 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	var passwd protocol.Winpasswd
+	if err := binary.Read(bytes.NewReader(resp.Data[:binary.Size(passwd)]), binary.LittleEndian, &passwd); err != nil {
+		t.Fatalf("failed to decode Winpasswd: %v", err)
+	}
+	if got := protocol.ExtractString(passwd.PWName[:]); got != "user03" {
+		t.Fatalf("GETPWNAM offset32 PWName = %q, want %q", got, "user03")
+	}
+}
+
 func TestHandleRequestGetPwUidZeroExcluded(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
