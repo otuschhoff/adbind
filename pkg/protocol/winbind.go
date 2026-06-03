@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"strings"
 )
 
 // Winbindd command codes define the operations supported by the protocol.
@@ -250,7 +251,41 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 		buf.Read(req.ExtraData)
 	}
 
+	decodeCommandOverlayFields(req)
+
 	return req, nil
+}
+
+func decodeCommandOverlayFields(req *WinbinddRequest) {
+	if req == nil {
+		return
+	}
+
+	switch req.Cmd {
+	case WINBINDD_GETPWUID:
+		uid := binary.LittleEndian.Uint32(req.Agent[40:44])
+		if isNSSWinbindLayout(req) {
+			uid = binary.LittleEndian.Uint32(req.Agent[32:36])
+		}
+		req.UID = uid
+	case WINBINDD_GETGRGID:
+		gid := binary.LittleEndian.Uint32(req.Agent[40:44])
+		if isNSSWinbindLayout(req) {
+			gid = binary.LittleEndian.Uint32(req.Agent[32:36])
+		}
+		req.GID = gid
+	}
+}
+
+func isNSSWinbindLayout(req *WinbinddRequest) bool {
+	if req == nil {
+		return false
+	}
+	if req.Flags == 0x00020000 {
+		return true
+	}
+	caller := strings.TrimSpace(ExtractString(req.Agent[:]))
+	return strings.EqualFold(caller, "nss_winbind")
 }
 
 // Serialize converts the response structure to bytes for transmission.
