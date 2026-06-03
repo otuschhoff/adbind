@@ -56,7 +56,10 @@ func EntryToUserInfo(entry *ldap.Entry) *UserInfo {
 		userInfo.Gecos = entry.GetAttributeValue("cn")
 	}
 
-	userInfo.HomeDirectory = entry.GetAttributeValue("unixHomeDirectory")
+	userInfo.HomeDirectory = entry.GetAttributeValue("homeDirectory")
+	if userInfo.HomeDirectory == "" {
+		userInfo.HomeDirectory = entry.GetAttributeValue("unixHomeDirectory")
+	}
 	if userInfo.HomeDirectory == "" {
 		userInfo.HomeDirectory = fmt.Sprintf("/home/%s", strings.ToLower(userInfo.Username))
 	}
