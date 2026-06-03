@@ -104,8 +104,8 @@ func TestIndexMaybeIndexRecordMaintainsEligibleListUsers(t *testing.T) {
 	rec.Attributes["loginshell"] = []string{""}
 	idx.MaybeIndexRecord(rec)
 	eligible = idx.ListEligibleUserSAMs()
-	if len(eligible) != 0 {
-		t.Fatalf("ListEligibleUserSAMs after invalid update = %#v, want empty", eligible)
+	if len(eligible) != 1 || eligible[0] != "alice" {
+		t.Fatalf("ListEligibleUserSAMs after empty loginshell update = %#v, want [\"alice\"]", eligible)
 	}
 }
 

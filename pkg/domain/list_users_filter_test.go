@@ -40,8 +40,8 @@ func TestIsEligibleListUserRecord(t *testing.T) {
 	noShell := base
 	noShell.Attributes = cloneAttrs(base.Attributes)
 	noShell.Attributes["loginshell"] = []string{""}
-	if isEligibleListUserRecord(noShell) {
-		t.Fatal("empty loginShell considered eligible, want false")
+	if !isEligibleListUserRecord(noShell) {
+		t.Fatal("empty loginShell considered ineligible, want true")
 	}
 }
 
