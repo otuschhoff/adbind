@@ -19,7 +19,7 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 type Config struct {
 	SocketPath string `yaml:"socket_path"`
 
-	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (32-33, default 33)
+	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (31-33, default 33)
 	LDAP            LDAPConfig      `yaml:"ldap"`
 	Domain          DomainConfig    `yaml:"domain"`
 	DNSCache        DNSCacheConfig  `yaml:"dns_cache"`
@@ -184,9 +184,9 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	// Validate protocol version range (32-33 for Samba 4.16.10 to latest)
-	if c.ProtocolVersion < 32 || c.ProtocolVersion > 33 {
-		return fmt.Errorf("protocol_version must be between 32 and 33 (got %d)", c.ProtocolVersion)
+	// Validate protocol version range (31-33)
+	if c.ProtocolVersion < 31 || c.ProtocolVersion > 33 {
+		return fmt.Errorf("protocol_version must be between 31 and 33 (got %d)", c.ProtocolVersion)
 	}
 	return nil
 }

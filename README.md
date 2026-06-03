@@ -72,7 +72,7 @@ ldap:
 socket_path: /var/run/samba/winbindd/pipe
 
 # Protocol version (optional)
-# Supported: 32 (Samba 4.16.10+) or 33 (Samba 4.17+)
+# Supported: 31, 32, 33
 protocol_version: 33
 ```
 
@@ -98,7 +98,7 @@ protocol_version: 33
 **Optional (other):**
 - `socket_path` - Unix domain socket path (default: `/var/run/samba/winbindd/pipe`)
 - `ldap.use_tls` - Enable TLS/SSL for LDAP connection (default: false)
-- `protocol_version` - Winbind protocol version (32-33, default: 33)
+- `protocol_version` - Winbind protocol version (31-33, default: 33)
 - `domain.enable_cldap` - Enable CLDAP site detection (default: false, uses subnet scan when disabled)
 
 ### Kerberos/GSSAPI Authentication
