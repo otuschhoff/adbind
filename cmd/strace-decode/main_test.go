@@ -1799,6 +1799,66 @@ func TestRemapRequestForLiveCompatCmd13PamLogon(t *testing.T) {
 	}
 }
 
+func TestCmd13PamWinbindCompatCommandNames(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"sudo", "id", "user01"}
+
+	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	var req protocol.WinbinddRequest
+	req.Length = uint32(requestSize)
+	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	copy(req.Agent[:], []byte("PAM_WINBIND[sudo]\x00"))
+	copy(req.Agent[40:], []byte("user01\x00"))
+	copy(req.AgentExtra[40:], []byte("3049\x00"))
+
+	buf := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
+	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
+
+	if got := commandNameForRequest(&req, buf); got != "WINBINDD_PAM_AUTH" {
+		t.Fatalf("commandNameForRequest() = %q, want %q", got, "WINBINDD_PAM_AUTH")
+	}
+	if got := extractRequestAttributes(buf)["auth_username"]; got != "\"user01\"" {
+		t.Fatalf("auth_username = %q, want %q", got, "\"user01\"")
+	}
+}
+
+func TestRemapRequestForLiveCompatCmd13PamWinbind(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"sudo", "id", "user01"}
+
+	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	buf := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_LOOKUPNAME)
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("PAM_WINBIND[sudo]\x00"))
+	copy(buf[24+protocol.FSTRING_LEN+40:24+protocol.FSTRING_LEN*2], []byte("user01\x00"))
+	copy(buf[24+protocol.FSTRING_LEN*2+40:24+protocol.FSTRING_LEN*3], []byte("3049\x00"))
+
+	remapped := remapRequestForLiveCompat(buf)
+
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_PAM_AUTH {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	}
+
+	req, err := protocol.ParseRequest(remapped)
+	if err != nil {
+		t.Fatalf("ParseRequest(remapped) failed: %v", err)
+	}
+	if got := protocol.ExtractString(req.Agent[40:]); got != "user01" {
+		t.Fatalf("agent username = %q, want %q", got, "user01")
+	}
+	if got := protocol.ExtractString(req.Data[:]); got != "3049" {
+		t.Fatalf("data remap token = %q, want %q", got, "3049")
+	}
+}
+
 func TestExtractCompatCmd13AuthPasswordPrefixPlusTail(t *testing.T) {
 	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
 	defer func() { currentWbinfoInvocation = originalInvocation }()
