@@ -60,6 +60,13 @@ func (h *Handler) SetLogCallDuration(enabled bool) {
 	h.logCallDuration = enabled
 }
 
+func (h *Handler) EffectiveProtocolVersion() int {
+	if h == nil || h.protocolVersion == 0 {
+		return int(protocol.DefaultProtocolVersion)
+	}
+	return h.protocolVersion
+}
+
 func (h *Handler) durationSuffix(total, cache, ldap time.Duration) string {
 	if !h.logCallDuration {
 		return ""
