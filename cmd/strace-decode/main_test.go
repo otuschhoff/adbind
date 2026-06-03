@@ -861,6 +861,41 @@ func TestAppendRequestSidebandPingWithSIDPayload(t *testing.T) {
 	}
 }
 
+func TestAppendRequestSidebandCmd13AuthenticateWithPasswordPrefix(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+	currentWbinfoInvocation = []string{"wbinfo", "--authenticate=user01"}
+
+	reqLen := 2136
+	base := make([]byte, reqLen)
+	binary.LittleEndian.PutUint32(base[0:4], uint32(reqLen))
+	binary.LittleEndian.PutUint32(base[4:8], protocol.WINBINDD_LOOKUPNAME)
+	copy(base[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("wbinfo\x00"))
+	copy(base[24+protocol.FSTRING_LEN+40:24+protocol.FSTRING_LEN*2], []byte("user01\x00"))
+	copy(base[24+protocol.FSTRING_LEN*2+40:24+protocol.FSTRING_LEN*3], []byte("TAIL9\x00"))
+
+	prefix := []byte("AUTHMASK0\x00")
+	packets := []stracePacket{
+		{op: "write", data: base, line: 1},
+		{op: "write", data: prefix, line: 2},
+	}
+	req, err := protocol.ParseRequest(base)
+	if err != nil {
+		t.Fatalf("ParseRequest failed: %v", err)
+	}
+
+	merged, consumedUntil := appendRequestSideband(packets, 0, base, req)
+	if consumedUntil != 1 {
+		t.Fatalf("consumedUntil = %d, want 1", consumedUntil)
+	}
+	if len(merged) != reqLen+len(prefix) {
+		t.Fatalf("merged length = %d, want %d", len(merged), reqLen+len(prefix))
+	}
+	if got := extractCompatCmd13AuthPassword(req, merged); got != "AUTHMASK0TAIL9" {
+		t.Fatalf("extractCompatCmd13AuthPassword(merged) = %q, want %q", got, "AUTHMASK0TAIL9")
+	}
+}
+
 func TestParseXIDToken(t *testing.T) {
 	kind, id, ok := parseXIDToken("g7001")
 	if !ok {
@@ -1408,6 +1443,104 @@ func TestRemapRequestForLiveCompatCmd43NonNameToSidUnchanged(t *testing.T) {
 
 	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_ALLOCATE_UID {
 		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_ALLOCATE_UID)
+	}
+}
+
+func TestCmd13AuthenticateCompatCommandNames(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"wbinfo", "--authenticate=user01"}
+
+	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	var req protocol.WinbinddRequest
+	req.Length = uint32(requestSize)
+	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("user01\x00"))
+	copy(req.AgentExtra[40:], []byte("TAIL9\x00"))
+
+	buf := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(buf[0:4], req.Length)
+	binary.LittleEndian.PutUint32(buf[4:8], req.Cmd)
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], req.Agent[:])
+	copy(buf[24+protocol.FSTRING_LEN*2:24+protocol.FSTRING_LEN*3], req.AgentExtra[:])
+
+	if got := commandNameForRequest(&req, buf); got != "WINBINDD_PAM_AUTH" {
+		t.Fatalf("commandNameForRequest() = %q, want %q", got, "WINBINDD_PAM_AUTH")
+	}
+	if got := commandNameForResponse(protocol.WINBINDD_LOOKUPNAME, nil); got != "WINBINDD_PAM_AUTH" {
+		t.Fatalf("commandNameForResponse() = %q, want %q", got, "WINBINDD_PAM_AUTH")
+	}
+	if got := resolveEffectiveResponseCmd(protocol.WINBINDD_LOOKUPNAME, "WINBINDD_PAM_AUTH"); got != protocol.WINBINDD_PAM_AUTH {
+		t.Fatalf("resolveEffectiveResponseCmd() = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	}
+}
+
+func TestRemapRequestForLiveCompatCmd13Authenticate(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"wbinfo", "--authenticate=user01"}
+
+	const requestSize = 24 + protocol.FSTRING_LEN*3 + 8 + 1024
+	buf := make([]byte, requestSize)
+	binary.LittleEndian.PutUint32(buf[0:4], uint32(requestSize))
+	binary.LittleEndian.PutUint32(buf[4:8], protocol.WINBINDD_LOOKUPNAME)
+	copy(buf[24+protocol.FSTRING_LEN:24+protocol.FSTRING_LEN*2], []byte("wbinfo\x00"))
+	copy(buf[24+protocol.FSTRING_LEN+40:24+protocol.FSTRING_LEN*2], []byte("user01\x00"))
+	copy(buf[24+protocol.FSTRING_LEN*2+40:24+protocol.FSTRING_LEN*3], []byte("TAIL9\x00"))
+
+	remapped := remapRequestForLiveCompat(buf)
+
+	if got := binary.LittleEndian.Uint32(remapped[4:8]); got != protocol.WINBINDD_PAM_AUTH {
+		t.Fatalf("remapped cmd = %d, want %d", got, protocol.WINBINDD_PAM_AUTH)
+	}
+
+	req, err := protocol.ParseRequest(remapped)
+	if err != nil {
+		t.Fatalf("ParseRequest(remapped) failed: %v", err)
+	}
+	if got := protocol.ExtractString(req.Agent[40:]); got != "user01" {
+		t.Fatalf("agent username = %q, want %q", got, "user01")
+	}
+	if got := protocol.ExtractString(req.Data[:]); got != "TAIL9" {
+		t.Fatalf("data password tail = %q, want %q", got, "TAIL9")
+	}
+}
+
+func TestExtractCompatCmd13AuthPasswordPrefixPlusTail(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"wbinfo", "--authenticate=user01"}
+
+	var req protocol.WinbinddRequest
+	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("user01\x00"))
+	protocol.SetString(req.Data[:], "AUTHMASK0")
+	copy(req.AgentExtra[40:], []byte("TAIL9\x00"))
+
+	if got := extractCompatCmd13AuthPassword(&req, nil); got != "AUTHMASK0TAIL9" {
+		t.Fatalf("extractCompatCmd13AuthPassword() = %q, want %q", got, "AUTHMASK0TAIL9")
+	}
+}
+
+func TestExtractCompatCmd13AuthPasswordFromAgentExtraOffset32(t *testing.T) {
+	originalInvocation := append([]string(nil), currentWbinfoInvocation...)
+	defer func() { currentWbinfoInvocation = originalInvocation }()
+
+	currentWbinfoInvocation = []string{"wbinfo", "--authenticate=user01"}
+
+	var req protocol.WinbinddRequest
+	req.Cmd = protocol.WINBINDD_LOOKUPNAME
+	copy(req.Agent[:], []byte("wbinfo\x00"))
+	copy(req.Agent[40:], []byte("user01\x00"))
+	copy(req.AgentExtra[32:], []byte("AUTHMASK00001\x00"))
+
+	if got := extractCompatCmd13AuthPassword(&req, nil); got != "AUTHMASK00001" {
+		t.Fatalf("extractCompatCmd13AuthPassword() = %q, want %q", got, "AUTHMASK00001")
 	}
 }
 

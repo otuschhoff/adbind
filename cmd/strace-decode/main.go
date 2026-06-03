@@ -347,6 +347,91 @@ func wbinfoInvocationHasNameToSid() bool {
 	return false
 }
 
+func wbinfoInvocationHasAuthenticate() bool {
+	for _, arg := range currentWbinfoInvocation {
+		if arg == "-a" || strings.HasPrefix(arg, "--authenticate") {
+			return true
+		}
+	}
+	return false
+}
+
+func extractCompatCmd13AuthUsername(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+	for _, offset := range []int{40, 32} {
+		if offset >= len(req.Agent) {
+			continue
+		}
+		if user := strings.TrimSpace(protocol.ExtractString(req.Agent[offset:])); user != "" && user != "wbinfo" {
+			return user
+		}
+	}
+	return ""
+}
+
+func extractCompatCmd13AuthPasswordTail(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+	for _, offset := range []int{40, 32} {
+		if offset >= len(req.AgentExtra) {
+			continue
+		}
+		if passTail := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[offset:])); passTail != "" && passTail != "wbinfo" {
+			return passTail
+		}
+	}
+	return ""
+}
+
+func extractCompatCmd13AuthPassword(req *protocol.WinbinddRequest, raw []byte) string {
+	if req == nil {
+		return ""
+	}
+	// Protocol 31 compat auth requests often carry full password at AgentExtra[32:].
+	if full := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[32:])); full != "" {
+		return full
+	}
+	prefix := ""
+	if int(req.Length) > 0 && len(raw) > int(req.Length) {
+		rawPrefix := strings.TrimSpace(strings.TrimRight(string(raw[int(req.Length):]), "\x00\r\n"))
+		if rawPrefix != "" {
+			prefix = rawPrefix
+		}
+	}
+	if prefix == "" {
+		prefix = strings.TrimSpace(protocol.ExtractString(req.Data[:]))
+	}
+	tail := extractCompatCmd13AuthPasswordTail(req)
+
+	if prefix == "" {
+		return tail
+	}
+	if tail == "" {
+		return prefix
+	}
+	return prefix + tail
+}
+
+func maskAuthPassword(value string) string {
+	if strings.TrimSpace(value) == "" {
+		return value
+	}
+	return "******"
+}
+
+func isCompatCmd13PamAuthRequest(req *protocol.WinbinddRequest) bool {
+	if req == nil || req.Cmd != protocol.WINBINDD_LOOKUPNAME {
+		return false
+	}
+	if !wbinfoInvocationHasAuthenticate() {
+		return false
+	}
+	return extractCompatCmd13AuthUsername(req) != ""
+}
+
 func isCompatCmd43NetbiosNameRequest(req *protocol.WinbinddRequest) bool {
 	if req == nil || req.Cmd != protocol.WINBINDD_ALLOCATE_UID {
 		return false
@@ -366,11 +451,34 @@ func remapRequestForLiveCompat(raw []byte) []byte {
 		return raw
 	}
 	req, err := protocol.ParseRequest(raw)
-	if err != nil || !isCompatCmd43NetbiosNameRequest(req) {
+	if err != nil {
 		return raw
 	}
+
+	if isCompatCmd43NetbiosNameRequest(req) {
+		remapped := append([]byte(nil), raw...)
+		binary.LittleEndian.PutUint32(remapped[4:8], protocol.WINBINDD_NETBIOS_NAME)
+		return remapped
+	}
+
+	if !isCompatCmd13PamAuthRequest(req) {
+		return raw
+	}
+
 	remapped := append([]byte(nil), raw...)
-	binary.LittleEndian.PutUint32(remapped[4:8], protocol.WINBINDD_NETBIOS_NAME)
+	binary.LittleEndian.PutUint32(remapped[4:8], protocol.WINBINDD_PAM_AUTH)
+
+	password := extractCompatCmd13AuthPassword(req, raw)
+	if password != "" {
+		dataOffset := 24 + protocol.FSTRING_LEN*3 + 8
+		if len(remapped) >= dataOffset+1024 {
+			for i := 0; i < 1024; i++ {
+				remapped[dataOffset+i] = 0
+			}
+			protocol.SetString(remapped[dataOffset:dataOffset+1024], password)
+		}
+	}
+
 	return remapped
 }
 
@@ -505,6 +613,9 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 	if req == nil {
 		return "UNKNOWN"
 	}
+	if isCompatCmd13PamAuthRequest(req) {
+		return "WINBINDD_PAM_AUTH"
+	}
 	if isCompatCmd43NetbiosNameRequest(req) {
 		return "WINBINDD_NETBIOS_NAME"
 	}
@@ -532,6 +643,9 @@ func commandNameForRequest(req *protocol.WinbinddRequest, raw []byte) string {
 }
 
 func commandNameForResponse(cmd uint32, extra []byte) string {
+	if cmd == protocol.WINBINDD_LOOKUPNAME && wbinfoInvocationHasAuthenticate() {
+		return "WINBINDD_PAM_AUTH"
+	}
 	if isGetDCNameCommand(cmd) {
 		return "WINBINDD_GETDCNAME"
 	}
@@ -562,6 +676,9 @@ func commandNameForResponse(cmd uint32, extra []byte) string {
 }
 
 func resolveEffectiveResponseCmd(cmd uint32, cmdName string) uint32 {
+	if cmdName == "WINBINDD_PAM_AUTH" {
+		return protocol.WINBINDD_PAM_AUTH
+	}
 	if cmdName == "WINBINDD_GETDCNAME" {
 		return protocol.WINBINDD_GETDCNAME
 	}
@@ -668,6 +785,8 @@ func liveTest(refPath string, filter map[int]bool, cmdFilter map[uint32]bool, wa
 		if reqAttrs := extractRequestAttributes(refPkt.data); reqAttrs != nil {
 			if targetName, ok := reqAttrs["target_name"]; ok {
 				fmt.Printf("  request target_name: %s\n", targetName)
+			} else if authUser, ok := reqAttrs["auth_username"]; ok {
+				fmt.Printf("  request auth_username: %s\n", authUser)
 			} else if targetSID, ok := reqAttrs["target_sid"]; ok {
 				fmt.Printf("  request target_sid: %s\n", targetSID)
 			} else if domainSID, ok := reqAttrs["request_domain_sid"]; ok {
@@ -1674,6 +1793,18 @@ func extractRequestAttributes(data []byte) map[string]string {
 			attrs["target_sid"] = formatString(sid)
 		}
 	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+		if isCompatCmd13PamAuthRequest(req) {
+			if user := extractCompatCmd13AuthUsername(req); user != "" {
+				attrs["auth_username"] = formatString(user)
+			}
+			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
+				attrs["auth_password"] = formatString(maskAuthPassword(pass))
+			}
+			if passTail := extractCompatCmd13AuthPasswordTail(req); passTail != "" {
+				attrs["auth_password_tail"] = formatString(passTail)
+			}
+			break
+		}
 		domain, name := extractLookupNameComponents(req)
 		if domain != "" {
 			attrs["lookup_domain"] = formatString(domain)
@@ -1686,6 +1817,16 @@ func extractRequestAttributes(data []byte) map[string]string {
 		}
 		if name != "" {
 			attrs["lookup_name"] = formatString(name)
+		}
+	case protocol.WINBINDD_PAM_AUTH:
+		if user := extractCompatCmd13AuthUsername(req); user != "" {
+			attrs["auth_username"] = formatString(user)
+		}
+		if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
+			attrs["auth_password"] = formatString(maskAuthPassword(pass))
+		}
+		if passTail := extractCompatCmd13AuthPasswordTail(req); passTail != "" {
+			attrs["auth_password_tail"] = formatString(passTail)
 		}
 	case protocol.WINBINDD_LOOKUPSID, compatWinbinddLookupSid:
 		sid := extractGetPwSidTargetSID(req)
@@ -2736,20 +2877,33 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo) (uint32, erro
 		yellowValue := color.New(color.FgYellow, color.Bold, color.Underline).Sprintf("%s", formatString(agent))
 		printFieldStyled(24+protocol.FSTRING_LEN, "Agent", "fstring[256]", 256, yellowValue, yellow)
 	}
-	if req.Cmd == protocol.WINBINDD_LOOKUPNAME || req.Cmd == compatWinbinddLookupName {
+	if req.Cmd == protocol.WINBINDD_LOOKUPNAME || req.Cmd == compatWinbinddLookupName || req.Cmd == protocol.WINBINDD_PAM_AUTH {
 		domain, name := extractLookupNameComponents(req)
-		baseOffset := 24 + protocol.FSTRING_LEN + 40
-		if domain != "" {
-			printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
-		}
-		if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
-			printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
-		} else if name != "" {
-			nameOffset := baseOffset
-			if domain != "" {
-				nameOffset += len(domain) + 1
+		if isCompatCmd13PamAuthRequest(req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
+			if user := extractCompatCmd13AuthUsername(req); user != "" {
+				printSubField(24+protocol.FSTRING_LEN+40, "Agent[40:] username", "string", len(user)+1, formatString(user))
 			}
-			printSubField(nameOffset, "Agent[...] name", "string", len(name)+1, formatString(name))
+			if pass := extractCompatCmd13AuthPassword(req, data); pass != "" {
+				masked := maskAuthPassword(pass)
+				printSubField(24+protocol.FSTRING_LEN*3+8, "Data[:] password", "string", len(masked)+1, formatString(masked))
+			}
+			if passTail := extractCompatCmd13AuthPasswordTail(req); passTail != "" {
+				printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] password_tail", "string", len(passTail)+1, formatString(passTail))
+			}
+		} else {
+			baseOffset := 24 + protocol.FSTRING_LEN + 40
+			if domain != "" {
+				printSubField(baseOffset, "Agent[40:] domain", "string", len(domain)+1, formatString(domain))
+			}
+			if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
+				printSubField(24+protocol.FSTRING_LEN*2+40, "AgentExtra[40:] name", "string", len(groupName)+1, formatString(groupName))
+			} else if name != "" {
+				nameOffset := baseOffset
+				if domain != "" {
+					nameOffset += len(domain) + 1
+				}
+				printSubField(nameOffset, "Agent[...] name", "string", len(name)+1, formatString(name))
+			}
 		}
 	} else if req.Cmd == protocol.WINBINDD_CHECK_MACHACC {
 		if domainSID := extractCheckMachAccDomainSID(req); domainSID != "" {
@@ -2843,7 +2997,19 @@ func printRequestDerived(req *protocol.WinbinddRequest, raw []byte) {
 		if domain != "" {
 			fmt.Printf("  derived: target_domain=%s\n", formatString(domain))
 		}
-	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName:
+	case protocol.WINBINDD_LOOKUPNAME, compatWinbinddLookupName, protocol.WINBINDD_PAM_AUTH:
+		if isCompatCmd13PamAuthRequest(req) || req.Cmd == protocol.WINBINDD_PAM_AUTH {
+			if user := extractCompatCmd13AuthUsername(req); user != "" {
+				fmt.Printf("  derived: auth_username=%s\n", formatString(user))
+			}
+			if pass := extractCompatCmd13AuthPassword(req, raw); pass != "" {
+				fmt.Printf("  derived: auth_password=%s\n", formatString(maskAuthPassword(pass)))
+			}
+			if passTail := extractCompatCmd13AuthPasswordTail(req); passTail != "" {
+				fmt.Printf("  derived: auth_password_tail=%s\n", formatString(passTail))
+			}
+			break
+		}
 		_, name := extractLookupNameComponents(req)
 		if name == "" {
 			name = extractRequestTargetName(req)
@@ -2929,6 +3095,10 @@ func extractLookupNameFromAgentExtraField(req *protocol.WinbinddRequest) string 
 }
 
 func extractLookupNameComponents(req *protocol.WinbinddRequest) (string, string) {
+	if isCompatCmd13PamAuthRequest(req) {
+		return "", extractCompatCmd13AuthUsername(req)
+	}
+
 	domain := extractLookupFieldValue(req.Agent[:])
 
 	if groupName := extractLookupNameFromAgentExtraField(req); groupName != "" {
@@ -3022,7 +3192,7 @@ func appendRequestSideband(packets []stracePacket, start int, data []byte, req *
 	if req == nil {
 		return data, start
 	}
-	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC && req.Cmd != protocol.WINBINDD_PING && !isCompatGetSidAliasesCmd(req.Cmd) {
+	if req.Cmd != compatWinbinddXIDsToSIDs && req.Cmd != protocol.WINBINDD_CHECK_MACHACC && req.Cmd != protocol.WINBINDD_PING && !isCompatGetSidAliasesCmd(req.Cmd) && !isCompatCmd13PamAuthRequest(req) {
 		return data, start
 	}
 	if start+1 >= len(packets) || packets[start+1].op != "write" {
@@ -3049,6 +3219,10 @@ func appendRequestSideband(packets []stracePacket, start int, data []byte, req *
 		validSideband = isSIDSideband(next)
 	case compatWinbinddGetSidAliases, compatWinbinddGetSidAliasesV2:
 		validSideband = isSIDSideband(next)
+	default:
+		if isCompatCmd13PamAuthRequest(req) {
+			validSideband = strings.TrimSpace(strings.TrimRight(string(next), "\x00\r\n")) != ""
+		}
 	}
 	if !validSideband {
 		return data, start
