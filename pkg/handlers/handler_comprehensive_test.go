@@ -686,7 +686,7 @@ func TestHandlerGetGrNam(t *testing.T) {
 		t.Fatalf("members = %d, want %d", got, len(group.Members))
 	}
 
-	wantMembers := strings.Join(group.Members, ",")
+	wantMembers := strings.Join(group.Members, ",") + "\x00"
 	if got := string(resp.ExtraData); got != wantMembers {
 		t.Fatalf("extra members = %q, want %q", got, wantMembers)
 	}
@@ -719,8 +719,8 @@ func TestHandlerGetGrNamMemberDNRequiresSAMResolution(t *testing.T) {
 		t.Fatalf("GETGRNAM result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
 
-	if got := string(resp.ExtraData); got != "" {
-		t.Fatalf("extra members = %q, want empty string when SAM resolution fails", got)
+	if got := string(resp.ExtraData); got != "\x00" {
+		t.Fatalf("extra members = %q, want %q when SAM resolution fails", got, "\\x00")
 	}
 }
 
