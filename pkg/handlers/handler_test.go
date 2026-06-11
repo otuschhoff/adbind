@@ -2227,6 +2227,47 @@ func TestHandleRequestGetPwNamUsesOffset32TargetName(t *testing.T) {
 	}
 }
 
+func TestExtractTargetNameFromRequestPrefersAgent32OverTruncatedAgent40(t *testing.T) {
+	req := &protocol.WinbinddRequest{}
+	copy(req.Agent[:], []byte("nss_winbind\x00"))
+	copy(req.Agent[32:], []byte("group1266\x00"))
+
+	got := extractTargetNameFromRequest(req)
+	if got != "group1266" {
+		t.Fatalf("extractTargetNameFromRequest() = %q, want %q", got, "group1266")
+	}
+}
+
+func TestHandleRequestProto31GetGrNamOffset32UsesFullGroupName(t *testing.T) {
+	group := &ldap.GroupInfo{
+		Name:    "group1266",
+		GID:     9001,
+		DN:      "CN=group1266,DC=testdomain,DC=local",
+		Members: []string{"alice"},
+	}
+
+	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
+	handler.protocolVersion = 31
+
+	req := &protocol.WinbinddRequest{Cmd: 4}
+	copy(req.Agent[:], []byte("nss_winbind\x00"))
+	copy(req.Agent[32:], []byte("group1266\x00"))
+
+	resp, err := handler.HandleRequest(req)
+	if err != nil {
+		t.Fatalf("HandleRequest(proto31 GETGRNAM offset32) returned error: %v", err)
+	}
+	if resp == nil {
+		t.Fatal("HandleRequest(proto31 GETGRNAM offset32) returned nil response")
+	}
+	if resp.Result != protocol.WINBINDD_OK {
+		t.Fatalf("proto31 GETGRNAM offset32 result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
+	}
+	if got := protocol.ExtractString(resp.Data[0:256]); got != "group1266" {
+		t.Fatalf("proto31 GETGRNAM offset32 name = %q, want %q", got, "group1266")
+	}
+}
+
 func TestHandleRequestGetPwUidZeroExcluded(t *testing.T) {
 	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 

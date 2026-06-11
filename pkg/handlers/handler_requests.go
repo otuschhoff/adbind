@@ -1020,7 +1020,7 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
-		ExtraData:     []byte(strings.Join(normalizedMembers, ",")),
+		ExtraData:     append([]byte(strings.Join(normalizedMembers, ",")), 0),
 	}
 
 	copy(resp.Data[:], group.GRName[:])
@@ -1851,23 +1851,46 @@ func extractTargetNameFromRequest(req *protocol.WinbinddRequest) string {
 		return ""
 	}
 
-	for _, field := range [][]byte{req.Agent[40:], req.Agent[32:], req.AgentExtra[40:], req.Data[:]} {
-		target := strings.TrimSpace(protocol.ExtractString(field))
-		if target == "" || isKnownWinbindClientTag(target) {
-			continue
-		}
-		if idx := strings.Index(target, "\\"); idx != -1 {
-			target = target[idx+1:]
-		} else if idx := strings.Index(target, "@"); idx != -1 {
-			target = target[:idx]
-		}
-		target = strings.TrimSpace(target)
+	agent40 := normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.Agent[40:])))
+	agent32 := normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.Agent[32:])))
+
+	// Some proto31/nss_winbind layouts carry the string at Agent[32:].
+	// In that case Agent[40:] can look like a valid but truncated suffix.
+	if agent32 != "" && agent40 != "" && len(agent32) > len(agent40) && strings.HasSuffix(agent32, agent40) {
+		agent40 = ""
+	}
+
+	for _, target := range []string{
+		agent40,
+		agent32,
+		normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.AgentExtra[40:]))),
+		normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.Data[:]))),
+	} {
 		if target != "" {
 			return target
 		}
 	}
 
 	return ""
+}
+
+func normalizeTargetName(target string) string {
+	if target == "" || isKnownWinbindClientTag(target) {
+		return ""
+	}
+
+	if idx := strings.Index(target, "\\"); idx != -1 {
+		target = target[idx+1:]
+	} else if idx := strings.Index(target, "@"); idx != -1 {
+		target = target[:idx]
+	}
+
+	target = strings.TrimSpace(target)
+	if target == "" || isKnownWinbindClientTag(target) {
+		return ""
+	}
+
+	return target
 }
 
 func isKnownWinbindClientTag(tag string) bool {
