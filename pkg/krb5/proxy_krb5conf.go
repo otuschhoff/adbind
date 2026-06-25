@@ -97,6 +97,50 @@ func RestoreLocalKrb5ConfAfterProxy(primaryDomain string) error {
 	return nil
 }
 
+// BuildDirectKrb5ConfFromTopology renders a direct /etc/krb5.conf style
+// configuration using the discovered KDC topology for the primary domain and
+// any discovered trusted domains.
+func BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
+	primary := normalizeDomainForConf(primaryDomain)
+	if primary == "" {
+		return "", fmt.Errorf("primary domain is required")
+	}
+
+	realms := collectKrbRealms(primary)
+	if len(realms) == 0 {
+		return "", fmt.Errorf("no realms with KRB-enabled DCs discovered")
+	}
+
+	realmKDCs := make(map[string][]string, len(realms))
+	for _, realm := range realms {
+		domain := normalizeDomainForConf(realm)
+		kdcs := uniqueSortedKDCs(krbServersForDomain(domain))
+		if len(kdcs) == 0 {
+			continue
+		}
+		realmKDCs[realm] = kdcs
+	}
+
+	if len(realmKDCs) == 0 {
+		return "", fmt.Errorf("no explicit KDCs available for discovered realms")
+	}
+
+	return buildDirectKrb5Conf(primary, realms, realmKDCs), nil
+}
+
+// WriteDirectKrb5ConfFromTopology writes a best-effort direct krb5.conf using
+// the discovered KDC topology.
+func WriteDirectKrb5ConfFromTopology(primaryDomain string, path string) error {
+	content, err := BuildDirectKrb5ConfFromTopology(primaryDomain)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		return fmt.Errorf("failed to write %s: %w", path, err)
+	}
+	return nil
+}
+
 func collectKrbRealms(primaryDomain string) []string {
 	knownDomains := knownDomains()
 	realmSet := make(map[string]struct{}, len(knownDomains)+1)
