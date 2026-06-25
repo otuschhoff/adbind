@@ -1,0 +1,692 @@
+package join
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf16"
+
+	"github.com/go-ldap/ldap/v3"
+	krbconfig "github.com/jcmturner/gokrb5/v8/config"
+	krbclient "github.com/jcmturner/gokrb5/v8/client"
+	"github.com/jcmturner/gokrb5/v8/keytab"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domain/discovery"
+	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/krb5"
+)
+
+const (
+	defaultComputerContainer          = "CN=Computers"
+	defaultKeytabPath                 = "/etc/krb5.keytab"
+	defaultKrb5ConfPath               = "/etc/krb5.conf"
+	workstationTrustAccountUAC        = 0x1000
+	msDSSupportedEncryptionTypesAES   = 24
+	generatedMachinePasswordLength    = 32
+)
+
+type Options struct {
+	Domain           string
+	AdminUser        string
+	AdminPassword    string
+	LDAPServer       string
+	ComputerOU       string
+	ComputerName     string
+	ComputerPassword string
+	KeytabPath       string
+	Krb5ConfPath     string
+}
+
+type Result struct {
+	Domain            string
+	Realm             string
+	NetBIOSName       string
+	BaseDN            string
+	LDAPServer        string
+	ComputerName      string
+	ComputerAccount   string
+	ComputerPrincipal string
+	ComputerDN        string
+	FQDN              string
+	KeytabPath        string
+	Krb5ConfPath      string
+	KVNO              int
+}
+
+var (
+	hostnameFunc       = os.Hostname
+	interfaceAddrsFunc = net.InterfaceAddrs
+	reverseLookupFunc  = net.LookupAddr
+	randomReader       io.Reader = rand.Reader
+)
+
+func Run(ctx context.Context, opts Options) (*Result, error) {
+	_ = ctx
+
+	resolved, err := resolveOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	dcrouter.SetPrimaryDomain(resolved.Domain)
+	if err := discovery.EnsureDomainDiscovered(resolved.Domain); err != nil {
+		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
+	}
+
+	ldapURL, ldapHost, err := chooseLDAPServer(resolved.Domain, resolved.LDAPServer)
+	if err != nil {
+		return nil, err
+	}
+
+	conn, err := connectAdminLDAP(ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Close()
+
+	baseDN, netbiosName, err := discoverDomainMetadata(conn, resolved.Domain)
+	if err != nil {
+		return nil, err
+	}
+
+	computerDN, err := ensureComputerAccount(conn, baseDN, resolved, netbiosName)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := setComputerPassword(conn, computerDN, resolved.ComputerPassword); err != nil {
+		return nil, err
+	}
+
+	if err := updatePostPasswordAttributes(conn, computerDN); err != nil {
+		return nil, err
+	}
+
+	kvno, err := readComputerKVNO(conn, computerDN)
+	if err != nil {
+		return nil, err
+	}
+
+	keytabBytes, err := buildMergedKeytab(resolved, kvno)
+	if err != nil {
+		return nil, err
+	}
+
+	krb5Conf, err := krb5.BuildDirectKrb5ConfFromTopology(resolved.Domain)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := verifyMachineTGT(resolved.ComputerAccount, resolved.Realm, keytabBytes, krb5Conf); err != nil {
+		return nil, err
+	}
+
+	if err := writeFileAtomically(resolved.KeytabPath, keytabBytes, 0600); err != nil {
+		return nil, err
+	}
+	if err := writeFileAtomically(resolved.Krb5ConfPath, []byte(krb5Conf), 0644); err != nil {
+		return nil, err
+	}
+
+	return &Result{
+		Domain:            resolved.Domain,
+		Realm:             resolved.Realm,
+		NetBIOSName:       netbiosName,
+		BaseDN:            baseDN,
+		LDAPServer:        ldapHost,
+		ComputerName:      resolved.ComputerShort,
+		ComputerAccount:   resolved.ComputerAccount,
+		ComputerPrincipal: resolved.ComputerPrincipal,
+		ComputerDN:        computerDN,
+		FQDN:              resolved.FQDN,
+		KeytabPath:        resolved.KeytabPath,
+		Krb5ConfPath:      resolved.Krb5ConfPath,
+		KVNO:              kvno,
+	}, nil
+}
+
+type resolvedOptions struct {
+	Domain           string
+	Realm            string
+	AdminPassword    string
+	LDAPServer       string
+	BindUser         string
+	ComputerOU       string
+	ComputerShort    string
+	ComputerAccount  string
+	ComputerPrincipal string
+	ComputerPassword string
+	KeytabPath       string
+	Krb5ConfPath     string
+	FQDN             string
+	HostSPNs         []string
+	KeytabPrincipals []string
+}
+
+func resolveOptions(opts Options) (*resolvedOptions, error) {
+	domain := normalizeDomain(opts.Domain)
+	hostname, err := hostnameFunc()
+	if err != nil {
+		return nil, fmt.Errorf("read hostname: %w", err)
+	}
+	hostname = strings.TrimSpace(hostname)
+	if hostname == "" {
+		return nil, fmt.Errorf("system hostname is empty")
+	}
+
+	if domain == "" {
+		domain = detectDomainFromHostname(hostname)
+	}
+	if domain == "" {
+		domain = detectDomainFromReverseDNS()
+	}
+	if domain == "" {
+		return nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
+	}
+
+	computerShort := normalizeComputerName(opts.ComputerName)
+	if computerShort == "" {
+		computerShort = normalizeComputerName(hostname)
+	}
+	if computerShort == "" {
+		return nil, fmt.Errorf("could not determine computer short name")
+	}
+
+	fqdn := computeFQDN(hostname, computerShort, domain)
+	realm := strings.ToUpper(domain)
+	computerAccount := strings.ToUpper(computerShort) + "$"
+	computerPrincipal := computerAccount + "@" + realm
+	password := strings.TrimSpace(opts.ComputerPassword)
+	if password == "" {
+		password, err = generateMachinePassword(generatedMachinePasswordLength)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	adminUser := strings.TrimSpace(opts.AdminUser)
+	if adminUser == "" {
+		return nil, fmt.Errorf("admin user is required")
+	}
+	adminPassword := opts.AdminPassword
+	if adminPassword == "" {
+		return nil, fmt.Errorf("admin password is required")
+	}
+
+	computerOU := strings.TrimSpace(opts.ComputerOU)
+	if computerOU == "" {
+		computerOU = defaultComputerContainer
+	}
+
+	keytabPath := strings.TrimSpace(opts.KeytabPath)
+	if keytabPath == "" {
+		keytabPath = defaultKeytabPath
+	}
+	krb5ConfPath := strings.TrimSpace(opts.Krb5ConfPath)
+	if krb5ConfPath == "" {
+		krb5ConfPath = defaultKrb5ConfPath
+	}
+
+	return &resolvedOptions{
+		Domain:            domain,
+		Realm:             realm,
+		AdminPassword:     adminPassword,
+		LDAPServer:        strings.TrimSpace(opts.LDAPServer),
+		BindUser:          normalizeAdminBindUser(adminUser, domain),
+		ComputerOU:        computerOU,
+		ComputerShort:     computerShort,
+		ComputerAccount:   computerAccount,
+		ComputerPrincipal: computerPrincipal,
+		ComputerPassword:  password,
+		KeytabPath:        keytabPath,
+		Krb5ConfPath:      krb5ConfPath,
+		FQDN:              fqdn,
+		HostSPNs:          buildComputerSPNs(computerShort, fqdn),
+		KeytabPrincipals:  buildKeytabPrincipals(computerShort, fqdn),
+	}, nil
+}
+
+func chooseLDAPServer(domain string, configured string) (string, string, error) {
+	if strings.TrimSpace(configured) != "" {
+		return normalizeLDAPURL(configured)
+	}
+	router := dcrouter.GetDomainRouter(domain)
+	dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP)
+	if !ok || strings.TrimSpace(dc.FQDN) == "" {
+		return "", "", fmt.Errorf("no LDAP domain controller discovered for %s", domain)
+	}
+	return normalizeLDAPURL(dc.FQDN)
+}
+
+func normalizeLDAPURL(raw string) (string, string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", "", fmt.Errorf("ldap server is empty")
+	}
+	if !strings.Contains(raw, "://") {
+		raw = "ldap://" + raw
+	}
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", "", fmt.Errorf("parse ldap server %q: %w", raw, err)
+	}
+	host := parsed.Hostname()
+	if host == "" {
+		return "", "", fmt.Errorf("ldap server %q does not include a host", raw)
+	}
+	if parsed.Port() == "" {
+		if strings.EqualFold(parsed.Scheme, "ldaps") {
+			parsed.Host = net.JoinHostPort(host, "636")
+		} else {
+			parsed.Host = net.JoinHostPort(host, "389")
+		}
+	}
+	if parsed.Scheme == "" {
+		parsed.Scheme = "ldap"
+	}
+	return parsed.String(), host, nil
+}
+
+func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, password string) (*ldap.Conn, error) {
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost}
+	if strings.HasPrefix(strings.ToLower(ldapURL), "ldaps://") {
+		conn, err := ldap.DialURL(ldapURL, ldap.DialWithTLSConfig(tlsConfig))
+		if err != nil {
+			insecureConn, insecureErr := ldap.DialURL(ldapURL, ldap.DialWithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost, InsecureSkipVerify: true}))
+			if insecureErr != nil {
+				return nil, fmt.Errorf("connect LDAPS %s: %w", ldapURL, err)
+			}
+			conn = insecureConn
+		}
+		if err := conn.Bind(bindUser, password); err != nil {
+			conn.Close()
+			return nil, fmt.Errorf("bind %s over LDAPS: %w", bindUser, err)
+		}
+		return conn, nil
+	}
+
+	conn, err := ldap.DialURL(ldapURL)
+	if err != nil {
+		return nil, fmt.Errorf("connect LDAP %s: %w", ldapURL, err)
+	}
+	if err := conn.StartTLS(tlsConfig); err != nil {
+		if retryErr := conn.StartTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost, InsecureSkipVerify: true}); retryErr != nil {
+			conn.Close()
+			return nil, fmt.Errorf("starttls %s: %w", ldapURL, err)
+		}
+	}
+	if err := conn.Bind(bindUser, password); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("bind %s over LDAP StartTLS: %w", bindUser, err)
+	}
+	return conn, nil
+}
+
+func discoverDomainMetadata(conn *ldap.Conn, fallbackDomain string) (string, string, error) {
+	info := domaininfo.NewDomainInfo(conn, "")
+	rootDSE, err := info.GetRootDSE([]string{"defaultNamingContext", "configurationNamingContext"})
+	if err != nil {
+		return "", "", fmt.Errorf("query rootDSE: %w", err)
+	}
+	baseDN := strings.TrimSpace(rootDSE.GetAttributeValue("defaultNamingContext"))
+	if baseDN == "" {
+		baseDN = domaininfo.DomainToBaseDN(fallbackDomain)
+	}
+	netbiosName, err := info.GetNetBIOSName()
+	if err != nil {
+		netbiosName = strings.ToUpper(strings.Split(fallbackDomain, ".")[0])
+	}
+	if baseDN == "" {
+		return "", "", fmt.Errorf("could not determine base DN for %s", fallbackDomain)
+	}
+	return baseDN, netbiosName, nil
+}
+
+func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions, netbiosName string) (string, error) {
+	entry, err := findExistingComputer(conn, baseDN, opts.ComputerAccount)
+	if err != nil {
+		return "", err
+	}
+	if entry == nil {
+		computerDN := buildComputerDN(opts.ComputerShort, opts.ComputerOU, baseDN)
+		addReq := ldap.NewAddRequest(computerDN, nil)
+		addReq.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user", "computer"})
+		addReq.Attribute("cn", []string{strings.ToUpper(opts.ComputerShort)})
+		addReq.Attribute("sAMAccountName", []string{opts.ComputerAccount})
+		addReq.Attribute("userPrincipalName", []string{opts.ComputerPrincipal})
+		addReq.Attribute("dNSHostName", []string{opts.FQDN})
+		addReq.Attribute("servicePrincipalName", opts.HostSPNs)
+		addReq.Attribute("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
+		addReq.Attribute("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
+		if netbiosName != "" {
+			addReq.Attribute("displayName", []string{fmt.Sprintf("%s computer account", strings.ToUpper(opts.ComputerShort))})
+		}
+		if err := conn.Add(addReq); err != nil {
+			return "", fmt.Errorf("create computer account %s: %w", computerDN, err)
+		}
+		return computerDN, nil
+	}
+
+	modReq := ldap.NewModifyRequest(entry.DN, nil)
+	modReq.Replace("userPrincipalName", []string{opts.ComputerPrincipal})
+	modReq.Replace("dNSHostName", []string{opts.FQDN})
+	modReq.Replace("servicePrincipalName", opts.HostSPNs)
+	modReq.Replace("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
+	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
+	if err := conn.Modify(modReq); err != nil {
+		return "", fmt.Errorf("update computer account %s: %w", entry.DN, err)
+	}
+	return entry.DN, nil
+}
+
+func findExistingComputer(conn *ldap.Conn, baseDN string, computerAccount string) (*ldap.Entry, error) {
+	searchReq := ldap.NewSearchRequest(
+		baseDN,
+		ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		fmt.Sprintf("(&(objectClass=computer)(sAMAccountName=%s))", ldap.EscapeFilter(computerAccount)),
+		[]string{"distinguishedName", "msDS-KeyVersionNumber"},
+		nil,
+	)
+	result, err := conn.Search(searchReq)
+	if err != nil {
+		return nil, fmt.Errorf("search computer account %s: %w", computerAccount, err)
+	}
+	if len(result.Entries) == 0 {
+		return nil, nil
+	}
+	return result.Entries[0], nil
+}
+
+func setComputerPassword(conn *ldap.Conn, computerDN string, password string) error {
+	modReq := ldap.NewModifyRequest(computerDN, nil)
+	modReq.Replace("unicodePwd", []string{encodeUnicodePassword(password)})
+	if err := conn.Modify(modReq); err != nil {
+		return fmt.Errorf("set computer password on %s: %w", computerDN, err)
+	}
+	return nil
+}
+
+func updatePostPasswordAttributes(conn *ldap.Conn, computerDN string) error {
+	modReq := ldap.NewModifyRequest(computerDN, nil)
+	modReq.Replace("pwdLastSet", []string{"-1"})
+	modReq.Replace("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
+	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
+	if err := conn.Modify(modReq); err != nil {
+		return fmt.Errorf("finalize computer account %s: %w", computerDN, err)
+	}
+	return nil
+}
+
+func readComputerKVNO(conn *ldap.Conn, computerDN string) (int, error) {
+	searchReq := ldap.NewSearchRequest(
+		computerDN,
+		ldap.ScopeBaseObject,
+		ldap.NeverDerefAliases,
+		0,
+		0,
+		false,
+		"(objectClass=computer)",
+		[]string{"msDS-KeyVersionNumber"},
+		nil,
+	)
+	result, err := conn.Search(searchReq)
+	if err != nil {
+		return 0, fmt.Errorf("read kvno for %s: %w", computerDN, err)
+	}
+	if len(result.Entries) == 0 {
+		return 0, fmt.Errorf("computer account %s disappeared after join", computerDN)
+	}
+	kvnoStr := strings.TrimSpace(result.Entries[0].GetAttributeValue("msDS-KeyVersionNumber"))
+	if kvnoStr == "" {
+		return 1, nil
+	}
+	kvno, err := strconv.Atoi(kvnoStr)
+	if err != nil {
+		return 0, fmt.Errorf("parse msDS-KeyVersionNumber %q: %w", kvnoStr, err)
+	}
+	if kvno <= 0 {
+		return 1, nil
+	}
+	return kvno, nil
+}
+
+func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
+	merged := keytab.New()
+	if existing, err := loadExistingKeytab(opts.KeytabPath); err == nil {
+		filtered := existing.Entries[:0]
+		for _, entry := range existing.Entries {
+			if shouldReplaceKeytabPrincipal(entry.Principal.Realm, entry.Principal.Components, opts.Realm, opts.KeytabPrincipals) {
+				continue
+			}
+			filtered = append(filtered, entry)
+		}
+		merged.Entries = append(merged.Entries, filtered...)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("load existing keytab %s: %w", opts.KeytabPath, err)
+	}
+
+	for _, principal := range opts.KeytabPrincipals {
+		for _, encType := range []int32{18, 17} {
+			if err := merged.AddEntry(principal, opts.Realm, opts.ComputerPassword, time.Now().UTC(), uint8(kvno), encType); err != nil {
+				return nil, fmt.Errorf("add keytab entry %s etype %d: %w", principal, encType, err)
+			}
+		}
+	}
+
+	data, err := merged.Marshal()
+	if err != nil {
+		return nil, fmt.Errorf("marshal keytab: %w", err)
+	}
+	return data, nil
+}
+
+func loadExistingKeytab(path string) (*keytab.Keytab, error) {
+	_, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	return keytab.Load(path)
+}
+
+func shouldReplaceKeytabPrincipal(entryRealm string, components []string, realm string, principals []string) bool {
+	if !strings.EqualFold(strings.TrimSpace(entryRealm), strings.TrimSpace(realm)) {
+		return false
+	}
+	joined := strings.Join(components, "/")
+	for _, principal := range principals {
+		if strings.EqualFold(joined, principal) {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyMachineTGT(account string, realm string, keytabBytes []byte, krb5Conf string) error {
+	kt := keytab.New()
+	if err := kt.Unmarshal(keytabBytes); err != nil {
+		return fmt.Errorf("unmarshal generated keytab: %w", err)
+	}
+	conf, err := krbconfig.NewFromString(krb5Conf)
+	if err != nil {
+		return fmt.Errorf("parse generated krb5.conf: %w", err)
+	}
+	client := krbclient.NewWithKeytab(account, realm, kt, conf, krbclient.DisablePAFXFAST(true))
+	if err := client.AffirmLogin(); err != nil {
+		return fmt.Errorf("verify TGT acquisition for %s@%s: %w", account, realm, err)
+	}
+	return nil
+}
+
+func detectDomainFromHostname(hostname string) string {
+	hostname = strings.TrimSpace(strings.ToLower(hostname))
+	parts := strings.Split(hostname, ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	return normalizeDomain(strings.Join(parts[1:], "."))
+}
+
+func detectDomainFromReverseDNS() string {
+	addrs, err := interfaceAddrsFunc()
+	if err != nil {
+		return ""
+	}
+	for _, addr := range addrs {
+		ipNet, ok := addr.(*net.IPNet)
+		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() || ipNet.IP.To4() == nil {
+			continue
+		}
+		names, err := reverseLookupFunc(ipNet.IP.String())
+		if err != nil || len(names) == 0 {
+			continue
+		}
+		name := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(names[0])), ".")
+		if domain := detectDomainFromHostname(name); domain != "" {
+			return domain
+		}
+	}
+	return ""
+}
+
+func normalizeDomain(domain string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
+}
+
+func normalizeComputerName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if idx := strings.Index(name, "."); idx >= 0 {
+		name = name[:idx]
+	}
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
+func normalizeAdminBindUser(user string, domain string) string {
+	user = strings.TrimSpace(user)
+	if user == "" {
+		return ""
+	}
+	if strings.ContainsAny(user, `@\\=`) {
+		return user
+	}
+	return user + "@" + domain
+}
+
+func computeFQDN(hostname string, computerShort string, domain string) string {
+	hostname = strings.TrimSpace(strings.ToLower(hostname))
+	if strings.HasSuffix(hostname, "."+domain) {
+		return hostname
+	}
+	if hostname == domain {
+		return strings.ToLower(computerShort) + "." + domain
+	}
+	parts := strings.Split(hostname, ".")
+	if len(parts) > 1 && strings.Join(parts[1:], ".") == domain {
+		return hostname
+	}
+	return strings.ToLower(computerShort) + "." + domain
+}
+
+func buildComputerDN(computerShort string, computerOU string, baseDN string) string {
+	container := strings.TrimSpace(computerOU)
+	if !strings.Contains(strings.ToUpper(container), "DC=") {
+		container = container + "," + baseDN
+	}
+	return fmt.Sprintf("CN=%s,%s", strings.ToUpper(computerShort), container)
+}
+
+func buildComputerSPNs(computerShort string, fqdn string) []string {
+	shortUpper := strings.ToUpper(strings.TrimSpace(computerShort))
+	fqdnLower := strings.ToLower(strings.TrimSpace(fqdn))
+	shortLower := strings.ToLower(strings.TrimSpace(computerShort))
+	return []string{
+		"HOST/" + shortUpper,
+		"HOST/" + fqdnLower,
+		"RestrictedKrbHost/" + shortUpper,
+		"RestrictedKrbHost/" + fqdnLower,
+		"host/" + shortLower,
+		"host/" + fqdnLower,
+	}
+}
+
+func buildKeytabPrincipals(computerShort string, fqdn string) []string {
+	shortUpper := strings.ToUpper(strings.TrimSpace(computerShort))
+	shortLower := strings.ToLower(strings.TrimSpace(computerShort))
+	fqdnLower := strings.ToLower(strings.TrimSpace(fqdn))
+	return []string{
+		shortUpper + "$",
+		"host/" + shortLower,
+		"host/" + fqdnLower,
+		"HOST/" + shortUpper,
+		"HOST/" + fqdnLower,
+		"RestrictedKrbHost/" + shortUpper,
+		"RestrictedKrbHost/" + fqdnLower,
+	}
+}
+
+func encodeUnicodePassword(password string) string {
+	runes := utf16.Encode([]rune("\"" + password + "\""))
+	buf := make([]byte, 2*len(runes))
+	for idx, r := range runes {
+		binary.LittleEndian.PutUint16(buf[idx*2:], r)
+	}
+	return string(buf)
+}
+
+func generateMachinePassword(length int) (string, error) {
+	const alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
+	if length <= 0 {
+		return "", fmt.Errorf("password length must be positive")
+	}
+	raw := make([]byte, length)
+	if _, err := io.ReadFull(randomReader, raw); err != nil {
+		return "", fmt.Errorf("generate machine password: %w", err)
+	}
+	out := make([]byte, length)
+	for idx, b := range raw {
+		out[idx] = alphabet[int(b)%len(alphabet)]
+	}
+	return string(out), nil
+}
+
+func writeFileAtomically(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".adjoin-*")
+	if err != nil {
+		return fmt.Errorf("create temp file for %s: %w", path, err)
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return fmt.Errorf("write temp file for %s: %w", path, err)
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		tmp.Close()
+		return fmt.Errorf("chmod temp file for %s: %w", path, err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file for %s: %w", path, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return fmt.Errorf("replace %s: %w", path, err)
+	}
+	return nil
+}
