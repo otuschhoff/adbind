@@ -16,6 +16,7 @@ const maxNetBIOSComputerNameLength = 15
 
 func newJoinCmd() *cobra.Command {
 	var opts join.Options
+	var computerNameShortRulesPath string
 
 	cmd := &cobra.Command{
 		Use:   "join",
@@ -32,7 +33,7 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 				opts.ComputerName = provided
 			}
 
-			if err := maybePromptShortComputerName(cmd, &opts); err != nil {
+			if err := maybePromptShortComputerName(cmd, &opts, computerNameShortRulesPath); err != nil {
 				return err
 			}
 
@@ -73,6 +74,7 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 	cmd.Flags().StringVar(&opts.TLSCAPath, "tls-ca", "", "PEM file with custom CA certificates for LDAP StartTLS/LDAPS verification")
 	cmd.Flags().StringVar(&opts.ComputerOU, "ou", "", "Target OU/container DN for new computer objects (default CN=Computers)")
 	cmd.Flags().StringVar(&opts.ComputerName, "computer-name", "", "Override the local computer short name")
+	cmd.Flags().StringVar(&computerNameShortRulesPath, "computer-name-short-rules", "", "Plain-text rule file (match:replacement per line) used to shorten overlong auto-derived computer names")
 	cmd.Flags().StringVar(&opts.KeytabPath, "keytab", "", "Destination keytab path (default /etc/krb5.keytab)")
 	cmd.Flags().StringVar(&opts.Krb5ConfPath, "krb5-conf", "", "Destination krb5.conf path (default /etc/krb5.conf)")
 
@@ -111,7 +113,7 @@ func promptPassword(prompt string) (string, error) {
 	return password, nil
 }
 
-func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options) error {
+func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options, shortRulesPath string) error {
 	if strings.TrimSpace(opts.ComputerName) != "" {
 		return nil
 	}
@@ -124,6 +126,19 @@ func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options) error 
 	autoName := normalizeComputerName(hostname)
 	if len(autoName) <= maxNetBIOSComputerNameLength {
 		return nil
+	}
+
+	if strings.TrimSpace(shortRulesPath) != "" {
+		candidate, ok, err := deriveComputerNameFromShortRules(autoName, shortRulesPath)
+		if err != nil {
+			return err
+		}
+		if ok {
+			opts.ComputerName = candidate
+			fmt.Fprintf(cmd.ErrOrStderr(), "Using shortened computer name %q from rules file %q.\n", candidate, shortRulesPath)
+			return nil
+		}
+		fmt.Fprintf(cmd.ErrOrStderr(), "No shortening rule in %q produced a valid computer name (<= %d chars).\n", shortRulesPath, maxNetBIOSComputerNameLength)
 	}
 
 	fmt.Fprintf(cmd.ErrOrStderr(), "Hostname-derived computer name %q exceeds AD NetBIOS limit (%d).\n", autoName, maxNetBIOSComputerNameLength)
@@ -144,6 +159,69 @@ func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options) error 
 		opts.ComputerName = value
 		return nil
 	}
+}
+
+type computerNameShortRule struct {
+	match       string
+	replacement string
+}
+
+func deriveComputerNameFromShortRules(autoName string, rulesPath string) (string, bool, error) {
+	rules, err := loadComputerNameShortRules(rulesPath)
+	if err != nil {
+		return "", false, err
+	}
+	for _, rule := range rules {
+		candidate, matched := applyComputerNameShortRule(autoName, rule)
+		if !matched {
+			continue
+		}
+		if candidate != "" && len(candidate) <= maxNetBIOSComputerNameLength {
+			return candidate, true, nil
+		}
+	}
+	return "", false, nil
+}
+
+func loadComputerNameShortRules(path string) ([]computerNameShortRule, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open computer-name-short-rules file %s: %w", path, err)
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	rules := make([]computerNameShortRule, 0)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		sep := strings.Index(line, ":")
+		if sep <= 0 || sep >= len(line)-1 {
+			return nil, fmt.Errorf("invalid rule in %s at line %d: expected match:replacement", path, lineNum)
+		}
+		match := strings.TrimSpace(line[:sep])
+		replacement := strings.TrimSpace(line[sep+1:])
+		if match == "" {
+			return nil, fmt.Errorf("invalid rule in %s at line %d: match cannot be empty", path, lineNum)
+		}
+		rules = append(rules, computerNameShortRule{match: match, replacement: replacement})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("read computer-name-short-rules file %s: %w", path, err)
+	}
+	return rules, nil
+}
+
+func applyComputerNameShortRule(name string, rule computerNameShortRule) (string, bool) {
+	if !strings.Contains(name, rule.match) {
+		return "", false
+	}
+	candidate := strings.Replace(name, rule.match, rule.replacement, 1)
+	return normalizeComputerName(candidate), true
 }
 
 func normalizeComputerName(name string) string {
