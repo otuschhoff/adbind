@@ -7,6 +7,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/binary"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -14,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/jcmturner/gokrb5/v8/keytab"
 	"github.com/jcmturner/gokrb5/v8/types"
 )
-
 func TestDetectDomainFromHostname(t *testing.T) {
 	if got := detectDomainFromHostname("host.example.com"); got != "example.com" {
 		t.Fatalf("detectDomainFromHostname = %q, want %q", got, "example.com")
@@ -179,6 +180,32 @@ func TestResolveOptions_ComputerNameMaxLengthAllowed(t *testing.T) {
 	}
 	if resolved.ComputerShort != "fifteencharname" {
 		t.Fatalf("ComputerShort = %q, want %q", resolved.ComputerShort, "fifteencharname")
+	}
+}
+
+func TestAnnotateLDAPObjectWriteError_SPNConflict(t *testing.T) {
+	err := &ldap.Error{ResultCode: ldap.LDAPResultAttributeOrValueExists, Err: errors.New("servicePrincipalName collision")}
+	wrapped := annotateLDAPObjectWriteError(err, "create computer account", "CN=HOST,CN=Computers,DC=example,DC=com", []string{"HOST/host", "HOST/host.example.com"})
+	if wrapped == nil {
+		t.Fatalf("expected wrapped error")
+	}
+	msg := wrapped.Error()
+	if !strings.Contains(msg, "servicePrincipalName") {
+		t.Fatalf("wrapped error should mention servicePrincipalName: %q", msg)
+	}
+	if !strings.Contains(msg, "HOST/host.example.com") {
+		t.Fatalf("wrapped error should include attempted SPNs: %q", msg)
+	}
+}
+
+func TestAnnotateLDAPObjectWriteError_EntryExists(t *testing.T) {
+	err := &ldap.Error{ResultCode: ldap.LDAPResultEntryAlreadyExists, Err: errors.New("already exists")}
+	wrapped := annotateLDAPObjectWriteError(err, "create computer account", "CN=HOST,CN=Computers,DC=example,DC=com", nil)
+	if wrapped == nil {
+		t.Fatalf("expected wrapped error")
+	}
+	if !strings.Contains(wrapped.Error(), "already exists in AD") {
+		t.Fatalf("wrapped error should explain entry exists: %q", wrapped.Error())
 	}
 }
 
