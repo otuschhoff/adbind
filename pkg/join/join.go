@@ -45,6 +45,7 @@ type Options struct {
 	AdminPassword    string
 	LDAPServer       string
 	TLSCAPath        string
+	Verbose          bool
 	ComputerOU       string
 	ComputerName     string
 	ComputerPassword string
@@ -77,11 +78,13 @@ var (
 
 func Run(ctx context.Context, opts Options) (*Result, error) {
 	_ = ctx
+	verbosef(opts.Verbose, "starting join")
 
 	resolved, err := resolveOptions(opts)
 	if err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "resolved domain=%s computer=%s ldap_override=%q", resolved.Domain, resolved.ComputerShort, resolved.LDAPServer)
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
 	ensureGlobalDNSResolver(resolved.Domain)
@@ -93,30 +96,36 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "using LDAP server url=%s host=%s", ldapURL, ldapHost)
 
 	conn, err := connectAdminLDAP(ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword, resolved.TLSCAPath)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
+	verbosef(opts.Verbose, "LDAP bind successful as %s", resolved.BindUser)
 
 	baseDN, netbiosName, err := discoverDomainMetadata(conn, resolved.Domain)
 	if err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "domain metadata baseDN=%s netbios=%s", baseDN, netbiosName)
 
 	computerDN, err := ensureComputerAccount(conn, baseDN, resolved, netbiosName)
 	if err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "computer object ready dn=%s", computerDN)
 
 	if err := setComputerPassword(conn, computerDN, resolved.ComputerPassword); err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "computer password updated")
 
 	if err := updatePostPasswordAttributes(conn, computerDN); err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "post-password attributes updated")
 
 	kvno, err := readComputerKVNO(conn, computerDN)
 	if err != nil {
@@ -127,6 +136,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "keytab built with kvno=%d", kvno)
 
 	krb5Conf, err := krb5.BuildDirectKrb5ConfFromTopology(resolved.Domain)
 	if err != nil {
@@ -136,6 +146,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err := verifyMachineTGT(resolved.ComputerAccount, resolved.Realm, keytabBytes, krb5Conf); err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "machine TGT verification successful")
 
 	if err := writeFileAtomically(resolved.KeytabPath, keytabBytes, 0600); err != nil {
 		return nil, err
@@ -143,6 +154,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err := writeFileAtomically(resolved.Krb5ConfPath, []byte(krb5Conf), 0644); err != nil {
 		return nil, err
 	}
+	verbosef(opts.Verbose, "wrote keytab=%s krb5conf=%s", resolved.KeytabPath, resolved.Krb5ConfPath)
 
 	return &Result{
 		Domain:            resolved.Domain,
@@ -421,7 +433,7 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 			addReq.Attribute("displayName", []string{fmt.Sprintf("%s computer account", strings.ToUpper(opts.ComputerShort))})
 		}
 		if err := conn.Add(addReq); err != nil {
-			return "", fmt.Errorf("create computer account %s: %w", computerDN, err)
+			return "", annotateLDAPObjectWriteError(err, "create computer account", computerDN, opts.HostSPNs)
 		}
 		return computerDN, nil
 	}
@@ -433,9 +445,35 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 	modReq.Replace("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
 	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 	if err := conn.Modify(modReq); err != nil {
-		return "", fmt.Errorf("update computer account %s: %w", entry.DN, err)
+		return "", annotateLDAPObjectWriteError(err, "update computer account", entry.DN, opts.HostSPNs)
 	}
 	return entry.DN, nil
+}
+
+func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string) error {
+	var ldapErr *ldap.Error
+	if errors.As(err, &ldapErr) {
+		switch ldapErr.ResultCode {
+		case ldap.LDAPResultAttributeOrValueExists:
+			detail := strings.ToLower(err.Error())
+			if strings.Contains(detail, "serviceprincipalname") {
+				return fmt.Errorf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists). attempted SPNs: %s. remove/reassign the conflicting SPN(s) and retry. server detail: %w", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, ", "), err)
+			}
+			return fmt.Errorf("%s %s failed: AD reported duplicate attribute values (LDAP code %d Attribute Or Value Exists). server detail: %w", action, objectDN, ldapErr.ResultCode, err)
+		case ldap.LDAPResultEntryAlreadyExists:
+			return fmt.Errorf("%s %s failed: object already exists in AD (LDAP code %d Entry Already Exists). verify whether a stale or differently-cased computer object already exists. server detail: %w", action, objectDN, ldapErr.ResultCode, err)
+		case ldap.LDAPResultInsufficientAccessRights:
+			return fmt.Errorf("%s %s failed: insufficient AD permissions (LDAP code %d). ensure the admin account can create/update computer objects and servicePrincipalName attributes. server detail: %w", action, objectDN, ldapErr.ResultCode, err)
+		}
+	}
+	return fmt.Errorf("%s %s: %w", action, objectDN, err)
+}
+
+func verbosef(enabled bool, format string, args ...interface{}) {
+	if !enabled {
+		return
+	}
+	fmt.Fprintf(os.Stderr, "[adctl join] "+format+"\n", args...)
 }
 
 func findExistingComputer(conn *ldap.Conn, baseDN string, computerAccount string) (*ldap.Entry, error) {

@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/join"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -17,6 +18,7 @@ const maxNetBIOSComputerNameLength = 15
 func newJoinCmd() *cobra.Command {
 	var opts join.Options
 	var computerNameShortRulesPath string
+	var verbose bool
 
 	cmd := &cobra.Command{
 		Use:   "join",
@@ -26,6 +28,12 @@ creates or updates the corresponding computer account, writes a matching
 machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 <SHORTNAME>$@<REALM>.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			opts.Verbose = verbose
+			if verbose {
+				dcrouter.SetDCRouterDebug(true)
+				fmt.Fprintln(cmd.ErrOrStderr(), "Verbose mode enabled.")
+			}
+
 			if provided := normalizeComputerName(opts.ComputerName); provided != "" {
 				if len(provided) > maxNetBIOSComputerNameLength {
 					return fmt.Errorf("computer name too long: %q exceeds %d characters", provided, maxNetBIOSComputerNameLength)
@@ -72,6 +80,7 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 	cmd.Flags().StringVar(&opts.AdminUser, "user", "", "AD admin user; prompts if omitted")
 	cmd.Flags().StringVar(&opts.LDAPServer, "server", "", "Specific LDAP server or URL to use for the join")
 	cmd.Flags().StringVar(&opts.TLSCAPath, "tls-ca", "", "PEM file with custom CA certificates for LDAP StartTLS/LDAPS verification")
+	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Enable verbose join diagnostics")
 	cmd.Flags().StringVar(&opts.ComputerOU, "ou", "", "Target OU/container DN for new computer objects (default CN=Computers)")
 	cmd.Flags().StringVar(&opts.ComputerName, "computer-name", "", "Override the local computer short name")
 	cmd.Flags().StringVar(&computerNameShortRulesPath, "computer-name-short-rules", "", "Plain-text rule file (match:replacement per line) used to shorten overlong auto-derived computer names")
