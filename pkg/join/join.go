@@ -150,7 +150,10 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	verbosef(opts.Verbose, "wrote keytab=%s krb5conf=%s", resolved.KeytabPath, resolved.Krb5ConfPath)
 
-	if err := verifyMachineTGT(resolved.ComputerAccount, resolved.Realm, keytabBytes, krb5Conf); err != nil {
+	// Samba-style machine TGT verification uses the machine account principal
+	// (COMPUTER$), not host/<name> service principals.
+	verifyPrincipals := []string{resolved.ComputerAccount}
+	if err := verifyMachineTGT(verifyPrincipals, resolved.Realm, keytabBytes, krb5Conf, ldapHost, opts.Verbose); err != nil {
 		return nil, fmt.Errorf("artifacts written (keytab=%s, krb5conf=%s) but machine TGT verification failed: %w", resolved.KeytabPath, resolved.Krb5ConfPath, err)
 	}
 	verbosef(opts.Verbose, "machine TGT verification successful")
@@ -671,20 +674,107 @@ func shouldReplaceKeytabPrincipal(entryRealm string, components []string, realm 
 	return false
 }
 
-func verifyMachineTGT(account string, realm string, keytabBytes []byte, krb5Conf string) error {
+func verifyMachineTGT(accounts []string, realm string, keytabBytes []byte, krb5Conf string, preferredKDC string, verbose bool) error {
 	kt := keytab.New()
 	if err := kt.Unmarshal(keytabBytes); err != nil {
 		return fmt.Errorf("unmarshal generated keytab: %w", err)
 	}
-	conf, err := krbconfig.NewFromString(krb5Conf)
-	if err != nil {
-		return fmt.Errorf("parse generated krb5.conf: %w", err)
+	if len(accounts) == 0 {
+		return fmt.Errorf("no principals provided for TGT verification")
 	}
-	client := krbclient.NewWithKeytab(account, realm, kt, conf, krbclient.DisablePAFXFAST(true))
-	if err := client.AffirmLogin(); err != nil {
-		return fmt.Errorf("verify TGT acquisition for %s@%s: %w", account, realm, err)
+
+	var failures []string
+	for _, account := range accounts {
+		verbosef(verbose, "verifying machine TGT with principal %s@%s", account, realm)
+		if err := verifyMachineTGTWithRetries(account, realm, kt, krb5Conf, verbose); err == nil {
+			return nil
+		} else {
+			verbosef(verbose, "TGT verification with generated krb5.conf failed for %s@%s: %v", account, realm, err)
+			if strings.TrimSpace(preferredKDC) == "" {
+				failures = append(failures, err.Error())
+				continue
+			}
+
+			// Fallback: pin verification to the same DC used for LDAP join writes.
+			fallbackConf := buildSingleKDCConf(realm, preferredKDC)
+			verbosef(verbose, "retrying TGT verification for %s@%s pinned to preferred KDC %s", account, realm, preferredKDC)
+			if fallbackErr := verifyMachineTGTWithRetries(account, realm, kt, fallbackConf, verbose); fallbackErr == nil {
+				return nil
+			} else {
+				failures = append(failures, fmt.Sprintf("%s@%s via preferred KDC %s: %v", account, realm, preferredKDC, fallbackErr))
+			}
+		}
 	}
-	return nil
+
+	return fmt.Errorf("verify TGT acquisition failed for principals [%s]: %s", strings.Join(accounts, ", "), strings.Join(failures, " | "))
+}
+
+func verifyMachineTGTWithRetries(account string, realm string, kt *keytab.Keytab, krb5Conf string, verbose bool) error {
+	const attempts = 5
+	const retryDelay = 2 * time.Second
+
+	var lastErr error
+	for attempt := 1; attempt <= attempts; attempt++ {
+		conf, err := krbconfig.NewFromString(krb5Conf)
+		if err != nil {
+			return fmt.Errorf("parse generated krb5.conf: %w", err)
+		}
+		client := krbclient.NewWithKeytab(account, realm, kt, conf, krbclient.DisablePAFXFAST(true))
+		err = client.AffirmLogin()
+		if err == nil {
+			if attempt > 1 {
+				verbosef(verbose, "TGT verification succeeded on retry %d/%d", attempt, attempts)
+			}
+			return nil
+		}
+
+		lastErr = fmt.Errorf("verify TGT acquisition for %s@%s: %w", account, realm, err)
+		if attempt < attempts {
+			verbosef(verbose, "TGT verification attempt %d/%d failed: %v; retrying in %s", attempt, attempts, err, retryDelay)
+			time.Sleep(retryDelay)
+		}
+	}
+
+	return lastErr
+}
+
+func buildSingleKDCConf(realm string, kdc string) string {
+	realm = strings.ToUpper(strings.TrimSpace(realm))
+	kdc = strings.TrimSpace(kdc)
+	domain := strings.ToLower(realm)
+
+	b := &strings.Builder{}
+	b.WriteString("[libdefaults]\n")
+	b.WriteString(" default_realm = ")
+	b.WriteString(realm)
+	b.WriteString("\n")
+	b.WriteString(" dns_lookup_kdc = false\n")
+	b.WriteString(" dns_lookup_realm = false\n")
+	b.WriteString(" rdns = false\n\n")
+	b.WriteString(" default_tkt_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
+	b.WriteString(" default_tgs_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
+	b.WriteString(" permitted_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n\n")
+	b.WriteString("[realms]\n")
+	b.WriteString(" ")
+	b.WriteString(realm)
+	b.WriteString(" = {\n")
+	b.WriteString("  kdc = ")
+	b.WriteString(kdc)
+	b.WriteString("\n")
+	b.WriteString(" }\n\n")
+	b.WriteString("[domain_realm]\n")
+	b.WriteString(" .")
+	b.WriteString(domain)
+	b.WriteString(" = ")
+	b.WriteString(realm)
+	b.WriteString("\n")
+	b.WriteString(" ")
+	b.WriteString(domain)
+	b.WriteString(" = ")
+	b.WriteString(realm)
+	b.WriteString("\n")
+
+	return b.String()
 }
 
 func detectDomainFromHostname(hostname string) string {
