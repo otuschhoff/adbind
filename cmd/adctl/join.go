@@ -12,6 +12,8 @@ import (
 	"golang.org/x/term"
 )
 
+const maxNetBIOSComputerNameLength = 15
+
 func newJoinCmd() *cobra.Command {
 	var opts join.Options
 
@@ -23,6 +25,17 @@ creates or updates the corresponding computer account, writes a matching
 machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 <SHORTNAME>$@<REALM>.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if provided := normalizeComputerName(opts.ComputerName); provided != "" {
+				if len(provided) > maxNetBIOSComputerNameLength {
+					return fmt.Errorf("computer name too long: %q exceeds %d characters", provided, maxNetBIOSComputerNameLength)
+				}
+				opts.ComputerName = provided
+			}
+
+			if err := maybePromptShortComputerName(cmd, &opts); err != nil {
+				return err
+			}
+
 			if strings.TrimSpace(opts.AdminUser) == "" {
 				user, err := promptLine("Admin user: ")
 				if err != nil {
@@ -96,4 +109,50 @@ func promptPassword(prompt string) (string, error) {
 		return "", fmt.Errorf("password cannot be empty")
 	}
 	return password, nil
+}
+
+func maybePromptShortComputerName(cmd *cobra.Command, opts *join.Options) error {
+	if strings.TrimSpace(opts.ComputerName) != "" {
+		return nil
+	}
+
+	hostname, err := os.Hostname()
+	if err != nil {
+		return nil
+	}
+
+	autoName := normalizeComputerName(hostname)
+	if len(autoName) <= maxNetBIOSComputerNameLength {
+		return nil
+	}
+
+	fmt.Fprintf(cmd.ErrOrStderr(), "Hostname-derived computer name %q exceeds AD NetBIOS limit (%d).\n", autoName, maxNetBIOSComputerNameLength)
+	for {
+		value, err := promptLine(fmt.Sprintf("Computer name (max %d chars): ", maxNetBIOSComputerNameLength))
+		if err != nil {
+			return err
+		}
+		value = normalizeComputerName(value)
+		if value == "" {
+			fmt.Fprintln(cmd.ErrOrStderr(), "Computer name cannot be empty.")
+			continue
+		}
+		if len(value) > maxNetBIOSComputerNameLength {
+			fmt.Fprintf(cmd.ErrOrStderr(), "Computer name too long: %q exceeds %d characters.\n", value, maxNetBIOSComputerNameLength)
+			continue
+		}
+		opts.ComputerName = value
+		return nil
+	}
+}
+
+func normalizeComputerName(name string) string {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ""
+	}
+	if idx := strings.Index(name, "."); idx >= 0 {
+		name = name[:idx]
+	}
+	return strings.ToLower(strings.TrimSpace(name))
 }

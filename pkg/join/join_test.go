@@ -144,6 +144,44 @@ func TestLoadCustomRootCAs_ValidPEM(t *testing.T) {
 	}
 }
 
+func TestResolveOptions_ComputerNameTooLong(t *testing.T) {
+	origHostname := hostnameFunc
+	hostnameFunc = func() (string, error) { return "host.example.com", nil }
+	defer func() { hostnameFunc = origHostname }()
+
+	_, err := resolveOptions(Options{
+		Domain:        "example.com",
+		AdminUser:     "administrator",
+		AdminPassword: "secret",
+		ComputerName:  "this-computer-name-is-too-long",
+	})
+	if err == nil {
+		t.Fatalf("resolveOptions should fail for too-long computer name")
+	}
+	if !strings.Contains(err.Error(), "NetBIOS limit") {
+		t.Fatalf("resolveOptions error = %q, want NetBIOS limit mention", err)
+	}
+}
+
+func TestResolveOptions_ComputerNameMaxLengthAllowed(t *testing.T) {
+	origHostname := hostnameFunc
+	hostnameFunc = func() (string, error) { return "host.example.com", nil }
+	defer func() { hostnameFunc = origHostname }()
+
+	resolved, err := resolveOptions(Options{
+		Domain:        "example.com",
+		AdminUser:     "administrator",
+		AdminPassword: "secret",
+		ComputerName:  "fifteencharname",
+	})
+	if err != nil {
+		t.Fatalf("resolveOptions max length should pass: %v", err)
+	}
+	if resolved.ComputerShort != "fifteencharname" {
+		t.Fatalf("ComputerShort = %q, want %q", resolved.ComputerShort, "fifteencharname")
+	}
+}
+
 func testCAPEM(t *testing.T) string {
 	t.Helper()
 

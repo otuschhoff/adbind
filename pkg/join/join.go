@@ -33,6 +33,7 @@ const (
 	defaultComputerContainer        = "CN=Computers"
 	defaultKeytabPath               = "/etc/krb5.keytab"
 	defaultKrb5ConfPath             = "/etc/krb5.conf"
+	maxNetBIOSComputerNameLength    = 15
 	workstationTrustAccountUAC      = 0x1000
 	msDSSupportedEncryptionTypesAES = 24
 	generatedMachinePasswordLength  = 32
@@ -206,6 +207,9 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 	}
 	if computerShort == "" {
 		return nil, fmt.Errorf("could not determine computer short name")
+	}
+	if len(computerShort) > maxNetBIOSComputerNameLength {
+		return nil, fmt.Errorf("computer name %q exceeds Active Directory NetBIOS limit of %d characters; set --computer-name to a shorter value", computerShort, maxNetBIOSComputerNameLength)
 	}
 
 	fqdn := computeFQDN(hostname, computerShort, domain)
