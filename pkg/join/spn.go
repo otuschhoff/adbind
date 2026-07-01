@@ -247,10 +247,10 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 }
 
 type joinedHostConfig struct {
-	Domain          string
-	Realm           string
-	ComputerAccount string
-	KeytabPath      string
+	Domain           string
+	Realm            string
+	ComputerAccount  string
+	KeytabPath       string
 	ConfigLDAPServer string
 }
 
@@ -301,10 +301,10 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 	}
 
 	return &joinedHostConfig{
-		Domain:          domain,
-		Realm:           realm,
-		ComputerAccount: computerAccount,
-		KeytabPath:      keytabPath,
+		Domain:           domain,
+		Realm:            realm,
+		ComputerAccount:  computerAccount,
+		KeytabPath:       keytabPath,
 		ConfigLDAPServer: strings.TrimSpace(cfg.LDAP.Server),
 	}, nil
 }

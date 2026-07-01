@@ -18,8 +18,8 @@ import (
 	"unicode/utf16"
 
 	"github.com/go-ldap/ldap/v3"
-	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 	krbclient "github.com/jcmturner/gokrb5/v8/client"
+	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/keytab"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
@@ -28,12 +28,12 @@ import (
 )
 
 const (
-	defaultComputerContainer          = "CN=Computers"
-	defaultKeytabPath                 = "/etc/krb5.keytab"
-	defaultKrb5ConfPath               = "/etc/krb5.conf"
-	workstationTrustAccountUAC        = 0x1000
-	msDSSupportedEncryptionTypesAES   = 24
-	generatedMachinePasswordLength    = 32
+	defaultComputerContainer        = "CN=Computers"
+	defaultKeytabPath               = "/etc/krb5.keytab"
+	defaultKrb5ConfPath             = "/etc/krb5.conf"
+	workstationTrustAccountUAC      = 0x1000
+	msDSSupportedEncryptionTypesAES = 24
+	generatedMachinePasswordLength  = 32
 )
 
 type Options struct {
@@ -65,9 +65,9 @@ type Result struct {
 }
 
 var (
-	hostnameFunc       = os.Hostname
-	interfaceAddrsFunc = net.InterfaceAddrs
-	reverseLookupFunc  = net.LookupAddr
+	hostnameFunc                 = os.Hostname
+	interfaceAddrsFunc           = net.InterfaceAddrs
+	reverseLookupFunc            = net.LookupAddr
 	randomReader       io.Reader = rand.Reader
 )
 
@@ -157,21 +157,21 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 }
 
 type resolvedOptions struct {
-	Domain           string
-	Realm            string
-	AdminPassword    string
-	LDAPServer       string
-	BindUser         string
-	ComputerOU       string
-	ComputerShort    string
-	ComputerAccount  string
+	Domain            string
+	Realm             string
+	AdminPassword     string
+	LDAPServer        string
+	BindUser          string
+	ComputerOU        string
+	ComputerShort     string
+	ComputerAccount   string
 	ComputerPrincipal string
-	ComputerPassword string
-	KeytabPath       string
-	Krb5ConfPath     string
-	FQDN             string
-	HostSPNs         []string
-	KeytabPrincipals []string
+	ComputerPassword  string
+	KeytabPath        string
+	Krb5ConfPath      string
+	FQDN              string
+	HostSPNs          []string
+	KeytabPrincipals  []string
 }
 
 func resolveOptions(opts Options) (*resolvedOptions, error) {
