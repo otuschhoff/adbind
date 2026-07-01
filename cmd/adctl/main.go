@@ -25,6 +25,7 @@ func main() {
 	}
 
 	rootCmd.AddCommand(newJoinCmd())
+	rootCmd.AddCommand(newSPNCmd())
 
 	if err := rootCmd.Execute(); err != nil {
 		log.Printf("Error: %v", err)
