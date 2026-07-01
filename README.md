@@ -543,6 +543,15 @@ VERSION="v0.1.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/dnsdiag ./cmd/dnsdiag
 ```
 
+## build-adctl
+Build the AD control helper without CGO.
+
+```bash
+mkdir -p bin
+VERSION="v0.1.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/adctl ./cmd/adctl
+```
+
 ## clean
 Remove build artifacts.
 
