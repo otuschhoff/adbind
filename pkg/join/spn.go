@@ -125,7 +125,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 		return nil, err
 	}
 
-	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword)
+	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword, "")
 	if err != nil {
 		return nil, err
 	}
@@ -206,7 +206,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 		return nil, err
 	}
 
-	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword)
+	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword, "")
 	if err != nil {
 		return nil, err
 	}

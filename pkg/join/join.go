@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -42,6 +43,7 @@ type Options struct {
 	AdminUser        string
 	AdminPassword    string
 	LDAPServer       string
+	TLSCAPath        string
 	ComputerOU       string
 	ComputerName     string
 	ComputerPassword string
@@ -91,7 +93,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 
-	conn, err := connectAdminLDAP(ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword)
+	conn, err := connectAdminLDAP(ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword, resolved.TLSCAPath)
 	if err != nil {
 		return nil, err
 	}
@@ -163,6 +165,7 @@ type resolvedOptions struct {
 	Realm             string
 	AdminPassword     string
 	LDAPServer        string
+	TLSCAPath         string
 	BindUser          string
 	ComputerOU        string
 	ComputerShort     string
@@ -245,6 +248,7 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 		Realm:             realm,
 		AdminPassword:     adminPassword,
 		LDAPServer:        strings.TrimSpace(opts.LDAPServer),
+		TLSCAPath:         strings.TrimSpace(opts.TLSCAPath),
 		BindUser:          normalizeAdminBindUser(adminUser, domain),
 		ComputerOU:        computerOU,
 		ComputerShort:     computerShort,
@@ -300,11 +304,17 @@ func normalizeLDAPURL(raw string) (string, string, error) {
 	return parsed.String(), host, nil
 }
 
-func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, password string) (*ldap.Conn, error) {
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost}
+func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
+	tlsConfig, err := buildLDAPTLSConfig(serverHost, tlsCAPath)
+	if err != nil {
+		return nil, err
+	}
 	if strings.HasPrefix(strings.ToLower(ldapURL), "ldaps://") {
 		conn, err := ldap.DialURL(ldapURL, ldap.DialWithTLSConfig(tlsConfig))
 		if err != nil {
+			if strings.TrimSpace(tlsCAPath) != "" {
+				return nil, fmt.Errorf("connect LDAPS %s with custom CA %s: %w", ldapURL, tlsCAPath, err)
+			}
 			insecureConn, insecureErr := ldap.DialURL(ldapURL, ldap.DialWithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost, InsecureSkipVerify: true}))
 			if insecureErr != nil {
 				return nil, fmt.Errorf("connect LDAPS %s: %w", ldapURL, err)
@@ -323,6 +333,10 @@ func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, passwo
 		return nil, fmt.Errorf("connect LDAP %s: %w", ldapURL, err)
 	}
 	if err := conn.StartTLS(tlsConfig); err != nil {
+		if strings.TrimSpace(tlsCAPath) != "" {
+			conn.Close()
+			return nil, fmt.Errorf("starttls %s with custom CA %s: %w", ldapURL, tlsCAPath, err)
+		}
 		if retryErr := conn.StartTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost, InsecureSkipVerify: true}); retryErr != nil {
 			conn.Close()
 			return nil, fmt.Errorf("starttls %s: %w", ldapURL, err)
@@ -333,6 +347,34 @@ func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, passwo
 		return nil, fmt.Errorf("bind %s over LDAP StartTLS: %w", bindUser, err)
 	}
 	return conn, nil
+}
+
+func buildLDAPTLSConfig(serverHost string, tlsCAPath string) (*tls.Config, error) {
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost}
+	tlsCAPath = strings.TrimSpace(tlsCAPath)
+	if tlsCAPath == "" {
+		return tlsConfig, nil
+	}
+
+	pool, err := loadCustomRootCAs(tlsCAPath)
+	if err != nil {
+		return nil, err
+	}
+	tlsConfig.RootCAs = pool
+	return tlsConfig, nil
+}
+
+func loadCustomRootCAs(path string) (*x509.CertPool, error) {
+	pemBytes, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read custom TLS CA file %s: %w", path, err)
+	}
+
+	pool := x509.NewCertPool()
+	if ok := pool.AppendCertsFromPEM(pemBytes); !ok {
+		return nil, fmt.Errorf("custom TLS CA file %s does not contain valid PEM certificates", path)
+	}
+	return pool, nil
 }
 
 func discoverDomainMetadata(conn *ldap.Conn, fallbackDomain string) (string, string, error) {

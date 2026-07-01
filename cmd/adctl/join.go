@@ -57,6 +57,7 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 	cmd.Flags().StringVar(&opts.Domain, "domain", "", "AD DNS domain to join; defaults to the local host domain")
 	cmd.Flags().StringVar(&opts.AdminUser, "user", "", "AD admin user; prompts if omitted")
 	cmd.Flags().StringVar(&opts.LDAPServer, "server", "", "Specific LDAP server or URL to use for the join")
+	cmd.Flags().StringVar(&opts.TLSCAPath, "tls-ca", "", "PEM file with custom CA certificates for LDAP StartTLS/LDAPS verification")
 	cmd.Flags().StringVar(&opts.ComputerOU, "ou", "", "Target OU/container DN for new computer objects (default CN=Computers)")
 	cmd.Flags().StringVar(&opts.ComputerName, "computer-name", "", "Override the local computer short name")
 	cmd.Flags().StringVar(&opts.KeytabPath, "keytab", "", "Destination keytab path (default /etc/krb5.keytab)")
