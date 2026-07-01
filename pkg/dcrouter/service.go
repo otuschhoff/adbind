@@ -147,7 +147,12 @@ func SetDCRouterDebug(enabled bool) {
 	}
 }
 
-// GetKRBServersForDomain returns unique KRB-enabled DC hostnames for a domain.
+// GetKRBServersForDomain returns unique Kerberos server hostnames for a domain.
+//
+// Primary source is DCs explicitly marked with DCRoleKRB. If no such DCs are
+// currently marked (for example due to transient role-probing limits), this
+// falls back to LDAP-enabled DCs so krb5 configuration generation can still use
+// discovered domain controllers.
 func GetKRBServersForDomain(dnsDomain string) []string {
 	normalizedDomain := strings.TrimSuffix(strings.ToLower(dnsDomain), ".")
 	if normalizedDomain == "" {
@@ -162,6 +167,10 @@ func GetKRBServersForDomain(dnsDomain string) []string {
 	}
 
 	dcs := router.GetAllDCsWithRole(DCRoleKRB)
+	if len(dcs) == 0 {
+		logging.Warnf("%s GetKRBServersForDomain: no KRB-marked DCs for %s, falling back to LDAP-marked DCs", domainLogPrefix(normalizedDomain), normalizedDomain)
+		dcs = router.GetAllDCsWithRole(DCRoleLDAP)
+	}
 	servers := make([]string, 0, len(dcs))
 	seen := make(map[string]struct{})
 	for _, dc := range dcs {

@@ -142,12 +142,6 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	if err := verifyMachineTGT(resolved.ComputerAccount, resolved.Realm, keytabBytes, krb5Conf); err != nil {
-		return nil, err
-	}
-	verbosef(opts.Verbose, "machine TGT verification successful")
-
 	if err := writeFileAtomically(resolved.KeytabPath, keytabBytes, 0600); err != nil {
 		return nil, err
 	}
@@ -155,6 +149,11 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "wrote keytab=%s krb5conf=%s", resolved.KeytabPath, resolved.Krb5ConfPath)
+
+	if err := verifyMachineTGT(resolved.ComputerAccount, resolved.Realm, keytabBytes, krb5Conf); err != nil {
+		return nil, fmt.Errorf("artifacts written (keytab=%s, krb5conf=%s) but machine TGT verification failed: %w", resolved.KeytabPath, resolved.Krb5ConfPath, err)
+	}
+	verbosef(opts.Verbose, "machine TGT verification successful")
 
 	return &Result{
 		Domain:            resolved.Domain,
