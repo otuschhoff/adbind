@@ -21,6 +21,7 @@ import (
 	krbclient "github.com/jcmturner/gokrb5/v8/client"
 	krbconfig "github.com/jcmturner/gokrb5/v8/config"
 	"github.com/jcmturner/gokrb5/v8/keytab"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
@@ -80,6 +81,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
+	ensureGlobalDNSResolver(resolved.Domain)
 	if err := discovery.EnsureDomainDiscovered(resolved.Domain); err != nil {
 		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
@@ -689,4 +691,13 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) error {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	return nil
+}
+
+func ensureGlobalDNSResolver(primaryDomain string) {
+	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
+	dns.InitializeGlobalResolver(dns.ResolverOptions{
+		NegativeTTL:   60 * time.Minute,
+		FallbackWait:  20 * time.Millisecond,
+		PrimaryDomain: primaryDomain,
+	})
 }

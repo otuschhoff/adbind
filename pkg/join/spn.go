@@ -111,6 +111,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
+	ensureGlobalDNSResolver(resolved.Domain)
 	if err := discovery.EnsureDomainDiscovered(resolved.Domain); err != nil {
 		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
@@ -191,6 +192,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 	bindUser := normalizeAdminBindUser(adminUser, resolved.Domain)
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
+	ensureGlobalDNSResolver(resolved.Domain)
 	if err := discovery.EnsureDomainDiscovered(resolved.Domain); err != nil {
 		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
