@@ -190,6 +190,7 @@ type resolvedOptions struct {
 	FQDN              string
 	HostSPNs          []string
 	KeytabPrincipals  []string
+	Verbose           bool
 }
 
 func resolveOptions(opts Options) (*resolvedOptions, error) {
@@ -276,6 +277,7 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 		FQDN:              fqdn,
 		HostSPNs:          buildComputerSPNs(computerShort, fqdn),
 		KeytabPrincipals:  buildKeytabPrincipals(computerShort, fqdn),
+		Verbose:           opts.Verbose,
 	}, nil
 }
 
@@ -433,7 +435,7 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 			addReq.Attribute("displayName", []string{fmt.Sprintf("%s computer account", strings.ToUpper(opts.ComputerShort))})
 		}
 		if err := conn.Add(addReq); err != nil {
-			return "", annotateLDAPObjectWriteError(err, "create computer account", computerDN, opts.HostSPNs, conn, baseDN)
+			return "", annotateLDAPObjectWriteError(err, "create computer account", computerDN, opts.HostSPNs, conn, baseDN, opts.Verbose)
 		}
 		return computerDN, nil
 	}
@@ -445,12 +447,12 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 	modReq.Replace("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
 	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 	if err := conn.Modify(modReq); err != nil {
-		return "", annotateLDAPObjectWriteError(err, "update computer account", entry.DN, opts.HostSPNs, conn, baseDN)
+		return "", annotateLDAPObjectWriteError(err, "update computer account", entry.DN, opts.HostSPNs, conn, baseDN, opts.Verbose)
 	}
 	return entry.DN, nil
 }
 
-func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string, conn *ldap.Conn, baseDN string) error {
+func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string, conn *ldap.Conn, baseDN string, verbose bool) error {
 	var ldapErr *ldap.Error
 	if errors.As(err, &ldapErr) {
 		switch ldapErr.ResultCode {
@@ -458,7 +460,7 @@ func annotateLDAPObjectWriteError(err error, action string, objectDN string, att
 			detail := strings.ToLower(err.Error())
 			if strings.Contains(detail, "serviceprincipalname") {
 				// Try to find which objects have these SPNs
-				spnDetails := findObjectsWithSPNs(conn, baseDN, attemptedSPNs)
+				spnDetails := findObjectsWithSPNs(conn, baseDN, attemptedSPNs, verbose)
 				var msg string
 				if spnDetails != "" {
 					msg = fmt.Sprintf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists).\nAttempted SPNs:\n  %s\nConflicting assignments:\n%s\nRemove/reassign the conflicting SPN(s) and retry. server detail: %v", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, "\n  "), spnDetails, err)
@@ -477,13 +479,18 @@ func annotateLDAPObjectWriteError(err error, action string, objectDN string, att
 	return fmt.Errorf("%s %s: %w", action, objectDN, err)
 }
 
-func findObjectsWithSPNs(conn *ldap.Conn, baseDN string, spns []string) string {
+func findObjectsWithSPNs(conn *ldap.Conn, baseDN string, spns []string, verbose bool) string {
 	if conn == nil || baseDN == "" || len(spns) == 0 {
+		verbosef(verbose, "SPN lookup skipped: conn=%v, baseDN=%q, spns_count=%d", conn != nil, baseDN, len(spns))
 		return ""
 	}
 
+	verbosef(verbose, "searching for %d SPNs in baseDN %s", len(spns), baseDN)
 	var results []string
 	for _, spn := range spns {
+		filter := fmt.Sprintf("(servicePrincipalName=%s)", ldap.EscapeFilter(spn))
+		verbosef(verbose, "searching for SPN: %s with filter: %s", spn, filter)
+		
 		searchReq := ldap.NewSearchRequest(
 			baseDN,
 			ldap.ScopeWholeSubtree,
@@ -491,12 +498,18 @@ func findObjectsWithSPNs(conn *ldap.Conn, baseDN string, spns []string) string {
 			0,
 			0,
 			false,
-			fmt.Sprintf("(servicePrincipalName=%s)", ldap.EscapeFilter(spn)),
+			filter,
 			[]string{"cn", "distinguishedName", "dNSHostName"},
 			nil,
 		)
 		result, err := conn.Search(searchReq)
-		if err != nil || len(result.Entries) == 0 {
+		if err != nil {
+			verbosef(verbose, "SPN search failed for %s: %v", spn, err)
+			continue
+		}
+		
+		verbosef(verbose, "found %d entries with SPN %s", len(result.Entries), spn)
+		if len(result.Entries) == 0 {
 			continue
 		}
 
@@ -511,6 +524,7 @@ func findObjectsWithSPNs(conn *ldap.Conn, baseDN string, spns []string) string {
 		}
 	}
 
+	verbosef(verbose, "SPN lookup completed with %d conflicting assignments found", len(results))
 	if len(results) == 0 {
 		return ""
 	}
