@@ -65,3 +65,4 @@ log/*
 /.tmp-go-cache/*
 /.tmp-go-tmp/*
 *.strace
+shorten-rules
