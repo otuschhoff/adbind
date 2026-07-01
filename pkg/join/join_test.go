@@ -229,6 +229,37 @@ func TestFindObjectsWithSPNs_NilConnection(t *testing.T) {
 	}
 }
 
+func TestBuildComputerSPNs_HostOnlyCanonical(t *testing.T) {
+	spns := buildComputerSPNs("E1D-MAILGW1", "labd1-dmz-mailgw1.eu.example.com")
+	if len(spns) != 2 {
+		t.Fatalf("expected 2 SPNs, got %d: %#v", len(spns), spns)
+	}
+	if spns[0] != "host/e1d-mailgw1" {
+		t.Fatalf("unexpected short host SPN: %q", spns[0])
+	}
+	if spns[1] != "host/labd1-dmz-mailgw1.eu.example.com" {
+		t.Fatalf("unexpected fqdn SPN: %q", spns[1])
+	}
+}
+
+func TestUniqueSPNsCaseInsensitive(t *testing.T) {
+	got := uniqueSPNsCaseInsensitive([]string{
+		"HOST/E1D-MAILGW1",
+		"host/e1d-mailgw1",
+		"host/labd1-dmz-mailgw1.eu.example.com",
+		"HOST/labd1-dmz-mailgw1.eu.example.com",
+	})
+	if len(got) != 2 {
+		t.Fatalf("expected 2 unique SPNs, got %d: %#v", len(got), got)
+	}
+	if got[0] != "host/e1d-mailgw1" {
+		t.Fatalf("unexpected first SPN: %q", got[0])
+	}
+	if got[1] != "host/labd1-dmz-mailgw1.eu.example.com" {
+		t.Fatalf("unexpected second SPN: %q", got[1])
+	}
+}
+
 func testCAPEM(t *testing.T) string {
 	t.Helper()
 

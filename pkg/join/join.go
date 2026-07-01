@@ -769,17 +769,35 @@ func buildComputerDN(computerShort string, computerOU string, baseDN string) str
 }
 
 func buildComputerSPNs(computerShort string, fqdn string) []string {
-	shortUpper := strings.ToUpper(strings.TrimSpace(computerShort))
-	fqdnLower := strings.ToLower(strings.TrimSpace(fqdn))
 	shortLower := strings.ToLower(strings.TrimSpace(computerShort))
-	return []string{
-		"HOST/" + shortUpper,
-		"HOST/" + fqdnLower,
-		"RestrictedKrbHost/" + shortUpper,
-		"RestrictedKrbHost/" + fqdnLower,
+	fqdnLower := strings.ToLower(strings.TrimSpace(fqdn))
+
+	// Use only AD-safe canonical host SPNs for join writes.
+	// AD treats SPNs case-insensitively, so keep a deduped lowercase set.
+	return uniqueSPNsCaseInsensitive([]string{
 		"host/" + shortLower,
 		"host/" + fqdnLower,
+	})
+}
+
+func uniqueSPNsCaseInsensitive(spns []string) []string {
+	if len(spns) == 0 {
+		return nil
 	}
+	seen := make(map[string]struct{}, len(spns))
+	out := make([]string, 0, len(spns))
+	for _, spn := range spns {
+		norm := strings.ToLower(strings.TrimSpace(spn))
+		if norm == "" {
+			continue
+		}
+		if _, ok := seen[norm]; ok {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	return out
 }
 
 func buildKeytabPrincipals(computerShort string, fqdn string) []string {
