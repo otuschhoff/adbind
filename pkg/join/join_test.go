@@ -1,7 +1,13 @@
 package join
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/binary"
+	"encoding/pem"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
@@ -108,4 +114,60 @@ func TestBuildMergedKeytabReplacesManagedPrincipals(t *testing.T) {
 	} else if kvno != 7 {
 		t.Fatalf("GetEncryptionKey kvno = %d, want 7", kvno)
 	}
+}
+
+func TestLoadCustomRootCAs_InvalidPEM(t *testing.T) {
+	tmpDir := t.TempDir()
+	caPath := filepath.Join(tmpDir, "ca.pem")
+	if err := os.WriteFile(caPath, []byte("not a pem"), 0600); err != nil {
+		t.Fatalf("WriteFile ca.pem: %v", err)
+	}
+
+	if _, err := loadCustomRootCAs(caPath); err == nil {
+		t.Fatalf("loadCustomRootCAs should fail for invalid pem")
+	}
+}
+
+func TestLoadCustomRootCAs_ValidPEM(t *testing.T) {
+	tmpDir := t.TempDir()
+	caPath := filepath.Join(tmpDir, "ca.pem")
+	if err := os.WriteFile(caPath, []byte(testCAPEM(t)), 0600); err != nil {
+		t.Fatalf("WriteFile ca.pem: %v", err)
+	}
+
+	pool, err := loadCustomRootCAs(caPath)
+	if err != nil {
+		t.Fatalf("loadCustomRootCAs valid pem: %v", err)
+	}
+	if pool == nil {
+		t.Fatalf("loadCustomRootCAs returned nil pool")
+	}
+}
+
+func testCAPEM(t *testing.T) string {
+	t.Helper()
+
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("GenerateKey: %v", err)
+	}
+
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject: pkix.Name{
+			CommonName: "adbind-test-ca",
+		},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatalf("CreateCertificate: %v", err)
+	}
+
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
