@@ -422,33 +422,41 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 	}
 	if entry == nil {
 		computerDN := buildComputerDN(opts.ComputerShort, opts.ComputerOU, baseDN)
+		// Phase 1: Create computer account WITHOUT SPNs (to avoid conflicts during creation)
 		addReq := ldap.NewAddRequest(computerDN, nil)
 		addReq.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user", "computer"})
 		addReq.Attribute("cn", []string{strings.ToUpper(opts.ComputerShort)})
 		addReq.Attribute("sAMAccountName", []string{opts.ComputerAccount})
 		addReq.Attribute("userPrincipalName", []string{opts.ComputerPrincipal})
 		addReq.Attribute("dNSHostName", []string{opts.FQDN})
-		addReq.Attribute("servicePrincipalName", opts.HostSPNs)
+		// NOTE: Intentionally NOT setting servicePrincipalName here; will be added in Phase 2 (Modify)
 		addReq.Attribute("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
 		addReq.Attribute("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 		if netbiosName != "" {
 			addReq.Attribute("displayName", []string{fmt.Sprintf("%s computer account", strings.ToUpper(opts.ComputerShort))})
 		}
+		verbosef(opts.Verbose, "creating computer account (phase 1) without SPNs")
 		if err := conn.Add(addReq); err != nil {
-			return "", annotateLDAPObjectWriteError(err, "create computer account", computerDN, opts.HostSPNs, conn, baseDN, opts.Verbose)
+			return "", fmt.Errorf("create computer account %s: %w", computerDN, err)
 		}
-		return computerDN, nil
+		verbosef(opts.Verbose, "phase 1 complete: computer account created")
+		entry = &ldap.Entry{DN: computerDN}
+	} else {
+		verbosef(opts.Verbose, "using existing computer account: %s", entry.DN)
 	}
 
+	// Phase 2: Add SPNs and finalize attributes (separate operation to avoid creation conflicts)
 	modReq := ldap.NewModifyRequest(entry.DN, nil)
 	modReq.Replace("userPrincipalName", []string{opts.ComputerPrincipal})
 	modReq.Replace("dNSHostName", []string{opts.FQDN})
 	modReq.Replace("servicePrincipalName", opts.HostSPNs)
 	modReq.Replace("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
 	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
+	verbosef(opts.Verbose, "setting SPNs and finalizing attributes (phase 2)")
 	if err := conn.Modify(modReq); err != nil {
-		return "", annotateLDAPObjectWriteError(err, "update computer account", entry.DN, opts.HostSPNs, conn, baseDN, opts.Verbose)
+		return "", annotateLDAPObjectWriteError(err, "add SPNs to computer account", entry.DN, opts.HostSPNs, conn, baseDN, opts.Verbose)
 	}
+	verbosef(opts.Verbose, "phase 2 complete: SPNs added and attributes finalized")
 	return entry.DN, nil
 }
 
