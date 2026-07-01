@@ -185,7 +185,7 @@ func TestResolveOptions_ComputerNameMaxLengthAllowed(t *testing.T) {
 
 func TestAnnotateLDAPObjectWriteError_SPNConflict(t *testing.T) {
 	err := &ldap.Error{ResultCode: ldap.LDAPResultAttributeOrValueExists, Err: errors.New("servicePrincipalName collision")}
-	wrapped := annotateLDAPObjectWriteError(err, "create computer account", "CN=HOST,CN=Computers,DC=example,DC=com", []string{"HOST/host", "HOST/host.example.com"})
+	wrapped := annotateLDAPObjectWriteError(err, "create computer account", "CN=HOST,CN=Computers,DC=example,DC=com", []string{"HOST/host", "HOST/host.example.com"}, nil, "DC=example,DC=com")
 	if wrapped == nil {
 		t.Fatalf("expected wrapped error")
 	}
@@ -200,12 +200,32 @@ func TestAnnotateLDAPObjectWriteError_SPNConflict(t *testing.T) {
 
 func TestAnnotateLDAPObjectWriteError_EntryExists(t *testing.T) {
 	err := &ldap.Error{ResultCode: ldap.LDAPResultEntryAlreadyExists, Err: errors.New("already exists")}
-	wrapped := annotateLDAPObjectWriteError(err, "create computer account", "CN=HOST,CN=Computers,DC=example,DC=com", nil)
+	wrapped := annotateLDAPObjectWriteError(err, "create computer account", "CN=HOST,CN=Computers,DC=example,DC=com", nil, nil, "DC=example,DC=com")
 	if wrapped == nil {
 		t.Fatalf("expected wrapped error")
 	}
 	if !strings.Contains(wrapped.Error(), "already exists in AD") {
 		t.Fatalf("wrapped error should explain entry exists: %q", wrapped.Error())
+	}
+}
+
+func TestFindObjectsWithSPNs_NilConnection(t *testing.T) {
+	// Should handle nil connection gracefully
+	result := findObjectsWithSPNs(nil, "DC=example,DC=com", []string{"HOST/server1"})
+	if result != "" {
+		t.Fatalf("expected empty result for nil connection, got %q", result)
+	}
+
+	// Should handle empty SPN list
+	result = findObjectsWithSPNs(nil, "DC=example,DC=com", []string{})
+	if result != "" {
+		t.Fatalf("expected empty result for empty SPN list, got %q", result)
+	}
+
+	// Should handle empty baseDN
+	result = findObjectsWithSPNs(nil, "", []string{"HOST/server1"})
+	if result != "" {
+		t.Fatalf("expected empty result for empty baseDN, got %q", result)
 	}
 }
 

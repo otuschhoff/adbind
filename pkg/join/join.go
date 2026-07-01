@@ -433,7 +433,7 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 			addReq.Attribute("displayName", []string{fmt.Sprintf("%s computer account", strings.ToUpper(opts.ComputerShort))})
 		}
 		if err := conn.Add(addReq); err != nil {
-			return "", annotateLDAPObjectWriteError(err, "create computer account", computerDN, opts.HostSPNs)
+			return "", annotateLDAPObjectWriteError(err, "create computer account", computerDN, opts.HostSPNs, conn, baseDN)
 		}
 		return computerDN, nil
 	}
@@ -445,19 +445,27 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 	modReq.Replace("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
 	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 	if err := conn.Modify(modReq); err != nil {
-		return "", annotateLDAPObjectWriteError(err, "update computer account", entry.DN, opts.HostSPNs)
+		return "", annotateLDAPObjectWriteError(err, "update computer account", entry.DN, opts.HostSPNs, conn, baseDN)
 	}
 	return entry.DN, nil
 }
 
-func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string) error {
+func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string, conn *ldap.Conn, baseDN string) error {
 	var ldapErr *ldap.Error
 	if errors.As(err, &ldapErr) {
 		switch ldapErr.ResultCode {
 		case ldap.LDAPResultAttributeOrValueExists:
 			detail := strings.ToLower(err.Error())
 			if strings.Contains(detail, "serviceprincipalname") {
-				return fmt.Errorf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists). attempted SPNs: %s. remove/reassign the conflicting SPN(s) and retry. server detail: %w", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, ", "), err)
+				// Try to find which objects have these SPNs
+				spnDetails := findObjectsWithSPNs(conn, baseDN, attemptedSPNs)
+				var msg string
+				if spnDetails != "" {
+					msg = fmt.Sprintf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists).\nAttempted SPNs:\n  %s\nConflicting assignments:\n%s\nRemove/reassign the conflicting SPN(s) and retry. server detail: %v", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, "\n  "), spnDetails, err)
+				} else {
+					msg = fmt.Sprintf("%s %s failed: one or more servicePrincipalName values are already assigned elsewhere in AD (LDAP code %d Attribute Or Value Exists). attempted SPNs: %s. remove/reassign the conflicting SPN(s) and retry. server detail: %v", action, objectDN, ldapErr.ResultCode, strings.Join(attemptedSPNs, ", "), err)
+				}
+				return errors.New(msg)
 			}
 			return fmt.Errorf("%s %s failed: AD reported duplicate attribute values (LDAP code %d Attribute Or Value Exists). server detail: %w", action, objectDN, ldapErr.ResultCode, err)
 		case ldap.LDAPResultEntryAlreadyExists:
@@ -467,6 +475,46 @@ func annotateLDAPObjectWriteError(err error, action string, objectDN string, att
 		}
 	}
 	return fmt.Errorf("%s %s: %w", action, objectDN, err)
+}
+
+func findObjectsWithSPNs(conn *ldap.Conn, baseDN string, spns []string) string {
+	if conn == nil || baseDN == "" || len(spns) == 0 {
+		return ""
+	}
+
+	var results []string
+	for _, spn := range spns {
+		searchReq := ldap.NewSearchRequest(
+			baseDN,
+			ldap.ScopeWholeSubtree,
+			ldap.NeverDerefAliases,
+			0,
+			0,
+			false,
+			fmt.Sprintf("(servicePrincipalName=%s)", ldap.EscapeFilter(spn)),
+			[]string{"cn", "distinguishedName", "dNSHostName"},
+			nil,
+		)
+		result, err := conn.Search(searchReq)
+		if err != nil || len(result.Entries) == 0 {
+			continue
+		}
+
+		for _, entry := range result.Entries {
+			cn := entry.GetAttributeValue("cn")
+			dn := entry.DN
+			fqdn := entry.GetAttributeValue("dNSHostName")
+			if fqdn == "" {
+				fqdn = "(no dNSHostName)"
+			}
+			results = append(results, fmt.Sprintf("  SPN: %s, DN: %s, Host: %s, FQDN: %s", spn, dn, cn, fqdn))
+		}
+	}
+
+	if len(results) == 0 {
+		return ""
+	}
+	return strings.Join(results, "\n")
 }
 
 func verbosef(enabled bool, format string, args ...interface{}) {
