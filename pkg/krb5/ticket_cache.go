@@ -8,9 +8,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/jcmturner/gokrb5/v8/client"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/gokrb5/v8/client"
 )
 
 const (

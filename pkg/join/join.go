@@ -19,14 +19,14 @@ import (
 	"unicode/utf16"
 
 	"github.com/go-ldap/ldap/v3"
-	krbclient "github.com/jcmturner/gokrb5/v8/client"
-	krbconfig "github.com/jcmturner/gokrb5/v8/config"
-	"github.com/jcmturner/gokrb5/v8/keytab"
-	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	krbclient "github.com/otuschhoff/gokrb5/v8/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
 const (
@@ -500,7 +500,7 @@ func findObjectsWithSPNs(conn *ldap.Conn, baseDN string, spns []string, verbose 
 	for _, spn := range spns {
 		filter := fmt.Sprintf("(servicePrincipalName=%s)", ldap.EscapeFilter(spn))
 		verbosef(verbose, "searching for SPN: %s with filter: %s", spn, filter)
-		
+
 		searchReq := ldap.NewSearchRequest(
 			baseDN,
 			ldap.ScopeWholeSubtree,
@@ -517,7 +517,7 @@ func findObjectsWithSPNs(conn *ldap.Conn, baseDN string, spns []string, verbose 
 			verbosef(verbose, "SPN search failed for %s: %v", spn, err)
 			continue
 		}
-		
+
 		verbosef(verbose, "found %d entries with SPN %s", len(result.Entries), spn)
 		if len(result.Entries) == 0 {
 			continue
@@ -640,7 +640,7 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 
 	for _, principal := range opts.KeytabPrincipals {
 		for _, encType := range []int32{18, 17} {
-			if err := merged.AddEntry(principal, opts.Realm, opts.ComputerPassword, time.Now().UTC(), uint8(kvno), encType); err != nil {
+			if err := merged.AddEntry(principal, opts.Realm, opts.ComputerPassword, time.Now().UTC(), uint32(kvno), encType); err != nil {
 				return nil, fmt.Errorf("add keytab entry %s etype %d: %w", principal, encType, err)
 			}
 		}

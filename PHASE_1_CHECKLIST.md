@@ -1,5 +1,7 @@
 # Refactoring Quick Reference Checklist
 
+> Historical checklist. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10.
+
 ## Phase 1: DNS Subsystem Extraction (2-3 days)
 
 ### Before Starting

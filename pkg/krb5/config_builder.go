@@ -7,7 +7,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/logging"
 
-	krbconfig "github.com/jcmturner/gokrb5/v8/config"
+	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 )
 
 // configBuilder implements ConfigBuilder for Kerberos configuration management.

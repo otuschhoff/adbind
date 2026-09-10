@@ -2,6 +2,8 @@
 
 A Go implementation of a winbind-like service for Active Directory integration on Linux systems.
 
+See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
+
 ## Objective
 
 **adbind** enables Linux systems to authenticate against Active Directory using LDAP, implementing the winbindd protocol to provide seamless integration with standard Linux NSS (Name Service Switch) and PAM (Pluggable Authentication Modules) libraries.
@@ -32,7 +34,7 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 ### Requirements
 
-- Go 1.21 or later (for building)
+- Go 1.26.0 or later (Go 1.26.3 selected by the module toolchain)
 - Access to an Active Directory LDAP server
 - LDAP service account with read permissions
 - [xc](https://github.com/joerdav/xc) task runner (optional, for build tasks)

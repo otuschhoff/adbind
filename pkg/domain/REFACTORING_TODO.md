@@ -1,5 +1,7 @@
 # pkg/domain refactoring TODO
 
+> Historical backlog. Consolidated into [REFACTORING.md](../../REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. New-service proposals below are deferred, not part of the resilience implementation phases.
+
 ## Goal
 Make `pkg/domain` the single orchestration layer for per-domain lifecycle and lookups, absorbing the *coordination* currently spread across:
 - `pkg/dcrouter` (discovery + DC role availability + ordering)

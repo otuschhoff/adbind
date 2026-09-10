@@ -51,7 +51,8 @@ config.yaml
 !config.yaml.example
 
 # Local diagnostics
-cmd/krbdiag/
+cmd/krbdiag/*
+!cmd/krbdiag/*.go
 
 *.sh
 *.py
@@ -66,3 +67,4 @@ log/*
 /.tmp-go-tmp/*
 *.strace
 shorten-rules
+adctl

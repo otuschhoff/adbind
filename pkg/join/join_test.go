@@ -16,9 +16,10 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/jcmturner/gokrb5/v8/keytab"
-	"github.com/jcmturner/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v8/types"
 )
+
 func TestDetectDomainFromHostname(t *testing.T) {
 	if got := detectDomainFromHostname("host.example.com"); got != "example.com" {
 		t.Fatalf("detectDomainFromHostname = %q, want %q", got, "example.com")
@@ -84,7 +85,7 @@ func TestBuildMergedKeytabReplacesManagedPrincipals(t *testing.T) {
 		KeytabPrincipals: buildKeytabPrincipals("host1", "host1.example.com"),
 	}
 
-	mergedBytes, err := buildMergedKeytab(opts, 7)
+	mergedBytes, err := buildMergedKeytab(opts, 263)
 	if err != nil {
 		t.Fatalf("buildMergedKeytab: %v", err)
 	}
@@ -110,10 +111,10 @@ func TestBuildMergedKeytabReplacesManagedPrincipals(t *testing.T) {
 	if !unrelatedFound {
 		t.Fatalf("expected unrelated service principal to be preserved")
 	}
-	if _, kvno, err := merged.GetEncryptionKey(types.PrincipalName{NameString: []string{"HOST1$"}}, "EXAMPLE.COM", 7, 18); err != nil {
-		t.Fatalf("GetEncryptionKey HOST1$ kvno 7 aes256: %v", err)
-	} else if kvno != 7 {
-		t.Fatalf("GetEncryptionKey kvno = %d, want 7", kvno)
+	if _, kvno, err := merged.GetEncryptionKey(types.PrincipalName{NameString: []string{"HOST1$"}}, "EXAMPLE.COM", 263, 18); err != nil {
+		t.Fatalf("GetEncryptionKey HOST1$ kvno 263 aes256: %v", err)
+	} else if kvno != 263 {
+		t.Fatalf("GetEncryptionKey kvno = %d, want 263", kvno)
 	}
 }
 

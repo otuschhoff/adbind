@@ -1,5 +1,7 @@
 # Phase 2 Integration: Kerberos Authenticator Injection - COMPLETE
 
+> Historical completion report. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Metrics below are not the current baseline.
+
 **Status**: ✅ COMPLETE  
 **Date**: February 15, 2026  
 **Commits**: 1 comprehensive integration commit  

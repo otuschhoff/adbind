@@ -1,5 +1,7 @@
 # Phase 6: Handler Comprehensive Unit Tests - COMPLETE
 
+> Historical completion report. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Metrics below are not the current baseline.
+
 **Status**: ✅ COMPLETE  
 **Commit**: 1e179ef  
 **Date**: 2026-02-15  

@@ -1,5 +1,7 @@
 # Refactoring Initiative - Implementation Complete
 
+> Historical report. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Completion claims below do not establish current daemon resilience.
+
 ## Summary
 
 A comprehensive **refactoring roadmap and technical guide** has been created to help the adbind project:

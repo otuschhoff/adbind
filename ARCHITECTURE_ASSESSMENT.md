@@ -1,5 +1,7 @@
 # Architecture Assessment & Refactoring Justification
 
+> Historical report. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Claims below describe an earlier snapshot.
+
 ## Current State
 
 The adbind project has grown from initial prototype to production-grade winbind replacement. The codebase now includes:

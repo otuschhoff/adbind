@@ -2,6 +2,8 @@
 
 ## Overview
 
+> Historical logging implementation report. Current refactoring work and remaining observability requirements are consolidated in [REFACTORING.md](REFACTORING.md) as of 2026-09-10.
+
 Successfully implemented comprehensive systemd journal logging for adbind with intelligent context detection and dual-output support for manual execution.
 
 ## Changes Made

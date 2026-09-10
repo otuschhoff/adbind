@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/jcmturner/gokrb5/v8/keytab"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
 const defaultConfigPath = "config.yaml"
@@ -365,7 +365,6 @@ func addSPNToKeytab(path string, realm string, computerAccount string, spn strin
 		clone := source
 		clone.Principal.Realm = targetRealm
 		clone.Principal.Components = append([]string(nil), targetComponents...)
-		clone.Principal.NumComponents = int16(len(targetComponents))
 		kt.Entries = append(kt.Entries, clone)
 	}
 
