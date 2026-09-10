@@ -1,5 +1,7 @@
 # Phase 4: Handler Refactoring - COMPLETE
 
+> Historical completion report. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Test pass ratios below are not statement coverage.
+
 ## Overview
 
 Phase 4 successfully refactored all winbindd protocol handlers to support the new modular subsystems (DNS, Kerberos, LDAP) through dependency injection while maintaining backward compatibility with legacy code paths.

@@ -1,5 +1,7 @@
 # DNS Server Management Refactoring: DCRouter Integration
 
+> Historical backlog. Consolidated into [REFACTORING.md](../../REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Conflicting historical DNS-selection proposals are resolved there.
+
 ## Objective
 
 Refactor DNS server management to use DCRouter as the single source of truth for DNS-capable domain controllers, eliminating duplicate per-domain DNS server pools and simplifying DNS server selection logic.

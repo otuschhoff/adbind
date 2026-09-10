@@ -1,0 +1,472 @@
+package main
+
+import (
+	"fmt"
+	"log"
+	"net"
+	"net/url"
+	"os"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	appconfig "github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/gokrb5/v8/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/spf13/cobra"
+)
+
+func main() {
+	var (
+		configPath string
+		debug      bool
+	)
+
+	rootCmd := &cobra.Command{
+		Use:           "krbdiag",
+		Short:         "Kerberos diagnostics helper",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+	}
+
+	legacyCmd := &cobra.Command{
+		Use:   "legacy-discovery",
+		Short: "Run the legacy discovery flow",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runLegacyDiscovery(configPath, debug)
+		},
+	}
+	legacyCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
+	legacyCmd.Flags().BoolVar(&debug, "debug", true, "Enable debug output")
+
+	tgsCmd := &cobra.Command{
+		Use:   "tgs <spn>",
+		Short: "Get a TGS ticket for the specified SPN",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runTGS(configPath, args[0])
+		},
+	}
+	tgsCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
+
+	rootCmd.AddCommand(legacyCmd)
+	rootCmd.AddCommand(tgsCmd)
+
+	if err := rootCmd.Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func runLegacyDiscovery(configPath string, debug bool) error {
+	log.Printf("Loading configuration from: %s", configPath)
+	cfg, err := appconfig.LoadConfig(configPath)
+	if err != nil {
+		return fmt.Errorf("failed to load configuration: %v", err)
+	}
+
+	if cfg.Kerberos == nil || cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" {
+		return fmt.Errorf("kerberos config missing: keytab and principal are required")
+	}
+
+	if cfg.Domain.DNSDomain == "" {
+		return fmt.Errorf("domain dns_domain is required")
+	}
+
+	realm := strings.ToUpper(cfg.Domain.DNSDomain)
+	kdcAddr, err := discoverKDC(cfg.Domain.DNSDomain)
+	if err != nil {
+		return fmt.Errorf("failed to discover KDC: %v", err)
+	}
+	log.Printf("KDC: %s", kdcAddr)
+
+	krb5confPath, cleanup, err := writeTempKrb5Conf(realm, kdcAddr)
+	if err != nil {
+		return fmt.Errorf("failed to create krb5.conf: %v", err)
+	}
+	defer cleanup()
+
+	username, principalRealm := splitPrincipal(cfg.Kerberos.Principal, realm)
+	spnCandidates := buildSPNCandidates(cfg, realm)
+	log.Printf("Using principal: %s (user=%s realm=%s)", cfg.Kerberos.Principal, username, principalRealm)
+	log.Printf("SPN candidates: %s", strings.Join(spnCandidates, ", "))
+
+	kt, err := keytab.Load(cfg.Kerberos.Keytab)
+	if err != nil {
+		return fmt.Errorf("failed to load keytab: %v", err)
+	}
+
+	krb5conf, err := krbconfig.Load(krb5confPath)
+	if err != nil {
+		return fmt.Errorf("failed to load krb5.conf: %v", err)
+	}
+
+	logger := log.New(os.Stderr, "KERBEROS-DIAG: ", log.LstdFlags)
+	krbClient := client.NewWithKeytab(username, principalRealm, kt, krb5conf, client.DisablePAFXFAST(true), client.Logger(logger))
+	defer krbClient.Destroy()
+	krb5.NewConfigBuilder().EnsureTGSOptions(krbClient.Config)
+
+	log.Println("[STEP 1] gokrb5 Login + GetServiceTicket")
+	if err := krbClient.Login(); err != nil {
+		return fmt.Errorf("login failed: %v", err)
+	}
+	var ticketOK bool
+	for _, spn := range spnCandidates {
+		ticketSPN := stripSPNRealm(spn)
+		log.Printf("Attempting GetServiceTicket for %s", ticketSPN)
+		if _, _, err := krbClient.GetServiceTicket(ticketSPN); err != nil {
+			log.Printf("GetServiceTicket failed for %s: %v", ticketSPN, err)
+			continue
+		}
+		log.Printf("GetServiceTicket succeeded for %s", ticketSPN)
+		spnCandidates = []string{spn}
+		ticketOK = true
+		break
+	}
+	if !ticketOK {
+		return fmt.Errorf("GetServiceTicket failed for all SPN candidates")
+	}
+	log.Println("gokrb5 ticket retrieval: OK")
+
+	log.Println("[STEP 2] LDAP GSSAPI bind")
+
+	ldapURL := cfg.LDAP.Server
+	if ldapURL == "" {
+		ldapURL, err = discoverDC(cfg.Domain.DNSDomain, cfg.LDAP.UseTLS)
+		if err != nil {
+			return fmt.Errorf("failed to discover LDAP server: %v", err)
+		}
+	}
+
+	conn, err := ldap.DialURL(ldapURL)
+	if err != nil {
+		return fmt.Errorf("failed to connect to LDAP: %v", err)
+	}
+	defer conn.Close()
+
+	if debug {
+		conn.Debug = true
+		log.Println("LDAP debug enabled")
+	}
+
+	var bindOK bool
+	for _, spn := range spnCandidates {
+		log.Printf("Attempting GSSAPI bind for %s", spn)
+		ticket, sessionKey, err := krbClient.GetServiceTicket(stripSPNRealm(spn))
+		if err != nil {
+			log.Printf("GetServiceTicket failed for %s: %v", spn, err)
+			continue
+		}
+		gssClient := krb5.NewGSSAPIClient(krbClient, ticket, sessionKey, debug)
+		if err := conn.GSSAPIBind(gssClient, spn, ""); err != nil {
+			log.Printf("GSSAPI bind failed for %s: %v", spn, err)
+			continue
+		}
+		log.Printf("GSSAPI bind succeeded for %s", spn)
+		bindOK = true
+		break
+	}
+	if !bindOK {
+		return fmt.Errorf("GSSAPI bind failed for all SPN candidates")
+	}
+	log.Println("GSSAPI bind: OK")
+	return nil
+}
+
+func runTGS(configPath string, spn string) error {
+	log.Printf("Loading configuration from: %s", configPath)
+	cfg, err := appconfig.LoadConfig(configPath)
+	if err != nil {
+		return fmt.Errorf("failed to load configuration: %v", err)
+	}
+
+	if cfg.Kerberos == nil || cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" {
+		return fmt.Errorf("kerberos config missing: keytab and principal are required")
+	}
+
+	if cfg.Domain.DNSDomain == "" {
+		return fmt.Errorf("domain dns_domain is required")
+	}
+
+	log.Printf("Target SPN: %s", spn)
+
+	// Parse SPN to extract realm
+	// SPNs can be: service/host, service/host@REALM, service/host/instance@REALM, etc.
+	spnRealm := ""
+	if idx := strings.LastIndex(spn, "@"); idx != -1 {
+		spnRealm = strings.ToUpper(spn[idx+1:])
+	}
+	if spnRealm == "" {
+		spnRealm = strings.ToUpper(cfg.Domain.DNSDomain)
+	}
+
+	joinedRealm := strings.ToUpper(cfg.Domain.DNSDomain)
+	username, principalRealm := splitPrincipal(cfg.Kerberos.Principal, joinedRealm)
+
+	// Determine if this is a cross-realm request
+	isCrossRealm := !strings.EqualFold(spnRealm, principalRealm)
+
+	log.Printf("Joined realm: %s", joinedRealm)
+	log.Printf("Principal: %s (user=%s realm=%s)", cfg.Kerberos.Principal, username, principalRealm)
+	log.Printf("Target realm: %s (cross-realm: %v)", spnRealm, isCrossRealm)
+
+	// Discover KDCs
+	kdcJoined, err := discoverKDC(cfg.Domain.DNSDomain)
+	if err != nil {
+		return fmt.Errorf("failed to discover KDC for %s: %v", cfg.Domain.DNSDomain, err)
+	}
+	log.Printf("KDC for %s: %s", cfg.Domain.DNSDomain, kdcJoined)
+
+	krb5confContent := fmt.Sprintf(`[libdefaults]
+    dns_lookup_kdc = false
+    default_realm = %s
+
+[realms]
+    %s = {
+        kdc = %s
+    }
+`, principalRealm, principalRealm, kdcJoined)
+
+	var kdcTarget string
+	if isCrossRealm {
+		kdcTarget, err = discoverKDC(strings.ToLower(strings.TrimPrefix(spnRealm, ".")))
+		if err != nil {
+			return fmt.Errorf("failed to discover KDC for %s: %v", spnRealm, err)
+		}
+		log.Printf("KDC for %s: %s", spnRealm, kdcTarget)
+
+		krb5confContent += fmt.Sprintf(`    %s = {
+        kdc = %s
+    }
+`, spnRealm, kdcTarget)
+	}
+
+	// Write krb5.conf with both realms if cross-realm
+	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
+	if err != nil {
+		return fmt.Errorf("failed to create temp krb5.conf: %v", err)
+	}
+	defer os.Remove(tmpfile.Name())
+	defer tmpfile.Close()
+
+	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
+		return fmt.Errorf("failed to write krb5.conf: %v", err)
+	}
+	tmpfile.Close()
+
+	// Load keytab and config
+	kt, err := keytab.Load(cfg.Kerberos.Keytab)
+	if err != nil {
+		return fmt.Errorf("failed to load keytab: %v", err)
+	}
+
+	krb5conf, err := krbconfig.Load(tmpfile.Name())
+	if err != nil {
+		return fmt.Errorf("failed to load krb5.conf: %v", err)
+	}
+
+	// Create Kerberos client
+	logger := log.New(os.Stderr, "KERBEROS-DIAG: ", log.LstdFlags)
+	krbClient := client.NewWithKeytab(username, principalRealm, kt, krb5conf, client.DisablePAFXFAST(true), client.Logger(logger))
+	defer krbClient.Destroy()
+	krb5.NewConfigBuilder().EnsureTGSOptions(krbClient.Config)
+	ticketCache := krb5.NewTicketCache()
+
+	// Step 1: Get TGT for joined realm
+	log.Println("[STEP 1] Getting TGT for joined realm")
+	log.Printf("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Kerberos.Principal, principalRealm, kdcJoined)
+	if err := krbClient.Login(); err != nil {
+		return fmt.Errorf("login failed: %v", err)
+	}
+	expiry, _ := ticketCache.GetTGTExpiry(krbClient, principalRealm)
+	log.Printf("[KRB5] AS-REP principal=%s realm=%s (expires: %s)", cfg.Kerberos.Principal, principalRealm, ticketCache.FormatExpiry(expiry))
+
+	// Step 2: If cross-realm, get cross-realm TGT
+	if isCrossRealm {
+		log.Println("[STEP 2] Getting cross-realm TGT")
+		crossRealmTGT := fmt.Sprintf("krbtgt/%s@%s", spnRealm, principalRealm)
+		crossRealmSPN := stripSPNRealm(crossRealmTGT)
+		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", crossRealmSPN, kdcJoined)
+		if _, _, err := krbClient.GetServiceTicket(crossRealmSPN); err != nil {
+			return fmt.Errorf("failed to get cross-realm TGT %s: %v", crossRealmTGT, err)
+		}
+		expiry, _ := ticketCache.GetTicketExpiry(krbClient, crossRealmSPN)
+		log.Printf("[KRB5] TGS-REP spn=%s realm=%s (expires: %s)", crossRealmSPN, principalRealm, ticketCache.FormatExpiry(expiry))
+
+		// Step 3: Get TGS ticket from target realm KDC
+		log.Println("[STEP 3] Getting TGS ticket from target realm")
+		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdcTarget)
+	} else {
+		// Step 2: Get TGS ticket (same realm)
+		log.Println("[STEP 2] Getting TGS ticket")
+		log.Printf("[KRB5] TGS-REQ spn=%s kdc=%s", spn, kdcJoined)
+	}
+
+	ticketSPN := stripSPNRealm(spn)
+	ticket, etype, err := krbClient.GetServiceTicket(ticketSPN)
+	if err != nil {
+		return fmt.Errorf("failed to get service ticket for %s: %v", ticketSPN, err)
+	}
+
+	expiry, _ = ticketCache.GetTicketExpiry(krbClient, ticketSPN)
+	log.Printf("[KRB5] TGS-REP spn=%s realm=%s etype=%d kvno=%d (expires: %s)", ticketSPN, ticket.Realm, ticket.EncPart.EType, ticket.EncPart.KVNO, ticketCache.FormatExpiry(expiry))
+
+	log.Println("")
+	log.Println("[SUCCESS] TGS ticket acquired successfully")
+	log.Printf("SPN: %s", spn)
+	log.Printf("Realm: %s", ticket.Realm)
+	log.Printf("Encryption type: %d", ticket.EncPart.EType)
+	log.Printf("Key version number: %d", ticket.EncPart.KVNO)
+	log.Printf("Expires: %s", ticketCache.FormatExpiry(expiry))
+	log.Printf("Encrypted part length: %d bytes", len(ticket.EncPart.Cipher))
+	log.Printf("Session key type: %d", etype.KeyType)
+
+	return nil
+}
+
+func splitPrincipal(principal, fallbackRealm string) (string, string) {
+	username := principal
+	realm := ""
+	if idx := strings.Index(principal, "@"); idx != -1 {
+		username = principal[:idx]
+		realm = principal[idx+1:]
+	}
+	if realm == "" {
+		realm = fallbackRealm
+	}
+	return username, realm
+}
+
+func stripSPNRealm(spn string) string {
+	if idx := strings.LastIndex(spn, "@"); idx != -1 {
+		return spn[:idx]
+	}
+	return spn
+}
+
+func buildSPNCandidates(cfg *appconfig.Config, realm string) []string {
+	spnCandidates := []string{}
+	if cfg.Kerberos != nil && cfg.Kerberos.ServiceSPN != "" {
+		spn := cfg.Kerberos.ServiceSPN
+		spnCandidates = append(spnCandidates, spn)
+		if !strings.Contains(spn, "@") {
+			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", spn, realm))
+		}
+		return spnCandidates
+	}
+
+	host := extractHost(cfg.LDAP.Server)
+	if host == "" {
+		host = cfg.Domain.DNSDomain
+	}
+	shortHost := strings.Split(host, ".")[0]
+	spnCandidates = append(spnCandidates,
+		fmt.Sprintf("ldap/%s", host),
+		fmt.Sprintf("ldap/%s", shortHost),
+		fmt.Sprintf("host/%s", host),
+		fmt.Sprintf("host/%s", shortHost),
+	)
+	if cfg.Domain.Name != "" {
+		spnCandidates = append(spnCandidates,
+			fmt.Sprintf("ldap/%s/%s", host, cfg.Domain.Name),
+			fmt.Sprintf("ldap/%s/%s", shortHost, cfg.Domain.Name),
+			fmt.Sprintf("host/%s/%s", host, cfg.Domain.Name),
+			fmt.Sprintf("host/%s/%s", shortHost, cfg.Domain.Name),
+		)
+	}
+
+	baseCandidates := append([]string(nil), spnCandidates...)
+	for _, candidate := range baseCandidates {
+		if !strings.Contains(candidate, "@") {
+			spnCandidates = append(spnCandidates, fmt.Sprintf("%s@%s", candidate, realm))
+		}
+	}
+
+	return spnCandidates
+}
+
+func extractHost(ldapURL string) string {
+	if ldapURL == "" {
+		return ""
+	}
+	u, err := url.Parse(ldapURL)
+	if err != nil {
+		return strings.TrimPrefix(strings.TrimPrefix(ldapURL, "ldap://"), "ldaps://")
+	}
+	return u.Hostname()
+}
+
+func discoverKDC(dnsDomain string) (string, error) {
+	service := "_kerberos._tcp.dc._msdcs." + dnsDomain
+
+	_, addrs, err := net.LookupSRV("", "", service)
+	if err != nil || len(addrs) == 0 {
+		return "", fmt.Errorf("DNS SRV lookup failed for %s: %v", service, err)
+	}
+
+	kdc := addrs[0]
+	kdcAddr := strings.TrimSuffix(kdc.Target, ".")
+	port := uint16(88)
+	if kdc.Port != 0 {
+		port = kdc.Port
+	}
+
+	return fmt.Sprintf("%s:%d", kdcAddr, port), nil
+}
+
+func discoverDC(dnsDomain string, useTLS bool) (string, error) {
+	service := "_ldap._tcp.dc._msdcs." + dnsDomain
+
+	_, addrs, err := net.LookupSRV("", "", service)
+	if err != nil || len(addrs) == 0 {
+		port := "389"
+		if useTLS {
+			port = "636"
+		}
+		return fmt.Sprintf("ldap://%s:%s", dnsDomain, port), nil
+	}
+
+	dc := addrs[0]
+	port := "389"
+	if useTLS {
+		port = "636"
+	}
+	if dc.Port != 0 {
+		port = fmt.Sprintf("%d", dc.Port)
+	}
+
+	return fmt.Sprintf("ldap://%s:%s", strings.TrimSuffix(dc.Target, "."), port), nil
+}
+
+func writeTempKrb5Conf(realm, kdcAddr string) (string, func(), error) {
+	krb5confContent := fmt.Sprintf(`[libdefaults]
+    dns_lookup_kdc = false
+    default_realm = %s
+
+[realms]
+    %s = {
+        kdc = %s
+    }
+`, realm, realm, kdcAddr)
+
+	tmpfile, err := os.CreateTemp("", "krb5-*.conf")
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() {
+		_ = os.Remove(tmpfile.Name())
+		_ = tmpfile.Close()
+	}
+
+	if _, err := tmpfile.WriteString(krb5confContent); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	if err := tmpfile.Close(); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+
+	return tmpfile.Name(), cleanup, nil
+}

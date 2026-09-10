@@ -2,6 +2,8 @@
 
 ## Overview
 
+> Historical strategy. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10.
+
 This document outlines the DNS server selection and routing strategy for adbind, optimizing for performance and reliability when working with Active Directory domains.
 
 ## Current State

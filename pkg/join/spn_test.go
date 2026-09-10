@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jcmturner/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
 func TestParseSPNKeytabPrincipal(t *testing.T) {
@@ -130,5 +130,45 @@ func TestRemoveSPNFromKeytab(t *testing.T) {
 	}
 	if removed {
 		t.Fatalf("expected second removeSPNFromKeytab call to be idempotent")
+	}
+}
+
+func TestAddSPNToKeytabPreservesKeysAndKVNO(t *testing.T) {
+	keytabPath := filepath.Join(t.TempDir(), "krb5.keytab")
+	original := keytab.New()
+	for _, enctype := range []int32{18, 17} {
+		if err := original.AddEntry("HOST1$", "EXAMPLE.COM", "pw", time.Unix(10, 0).UTC(), 263, enctype); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := original.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keytabPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	added, err := addSPNToKeytab(keytabPath, "EXAMPLE.COM", "HOST1$", "HTTP/web01.example.com")
+	if err != nil || !added {
+		t.Fatalf("add SPN = %v, %v", added, err)
+	}
+	reloaded, err := keytab.Load(keytabPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.Entries) != 4 {
+		t.Fatalf("entries = %d, want 4", len(reloaded.Entries))
+	}
+	for index, source := range original.Entries {
+		clone := reloaded.Entries[index+2]
+		if clone.KVNO != 263 || !reflect.DeepEqual(clone.Key, source.Key) ||
+			clone.Principal.Realm != "EXAMPLE.COM" ||
+			!reflect.DeepEqual(clone.Principal.Components, []string{"HTTP", "web01.example.com"}) {
+			t.Fatalf("cloned entry %d did not preserve key, KVNO, or target principal", index)
+		}
+	}
+	added, err = addSPNToKeytab(keytabPath, "EXAMPLE.COM", "HOST1$", "HTTP/web01.example.com")
+	if err != nil || added {
+		t.Fatalf("repeat add SPN = %v, %v; want false, nil", added, err)
 	}
 }

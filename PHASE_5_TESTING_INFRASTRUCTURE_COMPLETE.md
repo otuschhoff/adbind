@@ -1,5 +1,7 @@
 # Phase 5: Testing Infrastructure - COMPLETE
 
+> Historical completion report. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Metrics below are not the current baseline.
+
 ## Overview
 Phase 5 establishes a comprehensive testing infrastructure with mock implementations, test fixtures, and assertion helpers that enable fast unit tests without external dependencies.
 

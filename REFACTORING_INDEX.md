@@ -1,5 +1,7 @@
 # Refactoring Documentation Index
 
+> Start with [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. The index and reports below are retained only as historical evidence.
+
 This directory contains a comprehensive refactoring plan to improve code maintainability, development velocity, and testability. Start here.
 
 ## Quick Start (5 minutes)

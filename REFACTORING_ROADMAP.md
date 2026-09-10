@@ -1,5 +1,7 @@
 # Refactoring Roadmap
 
+> Historical roadmap. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Do not use the old phase schedule below as the current work queue.
+
 ## Current State Analysis
 
 ### Metrics

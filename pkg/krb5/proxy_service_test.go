@@ -5,8 +5,8 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/jcmturner/gokrb5/v8/messages"
-	"github.com/jcmturner/gokrb5/v8/types"
+	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
 func TestExtractRealmFromKRBRequest_ASReq(t *testing.T) {

@@ -1,5 +1,7 @@
 # Phase 3: LDAP Subsystem Integration - COMPLETE
 
+> Historical completion report. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Remaining LDAP stubs are tracked there.
+
 ## Overview
 
 Phase 3 successfully extracted and integrated the LDAP subsystem following the same architectural pattern as Phase 1 (DNS) and Phase 2 (Kerberos). The LDAP package is now fully modular, testable, and injected into ADClient via dependency injection.

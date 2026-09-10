@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/jcmturner/gokrb5/v8/messages"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
 const (

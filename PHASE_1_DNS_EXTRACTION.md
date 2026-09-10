@@ -1,5 +1,7 @@
 # Phase 1: DNS Subsystem Extraction - Technical Guide
 
+> Historical guide. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10.
+
 ## Overview
 Extract 30+ DNS-related functions from `pkg/ldapclient/ad_client.go` into a focused `pkg/dns/` package. This enables unit testing of DNS logic without LDAP/Kerberos setup.
 

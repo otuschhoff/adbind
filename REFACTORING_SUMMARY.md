@@ -1,5 +1,7 @@
 # Refactoring Summary & Implementation Strategy
 
+> Historical report. Superseded by [REFACTORING.md](REFACTORING.md), the single active assessment and implementation roadmap as of 2026-09-10. Claims below describe an earlier snapshot.
+
 ## Overview
 
 I've created a comprehensive refactoring roadmap to address three key objectives:

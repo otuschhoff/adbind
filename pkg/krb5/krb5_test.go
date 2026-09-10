@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jcmturner/gokrb5/v8/client"
+	"github.com/otuschhoff/gokrb5/v8/client"
 )
 
 // TestMemoryClientCache_Clear tests cache clearing.
