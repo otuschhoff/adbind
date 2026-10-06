@@ -34,7 +34,7 @@ See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, meas
 
 ### Security Migration (R1)
 
-Existing deployments using `ldap.use_tls: false` or omitting it must enable it before password authentication can succeed. Provision a valid LDAP server certificate on every eligible DC, with the DC's DNS hostname in its SAN, and install the issuing CA chain in the daemon host's OS trust store. Restart the daemon after changing configuration or trust. Expired, untrusted, or hostname-mismatched certificates and refused StartTLS fail closed. Directory queries still use machine GSSAPI; that connection does not protect a separate password bind. Password rejection is not retried across DCs.
+Existing deployments using `ldap.use_tls: false` or omitting it must enable it before password authentication can succeed. Provision a valid LDAP server certificate on every eligible DC, with the DC's DNS hostname in its SAN, and install the issuing CA chain in the daemon host's OS trust store. Configuration and CA changes now use validated R6 reloads below. Expired, untrusted, or hostname-mismatched certificates and refused StartTLS fail closed. Directory queries still use machine GSSAPI; that connection does not protect a separate password bind. Password rejection is not retried across DCs.
 
 `--record-socket DIR` now records metadata only. Use a dedicated directory owned by the daemon user with mode `0700`; unsafe existing directories are rejected rather than silently chmodded. Files are `0600`, capped at 1 MiB each, with at most 32 retained/active recordings per recorder prefix in a directory. The oldest closed recording is removed when a new one needs space; if all slots are active or a file reaches its cap, recording stops without interrupting authentication. See [LOGGING.md](LOGGING.md) for LDAP capture behavior.
 
@@ -50,11 +50,11 @@ Shutdown stops admission, cancels work, closes accepted sockets and listeners, a
 
 ### DC Health and Recovery (R3)
 
-Domain LDAP reads start with one preferred candidate. At most one additional candidate is attempted, either after a retryable failure or as a delayed hedge after 100 ms. Each attempt has a 2-second budget within the existing 5-second total; losing work is canceled and joined. Set `ldap.disable_read_hedge: true` and restart to disable delayed hedging while retaining sequential failover, health feedback, deadlines and generation guards. Password authentication always submits to one leased DC and is never hedged or retried.
+Domain LDAP reads start with one preferred candidate. At most one additional candidate is attempted, either after a retryable failure or as a delayed hedge after 100 ms. Each attempt has a 2-second budget within the existing 5-second total; losing work is canceled and joined. Set `ldap.disable_read_hedge: true` to disable delayed hedging on the next validated reload while retaining sequential failover, health feedback, deadlines and generation guards. Password authentication always submits to one leased DC and is never hedged or retried.
 
 The router tracks health independently for DNS, Kerberos and LDAP. Typed transport, timeout and unavailable/busy failures enter exponential backoff starting at 250 ms, with 20% jitter and a hard 30-second cap. Only one half-open probe is admitted; two successful outcomes restore healthy status. Valid authorization, credential-rejection and not-found responses establish reachability rather than marking a DC dead. Caller cancellation does not poison health. Selection prefers health, then site and SRV priority, with relative SRV weights within each group. Candidates older than 15 minutes require single-probe revalidation before concurrent reuse.
 
-Discovery is coalesced per domain, with independent caller cancellation, a 5-second flight budget and 30-second successful/1-second failed refresh cooldowns. Recovery invalidates only discovery SRV records and known DC addresses, preserving unrelated caches. LDAP binds are coalesced per host; removed or changed-address snapshots retire matching clients, and old results cannot retire replacements or publish obsolete binds. Reconnects use snapshot IPs while retaining the hostname for TLS and Kerberos SPNs. A single lifecycle-owned worker retries unknown/degraded/unavailable LDAP recovery once per second, subject to endpoint backoff and a two-candidate probe/refill limit within a 5-second run budget. Retained unhealthy connections receive a bounded root-DSE probe; transport failures retire only the matching generation. Rejected machine credentials/authorization do not trigger automatic bind retries.
+Discovery is coalesced per domain, with independent caller cancellation, a 5-second flight budget and 30-second successful/1-second failed refresh cooldowns. Recovery invalidates only discovery SRV records and known DC addresses, preserving unrelated caches. LDAP binds are coalesced per host; changed addresses retain the working client until a replacement is probed, removed endpoints retire matching clients, and old results cannot retire replacements or publish obsolete binds. Reconnects use snapshot IPs while retaining the hostname for TLS and Kerberos SPNs. A single lifecycle-owned worker retries unknown/degraded/unavailable LDAP recovery once per second, subject to endpoint backoff and a two-candidate probe/refill limit within a 5-second run budget. Retained unhealthy connections receive a bounded root-DSE probe; transport failures retire only the matching generation. Rejected machine credentials/authorization do not trigger automatic bind retries.
 
 `Domain.RuntimeHealth` exposes status, reason, generation, revision, timestamp and next probe; `Domain.StartupMilestones` preserves startup history separately. Readiness can degrade and recover. Canceled waiters unregister, stopped waiters wake with an error, and old lifecycle/revision events are rejected. User hooks have four concurrent dispatch slots; excess events are dropped rather than creating an unbounded queue. Hooks must return promptly, since Go cannot terminate a blocked callback. Kerberos lifecycle is described below; full live qualification remains R0.3.
 
@@ -74,7 +74,7 @@ Authoritative LDAP records/indexes and refresh checkpoints use schema v2; DNS wi
 
 Each managed cache defaults to 16 retained/in-flight client slots and a 15-minute TTL, shortened to the authenticated TGT's expiry. Retired borrowed clients still consume slots; when every slot is borrowed, creation fails rather than exceeding capacity. Idle clients are evicted by last use. Each factory briefly owns a keytab login client while transferring its authenticated `CCache` snapshot into a non-renewing client; the temporary login client is always destroyed. Native client creation and operations have five-second budgets. Whole-process sizing, including multiple operation-owned caches, remains R8.
 
-Client identity includes principal, realm, keytab contents, configuration generation, crypto policy, SPN policy and KDC override. Observed keytab-content changes retire the prior generation and cancel its pending creation; delayed old readers cannot publish afterward. Changes are detected when credentials are acquired, not by a filesystem watcher. Factories run outside the cache mutex and coalesce per key. One canceled waiter does not cancel other borrowers; the last pending waiter cancels its factory, and later callers can recover after it drains.
+Client identity includes principal, realm, keytab contents, configuration generation, crypto policy, SPN policy and KDC override. Observed keytab-content changes retire the prior generation and cancel its pending creation; delayed old readers cannot publish afterward. The cache detects changes on acquisition; the daemon also polls these inputs through R6 reconciliation. Factories run outside the cache mutex and coalesce per key. One canceled waiter does not cancel other borrowers; the last pending waiter cancels its factory, and later callers can recover after it drains.
 
 Use `Service.AcquireClient`, `ClientLease.Use`, and `ClientLease.Release` for explicit ownership. `Use` serializes all native client/config operations; do not operate on or retain `lease.Client` outside its lifetime. `Clear` retires resources without destroying active users. `Shutdown(ctx)` reports a drain timeout/cancellation and can be called again after borrowers release. Factories and callbacks must cooperate with context cancellation. The compatibility `ClientCache.GetOrCreate` pins raw clients until cache close and is deprecated for new callers; raw `Service.GetOrCreateClient` is restricted to operation-owned services. Delete every returned GSSAPI context, including probes; LDAP's bind helper does so on both success and failure.
 
@@ -92,6 +92,28 @@ env -u GOROOT GOTOOLCHAIN=go1.26.3 GOPROXY=off \
 ```
 
 Keep these variables unset for the offline gate. Keytabs are Git-ignored and must be protected by local file permissions. On 2026-10-06, home-realm TGT/burst, verified-TLS mutual SASL, AES256 TGS reuse, TTL retirement/reacquisition, native worker teardown and the isolated MIT AS baseline passed. Referrals and mutual SASL to `us.example.com` passed in earlier read-only runs, but the final certificate-verified cross-realm run failed closed: both sampled foreign candidates presented certificates expired on 2022-05-25. Renew the foreign certificates and rerun; do not disable verification. Live SPN/password/keytab mutations and wrong-password/Samba parity were not authorized, and actual AD ticket-lifetime expiry was not observed. Full R0.3/R5 promotion remains pending.
+
+### Runtime Reload and Host Ownership (R6)
+
+One reconciler owns the active NSS/LDAP, DNS and Kerberos generation. Every request borrows its generation until completion. Replacement LDAP/GSSAPI resources are built and RootDSE-probed before publication; DNS routes, KDC IPs and Domain router policy are copied rather than following mutable desired topology. Preparation has a 20-second budget and a final input fingerprint fence. Failed preparation or host commit keeps the previous generation selected. At most two borrowed retired generations remain alongside the current generation and one preparation; capacity exhaustion fails rather than destroying active borrowers.
+
+Every two seconds the daemon checks semantic config, keytab and CA contents, DC IP/SRV/site/trust state and local interface addresses. Formatting-only YAML edits do not reload. `SIGHUP` forces a retry; transient failures back off from 30 seconds to five minutes. Host-commit and credential/authorization failures wait for changed inputs or explicit reload. CLI SPN overrides remain applied after reload. Unknown YAML keys, multiple documents, oversized/nonregular inputs and recursive localhost KDC overrides are rejected.
+
+LDAP settings other than `base_dn`, and Kerberos credentials/SPN/KDC settings, are reloadable. `ldap.tls_ca_file` selects a PEM trust bundle; without it, Linux reloads `/etc/ssl/certs/ca-certificates.crt` when available. Verification is never disabled. Domain/discovery settings, LDAP naming context, socket/protocol, service/cache limits, DNS policy and host-integration policy require restart. A rejected restart-only change is reported without changing the active generation.
+
+Host integration is **disabled by default**, including SSH. Explicit `host_integration` policy uses a private `0700` state directory, exclusive process lock and durable `0600` ownership journal. Existing administrator content, mode, UID and GID are preserved and restored exactly; newly owned includes are removed. Failed writes or validation restore the previous managed generation. Restart recovers interrupted transactions before applying a new plan. External edits are never overwritten: conflicts leave the journal for administrator resolution. Keep the journal private and do not delete it to suppress a conflict.
+
+Kerberos and SSH use exclusive owned includes. Administrators must first enable their directories in the existing parent files; SSH declarations must precede any `Host`/`Match` block. Parent files are not rewritten. SSH additionally requires working `sshd -t` and `systemctl reload ssh.service`; failure triggers file rollback and a bounded reload of restored state. Verify include precedence and effective SSH policy on the designated deployment host. A pre-existing unowned include is refused.
+
+Direct resolver ownership is only for a plain administrator-managed file with a reachable nonloopback bootstrap nameserver. Symlinks and rename-incompatible bind mounts fail closed; for NetworkManager/systemd-resolved, use administrator-managed platform configuration instead, with direct ownership disabled. Both UDP and TCP must bind before a proxy is considered ready, and KDC routes must exist before rendering Kerberos/SSH integration. Internal discovery and pinned LDAP dialing do not depend on these host proxies.
+
+Preview without listeners, journal ownership or host writes:
+
+```bash
+adbind --config config.yaml --host-config-dry-run
+```
+
+Dry-run checks rendering/readiness assumptions, not real bind availability, AD authentication, include precedence or service activation. Offline generation/failure/borrow, loopback proxy and temp-directory crash/conflict tests qualify implementation behavior. Actual daemon reload under live AD traffic and privileged disposable-host activation/recovery were not run; R0.3/R5 live blockers remain unchanged.
 
 ### Offline Development Gate
 
@@ -208,7 +230,7 @@ ldap:
 
 **Auto-discovery:**
 - KDCs are automatically discovered via DNS SRV records (`_kerberos._tcp.dc._msdcs.DOMAIN`)
-- No manual krb5.conf configuration required
+- Internal Kerberos needs no host krb5.conf rewrite; host applications require explicitly enabled owned includes
 
 **GSSAPI Implementation:**
 Ticket-backed SASL GSSAPI authentication uses the enhanced go-ldap fork with:

@@ -38,7 +38,8 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) string {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil || client.LDAPConn() == nil {
 		return ""
 	}
@@ -88,7 +89,8 @@ func (d *Domain) GetUIDByDN(dn string) uint32 {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil || client.LDAPConn() == nil {
 		return 0
 	}
@@ -138,7 +140,8 @@ func (d *Domain) GetGIDByDN(dn string) uint32 {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil || client.LDAPConn() == nil {
 		return 0
 	}
@@ -263,7 +266,8 @@ func (d *Domain) verifyDNIndexMappings(dn string) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil || client.LDAPConn() == nil {
 		return
 	}

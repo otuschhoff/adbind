@@ -1,0 +1,265 @@
+package hostconfig
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestOwnershipRollbackRecoveryAndConflict(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "owner")
+	path := filepath.Join(root, "resolv.conf")
+	include := filepath.Join(root, "adbind.conf")
+	original := []byte("# administrator\n nameserver 192.0.2.53\n")
+	if err := os.WriteFile(path, original, 0640); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := Open(dir); err == nil {
+		second.Close()
+		t.Fatal("second process acquired host ownership")
+	}
+	plan := []Change{{Path: path, Content: []byte("generation one"), Mode: 0644}, {Path: include, Content: []byte("owned include"), Mode: 0644, Exclusive: true}}
+	if err := manager.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0640 {
+		t.Fatal("administrator permissions changed")
+	}
+	failed := false
+	manager.publish = func(path string, content []byte, mode os.FileMode, uid, gid int) error {
+		if path == include && !failed {
+			failed = true
+			return errors.New("injected write failure")
+		}
+		return atomicWrite(path, content, mode, uid, gid)
+	}
+	plan[0].Content, plan[1].Content = []byte("generation two"), []byte("include two")
+	if err := manager.Apply(plan); err == nil {
+		t.Fatal("write failure was hidden")
+	}
+	body, _ := os.ReadFile(path)
+	if string(body) != "generation one" {
+		t.Fatal("failed transaction did not retain previous generation")
+	}
+	manager.lock.Close()
+	manager.closed = true
+	restarted, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	body, _ = os.ReadFile(path)
+	if string(body) != string(original) {
+		t.Fatal("restart did not restore exact administrator baseline")
+	}
+	if _, err := os.Stat(include); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("restart retained stale owned include")
+	}
+	if err := restarted.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("external editor"), 0640); err != nil {
+		t.Fatal(err)
+	}
+	if err := restarted.Close(); !errors.Is(err, ErrConflict) {
+		t.Fatalf("external edit not reported: %v", err)
+	}
+	body, _ = os.ReadFile(path)
+	if string(body) != "external editor" {
+		t.Fatal("external edit overwritten")
+	}
+}
+
+func TestOwnershipRefusesSymlinksUnownedIncludesAndCorruptJournal(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "host.conf")
+	if err := os.WriteFile(path, []byte("administrator"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "link.conf")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "owner")
+	manager, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, change := range []Change{{Path: link, Content: []byte("owned"), Mode: 0644}, {Path: path, Content: []byte("owned"), Mode: 0644, Exclusive: true}, {Path: path, Content: []byte("owned"), Mode: 0666}} {
+		if err := manager.Apply([]Change{change}); err == nil {
+			t.Fatalf("unsafe plan accepted: %s", change.Path)
+		}
+	}
+	manager.Close()
+	if err := os.WriteFile(filepath.Join(dir, "journal.json"), []byte(`{"Version":99}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if manager, err := Open(dir); err == nil {
+		manager.Close()
+		t.Fatal("corrupt journal accepted")
+	}
+}
+
+func TestOwnershipRecoversPendingCrash(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "host.conf")
+	if err := os.WriteFile(path, []byte("administrator"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "owner")
+	manager, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.state.Records = []record{{Path: path, Original: []byte("administrator"), Exists: true, Mode: 0644, UID: os.Geteuid(), GID: os.Getegid(), Pending: []byte("pending generation"), PendingExists: true}}
+	if err := manager.save(); err != nil {
+		t.Fatal(err)
+	}
+	if err := atomicWrite(path, []byte("pending generation"), 0644, os.Geteuid(), os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
+	manager.lock.Close()
+	manager.closed = true
+	restarted, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restarted.Close()
+	body, _ := os.ReadFile(path)
+	if string(body) != "administrator" {
+		t.Fatal("crash between publish and commit was not recovered")
+	}
+}
+
+func TestDryRunRenderReadinessBootstrapAndOwnedIncludes(t *testing.T) {
+	policy := Policy{Resolver: true, Kerberos: true, SSH: true}
+	input := RenderInput{Domain: "example.test", TrustedDomains: []string{"trusted.test"}, ResolverBaseline: []byte("# administrator\nnameserver 192.0.2.53\noptions timeout:1\n"), DNSReady: true, KerberosReady: true}
+	plan, err := Render(policy, input)
+	if err != nil || len(plan) != 4 {
+		t.Fatalf("plan=%v error=%v", plan, err)
+	}
+	if plan[0].Exclusive || !plan[1].Exclusive || !plan[2].Exclusive || !plan[3].Exclusive {
+		t.Fatal("incorrect file ownership policy")
+	}
+	input.DNSReady = false
+	if _, err := Render(policy, input); err == nil {
+		t.Fatal("partial resolver readiness accepted")
+	}
+	input.DNSReady, input.KerberosReady = true, false
+	if _, err := Render(policy, input); err == nil {
+		t.Fatal("partial Kerberos readiness accepted")
+	}
+	input.KerberosReady = true
+	input.ResolverBaseline = []byte("nameserver 127.0.0.53\n")
+	if _, err := Render(policy, input); err == nil {
+		t.Fatal("bootstrap loop accepted")
+	}
+	input.ResolverBaseline = []byte("nameserver 192.0.2.53\n")
+	input.TrustedDomains = []string{"evil\n[realms]"}
+	if _, err := Render(policy, input); err == nil {
+		t.Fatal("realm injection accepted")
+	}
+	if plan, err := Render(Policy{}, RenderInput{}); err != nil || len(plan) != 0 {
+		t.Fatal("disabled host policy produced changes")
+	}
+}
+
+func TestValidationFailureRestoresAllPriorFiles(t *testing.T) {
+	root := t.TempDir()
+	owner, err := Open(filepath.Join(root, "owner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	path := filepath.Join(root, "owned.conf")
+	if err := owner.Apply([]Change{{Path: path, Content: []byte("generation one"), Mode: 0644, Exclusive: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.ApplyValidated([]Change{{Path: path, Content: []byte("generation two"), Mode: 0644, Exclusive: true}}, func() error { return errors.New("injected service validation failure") }); err == nil {
+		t.Fatal("service validation failure hidden")
+	}
+	body, _ := os.ReadFile(path)
+	if string(body) != "generation one" {
+		t.Fatal("invalid service configuration was not rolled back")
+	}
+	baseline, err := owner.Baseline(path)
+	if err != nil || len(baseline) != 0 {
+		t.Fatal("new owned include acquired administrator content", err)
+	}
+}
+
+func TestSSHIncludeRejectsConditionalActivation(t *testing.T) {
+	parent := filepath.Join(t.TempDir(), "ssh_config")
+	include := filepath.Join(filepath.Dir(parent), "adbind.conf")
+	for _, scope := range []string{"Host *", "Match all"} {
+		if err := os.WriteFile(parent, []byte(scope+"\nInclude "+include+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := validateInclude(parent, include, true); err == nil {
+			t.Fatalf("accepted conditional include under %s", scope)
+		}
+	}
+}
+
+func TestIncludeActivationRequiresAdministratorDeclaration(t *testing.T) {
+	root := t.TempDir()
+	parent := filepath.Join(root, "parent.conf")
+	include := filepath.Join(root, "adbind.conf")
+	if err := os.WriteFile(parent, []byte("# include "+include+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateInclude(parent, include, false); err == nil {
+		t.Fatal("inactive include advertised as managed")
+	}
+	if err := os.WriteFile(parent, []byte("includedir "+root+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateInclude(parent, include, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(parent, []byte("Include "+filepath.Join(root, "*.conf")+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateInclude(parent, include, true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHostUpdatesAvoidNoopWritesAndPreserveExternalBaselineEdits(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "host.conf")
+	if err := os.WriteFile(path, []byte("administrator"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := Open(filepath.Join(root, "owner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer owner.Close()
+	plan := []Change{{Path: path, Content: []byte("managed"), Mode: 0644}}
+	if err := owner.Apply(plan); err != nil {
+		t.Fatal(err)
+	}
+	owner.publish = func(string, []byte, os.FileMode, int, int) error { return errors.New("unexpected no-op write") }
+	if err := owner.ApplyValidated(plan, func() error { return errors.New("unexpected no-op service reload") }); err != nil {
+		t.Fatal(err)
+	}
+	owner.publish = atomicWrite
+	if err := os.WriteFile(path, []byte("administrator"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Apply(plan); !errors.Is(err, ErrConflict) {
+		t.Fatal("external baseline edit not treated as ownership conflict", err)
+	}
+	body, _ := os.ReadFile(path)
+	if string(body) != "administrator" {
+		t.Fatal("external baseline edit overwritten during rollback")
+	}
+}

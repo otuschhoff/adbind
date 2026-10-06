@@ -2,12 +2,9 @@ package krb5
 
 import (
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
-
-	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 const defaultLocalKrb5ConfPath = "/etc/krb5.conf"
@@ -24,8 +21,7 @@ func setProxyServiceRunning(running bool) {
 	proxyConfigMu.Unlock()
 }
 
-// SyncLocalKrb5ConfForProxy writes /etc/krb5.conf to route known realms through the local proxy.
-// It only writes when the proxy service is running and the primary domain has at least one KRB-enabled DC.
+// Deprecated: configure explicit host_integration.kerberos ownership instead.
 func SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 	primary := normalizeDomainForConf(primaryDomain)
 	if primary == "" {
@@ -39,62 +35,12 @@ func SyncLocalKrb5ConfForProxy(primaryDomain string) error {
 		return fmt.Errorf("krb5 proxy service is not running")
 	}
 
-	primaryKDCs := krbServersForDomain(primary)
-	if len(primaryKDCs) == 0 {
-		return fmt.Errorf("primary domain %s has no KRB-enabled DCs", primary)
-	}
-
-	realms := collectKrbRealms(primary)
-	if len(realms) == 0 {
-		return fmt.Errorf("no realms with KRB-enabled DCs discovered")
-	}
-
-	content := buildLocalKrb5Conf(primary, realms)
-	if err := os.WriteFile(localKrb5ConfPath, []byte(content), 0644); err != nil {
-		return fmt.Errorf("failed to write %s: %w", localKrb5ConfPath, err)
-	}
-
-	logging.Infof("[KRB5-PROXY] Updated %s with %d realm(s): %s", localKrb5ConfPath, len(realms), strings.Join(realms, ", "))
-	return nil
+	return fmt.Errorf("unowned Kerberos writes disabled; configure host_integration.kerberos")
 }
 
-// RestoreLocalKrb5ConfAfterProxy rewrites /etc/krb5.conf with explicit detected KDCs per realm.
-// It is intended for proxy shutdown cleanup so Kerberos continues working without local proxy routing.
+// Deprecated: the explicit host ownership manager restores its exact baseline.
 func RestoreLocalKrb5ConfAfterProxy(primaryDomain string) error {
-	primary := normalizeDomainForConf(primaryDomain)
-	if primary == "" {
-		return fmt.Errorf("primary domain is required")
-	}
-
-	proxyConfigMu.Lock()
-	defer proxyConfigMu.Unlock()
-
-	realms := collectKrbRealms(primary)
-	if len(realms) == 0 {
-		return fmt.Errorf("no realms with KRB-enabled DCs discovered")
-	}
-
-	realmKDCs := make(map[string][]string, len(realms))
-	for _, realm := range realms {
-		domain := normalizeDomainForConf(realm)
-		kdcs := uniqueSortedKDCs(krbServersForDomain(domain))
-		if len(kdcs) == 0 {
-			continue
-		}
-		realmKDCs[realm] = kdcs
-	}
-
-	if len(realmKDCs) == 0 {
-		return fmt.Errorf("no explicit KDCs available for discovered realms")
-	}
-
-	content := buildDirectKrb5Conf(primary, realms, realmKDCs)
-	if err := os.WriteFile(localKrb5ConfPath, []byte(content), 0644); err != nil {
-		return fmt.Errorf("failed to write %s: %w", localKrb5ConfPath, err)
-	}
-
-	logging.Infof("[KRB5-PROXY] Restored %s with explicit KDCs for %d realm(s): %s", localKrb5ConfPath, len(realmKDCs), strings.Join(realms, ", "))
-	return nil
+	return fmt.Errorf("unowned Kerberos restore disabled; use the host ownership journal")
 }
 
 // BuildDirectKrb5ConfFromTopology renders a direct /etc/krb5.conf style
@@ -131,14 +77,7 @@ func BuildDirectKrb5ConfFromTopology(primaryDomain string) (string, error) {
 // WriteDirectKrb5ConfFromTopology writes a best-effort direct krb5.conf using
 // the discovered KDC topology.
 func WriteDirectKrb5ConfFromTopology(primaryDomain string, path string) error {
-	content, err := BuildDirectKrb5ConfFromTopology(primaryDomain)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
-		return fmt.Errorf("failed to write %s: %w", path, err)
-	}
-	return nil
+	return fmt.Errorf("unowned Kerberos writes disabled; render BuildDirectKrb5ConfFromTopology and apply with explicit ownership")
 }
 
 func collectKrbRealms(primaryDomain string) []string {

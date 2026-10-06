@@ -46,7 +46,8 @@ func (d *Domain) GetNetbiosName() (string, error) {
 		return cachedName, nil
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -94,7 +95,8 @@ func (d *Domain) GetDomainSID() (SID, error) {
 		return SID(cachedSID), nil
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -243,7 +245,8 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 
 	cacheDur := cacheBase
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -479,7 +482,8 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 
 	cacheDur := cacheBase
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -957,7 +961,8 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -1042,7 +1047,8 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -1122,7 +1128,8 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -1193,7 +1200,8 @@ func (d *Domain) LookupName(name string) (sid string, accountType int, err error
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -1255,7 +1263,8 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -1301,7 +1310,8 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -1331,7 +1341,8 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -1361,7 +1372,8 @@ func (d *Domain) GIDToSID(gid uint32) (string, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}

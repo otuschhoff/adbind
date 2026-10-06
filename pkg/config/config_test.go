@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -34,6 +35,62 @@ func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
 	config.CacheLimits = CacheLimitsConfig{32, 8192, 64, 65536, 4096, 30, 16}
 	if err := config.Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestImmutableSnapshotsAndRestartPolicy(t *testing.T) {
+	config := &Config{SocketPath: "/tmp/pipe", ProtocolVersion: 33, Domain: DomainConfig{DNSDomain: "example.test"}, LDAP: LDAPConfig{BindDN: "synthetic", BindPassword: "synthetic"}, Kerberos: &KerberosConfig{Principal: "old"}}
+	copy := config.Snapshot()
+	copy.Kerberos.Principal = "new"
+	if config.Kerberos.Principal != "old" {
+		t.Fatal("snapshot aliases credential policy")
+	}
+	copy.Kerberos = nil
+	copy.LDAP.BindPassword = "replacement"
+	if err := config.ValidateReload(copy); err != nil {
+		t.Fatal(err)
+	}
+	for _, mutate := range []func(*Config){
+		func(next *Config) { next.SocketPath = "/tmp/other" },
+		func(next *Config) { next.ProtocolVersion = 32 },
+		func(next *Config) { next.ServiceLimits.MaxWorkers = 3 },
+		func(next *Config) { next.CacheLimits.LDAPMaxEntries = 2 },
+		func(next *Config) { next.Domain.EnableCLDAP = true },
+		func(next *Config) { next.DNSCache.DNSFallback = "192.0.2.53" },
+		func(next *Config) { next.HostIntegration.SSH = true },
+	} {
+		next := copy.Snapshot()
+		mutate(next)
+		if err := config.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
+			t.Fatalf("restart-only setting accepted: %v", err)
+		}
+	}
+}
+
+func TestReloadInputsAreStrictBoundedAndNonblocking(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, body := range []string{"unknown_option: true\n", "domain:\n  dns_domain: example.test\n---\nsecond: document\n", strings.Repeat("#", (1<<20)+1)} {
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfig(path); err == nil {
+			t.Fatal("unsafe config input accepted")
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadConfig(path); err == nil {
+		t.Fatal("non-regular config accepted")
+	}
+	for _, override := range []string{"127.0.0.1", "localhost:88", "udp://127.0.0.1:88", "tcp://[::1]:88"} {
+		cfg := &Config{Kerberos: &KerberosConfig{KDCOverride: override}}
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "bootstrap cycle") {
+			t.Fatalf("recursive override accepted: %s error=%v", override, err)
+		}
 	}
 }
 

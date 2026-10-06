@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"strings"
 	"time"
@@ -9,24 +10,27 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
 type BootstrapOptions struct {
-	DebugLDAP            bool
-	DebugKrb5            bool
-	DebugKrb5Cache       bool
-	DebugGSSAPI          bool
-	DebugGSSAPISPN       bool
-	DebugDNSCache        bool
-	DebugDNSLookups      bool
-	DebugDNSMgr          bool
-	DebugDCRouter        bool
-	PollInterval         time.Duration
-	NoLDAPAutoRefresh    bool
-	DNSBootstrapFallback string
+	DebugLDAP              bool
+	DebugKrb5              bool
+	DebugKrb5Cache         bool
+	DebugGSSAPI            bool
+	DebugGSSAPISPN         bool
+	DebugDNSCache          bool
+	DebugDNSLookups        bool
+	DebugDNSMgr            bool
+	DebugDCRouter          bool
+	PollInterval           time.Duration
+	NoLDAPAutoRefresh      bool
+	DNSBootstrapFallback   string
+	ExternalInfrastructure bool
 }
 
 // BuildConfigFromApp translates app config + runtime flags to domain config.
@@ -51,7 +55,15 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		HomeDirBasePath:           cfg.LDAP.HomeDirBase,
 		KerberosKeytab:            cfg.Kerberos.Keytab,
 		KerberosPrincipal:         cfg.Kerberos.Principal,
+		KerberosServiceSPN:        cfg.Kerberos.ServiceSPN,
+		KerberosKDCOverride:       cfg.Kerberos.KDCOverride,
+		KerberosKrbtgtKDCOverride: cfg.Kerberos.KrbtgtKDCOverride,
+		LDAPPageSize:              cfg.LDAP.PageSize,
+		LDAPBaseDN:                cfg.LDAP.BaseDN,
 		UseTLS:                    cfg.LDAP.UseTLS,
+		TLSCAFile:                 cfg.LDAP.TLSCAFile,
+		ExternalInfrastructure:    opts.ExternalInfrastructure,
+		IsolatedKerberos:          opts.ExternalInfrastructure,
 		DisableLDAPReadHedge:      cfg.LDAP.DisableReadHedge,
 		DebugLDAP:                 opts.DebugLDAP,
 		NegativeDNSCacheTTL:       time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
@@ -76,6 +88,21 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 // StartFromApp constructs and starts a Domain from application config.
 // Returns (nil, nil) when domain lifecycle is not enabled.
 func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
+	if opts.ExternalInfrastructure {
+		domainCfg, enabled := BuildConfigFromApp(cfg, opts)
+		if !enabled {
+			return nil, nil
+		}
+		domain, err := New(domainCfg)
+		if err != nil {
+			return nil, err
+		}
+		if err := domain.Start(ctx, domainCfg); err != nil {
+			domain.Close()
+			return nil, err
+		}
+		return domain, nil
+	}
 	if cfg != nil {
 		limits := cfg.CacheLimits
 		if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: time.Duration(limits.LDAPTTLSeconds) * time.Second, MaxEntries: limits.LDAPMaxEntries, MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes}); err != nil {
@@ -123,4 +150,103 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		return nil, err
 	}
 	return d, nil
+}
+
+type Infrastructure struct {
+	DNS      *dns.ResolverService
+	Kerberos *krb5.ProxyService
+}
+
+func StartInfrastructureFromApp(cfg *config.Config, opts BootstrapOptions) (*Infrastructure, error) {
+	return StartInfrastructureWithForwarders(cfg, opts, InfrastructureForwarders{})
+}
+
+type InfrastructureForwarders struct {
+	DNS      func(context.Context, []byte) ([]byte, error)
+	Kerberos func(context.Context, []byte, string) ([]byte, string, string, error)
+}
+
+func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions, forwarders InfrastructureForwarders) (*Infrastructure, error) {
+	if cfg == nil {
+		return nil, errors.New("infrastructure requires configuration")
+	}
+	limits := cfg.CacheLimits
+	if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: time.Duration(limits.LDAPTTLSeconds) * time.Second, MaxEntries: limits.LDAPMaxEntries, MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes}); err != nil {
+		return nil, err
+	}
+	if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
+		return nil, err
+	}
+	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
+	dns.InitializeGlobalResolver(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, DebugCache: opts.DebugDNSCache, DebugLookups: opts.DebugDNSLookups, DebugManager: opts.DebugDNSMgr, PrimaryDomain: cfg.Domain.DNSDomain, BootstrapFallbackDNS: opts.DNSBootstrapFallback})
+	if persist.Global() != nil {
+		if err := dcrouter.RestoreStateFromPersist(); err != nil {
+			logging.Warnf("[DOMAIN] DC restore skipped: %v", err)
+		}
+		dns.RefreshGlobalResolverDomainServersFromTopology()
+	}
+	infrastructure := &Infrastructure{}
+	var err error
+	if forwarders.DNS == nil {
+		infrastructure.DNS, err = dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits)
+	} else {
+		infrastructure.DNS, err = dns.StartResolverServiceWithHandler("127.0.0.1:53", cfg.ServiceLimits, forwarders.DNS)
+	}
+	if err != nil {
+		logging.Warnf("[DOMAIN] DNS proxy unavailable: %v", err)
+	}
+	if forwarders.Kerberos == nil {
+		infrastructure.Kerberos, err = krb5.StartProxyServiceWithLimits("127.0.0.1:88", cfg.ServiceLimits)
+	} else {
+		infrastructure.Kerberos, err = krb5.StartProxyServiceWithForwarder("127.0.0.1:88", cfg.ServiceLimits, forwarders.Kerberos)
+	}
+	if err != nil {
+		logging.Warnf("[DOMAIN] Kerberos proxy unavailable: %v", err)
+	}
+	return infrastructure, nil
+}
+
+func (infrastructure *Infrastructure) Close() error {
+	var failures []error
+	if infrastructure.DNS != nil {
+		failures = append(failures, infrastructure.DNS.Close())
+	}
+	if infrastructure.Kerberos != nil {
+		failures = append(failures, infrastructure.Kerberos.Close())
+	}
+	return errors.Join(failures...)
+}
+
+func LDAPDialer(dc dcrouter.DC) ldapclient.ContextDialer {
+	return directoryDialer{dc: toAdDC(dc, "")}
+}
+
+func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient) (*Domain, error) {
+	if client == nil || client.ServerHost() == "" {
+		return nil, errors.New("generation requires a probed LDAP client")
+	}
+	opts.ExternalInfrastructure = true
+	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
+	if !enabled {
+		return nil, nil
+	}
+	current, err := New(domainCfg)
+	if err != nil {
+		return nil, err
+	}
+	host := strings.ToLower(strings.TrimSuffix(client.ServerHost(), "."))
+	current.dcClients[host] = client
+	current.ldapEndpoints = make(map[string]string)
+	for _, dc := range current.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
+		if strings.EqualFold(strings.TrimSuffix(dc.FQDN, "."), host) {
+			current.ldapEndpoints[host] = endpointSignature(toAdDC(dc, ""))
+			break
+		}
+	}
+	if err := current.Start(ctx, domainCfg); err != nil {
+		current.Close()
+		return nil, err
+	}
+	current.setState(StateLDAPOnline)
+	return current, nil
 }

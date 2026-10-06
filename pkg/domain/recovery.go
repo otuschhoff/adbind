@@ -5,12 +5,14 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
 func (d *Domain) recoverLDAPContext(ctx context.Context) {
@@ -34,17 +36,29 @@ func (d *Domain) recoverLDAPContext(ctx context.Context) {
 		}
 		d.mu.RLock()
 		client := d.dcClients[strings.ToLower(dc.FQDN)]
+		endpoint := d.ldapEndpoints[strings.ToLower(dc.FQDN)]
 		d.mu.RUnlock()
 		status := d.router.Health(dc.FQDN, dcrouter.DCRoleLDAP)
+		if client != nil && endpoint != endpointSignature(toAdDC(dc, "")) {
+			d.connectLDAPDCContext(ctx, d.cfg, toAdDC(dc, ""))
+			count++
+			continue
+		}
 		if client != nil {
 			if (status.Status == dcrouter.HealthUnavailable || status.Status == dcrouter.HealthDegraded) && client.LDAPConn() != nil {
+				release, borrowed := d.borrowLDAPClient(ldapClientCandidate{fqdn: strings.ToLower(dc.FQDN), client: client})
+				if !borrowed {
+					continue
+				}
 				attempt, admitted := d.router.BeginAttempt(dc.FQDN, dcrouter.DCRoleLDAP)
 				if !admitted {
+					release()
 					continue
 				}
 				probeCtx, stopProbe := context.WithTimeout(ctx, 2*time.Second)
 				_, err := client.WithContext(probeCtx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
 				stopProbe()
+				release()
 				d.mu.RLock()
 				current := d.dcClients[strings.ToLower(dc.FQDN)] == client
 				d.mu.RUnlock()
@@ -75,7 +89,11 @@ func (d *Domain) ldapRecoveryNeeded() bool {
 	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
 		d.mu.RLock()
 		connected := d.dcClients[strings.ToLower(dc.FQDN)] != nil
+		endpoint := d.ldapEndpoints[strings.ToLower(dc.FQDN)]
 		d.mu.RUnlock()
+		if connected && endpoint != endpointSignature(toAdDC(dc, "")) {
+			return true
+		}
 		health := d.router.Health(dc.FQDN, dcrouter.DCRoleLDAP)
 		if !connected && health.Reason != dcrouter.FailureCredentials && health.Reason != dcrouter.FailureAuthorization {
 			return true
@@ -99,7 +117,60 @@ func (d *Domain) retireLDAPCandidate(candidate ldapClientCandidate) {
 	}
 	d.ldapGeneration[candidate.fqdn]++
 	d.mu.Unlock()
-	client.Close()
+	d.retireLDAPClient(client)
+}
+
+func (d *Domain) borrowLDAPClient(candidate ldapClientCandidate) (func(), bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	select {
+	case <-d.stopCh:
+		return nil, false
+	default:
+	}
+	if candidate.client == nil || d.dcClients[candidate.fqdn] != candidate.client {
+		return nil, false
+	}
+	if d.ldapBorrowers == nil {
+		d.ldapBorrowers = make(map[*ldapclient.ADClient]int)
+	}
+	d.ldapBorrowers[candidate.client]++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			d.mu.Lock()
+			d.ldapBorrowers[candidate.client]--
+			closeClient := d.ldapRetired[candidate.client] && d.ldapBorrowers[candidate.client] == 0
+			if d.ldapBorrowers[candidate.client] == 0 {
+				delete(d.ldapBorrowers, candidate.client)
+			}
+			if closeClient {
+				delete(d.ldapRetired, candidate.client)
+			}
+			d.mu.Unlock()
+			if closeClient {
+				candidate.client.Close()
+			}
+		})
+	}, true
+}
+
+func (d *Domain) retireLDAPClient(client *ldapclient.ADClient) {
+	if client == nil {
+		return
+	}
+	d.mu.Lock()
+	borrowed := d.ldapBorrowers[client] > 0
+	if borrowed {
+		if d.ldapRetired == nil {
+			d.ldapRetired = make(map[*ldapclient.ADClient]bool)
+		}
+		d.ldapRetired[client] = true
+	}
+	d.mu.Unlock()
+	if !borrowed {
+		client.Close()
+	}
 }
 
 func endpointSignature(dc AdDC) string {
@@ -133,10 +204,13 @@ func (d *Domain) reconcileLDAPSnapshot(snapshot dcrouter.TopologySnapshot) {
 	if d.ldapGeneration == nil {
 		d.ldapGeneration = make(map[string]uint64)
 	}
-	retired := make([]interface{ Close() }, 0)
+	retired := make([]*ldapclient.ADClient, 0)
 	for host, client := range d.dcClients {
 		signature, present := desired[host]
-		if !present || d.ldapEndpoints[host] != signature {
+		if present && d.ldapEndpoints[host] != signature {
+			d.ldapGeneration[host]++
+		}
+		if !present {
 			delete(d.dcClients, host)
 			delete(d.lastUSN, host)
 			delete(d.ldapEndpoints, host)
@@ -153,7 +227,7 @@ func (d *Domain) reconcileLDAPSnapshot(snapshot dcrouter.TopologySnapshot) {
 	}
 	d.mu.Unlock()
 	for _, client := range retired {
-		client.Close()
+		d.retireLDAPClient(client)
 	}
 }
 

@@ -5,9 +5,11 @@ package ldapclient
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"time"
 
@@ -72,6 +74,7 @@ type ADClient struct {
 	serverHost      string // Track server hostname for Kerberos SPN
 	pageSize        int
 	useTLS          bool
+	tlsConfig       *tls.Config
 	ctx             context.Context
 	homeDirBasePath string
 
@@ -117,6 +120,13 @@ func (c *ADClient) LDAPConn() *ldap.Conn {
 	return c.conn
 }
 
+func (c *ADClient) ServerHost() string {
+	if c == nil {
+		return ""
+	}
+	return c.serverHost
+}
+
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
 	Dialer       ContextDialer
@@ -125,6 +135,8 @@ type Config struct {
 	BindPassword string
 	BaseDN       string
 	UseTLS       bool
+	TLSCAFile    string
+	Isolated     bool
 	Domain       string
 	DNSDomain    string
 	PageSize     int
@@ -223,6 +235,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	serverHost := ldaputil.ExtractHostFromURL(server)
 
 	var conn *ldap.Conn
+	var trust *tls.Config
 	var err error
 	tcpStart := time.Now()
 
@@ -240,12 +253,17 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	}
 
 	if config.UseTLS {
+		trust, err = loadLDAPTLSConfig(serverHost, config.TLSCAFile)
+		if err != nil {
+			conn.Close()
+			return nil, err
+		}
 		tlsDeadline := time.Now().Add(2 * time.Second)
 		if total, ok := ctx.Deadline(); ok && total.Before(tlsDeadline) {
 			tlsDeadline = total
 		}
 		raw.SetDeadline(tlsDeadline)
-		if err := conn.StartTLS(ldapTLSConfig(serverHost)); err != nil {
+		if err := conn.StartTLS(trust); err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("failed to establish STARTTLS on LDAP connection: %v", err)
 		}
@@ -255,7 +273,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		raw.SetDeadline(deadline)
 	}
 
-	if config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
+	if !config.Isolated && config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
 		krb5.PrepareDefaultService(toKrb5Config(config))
 	}
 
@@ -277,7 +295,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		stats.ObserveDCKRBAS(serverHost, config.KerberosKDCOverride, time.Since(krbAuthStart), err)
 		if err != nil {
 			conn.Close()
-			return nil, fmt.Errorf("failed to bind with GSSAPI: %v", err)
+			return nil, fmt.Errorf("failed to bind with GSSAPI: %w", err)
 		}
 		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
 	}
@@ -300,6 +318,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		serverHost:                serverHost,
 		pageSize:                  pageSize,
 		useTLS:                    config.UseTLS,
+		tlsConfig:                 trust,
 		homeDirBasePath:           config.HomeDirBasePath,
 		kerberosKeytab:            config.KerberosKeytab,
 		kerberosPrincipal:         config.KerberosPrincipal,
@@ -677,11 +696,35 @@ func (c *ADClient) openAuthBindConnContext(ctx context.Context) (*authBindConn, 
 		return nil, fmt.Errorf("password authentication requires verified TLS; enable ldap.use_tls and trust the domain CA")
 	}
 	host := strings.TrimSpace(c.serverHost)
-	return dialAuthBindConnContext(ctx, "ldap://"+net.JoinHostPort(host, "389"), ldapTLSConfig(host))
+	trust := c.tlsConfig
+	if trust == nil {
+		trust = ldapTLSConfig(host)
+	}
+	return dialAuthBindConnContext(ctx, "ldap://"+net.JoinHostPort(host, "389"), trust)
 }
 
 func ldapTLSConfig(host string) *tls.Config {
 	return &tls.Config{ServerName: strings.TrimSuffix(host, "."), MinVersion: tls.VersionTLS12}
+}
+
+func loadLDAPTLSConfig(host, path string) (*tls.Config, error) {
+	trust := ldapTLSConfig(host)
+	if path == "" {
+		path = "/etc/ssl/certs/ca-certificates.crt"
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			return trust, nil
+		}
+	}
+	body, err := netutil.ReadRegularFile(path, 1<<20)
+	if err != nil {
+		return nil, fmt.Errorf("cannot read LDAP CA bundle: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(body) {
+		return nil, fmt.Errorf("LDAP CA bundle contains no certificates")
+	}
+	trust.RootCAs = pool
+	return trust, nil
 }
 
 func dialAuthBindConn(server string, config *tls.Config) (*authBindConn, error) {

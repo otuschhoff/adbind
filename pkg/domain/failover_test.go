@@ -280,9 +280,10 @@ func TestCoalescedLDAPSetupAndLateTopologyReplacement(t *testing.T) {
 	if calls.Load() != 1 || d.dcClients["dc.test"] == nil {
 		t.Fatalf("setups=%d clients=%d", calls.Load(), len(d.dcClients))
 	}
+	previous := d.dcClients["dc.test"]
 	d.reconcileLDAPSnapshot(dcrouter.TopologySnapshot{Generation: 2, DCs: []dcrouter.DC{{FQDN: "dc.test", Roles: dcrouter.DCRoleLDAP, IPs: []netip.Addr{netip.MustParseAddr("127.0.0.2")}}}})
-	if d.dcClients["dc.test"] != nil {
-		t.Fatal("changed IP retained old client")
+	if d.dcClients["dc.test"] != previous {
+		t.Fatal("changed IP retired client before replacement")
 	}
 	replacement := &ldapclient.ADClient{}
 	d.dcClients["dc.test"] = replacement
@@ -293,6 +294,69 @@ func TestCoalescedLDAPSetupAndLateTopologyReplacement(t *testing.T) {
 	d.reconcileLDAPSnapshot(dcrouter.TopologySnapshot{Generation: 3})
 	if d.dcClients["dc.test"] != nil {
 		t.Fatal("removed DC retained")
+	}
+}
+
+func TestLDAPEndpointReplacementPreservesWorkingClientOnFailure(t *testing.T) {
+	d, _ := newFailoverDomain()
+	previous := &ldapclient.ADClient{}
+	d.dcClients["dc.test"] = previous
+	d.ldapEndpoints = map[string]string{"dc.test": "127.0.0.1"}
+	desired := AdDC{FQDN: "dc.test", IPs: []netip.Addr{netip.MustParseAddr("127.0.0.2")}}
+	d.reconcileLDAPSnapshot(dcrouter.TopologySnapshot{Generation: 1, DCs: []dcrouter.DC{{FQDN: desired.FQDN, IPs: desired.IPs, Roles: dcrouter.DCRoleLDAP}}})
+	d.newLDAPClient = func(context.Context, ldapclient.Config) (*ldapclient.ADClient, error) {
+		return nil, context.Canceled
+	}
+	d.connectLDAPDCContext(context.Background(), d.cfg, desired)
+	if d.dcClients["dc.test"] != previous || d.ldapEndpoints["dc.test"] != "127.0.0.1" {
+		t.Fatal("failed replacement changed working generation")
+	}
+	replacement := &ldapclient.ADClient{}
+	d.newLDAPClient = func(context.Context, ldapclient.Config) (*ldapclient.ADClient, error) {
+		return replacement, nil
+	}
+	d.connectLDAPDCContext(context.Background(), d.cfg, desired)
+	if d.dcClients["dc.test"] != replacement || d.ldapEndpoints["dc.test"] != "127.0.0.2" {
+		t.Fatal("validated replacement was not published")
+	}
+}
+
+func TestLDAPBorrowSurvivesRetirementAndReleasesOnce(t *testing.T) {
+	d, _ := newFailoverDomain()
+	client := &ldapclient.ADClient{}
+	d.dcClients["dc.test"] = client
+	release, ok := d.borrowLDAPClient(ldapClientCandidate{fqdn: "dc.test", client: client})
+	if !ok {
+		t.Fatal("current client not borrowed")
+	}
+	d.retireLDAPCandidate(ldapClientCandidate{fqdn: "dc.test", client: client})
+	if !d.ldapRetired[client] || d.ldapBorrowers[client] != 1 {
+		t.Fatal("retired borrowed client was destroyed")
+	}
+	if _, ok := d.borrowLDAPClient(ldapClientCandidate{fqdn: "dc.test", client: client}); ok {
+		t.Fatal("retired client borrowed again")
+	}
+	release()
+	release()
+	if len(d.ldapRetired) != 0 || len(d.ldapBorrowers) != 0 {
+		t.Fatal("retired client lease did not drain exactly once")
+	}
+}
+
+func TestPrivateGenerationRouterDoesNotAdoptUnvalidatedTopology(t *testing.T) {
+	d, _ := newFailoverDomain()
+	router := d.router
+	router.UpdateDomainSRV([]*net.SRV{{Target: "dc.old.test.", Port: 389}}, func(string) ([]string, error) { return []string{"127.0.0.1"}, nil })
+	d.router = router.Fork()
+	before := d.router.GetAllDCs()
+	router.UpdateDomainSRV([]*net.SRV{{Target: "dc.new.test.", Port: 389}}, func(string) ([]string, error) { return []string{"127.0.0.2"}, nil })
+	after := d.router.GetAllDCs()
+	if len(before) != 1 || len(after) != 1 || after[0].FQDN != before[0].FQDN || after[0].IPs[0] != before[0].IPs[0] {
+		t.Fatalf("private generation adopted desired topology: before=%v after=%v", before, after)
+	}
+	after[0].IPs[0] = netip.MustParseAddr("192.0.2.9")
+	if d.router.GetAllDCs()[0].IPs[0] != netip.MustParseAddr("127.0.0.1") {
+		t.Fatal("router snapshot exposes mutable endpoint memory")
 	}
 }
 

@@ -147,6 +147,58 @@ func NewRouter() *Router {
 	}
 }
 
+func (r *Router) Fork() *Router {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	copy := NewRouter()
+	copy.domain, copy.localSiteName, copy.debug = r.domain, r.localSiteName, r.debug
+	copy.order = append([]string(nil), r.order...)
+	copy.topologyGeneration, copy.domainAuthoritative = r.topologyGeneration, r.domainAuthoritative
+	copy.domainHosts = make(map[string]bool, len(r.domainHosts))
+	for host, known := range r.domainHosts {
+		copy.domainHosts[host] = known
+	}
+	for host, entry := range r.entries {
+		cloned := *entry
+		cloned.dc.IPs = append([]netip.Addr(nil), entry.dc.IPs...)
+		cloned.preferences = make(map[DCRole]srvPreference, len(entry.preferences))
+		for role, preference := range entry.preferences {
+			cloned.preferences[role] = preference
+		}
+		copy.entries[host] = &cloned
+	}
+	return copy
+}
+
+func (r *Router) RoutingIdentity() any {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	type preference struct {
+		Priority uint16
+		Weight   uint16
+	}
+	type endpoint struct {
+		DC          DC
+		LocalSite   bool
+		Preferences map[DCRole]preference
+	}
+	entries := make([]endpoint, 0, len(r.entries))
+	for _, dc := range r.collect(func(*dcEntry) bool { return true }) {
+		entry := r.entries[strings.ToLower(dc.FQDN)]
+		policies := make(map[DCRole]preference, len(entry.preferences))
+		for role, policy := range entry.preferences {
+			policies[role] = preference{policy.priority, policy.weight}
+		}
+		entries = append(entries, endpoint{DC: dc, LocalSite: entry.localSite, Preferences: policies})
+	}
+	sort.Slice(entries, func(left, right int) bool { return entries[left].DC.FQDN < entries[right].DC.FQDN })
+	return struct {
+		Domain  string
+		Site    string
+		Entries []endpoint
+	}{r.domain, r.localSiteName, entries}
+}
+
 // SetDebug enables or disables debug logging for this router.
 func (r *Router) SetDebug(enabled bool) {
 	r.mu.Lock()

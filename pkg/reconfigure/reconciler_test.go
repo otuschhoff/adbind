@@ -1,0 +1,271 @@
+package reconfigure
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
+
+type testHandler struct {
+	entered chan struct{}
+	release chan struct{}
+	value   uint32
+}
+
+func (handler *testHandler) HandleRequest(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if handler.entered != nil {
+		close(handler.entered)
+		<-handler.release
+	}
+	return &protocol.WinbinddResponse{Result: handler.value}, nil
+}
+
+func testSource(version *atomic.Uint32) Source {
+	return func(context.Context) (Snapshot, error) {
+		return Snapshot{Config: &config.Config{ProtocolVersion: 33, Domain: config.DomainConfig{DNSDomain: "example.test"}, LDAP: config.LDAPConfig{BindDN: "synthetic", BindPassword: "synthetic"}}, Fingerprint: [32]byte{byte(version.Load())}}, nil
+	}
+}
+
+func TestFailedReloadPreservesGenerationAndBorrowersDrain(t *testing.T) {
+	var version atomic.Uint32
+	version.Store(1)
+	var closed atomic.Uint32
+	blocked := &testHandler{entered: make(chan struct{}), release: make(chan struct{}), value: 1}
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		if version.Load() == 2 {
+			return Candidate{}, errors.New("probe failed")
+		}
+		handler := &testHandler{value: version.Load()}
+		if version.Load() == 1 {
+			handler = blocked
+		}
+		return Candidate{Handler: handler, Close: func() error { closed.Add(1); return nil }}, nil
+	})
+	source := testSource(&version)
+	if err := manager.Reload(context.Background(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); manager.HandleRequest(&protocol.WinbinddRequest{}) }()
+	<-blocked.entered
+	version.Store(2)
+	if err := manager.Reload(context.Background(), source, false); err == nil || manager.Status().Generation != 1 || closed.Load() != 0 {
+		t.Fatal("failed reload changed working generation")
+	}
+	version.Store(3)
+	if err := manager.Reload(context.Background(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	response, err := manager.HandleRequest(&protocol.WinbinddRequest{})
+	if err != nil || response.Result != 3 || closed.Load() != 0 || manager.Status().Retired != 1 {
+		t.Fatal("atomic publication or borrowed retention failed")
+	}
+	close(blocked.release)
+	<-done
+	if closed.Load() != 1 || manager.Status().Retired != 0 {
+		t.Fatal("retired generation not drained")
+	}
+	if err := manager.Close(context.Background()); err != nil || closed.Load() != 2 {
+		t.Fatal("shutdown leaked generation", err)
+	}
+}
+
+func TestStalePreparationAndCommitFailureCannotPublish(t *testing.T) {
+	for _, stale := range []bool{false, true} {
+		var version atomic.Uint32
+		version.Store(1)
+		var closed atomic.Uint32
+		manager := New(func(context.Context, *config.Config) (Candidate, error) {
+			if stale {
+				version.Add(1)
+			}
+			return Candidate{Handler: &testHandler{}, Commit: func(context.Context) error { return errors.New("injected host commit failure") }, Close: func() error { closed.Add(1); return nil }}, nil
+		})
+		if err := manager.Reload(context.Background(), testSource(&version), false); err == nil || closed.Load() != 1 || manager.Status().Generation != 0 {
+			t.Fatal("failed or stale preparation published")
+		}
+		manager.Close(context.Background())
+	}
+}
+
+func TestProxyRoutingRemainsOnValidatedGeneration(t *testing.T) {
+	var version atomic.Uint32
+	version.Store(1)
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		value := byte(version.Load())
+		if value == 2 {
+			return Candidate{}, errors.New("replacement probe failed")
+		}
+		return Candidate{Handler: &testHandler{}, ForwardDNS: func(context.Context, []byte) ([]byte, error) { return []byte{value}, nil }, ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
+			return []byte{value}, "EXAMPLE.TEST", "AS-REQ", nil
+		}}, nil
+	})
+	defer manager.Close(context.Background())
+	source := testSource(&version)
+	for _, next := range []uint32{1, 2, 3} {
+		version.Store(next)
+		err := manager.Reload(context.Background(), source, false)
+		if (err != nil) != (next == 2) {
+			t.Fatal("unexpected reload outcome", err)
+		}
+		want := byte(next)
+		if next == 2 {
+			want = 1
+		}
+		dns, err := manager.ForwardDNS(context.Background(), nil)
+		if err != nil || dns[0] != want {
+			t.Fatal("DNS adopted unvalidated topology", err)
+		}
+		krb, _, _, err := manager.ForwardKRB(context.Background(), nil, "udp")
+		if err != nil || krb[0] != want {
+			t.Fatal("Kerberos adopted unvalidated topology", err)
+		}
+	}
+}
+
+func TestRequestCancellationWhilePublicationIsBlocked(t *testing.T) {
+	var version atomic.Uint32
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		return Candidate{Handler: &testHandler{}}, nil
+	})
+	defer manager.Close(context.Background())
+	if err := manager.Reload(context.Background(), testSource(&version), false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	result := make(chan error, 1)
+	go func() {
+		_, _, err := manager.acquire(ctx)
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("acquire returned %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("request cancellation blocked behind publication")
+	}
+}
+
+func TestFailedHostCommitIsLatchedUntilExplicitReload(t *testing.T) {
+	var version, attempts atomic.Uint32
+	version.Store(1)
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		value := version.Load()
+		return Candidate{Handler: &testHandler{}, Commit: func(context.Context) error {
+			attempts.Add(1)
+			if value == 2 {
+				return errors.New("host write failure")
+			}
+			return nil
+		}}, nil
+	})
+	defer manager.Close(context.Background())
+	source := testSource(&version)
+	if err := manager.Reload(context.Background(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	version.Store(2)
+	for index := 0; index < 3; index++ {
+		if err := manager.Reload(context.Background(), source, false); err == nil {
+			t.Fatal("commit failure hidden")
+		}
+	}
+	if attempts.Load() != 2 || manager.Status().Generation != 1 {
+		t.Fatal("destructive host failure was automatically retried")
+	}
+	if err := manager.Reload(context.Background(), source, true); err == nil || attempts.Load() != 3 {
+		t.Fatal("explicit reload did not retry rejected snapshot")
+	}
+	version.Store(3)
+	if err := manager.Reload(context.Background(), source, false); err != nil || manager.Status().Generation != 2 {
+		t.Fatal("changed input did not recover", err)
+	}
+}
+
+func TestRetiredGenerationCapacityIsBounded(t *testing.T) {
+	var version, factories atomic.Uint32
+	version.Store(1)
+	blocked := map[uint32]*testHandler{1: {entered: make(chan struct{}), release: make(chan struct{})}, 2: {entered: make(chan struct{}), release: make(chan struct{})}}
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		factories.Add(1)
+		handler := blocked[version.Load()]
+		if handler == nil {
+			handler = &testHandler{}
+		}
+		return Candidate{Handler: handler}, nil
+	})
+	defer manager.Close(context.Background())
+	source := testSource(&version)
+	var requests []chan struct{}
+	for _, next := range []uint32{1, 2, 3} {
+		version.Store(next)
+		if err := manager.Reload(context.Background(), source, false); err != nil {
+			t.Fatal(err)
+		}
+		if handler := blocked[next]; handler != nil {
+			done := make(chan struct{})
+			requests = append(requests, done)
+			go func() { defer close(done); manager.HandleRequest(&protocol.WinbinddRequest{}) }()
+			<-handler.entered
+		}
+	}
+	version.Store(4)
+	if err := manager.Reload(context.Background(), source, false); !errors.Is(err, ErrCapacity) || factories.Load() != 3 {
+		t.Fatal("generation capacity exceeded", err)
+	}
+	close(blocked[1].release)
+	<-requests[0]
+	if err := manager.Reload(context.Background(), source, true); err != nil || factories.Load() != 4 {
+		t.Fatal("capacity did not recover after borrower release", err)
+	}
+	close(blocked[2].release)
+	<-requests[1]
+}
+
+func TestShutdownCancelsPreparationAndReportsBorrowedTimeout(t *testing.T) {
+	var version atomic.Uint32
+	version.Store(1)
+	entered := make(chan struct{})
+	manager := New(func(ctx context.Context, _ *config.Config) (Candidate, error) {
+		close(entered)
+		<-ctx.Done()
+		return Candidate{}, ctx.Err()
+	})
+	done := make(chan error, 1)
+	go func() { done <- manager.Reload(context.Background(), testSource(&version), false) }()
+	<-entered
+	if err := manager.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatal("prepare not canceled", err)
+	}
+	blocked := &testHandler{entered: make(chan struct{}), release: make(chan struct{})}
+	manager = New(func(context.Context, *config.Config) (Candidate, error) { return Candidate{Handler: blocked}, nil })
+	if err := manager.Reload(context.Background(), testSource(&version), false); err != nil {
+		t.Fatal(err)
+	}
+	requestDone := make(chan struct{})
+	go func() { defer close(requestDone); manager.HandleRequest(&protocol.WinbinddRequest{}) }()
+	<-blocked.entered
+	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+	defer cancel()
+	if err := manager.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("borrowed shutdown timeout hidden", err)
+	}
+	close(blocked.release)
+	<-requestDone
+	if err := manager.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
