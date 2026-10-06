@@ -2,6 +2,7 @@ package ldapclient
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -13,11 +14,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 )
 
 func TestPasswordAuthenticationRequiresTLS(t *testing.T) {
@@ -38,6 +41,173 @@ func TestPasswordAuthenticationRequiresTLS(t *testing.T) {
 		if conn, err := dialAuthBindConn("ldap://must-not-dial.invalid", config); err == nil || conn != nil {
 			t.Fatal("insecure TLS configuration accepted")
 		}
+	}
+}
+
+func TestSearchCancellationLeavesSharedLDAPConnectionUsable(t *testing.T) {
+	left, right := net.Pipe()
+	conn := ldap.NewConn(left, false)
+	conn.Start()
+	defer conn.Close()
+	defer right.Close()
+	entered := make(chan struct{})
+	serverDone := make(chan error, 1)
+	go func() {
+		if _, err := ber.ReadPacket(right); err != nil {
+			serverDone <- err
+			return
+		}
+		close(entered)
+		packet, err := ber.ReadPacket(right)
+		if err != nil {
+			serverDone <- err
+			return
+		}
+		response := ber.NewSequence("LDAPMessage")
+		response.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, packet.Children[0].Value, "messageID"))
+		done := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultDone, nil, "SearchResultDone")
+		done.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, 0, "resultCode"))
+		done.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matchedDN"))
+		done.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnosticMessage"))
+		response.AppendChild(done)
+		_, err = right.Write(response.Bytes())
+		serverDone <- err
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", nil, nil)
+	done := make(chan error, 1)
+	go func() { _, err := ldaputil.SearchContext(ctx, conn, request); done <- err }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("search not sent")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Fatalf("cancel error: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled search hung")
+	}
+	if conn.IsClosing() {
+		t.Fatal("shared connection closed on cancellation")
+	}
+	ctx, cancelSecond := context.WithTimeout(context.Background(), time.Second)
+	defer cancelSecond()
+	if _, err := ldaputil.SearchContext(ctx, conn, request); err != nil {
+		t.Fatal("unrelated search failed", err)
+	}
+	if err := <-serverDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type dialFunc func(context.Context, string, string) (net.Conn, error)
+
+func (dial dialFunc) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	return dial(ctx, network, address)
+}
+
+func TestADClientSetupCancellation(t *testing.T) {
+	for _, phase := range []string{"dial", "bind"} {
+		t.Run(phase, func(t *testing.T) {
+			entered := make(chan struct{})
+			drained := make(chan struct{})
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			config := Config{Server: "ldap://operation.invalid:389", AllowAnonymousRootBind: true}
+			config.Dialer = dialFunc(func(ctx context.Context, _, _ string) (net.Conn, error) {
+				if phase == "dial" {
+					close(entered)
+					<-ctx.Done()
+					close(drained)
+					return nil, ctx.Err()
+				}
+				left, right := net.Pipe()
+				go func() {
+					defer right.Close()
+					defer close(drained)
+					ber.ReadPacket(right)
+					close(entered)
+					right.Read(make([]byte, 1))
+				}()
+				return left, nil
+			})
+			done := make(chan error, 1)
+			go func() {
+				client, err := NewADClientContext(ctx, config)
+				if client != nil {
+					client.Close()
+				}
+				done <- err
+			}()
+			select {
+			case <-entered:
+			case <-time.After(time.Second):
+				t.Fatal("phase not started")
+			}
+			cancel()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("cancelled setup succeeded")
+				}
+			case <-time.After(time.Second):
+				t.Fatal("setup hung")
+			}
+			select {
+			case <-drained:
+			case <-time.After(time.Second):
+				t.Fatal("setup resources leaked")
+			}
+		})
+	}
+}
+
+type writeSignalConn struct {
+	net.Conn
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (conn *writeSignalConn) Write(data []byte) (int, error) {
+	conn.once.Do(func() { close(conn.entered) })
+	return conn.Conn.Write(data)
+}
+
+func TestOwnedAuthCloseInterruptsBlockedBindWrite(t *testing.T) {
+	left, right := net.Pipe()
+	defer right.Close()
+	raw := &writeSignalConn{Conn: left, entered: make(chan struct{})}
+	ldapConn := ldap.NewConn(raw, false)
+	ldapConn.Start()
+	ldapConn.SetTimeout(2 * time.Second)
+	conn := &authBindConn{Conn: ldapConn, raw: raw}
+	defer conn.Close()
+	bound := make(chan error, 1)
+	go func() { bound <- conn.Bind("CN=synthetic", "synthetic-secret") }()
+	select {
+	case <-raw.entered:
+	case <-time.After(time.Second):
+		t.Fatal("bind write not started")
+	}
+	closed := make(chan struct{})
+	go func() { conn.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(time.Second):
+		t.Fatal("close waited for blocked dispatcher")
+	}
+	select {
+	case err := <-bound:
+		if err == nil {
+			t.Fatal("blocked bind succeeded")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("bind worker leaked")
 	}
 }
 

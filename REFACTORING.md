@@ -2,7 +2,7 @@
 
 Assessment date: **2026-09-10**. Baseline commit: **923ed50** (2026-07-01), plus the local Kerberos migration described below. Platform: Linux/amd64, Go 1.26.3.
 
-Implementation update: **2026-10-06**. **R1 DONE** with clean-export offline validation. Historical findings and metrics below describe the assessment baseline unless explicitly updated; see the R1 evidence and completion ledger for current status. R0.3 live qualification remains pending.
+Implementation update: **2026-10-06**. **R1 and R2 DONE** with clean-export offline validation. Historical findings and metrics below describe the assessment baseline unless explicitly updated; see the phase evidence and completion ledger for current status. R0.3 live qualification remains pending.
 
 **This is the single active refactoring document.** Earlier assessments, plans, and phase-completion reports are historical evidence, not additional work queues. Their useful proposals and remaining work are reconciled in section 8. Update this document as phases pass their gates; do not create more completion reports.
 
@@ -47,6 +47,8 @@ Redact credential-bearing fields before any encoding; default to metadata-only a
 
 ### F03 / P1: DNS outages poison the negative cache and delay DC changes
 
+**R2 partial remediation:** shared flights now cancel waiters independently, cancel/join when the final waiter leaves, and do not negative-cache canceled work. Remaining authority, TTL, transient-failure and fallback policy work is R3/R4. The following describes the assessment baseline.
+
 **Source-confirmed.** [LookupSRV](pkg/dns/resolver.go#L239) and [LookupHost](pkg/dns/resolver.go#L349) cache failures, including cancellation/timeouts, as negative entries. The next lookup translates the entry to `IsNotFound`, so a transient outage can become NXDOMAIN at the local resolver. Successful answers are cached for a fixed hour rather than their wire TTL. The fallback tier is skipped when `fallback <= 0`, and otherwise starts only after the preferred attempt finishes plus the configured delay. Singleflight `Do` ties shared work to the initiating caller's context and does not independently cancel waiters.
 
 Distinguish NXDOMAIN, NODATA, SERVFAIL, timeout, and cancellation; negative-cache only authoritative absence with appropriate TTL. Preserve DNS TTLs and CNAME semantics. Make fallback timing and caller cancellation explicit and test a canceled leader with surviving followers. **Owners: R3.2, R4.1.**
@@ -61,11 +63,15 @@ Commit checkpoints only after complete, durable, paged refreshes; track domain/n
 
 ### F05 / P1: LDAP failover amplifies work and recovery is not coordinated
 
+**R2 partial remediation:** Domain queries have total budgets, at most four concurrent attempts, joined losers and connection-generation-safe retirement. Preferred-first selection, hedging, typed health feedback and coordinated rediscovery remain R3. The following describes the assessment baseline.
+
 **Source-confirmed.** [withLDAPFailoverTimed](pkg/domain/domain.go#L684) launches every connected DC concurrently for each operation. A winner does not cancel losers; a separate goroutine drains them. An early failure calls synchronous retirement/rediscovery before another result is consumed. [retireLDAPClient](pkg/domain/domain.go#L617) identifies the client by FQDN rather than the failed connection generation: a late failure can retire a replacement for the same DC. It immediately rediscovers/reconnects without a cooldown or per-domain singleflight at this boundary.
 
 For Q cache misses and D DCs, this path can start approximately Q x D LDAP operations, plus recovery work. Use one preferred healthy candidate, bounded delayed hedging for idempotent reads, per-request total budgets, and connection-generation-aware retirement. Share per-service health feedback; do not interpret invalid credentials or authoritative absence as a dead DC. **Owner: R3.1.**
 
 ### F06 / P1: Connection and worker ownership is incomplete
+
+**Remediated by R2, 2026-10-06.** Listener work now has locked admission/stop accounting, accepted-socket ownership, tracked UDP workers, reserved buffer credit, I/O/request budgets and bounded drain. Context-scoped Domain/handler views share state without copying locks. LDAP cancellation detaches individual searches; owned dial/TLS/bind and isolated Kerberos transports honor the total operation budget. The following describes the assessment baseline. Live interoperability remains R0.3; cache/whole-process capacity remains R4/R8.
 
 **Source-confirmed.** [DNS Close](pkg/dns/resolver_service.go#L80) and [Kerberos proxy Close](pkg/krb5/proxy_service.go#L81) close listeners then wait, but accepted TCP sockets have no corresponding close registry or read deadline. An idle client can keep shutdown waiting. UDP handlers are launched without admission control and are not included in those wait groups. The [Unix server](pkg/server/socket_server.go#L529) accepts unbounded connections; [request handling](pkg/server/socket_server.go#L659) has a useful 1 MiB frame cap but lacks a complete read/write/request deadline and a concurrency budget. LDAP constructors use plain `DialURL` and inspected query paths have no client-side total operation deadline.
 
@@ -245,13 +251,24 @@ Gate: all 35 scoped packages compile and pass; vet clean; fixed seeds plus repea
 
 Remaining boundaries: live machine GSSAPI/password-policy/cross-realm parity is R0.3; full request cancellation, admission, and sideband deadline policy are R2; sustained-load/soak qualification is R8. No live daemon, domain join, privileged port, credential rotation, or host configuration change was used for this phase.
 
-### R2: Bound work and make shutdown deterministic / TODO
+### R2: Bound work and make shutdown deterministic / DONE (2026-10-06)
 
-Dependencies: R1 regression gate. **R2.1 / medium / F06.** Add connection ownership, deadlines, limits, and drain tests to DNS, Kerberos proxy, and Unix server one at a time. Test idle/partial frames, clients not reading responses, overload, listener close, and repeated Close; UDP workers must be tracked. Keep protocol framing caps and support both UDP/TCP.
+Dependencies: R1 regression gate. **R2.1 / DONE / medium / F06.** Add connection ownership, deadlines, limits, and drain tests to DNS, Kerberos proxy, and Unix server one at a time. Test idle/partial frames, clients not reading responses, overload, listener close, and repeated Close; UDP workers must be tracked. Keep protocol framing caps and support both UDP/TCP.
 
-**R2.2 / medium / F06.** Thread context/deadline budgets from the Domain query boundary to LDAP and Kerberos operations. First verify the pinned libraries' cancellation semantics; when cancellation requires closing a connection, it must be operation-owned, not a shared connection carrying unrelated requests. Add injectable dial/query interfaces and hung-endpoint tests. Bound dialing and bind separately inside the total budget.
+**R2.2 / DONE / medium / F06.** Thread context/deadline budgets from the Domain query boundary to LDAP and Kerberos operations. First verify the pinned libraries' cancellation semantics; when cancellation requires closing a connection, it must be operation-owned, not a shared connection carrying unrelated requests. Add injectable dial/query interfaces and hung-endpoint tests. Bound dialing and bind separately inside the total budget.
 
 Gate: zero leaked accepted connections after Close; all test workers finish within a configured shutdown budget; overload remains under configured worker/byte limits. Use a test budget, not sleeps as synchronization. Rollback: restore routing independently of admission/deadline safety controls.
+
+**Implementation and verification evidence:**
+
+- [Work accounting](pkg/netutil/work.go) serializes admission against stop, tracks connections/workers/reserved bytes, closes accepted transports, cancels work and reports drain-budget violations. DNS, Kerberos and Unix integrate it independently. YAML limits are wired through both normal/systemd Unix startup and Domain proxy startup; original constructor APIs retain bounded defaults.
+- Loopback and pipe tests cover idle/partial TCP, UDP cancellation, successful DNS TCP framing, clients not reading responses, frame caps, admission limits, listener close, concurrent/repeated shutdown and zero remaining resource counters. Test channels, socket deadlines and explicit time budgets synchronize these regressions; no new sleep-based synchronization or external fixtures were introduced.
+- Pinned LDAP `SearchAsync` cancellation uses `finishMessage` without closing the shared connection; a real multiplexed-connection test cancels a hung search and completes another on the same connection. Shared writes have a 2-second transport limit. Injected dialers and native LDAP tests prove dial/bind cancellation drains owned sockets. Paging and nested scopes retain one total budget, including a regression found during reassessment.
+- Pinned gokrb5 direct networking has fixed per-attempt timeouts and no caller context. Its supported `KKDCPClient` hook supplies an operation-owned in-process adapter forwarding native KDC UDP/TCP with caller cancellation. The fork's actual `Login` is tested against a hung loopback KDC. Every private configured realm uses the adapter; private clients and cancellation callbacks are explicitly destroyed/joined on cleanup. Shared cached clients are not closed or reconfigured by cancellation. Directory/trusted-session setup uses this path; live successful GSSAPI/cross-realm parity remains R0.3.
+- DNS shared flights have independent waiter cancellation and a bounded lifetime; the last waiter cancels and joins the flight. Upstream DNS/KDC and Domain LDAP work uses at most four concurrent attempts per query, joins losers, and does not accumulate queued response buffers. Canceled DNS flights do not create negative cache entries. Late LDAP errors cannot retire a replacement connection. Preferred-first routing, health/backoff, full DNS authority/TTL semantics and shared Kerberos cache lifecycle remain R3-R5.
+- `make check` and the clean candidate-index export's `GOPROXY=off make check` pass: command builds, package tests, vet, both historical race/shuffle seeds twice and random race/shuffle three times. All 35 scoped packages compile; 22 now contain tests. Connection-audited clean-export tests use only loopback endpoints. No live daemon, domain join, privileged port or host configuration mutation was used. Hosted CI and the R0.3 lab suite were not run.
+
+Reassessment resolved unbounded handler waits, response-credit release before writes, startup injection races, unjoined upstream races, unsafe shared cancellation, private-client destruction, stale-generation retirement, authentication dispatcher blocking, nested paging budget loss and cross-realm transport escapes. No remaining offline R2 gate findings. Noncooperative third-party handlers produce a drain error and must be repaired by their owner; arbitrary Go goroutines cannot be forcibly terminated.
 
 ### R3: Shared DC health and controlled recovery / TODO
 
@@ -373,7 +390,7 @@ Do not carry unverified protocol examples from those drafts into implementation:
 
 ## 9. Current Completion Ledger
 
-- **DONE:** source review, measured offline baseline, historical report reconciliation, canonical fork imports/API adaptation, module tidy, keytab regressions, command builds, diagnostic source visibility, build requirement documentation; **R1.1 secure authentication/recording and R1.2 reproducible offline gates**, verified 2026-10-06.
+- **DONE:** source review, measured offline baseline, historical report reconciliation, canonical fork imports/API adaptation, module tidy, keytab regressions, command builds, diagnostic source visibility, build requirement documentation; **R1.1 secure authentication/recording, R1.2 reproducible offline gates, R2.1 bounded listener lifecycle and R2.2 contextual LDAP/Kerberos budgets**, verified 2026-10-06.
 - **PARTIAL:** R0 migration, awaiting live AD/GSSAPI/cross-realm qualification.
-- **TODO:** R2-R8, plus the separate R0.3 lab gate. R1 completion does not establish daemon resilience or production capacity.
-- **Next change:** R2.1 bounded connection/worker ownership and deterministic shutdown, one service and focused regression at a time.
+- **TODO:** R3-R8, plus the separate R0.3 lab gate. R1/R2 completion does not establish daemon resilience or production capacity.
+- **Next change:** R3.1 preferred-first DC reads, typed failure classification and coordinated recovery, retaining R2 admission, deadlines and generation guards.

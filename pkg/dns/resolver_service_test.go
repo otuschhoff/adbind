@@ -2,14 +2,162 @@ package dns
 
 import (
 	"context"
+	"encoding/binary"
+	"io"
 	"net"
 	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
 
 type stubResolver struct {
 	lastLookupHost string
+}
+
+type blockingResolver struct {
+	stubResolver
+	entered chan struct{}
+	exited  chan struct{}
+}
+
+func (resolver *blockingResolver) LookupHost(ctx context.Context, hostname string) ([]string, error) {
+	close(resolver.entered)
+	defer close(resolver.exited)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
+	resolver := &blockingResolver{entered: make(chan struct{}), exited: make(chan struct{})}
+	service, err := startResolverService("127.0.0.1:0", netutil.Limits{MaxConnections: 2, MaxWorkers: 3, ShutdownTimeout: time.Second}, resolver)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { service.Close() })
+	clients := make([]net.Conn, 0, 2)
+	for index := 0; index < 2; index++ {
+		client, err := net.Dial("tcp", service.tcpLn.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { client.Close() })
+		clients = append(clients, client)
+	}
+	clients[1].Write([]byte{0})
+	udp, err := net.Dial("udp", service.udpConn.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	udp.Write(makeQuery(t, "example.com.", dnsmessage.TypeA))
+	select {
+	case <-resolver.entered:
+	case <-time.After(time.Second):
+		t.Fatal("UDP worker not started")
+	}
+	closed := make(chan error, 1)
+	go func() { closed <- service.Close() }()
+	select {
+	case err := <-closed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("shutdown hung")
+	}
+	select {
+	case <-resolver.exited:
+	default:
+		t.Fatal("UDP worker leaked")
+	}
+	for _, client := range clients {
+		client.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := client.Read(make([]byte, 1)); err == nil {
+			t.Fatal("accepted client leaked")
+		}
+	}
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	connections, workers, size := service.work.Snapshot()
+	if connections != 0 || workers != 0 || size != 0 {
+		t.Fatal("service resources not drained")
+	}
+}
+
+func TestResolverServiceTCPDeadlineAndSuccess(t *testing.T) {
+	service, err := startResolverService("127.0.0.1:0", netutil.Limits{IOTimeout: 50 * time.Millisecond}, &stubResolver{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	client, err := net.Dial("tcp", service.tcpLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.SetDeadline(time.Now().Add(time.Second))
+	query := makeQuery(t, "example.com.", dnsmessage.TypeA)
+	frame := make([]byte, 2+len(query))
+	binary.BigEndian.PutUint16(frame, uint16(len(query)))
+	copy(frame[2:], query)
+	client.Write(frame)
+	if _, err := io.ReadFull(client, frame[:2]); err != nil {
+		t.Fatal(err)
+	}
+	response := make([]byte, binary.BigEndian.Uint16(frame[:2]))
+	if _, err := io.ReadFull(client, response); err != nil {
+		t.Fatal(err)
+	}
+	var message dnsmessage.Message
+	if err := message.Unpack(response); err != nil || len(message.Answers) != 1 {
+		t.Fatalf("TCP response: %v", err)
+	}
+	client.Write([]byte{0})
+	if _, err := client.Read(make([]byte, 1)); err == nil {
+		t.Fatal("partial header never expired")
+	}
+}
+
+func TestResolverServiceUnreadResponseExpires(t *testing.T) {
+	service := &ResolverService{resolver: &stubResolver{}, work: netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond})}
+	left, right := net.Pipe()
+	defer right.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); defer left.Close(); service.handleTCPConnection(left) }()
+	query := makeQuery(t, "example.com.", dnsmessage.TypeA)
+	frame := make([]byte, 2+len(query))
+	binary.BigEndian.PutUint16(frame, uint16(len(query)))
+	copy(frame[2:], query)
+	right.SetWriteDeadline(time.Now().Add(time.Second))
+	if _, err := right.Write(frame); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("unread response hung")
+	}
+	_, workers, size := service.work.Snapshot()
+	if workers != 0 || size != 0 {
+		t.Fatal("response credit leaked")
+	}
+}
+
+func TestResolverServiceRejectsOverloadBeforeFrame(t *testing.T) {
+	service := &ResolverService{work: netutil.NewWork(netutil.Limits{MaxBytes: 1})}
+	left, right := net.Pipe()
+	defer right.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); defer left.Close(); service.handleTCPConnection(left) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("overload waited for an unbounded frame")
+	}
 }
 
 func (s *stubResolver) LookupSRV(ctx context.Context, service string) (string, []*net.SRV, error) {

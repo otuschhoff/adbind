@@ -44,6 +44,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 	}
 
 	return Config{
+		ServiceLimits:             cfg.ServiceLimits,
 		DNSDomain:                 cfg.Domain.DNSDomain,
 		HomeDirBasePath:           cfg.LDAP.HomeDirBase,
 		KerberosKeytab:            cfg.Kerberos.Keytab,

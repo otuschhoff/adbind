@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
-	"golang.org/x/sync/singleflight"
 )
 
 // resolver implements Resolver interface with fallback timing and caching.
@@ -24,9 +24,9 @@ type resolver struct {
 	fallback  time.Duration
 	debug     bool
 	negTTL    time.Duration
-	srvGroup  singleflight.Group
-	hostGroup singleflight.Group
-	addrGroup singleflight.Group
+	srvGroup  netutil.Flights
+	hostGroup netutil.Flights
+	addrGroup netutil.Flights
 }
 
 // NewResolver creates a new DNS resolver with caching and fallback timing.
@@ -258,7 +258,7 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 	stats.IncDNSCacheMiss()
 
 	// Use singleflight to deduplicate concurrent requests
-	result, err, shared := r.srvGroup.Do(cacheKey, func() (interface{}, error) {
+	result, err, shared := r.srvGroup.Do(ctx, cacheKey, func(ctx context.Context) (interface{}, error) {
 		// Get server tiers with reason
 		preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
 
@@ -288,7 +288,6 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 				// Fallback delay elapsed, try fallback servers
 			case <-ctx.Done():
 				// Context cancelled
-				r.cache.SetNegative(cacheKey, r.negTTL)
 				return nil, ctx.Err()
 			}
 
@@ -304,6 +303,9 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 		}
 
 		// Both tiers failed or timed out, cache negative result
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		r.cache.SetNegative(cacheKey, r.negTTL)
 
 		if err == nil {
@@ -368,7 +370,7 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 	stats.IncDNSCacheMiss()
 
 	// Use singleflight to deduplicate concurrent requests
-	result, err, shared := r.hostGroup.Do(hostname, func() (interface{}, error) {
+	result, err, shared := r.hostGroup.Do(ctx, hostname, func(ctx context.Context) (interface{}, error) {
 		// Get server tiers with reason
 		preferred, fallback, planReason := r.tiers.LookupPlanWithReason(domain)
 
@@ -395,7 +397,6 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 			select {
 			case <-time.After(r.fallback):
 			case <-ctx.Done():
-				r.hostCache.SetNegative(hostname, r.negTTL)
 				return nil, ctx.Err()
 			}
 
@@ -411,6 +412,9 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 		}
 
 		// Both tiers failed, cache negative result
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		r.hostCache.SetNegative(hostname, r.negTTL)
 
 		if err == nil {
@@ -446,7 +450,7 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, error) {
 	stats.IncDNS()
 	// Use singleflight to deduplicate concurrent requests
-	result, err, shared := r.addrGroup.Do(ipAddr, func() (interface{}, error) {
+	result, err, shared := r.addrGroup.Do(ctx, ipAddr, func(ctx context.Context) (interface{}, error) {
 		// PTR queries use the same servers as regular queries
 		domain := ""
 
@@ -519,6 +523,10 @@ func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, err
 
 // lookupSRVWithServers queries SRV records from explicit servers.
 func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, servers []string) (string, []*net.SRV, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
 	dialServers := filterDialableDNSServers(servers)
 	if len(dialServers) == 0 {
 		return "", nil, fmt.Errorf("no servers configured")
@@ -533,45 +541,67 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 		duration time.Duration
 	}
 
-	resultCh := make(chan srvResult, len(dialServers))
+	resultCh := make(chan srvResult)
 	if r.debug {
 		logging.Infof("[DNS-LOOKUP] SRV query %s: sending to %d servers: %v", service, len(dialServers), dialServers)
 	}
 
 	startTime := time.Now()
+	jobs := make(chan string, len(dialServers))
 	for _, server := range dialServers {
-		go func(s string) {
-			queryStart := time.Now()
-			endpoint := normalizeDNSServerEndpoint(s, "53")
-			if r.debug {
-				logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (START)", service, endpoint)
-			}
-			resolver := &net.Resolver{
-				PreferGo: true,
-				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-					d := net.Dialer{Timeout: 2 * time.Second}
-					return d.DialContext(ctx, "udp", endpoint)
-				},
-			}
-			cname, records, err := resolver.LookupSRV(ctx, "", "", service)
-			duration := time.Since(queryStart)
-			if err != nil {
-				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (ERROR in %v): %v", service, endpoint, duration, err)
+		jobs <- server
+	}
+	close(jobs)
+	count := len(dialServers)
+	if count > 4 {
+		count = 4
+	}
+	for worker := 0; worker < count; worker++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for server := range jobs {
+				if ctx.Err() != nil {
+					return
 				}
-			} else {
+				s := server
+				queryStart := time.Now()
+				endpoint := normalizeDNSServerEndpoint(s, "53")
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (OK in %v): %d records", service, endpoint, duration, len(records))
+					logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (START)", service, endpoint)
+				}
+				resolver := &net.Resolver{
+					PreferGo: true,
+					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+						d := net.Dialer{Timeout: 2 * time.Second}
+						return d.DialContext(ctx, network, endpoint)
+					},
+				}
+				cname, records, err := resolver.LookupSRV(ctx, "", "", service)
+				duration := time.Since(queryStart)
+				if err != nil {
+					if r.debug {
+						logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (ERROR in %v): %v", service, endpoint, duration, err)
+					}
+				} else {
+					if r.debug {
+						logging.Debugf("[DNS-LOOKUP] SRV query %s -> %s (OK in %v): %d records", service, endpoint, duration, len(records))
+					}
+				}
+				result := srvResult{
+					server:   s,
+					cname:    cname,
+					records:  records,
+					err:      err,
+					duration: duration,
+				}
+				select {
+				case resultCh <- result:
+				case <-ctx.Done():
+					return
 				}
 			}
-			resultCh <- srvResult{
-				server:   s,
-				cname:    cname,
-				records:  records,
-				err:      err,
-				duration: duration,
-			}
-		}(server)
+		}()
 	}
 
 	// Wait for first successful result or timeout
@@ -622,6 +652,10 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 
 // lookupHostWithServers queries A/AAAA records from explicit servers.
 func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, servers []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
 	dialServers := filterDialableDNSServers(servers)
 	if len(dialServers) == 0 {
 		return nil, fmt.Errorf("no servers configured")
@@ -635,44 +669,66 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 		duration  time.Duration
 	}
 
-	resultCh := make(chan hostResult, len(dialServers))
+	resultCh := make(chan hostResult)
 	if r.debug {
 		logging.Infof("[DNS-LOOKUP] A/AAAA query %s: sending to %d servers: %v", hostname, len(dialServers), dialServers)
 	}
 
 	startTime := time.Now()
+	jobs := make(chan string, len(dialServers))
 	for _, server := range dialServers {
-		go func(s string) {
-			queryStart := time.Now()
-			endpoint := normalizeDNSServerEndpoint(s, "53")
-			if r.debug {
-				logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (START)", hostname, endpoint)
-			}
-			resolver := &net.Resolver{
-				PreferGo: true,
-				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-					d := net.Dialer{Timeout: 2 * time.Second}
-					return d.DialContext(ctx, "udp", endpoint)
-				},
-			}
-			addresses, err := resolver.LookupHost(ctx, hostname)
-			duration := time.Since(queryStart)
-			if err != nil {
-				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (ERROR in %v): %v", hostname, endpoint, duration, err)
+		jobs <- server
+	}
+	close(jobs)
+	count := len(dialServers)
+	if count > 4 {
+		count = 4
+	}
+	for worker := 0; worker < count; worker++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for server := range jobs {
+				if ctx.Err() != nil {
+					return
 				}
-			} else {
+				s := server
+				queryStart := time.Now()
+				endpoint := normalizeDNSServerEndpoint(s, "53")
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (OK in %v): %v", hostname, endpoint, duration, addresses)
+					logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (START)", hostname, endpoint)
+				}
+				resolver := &net.Resolver{
+					PreferGo: true,
+					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+						d := net.Dialer{Timeout: 2 * time.Second}
+						return d.DialContext(ctx, network, endpoint)
+					},
+				}
+				addresses, err := resolver.LookupHost(ctx, hostname)
+				duration := time.Since(queryStart)
+				if err != nil {
+					if r.debug {
+						logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (ERROR in %v): %v", hostname, endpoint, duration, err)
+					}
+				} else {
+					if r.debug {
+						logging.Debugf("[DNS-LOOKUP] A/AAAA query %s -> %s (OK in %v): %v", hostname, endpoint, duration, addresses)
+					}
+				}
+				result := hostResult{
+					server:    s,
+					addresses: addresses,
+					err:       err,
+					duration:  duration,
+				}
+				select {
+				case resultCh <- result:
+				case <-ctx.Done():
+					return
 				}
 			}
-			resultCh <- hostResult{
-				server:    s,
-				addresses: addresses,
-				err:       err,
-				duration:  duration,
-			}
-		}(server)
+		}()
 	}
 
 	// Wait for first successful result or timeout
@@ -723,6 +779,10 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 
 // lookupAddrWithServers queries PTR records from explicit servers.
 func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, servers []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
 	dialServers := filterDialableDNSServers(servers)
 	if len(dialServers) == 0 {
 		return nil, fmt.Errorf("no servers configured")
@@ -736,44 +796,66 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 		duration time.Duration
 	}
 
-	resultCh := make(chan addrResult, len(dialServers))
+	resultCh := make(chan addrResult)
 	if r.debug {
 		logging.Infof("[DNS-LOOKUP] PTR query %s: sending to %d servers: %v", ipAddr, len(dialServers), dialServers)
 	}
 
 	startTime := time.Now()
+	jobs := make(chan string, len(dialServers))
 	for _, server := range dialServers {
-		go func(s string) {
-			queryStart := time.Now()
-			endpoint := normalizeDNSServerEndpoint(s, "53")
-			if r.debug {
-				logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (START)", ipAddr, endpoint)
-			}
-			resolver := &net.Resolver{
-				PreferGo: true,
-				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-					d := net.Dialer{Timeout: 2 * time.Second}
-					return d.DialContext(ctx, "udp", endpoint)
-				},
-			}
-			names, err := resolver.LookupAddr(ctx, ipAddr)
-			duration := time.Since(queryStart)
-			if err != nil {
-				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (ERROR in %v): %v", ipAddr, endpoint, duration, err)
+		jobs <- server
+	}
+	close(jobs)
+	count := len(dialServers)
+	if count > 4 {
+		count = 4
+	}
+	for worker := 0; worker < count; worker++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for server := range jobs {
+				if ctx.Err() != nil {
+					return
 				}
-			} else {
+				s := server
+				queryStart := time.Now()
+				endpoint := normalizeDNSServerEndpoint(s, "53")
 				if r.debug {
-					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (OK in %v): %v", ipAddr, endpoint, duration, names)
+					logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (START)", ipAddr, endpoint)
+				}
+				resolver := &net.Resolver{
+					PreferGo: true,
+					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+						d := net.Dialer{Timeout: 2 * time.Second}
+						return d.DialContext(ctx, network, endpoint)
+					},
+				}
+				names, err := resolver.LookupAddr(ctx, ipAddr)
+				duration := time.Since(queryStart)
+				if err != nil {
+					if r.debug {
+						logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (ERROR in %v): %v", ipAddr, endpoint, duration, err)
+					}
+				} else {
+					if r.debug {
+						logging.Debugf("[DNS-LOOKUP] PTR query %s -> %s (OK in %v): %v", ipAddr, endpoint, duration, names)
+					}
+				}
+				result := addrResult{
+					server:   s,
+					names:    names,
+					err:      err,
+					duration: duration,
+				}
+				select {
+				case resultCh <- result:
+				case <-ctx.Done():
+					return
 				}
 			}
-			resultCh <- addrResult{
-				server:   s,
-				names:    names,
-				err:      err,
-				duration: duration,
-			}
-		}(server)
+		}()
 	}
 
 	// Wait for first successful result or timeout

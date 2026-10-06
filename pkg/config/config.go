@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"gopkg.in/yaml.v3"
 )
 
@@ -17,7 +18,8 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
-	SocketPath string `yaml:"socket_path"`
+	SocketPath    string         `yaml:"socket_path"`
+	ServiceLimits netutil.Limits `yaml:"service_limits"`
 
 	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (31-33, default 33)
 	LDAP            LDAPConfig      `yaml:"ldap"`
@@ -32,7 +34,7 @@ type LDAPConfig struct {
 	Server       string `yaml:"server"` // Optional: auto-discovered via DNS SRV if not set
 	BindDN       string `yaml:"bind_dn"`
 	BindPassword string `yaml:"bind_password"`
-	BaseDN       string `yaml:"base_dn"` // Optional: auto-generated from dns_domain if not set
+	BaseDN       string `yaml:"base_dn"`            // Optional: auto-generated from dns_domain if not set
 	HomeDirBase  string `yaml:"home_dir_base_path"` // Optional: fallback base path for derived home directories (default /home)
 	UseTLS       bool   `yaml:"use_tls"`
 	PageSize     int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
@@ -169,6 +171,10 @@ func LoadConfig(path string) (*Config, error) {
 // It returns an error if any required field is missing or invalid.
 // Only dns_domain is required; authentication via either bind credentials or Kerberos.
 func (c *Config) Validate() error {
+	limits := c.ServiceLimits
+	if limits.MaxConnections < 0 || limits.MaxWorkers < 0 || limits.MaxBytes < 0 || limits.IOTimeout < 0 || limits.RequestTimeout < 0 || limits.ShutdownTimeout < 0 {
+		return fmt.Errorf("service_limits values must be non-negative; zero selects defaults")
+	}
 	if c.Domain.DNSDomain == "" {
 		return fmt.Errorf("domain dns_domain is required")
 	}

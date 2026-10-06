@@ -5,6 +5,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
@@ -50,6 +52,10 @@ type Server struct {
 	debugSetup  bool
 	debugReq    bool
 	recordDir   string
+	work        *netutil.Work
+	stopOnce    sync.Once
+	stopErr     error
+	setupMu     sync.Mutex
 }
 
 type socketConversationRecorder struct {
@@ -61,6 +67,20 @@ type socketConversationRecorder struct {
 // Implementations must process requests and return appropriate responses.
 type RequestHandler interface {
 	HandleRequest(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
+}
+
+type ContextRequestHandler interface {
+	HandleRequestContext(context.Context, *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
+}
+
+func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if contextual, ok := handler.(ContextRequestHandler); ok {
+		return contextual.HandleRequestContext(ctx, req)
+	}
+	return handler.HandleRequest(req)
 }
 
 type protocolVersionProvider interface {
@@ -84,11 +104,17 @@ func (d *DeferredHandler) SetHandler(handler RequestHandler) {
 }
 
 func (d *DeferredHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return d.HandleRequestContext(ctx, req)
+}
+
+func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	d.mu.RLock()
 	h := d.handler
 	d.mu.RUnlock()
 	if h != nil {
-		return h.HandleRequest(req)
+		return handleRequestContext(ctx, h, req)
 	}
 
 	select {
@@ -97,10 +123,10 @@ func (d *DeferredHandler) HandleRequest(req *protocol.WinbinddRequest) (*protoco
 		h = d.handler
 		d.mu.RUnlock()
 		if h != nil {
-			return h.HandleRequest(req)
+			return handleRequestContext(ctx, h, req)
 		}
-	case <-time.After(5 * time.Second):
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("handler not ready")
+	case <-ctx.Done():
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, ctx.Err()
 	}
 
 	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("handler not ready")
@@ -110,18 +136,28 @@ func (d *DeferredHandler) HandleRequest(req *protocol.WinbinddRequest) (*protoco
 // The socketPath specifies where the Unix socket will be created.
 // The handler processes all incoming winbindd requests.
 func NewServer(socketPath string, handler RequestHandler) (*Server, error) {
+	return NewServerWithLimits(socketPath, handler, netutil.Limits{})
+}
+
+func NewServerWithLimits(socketPath string, handler RequestHandler, limits netutil.Limits) (*Server, error) {
 	return &Server{
 		socketPath: socketPath,
 		handler:    handler,
+		work:       netutil.NewWork(limits),
 	}, nil
 }
 
 // NewServerWithListener creates a server using a pre-bound listener (e.g., systemd socket activation).
 func NewServerWithListener(socketPath string, handler RequestHandler, listener net.Listener) (*Server, error) {
+	return NewServerWithListenerAndLimits(socketPath, handler, listener, netutil.Limits{})
+}
+
+func NewServerWithListenerAndLimits(socketPath string, handler RequestHandler, listener net.Listener, limits netutil.Limits) (*Server, error) {
 	return &Server{
 		socketPath: socketPath,
 		listener:   listener,
 		handler:    handler,
+		work:       netutil.NewWork(limits),
 	}, nil
 }
 
@@ -158,21 +194,34 @@ func (s *Server) SetRecordSocketDir(dir string) error {
 // This method blocks until an error occurs. It creates the socket directory
 // if needed and removes any existing socket file.
 func (s *Server) Start() error {
+	listener, err := s.prepareListener()
+	if err != nil {
+		return err
+	}
+	return s.acceptLoop(listener)
+}
+
+func (s *Server) prepareListener() (net.Listener, error) {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
+	if err := s.work.Context.Err(); err != nil {
+		return nil, err
+	}
 	if s.listener != nil {
 		if s.debugSetup {
 			logging.Infof("[SOCK-SETUP] Using systemd listener for %s", s.socketPath)
 		}
 		logging.Infof("Unix socket server listening (systemd): %s", s.socketPath)
-		return s.acceptLoop(s.listener)
+		return s.listener, nil
 	}
 
 	// Create directory with proper ownership (root:root 0755)
 	dir := filepath.Dir(s.socketPath)
 	if err := s.ensureSocketDir(dir); err != nil {
-		return fmt.Errorf("failed to setup socket directory: %v", err)
+		return nil, fmt.Errorf("failed to setup socket directory: %v", err)
 	}
 	if err := s.handleExistingSocket(); err != nil {
-		return err
+		return nil, err
 	}
 
 	// Create Unix socket listener
@@ -189,7 +238,7 @@ func (s *Server) Start() error {
 		}
 		cmd := exec.Command("sudo", "-n", "chown", fmt.Sprintf("%d:0", currentUID), dir)
 		if output, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("failed to grant temporary directory access via sudo: %v: %s", err, output)
+			return nil, fmt.Errorf("failed to grant temporary directory access via sudo: %v: %s", err, output)
 		}
 		needsChownBack = true
 	}
@@ -209,7 +258,7 @@ func (s *Server) Start() error {
 	}
 
 	if err != nil {
-		return fmt.Errorf("failed to create listener: %v", err)
+		return nil, fmt.Errorf("failed to create listener: %v", err)
 	}
 	s.createdSock = true
 
@@ -219,7 +268,7 @@ func (s *Server) Start() error {
 	}
 	if err := os.Chmod(s.socketPath, 0777); err != nil {
 		listener.Close()
-		return fmt.Errorf("failed to set socket permissions: %v", err)
+		return nil, fmt.Errorf("failed to set socket permissions: %v", err)
 	}
 
 	// Change socket ownership to root:root
@@ -230,19 +279,26 @@ func (s *Server) Start() error {
 		cmd := exec.Command("sudo", "-n", "chown", "0:0", s.socketPath)
 		if output, err := cmd.CombinedOutput(); err != nil {
 			listener.Close()
-			return fmt.Errorf("failed to set socket ownership via sudo: %v: %s", err, output)
+			return nil, fmt.Errorf("failed to set socket ownership via sudo: %v: %s", err, output)
 		}
 	}
 
 	s.listener = listener
 	logging.Infof("Unix socket server listening on: %s", s.socketPath)
 
-	return s.acceptLoop(listener)
+	return listener, nil
 }
 
 // Stop stops the server by closing the Unix socket listener.
 // It returns any error encountered while closing the listener.
 func (s *Server) Stop() error {
+	s.stopOnce.Do(func() { s.work.Stop(); s.stopErr = s.stopListener() })
+	return errors.Join(s.stopErr, s.work.Wait())
+}
+
+func (s *Server) stopListener() error {
+	s.setupMu.Lock()
+	defer s.setupMu.Unlock()
 	var firstErr error
 	if s.listener != nil {
 		if err := s.listener.Close(); err != nil {
@@ -534,7 +590,11 @@ func (s *Server) acceptLoop(listener net.Listener) error {
 			continue
 		}
 
-		go s.handleConnection(conn)
+		if !s.work.Add(conn) {
+			conn.Close()
+			continue
+		}
+		go func() { defer s.work.Remove(conn); s.handleConnection(conn) }()
 	}
 }
 
@@ -654,6 +714,11 @@ func (s *Server) ensureSocketDir(dir string) error {
 // handleConnection handles a single client connection
 func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
+	const connectionBytes = 6 << 20
+	if !s.work.Acquire(connectionBytes) {
+		return
+	}
+	defer s.work.Release(connectionBytes)
 	reader := bufio.NewReader(conn)
 
 	var recorder *socketConversationRecorder
@@ -675,6 +740,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	responseCounter := 0
 	for {
+		conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout))
 		responseCounter++
 		// Read request length first (4 bytes)
 		if s.debugReq {
@@ -741,7 +807,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 		}
 
 		// Handle request
-		resp, err := s.handler.HandleRequest(req)
+		ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
+		resp, err := handleRequestContext(ctx, s.handler, req)
+		cancel()
 		if err != nil {
 			logging.Infof("Error handling request: %v", err)
 			if resp == nil {
@@ -750,6 +818,12 @@ func (s *Server) handleConnection(conn net.Conn) {
 					StructVersion: 2,
 				}
 			}
+		}
+		if resp == nil {
+			return
+		}
+		if len(resp.ExtraData) > 1<<20 {
+			return
 		}
 
 		// Send response
@@ -772,6 +846,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 			logging.Infof("[SOCK-REQ] Response #%d: %s", responseCounter, responseSummary(resp, respData))
 		}
 
+		conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout))
 		written := 0
 		for written < len(respData) {
 			n, err := conn.Write(respData[written:])

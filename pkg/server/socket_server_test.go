@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
@@ -12,15 +13,161 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // mockHandler is a test implementation of RequestHandler
 type mockHandler struct {
 	handleFunc func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
+}
+
+type blockingContextHandler struct {
+	mockHandler
+	entered  chan struct{}
+	finished chan struct{}
+}
+
+func (handler *blockingContextHandler) HandleRequestContext(ctx context.Context, _ *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	close(handler.entered)
+	defer close(handler.finished)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func TestServerStopDrainsContextHandler(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "socket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := &blockingContextHandler{entered: make(chan struct{}), finished: make(chan struct{})}
+	service, _ := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{ShutdownTimeout: time.Second})
+	defer service.Stop()
+	stopped := make(chan error, 1)
+	go func() { stopped <- service.Start() }()
+	client, err := net.Dial("unix", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	data := make([]byte, 2128)
+	binary.LittleEndian.PutUint32(data[:4], uint32(len(data)))
+	binary.LittleEndian.PutUint32(data[4:8], protocol.WINBINDD_PING)
+	client.Write(data)
+	select {
+	case <-handler.entered:
+	case <-time.After(time.Second):
+		t.Fatal("handler not started")
+	}
+	if err := service.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-handler.finished:
+	default:
+		t.Fatal("handler leaked")
+	}
+	select {
+	case err := <-stopped:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("accept loop leaked")
+	}
+	if err := service.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	connections, workers, size := service.work.Snapshot()
+	if connections != 0 || workers != 0 || size != 0 {
+		t.Fatal("server resources not drained")
+	}
+}
+
+func TestServerExpiresPartialClient(t *testing.T) {
+	service, _ := NewServer("", &mockHandler{})
+	service.work = netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond})
+	left, right := net.Pipe()
+	defer right.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); service.handleConnection(left) }()
+	right.SetDeadline(time.Now().Add(time.Second))
+	if _, err := right.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("partial frame stuck")
+	}
+}
+
+func TestServerUnreadResponseExpires(t *testing.T) {
+	service, _ := NewServer("", &mockHandler{})
+	service.work = netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond})
+	left, right := net.Pipe()
+	defer right.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); service.handleConnection(left) }()
+	request := make([]byte, 2128)
+	binary.LittleEndian.PutUint32(request[:4], uint32(len(request)))
+	binary.LittleEndian.PutUint32(request[4:8], protocol.WINBINDD_PING)
+	right.SetWriteDeadline(time.Now().Add(time.Second))
+	if _, err := right.Write(request); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("unread response hung")
+	}
+	_, workers, size := service.work.Snapshot()
+	if workers != 0 || size != 0 {
+		t.Fatal("response credit leaked")
+	}
+}
+
+func TestServerConcurrentStopAndRejectedAdmission(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "socket"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	service, _ := NewServerWithListenerAndLimits("", &mockHandler{}, listener, netutil.Limits{MaxBytes: 1, ShutdownTimeout: time.Second})
+	defer service.Stop()
+	started := make(chan error, 1)
+	go func() { started <- service.Start() }()
+	client, err := net.Dial("unix", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := client.Read(make([]byte, 1)); err == nil {
+		t.Fatal("byte overload admitted")
+	}
+	var callers sync.WaitGroup
+	for count := 0; count < 8; count++ {
+		callers.Add(1)
+		go func() {
+			defer callers.Done()
+			if err := service.Stop(); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	callers.Wait()
+	select {
+	case err := <-started:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("listener did not drain")
+	}
 }
 
 func (m *mockHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {

@@ -5,7 +5,26 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"gopkg.in/yaml.v3"
 )
+
+func TestServiceLimitsYAMLAndValidation(t *testing.T) {
+	var config Config
+	if err := yaml.Unmarshal([]byte("service_limits:\n  max_connections: 7\n  max_workers: 3\n  max_bytes: 16000000\n  io_timeout: 2s\n  request_timeout: 3s\n  shutdown_timeout: 4s\n"), &config); err != nil {
+		t.Fatal(err)
+	}
+	limits := config.ServiceLimits.WithDefaults()
+	if limits.MaxConnections != 7 || limits.MaxWorkers != 3 || limits.MaxBytes != 16000000 || limits.IOTimeout != 2*time.Second || limits.RequestTimeout != 3*time.Second || limits.ShutdownTimeout != 4*time.Second {
+		t.Fatalf("limits not parsed: %+v", limits)
+	}
+	config.ServiceLimits = netutil.Limits{MaxWorkers: -1}
+	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "service_limits") {
+		t.Fatal("negative limits accepted", err)
+	}
+}
 
 // TestLoadConfig tests loading configuration from a YAML file
 func TestLoadConfig(t *testing.T) {

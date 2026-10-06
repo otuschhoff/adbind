@@ -231,9 +231,9 @@ func main() {
 			deferredHandler := server.NewDeferredHandler()
 			var srv *server.Server
 			if usingSystemd {
-				srv, err = server.NewServerWithListener(cfg.SocketPath, deferredHandler, listener)
+				srv, err = server.NewServerWithListenerAndLimits(cfg.SocketPath, deferredHandler, listener, cfg.ServiceLimits)
 			} else {
-				srv, err = server.NewServer(cfg.SocketPath, deferredHandler)
+				srv, err = server.NewServerWithLimits(cfg.SocketPath, deferredHandler, cfg.ServiceLimits)
 			}
 			if err != nil {
 				return fmt.Errorf("failed to create server: %w", err)

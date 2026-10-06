@@ -3,6 +3,7 @@
 package handlers
 
 import (
+	"context"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -15,14 +16,19 @@ import (
 	adldap "github.com/otuschhoff/adbind/pkg/ldap"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 // Handler implements the RequestHandler interface and processes winbindd commands.
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
-	adClient        *ldapclient.ADClient
-	domainObj       *domain.Domain
+	*handlerState
+	adClient  *ldapclient.ADClient
+	domainObj *domain.Domain
+}
+
+type handlerState struct {
 	ldapClient      adldap.Client // Injected LDAP client (can be nil for backward compatibility)
 	domain          string
 	dnsDomain       string
@@ -304,7 +310,7 @@ func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 		nil,
 	)
 
-	sr, err := h.adClient.LDAPConn().Search(req)
+	sr, err := h.adClient.Search(req)
 	if err != nil || len(sr.Entries) == 0 {
 		return ""
 	}
@@ -878,16 +884,31 @@ func (h *Handler) gidToSID(gid uint32) (string, error) {
 
 // NewHandler creates a new Handler with an ADClient.
 func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protocolVersion int, cfg *config.Config) *Handler {
-	h := &Handler{
-		adClient:           adClient,
+	h := &Handler{adClient: adClient, handlerState: &handlerState{
 		domain:             domain,
 		dnsDomain:          dnsDomain,
 		protocolVersion:    protocolVersion,
 		config:             cfg,
 		listUsersCacheTTL:  30 * time.Second,
 		listGroupsCacheTTL: 30 * time.Second,
-	}
+	}}
 	return h
+}
+
+func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	scoped := &Handler{handlerState: h.handlerState}
+	if h.adClient != nil {
+		scoped.adClient = h.adClient.WithContext(ctx)
+	}
+	if h.domainObj != nil {
+		scoped.domainObj = h.domainObj.WithContext(ctx)
+	}
+	return scoped.HandleRequest(request)
 }
 
 // NewHandlerWithLDAP creates a new Handler with an injected LDAP client.

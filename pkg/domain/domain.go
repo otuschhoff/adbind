@@ -15,13 +15,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/sshconfig"
 )
 
 type Config struct {
-	DNSDomain string
+	ServiceLimits   netutil.Limits
+	DNSDomain       string
 	HomeDirBasePath string
 
 	KerberosKeytab    string
@@ -51,6 +54,11 @@ type Config struct {
 }
 
 type Domain struct {
+	*domainState
+	requestCtx context.Context
+}
+
+type domainState struct {
 	dnsDomain string
 	baseDN    string
 	cfg       Config
@@ -126,6 +134,7 @@ type ldapClientCandidate struct {
 
 type ldapQueryResult[T any] struct {
 	fqdn   string
+	client *ldapclient.ADClient
 	result T
 	err    error
 }
@@ -143,7 +152,7 @@ func New(cfg Config) (*Domain, error) {
 		return nil, fmt.Errorf("failed to derive base DN for %s", dnsDomain)
 	}
 
-	d := &Domain{
+	d := &Domain{domainState: &domainState{
 		dnsDomain:          dnsDomain,
 		baseDN:             baseDN,
 		cfg:                cfg,
@@ -162,12 +171,23 @@ func New(cfg Config) (*Domain, error) {
 		dnSAMVerifyLast:    make(map[string]time.Time),
 		domainInfoCache:    make(map[string]*DomainInfo),
 		idx:                newIndex(dnsDomain, persist.Global()),
-	}
+	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
 	return d, nil
 }
 
 func (d *Domain) DNSDomain() string { return d.dnsDomain }
+
+func (d *Domain) WithContext(ctx context.Context) *Domain {
+	return &Domain{domainState: d.domainState, requestCtx: ctx}
+}
+
+func (d *Domain) queryContext() context.Context {
+	if d.requestCtx != nil {
+		return d.requestCtx
+	}
+	return context.Background()
+}
 
 // Router exposes the underlying dcrouter for transitional callers.
 // Prefer Domain DC getters for new code paths.
@@ -314,7 +334,7 @@ func (d *Domain) startDNSInfrastructure(cfg Config) error {
 		BootstrapFallbackDNS: cfg.DNSBootstrapFallback,
 	})
 
-	svc, err := dns.StartLocalResolverService()
+	svc, err := dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits)
 	if err != nil {
 		logging.Infof("[DOMAIN] DNS resolver service disabled: %v", err)
 		return nil
@@ -348,7 +368,7 @@ func (d *Domain) startKRBInfrastructure(cfg Config) error {
 		return nil
 	}
 
-	svc, err := krb5.StartProxyService()
+	svc, err := krb5.StartProxyServiceWithLimits("127.0.0.1:88", cfg.ServiceLimits)
 	if err != nil {
 		logging.Infof("[DOMAIN] KRB5 proxy service disabled: %v", err)
 		d.enableSSHKerberosOnce("KRB proxy service unavailable")
@@ -475,6 +495,10 @@ func (d *Domain) enableSSHKerberosOnce(trigger string) {
 }
 
 func (d *Domain) connectLDAPDC(cfg Config, dc AdDC) {
+	d.connectLDAPDCContext(context.Background(), cfg, dc)
+}
+
+func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) {
 	fqdn := strings.ToLower(strings.TrimSpace(dc.FQDN))
 	if fqdn == "" {
 		return
@@ -488,7 +512,7 @@ func (d *Domain) connectLDAPDC(cfg Config, dc AdDC) {
 	}
 
 	server := fmt.Sprintf("ldap://%s:389", fqdn)
-	client, err := ldapclient.NewADClient(ldapclient.Config{
+	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
 		Server:            server,
 		BaseDN:            d.baseDN,
 		HomeDirBasePath:   cfg.HomeDirBasePath,
@@ -561,7 +585,7 @@ func (d *Domain) pickClient() *ldapclient.ADClient {
 	if len(clients) == 0 {
 		return nil
 	}
-	return clients[0].client
+	return clients[0].client.WithContext(d.queryContext())
 }
 
 func (d *Domain) orderedLDAPClients() []ldapClientCandidate {
@@ -682,34 +706,62 @@ func withLDAPFailover[T any](d *Domain, opName string, target string, fn func(*l
 }
 
 func withLDAPFailoverTimed[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (T, time.Duration, error) {
+	return withLDAPFailoverTimedContext(d.queryContext(), d, opName, target, func(ctx context.Context, client *ldapclient.ADClient) (T, error) { return fn(client.WithContext(ctx)) })
+}
+
+func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName string, target string, fn func(context.Context, *ldapclient.ADClient) (T, error)) (T, time.Duration, error) {
+	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
+	defer cancel()
 	var zero T
+	if err := ctx.Err(); err != nil {
+		return zero, 0, err
+	}
 	clients := d.orderedLDAPClients()
 	if len(clients) == 0 {
 		return zero, 0, fmt.Errorf("%s failed: no LDAP DC connection available for domain %s", opName, d.dnsDomain)
 	}
 
-	results := make(chan ldapQueryResult[T], len(clients))
-	start := time.Now()
+	results := make(chan ldapQueryResult[T])
+	jobs := make(chan ldapClientCandidate, len(clients))
 	for _, candidate := range clients {
-		go func(candidate ldapClientCandidate) {
-			result, err := fn(candidate.client)
-			results <- ldapQueryResult[T]{fqdn: candidate.fqdn, result: result, err: err}
-		}(candidate)
+		jobs <- candidate
+	}
+	close(jobs)
+	start := time.Now()
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
+	count := len(clients)
+	if count > 4 {
+		count = 4
+	}
+	for worker := 0; worker < count; worker++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for candidate := range jobs {
+				if ctx.Err() != nil {
+					return
+				}
+				result, err := fn(ctx, candidate.client)
+				select {
+				case results <- ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result, err: err}:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
 	}
 
 	failures := make([]string, 0, len(clients))
 	for idx := 0; idx < len(clients); idx++ {
-		res := <-results
+		var res ldapQueryResult[T]
+		select {
+		case <-ctx.Done():
+			return zero, time.Since(start), ctx.Err()
+		case res = <-results:
+		}
 		if res.err == nil {
-			if idx < len(clients)-1 {
-				remaining := len(clients) - idx - 1
-				go func() {
-					for drain := 0; drain < remaining; drain++ {
-						late := <-results
-						handleLDAPQueryFailure(d, opName, target, late)
-					}
-				}()
-			}
 			ldapDur := time.Since(start)
 			if len(failures) == 0 {
 				if len(clients) > 1 {
@@ -721,7 +773,22 @@ func withLDAPFailoverTimed[T any](d *Domain, opName string, target string, fn fu
 			return res.result, ldapDur, nil
 		}
 
-		handleLDAPQueryFailure(d, opName, target, res)
+		logLDAPQueryFailure(d, opName, target, res.fqdn, res.err)
+		if ctx.Err() == nil && isRetryableLDAPError(res.err) {
+			d.mu.Lock()
+			failed := d.dcClients[res.fqdn]
+			if failed == res.client {
+				delete(d.dcClients, res.fqdn)
+				delete(d.lastUSN, res.fqdn)
+			} else {
+				failed = nil
+			}
+			d.mu.Unlock()
+			if failed != nil {
+				failed.Close()
+			}
+			d.connectLDAPDCContext(ctx, d.cfg, AdDC{FQDN: res.fqdn})
+		}
 		failures = append(failures, fmt.Sprintf("%s: %v", res.fqdn, res.err))
 	}
 

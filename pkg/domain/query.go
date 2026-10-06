@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -11,6 +12,13 @@ import (
 )
 
 func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
+	return d.GetUserContext(d.queryContext(), username)
+}
+
+func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr.UserInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return nil, fmt.Errorf("username is required")
@@ -26,8 +34,8 @@ func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
 		}
 	}
 
-	user, err := withLDAPFailover(d, "user lookup for "+username, username, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
-		return client.GetUserByName(username)
+	user, _, err := withLDAPFailoverTimedContext(ctx, d, "user lookup for "+username, username, func(ctx context.Context, client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+		return client.WithContext(ctx).GetUserByName(username)
 	})
 	if err != nil {
 		return nil, err
@@ -41,6 +49,13 @@ func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
 }
 
 func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
+	return d.GetGroupContext(d.queryContext(), name)
+}
+
+func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("group name is required")
@@ -72,8 +87,8 @@ func (d *Domain) GetGroup(name string) (*ldapattr.GroupInfo, error) {
 		}
 	}
 
-	grp, err := withLDAPFailover(d, "group lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
-		return client.GetGroupByName(name)
+	grp, _, err := withLDAPFailoverTimedContext(ctx, d, "group lookup for "+name, name, func(ctx context.Context, client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+		return client.WithContext(ctx).GetGroupByName(name)
 	})
 	if err != nil {
 		return nil, err

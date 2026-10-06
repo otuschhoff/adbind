@@ -1,10 +1,12 @@
 package ldapclient
 
 import (
+	"context"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -12,6 +14,7 @@ type persistentSearcher struct {
 	conn      *ldap.Conn
 	dc        string
 	debugLDAP bool
+	ctx       context.Context
 }
 
 func (s *persistentSearcher) DCName() string {
@@ -30,9 +33,17 @@ func newPersistentSearcher(conn *ldap.Conn, serverHost string, debugLDAP bool) *
 }
 
 func (s *persistentSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return s.SearchContext(ctx, searchRequest)
+}
+
+func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	stats.IncLDAP()
 	logLDAPSearchRequest(s.debugLDAP, s.dc, searchRequest)
-	sr, err := s.conn.Search(searchRequest)
+	sr, err := ldaputil.SearchContext(ctx, s.conn, searchRequest)
 	if err != nil {
 		return nil, err
 	}

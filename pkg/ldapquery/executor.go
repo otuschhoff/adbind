@@ -1,17 +1,45 @@
 package ldapquery
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 // Searcher defines the interface for LDAP search operations.
 type Searcher interface {
 	Search(searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error)
+}
+
+type ContextSearcher interface {
+	SearchContext(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
+}
+
+type scopedSearcher struct {
+	ctx      context.Context
+	searcher ContextSearcher
+}
+
+func (searcher scopedSearcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return searcher.searcher.SearchContext(searcher.ctx, request)
+}
+
+func (searcher scopedSearcher) SearchContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return searcher.searcher.SearchContext(ctx, request)
+}
+
+func (qe *QueryExecutor) WithContext(ctx context.Context) *QueryExecutor {
+	copy := *qe
+	copy.ctx = ctx
+	if searcher, ok := qe.searcher.(ContextSearcher); ok {
+		copy.searcher = scopedSearcher{ctx, searcher}
+	}
+	return &copy
 }
 
 // QueryExecutor handles LDAP searches with pagination and result processing.
@@ -21,6 +49,7 @@ type QueryExecutor struct {
 	baseDN    string
 	converter EntryConverter
 	dcName    string
+	ctx       context.Context
 }
 
 type dcNameProvider interface {
@@ -77,6 +106,13 @@ func (qe *QueryExecutor) observe(queryType, method string, start time.Time, err 
 // SearchWithPaging executes an LDAP search with pagination support.
 // If pageSize <= 0, returns all results without paging.
 func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
+	ctx := qe.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
+	defer cancel()
+	qe = qe.WithContext(ctx)
 	start := time.Now()
 	method := "QueryExecutor.SearchWithPaging"
 	queryType := "search.paged"
@@ -93,6 +129,9 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 	pagingControl := ldap.NewControlPaging(uint32(qe.pageSize))
 
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		searchRequest.Controls = []ldap.Control{pagingControl}
 		sr, err := qe.searcher.Search(searchRequest)
 		if err != nil {
