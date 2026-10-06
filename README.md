@@ -56,7 +56,7 @@ The router tracks health independently for DNS, Kerberos and LDAP. Typed transpo
 
 Discovery is coalesced per domain, with independent caller cancellation, a 5-second flight budget and 30-second successful/1-second failed refresh cooldowns. Recovery invalidates only discovery SRV records and known DC addresses, preserving unrelated caches. LDAP binds are coalesced per host; removed or changed-address snapshots retire matching clients, and old results cannot retire replacements or publish obsolete binds. Reconnects use snapshot IPs while retaining the hostname for TLS and Kerberos SPNs. A single lifecycle-owned worker retries unknown/degraded/unavailable LDAP recovery once per second, subject to endpoint backoff and a two-candidate probe/refill limit within a 5-second run budget. Retained unhealthy connections receive a bounded root-DSE probe; transport failures retire only the matching generation. Rejected machine credentials/authorization do not trigger automatic bind retries.
 
-`Domain.RuntimeHealth` exposes status, reason, generation, revision, timestamp and next probe; `Domain.StartupMilestones` preserves startup history separately. Readiness can degrade and recover. Canceled waiters unregister, stopped waiters wake with an error, and old lifecycle/revision events are rejected. User hooks have four concurrent dispatch slots; excess events are dropped rather than creating an unbounded queue. Hooks must return promptly, since Go cannot terminate a blocked callback. Shared Kerberos cache lifecycle remains R5, and live AD interoperability remains R0.3.
+`Domain.RuntimeHealth` exposes status, reason, generation, revision, timestamp and next probe; `Domain.StartupMilestones` preserves startup history separately. Readiness can degrade and recover. Canceled waiters unregister, stopped waiters wake with an error, and old lifecycle/revision events are rejected. User hooks have four concurrent dispatch slots; excess events are dropped rather than creating an unbounded queue. Hooks must return promptly, since Go cannot terminate a blocked callback. Kerberos lifecycle is described below; full live qualification remains R0.3.
 
 ### Cache Freshness and Migration (R4)
 
@@ -69,6 +69,29 @@ LDAP objects and identity indexes are updated transactionally and scoped by doma
 Refresh uses an explicit attribute projection, 500-entry pages, at most 100 pages and a 5-second flight budget. Checkpoints belong to one DC, naming context and invocation ID; they advance only after all pages and durable writes succeed. Cancellation, client replacement, repeated/missing paging cookies, identity reset and write failure leave the checkpoint unchanged. Invocation changes, USN regression or aged checkpoints trigger a full resync. Tombstones/GUID renames remove old identity indexes. Complete resync removes absent records conservatively; replication lag can therefore cause a cache miss rather than preserve a potentially revoked identity. Large directories exceeding the page/time budget fail without advancing, and require separately qualified sizing.
 
 Authoritative LDAP records/indexes and refresh checkpoints use schema v2; DNS wire packets use a separate v1 namespace. Historical non-expiring LDAP records and fixed-TTL DNS caches are not trusted or silently upgraded. For migration or rollback, stop the daemon, privately back up its persistence directory, move `adbind.db` out of that directory, then restart with reachable bootstrap DNS and AD so the cache rebuilds. Do not restore an old identity-cache snapshot to regain offline authorization. A rebuild removes cached discovery and ticket-display metadata too; cold-cache directory operations are unavailable until the network recovers. Rolling back to pre-R4 code also loses these freshness guarantees and requires an explicit security review.
+
+### Kerberos Lifecycle (R5)
+
+Each managed cache defaults to 16 retained/in-flight client slots and a 15-minute TTL, shortened to the authenticated TGT's expiry. Retired borrowed clients still consume slots; when every slot is borrowed, creation fails rather than exceeding capacity. Idle clients are evicted by last use. Each factory briefly owns a keytab login client while transferring its authenticated `CCache` snapshot into a non-renewing client; the temporary login client is always destroyed. Native client creation and operations have five-second budgets. Whole-process sizing, including multiple operation-owned caches, remains R8.
+
+Client identity includes principal, realm, keytab contents, configuration generation, crypto policy, SPN policy and KDC override. Observed keytab-content changes retire the prior generation and cancel its pending creation; delayed old readers cannot publish afterward. Changes are detected when credentials are acquired, not by a filesystem watcher. Factories run outside the cache mutex and coalesce per key. One canceled waiter does not cancel other borrowers; the last pending waiter cancels its factory, and later callers can recover after it drains.
+
+Use `Service.AcquireClient`, `ClientLease.Use`, and `ClientLease.Release` for explicit ownership. `Use` serializes all native client/config operations; do not operate on or retain `lease.Client` outside its lifetime. `Clear` retires resources without destroying active users. `Shutdown(ctx)` reports a drain timeout/cancellation and can be called again after borrowers release. Factories and callbacks must cooperate with context cancellation. The compatibility `ClientCache.GetOrCreate` pins raw clients until cache close and is deprecated for new callers; raw `Service.GetOrCreateClient` is restricted to operation-owned services. Delete every returned GSSAPI context, including probes; LDAP's bind helper does so on both success and failure.
+
+Both LDAP and diagnostic paths use one ticket-backed GSSAPI adapter. It requires a matching AP-REP authenticator timestamp, AES keys, valid integrity/sequence checks and one-use context state; malformed, replayed, sealed or unsupported tokens fail closed. RFC4752 negotiation selects the offered no-security-layer bit, not a zero layer. Post-bind SASL integrity/confidentiality layers are not implemented; use certificate-verified TLS where confidentiality or AD signing policy requires it. A configured home-realm KDC override never routes foreign-realm requests to the home DC.
+
+Only whitelisted ticket metadata is extracted through the fork's supported `Client.CCache()` API. Exported key/ticket/auth-data copies and owned snapshots are erased after use; no credential snapshot is logged or persisted. Display records use `krb5:display:v2:`, are scoped to the authenticated TGT identity, and are limited to 512 records of at most 2 KiB with at most 24 hours' validity. Historical `krb5:ticket:v1:`/`krb5:tgt:v1:` records are ignored, not upgraded. Persisted expiry is never proof of usable credentials: live expiry queries require a live client. Cache rebuild/rollback follows the R4 policy above.
+
+The explicit read-only lab test discovers the keytab principal without printing keys, uses verified StartTLS, and creates any MIT baseline cache in a private temporary directory:
+
+```bash
+env -u GOROOT GOTOOLCHAIN=go1.26.3 GOPROXY=off \
+  ADBIND_LIVE_AD_DOMAIN=eu.example.com \
+  ADBIND_LIVE_KEYTAB="$PWD/krb5.keytab" \
+  go test -race ./pkg/krb5 -run '^TestLiveADReadOnlyInterop$' -v -count=1 -timeout=120s
+```
+
+Keep these variables unset for the offline gate. Keytabs are Git-ignored and must be protected by local file permissions. On 2026-10-06, home-realm TGT/burst, verified-TLS mutual SASL, AES256 TGS reuse, TTL retirement/reacquisition, native worker teardown and the isolated MIT AS baseline passed. Referrals and mutual SASL to `us.example.com` passed in earlier read-only runs, but the final certificate-verified cross-realm run failed closed: both sampled foreign candidates presented certificates expired on 2022-05-25. Renew the foreign certificates and rerun; do not disable verification. Live SPN/password/keytab mutations and wrong-password/Samba parity were not authorized, and actual AD ticket-lifetime expiry was not observed. Full R0.3/R5 promotion remains pending.
 
 ### Offline Development Gate
 
@@ -188,11 +211,11 @@ ldap:
 - No manual krb5.conf configuration required
 
 **GSSAPI Implementation:**
-Full SASL GSSAPI authentication is implemented using the enhanced go-ldap fork, providing production-ready Kerberos authentication with:
+Ticket-backed SASL GSSAPI authentication uses the enhanced go-ldap fork with:
 - Complete RFC 4752 SASL GSSAPI mechanism support
 - AP-REQ/AP-REP token exchange
 - GSS-API token wrapping and verification
-- SASL security layer negotiation
+- RFC4752 no-security-layer selection; verified TLS is required for post-bind transport protection
 
 ### Running the Service
 
@@ -219,7 +242,7 @@ Full SASL GSSAPI authentication is implemented using the enhanced go-ldap fork, 
 
 When troubleshooting Kerberos/GSSAPI authentication, use these flags for detailed logging:
 
-- `--debug-krb5` - Enable detailed Kerberos dialog and packet logging (AS-REQ/AS-REP, TGS-REQ/TGS-REP)
+- `--debug-krb5` - Log Kerberos exchange metadata, never keys or credential/token payloads
 - `--debug-gssapi-auth` - Enable detailed GSSAPI auth logging (LDAP server, SPN selection, ticket details)
 - `--debug-gssapi-spn-candidates` - Log GSSAPI SPN candidates
 - `--debug-ldap` - Record bounded LDAP direction/length/timing metadata; never record packet payloads

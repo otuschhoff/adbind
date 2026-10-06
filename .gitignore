@@ -47,6 +47,7 @@ vendor/
 Thumbs.db
 
 # Config with sensitive data
+*.keytab
 config.yaml
 !config.yaml.example
 

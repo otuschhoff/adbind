@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
@@ -28,7 +30,7 @@ func NewContextService(ctx context.Context, cfg Config, kdcOverride string) *Ser
 	ctx, cancel := context.WithTimeout(ctx, kdcRequestTimeout)
 	service := &Service{
 		cache: NewMemoryClientCache(), config: NewConfigBuilder(), ticketCache: NewTicketCache(),
-		cacheKeys: make(map[string]string), templates: make(map[string]clientTemplate), realmTpl: make(map[string]clientTemplate),
+		cacheKeys:    make(map[string]string),
 		operationCtx: ctx, operationCancel: cancel, kdcOverride: kdcOverride,
 	}
 	service.Prepare(cfg)
@@ -36,25 +38,68 @@ func NewContextService(ctx context.Context, cfg Config, kdcOverride string) *Ser
 }
 
 func (s *Service) Close() {
-	if s.operationCtx == nil {
-		return
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = s.Shutdown(ctx)
+}
+
+func (s *Service) Shutdown(ctx context.Context) error {
 	s.ownedClose.Do(func() {
-		s.operationCancel()
-		s.mu.Lock()
-		clients := s.ownedClients
-		s.ownedClients = nil
-		s.mu.Unlock()
-		for _, owned := range clients {
-			owned.Destroy()
+		if s.operationCancel != nil {
+			s.operationCancel()
 		}
-		s.cache.Clear()
+		s.mu.Lock()
+		s.closed = true
+		leases := s.leases
+		s.leases = nil
+		owned := s.ownedClients
+		s.ownedClients = nil
+		s.activeClient = nil
+		s.mu.Unlock()
+		for _, lease := range leases {
+			lease.Release()
+		}
+		for _, value := range owned {
+			value.Destroy()
+		}
 	})
+	return s.cache.Close(ctx)
 }
 
 type contextKDCTransport struct {
-	ctx      context.Context
-	override string
+	ctx       context.Context
+	override  string
+	homeRealm string
+}
+
+type leasedKDCTransport struct {
+	mu        sync.RWMutex
+	ctx       context.Context
+	override  string
+	homeRealm string
+}
+
+func (transport *leasedKDCTransport) setContext(ctx context.Context) {
+	transport.mu.Lock()
+	transport.ctx = ctx
+	transport.mu.Unlock()
+}
+
+func (transport *leasedKDCTransport) clearContext() {
+	transport.mu.Lock()
+	transport.ctx = nil
+	transport.mu.Unlock()
+}
+
+func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport.mu.RLock()
+	ctx := transport.ctx
+	transport.mu.RUnlock()
+	if ctx == nil {
+		request.Body.Close()
+		return nil, fmt.Errorf("Kerberos client operation requires a lease")
+	}
+	return (contextKDCTransport{ctx: ctx, override: transport.override, homeRealm: transport.homeRealm}).RoundTrip(request)
 }
 
 func (transport contextKDCTransport) RoundTrip(request *http.Request) (*http.Response, error) {
@@ -81,7 +126,11 @@ func (transport contextKDCTransport) RoundTrip(request *http.Request) (*http.Res
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := kdcCandidatesContext(transport.ctx, realm, transport.override)
+	override := transport.override
+	if transport.homeRealm != "" && !strings.EqualFold(realm, transport.homeRealm) {
+		override = ""
+	}
+	candidates, err := kdcCandidatesContext(transport.ctx, realm, override)
 	if err != nil {
 		return nil, err
 	}

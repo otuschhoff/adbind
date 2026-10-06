@@ -1,13 +1,11 @@
 package krb5
 
 import (
-	"bytes"
 	"encoding/binary"
-	"encoding/hex"
-	"errors"
 	"fmt"
+	"strings"
+	"sync"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	"github.com/otuschhoff/gokrb5/v8/crypto"
 	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
@@ -17,178 +15,182 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
-// gssapiClient implements ldap.GSSAPIClient interface for Kerberos GSSAPI authentication.
 type gssapiClient struct {
-	krbClient *client.Client
-	ticket    messages.Ticket
-	ekey      types.EncryptionKey
-	subkey    types.EncryptionKey
-	debug     bool
+	mu               sync.Mutex
+	krbClient        *client.Client
+	ticket           messages.Ticket
+	ekey, subkey     types.EncryptionKey
+	auth             types.Authenticator
+	sender, receiver uint64
+	state            uint8
+	lease            *ClientLease
 }
 
-// NewGSSAPIClient creates a new GSSAPI client for LDAP binding.
-func NewGSSAPIClient(krbClient *client.Client, ticket messages.Ticket, ekey types.EncryptionKey, debug bool) *gssapiClient {
-	return &gssapiClient{
-		krbClient: krbClient,
-		ticket:    ticket,
-		ekey:      ekey,
-		debug:     debug,
-	}
+const (
+	gssNew uint8 = iota
+	gssAwaitReply
+	gssEstablished
+	gssNegotiated
+	gssDeleted
+)
+
+type GSSAPIClient = gssapiClient
+
+func NewGSSAPIClient(value *client.Client, ticket messages.Ticket, key types.EncryptionKey, debug bool) *gssapiClient {
+	key.KeyValue = append([]byte(nil), key.KeyValue...)
+	return &gssapiClient{krbClient: value, ticket: ticket, ekey: key}
 }
 
-// InitSecContext initializes a security context for GSSAPI.
 func (c *gssapiClient) InitSecContext(target string, input []byte) ([]byte, bool, error) {
-	return c.InitSecContextWithOptions(target, input, []int{})
+	return c.InitSecContextWithOptions(target, input, nil)
 }
 
-// InitSecContextWithOptions initializes a security context with AP options.
-func (c *gssapiClient) InitSecContextWithOptions(target string, input []byte, APOptions []int) ([]byte, bool, error) {
-	gssapiFlags := []int{krb5gssapi.ContextFlagInteg, krb5gssapi.ContextFlagConf, krb5gssapi.ContextFlagMutual}
-
-	switch input {
-	case nil:
-		if c.debug {
-			logging.Infof("[GSSAPI] Building AP-REQ for %s", target)
+func (c *gssapiClient) InitSecContextWithOptions(target string, input []byte, options []int) ([]byte, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fail := func(message string) ([]byte, bool, error) {
+		c.dispose()
+		return nil, false, fmt.Errorf("GSSAPI: %s", message)
+	}
+	if c.state == gssNew && input == nil {
+		request, realm := splitSPNRealm(target)
+		if c.ekey.KeyType != 17 && c.ekey.KeyType != 18 {
+			return fail("unsupported context enctype")
 		}
-		token, err := spnego.NewKRB5TokenAPREQ(c.krbClient, c.ticket, c.ekey, gssapiFlags, APOptions)
+		if realm != "" && !strings.EqualFold(realm, c.ticket.Realm) {
+			return fail("ticket realm does not match target")
+		}
+		if c.krbClient == nil || c.krbClient.Credentials == nil || c.krbClient.Credentials.UserName() == "" || request == "" || request != strings.Join(c.ticket.SName.NameString, "/") {
+			return fail("invalid ticket or target")
+		}
+		token, err := spnego.NewKRB5TokenAPREQ(c.krbClient, c.ticket, c.ekey, []int{krb5gssapi.ContextFlagInteg, krb5gssapi.ContextFlagMutual, krb5gssapi.ContextFlagReplay, krb5gssapi.ContextFlagSequence}, options)
 		if err != nil {
-			return nil, false, err
+			return fail("AP-REQ construction failed")
 		}
-
+		c.auth = token.APReq.Authenticator
+		c.sender = uint64(c.auth.SeqNumber)
 		output, err := token.Marshal()
 		if err != nil {
-			return nil, false, err
+			return fail("AP-REQ encoding failed")
 		}
-
+		c.state = gssAwaitReply
 		return output, true, nil
-	default:
-		var token spnego.KRB5Token
-		if err := token.Unmarshal(input); err != nil {
-			return nil, false, err
-		}
-
-		var completed bool
-		if token.IsAPRep() {
-			completed = true
-			encpart, err := crypto.DecryptEncPart(token.APRep.EncPart, c.ekey, keyusage.AP_REP_ENCPART)
-			if err != nil {
-				return nil, false, err
-			}
-
-			part := &messages.EncAPRepPart{}
-			if err := part.Unmarshal(encpart); err != nil {
-				return nil, false, err
-			}
-			c.subkey = part.Subkey
-		}
-
-		if token.IsKRBError() {
-			return nil, false, token.KRBError
-		}
-
-		return make([]byte, 0), !completed, nil
 	}
+	if c.state != gssAwaitReply || len(input) == 0 || len(input) > maxKRBFrame {
+		return fail("unexpected context token")
+	}
+	var token spnego.KRB5Token
+	if err := token.Unmarshal(input); err != nil || !token.IsAPRep() {
+		return fail("expected AP-REP")
+	}
+	if err := token.APRep.Verify(c.auth, c.ekey); err != nil {
+		return fail("AP-REP verification failed")
+	}
+	part := token.APRep.DecryptedEncPart
+	if part.SequenceNumber < 0 || part.SequenceNumber > 0xffffffff {
+		return fail("invalid acceptor sequence")
+	}
+	if len(part.Subkey.KeyValue) > 0 {
+		if part.Subkey.KeyType != 17 && part.Subkey.KeyType != 18 {
+			return fail("unsupported acceptor enctype")
+		}
+		etype, err := crypto.GetEtype(part.Subkey.KeyType)
+		if err != nil || len(part.Subkey.KeyValue) != etype.GetKeyByteSize() {
+			return fail("invalid acceptor subkey")
+		}
+		c.subkey = part.Subkey
+	}
+	c.receiver = uint64(part.SequenceNumber)
+	c.state = gssEstablished
+	return []byte{}, false, nil
 }
 
-// NegotiateSaslAuth performs SASL authentication negotiation.
-// This method is required by the ldap.GSSAPIClient interface but is typically not used
-// for LDAP GSSAPI binds, which use the standard SASL mechanism instead.
 func (c *gssapiClient) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {
-	token := &krb5gssapi.WrapToken{}
-	if err := unmarshalWrapToken(token, input, true); err != nil {
-		return nil, err
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fail := func(message string) ([]byte, error) { c.dispose(); return nil, fmt.Errorf("GSSAPI: %s", message) }
+	if c.state != gssEstablished || len(input) > maxKRBFrame || len(authzid) > 1024 || strings.ContainsRune(authzid, 0) {
+		return fail("unexpected SASL negotiation")
 	}
-
-	if (token.Flags & 0b1) == 0 {
-		return nil, fmt.Errorf("got a Wrapped token that's not from the server")
+	var token krb5gssapi.WrapToken
+	if err := unmarshalWrapToken(&token, input, true); err != nil {
+		return fail("invalid SASL wrap token")
 	}
-
-	key := c.ekey
-	if (token.Flags & 0b100) != 0 {
+	key := c.auth.SubKey
+	if len(key.KeyValue) == 0 {
+		key = c.ekey
+	}
+	if token.Flags&4 != 0 {
+		if len(c.subkey.KeyValue) == 0 {
+			return fail("acceptor subkey unavailable")
+		}
 		key = c.subkey
 	}
-
-	if _, err := token.Verify(key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil {
-		return nil, err
+	etype, err := crypto.GetEtype(key.KeyType)
+	if err != nil || int(token.EC) != etype.GetHMACBitLength()/8 || token.SndSeqNum != c.receiver {
+		return fail("invalid SASL checksum or sequence")
 	}
-
-	pl := token.Payload
-	if len(pl) != 4 {
-		return nil, fmt.Errorf("server sent bad final token for SASL GSSAPI handshake")
+	if ok, err := token.Verify(key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil || !ok {
+		return fail("SASL integrity verification failed")
 	}
-
-	b := [4]byte{0, 0, 0, 0}
-	payload := append(b[:], []byte(authzid)...)
-
-	encType, err := crypto.GetEtype(key.KeyType)
+	if len(token.Payload) != 4 || token.Payload[0]&1 == 0 || token.Payload[0]&^byte(7) != 0 {
+		return fail("no supported SASL security layer")
+	}
+	flags := byte(0)
+	if len(c.subkey.KeyValue) > 0 {
+		flags = 4
+		key = c.subkey
+	}
+	output := krb5gssapi.WrapToken{Flags: flags, EC: uint16(etype.GetHMACBitLength() / 8), SndSeqNum: c.sender, Payload: append([]byte{1, 0, 0, 0}, []byte(authzid)...)}
+	if err := output.SetCheckSum(key, keyusage.GSSAPI_INITIATOR_SEAL); err != nil {
+		return fail("SASL response integrity failed")
+	}
+	encoded, err := output.Marshal()
 	if err != nil {
-		return nil, err
+		return fail("SASL response encoding failed")
 	}
-
-	token = &krb5gssapi.WrapToken{
-		Flags:     0b100,
-		EC:        uint16(encType.GetHMACBitLength() / 8),
-		RRC:       0,
-		SndSeqNum: 1,
-		Payload:   payload,
-	}
-
-	if err := token.SetCheckSum(key, keyusage.GSSAPI_INITIATOR_SEAL); err != nil {
-		return nil, err
-	}
-
-	output, err := token.Marshal()
-	if err != nil {
-		return nil, err
-	}
-
-	return output, nil
+	c.state = gssNegotiated
+	return encoded, nil
 }
 
-// DeleteSecContext cleans up the security context.
 func (c *gssapiClient) DeleteSecContext() error {
-	c.ekey = types.EncryptionKey{}
-	c.subkey = types.EncryptionKey{}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.dispose()
 	return nil
 }
 
-func getGssWrapTokenId() *[2]byte {
-	return &[2]byte{0x05, 0x04}
+func (c *gssapiClient) dispose() {
+	for _, secret := range [][]byte{c.ekey.KeyValue, c.subkey.KeyValue, c.auth.SubKey.KeyValue} {
+		for index := range secret {
+			secret[index] = 0
+		}
+	}
+	c.ekey, c.subkey = types.EncryptionKey{}, types.EncryptionKey{}
+	c.auth = types.Authenticator{}
+	c.ticket = messages.Ticket{}
+	c.krbClient = nil
+	c.state = gssDeleted
+	if c.lease != nil {
+		c.lease.Release()
+		c.lease = nil
+	}
 }
 
-func unmarshalWrapToken(wt *krb5gssapi.WrapToken, b []byte, expectFromAcceptor bool) error {
-	if len(b) < 16 {
-		return errors.New("bytes shorter than header length")
+func unmarshalWrapToken(token *krb5gssapi.WrapToken, input []byte, acceptor bool) error {
+	if len(input) < krb5gssapi.HdrLen || input[2]&^byte(5) != 0 {
+		return fmt.Errorf("invalid unsealed wrap token")
 	}
-	if !bytes.Equal(getGssWrapTokenId()[:], b[0:2]) {
-		return fmt.Errorf("wrong Token ID. Expected %s, was %s",
-			hex.EncodeToString(getGssWrapTokenId()[:]),
-			hex.EncodeToString(b[0:2]))
+	encoded := append([]byte(nil), input...)
+	body := encoded[krb5gssapi.HdrLen:]
+	if len(body) == 0 {
+		return fmt.Errorf("empty wrap token")
 	}
-	flags := b[2]
-	isFromAcceptor := flags&0x01 == 1
-	if isFromAcceptor && !expectFromAcceptor {
-		return errors.New("unexpected acceptor flag is set: not expecting a token from the acceptor")
+	rotation := int(binary.BigEndian.Uint16(encoded[6:8])) % len(body)
+	if rotation != 0 {
+		rotated := append(append([]byte(nil), body[rotation:]...), body[:rotation]...)
+		copy(body, rotated)
 	}
-	if !isFromAcceptor && expectFromAcceptor {
-		return errors.New("expected acceptor flag is not set: expecting a token from the acceptor, not the initiator")
-	}
-	if b[3] != krb5gssapi.FillerByte {
-		return fmt.Errorf("unexpected filler byte: expecting 0xFF, was %s ", hex.EncodeToString(b[3:4]))
-	}
-	checksumL := binary.BigEndian.Uint16(b[4:6])
-	if int(checksumL) > len(b)-krb5gssapi.HdrLen {
-		return fmt.Errorf("inconsistent checksum length: %d bytes to parse, checksum length is %d", len(b), checksumL)
-	}
-
-	payloadStart := 16 + checksumL
-
-	wt.Flags = flags
-	wt.EC = checksumL
-	wt.RRC = binary.BigEndian.Uint16(b[6:8])
-	wt.SndSeqNum = binary.BigEndian.Uint64(b[8:16])
-	wt.CheckSum = b[16:payloadStart]
-	wt.Payload = b[payloadStart:]
-
-	return nil
+	encoded[6], encoded[7] = 0, 0
+	return token.Unmarshal(encoded, acceptor)
 }

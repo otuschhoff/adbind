@@ -55,25 +55,18 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	}
 
 	svc := a.serviceForAuth()
-	cacheKey := svc.GetCacheKey(cfg.Principal)
-
-	// Get or create cached Kerberos client through Service so KDC candidate templates
-	// are available for parallel AS/TGS racing.
-	krbClient, fromCache, err := svc.GetOrCreateClient(cfg, kdcAddr, true)
+	asStart := time.Now()
+	lease, fromCache, err := svc.AcquireClient(svc.requestContext(), cfg, kdcAddr, true)
+	stats.ObserveDCKRBAS(serverHost, kdcAddr, time.Since(asStart), err)
 	if err != nil {
 		return fmt.Errorf("failed to initialize kerberos client: %v", err)
 	}
+	defer lease.Release()
+	krbClient := lease.Client
+	svc.setActiveClientWithCacheKey(krbClient, lease.entry.identity)
 
 	if a.debugKrb5 && !fromCache {
 		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Principal, principalRealm, kdcAddr)
-	}
-
-	// Perform login to get TGT
-	asStart := time.Now()
-	krbClient, err = svc.EnsureLogin(krbClient, cacheKey, cfg.Principal, principalRealm, kdcAddr, fromCache)
-	stats.ObserveDCKRBAS(serverHost, kdcAddr, time.Since(asStart), err)
-	if err != nil {
-		return err
 	}
 
 	if a.debugKrb5 && !fromCache {
@@ -101,7 +94,10 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 		}
 
 		tgsStart := time.Now()
-		_, _, _, err := svc.GetServiceTicket(ticketSPN)
+		_, key, _, err := svc.serviceTicket(svc.requestContext(), lease, spn)
+		for index := range key.KeyValue {
+			key.KeyValue[index] = 0
+		}
 		stats.ObserveDCKRBTGS(serverHost, ticketSPN, time.Since(tgsStart), err)
 		if err != nil {
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
@@ -138,9 +134,17 @@ func (a *authenticator) GetServiceTicket(krbClient *client.Client, spn string, d
 	}
 
 	svc := a.serviceForAuth()
+	lease, borrowErr := svc.borrowClient(krbClient)
+	if borrowErr != nil {
+		return nil, borrowErr
+	}
+	defer lease.Release()
 	var ticket messages.Ticket
 	var err error
-	ticket, _, _, err = svc.GetServiceTicket(spn)
+	ticket, key, _, err := svc.serviceTicket(svc.requestContext(), lease, spn)
+	for index := range key.KeyValue {
+		key.KeyValue[index] = 0
+	}
 	if err != nil {
 		return nil, err
 	}

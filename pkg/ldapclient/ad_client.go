@@ -367,9 +367,11 @@ func bindGSSAPIContext(ctx context.Context, conn *ldap.Conn, config Config, host
 	if spn == "" {
 		spn = fmt.Sprintf("ldap/%s@%s", host, strings.ToUpper(config.DNSDomain))
 	}
-	if _, err := service.GetGSSAPIClient(spn); err != nil {
+	probe, err := service.GetGSSAPIClient(spn)
+	if err != nil {
 		return err
 	}
+	_ = probe.DeleteSecContext()
 	return bindGSSAPIWithSPNCandidates(conn, service, []string{spn}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Authenticated with operation-owned GSSAPI session")
 }
 

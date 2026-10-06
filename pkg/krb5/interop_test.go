@@ -1,0 +1,323 @@
+package krb5
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"runtime/pprof"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/gokrb5/v8/client"
+	"github.com/otuschhoff/gokrb5/v8/iana/flags"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+)
+
+func TestLiveADReadOnlyInterop(t *testing.T) {
+	domain := strings.ToLower(strings.TrimSpace(os.Getenv("ADBIND_LIVE_AD_DOMAIN")))
+	path := os.Getenv("ADBIND_LIVE_KEYTAB")
+	if domain == "" || path == "" {
+		t.Skip("requires explicit ADBIND_LIVE_AD_DOMAIN and ADBIND_LIVE_KEYTAB; read-only live AD")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	kt, err := keytab.Load(path)
+	if err != nil {
+		t.Fatal("live keytab unavailable")
+	}
+	principal := ""
+	for _, entry := range kt.Entries {
+		if !strings.EqualFold(entry.Principal.Realm, domain) {
+			continue
+		}
+		name := strings.Join(entry.Principal.Components, "/")
+		if principal == "" || strings.HasSuffix(name, "$") {
+			principal = name + "@" + strings.ToUpper(domain)
+		}
+		if strings.HasSuffix(name, "$") {
+			break
+		}
+	}
+	if principal == "" {
+		t.Fatal("keytab has no principal in the designated realm")
+	}
+	discover := func(target string) []string {
+		lookup, stop := context.WithTimeout(ctx, 5*time.Second)
+		defer stop()
+		_, records, err := net.DefaultResolver.LookupSRV(lookup, "kerberos", "tcp", target)
+		if err != nil || len(records) == 0 {
+			return nil
+		}
+		sort.Slice(records, func(first, second int) bool { return records[first].Priority < records[second].Priority })
+		var hosts []string
+		for _, record := range records {
+			hosts = append(hosts, strings.TrimSuffix(record.Target, "."))
+		}
+		return hosts
+	}
+	hosts := discover(domain)
+	if len(hosts) == 0 {
+		t.Fatal("designated realm KDC discovery failed")
+	}
+	provider := testTopologyProvider{servers: map[string][]string{domain: hosts}}
+	SetTopologyProvider(provider)
+	t.Cleanup(func() { SetTopologyProvider(nil) })
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	cacheAPI, err := NewMemoryClientCacheWithOptions(ClientCacheOptions{MaxClients: 2, TTL: time.Minute, Now: func() time.Time { return time.Unix(0, clock.Load()) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	service := &Service{cache: cacheAPI, config: NewConfigBuilder(), ticketCache: NewTicketCache()}
+	cfg := Config{Principal: principal, Keytab: path, DNSDomain: domain}
+	service.Prepare(cfg)
+	t.Cleanup(func() {
+		drain, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		if err := service.Shutdown(drain); err != nil {
+			t.Error("live service did not drain", err)
+		}
+	})
+	var workers sync.WaitGroup
+	leases := make(chan *ClientLease, 8)
+	failures := make(chan error, 8)
+	for number := 0; number < 8; number++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			lease, _, err := service.AcquireClient(ctx, cfg, hosts[0], true)
+			if err != nil {
+				failures <- err
+				return
+			}
+			leases <- lease
+		}()
+	}
+	workers.Wait()
+	close(leases)
+	close(failures)
+	for err := range failures {
+		t.Error("machine AS exchange failed", err)
+	}
+	var first *client.Client
+	for lease := range leases {
+		if first == nil {
+			first = lease.Client
+		} else if first != lease.Client {
+			t.Error("burst published multiple clients for one credential key")
+		}
+		lease.Release()
+	}
+	if t.Failed() || first == nil {
+		t.FailNow()
+	}
+	lease, hit, err := service.AcquireClient(ctx, cfg, hosts[0], true)
+	if err != nil || !hit {
+		t.Fatal("machine TGT was not reused", err)
+	}
+	t.Cleanup(lease.Release)
+	var expiry time.Time
+	if err := lease.Use(ctx, func(value *client.Client) error {
+		var ok bool
+		expiry, ok = service.ticketCache.GetTGTExpiry(value, strings.ToUpper(domain))
+		if !ok {
+			return fmt.Errorf("live TGT metadata unavailable")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("machine TGT/burst: PASS; OS=%s/%s toolchain=%s expiry=%s", runtime.GOOS, runtime.GOARCH, runtime.Version(), expiry.UTC().Format(time.RFC3339))
+	spn := "ldap/" + hosts[0] + "@" + strings.ToUpper(domain)
+	ticket, key, _, err := service.serviceTicket(ctx, lease, spn)
+	if err != nil {
+		t.Fatal("live LDAP TGS failed", err)
+	}
+	again, nextKey, cached, err := service.serviceTicket(ctx, lease, spn)
+	if err != nil || !cached || !bytes.Equal(ticket.EncPart.Cipher, again.EncPart.Cipher) {
+		t.Fatal("live TGS reuse failed", err)
+	}
+	for index := range key.KeyValue {
+		key.KeyValue[index] = 0
+	}
+	for index := range nextKey.KeyValue {
+		nextKey.KeyValue[index] = 0
+	}
+	t.Logf("TGS reuse: PASS; enctype=%d KVNO=%d", ticket.EncPart.EType, ticket.EncPart.KVNO)
+	conn, err := ldap.DialURL("ldap://"+net.JoinHostPort(hosts[0], "389"), ldap.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}))
+	if err != nil {
+		t.Fatal("live LDAP dial failed", err)
+	}
+	defer conn.Close()
+	conn.SetTimeout(5 * time.Second)
+	if err := conn.StartTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: hosts[0]}); err != nil {
+		t.Fatal("verified live LDAP StartTLS failed", err)
+	}
+	_, bindKey, _, err := service.serviceTicket(ctx, lease, spn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapter := NewGSSAPIClient(lease.Client, ticket, bindKey, false)
+	for index := range bindKey.KeyValue {
+		bindKey.KeyValue[index] = 0
+	}
+	defer adapter.DeleteSecContext()
+	if err := conn.GSSAPIBindRequestWithAPOptions(adapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: spn}, []int{flags.APOptionMutualRequired}); err != nil {
+		t.Fatal("live mutual SASL bind failed", err)
+	}
+	search := func(base string, scope int, filter string, attrs []string) *ldap.SearchResult {
+		result, err := conn.Search(ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 32, 5, false, filter, attrs, nil))
+		if err != nil {
+			t.Fatal("read-only LDAP metadata search failed", err)
+		}
+		return result
+	}
+	root := search("", ldap.ScopeBaseObject, "(objectClass=*)", []string{"defaultNamingContext", "rootDomainNamingContext", "domainFunctionality", "forestFunctionality", "domainControllerFunctionality", "supportedSASLMechanisms"})
+	if len(root.Entries) != 1 {
+		t.Fatal("RootDSE missing")
+	}
+	entry := root.Entries[0]
+	base := entry.GetAttributeValue("defaultNamingContext")
+	if base == "" {
+		t.Fatal("RootDSE naming context missing")
+	}
+	t.Logf("LDAP mutual SASL/RootDSE: PASS; domain functionality=%s forest functionality=%s DC functionality=%s", entry.GetAttributeValue("domainFunctionality"), entry.GetAttributeValue("forestFunctionality"), entry.GetAttributeValue("domainControllerFunctionality"))
+	policy := search(base, ldap.ScopeBaseObject, "(objectClass=*)", []string{"lockoutThreshold", "pwdProperties", "minPwdAge", "maxPwdAge"})
+	if len(policy.Entries) == 1 {
+		settings := policy.Entries[0]
+		t.Logf("AD policy: lockoutThreshold=%s pwdProperties=%s minPwdAge=%s maxPwdAge=%s", settings.GetAttributeValue("lockoutThreshold"), settings.GetAttributeValue("pwdProperties"), settings.GetAttributeValue("minPwdAge"), settings.GetAttributeValue("maxPwdAge"))
+	}
+	var targets []string
+	forestDN := entry.GetAttributeValue("rootDomainNamingContext")
+	if parsed, err := ldap.ParseDN(forestDN); err == nil {
+		var components []string
+		for _, rdn := range parsed.RDNs {
+			for _, attribute := range rdn.Attributes {
+				if strings.EqualFold(attribute.Type, "DC") {
+					components = append(components, attribute.Value)
+				}
+			}
+		}
+		if target := strings.ToLower(strings.Join(components, ".")); target != "" && target != domain {
+			targets = append(targets, target)
+		}
+	}
+	trusts := search("CN=System,"+base, ldap.ScopeSingleLevel, "(objectClass=trustedDomain)", []string{"trustPartner", "trustDirection", "trustType", "trustAttributes"})
+	for _, trust := range trusts.Entries {
+		if partner := strings.ToLower(trust.GetAttributeValue("trustPartner")); partner != "" && partner != domain {
+			targets = append(targets, partner)
+		}
+	}
+	crossRealm := false
+	seen := map[string]bool{}
+	for _, target := range targets {
+		if seen[target] {
+			continue
+		}
+		seen[target] = true
+		foreign := discover(target)
+		if len(foreign) == 0 {
+			t.Logf("cross-realm %s: unavailable DNS, qualification pending", target)
+			continue
+		}
+		provider.servers[target] = foreign
+		qualified := false
+		for index, host := range foreign {
+			if index >= 2 {
+				break
+			}
+			foreignSPN := "ldap/" + host + "@" + strings.ToUpper(target)
+			foreignTicket, foreignKey, _, err := service.serviceTicket(ctx, lease, foreignSPN)
+			if err != nil {
+				t.Logf("cross-realm referral candidate %s rejected: %v", target, err)
+				continue
+			}
+			foreignAdapter := NewGSSAPIClient(lease.Client, foreignTicket, foreignKey, false)
+			for index := range foreignKey.KeyValue {
+				foreignKey.KeyValue[index] = 0
+			}
+			foreignConn, err := ldap.DialURL("ldap://"+net.JoinHostPort(host, "389"), ldap.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}))
+			if err != nil {
+				foreignAdapter.DeleteSecContext()
+				t.Logf("foreign LDAP candidate rejected: %v", err)
+				continue
+			}
+			foreignConn.SetTimeout(5 * time.Second)
+			if err := foreignConn.StartTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}); err != nil {
+				foreignAdapter.DeleteSecContext()
+				foreignConn.Close()
+				t.Logf("foreign candidate failed certificate verification: %v", err)
+				continue
+			}
+			err = foreignConn.GSSAPIBindRequestWithAPOptions(foreignAdapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: foreignSPN}, []int{flags.APOptionMutualRequired})
+			foreignAdapter.DeleteSecContext()
+			foreignConn.Close()
+			if err != nil {
+				t.Logf("foreign mutual SASL candidate rejected: %v", err)
+			} else {
+				crossRealm = true
+				qualified = true
+				t.Logf("cross-realm referral/mutual LDAP SASL %s: PASS", target)
+				break
+			}
+		}
+		if !qualified {
+			t.Errorf("no certificate-verified mutual LDAP candidate qualified for %s", target)
+		}
+	}
+	if !crossRealm {
+		t.Log("cross-realm: no qualified reachable target; full R0.3 remains pending")
+	}
+	lease.Release()
+	clock.Add(int64(time.Minute))
+	service.cache.(*memoryClientCache).prune()
+	fresh, hit, err := service.AcquireClient(ctx, cfg, hosts[0], true)
+	if err != nil || hit || fresh.Client == first {
+		t.Fatal("TTL retirement/reacquisition failed", err)
+	}
+	fresh.Release()
+	if err := service.Shutdown(ctx); err != nil {
+		t.Fatal("live native resource teardown failed", err)
+	}
+	var profile bytes.Buffer
+	if err := pprof.Lookup("goroutine").WriteTo(&profile, 2); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(profile.String(), "enableAutoSessionRenewal.func") {
+		t.Fatal("native renewal worker survived live service drain")
+	}
+	t.Log("native client/renewal-worker teardown: PASS")
+	t.Log("cache expiry/reacquisition: PASS; actual AD ticket-lifetime expiry remains a separate lab gate")
+	if executable, err := exec.LookPath("kinit"); err == nil {
+		private := filepath.Join(t.TempDir(), "private")
+		if err := os.Mkdir(private, 0700); err != nil {
+			t.Fatal(err)
+		}
+		configPath := filepath.Join(private, "krb5.conf")
+		configText := fmt.Sprintf("[libdefaults]\n default_realm = %s\n dns_lookup_kdc = false\n[realms]\n %s = {\n kdc = %s\n }\n", strings.ToUpper(domain), strings.ToUpper(domain), hosts[0])
+		if err := os.WriteFile(configPath, []byte(configText), 0600); err != nil {
+			t.Fatal(err)
+		}
+		command := exec.CommandContext(ctx, executable, "-k", "-t", path, principal)
+		command.Env = append(os.Environ(), "KRB5_CONFIG="+configPath, "KRB5CCNAME=FILE:"+filepath.Join(private, "ccache"), "KRB5_TRACE=/dev/null")
+		if err := command.Run(); err != nil {
+			t.Error("MIT keytab AS baseline failed; output suppressed")
+		} else {
+			t.Log("MIT keytab AS baseline: PASS; isolated private credential cache")
+		}
+	} else {
+		t.Log("MIT baseline: kinit unavailable; qualification pending")
+	}
+	t.Log("SPN mutations, live password/keytab rotation, wrong-password parity and Samba parity: NOT RUN (read-only authorization)")
+}

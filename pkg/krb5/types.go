@@ -1,6 +1,7 @@
 package krb5
 
 import (
+	"context"
 	"time"
 
 	"github.com/otuschhoff/gokrb5/v8/client"
@@ -11,6 +12,8 @@ import (
 // ClientCache manages Kerberos client instances with caching support.
 // Multiple clients may be needed when using different keytabs or principals.
 type ClientCache interface {
+	Acquire(context.Context, string, func(context.Context) (*client.Client, error)) (*ClientLease, bool, error)
+	Close(context.Context) error
 	// GetOrCreate retrieves a cached Kerberos client or creates a new one.
 	// Returns (client, wasInCache, error).
 	GetOrCreate(cacheKey string, creator func() (*client.Client, error)) (*client.Client, bool, error)
