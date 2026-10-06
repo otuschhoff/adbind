@@ -3,6 +3,7 @@ package dns
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -97,6 +98,23 @@ func RefreshGlobalResolverDomainServersFromTopology() {
 		return
 	}
 	seedTierManagerFromTopology(globalResolver.GetServerTierManager())
+}
+
+func InvalidateDiscoveryRecords(queries, hosts []string) {
+	if current, ok := globalResolver.(*resolver); ok {
+		current.invalidateDiscoveryRecords(queries, hosts)
+	}
+}
+
+func (r *resolver) invalidateDiscoveryRecords(queries, hosts []string) {
+	for _, query := range queries {
+		r.cache.Remove(strings.TrimSuffix(query, "."))
+		r.cache.Remove(strings.TrimSuffix(query, ".") + ".")
+	}
+	for _, host := range hosts {
+		r.hostCache.Remove(strings.TrimSuffix(host, "."))
+		r.hostCache.Remove(strings.TrimSuffix(host, ".") + ".")
+	}
 }
 
 // ============================================================================
@@ -306,7 +324,9 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		r.cache.SetNegative(cacheKey, r.negTTL)
+		if negativeCacheable(err) {
+			r.cache.SetNegative(cacheKey, r.negTTL)
+		}
 
 		if err == nil {
 			err = &net.DNSError{
@@ -415,7 +435,9 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		r.hostCache.SetNegative(hostname, r.negTTL)
+		if negativeCacheable(err) {
+			r.hostCache.SetNegative(hostname, r.negTTL)
+		}
 
 		if err == nil {
 			err = &net.DNSError{
@@ -577,7 +599,24 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
-				cname, records, err := resolver.LookupSRV(ctx, "", "", service)
+				complete, admitted := beginDNSAttempt(service, s)
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+				var cname string
+				var records []*net.SRV
+				var err error
+				if admitted {
+					cname, records, err = resolver.LookupSRV(attemptCtx, "", "", service)
+				} else {
+					err = &net.DNSError{Err: "DNS endpoint in backoff", IsTemporary: true, Name: service}
+				}
+				cancelAttempt()
+				if admitted {
+					if ctx.Err() != nil {
+						complete(context.Canceled)
+					} else {
+						complete(err)
+					}
+				}
 				duration := time.Since(queryStart)
 				if err != nil {
 					if r.debug {
@@ -647,7 +686,13 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 		}
 		logging.Infof("[DNS-LOOKUP] SRV query %s: all responses failed: %v", service, status)
 	}
-	return "", nil, fmt.Errorf("no servers responded")
+	failures := make([]error, 0, len(receivedResults))
+	for _, result := range receivedResults {
+		if result.err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", result.server, result.err))
+		}
+	}
+	return "", nil, errors.Join(failures...)
 }
 
 // lookupHostWithServers queries A/AAAA records from explicit servers.
@@ -705,7 +750,23 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
-				addresses, err := resolver.LookupHost(ctx, hostname)
+				complete, admitted := beginDNSAttempt(hostname, s)
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+				var addresses []string
+				var err error
+				if admitted {
+					addresses, err = resolver.LookupHost(attemptCtx, hostname)
+				} else {
+					err = &net.DNSError{Err: "DNS endpoint in backoff", IsTemporary: true, Name: hostname}
+				}
+				cancelAttempt()
+				if admitted {
+					if ctx.Err() != nil {
+						complete(context.Canceled)
+					} else {
+						complete(err)
+					}
+				}
 				duration := time.Since(queryStart)
 				if err != nil {
 					if r.debug {
@@ -774,7 +835,13 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 		}
 		logging.Infof("[DNS-LOOKUP] A/AAAA query %s: all responses failed: %v", hostname, status)
 	}
-	return nil, fmt.Errorf("no servers responded")
+	failures := make([]error, 0, len(receivedResults))
+	for _, result := range receivedResults {
+		if result.err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", result.server, result.err))
+		}
+	}
+	return nil, errors.Join(failures...)
 }
 
 // lookupAddrWithServers queries PTR records from explicit servers.
@@ -832,7 +899,23 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
-				names, err := resolver.LookupAddr(ctx, ipAddr)
+				complete, admitted := beginDNSAttempt(ipAddr, s)
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+				var names []string
+				var err error
+				if admitted {
+					names, err = resolver.LookupAddr(attemptCtx, ipAddr)
+				} else {
+					err = &net.DNSError{Err: "DNS endpoint in backoff", IsTemporary: true, Name: ipAddr}
+				}
+				cancelAttempt()
+				if admitted {
+					if ctx.Err() != nil {
+						complete(context.Canceled)
+					} else {
+						complete(err)
+					}
+				}
 				duration := time.Since(queryStart)
 				if err != nil {
 					if r.debug {
@@ -901,12 +984,43 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 		}
 		logging.Infof("[DNS-LOOKUP] PTR query %s: all responses failed: %v", ipAddr, status)
 	}
-	return nil, fmt.Errorf("no servers responded")
+	failures := make([]error, 0, len(receivedResults))
+	for _, result := range receivedResults {
+		if result.err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", result.server, result.err))
+		}
+	}
+	return nil, errors.Join(failures...)
 }
 
 // extractDomainFromService keeps the full SRV name for suffix matching.
 func extractDomainFromService(service string) string {
 	return normalizeDomainKey(service)
+}
+
+func negativeCacheable(err error) bool {
+	if err == nil {
+		return false
+	}
+	if aggregate, ok := err.(interface{ Unwrap() []error }); ok {
+		causes := aggregate.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, cause := range causes {
+			if !negativeCacheable(cause) {
+				return false
+			}
+		}
+		return true
+	}
+	if dnsErr, ok := err.(*net.DNSError); ok {
+		return dnsErr.IsNotFound && !dnsErr.IsTimeout && !dnsErr.IsTemporary
+	}
+	if cause := errors.Unwrap(err); cause != nil {
+		return negativeCacheable(cause)
+	}
+	return false
 }
 
 // extractDomainFromHostname keeps the full hostname for suffix matching.

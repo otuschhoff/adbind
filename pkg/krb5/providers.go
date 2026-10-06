@@ -1,6 +1,8 @@
 package krb5
 
 import (
+	"net"
+	"strings"
 	"sync"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -21,6 +23,28 @@ type DiscoveryProvider interface {
 }
 
 type defaultTopologyProvider struct{}
+
+func (defaultTopologyProvider) BeginKRBAttempt(domain, endpoint string) (func(error), bool) {
+	router := dcrouter.GetDomainRouter(domain)
+	host := endpoint
+	if address, port, err := net.SplitHostPort(endpoint); err == nil && port == "88" {
+		host = address
+	}
+	attempt, ok := router.BeginAttempt(strings.ToLower(host), dcrouter.DCRoleKRB)
+	return func(err error) { router.FinishAttempt(attempt, err) }, ok
+}
+
+func beginKRBAttempt(domain, endpoint string) (func(error), bool) {
+	providerMu.RLock()
+	provider := topologyProvider
+	providerMu.RUnlock()
+	if health, ok := provider.(interface {
+		BeginKRBAttempt(string, string) (func(error), bool)
+	}); ok {
+		return health.BeginKRBAttempt(domain, endpoint)
+	}
+	return func(error) {}, true
+}
 
 func (defaultTopologyProvider) KRBServersForDomain(domain string) []string {
 	return dcrouter.GetKRBServersForDomain(domain)

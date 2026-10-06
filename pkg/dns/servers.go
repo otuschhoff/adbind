@@ -19,6 +19,17 @@ type TopologyDNSProvider interface {
 	DNSServers(domain string) []string
 }
 
+type DNSHealthProvider interface {
+	BeginDNSAttempt(query, server string) (func(error), bool)
+}
+
+func beginDNSAttempt(query, server string) (func(error), bool) {
+	if provider, ok := getTopologyDNSProvider().(DNSHealthProvider); ok {
+		return provider.BeginDNSAttempt(query, server)
+	}
+	return func(error) {}, true
+}
+
 var (
 	dnsServerMu         sync.RWMutex
 	defaultDNSServers   []string

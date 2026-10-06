@@ -3,8 +3,10 @@ package dns
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +23,90 @@ type blockingResolver struct {
 	stubResolver
 	entered chan struct{}
 	exited  chan struct{}
+}
+
+type recoveringResolver struct {
+	stubResolver
+	healthy atomic.Bool
+	calls   atomic.Int32
+}
+
+func (resolver *recoveringResolver) LookupHost(context.Context, string) ([]string, error) {
+	resolver.calls.Add(1)
+	if !resolver.healthy.Load() {
+		return nil, &net.DNSError{Err: "SERVFAIL", IsTemporary: true}
+	}
+	return []string{"127.0.0.9"}, nil
+}
+
+type outcomeDNSProvider struct{ outcomes chan error }
+
+func (provider outcomeDNSProvider) Domains() []string          { return nil }
+func (provider outcomeDNSProvider) DNSServers(string) []string { return nil }
+func (provider outcomeDNSProvider) BeginDNSAttempt(string, string) (func(error), bool) {
+	return func(err error) { provider.outcomes <- err }, true
+}
+
+func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
+	backend := &recoveringResolver{}
+	service, err := startResolverService("127.0.0.1:0", netutil.Limits{}, backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	prior := getTopologyDNSProvider()
+	outcomes := make(chan error, 4)
+	SetTopologyDNSProvider(outcomeDNSProvider{outcomes})
+	defer SetTopologyDNSProvider(prior)
+	tiers := NewServerTierManager(0)
+	tiers.SetOSServers([]string{service.udpConn.LocalAddr().String()})
+	hostCache := NewMemoryHostCache(time.Minute)
+	resolver := NewResolver(NewMemoryCache(time.Minute), hostCache, tiers, &Config{NegativeTTL: time.Minute})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err = resolver.LookupHost(ctx, "dc.example.test.")
+	var dnsErr *net.DNSError
+	if !errors.As(err, &dnsErr) || !dnsErr.IsTemporary {
+		t.Fatalf("SERVFAIL cause lost: %v", err)
+	}
+	if feedback := <-outcomes; !errors.As(feedback, &dnsErr) || !dnsErr.IsTemporary {
+		t.Fatalf("failure feedback lost: %v", feedback)
+	}
+	if addresses, negative, _ := hostCache.Get("dc.example.test."); negative || addresses != nil {
+		t.Fatal("transient failure cached as absence")
+	}
+	calls := backend.calls.Load()
+	backend.healthy.Store(true)
+	addresses, err := resolver.LookupHost(ctx, "dc.example.test.")
+	if err != nil || len(addresses) == 0 || backend.calls.Load() <= calls {
+		t.Fatalf("recovery failed: %v %v", addresses, err)
+	}
+	if feedback := <-outcomes; feedback != nil {
+		t.Fatalf("success feedback: %v", feedback)
+	}
+	absence := &net.DNSError{Err: "no such host", IsNotFound: true}
+	if negativeCacheable(errors.Join(absence, &net.DNSError{Err: "SERVFAIL", IsTemporary: true})) {
+		t.Fatal("mixed failure cached as absence")
+	}
+}
+
+func TestDiscoveryInvalidationDoesNotClearUnrelatedRecords(t *testing.T) {
+	cache := NewMemoryCache(time.Minute)
+	hostCache := NewMemoryHostCache(time.Minute)
+	cache.Set("_ldap._tcp.example.test.", []*net.SRV{{Target: "dc.example.test."}}, time.Hour)
+	hostCache.Set("dc.example.test.", []string{"127.0.0.1"}, time.Hour)
+	hostCache.Set("unrelated.example.test.", []string{"127.0.0.2"}, time.Hour)
+	resolver := &resolver{cache: cache, hostCache: hostCache}
+	resolver.invalidateDiscoveryRecords([]string{"_ldap._tcp.example.test"}, []string{"dc.example.test"})
+	if records, negative, _ := cache.Get("_ldap._tcp.example.test."); records != nil || negative {
+		t.Fatal("SRV cache survived fresh discovery")
+	}
+	if addresses, negative, _ := hostCache.Get("dc.example.test."); addresses != nil || negative {
+		t.Fatal("DC address cache survived fresh discovery")
+	}
+	if addresses, _, _ := hostCache.Get("unrelated.example.test."); len(addresses) == 0 {
+		t.Fatal("unrelated host evicted")
+	}
 }
 
 func (resolver *blockingResolver) LookupHost(ctx context.Context, hostname string) ([]string, error) {

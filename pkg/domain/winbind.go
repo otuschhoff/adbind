@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"sort"
@@ -9,9 +10,11 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
@@ -140,11 +143,48 @@ func (d *Domain) CheckMachineAccount(hostnameFallback string) (domainSID, comput
 }
 
 func (d *Domain) AuthenticateUser(username, password string) error {
-	client := d.pickClient()
-	if client == nil {
-		return fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	return d.authenticateLDAPOnce(d.queryContext(), func(ctx context.Context, client *ldapclient.ADClient) error {
+		return client.AuthenticateUserContext(ctx, username, password)
+	})
+}
+
+func (d *Domain) authenticateLDAPOnce(ctx context.Context, fn func(context.Context, *ldapclient.ADClient) error) error {
+	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
+	defer cancel()
+	select {
+	case <-d.stopCh:
+		return ErrStopped
+	default:
 	}
-	return client.AuthenticateUser(username, password)
+	if d.lifecycleCtx != nil {
+		stop := context.AfterFunc(d.lifecycleCtx, cancel)
+		defer stop()
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	clients := d.orderedLDAPClients()
+	if len(clients) == 0 {
+		d.recoverLDAPContext(ctx)
+		clients = d.orderedLDAPClients()
+	}
+	for _, candidate := range clients {
+		attempt, ok := d.router.BeginAttempt(candidate.fqdn, dcrouter.DCRoleLDAP)
+		if !ok {
+			continue
+		}
+		err := fn(ctx, candidate.client)
+		feedback := err
+		d.mu.RLock()
+		current := d.dcClients[candidate.fqdn] == candidate.client
+		d.mu.RUnlock()
+		if ctx.Err() != nil || !current {
+			feedback = context.Canceled
+		}
+		d.router.FinishAttempt(attempt, feedback)
+		return err
+	}
+	return ldap.NewError(ldap.LDAPResultUnavailable, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain))
 }
 
 func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {

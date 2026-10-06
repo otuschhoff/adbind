@@ -50,6 +50,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		KerberosKeytab:            cfg.Kerberos.Keytab,
 		KerberosPrincipal:         cfg.Kerberos.Principal,
 		UseTLS:                    cfg.LDAP.UseTLS,
+		DisableLDAPReadHedge:      cfg.LDAP.DisableReadHedge,
 		DebugLDAP:                 opts.DebugLDAP,
 		NegativeDNSCacheTTL:       time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		DNSFallbackWait:           time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond,

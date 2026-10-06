@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,8 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
@@ -314,7 +317,38 @@ func raceForwardContext(ctx context.Context, payload []byte, candidates []string
 				if ctx.Err() != nil {
 					return
 				}
-				data, err := forwardToKDC(ctx, payload, candidate, transport)
+				complete, admitted := beginKRBAttempt(strings.ToLower(realm), candidate)
+				var data []byte
+				var err error
+				if admitted {
+					if transport == "auto" {
+						data, err = forwardToKDC(ctx, payload, candidate, "udp")
+						var reply messages.KRBError
+						tooBig := err == nil && reply.Unmarshal(data) == nil && reply.ErrorCode == errorcode.KRB_ERR_RESPONSE_TOO_BIG
+						if (err != nil || tooBig) && ctx.Err() == nil {
+							data, err = forwardToKDC(ctx, payload, candidate, "tcp")
+						}
+					} else {
+						data, err = forwardToKDC(ctx, payload, candidate, transport)
+					}
+					feedback := err
+					var protocolError messages.KRBError
+					if err == nil && protocolError.Unmarshal(data) == nil {
+						feedback = protocolError
+						if dcrouter.ClassifyError(protocolError) == dcrouter.FailureOther {
+							feedback = nil
+						}
+						if dcrouter.Retryable(protocolError) {
+							err = protocolError
+						}
+					}
+					if ctx.Err() != nil {
+						feedback = context.Canceled
+					}
+					complete(feedback)
+				} else {
+					err = fmt.Errorf("KDC %s in backoff: %w", candidate, &net.DNSError{Err: "unavailable", IsTemporary: true})
+				}
 				select {
 				case results <- result{data, err}:
 				case <-ctx.Done():
@@ -325,7 +359,7 @@ func raceForwardContext(ctx context.Context, payload []byte, candidates []string
 	}
 	defer workers.Wait()
 	defer cancel()
-	var lastErr error
+	var failures []error
 	for range candidates {
 		select {
 		case <-ctx.Done():
@@ -334,13 +368,15 @@ func raceForwardContext(ctx context.Context, payload []byte, candidates []string
 			if result.err == nil && len(result.data) > 0 {
 				return result.data, realm, reqType, nil
 			}
-			lastErr = result.err
+			if result.err != nil {
+				failures = append(failures, result.err)
+			}
 		}
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no KDC response")
+	if len(failures) == 0 {
+		failures = append(failures, fmt.Errorf("no KDC response"))
 	}
-	return nil, realm, reqType, lastErr
+	return nil, realm, reqType, errors.Join(failures...)
 }
 
 func forwardToKDC(ctx context.Context, payload []byte, candidate, transport string) ([]byte, error) {

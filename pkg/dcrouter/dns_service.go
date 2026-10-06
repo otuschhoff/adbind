@@ -2,6 +2,7 @@ package dcrouter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -77,9 +78,17 @@ func GetDC(dnsDomain string) (string, error) {
 // It queries for _ldap._tcp.dc._msdcs.DOMAIN SRV records and returns the first available DC.
 // KEPT IN DCROUTER: Requires domain routing logic (GetDomainRouter, UpdateRouterSite, site selection).
 func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
+	server, err := discoverDCWithResolverContext(context.Background(), dnsDomain, resolver)
+	if server != "" && err != nil {
+		return server, nil
+	}
+	return server, err
+}
+
+func discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver dns.Resolver) (string, error) {
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 
 	// Query using the provided resolver (which handles caching internally)
@@ -88,7 +97,7 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverDCWithResolver", time.Since(dnsStart), err)
 	if err != nil || len(addrs) == 0 {
 		// Fallback: try to connect directly to domain name on port 389
-		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
+		return fmt.Sprintf("ldap://%s:389", dnsDomain), err
 	}
 	addrs = uniqueSRVRecords(addrs)
 
@@ -101,7 +110,8 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 	}
 
 	router := GetDomainRouter(dnsDomain)
-	router.UpdateDomainSRV(addrs, ResolveDCIPs)
+	resolve := func(host string) ([]string, error) { return resolver.LookupHost(ctx, host) }
+	router.UpdateDomainSRV(addrs, resolve)
 	// Mark all discovered DCs as LDAP-capable
 	for _, addr := range addrs {
 		host := strings.TrimSuffix(addr.Target, ".")
@@ -114,9 +124,17 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 			port = addr.Port
 		}
 
-		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, canDialLDAPTCP)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		markRoleAfterTCPCheck(router, host, port, DCRoleLDAP, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
 	}
-	UpdateRouterSite(dnsDomain, router)
+	if site := GetDomainSite(dnsDomain); site != "" {
+		_, siteRecords, siteErr := resolver.LookupSRV(ctx, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain))
+		if siteErr == nil && len(siteRecords) > 0 {
+			router.updateSiteSRV(site, siteRecords, resolve)
+		}
+	}
 
 	selected, ok := router.GetLocalSiteDc()
 	if !ok {
@@ -142,6 +160,14 @@ func DiscoverKDC(dnsDomain string) (string, error) {
 // DiscoverKDCWithResolver performs KDC discovery using the provided DNS resolver.
 // KEPT IN DCROUTER: Domain-context specific KDC discovery for the target domain.
 func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
+	server, err := discoverKDCWithResolverContext(context.Background(), dnsDomain, resolver)
+	if server != "" && err != nil {
+		return server, nil
+	}
+	return server, err
+}
+
+func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, resolver dns.Resolver) (string, error) {
 	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
 	if dnsDomain == "" {
 		return "", fmt.Errorf("domain name required for KDC discovery")
@@ -154,7 +180,7 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 		return fallbackKDC, nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
 
 	// Look up Kerberos KDC via AD DC-scoped SRV records
@@ -164,7 +190,7 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverKDCWithResolver", time.Since(dnsStart), err)
 	if err != nil {
 		// Non-recursive fallback on lookup error
-		return fallbackKDC, nil
+		return fallbackKDC, err
 	}
 	addrs = uniqueSRVRecords(addrs)
 
@@ -185,7 +211,17 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 			port = addr.Port
 		}
 
-		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, canDialKerberosTCP)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
+		router.mu.Lock()
+		entry := router._ensureEntry(host)
+		if entry.preferences == nil {
+			entry.preferences = make(map[DCRole]srvPreference)
+		}
+		entry.preferences[DCRoleKRB] = srvPreference{addr.Priority, addr.Weight}
+		router.mu.Unlock()
 	}
 
 	// Use the first KDC
@@ -203,6 +239,16 @@ func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, e
 
 func canDialKerberosTCP(host string, port uint16) bool {
 	return canDialTCP(host, port, 2*time.Second)
+}
+
+func canDialTCPContext(ctx context.Context, host string, port uint16) bool {
+	dialer := net.Dialer{Timeout: 2 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
 }
 
 func canDialLDAPTCP(host string, port uint16) bool {
@@ -256,35 +302,58 @@ func uniqueSRVRecords(records []*net.SRV) []*net.SRV {
 // a complete picture of domain infrastructure capabilities.
 // Both discoveries run in parallel to optimize performance.
 func DiscoverDomain(dnsDomain string) error {
-	if dnsDomain == "" {
+	return DiscoverDomainContext(context.Background(), dnsDomain)
+}
+
+func DiscoverDomainContext(ctx context.Context, domain string) error {
+	domain = normalizeDomain(domain)
+	if domain == "" {
 		return fmt.Errorf("domain name required for discovery")
 	}
-
-	var wg sync.WaitGroup
-
-	// Discover LDAP DCs in parallel
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		if _, err := DiscoverDC(dnsDomain); err != nil {
-			logging.Warnf("%s LDAP DC discovery failed for %s: %v", domainLogPrefix(dnsDomain), dnsDomain, err)
+	return GetDomainRouter(domain).discover(ctx, func(ctx context.Context) error {
+		queries := []string{"_ldap._tcp.dc._msdcs." + domain, "_kerberos._tcp.dc._msdcs." + domain, "_kerberos._tcp." + domain}
+		if site := GetDomainSite(domain); site != "" {
+			queries = append(queries, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, domain))
 		}
-	}()
-
-	// Discover Kerberos KDCs in parallel
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		if _, err := DiscoverKDC(dnsDomain); err != nil {
-			logging.Warnf("%s Kerberos KDC discovery failed for %s: %v", domainLogPrefix(dnsDomain), dnsDomain, err)
+		hosts := make([]string, 0)
+		for _, dc := range GetDomainRouter(domain).GetAllDCs() {
+			hosts = append(hosts, dc.FQDN)
 		}
-	}()
+		dns.InvalidateDiscoveryRecords(queries, hosts)
+		resolver := dns.GetResolver()
+		var ldapErr, krbErr error
+		var workers sync.WaitGroup
+		workers.Add(2)
+		go func() { defer workers.Done(); _, ldapErr = discoverDCWithResolverContext(ctx, domain, resolver) }()
+		go func() { defer workers.Done(); _, krbErr = discoverKDCWithResolverContext(ctx, domain, resolver) }()
+		workers.Wait()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		PersistStateToPersistStore()
+		return errors.Join(ldapErr, krbErr)
+	})
+}
 
-	// Wait for both discoveries to complete
-	wg.Wait()
-
-	PersistStateToPersistStore()
-
-	// Return success even if one fails - continue if at least one succeeds
-	return nil
+func (r *Router) discover(ctx context.Context, fn func(context.Context) error) error {
+	_, err, _ := r.discoveryFlights.Do(ctx, "discovery", func(ctx context.Context) (any, error) {
+		r.mu.RLock()
+		next, prior := r.discoveryNext, r.discoveryErr
+		r.mu.RUnlock()
+		if time.Now().Before(next) {
+			return nil, prior
+		}
+		err := fn(ctx)
+		if ctx.Err() == nil {
+			delay := 30 * time.Second
+			if err != nil {
+				delay = time.Second
+			}
+			r.mu.Lock()
+			r.discoveryNext, r.discoveryErr = time.Now().Add(delay), err
+			r.mu.Unlock()
+		}
+		return nil, err
+	})
+	return err
 }

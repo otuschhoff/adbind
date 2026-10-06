@@ -2,12 +2,14 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
@@ -27,9 +29,10 @@ type Config struct {
 	DNSDomain       string
 	HomeDirBasePath string
 
-	KerberosKeytab    string
-	KerberosPrincipal string
-	UseTLS            bool
+	KerberosKeytab       string
+	KerberosPrincipal    string
+	UseTLS               bool
+	DisableLDAPReadHedge bool
 
 	DebugLDAP bool
 
@@ -68,31 +71,47 @@ type domainState struct {
 	dnsEnsureMu sync.Mutex
 	krbEnsureMu sync.Mutex
 
-	mu        sync.RWMutex
-	dcClients map[string]*ldapclient.ADClient // fqdn(lower) -> client
-	lastUSN   map[string]uint64               // fqdn(lower) -> highestCommittedUSN
-	watchedDN map[string]struct{}             // dn(lower) -> watched
+	mu                     sync.RWMutex
+	dcClients              map[string]*ldapclient.ADClient // fqdn(lower) -> client
+	ldapConnecting         map[string]chan struct{}
+	ldapGeneration         map[string]uint64
+	ldapEndpoints          map[string]string
+	ldapPendingEndpoints   map[string]string
+	ldapTopologyGeneration uint64
+	newLDAPClient          func(context.Context, ldapclient.Config) (*ldapclient.ADClient, error)
+	lifecycleCtx           context.Context
+	lifecycleCancel        context.CancelFunc
+	lastUSN                map[string]uint64   // fqdn(lower) -> highestCommittedUSN
+	watchedDN              map[string]struct{} // dn(lower) -> watched
 
-	stateMu       sync.RWMutex
-	state         State
-	stateAt       time.Time
-	stateStopped  bool
-	stateDCRouter bool
-	stateDNS      bool
-	stateDiscover bool
-	stateKRB      bool
-	stateLDAP     bool
-	nextHookID    uint64
-	stateHooks    map[State]map[uint64]func(StateSnapshot)
-	targetHooks   map[Target]map[uint64]func(TargetSnapshot)
-	targetWaiters map[Target][]chan struct{}
+	stateMu           sync.RWMutex
+	state             State
+	stateAt           time.Time
+	stateStopped      bool
+	stateGeneration   uint64
+	runtimeHealth     map[dcrouter.DCRole]dcrouter.HealthSnapshot
+	startupMilestones map[State]time.Time
+	hookSlots         chan struct{}
+	hookDropped       uint64
+	stateDCRouter     bool
+	stateDNS          bool
+	stateDiscover     bool
+	stateKRB          bool
+	stateLDAP         bool
+	nextHookID        uint64
+	stateHooks        map[State]map[uint64]func(StateSnapshot)
+	targetHooks       map[Target]map[uint64]func(TargetSnapshot)
+	targetWaiters     map[Target][]chan struct{}
 
 	stopOnce sync.Once
 	stopCh   chan struct{}
 	wg       sync.WaitGroup
 
-	unsubLDAP func()
-	unsubKRB  func()
+	unsubLDAP     func()
+	unsubKRB      func()
+	unsubHealth   func()
+	unsubTopology func()
+	poolWake      chan struct{}
 
 	dnsResolverSvc *dns.ResolverService
 	krbProxySvc    *krb5.ProxyService
@@ -173,6 +192,7 @@ func New(cfg Config) (*Domain, error) {
 		idx:                newIndex(dnsDomain, persist.Global()),
 	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
+	d.lifecycleCtx, d.lifecycleCancel = context.WithCancel(context.Background())
 	return d, nil
 }
 
@@ -194,6 +214,11 @@ func (d *Domain) queryContext() context.Context {
 func (d *Domain) Router() *dcrouter.Router { return d.router }
 
 func (d *Domain) Start(ctx context.Context, cfg Config) error {
+	select {
+	case <-d.stopCh:
+		return ErrStopped
+	default:
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -230,6 +255,7 @@ func (d *Domain) startManagedScanners(cfg Config) {
 func (d *Domain) startDCRouter(cfg Config) error {
 	_ = cfg
 	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
+	d.bindRuntimeHealth()
 	d.setState(StateDCRouterReady)
 	return nil
 }
@@ -324,6 +350,14 @@ func (d *Domain) EnsureKRB(ctx context.Context) error {
 }
 
 func (d *Domain) startDNSInfrastructure(cfg Config) error {
+	select {
+	case <-d.stopCh:
+		return ErrStopped
+	default:
+	}
+	if d.dnsResolverSvc != nil {
+		return nil
+	}
 	dns.InitializeGlobalResolver(dns.ResolverOptions{
 		NegativeTTL:          cfg.NegativeDNSCacheTTL,
 		FallbackWait:         cfg.DNSFallbackWait,
@@ -345,22 +379,26 @@ func (d *Domain) startDNSInfrastructure(cfg Config) error {
 		logging.Warnf("[DOMAIN] DNS resolver resolv.conf sync skipped: %v", err)
 	}
 	d.setState(StateDNSReady)
+	d.stateMu.RLock()
+	generation := d.stateGeneration
+	d.stateMu.RUnlock()
+	d.applyRuntimeHealth(generation, d.router.ServiceHealth(dcrouter.DCRoleDNS))
 	return nil
 }
 
 func (d *Domain) startKRBInfrastructure(cfg Config) error {
+	select {
+	case <-d.stopCh:
+		return ErrStopped
+	default:
+	}
 	_ = cfg
 	if d.router != nil && d.unsubKRB == nil {
 		d.unsubKRB = d.router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
 			_ = host
 			_ = dc
-			d.setState(StateKRBOnline)
 			d.enableSSHKerberosOnce("KRB-role callback")
 		})
-	}
-
-	if d.hasKRBRoleDCs() {
-		d.setState(StateKRBOnline)
 	}
 
 	if d.krbProxySvc != nil {
@@ -389,6 +427,38 @@ func (d *Domain) hasKRBRoleDCs() bool {
 }
 
 func (d *Domain) startLDAPPool(cfg Config) error {
+	d.poolWake = make(chan struct{}, 1)
+	d.stateMu.RLock()
+	generation := d.stateGeneration
+	d.stateMu.RUnlock()
+	d.unsubTopology = d.router.OnTopology(func(snapshot dcrouter.TopologySnapshot) {
+		d.reconcileLDAPSnapshot(snapshot)
+		for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
+			d.applyRuntimeHealth(generation, d.router.ServiceHealth(role))
+		}
+		select {
+		case d.poolWake <- struct{}{}:
+		default:
+		}
+	})
+	d.wg.Add(1)
+	go func() {
+		defer d.wg.Done()
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-d.stopCh:
+				return
+			case <-d.poolWake:
+				d.recoverLDAPContext(d.lifecycleCtx)
+			case <-ticker.C:
+				if d.ldapRecoveryNeeded() {
+					d.recoverLDAPContext(d.lifecycleCtx)
+				}
+			}
+		}
+	}()
 	// Connect to already-known LDAP DCs.
 	dcs, _ := d.GetLdapDCs()
 	for _, dc := range dcs {
@@ -443,12 +513,23 @@ func (d *Domain) startCacheRefresh(interval time.Duration) error {
 func (d *Domain) Close() error {
 	d.stopOnce.Do(func() {
 		d.setState(StateStopped)
+		d.mu.Lock()
 		close(d.stopCh)
+		if d.lifecycleCancel != nil {
+			d.lifecycleCancel()
+		}
+		d.mu.Unlock()
 		if d.unsubLDAP != nil {
 			d.unsubLDAP()
 		}
 		if d.unsubKRB != nil {
 			d.unsubKRB()
+		}
+		if d.unsubHealth != nil {
+			d.unsubHealth()
+		}
+		if d.unsubTopology != nil {
+			d.unsubTopology()
 		}
 	})
 	d.wg.Wait()
@@ -479,6 +560,11 @@ func (d *Domain) Close() error {
 }
 
 func (d *Domain) enableSSHKerberosOnce(trigger string) {
+	select {
+	case <-d.stopCh:
+		return
+	default:
+	}
 	if d.dnsDomain == "" {
 		return
 	}
@@ -499,20 +585,71 @@ func (d *Domain) connectLDAPDC(cfg Config, dc AdDC) {
 }
 
 func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) {
+	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
+	defer cancel()
+	if d.lifecycleCtx != nil {
+		stop := context.AfterFunc(d.lifecycleCtx, cancel)
+		defer stop()
+	}
 	fqdn := strings.ToLower(strings.TrimSpace(dc.FQDN))
 	if fqdn == "" {
 		return
 	}
 
-	d.mu.RLock()
-	_, ok := d.dcClients[fqdn]
-	d.mu.RUnlock()
-	if ok {
+	d.mu.Lock()
+	select {
+	case <-d.stopCh:
+		d.mu.Unlock()
+		return
+	default:
+	}
+	if d.dcClients[fqdn] != nil {
+		d.mu.Unlock()
+		return
+	}
+	if pending := d.ldapConnecting[fqdn]; pending != nil {
+		d.mu.Unlock()
+		select {
+		case <-pending:
+		case <-ctx.Done():
+		}
+		return
+	}
+	if d.ldapConnecting == nil {
+		d.ldapConnecting = make(map[string]chan struct{})
+	}
+	if d.ldapGeneration == nil {
+		d.ldapGeneration = make(map[string]uint64)
+	}
+	if d.ldapPendingEndpoints == nil {
+		d.ldapPendingEndpoints = make(map[string]string)
+	}
+	pending := make(chan struct{})
+	d.ldapConnecting[fqdn] = pending
+	d.wg.Add(1)
+	d.ldapPendingEndpoints[fqdn] = endpointSignature(dc)
+	generation := d.ldapGeneration[fqdn]
+	d.mu.Unlock()
+	defer d.wg.Done()
+	defer func() {
+		d.mu.Lock()
+		delete(d.ldapConnecting, fqdn)
+		delete(d.ldapPendingEndpoints, fqdn)
+		close(pending)
+		d.mu.Unlock()
+	}()
+	attempt, admitted := d.router.BeginAttempt(fqdn, dcrouter.DCRoleLDAP)
+	if !admitted {
 		return
 	}
 
 	server := fmt.Sprintf("ldap://%s:389", fqdn)
-	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
+	factory := d.newLDAPClient
+	if factory == nil {
+		factory = ldapclient.NewADClientContext
+	}
+	client, err := factory(ctx, ldapclient.Config{
+		Dialer:            directoryDialer{dc: dc},
 		Server:            server,
 		BaseDN:            d.baseDN,
 		HomeDirBasePath:   cfg.HomeDirBasePath,
@@ -524,21 +661,47 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		KerberosPrincipal: cfg.KerberosPrincipal,
 		DebugLDAP:         cfg.DebugLDAP,
 	})
+	if client == nil && err == nil {
+		err = errors.New("LDAP factory returned no client")
+	}
+	feedback := err
+	d.mu.RLock()
+	current := generation == d.ldapGeneration[fqdn]
+	d.mu.RUnlock()
+	if ctx.Err() != nil || !current {
+		feedback = context.Canceled
+	}
 	if err != nil {
+		d.router.FinishAttempt(attempt, feedback)
 		logging.Debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
 		return
 	}
 
 	d.mu.Lock()
-	if existing := d.dcClients[fqdn]; existing != nil {
+	stopped := false
+	select {
+	case <-d.stopCh:
+		stopped = true
+	default:
+	}
+	if existing := d.dcClients[fqdn]; existing != nil || stopped || generation != d.ldapGeneration[fqdn] {
 		client.Close()
 		d.mu.Unlock()
+		d.router.FinishAttempt(attempt, context.Canceled)
 		return
 	}
 	d.dcClients[fqdn] = client
+	if d.ldapEndpoints == nil {
+		d.ldapEndpoints = make(map[string]string)
+	}
+	d.ldapEndpoints[fqdn] = endpointSignature(dc)
 	d.mu.Unlock()
+	d.router.FinishAttempt(attempt, nil)
 
 	logging.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
+	if client.LDAPConn() == nil {
+		return
+	}
 	d.triggerJoinedDomainWarmup(client, fqdn)
 	d.triggerDomainDNSOptimization(client, fqdn)
 	d.setState(StateLDAPOnline)
@@ -598,7 +761,7 @@ func (d *Domain) orderedLDAPClients() []ldapClientCandidate {
 	ordered := make([]ldapClientCandidate, 0, len(d.dcClients))
 	seen := make(map[string]struct{}, len(d.dcClients))
 
-	if dc, ok := d.router.GetLocalSiteDcWithRole(dcrouter.DCRoleLDAP); ok {
+	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
 		fqdn := strings.ToLower(strings.TrimSpace(dc.FQDN))
 		if fqdn != "" {
 			if c := d.dcClients[fqdn]; c != nil {
@@ -622,82 +785,30 @@ func (d *Domain) orderedLDAPClients() []ldapClientCandidate {
 	for _, fqdn := range keys {
 		ordered = append(ordered, ldapClientCandidate{fqdn: fqdn, client: d.dcClients[fqdn]})
 	}
+	sort.SliceStable(ordered, func(first, second int) bool {
+		return healthRank(d.router.Health(ordered[first].fqdn, dcrouter.DCRoleLDAP).Status) < healthRank(d.router.Health(ordered[second].fqdn, dcrouter.DCRoleLDAP).Status)
+	})
 
 	return ordered
 }
 
+func healthRank(status dcrouter.HealthStatus) int {
+	switch status {
+	case dcrouter.HealthHealthy:
+		return 0
+	case dcrouter.HealthUnknown:
+		return 1
+	default:
+		return 2
+	}
+}
+
 func isRetryableLDAPError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "connection closed") ||
-		strings.Contains(msg, "network error") ||
-		strings.Contains(msg, "closed network connection") ||
-		strings.Contains(msg, "broken pipe") ||
-		strings.Contains(msg, "connection reset by peer") ||
-		strings.Contains(msg, "eof")
-}
-
-func (d *Domain) retireLDAPClient(fqdn string, err error) {
-	fqdn = strings.ToLower(strings.TrimSpace(fqdn))
-	if fqdn == "" {
-		return
-	}
-
-	d.mu.Lock()
-	client := d.dcClients[fqdn]
-	if client != nil {
-		delete(d.dcClients, fqdn)
-		delete(d.lastUSN, fqdn)
-	}
-	d.mu.Unlock()
-
-	if client != nil {
-		client.Close()
-		logging.Warnf("[DOMAIN] Retired LDAP DC domain=%s dc=%s after retryable network error: %v", d.dnsDomain, fqdn, err)
-	}
-
-	if discoveryErr := d.ensureDomainRediscovered(); discoveryErr != nil {
-		logging.Debugf("[DOMAIN] Rediscovery after LDAP client retirement failed for %s: %v", d.dnsDomain, discoveryErr)
-	}
-	if dc, ok := d.router.GetDCWithRole(dcrouter.DCRoleLDAP); ok {
-		d.connectLDAPDC(d.cfg, toAdDC(dc, ""))
-	}
-	if localDC, ok := d.router.GetLocalSiteDcWithRole(dcrouter.DCRoleLDAP); ok {
-		d.connectLDAPDC(d.cfg, toAdDC(localDC, ""))
-	}
-	if cachedDCs, getErr := d.GetLdapDCs(); getErr == nil {
-		for _, cached := range cachedDCs {
-			d.connectLDAPDC(d.cfg, cached)
-		}
-	}
-}
-
-func (d *Domain) ensureDomainRediscovered() (err error) {
-	if !dns.IsResolverInitialized() {
-		return fmt.Errorf("rediscovery unavailable: DNS resolver not initialized")
-	}
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			err = fmt.Errorf("rediscovery unavailable: %v", recovered)
-		}
-	}()
-	return discovery.EnsureDomainDiscovered(d.dnsDomain)
+	return dcrouter.Retryable(err)
 }
 
 func logLDAPQueryFailure(d *Domain, opName string, target string, fqdn string, err error) {
-	logging.Warnf("[DOMAIN] %s failed domain=%s target=%s dc=%s err=%v while querying LDAP DCs in parallel", opName, d.dnsDomain, target, fqdn, err)
-}
-
-func handleLDAPQueryFailure[T any](d *Domain, opName string, target string, res ldapQueryResult[T]) {
-	if res.err == nil {
-		return
-	}
-	if isRetryableLDAPError(res.err) {
-		d.retireLDAPClient(res.fqdn, res.err)
-	}
-	logLDAPQueryFailure(d, opName, target, res.fqdn, res.err)
+	logging.Warnf("[DOMAIN] %s failed domain=%s target=%s dc=%s kind=%s err=%v", opName, d.dnsDomain, target, fqdn, dcrouter.ClassifyError(err), err)
 }
 
 func withLDAPFailover[T any](d *Domain, opName string, target string, fn func(*ldapclient.ADClient) (T, error)) (T, error) {
@@ -713,86 +824,104 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
 	var zero T
+	select {
+	case <-d.stopCh:
+		return zero, 0, ErrStopped
+	default:
+	}
+	if d.lifecycleCtx != nil {
+		stop := context.AfterFunc(d.lifecycleCtx, cancel)
+		defer stop()
+	}
 	if err := ctx.Err(); err != nil {
 		return zero, 0, err
 	}
 	clients := d.orderedLDAPClients()
 	if len(clients) == 0 {
+		d.recoverLDAPContext(ctx)
+		clients = d.orderedLDAPClients()
+	}
+	if len(clients) == 0 {
 		return zero, 0, fmt.Errorf("%s failed: no LDAP DC connection available for domain %s", opName, d.dnsDomain)
 	}
 
-	results := make(chan ldapQueryResult[T])
-	jobs := make(chan ldapClientCandidate, len(clients))
-	for _, candidate := range clients {
-		jobs <- candidate
-	}
-	close(jobs)
+	results := make(chan ldapQueryResult[T], 2)
 	start := time.Now()
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer cancel()
-	count := len(clients)
-	if count > 4 {
-		count = 4
-	}
-	for worker := 0; worker < count; worker++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for candidate := range jobs {
-				if ctx.Err() != nil {
-					return
+	next, active, launched := 0, 0, 0
+	launch := func() bool {
+		for next < len(clients) && launched < 2 {
+			candidate := clients[next]
+			next++
+			attempt, ok := d.router.BeginAttempt(candidate.fqdn, dcrouter.DCRoleLDAP)
+			if !ok {
+				continue
+			}
+			active++
+			launched++
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+				defer cancelAttempt()
+				result, err := fn(attemptCtx, candidate.client)
+				d.mu.RLock()
+				current := d.dcClients[candidate.fqdn] == candidate.client
+				d.mu.RUnlock()
+				feedback := err
+				if ctx.Err() != nil || !current {
+					feedback = context.Canceled
 				}
-				result, err := fn(ctx, candidate.client)
+				d.router.FinishAttempt(attempt, feedback)
 				select {
 				case results <- ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result, err: err}:
 				case <-ctx.Done():
 					return
 				}
-			}
-		}()
+			}()
+			return true
+		}
+		return false
 	}
 
-	failures := make([]string, 0, len(clients))
-	for idx := 0; idx < len(clients); idx++ {
+	launch()
+	hedge := time.NewTimer(100 * time.Millisecond)
+	if d.cfg.DisableLDAPReadHedge {
+		hedge.Stop()
+	}
+	defer hedge.Stop()
+	failures := make([]error, 0, 2)
+	for active > 0 {
 		var res ldapQueryResult[T]
 		select {
 		case <-ctx.Done():
 			return zero, time.Since(start), ctx.Err()
+		case <-hedge.C:
+			launch()
+			continue
 		case res = <-results:
 		}
+		active--
 		if res.err == nil {
-			ldapDur := time.Since(start)
-			if len(failures) == 0 {
-				if len(clients) > 1 {
-					logging.Infof("[DOMAIN] %s succeeded via LDAP DC domain=%s target=%s dc=%s after querying %d LDAP DCs in parallel", opName, d.dnsDomain, target, res.fqdn, len(clients))
-				}
-			} else {
-				logging.Infof("[DOMAIN] %s succeeded via LDAP DC domain=%s target=%s dc=%s after failures from: %s", opName, d.dnsDomain, target, res.fqdn, strings.Join(failures, "; "))
-			}
-			return res.result, ldapDur, nil
+			return res.result, time.Since(start), nil
 		}
 
 		logLDAPQueryFailure(d, opName, target, res.fqdn, res.err)
-		if ctx.Err() == nil && isRetryableLDAPError(res.err) {
-			d.mu.Lock()
-			failed := d.dcClients[res.fqdn]
-			if failed == res.client {
-				delete(d.dcClients, res.fqdn)
-				delete(d.lastUSN, res.fqdn)
-			} else {
-				failed = nil
-			}
-			d.mu.Unlock()
-			if failed != nil {
-				failed.Close()
-			}
-			d.connectLDAPDCContext(ctx, d.cfg, AdDC{FQDN: res.fqdn})
+		if ctx.Err() == nil && dcrouter.ClassifyError(res.err) == dcrouter.FailureTransport {
+			d.retireLDAPCandidate(ldapClientCandidate{fqdn: res.fqdn, client: res.client})
 		}
-		failures = append(failures, fmt.Sprintf("%s: %v", res.fqdn, res.err))
+		failures = append(failures, fmt.Errorf("%s: %w", res.fqdn, res.err))
+		if isRetryableLDAPError(res.err) {
+			launch()
+		}
 	}
 
-	return zero, time.Since(start), fmt.Errorf("%s failed across %d LDAP DCs for %s: %s", opName, len(clients), target, strings.Join(failures, "; "))
+	if len(failures) == 0 {
+		failures = append(failures, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("all LDAP candidates are in backoff")))
+	}
+	return zero, time.Since(start), fmt.Errorf("%s failed across %d LDAP DCs for %s: %w", opName, launched, target, errors.Join(failures...))
 }
 
 func (d *Domain) watchDN(dn string) {

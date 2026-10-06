@@ -2,8 +2,13 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 )
+
+var ErrStopped = errors.New("domain stopped")
 
 type State int
 
@@ -28,16 +33,18 @@ const (
 )
 
 type StateSnapshot struct {
-	Domain string
-	State  State
-	At     time.Time
+	Domain     string
+	State      State
+	At         time.Time
+	Generation uint64
 }
 
 type TargetSnapshot struct {
-	Domain string
-	Target Target
-	State  State
-	At     time.Time
+	Domain     string
+	Target     Target
+	State      State
+	At         time.Time
+	Generation uint64
 }
 
 func (s State) String() string {
@@ -87,7 +94,7 @@ func (d *Domain) State() State {
 func (d *Domain) StateSnapshot() StateSnapshot {
 	d.stateMu.RLock()
 	defer d.stateMu.RUnlock()
-	return StateSnapshot{Domain: d.dnsDomain, State: d.state, At: d.stateAt}
+	return StateSnapshot{Domain: d.dnsDomain, State: d.state, At: d.stateAt, Generation: d.stateGeneration}
 }
 
 func (d *Domain) OnState(state State, fn func(StateSnapshot)) (unsubscribe func()) {
@@ -121,16 +128,17 @@ func (d *Domain) OnTarget(target Target, fn func(TargetSnapshot)) (unsubscribe f
 	}
 
 	d.stateMu.Lock()
-	defer d.stateMu.Unlock()
 	if d.targetHooks[target] == nil {
 		d.targetHooks[target] = make(map[uint64]func(TargetSnapshot))
 	}
 	id := d.nextHookID
 	d.nextHookID++
 	d.targetHooks[target][id] = fn
-	if d.targetSatisfiedLocked(target) {
-		snap := TargetSnapshot{Domain: d.dnsDomain, Target: target, State: d.state, At: d.stateAt}
-		go fn(snap)
+	satisfied := d.targetSatisfiedLocked(target)
+	snap := TargetSnapshot{Domain: d.dnsDomain, Target: target, State: d.state, At: d.stateAt, Generation: d.stateGeneration}
+	d.stateMu.Unlock()
+	if satisfied {
+		d.dispatchHook(snap.Generation, false, func() { fn(snap) })
 	}
 	return func() {
 		d.stateMu.Lock()
@@ -149,24 +157,48 @@ func (d *Domain) WaitFor(ctx context.Context, target Target) error {
 		ctx = context.Background()
 	}
 
-	d.stateMu.Lock()
-	if d.targetSatisfiedLocked(target) {
+	for {
+		d.stateMu.Lock()
+		if d.stateStopped {
+			d.stateMu.Unlock()
+			return ErrStopped
+		}
+		if d.targetSatisfiedLocked(target) {
+			d.stateMu.Unlock()
+			return nil
+		}
+		ch := make(chan struct{})
+		d.targetWaiters[target] = append(d.targetWaiters[target], ch)
 		d.stateMu.Unlock()
-		return nil
-	}
-	ch := make(chan struct{})
-	d.targetWaiters[target] = append(d.targetWaiters[target], ch)
-	d.stateMu.Unlock()
 
-	select {
-	case <-ch:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+		select {
+		case <-ch:
+			continue
+		case <-ctx.Done():
+			d.stateMu.Lock()
+			waiters := d.targetWaiters[target]
+			for index, waiter := range waiters {
+				if waiter == ch {
+					waiters = append(waiters[:index], waiters[index+1:]...)
+					break
+				}
+			}
+			if len(waiters) == 0 {
+				delete(d.targetWaiters, target)
+			} else {
+				d.targetWaiters[target] = waiters
+			}
+			d.stateMu.Unlock()
+			return ctx.Err()
+		}
 	}
 }
 
 func (d *Domain) setState(state State) {
+	d.updateState(state, nil)
+}
+
+func (d *Domain) updateState(state State, apply func() bool) {
 	now := time.Now().UTC()
 
 	d.stateMu.Lock()
@@ -176,6 +208,10 @@ func (d *Domain) setState(state State) {
 		TargetKRBOnline:  d.targetSatisfiedLocked(TargetKRBOnline),
 		TargetLDAPOnline: d.targetSatisfiedLocked(TargetLDAPOnline),
 		TargetOnline:     d.targetSatisfiedLocked(TargetOnline),
+	}
+	if apply != nil && !apply() {
+		d.stateMu.Unlock()
+		return
 	}
 
 	d.applyStateSignalLocked(state)
@@ -187,7 +223,7 @@ func (d *Domain) setState(state State) {
 
 	d.state = nextState
 	d.stateAt = now
-	snap := StateSnapshot{Domain: d.dnsDomain, State: nextState, At: now}
+	snap := StateSnapshot{Domain: d.dnsDomain, State: nextState, At: now, Generation: d.stateGeneration}
 
 	stateHooks := make([]func(StateSnapshot), 0)
 	if hooks := d.stateHooks[nextState]; hooks != nil {
@@ -213,20 +249,28 @@ func (d *Domain) setState(state State) {
 		if hooks := d.targetHooks[target]; hooks != nil {
 			for _, hook := range hooks {
 				targetFns = append(targetFns, hook)
-				targetCalls = append(targetCalls, TargetSnapshot{Domain: d.dnsDomain, Target: target, State: nextState, At: now})
+				targetCalls = append(targetCalls, TargetSnapshot{Domain: d.dnsDomain, Target: target, State: nextState, At: now, Generation: d.stateGeneration})
 			}
 		}
 		waiters = append(waiters, d.targetWaiters[target]...)
 		delete(d.targetWaiters, target)
 	}
+	if d.stateStopped {
+		for target, pending := range d.targetWaiters {
+			waiters = append(waiters, pending...)
+			delete(d.targetWaiters, target)
+		}
+	}
 	d.stateMu.Unlock()
 
 	for _, hook := range stateHooks {
-		go hook(snap)
+		callback := hook
+		d.dispatchHook(snap.Generation, nextState == StateStopped, func() { callback(snap) })
 	}
 	for i, hook := range targetFns {
 		snap := targetCalls[i]
-		go hook(snap)
+		callback := hook
+		d.dispatchHook(snap.Generation, false, func() { callback(snap) })
 	}
 	for _, ch := range waiters {
 		close(ch)
@@ -234,8 +278,19 @@ func (d *Domain) setState(state State) {
 }
 
 func (d *Domain) applyStateSignalLocked(state State) {
+	if !d.stateStopped && state != StateCreated && state != StateStopped {
+		if d.startupMilestones == nil {
+			d.startupMilestones = make(map[State]time.Time)
+		}
+		if _, recorded := d.startupMilestones[state]; !recorded {
+			d.startupMilestones[state] = time.Now().UTC()
+		}
+	}
 	switch state {
 	case StateStopped:
+		if !d.stateStopped {
+			d.stateGeneration++
+		}
 		d.stateStopped = true
 	case StateDCRouterReady:
 		d.stateDCRouter = true
@@ -291,4 +346,102 @@ func (d *Domain) targetSatisfiedLocked(target Target) bool {
 	default:
 		return false
 	}
+}
+
+func (d *Domain) dispatchHook(generation uint64, stopped bool, callback func()) {
+	d.stateMu.Lock()
+	if d.hookSlots == nil {
+		d.hookSlots = make(chan struct{}, 4)
+	}
+	slots := d.hookSlots
+	select {
+	case slots <- struct{}{}:
+	default:
+		d.hookDropped++
+		d.stateMu.Unlock()
+		return
+	}
+	d.stateMu.Unlock()
+	go func() {
+		defer func() { <-slots }()
+		d.stateMu.RLock()
+		valid := generation == d.stateGeneration && (!d.stateStopped || stopped)
+		d.stateMu.RUnlock()
+		if valid {
+			callback()
+		}
+	}()
+}
+
+func (d *Domain) RuntimeHealth(role dcrouter.DCRole) dcrouter.HealthSnapshot {
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	if d.stateStopped {
+		return dcrouter.HealthSnapshot{Role: role, Status: dcrouter.HealthStopped, Generation: d.stateGeneration, At: d.stateAt}
+	}
+	if snapshot, ok := d.runtimeHealth[role]; ok {
+		return snapshot
+	}
+	return dcrouter.HealthSnapshot{Role: role, Status: dcrouter.HealthUnknown, Generation: d.stateGeneration}
+}
+
+func (d *Domain) StartupMilestones() map[State]time.Time {
+	d.stateMu.RLock()
+	defer d.stateMu.RUnlock()
+	copy := make(map[State]time.Time, len(d.startupMilestones))
+	for milestone, at := range d.startupMilestones {
+		copy[milestone] = at
+	}
+	return copy
+}
+
+func (d *Domain) bindRuntimeHealth() {
+	d.stateMu.RLock()
+	generation := d.stateGeneration
+	d.stateMu.RUnlock()
+	d.unsubHealth = d.router.OnHealth(func(event dcrouter.HealthSnapshot) {
+		d.applyRuntimeHealth(generation, d.router.ServiceHealth(event.Role))
+	})
+}
+
+func (d *Domain) applyRuntimeHealth(generation uint64, snapshot dcrouter.HealthSnapshot) {
+	if snapshot.Role == dcrouter.DCRoleLDAP && (snapshot.Status == dcrouter.HealthHealthy || snapshot.Status == dcrouter.HealthDegraded) {
+		d.mu.RLock()
+		connected := false
+		for _, client := range d.dcClients {
+			if client != nil {
+				connected = true
+				break
+			}
+		}
+		d.mu.RUnlock()
+		if !connected {
+			snapshot.Status = dcrouter.HealthUnavailable
+			if snapshot.Reason == dcrouter.FailureNone {
+				snapshot.Reason = dcrouter.FailureUnavailable
+			}
+		}
+	}
+	d.updateState(StateCreated, func() bool {
+		if d.stateStopped || generation != d.stateGeneration {
+			return false
+		}
+		if d.runtimeHealth == nil {
+			d.runtimeHealth = make(map[dcrouter.DCRole]dcrouter.HealthSnapshot)
+		}
+		if previous, ok := d.runtimeHealth[snapshot.Role]; ok && previous.Revision > snapshot.Revision {
+			return false
+		}
+		d.runtimeHealth[snapshot.Role] = snapshot
+		online := snapshot.Status == dcrouter.HealthHealthy || snapshot.Status == dcrouter.HealthDegraded
+		switch snapshot.Role {
+		case dcrouter.DCRoleDNS:
+			d.stateDNS = online
+		case dcrouter.DCRoleKRB:
+			d.stateKRB = online
+		case dcrouter.DCRoleLDAP:
+			d.stateLDAP = online
+		}
+		return true
+	})
 }

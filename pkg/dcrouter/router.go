@@ -3,9 +3,11 @@ package dcrouter
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/netip"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 // DCRole represents different roles/capabilities a domain controller can fulfill
@@ -79,20 +82,44 @@ type DC struct {
 	Roles DCRole
 }
 
-type dcEntry struct {
-	dc        DC
-	localSite bool
+type TopologySnapshot struct {
+	Generation uint64
+	DCs        []DC
 }
+
+type dcEntry struct {
+	dc          DC
+	localSite   bool
+	seenAt      time.Time
+	preferences map[DCRole]srvPreference
+}
+
+type srvPreference struct{ priority, weight uint16 }
 
 // Router maintains domain controller state and preference ordering.
 type Router struct {
-	mu            sync.RWMutex
-	entries       map[string]*dcEntry
-	order         []string
-	domain        string
-	localSiteName string
-	debug         bool
-	nextWatcherID uint64
+	mu                  sync.RWMutex
+	entries             map[string]*dcEntry
+	order               []string
+	domain              string
+	localSiteName       string
+	debug               bool
+	nextWatcherID       uint64
+	health              map[healthKey]*endpointHealth
+	healthGeneration    uint64
+	healthRevision      uint64
+	healthStopped       bool
+	healthClock         func() time.Time
+	healthJitter        func() float64
+	healthHooks         map[uint64]func(HealthSnapshot)
+	discoveryFlights    netutil.Flights
+	discoveryNext       time.Time
+	discoveryErr        error
+	topologyHooks       map[uint64]func(TopologySnapshot)
+	topologyGeneration  uint64
+	domainAuthoritative bool
+	srvDraw             func(int) int
+	domainHosts         map[string]bool
 
 	// Lifecycle event callbacks
 	onDcAdd            OnDcAdd
@@ -277,6 +304,7 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	// Fire callbacks for roles that were newly added
 	if roleChanged {
 		PersistStateToPersistStore()
+		r.publishTopology()
 		// Check which new roles were added
 		if (role&DCRoleLDAP) != 0 && (oldRoles&DCRoleLDAP) == 0 {
 			if primaryOnDcRoleAddLDAP != nil {
@@ -356,7 +384,48 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	r.mu.Lock()
 	oldOrder := r.order
 	r.order = unique
+	removed := make([]DC, 0)
+	members := make(map[string]bool, len(unique))
+	for _, host := range unique {
+		members[host] = true
+		r.entries[host].seenAt = r.nowLocked()
+	}
+	priorHosts := r.domainHosts
+	if !r.domainAuthoritative {
+		priorHosts = make(map[string]bool, len(r.entries))
+		for host := range r.entries {
+			priorHosts[host] = true
+		}
+	}
+	for host := range priorHosts {
+		if !members[host] {
+			if entry := r.entries[host]; entry != nil {
+				removed = append(removed, entry.dc)
+			}
+			delete(r.entries, host)
+			r.invalidateHealthLocked(host)
+		}
+	}
+	r.domainHosts = members
+	r.domainAuthoritative = true
+	for _, record := range ordered {
+		host := strings.ToLower(strings.TrimSuffix(record.Target, "."))
+		if entry := r.entries[host]; entry != nil {
+			if entry.preferences == nil {
+				entry.preferences = make(map[DCRole]srvPreference)
+			}
+			entry.preferences[DCRoleLDAP] = srvPreference{record.Priority, record.Weight}
+		}
+	}
+	onRemove := r.onDcRemove
 	r.mu.Unlock()
+	if onRemove != nil {
+		for _, dc := range removed {
+			snapshot := dc
+			onRemove(snapshot.FQDN, &snapshot)
+		}
+	}
+	r.publishTopology()
 	PersistStateToPersistStore()
 
 	if r.debug {
@@ -369,6 +438,10 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 
 // UpdateSiteSRV updates the router with SRV results for the local site.
 func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
+	r.updateSiteSRV(site, addrs, ResolveDCIPs)
+}
+
+func (r *Router) updateSiteSRV(site string, addrs []*net.SRV, resolve func(string) ([]string, error)) {
 	ordered := orderSRV(addrs)
 	hosts := make([]string, 0, len(ordered))
 	for _, addr := range ordered {
@@ -379,7 +452,7 @@ func (r *Router) UpdateSiteSRV(site string, addrs []*net.SRV) {
 		hosts = append(hosts, host)
 	}
 
-	resolvedByHost := resolveHostsParallel(hosts, ResolveDCIPs)
+	resolvedByHost := resolveHostsParallel(hosts, resolve)
 	for _, host := range hosts {
 		ips := resolvedByHost[strings.ToLower(host)]
 		r.upsertLocalSite(host, ips)
@@ -494,9 +567,6 @@ func (r *Router) GetDC() (DC, bool) {
 // If role is 0, no filtering is applied. Otherwise, the DC must have the specified role.
 // Prefers a local-site DC if it has the role, otherwise returns any available DC with the role.
 func (r *Router) GetDCWithRole(role DCRole) (DC, bool) {
-	if dc, ok := r.GetLocalSiteDcWithRole(role); ok {
-		return dc, true
-	}
 	dcs := r.GetAllDCsWithRole(role)
 	if len(dcs) > 0 {
 		dc := dcs[0]
@@ -524,7 +594,7 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 	if role == 0 {
 		return r.collect(func(entry *dcEntry) bool { return true })
 	}
-	return r.collect(func(entry *dcEntry) bool {
+	result := r.collect(func(entry *dcEntry) bool {
 		if !entry.dc.HasRole(role) {
 			if r.debug {
 				logging.Debugf("%s GetAllDCsWithRole: filtering out DC %s (lacks role %s, has %s)", r.logPrefix(), entry.dc.FQDN, formatRoleSet(role), formatRoleSet(entry.dc.Roles))
@@ -533,6 +603,32 @@ func (r *Router) GetAllDCsWithRole(role DCRole) []DC {
 		}
 		return true
 	})
+	sort.SliceStable(result, func(first, second int) bool {
+		firstHost, secondHost := strings.ToLower(result[first].FQDN), strings.ToLower(result[second].FQDN)
+		firstState, secondState := r.health[healthKey{firstHost, role}], r.health[healthKey{secondHost, role}]
+		rank := func(state *endpointHealth) int {
+			if state == nil || state.Status == HealthUnknown {
+				return 1
+			}
+			if state.Status == HealthHealthy {
+				return 0
+			}
+			return 2
+		}
+		if rank(firstState) != rank(secondState) {
+			return rank(firstState) < rank(secondState)
+		}
+		firstEntry, secondEntry := r.entries[firstHost], r.entries[secondHost]
+		if firstEntry.localSite != secondEntry.localSite {
+			return firstEntry.localSite
+		}
+		firstPref, secondPref := firstEntry.preferences[role], secondEntry.preferences[role]
+		if firstPref.priority != secondPref.priority {
+			return firstPref.priority < secondPref.priority
+		}
+		return firstPref.weight > secondPref.weight
+	})
+	return r.weightedOrderLocked(result, role)
 }
 
 // testDNSCapability checks if a DC can act as a DNS server by:
@@ -646,8 +742,14 @@ func (r *Router) _addDC(host string, ips []string, localSite bool, eventType str
 	isNewDC := len(entry.dc.IPs) == 0 && !entry.localSite
 
 	if len(ips) > 0 {
-		entry.dc.IPs = parseIPs(ips)
+		addresses := parseIPs(ips)
+		sort.Slice(addresses, func(first, second int) bool { return addresses[first].Less(addresses[second]) })
+		if !slices.Equal(entry.dc.IPs, addresses) {
+			r.invalidateHealthLocked(strings.ToLower(host))
+		}
+		entry.dc.IPs = addresses
 	}
+	entry.seenAt = r.nowLocked()
 
 	if localSite {
 		entry.localSite = true
@@ -728,13 +830,20 @@ func (r *Router) collect(include func(*dcEntry) bool) []DC {
 		if !ok || !include(entry) {
 			continue
 		}
-		result = append(result, entry.dc)
+		copy := entry.dc
+		copy.IPs = append([]netip.Addr(nil), copy.IPs...)
+		result = append(result, copy)
 	}
 	return result
 }
 
 func orderSRV(addrs []*net.SRV) []*net.SRV {
-	ordered := append([]*net.SRV(nil), addrs...)
+	ordered := make([]*net.SRV, 0, len(addrs))
+	for _, record := range addrs {
+		if record != nil && strings.TrimSuffix(record.Target, ".") != "" {
+			ordered = append(ordered, record)
+		}
+	}
 	sort.SliceStable(ordered, func(i, j int) bool {
 		if ordered[i].Priority != ordered[j].Priority {
 			return ordered[i].Priority < ordered[j].Priority
@@ -744,5 +853,82 @@ func orderSRV(addrs []*net.SRV) []*net.SRV {
 		}
 		return ordered[i].Target < ordered[j].Target
 	})
+	return ordered
+}
+
+func (r *Router) OnTopology(callback func(TopologySnapshot)) func() {
+	if callback == nil {
+		return func() {}
+	}
+	r.mu.Lock()
+	if r.topologyHooks == nil {
+		r.topologyHooks = make(map[uint64]func(TopologySnapshot))
+	}
+	r.nextWatcherID++
+	id := r.nextWatcherID
+	r.topologyHooks[id] = callback
+	r.mu.Unlock()
+	return func() { r.mu.Lock(); delete(r.topologyHooks, id); r.mu.Unlock() }
+}
+
+func (r *Router) publishTopology() {
+	r.mu.Lock()
+	r.topologyGeneration++
+	snapshot := TopologySnapshot{Generation: r.topologyGeneration, DCs: r.collect(func(*dcEntry) bool { return true })}
+	callbacks := make([]func(TopologySnapshot), 0, len(r.topologyHooks))
+	for _, callback := range r.topologyHooks {
+		callbacks = append(callbacks, callback)
+	}
+	r.mu.Unlock()
+	for _, callback := range callbacks {
+		copy := TopologySnapshot{Generation: snapshot.Generation, DCs: append([]DC(nil), snapshot.DCs...)}
+		for index := range copy.DCs {
+			copy.DCs[index].IPs = append([]netip.Addr(nil), copy.DCs[index].IPs...)
+		}
+		callback(copy)
+	}
+}
+
+func (r *Router) weightedOrderLocked(candidates []DC, role DCRole) []DC {
+	groupKey := func(dc DC) string {
+		host := strings.ToLower(dc.FQDN)
+		entry := r.entries[host]
+		status := HealthUnknown
+		if state := r.health[healthKey{host, role}]; state != nil {
+			status = state.Status
+		}
+		return fmt.Sprintf("%s|%t|%d", status, entry.localSite, entry.preferences[role].priority)
+	}
+	ordered := make([]DC, 0, len(candidates))
+	for start := 0; start < len(candidates); {
+		end := start + 1
+		for end < len(candidates) && groupKey(candidates[end]) == groupKey(candidates[start]) {
+			end++
+		}
+		group := append([]DC(nil), candidates[start:end]...)
+		for len(group) > 0 {
+			total := 0
+			for _, dc := range group {
+				total += int(r.entries[strings.ToLower(dc.FQDN)].preferences[role].weight)
+			}
+			selected := 0
+			if total > 0 {
+				draw := rand.IntN(total)
+				if r.srvDraw != nil {
+					draw = r.srvDraw(total)
+				}
+				for index, dc := range group {
+					draw -= int(r.entries[strings.ToLower(dc.FQDN)].preferences[role].weight)
+					if draw < 0 {
+						selected = index
+						break
+					}
+				}
+			}
+			ordered = append(ordered, group[selected])
+			group = append(group[:selected], group[selected+1:]...)
+		}
+		start = end
+	}
 	return ordered
 }

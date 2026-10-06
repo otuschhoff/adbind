@@ -31,13 +31,14 @@ type Config struct {
 // LDAPConfig holds LDAP server connection settings and credentials.
 // Server and BaseDN are optional and auto-discovered from domain if not provided.
 type LDAPConfig struct {
-	Server       string `yaml:"server"` // Optional: auto-discovered via DNS SRV if not set
-	BindDN       string `yaml:"bind_dn"`
-	BindPassword string `yaml:"bind_password"`
-	BaseDN       string `yaml:"base_dn"`            // Optional: auto-generated from dns_domain if not set
-	HomeDirBase  string `yaml:"home_dir_base_path"` // Optional: fallback base path for derived home directories (default /home)
-	UseTLS       bool   `yaml:"use_tls"`
-	PageSize     int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
+	Server           string `yaml:"server"` // Optional: auto-discovered via DNS SRV if not set
+	BindDN           string `yaml:"bind_dn"`
+	BindPassword     string `yaml:"bind_password"`
+	BaseDN           string `yaml:"base_dn"`            // Optional: auto-generated from dns_domain if not set
+	HomeDirBase      string `yaml:"home_dir_base_path"` // Optional: fallback base path for derived home directories (default /home)
+	UseTLS           bool   `yaml:"use_tls"`
+	DisableReadHedge bool   `yaml:"disable_read_hedge"`
+	PageSize         int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
 }
 
 // KerberosConfig holds Kerberos/GSSAPI authentication settings.

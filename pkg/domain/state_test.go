@@ -2,8 +2,13 @@ package domain
 
 import (
 	"context"
+	"errors"
+	"runtime"
 	"testing"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
 )
 
 func newTestDomain(t *testing.T) *Domain {
@@ -232,5 +237,123 @@ func TestEnsureKRBRespectsCanceledContextWhenOffline(t *testing.T) {
 	}
 	if err != context.Canceled {
 		t.Fatalf("EnsureKRB() error = %v, want %v", err, context.Canceled)
+	}
+}
+
+func awaitLDAPWaiter(t *testing.T, d *Domain) {
+	t.Helper()
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		d.stateMu.RLock()
+		count := len(d.targetWaiters[TargetLDAPOnline])
+		d.stateMu.RUnlock()
+		if count > 0 {
+			return
+		}
+		runtime.Gosched()
+	}
+	t.Fatal("waiter not registered")
+}
+
+func TestRuntimeHealthDegradesRecoversAndRejectsOldGeneration(t *testing.T) {
+	d := newTestDomain(t)
+	d.dcClients["dc.test"] = &ldapclient.ADClient{}
+	generation := d.StateSnapshot().Generation
+	d.applyRuntimeHealth(generation, dcrouter.HealthSnapshot{Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy})
+	if !d.targetSatisfiedLocked(TargetLDAPOnline) {
+		t.Fatal("healthy LDAP not online")
+	}
+	d.applyRuntimeHealth(generation, dcrouter.HealthSnapshot{Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthUnavailable})
+	if d.targetSatisfiedLocked(TargetLDAPOnline) {
+		t.Fatal("failed LDAP remained online")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- d.WaitFor(ctx, TargetLDAPOnline) }()
+	awaitLDAPWaiter(t, d)
+	d.applyRuntimeHealth(generation, dcrouter.HealthSnapshot{Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	d.setState(StateStopped)
+	d.applyRuntimeHealth(generation, dcrouter.HealthSnapshot{Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy})
+	if d.State() != StateStopped || d.RuntimeHealth(dcrouter.DCRoleLDAP).Status != dcrouter.HealthStopped {
+		t.Fatal("old event revived stopped domain")
+	}
+	if !errors.Is(d.WaitFor(context.Background(), TargetLDAPOnline), ErrStopped) {
+		t.Fatal("stopped waiter not rejected")
+	}
+}
+
+func TestCanceledAndStoppedWaitersAreRemoved(t *testing.T) {
+	d := newTestDomain(t)
+	for index := 0; index < 100; index++ {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if !errors.Is(d.WaitFor(ctx, TargetLDAPOnline), context.Canceled) {
+			t.Fatal("cancellation lost")
+		}
+	}
+	if len(d.targetWaiters) != 0 {
+		t.Fatal("canceled waiters retained")
+	}
+	done := make(chan error, 1)
+	go func() { done <- d.WaitFor(context.Background(), TargetLDAPOnline) }()
+	awaitLDAPWaiter(t, d)
+	d.setState(StateStopped)
+	select {
+	case err := <-done:
+		if !errors.Is(err, ErrStopped) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stop did not wake waiter")
+	}
+	if len(d.targetWaiters) != 0 {
+		t.Fatal("stopped waiters retained")
+	}
+}
+
+func TestHookDispatchIsBounded(t *testing.T) {
+	d := newTestDomain(t)
+	entered := make(chan struct{}, 4)
+	release := make(chan struct{})
+	defer close(release)
+	for index := 0; index < 12; index++ {
+		d.OnState(StateLDAPOnline, func(StateSnapshot) { entered <- struct{}{}; <-release })
+	}
+	d.setState(StateLDAPOnline)
+	for index := 0; index < 4; index++ {
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("hook not entered")
+		}
+	}
+	d.stateMu.RLock()
+	dropped := d.hookDropped
+	active := len(d.hookSlots)
+	d.stateMu.RUnlock()
+	if dropped != 8 || active != 4 {
+		t.Fatalf("dropped=%d active=%d", dropped, active)
+	}
+}
+
+func TestRuntimeRevisionAndStartupMilestonesAreIndependent(t *testing.T) {
+	d := newTestDomain(t)
+	d.setState(StateDNSReady)
+	d.applyRuntimeHealth(0, dcrouter.HealthSnapshot{Role: dcrouter.DCRoleDNS, Status: dcrouter.HealthUnavailable, Revision: 2})
+	d.applyRuntimeHealth(0, dcrouter.HealthSnapshot{Role: dcrouter.DCRoleDNS, Status: dcrouter.HealthHealthy, Revision: 1})
+	if d.DNSOnline() || d.RuntimeHealth(dcrouter.DCRoleDNS).Status != dcrouter.HealthUnavailable {
+		t.Fatal("old health revision revived DNS")
+	}
+	if d.StartupMilestones()[StateDNSReady].IsZero() {
+		t.Fatal("startup milestone lost")
+	}
+	copy := d.StartupMilestones()
+	delete(copy, StateDNSReady)
+	if d.StartupMilestones()[StateDNSReady].IsZero() {
+		t.Fatal("caller mutated milestone state")
 	}
 }

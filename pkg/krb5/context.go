@@ -12,8 +12,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
@@ -87,12 +85,7 @@ func (transport contextKDCTransport) RoundTrip(request *http.Request) (*http.Res
 	if err != nil {
 		return nil, err
 	}
-	response, _, _, err := raceForwardContext(transport.ctx, payload, candidates, realm, requestType, "udp")
-	var protocolError messages.KRBError
-	tooBig := err == nil && protocolError.Unmarshal(response) == nil && protocolError.ErrorCode == errorcode.KRB_ERR_RESPONSE_TOO_BIG
-	if (err != nil || tooBig) && transport.ctx.Err() == nil {
-		response, _, _, err = raceForwardContext(transport.ctx, payload, candidates, realm, requestType, "tcp")
-	}
+	response, _, _, err := raceForwardContext(transport.ctx, payload, candidates, realm, requestType, "auto")
 	if err != nil {
 		return nil, err
 	}
