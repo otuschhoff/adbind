@@ -19,6 +19,7 @@ import (
 
 // resolver implements Resolver interface with fallback timing and caching.
 type resolver struct {
+	wire      *wireCache
 	cache     Cache
 	hostCache HostCache
 	tiers     ServerTierManager
@@ -33,6 +34,7 @@ type resolver struct {
 // NewResolver creates a new DNS resolver with caching and fallback timing.
 func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg *Config) Resolver {
 	return &resolver{
+		wire:      newWireCache(persist.Global()),
 		cache:     cache,
 		hostCache: hostCache,
 		tiers:     tiers,
@@ -47,15 +49,8 @@ func NewResolver(cache Cache, hostCache HostCache, tiers ServerTierManager, cfg 
 // and returns a ready-to-use Resolver interface.
 func NewResolverWithOptions(opts ResolverOptions) Resolver {
 	// Create caches
-	var srvCache Cache
-	var hostCache HostCache
-	if store := persist.Global(); store != nil {
-		srvCache = NewPersistentCache(store, opts.NegativeTTL, opts.DebugCache)
-		hostCache = NewPersistentHostCache(store, opts.NegativeTTL, opts.DebugCache)
-	} else {
-		srvCache = NewMemoryCache(opts.NegativeTTL)
-		hostCache = NewMemoryHostCache(opts.NegativeTTL)
-	}
+	srvCache := NewMemoryCache(opts.NegativeTTL)
+	hostCache := NewMemoryHostCache(opts.NegativeTTL)
 
 	// Create server tier manager
 	tierManager := NewServerTierManager(opts.FallbackWait)
@@ -107,6 +102,11 @@ func InvalidateDiscoveryRecords(queries, hosts []string) {
 }
 
 func (r *resolver) invalidateDiscoveryRecords(queries, hosts []string) {
+	if r.wire != nil {
+		for _, name := range append(append([]string(nil), queries...), hosts...) {
+			r.wire.removeName(name)
+		}
+	}
 	for _, query := range queries {
 		r.cache.Remove(strings.TrimSuffix(query, "."))
 		r.cache.Remove(strings.TrimSuffix(query, ".") + ".")
@@ -253,6 +253,9 @@ func isUsableBootstrapDNSServer(server string) bool {
 // LookupSRV queries SRV records with fallback timing.
 // Preferred servers queried immediately, fallback servers after delay.
 func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*net.SRV, error) {
+	if r.wire != nil {
+		return r.lookupWireSRV(ctx, service)
+	}
 	stats.IncDNS()
 	// Extract domain from service: _ldap._tcp.dc._msdcs.example.com -> example.com
 	domain := extractDomainFromService(service)
@@ -296,7 +299,7 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 		}
 
 		// Preferred tier exhausted or timed out, try fallback after delay
-		if len(fallback) > 0 && r.fallback > 0 {
+		if len(fallback) > 0 {
 			if r.debug {
 				logging.Infof("[DNS-LOOKUP] SRV fallback triggered after %v: %s", r.fallback, service)
 			}
@@ -368,6 +371,9 @@ func (r *resolver) LookupSRV(ctx context.Context, service string) (string, []*ne
 
 // LookupHost queries A/AAAA records with fallback timing.
 func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, error) {
+	if r.wire != nil {
+		return r.lookupWireHost(ctx, hostname)
+	}
 	stats.IncDNS()
 	// Extract domain
 	domain := extractDomainFromHostname(hostname)
@@ -409,7 +415,7 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 		}
 
 		// Preferred exhausted, try fallback
-		if len(fallback) > 0 && r.fallback > 0 {
+		if len(fallback) > 0 {
 			if r.debug {
 				logging.Infof("[DNS-LOOKUP] A/AAAA fallback triggered after %v: %s", r.fallback, hostname)
 			}
@@ -470,6 +476,9 @@ func (r *resolver) LookupHost(ctx context.Context, hostname string) ([]string, e
 
 // LookupAddr queries PTR records with fallback timing.
 func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, error) {
+	if r.wire != nil {
+		return r.lookupWireAddr(ctx, ipAddr)
+	}
 	stats.IncDNS()
 	// Use singleflight to deduplicate concurrent requests
 	result, err, shared := r.addrGroup.Do(ctx, ipAddr, func(ctx context.Context) (interface{}, error) {
@@ -493,7 +502,7 @@ func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, err
 		}
 
 		// Preferred exhausted, try fallback
-		if len(fallback) > 0 && r.fallback > 0 {
+		if len(fallback) > 0 {
 			if r.debug {
 				logging.Infof("[DNS-LOOKUP] PTR fallback triggered after %v: %s", r.fallback, ipAddr)
 			}

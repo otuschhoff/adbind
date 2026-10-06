@@ -134,7 +134,7 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 		}
 
 		var cachedUser *ldapattr.UserInfo
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedUser != nil {
 				return nil
 			}
@@ -214,7 +214,7 @@ func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurati
 		}
 
 		var cachedGroup *ldapattr.GroupInfo
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedGroup != nil {
 				return nil
 			}
@@ -274,7 +274,7 @@ func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, e
 
 	if userSAM != "" {
 		var memberOf []string
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if len(memberOf) > 0 {
 				return nil
 			}

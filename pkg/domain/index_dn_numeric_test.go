@@ -59,7 +59,7 @@ func TestIndexListUserSAMsFromMemorySorted(t *testing.T) {
 	}
 }
 
-func TestIndexListUserSAMsFromStore(t *testing.T) {
+func TestIndexListUserSAMsRejectsUnverifiedStoreHints(t *testing.T) {
 	dir := t.TempDir()
 	store, err := persist.Open(filepath.Join(dir, "cache"))
 	if err != nil {
@@ -73,11 +73,8 @@ func TestIndexListUserSAMsFromStore(t *testing.T) {
 
 	idx := newIndex("testdomain.local", store)
 	got := idx.ListUserSAMs()
-	if len(got) != 2 {
-		t.Fatalf("ListUserSAMs len = %d, want 2", len(got))
-	}
-	if got[0] != "alice" || got[1] != "charlie" {
-		t.Fatalf("ListUserSAMs = %#v, want [\"alice\", \"charlie\"]", got)
+	if len(got) != 0 {
+		t.Fatalf("unverified hints became authoritative: %v", got)
 	}
 }
 

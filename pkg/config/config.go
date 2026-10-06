@@ -18,8 +18,9 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
-	SocketPath    string         `yaml:"socket_path"`
-	ServiceLimits netutil.Limits `yaml:"service_limits"`
+	SocketPath    string            `yaml:"socket_path"`
+	ServiceLimits netutil.Limits    `yaml:"service_limits"`
+	CacheLimits   CacheLimitsConfig `yaml:"cache_limits"`
 
 	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (31-33, default 33)
 	LDAP            LDAPConfig      `yaml:"ldap"`
@@ -39,6 +40,16 @@ type LDAPConfig struct {
 	UseTLS           bool   `yaml:"use_tls"`
 	DisableReadHedge bool   `yaml:"disable_read_hedge"`
 	PageSize         int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
+}
+
+type CacheLimitsConfig struct {
+	DNSMaxEntries      int `yaml:"dns_max_entries"`
+	DNSMaxBytes        int `yaml:"dns_max_bytes"`
+	LDAPMaxEntries     int `yaml:"ldap_max_entries"`
+	LDAPMaxBytes       int `yaml:"ldap_max_bytes"`
+	LDAPMaxRecordBytes int `yaml:"ldap_max_record_bytes"`
+	LDAPTTLSeconds     int `yaml:"ldap_ttl_seconds"`
+	MaxWatchedDNs      int `yaml:"max_watched_dns"`
 }
 
 // KerberosConfig holds Kerberos/GSSAPI authentication settings.
@@ -92,6 +103,19 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	// Set defaults
+	defaults := []struct {
+		value    *int
+		fallback int
+	}{
+		{&config.CacheLimits.DNSMaxEntries, 4096}, {&config.CacheLimits.DNSMaxBytes, 16 << 20},
+		{&config.CacheLimits.LDAPMaxEntries, 10000}, {&config.CacheLimits.LDAPMaxBytes, 64 << 20},
+		{&config.CacheLimits.LDAPMaxRecordBytes, 1 << 20}, {&config.CacheLimits.LDAPTTLSeconds, 300}, {&config.CacheLimits.MaxWatchedDNs, 4096},
+	}
+	for _, setting := range defaults {
+		if *setting.value == 0 {
+			*setting.value = setting.fallback
+		}
+	}
 	if config.SocketPath == "" {
 		config.SocketPath = "/run/samba/winbindd/pipe"
 	}
@@ -172,6 +196,25 @@ func LoadConfig(path string) (*Config, error) {
 // It returns an error if any required field is missing or invalid.
 // Only dns_domain is required; authentication via either bind credentials or Kerberos.
 func (c *Config) Validate() error {
+	cache := c.CacheLimits
+	for _, value := range []int{cache.DNSMaxEntries, cache.DNSMaxBytes, cache.LDAPMaxEntries, cache.LDAPMaxBytes, cache.LDAPMaxRecordBytes, cache.LDAPTTLSeconds, cache.MaxWatchedDNs} {
+		if value < 0 {
+			return fmt.Errorf("cache_limits values must be non-negative; zero selects defaults")
+		}
+	}
+	if cache.DNSMaxEntries > 1000000 || cache.LDAPMaxEntries > 1000000 || cache.MaxWatchedDNs > 100000 || cache.DNSMaxBytes > 1<<30 || cache.LDAPMaxBytes > 1<<30 || cache.LDAPTTLSeconds > 86400 {
+		return fmt.Errorf("cache_limits exceeds supported maximum")
+	}
+	ldapBytes, recordBytes := cache.LDAPMaxBytes, cache.LDAPMaxRecordBytes
+	if ldapBytes == 0 {
+		ldapBytes = 64 << 20
+	}
+	if recordBytes == 0 {
+		recordBytes = 1 << 20
+	}
+	if (cache.DNSMaxBytes != 0 && cache.DNSMaxBytes < 4096) || ldapBytes < 4096 || recordBytes < 1024 || recordBytes > ldapBytes {
+		return fmt.Errorf("invalid cache_limits byte limits")
+	}
 	limits := c.ServiceLimits
 	if limits.MaxConnections < 0 || limits.MaxWorkers < 0 || limits.MaxBytes < 0 || limits.IOTimeout < 0 || limits.RequestTimeout < 0 || limits.ShutdownTimeout < 0 {
 		return fmt.Errorf("service_limits values must be non-negative; zero selects defaults")

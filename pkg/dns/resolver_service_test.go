@@ -6,14 +6,144 @@ import (
 	"errors"
 	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/persist"
 
 	"golang.org/x/net/dns/dnsmessage"
 )
+
+func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
+	name, _ := dnsmessage.NewName("dc.example.test.")
+	question := dnsmessage.Question{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
+	for _, scenario := range []string{"truncated-udp", "wrong-id", "truncated-tcp"} {
+		t.Run(scenario, func(t *testing.T) {
+			tcp, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			udp, err := net.ListenPacket("udp", tcp.Addr().String())
+			if err != nil {
+				tcp.Close()
+				t.Fatal(err)
+			}
+			var workers sync.WaitGroup
+			t.Cleanup(func() { tcp.Close(); udp.Close(); workers.Wait() })
+			reply := func(request dnsmessage.Message, truncated bool) []byte {
+				message := dnsmessage.Message{Header: dnsmessage.Header{ID: request.Header.ID, Response: true, Authoritative: true, Truncated: truncated}, Questions: request.Questions, Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 4}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}}}
+				if scenario == "wrong-id" {
+					message.Header.ID++
+				}
+				packet, _ := message.Pack()
+				return packet
+			}
+			workers.Add(2)
+			go func() {
+				defer workers.Done()
+				buffer := make([]byte, 512)
+				length, address, err := udp.ReadFrom(buffer)
+				if err != nil {
+					return
+				}
+				var request dnsmessage.Message
+				if request.Unpack(buffer[:length]) != nil {
+					return
+				}
+				packet := reply(request, true)
+				udp.WriteTo(packet[:len(packet)-2], address)
+			}()
+			go func() {
+				defer workers.Done()
+				connection, err := tcp.Accept()
+				if err != nil {
+					return
+				}
+				defer connection.Close()
+				connection.SetDeadline(time.Now().Add(2 * time.Second))
+				var length [2]byte
+				if _, err := io.ReadFull(connection, length[:]); err != nil {
+					return
+				}
+				buffer := make([]byte, int(binary.BigEndian.Uint16(length[:])))
+				if _, err := io.ReadFull(connection, buffer); err != nil {
+					return
+				}
+				var request dnsmessage.Message
+				if request.Unpack(buffer) != nil {
+					return
+				}
+				packet := reply(request, scenario == "truncated-tcp")
+				binary.BigEndian.PutUint16(length[:], uint16(len(packet)))
+				connection.Write(append(length[:], packet...))
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			message, err := exchangeWire(ctx, tcp.Addr().String(), question)
+			if scenario == "truncated-udp" {
+				if err != nil || message == nil || len(message.Answers) != 1 || !message.Authoritative || message.Answers[0].Header.TTL != 4 {
+					t.Fatalf("TCP fallback failed: message=%v err=%v", message, err)
+				}
+			} else if err == nil {
+				t.Fatal("invalid response accepted")
+			}
+		})
+	}
+	store, err := persist.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := newWireCache(store)
+	now := time.Now().UTC()
+	cache.now = func() time.Time { return now }
+	message := &dnsmessage.Message{Header: dnsmessage.Header{Response: true}, Questions: []dnsmessage.Question{question}, Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 30}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}}}
+	key := wireKey(name.String(), dnsmessage.TypeA)
+	cache.put(key, message, 30*time.Second)
+	directory := store.Dir()
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = persist.Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	cache = newWireCache(store)
+	cache.now = func() time.Time { return now.Add(3 * time.Second) }
+	if reply, found := cache.get(key); !found || reply.Answers[0].Header.TTL != 27 {
+		t.Fatal("restart lost TTL")
+	}
+	packet, _ := message.Pack()
+	for _, invalid := range []wireEntry{
+		{1, []byte{1, 2, 3}, now, now.Add(30 * time.Second)},
+		{1, packet, now, now.Add(time.Hour)},
+		{0, packet, now, now.Add(30 * time.Second)},
+	} {
+		if err := store.SetJSON(wirePrefix+key, invalid); err != nil {
+			t.Fatal(err)
+		}
+		if _, found := cache.get(key); found {
+			t.Fatal("corrupt/legacy packet accepted")
+		}
+	}
+	zone, _ := dnsmessage.NewName("example.test.")
+	message.Header.RCode = dnsmessage.RCodeNameError
+	message.Answers = nil
+	message.Authorities = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 20}, Body: &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 20}}}
+	cache.put(key, message, 20*time.Second)
+	if _, found := cache.get(key, 5*time.Second); found {
+		t.Fatal("lower negative TTL policy ignored")
+	}
+	if _, found := cache.get(key, 0); found {
+		t.Fatal("disabled negative cache policy ignored")
+	}
+	if _, found := cache.get(key, 30*time.Second); !found {
+		t.Fatal("valid negative policy rejected")
+	}
+}
 
 type stubResolver struct {
 	lastLookupHost string
@@ -40,6 +170,31 @@ func (resolver *recoveringResolver) LookupHost(context.Context, string) ([]strin
 }
 
 type outcomeDNSProvider struct{ outcomes chan error }
+
+type fallbackTestTiers struct {
+	ServerTierManager
+	preferred, fallback []string
+}
+
+func (tiers fallbackTestTiers) LookupPlanWithReason(string) ([]string, []string, *LookupPlanReason) {
+	return tiers.preferred, tiers.fallback, &LookupPlanReason{}
+}
+
+func TestZeroDelayFallbackStillResolves(t *testing.T) {
+	service, err := startResolverService("127.0.0.1:0", netutil.Limits{}, &stubResolver{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	tiers := fallbackTestTiers{NewServerTierManager(0), []string{"127.0.0.1:1"}, []string{service.udpConn.LocalAddr().String()}}
+	resolver := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	addresses, err := resolver.LookupHost(ctx, "example.com.")
+	if err != nil || len(addresses) == 0 {
+		t.Fatalf("zero-delay fallback failed: addresses=%v err=%v", addresses, err)
+	}
+}
 
 func (provider outcomeDNSProvider) Domains() []string          { return nil }
 func (provider outcomeDNSProvider) DNSServers(string) []string { return nil }
@@ -72,6 +227,9 @@ func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
 	if feedback := <-outcomes; !errors.As(feedback, &dnsErr) || !dnsErr.IsTemporary {
 		t.Fatalf("failure feedback lost: %v", feedback)
 	}
+	if feedback := <-outcomes; !errors.As(feedback, &dnsErr) || !dnsErr.IsTemporary {
+		t.Fatalf("AAAA failure feedback lost: %v", feedback)
+	}
 	if addresses, negative, _ := hostCache.Get("dc.example.test."); negative || addresses != nil {
 		t.Fatal("transient failure cached as absence")
 	}
@@ -83,6 +241,9 @@ func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
 	}
 	if feedback := <-outcomes; feedback != nil {
 		t.Fatalf("success feedback: %v", feedback)
+	}
+	if feedback := <-outcomes; feedback != nil {
+		t.Fatalf("AAAA success feedback: %v", feedback)
 	}
 	absence := &net.DNSError{Err: "no such host", IsNotFound: true}
 	if negativeCacheable(errors.Join(absence, &net.DNSError{Err: "SERVFAIL", IsTemporary: true})) {
@@ -106,6 +267,66 @@ func TestDiscoveryInvalidationDoesNotClearUnrelatedRecords(t *testing.T) {
 	}
 	if addresses, _, _ := hostCache.Get("unrelated.example.test."); len(addresses) == 0 {
 		t.Fatal("unrelated host evicted")
+	}
+}
+
+func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
+	now := time.Date(2026, 10, 6, 12, 0, 0, 0, time.UTC)
+	cache := newWireCache(nil)
+	cache.now = func() time.Time { return now }
+	name, _ := dnsmessage.NewName("dc.example.test.")
+	message := &dnsmessage.Message{
+		Header:    dnsmessage.Header{Response: true, Authoritative: true},
+		Questions: []dnsmessage.Question{{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}},
+		Answers:   []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 10}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 9}}}},
+	}
+	key := wireKey(name.String(), dnsmessage.TypeA)
+	cache.put(key, message, wireTTL(message, time.Minute))
+	now = now.Add(4 * time.Second)
+	got, found := cache.get(key)
+	if !found || got.Answers[0].Header.TTL != 6 || !got.Header.Authoritative {
+		t.Fatalf("TTL/authority lost: %+v", got)
+	}
+	got.Answers[0].Header.TTL = 100
+	got, _ = cache.get(key)
+	if got.Answers[0].Header.TTL != 6 {
+		t.Fatal("caller mutated cache")
+	}
+	now = now.Add(6 * time.Second)
+	if _, found := cache.get(key); found {
+		t.Fatal("expired answer trusted")
+	}
+	message.Answers[0].Header.TTL = 0
+	cache.put(key, message, wireTTL(message, time.Minute))
+	if _, found := cache.get(key); found {
+		t.Fatal("zero TTL cached")
+	}
+	message.Answers = nil
+	message.Header.RCode = dnsmessage.RCodeNameError
+	if wireTTL(message, time.Minute) != 0 {
+		t.Fatal("absence without SOA cached")
+	}
+	zone, _ := dnsmessage.NewName("example.test.")
+	message.Authorities = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 30}, Body: &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 5}}}
+	if wireTTL(message, time.Minute) != 5*time.Second {
+		t.Fatal("SOA minimum ignored")
+	}
+	message.Header.RCode = dnsmessage.RCodeSuccess
+	if wireTTL(message, time.Minute) != 5*time.Second {
+		t.Fatal("NODATA TTL lost")
+	}
+	message.Header.RCode = dnsmessage.RCodeServerFailure
+	if wireTTL(message, time.Minute) != 0 {
+		t.Fatal("SERVFAIL cached")
+	}
+	message.Header.RCode = dnsmessage.RCodeSuccess
+	cache.maxEntries = 2
+	for _, key := range []string{"one", "two", "three"} {
+		cache.put(key, message, time.Minute)
+		now = now.Add(time.Second)
+	}
+	if len(cache.entries) != 2 || cache.bytes > cache.maxBytes {
+		t.Fatal("cache capacity exceeded")
 	}
 }
 

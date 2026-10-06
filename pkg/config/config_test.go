@@ -11,6 +11,32 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	config, err := LoadConfig(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.CacheLimits != (CacheLimitsConfig{4096, 16 << 20, 10000, 64 << 20, 1 << 20, 300, 4096}) {
+		t.Fatalf("unexpected cache defaults: %+v", config.CacheLimits)
+	}
+	for _, limits := range []CacheLimitsConfig{
+		{DNSMaxEntries: -1}, {DNSMaxBytes: 100}, {LDAPMaxEntries: 1000001}, {LDAPMaxBytes: 100}, {LDAPMaxRecordBytes: 100}, {LDAPTTLSeconds: 86401}, {MaxWatchedDNs: -1}, {LDAPMaxBytes: 4096, LDAPMaxRecordBytes: 8192},
+	} {
+		config.CacheLimits = limits
+		if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "cache_limits") {
+			t.Fatalf("invalid limits accepted: %+v err=%v", limits, err)
+		}
+	}
+	config.CacheLimits = CacheLimitsConfig{32, 8192, 64, 65536, 4096, 30, 16}
+	if err := config.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestServiceLimitsYAMLAndValidation(t *testing.T) {
 	var config Config
 	if err := yaml.Unmarshal([]byte("service_limits:\n  max_connections: 7\n  max_workers: 3\n  max_bytes: 16000000\n  io_timeout: 2s\n  request_timeout: 3s\n  shutdown_timeout: 4s\n"), &config); err != nil {

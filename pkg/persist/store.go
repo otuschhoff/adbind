@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -23,8 +24,13 @@ const defaultBoltFilename = "adbind.db"
 var bucketKV = []byte("kv")
 
 type Store struct {
-	db   *bolt.DB
-	path string
+	db         *bolt.DB
+	path       string
+	stop       chan struct{}
+	wg         sync.WaitGroup
+	closeOnce  sync.Once
+	closeErr   error
+	pruneAfter []byte
 }
 
 var (
@@ -107,14 +113,34 @@ func Open(dir string) (*Store, error) {
 		return nil, fmt.Errorf("failed to initialize bbolt buckets: %w", err)
 	}
 
-	return &Store{db: db, path: absPath}, nil
+	store := &Store{db: db, path: absPath, stop: make(chan struct{})}
+	store.wg.Add(1)
+	go func() {
+		defer store.wg.Done()
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-store.stop:
+				return
+			case <-ticker.C:
+				_, _ = store.PruneExpired(128)
+			}
+		}
+	}()
+	return store, nil
 }
 
 func (s *Store) Close() error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.db.Close()
+	s.closeOnce.Do(func() {
+		close(s.stop)
+		s.wg.Wait()
+		s.closeErr = s.db.Close()
+	})
+	return s.closeErr
 }
 
 func (s *Store) Dir() string {
@@ -194,7 +220,7 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 	}
 	var payload []byte
 	found := false
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
 			return fmt.Errorf("persist bucket missing")
@@ -205,7 +231,6 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 		}
 		expiry, body := decodeValue(v)
 		if isExpired(expiry) {
-			_ = b.Delete([]byte(key))
 			return nil
 		}
 		payload = append([]byte(nil), body...)
@@ -266,39 +291,55 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 		key  string
 		body []byte
 	}
-	items := make([]kv, 0)
-
-	// Use a short Update transaction to prune expired entries while copying out
-	// unexpired payload bytes. Unmarshal + callbacks happen outside the txn.
-	if err := s.db.Update(func(tx *bolt.Tx) error {
-		b := tx.Bucket(bucketKV)
-		if b == nil {
-			return nil
-		}
-		c := b.Cursor()
-		for k, v := c.Seek(prefixBytes); k != nil && bytes.HasPrefix(k, prefixBytes); k, v = c.Next() {
-			expiry, body := decodeValue(v)
-			if isExpired(expiry) {
-				_ = c.Delete()
-				continue
+	var after []byte
+	for {
+		items := make([]kv, 0, 128)
+		exhausted := false
+		if err := s.db.View(func(tx *bolt.Tx) error {
+			b := tx.Bucket(bucketKV)
+			if b == nil {
+				exhausted = true
+				return nil
 			}
-			items = append(items, kv{key: string(k), body: append([]byte(nil), body...)})
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-
-	for _, it := range items {
-		obj := dstFactory()
-		if err := json.Unmarshal(it.body, obj); err != nil {
-			continue
-		}
-		if err := onItem(it.key, obj); err != nil {
+			c := b.Cursor()
+			start := prefixBytes
+			if after != nil {
+				start = after
+			}
+			examined := 0
+			key, value := c.Seek(start)
+			for ; key != nil && bytes.HasPrefix(key, prefixBytes) && examined < 128; key, value = c.Next() {
+				k, v := key, value
+				if after != nil && bytes.Equal(k, after) {
+					continue
+				}
+				after = append(after[:0], k...)
+				examined++
+				expiry, body := decodeValue(v)
+				if isExpired(expiry) {
+					continue
+				}
+				items = append(items, kv{key: string(k), body: append([]byte(nil), body...)})
+			}
+			exhausted = key == nil || !bytes.HasPrefix(key, prefixBytes)
+			return nil
+		}); err != nil {
 			return err
 		}
+
+		for _, it := range items {
+			obj := dstFactory()
+			if err := json.Unmarshal(it.body, obj); err != nil {
+				continue
+			}
+			if err := onItem(it.key, obj); err != nil {
+				return err
+			}
+		}
+		if exhausted {
+			return nil
+		}
 	}
-	return nil
 }
 
 func (s *Store) CountPrefix(prefix string) (int, error) {
@@ -323,4 +364,118 @@ func (s *Store) CountPrefix(prefix string) (int, error) {
 		return nil
 	})
 	return count, err
+}
+
+type Transaction struct{ tx *bolt.Tx }
+
+func (s *Store) Update(update func(*Transaction) error) error {
+	if s == nil || s.db == nil {
+		return fmt.Errorf("persistence unavailable")
+	}
+	return s.db.Update(func(tx *bolt.Tx) error { return update(&Transaction{tx}) })
+}
+
+func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
+	value := tx.tx.Bucket(bucketKV).Get([]byte(key))
+	if value == nil {
+		return false, nil
+	}
+	expiry, body := decodeValue(value)
+	if isExpired(expiry) {
+		return false, nil
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (tx *Transaction) SetJSONWithExpiry(key string, value any, expiry time.Time) error {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	return tx.tx.Bucket(bucketKV).Put([]byte(key), encodeValue(expiry, body))
+}
+
+func (tx *Transaction) Delete(key string) error { return tx.tx.Bucket(bucketKV).Delete([]byte(key)) }
+
+func (tx *Transaction) EnforceLimits(prefix string, maxEntries, maxBytes int) error {
+	if maxEntries <= 0 || maxBytes <= 0 {
+		return fmt.Errorf("invalid cache limits")
+	}
+	type item struct {
+		key    []byte
+		size   int
+		expiry time.Time
+	}
+	var entries []item
+	total := 0
+	cursor := tx.tx.Bucket(bucketKV).Cursor()
+	for key, value := cursor.Seek([]byte(prefix)); key != nil && bytes.HasPrefix(key, []byte(prefix)); key, value = cursor.Next() {
+		expiry, _ := decodeValue(value)
+		if isExpired(expiry) {
+			if err := cursor.Delete(); err != nil {
+				return err
+			}
+			continue
+		}
+		size := len(key) + len(value)
+		if size > maxBytes {
+			return fmt.Errorf("cache record exceeds byte limit")
+		}
+		entries = append(entries, item{append([]byte(nil), key...), size, expiry})
+		total += size
+	}
+	sort.Slice(entries, func(left, right int) bool { return entries[left].expiry.Before(entries[right].expiry) })
+	for len(entries) > maxEntries || total > maxBytes {
+		if err := tx.Delete(string(entries[0].key)); err != nil {
+			return err
+		}
+		total -= entries[0].size
+		entries = entries[1:]
+	}
+	return nil
+}
+
+func (s *Store) SetJSONBounded(key, prefix string, value any, expiry time.Time, maxEntries, maxBytes int) error {
+	return s.Update(func(tx *Transaction) error {
+		if err := tx.SetJSONWithExpiry(key, value, expiry); err != nil {
+			return err
+		}
+		return tx.EnforceLimits(prefix, maxEntries, maxBytes)
+	})
+}
+
+func (s *Store) PruneExpired(limit int) (int, error) {
+	if limit <= 0 {
+		return 0, nil
+	}
+	removed := 0
+	err := s.db.Update(func(tx *bolt.Tx) error {
+		cursor := tx.Bucket(bucketKV).Cursor()
+		key, value := cursor.First()
+		if s.pruneAfter != nil {
+			key, value = cursor.Seek(s.pruneAfter)
+			if bytes.Equal(key, s.pruneAfter) {
+				key, value = cursor.Next()
+			}
+		}
+		for examined := 0; key != nil && examined < limit; examined++ {
+			s.pruneAfter = append(s.pruneAfter[:0], key...)
+			expiry, _ := decodeValue(value)
+			if isExpired(expiry) {
+				if err := cursor.Delete(); err != nil {
+					return err
+				}
+				removed++
+			}
+			key, value = cursor.Next()
+		}
+		if key == nil {
+			s.pruneAfter = nil
+		}
+		return nil
+	})
+	return removed, err
 }

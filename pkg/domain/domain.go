@@ -47,7 +47,8 @@ type Config struct {
 	DebugDNSLookups      bool
 	DebugDNSMgr          bool
 
-	PollInterval time.Duration
+	PollInterval  time.Duration
+	MaxWatchedDNs int
 
 	TrustDomainRescanInterval time.Duration
 	DCRescanInterval          time.Duration
@@ -81,7 +82,8 @@ type domainState struct {
 	newLDAPClient          func(context.Context, ldapclient.Config) (*ldapclient.ADClient, error)
 	lifecycleCtx           context.Context
 	lifecycleCancel        context.CancelFunc
-	lastUSN                map[string]uint64   // fqdn(lower) -> highestCommittedUSN
+	lastUSN                map[string]uint64 // fqdn(lower) -> highestCommittedUSN
+	refreshFlights         netutil.Flights
 	watchedDN              map[string]struct{} // dn(lower) -> watched
 
 	stateMu           sync.RWMutex
@@ -707,13 +709,6 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	d.setState(StateLDAPOnline)
 	d.setState(StateOnline)
 
-	// Initial USN snapshot.
-	if usn, err := readHighestCommittedUSN(client); err == nil {
-		d.mu.Lock()
-		d.lastUSN[fqdn] = usn
-		d.mu.Unlock()
-	}
-
 	// Proactively refresh watched objects only when auto-refresh is enabled.
 	if !d.cfg.DisableLDAPAutoRefresh {
 		d.refreshWatchedObjectsForDC(fqdn)
@@ -930,18 +925,37 @@ func (d *Domain) watchDN(dn string) {
 		return
 	}
 	d.mu.Lock()
+	limit := d.cfg.MaxWatchedDNs
+	if limit <= 0 {
+		limit = 4096
+	}
+	if len(d.watchedDN) >= limit {
+		for old := range d.watchedDN {
+			delete(d.watchedDN, old)
+			break
+		}
+	}
 	d.watchedDN[dn] = struct{}{}
 	d.mu.Unlock()
 }
 
 func (d *Domain) rebuildIndexesFromCache() {
 	// Index rebuild is best-effort and only depends on persisted records.
-	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+	_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if rec.DN == "" {
 			return nil
 		}
 		d.idx.MaybeIndexRecord(rec)
 		return nil
+	})
+}
+
+func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) error) error {
+	return ldapcache.IterateObjectRecords(func(record ldapcache.ObjectRecord) error {
+		if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
+			return nil
+		}
+		return callback(record)
 	})
 }
 

@@ -1,66 +1,37 @@
 package dns
 
 import (
+	"context"
 	"net"
-	"time"
 )
 
 // LookupHostCached performs a host lookup with DNS caching.
-// Caches A/AAAA record lookups with a default 24-hour TTL.
+// A/AAAA answers retain their wire TTLs through the shared resolver.
 func LookupHostCached(hostname string) ([]string, error) {
-	// Check cache first
-	cachedAddrs, negative := GetAddresses(hostname)
-	if negative {
-		return nil, &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
-	}
-	if cachedAddrs != nil {
-		return cachedAddrs, nil
-	}
-
-	// Perform actual lookup using domain-specific servers
-	preferred, fallback := GetDNSLookupPlanForName(hostname)
-	addrs, err := lookupHostWithFallback(hostname, preferred, fallback)
-	if err != nil || len(addrs) == 0 {
-		if err == nil {
-			err = &net.DNSError{Err: "no such host", Name: hostname, IsNotFound: true}
-		}
-		SetNegative("A", hostname)
-		return nil, err
-	}
-
-	// Cache with default TTL of 86400 seconds (1 day)
-	Set("A", hostname, nil, addrs, nil, 86400*time.Second, false)
-
-	return addrs, nil
+	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
+	defer cancel()
+	return compatibilityResolver().LookupHost(ctx, hostname)
 }
 
 // LookupAddrCached performs a reverse DNS lookup with caching.
-// Caches PTR record lookups with a default 24-hour TTL.
+// PTR answers retain their wire TTLs through the shared resolver.
 func LookupAddrCached(ipAddr string) ([]string, error) {
-	// Check cache first
-	cachedPTRs, negative := GetPTR(ipAddr)
-	if negative {
-		return nil, &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
-	}
-	if cachedPTRs != nil {
-		return cachedPTRs, nil
-	}
+	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
+	defer cancel()
+	return compatibilityResolver().LookupAddr(ctx, ipAddr)
+}
 
-	// Perform actual lookup using domain-specific servers
-	preferred, fallback := GetDNSLookupPlanForAddr()
-	names, err := lookupAddrWithFallback(ipAddr, preferred, fallback)
-	if err != nil || len(names) == 0 {
-		if err == nil {
-			err = &net.DNSError{Err: "no such host", Name: ipAddr, IsNotFound: true}
-		}
-		SetNegative("PTR", ipAddr)
-		return nil, err
+func compatibilityResolver() Resolver {
+	if IsResolverInitialized() {
+		return GetResolver()
 	}
-
-	// Cache with default TTL of 86400 seconds (1 day)
-	Set("PTR", ipAddr, nil, nil, names, 86400*time.Second, false)
-
-	return names, nil
+	tiers := NewServerTierManager(0)
+	tiers.SetOSServers(DefaultDNSServers())
+	for domain, servers := range GetAllDomainDNSServers() {
+		tiers.SetDomainServers(domain, servers)
+	}
+	tiers.SetDefaultLookupDomain(GetDefaultLookupDomain())
+	return NewResolver(NewMemoryCache(negativeTTL), NewMemoryHostCache(negativeTTL), tiers, &Config{NegativeTTL: negativeTTL})
 }
 
 // GetDNSLookupPlanForName returns preferred/fallback DNS servers for a name lookup.

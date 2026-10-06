@@ -18,8 +18,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-const listIndexTrustTTL = 24 * time.Hour
-
 func (d *Domain) GetNetbiosName() (string, error) {
 	d.domainMetaMu.RLock()
 	if cached := strings.TrimSpace(d.cachedNetbiosName); cached != "" {
@@ -29,7 +27,7 @@ func (d *Domain) GetNetbiosName() (string, error) {
 	d.domainMetaMu.RUnlock()
 
 	var cachedName string
-	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+	_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if cachedName != "" {
 			return nil
 		}
@@ -74,7 +72,7 @@ func (d *Domain) GetDomainSID() (SID, error) {
 	d.domainMetaMu.RUnlock()
 
 	var cachedSID string
-	_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+	_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if cachedSID != "" {
 			return nil
 		}
@@ -214,7 +212,7 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 	}
 
 	users := make([]*ldapattr.UserInfo, 0)
-	if err := ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+	if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "user") {
 			return nil
 		}
@@ -404,7 +402,17 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 			if sam == "" {
 				continue
 			}
-			groups = append(groups, &ldapattr.GroupInfo{Name: sam})
+			if d.idx.store != nil {
+				dn := d.idx.GetGroupDNBySAM(sam)
+				if record, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
+					group := recordToGroup(record)
+					if group != nil {
+						groups = append(groups, group)
+					}
+				}
+			} else {
+				groups = append(groups, &ldapattr.GroupInfo{Name: sam})
+			}
 		}
 		if len(groups) > 0 {
 			return groups, cacheBase, ldapBase, nil
@@ -440,7 +448,7 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 	}
 
 	groups := make([]*ldapattr.GroupInfo, 0)
-	if err := ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+	if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], "group") {
 			return nil
 		}
@@ -550,7 +558,7 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, error) {
 	cacheStart := time.Now()
 	refreshedAt := d.idx.GetListUsersRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < listIndexTrustTTL {
+	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
 		return time.Since(cacheStart), 0, nil
 	}
 
@@ -560,26 +568,23 @@ func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, erro
 	}
 
 	candidate := candidates[0]
-	cachedUSN := d.maxCachedUSNForUsers()
 	ldapStart := time.Now()
-	if cachedUSN > 0 {
-		if err := d.refreshListUsersByUSNDelta(candidate.fqdn, cachedUSN); err != nil {
-			return time.Since(cacheStart), time.Since(ldapStart), err
-		}
-	} else {
-		if _, err := d.listEligibleUsersFromLDAP(candidate.client); err != nil {
-			return time.Since(cacheStart), time.Since(ldapStart), err
-		}
+	if err := d.refreshDC(d.queryContext(), candidate.fqdn, candidate.client); err != nil {
+		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
 
-	d.idx.SetListUsersRefreshedAt(time.Now().UTC())
+	fullAt, err := d.lastFullRefreshAt(candidate.fqdn)
+	if err != nil {
+		return time.Since(cacheStart), time.Since(ldapStart), err
+	}
+	d.idx.SetListUsersRefreshedAt(fullAt)
 	return time.Since(cacheStart), time.Since(ldapStart), nil
 }
 
 func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, error) {
 	cacheStart := time.Now()
 	refreshedAt := d.idx.GetListGroupsRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < listIndexTrustTTL {
+	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
 		return time.Since(cacheStart), 0, nil
 	}
 
@@ -587,7 +592,7 @@ func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, err
 	defer d.listGroupsWarmMu.Unlock()
 
 	refreshedAt = d.idx.GetListGroupsRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < listIndexTrustTTL {
+	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
 		return time.Since(cacheStart), 0, nil
 	}
 
@@ -597,20 +602,17 @@ func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, err
 	}
 
 	candidate := candidates[0]
-	cachedUSN := d.maxCachedUSNForGroups()
 	ldapStart := time.Now()
-	if cachedUSN > 0 {
-		if err := d.refreshListGroupsByUSNDelta(candidate.fqdn, cachedUSN); err != nil {
-			return time.Since(cacheStart), time.Since(ldapStart), err
-		}
-	} else {
-		if _, err := d.listEligibleGroupsFromLDAP(candidate.client); err != nil {
-			return time.Since(cacheStart), time.Since(ldapStart), err
-		}
+	if err := d.refreshDC(d.queryContext(), candidate.fqdn, candidate.client); err != nil {
+		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
 
 	d.listGroupsWarmed = true
-	d.idx.SetListGroupsRefreshedAt(time.Now().UTC())
+	fullAt, err := d.lastFullRefreshAt(candidate.fqdn)
+	if err != nil {
+		return time.Since(cacheStart), time.Since(ldapStart), err
+	}
+	d.idx.SetListGroupsRefreshedAt(fullAt)
 	return time.Since(cacheStart), time.Since(ldapStart), nil
 }
 
@@ -679,7 +681,7 @@ func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 		}
 
 		var cachedUser *ldapattr.UserInfo
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedUser != nil {
 				return nil
 			}
@@ -751,7 +753,7 @@ func (d *Domain) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
 		}
 
 		var cachedGroup *ldapattr.GroupInfo
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedGroup != nil {
 				return nil
 			}
@@ -804,7 +806,7 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 
 	if userSAM != "" {
 		var memberOf []string
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if len(memberOf) > 0 {
 				return nil
 			}
@@ -929,7 +931,7 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 		}
 
 		var cachedUser *ldapattr.UserInfo
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedUser != nil {
 				return nil
 			}
@@ -1008,7 +1010,7 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 
 	if hostUpperNoDollar != "" {
 		var cachedSID string
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedSID != "" {
 				return nil
 			}
@@ -1082,7 +1084,7 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 
 		cachedName := ""
 		cachedType := 0
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedName != "" {
 				return nil
 			}
@@ -1154,7 +1156,7 @@ func (d *Domain) LookupName(name string) (sid string, accountType int, err error
 	if targetName != "" {
 		cachedSID := ""
 		cachedType := 0
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedSID != "" {
 				return nil
 			}
@@ -1232,7 +1234,7 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 		}
 
 		var cachedUID uint32
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if !containsFold(rec.Attributes["objectclass"], "user") {
 				return nil
 			}
@@ -1278,7 +1280,7 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 		}
 
 		var cachedGID uint32
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if !containsFold(rec.Attributes["objectclass"], "group") {
 				return nil
 			}
@@ -1309,7 +1311,7 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 func (d *Domain) UIDToSID(uid uint32) (string, error) {
 	if uid != 0 {
 		cachedSID := ""
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if !containsFold(rec.Attributes["objectclass"], "user") {
 				return nil
 			}
@@ -1339,7 +1341,7 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 func (d *Domain) GIDToSID(gid uint32) (string, error) {
 	if gid != 0 {
 		cachedSID := ""
-		_ = ldapcache.IterateObjectRecords(func(rec ldapcache.ObjectRecord) error {
+		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if !containsFold(rec.Attributes["objectclass"], "group") {
 				return nil
 			}

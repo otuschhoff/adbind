@@ -2,7 +2,7 @@
 
 Assessment date: **2026-09-10**. Baseline commit: **923ed50** (2026-07-01), plus the local Kerberos migration described below. Platform: Linux/amd64, Go 1.26.3.
 
-Implementation update: **2026-10-06**. **R1, R2 and R3 DONE** with clean-export offline validation. Historical findings and metrics below describe the assessment baseline unless explicitly updated; see the phase evidence and completion ledger for current status. R0.3 live qualification remains pending.
+Implementation update: **2026-10-06**. **R1-R4 DONE** with clean-export offline validation. Historical findings and metrics below describe the assessment baseline unless explicitly updated; see the phase evidence and completion ledger for current status. R0.3 live qualification remains pending.
 
 **This is the single active refactoring document.** Earlier assessments, plans, and phase-completion reports are historical evidence, not additional work queues. Their useful proposals and remaining work are reconciled in section 8. Update this document as phases pass their gates; do not create more completion reports.
 
@@ -47,6 +47,8 @@ Redact credential-bearing fields before any encoding; default to metadata-only a
 
 ### F03 / P1: DNS outages poison the negative cache and delay DC changes
 
+**Remediated by R4, 2026-10-06.** Wire-aware resolution preserves TTLs, CNAMEs, response codes and conservative authority; SOA-backed negatives are bounded, transient/canceled replies are uncached, and packet caches have entry/byte limits. The following describes the earlier assessment and staged R2/R3 remediation.
+
 **R3 partial remediation:** DNS outcomes now preserve typed causes and feed shared per-service health; transient failures and mixed transient/absence aggregates are not negative-cached. Coalesced recovery refreshes only discovery records and known DC IPs. Wire authority, canonical names, positive/negative TTLs and cache capacity remain R4.
 
 **R2 partial remediation:** shared flights now cancel waiters independently, cancel/join when the final waiter leaves, and do not negative-cache canceled work. Remaining authority, TTL, transient-failure and fallback policy work is R3/R4. The following describes the assessment baseline.
@@ -56,6 +58,8 @@ Redact credential-bearing fields before any encoding; default to metadata-only a
 Distinguish NXDOMAIN, NODATA, SERVFAIL, timeout, and cancellation; negative-cache only authoritative absence with appropriate TTL. Preserve DNS TTLs and CNAME semantics. Make fallback timing and caller cancellation explicit and test a canceled leader with surviving followers. **Owners: R3.2, R4.1.**
 
 ### F04 / P1: LDAP checkpoints can skip failed changes; cache records do not expire
+
+**Remediated by R4, 2026-10-06.** Invocation/naming-context-scoped paging, durable completion-only checkpoints, guarded publication, tombstones/resync, projection-aware expiry and transactional scoped indexes replace the old refresh/cache path. The following describes the assessment baseline.
 
 **Source-confirmed.** [pollOnce](pkg/domain/usn.go#L29) discards both delta-refresh errors and advances `lastUSN` anyway. Delta searches are unpaged and fetch `*`/`+`. A size-limit or transport error can therefore skip changes for objects not subsequently refreshed. Only the DC FQDN is used for the polling checkpoint; no invocation-ID/reset handling is visible in this path.
 
@@ -102,6 +106,8 @@ Use explicit host-file ownership and opt-in policy, validated temporary files, a
 Use per-credential singleflight, explicit borrowing/retirement of clients, destruction after active users drain, bounded retention, and keytab/config generation in keys. Replace private-field access with a supported fork API or a reviewed adapter (the fork exposes `Client.CCache()`; first verify its semantics and never log exported secrets). Expiry metadata is not a usable credential. Consolidate adapters only after mutual-authentication, integrity, and cross-realm tests. **Owner: R5.**
 
 ### F10 / P2: Persistence serializes the cache read path
+
+**R4 persistence remediation DONE, 2026-10-06.** Live hits use read-only transactions, prefix iteration copies bounded pages, writes batch transactionally, and owned expiry cleanup bounds examined records. Logical DNS/LDAP capacity is enforced; whole-process/Kerberos/telemetry qualification remains R5/R8. The following describes the baseline mechanism.
 
 **Source-confirmed mechanism; impact needs load measurement.** [GetJSON](pkg/persist/store.go#L191) uses bbolt `Update` even for a live cache hit. bbolt permits one writer, so reads contend with writes. [Prefix iteration](pkg/persist/store.go#L260) copies every matching payload into memory in an update transaction before decoding. Per-entry LDAP saving adds separate read/write transactions; wildcard attributes and perpetual watched-DN sets increase amplification.
 
@@ -298,15 +304,19 @@ Gate: one failing DC does not cause an all-DC retry storm; replacement clients s
 
 Reassessment repaired shared fixture health, UDP-to-TCP backoff interference, nested semantic/transport classification, canceled-result poisoning, stale bind/topology publication, out-of-order health snapshots, hidden cached-IP rediscovery, restored membership aging, health expiry independent of metadata, healthy-survivor recovery, transport retirement during recovery probes and readiness inferred from metadata/rejected binds. No remaining offline R3 gate findings. Hooks must be cooperative; excess dispatch is intentionally dropped. R0.3 remains the live successful AD/GSSAPI/cross-realm gate, and R4-R8 retain their independent scope.
 
-### R4: Correct, bounded, persistent caches / TODO
+### R4: Correct, bounded, persistent caches / DONE (offline)
 
-Dependencies: R3 for health feedback; independent persistence tests can start after R1. **R4.1 / medium / F03.** Fix DNS result classification before cache eviction work. Preserve wire positive/negative TTLs, canonical names, authoritative status, cancellation semantics, and no-cache transient errors. Add fake DNS servers for NXDOMAIN, NODATA, SERVFAIL, timeout, cancellation, TTL=0, A/AAAA/SRV/PTR, and changed DC IP. Use an injected clock for TTL tests.
+Dependencies: R3 for health feedback; independent persistence tests can start after R1. **R4.1 / DONE / medium / F03.** [Wire resolution](pkg/dns/wire.go) preserves TTLs, canonical chains, authority, negative SOA proofs and typed transient/cancellation outcomes. UDP truncation retries TCP even with a cut-off record; mismatched/truncated TCP replies fail closed. Cache publication is invalidation-generation-fenced, restart packets are validated against active policy, and shared flights publish immutable bytes. Clock/server tests cover A/AAAA/SRV/PTR, NXDOMAIN/NODATA, SERVFAIL, deadline/cancellation, TTL zero/aging, changed IPs, CNAME loops, truncation, corruption/restart and capacity.
 
-**R4.2 / medium / F04.** In [USN polling](pkg/domain/usn.go), page delta searches, request only required attributes, keep DC invocation-aware checkpoints, and advance after durable completion only. Split checkpoint correctness, deletion handling, and reset/resync into separate changes. Test page-2 failure, more than 1,000 changes, deletion/rename, removed attribute, DC replacement, and conflicting cross-DC USNs. Define full-vs-partial record projection semantics before deleting missing attributes.
+**R4.2 / DONE / medium / F04.** [Refresh](pkg/domain/refresh.go) uses 500-entry paging/100-page and five-second budgets, explicit projections, per-DC invocation/naming-context checkpoints and guarded durable publication. It revalidates DC identity before final commit, rejects obsolete/canceled pages and missing/repeated cookies, handles tombstones/GUID rename, and reconciles full resyncs after age/reset/regression. Removed unpaged/cross-DC-max-USN helpers; watched refresh uses the same owner. Tests process 1,101 changes and prove page-two failure, cancellation, replacement, invocation reset and durable-write failure cannot advance checkpoints; independent DC USNs never substitute for each other.
 
-**R4.3 / medium / F04/F10.** Add expiry/stale policy, byte/entry caps, atomic record/index updates, domain-scoped keys, bounded watched-DN sets, read-only hit transactions, and bounded background expiry cleanup. Version the persistence schema; use deterministic fixtures to test restart, corruption, disk-full/write failure, and migration. Preserve prior cache schema or provide an explicit rebuild path; never silently trust incompatible records.
+**R4.3 / DONE / medium / F04/F10.** [LDAP persistence](pkg/ldapcache/store.go) versions authoritative objects/indexes to v2, atomically merges scoped records/indexes with per-attribute expiry and bounded per-DC metadata, and rejects oversized/expired/legacy data. Requested absent fields are removed; unrelated projections cannot renew stale membership. [Persistence](pkg/persist/store.go) has read-only hits, paged callbacks, atomic batches, prefix entry/byte eviction and owned bounded expiry cleanup. Domain scans are scoped, index-only membership is non-authoritative, hints/watched DNs are bounded, and YAML exposes validated cache limits. Tests cover concurrent DC updates, rename/deletion, partial expiry, domain isolation, caps, restart, corrupt JSON, transaction-abort/closed-store write failure and explicit legacy rejection. Actual filesystem ENOSPC and live AD policy are not claimed.
 
 Gate: failed refresh never advances its checkpoint; expired/removed identities cannot remain authoritative indefinitely; concurrent updates preserve per-DC metadata; N unrelated misses cannot grow caches beyond configured limits. Rollback: schema-versioned cache discard/rebuild with known offline consequences, not an unreviewed downgrade of freshness rules.
+
+Worktree and final candidate-index clean-export `GOPROXY=off make check` passed command builds, scoped tests, vet, both historical race/shuffle seeds twice and random race/shuffle three times. Module verification, staged whitespace checks and touched Go diagnostics pass. A 100-run DNS singleflight race stress also passes; the clean-export connection audit recorded 60 IPv4/IPv6 attempts, all loopback. Reassessment repaired zero-delay fallback, projection loss, domain-crossing fixtures/scans, partial-attribute renewal, sparse expiry scans, invalidation races, stale refresh publication, mid-scan invocation reset, redundant hint writes, truncation parsing, two-clock TTL rejection, mutation during concurrent packet packing, delta-renewed full-snapshot age and corrupt freshness/ownership fields.
+
+One earlier clean-export attempt hit the unchanged R2 `TestWorkReportsShutdownTimeout` fixture's 1 ms drain threshold under load. Its isolated 100-run race stress and the final complete clean gate passed; no unrelated lifecycle implementation/assertions were changed. This scheduling sensitivity remains a test-infrastructure risk, not evidence of an R4 cache regression. No remaining R4 offline gate findings. Cached enumeration remains explicitly best-effort rather than complete-inventory proof. No live daemon, join, privileged listener or host configuration operation was run; hosted CI, R0.3 and R5-R8 retain their separate scope. See [README migration policy](README.md#cache-freshness-and-migration-r4).
 
 ### R5: Kerberos lifecycle and adapter consolidation / TODO
 
@@ -411,5 +421,6 @@ Do not carry unverified protocol examples from those drafts into implementation:
 - **DONE:** source review, measured offline baseline, historical report reconciliation, canonical fork imports/API adaptation, module tidy, keytab regressions, command builds, diagnostic source visibility, build requirement documentation; **R1.1 secure authentication/recording, R1.2 reproducible offline gates, R2.1 bounded listener lifecycle and R2.2 contextual LDAP/Kerberos budgets**, verified 2026-10-06.
 - **PARTIAL:** R0 migration, awaiting live AD/GSSAPI/cross-realm qualification.
 - **DONE:** R3.1 controlled LDAP reads/recovery, R3.2 shared per-service health/coalesced discovery and R3.3 reversible readiness/topology reconciliation, clean-export verified 2026-10-06.
-- **TODO:** R4-R8, plus the separate R0.3 lab gate. Offline phase completion does not establish live interoperability or production capacity.
-- **Next change:** R4.1 wire DNS result/authority/TTL semantics, retaining shared health and bounded recovery.
+- **DONE:** R4.1 wire DNS semantics/capacity, R4.2 durable invocation-aware paging and R4.3 bounded coherent freshness/persistence, clean-export verified 2026-10-06.
+- **TODO:** R5-R8, plus the separate R0.3 lab gate. Offline phase completion does not establish live interoperability or production capacity.
+- **Next change:** R5.1 credential/config-generation-aware Kerberos client creation, leases and retirement.

@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	"errors"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -10,6 +11,193 @@ import (
 
 	"golang.org/x/net/dns/dnsmessage"
 )
+
+func scriptedWireServer(t *testing.T, respond func(dnsmessage.Question) *dnsmessage.Message) (string, *atomic.Int64) {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int64
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buffer := make([]byte, 65535)
+		for {
+			count, peer, err := conn.ReadFrom(buffer)
+			if err != nil {
+				return
+			}
+			var request dnsmessage.Message
+			if request.Unpack(buffer[:count]) != nil || len(request.Questions) != 1 {
+				continue
+			}
+			calls.Add(1)
+			response := respond(request.Questions[0])
+			if response == nil {
+				continue
+			}
+			response.Header.ID = request.Header.ID
+			response.Header.Response = true
+			response.Questions = request.Questions
+			packet, err := response.Pack()
+			if err == nil {
+				conn.WriteTo(packet, peer)
+			}
+		}
+	}()
+	t.Cleanup(func() { conn.Close(); <-done })
+	return conn.LocalAddr().String(), &calls
+}
+
+func TestWireResolutionSemantics(t *testing.T) {
+	zone, _ := dnsmessage.NewName("example.test.")
+	target, _ := dnsmessage.NewName("dc.example.test.")
+	var lastOctet atomic.Uint32
+	lastOctet.Store(9)
+	server, calls := scriptedWireServer(t, func(question dnsmessage.Question) *dnsmessage.Message {
+		message := &dnsmessage.Message{Header: dnsmessage.Header{Authoritative: true, RecursionAvailable: true}}
+		message.Authorities = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 20}, Body: &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 4}}}
+		name := question.Name.String()
+		if name == "missing.example.test." {
+			message.Header.RCode = dnsmessage.RCodeNameError
+			return message
+		}
+		if name == "nodata.example.test." {
+			return message
+		}
+		if name == "servfail.example.test." {
+			message.Header.RCode = dnsmessage.RCodeServerFailure
+			return message
+		}
+		if name == "drop.example.test." {
+			return nil
+		}
+		header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 10}
+		if name == "zero.example.test." {
+			header.TTL = 0
+		}
+		if name == "alias.example.test." || name == "loop.example.test." {
+			header.Type = dnsmessage.TypeCNAME
+			header.TTL = 3
+			cname := target
+			if name == "loop.example.test." {
+				cname = question.Name
+			}
+			message.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.CNAMEResource{CNAME: cname}}}
+			return message
+		}
+		var body dnsmessage.ResourceBody
+		switch question.Type {
+		case dnsmessage.TypeA:
+			body = &dnsmessage.AResource{A: [4]byte{127, 0, 0, byte(lastOctet.Load())}}
+		case dnsmessage.TypeAAAA:
+			body = &dnsmessage.AAAAResource{AAAA: [16]byte{15: 1}}
+		case dnsmessage.TypeSRV:
+			body = &dnsmessage.SRVResource{Target: target, Port: 389, Priority: 5, Weight: 7}
+		case dnsmessage.TypePTR:
+			body = &dnsmessage.PTRResource{PTR: target}
+		}
+		message.Answers = []dnsmessage.Resource{{Header: header, Body: body}}
+		return message
+	})
+	tiers := NewServerTierManager(0)
+	tiers.SetOSServers([]string{server})
+	resolver := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute}).(*resolver)
+	now := time.Now()
+	resolver.wire.now = func() time.Time { return now }
+	for _, kind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeSRV, dnsmessage.TypePTR} {
+		message, err := resolver.resolveName(context.Background(), "dc.example.test", kind)
+		if err != nil || len(message.Answers) != 1 || message.Answers[0].Header.Type != kind {
+			t.Fatalf("type=%v message=%+v err=%v", kind, message, err)
+		}
+	}
+	before := calls.Load()
+	message, err := resolver.resolveName(context.Background(), "DC.Example.Test.", dnsmessage.TypeA)
+	if err != nil || calls.Load() != before || message.Answers[0].Header.TTL != 10 {
+		t.Fatal("canonical cache key mismatch")
+	}
+	now = now.Add(4 * time.Second)
+	message, _ = resolver.resolveName(context.Background(), "dc.example.test", dnsmessage.TypeA)
+	if message.Answers[0].Header.TTL != 6 {
+		t.Fatal("remaining TTL not aged")
+	}
+	lastOctet.Store(10)
+	now = now.Add(6 * time.Second)
+	message, _ = resolver.resolveName(context.Background(), "dc.example.test", dnsmessage.TypeA)
+	if message.Answers[0].Body.(*dnsmessage.AResource).A[3] != 10 {
+		t.Fatal("changed DC address not adopted")
+	}
+	message, err = resolver.resolveName(context.Background(), "alias.example.test", dnsmessage.TypeA)
+	if err != nil || len(message.Answers) != 2 || wireTTL(message, time.Minute) != 3*time.Second {
+		t.Fatalf("CNAME lost: %+v %v", message, err)
+	}
+	if _, err := resolver.resolveName(context.Background(), "loop.example.test", dnsmessage.TypeA); err == nil {
+		t.Fatal("CNAME loop accepted")
+	}
+	for _, name := range []string{"missing", "nodata", "servfail", "zero"} {
+		before := calls.Load()
+		first, firstErr := resolver.resolveName(context.Background(), name+".example.test", dnsmessage.TypeA)
+		_, secondErr := resolver.resolveName(context.Background(), name+".example.test", dnsmessage.TypeA)
+		if name == "missing" || name == "nodata" {
+			if firstErr != nil || secondErr != nil || calls.Load() != before+1 {
+				t.Fatalf("negative not cached: %s", name)
+			}
+			if name == "nodata" && first.Header.RCode != dnsmessage.RCodeSuccess {
+				t.Fatal("NODATA became NXDOMAIN")
+			}
+		} else if calls.Load() != before+2 {
+			t.Fatalf("transient/zero result cached: %s", name)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := resolver.resolveName(ctx, "dc.example.test", dnsmessage.TypeA); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation ignored on hit")
+	}
+	ctx, cancel = context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if _, err := resolver.resolveName(ctx, "drop.example.test", dnsmessage.TypeA); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timeout cause lost: %v", err)
+	}
+}
+
+func TestWireInvalidationRejectsLatePublication(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var sequence atomic.Uint32
+	server, _ := scriptedWireServer(t, func(question dnsmessage.Question) *dnsmessage.Message {
+		value := sequence.Add(1)
+		if value == 1 {
+			close(entered)
+			<-release
+		}
+		return &dnsmessage.Message{Answers: []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, byte(value)}}}}}
+	})
+	tiers := NewServerTierManager(0)
+	tiers.SetOSServers([]string{server})
+	resolver := NewResolver(NewMemoryCache(time.Minute), NewMemoryHostCache(time.Minute), tiers, &Config{NegativeTTL: time.Minute}).(*resolver)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := resolver.resolveName(ctx, "dc.example.test", dnsmessage.TypeA); done <- err }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("query not started")
+	}
+	resolver.wire.removeName("dc.example.test")
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, found := resolver.wire.get(wireKey("dc.example.test", dnsmessage.TypeA)); found {
+		t.Fatal("obsolete flight republished address")
+	}
+	message, err := resolver.resolveName(ctx, "dc.example.test", dnsmessage.TypeA)
+	if err != nil || message.Answers[0].Body.(*dnsmessage.AResource).A[3] != 2 {
+		t.Fatal("fresh address not queried")
+	}
+}
 
 func singleflightDNSServer(t *testing.T) (string, *atomic.Int64) {
 	t.Helper()
@@ -34,6 +222,8 @@ func singleflightDNSServer(t *testing.T) (string, *atomic.Int64) {
 			queries.Add(1)
 			question := request.Questions[0]
 			response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true, RecursionAvailable: true}, Questions: request.Questions}
+			zone, _ := dnsmessage.NewName("example.test.")
+			response.Authorities = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: zone, Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.SOAResource{NS: zone, MBox: zone, MinTTL: 60}}}
 			if question.Name.String() != "dc.example.test." {
 				response.RCode = dnsmessage.RCodeNameError
 			} else if question.Type == dnsmessage.TypeA {

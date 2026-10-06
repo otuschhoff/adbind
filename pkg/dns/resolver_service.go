@@ -246,6 +246,26 @@ func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byt
 		questions = append(questions, q)
 	}
 
+	if wire, ok := s.resolver.(interface {
+		ResolveDNS(context.Context, dnsmessage.Question) (*dnsmessage.Message, error)
+	}); ok && len(questions) == 1 {
+		question := questions[0]
+		qualified, err := dnsmessage.NewName(ensureTrailingDot(qualifyQueryName(strings.TrimSuffix(question.Name.String(), "."))))
+		if err != nil {
+			return nil, err
+		}
+		question.Name = qualified
+		message, err := wire.ResolveDNS(ctx, question)
+		if err != nil {
+			message = &dnsmessage.Message{Header: dnsmessage.Header{RCode: dnsmessage.RCodeServerFailure}}
+		}
+		message.Header.ID = header.ID
+		message.Header.Response = true
+		message.Header.RecursionDesired = header.RecursionDesired
+		message.Questions = questions
+		return message.Pack()
+	}
+
 	responseHeader := dnsmessage.Header{
 		ID:                 header.ID,
 		Response:           true,

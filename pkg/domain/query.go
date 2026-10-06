@@ -169,6 +169,10 @@ func canonicalLDAPAttrName(name string) string {
 		return "loginShell"
 	case "objectsid":
 		return "objectSid"
+	case "memberuid":
+		return "memberUid"
+	case "mssfu30memberuid":
+		return "msSFU30MemberUid"
 	default:
 		return name
 	}

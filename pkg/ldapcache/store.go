@@ -1,6 +1,9 @@
 package ldapcache
 
 import (
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -12,7 +15,61 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
-const ldapObjectPrefix = "ldap:obj:v1:"
+const ldapObjectPrefix = "ldap:obj:v2:"
+const ldapIndexPrefix = "ldap:idx:v2:"
+
+const RecordTTL = 5 * time.Minute
+
+type Policy struct {
+	TTL                                  time.Duration
+	MaxEntries, MaxBytes, MaxRecordBytes int
+}
+
+var cachePolicy atomic.Pointer[Policy]
+
+func CurrentPolicy() Policy {
+	if policy := cachePolicy.Load(); policy != nil {
+		return *policy
+	}
+	return Policy{RecordTTL, 10000, 64 << 20, 1 << 20}
+}
+
+func ConfigurePolicy(policy Policy) error {
+	defaults := Policy{RecordTTL, 10000, 64 << 20, 1 << 20}
+	if policy.TTL == 0 {
+		policy.TTL = defaults.TTL
+	}
+	if policy.MaxEntries == 0 {
+		policy.MaxEntries = defaults.MaxEntries
+	}
+	if policy.MaxBytes == 0 {
+		policy.MaxBytes = defaults.MaxBytes
+	}
+	if policy.MaxRecordBytes == 0 {
+		policy.MaxRecordBytes = defaults.MaxRecordBytes
+	}
+	if policy.TTL < time.Second || policy.MaxEntries < 1 || policy.MaxBytes < 4096 || policy.MaxRecordBytes < 1024 || policy.MaxRecordBytes > policy.MaxBytes {
+		return fmt.Errorf("invalid LDAP cache policy")
+	}
+	cachePolicy.Store(&policy)
+	return nil
+}
+
+func DomainForDN(dn string) string {
+	parsed, err := ldap.ParseDN(dn)
+	if err != nil {
+		return ""
+	}
+	var labels []string
+	for _, rdn := range parsed.RDNs {
+		for _, attr := range rdn.Attributes {
+			if strings.EqualFold(attr.Type, "dc") {
+				labels = append(labels, strings.ToLower(attr.Value))
+			}
+		}
+	}
+	return strings.Join(labels, ".")
+}
 
 var variantAttrs = map[string]struct{}{
 	"whenchanged": {},
@@ -34,11 +91,14 @@ func debugf(format string, args ...any) {
 }
 
 type ObjectRecord struct {
-	DN           string                         `json:"dn"`
-	UpdatedAt    time.Time                      `json:"updated_at"`
-	Attributes   map[string][]string            `json:"attributes,omitempty"`
-	PerDCVariant map[string]map[string][]string `json:"per_dc_variant,omitempty"`
-	SeenByDC     map[string]time.Time           `json:"seen_by_dc,omitempty"`
+	AttributeExpiry map[string]time.Time           `json:"attribute_expiry,omitempty"`
+	Version         int                            `json:"version"`
+	ExpiresAt       time.Time                      `json:"expires_at"`
+	DN              string                         `json:"dn"`
+	UpdatedAt       time.Time                      `json:"updated_at"`
+	Attributes      map[string][]string            `json:"attributes,omitempty"`
+	PerDCVariant    map[string]map[string][]string `json:"per_dc_variant,omitempty"`
+	SeenByDC        map[string]time.Time           `json:"seen_by_dc,omitempty"`
 }
 
 func keyForDN(dn string) string {
@@ -46,7 +106,7 @@ func keyForDN(dn string) string {
 	if dn == "" {
 		return ""
 	}
-	return ldapObjectPrefix + strings.ToLower(dn)
+	return ldapObjectPrefix + DomainForDN(dn) + ":" + strings.ToLower(dn)
 }
 
 // LoadObjectRecordByDN loads a cached/persisted record by DN.
@@ -75,6 +135,10 @@ func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
 		stats.IncLDAPCacheMiss()
 		return record, found, err
 	}
+	if !freshRecord(record) || !strings.EqualFold(strings.TrimSpace(record.DN), strings.TrimSpace(dn)) {
+		return ObjectRecord{}, false, nil
+	}
+	pruneStaleAttributes(&record)
 	debugf("read hit dn=%q attrs=%d seenByDC=%d", record.DN, len(record.Attributes), len(record.SeenByDC))
 	stats.IncLDAPCacheHit()
 	return record, found, err
@@ -89,11 +153,15 @@ func IterateObjectRecords(onRecord func(record ObjectRecord) error) error {
 		return nil
 	}
 	debugf("iterate start prefix=%q", ldapObjectPrefix)
-	return store.IterateJSONPrefix(ldapObjectPrefix, func() any { return &ObjectRecord{} }, func(_ string, value any) error {
+	return store.IterateJSONPrefix(ldapObjectPrefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
 			return nil
 		}
+		if !freshRecord(*rec) || keyForDN(rec.DN) != key {
+			return nil
+		}
+		pruneStaleAttributes(rec)
 		debugf("iterate read dn=%q attrs=%d seenByDC=%d", rec.DN, len(rec.Attributes), len(rec.SeenByDC))
 		return onRecord(*rec)
 	})
@@ -111,30 +179,59 @@ func FlushAll() error {
 	if store == nil {
 		return nil
 	}
-	return store.DeletePrefix(ldapObjectPrefix)
+	for _, prefix := range []string{"ldap:obj:v1:", ldapObjectPrefix, ldapIndexPrefix} {
+		if err := store.DeletePrefix(prefix); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func SaveEntry(dc string, entry *ldap.Entry) {
-	if entry == nil {
-		debugf("write skipped reason=nil-entry")
-		return
+	if err := SaveProjectedEntry(dc, entry, nil); err != nil {
+		debugf("write error dc=%q err=%v", dc, err)
 	}
+}
+
+func SaveProjectedEntry(dc string, entry *ldap.Entry, projection []string) error {
+	return SaveProjectedEntries(dc, []*ldap.Entry{entry}, projection)
+}
+
+func SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string) error {
 	store := persist.Global()
 	if store == nil {
-		debugf("write skipped dn=%q reason=no-store", entry.DN)
-		return
+		return fmt.Errorf("LDAP cache persistence unavailable")
+	}
+	return store.Update(func(tx *persist.Transaction) error {
+		for _, entry := range entries {
+			if err := saveProjectedEntry(tx, dc, entry, projection); err != nil {
+				return err
+			}
+		}
+		policy := CurrentPolicy()
+		if err := tx.EnforceLimits(ldapObjectPrefix, policy.MaxEntries, policy.MaxBytes); err != nil {
+			return err
+		}
+		return tx.EnforceLimits(ldapIndexPrefix, policy.MaxEntries*6, policy.MaxBytes/4)
+	})
+}
+
+func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, projection []string) error {
+	if entry == nil {
+		debugf("write skipped reason=nil-entry")
+		return nil
 	}
 	dn := strings.TrimSpace(entry.DN)
 	if dn == "" {
 		debugf("write skipped reason=empty-dn")
-		return
+		return fmt.Errorf("LDAP cache DN is empty")
 	}
 	dc = strings.ToLower(strings.TrimSpace(dc))
 	if dc == "" {
 		dc = "unknown"
 	}
 
-	key := ldapObjectPrefix + strings.ToLower(dn)
+	key := keyForDN(dn)
 	record := ObjectRecord{
 		DN:           dn,
 		UpdatedAt:    time.Now().UTC(),
@@ -142,13 +239,26 @@ func SaveEntry(dc string, entry *ldap.Entry) {
 		PerDCVariant: map[string]map[string][]string{},
 		SeenByDC:     map[string]time.Time{},
 	}
-	foundExisting, err := store.GetJSON(key, &record)
+	foundExisting, err := tx.GetJSON(key, &record)
 	if err != nil {
 		debugf("write pre-read error dn=%q err=%v", dn, err)
+		return err
 	}
+	if foundExisting && strings.EqualFold(record.DN, dn) {
+		if err := deleteRecordIndexes(tx, record); err != nil {
+			return err
+		}
+	}
+	if foundExisting && (!freshRecord(record) || !strings.EqualFold(record.DN, dn)) {
+		record = ObjectRecord{DN: dn}
+	}
+	pruneStaleAttributes(&record)
 
 	if record.Attributes == nil {
 		record.Attributes = map[string][]string{}
+	}
+	if record.AttributeExpiry == nil {
+		record.AttributeExpiry = map[string]time.Time{}
 	}
 	if record.PerDCVariant == nil {
 		record.PerDCVariant = map[string]map[string][]string{}
@@ -158,11 +268,28 @@ func SaveEntry(dc string, entry *ldap.Entry) {
 	}
 
 	record.DN = dn
+	record.Version = 2
 	record.UpdatedAt = time.Now().UTC()
+	record.ExpiresAt = record.UpdatedAt.Add(CurrentPolicy().TTL)
 	record.SeenByDC[dc] = record.UpdatedAt
 
 	if _, ok := record.PerDCVariant[dc]; !ok {
 		record.PerDCVariant[dc] = map[string][]string{}
+	}
+	for _, name := range projection {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name == "*" || name == "+" {
+			record.Attributes = map[string][]string{}
+			record.AttributeExpiry = map[string]time.Time{}
+			record.PerDCVariant[dc] = map[string][]string{}
+			break
+		}
+		if _, variant := variantAttrs[name]; variant {
+			delete(record.PerDCVariant[dc], name)
+		} else {
+			delete(record.Attributes, name)
+			delete(record.AttributeExpiry, name)
+		}
 	}
 
 	for _, attr := range entry.Attributes {
@@ -174,6 +301,15 @@ func SaveEntry(dc string, entry *ldap.Entry) {
 			continue
 		}
 		values := append([]string(nil), attr.Values...)
+		if name == "objectguid" {
+			raw := entry.GetRawAttributeValues(attr.Name)
+			if len(raw) > 0 {
+				values = nil
+				for _, value := range raw {
+					values = append(values, hex.EncodeToString(value))
+				}
+			}
+		}
 		if name == "objectsid" {
 			rawValues := entry.GetRawAttributeValues(attr.Name)
 			if len(rawValues) > 0 {
@@ -194,11 +330,133 @@ func SaveEntry(dc string, entry *ldap.Entry) {
 			continue
 		}
 		record.Attributes[name] = values
+		record.AttributeExpiry[name] = record.ExpiresAt
 	}
 
-	if err := store.SetJSON(key, &record); err != nil {
+	for len(record.SeenByDC) > 32 {
+		oldest := ""
+		for candidate, seen := range record.SeenByDC {
+			if candidate != dc && (oldest == "" || seen.Before(record.SeenByDC[oldest])) {
+				oldest = candidate
+			}
+		}
+		delete(record.SeenByDC, oldest)
+		delete(record.PerDCVariant, oldest)
+	}
+	for _, index := range recordIndexes(record) {
+		if strings.Contains(index, ":objectguid:") {
+			var oldDN string
+			if found, err := tx.GetJSON(index, &oldDN); err != nil {
+				return err
+			} else if found && !strings.EqualFold(oldDN, dn) {
+				var old ObjectRecord
+				if _, err := tx.GetJSON(keyForDN(oldDN), &old); err != nil {
+					return err
+				}
+				if err := deleteRecordIndexes(tx, old); err != nil {
+					return err
+				}
+				if err := tx.Delete(keyForDN(oldDN)); err != nil {
+					return err
+				}
+			}
+		}
+		if err := tx.SetJSONWithExpiry(index, dn, record.ExpiresAt); err != nil {
+			return err
+		}
+	}
+	body, err := json.Marshal(record)
+	if err != nil {
+		return err
+	}
+	if len(body) > CurrentPolicy().MaxRecordBytes {
+		return fmt.Errorf("LDAP record exceeds byte limit")
+	}
+	if err := tx.SetJSONWithExpiry(key, &record, record.ExpiresAt); err != nil {
 		debugf("write error dn=%q dc=%q err=%v", dn, dc, err)
-		return
+		return err
 	}
 	debugf("write dn=%q dc=%q attrs=%d variantAttrs=%d existing=%t", dn, dc, len(record.Attributes), len(record.PerDCVariant[dc]), foundExisting)
+	return nil
+}
+
+func recordIndexes(record ObjectRecord) []string {
+	var keys []string
+	for _, attr := range []string{"samaccountname", "uidnumber", "gidnumber", "objectsid", "objectguid"} {
+		if attr == "gidnumber" && len(record.Attributes["uidnumber"]) > 0 {
+			continue
+		}
+		for _, value := range record.Attributes[attr] {
+			keys = append(keys, ldapIndexPrefix+DomainForDN(record.DN)+":"+attr+":"+strings.ToLower(value))
+		}
+	}
+	return keys
+}
+
+func deleteRecordIndexes(tx *persist.Transaction, record ObjectRecord) error {
+	for _, key := range recordIndexes(record) {
+		var dn string
+		if found, err := tx.GetJSON(key, &dn); err != nil {
+			return err
+		} else if found && strings.EqualFold(dn, record.DN) {
+			if err := tx.Delete(key); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func DeleteRecord(dn string) error {
+	store := persist.Global()
+	if store == nil {
+		return fmt.Errorf("LDAP cache persistence unavailable")
+	}
+	return store.Update(func(tx *persist.Transaction) error {
+		var record ObjectRecord
+		if _, err := tx.GetJSON(keyForDN(dn), &record); err != nil {
+			return err
+		}
+		if err := deleteRecordIndexes(tx, record); err != nil {
+			return err
+		}
+		return tx.Delete(keyForDN(dn))
+	})
+}
+
+func FindDN(domain, attribute, value string) string {
+	store := persist.Global()
+	if store == nil {
+		return ""
+	}
+	var dn string
+	found, err := store.GetJSON(ldapIndexPrefix+strings.ToLower(domain)+":"+strings.ToLower(attribute)+":"+strings.ToLower(value), &dn)
+	if err != nil || !found {
+		return ""
+	}
+	record, found, err := LoadObjectRecordByDN(dn)
+	if err != nil || !found {
+		return ""
+	}
+	for _, candidate := range record.Attributes[strings.ToLower(attribute)] {
+		if strings.EqualFold(candidate, value) {
+			return dn
+		}
+	}
+	return ""
+}
+
+func freshRecord(record ObjectRecord) bool {
+	now := time.Now()
+	return record.Version == 2 && !record.UpdatedAt.IsZero() && !record.UpdatedAt.After(now) && record.ExpiresAt.After(now) && record.ExpiresAt.After(record.UpdatedAt) && !record.ExpiresAt.After(record.UpdatedAt.Add(CurrentPolicy().TTL))
+}
+
+func pruneStaleAttributes(record *ObjectRecord) {
+	for name := range record.Attributes {
+		expiry := record.AttributeExpiry[name]
+		if expiry.IsZero() || expiry.After(record.ExpiresAt) || !time.Now().Before(expiry) {
+			delete(record.Attributes, name)
+			delete(record.AttributeExpiry, name)
+		}
+	}
 }

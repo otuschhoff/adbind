@@ -978,7 +978,7 @@ func TestHandlePamAuthPopulatesKrb5AndInfoFields(t *testing.T) {
 		HomeDirectory: "/fme/users/user01",
 		Shell:         "/bin/bash",
 		SID:           "S-1-5-21-647557796-3002075530-702996772-7507",
-		DN:            "cn=user01,dc=example,dc=com",
+		DN:            "cn=user01,dc=eu,dc=example,dc=com",
 	}
 
 	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", newMockLDAPClient(user, nil))

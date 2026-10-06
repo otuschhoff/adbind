@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"strings"
 	"time"
 
@@ -45,6 +46,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 
 	return Config{
 		ServiceLimits:             cfg.ServiceLimits,
+		MaxWatchedDNs:             cfg.CacheLimits.MaxWatchedDNs,
 		DNSDomain:                 cfg.Domain.DNSDomain,
 		HomeDirBasePath:           cfg.LDAP.HomeDirBase,
 		KerberosKeytab:            cfg.Kerberos.Keytab,
@@ -74,6 +76,15 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 // StartFromApp constructs and starts a Domain from application config.
 // Returns (nil, nil) when domain lifecycle is not enabled.
 func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
+	if cfg != nil {
+		limits := cfg.CacheLimits
+		if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: time.Duration(limits.LDAPTTLSeconds) * time.Second, MaxEntries: limits.LDAPMaxEntries, MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes}); err != nil {
+			return nil, err
+		}
+		if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
+			return nil, err
+		}
+	}
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
 		return nil, nil

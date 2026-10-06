@@ -1,0 +1,274 @@
+package domain
+
+import (
+	"context"
+	"encoding/hex"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/persist"
+)
+
+const checkpointPrefix = "ldap:checkpoint:v2:"
+
+func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
+	store := persist.Global()
+	if store == nil {
+		return time.Time{}, fmt.Errorf("refresh requires durable cache persistence")
+	}
+	var checkpoint refreshCheckpoint
+	found, err := store.GetJSON(checkpointPrefix+d.dnsDomain+":"+strings.ToLower(host)+":"+strings.ToLower(d.baseDN), &checkpoint)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if !found || checkpoint.Version != 2 || checkpoint.LastFullAt.IsZero() || checkpoint.LastFullAt.After(time.Now()) {
+		return time.Time{}, fmt.Errorf("missing full refresh checkpoint")
+	}
+	return checkpoint.LastFullAt, nil
+}
+
+type refreshCheckpoint struct {
+	Version                       int
+	DC, NamingContext, Invocation string
+	USN                           uint64
+	LastFullAt                    time.Time
+}
+
+type refreshSearch func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
+
+var refreshAttributes = []string{"objectClass", "objectCategory", "objectGUID", "objectSid", "sAMAccountName", "uidNumber", "gidNumber", "cn", "displayName", "gecos", "homeDirectory", "unixHomeDirectory", "loginShell", "member", "memberUid", "msSFU30MemberUid", "memberOf", "primaryGroupID", "userAccountControl", "whenChanged", "uSNChanged", "uSNCreated", "isDeleted", "lastKnownParent"}
+
+func (d *Domain) refreshDC(ctx context.Context, host string, client *ldapclient.ADClient) error {
+	_, err, _ := d.refreshFlights.Do(ctx, host, func(work context.Context) (interface{}, error) {
+		work, cancel := context.WithTimeout(work, 5*time.Second)
+		defer cancel()
+		if d.lifecycleCtx != nil {
+			stop := context.AfterFunc(d.lifecycleCtx, cancel)
+			defer stop()
+		}
+		search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+			return ldaputil.SearchContext(ctx, client.LDAPConn(), request)
+		}
+		current := func() bool { d.mu.RLock(); defer d.mu.RUnlock(); return d.dcClients[host] == client }
+		return nil, d.refreshWithSearcher(work, host, search, current, func(operation func() error) error {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			if d.dcClients[host] != client {
+				return fmt.Errorf("obsolete refresh connection")
+			}
+			if err := work.Err(); err != nil {
+				return err
+			}
+			return operation()
+		})
+	})
+	return err
+}
+
+func readRefreshIdentity(ctx context.Context, search refreshSearch, baseDN string) (string, uint64, error) {
+	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext", "dsServiceName", "invocationId"}, nil)
+	result, err := search(ctx, request)
+	if err != nil {
+		return "", 0, err
+	}
+	if result == nil || len(result.Entries) != 1 {
+		return "", 0, fmt.Errorf("missing root DSE")
+	}
+	root := result.Entries[0]
+	if !strings.EqualFold(root.GetAttributeValue("defaultNamingContext"), baseDN) {
+		return "", 0, fmt.Errorf("naming context changed")
+	}
+	usn, err := strconv.ParseUint(root.GetAttributeValue("highestCommittedUSN"), 10, 64)
+	if err != nil {
+		return "", 0, err
+	}
+	invocation := root.GetRawAttributeValue("invocationId")
+	if len(invocation) == 0 {
+		service := root.GetAttributeValue("dsServiceName")
+		if service == "" {
+			return "", 0, fmt.Errorf("missing DC service identity")
+		}
+		result, err = search(ctx, ldap.NewSearchRequest(service, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false, "(objectClass=*)", []string{"invocationId"}, nil))
+		if err != nil {
+			return "", 0, err
+		}
+		if result == nil || len(result.Entries) != 1 {
+			return "", 0, fmt.Errorf("missing DC invocation identity")
+		}
+		invocation = result.Entries[0].GetRawAttributeValue("invocationId")
+	}
+	if len(invocation) == 0 {
+		return "", 0, fmt.Errorf("missing DC invocation identity")
+	}
+	return hex.EncodeToString(invocation), usn, nil
+}
+
+func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search refreshSearch, current func() bool, guards ...func(func() error) error) error {
+	commit := func(operation func() error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !current() {
+			return fmt.Errorf("obsolete refresh connection")
+		}
+		if len(guards) > 0 {
+			return guards[0](operation)
+		}
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return operation()
+	}
+	store := persist.Global()
+	if store == nil {
+		return fmt.Errorf("refresh requires durable cache persistence")
+	}
+	key := checkpointPrefix + d.dnsDomain + ":" + strings.ToLower(host) + ":" + strings.ToLower(d.baseDN)
+	var previous refreshCheckpoint
+	found, err := store.GetJSON(key, &previous)
+	if err != nil {
+		return err
+	}
+	invocation, highest, err := readRefreshIdentity(ctx, search, d.baseDN)
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !current() {
+		return fmt.Errorf("obsolete refresh connection")
+	}
+	full := !found || previous.Version != 2 || previous.Invocation != invocation || previous.DC != host || !strings.EqualFold(previous.NamingContext, d.baseDN) || highest < previous.USN || previous.LastFullAt.After(time.Now()) || time.Since(previous.LastFullAt) >= ldapcache.CurrentPolicy().TTL
+	if !full && highest == previous.USN {
+		return nil
+	}
+	minimum := previous.USN + 1
+	if full {
+		minimum = 0
+	}
+	filter := fmt.Sprintf("(&(|(objectClass=user)(objectClass=group)(isDeleted=TRUE))(uSNChanged>=%d)(uSNChanged<=%d))", minimum, highest)
+	paging := ldap.NewControlPaging(500)
+	seen := make(map[string]bool)
+	cookies := make(map[string]bool)
+	complete := false
+	for page := 0; page < 100; page++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !current() {
+			return fmt.Errorf("obsolete refresh connection")
+		}
+		request := ldap.NewSearchRequest(d.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, filter, refreshAttributes, []ldap.Control{paging, ldap.NewControlString("1.2.840.113556.1.4.417", true, "")})
+		result, err := search(ctx, request)
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !current() {
+			return fmt.Errorf("obsolete refresh connection")
+		}
+		if result == nil {
+			return fmt.Errorf("missing refresh page")
+		}
+		if len(result.Entries) > 500 {
+			return fmt.Errorf("refresh page exceeds entry budget")
+		}
+		if err := commit(func() error {
+			var live []*ldap.Entry
+			for _, entry := range result.Entries {
+				if entry == nil {
+					continue
+				}
+				if !strings.EqualFold(ldapcache.DomainForDN(entry.DN), d.dnsDomain) {
+					return fmt.Errorf("refresh returned foreign naming context")
+				}
+				seen[strings.ToLower(entry.DN)] = true
+				if strings.EqualFold(entry.GetAttributeValue("isDeleted"), "TRUE") {
+					guid := hex.EncodeToString(entry.GetRawAttributeValue("objectGUID"))
+					if dn := ldapcache.FindDN(d.dnsDomain, "objectguid", guid); dn != "" {
+						if err := ldapcache.DeleteRecord(dn); err != nil {
+							return err
+						}
+					}
+					if err := ldapcache.DeleteRecord(entry.DN); err != nil {
+						return err
+					}
+				} else {
+					live = append(live, entry)
+				}
+			}
+			if err := ldapcache.SaveProjectedEntries(host, live, refreshAttributes); err != nil {
+				return err
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+		control, ok := ldap.FindControl(result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging)
+		if !ok {
+			return fmt.Errorf("refresh paging control missing")
+		}
+		if len(control.Cookie) == 0 {
+			complete = true
+			break
+		}
+		if cookies[string(control.Cookie)] {
+			return fmt.Errorf("refresh paging cookie repeated")
+		}
+		cookies[string(control.Cookie)] = true
+		paging.SetCookie(append([]byte(nil), control.Cookie...))
+	}
+	if !complete {
+		return fmt.Errorf("refresh page budget exceeded")
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if !current() {
+		return fmt.Errorf("obsolete refresh connection")
+	}
+	verified, committed, err := readRefreshIdentity(ctx, search, d.baseDN)
+	if err != nil {
+		return err
+	}
+	if verified != invocation || committed < highest {
+		return fmt.Errorf("DC identity changed during refresh")
+	}
+	if err := commit(func() error {
+		if full {
+			if err := ldapcache.IterateObjectRecords(func(record ldapcache.ObjectRecord) error {
+				if ldapcache.DomainForDN(record.DN) != d.dnsDomain || seen[strings.ToLower(record.DN)] {
+					return nil
+				}
+				if !containsFold(record.Attributes["objectclass"], "user") && !containsFold(record.Attributes["objectclass"], "group") {
+					return nil
+				}
+				return ldapcache.DeleteRecord(record.DN)
+			}); err != nil {
+				return err
+			}
+		}
+		lastFullAt := previous.LastFullAt
+		if full {
+			lastFullAt = time.Now().UTC()
+		}
+		checkpoint := refreshCheckpoint{2, host, d.baseDN, invocation, highest, lastFullAt}
+		if err := store.SetJSONBounded(key, checkpointPrefix, checkpoint, time.Now().Add(24*time.Hour), 256, 1<<20); err != nil {
+			return err
+		}
+		d.lastUSN[host] = highest
+		return nil
+	}); err != nil {
+		return err
+	}
+	d.rebuildIndexesFromCache()
+	return nil
+}
