@@ -3,8 +3,17 @@ package krb5
 import (
 	"bufio"
 	"bytes"
+	"context"
+	"encoding/binary"
+	"net"
+	"net/http"
 	"testing"
+	"time"
 
+	"github.com/otuschhoff/adbind/pkg/netutil"
+
+	"github.com/otuschhoff/gokrb5/v8/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
@@ -88,5 +97,231 @@ func TestTCPFrameHelpers(t *testing.T) {
 
 	if !bytes.Equal(decoded, payload) {
 		t.Fatalf("decoded payload mismatch: expected %v, got %v", payload, decoded)
+	}
+}
+
+func TestTCPFrameRejectsOversizedLength(t *testing.T) {
+	for _, size := range []uint32{0, maxKRBFrame + 1, 0xffffffff} {
+		var header [4]byte
+		binary.BigEndian.PutUint32(header[:], size)
+		if _, err := readTCPFrame(bufio.NewReader(bytes.NewReader(header[:]))); err == nil {
+			t.Fatal("invalid size accepted", size)
+		}
+	}
+}
+
+func TestProxyCloseDrainsUDPAndIdleTCP(t *testing.T) {
+	entered := make(chan struct{})
+	exited := make(chan struct{})
+	forward := func(ctx context.Context, _ []byte, _ string) ([]byte, string, string, error) {
+		close(entered)
+		defer close(exited)
+		<-ctx.Done()
+		return nil, "EXAMPLE.COM", "AS-REQ", ctx.Err()
+	}
+	service, err := startProxyService("127.0.0.1:0", netutil.Limits{ShutdownTimeout: time.Second}, forward)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	tcp, err := net.Dial("tcp", service.tcpLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	tcp.Write([]byte{0, 0})
+	udp, err := net.Dial("udp", service.udpConn.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	udp.Write([]byte{1})
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("worker not started")
+	}
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-exited:
+	default:
+		t.Fatal("worker leaked")
+	}
+	tcp.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := tcp.Read(make([]byte, 1)); err == nil {
+		t.Fatal("idle connection leaked")
+	}
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	connections, workers, size := service.work.Snapshot()
+	if connections != 0 || workers != 0 || size != 0 {
+		t.Fatal("proxy resources not drained")
+	}
+}
+
+func TestForwardContextCancelsHungKDC(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	entered := make(chan struct{})
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		readTCPFrame(bufio.NewReader(conn))
+		close(entered)
+		conn.SetReadDeadline(time.Now().Add(time.Second))
+		conn.Read(make([]byte, 1))
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := raceForwardContext(ctx, []byte{1}, []string{listener.Addr().String()}, "EXAMPLE.COM", "AS-REQ", "tcp")
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("upstream not started")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancellation lost")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("forwarding hung")
+	}
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+		t.Fatal("upstream connection leaked")
+	}
+}
+
+func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	entered := make(chan struct{})
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		readTCPFrame(bufio.NewReader(conn))
+		close(entered)
+		conn.SetReadDeadline(time.Now().Add(time.Second))
+		conn.Read(make([]byte, 1))
+	}()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	config := krbconfig.New()
+	config.LibDefaults.DNSLookupKDC = false
+	config.LibDefaults.DefaultRealm = "EXAMPLE.COM"
+	ensureRealmKDCs(config, "EXAMPLE.COM", []string{contextKDCURL}, true)
+	kerberos := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: contextKDCTransport{ctx, listener.Addr().String()}}))
+	defer kerberos.Destroy()
+	done := make(chan error, 1)
+	go func() { done <- kerberos.Login() }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("library transport not invoked")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("hung login succeeded")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("library login ignored cancellation")
+	}
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+		t.Fatal("library connection leaked")
+	}
+}
+
+func TestProxyTCPUnreadResponseExpires(t *testing.T) {
+	service := &ProxyService{work: netutil.NewWork(netutil.Limits{IOTimeout: 20 * time.Millisecond}), forward: func(context.Context, []byte, string) ([]byte, string, string, error) {
+		return []byte{1}, "EXAMPLE.COM", "AS-REQ", nil
+	}}
+	left, right := net.Pipe()
+	defer right.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); defer left.Close(); service.handleTCPConnection(left) }()
+	right.SetWriteDeadline(time.Now().Add(time.Second))
+	if err := writeTCPFrame(right, []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("unread response hung")
+	}
+	_, workers, size := service.work.Snapshot()
+	if workers != 0 || size != 0 {
+		t.Fatal("response credit leaked")
+	}
+}
+
+func TestProxyRejectsByteOverloadBeforeFrame(t *testing.T) {
+	service := &ProxyService{work: netutil.NewWork(netutil.Limits{MaxBytes: 1})}
+	left, right := net.Pipe()
+	defer right.Close()
+	done := make(chan struct{})
+	go func() { defer close(done); defer left.Close(); service.handleTCPConnection(left) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("overload waited for an unbounded frame")
+	}
+}
+
+func TestContextServiceDestroysOwnedClients(t *testing.T) {
+	service := NewContextService(context.Background(), Config{}, "")
+	owned := client.NewWithPassword("owned", "EXAMPLE.COM", "synthetic-secret", krbconfig.New())
+	service.ownedClients = append(service.ownedClients, owned)
+	service.Close()
+	service.Close()
+	if _, _, err := service.GetOrCreateClient(Config{}, "", false); err != context.Canceled {
+		t.Fatal("closed session admitted client creation", err)
+	}
+	if service.operationCtx.Err() != context.Canceled || len(service.ownedClients) != 0 || owned.Credentials.UserName() != "" {
+		t.Fatal("owned credentials/session not destroyed")
+	}
+}
+
+func TestContextConfigCannotEscapeThroughOtherRealms(t *testing.T) {
+	config := krbconfig.New()
+	ensureRealmKDCs(config, "EXAMPLE.COM", []string{"must-not-dial.invalid:88"}, true)
+	ensureRealmKDCs(config, "CHILD.EXAMPLE.COM", []string{"must-not-dial-child.invalid:88"}, true)
+	restrictContextKDCs(config)
+	if config.LibDefaults.DNSLookupKDC {
+		t.Fatal("native DNS KDC discovery left enabled")
+	}
+	for _, realm := range config.Realms {
+		if len(realm.KDC) != 1 || realm.KDC[0] != contextKDCURL {
+			t.Fatal("realm retained an unowned transport", realm.Realm)
+		}
 	}
 }

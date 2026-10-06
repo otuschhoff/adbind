@@ -40,6 +40,14 @@ Existing deployments using `ldap.use_tls: false` or omitting it must enable it b
 
 Old raw traces may contain recoverable passwords and authentication material. Restrict and handle them under your incident/retention policy, assess credential rotation, and do not add them to Git or test fixtures. New recordings intentionally cannot be used for raw protocol replay.
 
+### Runtime Limits (R2)
+
+The optional `service_limits` block in [config.yaml.example](config.yaml.example) applies independently to DNS, Kerberos, and Unix listeners. Defaults are 128 accepted connections, 64 admitted workers, 64 MiB of reserved protocol-buffer credit, 5-second frame/read/write and request budgets, and a 10-second drain budget. Omitted or zero fields select defaults; negative values are rejected. Restart to change limits.
+
+Admission occurs before frame allocation or UDP request copying. Excess TCP clients are closed; excess UDP packets are dropped. Credit stays reserved through response writes. DNS reserves 266,236 bytes per admitted client/request, Kerberos 12 MiB (including bounded upstream races), and Unix 6 MiB per client; the byte cap can therefore limit concurrency before the worker cap. These are buffer reservations, not a total process-memory limit: caches and LDAP result processing need separate capacity qualification. Kerberos and Unix frames/responses are capped at 1 MiB; DNS TCP framing remains 16-bit, with one question per query.
+
+Shutdown stops admission, cancels work, closes accepted sockets and listeners, and drains tracked TCP/UDP workers. Repeated close is safe; a worker that does not finish within the budget produces an error rather than an unlimited wait. Custom request handlers should implement `server.ContextRequestHandler` and honor cancellation; a legacy handler cannot be forcibly stopped by Go. Shared LDAP search cancellation never closes unrelated operations. Dial and TLS/bind steps are individually limited to 2 seconds within a 5-second total directory/authentication budget. GSSAPI setup uses private context-bound Kerberos clients and destroys them after bind rather than mutating singleton cached clients. Live AD, referral, and ticket-policy qualification remains the R0.3 lab gate.
+
 ### Offline Development Gate
 
 Run `make check` with Go 1.26.3, a C compiler for the race detector, and dependencies already downloaded. It builds all commands and runs tests, vet, both historical failing shuffle seeds twice under `-race`, and three randomly shuffled race passes across `./pkg/... ./cmd/...`. `make build`, `make test`, `make vet`, `make race`, and `make shuffle` run individual gates. Commands clear an inherited `GOROOT` to avoid mixing toolchain versions.

@@ -29,6 +29,16 @@ ldap:
 # Socket path for winbindd protocol (default: /run/samba/winbindd/pipe)
 # socket_path: /run/samba/winbindd/pipe
 
+# Per-listener admission and shutdown limits (zero/omitted selects defaults).
+# max_bytes reserves protocol buffers, not total process/cache memory.
+# service_limits:
+#   max_connections: 128
+#   max_workers: 64
+#   max_bytes: 67108864
+#   io_timeout: 5s
+#   request_timeout: 5s
+#   shutdown_timeout: 10s
+
 # Protocol version (optional)
 # Supported: 31, 32, 33
 protocol_version: 33

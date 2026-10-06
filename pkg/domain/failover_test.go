@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -62,7 +63,7 @@ func TestWithLDAPFailoverAggregatesNonRetryableErrorsAcrossServers(t *testing.T)
 	d.dcClients["dc2.testdomain.local"] = second
 
 	var calls atomic.Int32
-	_, gotErr := withLDAPFailover(d, "user lookup for tool", "tool", func(client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
+	_, _, gotErr := withLDAPFailoverTimedContext(context.Background(), d, "user lookup for tool", "tool", func(_ context.Context, client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
 		calls.Add(1)
 		switch client {
 		case first:
@@ -101,11 +102,11 @@ func TestWithLDAPFailoverReturnsParallelSuccess(t *testing.T) {
 	d.dcClients["dc1.testdomain.local"] = first
 	d.dcClients["dc2.testdomain.local"] = second
 
-	result, gotErr := withLDAPFailover(d, "user lookup for tool", "tool", func(client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
+	result, _, gotErr := withLDAPFailoverTimedContext(context.Background(), d, "user lookup for tool", "tool", func(ctx context.Context, client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
 		switch client {
 		case first:
-			time.Sleep(20 * time.Millisecond)
-			return nil, errString("LDAP Result Code 200 \"Network Error\": ldap: connection closed")
+			<-ctx.Done()
+			return nil, ctx.Err()
 		case second:
 			return &ldapclient.UserInfo{Username: "tool"}, nil
 		default:
@@ -121,6 +122,72 @@ func TestWithLDAPFailoverReturnsParallelSuccess(t *testing.T) {
 }
 
 type errString string
+
+func TestDomainQueryBudgetCancelsAndJoinsWorkers(t *testing.T) {
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.dcClients["dc1.testdomain.local"] = &ldapclient.ADClient{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	entered := make(chan struct{})
+	exited := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := withLDAPFailoverTimedContext(ctx, d, "hung lookup", "tool", func(ctx context.Context, _ *ldapclient.ADClient) (bool, error) {
+			defer close(exited)
+			close(entered)
+			<-ctx.Done()
+			return false, ctx.Err()
+		})
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("worker not started")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("cancellation lost")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("query not bounded")
+	}
+	select {
+	case <-exited:
+	default:
+		t.Fatal("query returned with leaked worker")
+	}
+}
+
+func TestLateLDAPFailureCannotRetireReplacement(t *testing.T) {
+	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous := &ldapclient.ADClient{}
+	replacement := &ldapclient.ADClient{}
+	d.dcClients["127.0.0.1"] = previous
+	_, _, err = withLDAPFailoverTimedContext(context.Background(), d, "generation test", "tool", func(_ context.Context, client *ldapclient.ADClient) (bool, error) {
+		if client != previous {
+			t.Fatal("wrong generation dispatched")
+		}
+		d.mu.Lock()
+		d.dcClients["127.0.0.1"] = replacement
+		d.mu.Unlock()
+		return false, errString("network error")
+	})
+	if err == nil {
+		t.Fatal("failed lookup succeeded")
+	}
+	if d.dcClients["127.0.0.1"] != replacement {
+		t.Fatal("late failure retired a replacement")
+	}
+}
 
 func (e errString) Error() string {
 	return string(e)

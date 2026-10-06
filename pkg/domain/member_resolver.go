@@ -55,7 +55,7 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) string {
 		nil,
 	)
 
-	sr, err := client.LDAPConn().Search(req)
+	sr, err := client.Search(req)
 	if err != nil || len(sr.Entries) == 0 {
 		return ""
 	}
@@ -105,7 +105,7 @@ func (d *Domain) GetUIDByDN(dn string) uint32 {
 		nil,
 	)
 
-	sr, err := client.LDAPConn().Search(req)
+	sr, err := client.Search(req)
 	if err != nil || len(sr.Entries) == 0 {
 		return 0
 	}
@@ -155,7 +155,7 @@ func (d *Domain) GetGIDByDN(dn string) uint32 {
 		nil,
 	)
 
-	sr, err := client.LDAPConn().Search(req)
+	sr, err := client.Search(req)
 	if err != nil || len(sr.Entries) == 0 {
 		return 0
 	}
@@ -280,7 +280,7 @@ func (d *Domain) verifyDNIndexMappings(dn string) {
 		nil,
 	)
 
-	sr, err := client.LDAPConn().Search(req)
+	sr, err := client.Search(req)
 	if err != nil || len(sr.Entries) == 0 {
 		return
 	}

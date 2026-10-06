@@ -1,8 +1,10 @@
 package krb5
 
 import (
+	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"runtime/debug"
 	"strings"
 	"sync"
@@ -34,23 +36,28 @@ type ServiceOptions struct {
 
 // Service provides a singleton Kerberos service with centralized caching.
 type Service struct {
-	mu             sync.Mutex
-	cache          ClientCache
-	config         ConfigBuilder
-	ticketCache    TicketCache
-	cacheKeys      map[string]string
-	clientCfg      Config
-	hasClientCfg   bool
-	activeClient   *client.Client
-	activeCacheKey string
-	debugKrb5      bool
-	debugCache     bool
-	debugGSSAPI    bool
-	debugSPN       bool
-	loginGroup     singleflight.Group
-	ticketGroup    singleflight.Group
-	templates      map[string]clientTemplate
-	realmTpl       map[string]clientTemplate
+	mu              sync.Mutex
+	cache           ClientCache
+	config          ConfigBuilder
+	ticketCache     TicketCache
+	cacheKeys       map[string]string
+	clientCfg       Config
+	hasClientCfg    bool
+	activeClient    *client.Client
+	activeCacheKey  string
+	debugKrb5       bool
+	debugCache      bool
+	debugGSSAPI     bool
+	debugSPN        bool
+	loginGroup      singleflight.Group
+	ticketGroup     singleflight.Group
+	templates       map[string]clientTemplate
+	realmTpl        map[string]clientTemplate
+	operationCtx    context.Context
+	operationCancel context.CancelFunc
+	kdcOverride     string
+	ownedClients    []*client.Client
+	ownedClose      sync.Once
 }
 
 var (
@@ -224,6 +231,11 @@ func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 // GetOrCreateClient returns a cached Kerberos client or creates a new one.
 // If replaceKDC is true, the KDC list for the realm is replaced with kdcAddr.
 func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool) (*client.Client, bool, error) {
+	if s.operationCtx != nil {
+		if err := s.operationCtx.Err(); err != nil {
+			return nil, false, err
+		}
+	}
 	if cfg.Keytab == "" || cfg.Principal == "" {
 		return nil, false, fmt.Errorf("missing keytab or principal")
 	}
@@ -264,6 +276,21 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 		krb5conf := s.config.NewConfig()
 		krb5conf.LibDefaults.DNSLookupKDC = false
 		krb5conf.LibDefaults.DefaultRealm = realm
+		if s.operationCtx != nil {
+			ensureRealmKDCs(krb5conf, principalRealm, []string{contextKDCURL}, true)
+			restrictContextKDCs(krb5conf)
+			s.config.EnsureTGSOptions(krb5conf)
+			owned := client.NewWithKeytab(username, principalRealm, kt, krb5conf, client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: contextKDCTransport{s.operationCtx, s.kdcOverride}}))
+			s.mu.Lock()
+			if err := s.operationCtx.Err(); err != nil {
+				s.mu.Unlock()
+				owned.Destroy()
+				return nil, err
+			}
+			s.ownedClients = append(s.ownedClients, owned)
+			s.mu.Unlock()
+			return owned, nil
+		}
 		if kdcAddr != "" {
 			ensureRealmKDCs(krb5conf, principalRealm, []string{kdcAddr}, replaceKDC)
 		}
@@ -279,7 +306,7 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 		return nil, false, err
 	}
 
-	if fromCache && kdcAddr != "" {
+	if fromCache && kdcAddr != "" && s.operationCtx == nil {
 		ensureRealmKDCs(krbClient.Config, principalRealm, []string{kdcAddr}, replaceKDC)
 	}
 
@@ -289,6 +316,16 @@ func (s *Service) GetOrCreateClient(cfg Config, kdcAddr string, replaceKDC bool)
 // EnsureLogin ensures the client has a valid TGT, performing an AS exchange if needed.
 // Returns the active logged-in client (which may be a replacement selected from parallel KDC attempts).
 func (s *Service) EnsureLogin(krbClient *client.Client, cacheKey, principal, realm, kdcAddr string, fromCache bool) (*client.Client, error) {
+	if s.operationCtx != nil {
+		if err := s.operationCtx.Err(); err != nil {
+			return nil, err
+		}
+		if err := krbClient.AffirmLogin(); err != nil {
+			return nil, err
+		}
+		s.setActiveClientWithCacheKey(krbClient, cacheKey)
+		return krbClient, nil
+	}
 	if krbClient == nil {
 		return nil, fmt.Errorf("kerberos client is nil")
 	}
@@ -444,6 +481,23 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 	routingRealm := explicitRealm
 	if routingRealm == "" {
 		routingRealm = realmForSPN(krbClient, spn)
+	}
+	if s.operationCtx != nil {
+		if err := s.operationCtx.Err(); err != nil {
+			return messages.Ticket{}, types.EncryptionKey{}, false, err
+		}
+		ensureRealmKDCs(krbClient.Config, routingRealm, []string{contextKDCURL}, true)
+		if explicitRealm != "" {
+			if krbClient.Config.DomainRealm == nil {
+				krbClient.Config.DomainRealm = make(krbconfig.DomainRealm)
+			}
+			parts := strings.Split(requestSPN, "/")
+			if len(parts) > 1 {
+				krbClient.Config.DomainRealm[strings.ToLower(parts[1])] = routingRealm
+			}
+		}
+		ticket, key, err := krbClient.GetServiceTicket(requestSPN)
+		return ticket, key, false, err
 	}
 
 	if ticket, ekey, ok := krbClient.GetCachedTicket(spn); ok {

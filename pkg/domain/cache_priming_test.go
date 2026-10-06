@@ -13,9 +13,7 @@ import (
 )
 
 func TestUpsertDomainInfoCopiesSites(t *testing.T) {
-	d := &Domain{
-		domainInfoCache: make(map[string]*DomainInfo),
-	}
+	d := &Domain{domainState: &domainState{domainInfoCache: make(map[string]*DomainInfo)}}
 
 	sites := []string{"SiteA", "SiteB"}
 	d.UpsertDomainInfo("example.com", DomainInfo{
@@ -39,9 +37,7 @@ func TestUpsertDomainInfoCopiesSites(t *testing.T) {
 }
 
 func TestUpsertDomainDCsCopiesEntries(t *testing.T) {
-	d := &Domain{
-		dcCache: make(map[string][]CachedDC),
-	}
+	d := &Domain{domainState: &domainState{dcCache: make(map[string][]CachedDC)}}
 
 	entries := []CachedDC{{Name: "dc1.example.com", IP: "192.0.2.10"}}
 	d.UpsertDomainDCs("example.com", entries)
@@ -59,7 +55,7 @@ func TestUpsertDomainDCsCopiesEntries(t *testing.T) {
 }
 
 func TestUpsertTrustedDomainsCopiesEntries(t *testing.T) {
-	d := &Domain{}
+	d := &Domain{domainState: &domainState{}}
 
 	entries := []ldapclient.TrustedDomainInfo{{Domain: "CHILD", DNSDomain: "child.example.com", Online: true}}
 	d.UpsertTrustedDomains(entries)
@@ -77,9 +73,8 @@ func TestUpsertTrustedDomainsCopiesEntries(t *testing.T) {
 }
 
 func TestGetDCsUsesTrustedDomainNormalization(t *testing.T) {
-	d := &Domain{
-		dnsDomain: "testdomain.local",
-		dcCache:   make(map[string][]CachedDC),
+	d := &Domain{domainState: &domainState{dnsDomain: "testdomain.local",
+		dcCache: make(map[string][]CachedDC)},
 	}
 
 	d.UpsertTrustedDomains([]ldapclient.TrustedDomainInfo{{Domain: "CHILD", DNSDomain: "child.testdomain.local", Online: true}})
@@ -95,9 +90,8 @@ func TestGetDCsUsesTrustedDomainNormalization(t *testing.T) {
 }
 
 func TestGetDCsPrefersBestRatedDC(t *testing.T) {
-	d := &Domain{
-		dnsDomain: "example.com",
-		dcCache:   make(map[string][]CachedDC),
+	d := &Domain{domainState: &domainState{dnsDomain: "example.com",
+		dcCache: make(map[string][]CachedDC)},
 	}
 	d.UpsertDomainDCs("example.com", []CachedDC{
 		{Name: "dc-slow.example.com", IP: "192.0.2.10"},
@@ -129,7 +123,7 @@ func TestListTrustedDomainsForWinbindBuildsOrderedEntries(t *testing.T) {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
 	}
 
-	d := &Domain{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}
+	d := &Domain{domainState: &domainState{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}}
 	d.UpsertObjectRecord("CN=domain,DC=testdomain,DC=local", map[string][]string{
 		"objectClass": []string{"top", "domainDNS"},
 		"netbiosname": []string{"TESTDOMAIN"},
@@ -178,7 +172,7 @@ func TestCheckMachineAccountUsesCachedSIDs(t *testing.T) {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
 	}
 
-	d := &Domain{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}
+	d := &Domain{domainState: &domainState{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}}
 	d.UpsertObjectRecord("DC=testdomain,DC=local", map[string][]string{
 		"objectClass": []string{"top", "domainDNS"},
 		"objectSid":   []string{"S-1-5-21-5-7-6-400"},
@@ -220,7 +214,7 @@ func TestResolveWinbindDomainSummaryUsesCachedValues(t *testing.T) {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
 	}
 
-	d := &Domain{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}
+	d := &Domain{domainState: &domainState{dnsDomain: "testdomain.local", watchedDN: make(map[string]struct{})}}
 	d.UpsertObjectRecord("DC=testdomain,DC=local", map[string][]string{
 		"objectClass": []string{"top", "domainDNS"},
 		"objectSid":   []string{"S-1-5-21-5-7-6-400"},
@@ -243,10 +237,9 @@ func TestResolveWinbindDomainSummaryUsesCachedValues(t *testing.T) {
 }
 
 func TestResolveDsGetDCNameUsesNormalizedTrustedDomain(t *testing.T) {
-	d := &Domain{
-		dnsDomain:       "testdomain.local",
+	d := &Domain{domainState: &domainState{dnsDomain: "testdomain.local",
 		dcCache:         make(map[string][]CachedDC),
-		domainInfoCache: make(map[string]*DomainInfo),
+		domainInfoCache: make(map[string]*DomainInfo)},
 	}
 
 	d.UpsertTrustedDomains([]ldapclient.TrustedDomainInfo{{
