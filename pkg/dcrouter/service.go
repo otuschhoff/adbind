@@ -2,6 +2,7 @@ package dcrouter
 
 import (
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"sync"
@@ -11,6 +12,32 @@ import (
 )
 
 type dnsProvider struct{}
+
+func (dnsProvider) BeginDNSAttempt(query, server string) (func(error), bool) {
+	domain := dns.GetPrimaryDNSDomain()
+	matchedLength := 0
+	query = normalizeDomain(query)
+	for _, candidate := range GetKnownDomains() {
+		if (query == candidate || strings.HasSuffix(query, "."+candidate)) && len(candidate) > matchedLength {
+			domain, matchedLength = candidate, len(candidate)
+		}
+	}
+	router := GetDomainRouter(domain)
+	host := server
+	address := server
+	if parsed, _, err := net.SplitHostPort(server); err == nil {
+		address = parsed
+	}
+	for _, dc := range router.GetAllDCsWithRole(DCRoleDNS) {
+		for _, ip := range dc.IPs {
+			if ip.String() == address {
+				host = strings.ToLower(dc.FQDN)
+			}
+		}
+	}
+	attempt, ok := router.BeginAttempt(host, DCRoleDNS)
+	return func(err error) { router.FinishAttempt(attempt, err) }, ok
+}
 
 var (
 	routerMu      sync.RWMutex

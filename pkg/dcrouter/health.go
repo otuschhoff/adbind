@@ -1,0 +1,237 @@
+package dcrouter
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"strings"
+	"time"
+)
+
+type HealthStatus string
+
+const (
+	HealthUnknown     HealthStatus = "unknown"
+	HealthHealthy     HealthStatus = "healthy"
+	HealthDegraded    HealthStatus = "degraded"
+	HealthUnavailable HealthStatus = "unavailable"
+	HealthStopped     HealthStatus = "stopped"
+)
+
+type HealthSnapshot struct {
+	Host       string
+	Role       DCRole
+	Status     HealthStatus
+	Reason     FailureKind
+	Generation uint64
+	Revision   uint64
+	At         time.Time
+	NextProbe  time.Time
+}
+
+type Attempt struct {
+	Host       string
+	Role       DCRole
+	Generation uint64
+	probe      bool
+	sequence   uint64
+}
+
+type healthKey struct {
+	host string
+	role DCRole
+}
+type endpointHealth struct {
+	HealthSnapshot
+	failures  int
+	successes int
+	probing   bool
+	issued    uint64
+	applied   uint64
+}
+
+func (r *Router) nowLocked() time.Time {
+	if r.healthClock != nil {
+		return r.healthClock()
+	}
+	return time.Now().UTC()
+}
+
+func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.healthStopped {
+		return Attempt{}, false
+	}
+	if r.health == nil {
+		r.health = make(map[healthKey]*endpointHealth)
+	}
+	key := healthKey{host, role}
+	state := r.health[key]
+	if state == nil {
+		r.healthGeneration++
+		state = &endpointHealth{HealthSnapshot: HealthSnapshot{Host: host, Role: role, Status: HealthUnknown, Generation: r.healthGeneration, At: r.nowLocked()}}
+		r.health[key] = state
+	}
+	stale := false
+	if entry := r.entries[host]; entry != nil {
+		stale = r.nowLocked().Sub(state.At) > 15*time.Minute || (state.Status == HealthUnknown && (entry.seenAt.IsZero() || r.nowLocked().Sub(entry.seenAt) > 15*time.Minute))
+	}
+	probe := state.failures > 0 || stale
+	if probe && (state.probing || r.nowLocked().Before(state.NextProbe)) {
+		return Attempt{}, false
+	}
+	if probe {
+		state.probing = true
+	}
+	state.issued++
+	return Attempt{Host: host, Role: role, Generation: state.Generation, probe: probe, sequence: state.issued}, true
+}
+
+func (r *Router) FinishAttempt(attempt Attempt, err error) {
+	r.mu.Lock()
+	state := r.health[healthKey{attempt.Host, attempt.Role}]
+	if r.healthStopped || state == nil || state.Generation != attempt.Generation || attempt.sequence < state.applied {
+		r.mu.Unlock()
+		return
+	}
+	if attempt.probe {
+		state.probing = false
+	}
+	if errors.Is(err, context.Canceled) {
+		r.mu.Unlock()
+		return
+	}
+	kind := ClassifyError(err)
+	if err != nil && !Retryable(err) && kind != FailureNotFound && kind != FailureCredentials && kind != FailureAuthorization {
+		r.mu.Unlock()
+		return
+	}
+	state.applied = attempt.sequence
+	state.At = r.nowLocked()
+	if err == nil || kind == FailureNotFound || kind == FailureCredentials || kind == FailureAuthorization {
+		state.successes++
+		state.Reason = FailureNone
+		if kind == FailureCredentials || kind == FailureAuthorization {
+			state.Reason = kind
+		}
+		if state.failures == 0 || state.successes >= 2 {
+			state.Status = HealthHealthy
+			state.failures = 0
+			state.NextProbe = time.Time{}
+		} else {
+			state.Status = HealthDegraded
+			state.NextProbe = state.At
+		}
+	} else if Retryable(err) {
+		state.successes = 0
+		if state.failures < 8 {
+			state.failures++
+		}
+		delay := 250 * time.Millisecond << (state.failures - 1)
+		if delay > 30*time.Second {
+			delay = 30 * time.Second
+		}
+		jitter := rand.Float64()
+		if r.healthJitter != nil {
+			jitter = r.healthJitter()
+		}
+		delay = time.Duration(float64(delay) * (0.8 + 0.4*jitter))
+		if delay > 30*time.Second {
+			delay = 30 * time.Second
+		}
+		state.Status = HealthUnavailable
+		state.Reason = kind
+		state.NextProbe = state.At.Add(delay)
+	} else {
+		r.mu.Unlock()
+		return
+	}
+	r.healthRevision++
+	state.Revision = r.healthRevision
+	snap := state.HealthSnapshot
+	callbacks := make([]func(HealthSnapshot), 0, len(r.healthHooks))
+	for _, callback := range r.healthHooks {
+		callbacks = append(callbacks, callback)
+	}
+	r.mu.Unlock()
+	for _, callback := range callbacks {
+		callback(snap)
+	}
+}
+
+func (r *Router) Health(host string, role DCRole) HealthSnapshot {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if state := r.health[healthKey{strings.TrimSuffix(strings.ToLower(host), "."), role}]; state != nil {
+		return state.HealthSnapshot
+	}
+	return HealthSnapshot{Host: host, Role: role, Status: HealthUnknown}
+}
+
+func (r *Router) ServiceHealth(role DCRole) HealthSnapshot {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	snapshot := HealthSnapshot{Role: role, Status: HealthUnknown, Generation: r.healthGeneration, Revision: r.healthRevision}
+	healthy, degraded, failed := 0, 0, 0
+	for _, state := range r.health {
+		if state.Role != role {
+			continue
+		}
+		if state.At.After(snapshot.At) {
+			snapshot.At = state.At
+		}
+		if !state.NextProbe.IsZero() && (snapshot.NextProbe.IsZero() || state.NextProbe.Before(snapshot.NextProbe)) {
+			snapshot.NextProbe = state.NextProbe
+		}
+		switch state.Status {
+		case HealthHealthy:
+			healthy++
+		case HealthDegraded:
+			degraded++
+		case HealthUnavailable:
+			failed++
+			snapshot.Reason = state.Reason
+		}
+	}
+	switch {
+	case healthy > 0 && failed == 0 && degraded == 0:
+		snapshot.Status = HealthHealthy
+	case healthy > 0 || degraded > 0:
+		snapshot.Status = HealthDegraded
+	case failed > 0:
+		snapshot.Status = HealthUnavailable
+	}
+	if r.healthStopped {
+		snapshot.Status = HealthStopped
+	}
+	return snapshot
+}
+
+func (r *Router) OnHealth(callback func(HealthSnapshot)) func() {
+	if callback == nil {
+		return func() {}
+	}
+	r.mu.Lock()
+	if r.healthHooks == nil {
+		r.healthHooks = make(map[uint64]func(HealthSnapshot))
+	}
+	r.nextWatcherID++
+	id := r.nextWatcherID
+	r.healthHooks[id] = callback
+	r.mu.Unlock()
+	return func() { r.mu.Lock(); delete(r.healthHooks, id); r.mu.Unlock() }
+}
+
+func (r *Router) invalidateHealthLocked(host string) {
+	for key, state := range r.health {
+		if key.host != host {
+			continue
+		}
+		r.healthRevision++
+		r.healthGeneration++
+		state.HealthSnapshot = HealthSnapshot{Host: host, Role: key.role, Status: HealthUnknown, Generation: r.healthGeneration, Revision: r.healthRevision, At: r.nowLocked()}
+		state.failures, state.successes, state.probing = 0, 0, false
+	}
+}

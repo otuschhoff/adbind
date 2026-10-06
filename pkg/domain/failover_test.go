@@ -2,13 +2,22 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"gopkg.in/yaml.v3"
 )
 
 func TestIsRetryableLDAPError(t *testing.T) {
@@ -18,10 +27,10 @@ func TestIsRetryableLDAPError(t *testing.T) {
 		want bool
 	}{
 		{name: "nil", err: nil, want: false},
-		{name: "connection closed", err: errString("LDAP Result Code 200 \"Network Error\": ldap: connection closed"), want: true},
-		{name: "network error", err: errString("network error"), want: true},
-		{name: "closed network connection", err: errString("use of closed network connection"), want: true},
-		{name: "broken pipe", err: errString("write: broken pipe"), want: true},
+		{name: "connection closed", err: ldap.NewError(ldap.ErrorNetwork, errors.New("connection closed")), want: true},
+		{name: "network error", err: syscall.ECONNRESET, want: true},
+		{name: "timeout", err: context.DeadlineExceeded, want: true},
+		{name: "broken pipe", err: syscall.EPIPE, want: true},
 		{name: "non retryable", err: errString("LDAP Result Code 32 \"No Such Object\""), want: false},
 	}
 
@@ -35,7 +44,7 @@ func TestIsRetryableLDAPError(t *testing.T) {
 }
 
 func TestWithLDAPFailoverNoClients(t *testing.T) {
-	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := newFailoverDomain()
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -52,7 +61,7 @@ func TestWithLDAPFailoverNoClients(t *testing.T) {
 }
 
 func TestWithLDAPFailoverAggregatesNonRetryableErrorsAcrossServers(t *testing.T) {
-	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := newFailoverDomain()
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -67,9 +76,9 @@ func TestWithLDAPFailoverAggregatesNonRetryableErrorsAcrossServers(t *testing.T)
 		calls.Add(1)
 		switch client {
 		case first:
-			return nil, errString("LDAP Result Code 32 \"No Such Object\"")
+			return nil, ldap.NewError(ldap.LDAPResultBusy, errors.New("busy"))
 		case second:
-			return nil, errString("LDAP Result Code 49 \"Invalid Credentials\"")
+			return nil, ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("credentials"))
 		default:
 			return nil, fmt.Errorf("unexpected client %p", client)
 		}
@@ -92,7 +101,7 @@ func TestWithLDAPFailoverAggregatesNonRetryableErrorsAcrossServers(t *testing.T)
 }
 
 func TestWithLDAPFailoverReturnsParallelSuccess(t *testing.T) {
-	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := newFailoverDomain()
 	if err != nil {
 		t.Fatalf("domain.New() failed: %v", err)
 	}
@@ -123,8 +132,16 @@ func TestWithLDAPFailoverReturnsParallelSuccess(t *testing.T) {
 
 type errString string
 
-func TestDomainQueryBudgetCancelsAndJoinsWorkers(t *testing.T) {
+func newFailoverDomain() (*Domain, error) {
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	if err == nil {
+		d.router = dcrouter.NewRouter()
+	}
+	return d, err
+}
+
+func TestDomainQueryBudgetCancelsAndJoinsWorkers(t *testing.T) {
+	d, err := newFailoverDomain()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +182,7 @@ func TestDomainQueryBudgetCancelsAndJoinsWorkers(t *testing.T) {
 }
 
 func TestLateLDAPFailureCannotRetireReplacement(t *testing.T) {
-	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
+	d, err := newFailoverDomain()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +196,7 @@ func TestLateLDAPFailureCannotRetireReplacement(t *testing.T) {
 		d.mu.Lock()
 		d.dcClients["127.0.0.1"] = replacement
 		d.mu.Unlock()
-		return false, errString("network error")
+		return false, syscall.ECONNRESET
 	})
 	if err == nil {
 		t.Fatal("failed lookup succeeded")
@@ -191,4 +208,215 @@ func TestLateLDAPFailureCannotRetireReplacement(t *testing.T) {
 
 func (e errString) Error() string {
 	return string(e)
+}
+
+func TestPreferredLDAPReadDoesNotFanOut(t *testing.T) {
+	d, _ := newFailoverDomain()
+	for index := 0; index < 8; index++ {
+		d.dcClients[fmt.Sprintf("dc%d.test", index)] = &ldapclient.ADClient{}
+	}
+	var calls atomic.Int32
+	value, _, err := withLDAPFailoverTimedContext(context.Background(), d, "preferred", "tool", func(context.Context, *ldapclient.ADClient) (int, error) { calls.Add(1); return 7, nil })
+	if err != nil || value != 7 || calls.Load() != 1 {
+		t.Fatalf("value=%d calls=%d error=%v", value, calls.Load(), err)
+	}
+}
+
+func TestLDAPFailoverHasTwoAttemptLimitAndRetainsCauses(t *testing.T) {
+	d, _ := newFailoverDomain()
+	for index := 0; index < 8; index++ {
+		d.dcClients[fmt.Sprintf("dc%d.test", index)] = &ldapclient.ADClient{}
+	}
+	var calls atomic.Int32
+	cause := ldap.NewError(ldap.LDAPResultBusy, errors.New("busy"))
+	_, _, err := withLDAPFailoverTimedContext(context.Background(), d, "bounded", "tool", func(context.Context, *ldapclient.ADClient) (bool, error) { calls.Add(1); return false, cause })
+	var typed *ldap.Error
+	if calls.Load() != 2 || !errors.Is(err, cause) || !errors.As(err, &typed) {
+		t.Fatalf("calls=%d error=%v", calls.Load(), err)
+	}
+}
+
+func TestSemanticLDAPFailuresDoNotRetry(t *testing.T) {
+	for _, code := range []uint16{ldap.LDAPResultInvalidCredentials, ldap.LDAPResultNoSuchObject, ldap.LDAPResultInsufficientAccessRights} {
+		d, _ := newFailoverDomain()
+		d.dcClients["dc1.test"] = &ldapclient.ADClient{}
+		d.dcClients["dc2.test"] = &ldapclient.ADClient{}
+		var calls atomic.Int32
+		cause := ldap.NewError(code, errors.New("semantic failure"))
+		_, _, err := withLDAPFailoverTimedContext(context.Background(), d, "semantic", "tool", func(context.Context, *ldapclient.ADClient) (bool, error) { calls.Add(1); return false, cause })
+		if calls.Load() != 1 || !errors.Is(err, cause) || len(d.dcClients) != 2 {
+			t.Fatalf("code=%d calls=%d error=%v", code, calls.Load(), err)
+		}
+	}
+}
+
+func TestCoalescedLDAPSetupAndLateTopologyReplacement(t *testing.T) {
+	d, _ := newFailoverDomain()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	d.newLDAPClient = func(context.Context, ldapclient.Config) (*ldapclient.ADClient, error) {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		<-release
+		return &ldapclient.ADClient{}, nil
+	}
+	var workers sync.WaitGroup
+	for index := 0; index < 16; index++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			d.connectLDAPDCContext(context.Background(), d.cfg, AdDC{FQDN: "dc.test"})
+		}()
+	}
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("setup not started")
+	}
+	close(release)
+	workers.Wait()
+	if calls.Load() != 1 || d.dcClients["dc.test"] == nil {
+		t.Fatalf("setups=%d clients=%d", calls.Load(), len(d.dcClients))
+	}
+	d.reconcileLDAPSnapshot(dcrouter.TopologySnapshot{Generation: 2, DCs: []dcrouter.DC{{FQDN: "dc.test", Roles: dcrouter.DCRoleLDAP, IPs: []netip.Addr{netip.MustParseAddr("127.0.0.2")}}}})
+	if d.dcClients["dc.test"] != nil {
+		t.Fatal("changed IP retained old client")
+	}
+	replacement := &ldapclient.ADClient{}
+	d.dcClients["dc.test"] = replacement
+	d.reconcileLDAPSnapshot(dcrouter.TopologySnapshot{Generation: 1})
+	if d.dcClients["dc.test"] != replacement {
+		t.Fatal("old snapshot retired replacement")
+	}
+	d.reconcileLDAPSnapshot(dcrouter.TopologySnapshot{Generation: 3})
+	if d.dcClients["dc.test"] != nil {
+		t.Fatal("removed DC retained")
+	}
+}
+
+func TestPendingBindCannotPublishAfterTopologyChangeOrStop(t *testing.T) {
+	for _, stopDomain := range []bool{false, true} {
+		d, _ := newFailoverDomain()
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		d.newLDAPClient = func(ctx context.Context, _ ldapclient.Config) (*ldapclient.ADClient, error) {
+			close(entered)
+			select {
+			case <-release:
+				return &ldapclient.ADClient{}, nil
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); d.connectLDAPDCContext(context.Background(), d.cfg, AdDC{FQDN: "dc.test"}) }()
+		select {
+		case <-entered:
+		case <-time.After(time.Second):
+			t.Fatal("setup not started")
+		}
+		if stopDomain {
+			if err := d.Close(); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			d.reconcileLDAPSnapshot(dcrouter.TopologySnapshot{Generation: 1})
+			close(release)
+		}
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("setup did not drain")
+		}
+		if d.dcClients["dc.test"] != nil {
+			t.Fatal("obsolete setup published")
+		}
+	}
+}
+
+func TestDirectoryDialerUsesSnapshotAddress(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := (directoryDialer{dc: AdDC{IPs: []netip.Addr{netip.MustParseAddr("127.0.0.1")}}}).DialContext(ctx, "tcp", net.JoinHostPort("unresolvable.invalid", port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+}
+
+func TestPasswordAuthenticationIsSingleAttempt(t *testing.T) {
+	for _, cause := range []error{ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("invalid")), syscall.ECONNRESET} {
+		d, _ := newFailoverDomain()
+		d.dcClients["dc1.test"] = &ldapclient.ADClient{}
+		d.dcClients["dc2.test"] = &ldapclient.ADClient{}
+		var calls atomic.Int32
+		err := d.authenticateLDAPOnce(context.Background(), func(context.Context, *ldapclient.ADClient) error { calls.Add(1); return cause })
+		if calls.Load() != 1 || !errors.Is(err, cause) {
+			t.Fatalf("password attempts=%d error=%v", calls.Load(), err)
+		}
+		if dcrouter.ClassifyError(cause) == dcrouter.FailureCredentials && d.router.ServiceHealth(dcrouter.DCRoleLDAP).Status != dcrouter.HealthHealthy {
+			t.Fatal("credentials marked DC unavailable")
+		}
+	}
+}
+
+func TestDisablingHedgeKeepsSequentialFailover(t *testing.T) {
+	d, _ := newFailoverDomain()
+	d.cfg.DisableLDAPReadHedge = true
+	first, second := &ldapclient.ADClient{}, &ldapclient.ADClient{}
+	d.dcClients["dc1.test"], d.dcClients["dc2.test"] = first, second
+	value, _, err := withLDAPFailoverTimedContext(context.Background(), d, "no hedge", "tool", func(_ context.Context, client *ldapclient.ADClient) (bool, error) {
+		if client == first {
+			return false, ldap.NewError(ldap.LDAPResultBusy, errors.New("busy"))
+		}
+		return true, nil
+	})
+	if err != nil || !value {
+		t.Fatalf("sequential failover: %v", err)
+	}
+}
+
+func TestConfiguredHedgeRollbackDoesNotStartDelayedAttempt(t *testing.T) {
+	var app config.Config
+	if err := yaml.Unmarshal([]byte("ldap:\n  disable_read_hedge: true\ndomain:\n  dns_domain: test.local\nkerberos:\n  keytab: test.keytab\n  principal: host/test@TEST.LOCAL\n"), &app); err != nil {
+		t.Fatal(err)
+	}
+	cfg, enabled := BuildConfigFromApp(&app, BootstrapOptions{})
+	if !enabled || !cfg.DisableLDAPReadHedge {
+		t.Fatal("hedge rollback not propagated")
+	}
+	d, _ := newFailoverDomain()
+	d.cfg = cfg
+	d.dcClients["dc1.test"] = &ldapclient.ADClient{}
+	d.dcClients["dc2.test"] = &ldapclient.ADClient{}
+	var calls atomic.Int32
+	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	_, _, err := withLDAPFailoverTimedContext(ctx, d, "rollback", "tool", func(ctx context.Context, _ *ldapclient.ADClient) (bool, error) {
+		calls.Add(1)
+		<-ctx.Done()
+		return false, ctx.Err()
+	})
+	if calls.Load() != 1 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("attempts=%d error=%v", calls.Load(), err)
+	}
+}
+
+func TestRecoveryRemainsEnabledWithHealthySurvivor(t *testing.T) {
+	d, _ := newFailoverDomain()
+	good, _ := d.router.BeginAttempt("good.test", dcrouter.DCRoleLDAP)
+	d.router.FinishAttempt(good, nil)
+	bad, _ := d.router.BeginAttempt("bad.test", dcrouter.DCRoleLDAP)
+	d.router.FinishAttempt(bad, syscall.ECONNRESET)
+	if d.router.ServiceHealth(dcrouter.DCRoleLDAP).Status != dcrouter.HealthDegraded || !d.ldapRecoveryNeeded() {
+		t.Fatal("healthy survivor disabled failed-DC recovery")
+	}
 }

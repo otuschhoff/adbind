@@ -2,7 +2,7 @@
 
 Assessment date: **2026-09-10**. Baseline commit: **923ed50** (2026-07-01), plus the local Kerberos migration described below. Platform: Linux/amd64, Go 1.26.3.
 
-Implementation update: **2026-10-06**. **R1 and R2 DONE** with clean-export offline validation. Historical findings and metrics below describe the assessment baseline unless explicitly updated; see the phase evidence and completion ledger for current status. R0.3 live qualification remains pending.
+Implementation update: **2026-10-06**. **R1, R2 and R3 DONE** with clean-export offline validation. Historical findings and metrics below describe the assessment baseline unless explicitly updated; see the phase evidence and completion ledger for current status. R0.3 live qualification remains pending.
 
 **This is the single active refactoring document.** Earlier assessments, plans, and phase-completion reports are historical evidence, not additional work queues. Their useful proposals and remaining work are reconciled in section 8. Update this document as phases pass their gates; do not create more completion reports.
 
@@ -47,6 +47,8 @@ Redact credential-bearing fields before any encoding; default to metadata-only a
 
 ### F03 / P1: DNS outages poison the negative cache and delay DC changes
 
+**R3 partial remediation:** DNS outcomes now preserve typed causes and feed shared per-service health; transient failures and mixed transient/absence aggregates are not negative-cached. Coalesced recovery refreshes only discovery records and known DC IPs. Wire authority, canonical names, positive/negative TTLs and cache capacity remain R4.
+
 **R2 partial remediation:** shared flights now cancel waiters independently, cancel/join when the final waiter leaves, and do not negative-cache canceled work. Remaining authority, TTL, transient-failure and fallback policy work is R3/R4. The following describes the assessment baseline.
 
 **Source-confirmed.** [LookupSRV](pkg/dns/resolver.go#L239) and [LookupHost](pkg/dns/resolver.go#L349) cache failures, including cancellation/timeouts, as negative entries. The next lookup translates the entry to `IsNotFound`, so a transient outage can become NXDOMAIN at the local resolver. Successful answers are cached for a fixed hour rather than their wire TTL. The fallback tier is skipped when `fallback <= 0`, and otherwise starts only after the preferred attempt finishes plus the configured delay. Singleflight `Do` ties shared work to the initiating caller's context and does not independently cancel waiters.
@@ -63,6 +65,8 @@ Commit checkpoints only after complete, durable, paged refreshes; track domain/n
 
 ### F05 / P1: LDAP failover amplifies work and recovery is not coordinated
 
+**Remediated by R3, 2026-10-06:** preferred-first reads admit no more than two total attempts, with one optional delayed hedge; typed semantic failures do not retry, and password authentication remains single-attempt. Recovery/discovery and bind publication are coalesced and generation-guarded. The following describes the assessment baseline and earlier R2 remediation.
+
 **R2 partial remediation:** Domain queries have total budgets, at most four concurrent attempts, joined losers and connection-generation-safe retirement. Preferred-first selection, hedging, typed health feedback and coordinated rediscovery remain R3. The following describes the assessment baseline.
 
 **Source-confirmed.** [withLDAPFailoverTimed](pkg/domain/domain.go#L684) launches every connected DC concurrently for each operation. A winner does not cancel losers; a separate goroutine drains them. An early failure calls synchronous retirement/rediscovery before another result is consumed. [retireLDAPClient](pkg/domain/domain.go#L617) identifies the client by FQDN rather than the failed connection generation: a late failure can retire a replacement for the same DC. It immediately rediscovers/reconnects without a cooldown or per-domain singleflight at this boundary.
@@ -78,6 +82,8 @@ For Q cache misses and D DCs, this path can start approximately Q x D LDAP opera
 Add daemon-owned cancellation, connection tracking, bounded UDP/TCP/request admission, maximum in-flight bytes, deadlines, drain timeouts, and worker joins. Do not rely on server-side LDAP `TimeLimit` to bound an unresponsive network. Preserve standard NSS socket access while applying peer checks to privileged operations. **Owner: R2.**
 
 ### F07 / P1: Readiness describes startup history, not current health
+
+**Remediated by R3, 2026-10-06:** startup milestones are separate from reversible runtime health. Canceled/stopped waiters are removed, hook dispatch is bounded, and stale lifecycle, topology and health revisions are rejected. Metadata/role presence does not establish healthy service. The following describes the assessment baseline.
 
 **Source-confirmed.** [State transitions](pkg/domain/state.go#L235) set readiness booleans true and only expose a stopped terminal state; retiring all LDAP clients does not clear LDAP readiness. [WaitFor](pkg/domain/state.go#L142) leaves canceled waiters registered until a matching transition. [DC scanning](pkg/domain/dc_scanner.go#L23) defaults to an hour and retains old candidates on an empty result, without a bounded stale period in this cache. Presence of a role or a bound listener is not proof of usable DNS/Kerberos/LDAP service.
 
@@ -270,15 +276,27 @@ Gate: zero leaked accepted connections after Close; all test workers finish with
 
 Reassessment resolved unbounded handler waits, response-credit release before writes, startup injection races, unjoined upstream races, unsafe shared cancellation, private-client destruction, stale-generation retirement, authentication dispatcher blocking, nested paging budget loss and cross-realm transport escapes. No remaining offline R2 gate findings. Noncooperative third-party handlers produce a drain error and must be repaired by their owner; arbitrary Go goroutines cannot be forcibly terminated.
 
-### R3: Shared DC health and controlled recovery / TODO
+### R3: Shared DC health and controlled recovery / DONE (2026-10-06)
 
-Dependencies: R2. **R3.1 / medium / F05.** At [domain failover](pkg/domain/domain.go#L684), introduce candidate generation checks and coalesced retirement first; then preferred-first selection with at most one optional delayed hedge for idempotent reads. Add typed `errors.Is`/`errors.As` classification for transport, timeout, unavailable/busy, authorization, invalid credentials, and not-found. Preserve causes with `%w` or structured aggregates. Do not parallelize password authentication.
+Dependencies: R2. **R3.1 / DONE / medium / F05.** At [domain failover](pkg/domain/domain.go), introduce candidate generation checks and coalesced retirement first; then preferred-first selection with at most one optional delayed hedge for idempotent reads. Add typed `errors.Is`/`errors.As` classification for transport, timeout, unavailable/busy, authorization, invalid credentials, and not-found. Preserve causes with `%w` or structured aggregates. Do not parallelize password authentication.
 
-**R3.2 / medium / F03.** Feed DNS/KRB/LDAP successes and classified failures to one per-service health model in `dcrouter`: bounded exponential backoff with jitter, half-open probes, recovery hysteresis, and one in-flight discovery per domain. Preserve bootstrap fallback and SRV priority/weight within the site/health policy. Test connection reset, timeout, SERVFAIL, fast error vs slower success, and recovery without process restart.
+**R3.2 / DONE / medium / F03.** Feed DNS/KRB/LDAP successes and classified failures to one per-service health model in `dcrouter`: bounded exponential backoff with jitter, half-open probes, recovery hysteresis, and one in-flight discovery per domain. Preserve bootstrap fallback and SRV priority/weight within the site/health policy. Test connection reset, timeout, SERVFAIL, fast error vs slower success, and recovery without process restart.
 
-**R3.3 / medium / F07.** Make runtime health reversible in [state.go](pkg/domain/state.go), remove canceled waiters, bound hook dispatch, and test old-generation events after stop/reload. Add/remove/change-IP DC snapshots must reconcile the LDAP pool and age old candidates; metadata presence must not set service healthy.
+**R3.3 / DONE / medium / F07.** Make runtime health reversible in [state.go](pkg/domain/state.go), remove canceled waiters, bound hook dispatch, and test old-generation events after stop/reload. Add/remove/change-IP DC snapshots must reconcile the LDAP pool and age old candidates; metadata presence must not set service healthy.
 
 Gate: one failing DC does not cause an all-DC retry storm; replacement clients survive late failures; all services report degradation/recovery correctly; one rediscovery per domain under concurrent faults. Rollback: keep health telemetry and generation guards while disabling optional hedging; never fall back to unlimited retries.
+
+**Implementation and reassessment evidence:**
+
+- [Typed failures](pkg/dcrouter/errors.go) classify wrapped LDAP, DNS, native transport and Kerberos errors and preserve causes through structured aggregates. Semantic failures do not retire a DC or retry a supplied password. [Failover tests](pkg/domain/failover_test.go) prove preferred-only success, a two-attempt cap, delayed slower success, joined cancellation, typed aggregate causes, single-attempt authentication and YAML-to-Domain hedge rollback.
+- [Shared health](pkg/dcrouter/health.go) owns independent service leases, 250-ms exponential backoff with 20% jitter capped at 30 seconds, one half-open probe and two-success hysteresis. Endpoint generations, attempt ordering and service revisions fence old outcomes. Health precedes site/SRV priority; relative weights are retained within policy groups. Fake-clock tests cover reset, backoff, recovery, service isolation, aged-candidate probes and stale outcomes.
+- DNS uses the topology provider's optional health interface; native loopback tests prove SERVFAIL feedback, preserved causes, no transient negative caching and recovery without restart. KDC exchanges report native UDP/TCP outcomes and typed protocol responses; UDP/TCP fallback shares one lease and valid pre-authentication replies permit immediate protocol continuation. LDAP search/bind/auth outcomes use the same router model. Wire DNS semantics/capacity and shared singleton Kerberos cache lifecycle remain R4/R5.
+- [Discovery](pkg/dcrouter/dns_service.go) coalesces concurrent domain refreshes with independent waiter cancellation, bounded contextual resolution/probes and success/failure cooldowns. Tests prove one discovery for concurrent callers and that a canceled waiter cannot poison another. Recovery invalidates only discovery SRV records and known DC addresses before querying, preserving bootstrap fallback and last-known-good topology on transient failures.
+- [Pool recovery](pkg/domain/recovery.go) coalesces bind setup, pins reconnects to snapshot IPs without changing TLS/SPN hostnames, reconciles removed/changed endpoints and rejects late bind publication after topology changes/stop. A single lifecycle-owned probe/refill worker and per-host setup accounting drain on stop; each run has a five-second budget and at most two candidates. Degraded pools retain recovery even with a healthy survivor; retained unhealthy connections receive bounded root-DSE probes and transport failures retire matching generations. Rejected machine credentials/authorization do not trigger automatic bind retries. Health evidence older than 15 minutes admits only one revalidation probe independently of metadata refresh.
+- [Runtime state](pkg/domain/state.go) preserves startup milestones separately, publishes reversible status/reason/generation/revision/time/next-probe snapshots, removes canceled waiters, wakes stopped waiters and caps user hook dispatch at four slots with no unbounded queue. Lifecycle and service revision tests reject old events after stop or newer observations. Role metadata and a bound DNS listener do not establish healthy upstream service.
+- Worktree `make check` and the final candidate-index export's `GOPROXY=off make check` passed command builds, all 35 scoped packages (22 with tests), vet, both historical race/shuffle seeds twice and random race/shuffle three times. The final clean gate includes every reassessment repair; module verification and staged whitespace checks pass. Clean-export connection-audited tests recorded 40 IPv4/IPv6 attempts, all loopback. No live daemon, AD join, privileged listener or host configuration mutation was run. Hosted CI and R0.3 lab qualification were not run. Existing resolver-config scanner diagnostics remain outside this phase.
+
+Reassessment repaired shared fixture health, UDP-to-TCP backoff interference, nested semantic/transport classification, canceled-result poisoning, stale bind/topology publication, out-of-order health snapshots, hidden cached-IP rediscovery, restored membership aging, health expiry independent of metadata, healthy-survivor recovery, transport retirement during recovery probes and readiness inferred from metadata/rejected binds. No remaining offline R3 gate findings. Hooks must be cooperative; excess dispatch is intentionally dropped. R0.3 remains the live successful AD/GSSAPI/cross-realm gate, and R4-R8 retain their independent scope.
 
 ### R4: Correct, bounded, persistent caches / TODO
 
@@ -392,5 +410,6 @@ Do not carry unverified protocol examples from those drafts into implementation:
 
 - **DONE:** source review, measured offline baseline, historical report reconciliation, canonical fork imports/API adaptation, module tidy, keytab regressions, command builds, diagnostic source visibility, build requirement documentation; **R1.1 secure authentication/recording, R1.2 reproducible offline gates, R2.1 bounded listener lifecycle and R2.2 contextual LDAP/Kerberos budgets**, verified 2026-10-06.
 - **PARTIAL:** R0 migration, awaiting live AD/GSSAPI/cross-realm qualification.
-- **TODO:** R3-R8, plus the separate R0.3 lab gate. R1/R2 completion does not establish daemon resilience or production capacity.
-- **Next change:** R3.1 preferred-first DC reads, typed failure classification and coordinated recovery, retaining R2 admission, deadlines and generation guards.
+- **DONE:** R3.1 controlled LDAP reads/recovery, R3.2 shared per-service health/coalesced discovery and R3.3 reversible readiness/topology reconciliation, clean-export verified 2026-10-06.
+- **TODO:** R4-R8, plus the separate R0.3 lab gate. Offline phase completion does not establish live interoperability or production capacity.
+- **Next change:** R4.1 wire DNS result/authority/TTL semantics, retaining shared health and bounded recovery.

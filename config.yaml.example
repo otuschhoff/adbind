@@ -12,6 +12,7 @@ ldap:
   # base_dn: DC=example,DC=com         # Optional: auto-generated from dns_domain if not set
   # home_dir_base_path: /home          # Optional: fallback base when LDAP homeDirectory is missing
   use_tls: true  # Required for password authentication; trust the AD CA in the OS CA store
+  # disable_read_hedge: true  # Optional: disable the delayed second LDAP read; retain bounded failover and health
 
 # Kerberos/GSSAPI authentication for directory queries
 # Password authentication uses a separate verified StartTLS connection.
