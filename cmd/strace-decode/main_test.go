@@ -13,7 +13,96 @@ import (
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/testutil"
 )
+
+func syntheticReferenceTrace(t *testing.T, scenario string) string {
+	t.Helper()
+	const domainSID = "S-1-5-21-647557796-3002075530-702996772"
+	sid := domainSID + "-7507"
+	var command uint32
+	payload := make([]byte, 4000)
+	var extra, sideband []byte
+	switch scenario {
+	case "wbinfo-r":
+		command = 6
+		gids := []uint32{5000, 7001, 7002}
+		binary.LittleEndian.PutUint32(payload[:4], uint32(len(gids)))
+		extra = make([]byte, 4*len(gids))
+		for index, gid := range gids {
+			binary.LittleEndian.PutUint32(extra[index*4:], gid)
+		}
+	case "wbinfo-S", "wbinfo-Y":
+		command = 25
+		sideband = []byte(sid + "\n\x00")
+		extra = []byte("U10001\n\x00")
+		if scenario == "wbinfo-Y" {
+			extra = []byte("G7001\n\x00")
+		}
+	case "wbinfo--user-sidinfo":
+		command = 3
+		copy(payload[:256], "user01")
+		copy(payload[256:512], "*")
+		binary.LittleEndian.PutUint32(payload[512:516], 10001)
+		binary.LittleEndian.PutUint32(payload[516:520], 5000)
+		copy(payload[520:776], "Example User One (Consultant)")
+		copy(payload[776:1032], "/fme/users/user01")
+		copy(payload[1032:1288], "/bin/bash")
+	case "wbinfo--user-sids", "wbinfo--user-domgroups", "fail-user-sids", "wbinfo--sid-aliases", "fail-sid-aliases":
+		command = 44
+		count := 156
+		firstSID := sid
+		if scenario == "wbinfo--user-domgroups" || scenario == "fail-user-sids" {
+			command = 45
+		}
+		if scenario == "fail-user-sids" || scenario == "fail-sid-aliases" {
+			sid = domainSID + "-12749"
+		}
+		if scenario == "wbinfo--sid-aliases" || scenario == "fail-sid-aliases" {
+			command = 46
+			if scenario == "fail-sid-aliases" {
+				command = 47
+			}
+			count = 4
+			firstSID = domainSID + "-26265"
+			sideband = []byte(sid + "\n\x00")
+		}
+		binary.LittleEndian.PutUint32(payload[:4], uint32(count))
+		var list strings.Builder
+		list.WriteString(firstSID + "\n")
+		for index := 1; index < count; index++ {
+			fmt.Fprintf(&list, "S-1-5-21-5-7-6-%d\n", 10000+index)
+		}
+		list.WriteByte(0)
+		extra = []byte(list.String())
+	default:
+		t.Fatalf("unknown synthetic trace scenario %q", scenario)
+	}
+	request := make([]byte, 2128)
+	binary.LittleEndian.PutUint32(request[:4], uint32(len(request)))
+	binary.LittleEndian.PutUint32(request[4:8], command)
+	copy(request[280:], "wbinfo")
+	if len(sideband) == 0 {
+		copy(request[320:], sid)
+	}
+	response := make([]byte, 4008+len(extra))
+	binary.LittleEndian.PutUint32(response[:4], uint32(len(response)))
+	binary.LittleEndian.PutUint32(response[4:8], 2)
+	copy(response[8:], payload)
+	copy(response[4008:], extra)
+	records := []testutil.TraceIO{
+		{Operation: "write", Data: request[:8]},
+		{Operation: "write", Data: request[8:]},
+	}
+	if len(sideband) != 0 {
+		records = append(records, testutil.TraceIO{Operation: "write", Data: sideband})
+	}
+	records = append(records, testutil.TraceIO{Operation: "read", Data: response[:4]}, testutil.TraceIO{Operation: "read", Data: response[4:4008]})
+	if len(extra) != 0 {
+		records = append(records, testutil.TraceIO{Operation: "read", Data: response[4008:]})
+	}
+	return testutil.WriteSyntheticStrace(t, records...)
+}
 
 type recordingConn struct {
 	net.Conn
@@ -395,8 +484,7 @@ func TestDecodeStraceStringEscapes(t *testing.T) {
 }
 
 func TestParseGIDsFromGetGroupsResponseMatchesWbinfoOut(t *testing.T) {
-	stracePath := filepath.Join("..", "..", "test", "strace", "wbinfo-r", "winbind-reference.strace")
-	wbinfoOutPath := filepath.Join("..", "..", "test", "strace", "wbinfo-r", "wbinfo.out")
+	stracePath := syntheticReferenceTrace(t, "wbinfo-r")
 
 	_, packets, err := parseStrace(stracePath)
 	if err != nil {
@@ -418,10 +506,7 @@ func TestParseGIDsFromGetGroupsResponseMatchesWbinfoOut(t *testing.T) {
 		t.Fatalf("GETGROUPS payload too short: %d", len(payload))
 	}
 
-	expected, err := loadExpectedGIDs(wbinfoOutPath)
-	if err != nil {
-		t.Fatalf("failed to read expected gids: %v", err)
-	}
+	expected := []uint32{5000, 7001, 7002}
 
 	actual, err := parseGIDsFromExtra(extra)
 	if err != nil {
@@ -1450,7 +1535,7 @@ func TestParseSID2XIDFromWbinfoSAndYReferenceStraces(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			stracePath := filepath.Join("..", "..", "test", "strace", tt.folder, "winbind-reference.strace")
+			stracePath := syntheticReferenceTrace(t, tt.folder)
 			_, packets, err := parseStrace(stracePath)
 			if err != nil {
 				t.Fatalf("parseStrace failed: %v", err)
@@ -2155,7 +2240,7 @@ func TestExtractRequestAttributesGetSidAliasesCompatRaw47(t *testing.T) {
 func TestParseGetUserSIDsFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
 
-	stracePath := filepath.Join("..", "..", "test", "strace", "wbinfo--user-sids", "winbind-reference.strace")
+	stracePath := syntheticReferenceTrace(t, "wbinfo--user-sids")
 	_, packets, err := parseStrace(stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
@@ -2204,7 +2289,7 @@ func TestParseGetUserSIDsFromReferenceStrace(t *testing.T) {
 func TestParseGetUserSIDsFromFailReferenceStraceCmd45UsesFullSID(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-12749"
 
-	stracePath := filepath.Join("..", "..", "test", "strace-fail", "wbinfo--user-sids", "winbind-reference.strace")
+	stracePath := syntheticReferenceTrace(t, "fail-user-sids")
 	_, packets, err := parseStrace(stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
@@ -2235,7 +2320,7 @@ func TestParseGetPwSidFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
 	const wantPasswdLine = "user01:*:10001:5000:Example User One (Consultant):/fme/users/user01:/bin/bash"
 
-	stracePath := filepath.Join("..", "..", "test", "strace", "wbinfo--user-sidinfo", "winbind-reference.strace")
+	stracePath := syntheticReferenceTrace(t, "wbinfo--user-sidinfo")
 	_, packets, err := parseStrace(stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
@@ -2283,7 +2368,7 @@ func TestParseGetPwSidFromReferenceStrace(t *testing.T) {
 func TestParseGetUserDomGroupsFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
 
-	stracePath := filepath.Join("..", "..", "test", "strace", "wbinfo--user-domgroups", "winbind-reference.strace")
+	stracePath := syntheticReferenceTrace(t, "wbinfo--user-domgroups")
 	_, packets, err := parseStrace(stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
@@ -2333,7 +2418,7 @@ func TestParseGetSidAliasesFromReferenceStrace(t *testing.T) {
 	const wantSID = "S-1-5-21-647557796-3002075530-702996772-7507"
 	const wantAlias = "S-1-5-21-647557796-3002075530-702996772-26265"
 
-	stracePath := filepath.Join("..", "..", "test", "strace", "wbinfo--sid-aliases", "winbind-reference.strace")
+	stracePath := syntheticReferenceTrace(t, "wbinfo--sid-aliases")
 	_, packets, err := parseStrace(stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)
@@ -2380,7 +2465,7 @@ func TestParseGetSidAliasesFromReferenceStrace(t *testing.T) {
 }
 
 func TestCollectComparablePacketsGetSidAliasesRaw47KeepsSidebandAttached(t *testing.T) {
-	stracePath := filepath.Join("..", "..", "test", "strace-fail", "wbinfo--sid-aliases", "winbind-reference.strace")
+	stracePath := syntheticReferenceTrace(t, "fail-sid-aliases")
 	_, packets, err := parseStrace(stracePath)
 	if err != nil {
 		t.Fatalf("parseStrace failed: %v", err)

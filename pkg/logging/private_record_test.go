@@ -1,0 +1,84 @@
+package logging
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestPrivateRecordLimits(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	for index := 0; index < RecordMaxFiles+3; index++ {
+		record, err := NewPrivateRecord(dir, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := record.Write(bytes.Repeat([]byte{'x'}, RecordMaxBytes)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := record.Write([]byte("overflow")); err == nil {
+			t.Fatal("record exceeded size limit")
+		}
+		if err := record.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != RecordMaxFiles {
+		t.Fatalf("retention: %d entries, %v", len(entries), err)
+	}
+	for _, entry := range entries {
+		info, err := entry.Info()
+		if err != nil || info.Mode().Perm() != 0600 || info.Size() > RecordMaxBytes {
+			t.Fatalf("unsafe record: %v, %v", info, err)
+		}
+	}
+	info, err := os.Stat(dir)
+	if err != nil || info.Mode().Perm() != 0700 {
+		t.Fatalf("unsafe directory: %v, %v", info, err)
+	}
+}
+
+func TestPrivateRecordRejectsUnsafeDirectory(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPrivateRecord(dir, "test"); err == nil {
+		t.Fatal("public directory accepted")
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(t.TempDir(), link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewPrivateRecord(link, "test"); err == nil {
+		t.Fatal("symlink directory accepted")
+	}
+}
+
+func TestPrivateRecordBoundsActiveFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	for index := 0; index < RecordMaxFiles; index++ {
+		record, err := NewPrivateRecord(dir, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { record.Close() })
+	}
+	if _, err := NewPrivateRecord(dir, "test"); err == nil {
+		t.Fatal("active recording cap bypassed")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := NewPrivateRecord(dir, "test"); err == nil {
+		t.Fatal("external unlink bypassed active recording cap")
+	}
+}

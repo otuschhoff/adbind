@@ -2,6 +2,14 @@
 
 ## Overview
 
+### Credential-Safe Diagnostics
+
+Socket debug summaries and `--record-socket DIR` omit all request/response payloads, including unknown commands. `--debug-ldap` records only timestamp, direction, and byte count; it does not decode BER or dump plaintext, SASL tokens, or encrypted packet bytes. LDAP library packet debug is disabled on authentication paths.
+
+Socket recordings use the explicit dedicated directory. LDAP metadata goes to `$TMPDIR/adbind-ldap-<effective-uid>` (normally `/tmp/adbind-ldap-<effective-uid>`). Directories must be owned by the daemon user, non-symlinks, and private (`0700`); created files are `0600` with exclusive random names. Each recorder prefix retains at most 32 files of at most 1 MiB. New recordings evict the oldest closed file, never an active file in this process; admission fails if all slots are active. A full or unwritable recording is disabled, not redirected to stdout, and capture descriptors close with the LDAP connection. Use a dedicated directory per daemon process.
+
+These limits apply to diagnostic recordings, not the ordinary journal/log mirror. Configure journal/log rotation separately. Historical raw recordings are not sanitized retroactively and must be treated as credential-bearing artifacts. See [README.md](README.md#security-migration-r1) before upgrading a plaintext-auth deployment.
+
 adbind now supports native systemd journal logging with intelligent detection of execution context:
 
 - **Manual execution** (shell): Logs to both `stdout/stderr` AND systemd journal

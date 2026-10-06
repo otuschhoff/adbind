@@ -2,10 +2,52 @@ package dns
 
 import (
 	"context"
+	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
 )
+
+func singleflightDNSServer(t *testing.T) (string, *atomic.Int64) {
+	t.Helper()
+	conn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queries atomic.Int64
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buffer := make([]byte, 4096)
+		for {
+			count, peer, err := conn.ReadFrom(buffer)
+			if err != nil {
+				return
+			}
+			var request dnsmessage.Message
+			if request.Unpack(buffer[:count]) != nil || len(request.Questions) != 1 {
+				continue
+			}
+			queries.Add(1)
+			question := request.Questions[0]
+			response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true, RecursionAvailable: true}, Questions: request.Questions}
+			if question.Name.String() != "dc.example.test." {
+				response.RCode = dnsmessage.RCodeNameError
+			} else if question.Type == dnsmessage.TypeA {
+				response.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: question.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 60}, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 10}}}}
+			}
+			data, err := response.Pack()
+			if err == nil {
+				conn.WriteTo(data, peer)
+			}
+		}
+	}()
+	t.Cleanup(func() { conn.Close(); <-done })
+	return conn.LocalAddr().String(), &queries
+}
 
 // TestSingleflight_ConcurrentSRVQueries verifies that concurrent SRV queries
 // for the same service work correctly and return consistent results.
@@ -14,7 +56,8 @@ func TestSingleflight_ConcurrentSRVQueries(t *testing.T) {
 	cache := NewMemoryCache(1 * time.Minute)
 	hostCache := NewMemoryHostCache(1 * time.Minute)
 	tierMgr := NewServerTierManager(20 * time.Millisecond)
-	tierMgr.SetOSServers([]string{"8.8.8.8", "8.8.4.4"})
+	server, queries := singleflightDNSServer(t)
+	tierMgr.SetOSServers([]string{server})
 
 	cfg := &Config{
 		NegativeTTL:    1 * time.Minute,
@@ -25,7 +68,7 @@ func TestSingleflight_ConcurrentSRVQueries(t *testing.T) {
 	r := NewResolver(cache, hostCache, tierMgr, cfg)
 
 	// Use a real but likely-to-fail domain to test deduplication
-	service := "_ldap._tcp.dc._msdcs.nonexistent-test-domain-12345.com"
+	service := "_ldap._tcp.dc._msdcs.missing.example.test."
 	ctx := context.Background()
 
 	// Launch multiple concurrent requests
@@ -50,6 +93,9 @@ func TestSingleflight_ConcurrentSRVQueries(t *testing.T) {
 
 	// All requests should return the same error (all succeeded or all failed)
 	firstErr := results[0]
+	if firstErr == nil || queries.Load() != 1 {
+		t.Fatalf("expected one NXDOMAIN query: err=%v queries=%d", firstErr, queries.Load())
+	}
 	for i, err := range results {
 		if (err == nil) != (firstErr == nil) {
 			t.Errorf("Request %d returned different error status than first request", i)
@@ -69,7 +115,8 @@ func TestSingleflight_ConcurrentHostQueries(t *testing.T) {
 	cache := NewMemoryCache(1 * time.Minute)
 	hostCache := NewMemoryHostCache(1 * time.Minute)
 	tierMgr := NewServerTierManager(20 * time.Millisecond)
-	tierMgr.SetOSServers([]string{"8.8.8.8"})
+	server, queries := singleflightDNSServer(t)
+	tierMgr.SetOSServers([]string{server})
 
 	cfg := &Config{
 		NegativeTTL:    1 * time.Minute,
@@ -79,7 +126,7 @@ func TestSingleflight_ConcurrentHostQueries(t *testing.T) {
 
 	r := NewResolver(cache, hostCache, tierMgr, cfg)
 
-	hostname := "nonexistent-test-hostname-99999.com"
+	hostname := "missing.example.test."
 	ctx := context.Background()
 
 	const numRequests = 20
@@ -103,6 +150,9 @@ func TestSingleflight_ConcurrentHostQueries(t *testing.T) {
 
 	// All requests should return the same error status
 	firstErr := results[0]
+	if firstErr == nil || queries.Load() > 2 || queries.Load() == 0 {
+		t.Fatalf("expected at most one A/AAAA query pair: err=%v queries=%d", firstErr, queries.Load())
+	}
 	for i, err := range results {
 		if (err == nil) != (firstErr == nil) {
 			t.Errorf("Request %d returned different error status than first request", i)
@@ -115,11 +165,12 @@ func TestSingleflight_ConcurrentHostQueries(t *testing.T) {
 
 // TestSingleflight_RealDomain tests with a real domain to ensure singleflight
 // doesn't break normal DNS resolution.
-func TestSingleflight_RealDomain(t *testing.T) {
+func TestSingleflight_LocalDomain(t *testing.T) {
 	cache := NewMemoryCache(1 * time.Minute)
 	hostCache := NewMemoryHostCache(1 * time.Minute)
 	tierMgr := NewServerTierManager(20 * time.Millisecond)
-	tierMgr.SetOSServers([]string{"8.8.8.8"})
+	server, queries := singleflightDNSServer(t)
+	tierMgr.SetOSServers([]string{server})
 
 	cfg := &Config{
 		NegativeTTL:    1 * time.Minute,
@@ -130,7 +181,7 @@ func TestSingleflight_RealDomain(t *testing.T) {
 	r := NewResolver(cache, hostCache, tierMgr, cfg)
 
 	// Use a well-known domain that should resolve
-	hostname := "www.google.com"
+	hostname := "dc.example.test"
 	ctx := context.Background()
 
 	const numRequests = 10
@@ -158,8 +209,10 @@ func TestSingleflight_RealDomain(t *testing.T) {
 
 	// All requests should succeed and return the same addresses
 	if results[0].err != nil {
-		t.Skipf("DNS lookup failed (network issue?): %v", results[0].err)
-		return
+		t.Fatalf("local DNS lookup failed: %v", results[0].err)
+	}
+	if queries.Load() > 2 || queries.Load() == 0 {
+		t.Fatalf("expected at most one A/AAAA query pair, got %d", queries.Load())
 	}
 
 	firstAddrs := results[0].addrs
@@ -171,8 +224,8 @@ func TestSingleflight_RealDomain(t *testing.T) {
 			t.Errorf("Request %d returned no addresses", i)
 		}
 		// All requests should return the same addresses
-		if len(r.addrs) != len(firstAddrs) {
-			t.Logf("Request %d returned different number of addresses", i)
+		if len(r.addrs) != 1 || r.addrs[0] != "192.0.2.10" {
+			t.Errorf("Request %d returned unexpected addresses: %v", i, r.addrs)
 		}
 	}
 
@@ -186,7 +239,8 @@ func TestSingleflight_SequentialVsConcurrent(t *testing.T) {
 	cache := NewMemoryCache(1 * time.Minute)
 	hostCache := NewMemoryHostCache(1 * time.Minute)
 	tierMgr := NewServerTierManager(20 * time.Millisecond)
-	tierMgr.SetOSServers([]string{"8.8.8.8"})
+	server, _ := singleflightDNSServer(t)
+	tierMgr.SetOSServers([]string{server})
 
 	cfg := &Config{
 		NegativeTTL:    1 * time.Minute,
@@ -197,9 +251,9 @@ func TestSingleflight_SequentialVsConcurrent(t *testing.T) {
 	r := NewResolver(cache, hostCache, tierMgr, cfg)
 
 	hostnames := []string{
-		"test1.nonexistent.example",
-		"test2.nonexistent.example",
-		"test3.nonexistent.example",
+		"test1.nonexistent.example.",
+		"test2.nonexistent.example.",
+		"test3.nonexistent.example.",
 	}
 	ctx := context.Background()
 
@@ -214,11 +268,10 @@ func TestSingleflight_SequentialVsConcurrent(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		go func() {
 			defer wg.Done()
-			_, _ = r.LookupHost(ctx, "concurrent.nonexistent.example")
+			_, _ = r.LookupHost(ctx, "concurrent.nonexistent.example.")
 		}()
 	}
 	wg.Wait()
 
 	t.Logf("✓ Sequential and concurrent requests completed successfully")
 }
-

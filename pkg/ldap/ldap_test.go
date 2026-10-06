@@ -2,10 +2,18 @@ package ldap
 
 import (
 	"net"
+	"strings"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
 )
+
+func TestUserSearcherAuthenticationFailsClosed(t *testing.T) {
+	err := (&userSearcher{}).Authenticate("alice", "synthetic-secret")
+	if err == nil || !strings.Contains(err.Error(), "verified TLS backend") {
+		t.Fatalf("unconfigured facade must refuse password authentication before any lookup or connection: %v", err)
+	}
+}
 
 // mockConnProvider provides a mock LDAP connection for testing.
 type mockConnProvider struct {

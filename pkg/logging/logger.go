@@ -33,6 +33,7 @@ type Logger struct {
 var (
 	defaultLogger *Logger
 	loggerOnce    sync.Once
+	defaultMu     sync.Mutex
 )
 
 // Severity levels understood by systemd journal
@@ -63,6 +64,8 @@ func Init(debugFlag bool) error {
 
 // InitWithOptions initializes the global logger with advanced options.
 func InitWithOptions(opts Options) error {
+	defaultMu.Lock()
+	defer defaultMu.Unlock()
 	var err error
 	loggerOnce.Do(func() {
 		defaultLogger, err = NewLoggerWithOptions(opts)
@@ -221,6 +224,8 @@ func (l *Logger) Debugf(format string, args ...interface{}) {
 
 // Default returns the global logger instance
 func Default() *Logger {
+	defaultMu.Lock()
+	defer defaultMu.Unlock()
 	if defaultLogger == nil {
 		// Fallback if Init was not called
 		var err error

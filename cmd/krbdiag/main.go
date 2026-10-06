@@ -146,8 +146,7 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 	defer conn.Close()
 
 	if debug {
-		conn.Debug = true
-		log.Println("LDAP debug enabled")
+		log.Println("LDAP packet dumps disabled to protect authentication tokens")
 	}
 
 	var bindOK bool

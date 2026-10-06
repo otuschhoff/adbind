@@ -24,7 +24,7 @@ func resetDCRouterTestState() {
 
 func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	_ = persist.CloseGlobal()
-	defer persist.CloseGlobal()
+	t.Cleanup(func() { persist.CloseGlobal(); resetDCRouterTestState() })
 	resetDCRouterTestState()
 
 	storeDir := t.TempDir()
@@ -33,6 +33,7 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	}
 
 	dns.InitializeGlobalResolver(dns.ResolverOptions{PrimaryDomain: "example.com"})
+	dns.GetResolver().GetServerTierManager().SetOSServers(nil)
 
 	SetDomainSitePreferenceWithMatchedIP("EXAMPLE.COM", "Site-A", "192.0.2.55")
 	if got := GetDomainSite("example.com"); got != "Site-A" {

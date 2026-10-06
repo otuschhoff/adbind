@@ -67,4 +67,4 @@ log/*
 /.tmp-go-tmp/*
 *.strace
 shorten-rules
-adctl
+/adctl

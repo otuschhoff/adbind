@@ -1,10 +1,198 @@
 package ldapclient
 
 import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
+	"math/big"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
+	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 )
+
+func TestPasswordAuthenticationRequiresTLS(t *testing.T) {
+	config := ldapTLSConfig("dc.example.test.")
+	if config.ServerName != "dc.example.test" || config.InsecureSkipVerify || config.MinVersion != tls.VersionTLS12 {
+		t.Fatal("LDAP TLS configuration must enforce hostname verification and TLS 1.2")
+	}
+	for _, debug := range []bool{false, true} {
+		client := &ADClient{serverHost: "must-not-dial.invalid", debugLDAP: debug}
+		if conn, err := client.openAuthBindConn(); err == nil || conn != nil || !strings.Contains(err.Error(), "requires verified TLS") {
+			t.Fatalf("plaintext connection = %v, %v", conn, err)
+		}
+	}
+	if err := (&ADClient{}).AuthenticateUser("user", " "); err == nil || !strings.Contains(err.Error(), "empty password") {
+		t.Fatalf("empty password: %v", err)
+	}
+	for _, config := range []*tls.Config{nil, {}, {ServerName: "localhost", InsecureSkipVerify: true}} {
+		if conn, err := dialAuthBindConn("ldap://must-not-dial.invalid", config); err == nil || conn != nil {
+			t.Fatal("insecure TLS configuration accepted")
+		}
+	}
+}
+
+func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	secret := []byte("synthetic-password-and-SASL-token")
+	left, right := net.Pipe()
+	defer right.Close()
+	conn := newLoggingConn(left, dir).(*loggingConn)
+	for split := 1; split < len(secret); split++ {
+		conn.rx.Log(secret[:split])
+		conn.rx.Log(secret[split:])
+		conn.tx.Log(secret)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if conn.rx.file != nil || conn.tx.file != nil {
+		t.Fatal("capture file descriptors not released")
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.log"))
+	if err != nil || len(files) != 2 {
+		t.Fatalf("capture files: %v, %v", files, err)
+	}
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, secret) || bytes.Contains(data, []byte(hex.EncodeToString(secret))) || bytes.Contains(data, secret[:8]) || !bytes.Contains(data, []byte("payload=omitted")) {
+			t.Fatal("capture leaked payload or lacks metadata")
+		}
+		info, err := os.Stat(file)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatalf("unsafe capture permissions: %v, %v", info, err)
+		}
+	}
+	failed := newPacketCapture("TX", t.TempDir())
+	if failed.file != nil {
+		t.Fatal("unsafe directory must disable capture, not fall back to stdout")
+	}
+	failed.Log(secret)
+	failed.Close()
+}
+
+func TestAuthBindTLSVerification(t *testing.T) {
+	for _, scenario := range []string{"trusted", "untrusted", "expired", "wrong-host", "trusted-domain", "refused", "wrong-password"} {
+		t.Run(scenario, func(t *testing.T) {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := "dc.example.test"
+			if scenario == "trusted-domain" {
+				host = "dc.child.example.test"
+			}
+			cert := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{host}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+			if scenario == "expired" {
+				cert.NotAfter = time.Now().Add(-time.Minute)
+			}
+			der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := x509.ParseCertificate(der)
+			if err != nil {
+				t.Fatal(err)
+			}
+			roots := x509.NewCertPool()
+			if scenario != "untrusted" {
+				roots.AddCert(parsed)
+			}
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { listener.Close() })
+			bound := make(chan bool, 1)
+			go func() {
+				wasBound := false
+				defer func() { bound <- wasBound }()
+				raw, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer raw.Close()
+				raw.SetDeadline(time.Now().Add(5 * time.Second))
+				request, err := ber.ReadPacket(raw)
+				if err != nil || len(request.Children) < 2 || request.Children[1].Tag != ldap.ApplicationExtendedRequest {
+					return
+				}
+				resultCode := int64(0)
+				if scenario == "refused" {
+					resultCode = 53
+				}
+				writeTestLDAPResult(raw, request.Children[0].Value.(int64), ldap.ApplicationExtendedResponse, resultCode)
+				if scenario == "refused" {
+					return
+				}
+				secure := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12})
+				if secure.Handshake() != nil {
+					return
+				}
+				request, err = ber.ReadPacket(secure)
+				if err != nil || len(request.Children) < 2 || request.Children[1].Tag != ldap.ApplicationBindRequest {
+					return
+				}
+				wasBound = len(request.Children[1].Children) == 3 && request.Children[1].Children[2].Data.String() == "test-secret"
+				if scenario == "wrong-password" {
+					resultCode = ldap.LDAPResultInvalidCredentials
+				}
+				writeTestLDAPResult(secure, request.Children[0].Value.(int64), ldap.ApplicationBindResponse, resultCode)
+			}()
+			if scenario == "wrong-host" {
+				host = "other.example.test"
+			}
+			conn, err := dialAuthBindConn("ldap://"+listener.Addr().String(), &tls.Config{ServerName: host, RootCAs: roots, MinVersion: tls.VersionTLS12})
+			wantSuccess := scenario == "trusted" || scenario == "trusted-domain" || scenario == "wrong-password"
+			if wantSuccess {
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				state, ok := conn.TLSConnectionState()
+				if !ok || !state.HandshakeComplete || len(state.VerifiedChains) == 0 {
+					t.Fatal("connection lacks verified TLS")
+				}
+				bindErr := conn.Bind("cn=user", "test-secret")
+				if scenario == "wrong-password" {
+					if !ldap.IsErrorWithCode(bindErr, ldap.LDAPResultInvalidCredentials) {
+						t.Fatalf("lost invalid-credentials status: %v", bindErr)
+					}
+				} else if bindErr != nil {
+					t.Fatal(bindErr)
+				}
+			} else if err == nil || conn != nil {
+				t.Fatalf("insecure endpoint accepted: %v", err)
+			}
+			if got := <-bound; got != wantSuccess {
+				t.Fatalf("password bind observed = %v, want %v", got, wantSuccess)
+			}
+		})
+	}
+}
+
+func writeTestLDAPResult(conn net.Conn, messageID int64, tag ber.Tag, code int64) {
+	packet := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+	packet.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, messageID, ""))
+	result := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "")
+	result.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, code, ""))
+	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+	packet.AppendChild(result)
+	conn.Write(packet.Bytes())
+}
 
 // TestEntryToUserInfo tests the entryToUserInfo helper method
 func TestEntryToUserInfo(t *testing.T) {

@@ -3,6 +3,7 @@ package domain
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,24 +61,23 @@ func TestWithLDAPFailoverAggregatesNonRetryableErrorsAcrossServers(t *testing.T)
 	d.dcClients["dc1.testdomain.local"] = first
 	d.dcClients["dc2.testdomain.local"] = second
 
-	var calls int
+	var calls atomic.Int32
 	_, gotErr := withLDAPFailover(d, "user lookup for tool", "tool", func(client *ldapclient.ADClient) (*ldapclient.UserInfo, error) {
-		calls++
+		calls.Add(1)
 		switch client {
 		case first:
 			return nil, errString("LDAP Result Code 32 \"No Such Object\"")
 		case second:
 			return nil, errString("LDAP Result Code 49 \"Invalid Credentials\"")
 		default:
-			t.Fatalf("unexpected client %p", client)
-			return nil, nil
+			return nil, fmt.Errorf("unexpected client %p", client)
 		}
 	})
 	if gotErr == nil {
 		t.Fatal("withLDAPFailover() error = nil, want aggregated failure")
 	}
-	if calls != 2 {
-		t.Fatalf("withLDAPFailover() calls = %d, want 2", calls)
+	if got := calls.Load(); got != 2 {
+		t.Fatalf("withLDAPFailover() calls = %d, want 2", got)
 	}
 	if !strings.Contains(gotErr.Error(), "failed across 2 LDAP DCs") {
 		t.Fatalf("withLDAPFailover() error = %q, want aggregated explanation", gotErr)

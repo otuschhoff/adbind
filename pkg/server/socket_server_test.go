@@ -3,11 +3,17 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
@@ -180,11 +186,8 @@ func TestReadXIDsToSIDsSideband_Valid(t *testing.T) {
 	defer clientConn.Close()
 
 	want := []byte("G7001\n\x00")
-	go func() {
-		_, _ = clientConn.Write(want)
-	}()
-
-	got := readXIDsToSIDsSideband(serverConn, bufio.NewReader(serverConn))
+	reader := preloadSideband(t, serverConn, clientConn, want)
+	got := readXIDsToSIDsSideband(serverConn, reader)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readXIDsToSIDsSideband() = %q, want %q", got, want)
 	}
@@ -195,11 +198,8 @@ func TestReadXIDsToSIDsSideband_InvalidPrefix(t *testing.T) {
 	defer serverConn.Close()
 	defer clientConn.Close()
 
-	go func() {
-		_, _ = clientConn.Write([]byte("X7001\n\x00"))
-	}()
-
-	got := readXIDsToSIDsSideband(serverConn, bufio.NewReader(serverConn))
+	reader := preloadSideband(t, serverConn, clientConn, []byte("X7001\n\x00"))
+	got := readXIDsToSIDsSideband(serverConn, reader)
 	if len(got) != 0 {
 		t.Fatalf("readXIDsToSIDsSideband() = %q, want nil", got)
 	}
@@ -211,11 +211,8 @@ func TestReadLookupRIDSSideband_Valid(t *testing.T) {
 	defer clientConn.Close()
 
 	want := []byte("7507\n\x00")
-	go func() {
-		_, _ = clientConn.Write(want)
-	}()
-
-	got := readLookupRIDSSideband(serverConn, bufio.NewReader(serverConn))
+	reader := preloadSideband(t, serverConn, clientConn, want)
+	got := readLookupRIDSSideband(serverConn, reader)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readLookupRIDSSideband() = %q, want %q", got, want)
 	}
@@ -226,11 +223,8 @@ func TestReadLookupRIDSSideband_InvalidToken(t *testing.T) {
 	defer serverConn.Close()
 	defer clientConn.Close()
 
-	go func() {
-		_, _ = clientConn.Write([]byte("75x7\n\x00"))
-	}()
-
-	got := readLookupRIDSSideband(serverConn, bufio.NewReader(serverConn))
+	reader := preloadSideband(t, serverConn, clientConn, []byte("75x7\n\x00"))
+	got := readLookupRIDSSideband(serverConn, reader)
 	if len(got) != 0 {
 		t.Fatalf("readLookupRIDSSideband() = %q, want nil", got)
 	}
@@ -242,11 +236,8 @@ func TestReadRequestSidebandSIDToUID_Valid(t *testing.T) {
 	defer clientConn.Close()
 
 	want := []byte("S-1-5-21-5-7-6-7507\n\x00")
-	go func() {
-		_, _ = clientConn.Write(want)
-	}()
-
-	got := readRequestSideband(serverConn, bufio.NewReader(serverConn), protocol.WINBINDD_PING)
+	reader := preloadSideband(t, serverConn, clientConn, want)
+	got := readRequestSideband(serverConn, reader, protocol.WINBINDD_PING)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readRequestSideband(cmd25) = %q, want %q", got, want)
 	}
@@ -257,11 +248,8 @@ func TestReadRequestSidebandSIDToUID_InvalidPrefix(t *testing.T) {
 	defer serverConn.Close()
 	defer clientConn.Close()
 
-	go func() {
-		_, _ = clientConn.Write([]byte("U10001\n\x00"))
-	}()
-
-	got := readRequestSideband(serverConn, bufio.NewReader(serverConn), protocol.WINBINDD_PING)
+	reader := preloadSideband(t, serverConn, clientConn, []byte("U10001\n\x00"))
+	got := readRequestSideband(serverConn, reader, protocol.WINBINDD_PING)
 	if len(got) != 0 {
 		t.Fatalf("readRequestSideband(cmd25 invalid) = %q, want nil", got)
 	}
@@ -273,11 +261,8 @@ func TestReadRequestSidebandCmd46SidAliases_Valid(t *testing.T) {
 	defer clientConn.Close()
 
 	want := []byte("S-1-5-21-5-7-6-7507\n\x00")
-	go func() {
-		_, _ = clientConn.Write(want)
-	}()
-
-	got := readRequestSideband(serverConn, bufio.NewReader(serverConn), 46)
+	reader := preloadSideband(t, serverConn, clientConn, want)
+	got := readRequestSideband(serverConn, reader, 46)
 	if !bytes.Equal(got, want) {
 		t.Fatalf("readRequestSideband(cmd46) = %q, want %q", got, want)
 	}
@@ -288,11 +273,8 @@ func TestReadRequestSidebandCmd46SidAliases_InvalidPrefix(t *testing.T) {
 	defer serverConn.Close()
 	defer clientConn.Close()
 
-	go func() {
-		_, _ = clientConn.Write([]byte("U10001\n\x00"))
-	}()
-
-	got := readRequestSideband(serverConn, bufio.NewReader(serverConn), 46)
+	reader := preloadSideband(t, serverConn, clientConn, []byte("U10001\n\x00"))
+	got := readRequestSideband(serverConn, reader, 46)
 	if len(got) != 0 {
 		t.Fatalf("readRequestSideband(cmd46 invalid) = %q, want nil", got)
 	}
@@ -305,6 +287,31 @@ func TestRequestSummaryCmd25SIDToUIDName(t *testing.T) {
 	summary := requestSummary(req)
 	if !strings.Contains(summary, "Cmd:        25 (WINBINDD_SID_TO_UID)") {
 		t.Fatalf("requestSummary missing SID_TO_UID cmd name:\n%s", summary)
+	}
+}
+
+func preloadSideband(t *testing.T, serverConn, clientConn net.Conn, data []byte) *bufio.Reader {
+	t.Helper()
+	serverConn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	written := make(chan error, 1)
+	go func() { _, err := clientConn.Write(data); written <- err }()
+	reader := bufio.NewReader(serverConn)
+	if _, err := reader.Peek(len(data)); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
+	}
+	serverConn.SetReadDeadline(time.Time{})
+	return reader
+}
+
+func TestReadSidebandUnavailable(t *testing.T) {
+	serverConn, clientConn := net.Pipe()
+	defer serverConn.Close()
+	defer clientConn.Close()
+	if got := readXIDsToSIDsSideband(serverConn, bufio.NewReader(serverConn)); len(got) != 0 {
+		t.Fatalf("unavailable sideband = %q, want nil", got)
 	}
 }
 
@@ -328,7 +335,7 @@ func TestSetRecordSocketDirCreatesDirectory(t *testing.T) {
 }
 
 func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "private")
 	recorder, err := newSocketConversationRecorder(dir, nil)
 	if err != nil {
 		t.Fatalf("newSocketConversationRecorder() error: %v", err)
@@ -375,5 +382,100 @@ func TestSocketConversationRecorderWritesConversationFile(t *testing.T) {
 	}
 	if !strings.Contains(text, "WINBINDD_PING") {
 		t.Fatalf("record file missing command summary:\n%s", text)
+	}
+}
+
+func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
+	secret := []byte("synthetic-password-ticket-and-session-key")
+	dir := filepath.Join(t.TempDir(), "private")
+	recorder, err := newSocketConversationRecorder(dir, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { recorder.Close() })
+	for command := uint32(0); command <= 100; command++ {
+		req := &protocol.WinbinddRequest{Cmd: command, OrigCmd: command, ExtraData: secret}
+		copy(req.Domain[:], secret)
+		copy(req.Agent[:], secret)
+		copy(req.AgentExtra[:], secret)
+		copy(req.Data[:], secret)
+		resp := &protocol.WinbinddResponse{ExtraData: secret}
+		copy(resp.Data[:], secret)
+		for _, summary := range []string{requestSummary(req), requestSummaryWithProtocol(req, 33), responseSummary(resp, secret)} {
+			if strings.Contains(summary, string(secret)) || strings.Contains(summary, hex.EncodeToString(secret)) {
+				t.Fatalf("command %d leaked payload in summary", command)
+			}
+		}
+		if err := recorder.RecordRequest(int(command), req, secret); err != nil {
+			t.Fatal(err)
+		}
+		if err := recorder.RecordResponse(int(command), resp, secret); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := recorder.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.log"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("record files: %v, %v", files, err)
+	}
+	data, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, secret) || bytes.Contains(data, []byte(hex.EncodeToString(secret))) || bytes.Contains(data, []byte("raw_hex=")) {
+		t.Fatal("record contains sensitive payload")
+	}
+	info, err := os.Stat(files[0])
+	if err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("unsafe recording permissions: %v, %v", info, err)
+	}
+}
+
+func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
+	output, err := os.CreateTemp(t.TempDir(), "debug")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer output.Close()
+	oldOutput, oldStdout := log.Writer(), os.Stdout
+	log.SetOutput(output)
+	os.Stdout = output
+	defer func() { log.SetOutput(oldOutput); os.Stdout = oldStdout }()
+	secret := []byte("synthetic-secret-session-key")
+	response := &protocol.WinbinddResponse{StructVersion: 2, ExtraData: secret}
+	copy(response.Data[256:], secret)
+	server, _ := NewServer("unused", &mockHandler{handleFunc: func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) { return response, nil }})
+	server.SetDebugSocketRequests(true)
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	client.SetDeadline(time.Now().Add(5 * time.Second))
+	done := make(chan struct{})
+	go func() { defer close(done); server.handleConnection(peer) }()
+	request := make([]byte, 2128)
+	binary.LittleEndian.PutUint32(request[:4], uint32(len(request)))
+	binary.LittleEndian.PutUint32(request[4:8], protocol.WINBINDD_PAM_AUTH)
+	copy(request[800:], secret)
+	if _, err := client.Write(request); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(client, make([]byte, 4008+len(secret))); err != nil {
+		t.Fatal(err)
+	}
+	client.Close()
+	<-done
+	data, err := os.ReadFile(output.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte("Payload:")) {
+		t.Fatal("debug path was not exercised")
+	}
+	for _, representation := range []string{string(secret), hex.EncodeToString(secret), fmt.Sprint(secret[:8]), fmt.Sprint(secret[8:16])} {
+		if bytes.Contains(data, []byte(representation)) {
+			t.Fatal("debug log leaked response bytes")
+		}
 	}
 }

@@ -2,6 +2,8 @@
 
 Assessment date: **2026-09-10**. Baseline commit: **923ed50** (2026-07-01), plus the local Kerberos migration described below. Platform: Linux/amd64, Go 1.26.3.
 
+Implementation update: **2026-10-06**. **R1 DONE** with clean-export offline validation. Historical findings and metrics below describe the assessment baseline unless explicitly updated; see the R1 evidence and completion ledger for current status. R0.3 live qualification remains pending.
+
 **This is the single active refactoring document.** Earlier assessments, plans, and phase-completion reports are historical evidence, not additional work queues. Their useful proposals and remaining work are reconciled in section 8. Update this document as phases pass their gates; do not create more completion reports.
 
 ## 1. Executive Assessment
@@ -15,11 +17,11 @@ The daemon has useful building blocks: domain orchestration, DC role discovery, 
 | Code quality | Mixed; useful components, fragile boundaries | Untyped error strings, duplicate GSSAPI adapters, unfinished LDAP facade |
 | Maintainability | Significant debt | 2,969-line handler dispatcher; global services and several lookup backends |
 | Error handling | High risk | DNS failures become negative answers; LDAP errors lose type information; refresh errors ignored |
-| Tests | Useful regression base, not a release gate yet | 33.3% statement coverage; protocol, race, shuffle, and vet failures |
+| Tests | R1 offline gate established; release qualification remains | 34.2% statement coverage; build/test/vet/fixed and random race/shuffle gates pass |
 | Project structure | Partly modular | Small domain packages coexist with overlapping LDAP abstractions and ignored source |
 | CPU/RAM/scalability | Capacity unproven; identifiable scaling risks | All-DC fanout, unbounded caches/connections, serialized persistent reads |
 | Automatic reconfiguration | Partial | Discovery/scanners exist; health cannot regress; host-file changes lack transactional ownership |
-| Security/operations | Immediate hardening needed | Optional plaintext password binds; raw credential recording; no verified fault/soak release gate |
+| Security/operations | R1 credential transport and recording hardened | Verified TLS required for password binds; private bounded metadata recordings; fault/soak release qualification remains |
 
 This is a targeted source review and offline assessment, not a penetration test or a complete audit of every function. Findings marked source-confirmed follow directly from the inspected path; live AD interoperability, exploitability under a particular deployment, and production capacity remain unverified. No daemon was started, no domain join was performed, and no system DNS/Kerberos/SSH configuration was deliberately changed during this work.
 
@@ -29,11 +31,15 @@ P0 means fix before production use of the affected path; P1 means required for t
 
 ### F01 / P0: Password binds can use unencrypted LDAP
 
+**Remediated by R1.1, 2026-10-06.** Password authentication refuses `use_tls: false`, verifies the DC certificate/hostname with TLS 1.2+, and has no plaintext fallback. The legacy query facade fails closed instead of binding to localhost. The directory StartTLS path now supplies the hostname too. Migration instructions are in [README.md](README.md#security-migration-r1). The following describes the original finding.
+
 **Source-confirmed.** [AuthenticateUser](pkg/ldapclient/ad_client.go#L517) opens a separate connection and calls simple `Bind(DN, password)`. [openAuthBindConn](pkg/ldapclient/ad_client.go#L547) uses port 389 and only enables StartTLS when `useTLS` is true. The [example configuration](config.yaml.example#L16) sets `use_tls: false`. GSSAPI on the directory lookup connection does not protect this separate password-bind connection.
 
 Require verified TLS for simple binds, fail closed on TLS failure, and preserve the existing empty-password rejection. Alternatively use a deliberately designed Kerberos password-authentication path. Do not automatically retry rejected passwords against all DCs: that can multiply lockout counters. Verify certificate trust, hostname validation, expired certificates, and trusted-domain behavior. **Owner: R1.1.**
 
 ### F02 / P0: Diagnostic recording can persist credentials
+
+**Remediated by R1.1, 2026-10-06.** Socket summaries/recordings and LDAP captures omit every payload, including unknown commands, fragments, passwords, and SASL tokens. Raw library/debug dumps are disabled. Recordings use private owned directories, `0600` files, 1 MiB/file and 32-file/active-handle limits, closed-file retention, and connection-owned cleanup; no stdout fallback. Historical files are not sanitized retroactively. The following describes the original finding.
 
 **Source-confirmed, conditional on recording being enabled.** [The recorder](pkg/server/socket_server.go#L799) creates files with mode `0644`; [RecordRequest](pkg/server/socket_server.go#L865) writes the complete request as hex. PAM request payloads contain passwords. Effective readability also depends on directory permissions and umask, but hex encoding is not redaction. LDAP packet capture is a second sensitive path requiring the same review.
 
@@ -91,6 +97,8 @@ Use read-only `View` for hits, separate bounded expiry cleanup, transactional ba
 
 ### F11 / P1: Current test gates are not trustworthy enough for broad refactors
 
+**R1.2 gate established, 2026-10-06.** Fixed the test counter race, global persistence contamination, `sync.Once` copies, fragmented fixture assumptions, and environmental DNS dependencies. Clean-export validation additionally found and fixed a real lazy-logger publication race and scheduler-dependent sideband tests. Future fault/fuzz coverage still belongs to R2-R8. The following is the original baseline evidence.
+
 **Executed evidence.** Offline package tests fail in ten `TestParseAllStraceWrites` subcases; vet reports four copies of `sync.Once`; race detection finds a shared test counter race in [failover_test.go](pkg/domain/failover_test.go#L65); randomized handler tests expose an order-dependent domain-name result in [handler_test.go](pkg/handlers/handler_test.go#L536). The observed data race is in the test callback, not proof of a production-domain race. See exact commands and seeds in section 3.
 
 Stabilize fixtures and global cleanup before changing protocol or lifecycle behavior. Preserve real failure assertions; do not make the gate green by skipping tests or treating environmental setup failure as successful integration. Add deterministic transport failures and fuzzing, not just more response-shape assertions. **Owner: R1.2.**
@@ -102,6 +110,8 @@ Stabilize fixtures and global cleanup before changing protocol or lifecycle beha
 Converge production reads behind the existing Domain owner; retain a separate explicit auth contract until it is correctly implemented. Split files by responsibility inside current packages before creating more subpackages. Centralize version mapping and typed errors; share response builders only where golden tests prove byte-for-byte equivalence. Use existing `ldapattr` and domain types rather than introducing a second broad AD model. **Owner: R7.**
 
 ### F13 / P2: Delivery and observability need a reproducible contract
+
+**R1.2 delivery portion DONE, 2026-10-06.** [Makefile](Makefile) and [CI](.github/workflows/check.yml) run the same pinned offline gate. Command source is visible, including `cmd/adctl`, and fixture tests generate non-sensitive inputs rather than requiring ignored captures. Broader deployment, vulnerability scanning, release provenance, metrics, and operational hardening remain R8. The following describes the original snapshot.
 
 **Observed.** No tracked CI workflow, Makefile, or deployment service unit was found in the reviewed snapshot (systemd socket support and deployment documentation do exist). Broad ignore patterns hide diagnostic source, fixtures, and generated evidence. The diagnostic command exception is fixed in this change; the user's unrelated `adctl` rule is preserved. The README previously advertised Go 1.21 despite a newer module requirement.
 
@@ -216,13 +226,24 @@ Status vocabulary: `DONE` requires evidence, `PARTIAL` lists the remaining gate,
 
 **R0.3 / TODO / medium, lab only.** Test machine TGT, LDAP SASL bind, TGS reuse/expiry, cross-realm referrals, SPN add/remove, keytab rotation, and wrong-password error parity against Samba and Windows AD. Record AD policy, enctypes, OS/toolchain, and sanitized evidence. Roll back as one reviewed dependency/import/API change set if interoperability fails; do not mix upstream and fork types or undo unrelated user changes.
 
-### R1: Secure authentication and establish a reliable gate / TODO
+### R1: Secure authentication and establish a reliable gate / DONE (2026-10-06)
 
-**R1.1 / small changes, security first / F01-F02.** Separately harden `openAuthBindConn` and the socket recorder in their current files. Add local TLS endpoint tests for success, untrusted/expired/hostname-mismatched certs, and refusal of plaintext simple bind. Add auth-recording tests asserting secret bytes and their hex form never occur and permissions are private. Audit LDAP capture similarly. Preserve wire statuses and require an explicit secure migration note for deployments currently using plaintext.
+**R1.1 / DONE / small changes, security first / F01-F02.** Separately harden `openAuthBindConn` and the socket recorder in their current files. Add local TLS endpoint tests for success, untrusted/expired/hostname-mismatched certs, and refusal of plaintext simple bind. Add auth-recording tests asserting secret bytes and their hex form never occur and permissions are private. Audit LDAP capture similarly. Preserve wire statuses and require an explicit secure migration note for deployments currently using plaintext.
 
-**R1.2 / medium / F11-F13.** Fix the failover test counter, restore global state with `t.Cleanup`, remove copying of `sync.Once` by injecting the probe, and repair fragmented/sideband protocol fixtures without weakening assertions. Add an offline test entry point and CI build/test/vet/race/shuffle checks. Verify ignored source/fixture policy from a clean checkout, including `adctl`. Reuse [testutil](pkg/testutil/mocks.go) and existing test files.
+**R1.2 / DONE / medium / F11-F13.** Fix the failover test counter, restore global state with `t.Cleanup`, remove copying of `sync.Once` by injecting the probe, and repair fragmented/sideband protocol fixtures without weakening assertions. Add an offline test entry point and CI build/test/vet/race/shuffle checks. Verify ignored source/fixture policy from a clean checkout, including `adctl`. Reuse [testutil](pkg/testutil/mocks.go) and existing test files.
 
 Gate: all 35 scoped packages compile and pass; vet clean; fixed seeds plus repeated shuffle/race runs clean; security tests pass. Rollback: retain secure failure behavior, revert only an incompatible test-harness or protocol parsing change. No blanket test skipping.
+
+**Implementation and verification evidence:**
+
+- `openAuthBindConn` rejects plaintext before dialing, uses OS trust and the DC hostname, and bounds dial and TLS/bind I/O. Loopback tests cover a trusted DC, a child-domain hostname, untrusted/expired/mismatched certificates, refused StartTLS, empty passwords, and LDAP invalid credentials. Handler tests retain wrong-password versus transport-failure wire statuses and assert one authentication attempt. Domain authentication continues to select one client, not use read-query fanout.
+- Socket and LDAP diagnostic tests assert absence of secret bytes, hex, and decimal debug fragments; file/directory permissions; descriptor cleanup; size/retention caps; admission with all files active; and active-handle caps after external unlink. Unsafe output directories fail closed, and LDAP capture failures never redirect payloads to stdout.
+- Protocol tests now reassemble fragmented syscall writes and assert exact commands/extra data across IDs 0-100, rejecting truncated/invalid frames. Decoder fixtures preserve SID, passwd, group-count, and command-46/47 sideband assertions using generated data. No private trace files were imported and no tests were skipped to achieve the gate.
+- `GOPROXY=off make check` passed from a `git archive` export of the candidate index, without ignored configuration, binaries, or captures. All **35 packages compile**, **20 packages with tests pass**, and **15 packages have no test files**. `go vet` is clean. Both historical seeds (`1789043125467111301`, `1789043125432650147`) passed twice under `-race`; random shuffle passed three times under `-race`. `go mod verify` passed. Hosted CI uses the same commands but has not been run remotely in this session.
+- A second clean-export test pass under `strace -f -e trace=connect`, with module downloads disabled, observed **zero non-loopback IPv4/IPv6 connection attempts**. Combined statement coverage measured **34.2%**, versus the historical 33.3%; this remains a coverage limitation, not a release-qualification claim.
+- Reassessment found and resolved missing directory-TLS hostname verification, ad hoc response byte logging, external DNS in a persistence test, the logger cold-start race, sideband fixture scheduling, and externally unlinked active recordings. Focused regressions were rerun after each repair before the final complete gate. No unresolved R1 completion findings remain.
+
+Remaining boundaries: live machine GSSAPI/password-policy/cross-realm parity is R0.3; full request cancellation, admission, and sideband deadline policy are R2; sustained-load/soak qualification is R8. No live daemon, domain join, privileged port, credential rotation, or host configuration change was used for this phase.
 
 ### R2: Bound work and make shutdown deterministic / TODO
 
@@ -352,7 +373,7 @@ Do not carry unverified protocol examples from those drafts into implementation:
 
 ## 9. Current Completion Ledger
 
-- **DONE:** source review, measured offline baseline, historical report reconciliation, canonical fork imports/API adaptation, module tidy, keytab regressions, command builds, diagnostic source visibility, build requirement documentation.
+- **DONE:** source review, measured offline baseline, historical report reconciliation, canonical fork imports/API adaptation, module tidy, keytab regressions, command builds, diagnostic source visibility, build requirement documentation; **R1.1 secure authentication/recording and R1.2 reproducible offline gates**, verified 2026-10-06.
 - **PARTIAL:** R0 migration, awaiting live AD/GSSAPI/cross-realm qualification.
-- **TODO:** R1-R8. No security/resilience finding is claimed fixed by the documentation or dependency update alone.
-- **Next change:** R1.1 credential transport and recording protection, as separate small regressions and fixes; then R1.2 reliable gates before broader refactoring.
+- **TODO:** R2-R8, plus the separate R0.3 lab gate. R1 completion does not establish daemon resilience or production capacity.
+- **Next change:** R2.1 bounded connection/worker ownership and deterministic shutdown, one service and focused regression at a time.
