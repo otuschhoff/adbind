@@ -140,35 +140,7 @@ func (u *userSearcher) ListUsers() ([]*UserInfo, error) {
 
 // Authenticate verifies a user's credentials with a bind attempt.
 func (u *userSearcher) Authenticate(username, password string) error {
-	if u.debug {
-		logging.Infof("[LDAP-USER] Authenticating user: %s", username)
-	}
-
-	// Get the user's DN first
-	user, err := u.GetUserByName(username)
-	if err != nil {
-		return fmt.Errorf("user lookup failed: %v", err)
-	}
-
-	// Create a temporary connection for authentication
-	ldapURL := "ldap://localhost"
-	conn, err := ldap.DialURL(ldapURL)
-	if err != nil {
-		return fmt.Errorf("failed to connect: %v", err)
-	}
-	defer conn.Close()
-
-	// Try to bind with the user's DN
-	err = conn.Bind(user.DN, password)
-	if err != nil {
-		return fmt.Errorf("authentication failed: %v", err)
-	}
-
-	if u.debug {
-		logging.Infof("[LDAP-USER] Authentication successful for: %s", username)
-	}
-
-	return nil
+	return fmt.Errorf("password authentication requires the ADClient verified TLS backend; LDAP query facade does not own an authentication endpoint")
 }
 
 // entryToUserInfo converts an LDAP entry to UserInfo (private method).

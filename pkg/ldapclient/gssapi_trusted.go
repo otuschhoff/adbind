@@ -147,8 +147,7 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 	}
 
 	if c.debugLDAP {
-		conn.Debug = true
-		logging.Info("[LDAP] Packet logging enabled")
+		logging.Info("[LDAP] Metadata-only diagnostics enabled; payloads omitted")
 	}
 
 	return bindGSSAPIWithSPNCandidates(conn, krb5Service, spnCandidates, c.debugKrb5, c.debugKrb5Cache, c.debugGSSAPI, "Successfully authenticated to trusted LDAP with GSSAPI")

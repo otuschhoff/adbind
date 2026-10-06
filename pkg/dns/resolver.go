@@ -110,8 +110,6 @@ var (
 	hasIPv6Cached  bool
 )
 
-var hasIPv6InterfacesFunc = detectHasIPv6Interfaces
-
 // InitializeGlobalResolver sets up the singleton DNS resolver for the entire application.
 // This should be called exactly once during application startup with configuration.
 // Subsequent calls are safe (no-op) but only the first call's config is used.
@@ -872,11 +870,15 @@ func resolverForServer(server string) *net.Resolver {
 }
 
 func filterDialableDNSServers(servers []string) []string {
+	return filterDialableDNSServersWithProbe(servers, hasIPv6Interfaces)
+}
+
+func filterDialableDNSServersWithProbe(servers []string, probe func() bool) []string {
 	if len(servers) == 0 {
 		return nil
 	}
 
-	allowIPv6 := hasIPv6Interfaces()
+	allowIPv6 := probe()
 	filtered := make([]string, 0, len(servers))
 	for _, server := range servers {
 		host := extractDNSHost(server)
@@ -906,7 +908,7 @@ func extractDNSHost(server string) string {
 
 func hasIPv6Interfaces() bool {
 	ipv6DetectOnce.Do(func() {
-		hasIPv6Cached = hasIPv6InterfacesFunc()
+		hasIPv6Cached = detectHasIPv6Interfaces()
 	})
 	return hasIPv6Cached
 }

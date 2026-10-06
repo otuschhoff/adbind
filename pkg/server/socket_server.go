@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -54,12 +53,9 @@ type Server struct {
 }
 
 type socketConversationRecorder struct {
-	file    *os.File
-	path    string
+	file    *logging.PrivateRecord
 	started time.Time
 }
-
-var socketConversationSeq uint64
 
 // RequestHandler defines the interface for handling winbindd requests.
 // Implementations must process requests and return appropriate responses.
@@ -151,7 +147,7 @@ func (s *Server) SetRecordSocketDir(dir string) error {
 	if err != nil {
 		return fmt.Errorf("failed to resolve record-socket dir: %v", err)
 	}
-	if err := os.MkdirAll(absDir, 0755); err != nil {
+	if err := logging.PrepareRecordDir(absDir); err != nil {
 		return fmt.Errorf("failed to create record-socket dir %s: %v", absDir, err)
 	}
 	s.recordDir = absDir
@@ -759,7 +755,6 @@ func (s *Server) handleConnection(conn net.Conn) {
 		// Send response
 		if s.debugReq {
 			logging.Infof("[SOCK-REQ] Response #%d - Before Serialize(), resp.Result=%d", responseCounter, resp.Result)
-			logging.Infof("[SOCK-REQ] Response #%d - Before Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
 		}
 		respData, err := resp.Serialize()
 		if err != nil {
@@ -774,8 +769,6 @@ func (s *Server) handleConnection(conn net.Conn) {
 			}
 		}
 		if s.debugReq {
-			logging.Infof("[SOCK-REQ] Response #%d - After Serialize(), resp.Data[256-263]=%v", responseCounter, resp.Data[256:264])
-			logging.Infof("[SOCK-REQ] Response #%d - After Serialize(), respData[272-279]=%v", responseCounter, respData[272:280])
 			logging.Infof("[SOCK-REQ] Response #%d: %s", responseCounter, responseSummary(resp, respData))
 		}
 
@@ -800,19 +793,11 @@ func newSocketConversationRecorder(dir string, conn net.Conn) (*socketConversati
 	if strings.TrimSpace(dir) == "" {
 		return nil, nil
 	}
-	id := atomic.AddUint64(&socketConversationSeq, 1)
-	stamp := time.Now().UTC().Format("20060102-150405.000000000")
-	peer := "unknown"
-	if conn != nil && conn.RemoteAddr() != nil {
-		peer = sanitizeRecorderToken(conn.RemoteAddr().String())
-	}
-	name := fmt.Sprintf("conversation-%s-%06d-%s.log", stamp, id, peer)
-	path := filepath.Join(dir, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+	f, err := logging.NewPrivateRecord(dir, "conversation")
 	if err != nil {
 		return nil, err
 	}
-	rec := &socketConversationRecorder{file: f, path: path, started: time.Now().UTC()}
+	rec := &socketConversationRecorder{file: f, started: time.Now().UTC()}
 	if err := rec.writeHeader(conn); err != nil {
 		_ = f.Close()
 		return nil, err
@@ -876,7 +861,7 @@ func (r *socketConversationRecorder) RecordRequest(seq int, req *protocol.Winbin
 	} else if _, err := fmt.Fprintln(r.file, "<nil request>"); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(r.file, "raw_len=%d\nraw_hex=%s\n\n", len(raw), hex.EncodeToString(raw)); err != nil {
+	if _, err := fmt.Fprintf(r.file, "raw_len=%d\npayload=omitted\n\n", len(raw)); err != nil {
 		return err
 	}
 	return nil
@@ -896,7 +881,7 @@ func (r *socketConversationRecorder) RecordResponse(seq int, resp *protocol.Winb
 	} else if _, err := fmt.Fprintln(r.file, "<nil response>"); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(r.file, "raw_len=%d\nraw_hex=%s\n\n", len(raw), hex.EncodeToString(raw)); err != nil {
+	if _, err := fmt.Fprintf(r.file, "raw_len=%d\npayload=omitted\n\n", len(raw)); err != nil {
 		return err
 	}
 	return nil
@@ -1093,9 +1078,6 @@ func requestSummary(req *protocol.WinbinddRequest) string {
 
 func requestSummaryWithProtocol(req *protocol.WinbinddRequest, protocolVersion int) string {
 	b := strings.Builder{}
-	fstring := func(v []byte) string {
-		return protocol.ExtractString(v)
-	}
 
 	b.WriteString("WinbinddRequest {\n")
 	b.WriteString(fmt.Sprintf("  %-11s %d (0x%08x)\n", "Length:", req.Length, req.Length))
@@ -1105,21 +1087,7 @@ func requestSummaryWithProtocol(req *protocol.WinbinddRequest, protocolVersion i
 	b.WriteString(fmt.Sprintf("  %-11s 0x%08x (%s)\n", "Flags:", req.Flags, formatFlags(req.Flags)))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", req.ExtraLen))
 
-	domain := fstring(req.Domain[:])
-	user := fstring(req.Agent[:])
-	group := fstring(req.AgentExtra[:])
-	data := fstring(req.Data[:])
-
-	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Domain:", domain))
-	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Agent:", user))
-	b.WriteString(fmt.Sprintf("  %-11s %q\n", "AgentExtra:", group))
-	b.WriteString(fmt.Sprintf("  %-11s %d\n", "UID:", req.UID))
-	b.WriteString(fmt.Sprintf("  %-11s %d\n", "GID:", req.GID))
-	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Data:", data))
-
-	if len(req.ExtraData) > 0 {
-		b.WriteString(fmt.Sprintf("  %-11s %s\n", "ExtraData:", dumpBytes(req.ExtraData)))
-	}
+	b.WriteString("  Payload:    omitted\n")
 	b.WriteString("}")
 
 	return b.String()
@@ -1133,14 +1101,7 @@ func responseSummary(resp *protocol.WinbinddResponse, respData []byte) string {
 	b.WriteString(fmt.Sprintf("  %-11s %d (%s)\n", "Result:", resp.Result, resultName(resp.Result)))
 	b.WriteString(fmt.Sprintf("  %-11s %d\n", "ExtraLen:", resp.ExtraLen))
 
-	data := protocol.ExtractString(resp.Data[:])
-	b.WriteString(fmt.Sprintf("  %-11s %q\n", "Data:", data))
-
-	if len(resp.ExtraData) > 0 {
-		b.WriteString(fmt.Sprintf("  %-11s %s\n", "ExtraData:", dumpBytes(resp.ExtraData)))
-	}
-
-	b.WriteString(fmt.Sprintf("  %-11s %s\n", "RawBytes:", dumpBytes(respData)))
+	b.WriteString(fmt.Sprintf("  RawLength:  %d\n  Payload:    omitted\n", len(respData)))
 	b.WriteString("}")
 
 	return b.String()

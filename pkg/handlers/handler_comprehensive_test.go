@@ -22,7 +22,19 @@ import (
 	"github.com/otuschhoff/adbind/pkg/testutil"
 )
 
-func newTestHandlerWithLDAP(netbiosDomain, dnsDomain string, ldapClient ldap.Client) *Handler {
+func newTestHandlerWithLDAP(t *testing.T, netbiosDomain, dnsDomain string, ldapClient ldap.Client) *Handler {
+	t.Helper()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persist.InitializeGlobal(filepath.Join(t.TempDir(), "cache")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+	})
 	cfg := &config.Config{
 		Domain: config.DomainConfig{
 			DNSDomain:             dnsDomain,
@@ -40,15 +52,6 @@ func newTestHandlerWithLDAP(netbiosDomain, dnsDomain string, ldapClient ldap.Cli
 	})
 	if err != nil {
 		panic(err)
-	}
-	if persist.Global() == nil {
-		cacheDir, err := os.MkdirTemp("", "adbind-test-cache-*")
-		if err != nil {
-			panic(err)
-		}
-		if _, err := persist.InitializeGlobal(filepath.Join(cacheDir, "badger")); err != nil {
-			panic(err)
-		}
 	}
 
 	domainDN := "DC=" + strings.ReplaceAll(dnsDomain, ".", ",DC=")
@@ -530,7 +533,7 @@ func TestHandlerGetPwNam(t *testing.T) {
 	}
 
 	client := newMockLDAPClient(user, nil)
-	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
 	protocol.SetString(req.Agent[40:], "EXAMPLE\\alice")
@@ -579,7 +582,7 @@ func TestHandlerGetPwUid(t *testing.T) {
 	}
 
 	client := newMockLDAPClient(user, nil)
-	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
 	req.UID = user.UID
@@ -663,7 +666,7 @@ func TestHandlerGetGrNam(t *testing.T) {
 	}
 
 	client := newMockLDAPClient(nil, group)
-	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
 	protocol.SetString(req.Agent[40:], "EXAMPLE\\devs")
@@ -706,7 +709,7 @@ func TestHandlerGetGrNamMemberDNRequiresSAMResolution(t *testing.T) {
 	}
 
 	client := newMockLDAPClient(nil, group)
-	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
 	protocol.SetString(req.Agent[40:], "EXAMPLE\\unix-team")
@@ -734,7 +737,7 @@ func TestHandlerGetGrGid(t *testing.T) {
 	}
 
 	client := newMockLDAPClient(nil, group)
-	handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", client)
+	handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
 	req.GID = group.GID
@@ -826,7 +829,7 @@ func TestHandlerPamAuth(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			handler := newTestHandlerWithLDAP("EXAMPLE", "example.com", tt.client)
+			handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", tt.client)
 
 			req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH}
 			protocol.SetString(req.Agent[:], "pam_winbind")
@@ -925,6 +928,47 @@ func TestPamAuthWrongPasswordHelpers(t *testing.T) {
 	}
 }
 
+type rejectingAuthClient struct {
+	ldap.Client
+	err   error
+	calls int
+}
+
+func (client *rejectingAuthClient) Authenticate(username, password string) error {
+	client.calls++
+	return client.err
+}
+
+func TestPamAuthFailureStatusAndSingleAttempt(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		err     error
+		status  string
+		code    uint32
+		pam     uint32
+		version uint32
+	}{
+		{"wrong-password", fmt.Errorf("authentication failed: %w", goLDAP.NewError(goLDAP.LDAPResultInvalidCredentials, fmt.Errorf("invalid credentials"))), "NT_STATUS_WRONG_PASSWORD", 0xC000006A, 7, 0},
+		{"TLS-unavailable", fmt.Errorf("authentication failed: failed to establish STARTTLS for auth bind"), "NT_STATUS_LOGON_FAILURE", 1, 1, 2},
+		{"plaintext-refused", fmt.Errorf("authentication failed: password authentication requires verified TLS"), "NT_STATUS_LOGON_FAILURE", 1, 1, 2},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			client := &rejectingAuthClient{Client: newMockLDAPClient(nil, nil), err: scenario.err}
+			handler := newTestHandlerWithLDAP(t, "EXAMPLE", "example.test", client)
+			request := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH}
+			protocol.SetString(request.Agent[40:], "alice")
+			protocol.SetString(request.Data[:], "synthetic-secret")
+			response, err := handler.HandleRequest(request)
+			if err == nil || response == nil || client.calls != 1 {
+				t.Fatalf("authentication failure must use one attempt: response=%v err=%v calls=%d", response, err, client.calls)
+			}
+			if response.Result != protocol.WINBINDD_ERROR || response.StructVersion != scenario.version || binary.LittleEndian.Uint32(response.Data[:4]) != scenario.code || binary.LittleEndian.Uint32(response.Data[516:520]) != scenario.pam || protocol.ExtractString(response.Data[4:260]) != scenario.status {
+				t.Fatalf("authentication failure wire status changed for %s", scenario.name)
+			}
+		})
+	}
+}
+
 func TestHandlePamAuthPopulatesKrb5AndInfoFields(t *testing.T) {
 	user := &ldap.UserInfo{
 		Username:      "user01",
@@ -937,7 +981,7 @@ func TestHandlePamAuthPopulatesKrb5AndInfoFields(t *testing.T) {
 		DN:            "cn=user01,dc=example,dc=com",
 	}
 
-	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", newMockLDAPClient(user, nil))
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PAM_AUTH, UID: 0}
 	protocol.SetString(req.Agent[:], "wbinfo")
 	protocol.SetString(req.Agent[40:], "user01")

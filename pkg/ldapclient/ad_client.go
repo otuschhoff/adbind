@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"net"
+	"net/url"
 	"strings"
 	"time"
 
@@ -223,11 +224,11 @@ func NewADClient(config Config) (*ADClient, error) {
 		return nil, fmt.Errorf("failed to connect to LDAP: %v", err)
 	}
 	if config.DebugLDAP {
-		logging.Infof("[LDAP] Packet capture enabled for %s", server)
+		logging.Infof("[LDAP] Metadata-only capture enabled for %s; payloads omitted", server)
 	}
 
 	if config.UseTLS {
-		if err := conn.StartTLS(&tls.Config{}); err != nil {
+		if err := conn.StartTLS(ldapTLSConfig(serverHost)); err != nil {
 			conn.Close()
 			return nil, fmt.Errorf("failed to establish STARTTLS on LDAP connection: %v", err)
 		}
@@ -517,6 +518,9 @@ func (c *ADClient) GetGroupByGID(gid uint32) (*GroupInfo, error) {
 // AuthenticateUser performs PAM-style authentication against Active Directory.
 // It binds to LDAP using the user's credentials to verify the password.
 func (c *ADClient) AuthenticateUser(username, password string) error {
+	if strings.TrimSpace(password) == "" {
+		return fmt.Errorf("authentication failed: empty password")
+	}
 	// First get user DN
 	userInfo, err := c.GetUserByName(username)
 	if err != nil {
@@ -525,20 +529,17 @@ func (c *ADClient) AuthenticateUser(username, password string) error {
 	if userInfo == nil || strings.TrimSpace(userInfo.DN) == "" {
 		return fmt.Errorf("authentication failed: user %s has no bind DN", username)
 	}
-	if strings.TrimSpace(password) == "" {
-		return fmt.Errorf("authentication failed: empty password")
-	}
 
 	conn, err := c.openAuthBindConn()
 	if err != nil {
-		return fmt.Errorf("authentication failed: %v", err)
+		return fmt.Errorf("authentication failed: %w", err)
 	}
 	defer conn.Close()
 
 	// Try to bind with user credentials
 	err = conn.Bind(userInfo.DN, password)
 	if err != nil {
-		return fmt.Errorf("authentication failed: %v", err)
+		return fmt.Errorf("authentication failed: %w", err)
 	}
 
 	return nil
@@ -548,28 +549,48 @@ func (c *ADClient) openAuthBindConn() (*ldap.Conn, error) {
 	if c == nil || strings.TrimSpace(c.serverHost) == "" {
 		return nil, fmt.Errorf("missing LDAP server host")
 	}
-
-	server := fmt.Sprintf("ldap://%s:389", strings.TrimSpace(c.serverHost))
-	var (
-		conn *ldap.Conn
-		err  error
-	)
-	if c.debugLDAP {
-		conn, err = dialLDAPWithCapture(server, false)
-	} else {
-		conn, err = ldap.DialURL(server)
+	if !c.useTLS {
+		return nil, fmt.Errorf("password authentication requires verified TLS; enable ldap.use_tls and trust the domain CA")
 	}
+	host := strings.TrimSpace(c.serverHost)
+	return dialAuthBindConn("ldap://"+net.JoinHostPort(host, "389"), ldapTLSConfig(host))
+}
+
+func ldapTLSConfig(host string) *tls.Config {
+	return &tls.Config{ServerName: strings.TrimSuffix(host, "."), MinVersion: tls.VersionTLS12}
+}
+
+func dialAuthBindConn(server string, config *tls.Config) (*ldap.Conn, error) {
+	if config == nil || config.InsecureSkipVerify || config.ServerName == "" {
+		return nil, fmt.Errorf("password authentication requires TLS certificate and hostname verification")
+	}
+	endpoint, err := url.Parse(server)
+	if err != nil || endpoint.Scheme != "ldap" || endpoint.Hostname() == "" || endpoint.User != nil {
+		return nil, fmt.Errorf("invalid LDAP authentication endpoint")
+	}
+	port := endpoint.Port()
+	if port == "" {
+		port = "389"
+	}
+	raw, err := net.DialTimeout("tcp", net.JoinHostPort(endpoint.Hostname(), port), 10*time.Second)
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to LDAP for auth bind: %v", err)
+		return nil, fmt.Errorf("failed to connect to LDAP for auth bind: %w", err)
 	}
-
-	if c.useTLS {
-		if err := conn.StartTLS(&tls.Config{}); err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("failed to establish STARTTLS for auth bind: %v", err)
-		}
+	if err := raw.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		raw.Close()
+		return nil, fmt.Errorf("failed to bound authentication connection: %w", err)
 	}
-
+	conn := ldap.NewConn(raw, false)
+	conn.Start()
+	conn.SetTimeout(10 * time.Second)
+	config = config.Clone()
+	if config.MinVersion < tls.VersionTLS12 {
+		config.MinVersion = tls.VersionTLS12
+	}
+	if err := conn.StartTLS(config); err != nil {
+		conn.Close()
+		return nil, fmt.Errorf("failed to establish STARTTLS for auth bind: %w", err)
+	}
 	return conn, nil
 }
 

@@ -473,7 +473,7 @@ func TestHandleRequestSetGrEnt(t *testing.T) {
 }
 
 func TestHandleRequestCheckMachineAccount(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
 	resp, err := handler.HandleRequest(req)
@@ -516,7 +516,7 @@ func TestHandleRequestCmd23LookupRIDsFromData(t *testing.T) {
 		Gecos:         "User01",
 	}
 	client := newMockLDAPClient(user, nil)
-	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
+	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
@@ -532,8 +532,8 @@ func TestHandleRequestCmd23LookupRIDsFromData(t *testing.T) {
 	if resp.Result != protocol.WINBINDD_OK {
 		t.Fatalf("cmd23 LOOKUPRIDS response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
-	if got := protocol.ExtractString(resp.Data[:]); got != "EXAMPLE" {
-		t.Fatalf("cmd23 LOOKUPRIDS domain = %q, want %q", got, "EXAMPLE")
+	if got := protocol.ExtractString(resp.Data[:]); got != "LABD" {
+		t.Fatalf("cmd23 LOOKUPRIDS domain = %q, want %q", got, "LABD")
 	}
 	if got := string(resp.ExtraData); got != "1 user01\n\x00" {
 		t.Fatalf("cmd23 LOOKUPRIDS extra_data = %q, want %q", got, "1 user01\\n\\x00")
@@ -556,7 +556,7 @@ func TestHandleRequestCmd23LookupRIDsFromExtraData(t *testing.T) {
 		Gecos:         "User01",
 	}
 	client := newMockLDAPClient(user, nil)
-	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
+	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
@@ -573,8 +573,8 @@ func TestHandleRequestCmd23LookupRIDsFromExtraData(t *testing.T) {
 	if resp.Result != protocol.WINBINDD_OK {
 		t.Fatalf("cmd23 LOOKUPRIDS response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
-	if got := protocol.ExtractString(resp.Data[:]); got != "EXAMPLE" {
-		t.Fatalf("cmd23 LOOKUPRIDS domain = %q, want %q", got, "EXAMPLE")
+	if got := protocol.ExtractString(resp.Data[:]); got != "LABD" {
+		t.Fatalf("cmd23 LOOKUPRIDS domain = %q, want %q", got, "LABD")
 	}
 	if got := string(resp.ExtraData); got != "1 user01\n\x00" {
 		t.Fatalf("cmd23 LOOKUPRIDS extra_data = %q, want %q", got, "1 user01\\n\\x00")
@@ -601,7 +601,7 @@ func TestHandleRequestCmd23LookupRIDsUserAndGroup(t *testing.T) {
 	}
 
 	client := newMockLDAPClient(user, group)
-	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
+	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
@@ -618,8 +618,8 @@ func TestHandleRequestCmd23LookupRIDsUserAndGroup(t *testing.T) {
 	if resp.Result != protocol.WINBINDD_OK {
 		t.Fatalf("cmd23 LOOKUPRIDS user/group response result = %d, want %d", resp.Result, protocol.WINBINDD_OK)
 	}
-	if got := protocol.ExtractString(resp.Data[:]); got != "EXAMPLE" {
-		t.Fatalf("cmd23 LOOKUPRIDS user/group domain = %q, want %q", got, "EXAMPLE")
+	if got := protocol.ExtractString(resp.Data[:]); got != "LABD" {
+		t.Fatalf("cmd23 LOOKUPRIDS user/group domain = %q, want %q", got, "LABD")
 	}
 	if got := string(resp.ExtraData); got != "1 user01\n2 devops\n\x00" {
 		t.Fatalf("cmd23 LOOKUPRIDS user/group extra_data = %q, want %q", got, "1 user01\\n2 devops\\n\\x00")
@@ -638,7 +638,7 @@ func TestHandleRequestCmd23LookupRIDsNotFoundMatchesCompatShape(t *testing.T) {
 		Gecos:         "User01",
 	}
 	client := newMockLDAPClient(user, nil)
-	handler := newTestHandlerWithLDAP("LABD", "eu.example.com", client)
+	handler := newTestHandlerWithLDAP(t, "LABD", "eu.example.com", client)
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_CHECK_MACHACC}
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949\x00"))
@@ -688,7 +688,7 @@ func TestHandleRequestLookupNameCompatParsesUser40(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Alice",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 22}
 	copy(req.Agent[:], "wbinfo")
@@ -728,7 +728,7 @@ func TestHandleRequestCmd13Proto31AuthShapeRoutesToPamAuth(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Alice",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 	handler.protocolVersion = 31
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
@@ -765,7 +765,7 @@ func TestHandleRequestCmd13Proto32AuthShapeStaysLookupName(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Alice",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
 	protocol.SetString(req.Agent[:], "wbinfo")
@@ -798,7 +798,7 @@ func TestHandleRequestCmd9Proto31MapsToGetPwEnt(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Alice",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 	handler.protocolVersion = 31
 
 	req := &protocol.WinbinddRequest{Cmd: 9}
@@ -828,7 +828,7 @@ func TestHandleRequestCmd13Proto31LookupNameShapeRoutesToPamAuth(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Alice",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 	handler.protocolVersion = 31
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_LOOKUPNAME}
@@ -865,7 +865,7 @@ func TestHandleRequestLookupNameCompatParsesGroup40(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "User01",
 	}
-	handler := newTestHandlerWithLDAP("LABD", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "LABD", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 22}
 	copy(req.Agent[:], "wbinfo")
@@ -906,7 +906,7 @@ func TestHandleRequestLookupNameIgnoresNSSWinbindCallerTag(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Alice",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: compatWinbinddLookupName}
 	copy(req.Agent[:], "nss_winbind")
@@ -957,7 +957,7 @@ func TestHandleRequestLookupSidCompat(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Alice",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 21}
 	copy(req.Agent[40:], user.SID)
@@ -1013,7 +1013,7 @@ func TestGetLookupSidNotFoundResponseUsesSambaShape(t *testing.T) {
 }
 
 func TestHandleRequestLookupSidCompatNotFoundUsesSambaShape(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 21}
 	copy(req.Agent[40:], "-647557796-3002075530-702996772-12749")
@@ -1096,7 +1096,7 @@ func TestHandleRequestCmd25CompatSID2XIDUserResponse(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "User01",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
 	req.ExtraData = []byte(user.SID + "\n\x00")
@@ -1125,7 +1125,7 @@ func TestHandleRequestCmd25CompatSID2XIDGroupResponse(t *testing.T) {
 		DN:      "CN=devops,CN=Users,DC=testdomain,DC=local",
 		Members: []string{"user01"},
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_PING}
 	req.ExtraData = []byte(group.SID + "\n\x00")
@@ -1204,7 +1204,7 @@ func TestHandleRequestGetUserSIDsIncludesCountHeader(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "User01",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETUSERSIDS}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
@@ -1239,7 +1239,7 @@ func TestHandleRequestCmd44CompatGetUserSIDsBySID(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "User01",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 44}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
@@ -1277,7 +1277,7 @@ func TestHandleRequestCmd45CompatGetUserDomGroupsBySID(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "User01",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: 45}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
@@ -1328,7 +1328,7 @@ func TestHandleRequestCmd46CompatGetSidAliasesBySID(t *testing.T) {
 	client.GroupSearcher.SetGroup("Alias3", &ldap.GroupInfo{Name: "Alias3", SID: alias3SID, GID: 12774, DN: "CN=Alias3,CN=Users,DC=testdomain,DC=local", Members: []string{user.Username}})
 	client.GroupSearcher.SetGroup("Alias4", &ldap.GroupInfo{Name: "Alias4", SID: alias4SID, GID: 23170, DN: "CN=Alias4,CN=Users,DC=testdomain,DC=local", Members: []string{user.Username}})
 
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", client)
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", client)
 	handler.domainObj.UpsertObjectRecord(user.DN, map[string][]string{
 		"objectClass":       {"top", "person", "user"},
 		"sAMAccountName":    {user.Username},
@@ -1445,7 +1445,7 @@ func TestHandleRequestCmd47CompatGetSidAliasesBySID(t *testing.T) {
 	client.GroupSearcher.SetGroup("Alias3", &ldap.GroupInfo{Name: "Alias3", SID: alias3SID, GID: 12774, DN: "CN=Alias3,CN=Users,DC=testdomain,DC=local", Members: []string{user.Username}})
 	client.GroupSearcher.SetGroup("Alias4", &ldap.GroupInfo{Name: "Alias4", SID: alias4SID, GID: 23170, DN: "CN=Alias4,CN=Users,DC=testdomain,DC=local", Members: []string{user.Username}})
 
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", client)
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", client)
 	handler.domainObj.UpsertObjectRecord(user.DN, map[string][]string{
 		"objectClass":       {"top", "person", "user"},
 		"sAMAccountName":    {user.Username},
@@ -1539,7 +1539,7 @@ func TestHandleRequestCmd47CompatGetSidAliasesBySID(t *testing.T) {
 }
 
 func TestHandleRequestCmd47CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 	req := &protocol.WinbinddRequest{Cmd: 47}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("S-1-5-21-749-139-949-99999\x00"))
@@ -1566,7 +1566,7 @@ func TestHandleRequestCmd47CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.
 }
 
 func TestHandleRequestCmd46CompatGetSidAliasesNotFoundUsesSambaShape(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 	req := &protocol.WinbinddRequest{Cmd: compatWinbinddGetSidAliases}
 	copy(req.Agent[:], []byte("wbinfo\x00"))
 	copy(req.Agent[40:], []byte("-647557796-3002075530-702996772-12749\x00"))
@@ -1603,7 +1603,7 @@ func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Example User One (Consultant)",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 	expected, err := handler.getUserBySID(user.SID)
 	if err != nil {
 		t.Fatalf("getUserBySID() returned error: %v", err)
@@ -1651,7 +1651,7 @@ func TestHandleRequestGetPwSidUsesWinpasswdLayout(t *testing.T) {
 }
 
 func TestHandleRequestGetPwSidIgnoresNSSWinbindCallerTag(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWSID}
 	copy(req.Agent[:], []byte("nss_winbind\x00"))
@@ -1679,7 +1679,7 @@ func TestHandleRequestCmd3CompatGetPwSidReadsSIDFromUser40(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "Example User One (Consultant)",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 	expected, err := handler.getUserBySID(user.SID)
 	if err != nil {
 		t.Fatalf("getUserBySID() returned error: %v", err)
@@ -1747,7 +1747,7 @@ func TestParseXIDTokenRejectsInvalid(t *testing.T) {
 }
 
 func TestHandleRequestXIDsToSIDsInvalidPayload(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_XIDS_TO_SIDS}
 	req.ExtraData = []byte("not-a-token\n")
@@ -1775,7 +1775,7 @@ func TestHandleXIDsToSIDsFormatsExtraDataTerminator(t *testing.T) {
 }
 
 func TestHandleRequestXIDsToSIDsNotFoundReturnsDashPlaceholder(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_XIDS_TO_SIDS}
 	req.ExtraData = []byte("G12345\n")
@@ -1818,7 +1818,7 @@ type protocolError string
 func (e protocolError) Error() string { return string(e) }
 
 func TestHandleRequestGetGrGidZeroInputUsesNotFoundShape(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
 
@@ -1842,7 +1842,7 @@ func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
 		SID:     "S-1-5-32-2",
 		DN:      "cn=ops,dc=example,dc=com",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRGID}
 	protocol.SetString(req.Agent[:], "nss_winbind")
@@ -1889,7 +1889,7 @@ func TestHandleRequestGetPwUidNSSWinbindOffset32Layout(t *testing.T) {
 		DN:            "CN=Example User Three,OU=Users,DC=example,DC=com",
 	}
 
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
 	protocol.SetString(req.Agent[:], "nss_winbind")
@@ -1922,7 +1922,7 @@ func TestHandleRequestGetPwUidNSSWinbindOffset32Layout(t *testing.T) {
 }
 
 func TestHandleRequestGetGroupsIgnoresNSSWinbindCallerTag(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGROUPS}
 	protocol.SetString(req.Agent[:], "nss_winbind")
@@ -1958,7 +1958,7 @@ func TestHandleRequestGetGroupsEmptyResultUsesStructVersionZero(t *testing.T) {
 		Shell:         "/bin/bash",
 		Gecos:         "root",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGROUPS}
 	protocol.SetString(req.Agent[:], "nss_winbind")
@@ -2122,7 +2122,7 @@ func TestExtractGetGroupsUsernameDoesNotFallbackToFullUserField(t *testing.T) {
 }
 
 func TestHandleRequestGetGrNamEmptyInputUsesNotFoundShape(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
 
@@ -2142,7 +2142,7 @@ func TestHandleRequestGetGrNamEmptyInputUsesNotFoundShape(t *testing.T) {
 }
 
 func TestHandleRequestGetPwNamEmptyInputUsesNotFoundShape(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
 
@@ -2170,7 +2170,7 @@ func TestHandleRequestGetPwNamRootExcluded(t *testing.T) {
 		HomeDirectory: "/root",
 		Shell:         "/bin/bash",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(rootUser, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(rootUser, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
 	copy(req.Agent[40:], []byte("root\x00"))
@@ -2199,7 +2199,7 @@ func TestHandleRequestGetPwNamUsesOffset32TargetName(t *testing.T) {
 		HomeDirectory: "/home/user03",
 		Shell:         "/bin/tcsh",
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWNAM}
 	copy(req.Agent[32:], []byte("user03\x00"))
@@ -2246,7 +2246,7 @@ func TestHandleRequestProto31GetGrNamOffset32UsesFullGroupName(t *testing.T) {
 		Members: []string{"alice"},
 	}
 
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
 	handler.protocolVersion = 31
 
 	req := &protocol.WinbinddRequest{Cmd: 4}
@@ -2269,7 +2269,7 @@ func TestHandleRequestProto31GetGrNamOffset32UsesFullGroupName(t *testing.T) {
 }
 
 func TestHandleRequestGetPwUidZeroExcluded(t *testing.T) {
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, nil))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETPWUID}
 	binary.LittleEndian.PutUint32(req.Agent[40:44], 0)
@@ -2297,7 +2297,7 @@ func TestHandleRequestGetGrNamRootExcluded(t *testing.T) {
 		DN:      "CN=root,DC=example,DC=com",
 		Members: []string{"root"},
 	}
-	handler := newTestHandlerWithLDAP("TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, rootGroup))
+	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, rootGroup))
 
 	req := &protocol.WinbinddRequest{Cmd: protocol.WINBINDD_GETGRNAM}
 	copy(req.Agent[40:], []byte("root\x00"))

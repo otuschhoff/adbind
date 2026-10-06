@@ -9,14 +9,12 @@ domain:
 # Active Directory LDAP configuration
 ldap:
   # server: ldap://dc.example.com:389  # Optional: auto-discovered via DNS SRV if not set
-  bind_dn: CN=svc_bind,CN=Users,DC=example,DC=com
-  bind_password: changeme
   # base_dn: DC=example,DC=com         # Optional: auto-generated from dns_domain if not set
   # home_dir_base_path: /home          # Optional: fallback base when LDAP homeDirectory is missing
-  use_tls: false
+  use_tls: true  # Required for password authentication; trust the AD CA in the OS CA store
 
-# Kerberos/GSSAPI authentication (optional, replaces bind_dn/bind_password)
-# When configured, uses GSSAPI for LDAP authentication instead of simple bind
+# Kerberos/GSSAPI authentication for directory queries
+# Password authentication uses a separate verified StartTLS connection.
 # Defaults when omitted:
 #   keytab -> /etc/krb5.keytab
 #   principal -> <SHORTNAME>$@<REALM> (SHORTNAME from hostname, REALM from dns_domain uppercased)
