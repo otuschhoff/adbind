@@ -17,6 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -71,6 +72,13 @@ func main() {
 		SilenceErrors: true,
 		Version:       version,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := krb5.DefaultService().Shutdown(ctx); err != nil {
+					log.Printf("Kerberos resource drain failed: %v", err)
+				}
+			}()
 			if flushCache {
 				flushLDAPCache = true
 				flushDNSCache = true
@@ -303,6 +311,11 @@ func main() {
 					_ = domainObj.Close()
 				}
 				_ = persist.CloseGlobal()
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if err := krb5.DefaultService().Shutdown(ctx); err != nil {
+					logger.Warnf("Kerberos resource drain failed: %v", err)
+				}
+				cancel()
 				os.Exit(0)
 			}()
 
@@ -332,7 +345,7 @@ func main() {
 	}
 
 	rootCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
-	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Enable detailed Kerberos dialog and packet logging")
+	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
 	rootCmd.Flags().BoolVar(&debugKrb5Cache, "debug-krb5-cache", false, "Enable Kerberos cache hit/miss logging (client/TGT/TGS)")
 	rootCmd.Flags().BoolVar(&debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")
 	rootCmd.Flags().BoolVar(&debugGSSAPISPN, "debug-gssapi-spn-candidates", false, "Log GSSAPI SPN candidates")

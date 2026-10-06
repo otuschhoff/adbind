@@ -3,6 +3,7 @@ package krb5
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -12,7 +13,7 @@ import (
 
 // configBuilder implements ConfigBuilder for Kerberos configuration management.
 type configBuilder struct {
-	debug bool
+	debug atomic.Bool
 }
 
 var strongEnctypeNames = []string{"aes256-cts-hmac-sha1-96", "aes128-cts-hmac-sha1-96"}
@@ -44,7 +45,7 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 			// Check if KDC already exists
 			for _, existing := range cfg.Realms[i].KDC {
 				if existing == kdc {
-					if cb.debug {
+					if cb.debug.Load() {
 						logging.Infof("[KRB5-CONFIG] KDC %s already in realm %s", kdc, upperRealm)
 					}
 					return
@@ -52,7 +53,7 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 			}
 			// Add KDC to existing realm
 			cfg.Realms[i].KDC = append(cfg.Realms[i].KDC, kdc)
-			if cb.debug {
+			if cb.debug.Load() {
 				logging.Infof("[KRB5-CONFIG] Added KDC %s to realm %s", kdc, upperRealm)
 			}
 			return
@@ -65,7 +66,7 @@ func (cb *configBuilder) EnsureRealm(cfg *krbconfig.Config, realm, kdc string) {
 		KDC:   []string{kdc},
 	})
 
-	if cb.debug {
+	if cb.debug.Load() {
 		logging.Infof("[KRB5-CONFIG] Created new realm %s with KDC %s", upperRealm, kdc)
 	}
 }
@@ -104,7 +105,7 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	// Ensure DNS lookup is disabled (we'll do it ourselves)
 	if cfg.LibDefaults.DNSLookupKDC {
 		cfg.LibDefaults.DNSLookupKDC = false
-		if cb.debug {
+		if cb.debug.Load() {
 			logging.Info("[KRB5-CONFIG] Disabled DNS KDC lookup (using explicit KDC)")
 		}
 	}
@@ -117,5 +118,5 @@ func (cb *configBuilder) MakeCacheKey(principal string) string {
 
 // SetDebug enables/disables debug logging for config operations.
 func (cb *configBuilder) SetDebug(enabled bool) {
-	cb.debug = enabled
+	cb.debug.Store(enabled)
 }

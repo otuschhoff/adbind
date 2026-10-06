@@ -1,184 +1,105 @@
 package krb5
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"reflect"
 	"strings"
 	"time"
-	"unsafe"
 
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/gokrb5/v8/client"
+	"github.com/otuschhoff/gokrb5/v8/credentials"
+	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
-const (
-	krbTicketPrefix = "krb5:ticket:v1:"
-	krbTGTPrefix    = "krb5:tgt:v1:"
-)
+const krbDisplayPrefix = "krb5:display:v2:"
 
 type persistedKrbExpiry struct {
-	CreatedAt time.Time     `json:"created_at"`
-	TTL       time.Duration `json:"ttl"`
-	ExpiresAt time.Time     `json:"expires_at"`
-	SPN       string        `json:"spn,omitempty"`
-	Realm     string        `json:"realm,omitempty"`
+	Version      int        `json:"version"`
+	CredentialID string     `json:"credential_id"`
+	StoredAt     time.Time  `json:"stored_at"`
+	ExpiresAt    time.Time  `json:"expires_at"`
+	Ticket       TicketInfo `json:"ticket"`
 }
 
-// ticketCacheImpl implements TicketCache for managing Kerberos ticket information.
-type ticketCacheImpl struct {
-	debug bool
-}
+type ticketCacheImpl struct{}
 
-// NewTicketCache creates a new ticket cache manager.
-func NewTicketCache() TicketCache {
-	return &ticketCacheImpl{}
-}
+func NewTicketCache() TicketCache                 { return &ticketCacheImpl{} }
+func (tc *ticketCacheImpl) SetDebug(enabled bool) {}
 
-// GetTicketExpiry retrieves the expiry time for a cached ticket SPN.
-// Returns (expiry, found).
-func (tc *ticketCacheImpl) GetTicketExpiry(krbClient *client.Client, spn string) (time.Time, bool) {
-	if krbClient == nil {
-		return tc.getPersistedTicketExpiry(spn)
-	}
-
-	jsonStr, err := tc.GetCacheJSON(krbClient)
-	if err != nil || jsonStr == "" {
+func (tc *ticketCacheImpl) GetTicketExpiry(value *client.Client, spn string) (time.Time, bool) {
+	if value == nil {
 		return time.Time{}, false
 	}
-
-	var entries []TicketInfo
-	if err := json.Unmarshal([]byte(jsonStr), &entries); err != nil {
-		if tc.debug {
-			logging.Infof("[TICKET-CACHE] Failed to parse cache JSON: %v", err)
-		}
+	entries, identity, err := ticketMetadataSnapshot(value)
+	if err != nil {
 		return time.Time{}, false
 	}
-
+	request, realm := splitSPNRealm(spn)
 	for _, entry := range entries {
-		tc.persistTicketEntry(entry)
-		if strings.EqualFold(entry.SPN, spn) {
-			if tc.debug {
-				logging.Infof("[TICKET-CACHE] Found expiry for %s: %v", spn, entry.EndTime)
-			}
+		if strings.EqualFold(entry.SPN, request) && (realm == "" || strings.EqualFold(entry.Realm, realm)) && time.Now().Before(entry.EndTime) {
+			persistDisplayExpiry(persist.Global(), identity, entry)
 			return entry.EndTime, true
 		}
 	}
-
-	if tc.debug {
-		logging.Infof("[TICKET-CACHE] No expiry found for SPN: %s", spn)
-	}
 	return time.Time{}, false
 }
 
-// GetCacheJSON returns cached ticket information as JSON.
-// This extracts credentials from the Kerberos client's internal state.
-func (tc *ticketCacheImpl) GetCacheJSON(krbClient *client.Client) (string, error) {
-	if krbClient == nil {
-		return "", nil
-	}
-	return getKrbCacheJSON(krbClient)
-}
-
-// GetTGTExpiry retrieves the expiry time for the Kerberos TGT (Ticket Granting Ticket).
-// The TGT is typically cached for the given realm.
-// Returns (expiry, found).
-func (tc *ticketCacheImpl) GetTGTExpiry(krbClient *client.Client, realm string) (time.Time, bool) {
-	if krbClient == nil {
-		return tc.getPersistedTGTExpiry(realm)
-	}
-	jsonStr, err := getKrbSessionsJSON(krbClient)
-	if err != nil || jsonStr == "" {
+func (tc *ticketCacheImpl) GetTGTExpiry(value *client.Client, realm string) (time.Time, bool) {
+	if value == nil {
 		return time.Time{}, false
 	}
-	var sessions []struct {
-		Realm   string    `json:"Realm"`
-		EndTime time.Time `json:"EndTime"`
-	}
-	if err := json.Unmarshal([]byte(jsonStr), &sessions); err != nil {
+	entries, identity, err := ticketMetadataSnapshot(value)
+	if err != nil {
 		return time.Time{}, false
 	}
-	for _, sess := range sessions {
-		tc.persistTGTSession(sess.Realm, sess.EndTime)
-		if strings.EqualFold(sess.Realm, realm) {
-			return sess.EndTime, true
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.SPN, "krbtgt/") && strings.EqualFold(entry.Realm, realm) && time.Now().Before(entry.EndTime) {
+			persistDisplayExpiry(persist.Global(), identity, entry)
+			return entry.EndTime, true
 		}
 	}
 	return time.Time{}, false
 }
 
-func (tc *ticketCacheImpl) persistTicketEntry(entry TicketInfo) {
-	store := persist.Global()
-	if store == nil {
-		return
-	}
-	if entry.SPN == "" || entry.EndTime.IsZero() {
-		return
-	}
-	now := time.Now().UTC()
-	expiry := entry.EndTime.UTC()
-	e := persistedKrbExpiry{CreatedAt: now, TTL: time.Until(expiry), ExpiresAt: expiry, SPN: entry.SPN, Realm: entry.Realm}
-	_ = store.SetJSONWithExpiry(krbTicketPrefix+strings.ToLower(entry.SPN), e, expiry)
+func displayExpiryKey(identity, spn, realm string) string {
+	encoded, _ := json.Marshal([]string{spn, realm})
+	return krbDisplayPrefix + identity + ":" + fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
 
-func (tc *ticketCacheImpl) persistTGTSession(realm string, endTime time.Time) {
-	store := persist.Global()
-	if store == nil {
-		return
-	}
-	upper := strings.ToUpper(strings.TrimSpace(realm))
-	if upper == "" || endTime.IsZero() {
+func persistDisplayExpiry(store *persist.Store, identity string, entry TicketInfo) {
+	if store == nil || len(identity) != 64 || entry.SPN == "" || len(entry.SPN) > 1024 || entry.Realm == "" || len(entry.Realm) > 254 {
 		return
 	}
 	now := time.Now().UTC()
-	expiry := endTime.UTC()
-	e := persistedKrbExpiry{CreatedAt: now, TTL: time.Until(expiry), ExpiresAt: expiry, Realm: upper}
-	_ = store.SetJSONWithExpiry(krbTGTPrefix+strings.ToLower(upper), e, expiry)
+	if !now.Before(entry.EndTime) || entry.EndTime.Sub(now) > 24*time.Hour {
+		return
+	}
+	record := persistedKrbExpiry{Version: 2, CredentialID: identity, StoredAt: now, ExpiresAt: entry.EndTime, Ticket: entry}
+	_ = store.SetJSONBounded(displayExpiryKey(identity, entry.SPN, entry.Realm), krbDisplayPrefix, record, entry.EndTime, 512, 2048)
 }
 
-func (tc *ticketCacheImpl) getPersistedTicketExpiry(spn string) (time.Time, bool) {
-	store := persist.Global()
-	if store == nil {
+func getDisplayExpiry(store *persist.Store, identity, spn, realm string) (time.Time, bool) {
+	if store == nil || len(identity) != 64 {
 		return time.Time{}, false
 	}
-	key := strings.ToLower(strings.TrimSpace(spn))
-	if key == "" {
+	var record persistedKrbExpiry
+	found, err := store.GetJSON(displayExpiryKey(identity, spn, realm), &record)
+	now := time.Now().UTC()
+	if err != nil || !found || record.Version != 2 || record.CredentialID != identity || record.Ticket.SPN != spn || record.Ticket.Realm != realm || record.StoredAt.IsZero() || record.StoredAt.After(now) || !record.ExpiresAt.Equal(record.Ticket.EndTime) || !now.Before(record.ExpiresAt) || record.ExpiresAt.Sub(record.StoredAt) <= 0 || record.ExpiresAt.Sub(record.StoredAt) > 24*time.Hour {
 		return time.Time{}, false
 	}
-	var e persistedKrbExpiry
-	found, err := store.GetJSON(krbTicketPrefix+key, &e)
-	if err != nil || !found {
-		return time.Time{}, false
-	}
-	if e.ExpiresAt.IsZero() || time.Now().UTC().After(e.ExpiresAt.UTC()) {
-		return time.Time{}, false
-	}
-	return e.ExpiresAt.UTC(), true
+	return record.ExpiresAt, true
 }
 
-func (tc *ticketCacheImpl) getPersistedTGTExpiry(realm string) (time.Time, bool) {
-	store := persist.Global()
-	if store == nil {
-		return time.Time{}, false
+func (tc *ticketCacheImpl) GetCacheJSON(value *client.Client) (string, error) {
+	if value == nil {
+		return "", nil
 	}
-	key := strings.ToLower(strings.TrimSpace(strings.ToUpper(realm)))
-	if key == "" {
-		return time.Time{}, false
-	}
-	var e persistedKrbExpiry
-	found, err := store.GetJSON(krbTGTPrefix+key, &e)
-	if err != nil || !found {
-		return time.Time{}, false
-	}
-	if e.ExpiresAt.IsZero() || time.Now().UTC().After(e.ExpiresAt.UTC()) {
-		return time.Time{}, false
-	}
-	return e.ExpiresAt.UTC(), true
+	return getKrbCacheJSON(value)
 }
 
-// FormatExpiry formats a ticket expiry time for logging.
-// Returns "unknown" for zero-valued times.
 func (tc *ticketCacheImpl) FormatExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
 		return "unknown"
@@ -186,86 +107,86 @@ func (tc *ticketCacheImpl) FormatExpiry(expiry time.Time) string {
 	return expiry.UTC().Format(time.RFC3339)
 }
 
-// SetDebug enables/disables debug logging for ticket cache operations.
-func (tc *ticketCacheImpl) SetDebug(enabled bool) {
-	tc.debug = enabled
-	if enabled {
-		logging.Info("[TICKET-CACHE] Debug logging enabled")
+func getKrbCacheJSON(value *client.Client) (string, error) {
+	entries, err := ticketMetadata(value)
+	if err != nil {
+		return "", err
 	}
+	encoded, err := json.Marshal(entries)
+	return string(encoded), err
 }
 
-func getKrbSessionsJSON(cl *client.Client) (string, error) {
-	if cl == nil {
-		return "", fmt.Errorf("kerberos client is nil")
+func getKrbSessionsJSON(value *client.Client) (string, error) {
+	entries, err := ticketMetadata(value)
+	if err != nil {
+		return "", err
 	}
-	clientVal := reflect.ValueOf(cl)
-	if clientVal.Kind() != reflect.Pointer || clientVal.IsNil() {
-		return "", fmt.Errorf("kerberos client is invalid")
-	}
-	clientVal = clientVal.Elem()
-	sessionsVal := clientVal.FieldByName("sessions")
-	if !sessionsVal.IsValid() || sessionsVal.IsNil() {
-		return "", fmt.Errorf("kerberos sessions not available")
-	}
-	if !sessionsVal.CanAddr() {
-		return "", fmt.Errorf("kerberos sessions address unavailable")
-	}
-	sessionsVal = reflect.NewAt(sessionsVal.Type(), unsafe.Pointer(sessionsVal.UnsafeAddr())).Elem()
-	method := sessionsVal.MethodByName("JSON")
-	if !method.IsValid() {
-		return "", fmt.Errorf("kerberos sessions JSON method not found")
-	}
-	results := method.Call(nil)
-	if len(results) != 2 {
-		return "", fmt.Errorf("kerberos sessions JSON returned unexpected results")
-	}
-	if !results[1].IsNil() {
-		if err, ok := results[1].Interface().(error); ok {
-			return "", err
+	var sessions []TicketInfo
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.SPN, "krbtgt/") {
+			sessions = append(sessions, entry)
 		}
-		return "", fmt.Errorf("kerberos sessions JSON returned error")
 	}
-	jsonStr, ok := results[0].Interface().(string)
-	if !ok {
-		return "", fmt.Errorf("kerberos sessions JSON returned non-string")
-	}
-	return jsonStr, nil
+	encoded, err := json.Marshal(sessions)
+	return string(encoded), err
 }
 
-func getKrbCacheJSON(cl *client.Client) (string, error) {
-	if cl == nil {
-		return "", fmt.Errorf("kerberos client is nil")
+func ticketMetadata(value *client.Client) ([]TicketInfo, error) {
+	entries, _, err := ticketMetadataSnapshot(value)
+	return entries, err
+}
+
+func ticketMetadataSnapshot(value *client.Client) ([]TicketInfo, string, error) {
+	if value == nil {
+		return nil, "", fmt.Errorf("Kerberos client is nil")
 	}
-	clientVal := reflect.ValueOf(cl)
-	if clientVal.Kind() != reflect.Pointer || clientVal.IsNil() {
-		return "", fmt.Errorf("kerberos client is invalid")
+	snapshot, err := value.CCache()
+	if err != nil {
+		return nil, "", fmt.Errorf("Kerberos metadata unavailable")
 	}
-	clientVal = clientVal.Elem()
-	cacheVal := clientVal.FieldByName("cache")
-	if !cacheVal.IsValid() || cacheVal.IsNil() {
-		return "", fmt.Errorf("kerberos cache not available")
-	}
-	if !cacheVal.CanAddr() {
-		return "", fmt.Errorf("kerberos cache address unavailable")
-	}
-	cacheVal = reflect.NewAt(cacheVal.Type(), unsafe.Pointer(cacheVal.UnsafeAddr())).Elem()
-	method := cacheVal.MethodByName("JSON")
-	if !method.IsValid() {
-		return "", fmt.Errorf("kerberos cache JSON method not found")
-	}
-	results := method.Call(nil)
-	if len(results) != 2 {
-		return "", fmt.Errorf("kerberos cache JSON returned unexpected results")
-	}
-	if !results[1].IsNil() {
-		if err, ok := results[1].Interface().(error); ok {
-			return "", err
+	defer eraseCredentialExport(snapshot)
+	entries := make([]TicketInfo, 0, len(snapshot.GetEntries()))
+	identity := ""
+	for _, credential := range snapshot.GetEntries() {
+		if credential.EndTime.IsZero() || len(credential.Ticket) == 0 {
+			continue
 		}
-		return "", fmt.Errorf("kerberos cache JSON returned error")
+		var ticket messages.Ticket
+		if err := ticket.Unmarshal(credential.Ticket); err != nil {
+			return nil, "", fmt.Errorf("invalid exported Kerberos ticket metadata")
+		}
+		parts := credential.Server.PrincipalName.NameString
+		realm := credential.Server.Realm
+		if len(parts) == 2 && parts[0] == "krbtgt" {
+			realm = parts[1]
+			if realm == snapshot.GetClientRealm() {
+				encoded, _ := json.Marshal(struct {
+					Principal []string
+					Realm     string
+					Ticket    [32]byte
+				}{snapshot.GetClientPrincipalName().NameString, realm, sha256.Sum256(credential.Ticket)})
+				identity = fmt.Sprintf("%x", sha256.Sum256(encoded))
+			}
+		}
+		entries = append(entries, TicketInfo{SPN: strings.Join(parts, "/"), Realm: realm, EndTime: credential.EndTime.UTC(), EType: int(ticket.EncPart.EType), KVNO: ticket.EncPart.KVNO})
 	}
-	jsonStr, ok := results[0].Interface().(string)
-	if !ok {
-		return "", fmt.Errorf("kerberos cache JSON returned non-string")
+	return entries, identity, nil
+}
+
+func eraseCredentialExport(snapshot *credentials.CCache) {
+	if snapshot == nil {
+		return
 	}
-	return jsonStr, nil
+	for _, credential := range snapshot.GetEntries() {
+		for _, secret := range [][]byte{credential.Key.KeyValue, credential.Ticket, credential.SecondTicket} {
+			for index := range secret {
+				secret[index] = 0
+			}
+		}
+		for _, auth := range credential.AuthData {
+			for index := range auth.ADData {
+				auth.ADData[index] = 0
+			}
+		}
+	}
 }
