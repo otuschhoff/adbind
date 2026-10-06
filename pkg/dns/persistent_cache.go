@@ -19,6 +19,9 @@ func FlushPersistentCaches(store *persist.Store) error {
 	if store == nil {
 		return nil
 	}
+	if err := store.DeletePrefix(wirePrefix); err != nil {
+		return err
+	}
 	if err := store.DeletePrefix(dnsSRVPrefix); err != nil {
 		return err
 	}

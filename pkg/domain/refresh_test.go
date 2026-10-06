@@ -1,0 +1,243 @@
+package domain
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/persist"
+)
+
+func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
+	persist.CloseGlobal()
+	store, err := persist.InitializeGlobal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { persist.CloseGlobal() })
+	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := "dc.example.test"
+	key := checkpointPrefix + domain.dnsDomain + ":" + host + ":" + strings.ToLower(domain.baseDN)
+	initialFull := time.Now().UTC().Add(-ldapcache.CurrentPolicy().TTL / 2)
+	checkpoint := refreshCheckpoint{2, host, domain.baseDN, hex.EncodeToString([]byte("inv")), 1, initialFull}
+	if err := store.SetJSON(key, checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	highest, fullExpected := 2, false
+	search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		if request.BaseDN == "" {
+			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"highestCommittedUSN": {fmt.Sprint(highest)}, "defaultNamingContext": {domain.baseDN}, "invocationId": {"inv"}})}}, nil
+		}
+		if strings.Contains(request.Filter, "uSNChanged>=0") != fullExpected {
+			t.Fatalf("incorrect refresh mode: %s", request.Filter)
+		}
+		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=alice,"+domain.baseDN, map[string][]string{"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uSNChanged": {fmt.Sprint(highest)}})}, Controls: []ldap.Control{ldap.NewControlPaging(500)}}, nil
+	}
+	if err := domain.refreshWithSearcher(context.Background(), host, search, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetJSON(key, &checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	if !checkpoint.LastFullAt.Equal(initialFull) || checkpoint.USN != 2 {
+		t.Fatal("delta renewed full snapshot age")
+	}
+	checkpoint.LastFullAt = time.Now().UTC().Add(-2 * ldapcache.CurrentPolicy().TTL)
+	if err := store.SetJSON(key, checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	highest, fullExpected = 3, true
+	if err := domain.refreshWithSearcher(context.Background(), host, search, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GetJSON(key, &checkpoint); err != nil {
+		t.Fatal(err)
+	}
+	if checkpoint.USN != 3 || !checkpoint.LastFullAt.After(initialFull) {
+		t.Fatal("aged full snapshot was not renewed")
+	}
+}
+
+func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
+	for _, scenario := range []string{"cancel", "obsolete", "invocation-reset", "write-failure", "rename", "tombstone"} {
+		t.Run(scenario, func(t *testing.T) {
+			persist.CloseGlobal()
+			directory := t.TempDir()
+			store, err := persist.InitializeGlobal(directory)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { persist.CloseGlobal() })
+			domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := "dc.example.test"
+			key := checkpointPrefix + domain.dnsDomain + ":" + host + ":" + strings.ToLower(domain.baseDN)
+			checkpoint := refreshCheckpoint{2, host, domain.baseDN, hex.EncodeToString([]byte("inv-a")), 1, time.Now()}
+			if err := store.SetJSON(key, checkpoint); err != nil {
+				t.Fatal(err)
+			}
+			oldDN := "CN=old," + domain.baseDN
+			if err := ldapcache.SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshAttributes); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			active, roots := true, 0
+			search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+				if request.BaseDN == "" {
+					roots++
+					invocation := "inv-a"
+					if scenario == "invocation-reset" && roots > 1 {
+						invocation = "inv-b"
+					}
+					return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"highestCommittedUSN": {"2"}, "defaultNamingContext": {domain.baseDN}, "invocationId": {invocation}})}}, nil
+				}
+				if scenario == "cancel" {
+					cancel()
+				}
+				if scenario == "obsolete" {
+					active = false
+				}
+				if scenario == "write-failure" {
+					if err := store.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				attributes := map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"new"}, "uSNChanged": {"2"}}
+				if scenario == "tombstone" {
+					attributes["isDeleted"] = []string{"TRUE"}
+				}
+				return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=new,"+domain.baseDN, attributes)}, Controls: []ldap.Control{ldap.NewControlPaging(500)}}, nil
+			}
+			err = domain.refreshWithSearcher(ctx, host, search, func() bool { return active })
+			if scenario == "write-failure" {
+				persist.CloseGlobal()
+				store, _ = persist.InitializeGlobal(directory)
+			}
+			var actual refreshCheckpoint
+			if _, readErr := store.GetJSON(key, &actual); readErr != nil {
+				t.Fatal(readErr)
+			}
+			if scenario == "rename" || scenario == "tombstone" {
+				if err != nil || actual.USN != 2 {
+					t.Fatalf("successful refresh: checkpoint=%v err=%v", actual, err)
+				}
+				if _, found, _ := ldapcache.LoadObjectRecordByDN(oldDN); found {
+					t.Fatal("removed identity retained")
+				}
+				if dn := ldapcache.FindDN(domain.dnsDomain, "samaccountname", "old"); dn != "" {
+					t.Fatal("old index retained")
+				}
+			} else if err == nil || actual.USN != 1 || domain.lastUSN[host] != 0 {
+				t.Fatalf("failed refresh advanced: checkpoint=%v err=%v", actual, err)
+			}
+		})
+	}
+}
+
+func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
+	persist.CloseGlobal()
+	store, err := persist.InitializeGlobal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { persist.CloseGlobal() })
+	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := "dc1.example.test"
+	key := checkpointPrefix + domain.dnsDomain + ":" + host + ":" + strings.ToLower(domain.baseDN)
+	initial := refreshCheckpoint{2, host, domain.baseDN, hex.EncodeToString([]byte("inv-a")), 50, time.Now()}
+	if err := store.SetJSON(key, initial); err != nil {
+		t.Fatal(err)
+	}
+	domain.lastUSN[host] = 50
+	failure := errors.New("page two unavailable")
+	failSecond := true
+	pages := 0
+	search := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		if request.BaseDN == "" {
+			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"highestCommittedUSN": {"1200"}, "defaultNamingContext": {domain.baseDN}, "invocationId": {"inv-a"}})}}, nil
+		}
+		pages++
+		if !strings.Contains(request.Filter, "uSNChanged>=51") || !strings.Contains(request.Filter, "uSNChanged<=1200") {
+			t.Fatalf("unsafe USN range: %s", request.Filter)
+		}
+		if len(request.Attributes) < 10 || containsFold(request.Attributes, "*") {
+			t.Fatal("unbounded projection")
+		}
+		if pages == 2 && failSecond {
+			return nil, failure
+		}
+		first, end := (pages-1)*500, pages*500
+		if end > 1101 {
+			end = 1101
+		}
+		var entries []*ldap.Entry
+		for index := first; index < end; index++ {
+			entries = append(entries, ldap.NewEntry(fmt.Sprintf("CN=user%04d,%s", index, domain.baseDN), map[string][]string{"objectClass": {"user"}, "objectCategory": {"person"}, "objectGUID": {fmt.Sprint(index)}, "sAMAccountName": {fmt.Sprintf("user%04d", index)}, "uidNumber": {fmt.Sprint(10000 + index)}, "uSNChanged": {fmt.Sprint(index + 51)}}))
+		}
+		control := ldap.NewControlPaging(500)
+		if end < 1101 {
+			control.SetCookie([]byte(fmt.Sprint(pages)))
+		}
+		return &ldap.SearchResult{Entries: entries, Controls: []ldap.Control{control}}, nil
+	}
+	if err := domain.refreshWithSearcher(context.Background(), host, search, func() bool { return true }); !errors.Is(err, failure) {
+		t.Fatalf("error=%v", err)
+	}
+	var checkpoint refreshCheckpoint
+	if _, err := store.GetJSON(key, &checkpoint); err != nil || checkpoint.USN != 50 || domain.lastUSN[host] != 50 {
+		t.Fatal("failed page advanced checkpoint")
+	}
+	failSecond, pages = false, 0
+	if err := domain.refreshWithSearcher(context.Background(), host, search, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if pages != 3 || domain.lastUSN[host] != 1200 {
+		t.Fatal("multi-page refresh incomplete")
+	}
+	count, _ := store.CountPrefix("ldap:obj:v2:example.test:")
+	if count != 1101 {
+		t.Fatalf("changes=%d", count)
+	}
+	resetSearch := func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		if request.BaseDN == "" {
+			return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"highestCommittedUSN": {"5"}, "defaultNamingContext": {domain.baseDN}, "invocationId": {"inv-b"}})}}, nil
+		}
+		if !strings.Contains(request.Filter, "uSNChanged>=0") {
+			t.Fatal("reset/cross-DC USN reused")
+		}
+		return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=survivor,"+domain.baseDN, map[string][]string{"objectClass": {"user"}, "sAMAccountName": {"survivor"}, "uSNChanged": {"5"}})}, Controls: []ldap.Control{ldap.NewControlPaging(500)}}, nil
+	}
+	if err := domain.refreshWithSearcher(context.Background(), "dc2.example.test", resetSearch, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if domain.lastUSN[host] != 1200 || domain.lastUSN["dc2.example.test"] != 5 {
+		t.Fatal("DC checkpoints mixed")
+	}
+	if err := domain.refreshWithSearcher(context.Background(), host, resetSearch, func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if domain.lastUSN[host] != 5 {
+		t.Fatal("invocation reset not adopted")
+	}
+	if _, found, _ := ldapcache.LoadObjectRecordByDN("CN=user0000," + domain.baseDN); found {
+		t.Fatal("reset retained removed identity")
+	}
+	if err := domain.refreshWithSearcher(context.Background(), "stale.example.test", resetSearch, func() bool { return false }); err == nil {
+		t.Fatal("obsolete refresh accepted")
+	}
+}

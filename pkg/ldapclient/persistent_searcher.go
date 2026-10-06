@@ -7,6 +7,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -41,12 +42,33 @@ func (s *persistentSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.Se
 }
 
 func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	request := *searchRequest
+	request.Attributes = append([]string(nil), searchRequest.Attributes...)
+	noAttributes := len(request.Attributes) == 1 && request.Attributes[0] == "1.1"
+	if len(request.Attributes) == 0 {
+		request.Attributes = []string{"*"}
+	}
+	if !noAttributes {
+		request.Attributes = append(request.Attributes, "objectClass", "objectGUID")
+	}
+	searchRequest = &request
 	stats.IncLDAP()
 	logLDAPSearchRequest(s.debugLDAP, s.dc, searchRequest)
 	sr, err := ldaputil.SearchContext(ctx, s.conn, searchRequest)
 	if err != nil {
 		return nil, err
 	}
-	ldapcache.SaveEntries(s.dc, sr.Entries)
+	if persist.Global() != nil && !noAttributes {
+		var entries []*ldap.Entry
+		for _, entry := range sr.Entries {
+			if entry == nil || entry.DN == "" {
+				continue
+			}
+			entries = append(entries, entry)
+		}
+		if err := ldapcache.SaveProjectedEntries(s.dc, entries, searchRequest.Attributes); err != nil {
+			return nil, err
+		}
+	}
 	return sr, nil
 }

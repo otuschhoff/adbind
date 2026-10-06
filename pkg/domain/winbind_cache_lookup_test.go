@@ -1,13 +1,58 @@
 package domain
 
 import (
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	goLDAP "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
+
+func TestScopedCacheRejectsForeignIdentitiesAndBoundsHints(t *testing.T) {
+	persist.CloseGlobal()
+	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { persist.CloseGlobal() })
+	for _, entry := range []*goLDAP.Entry{
+		goLDAP.NewEntry("CN=alice,DC=foreign,DC=test", map[string][]string{"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"1001"}, "gidNumber": {"2001"}}),
+		goLDAP.NewEntry("CN=devs,DC=foreign,DC=test", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"2001"}, "memberUid": {"alice"}}),
+	} {
+		if err := ldapcache.SaveProjectedEntry("dc.foreign.test", entry, []string{"*"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	domain, err := New(Config{DNSDomain: "local.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if user, err := domain.GetUserByUID(1001); err == nil || user != nil {
+		t.Fatal("foreign user accepted")
+	}
+	if group, err := domain.GetGroupByGID(2001); err == nil || group != nil {
+		t.Fatal("foreign group accepted")
+	}
+	if user, _, err := domain.GetUserByUIDTimed(1001); err == nil || user != nil {
+		t.Fatal("foreign timed user accepted")
+	}
+	if group, _, err := domain.GetGroupByGIDTimed(2001); err == nil || group != nil {
+		t.Fatal("foreign timed group accepted")
+	}
+	index := newIndex("local.test", nil)
+	for number := 0; number < 20000; number++ {
+		index.setUserSID(fmt.Sprintf("S-1-5-21-%d", number), fmt.Sprintf("CN=user%d,DC=local,DC=test", number))
+	}
+	if len(index.userSID) > 16000 || index.hintBytes > 16<<20 {
+		t.Fatal("hint capacity exceeded")
+	}
+	index.setGroupSummaryByGID(100, "oversized", []string{strings.Repeat("x", 1<<20)}, "CN=oversized,DC=local,DC=test")
+	if _, found := index.groupGIDHot[100]; found {
+		t.Fatal("oversized membership hint accepted")
+	}
+}
 
 func TestLookupSIDCacheFirstNoClient(t *testing.T) {
 	_ = persist.CloseGlobal()
@@ -212,6 +257,7 @@ func TestGetGroupByGIDHotIndexNoClient(t *testing.T) {
 	}
 
 	d.idx.setGroupSummaryByGID(3001, "devs", []string{"a", "b", "c", "d", "e", "f"}, "CN=devs,DC=testdomain,DC=local")
+	ldapcache.SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"a", "b", "c", "d", "e", "f"}}))
 
 	group, err := d.GetGroupByGID(3001)
 	if err != nil {
@@ -239,6 +285,7 @@ func TestGetGroupByGIDTimedHotIndexNoClient(t *testing.T) {
 	}
 
 	d.idx.setGroupSummaryByGID(3001, "devs", []string{"a", "b", "c", "d", "e", "f"}, "CN=devs,DC=testdomain,DC=local")
+	ldapcache.SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"a", "b", "c", "d", "e", "f"}}))
 
 	group, dur, err := d.GetGroupByGIDTimed(3001)
 	if err != nil {
@@ -269,6 +316,7 @@ func TestListGroupsFromPersistedSummaryIndexNoClient(t *testing.T) {
 	}
 	seed.idx.setGroupSAMGID("devs", 3001)
 	seed.idx.setGroupSummaryByGID(3001, "devs", []string{"alice", "bob"}, "CN=devs,DC=testdomain,DC=local")
+	ldapcache.SaveEntry("dc1", goLDAP.NewEntry("CN=devs,DC=testdomain,DC=local", map[string][]string{"objectClass": {"group"}, "sAMAccountName": {"devs"}, "gidNumber": {"3001"}, "memberUid": {"alice", "bob"}}))
 
 	// Recreate the domain so enumeration comes from persisted summary indexes, not in-memory state.
 	d, err := New(Config{DNSDomain: "testdomain.local", KerberosKeytab: "test.keytab", KerberosPrincipal: "host/test@TESTDOMAIN.LOCAL"})
@@ -472,7 +520,7 @@ func TestGetUserGroupsCacheFirstNoClient(t *testing.T) {
 	}
 }
 
-func TestGetUserGroupsIndexCacheNoClient(t *testing.T) {
+func TestGetUserGroupsRejectsUnverifiedIndexNoClient(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
 	storeDir := t.TempDir()
@@ -488,15 +536,12 @@ func TestGetUserGroupsIndexCacheNoClient(t *testing.T) {
 	d.idx.setUserGroupsBySAM("alice", []uint32{3001, 3002})
 
 	gids, err := d.GetUserGroups("alice")
-	if err != nil {
-		t.Fatalf("GetUserGroups returned error: %v", err)
-	}
-	if len(gids) != 2 || gids[0] != 3001 || gids[1] != 3002 {
-		t.Fatalf("GetUserGroups gids = %v, want [3001 3002]", gids)
+	if err == nil || len(gids) != 0 {
+		t.Fatalf("unverified group membership accepted: %v %v", gids, err)
 	}
 }
 
-func TestGetUserGroupsTimedIndexCacheNoClient(t *testing.T) {
+func TestGetUserGroupsTimedRejectsUnverifiedIndexNoClient(t *testing.T) {
 	_ = persist.CloseGlobal()
 	defer persist.CloseGlobal()
 	storeDir := t.TempDir()
@@ -511,15 +556,9 @@ func TestGetUserGroupsTimedIndexCacheNoClient(t *testing.T) {
 
 	d.idx.setUserGroupsBySAM("alice", []uint32{3001, 3002})
 
-	gids, dur, err := d.GetUserGroupsTimed("alice")
-	if err != nil {
-		t.Fatalf("GetUserGroupsTimed returned error: %v", err)
-	}
-	if len(gids) != 2 || gids[0] != 3001 || gids[1] != 3002 {
-		t.Fatalf("GetUserGroupsTimed gids = %v, want [3001 3002]", gids)
-	}
-	if dur.LDAP != 0 {
-		t.Fatalf("GetUserGroupsTimed LDAP duration = %v, want 0", dur.LDAP)
+	gids, _, err := d.GetUserGroupsTimed("alice")
+	if err == nil || len(gids) != 0 {
+		t.Fatalf("unverified timed membership accepted: %v %v", gids, err)
 	}
 }
 

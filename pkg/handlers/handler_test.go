@@ -1840,7 +1840,7 @@ func TestHandleRequestGetGrGidNSSWinbindOffset32Layout(t *testing.T) {
 		GID:     5032,
 		Members: []string{"carol"},
 		SID:     "S-1-5-32-2",
-		DN:      "cn=ops,dc=example,dc=com",
+		DN:      "cn=ops,dc=testdomain,dc=local",
 	}
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(nil, group))
 
@@ -1886,7 +1886,7 @@ func TestHandleRequestGetPwUidNSSWinbindOffset32Layout(t *testing.T) {
 		HomeDirectory: "/home/user03",
 		Shell:         "/bin/bash",
 		SID:           "S-1-5-21-749-139-949-5018",
-		DN:            "CN=Example User Three,OU=Users,DC=example,DC=com",
+		DN:            "CN=Example User Three,OU=Users,DC=testdomain,DC=local",
 	}
 
 	handler := newTestHandlerWithLDAP(t, "TESTDOMAIN", "testdomain.local", newMockLDAPClient(user, nil))
@@ -2195,7 +2195,7 @@ func TestHandleRequestGetPwNamUsesOffset32TargetName(t *testing.T) {
 		Username:      "user03",
 		UID:           5018,
 		GID:           22100,
-		DN:            "CN=user03,DC=example,DC=com",
+		DN:            "CN=user03,DC=testdomain,DC=local",
 		HomeDirectory: "/home/user03",
 		Shell:         "/bin/tcsh",
 	}

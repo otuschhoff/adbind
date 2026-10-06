@@ -40,13 +40,26 @@ ldap:
 #   request_timeout: 5s
 #   shutdown_timeout: 10s
 
+# Logical DNS/LDAP cache limits (zero/omitted selects defaults; restart to apply).
+# LDAP records and attributes expire; there is no stale-identity authorization mode.
+# Byte budgets do not include bbolt free pages or total process RSS.
+# cache_limits:
+#   dns_max_entries: 4096
+#   dns_max_bytes: 16777216
+#   ldap_max_entries: 10000
+#   ldap_max_bytes: 67108864
+#   ldap_max_record_bytes: 1048576
+#   ldap_ttl_seconds: 300
+#   max_watched_dns: 4096
+
 # Protocol version (optional)
 # Supported: 31, 32, 33
 protocol_version: 33
 
 # DNS cache settings
-# negative_ttl_mins controls how long failed DNS lookups are cached (default 60)
-# dns_fallback_wait_ms controls how long we wait before racing to all DCs (default 20ms)
+# negative_ttl_mins caps SOA-proven NXDOMAIN/NODATA TTLs (default 60 minutes).
+# SERVFAIL, timeout and cancellation are not negative-cached; positive TTLs come from DNS.
+# dns_fallback_wait_ms delays the fallback tier from query start (default 20ms).
 # dns_fallback is an optional bootstrap DNS server IP when cached DNS-role DCs
 # are unavailable and /etc/resolv.conf is unusable (localhost/0/invalid only)
 dns_cache:

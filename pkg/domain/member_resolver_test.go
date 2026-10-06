@@ -33,8 +33,8 @@ func TestGetSAMAccountNameByDNSelfHealsStaleIndex(t *testing.T) {
 	d.idx.setDNSAM(dn, "alice_old")
 
 	got := d.GetSAMAccountNameByDN(dn)
-	if got != "alice_old" {
-		t.Fatalf("GetSAMAccountNameByDN initial = %q, want %q (fast path)", got, "alice_old")
+	if got != "alice_new" {
+		t.Fatalf("GetSAMAccountNameByDN initial = %q, want fresh %q", got, "alice_new")
 	}
 
 	d.verifyDNIndexMappings(dn)
@@ -65,12 +65,12 @@ func TestGetSAMAccountNameByDNIgnoresStaleIndexOnMissingRecord(t *testing.T) {
 	d.idx.setDNSAM(dn, "ghost_old")
 
 	got := d.GetSAMAccountNameByDN(dn)
-	if got != "ghost_old" {
-		t.Fatalf("GetSAMAccountNameByDN fast path = %q, want %q", got, "ghost_old")
+	if got != "" {
+		t.Fatalf("missing record trusted stale index: %q", got)
 	}
 
 	d.verifyDNIndexMappings(dn)
-	if got = d.GetSAMAccountNameByDN(dn); got != "ghost_old" {
-		t.Fatalf("GetSAMAccountNameByDN after verify = %q, want unchanged %q", got, "ghost_old")
+	if got = d.GetSAMAccountNameByDN(dn); got != "" {
+		t.Fatalf("missing record trusted after verify: %q", got)
 	}
 }
