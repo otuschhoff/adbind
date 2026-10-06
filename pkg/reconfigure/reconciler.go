@@ -1,0 +1,408 @@
+package reconfigure
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/server"
+)
+
+var (
+	ErrClosed   = errors.New("reconfiguration owner is closed")
+	ErrChanged  = errors.New("configuration or topology changed during preparation")
+	ErrCapacity = errors.New("retired configuration generations are still borrowed")
+)
+
+type Snapshot struct {
+	Config      *config.Config
+	Fingerprint [32]byte
+}
+
+type Source func(context.Context) (Snapshot, error)
+
+type Candidate struct {
+	Handler    server.RequestHandler
+	ForwardDNS func(context.Context, []byte) ([]byte, error)
+	ForwardKRB func(context.Context, []byte, string) ([]byte, string, string, error)
+	Commit     func(context.Context) error
+	Close      func() error
+}
+
+type Prepare func(context.Context, *config.Config) (Candidate, error)
+
+type Status struct {
+	Generation uint64
+	Retired    int
+	Preparing  bool
+	LastError  string
+}
+
+type generation struct {
+	candidate Candidate
+	snapshot  Snapshot
+	refs      int
+	retired   bool
+}
+
+type Manager struct {
+	mu                sync.Mutex
+	gate              chan struct{}
+	ready             chan struct{}
+	changed           chan struct{}
+	lifecycle         context.Context
+	cancel            context.CancelFunc
+	prepare           Prepare
+	current           *generation
+	retired           map[*generation]bool
+	status            Status
+	closed            bool
+	failedFingerprint [32]byte
+	retryAt           time.Time
+	failedAttempts    int
+	commitBlocked     bool
+	lastFailure       error
+	closeError        error
+}
+
+func New(prepare Prepare) *Manager {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Manager{gate: make(chan struct{}, 1), ready: make(chan struct{}), changed: make(chan struct{}), lifecycle: ctx, cancel: cancel, prepare: prepare, retired: make(map[*generation]bool)}
+}
+
+func (manager *Manager) Status() Status {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	status := manager.status
+	status.Retired = len(manager.retired)
+	return status
+}
+
+func (manager *Manager) notifyLocked() {
+	close(manager.changed)
+	manager.changed = make(chan struct{})
+}
+
+func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (err error) {
+	if ctx == nil || source == nil || manager.prepare == nil {
+		return errors.New("reload requires context, source and resource factory")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	stop := context.AfterFunc(manager.lifecycle, cancel)
+	defer stop()
+	select {
+	case manager.gate <- struct{}{}:
+		defer func() { <-manager.gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	manager.mu.Lock()
+	if manager.closed {
+		manager.mu.Unlock()
+		return ErrClosed
+	}
+	manager.status.Preparing = true
+	manager.mu.Unlock()
+	var attempted *Snapshot
+	commitFailed := false
+	defer func() {
+		manager.mu.Lock()
+		manager.status.Preparing = false
+		if err != nil {
+			manager.status.LastError = err.Error()
+			if attempted != nil {
+				if manager.failedFingerprint != attempted.Fingerprint {
+					manager.failedAttempts = 0
+				}
+				manager.failedFingerprint = attempted.Fingerprint
+				manager.failedAttempts++
+				delay := 30 * time.Second
+				for index := 1; index < manager.failedAttempts && delay < 5*time.Minute; index++ {
+					delay *= 2
+				}
+				if delay > 5*time.Minute {
+					delay = 5 * time.Minute
+				}
+				semanticFailure := dcrouter.ClassifyError(err) == dcrouter.FailureCredentials || dcrouter.ClassifyError(err) == dcrouter.FailureAuthorization
+				manager.retryAt, manager.commitBlocked, manager.lastFailure = time.Now().Add(delay), commitFailed || semanticFailure, err
+			}
+		} else {
+			manager.status.LastError = ""
+			manager.failedAttempts, manager.commitBlocked, manager.lastFailure = 0, false, nil
+		}
+		manager.notifyLocked()
+		manager.mu.Unlock()
+	}()
+	snapshot, err := source(ctx)
+	if err != nil {
+		return err
+	}
+	snapshot.Config = snapshot.Config.Snapshot()
+	if snapshot.Config == nil {
+		return errors.New("source returned no configuration")
+	}
+	manager.mu.Lock()
+	current := manager.current
+	capacity := len(manager.retired) < 2
+	blocked := !force && snapshot.Fingerprint == manager.failedFingerprint && manager.lastFailure != nil && (manager.commitBlocked || time.Now().Before(manager.retryAt))
+	previousFailure := manager.lastFailure
+	manager.mu.Unlock()
+	if blocked {
+		return previousFailure
+	}
+	attempted = &snapshot
+	if current != nil {
+		if !force && current.snapshot.Fingerprint == snapshot.Fingerprint {
+			return nil
+		}
+		if err := current.snapshot.Config.ValidateReload(snapshot.Config); err != nil {
+			return err
+		}
+	} else if err := snapshot.Config.Validate(); err != nil {
+		return err
+	}
+	if !capacity {
+		return ErrCapacity
+	}
+	candidate, err := manager.prepare(ctx, snapshot.Config.Snapshot())
+	owned := true
+	defer func() {
+		if owned && candidate.Close != nil {
+			err = errors.Join(err, candidate.Close())
+		}
+	}()
+	if err != nil {
+		return err
+	}
+	if candidate.Handler == nil {
+		return errors.New("factory returned no request handler")
+	}
+	latest, err := source(ctx)
+	if err != nil {
+		return err
+	}
+	if latest.Fingerprint != snapshot.Fingerprint {
+		return ErrChanged
+	}
+	manager.mu.Lock()
+	if manager.closed || ctx.Err() != nil {
+		manager.mu.Unlock()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return ErrClosed
+	}
+	if candidate.Commit != nil {
+		if err := candidate.Commit(ctx); err != nil {
+			commitFailed = true
+			manager.mu.Unlock()
+			return err
+		}
+	}
+	previous := manager.current
+	manager.current = &generation{candidate: candidate, snapshot: snapshot}
+	manager.status.Generation++
+	owned = false
+	select {
+	case <-manager.ready:
+	default:
+		close(manager.ready)
+	}
+	var closePrevious *generation
+	if previous != nil {
+		previous.retired = true
+		if previous.refs == 0 {
+			closePrevious = previous
+		} else {
+			manager.retired[previous] = true
+		}
+	}
+	manager.notifyLocked()
+	manager.mu.Unlock()
+	if closePrevious != nil {
+		manager.dispose(closePrevious)
+	}
+	return nil
+}
+
+func (manager *Manager) dispose(entry *generation) {
+	var err error
+	if entry.candidate.Close != nil {
+		err = entry.candidate.Close()
+	}
+	manager.mu.Lock()
+	delete(manager.retired, entry)
+	if err != nil {
+		manager.status.LastError = err.Error()
+		manager.closeError = errors.Join(manager.closeError, err)
+	}
+	manager.notifyLocked()
+	manager.mu.Unlock()
+}
+
+func (manager *Manager) HandleRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return manager.HandleRequestContext(ctx, request)
+}
+
+func (manager *Manager) HandleRequestContext(ctx context.Context, request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	entry, release, err := manager.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if handler, ok := entry.candidate.Handler.(server.ContextRequestHandler); ok {
+		return handler.HandleRequestContext(ctx, request)
+	}
+	return entry.candidate.Handler.HandleRequest(request)
+}
+
+func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error) {
+	if ctx == nil {
+		return nil, nil, errors.New("request context is required")
+	}
+	select {
+	case <-manager.ready:
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
+	case <-manager.lifecycle.Done():
+		return nil, nil, ErrClosed
+	}
+	for !manager.mu.TryLock() {
+		timer := time.NewTimer(5 * time.Millisecond)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, nil, ctx.Err()
+		case <-manager.lifecycle.Done():
+			timer.Stop()
+			return nil, nil, ErrClosed
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		manager.mu.Unlock()
+		return nil, nil, err
+	}
+	entry := manager.current
+	if manager.closed || entry == nil {
+		manager.mu.Unlock()
+		return nil, nil, ErrClosed
+	}
+	entry.refs++
+	manager.mu.Unlock()
+	var once sync.Once
+	return entry, func() {
+		once.Do(func() {
+			manager.mu.Lock()
+			entry.refs--
+			closeEntry := entry.retired && entry.refs == 0
+			manager.mu.Unlock()
+			if closeEntry {
+				manager.dispose(entry)
+			}
+		})
+	}, nil
+}
+
+func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) ([]byte, error) {
+	entry, release, err := manager.acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if entry.candidate.ForwardDNS == nil {
+		return nil, errors.New("validated DNS forwarding unavailable")
+	}
+	return entry.candidate.ForwardDNS(ctx, payload)
+}
+
+func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
+	entry, release, err := manager.acquire(ctx)
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer release()
+	if entry.candidate.ForwardKRB == nil {
+		return nil, "", "", errors.New("validated Kerberos forwarding unavailable")
+	}
+	return entry.candidate.ForwardKRB(ctx, payload, transport)
+}
+
+func (manager *Manager) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("shutdown context is required")
+	}
+	manager.cancel()
+	manager.mu.Lock()
+	manager.closed = true
+	manager.cancel()
+	manager.mu.Unlock()
+	select {
+	case manager.gate <- struct{}{}:
+		defer func() { <-manager.gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	manager.mu.Lock()
+	entry := manager.current
+	manager.current = nil
+	if entry != nil {
+		entry.retired = true
+		manager.retired[entry] = true
+	}
+	closeEntry := entry != nil && entry.refs == 0
+	manager.mu.Unlock()
+	if closeEntry {
+		manager.dispose(entry)
+	}
+	for {
+		manager.mu.Lock()
+		done, changed := len(manager.retired) == 0, manager.changed
+		manager.mu.Unlock()
+		if done {
+			manager.mu.Lock()
+			err := manager.closeError
+			manager.mu.Unlock()
+			return err
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
+
+func (manager *Manager) Run(ctx context.Context, source Source, reload <-chan struct{}, report func(Status, error)) {
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		force := false
+		select {
+		case <-ctx.Done():
+			return
+		case <-manager.lifecycle.Done():
+			return
+		case _, open := <-reload:
+			if !open {
+				reload = nil
+				continue
+			}
+			force = true
+		case <-ticker.C:
+		}
+		previous := manager.Status()
+		err := manager.Reload(ctx, source, force)
+		current := manager.Status()
+		if report != nil && (previous.LastError != current.LastError || previous.Generation != current.Generation) {
+			report(current, err)
+		}
+	}
+}

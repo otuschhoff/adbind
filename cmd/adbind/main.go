@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -14,14 +15,17 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
-	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/hostconfig"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/spf13/cobra"
@@ -63,6 +67,7 @@ func main() {
 		logDCStatsIntvl   int
 		dnsFallback       string
 		recordSocketDir   string
+		hostConfigDryRun  bool
 	)
 
 	rootCmd := &cobra.Command{
@@ -125,10 +130,34 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("failed to load configuration: %w", err)
 			}
+			if cfg.Kerberos != nil && gssapiSPN != "" {
+				cfg.Kerberos.ServiceSPN = gssapiSPN
+			}
 
 			if err := cfg.Validate(); err != nil {
 				return fmt.Errorf("invalid configuration: %w", err)
 			}
+			if hostConfigDryRun {
+				policy := cfg.HostIntegration.WithDefaults()
+				var baseline []byte
+				if policy.Resolver {
+					baseline, err = netutil.ReadRegularFile(policy.ResolverPath, 1<<20)
+					if err != nil {
+						return err
+					}
+				}
+				plan, err := hostconfig.Render(policy, hostconfig.RenderInput{Domain: cfg.Domain.DNSDomain, ResolverBaseline: baseline, DNSReady: true, KerberosReady: true})
+				if err != nil {
+					return err
+				}
+				fmt.Fprintln(cmd.OutOrStdout(), "Dry run only: no listeners, writes or service reloads; application requires validated readiness and ownership.")
+				for _, change := range plan {
+					fmt.Fprintf(cmd.OutOrStdout(), "--- %s (mode %04o, owned include: %t)\n%s\n", change.Path, change.Mode, change.Exclusive, change.Content)
+				}
+				return nil
+			}
+			runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stopSignals()
 
 			effectiveDNSFallback := strings.TrimSpace(dnsFallback)
 			if effectiveDNSFallback == "" {
@@ -212,29 +241,53 @@ func main() {
 				DebugDNSLookups:          debugDNSLookups,
 				AllowAnonymousRootBind:   anonymousRootBind,
 			}
-			var domainObj *domain.Domain
-			var domainErr error
-			domainObj, domainErr = domain.StartFromApp(context.Background(), cfg, domain.BootstrapOptions{
-				DebugLDAP:            debugLDAP,
-				DebugKrb5:            debugKrb5,
-				DebugKrb5Cache:       debugKrb5Cache,
-				DebugGSSAPI:          debugGSSAPI,
-				DebugGSSAPISPN:       debugGSSAPISPN,
-				DebugDNSCache:        debugDNSCache,
-				DebugDNSLookups:      debugDNSLookups,
-				DebugDNSMgr:          debugDNSMgr,
-				DebugDCRouter:        debugDCRouter,
-				PollInterval:         1 * time.Minute,
-				NoLDAPAutoRefresh:    noLDAPAutoRefresh,
-				DNSBootstrapFallback: effectiveDNSFallback,
+			bootstrapOptions := domain.BootstrapOptions{
+				DebugLDAP:              debugLDAP,
+				DebugKrb5:              debugKrb5,
+				DebugKrb5Cache:         debugKrb5Cache,
+				DebugGSSAPI:            debugGSSAPI,
+				DebugGSSAPISPN:         debugGSSAPISPN,
+				DebugDNSCache:          debugDNSCache,
+				DebugDNSLookups:        debugDNSLookups,
+				DebugDNSMgr:            debugDNSMgr,
+				DebugDCRouter:          debugDCRouter,
+				PollInterval:           1 * time.Minute,
+				NoLDAPAutoRefresh:      noLDAPAutoRefresh,
+				DNSBootstrapFallback:   effectiveDNSFallback,
+				ExternalInfrastructure: true,
+			}
+			var hostOwner *hostconfig.Manager
+			if cfg.HostIntegration.Enabled() {
+				hostOwner, err = hostconfig.Open(cfg.HostIntegration.WithDefaults().StateDir)
+				if err != nil {
+					return err
+				}
+				defer func() {
+					if err := hostOwner.Close(); err != nil {
+						logger.Warnf("Host ownership restore failed; administrator changes preserved: %v", err)
+					}
+				}()
+			}
+			var infrastructure *domain.Infrastructure
+			manager := reconfigure.New(func(ctx context.Context, next *config.Config) (reconfigure.Candidate, error) {
+				return runtimeFactory(ldapConfig, bootstrapOptions, infrastructure, hostOwner, logCallDuration, logCallStats, time.Duration(logCallStatsIntvl)*time.Second)(ctx, next)
 			})
-			if domainErr != nil {
-				logger.Warnf("Domain object disabled: %v", domainErr)
+			defer func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				if err := manager.Close(ctx); err != nil {
+					logger.Warnf("Generation owner close failed: %v", err)
+				}
+			}()
+			infrastructure, err = domain.StartInfrastructureWithForwarders(cfg, bootstrapOptions, domain.InfrastructureForwarders{DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB})
+			if err != nil {
+				return err
 			}
-			if domainObj != nil {
-				defer domainObj.Close()
-				logger.Infof("Domain object enabled for %s", domainObj.DNSDomain())
-			}
+			defer func() {
+				if err := infrastructure.Close(); err != nil {
+					logger.Warnf("Infrastructure drain failed: %v", err)
+				}
+			}()
 
 			deferredHandler := server.NewDeferredHandler()
 			var srv *server.Server
@@ -246,6 +299,7 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("failed to create server: %w", err)
 			}
+			defer srv.Stop()
 			srv.SetDebugSocketSetup(debugSocket)
 			srv.SetDebugSocketRequests(debugSockRq)
 			if err := srv.SetRecordSocketDir(recordSocketDir); err != nil {
@@ -297,54 +351,99 @@ func main() {
 			default:
 			}
 
-			sigChan := make(chan os.Signal, 1)
-			signal.Notify(sigChan, os.Interrupt, syscall.SIGTERM)
-			var adClient *ldapclient.ADClient
-			go func() {
-				<-sigChan
-				logger.Info("Shutting down...")
+			source := reconfigure.FileSource(configPath, func(next *config.Config) {
+				if next.Kerberos != nil && gssapiSPN != "" {
+					next.Kerberos.ServiceSPN = gssapiSPN
+				}
+			}, runtimeTopology)
+			deferredHandler.SetHandler(manager)
+			reloadCtx, cancelReload := context.WithCancel(runCtx)
+			var reloadDone chan struct{}
+			defer func() {
+				cancelReload()
+				if reloadDone != nil {
+					<-reloadDone
+				}
 				srv.Stop()
-				if adClient != nil {
-					adClient.Close()
+				ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+				defer cancel()
+				if err := manager.Close(ctx); err != nil {
+					logger.Warnf("Generation drain failed: %v", err)
 				}
-				if domainObj != nil {
-					_ = domainObj.Close()
+				if hostOwner != nil {
+					if err := hostOwner.Close(); err != nil {
+						logger.Warnf("Host restore conflict; journal retained and external edits preserved: %v", err)
+					} else if cfg.HostIntegration.SSH {
+						if err := hostconfig.ValidateAndReloadSSH(ctx); err != nil {
+							logger.Warnf("Restored SSH configuration reload failed: %v", err)
+						}
+					}
 				}
-				_ = persist.CloseGlobal()
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				if err := krb5.DefaultService().Shutdown(ctx); err != nil {
-					logger.Warnf("Kerberos resource drain failed: %v", err)
-				}
-				cancel()
-				os.Exit(0)
 			}()
-
-			// Create AD client
-			adClient, err = ldapclient.NewADClient(ldapConfig)
+			discoveryCtx, cancelDiscovery := context.WithTimeout(runCtx, 5*time.Second)
+			if err := dcrouter.DiscoverDomainContext(discoveryCtx, cfg.Domain.DNSDomain); err != nil {
+				logger.Warnf("Bootstrap discovery failed; retaining restored topology: %v", err)
+			}
+			cancelDiscovery()
+			for attempt := 0; attempt < 3; attempt++ {
+				err = manager.Reload(runCtx, source, attempt > 0)
+				if !errors.Is(err, reconfigure.ErrChanged) {
+					break
+				}
+			}
 			if err != nil {
-				srv.Stop()
-				<-errCh
-				return fmt.Errorf("failed to create AD client: %w", err)
+				return fmt.Errorf("initial generation failed validation: %w", err)
 			}
-			defer adClient.Close()
-
-			logger.Infof("Connected to Active Directory: %s", cfg.LDAP.Server)
-
-			handler := handlers.NewHandler(adClient, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
-			handler.SetDomainObject(domainObj)
-			handler.SetLogCallDuration(logCallDuration)
-			handler.SetLogCallStats(logCallStats, time.Duration(logCallStatsIntvl)*time.Second)
-			deferredHandler.SetHandler(handler)
-
-			logger.Info("Server started successfully")
-			if err := <-errCh; err != nil {
-				return fmt.Errorf("server error: %w", err)
+			hup := make(chan os.Signal, 1)
+			signal.Notify(hup, syscall.SIGHUP)
+			defer signal.Stop(hup)
+			reload := make(chan struct{}, 1)
+			signalDone := make(chan struct{})
+			go func() {
+				defer close(signalDone)
+				for {
+					select {
+					case <-reloadCtx.Done():
+						return
+					case <-hup:
+						select {
+						case reload <- struct{}{}:
+						default:
+						}
+					}
+				}
+			}()
+			reloadDone = make(chan struct{})
+			go func() {
+				defer close(reloadDone)
+				manager.Run(reloadCtx, source, reload, func(status reconfigure.Status, err error) {
+					if err != nil {
+						logger.Warnf("Reload rejected; validated generation %d retained: %v", status.Generation, err)
+					} else {
+						logger.Infof("Published validated generation %d", status.Generation)
+					}
+				})
+			}()
+			logger.Infof("Server started with validated generation %d; SIGHUP reload enabled", manager.Status().Generation)
+			select {
+			case <-runCtx.Done():
+				logger.Info("Shutting down...")
+				cancelReload()
+				<-signalDone
+				return nil
+			case err := <-errCh:
+				cancelReload()
+				<-signalDone
+				if err != nil {
+					return fmt.Errorf("server error: %w", err)
+				}
+				return nil
 			}
-			return nil
 		},
 	}
 
 	rootCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
+	rootCmd.Flags().BoolVar(&hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
 	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
 	rootCmd.Flags().BoolVar(&debugKrb5Cache, "debug-krb5-cache", false, "Enable Kerberos cache hit/miss logging (client/TGT/TGS)")
 	rootCmd.Flags().BoolVar(&debugGSSAPI, "debug-gssapi-auth", false, "Enable detailed GSSAPI auth logging (LDAP server/SPN/ticket)")

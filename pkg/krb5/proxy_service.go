@@ -39,19 +39,60 @@ type ProxyService struct {
 }
 
 // StartProxyService starts UDP and TCP Kerberos proxy listeners on localhost:88.
-// At least one listener must bind successfully.
+// Both UDP and TCP listeners must bind successfully.
 func StartProxyService() (*ProxyService, error) {
 	return StartProxyServiceWithAddr(defaultKRBProxyAddr)
 }
 
 // StartProxyServiceWithAddr starts UDP and TCP Kerberos proxy listeners at addr.
-// At least one listener must bind successfully.
+// Both UDP and TCP listeners must bind successfully.
 func StartProxyServiceWithAddr(addr string) (*ProxyService, error) {
 	return StartProxyServiceWithLimits(addr, netutil.Limits{})
 }
 
 func StartProxyServiceWithLimits(addr string, limits netutil.Limits) (*ProxyService, error) {
 	return startProxyService(addr, limits, nil)
+}
+
+func StartProxyServiceWithForwarder(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
+	if forward == nil {
+		return nil, fmt.Errorf("Kerberos forwarder is required")
+	}
+	return startProxyService(addr, limits, forward)
+}
+
+func SnapshotForwarder(routes map[string][]string) (func(context.Context, []byte, string) ([]byte, string, string, error), error) {
+	if len(routes) > 64 {
+		return nil, fmt.Errorf("too many Kerberos realms")
+	}
+	snapshot := make(map[string][]string, len(routes))
+	for realm, candidates := range routes {
+		if realm == "" || len(realm) > 253 || len(candidates) > 64 {
+			return nil, fmt.Errorf("invalid bounded Kerberos routing snapshot")
+		}
+		for _, candidate := range candidates {
+			host, port, err := net.SplitHostPort(candidate)
+			ip := net.ParseIP(host)
+			if err != nil || ip == nil || ip.IsUnspecified() || (ip.IsLoopback() && port == "88") {
+				return nil, fmt.Errorf("Kerberos snapshot requires non-recursive explicit KDC endpoints")
+			}
+		}
+		snapshot[strings.ToUpper(strings.TrimSpace(realm))] = append([]string(nil), candidates...)
+	}
+	return func(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
+		realm, kind, err := extractRealmFromKRBRequest(payload)
+		if err != nil {
+			return nil, "", "", err
+		}
+		candidates := snapshot[realm]
+		if len(candidates) == 0 {
+			return nil, realm, kind, fmt.Errorf("realm has no validated KDC route")
+		}
+		if transport != "tcp" && transport != "udp" {
+			return nil, realm, kind, fmt.Errorf("invalid Kerberos transport")
+		}
+		return raceForwardContext(ctx, payload, candidates, realm, kind, transport)
+	}, nil
 }
 
 func startProxyService(addr string, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
@@ -67,14 +108,16 @@ func startProxyService(addr string, limits netutil.Limits, forward func(context.
 		service.udpConn, udpErr = net.ListenUDP("udp", udpAddr)
 	}
 
-	service.tcpLn, _ = net.Listen("tcp", addr)
-
-	if service.udpConn == nil && service.tcpLn == nil {
+	if service.udpConn == nil {
 		service.work.Stop()
-		if udpErr != nil {
-			return nil, fmt.Errorf("failed to start KRB5 proxy service on %s (udp=%v, tcp=failed)", addr, udpErr)
-		}
-		return nil, fmt.Errorf("failed to start KRB5 proxy service on %s", addr)
+		return nil, fmt.Errorf("failed to bind KRB5 UDP on %s: %w", addr, udpErr)
+	}
+	var tcpErr error
+	service.tcpLn, tcpErr = net.Listen("tcp", service.udpConn.LocalAddr().String())
+	if tcpErr != nil {
+		service.udpConn.Close()
+		service.work.Stop()
+		return nil, fmt.Errorf("failed to bind KRB5 TCP on %s: %w", addr, tcpErr)
 	}
 
 	setProxyServiceRunning(true)

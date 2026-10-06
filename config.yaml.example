@@ -12,7 +12,23 @@ ldap:
   # base_dn: DC=example,DC=com         # Optional: auto-generated from dns_domain if not set
   # home_dir_base_path: /home          # Optional: fallback base when LDAP homeDirectory is missing
   use_tls: true  # Required for password authentication; trust the AD CA in the OS CA store
+  # tls_ca_file: /etc/adbind/ad-ca.pem  # Optional: PEM trust bundle; content changes trigger validated reload
   # disable_read_hedge: true  # Optional: disable the delayed second LDAP read; retain bounded failover and health
+
+# LDAP settings except base_dn and Kerberos settings reload after validation.
+# Domain/discovery, base_dn, socket/protocol, limits, DNS and host policy require restart.
+# Host integration is opt-in; parent files must already activate owned includes.
+# State is private and durable: retain it for exact restoration/conflict recovery.
+# Direct resolver ownership refuses symlinks and rename-incompatible bind mounts.
+host_integration:
+  resolver: false
+  kerberos: false
+  ssh: false
+  state_dir: /var/lib/adbind/host-config
+  resolver_path: /etc/resolv.conf
+  kerberos_include: /etc/krb5.conf.d/adbind.conf
+  ssh_client_include: /etc/ssh/ssh_config.d/50-adbind.conf
+  ssh_server_include: /etc/ssh/sshd_config.d/50-adbind.conf
 
 # Kerberos/GSSAPI authentication for directory queries
 # Password authentication uses a separate verified StartTLS connection.

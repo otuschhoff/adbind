@@ -1,0 +1,347 @@
+package hostconfig
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+)
+
+const maxFileBytes = 1 << 20
+
+var ErrConflict = errors.New("host configuration changed outside adbind ownership")
+
+type Change struct {
+	Path      string
+	Content   []byte
+	Mode      os.FileMode
+	Exclusive bool
+}
+
+type record struct {
+	Path          string
+	Original      []byte
+	Exists        bool
+	Mode          os.FileMode
+	UID           int
+	GID           int
+	Applied       []byte
+	Pending       []byte
+	PendingExists bool
+}
+
+type journal struct {
+	Version int
+	Records []record
+}
+
+type Manager struct {
+	mu       sync.Mutex
+	dir      string
+	lock     *os.File
+	state    journal
+	closed   bool
+	recovery bool
+	publish  func(string, []byte, os.FileMode, int, int) error
+}
+
+func Open(dir string) (*Manager, error) {
+	if !filepath.IsAbs(dir) {
+		return nil, errors.New("host journal directory must be absolute")
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 {
+		return nil, errors.New("host journal directory must be a private regular directory")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || int(stat.Uid) != os.Geteuid() {
+		return nil, errors.New("host journal directory has unexpected owner")
+	}
+	fd, err := syscall.Open(filepath.Join(dir, "lock"), syscall.O_CREAT|syscall.O_RDWR|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0600)
+	if err != nil {
+		return nil, err
+	}
+	lock := os.NewFile(uintptr(fd), "host configuration lock")
+	if err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, errors.New("host configuration is owned by another process")
+	}
+	manager := &Manager{dir: dir, lock: lock, state: journal{Version: 1}, publish: atomicWrite}
+	body, _, _, _, err := readFile(filepath.Join(dir, "journal.json"))
+	if err == nil {
+		if err = json.Unmarshal(body, &manager.state); err == nil {
+			err = manager.validateJournal()
+		}
+	} else if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	if err == nil {
+		manager.recovery = true
+		err = manager.restoreLocked()
+		manager.recovery = false
+	}
+	if err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("host ownership recovery failed: %w", err)
+	}
+	return manager, nil
+}
+
+func (manager *Manager) validateJournal() error {
+	if manager.state.Version != 1 || len(manager.state.Records) > 8 {
+		return errors.New("invalid host journal schema or size")
+	}
+	seen := make(map[string]bool)
+	for _, entry := range manager.state.Records {
+		if !filepath.IsAbs(entry.Path) || filepath.Clean(entry.Path) != entry.Path || seen[entry.Path] || len(entry.Original) > maxFileBytes || len(entry.Applied) > maxFileBytes || len(entry.Pending) > maxFileBytes || entry.Mode.Perm() != entry.Mode || entry.UID < 0 || entry.GID < 0 {
+			return errors.New("invalid host journal record")
+		}
+		seen[entry.Path] = true
+	}
+	return nil
+}
+
+func (manager *Manager) Apply(changes []Change) error {
+	return manager.ApplyValidated(changes, nil)
+}
+
+func (manager *Manager) ApplyValidated(changes []Change, validate func() error) error {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if manager.closed {
+		return errors.New("host owner is closed")
+	}
+	if len(changes) > 8 {
+		return errors.New("too many host configuration files")
+	}
+	previous := append([]record(nil), manager.state.Records...)
+	changed := false
+	seen := make(map[string]bool)
+	for _, change := range changes {
+		if !filepath.IsAbs(change.Path) || filepath.Clean(change.Path) != change.Path || seen[change.Path] || len(change.Content) > maxFileBytes || change.Mode.Perm() != change.Mode || change.Mode&0022 != 0 {
+			return errors.New("invalid host configuration plan")
+		}
+		seen[change.Path] = true
+	}
+	for _, change := range changes {
+		index := manager.index(change.Path)
+		content, mode, uid, gid, err := readFile(change.Path)
+		exists := err == nil
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return manager.rollback(previous, err)
+		}
+		if index < 0 {
+			if len(content) > maxFileBytes {
+				return manager.rollback(previous, errors.New("host baseline exceeds supported file size"))
+			}
+			if exists && change.Exclusive {
+				return manager.rollback(previous, fmt.Errorf("%w: owned include already exists: %s", ErrConflict, change.Path))
+			}
+			if !exists {
+				mode, uid, gid = change.Mode, os.Geteuid(), os.Getegid()
+			}
+			if mode&0022 != 0 {
+				return manager.rollback(previous, errors.New("host file is writable by group or others"))
+			}
+			manager.state.Records = append(manager.state.Records, record{Path: change.Path, Original: content, Exists: exists, Mode: mode, UID: uid, GID: gid})
+			index = len(manager.state.Records) - 1
+		} else if !exists || !bytes.Equal(content, manager.state.Records[index].Applied) || mode != manager.state.Records[index].Mode || uid != manager.state.Records[index].UID || gid != manager.state.Records[index].GID {
+			return manager.rollback(previous, fmt.Errorf("%w: %s", ErrConflict, change.Path))
+		}
+		entry := &manager.state.Records[index]
+		if exists && bytes.Equal(content, change.Content) && len(previous) > index {
+			continue
+		}
+		changed = true
+		entry.Pending, entry.PendingExists = append([]byte(nil), change.Content...), true
+		if err := manager.save(); err != nil {
+			return manager.rollback(previous, err)
+		}
+		current, currentMode, currentUID, currentGID, readErr := readFile(change.Path)
+		if (exists && (readErr != nil || !bytes.Equal(current, content) || currentMode != mode || currentUID != uid || currentGID != gid)) || (!exists && !errors.Is(readErr, os.ErrNotExist)) {
+			return manager.rollback(previous, fmt.Errorf("%w: %s", ErrConflict, change.Path))
+		}
+		if err := manager.publish(entry.Path, entry.Pending, entry.Mode, entry.UID, entry.GID); err != nil {
+			return manager.rollback(previous, err)
+		}
+		entry.Applied, entry.Pending, entry.PendingExists = entry.Pending, nil, false
+		if err := manager.save(); err != nil {
+			return manager.rollback(previous, err)
+		}
+	}
+	if changed && validate != nil {
+		if err := validate(); err != nil {
+			return manager.rollback(previous, err)
+		}
+	}
+	return nil
+}
+
+func (manager *Manager) Baseline(path string) ([]byte, error) {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if manager.closed {
+		return nil, errors.New("host owner is closed")
+	}
+	if index := manager.index(path); index >= 0 {
+		return append([]byte(nil), manager.state.Records[index].Original...), nil
+	}
+	body, _, _, _, err := readFile(path)
+	return body, err
+}
+
+func (manager *Manager) index(path string) int {
+	for index, entry := range manager.state.Records {
+		if entry.Path == path {
+			return index
+		}
+	}
+	return -1
+}
+
+func (manager *Manager) rollback(previous []record, cause error) error {
+	var failures []error
+	for _, entry := range manager.state.Records {
+		target, exists := entry.Original, entry.Exists
+		for _, old := range previous {
+			if old.Path == entry.Path {
+				target, exists = old.Applied, true
+				break
+			}
+		}
+		if err := manager.restoreRecord(entry, target, exists); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	if len(failures) == 0 {
+		manager.state.Records = previous
+		failures = append(failures, manager.save())
+	}
+	return errors.Join(append([]error{cause}, failures...)...)
+}
+
+func (manager *Manager) restoreRecord(entry record, target []byte, exists bool) error {
+	current, mode, uid, gid, err := readFile(entry.Path)
+	if errors.Is(err, os.ErrNotExist) && !exists {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	baselineAllowed := entry.Exists && (manager.recovery || entry.PendingExists || (exists && bytes.Equal(target, current))) && bytes.Equal(current, entry.Original)
+	if mode != entry.Mode || uid != entry.UID || gid != entry.GID || (!bytes.Equal(current, entry.Applied) && !(entry.PendingExists && bytes.Equal(current, entry.Pending)) && !baselineAllowed) {
+		return fmt.Errorf("%w: %s", ErrConflict, entry.Path)
+	}
+	if exists {
+		if bytes.Equal(current, target) {
+			return nil
+		}
+		return manager.publish(entry.Path, target, entry.Mode, entry.UID, entry.GID)
+	}
+	if err := os.Remove(entry.Path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(entry.Path))
+}
+
+func (manager *Manager) restoreLocked() error {
+	for len(manager.state.Records) > 0 {
+		index := len(manager.state.Records) - 1
+		entry := manager.state.Records[index]
+		if err := manager.restoreRecord(entry, entry.Original, entry.Exists); err != nil {
+			return err
+		}
+		manager.state.Records = manager.state.Records[:index]
+		if err := manager.save(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (manager *Manager) Close() error {
+	manager.mu.Lock()
+	defer manager.mu.Unlock()
+	if manager.closed {
+		return nil
+	}
+	err := manager.restoreLocked()
+	manager.closed = true
+	return errors.Join(err, manager.lock.Close())
+}
+
+func (manager *Manager) save() error {
+	if err := manager.validateJournal(); err != nil {
+		return err
+	}
+	body, err := json.Marshal(manager.state)
+	if err != nil {
+		return err
+	}
+	return atomicWrite(filepath.Join(manager.dir, "journal.json"), body, 0600, os.Geteuid(), os.Getegid())
+}
+
+func readFile(path string) ([]byte, os.FileMode, int, int, error) {
+	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, 0, 0, 0, err
+	}
+	file := os.NewFile(uintptr(fd), path)
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > 32*maxFileBytes {
+		return nil, 0, 0, 0, errors.New("host configuration must be a bounded regular file")
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return nil, 0, 0, 0, errors.New("host file ownership unavailable")
+	}
+	body, err := io.ReadAll(io.LimitReader(file, 32*maxFileBytes+1))
+	if len(body) > 32*maxFileBytes {
+		err = errors.New("host file exceeds size limit")
+	}
+	return body, info.Mode().Perm(), int(stat.Uid), int(stat.Gid), err
+}
+
+func atomicWrite(path string, body []byte, mode os.FileMode, uid, gid int) error {
+	dir := filepath.Dir(path)
+	file, err := os.CreateTemp(dir, ".adbind-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err = file.Chmod(mode); err == nil {
+		err = file.Chown(uid, gid)
+	}
+	if err == nil {
+		_, err = file.Write(body)
+	}
+	if err == nil {
+		err = file.Sync()
+	}
+	err = errors.Join(err, file.Close())
+	if err == nil {
+		err = os.Rename(file.Name(), path)
+	}
+	if err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func syncDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
+}

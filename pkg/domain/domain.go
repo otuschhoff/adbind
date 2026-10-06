@@ -21,7 +21,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
-	"github.com/otuschhoff/adbind/pkg/sshconfig"
 )
 
 type Config struct {
@@ -29,12 +28,20 @@ type Config struct {
 	DNSDomain       string
 	HomeDirBasePath string
 
-	KerberosKeytab       string
-	KerberosPrincipal    string
-	UseTLS               bool
-	DisableLDAPReadHedge bool
+	KerberosKeytab            string
+	KerberosPrincipal         string
+	KerberosServiceSPN        string
+	KerberosKDCOverride       string
+	KerberosKrbtgtKDCOverride string
+	LDAPPageSize              int
+	LDAPBaseDN                string
+	UseTLS                    bool
+	DisableLDAPReadHedge      bool
 
-	DebugLDAP bool
+	DebugLDAP              bool
+	TLSCAFile              string
+	ExternalInfrastructure bool
+	IsolatedKerberos       bool
 
 	NegativeDNSCacheTTL  time.Duration
 	DNSFallbackWait      time.Duration
@@ -74,6 +81,8 @@ type domainState struct {
 
 	mu                     sync.RWMutex
 	dcClients              map[string]*ldapclient.ADClient // fqdn(lower) -> client
+	ldapBorrowers          map[*ldapclient.ADClient]int
+	ldapRetired            map[*ldapclient.ADClient]bool
 	ldapConnecting         map[string]chan struct{}
 	ldapGeneration         map[string]uint64
 	ldapEndpoints          map[string]string
@@ -117,7 +126,6 @@ type domainState struct {
 
 	dnsResolverSvc *dns.ResolverService
 	krbProxySvc    *krb5.ProxyService
-	sshOnce        sync.Once
 	joinedWarmup   sync.Once
 	dnsOptimize    sync.Once
 	trustScanOnce  sync.Once
@@ -169,6 +177,9 @@ func New(cfg Config) (*Domain, error) {
 		return nil, fmt.Errorf("kerberos keytab/principal required")
 	}
 	baseDN := domaininfo.DomainToBaseDN(dnsDomain)
+	if cfg.LDAPBaseDN != "" {
+		baseDN = cfg.LDAPBaseDN
+	}
 	if baseDN == "" {
 		return nil, fmt.Errorf("failed to derive base DN for %s", dnsDomain)
 	}
@@ -194,6 +205,9 @@ func New(cfg Config) (*Domain, error) {
 		idx:                newIndex(dnsDomain, persist.Global()),
 	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
+	if cfg.ExternalInfrastructure {
+		d.router = d.router.Fork()
+	}
 	d.lifecycleCtx, d.lifecycleCancel = context.WithCancel(context.Background())
 	return d, nil
 }
@@ -263,11 +277,13 @@ func (d *Domain) startDCRouter(cfg Config) error {
 }
 
 func (d *Domain) startDiscoveryAndBindings(cfg Config) error {
-	if err := d.startDNSInfrastructure(cfg); err != nil {
-		return err
-	}
-	if err := d.startKRBInfrastructure(cfg); err != nil {
-		return err
+	if !cfg.ExternalInfrastructure {
+		if err := d.startDNSInfrastructure(cfg); err != nil {
+			return err
+		}
+		if err := d.startKRBInfrastructure(cfg); err != nil {
+			return err
+		}
 	}
 	if err := d.startDiscovery(); err != nil {
 		return err
@@ -279,6 +295,10 @@ func (d *Domain) startDiscoveryAndBindings(cfg Config) error {
 }
 
 func (d *Domain) startDiscovery() error {
+	if d.cfg.ExternalInfrastructure {
+		d.setState(StateDiscovered)
+		return nil
+	}
 	// Ensure domain discovery has run at least once.
 	if err := discovery.EnsureDomainDiscovered(d.dnsDomain); err != nil {
 		logging.Debugf("[DOMAIN] DiscoverDomain(%s) failed: %v", d.dnsDomain, err)
@@ -377,9 +397,6 @@ func (d *Domain) startDNSInfrastructure(cfg Config) error {
 	}
 	d.dnsResolverSvc = svc
 	logging.Infof("[DOMAIN] DNS resolver service enabled on localhost:53 (UDP/TCP)")
-	if err := dns.SyncLocalResolvConfForResolver(d.dnsDomain); err != nil {
-		logging.Warnf("[DOMAIN] DNS resolver resolv.conf sync skipped: %v", err)
-	}
 	d.setState(StateDNSReady)
 	d.stateMu.RLock()
 	generation := d.stateGeneration
@@ -394,32 +411,17 @@ func (d *Domain) startKRBInfrastructure(cfg Config) error {
 		return ErrStopped
 	default:
 	}
-	_ = cfg
-	if d.router != nil && d.unsubKRB == nil {
-		d.unsubKRB = d.router.AddOnDcRoleAddKRB(func(host string, dc *dcrouter.DC) {
-			_ = host
-			_ = dc
-			d.enableSSHKerberosOnce("KRB-role callback")
-		})
-	}
-
 	if d.krbProxySvc != nil {
-		d.enableSSHKerberosOnce("KRB proxy service")
 		return nil
 	}
 
 	svc, err := krb5.StartProxyServiceWithLimits("127.0.0.1:88", cfg.ServiceLimits)
 	if err != nil {
 		logging.Infof("[DOMAIN] KRB5 proxy service disabled: %v", err)
-		d.enableSSHKerberosOnce("KRB proxy service unavailable")
 		return nil
 	}
 	d.krbProxySvc = svc
 	logging.Infof("[DOMAIN] KRB5 proxy service enabled on :88 (UDP/TCP)")
-	if err := krb5.SyncLocalKrb5ConfForProxy(d.dnsDomain); err != nil {
-		logging.Warnf("[DOMAIN] KRB5 proxy krb5.conf sync skipped: %v", err)
-	}
-	d.enableSSHKerberosOnce("KRB proxy service")
 	return nil
 }
 
@@ -464,7 +466,9 @@ func (d *Domain) startLDAPPool(cfg Config) error {
 	// Connect to already-known LDAP DCs.
 	dcs, _ := d.GetLdapDCs()
 	for _, dc := range dcs {
-		d.connectLDAPDC(cfg, dc)
+		if !cfg.ExternalInfrastructure {
+			d.connectLDAPDC(cfg, dc)
+		}
 	}
 
 	// Subscribe to future LDAP DC discoveries.
@@ -537,49 +541,24 @@ func (d *Domain) Close() error {
 	d.wg.Wait()
 
 	d.mu.Lock()
-	defer d.mu.Unlock()
 	if d.dnsResolverSvc != nil {
 		_ = d.dnsResolverSvc.Close()
-		if err := dns.RemoveProxyNameserverFromResolvConf(); err != nil {
-			logging.Warnf("[DOMAIN] DNS resolver shutdown resolv.conf cleanup skipped: %v", err)
-		}
 		d.dnsResolverSvc = nil
 	}
 	if d.krbProxySvc != nil {
 		_ = d.krbProxySvc.Close()
-		if err := krb5.RestoreLocalKrb5ConfAfterProxy(d.dnsDomain); err != nil {
-			logging.Warnf("[DOMAIN] KRB5 proxy shutdown krb5.conf restore skipped: %v", err)
-		}
 		d.krbProxySvc = nil
 	}
-	for fqdn, c := range d.dcClients {
-		if c != nil {
-			c.Close()
-		}
+	var clients []*ldapclient.ADClient
+	for fqdn, client := range d.dcClients {
+		clients = append(clients, client)
 		delete(d.dcClients, fqdn)
 	}
+	d.mu.Unlock()
+	for _, client := range clients {
+		d.retireLDAPClient(client)
+	}
 	return nil
-}
-
-func (d *Domain) enableSSHKerberosOnce(trigger string) {
-	select {
-	case <-d.stopCh:
-		return
-	default:
-	}
-	if d.dnsDomain == "" {
-		return
-	}
-	dcs, _ := d.GetKrbDCs()
-	if len(dcs) == 0 {
-		return
-	}
-	d.sshOnce.Do(func() {
-		logging.Infof("[DOMAIN] Enabling SSH Kerberos/GSSAPI config (trigger=%s krbDCs=%d)", trigger, len(dcs))
-		if err := sshconfig.ConfigureKerberosGSSAPI(); err != nil {
-			logging.Warnf("[DOMAIN] SSH Kerberos/GSSAPI config skipped: %v", err)
-		}
-	})
 }
 
 func (d *Domain) connectLDAPDC(cfg Config, dc AdDC) {
@@ -605,7 +584,12 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		return
 	default:
 	}
-	if d.dcClients[fqdn] != nil {
+	previous := d.dcClients[fqdn]
+	if len(d.ldapRetired) >= 16 {
+		d.mu.Unlock()
+		return
+	}
+	if previous != nil && d.ldapEndpoints[fqdn] == endpointSignature(dc) {
 		d.mu.Unlock()
 		return
 	}
@@ -651,22 +635,33 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		factory = ldapclient.NewADClientContext
 	}
 	client, err := factory(ctx, ldapclient.Config{
-		Dialer:            directoryDialer{dc: dc},
-		Server:            server,
-		BaseDN:            d.baseDN,
-		HomeDirBasePath:   cfg.HomeDirBasePath,
-		UseTLS:            cfg.UseTLS,
-		Domain:            "",
-		DNSDomain:         d.dnsDomain,
-		PageSize:          1000,
-		KerberosKeytab:    cfg.KerberosKeytab,
-		KerberosPrincipal: cfg.KerberosPrincipal,
-		DebugLDAP:         cfg.DebugLDAP,
+		Dialer:                    directoryDialer{dc: dc},
+		Server:                    server,
+		BaseDN:                    d.baseDN,
+		HomeDirBasePath:           cfg.HomeDirBasePath,
+		UseTLS:                    cfg.UseTLS,
+		TLSCAFile:                 cfg.TLSCAFile,
+		Isolated:                  cfg.IsolatedKerberos,
+		Domain:                    "",
+		DNSDomain:                 d.dnsDomain,
+		PageSize:                  cfg.LDAPPageSize,
+		KerberosKeytab:            cfg.KerberosKeytab,
+		KerberosPrincipal:         cfg.KerberosPrincipal,
+		KerberosServiceSPN:        cfg.KerberosServiceSPN,
+		KerberosKDCOverride:       cfg.KerberosKDCOverride,
+		KerberosKrbtgtKDCOverride: cfg.KerberosKrbtgtKDCOverride,
+		DebugLDAP:                 cfg.DebugLDAP,
 	})
 	if client == nil && err == nil {
 		err = errors.New("LDAP factory returned no client")
 	}
+	if err == nil && client.LDAPConn() != nil {
+		_, err = client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
+	}
 	feedback := err
+	if previous != nil && err != nil {
+		feedback = context.Canceled
+	}
 	d.mu.RLock()
 	current := generation == d.ldapGeneration[fqdn]
 	d.mu.RUnlock()
@@ -675,6 +670,9 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	}
 	if err != nil {
 		d.router.FinishAttempt(attempt, feedback)
+		if client != nil {
+			client.Close()
+		}
 		logging.Debugf("[DOMAIN] LDAP connect failed domain=%s dc=%s: %v", d.dnsDomain, fqdn, err)
 		return
 	}
@@ -686,7 +684,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		stopped = true
 	default:
 	}
-	if existing := d.dcClients[fqdn]; existing != nil || stopped || generation != d.ldapGeneration[fqdn] {
+	if existing := d.dcClients[fqdn]; existing != previous || stopped || ctx.Err() != nil || generation != d.ldapGeneration[fqdn] {
 		client.Close()
 		d.mu.Unlock()
 		d.router.FinishAttempt(attempt, context.Canceled)
@@ -698,6 +696,9 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	}
 	d.ldapEndpoints[fqdn] = endpointSignature(dc)
 	d.mu.Unlock()
+	if previous != nil && previous != client {
+		d.retireLDAPClient(previous)
+	}
 	d.router.FinishAttempt(attempt, nil)
 
 	logging.Infof("[DOMAIN] Connected LDAP DC domain=%s dc=%s", d.dnsDomain, fqdn)
@@ -716,7 +717,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 }
 
 func (d *Domain) triggerJoinedDomainWarmup(client *ldapclient.ADClient, dcFQDN string) {
-	if client == nil {
+	if client == nil || d.cfg.IsolatedKerberos {
 		return
 	}
 	d.joinedWarmup.Do(func() {
@@ -726,7 +727,7 @@ func (d *Domain) triggerJoinedDomainWarmup(client *ldapclient.ADClient, dcFQDN s
 }
 
 func (d *Domain) triggerDomainDNSOptimization(client *ldapclient.ADClient, dcFQDN string) {
-	if client == nil {
+	if client == nil || d.cfg.IsolatedKerberos {
 		return
 	}
 	d.dnsOptimize.Do(func() {
@@ -738,12 +739,14 @@ func (d *Domain) triggerDomainDNSOptimization(client *ldapclient.ADClient, dcFQD
 	})
 }
 
-func (d *Domain) pickClient() *ldapclient.ADClient {
+func (d *Domain) pickClient() (*ldapclient.ADClient, func()) {
 	clients := d.orderedLDAPClients()
-	if len(clients) == 0 {
-		return nil
+	for _, candidate := range clients {
+		if release, ok := d.borrowLDAPClient(candidate); ok {
+			return candidate.client.WithContext(d.queryContext()), release
+		}
 	}
-	return clients[0].client.WithContext(d.queryContext())
+	return nil, func() {}
 }
 
 func (d *Domain) orderedLDAPClients() []ldapClientCandidate {
@@ -850,8 +853,13 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		for next < len(clients) && launched < 2 {
 			candidate := clients[next]
 			next++
+			release, borrowed := d.borrowLDAPClient(candidate)
+			if !borrowed {
+				continue
+			}
 			attempt, ok := d.router.BeginAttempt(candidate.fqdn, dcrouter.DCRoleLDAP)
 			if !ok {
+				release()
 				continue
 			}
 			active++
@@ -859,6 +867,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 			workers.Add(1)
 			go func() {
 				defer workers.Done()
+				defer release()
 				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
 				defer cancelAttempt()
 				result, err := fn(attemptCtx, candidate.client)

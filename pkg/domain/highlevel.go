@@ -90,7 +90,8 @@ func (d *Domain) GetForestName() (string, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -106,7 +107,8 @@ func (d *Domain) GetDomainGUID() (GUID, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -140,7 +142,8 @@ func (d *Domain) ListSites() ([]string, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -161,7 +164,8 @@ func (d *Domain) GetTrustedDomainGUID(dnsDomain string) (GUID, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -184,7 +188,8 @@ func (d *Domain) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
 		}
 	}
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -243,7 +248,8 @@ func (d *Domain) GetDomainInfo(dnsDomain string) DomainInfo {
 }
 
 func (d *Domain) ListSiteSubnets() ([]ldapclient.SiteSubnet, error) {
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
@@ -267,7 +273,8 @@ func (d *Domain) GetSubnets() ([]AdSubnet, error) {
 }
 
 func (d *Domain) ListTrustedDomains() ([]ldapclient.TrustedDomainInfo, error) {
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}

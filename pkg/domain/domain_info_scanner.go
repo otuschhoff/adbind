@@ -108,7 +108,8 @@ func (d *Domain) UpsertDomainInfo(domain string, info DomainInfo) {
 }
 
 func (d *Domain) refreshDomainInfo(siteInterval time.Duration, enableCLDAP bool) {
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return
 	}

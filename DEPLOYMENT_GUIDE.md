@@ -63,6 +63,23 @@ sudo journalctl -u adbind | grep "GSSAPI"
 
 ## Verification Checklist
 
+### Validated Reload and Host Integration
+
+LDAP settings except `base_dn`, Kerberos settings, keytab/CA contents and desired topology are reconciled without restarting. Invalid replacements retain the active generation. Explicitly retry after correcting inputs:
+
+```bash
+sudo systemctl kill --signal=HUP --kill-who=main adbind.service
+sudo journalctl -u adbind -n 50
+```
+
+Do not assume `systemctl reload` is configured: the service needs a matching `ExecReload`. Domain/discovery, naming context, socket/protocol, service/cache limits, DNS policy and host-integration policy require restart. CLI overrides still apply. See [R6 policy](README.md#runtime-reload-and-host-ownership-r6).
+
+All host integration defaults off. Preview with `adbind --config config.yaml --host-config-dry-run`; this does not prove actual listeners, AD connectivity or service activation. Before opting in, provision top-level Kerberos/SSH include declarations and verify effective precedence on a disposable host. Existing unowned include files are rejected; parent files are never edited. SSH requires `sshd` and `systemctl reload ssh.service`. Use platform-managed resolver settings for NetworkManager/systemd-resolved, symlinks or bind-mounted resolver files rather than enabling direct file ownership.
+
+The configured private state directory holds an exclusive lock and durable original-content journal. Preserve it across restarts. Shutdown restores exact administrator originals; startup recovers interrupted transactions. An external edit produces a conflict, preserves the edit and retains recovery metadata. Stop the daemon and resolve the conflicting file/journal deliberately; do not remove the journal as a workaround. Back up this directory privately with deployment configuration. Filesystem rollback is not an atomic multi-file view for external readers.
+
+R6 offline failure and crash fixtures passed; privileged platform activation, crash recovery on the deployment filesystem and live AD reload during traffic still require designated-host qualification. No host configuration was modified to run the offline gate.
+
 - [ ] Binary compiles: `go build -o adbind ./cmd/adbind`
 - [ ] Manual execution works: `sudo timeout 5s ./adbind --config config.yaml`
 - [ ] Logs appear with [INFO] prefix in terminal

@@ -3,12 +3,17 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net"
+	"net/url"
 	"os"
+	"reflect"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/hostconfig"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"gopkg.in/yaml.v3"
 )
@@ -18,9 +23,10 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
-	SocketPath    string            `yaml:"socket_path"`
-	ServiceLimits netutil.Limits    `yaml:"service_limits"`
-	CacheLimits   CacheLimitsConfig `yaml:"cache_limits"`
+	SocketPath      string            `yaml:"socket_path"`
+	ServiceLimits   netutil.Limits    `yaml:"service_limits"`
+	CacheLimits     CacheLimitsConfig `yaml:"cache_limits"`
+	HostIntegration hostconfig.Policy `yaml:"host_integration"`
 
 	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (31-33, default 33)
 	LDAP            LDAPConfig      `yaml:"ldap"`
@@ -38,6 +44,7 @@ type LDAPConfig struct {
 	BaseDN           string `yaml:"base_dn"`            // Optional: auto-generated from dns_domain if not set
 	HomeDirBase      string `yaml:"home_dir_base_path"` // Optional: fallback base path for derived home directories (default /home)
 	UseTLS           bool   `yaml:"use_tls"`
+	TLSCAFile        string `yaml:"tls_ca_file"`
 	DisableReadHedge bool   `yaml:"disable_read_hedge"`
 	PageSize         int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
 }
@@ -91,15 +98,26 @@ type DomainConfig struct {
 // It returns an error if the file cannot be read or parsed.
 // Default values are set for optional fields (e.g., socket_path).
 func LoadConfig(path string) (*Config, error) {
-	data, err := os.ReadFile(path)
+	data, err := netutil.ReadRegularFile(path, 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %v", err)
 	}
 
 	var config Config
-	err = yaml.Unmarshal(data, &config)
+	defer func() {
+		for index := range data {
+			data[index] = 0
+		}
+	}()
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
+	decoder.KnownFields(true)
+	err = decoder.Decode(&config)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse config file: %v", err)
+		return nil, fmt.Errorf("failed to parse config file: invalid YAML or unknown fields")
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return nil, fmt.Errorf("config file must contain one YAML document")
 	}
 
 	// Set defaults
@@ -196,6 +214,34 @@ func LoadConfig(path string) (*Config, error) {
 // It returns an error if any required field is missing or invalid.
 // Only dns_domain is required; authentication via either bind credentials or Kerberos.
 func (c *Config) Validate() error {
+	if c == nil {
+		return fmt.Errorf("configuration is required")
+	}
+	if c.LDAP.PageSize < 0 || c.LDAP.PageSize > 10000 {
+		return fmt.Errorf("ldap.page_size must be between 1 and 10000; zero selects the default")
+	}
+	if c.Kerberos != nil {
+		for _, raw := range []string{c.Kerberos.KDCOverride, c.Kerberos.KrbtgtKDCOverride} {
+			if raw == "" {
+				continue
+			}
+			address := raw
+			if !strings.Contains(address, "://") {
+				address = "udp://" + address
+			}
+			endpoint, err := url.Parse(address)
+			if err == nil {
+				host := strings.ToLower(strings.TrimSuffix(endpoint.Hostname(), "."))
+				ip := net.ParseIP(host)
+				if (host == "localhost" || (ip != nil && ip.IsLoopback())) && (endpoint.Port() == "" || endpoint.Port() == "88") {
+					return fmt.Errorf("Kerberos override cannot target the daemon localhost:88 proxy: bootstrap cycle")
+				}
+			}
+		}
+	}
+	if err := c.HostIntegration.Validate(); err != nil {
+		return err
+	}
 	cache := c.CacheLimits
 	for _, value := range []int{cache.DNSMaxEntries, cache.DNSMaxBytes, cache.LDAPMaxEntries, cache.LDAPMaxBytes, cache.LDAPMaxRecordBytes, cache.LDAPTTLSeconds, cache.MaxWatchedDNs} {
 		if value < 0 {
@@ -243,6 +289,31 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("protocol_version must be between 31 and 33 (got %d)", c.ProtocolVersion)
 	}
 	return nil
+}
+
+func (c *Config) Snapshot() *Config {
+	if c == nil {
+		return nil
+	}
+	copy := *c
+	if c.Kerberos != nil {
+		kerberos := *c.Kerberos
+		copy.Kerberos = &kerberos
+	}
+	return &copy
+}
+
+func (c *Config) ValidateReload(next *Config) error {
+	if c == nil || next == nil {
+		return fmt.Errorf("reload requires two configuration snapshots")
+	}
+	previousStatic, nextStatic := *c.Snapshot(), *next.Snapshot()
+	previousStatic.Kerberos, nextStatic.Kerberos = nil, nil
+	previousStatic.LDAP, nextStatic.LDAP = LDAPConfig{BaseDN: c.LDAP.BaseDN}, LDAPConfig{BaseDN: next.LDAP.BaseDN}
+	if !reflect.DeepEqual(previousStatic, nextStatic) {
+		return fmt.Errorf("restart required for socket, protocol, domain, base DN, discovery, DNS, limits or host-integration changes")
+	}
+	return next.Validate()
 }
 
 // domainToBaseDN converts a DNS domain name to an LDAP base DN.

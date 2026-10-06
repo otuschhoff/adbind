@@ -25,6 +25,7 @@ const (
 // ResolverService exposes adbind's internal DNS resolver as a local UDP/TCP DNS service.
 type ResolverService struct {
 	resolver  Resolver
+	query     func(context.Context, []byte) ([]byte, error)
 	udpConn   *net.UDPConn
 	tcpLn     net.Listener
 	wg        sync.WaitGroup
@@ -33,13 +34,13 @@ type ResolverService struct {
 }
 
 // StartLocalResolverService starts UDP and TCP DNS listeners on localhost:53.
-// It returns a service if at least one listener starts successfully.
+// It returns a service only when both listeners start successfully.
 func StartLocalResolverService() (*ResolverService, error) {
 	return StartLocalResolverServiceWithAddr(defaultResolverServiceAddr)
 }
 
 // StartLocalResolverServiceWithAddr starts UDP and TCP DNS listeners at the provided address.
-// It returns a service if at least one listener starts successfully.
+// It returns a service only when both listeners start successfully.
 func StartLocalResolverServiceWithAddr(addr string) (*ResolverService, error) {
 	return StartLocalResolverServiceWithLimits(addr, netutil.Limits{})
 }
@@ -49,7 +50,21 @@ func StartLocalResolverServiceWithLimits(addr string, limits netutil.Limits) (*R
 }
 
 func startResolverService(addr string, limits netutil.Limits, resolver Resolver) (*ResolverService, error) {
-	service := &ResolverService{resolver: resolver, work: netutil.NewWork(limits)}
+	return startResolverServiceWithHandler(addr, limits, resolver, nil)
+}
+
+func StartResolverServiceWithHandler(addr string, limits netutil.Limits, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+	if query == nil {
+		return nil, fmt.Errorf("DNS packet handler is required")
+	}
+	return startResolverServiceWithHandler(addr, limits, nil, query)
+}
+
+func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolver Resolver, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+	service := &ResolverService{resolver: resolver, query: query, work: netutil.NewWork(limits)}
+	if service.query == nil {
+		service.query = service.handleDNSQueryContext
+	}
 
 	var udpErr error
 	if udpAddr, err := net.ResolveUDPAddr("udp", addr); err != nil {
@@ -58,14 +73,16 @@ func startResolverService(addr string, limits netutil.Limits, resolver Resolver)
 		service.udpConn, udpErr = net.ListenUDP("udp", udpAddr)
 	}
 
-	service.tcpLn, _ = net.Listen("tcp", addr)
-
-	if service.udpConn == nil && service.tcpLn == nil {
+	if service.udpConn == nil {
 		service.work.Stop()
-		if udpErr != nil {
-			return nil, fmt.Errorf("failed to start DNS resolver service on %s (udp=%v, tcp=failed)", addr, udpErr)
-		}
-		return nil, fmt.Errorf("failed to start DNS resolver service on %s", addr)
+		return nil, fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, udpErr)
+	}
+	var tcpErr error
+	service.tcpLn, tcpErr = net.Listen("tcp", service.udpConn.LocalAddr().String())
+	if tcpErr != nil {
+		service.udpConn.Close()
+		service.work.Stop()
+		return nil, fmt.Errorf("failed to bind DNS TCP on %s: %w", addr, tcpErr)
 	}
 
 	setResolverServiceRunning(true)
@@ -128,7 +145,7 @@ func (s *ResolverService) serveUDP() {
 			defer s.work.Release(requestBytes)
 			ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
 			defer cancel()
-			response, err := s.handleDNSQueryContext(ctx, data)
+			response, err := s.query(ctx, data)
 			if err != nil {
 				logging.Debugf("[DNS-SVC] UDP query handling failed: %v", err)
 				return
@@ -193,7 +210,11 @@ func (s *ResolverService) handleTCPConnection(conn net.Conn) {
 		}
 
 		ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
-		response, err := s.handleDNSQueryContext(ctx, msg)
+		query := s.query
+		if query == nil {
+			query = s.handleDNSQueryContext
+		}
+		response, err := query(ctx, msg)
 		cancel()
 		if err != nil {
 			logging.Debugf("[DNS-SVC] TCP query handling failed: %v", err)
@@ -220,6 +241,13 @@ func (s *ResolverService) handleDNSQuery(query []byte) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
 	defer cancel()
 	return s.handleDNSQueryContext(ctx, query)
+}
+
+func QueryWithResolver(ctx context.Context, resolver Resolver, query []byte) ([]byte, error) {
+	if resolver == nil {
+		return nil, fmt.Errorf("validated DNS resolver is required")
+	}
+	return (&ResolverService{resolver: resolver}).handleDNSQueryContext(ctx, query)
 }
 
 func (s *ResolverService) handleDNSQueryContext(ctx context.Context, query []byte) ([]byte, error) {

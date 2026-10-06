@@ -142,7 +142,8 @@ func (d *Domain) RefreshTrustedDomains() {
 		d.trustDomainCond.Broadcast()
 	}()
 
-	client := d.pickClient()
+	client, release := d.pickClient()
+	defer release()
 	if client == nil {
 		return
 	}
@@ -173,7 +174,7 @@ func (d *Domain) RefreshTrustedDomains() {
 }
 
 func (d *Domain) warmupNewTrustedDomains(client *ldapclient.ADClient, previous, current []ldapclient.TrustedDomainInfo) {
-	if client == nil {
+	if client == nil || d.cfg.IsolatedKerberos {
 		return
 	}
 

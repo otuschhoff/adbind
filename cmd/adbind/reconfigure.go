@@ -1,0 +1,226 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/handlers"
+	"github.com/otuschhoff/adbind/pkg/hostconfig"
+	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/reconfigure"
+)
+
+func runtimeTopology() any {
+	type topology struct {
+		Domain    string
+		Site      string
+		MatchedIP string
+		DCs       []dcrouter.DC
+		Routing   any
+	}
+	domains := dcrouter.GetKnownDomains()
+	sort.Strings(domains)
+	var snapshots []topology
+	for _, name := range domains {
+		dcs := dcrouter.GetDomainRouter(name).GetAllDCs()
+		sort.Slice(dcs, func(left, right int) bool { return dcs[left].FQDN < dcs[right].FQDN })
+		for index := range dcs {
+			sort.Slice(dcs[index].IPs, func(left, right int) bool { return dcs[index].IPs[left].Less(dcs[index].IPs[right]) })
+		}
+		snapshots = append(snapshots, topology{Domain: name, Site: dcrouter.GetDomainSite(name), MatchedIP: dcrouter.GetDomainSiteMatchedIP(name), DCs: dcs, Routing: dcrouter.GetDomainRouter(name).RoutingIdentity()})
+	}
+	addresses, _ := net.InterfaceAddrs()
+	var local []string
+	for _, address := range addresses {
+		local = append(local, address.String())
+	}
+	sort.Strings(local)
+	return struct {
+		Domains    []topology
+		Interfaces []string
+	}{snapshots, local}
+}
+
+func renderHostPlan(owner *hostconfig.Manager, cfg *config.Config, infrastructure *domain.Infrastructure) ([]hostconfig.Change, error) {
+	policy := cfg.HostIntegration.WithDefaults()
+	if !policy.Enabled() {
+		return nil, nil
+	}
+	if owner == nil {
+		return nil, errors.New("host integration requires an ownership journal")
+	}
+	if err := hostconfig.ValidateIncludes(policy); err != nil {
+		return nil, err
+	}
+	var baseline []byte
+	var err error
+	if policy.Resolver {
+		baseline, err = owner.Baseline(policy.ResolverPath)
+		if err != nil {
+			return nil, err
+		}
+	}
+	var trusted []string
+	for _, name := range dcrouter.GetKnownDomains() {
+		if len(dcrouter.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0 {
+			trusted = append(trusted, name)
+		}
+	}
+	return hostconfig.Render(policy, hostconfig.RenderInput{Domain: cfg.Domain.DNSDomain, TrustedDomains: trusted, ResolverBaseline: baseline, DNSReady: infrastructure != nil && infrastructure.DNS != nil, KerberosReady: infrastructure != nil && infrastructure.Kerberos != nil && len(dcrouter.GetDomainRouter(cfg.Domain.DNSDomain).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0})
+}
+
+func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration) reconfigure.Prepare {
+	return func(ctx context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
+		ldapConfig := template
+		ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN, ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = "", "", "", "", ""
+		ldapConfig.Server, ldapConfig.BindDN, ldapConfig.BindPassword = cfg.LDAP.Server, cfg.LDAP.BindDN, cfg.LDAP.BindPassword
+		ldapConfig.BaseDN, ldapConfig.HomeDirBasePath, ldapConfig.PageSize = cfg.LDAP.BaseDN, cfg.LDAP.HomeDirBase, cfg.LDAP.PageSize
+		ldapConfig.UseTLS, ldapConfig.TLSCAFile, ldapConfig.Isolated = cfg.LDAP.UseTLS, cfg.LDAP.TLSCAFile, true
+		ldapConfig.Domain, ldapConfig.DNSDomain = cfg.Domain.Name, cfg.Domain.DNSDomain
+		if cfg.Kerberos != nil {
+			ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN = cfg.Kerberos.Keytab, cfg.Kerberos.Principal, cfg.Kerberos.ServiceSPN
+			ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KDCOverride, cfg.Kerberos.KrbtgtKDCOverride
+		}
+		router := dcrouter.GetDomainRouter(cfg.Domain.DNSDomain)
+		if ldapConfig.Server == "" {
+			if dc, found := router.GetDCWithRole(dcrouter.DCRoleLDAP); found && len(dc.IPs) > 0 {
+				ldapConfig.Server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.FQDN, "."), "389")
+				ldapConfig.Dialer = domain.LDAPDialer(dc)
+			}
+		} else {
+			host := ldaputil.ExtractHostFromURL(ldapConfig.Server)
+			for _, dc := range router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
+				if len(dc.IPs) > 0 && strings.EqualFold(strings.TrimSuffix(dc.FQDN, "."), strings.TrimSuffix(host, ".")) {
+					ldapConfig.Dialer = domain.LDAPDialer(dc)
+					break
+				}
+			}
+		}
+		if ldapConfig.Dialer == nil {
+			if ldapConfig.Server == "" {
+				ldapConfig.Server = "ldap://" + net.JoinHostPort(cfg.Domain.DNSDomain, "389")
+			}
+			host := ldaputil.ExtractHostFromURL(ldapConfig.Server)
+			var addresses []string
+			if address, err := netip.ParseAddr(host); err == nil {
+				addresses = []string{address.String()}
+			} else {
+				var err error
+				addresses, err = dns.GetResolver().LookupHost(ctx, host)
+				if err != nil {
+					return reconfigure.Candidate{}, err
+				}
+			}
+			controller := dcrouter.DC{FQDN: host}
+			for _, raw := range addresses {
+				if address, err := netip.ParseAddr(raw); err == nil && len(controller.IPs) < 2 {
+					controller.IPs = append(controller.IPs, address)
+				}
+			}
+			if len(controller.IPs) == 0 {
+				return reconfigure.Candidate{}, errors.New("no bootstrap-resolved LDAP addresses")
+			}
+			ldapConfig.Dialer = domain.LDAPDialer(controller)
+		}
+		client, err := ldapclient.NewADClientContext(ctx, ldapConfig)
+		if err != nil {
+			return reconfigure.Candidate{}, err
+		}
+		closeClient := reconfigure.Candidate{Close: func() error { client.Close(); return nil }}
+		if _, err := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); err != nil {
+			return closeClient, err
+		}
+		options.ExternalInfrastructure = true
+		privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: template.DebugDNSCache, DebugLookups: template.DebugDNSLookups, DebugManager: options.DebugDNSMgr})
+		routes := make(map[string][]string)
+		for _, name := range dcrouter.GetKnownDomains() {
+			if site := dcrouter.GetDomainSite(name); site != "" {
+				if servers := dcrouter.GetSiteDNSServers(name); len(servers) > 0 {
+					privateDNS.GetServerTierManager().SetSiteServers(name, site, servers)
+					if err := privateDNS.GetServerTierManager().SetSitePreference(name, site); err != nil {
+						return closeClient, err
+					}
+				}
+			}
+			var candidates []string
+			for _, dc := range dcrouter.GetDomainRouter(name).GetAllDCsWithRole(dcrouter.DCRoleKRB) {
+				for _, address := range dc.IPs {
+					if len(candidates) < 64 {
+						candidates = append(candidates, net.JoinHostPort(address.String(), "88"))
+					}
+				}
+			}
+			if len(candidates) > 0 {
+				routes[strings.ToUpper(name)] = candidates
+			}
+		}
+		forwardKRB, err := krb5.SnapshotForwarder(routes)
+		if err != nil {
+			return closeClient, err
+		}
+		currentDomain, err := domain.StartGenerationFromApp(ctx, cfg, options, client)
+		if err != nil {
+			return closeClient, err
+		}
+		handler := handlers.NewHandler(client, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg.Snapshot())
+		handler.SetDomainObject(currentDomain)
+		handler.SetLogCallDuration(logDuration)
+		candidate := reconfigure.Candidate{Handler: handler, ForwardDNS: func(ctx context.Context, packet []byte) ([]byte, error) {
+			return dns.QueryWithResolver(ctx, privateDNS, packet)
+		}, ForwardKRB: forwardKRB, Close: func() error {
+			handler.SetLogCallStats(false, statsInterval)
+			var err error
+			if currentDomain != nil {
+				err = currentDomain.Close()
+			}
+			client.Close()
+			return err
+		}}
+		candidate.Commit = func(ctx context.Context) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			plan, err := renderHostPlan(owner, cfg, infrastructure)
+			if err != nil {
+				return err
+			}
+			if len(plan) > 0 {
+				validate := func() error {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					if cfg.HostIntegration.SSH {
+						return hostconfig.ValidateAndReloadSSH(ctx)
+					}
+					return nil
+				}
+				if err := owner.ApplyValidated(plan, validate); err != nil {
+					if cfg.HostIntegration.SSH {
+						recoveryCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+						defer cancel()
+						return errors.Join(err, hostconfig.ValidateAndReloadSSH(recoveryCtx))
+					}
+					return err
+				}
+			}
+			if cfg.Kerberos != nil {
+				krb5.PrepareDefaultService(krb5.Config{Keytab: cfg.Kerberos.Keytab, Principal: cfg.Kerberos.Principal, ServiceSPN: cfg.Kerberos.ServiceSPN, DNSDomain: cfg.Domain.DNSDomain, Domain: cfg.Domain.Name, DebugKrb5: template.DebugKrb5, DebugKrb5Cache: template.DebugKrb5Cache, DebugGSSAPI: template.DebugGSSAPI, DebugGSSAPISPNCandidates: template.DebugGSSAPISPNCandidates})
+			}
+			handler.SetLogCallStats(logStats, statsInterval)
+			return nil
+		}
+		return candidate, nil
+	}
+}
