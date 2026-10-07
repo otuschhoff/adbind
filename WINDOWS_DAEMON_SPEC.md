@@ -530,6 +530,13 @@ first), time-bounded writes, reconnect backoff capped at 60 seconds, and counter
 for dropped events. Prefer dropping debug/info before errors; bounded queues
 cannot promise lossless audit delivery. Emit a loss summary when a sink recovers.
 No unbounded disk spool. Shutdown flush is bounded by the process drain budget.
+Each sink may additionally own one in-flight event. Context-aware writes honor
+the configured deadline; a watchdog marks overdue writes degraded. If the OS
+cannot safely interrupt a regular-file call, retain only that sink's single
+worker/handle until it returns, never authentication workers or accumulating
+per-event timeout goroutines. Drain timeout remains an explicit error.
+Timestamp-suffixed managed mirrors share the unsuffixed path's owner lock,
+archive namespace and retention count, including across suffix-option changes.
 
 Sink initialization errors are explicit. Require at least one working local
 diagnostic channel in SCM mode (Event Log or bounded files); TCP syslog can be
@@ -982,7 +989,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W08 | Exact-query cache and safe object reuse | W07 | 7 | done (bounded memory-only scoped cache; Linux/native qualification; authentication/runtime remain gated) |
 | W09 | Live password binds and race decisions | W07 | 4, 5, 6 | done (protected user sessions, offline/native race gates; live policy W17 remains gated) |
 | W10 | Optional credential cache and cached sessions | W08, W09 | 6, 14 | done (opt-in bounded memory store, fixed-age live/fresh/outage decisions, restricted cached authority and offline/native gates) |
-| W11 | Structured logging and bounded file sink | W01, W02 | 9 | pending |
+| W11 | Structured logging and bounded file sink | W01, W02 | 9 | done (structured events, bounded independent queues, private rotating/gzip files, offline/native qualification; W12 sinks/runtime remain gated) |
 | W12 | Event Log and TCP/TLS syslog sinks | W04, W11 | 9, 15 | pending |
 | W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | pending |
 | W14 | Transactional installation and secure provisioning | W01, W06, W13 | 1, 8, 12, 15 | pending |
@@ -2491,6 +2498,61 @@ seven retained archives by default, and only one bounded compression scratch fil
 Native Windows tests verify closed-handle rotation and interrupted recovery.
 Disk-full and slow sinks never stall authentication workers.
 **Non-goals:** remote collector querying or unlimited audit durability.
+
+**Implementation/qualification (2026-10-07):**
+
+- [Shared version-1 events](pkg/logging/event.go) preserve the requested UTC,
+  severity/ID, instance/generation, component/correlation, endpoint/outcome,
+  duration and safe-error-code fields. Serialization, including the newline,
+  never exceeds 64 KiB, even for escaping-heavy or invalid-UTF-8 inputs; truncation
+  records original message size. Legacy methods retain their signatures and
+  use the same conservative credential-sensitive redaction, including debug.
+  Arbitrary payload attachments/raw errors are absent; callers must never
+  submit unlabeled credentials or command lines.
+- [Dispatcher](pkg/logging/dispatcher.go) gives each sink one worker, bounded
+  event/serialized-byte admission, lower-priority eviction, safe disk-full/ACL/
+  timeout diagnostics, loss summaries, capped backoff, and health snapshots.
+  Emergency diagnostics have a separate 16-event queue and one worker.
+  A noncooperative sink cannot hold the emitter or another sink. Shutdown
+  drains accepted events or explicitly reports budget expiry; an idle-worker
+  stop-versus-enqueue race found during native qualification is fixed and has a
+  repeated regression gate.
+- [Private file owner](pkg/logging/file.go) enforces 10-MiB/seven-archive/gzip
+  defaults, OS owner exclusion, close-before-rename, one serial compression
+  job/scratch path (input cap plus 1 MiB gzip overhead), atomic publication,
+  pending-source retention, and startup recovery. Corrupt published gzip does
+  not discard its source; incomplete active tails are repaired, but incompatible
+  plaintext logs fail explicitly. Private ACL/mode, reparse/symlink, hardlink
+  and competing-owner checks remain fail-closed.
+- Timestamped mirrors retain their active-file naming but share bounded family
+  archives; repeated starts and suffix-option changes cannot bypass retention.
+  Windows active writers permit properly sharing readers; native tests prove
+  rotation/compression while a reader remains open.
+- [Effective logging owner](pkg/config/logging.go) wires validated file/queue
+  limits and instance/generation context. Explicitly selected W12 sinks are
+  rejected, not ignored. Listener transitions use typed events without raw
+  upstream error strings. Linux console/journal-only presentation remains;
+  `--log-file` migrates to private bounded JSON-lines and initialization/flush
+  failures are explicit. See [operator migration and limits](LOGGING.md).
+- [Event tests](pkg/logging/event_test.go), [queue/deadline/loss/drain tests](pkg/logging/dispatcher_test.go),
+  [file/restart/family tests](pkg/logging/file_test.go),
+  [native reader/ACL gates](pkg/logging/platform_windows_test.go), and
+  [configuration integration](pkg/config/logging_test.go) pass repeated offline
+  Linux races and three shuffled native Windows repetitions without W11 test
+  exclusions. Full offline Linux package/command short suites, command builds,
+  full vet, Windows command cross-builds and affected Windows vet pass.
+- Broader native platform qualification exposed the unchanged W02 process-wide
+  handle-count fixture growing by six handles under seed 1791401549819427200.
+  The same failure is reproduced on archived unchanged commit `89c0e30`.
+  No threshold/exclusion or unrelated test fix was applied; the broader suite
+  passes three repetitions under its previously passing seed
+  1791401091767066200. W11-specific private-file/reader/rotation/recovery gates
+  remain unexcluded and passing.
+
+Normal Windows proxy/SCM bootstrap, Event Log/syslog, installation, control/log
+querying and live AD qualification remain later-phase gates. Native
+Windows 10.0.17763 amd64 portability is not W17 production certification.
+No AD credential experiments or host policy changes were used.
 
 ### W12 - Add Event Log and direct syslog
 

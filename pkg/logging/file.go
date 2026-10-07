@@ -1,0 +1,525 @@
+package logging
+
+import (
+	"bufio"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type FileOptions struct {
+	Path string
+	// FamilyPath is the unsuffixed path for timestamped active files. All runs
+	// share its owner lock, scratch path and bounded archive namespace.
+	FamilyPath       string
+	MaxBytes         int64
+	MaxRetainedFiles int
+	Compress         *bool
+}
+
+// FileSink is owned by exactly one sink worker. Compression is serial with
+// writes: one job and one fixed scratch path, with no auxiliary disk spool.
+type FileSink struct {
+	opts       FileOptions
+	file       *os.File
+	lock       *os.File
+	size       int64
+	sequence   uint64
+	closed     bool
+	compressed bool
+}
+
+type archive struct {
+	sequence uint64
+	path     string
+}
+
+func OpenFileSink(opts FileOptions) (_ *FileSink, err error) {
+	if opts.MaxBytes == 0 {
+		opts.MaxBytes = 10 << 20
+	}
+	if opts.MaxRetainedFiles == 0 {
+		opts.MaxRetainedFiles = 7
+	}
+	if !filepath.IsAbs(opts.Path) || filepath.Clean(opts.Path) != opts.Path || opts.MaxBytes < MaxEventBytes ||
+		opts.MaxBytes > 1<<30 || opts.MaxRetainedFiles < 1 || opts.MaxRetainedFiles > 1000 {
+		return nil, errors.New("invalid bounded log file options; use an absolute private path")
+	}
+	if opts.FamilyPath != "" && (!filepath.IsAbs(opts.FamilyPath) || filepath.Clean(opts.FamilyPath) != opts.FamilyPath ||
+		filepath.Dir(opts.FamilyPath) != filepath.Dir(opts.Path)) {
+		return nil, errors.New("log family requires a canonical absolute path in the same private directory")
+	}
+	if err := PrepareRecordDir(filepath.Dir(opts.Path)); err != nil {
+		return nil, err
+	}
+	sink := &FileSink{opts: opts, compressed: opts.Compress == nil || *opts.Compress}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, sink.Close())
+		}
+	}()
+	sink.lock, err = openExistingOrCreate(sink.archiveBase() + ".lock")
+	if err != nil {
+		return nil, err
+	}
+	if err = lockLogFile(sink.lock); err != nil {
+		return nil, fmt.Errorf("log file already has an owner: %w", err)
+	}
+	if err = sink.recover(context.Background()); err != nil {
+		return nil, fmt.Errorf("recover bounded log: %w", err)
+	}
+	if err = sink.openActive(); err != nil {
+		return nil, err
+	}
+	return sink, nil
+}
+
+func (s *FileSink) archiveBase() string {
+	if s.opts.FamilyPath != "" {
+		return s.opts.FamilyPath
+	}
+	return s.opts.Path
+}
+
+func openExistingOrCreate(path string) (*os.File, error) {
+	file, err := openLogFile(path, true)
+	if errors.Is(err, os.ErrExist) {
+		return openLogFile(path, false)
+	}
+	return file, err
+}
+
+func (s *FileSink) archives() ([]archive, error) {
+	entries, err := os.ReadDir(filepath.Dir(s.opts.Path))
+	if err != nil {
+		return nil, err
+	}
+	prefix := filepath.Base(s.archiveBase()) + "."
+	var result []archive
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		number := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".gz")
+		if len(number) != 20 {
+			continue
+		}
+		sequence, err := strconv.ParseUint(number, 10, 64)
+		if err != nil || sequence == 0 || fmt.Sprintf("%020d", sequence) != number {
+			continue
+		}
+		path := filepath.Join(filepath.Dir(s.opts.Path), name)
+		file, err := openLogFile(path, false)
+		if err != nil {
+			return nil, err
+		}
+		info, statErr := file.Stat()
+		err = errors.Join(statErr, file.Close())
+		if err != nil {
+			return nil, err
+		}
+		// gzip overhead is bounded by the writer limit, not the input file cap.
+		limit := s.opts.MaxBytes
+		if strings.HasSuffix(name, ".gz") {
+			limit += 1 << 20
+		}
+		if info.Size() > limit {
+			return nil, errors.New("log archive exceeds bounded storage")
+		}
+		result = append(result, archive{sequence: sequence, path: path})
+		s.sequence = max(s.sequence, sequence)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].sequence == result[j].sequence {
+			return result[i].path < result[j].path
+		}
+		return result[i].sequence < result[j].sequence
+	})
+	return result, nil
+}
+
+func (s *FileSink) retain() error {
+	files, err := s.archives()
+	if err != nil {
+		return err
+	}
+	for len(files) > s.opts.MaxRetainedFiles {
+		if err := os.Remove(files[0].path); err != nil {
+			return err
+		}
+		files = files[1:]
+	}
+	return nil
+}
+
+func (s *FileSink) recover(ctx context.Context) error {
+	scratch := s.archiveBase() + ".compressing"
+	file, err := openLogFile(scratch, false)
+	if err == nil {
+		if err := file.Close(); err != nil {
+			return err
+		}
+		if err := os.Remove(scratch); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	files, err := s.archives()
+	if err != nil {
+		return err
+	}
+	// A published gzip and its source can coexist after a crash. Publication
+	// occurs only after a successful compressor close, file sync and handle close.
+	for _, item := range files {
+		if strings.HasSuffix(item.path, ".gz") {
+			if err := s.validateCompressed(ctx, item.path); err != nil {
+				return err
+			}
+			source := strings.TrimSuffix(item.path, ".gz")
+			file, err := openLogFile(source, false)
+			if err == nil {
+				if err := file.Close(); err != nil {
+					return err
+				}
+				if err := os.Remove(source); err != nil {
+					return err
+				}
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
+		}
+	}
+	if err := s.retain(); err != nil {
+		return err
+	}
+	files, err = s.archives()
+	if err != nil {
+		return err
+	}
+	if s.compressed {
+		for _, item := range files {
+			if !strings.HasSuffix(item.path, ".gz") {
+				if err := s.compress(ctx, item.path); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return s.adoptPreviousRuns(ctx)
+}
+
+func (s *FileSink) makeArchiveRoom() error {
+	files, err := s.archives()
+	if err != nil {
+		return err
+	}
+	for len(files) >= s.opts.MaxRetainedFiles {
+		if err := os.Remove(files[0].path); err != nil {
+			return err
+		}
+		files = files[1:]
+	}
+	return nil
+}
+
+func (s *FileSink) nextArchive() (string, error) {
+	if s.sequence == ^uint64(0) {
+		return "", errors.New("log archive sequence exhausted")
+	}
+	s.sequence++
+	return fmt.Sprintf("%s.%020d", s.archiveBase(), s.sequence), nil
+}
+
+func (s *FileSink) adoptPreviousRuns(ctx context.Context) error {
+	base := filepath.Base(s.archiveBase())
+	extension := filepath.Ext(base)
+	prefix := strings.TrimSuffix(base, extension) + "-"
+	entries, err := os.ReadDir(filepath.Dir(s.opts.Path))
+	if err != nil {
+		return err
+	}
+	var previous []string
+	for _, entry := range entries {
+		name := entry.Name()
+		path := filepath.Join(filepath.Dir(s.opts.Path), name)
+		if path == s.opts.Path {
+			continue
+		}
+		if s.opts.FamilyPath != "" && path == s.opts.FamilyPath {
+			previous = append(previous, path)
+			continue
+		}
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, extension) {
+			continue
+		}
+		stamp := strings.TrimSuffix(strings.TrimPrefix(name, prefix), extension)
+		if len(stamp) != 15 {
+			continue
+		}
+		if _, err := time.Parse("20060102-150405", stamp); err != nil {
+			continue
+		}
+		previous = append(previous, path)
+	}
+	sort.Strings(previous)
+	for _, path := range previous {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// Validate/recover a previous active file before closing its handle and
+		// publishing it as an archive. Never adopt old plaintext diagnostics.
+		probe := &FileSink{opts: FileOptions{Path: path, MaxBytes: s.opts.MaxBytes}}
+		if err := probe.openActive(); err != nil {
+			return err
+		}
+		if err := probe.Close(); err != nil {
+			return err
+		}
+		if err := s.makeArchiveRoom(); err != nil {
+			return err
+		}
+		archive, err := s.nextArchive()
+		if err != nil {
+			return err
+		}
+		if err := os.Rename(path, archive); err != nil {
+			return err
+		}
+		if s.compressed {
+			if err := s.compress(ctx, archive); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (s *FileSink) openActive() error {
+	file, err := openExistingOrCreate(s.opts.Path)
+	if err != nil {
+		return err
+	}
+	fail := func(err error) error { return errors.Join(err, file.Close()) }
+	info, err := file.Stat()
+	if err != nil {
+		return fail(err)
+	}
+	if info.Size() > s.opts.MaxBytes {
+		return fail(errors.New("existing active log exceeds file cap"))
+	}
+	reader := bufio.NewReaderSize(file, MaxEventBytes)
+	var complete int64
+	for {
+		line, err := reader.ReadSlice('\n')
+		if errors.Is(err, io.EOF) {
+			if len(line) > 0 {
+				if !strings.HasPrefix(strings.TrimSpace(string(line)), "{") {
+					return fail(errors.New("active log is not JSON-lines; explicitly migrate legacy logs"))
+				}
+				if err := file.Truncate(complete); err != nil {
+					return fail(err)
+				}
+				if err := file.Sync(); err != nil {
+					return fail(err)
+				}
+			}
+			break
+		}
+		if err != nil {
+			return fail(errors.New("active log contains an oversized or unreadable event"))
+		}
+		var event Event
+		if err := json.Unmarshal(line, &event); err != nil || event.SchemaVersion != 1 || event.ID == 0 {
+			return fail(errors.New("active log is not JSON-lines; explicitly migrate legacy logs"))
+		}
+		complete += int64(len(line))
+	}
+	if _, err := file.Seek(complete, io.SeekStart); err != nil {
+		return fail(err)
+	}
+	s.file, s.size = file, complete
+	return nil
+}
+
+type limitedLogWriter struct {
+	writer io.Writer
+	left   int64
+}
+
+func (w *limitedLogWriter) Write(data []byte) (int, error) {
+	if int64(len(data)) > w.left {
+		return 0, errors.New("compression scratch limit exceeded")
+	}
+	n, err := w.writer.Write(data)
+	w.left -= int64(n)
+	return n, err
+}
+
+type contextLogReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (s *FileSink) validateCompressed(ctx context.Context, path string) (err error) {
+	file, err := openLogFile(path, false)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	reader, err := gzip.NewReader(file)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, reader.Close()) }()
+	n, err := io.CopyBuffer(io.Discard, contextLogReader{ctx, io.LimitReader(reader, s.opts.MaxBytes+1)}, make([]byte, 32<<10))
+	if err != nil {
+		return err
+	}
+	if n > s.opts.MaxBytes {
+		return errors.New("compressed log expands beyond file cap")
+	}
+	return nil
+}
+
+func (r contextLogReader) Read(data []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(data)
+}
+
+func (s *FileSink) compress(ctx context.Context, source string) (err error) {
+	input, err := openLogFile(source, false)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if input != nil {
+			err = errors.Join(err, input.Close())
+		}
+	}()
+	info, err := input.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Size() > s.opts.MaxBytes {
+		return errors.New("uncompressed archive exceeds file cap")
+	}
+	scratch := s.archiveBase() + ".compressing"
+	output, err := openLogFile(scratch, true)
+	if err != nil {
+		return err
+	}
+	writer := gzip.NewWriter(&limitedLogWriter{writer: output, left: s.opts.MaxBytes + (1 << 20)})
+	_, copyErr := io.CopyBuffer(writer, contextLogReader{ctx, io.LimitReader(input, s.opts.MaxBytes+1)}, make([]byte, 32<<10))
+	err = errors.Join(copyErr, writer.Close(), output.Sync(), output.Close())
+	if err != nil {
+		return errors.Join(err, os.Remove(scratch))
+	}
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, os.Remove(scratch))
+	}
+	destination := source + ".gz"
+	if _, err := os.Lstat(destination); !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(errors.New("compression destination already exists or cannot be inspected"), err, os.Remove(scratch))
+	}
+	if err := os.Rename(scratch, destination); err != nil {
+		return errors.Join(err, os.Remove(scratch))
+	}
+	// Close the source before removal, including on Windows.
+	if err := input.Close(); err != nil {
+		return err
+	}
+	input = nil
+	return os.Remove(source)
+}
+
+func (s *FileSink) rotate(ctx context.Context) error {
+	if err := errors.Join(s.file.Sync(), s.file.Close()); err != nil {
+		s.file = nil
+		return err
+	}
+	s.file = nil
+	// Retention makes room before publishing the next archive.
+	if err := s.makeArchiveRoom(); err != nil {
+		return err
+	}
+	archive, err := s.nextArchive()
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(s.opts.Path, archive); err != nil {
+		return err
+	}
+	if s.compressed {
+		if err := s.compress(ctx, archive); err != nil {
+			return err
+		}
+	}
+	return s.openActive()
+}
+
+func (s *FileSink) Write(ctx context.Context, record Record) error {
+	if s.closed {
+		return os.ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if len(record.Line) == 0 || len(record.Line) > MaxEventBytes || int64(len(record.Line)) > s.opts.MaxBytes ||
+		!strings.HasSuffix(record.Line, "\n") || !json.Valid([]byte(record.Line)) {
+		return errors.New("invalid bounded JSON-lines log event")
+	}
+	if s.file == nil {
+		if err := s.recover(ctx); err != nil {
+			return err
+		}
+		if err := s.openActive(); err != nil {
+			return err
+		}
+	}
+	if s.size+int64(len(record.Line)) > s.opts.MaxBytes {
+		if err := s.rotate(ctx); err != nil {
+			return err
+		}
+	}
+	start := s.size
+	n, err := io.WriteString(s.file, record.Line)
+	s.size += int64(n)
+	if err == nil && n != len(record.Line) {
+		err = io.ErrShortWrite
+	}
+	if err != nil {
+		err = errors.Join(err, s.file.Truncate(start), s.file.Close())
+		s.file = nil
+	}
+	return err
+}
+
+func (s *FileSink) Close() error {
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	var err error
+	if s.file != nil {
+		err = errors.Join(s.file.Sync(), s.file.Close())
+		s.file = nil
+	}
+	if s.lock != nil {
+		err = errors.Join(err, s.lock.Close())
+		s.lock = nil
+	}
+	return err
+}

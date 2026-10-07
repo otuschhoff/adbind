@@ -1,0 +1,420 @@
+package logging
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"os"
+	"sync"
+	"time"
+)
+
+var (
+	ErrQueueFull = errors.New("logging sink queue full")
+	ErrClosed    = errors.New("logging dispatcher closed")
+)
+
+// Sink must honor context deadlines where the operating system permits it.
+// A noncooperative sink occupies only its single worker, never caller goroutines.
+type Sink interface {
+	Write(context.Context, Record) error
+	Close() error
+}
+
+type SinkSpec struct {
+	Name  string
+	Local bool
+	Sink  Sink
+}
+
+type DispatcherOptions struct {
+	Instance       string
+	Generation     uint64
+	MaxQueueEvents int
+	MaxQueueBytes  int64
+	WriteTimeout   time.Duration
+	RetryMin       time.Duration
+	RetryMax       time.Duration
+	RequireLocal   bool
+	// Emergency runs on one separate bounded worker, never on the emitting caller.
+	// It must not call back into this dispatcher.
+	Emergency func(Event)
+}
+
+type SinkHealth struct {
+	Name          string `json:"name"`
+	Local         bool   `json:"local"`
+	State         string `json:"state"`
+	QueueEvents   int    `json:"queue_events"`
+	QueueBytes    int64  `json:"queue_bytes"`
+	Written       uint64 `json:"written"`
+	Dropped       uint64 `json:"dropped"`
+	Failures      uint64 `json:"failures"`
+	LossReported  uint64 `json:"loss_reported"`
+	LastErrorCode string `json:"last_error_code"`
+}
+
+type LoggingHealth struct {
+	Sinks            []SinkHealth `json:"sinks"`
+	EmergencyDropped uint64       `json:"emergency_dropped"`
+	Rejected         uint64       `json:"rejected"`
+	Closed           bool         `json:"closed"`
+}
+
+type Dispatcher struct {
+	opts      DispatcherOptions
+	workers   []*sinkWorker
+	mu        sync.Mutex
+	closed    bool
+	rejected  uint64
+	emDropped uint64
+	emClosed  bool
+	emergency chan Event
+	done      chan struct{}
+	cancel    context.CancelFunc
+	stop      chan struct{}
+}
+
+type sinkWorker struct {
+	dispatcher *Dispatcher
+	spec       SinkSpec
+	mu         sync.Mutex
+	queue      []Record
+	health     SinkHealth
+	wake       chan struct{}
+	done       chan struct{}
+	err        error
+}
+
+func sinkErrorCode(err error) string {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "write_timeout"
+	case errors.Is(err, context.Canceled):
+		return "write_cancelled"
+	case logDiskFull(err):
+		return "disk_full"
+	case errors.Is(err, os.ErrPermission):
+		return "permission_denied"
+	case errors.Is(err, os.ErrClosed):
+		return "file_closed"
+	default:
+		return "write_failed"
+	}
+}
+
+func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, error) {
+	if opts.MaxQueueEvents == 0 {
+		opts.MaxQueueEvents = 1024
+	}
+	if opts.MaxQueueBytes == 0 {
+		opts.MaxQueueBytes = 4 << 20
+	}
+	if opts.WriteTimeout == 0 {
+		opts.WriteTimeout = 2 * time.Second
+	}
+	if opts.RetryMin == 0 {
+		opts.RetryMin = 100 * time.Millisecond
+	}
+	if opts.RetryMax == 0 {
+		opts.RetryMax = 60 * time.Second
+	}
+	if opts.MaxQueueEvents < 1 || opts.MaxQueueEvents > 65536 || opts.MaxQueueBytes < MaxEventBytes || opts.MaxQueueBytes > 64<<20 ||
+		opts.WriteTimeout < time.Millisecond || opts.WriteTimeout > 30*time.Second || opts.RetryMin < time.Millisecond ||
+		opts.RetryMax < opts.RetryMin || opts.RetryMax > 60*time.Second || len(specs) == 0 || len(specs) > 8 {
+		return nil, errors.New("invalid logging dispatcher bounds")
+	}
+	local, names := false, make(map[string]bool)
+	for _, spec := range specs {
+		if spec.Sink == nil || safeCode(spec.Name) != spec.Name || spec.Name == "" || names[spec.Name] {
+			return nil, errors.New("invalid or duplicate logging sink")
+		}
+		local, names[spec.Name] = local || spec.Local, true
+	}
+	if opts.RequireLocal && !local {
+		return nil, errors.New("logging requires a working local diagnostic sink")
+	}
+	if opts.Instance == "" {
+		var id [16]byte
+		if _, err := rand.Read(id[:]); err != nil {
+			return nil, err
+		}
+		opts.Instance = hex.EncodeToString(id[:])
+	}
+	if len(opts.Instance) > 128 || sensitiveText(opts.Instance) {
+		return nil, errors.New("invalid logging service instance identifier")
+	}
+	d := &Dispatcher{opts: opts, emergency: make(chan Event, 16), done: make(chan struct{}), stop: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	d.cancel = cancel
+	for _, spec := range specs {
+		w := &sinkWorker{dispatcher: d, spec: spec, wake: make(chan struct{}, 1), done: make(chan struct{}),
+			health: SinkHealth{Name: spec.Name, Local: spec.Local, State: "healthy"}}
+		d.workers = append(d.workers, w)
+		go w.run(ctx)
+	}
+	go func() {
+		for event := range d.emergency {
+			if d.opts.Emergency != nil {
+				d.opts.Emergency(event)
+			}
+		}
+	}()
+	go func() {
+		for _, w := range d.workers {
+			<-w.done
+		}
+		d.mu.Lock()
+		d.emClosed = true
+		close(d.emergency)
+		d.mu.Unlock()
+		d.cancel()
+		close(d.done)
+	}()
+	return d, nil
+}
+
+func (d *Dispatcher) emergencyEvent(event Event) {
+	event.Instance, event.Generation = d.opts.Instance, d.opts.Generation
+	event.SchemaVersion, event.Timestamp = 1, time.Now().UTC()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.emClosed {
+		return
+	}
+	// The channel closes only after workers exit; caller diagnostics are fenced
+	// by closed below, and workers report before closing their done channel.
+	if d.closed && event.ID != EventSink {
+		return
+	}
+	select {
+	case d.emergency <- event:
+	default:
+		d.emDropped++
+	}
+}
+
+func (d *Dispatcher) Emit(event Event) error {
+	event.Instance, event.Generation = d.opts.Instance, d.opts.Generation
+	record, err := EncodeEvent(event)
+	if err != nil {
+		d.mu.Lock()
+		d.rejected++
+		d.mu.Unlock()
+		d.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", ErrorCode: "invalid_event"})
+		return err
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.closed {
+		return ErrClosed
+	}
+	accepted := false
+	for _, w := range d.workers {
+		w.mu.Lock()
+		before := w.health.Dropped
+		size := int64(len(record.Line))
+		for len(w.queue) >= d.opts.MaxQueueEvents || w.health.QueueBytes+size > d.opts.MaxQueueBytes {
+			victim := -1
+			for i, candidate := range w.queue {
+				if candidate.Event.Severity > record.Event.Severity &&
+					(victim < 0 || candidate.Event.Severity > w.queue[victim].Event.Severity) {
+					victim = i
+				}
+			}
+			if victim < 0 {
+				break
+			}
+			w.health.QueueBytes -= int64(len(w.queue[victim].Line))
+			copy(w.queue[victim:], w.queue[victim+1:])
+			w.queue[len(w.queue)-1] = Record{}
+			w.queue = w.queue[:len(w.queue)-1]
+			w.health.Dropped++
+		}
+		if len(w.queue) < d.opts.MaxQueueEvents && w.health.QueueBytes+size <= d.opts.MaxQueueBytes {
+			w.queue = append(w.queue, record)
+			w.health.QueueBytes += size
+			accepted = true
+			select {
+			case w.wake <- struct{}{}:
+			default:
+			}
+		} else {
+			w.health.Dropped++
+		}
+		w.health.QueueEvents = len(w.queue)
+		if w.health.Dropped != before {
+			w.health.State, w.health.LastErrorCode = "degraded", "queue_full"
+		}
+		w.mu.Unlock()
+	}
+	if !accepted {
+		return ErrQueueFull
+	}
+	return nil
+}
+
+func (d *Dispatcher) Snapshot() LoggingHealth {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	health := LoggingHealth{Closed: d.closed, EmergencyDropped: d.emDropped, Rejected: d.rejected}
+	for _, w := range d.workers {
+		w.mu.Lock()
+		health.Sinks = append(health.Sinks, w.health)
+		w.mu.Unlock()
+	}
+	return health
+}
+
+// Close drains within the caller's process budget. An uninterruptible OS write
+// retains its one worker and owned handles until it returns, not per-event tasks.
+func (d *Dispatcher) Close(ctx context.Context) error {
+	d.mu.Lock()
+	if !d.closed {
+		d.closed = true
+		close(d.stop)
+		for _, w := range d.workers {
+			select {
+			case w.wake <- struct{}{}:
+			default:
+			}
+		}
+	}
+	d.mu.Unlock()
+	select {
+	case <-d.done:
+		var err error
+		for _, w := range d.workers {
+			err = errors.Join(err, w.err)
+		}
+		return err
+	case <-ctx.Done():
+		d.cancel()
+		for _, w := range d.workers {
+			w.mu.Lock()
+			if w.health.State != "closed" {
+				w.health.State, w.health.LastErrorCode = "degraded", "drain_timeout"
+			}
+			w.mu.Unlock()
+		}
+		return ctx.Err()
+	}
+}
+
+func (w *sinkWorker) write(ctx context.Context, record Record) error {
+	ctx, cancel := context.WithTimeout(ctx, w.dispatcher.opts.WriteTimeout)
+	defer cancel()
+	timerDone := make(chan struct{})
+	timer := time.AfterFunc(w.dispatcher.opts.WriteTimeout, func() {
+		w.mu.Lock()
+		w.health.State, w.health.LastErrorCode = "degraded", "write_timeout"
+		w.mu.Unlock()
+		w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: "write_timeout"})
+		close(timerDone)
+	})
+	err := w.spec.Sink.Write(ctx, record)
+	if !timer.Stop() {
+		<-timerDone
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	return err
+}
+
+func (w *sinkWorker) run(ctx context.Context) {
+	defer close(w.done)
+	defer func() {
+		err := w.spec.Sink.Close()
+		w.mu.Lock()
+		w.err = err
+		w.health.State = "closed"
+		if err != nil {
+			w.health.LastErrorCode = "close_failed"
+			w.health.Failures++
+		}
+		w.mu.Unlock()
+		if err != nil {
+			w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: "close_failed"})
+		}
+	}()
+	backoff := w.dispatcher.opts.RetryMin
+	for {
+		w.mu.Lock()
+		if ctx.Err() != nil {
+			w.health.Dropped += uint64(len(w.queue))
+			w.queue = nil
+			w.health.QueueEvents, w.health.QueueBytes = 0, 0
+			w.mu.Unlock()
+			return
+		}
+		if len(w.queue) == 0 {
+			select {
+			case <-w.dispatcher.stop:
+				w.mu.Unlock()
+				return
+			default:
+			}
+			w.mu.Unlock()
+			select {
+			case <-w.dispatcher.stop:
+				continue
+			case <-w.wake:
+				continue
+			case <-ctx.Done():
+				continue
+			}
+		}
+		record := w.queue[0]
+		w.queue[0] = Record{}
+		w.queue = w.queue[1:]
+		w.health.QueueEvents = len(w.queue)
+		w.health.QueueBytes -= int64(len(record.Line))
+		lost := w.health.Dropped - w.health.LossReported
+		w.mu.Unlock()
+		var err error
+		if lost > 0 {
+			summary, encodeErr := EncodeEvent(Event{ID: EventLoss, Severity: SevWarn, Component: "logging", Endpoint: w.spec.Name,
+				Instance: w.dispatcher.opts.Instance, Generation: w.dispatcher.opts.Generation, Dropped: lost, Message: "logging events lost"})
+			if encodeErr != nil {
+				err = encodeErr
+			} else {
+				err = w.write(ctx, summary)
+			}
+			if err == nil {
+				w.mu.Lock()
+				w.health.LossReported += lost
+				w.mu.Unlock()
+			}
+		}
+		if err == nil {
+			err = w.write(ctx, record)
+		}
+		w.mu.Lock()
+		if err != nil {
+			w.health.Failures++
+			w.health.Dropped++
+			w.health.State, w.health.LastErrorCode = "degraded", sinkErrorCode(err)
+		} else {
+			w.health.Written++
+			if w.health.Dropped == w.health.LossReported {
+				w.health.State, w.health.LastErrorCode = "healthy", ""
+			}
+		}
+		w.mu.Unlock()
+		if err != nil {
+			w.dispatcher.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", Endpoint: w.spec.Name, ErrorCode: sinkErrorCode(err)})
+			timer := time.NewTimer(backoff)
+			select {
+			case <-timer.C:
+			case <-w.dispatcher.stop:
+			case <-ctx.Done():
+			}
+			timer.Stop()
+			backoff = min(backoff*2, w.dispatcher.opts.RetryMax)
+		} else {
+			backoff = w.dispatcher.opts.RetryMin
+		}
+	}
+}

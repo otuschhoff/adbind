@@ -1,5 +1,98 @@
 # Systemd Journal Logging for adbind
 
+## Bounded structured logging (W11)
+
+W11 adds a shared version-1 event schema: UTC timestamp, numeric severity and
+stable event ID, service instance, configuration generation, component,
+correlation ID, endpoint/DC identifier, outcome, duration in nanoseconds, safe
+error code, and diagnostic message. IDs 1000-1003 are reserved for legacy
+messages, listener transitions, loss summaries, and sink failures.
+
+The existing `Info[f]`, `Warn[f]`, `Error[f]`, and `Debug[f]` methods remain.
+Windows console logging, explicit structured logging, and all managed ordinary
+file mirrors use `pkg/logging.Dispatcher`. Linux console/journal-only logging
+keeps its legacy presentation; typed `Emit` events retain their JSON schema.
+Initialize the global logger before its first use; reinitialization
+is an explicit error. Failed initialization can be retried.
+
+Never pass passwords, keytab material, tickets, SASL tokens, packet payloads, or
+credential-bearing command lines to logging methods, even at debug level.
+There are no arbitrary field maps, raw errors, or byte attachments in the event
+model. The shared encoder additionally redacts whole credential-sensitive
+diagnostics (including labeled secrets and credential-bearing URLs) across all
+text fields. This conservative defense can hide otherwise harmless diagnostic
+text; use the typed component/outcome/error-code fields for meaningful safe
+details. It cannot identify an unlabeled opaque secret: safe call sites remain
+mandatory. Historical logs are not sanitized retroactively.
+
+### Queue, latency, health, and shutdown
+
+Each sink has one worker and an independent queue, bounded by **1,024 queued
+events and 4 MiB of serialized data** by default. One additional in-flight
+event is permitted per worker. Events, including the terminating newline, are
+limited to **64 KiB after JSON serialization**; explicit truncation metadata
+records the original message size. Higher-priority events displace lower-priority
+queued events, preferring debug/info eviction before warnings/errors. Admission
+never waits for a sink; saturation increments loss counters and can return
+`ErrQueueFull`. Legacy void logging methods expose loss through health.
+
+The default write budget is two seconds, with failure backoff from 100 ms to
+60 seconds. A watchdog marks a stalled sink degraded. Context-aware sinks
+must honor the budget. A regular-file kernel call cannot always be forcibly
+interrupted safely: it retains only its single worker/handle until returning,
+not an expanding collection of timeout goroutines. Authentication callers and
+other sinks continue, and `CloseContext` returns within the process's drain
+budget. Late writes are not counted as successful budget-compliant delivery.
+
+`Logger.Health()`/`Dispatcher.Snapshot()` report queued bytes/events, written and
+dropped events, failures, reported loss, safe error code, and state for every
+sink. Recovery emits a loss summary before normal events. A separate 16-event
+emergency queue has one worker and a drop counter; the default logger reports
+only safe sink identifiers/error codes to stderr, never recursively into a
+failed sink. A blocked emergency channel cannot block event producers.
+
+`CloseContext(ctx)` drains within the supplied process budget; `Close()` defaults
+to two seconds, configurable with `Options.ShutdownTimeout` (maximum 30 seconds).
+Check its returned error. Queue delivery is best-effort, not a durable audit
+guarantee. There is no disk spool.
+
+### Private rotating JSON-lines files
+
+`Options.MirrorFilePath` / Linux `--log-file` now use bounded JSON-lines, not an
+unbounded plaintext append file. Defaults are **10 MiB per active/uncompressed
+file, seven closed archives, and gzip compression**. The directory must be
+dedicated and private: Unix owner-only permissions, or the existing protected
+Windows SYSTEM/Administrators/owner ACL policy. Symlinks/reparse points,
+hard-linked files, unsafe permissions, and competing writers are rejected.
+Use a new private directory/path when migrating old plaintext mirrors.
+Oversized or incompatible existing files fail initialization explicitly.
+
+Rotation closes and syncs the active handle before renaming. Compression runs
+serially on the file worker with one fixed scratch path. Its size is bounded by
+the configured input cap plus 1 MiB of gzip overhead; copy memory is 32 KiB.
+Publication uses a rename only after successful compression, sync, and handle
+close. The source handle also closes before source removal, including Windows.
+Pending uncompressed archives count toward retention; oldest archives are
+removed first, making room before publishing another.
+
+Startup discards an incomplete scratch file, validates published gzip archives,
+recovers pending compression, removes a source only after validating its
+published gzip, and trims an interrupted final JSON event. Non-JSON legacy
+tails and corrupt/oversized archives are explicit errors. All owned descriptors
+and the OS-enforced single-owner lock close on shutdown.
+
+`--log-file-auto-suffix` retains timestamped active filenames. All runs of that
+unsuffixed path share one lock, archive namespace, and scratch path; previous
+timestamped active files become bounded archives. Restarting cannot bypass
+retention by creating an unlimited set of timestamped files.
+
+`config.EffectiveLogging.NewLogger(options)` explicitly constructs a configured
+file owner and wires configuration queue/file limits. Instance/generation,
+write/drain budgets, and emergency diagnostics can be provided by its owner.
+It rejects selected Event Log/syslog sinks until W12 rather than silently
+ignoring them. Normal Windows proxy/SCM startup and `adctl service log` remain
+gated for their later phases; platform-check still activates no configured sinks.
+
 ## Overview
 
 ### Credential-Safe Diagnostics
@@ -8,7 +101,10 @@ Socket debug summaries and `--record-socket DIR` omit all request/response paylo
 
 Socket recordings use the explicit dedicated directory. LDAP metadata goes to `$TMPDIR/adbind-ldap-<effective-uid>` (normally `/tmp/adbind-ldap-<effective-uid>`). Directories must be owned by the daemon user, non-symlinks, and private (`0700`); created files are `0600` with exclusive random names. Each recorder prefix retains at most 32 files of at most 1 MiB. New recordings evict the oldest closed file, never an active file in this process; admission fails if all slots are active. A full or unwritable recording is disabled, not redirected to stdout, and capture descriptors close with the LDAP connection. Use a dedicated directory per daemon process.
 
-These limits apply to diagnostic recordings, not the ordinary journal/log mirror. Configure journal/log rotation separately. Historical raw recordings are not sanitized retroactively and must be treated as credential-bearing artifacts. See [README.md](README.md#security-migration-r1) before upgrading a plaintext-auth deployment.
+These recording limits are separate from the bounded ordinary file policy above.
+Journal retention still follows host policy. Historical raw recordings are not
+sanitized retroactively and must be treated as credential-bearing artifacts.
+See [README.md](README.md#security-migration-r1) before upgrading a plaintext-auth deployment.
 
 adbind now supports native systemd journal logging with intelligent detection of execution context:
 
@@ -69,7 +165,9 @@ if err := logging.Init(debugEnabled); err != nil {
 logger := logging.Default()
 ```
 
-If initialization fails, the program continues with a fallback to stdout logging.
+The daemon reports initialization failures explicitly and does not continue with
+an unconfigured requested file sink. Library `Default()` still provides console
+logging when explicit initialization was not requested.
 
 ## Usage
 

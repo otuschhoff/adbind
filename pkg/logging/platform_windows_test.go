@@ -3,13 +3,14 @@ package logging
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
+	"context"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"golang.org/x/sys/windows"
 )
 
-func TestWindowsLoggerIgnoresSystemdEnvironmentAndRejectsUnboundedMirror(t *testing.T) {
+func TestWindowsLoggerIgnoresSystemdEnvironmentAndUsesBoundedMirror(t *testing.T) {
 	t.Setenv("INVOCATION_ID", "synthetic")
 	t.Setenv("JOURNAL_STREAM", "synthetic")
 	logger, err := NewLogger(true)
@@ -20,12 +21,17 @@ func TestWindowsLoggerIgnoresSystemdEnvironmentAndRejectsUnboundedMirror(t *test
 	if logger.useJournal || logger.journalEnabled || logger.journalConnected || !logger.useStdout {
 		t.Fatal("Windows logger attempted systemd journal")
 	}
-	file := filepath.Join(t.TempDir(), "not-created.log")
-	if _, err := NewLoggerWithOptions(Options{MirrorFilePath: file}); err == nil || !strings.Contains(err.Error(), "W11") {
-		t.Fatal("unbounded Windows mirror silently enabled", err)
+	file := filepath.Join(t.TempDir(), "private", "bounded.jsonl")
+	mirror, err := NewLoggerWithOptions(Options{MirrorFilePath: file})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := os.Stat(file); !os.IsNotExist(err) {
-		t.Fatal("rejected mirror created a file", err)
+	mirror.Info("bounded native mirror")
+	if err := mirror.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(file); err != nil || len(data) == 0 {
+		t.Fatal("bounded mirror did not write", err)
 	}
 }
 
@@ -59,5 +65,37 @@ func TestWindowsPrivateRecordsUseProtectedACLsAndRetainBounds(t *testing.T) {
 	files, err := os.ReadDir(dir)
 	if err != nil || len(files) != RecordMaxFiles {
 		t.Fatal("record retention bound bypassed", len(files), err)
+	}
+}
+
+func TestWindowsActiveLogIsReadableAndRotatesWithReaderOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private", "adbind.jsonl")
+	sink, err := OpenFileSink(FileOptions{Path: path, MaxBytes: MaxEventBytes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	record := fileRecord(t, MaxEventBytes)
+	if err := sink.Write(context.Background(), record); err != nil {
+		t.Fatal(err)
+	}
+	pointer, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handle, err := windows.CreateFile(pointer, windows.GENERIC_READ,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		t.Fatal("active writer prevented local log inspection", err)
+	}
+	reader := os.NewFile(uintptr(handle), path)
+	defer reader.Close()
+	var first [1]byte
+	if _, err := reader.Read(first[:]); err != nil || first[0] != '{' {
+		t.Fatal("active log could not be read", err)
+	}
+	if err := sink.Write(context.Background(), record); err != nil {
+		t.Fatal("rotation/compression failed with a reader open", err)
 	}
 }

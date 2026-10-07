@@ -153,3 +153,34 @@ func TestPrivateFileRepeatedOpenAndRejectionLeaksNoHandles(t *testing.T) {
 	}
 	t.Logf("handles before/after 50 private-file open/rejection cycles: %d/%d", initial.Handles, final.Handles)
 }
+
+func TestPrivateWritableFileRestartExclusiveOwnerAndACL(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private")
+	path := filepath.Join(root, "log.jsonl")
+	file, err := windowsplatform.OpenPrivateWritableFile(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	file, err = windowsplatform.OpenPrivateWritableFile(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("synthetic log")); err != nil {
+		t.Fatal("restart owner could not write", err)
+	}
+	if second, err := windowsplatform.OpenPrivateWritableFile(path, false); err == nil {
+		second.Close()
+		t.Fatal("exclusive file owner bypassed")
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	setFileDACL(t, path, "D:P(A;;FA;;;WD)")
+	if file, err := windowsplatform.OpenPrivateWritableFile(path, false); err == nil {
+		file.Close()
+		t.Fatal("unsafe existing log ACL accepted")
+	}
+}

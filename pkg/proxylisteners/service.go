@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"strconv"
 	"sync"
 	"time"
 
@@ -129,13 +130,13 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	limits := cfg.ServiceLimits
 	if opts.Event == nil {
 		opts.Event = func(event listeners.Event) {
-			message := fmt.Sprintf("[LISTENER] event=%s service=%s transport=%s endpoint=%s retries=%d error_code=%d next_retry=%s error=%s",
-				event.Kind, event.Service, event.Transport, event.Address, event.RetryCount, event.ErrorCode, event.NextRetry.Format("2006-01-02T15:04:05.999Z07:00"), event.Error)
+			severity := logging.SevWarn
 			if event.Kind == "recovered" {
-				logging.Infof("%s", message)
-			} else {
-				logging.Warnf("%s", message)
+				severity = logging.SevInfo
 			}
+			_ = logging.Emit(logging.Event{ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
+				Endpoint: event.Address.String(), Outcome: event.Kind, ErrorCode: strconv.FormatUint(event.ErrorCode, 10),
+				Message: fmt.Sprintf("transport=%s retries=%d next_retry=%s", event.Transport, event.RetryCount, event.NextRetry.UTC().Format(time.RFC3339Nano))})
 		}
 	}
 	bind := func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
