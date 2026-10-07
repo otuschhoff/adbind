@@ -35,11 +35,11 @@ func ClassifyError(err error) FailureKind {
 	if errors.Is(err, context.Canceled) {
 		return FailureCanceled
 	}
+	if errors.Is(err, ldaptransport.ErrProtection) || errors.Is(err, ldaptransport.ErrProxyProtocol) {
+		return FailureProtection
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return FailureTimeout
-	}
-	if errors.Is(err, ldaptransport.ErrProtection) {
-		return FailureProtection
 	}
 	var aggregate interface{ Unwrap() []error }
 	if errors.As(err, &aggregate) {

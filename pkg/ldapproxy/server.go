@@ -232,7 +232,7 @@ func (c *connection) clearAuthorization() {
 	c.user = nil
 	c.mu.Unlock()
 	if user != nil {
-		if c.server.backend != nil {
+		if c.server.backend != nil && (user.credential == nil || !user.credential.valid()) {
 			c.server.backend.InvalidateCache()
 		}
 		user.close()

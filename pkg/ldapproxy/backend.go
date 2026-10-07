@@ -28,13 +28,16 @@ type readSession interface {
 	Close()
 }
 
-// authorization owns only authenticated user sessions; reads never invoke the
-// machine provider or open another password connection.
+// authorization owns user sessions or a bounded credential token. User reads
+// never invoke the machine provider.
 type authorization struct {
-	identity string
-	sessions []readSession
-	release  func()
-	once     sync.Once
+	identity   string
+	sessions   []readSession
+	release    func()
+	once       sync.Once
+	credential *credentialAuthority
+	cached     bool
+	caller     string
 }
 
 func (a *authorization) close() {
@@ -62,6 +65,9 @@ type Backend struct {
 	bindCandidates                                                             func(context.Context, int) ([]bindCandidate, int, error)
 	authMu                                                                     sync.Mutex
 	auth                                                                       *authenticator
+	closed                                                                     bool
+	credentialGenerationSource                                                 func() string
+	credentialOutageState                                                      func() bool
 }
 
 type ReadStats struct {
@@ -92,6 +98,8 @@ func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Back
 		return result, nil
 	}}
 	backend.resolveIdentity = d.ResolveProxyBindIdentity
+	backend.credentialGenerationSource = d.ProxyCredentialGeneration
+	backend.credentialOutageState = d.ProxyCredentialOutage
 	backend.bindCandidates = func(ctx context.Context, limit int) ([]bindCandidate, int, error) {
 		candidates, excluded, err := d.ProxyBindCandidates(ctx, limit)
 		result := make([]bindCandidate, 0, len(candidates))
@@ -168,6 +176,9 @@ func upstreamRequest(q Query) (*ldap.SearchRequest, error) {
 }
 
 func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned *readLease) (*readResult, error) {
+	if !b.available() {
+		return nil, denied(52, "LDAP backend is closed")
+	}
 	b.reads.Add(1)
 	var leases []*readLease
 	if pinned != nil {
@@ -242,6 +253,14 @@ func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned
 				}
 				if err == nil {
 					err = completeRanges(ctx, lease, q, result)
+				}
+				if user != nil && user.credential != nil {
+					if err != nil && !ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) && !credentialOutage(err) && ctx.Err() == nil {
+						user.credential.store.observe(user.identity, nil, true)
+					}
+				}
+				if err == nil {
+					b.observeCredentialsDirectory(result)
 				}
 				if err == nil && !lease.Current() {
 					err = denied(52, "search owner changed before complete result selection")

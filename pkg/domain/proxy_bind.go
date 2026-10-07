@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -104,7 +105,7 @@ func (d *Domain) ResolveProxyBindIdentity(ctx context.Context, name string) (str
 			return client.ProxyReadContext(ctx, request)
 		})
 	if err != nil {
-		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("protected identity lookup failed"))
+		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, fmt.Errorf("protected identity lookup failed: %w", err))
 	}
 	return d.proxyBindIdentityResult(result)
 }
@@ -166,7 +167,7 @@ func (d *Domain) confirmProxyUserIdentity(ctx context.Context, search func(conte
 
 func probeProxyWritable(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)) (string, error) {
 	unavailable := func() error {
-		return ldap.NewError(ldap.LDAPResultUnavailable, errors.New("writable DC capability not confirmed"))
+		return ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
 	}
 	result, err := search(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
 		1, 2, false, "(objectClass=*)", []string{"dsServiceName", "configurationNamingContext"}, nil))
@@ -259,11 +260,13 @@ func (d *Domain) ProxyBindCandidates(ctx context.Context, limit int) ([]ProxyBin
 		candidates = append(candidates, ProxyBindCandidate{Host: client.fqdn, domain: d, client: client, generation: generation})
 	}
 	var selected []ProxyBindCandidate
+	var failures []error
 	seen := make(map[string]bool)
 	offset := 0
 	for offset < len(candidates) && len(selected) < limit && ctx.Err() == nil {
 		end := min(offset+limit-len(selected), len(candidates))
 		results := make([]string, end-offset)
+		probeErrors := make([]error, end-offset)
 		var wg sync.WaitGroup
 		for i := offset; i < end; i++ {
 			candidate, index := candidates[i], i-offset
@@ -272,6 +275,7 @@ func (d *Domain) ProxyBindCandidates(ctx context.Context, limit int) ([]ProxyBin
 				defer wg.Done()
 				release, ok := d.borrowLDAPClient(candidate.client)
 				if !ok {
+					probeErrors[index] = ErrProxyEligibility
 					return
 				}
 				defer release()
@@ -279,10 +283,20 @@ func (d *Domain) ProxyBindCandidates(ctx context.Context, limit int) ([]ProxyBin
 				id, err := probeProxyWritable(ctx, session.Search)
 				if err == nil && candidate.current() {
 					results[index] = id
+				} else {
+					if err == nil {
+						err = ErrProxyEligibility
+					}
+					probeErrors[index] = err
 				}
 			}()
 		}
 		wg.Wait()
+		for _, err := range probeErrors {
+			if err != nil {
+				failures = append(failures, err)
+			}
+		}
 		for index, id := range results {
 			if id != "" && !seen[id] {
 				candidate := candidates[offset+index]
@@ -304,6 +318,9 @@ func (d *Domain) ProxyBindCandidates(ctx context.Context, limit int) ([]ProxyBin
 	d.mu.RUnlock()
 	if !current {
 		return nil, excluded, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("discovery generation changed during electorate selection"))
+	}
+	if len(failures) != 0 {
+		return selected, excluded, &ProxyBindSelectionError{Cause: errors.Join(failures...), Usable: len(selected) != 0}
 	}
 	return selected, excluded, nil
 }

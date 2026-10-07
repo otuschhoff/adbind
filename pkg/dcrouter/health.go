@@ -92,7 +92,15 @@ func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 func (r *Router) FinishAttempt(attempt Attempt, err error) {
 	r.mu.Lock()
 	state := r.health[healthKey{attempt.Host, attempt.Role}]
-	if r.healthStopped || state == nil || state.Generation != attempt.Generation || attempt.sequence < state.applied {
+	if r.healthStopped || state == nil || state.Generation != attempt.Generation {
+		r.mu.Unlock()
+		return
+	}
+	kind := ClassifyError(err)
+	if kind == FailureProtection {
+		r.protectionRevision++
+	}
+	if attempt.sequence < state.applied {
 		r.mu.Unlock()
 		return
 	}
@@ -103,19 +111,23 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 		r.mu.Unlock()
 		return
 	}
-	kind := ClassifyError(err)
-	if err != nil && !Retryable(err) && kind != FailureNotFound && kind != FailureCredentials && kind != FailureAuthorization {
+	if err != nil && !Retryable(err) && kind != FailureProtection && kind != FailureNotFound && kind != FailureCredentials && kind != FailureAuthorization {
 		r.mu.Unlock()
 		return
 	}
 	state.applied = attempt.sequence
 	state.At = r.nowLocked()
-	if err == nil || kind == FailureNotFound || kind == FailureCredentials || kind == FailureAuthorization {
+	if kind == FailureProtection {
+		state.Status = HealthDegraded
+		state.Reason = FailureProtection
+		state.NextProbe = time.Time{}
+	} else if err == nil || kind == FailureNotFound || kind == FailureCredentials || kind == FailureAuthorization {
 		state.successes++
 		state.Reason = FailureNone
 		if kind == FailureCredentials || kind == FailureAuthorization {
 			state.Reason = kind
 		}
+
 		if state.failures == 0 || state.successes >= 2 {
 			state.Status = HealthHealthy
 			state.failures = 0
@@ -159,6 +171,12 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 	for _, callback := range callbacks {
 		callback(snap)
 	}
+}
+
+func (r *Router) ProtectionRevision() uint64 {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.protectionRevision
 }
 
 func (r *Router) Health(host string, role DCRole) HealthSnapshot {

@@ -30,12 +30,16 @@ type Service struct {
 	supervisor *listeners.Supervisor
 	unregister func()
 	once       sync.Once
+	backend    *ldapproxy.Backend
 }
 
 func (s *Service) Snapshot() listeners.Health { return s.supervisor.Snapshot() }
 
 func (s *Service) Wait() error {
 	err := s.supervisor.Wait()
+	if s.backend != nil {
+		s.backend.Close()
+	}
 	if err == nil {
 		s.once.Do(s.unregister)
 	}
@@ -43,6 +47,9 @@ func (s *Service) Wait() error {
 }
 
 func (s *Service) Close() error {
+	if s.backend != nil {
+		s.backend.Close()
+	}
 	err := s.supervisor.Close()
 	if err == nil {
 		s.once.Do(s.unregister)
@@ -52,7 +59,7 @@ func (s *Service) Close() error {
 
 // Start explicitly opts into independent DNS/Kerberos/LDAP ownership. Callers must
 // supply generation-aware forwarders; this is not a Windows runtime bootstrap.
-// LDAP forwarding requires an opted-in bounded machine domain; user Bind stays gated.
+// LDAP forwarding and user Bind require an opted-in bounded protected domain.
 func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts listeners.Options) (*Service, error) {
 	if cfg == nil {
 		return nil, errors.New("proxy listeners require configuration")
@@ -68,8 +75,14 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 		return nil, errors.New("enabled proxy listeners require explicit generation-aware forwarders")
 	}
 	var ldapServer *ldapproxy.Server
+	var backend *ldapproxy.Backend
+	owned := false
+	defer func() {
+		if backend != nil && !owned {
+			backend.Close()
+		}
+	}()
 	if settings.LDAP.Enabled {
-		var backend *ldapproxy.Backend
 		if forwarders.LDAPDomain != nil {
 			policy := ldapcache.Policy{TTL: time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
 				MaxEntries: cfg.CacheLimits.LDAPMaxEntries, MaxBytes: cfg.CacheLimits.LDAPMaxBytes, MaxRecordBytes: cfg.CacheLimits.LDAPMaxRecordBytes}
@@ -154,7 +167,8 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 		unregister()
 		return nil, err
 	}
-	service := &Service{supervisor: supervisor, unregister: unregister}
+	service := &Service{supervisor: supervisor, unregister: unregister, backend: backend}
+	owned = true
 	// Failed drain is terminal and retains exclusion for any surviving work.
 	go service.Wait()
 	return service, nil

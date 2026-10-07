@@ -50,6 +50,7 @@ func (c *connection) passwordBind(id int32, name string, password []byte) bool {
 		retained := decision.user != nil
 		if retained {
 			decision.user.release = func() { c.work.Release(userSessionCredit) }
+			decision.user.caller = address.Unmap().String()
 		}
 		defer func() {
 			<-decision.cleanup
@@ -69,6 +70,11 @@ func (c *connection) passwordBind(id int32, name string, password []byte) bool {
 			return
 		}
 		delete(c.ops, id)
+		if decision.user != nil && !b.credentialStillValid(decision.user) {
+			decision.user.close()
+			decision.user = nil
+			decision.code = 52
+		}
 		diagnostic := ""
 		switch decision.code {
 		case 49:

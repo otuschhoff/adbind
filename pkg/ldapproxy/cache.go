@@ -42,6 +42,7 @@ func (b *Backend) CacheSnapshot() CacheStats {
 }
 
 func (b *Backend) InvalidateCache() {
+	b.InvalidateCredentials()
 	if b.cache != nil {
 		b.cache.Clear()
 	}
@@ -76,21 +77,30 @@ func cacheEligible(q Query) bool {
 
 func (b *Backend) cacheScope(options cacheOptions, user *authorization) ([32]byte, string, error) {
 	identity := "trusted_local"
-	if user != nil {
-		authorized := false
-		for _, session := range user.sessions {
-			if session != nil && session.Current() && !session.IsMachine() && user.identity != "" && session.Identity() == user.identity {
-				authorized = true
-			}
-		}
-		if !authorized {
-			return [32]byte{}, "", denied(52, "no current authenticated cache context")
-		}
-		identity = fmt.Sprintf("user:%s:%p", user.identity, user)
-	}
 	generation := ""
 	if b.cacheGeneration != nil {
 		generation = b.cacheGeneration()
+	}
+	if user != nil {
+		if user.credential != nil {
+			if !user.credential.valid() {
+				return [32]byte{}, "", denied(52, "cached credential authority expired or invalidated")
+			}
+			match := user.credential.match
+			identity = fmt.Sprintf("credential:%s:%x:%d", user.identity, match.token.key, match.token.id)
+			generation = match.pool
+		} else {
+			authorized := false
+			for _, session := range user.sessions {
+				if session != nil && session.Current() && !session.IsMachine() && user.identity != "" && session.Identity() == user.identity {
+					authorized = true
+				}
+			}
+			if !authorized {
+				return [32]byte{}, "", denied(52, "no current authenticated cache context")
+			}
+			identity = fmt.Sprintf("user:%s:%p", user.identity, user)
+		}
 	}
 	scope := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%d", generation, options.generation, identity, ldapcache.QueryRevision())))
 	return scope, generation, nil
@@ -172,7 +182,7 @@ func cachedResult(snapshot ldapcache.QuerySnapshot) (*readResult, error) {
 func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, pinned *readLease, options cacheOptions) (*readResult, error) {
 	if !options.enabled || b.cache == nil || !cacheEligible(q) || pinned != nil {
 		b.cacheBypasses.Add(1)
-		return b.read(ctx, q, user, pinned)
+		return b.authorizedRead(ctx, q, user, pinned, options.work)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -203,7 +213,7 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 		worker, cancel := context.WithTimeout(worker, min(5*time.Second, time.Duration(q.Time)*time.Second))
 		defer cancel()
 		started := b.cacheNow()
-		read, err := b.read(worker, q, user, nil)
+		read, err := b.authorizedRead(worker, q, user, nil, options.work)
 		snapshot := ldapcache.QuerySnapshot{Result: &ldap.SearchResult{}, Projection: q.Attributes, Reusable: !q.TypesOnly, ObservedAt: started}
 		ttl := b.cacheTTL
 		if err != nil {

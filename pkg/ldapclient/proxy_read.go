@@ -3,6 +3,7 @@ package ldapclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -10,6 +11,13 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
+
+func (c *ADClient) ProxyCredentialTrustGeneration() string {
+	if c == nil || c.trust == nil {
+		return ""
+	}
+	return fmt.Sprintf("%x", c.trust.Fingerprint())
+}
 
 func (c *ADClient) ProxyReadReady() bool {
 	return c != nil && c.proxySearch && c.conn != nil && !c.conn.IsClosing()
