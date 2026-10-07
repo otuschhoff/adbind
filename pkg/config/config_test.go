@@ -14,6 +14,35 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestMandatoryLDAPTLSDefaultsAndMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	for _, test := range []struct {
+		option string
+		valid  bool
+	}{
+		{"", true},
+		{"  use_tls: true\n  protection: tls\n  tls_revocation: none\n", true},
+		{"  tls_revocation: strict\n", true},
+		{"  use_tls: false\n", false},
+		{"  protection: plaintext\n", false},
+		{"  tls_revocation: best-effort\n", false},
+	} {
+		body := "domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n" + test.option
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := LoadConfig(path)
+		if err == nil {
+			err = cfg.Validate()
+		}
+		if (err == nil) != test.valid {
+			t.Fatalf("TLS migration setting %q: %v", test.option, err)
+		}
+		if test.valid && (!cfg.LDAP.UseTLS || cfg.LDAPTrust() == nil) {
+			t.Fatal("secure default did not produce immutable trust")
+		}
+	}
+}
 func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n"), 0600); err != nil {
@@ -41,7 +70,7 @@ func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
 }
 
 func TestImmutableSnapshotsAndRestartPolicy(t *testing.T) {
-	config := &Config{SocketPath: "/tmp/pipe", ProtocolVersion: 33, Domain: DomainConfig{DNSDomain: "example.test"}, LDAP: LDAPConfig{BindDN: "synthetic", BindPassword: "synthetic"}, Kerberos: &KerberosConfig{Principal: "old"}}
+	config := &Config{SocketPath: "/tmp/pipe", ProtocolVersion: 33, Domain: DomainConfig{DNSDomain: "example.test"}, LDAP: LDAPConfig{UseTLS: true, BindDN: "synthetic", BindPassword: "synthetic"}, Kerberos: &KerberosConfig{Principal: "old"}}
 	copy := config.Snapshot()
 	copy.Kerberos.Principal = "new"
 	if config.Kerberos.Principal != "old" {
@@ -89,7 +118,7 @@ func TestReloadInputsAreStrictBoundedAndNonblocking(t *testing.T) {
 		t.Fatal("non-regular config accepted")
 	}
 	for _, override := range []string{"127.0.0.1", "localhost:88", "udp://127.0.0.1:88", "tcp://[::1]:88"} {
-		cfg := &Config{Kerberos: &KerberosConfig{KDCOverride: override}}
+		cfg := &Config{LDAP: LDAPConfig{UseTLS: true}, Kerberos: &KerberosConfig{KDCOverride: override}}
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "bootstrap cycle") {
 			t.Fatalf("recursive override accepted: %s error=%v", override, err)
 		}
@@ -106,6 +135,7 @@ func TestServiceLimitsYAMLAndValidation(t *testing.T) {
 		t.Fatalf("limits not parsed: %+v", limits)
 	}
 	config.ServiceLimits = netutil.Limits{MaxWorkers: -1}
+	config.LDAP.UseTLS = true
 	if err := config.Validate(); err == nil || !strings.Contains(err.Error(), "service_limits") {
 		t.Fatal("negative limits accepted", err)
 	}
@@ -129,7 +159,7 @@ func TestLoadConfig(t *testing.T) {
 				"  bind_password: secret123\n" +
 				"  base_dn: DC=example,DC=com\n" +
 				"  home_dir_base_path: /fme/users\n" +
-				"  use_tls: false\n" +
+				"  use_tls: true\n" +
 				"domain:\n" +
 				"  name: EXAMPLE\n" +
 				"  dns_domain: example.com\n" +
@@ -413,6 +443,7 @@ func TestValidate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			tt.config.LDAP.UseTLS = true
 			err := tt.config.Validate()
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)

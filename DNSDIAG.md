@@ -191,7 +191,7 @@ domain:
 ldap:
   bind_dn: CN=svc_bind,CN=Users,DC=example,DC=com
   bind_password: changeme
-  use_tls: false
+  use_tls: true  # Secure shared configuration default; explicit false is rejected
 
 dns_cache:
   negative_ttl_mins: 60

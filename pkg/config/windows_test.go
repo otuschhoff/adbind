@@ -163,7 +163,7 @@ func TestWindowsPlanStrictYAML(t *testing.T) {
 	}
 	for _, body := range []string{
 		"runtime: {profile: unknown}\n", "runtime: {profile: \"\"}\n", "runtime: {profile: linux_winbind}\nlisteners: {}\n",
-		"ldap_proxy: {}\n", "logging: {}\n", "ldap: {protection: tls}\n",
+		"ldap_proxy: {}\n", "logging: {}\n", "ldap: {protection: gss_seal}\n",
 	} {
 		path := filepath.Join(t.TempDir(), "config.yaml")
 		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
@@ -376,7 +376,6 @@ logging:
 			c.Kerberos.Principal = "WEBHOST$@EXAMPLE.TEST"
 			c.principalSelection.Source = "hostname"
 		},
-		func(c *Config) { c.LDAP.Protection = "tls_gss_seal" },
 	} {
 		next := cfg.Snapshot()
 		mutate(next)

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/testcert"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -44,6 +45,9 @@ func TestWindowsFileSourceTracksResolvedIdentityPolicyAndTLSInputs(t *testing.T)
 		if err := os.WriteFile(files[index], []byte("synthetic-file-metadata-v1"), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(files[0], testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
+		t.Fatal(err)
 	}
 	writeWindowsTestKeytab(t, key, account, "synthetic-password-v1")
 	body := fmt.Sprintf(`runtime:
@@ -89,7 +93,11 @@ logging:
 	}
 	for _, file := range files {
 		changes = append(changes, func() {
-			if err := os.WriteFile(file, []byte("synthetic-file-metadata-v2"), 0600); err != nil {
+			body := []byte("synthetic-file-metadata-v2")
+			if file == files[0] {
+				body = testcert.NewAuthority(t, nil).PEM()
+			}
+			if err := os.WriteFile(file, body, 0600); err != nil {
 				t.Fatal(err)
 			}
 		})

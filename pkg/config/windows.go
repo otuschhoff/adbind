@@ -179,8 +179,14 @@ func (c *Config) validateProfile() error {
 	}
 	switch c.Profile() {
 	case LinuxWinbindProfile:
-		if c.Listeners != nil || c.LDAPProxy != nil || c.Logging != nil || c.LDAP.Protection != "" {
-			return fmt.Errorf("listeners, ldap_proxy, logging and ldap.protection require runtime.profile: windows_proxy")
+		if c.Listeners != nil || c.LDAPProxy != nil || c.Logging != nil {
+			return fmt.Errorf("listeners, ldap_proxy and logging require runtime.profile: windows_proxy")
+		}
+		if !c.LDAP.UseTLS {
+			return fmt.Errorf("ldap.use_tls: false is no longer supported; verified LDAP TLS is required")
+		}
+		if c.LDAP.Protection != "" && c.LDAP.Protection != "tls" {
+			return fmt.Errorf("linux_winbind currently supports only ldap.protection: tls")
 		}
 	case WindowsProxyProfile:
 	default:
@@ -584,13 +590,16 @@ func validatePlanYAML(body []byte, c *Config) error {
 				return err
 			}
 		}
-		if key.Value == "ldap" && c.Profile() == WindowsProxyProfile {
+		if key.Value == "ldap" {
+			if value.Kind == yaml.AliasNode && c.Profile() != WindowsProxyProfile {
+				value = value.Alias
+			}
 			if value.Kind != yaml.MappingNode {
 				return fmt.Errorf("ldap must be a YAML mapping")
 			}
 			for field := 0; field < len(value.Content); field += 2 {
 				name := value.Content[field].Value
-				if name == "use_tls" || name == "protection" {
+				if name == "use_tls" || name == "protection" || name == "tls_revocation" {
 					if err := visit(value.Content[field+1], "ldap."+name); err != nil {
 						return err
 					}

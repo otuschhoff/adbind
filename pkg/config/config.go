@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"gopkg.in/yaml.v3"
 )
@@ -24,6 +25,7 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
+	ldapTrust          *ldaptransport.Trust
 	Runtime            RuntimeConfig    `yaml:"runtime"`
 	Listeners          *ListenersConfig `yaml:"listeners,omitempty"`
 	LDAPProxy          *LDAPProxyConfig `yaml:"ldap_proxy,omitempty"`
@@ -52,6 +54,7 @@ type LDAPConfig struct {
 	UseTLS           bool   `yaml:"use_tls"`
 	Protection       string `yaml:"protection,omitempty"`
 	TLSCAFile        string `yaml:"tls_ca_file"`
+	TLSRevocation    string `yaml:"tls_revocation,omitempty"`
 	DisableReadHedge bool   `yaml:"disable_read_hedge"`
 	PageSize         int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
 }
@@ -122,7 +125,7 @@ func LoadConfigPlan(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %v", err)
 	}
 
-	var config Config
+	config := Config{LDAP: LDAPConfig{UseTLS: true}}
 	defer func() {
 		for index := range data {
 			data[index] = 0
@@ -271,6 +274,23 @@ func (c *Config) validate(checkFiles bool) error {
 	if err := c.validateProfile(); err != nil {
 		return err
 	}
+	if err := c.validateTLSRevocation(); err != nil {
+		return err
+	}
+	if checkFiles {
+		policy := ldaptransport.Policy{Protection: c.LDAP.Protection, CAFile: c.LDAP.TLSCAFile, Revocation: c.LDAP.TLSRevocation}
+		if c.ldapTrust != nil {
+			if !c.ldapTrust.Matches(policy) {
+				return fmt.Errorf("LDAP trust snapshot does not match configuration policy")
+			}
+		} else {
+			trust, err := ldaptransport.NewTrust(policy)
+			if err != nil {
+				return err
+			}
+			c.ldapTrust = trust
+		}
+	}
 	if c.Profile() == WindowsProxyProfile {
 		if _, err := c.EffectiveWindowsSettings(); err != nil {
 			return err
@@ -372,6 +392,7 @@ func (c *Config) ValidateReload(next *Config) error {
 	}
 	previousStatic, nextStatic := *c.Snapshot(), *next.Snapshot()
 	previousStatic.Kerberos, nextStatic.Kerberos = nil, nil
+	previousStatic.ldapTrust, nextStatic.ldapTrust = nil, nil
 	previousStatic.principalSelection, nextStatic.principalSelection = keytabutil.Selection{}, keytabutil.Selection{}
 	previousStatic.LDAPProxy, nextStatic.LDAPProxy = nil, nil
 	previousStatic.LDAP, nextStatic.LDAP = LDAPConfig{BaseDN: c.LDAP.BaseDN}, LDAPConfig{BaseDN: next.LDAP.BaseDN}

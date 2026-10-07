@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
@@ -21,6 +22,7 @@ func TestClassifyWrappedFailures(t *testing.T) {
 		{syscall.ECONNRESET, FailureTransport, true},
 		{context.DeadlineExceeded, FailureTimeout, true},
 		{context.Canceled, FailureCanceled, false},
+		{ldap.NewError(ldap.ErrorNetwork, &ldaptransport.ProtectionError{Host: "dc.example.test", Err: errors.New("certificate rejected")}), FailureProtection, false},
 		{ldap.NewError(ldap.LDAPResultBusy, nil), FailureUnavailable, true},
 		{ldap.NewError(ldap.LDAPResultNoSuchObject, nil), FailureNotFound, false},
 		{ldap.NewError(ldap.LDAPResultInvalidCredentials, nil), FailureCredentials, false},

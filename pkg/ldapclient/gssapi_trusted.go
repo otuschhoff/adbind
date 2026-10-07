@@ -56,7 +56,7 @@ func bindGSSAPIWithSPNCandidates(conn *ldap.Conn, krb5Service *krb5.Service, spn
 		break
 	}
 	if lastErr != nil {
-		return fmt.Errorf("GSSAPI bind failed: %v", lastErr)
+		return fmt.Errorf("GSSAPI bind failed: %w", lastErr)
 	}
 
 	return fmt.Errorf("GSSAPI bind failed: unknown error")

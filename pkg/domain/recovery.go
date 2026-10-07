@@ -13,6 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 func (d *Domain) recoverLDAPContext(ctx context.Context) {
@@ -234,7 +235,7 @@ func (d *Domain) reconcileLDAPSnapshot(snapshot dcrouter.TopologySnapshot) {
 type directoryDialer struct{ dc AdDC }
 
 func (dialer directoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	dial := net.Dialer{Timeout: 2 * time.Second}
+	dial := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
 	if len(dialer.dc.IPs) == 0 {
 		return dial.DialContext(ctx, network, address)
 	}

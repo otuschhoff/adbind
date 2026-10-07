@@ -4,19 +4,90 @@ package reconfigure
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/otuschhoff/adbind/internal/testcert"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+func TestPinnedTrustAndInvalidTrustReloadPreserveActiveGeneration(t *testing.T) {
+	root := t.TempDir()
+	path, ca := filepath.Join(root, "config.yaml"), filepath.Join(root, "ca.pem")
+	authority := testcert.NewAuthority(t, nil)
+	if err := os.WriteFile(ca, authority.PEM(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	yaml := fmt.Sprintf("domain:\n  dns_domain: example.test\nldap:\n  bind_dn: synthetic\n  bind_password: synthetic\n  tls_ca_file: %s\n", ca)
+	if err := os.WriteFile(path, []byte(yaml), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := FileSource(path, nil, nil)
+	pinned, err := source(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ca, []byte("invalid replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := pinned.Config.Validate(); err != nil {
+		t.Fatal("validated snapshot reread replaced CA bytes", err)
+	}
+	tlsConfig, err := pinned.Config.LDAPTrust().TLSConfig("dc.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := authority.Server(t, "dc.example.test", nil).Leaf
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: tlsConfig.ServerName, Roots: tlsConfig.RootCAs}); err != nil {
+		t.Fatal("pinned generation lost validated CA", err)
+	}
+	prepares := 0
+	manager := New(func(_ context.Context, cfg *config.Config) (Candidate, error) {
+		prepares++
+		if cfg.LDAPTrust() == nil {
+			t.Fatal("preparation did not inherit immutable trust")
+		}
+		return Candidate{Handler: &testHandler{value: 17}}, nil
+	})
+	t.Cleanup(func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := os.WriteFile(ca, authority.PEM(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reload(context.Background(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ca, []byte("invalid replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reload(context.Background(), source, false); err == nil || prepares != 1 || manager.Status().Generation != 1 {
+		t.Fatal("invalid trust entered preparation or replaced active generation", err)
+	}
+	response, err := manager.HandleRequest(&protocol.WinbinddRequest{})
+	if err != nil || response.Result != 17 {
+		t.Fatal("invalid trust disabled active handler", err)
+	}
+	if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reload(context.Background(), source, false); err != nil || prepares != 2 || manager.Status().Generation != 2 {
+		t.Fatal("valid trust rotation was not published", err)
+	}
+}
 func TestFileSourceTracksCredentialCertificateAndTopologyContent(t *testing.T) {
 	root := t.TempDir()
 	path, keytab, ca := filepath.Join(root, "config.yaml"), filepath.Join(root, "synthetic.keytab"), filepath.Join(root, "ca.pem")
 	if err := os.WriteFile(keytab, []byte("synthetic generation one"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(ca, []byte("synthetic CA generation one"), 0600); err != nil {
+	if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
 		t.Fatal(err)
 	}
 	yaml := fmt.Sprintf("domain:\n  dns_domain: example.test\nldap:\n  use_tls: true\n  tls_ca_file: %s\nkerberos:\n  keytab: %s\n  principal: machine@EXAMPLE.TEST\n", ca, keytab)
@@ -36,7 +107,7 @@ func TestFileSourceTracksCredentialCertificateAndTopologyContent(t *testing.T) {
 			}
 		},
 		func() {
-			if err := os.WriteFile(ca, []byte("synthetic CA generation two"), 0600); err != nil {
+			if err := os.WriteFile(ca, testcert.NewAuthority(t, nil).PEM(), 0600); err != nil {
 				t.Fatal(err)
 			}
 		},

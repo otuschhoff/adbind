@@ -17,6 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -40,6 +41,9 @@ type Config struct {
 
 	DebugLDAP              bool
 	TLSCAFile              string
+	TLSRevocation          string
+	Protection             string
+	LDAPTrust              *ldaptransport.Trust
 	ExternalInfrastructure bool
 	IsolatedKerberos       bool
 
@@ -641,6 +645,9 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		HomeDirBasePath:           cfg.HomeDirBasePath,
 		UseTLS:                    cfg.UseTLS,
 		TLSCAFile:                 cfg.TLSCAFile,
+		TLSRevocation:             cfg.TLSRevocation,
+		Protection:                cfg.Protection,
+		Trust:                     cfg.LDAPTrust,
 		Isolated:                  cfg.IsolatedKerberos,
 		Domain:                    "",
 		DNSDomain:                 d.dnsDomain,

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net"
@@ -8,9 +9,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
 	appconfig "github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -64,6 +65,9 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 	cfg, err := appconfig.LoadConfig(configPath)
 	if err != nil {
 		return fmt.Errorf("failed to load configuration: %v", err)
+	}
+	if err := cfg.Validate(); err != nil {
+		return fmt.Errorf("invalid LDAP diagnostic configuration: %w", err)
 	}
 
 	if cfg.Kerberos == nil || cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" {
@@ -139,9 +143,17 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 		}
 	}
 
-	conn, err := ldap.DialURL(ldapURL)
+	endpoint, err := ldaptransport.Endpoint(ldapURL)
 	if err != nil {
-		return fmt.Errorf("failed to connect to LDAP: %v", err)
+		return err
+	}
+	tlsConfig, err := cfg.LDAPTrust().TLSConfig(endpoint.Hostname())
+	if err != nil {
+		return err
+	}
+	conn, _, err := ldaptransport.Dial(context.Background(), ldapURL, tlsConfig, nil, nil)
+	if err != nil {
+		return fmt.Errorf("failed to connect to protected LDAP: %w", err)
 	}
 	defer conn.Close()
 

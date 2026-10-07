@@ -12,6 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"golang.org/x/sync/singleflight"
 )
@@ -242,7 +243,7 @@ func canDialKerberosTCP(host string, port uint16) bool {
 }
 
 func canDialTCPContext(ctx context.Context, host string, port uint16) bool {
-	dialer := net.Dialer{Timeout: 2 * time.Second}
+	dialer := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
 		return false

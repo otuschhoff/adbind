@@ -5,11 +5,8 @@ package ldapclient
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"fmt"
 	"net"
-	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -23,6 +20,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapquery"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -72,9 +70,11 @@ type ADClient struct {
 	domain          string
 	dnsDomain       string
 	serverHost      string // Track server hostname for Kerberos SPN
+	serverURL       string
 	pageSize        int
 	useTLS          bool
 	tlsConfig       *tls.Config
+	trust           *ldaptransport.Trust
 	ctx             context.Context
 	homeDirBasePath string
 
@@ -129,17 +129,20 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
-	Dialer       ContextDialer
-	Server       string
-	BindDN       string
-	BindPassword string
-	BaseDN       string
-	UseTLS       bool
-	TLSCAFile    string
-	Isolated     bool
-	Domain       string
-	DNSDomain    string
-	PageSize     int
+	Dialer        ContextDialer
+	Server        string
+	BindDN        string
+	BindPassword  string
+	BaseDN        string
+	UseTLS        bool
+	TLSCAFile     string
+	Protection    string
+	TLSRevocation string
+	Trust         *ldaptransport.Trust
+	Isolated      bool
+	Domain        string
+	DNSDomain     string
+	PageSize      int
 	// Kerberos/GSSAPI authentication (optional, takes precedence over BindDN/BindPassword)
 	KerberosKeytab     string
 	KerberosPrincipal  string
@@ -184,8 +187,9 @@ type TrustedDomainInfo struct {
 type SiteSubnet = sitedetect.SiteSubnet
 
 // NewADClient creates and connects a new Active Directory LDAP client.
-// It always uses LDAP over ldap:// transport and performs GSSAPI bind by default.
-// If UseTLS is enabled, StartTLS is attempted on the LDAP connection.
+// It requires verified StartTLS/LDAPS before any bind/search and performs GSSAPI
+// authentication by default. UseTLS is retained for source compatibility only;
+// zero-valued library configurations are protected, never plaintext.
 // Anonymous bind can be explicitly enabled for root-context-only scenarios.
 func NewADClient(config Config) (*ADClient, error) {
 	return NewADClientContext(context.Background(), config)
@@ -225,25 +229,47 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		}
 	}
 
-	// Always use ldap:// transport (StartTLS may still be attempted below).
-	if strings.HasPrefix(server, "ldaps://") {
-		server = "ldap://" + strings.TrimPrefix(server, "ldaps://")
-	}
 	server = ldaputil.NormalizeLDAPURL(server, false, true)
-
-	// Extract hostname for Kerberos SPN
-	serverHost := ldaputil.ExtractHostFromURL(server)
+	endpoint, err := ldaptransport.Endpoint(server)
+	if err != nil {
+		return nil, err
+	}
+	serverHost := strings.TrimSuffix(endpoint.Hostname(), ".")
+	policy := ldaptransport.Policy{Protection: config.Protection, CAFile: config.TLSCAFile, Revocation: config.TLSRevocation}
+	if err := ldaptransport.ValidatePolicy(policy); err != nil {
+		return nil, err
+	}
+	security := config.Trust
+	if security != nil && !security.Matches(policy) {
+		return nil, fmt.Errorf("LDAP trust snapshot does not match connection security policy")
+	}
+	if security == nil {
+		security, err = ldaptransport.NewTrust(policy)
+		if err != nil {
+			return nil, err
+		}
+	}
+	trust, err := security.TLSConfig(serverHost)
+	if err != nil {
+		return nil, err
+	}
+	if !config.AllowAnonymousRootBind {
+		if _, err := validatedLDAPSPN(config, serverHost); err != nil {
+			return nil, err
+		}
+	}
 
 	var conn *ldap.Conn
-	var trust *tls.Config
-	var err error
 	tcpStart := time.Now()
-
-	conn, raw, err := dialDirectoryContext(ctx, server, config.Dialer, config.DebugLDAP)
+	var wrap func(net.Conn) net.Conn
+	if config.DebugLDAP {
+		wrap = func(conn net.Conn) net.Conn { return newLoggingConn(conn, captureDir()) }
+	}
+	conn, raw, err := ldaptransport.Dial(ctx, server, trust, config.Dialer, wrap)
 	stats.ObserveDCTCPHandshake(serverHost, "ldap_dial", time.Since(tcpStart), err)
 
 	if err != nil {
-		return nil, fmt.Errorf("failed to connect to LDAP: %v", err)
+		return nil, fmt.Errorf("failed to connect to protected LDAP: %w", err)
 	}
 	stop := netutil.CloseOnCancel(ctx, raw)
 	defer stop()
@@ -252,23 +278,6 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		logging.Infof("[LDAP] Metadata-only capture enabled for %s; payloads omitted", server)
 	}
 
-	if config.UseTLS {
-		trust, err = loadLDAPTLSConfig(serverHost, config.TLSCAFile)
-		if err != nil {
-			conn.Close()
-			return nil, err
-		}
-		tlsDeadline := time.Now().Add(2 * time.Second)
-		if total, ok := ctx.Deadline(); ok && total.Before(tlsDeadline) {
-			tlsDeadline = total
-		}
-		raw.SetDeadline(tlsDeadline)
-		if err := conn.StartTLS(trust); err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("failed to establish STARTTLS on LDAP connection: %v", err)
-		}
-		logging.Infof("Upgraded LDAP connection with STARTTLS: %s", server)
-	}
 	if deadline, ok := ctx.Deadline(); ok {
 		raw.SetDeadline(deadline)
 	}
@@ -281,7 +290,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	if config.AllowAnonymousRootBind {
 		if err := conn.UnauthenticatedBind(""); err != nil {
 			conn.Close()
-			return nil, fmt.Errorf("failed anonymous LDAP bind: %v", err)
+			return nil, fmt.Errorf("failed anonymous LDAP bind: %w", err)
 		}
 		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
 	} else {
@@ -316,9 +325,11 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		domain:                    config.Domain,
 		dnsDomain:                 config.DNSDomain,
 		serverHost:                serverHost,
+		serverURL:                 server,
 		pageSize:                  pageSize,
-		useTLS:                    config.UseTLS,
+		useTLS:                    true,
 		tlsConfig:                 trust,
+		trust:                     security,
 		homeDirBasePath:           config.HomeDirBasePath,
 		kerberosKeytab:            config.KerberosKeytab,
 		kerberosPrincipal:         config.KerberosPrincipal,
@@ -336,7 +347,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		domainInfo:                domaininfo.NewDomainInfo(conn, config.BaseDN),
 		siteQuery:                 sitequery.NewSiteQuery(conn, config.BaseDN),
 		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),
-		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, config.UseTLS),
+		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, true),
 	}
 
 	// Initialize the DC router for this domain (ensures immediate setup for DC tracking)
@@ -352,39 +363,12 @@ type ContextDialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 }
 
-func dialDirectoryContext(ctx context.Context, server string, dialer ContextDialer, capture bool) (*ldap.Conn, net.Conn, error) {
-	endpoint, err := url.Parse(server)
-	if err != nil || endpoint.Scheme != "ldap" || endpoint.Hostname() == "" {
-		return nil, nil, fmt.Errorf("invalid LDAP endpoint")
-	}
-	port := endpoint.Port()
-	if port == "" {
-		port = "389"
-	}
-	if dialer == nil {
-		dialer = &net.Dialer{Timeout: 2 * time.Second}
-	}
-	dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	raw, err := dialer.DialContext(dialCtx, "tcp", net.JoinHostPort(endpoint.Hostname(), port))
-	if err != nil {
-		return nil, nil, err
-	}
-	bounded := net.Conn(&netutil.WriteDeadlineConn{Conn: raw, Timeout: 2 * time.Second})
-	if capture {
-		bounded = newLoggingConn(bounded, captureDir())
-	}
-	conn := ldap.NewConn(bounded, false)
-	conn.Start()
-	return conn, raw, nil
-}
-
 func bindGSSAPIContext(ctx context.Context, conn *ldap.Conn, config Config, host string) error {
 	service := krb5.NewContextService(ctx, toKrb5Config(config), config.KerberosKDCOverride)
 	defer service.Close()
-	spn := config.KerberosServiceSPN
-	if spn == "" {
-		spn = fmt.Sprintf("ldap/%s@%s", host, strings.ToUpper(config.DNSDomain))
+	spn, err := validatedLDAPSPN(config, host)
+	if err != nil {
+		return err
 	}
 	probe, err := service.GetGSSAPIClient(spn)
 	if err != nil {
@@ -698,9 +682,17 @@ func (c *ADClient) openAuthBindConnContext(ctx context.Context) (*authBindConn, 
 	host := strings.TrimSpace(c.serverHost)
 	trust := c.tlsConfig
 	if trust == nil {
-		trust = ldapTLSConfig(host)
+		var err error
+		trust, err = loadLDAPTLSConfig(host, "")
+		if err != nil {
+			return nil, err
+		}
 	}
-	return dialAuthBindConnContext(ctx, "ldap://"+net.JoinHostPort(host, "389"), trust)
+	server := c.serverURL
+	if server == "" {
+		server = "ldap://" + net.JoinHostPort(host, "389")
+	}
+	return dialAuthBindConnContext(ctx, server, trust)
 }
 
 func ldapTLSConfig(host string) *tls.Config {
@@ -708,23 +700,11 @@ func ldapTLSConfig(host string) *tls.Config {
 }
 
 func loadLDAPTLSConfig(host, path string) (*tls.Config, error) {
-	trust := ldapTLSConfig(host)
-	if path == "" {
-		path = "/etc/ssl/certs/ca-certificates.crt"
-		if _, err := os.Stat(path); os.IsNotExist(err) {
-			return trust, nil
-		}
-	}
-	body, err := netutil.ReadRegularFile(path, 1<<20)
+	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: path})
 	if err != nil {
-		return nil, fmt.Errorf("cannot read LDAP CA bundle: %w", err)
+		return nil, err
 	}
-	pool := x509.NewCertPool()
-	if !pool.AppendCertsFromPEM(body) {
-		return nil, fmt.Errorf("LDAP CA bundle contains no certificates")
-	}
-	trust.RootCAs = pool
-	return trust, nil
+	return trust.TLSConfig(host)
 }
 
 func dialAuthBindConn(server string, config *tls.Config) (*authBindConn, error) {
@@ -735,42 +715,15 @@ func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Con
 	if config == nil || config.InsecureSkipVerify || config.ServerName == "" {
 		return nil, fmt.Errorf("password authentication requires TLS certificate and hostname verification")
 	}
-	endpoint, err := url.Parse(server)
-	if err != nil || endpoint.Scheme != "ldap" || endpoint.Hostname() == "" || endpoint.User != nil {
-		return nil, fmt.Errorf("invalid LDAP authentication endpoint")
-	}
-	port := endpoint.Port()
-	if port == "" {
-		port = "389"
-	}
-	dialer := net.Dialer{Timeout: 2 * time.Second}
-	raw, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(endpoint.Hostname(), port))
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to LDAP for auth bind: %w", err)
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	if total, ok := ctx.Deadline(); ok && total.Before(deadline) {
-		deadline = total
-	}
-	if err := raw.SetDeadline(deadline); err != nil {
-		raw.Close()
-		return nil, fmt.Errorf("failed to bound authentication connection: %w", err)
-	}
-	conn := ldap.NewConn(raw, false)
-	conn.Start()
-	conn.SetTimeout(2 * time.Second)
-	stop := netutil.CloseOnCancel(ctx, raw)
-	defer stop()
 	config = config.Clone()
 	if config.MinVersion < tls.VersionTLS12 {
 		config.MinVersion = tls.VersionTLS12
 	}
-	if err := conn.StartTLS(config); err != nil {
-		raw.Close()
-		conn.Close()
-		return nil, fmt.Errorf("failed to establish STARTTLS for auth bind: %w", err)
+	conn, raw, err := ldaptransport.Dial(ctx, server, config, nil, nil)
+	if err != nil {
+		return nil, err
 	}
-	deadline = time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(2 * time.Second)
 	if total, ok := ctx.Deadline(); ok && total.Before(deadline) {
 		deadline = total
 	}
@@ -901,7 +854,11 @@ func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*ldap.Conn, strin
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	client, err := NewADClientContext(ctx, Config{Server: "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN, DNSDomain: c.dnsDomain, Domain: c.domain, UseTLS: c.useTLS, KerberosKeytab: c.kerberosKeytab, KerberosPrincipal: c.kerberosPrincipal, KerberosServiceSPN: "ldap/" + dc.FQDN + "@" + strings.ToUpper(domain), DebugLDAP: c.debugLDAP})
+	policy := ldaptransport.Policy{}
+	if c.trust != nil {
+		policy = c.trust.Policy()
+	}
+	client, err := NewADClientContext(ctx, Config{Server: "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN, DNSDomain: domain, Domain: c.domain, UseTLS: true, Trust: c.trust, Protection: policy.Protection, TLSCAFile: policy.CAFile, TLSRevocation: policy.Revocation, KerberosKeytab: c.kerberosKeytab, KerberosPrincipal: c.kerberosPrincipal, KerberosServiceSPN: "ldap/" + dc.FQDN + "@" + strings.ToUpper(domain), DebugLDAP: c.debugLDAP})
 	if err != nil {
 		return nil, "", err
 	}
