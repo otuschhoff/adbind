@@ -1,0 +1,309 @@
+package domain
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+)
+
+type ProxyBindCandidate struct {
+	Host       string
+	ID         string
+	domain     *Domain
+	client     ldapClientCandidate
+	generation uint64
+}
+
+type ProxyUserSession struct {
+	*ldapclient.ProxyUserSession
+	candidate ProxyBindCandidate
+}
+
+func (s *ProxyUserSession) Current() bool {
+	return s.candidate.current() && s.ProxyUserSession.Current()
+}
+
+func (s *ProxyUserSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if !s.Current() {
+		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("user authorization generation is no longer current"))
+	}
+	attempt, admitted := s.candidate.domain.router.BeginAttempt(s.DC(), dcrouter.DCRoleLDAP)
+	if !admitted {
+		return nil, ldap.NewError(ldap.LDAPResultBusy, errors.New("owning DC is in backoff"))
+	}
+	worker, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	result, err := s.ProxyUserSession.Search(worker, request)
+	feedback := proxyReadFeedback(ctx, s.candidate.current(), err)
+	s.candidate.domain.router.FinishAttempt(attempt, feedback)
+	return result, err
+}
+
+func (c ProxyBindCandidate) current() bool {
+	if c.domain == nil || c.client.client == nil {
+		return false
+	}
+	select {
+	case <-c.domain.stopCh:
+		return false
+	default:
+	}
+	c.domain.mu.RLock()
+	defer c.domain.mu.RUnlock()
+	return c.domain.ldapTopologyGeneration == c.generation && c.domain.dcClients[c.Host] == c.client.client
+}
+
+func (c ProxyBindCandidate) Bind(ctx context.Context, identity, dn string, password []byte) (*ProxyUserSession, error) {
+	if !c.current() {
+		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("frozen DC generation changed"))
+	}
+	attempt, admitted := c.domain.router.BeginAttempt(c.Host, dcrouter.DCRoleLDAP)
+	if !admitted {
+		return nil, ldap.NewError(ldap.LDAPResultBusy, errors.New("selected DC is in backoff"))
+	}
+	session, err := c.client.client.BindProxyUser(ctx, identity, dn, password)
+	feedback := err
+	if errors.Is(ctx.Err(), context.Canceled) || !c.current() {
+		feedback = context.Canceled
+	}
+	c.domain.router.FinishAttempt(attempt, feedback)
+	if err != nil {
+		return nil, err
+	}
+	if !c.current() {
+		session.Close()
+		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("DC generation changed during Bind"))
+	}
+	if err := c.domain.confirmProxyUserIdentity(ctx, session.Search, identity, dn); err != nil {
+		session.Close()
+		return nil, err
+	}
+	return &ProxyUserSession{session, c}, nil
+}
+
+// ResolveProxyBindIdentity uses a bounded protected machine read only to resolve
+// the submitted name to one authoritative DN/SID, never to authorize user reads.
+func (d *Domain) ResolveProxyBindIdentity(ctx context.Context, name string) (string, string, error) {
+	base, scope, filter, err := proxyIdentityQuery(name, d.dnsDomain, d.baseDN)
+	if err != nil {
+		return "", "", err
+	}
+	if !d.ProxyReadsEnabled() {
+		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("protected identity lookup requires LDAPProxyReads"))
+	}
+	request := ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 2, 2, false, filter, []string{"objectSid"}, nil)
+	result, _, err := withLDAPFailoverTimedContext(ctx, d, "proxy Bind identity", "redacted",
+		func(ctx context.Context, client *ldapclient.ADClient) (*ldap.SearchResult, error) {
+			return client.ProxyReadContext(ctx, request)
+		})
+	if err != nil {
+		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("protected identity lookup failed"))
+	}
+	return d.proxyBindIdentityResult(result)
+}
+
+func (d *Domain) proxyBindIdentityResult(result *ldap.SearchResult) (string, string, error) {
+	if result == nil {
+		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("incomplete authoritative identity"))
+	}
+	if len(result.Entries) == 0 {
+		return "", "", ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("identity not confirmed"))
+	}
+	if len(result.Entries) != 1 {
+		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("ambiguous authoritative identity"))
+	}
+	entry := result.Entries[0]
+	if entry == nil {
+		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("incomplete authoritative identity"))
+	}
+	dn, err := ldap.ParseDN(entry.DN)
+	root, rootErr := ldap.ParseDN(d.baseDN)
+	sid := singleProxyAttribute(entry, "objectSid")
+	if err != nil || rootErr != nil || !(root.EqualFold(dn) || root.AncestorOfFold(dn)) || len(sid) < 8 ||
+		sid[0] != 1 || sid[1] > 15 || len(sid) != 8+4*int(sid[1]) {
+		return "", "", ldap.NewError(ldap.LDAPResultUnavailable, errors.New("invalid authoritative identity"))
+	}
+	return d.dnsDomain + ":sid:" + hex.EncodeToString(sid), entry.DN, nil
+}
+
+func singleProxyAttribute(entry *ldap.Entry, name string) []byte {
+	var value []byte
+	count := 0
+	for _, attribute := range entry.Attributes {
+		if attribute == nil || !strings.EqualFold(attribute.Name, name) {
+			continue
+		}
+		count++
+		if len(attribute.ByteValues) != 1 {
+			return nil
+		}
+		value = attribute.ByteValues[0]
+	}
+	if count != 1 {
+		return nil
+	}
+	return value
+}
+
+func (d *Domain) confirmProxyUserIdentity(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error), identity, dn string) error {
+	result, err := search(ctx, ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, 2, false, "(objectClass=user)", []string{"objectSid"}, nil))
+	confirmed, returnedDN, identityErr := d.proxyBindIdentityResult(result)
+	requested, dnErr := ldap.ParseDN(dn)
+	returned, returnedErr := ldap.ParseDN(returnedDN)
+	if err != nil || identityErr != nil || identity != confirmed || dnErr != nil || returnedErr != nil || !requested.EqualFold(returned) {
+		return ldap.NewError(ldap.LDAPResultUnavailable, errors.New("bound identity could not be confirmed"))
+	}
+	return nil
+}
+
+func probeProxyWritable(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)) (string, error) {
+	unavailable := func() error {
+		return ldap.NewError(ldap.LDAPResultUnavailable, errors.New("writable DC capability not confirmed"))
+	}
+	result, err := search(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, 2, false, "(objectClass=*)", []string{"dsServiceName", "configurationNamingContext"}, nil))
+	if err != nil {
+		return "", err
+	}
+	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil {
+		return "", unavailable()
+	}
+	service := string(singleProxyAttribute(result.Entries[0], "dsServiceName"))
+	config := string(singleProxyAttribute(result.Entries[0], "configurationNamingContext"))
+	serviceDN, err := ldap.ParseDN(service)
+	configDN, configErr := ldap.ParseDN(config)
+	if err != nil || configErr != nil || len(configDN.RDNs) == 0 || !configDN.AncestorOfFold(serviceDN) {
+		return "", unavailable()
+	}
+	result, err = search(ctx, ldap.NewSearchRequest(service, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, 2, false, "(objectClass=nTDSDSA)", []string{"msDS-isRODC", "objectGUID"}, nil))
+	if err != nil {
+		return "", err
+	}
+	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || !strings.EqualFold(string(singleProxyAttribute(result.Entries[0], "msDS-isRODC")), "FALSE") {
+		return "", unavailable()
+	}
+	guid := singleProxyAttribute(result.Entries[0], "objectGUID")
+	if len(guid) != 16 {
+		return "", unavailable()
+	}
+	return hex.EncodeToString(guid), nil
+}
+
+func proxyIdentityQuery(name, domain, base string) (string, int, string, error) {
+	reject := func() (string, int, string, error) {
+		return "", 0, "", ldap.NewError(ldap.LDAPResultInvalidCredentials, errors.New("identity not confirmed"))
+	}
+	if name == "" || len(name) > 1024 || strings.TrimSpace(name) != name || strings.ContainsRune(name, 0) {
+		return reject()
+	}
+	if strings.Contains(name, "=") {
+		dn, err := ldap.ParseDN(name)
+		root, rootErr := ldap.ParseDN(base)
+		if err != nil || rootErr != nil || !(root.EqualFold(dn) || root.AncestorOfFold(dn)) {
+			return reject()
+		}
+		return name, ldap.ScopeBaseObject, "(objectClass=user)", nil
+	}
+	attribute := "sAMAccountName"
+	if strings.Contains(name, "\\") {
+		parts := strings.Split(name, "\\")
+		// Only a DNS-qualified domain is accepted here; unverified NetBIOS
+		// abbreviations cannot route passwords into another domain.
+		if len(parts) != 2 || !strings.EqualFold(parts[0], domain) || parts[1] == "" {
+			return reject()
+		}
+		name = parts[1]
+	}
+	if strings.Contains(name, "@") {
+		parts := strings.Split(name, "@")
+		if len(parts) != 2 || parts[0] == "" || !strings.EqualFold(parts[1], domain) {
+			return reject()
+		}
+		attribute = "userPrincipalName"
+	}
+	return base, ldap.ScopeWholeSubtree, "(&(objectClass=user)(" + attribute + "=" + ldap.EscapeFilter(name) + "))", nil
+}
+
+// ProxyBindCandidates freezes shared site/health ordering and verifies writable
+// capability on protected machine sessions before passwords are submitted.
+func (d *Domain) ProxyBindCandidates(ctx context.Context, limit int) ([]ProxyBindCandidate, int, error) {
+	if !d.ProxyReadsEnabled() || limit < 1 || limit > 8 {
+		return nil, 0, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("bounded protected domain required"))
+	}
+	d.mu.RLock()
+	generation := d.ldapTopologyGeneration
+	d.mu.RUnlock()
+	ordered := d.orderedLDAPClients()
+	roles := make(map[string]dcrouter.DCRole)
+	for _, dc := range d.router.GetAllDCs() {
+		roles[strings.TrimSuffix(strings.ToLower(dc.FQDN), ".")] = dc.Roles
+	}
+	var candidates []ProxyBindCandidate
+	excluded := 0
+	for _, client := range ordered {
+		role, known := roles[client.fqdn]
+		if len(candidates) == 64 || !known || role&dcrouter.DCRoleReadOnly != 0 ||
+			!client.client.ProxyReadReady() {
+			excluded++
+			continue
+		}
+		candidates = append(candidates, ProxyBindCandidate{Host: client.fqdn, domain: d, client: client, generation: generation})
+	}
+	var selected []ProxyBindCandidate
+	seen := make(map[string]bool)
+	offset := 0
+	for offset < len(candidates) && len(selected) < limit && ctx.Err() == nil {
+		end := min(offset+limit-len(selected), len(candidates))
+		results := make([]string, end-offset)
+		var wg sync.WaitGroup
+		for i := offset; i < end; i++ {
+			candidate, index := candidates[i], i-offset
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				release, ok := d.borrowLDAPClient(candidate.client)
+				if !ok {
+					return
+				}
+				defer release()
+				session := &ProxyReadSession{d, candidate.client, func() {}}
+				id, err := probeProxyWritable(ctx, session.Search)
+				if err == nil && candidate.current() {
+					results[index] = id
+				}
+			}()
+		}
+		wg.Wait()
+		for index, id := range results {
+			if id != "" && !seen[id] {
+				candidate := candidates[offset+index]
+				candidate.ID = id
+				selected = append(selected, candidate)
+				seen[id] = true
+			} else {
+				excluded++
+			}
+		}
+		offset = end
+	}
+	excluded += len(candidates) - offset
+	if err := ctx.Err(); err != nil {
+		return nil, excluded, err
+	}
+	d.mu.RLock()
+	current := generation == d.ldapTopologyGeneration
+	d.mu.RUnlock()
+	if !current {
+		return nil, excluded, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("discovery generation changed during electorate selection"))
+	}
+	return selected, excluded, nil
+}

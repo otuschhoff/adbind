@@ -1,0 +1,95 @@
+package ldapproxy
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"net/netip"
+	"time"
+)
+
+const userSessionCredit = MaxFrame + 65536
+
+func (c *connection) passwordBind(id int32, name string, password []byte) bool {
+	b := c.server.backend
+	if b == nil || b.resolveIdentity == nil || b.bindCandidates == nil {
+		return c.write(result(id, 0x61, 52, "protected user authentication backend is unavailable", ""))
+	}
+	host, _, err := net.SplitHostPort(c.raw.RemoteAddr().String())
+	address, parseErr := netip.ParseAddr(host)
+	if err != nil || parseErr != nil {
+		return c.write(result(id, 0x61, 52, "caller identity unavailable", ""))
+	}
+	release, admitted := c.server.auth.admit(address.Unmap().String())
+	if !admitted {
+		return c.write(result(id, 0x61, 51, "authentication admission limit exceeded", ""))
+	}
+	limit := c.server.auth.policy.MaxDCs
+	if c.server.auth.policy.Mode == "single_dc" {
+		limit = 1
+	}
+	credit := int64(limit*(MaxFrame+65536) + 65536)
+	if !c.work.Acquire(userSessionCredit) {
+		release()
+		return c.write(result(id, 0x61, 51, "authentication session admission limit exceeded", ""))
+	}
+	if !c.work.Acquire(credit) {
+		c.work.Release(userSessionCredit)
+		release()
+		return c.write(result(id, 0x61, 51, "authentication worker or byte limit exceeded", ""))
+	}
+	ctx, cancel := context.WithTimeout(c.work.Context, c.server.auth.policy.Deadline)
+	op := &operation{cancel: cancel, bind: true}
+	c.mu.Lock()
+	c.ops[id] = op
+	c.mu.Unlock()
+	secret := bytes.Clone(password)
+	go func() {
+		defer cancel()
+		decision := b.authenticate(ctx, c.server.auth, name, secret, release)
+		retained := decision.user != nil
+		if retained {
+			decision.user.release = func() { c.work.Release(userSessionCredit) }
+		}
+		defer func() {
+			<-decision.cleanup
+			c.work.Release(credit)
+			if !retained {
+				c.work.Release(userSessionCredit)
+			}
+		}()
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.ops[id] != op || ctx.Err() == context.Canceled {
+			if decision.user != nil {
+				decision.user.close()
+			}
+			return
+		}
+		delete(c.ops, id)
+		diagnostic := ""
+		switch decision.code {
+		case 49:
+			diagnostic = "credentials not confirmed"
+		case 51:
+			diagnostic = "authentication admission limit exceeded"
+		case 52:
+			diagnostic = "protected authentication unavailable"
+		}
+		if !c.writeLocked(result(id, 0x61, decision.code, diagnostic, "")) {
+			if decision.user != nil {
+				decision.user.close()
+			}
+			return
+		}
+		c.user = decision.user
+		// A Bind can take longer than the ordinary five-second request budget;
+		// subsequent idle reads return to the listener's ordinary deadline.
+		if err := c.conn.SetReadDeadline(time.Now().Add(c.work.Limits.IOTimeout)); err != nil {
+			c.raw.Close()
+		}
+	}()
+	return true
+}

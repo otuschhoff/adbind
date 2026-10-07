@@ -35,6 +35,7 @@ type Server struct {
 	warnOnce     sync.Once
 	backend      *Backend
 	cacheOptions cacheOptions
+	auth         *authenticator
 	// W06 has no directory backend. A private hook exercises asynchronous
 	// cancellation/state invariants without advertising live forwarding.
 	search func(context.Context, Query) error
@@ -57,6 +58,10 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 	}
 	s := &Server{bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults(), backend: backend}
 	s.cacheOptions = cacheOptions{enabled: policy.CacheEnabled, negativeTTL: policy.NegativeTTL, generation: policyGeneration.Add(1)}
+	s.auth, err = newAuthenticator(policy.Auth)
+	if err != nil {
+		return nil, err
+	}
 	for _, value := range policy.SearchBases {
 		dn, err := ldap.ParseDN(value)
 		if err != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
@@ -80,6 +85,12 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 	if err != nil {
 		return nil, err
 	}
+	if backend != nil {
+		s.auth, err = backend.configureAuth(policy.Auth)
+		if err != nil {
+			return nil, err
+		}
+	}
 	s.tls = material.TLSConfig()
 	s.expires = material.Expires
 	logging.Infof("[LDAP-SVC] TLS certificate SHA256=%s expires=%s generated=%t", material.Fingerprint, material.Expires.UTC().Format(time.RFC3339), material.Generated)
@@ -95,7 +106,10 @@ func (s *Server) warnRenewal() {
 	})
 }
 
-type operation struct{ cancel context.CancelFunc }
+type operation struct {
+	cancel context.CancelFunc
+	bind   bool
+}
 type connection struct {
 	server    *Server
 	raw, conn net.Conn
@@ -119,15 +133,7 @@ func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authori
 		ops: make(map[int32]*operation), pages: make(map[[32]byte]*pagePin), user: user}
 	c.trusted = c.local && s.trusted
 	defer func() {
-		c.cancelOperations()
-		if c.user != nil {
-			if c.server.backend != nil {
-				c.server.backend.InvalidateCache()
-			}
-			for _, session := range c.user.sessions {
-				session.Close()
-			}
-		}
+		c.clearAuthorization()
 	}()
 	if !work.Acquire(bufferCredit) {
 		logging.Debugf("[LDAP-SVC] connection buffer admission rejected")
@@ -135,7 +141,16 @@ func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authori
 	}
 	defer work.Release(bufferCredit)
 	for {
-		if err := c.conn.SetReadDeadline(time.Now().Add(work.Limits.IOTimeout)); err != nil {
+		idle := work.Limits.IOTimeout
+		c.mu.Lock()
+		for _, op := range c.ops {
+			if op.bind {
+				idle += s.auth.policy.Deadline
+				break
+			}
+		}
+		c.mu.Unlock()
+		if err := c.conn.SetReadDeadline(time.Now().Add(idle)); err != nil {
 			return
 		}
 		frame, err := readFrame(c.conn)
@@ -212,14 +227,15 @@ func (c *connection) cancelOperations() {
 func (c *connection) clearAuthorization() {
 	c.cancelOperations()
 	c.trusted = false
-	if c.user != nil {
+	c.mu.Lock()
+	user := c.user
+	c.user = nil
+	c.mu.Unlock()
+	if user != nil {
 		if c.server.backend != nil {
 			c.server.backend.InvalidateCache()
 		}
-		for _, session := range c.user.sessions {
-			session.Close()
-		}
-		c.user = nil
+		user.close()
 	}
 }
 
@@ -240,6 +256,20 @@ func (c *connection) dispatch(req request) bool {
 		}
 		c.mu.Unlock()
 		return true
+	}
+	if req.op.tag != 0x60 {
+		c.mu.Lock()
+		pending := false
+		for _, op := range c.ops {
+			pending = pending || op.bind
+		}
+		c.mu.Unlock()
+		if pending {
+			if req.op.tag == 0x63 {
+				return c.write(result(req.id, 0x65, 51, "Bind is still pending", ""))
+			}
+			return c.write(result(req.id, 0x78, 1, "Bind is still pending", ""))
+		}
 	}
 	responseTag := byte(0)
 	switch req.op.tag {
@@ -306,7 +336,7 @@ func (c *connection) bind(req request) bool {
 	if username == "" || len(auth.data) == 0 {
 		return c.write(result(req.id, 0x61, 49, "unauthenticated password Bind is not permitted", ""))
 	}
-	return c.write(result(req.id, 0x61, 52, "password authentication is not implemented (W09)", ""))
+	return c.passwordBind(req.id, username, auth.data)
 }
 
 func (c *connection) extended(req request) bool {
@@ -357,7 +387,10 @@ func (c *connection) searchRequest(req request) bool {
 		}
 		return c.rootDSE(req.id, q)
 	}
-	if !c.trusted && c.user == nil {
+	c.mu.Lock()
+	user := c.user
+	c.mu.Unlock()
+	if !c.trusted && user == nil {
 		return c.write(result(req.id, 0x65, 50, "no authorized directory-query context", ""))
 	}
 	if err := c.server.restrict(&q); err != nil {
@@ -385,7 +418,6 @@ func (c *connection) searchRequest(req request) bool {
 	timeout := min(c.work.Limits.RequestTimeout, time.Duration(q.Time)*time.Second)
 	ctx, cancel := context.WithTimeout(c.work.Context, timeout)
 	op := &operation{cancel: cancel}
-	user := c.user
 	c.mu.Lock()
 	c.ops[req.id] = op
 	c.mu.Unlock()

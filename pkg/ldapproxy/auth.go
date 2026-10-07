@@ -1,0 +1,412 @@
+package ldapproxy
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+const authStateLimit = 8192
+
+type bindCandidate struct {
+	dc   string
+	id   string
+	bind func(context.Context, string, string, []byte) (readSession, error)
+}
+
+type authRate struct {
+	next, expires time.Time
+	active        bool
+}
+
+type authenticator struct {
+	policy config.EffectiveAuth
+	now    func() time.Time
+	mu     sync.Mutex
+	active int
+	rates  map[[32]byte]authRate
+	stats  authCounters
+}
+
+type authCounters struct {
+	started, rejected, selected, excluded, attempts, successes, negatives, unavailable, cleanupFailures atomic.Uint64
+	reasons                                                                                             [9]atomic.Uint64
+}
+
+type AuthStats struct {
+	Started, Rejected, Selected, Excluded, Attempts, Successes, Negatives, Unavailable, CleanupFailures uint64
+	Active, RateEntries                                                                                 int
+	CredentialReasons                                                                                   map[string]uint64
+}
+
+func (a *authenticator) snapshot() AuthStats {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	stats := AuthStats{Started: a.stats.started.Load(), Rejected: a.stats.rejected.Load(), Selected: a.stats.selected.Load(), Excluded: a.stats.excluded.Load(),
+		Attempts: a.stats.attempts.Load(), Successes: a.stats.successes.Load(), Negatives: a.stats.negatives.Load(), Unavailable: a.stats.unavailable.Load(),
+		CleanupFailures: a.stats.cleanupFailures.Load(), Active: a.active, RateEntries: len(a.rates), CredentialReasons: make(map[string]uint64)}
+	for index, reason := range credentialReasons {
+		stats.CredentialReasons[reason] = a.stats.reasons[index].Load()
+	}
+	return stats
+}
+
+func (b *Backend) AuthSnapshot() AuthStats {
+	b.authMu.Lock()
+	defer b.authMu.Unlock()
+	if b.auth == nil {
+		return AuthStats{}
+	}
+	return b.auth.snapshot()
+}
+
+func (b *Backend) configureAuth(policy config.EffectiveAuth) (*authenticator, error) {
+	auth, err := newAuthenticator(policy)
+	if err != nil {
+		return nil, err
+	}
+	b.authMu.Lock()
+	defer b.authMu.Unlock()
+	if b.auth != nil {
+		if b.auth.policy != auth.policy {
+			return nil, errors.New("an LDAP backend cannot share incompatible authentication policies")
+		}
+		return b.auth, nil
+	}
+	b.auth = auth
+	return auth, nil
+}
+
+func newAuthenticator(policy config.EffectiveAuth) (*authenticator, error) {
+	if policy.Mode == "" {
+		policy.Mode = "single_dc"
+	}
+	if policy.Deadline == 0 {
+		policy.Deadline = 10 * time.Second
+	}
+	if policy.MaxDCs == 0 {
+		policy.MaxDCs = 3
+	}
+	if policy.MaxConcurrent == 0 {
+		policy.MaxConcurrent = 64
+	}
+	if policy.CallerRatePerSecond == 0 {
+		policy.CallerRatePerSecond = 10
+	}
+	if policy.AccountRatePerSecond == 0 {
+		policy.AccountRatePerSecond = 1
+	}
+	if (policy.Mode != "single_dc" && policy.Mode != "race") || policy.Deadline < time.Second || policy.Deadline > 30*time.Second ||
+		policy.MaxDCs < 1 || policy.MaxDCs > 8 || policy.MaxConcurrent < 1 || policy.MaxConcurrent > 4096 ||
+		policy.CallerRatePerSecond < 1 || policy.CallerRatePerSecond > 1000 || policy.AccountRatePerSecond < 1 || policy.AccountRatePerSecond > 1000 {
+		return nil, errors.New("invalid LDAP authentication policy")
+	}
+	if policy.PasswordCache.Enabled {
+		return nil, errors.New("LDAP credential caching requires W10; refusing an unsupported authentication policy")
+	}
+	return &authenticator{policy: policy, now: time.Now, rates: make(map[[32]byte]authRate)}, nil
+}
+
+func (a *authenticator) rateLocked(namespace, value string, rate int, account bool) ([32]byte, bool) {
+	now := a.now()
+	for key, state := range a.rates {
+		if !state.active && !now.Before(state.expires) {
+			delete(a.rates, key)
+		}
+	}
+	key := sha256.Sum256([]byte(namespace + "\x00" + value))
+	state, exists := a.rates[key]
+	if now.Before(state.next) || account && state.active || !exists && len(a.rates) >= authStateLimit {
+		return key, false
+	}
+	a.rates[key] = authRate{next: now.Add(time.Second / time.Duration(rate)), expires: now.Add(5 * time.Minute), active: account}
+	return key, true
+}
+
+func (a *authenticator) admit(caller string) (func(), bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.active >= a.policy.MaxConcurrent {
+		a.stats.rejected.Add(1)
+		return nil, false
+	}
+	if _, ok := a.rateLocked("caller", caller, a.policy.CallerRatePerSecond, false); !ok {
+		a.stats.rejected.Add(1)
+		return nil, false
+	}
+	a.active++
+	a.stats.started.Add(1)
+	var once sync.Once
+	return func() {
+		once.Do(func() { a.mu.Lock(); a.active--; a.mu.Unlock() })
+	}, true
+}
+
+func (a *authenticator) account(identity string) (func(), bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key, ok := a.rateLocked("account", identity, a.policy.AccountRatePerSecond, true)
+	if !ok {
+		a.stats.rejected.Add(1)
+		return nil, false
+	}
+	return func() {
+		a.mu.Lock()
+		state := a.rates[key]
+		state.active = false
+		a.rates[key] = state
+		a.mu.Unlock()
+	}, true
+}
+
+type authVotes struct {
+	selected, completed, negatives int
+}
+
+func (v authVotes) decision(expired bool) (uint16, bool) {
+	if v.selected == 0 {
+		return 52, true
+	}
+	if v.negatives == v.selected {
+		return 49, true
+	}
+	if expired || v.completed == v.selected {
+		if v.negatives > v.selected/2 {
+			return 49, true
+		}
+		return 52, true
+	}
+	return 0, false
+}
+
+type bindReply struct {
+	session readSession
+	err     error
+	at      time.Time
+}
+
+type bindDecision struct {
+	user    *authorization
+	code    uint16
+	cleanup <-chan struct{}
+}
+
+func (b *Backend) authenticate(ctx context.Context, a *authenticator, name string, password []byte, release func()) bindDecision {
+	failure := func(code uint16) bindDecision {
+		clear(password)
+		release()
+		done := make(chan struct{})
+		close(done)
+		return bindDecision{code: code, cleanup: done}
+	}
+	identity, dn, err := b.resolveIdentity(ctx, name)
+	if err != nil {
+		if credentialRejection(err) {
+			a.stats.negatives.Add(1)
+			return failure(49)
+		}
+		a.stats.unavailable.Add(1)
+		return failure(52)
+	}
+	if identity == "" || dn == "" || ctx.Err() != nil {
+		a.stats.unavailable.Add(1)
+		return failure(52)
+	}
+	accountRelease, ok := a.account(identity)
+	if !ok {
+		return failure(51)
+	}
+	limit := a.policy.MaxDCs
+	if a.policy.Mode == "single_dc" {
+		limit = 1
+	}
+	candidates, excluded, err := b.bindCandidates(ctx, limit)
+	a.stats.excluded.Add(uint64(excluded))
+	if err != nil || ctx.Err() != nil {
+		accountRelease()
+		a.stats.unavailable.Add(1)
+		return failure(52)
+	}
+	return a.race(ctx, identity, dn, password, candidates, func() { accountRelease(); release() })
+}
+
+func credentialRejection(err error) bool {
+	// AD reports bad password, unknown account, lockout, disabled and expired
+	// account/password policy as result 49. Other LDAP codes are operational.
+	return ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials)
+}
+
+var credentialReasons = [...]string{"credentials", "unknown_account", "bad_password", "logon_restriction",
+	"password_expired", "account_disabled", "account_expired", "password_reset_required", "account_locked"}
+
+func credentialReason(err error) int {
+	var failure *ldap.Error
+	if !errors.As(err, &failure) || failure.Err == nil {
+		return 0
+	}
+	message := failure.Err.Error()
+	if len(message) > 4096 {
+		return 0
+	}
+	parts := strings.FieldsFunc(strings.ToLower(message), func(r rune) bool { return r == ' ' || r == ',' || r == ':' || r == '\t' })
+	for index, part := range parts {
+		if part != "data" || index+1 == len(parts) {
+			continue
+		}
+		switch parts[index+1] {
+		case "525":
+			return 1
+		case "52e":
+			return 2
+		case "530", "531":
+			return 3
+		case "532":
+			return 4
+		case "533":
+			return 5
+		case "701":
+			return 6
+		case "773":
+			return 7
+		case "775":
+			return 8
+		}
+	}
+	return 0
+}
+
+func (a *authenticator) race(ctx context.Context, identity, dn string, password []byte, candidates []bindCandidate, release func()) bindDecision {
+	limit := a.policy.MaxDCs
+	if a.policy.Mode == "single_dc" {
+		limit = 1
+	}
+	selected := make([]bindCandidate, 0, limit)
+	seen := make(map[string]bool)
+	for _, candidate := range candidates {
+		dc := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(candidate.dc)), ".")
+		id := candidate.id
+		if id == "" {
+			id = dc
+		}
+		if dc == "" || seen[id] || seen["host:"+dc] || candidate.bind == nil || len(selected) == limit {
+			a.stats.excluded.Add(1)
+			continue
+		}
+		seen[id], seen["host:"+dc] = true, true
+		candidate.dc = dc
+		selected = append(selected, candidate)
+	}
+	a.stats.selected.Add(uint64(len(selected)))
+	worker, cancel := context.WithCancel(ctx)
+	replies := make(chan bindReply, len(selected))
+	for _, candidate := range selected {
+		go func() {
+			a.stats.attempts.Add(1)
+			session, err := candidate.bind(worker, identity, dn, password)
+			if err == nil && (session == nil || session.IsMachine() || !session.Current() || session.Identity() != identity ||
+				!strings.EqualFold(strings.TrimSuffix(session.DC(), "."), candidate.dc)) {
+				err = errors.New("invalid authenticated winning session")
+			}
+			replies <- bindReply{session, err, time.Now()}
+		}()
+	}
+	votes := authVotes{selected: len(selected)}
+	received := 0
+	var winner readSession
+	var discarded []readSession
+	deadline, hasDeadline := ctx.Deadline()
+	accept := func(reply bindReply) {
+		received++
+		votes.completed++
+		if (ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded)) && (!hasDeadline || reply.at.Before(deadline)) && reply.err == nil && winner == nil {
+			winner = reply.session
+			return
+		}
+		if reply.session != nil {
+			discarded = append(discarded, reply.session)
+		}
+		if (!hasDeadline || reply.at.Before(deadline)) && credentialRejection(reply.err) {
+			votes.negatives++
+			a.stats.reasons[credentialReason(reply.err)].Add(1)
+		}
+	}
+	code := uint16(52)
+	for {
+		if verdict, done := votes.decision(false); done {
+			code = verdict
+			break
+		}
+		select {
+		case reply := <-replies:
+			accept(reply)
+		case <-ctx.Done():
+			// Consume already completed observations before the deadline verdict.
+			for received < len(selected) {
+				select {
+				case reply := <-replies:
+					accept(reply)
+				default:
+					goto expired
+				}
+			}
+		expired:
+			code, _ = votes.decision(true)
+			if winner != nil {
+				code = 0
+			}
+			goto decided
+		}
+		if winner != nil {
+			code = 0
+			break
+		}
+	}
+decided:
+	cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer release()
+		timer := time.AfterFunc(time.Second, func() {
+			a.stats.cleanupFailures.Add(1)
+			logging.Warnf("[LDAP-AUTH] loser cleanup exceeded one second; admission remains reserved")
+		})
+		defer timer.Stop()
+		for _, session := range discarded {
+			session.Close()
+		}
+		for received < len(selected) {
+			reply := <-replies
+			received++
+			if reply.session != nil {
+				reply.session.Close()
+			}
+		}
+		clear(password)
+	}()
+	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if winner != nil {
+			winner.Close()
+			winner = nil
+		}
+		code = 52
+	}
+	switch code {
+	case 0:
+		a.stats.successes.Add(1)
+		return bindDecision{&authorization{identity: identity, sessions: []readSession{winner}}, 0, done}
+	case 49:
+		a.stats.negatives.Add(1)
+	default:
+		a.stats.unavailable.Add(1)
+	}
+	return bindDecision{code: code, cleanup: done}
+}
