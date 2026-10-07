@@ -37,14 +37,58 @@ func Endpoint(server string) (*url.URL, error) {
 
 // Dial exposes no LDAP connection until StartTLS/LDAPS verification completes.
 func Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
+	return dial(ctx, server, trust, dialer, wrap, nil)
+}
+
+type SealedBind struct {
+	Client SealingClient
+	SPN    string
+	TLS    bool
+}
+
+// DialSealed completes mutual authentication and confidentiality negotiation
+// before the LDAP reader can consume any protected records.
+func DialSealed(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind SealedBind) (*ldap.Conn, net.Conn, error) {
+	if bind.Client == nil || bind.SPN == "" {
+		if bind.Client != nil {
+			_ = bind.Client.DeleteSecContext()
+		}
+		return nil, nil, &ProtectionError{Err: errors.New("sealed LDAP requires a GSSAPI context and exact SPN")}
+	}
+	if bind.TLS {
+		_ = bind.Client.DeleteSecContext()
+		return nil, nil, fmt.Errorf("%w: Active Directory does not permit SASL sign/seal over TLS", ErrUnsupportedProtection)
+	}
+	return dial(ctx, server, trust, dialer, wrap, &bind)
+}
+
+func dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind) (*ldap.Conn, net.Conn, error) {
+	transferred := false
+	if bind != nil {
+		defer func() {
+			if !transferred {
+				_ = bind.Client.DeleteSecContext()
+			}
+		}()
+	}
 	endpoint, err := Endpoint(server)
 	if err != nil {
 		return nil, nil, err
 	}
-	if trust == nil || trust.InsecureSkipVerify || trust.ServerName == "" || trust.MinVersion < tls.VersionTLS12 {
+	if bind != nil {
+		index := strings.LastIndexByte(bind.SPN, '@')
+		if index < 0 || index == len(bind.SPN)-1 || !strings.EqualFold(bind.SPN[:index], "ldap/"+strings.TrimSuffix(endpoint.Hostname(), ".")) {
+			return nil, nil, &ProtectionError{Host: endpoint.Hostname(), Err: errors.New("sealed LDAP SPN must identify the connected DC and target realm")}
+		}
+	}
+	useTLS := bind == nil
+	if !useTLS && endpoint.Scheme != "ldap" {
+		return nil, nil, &ProtectionError{Host: endpoint.Hostname(), Err: errors.New("GSS-only LDAP requires ldap://; select tls for ldaps://")}
+	}
+	if useTLS && (trust == nil || trust.InsecureSkipVerify || trust.ServerName == "" || trust.MinVersion < tls.VersionTLS12) {
 		return nil, nil, errors.New("LDAP requires verified TLS 1.2+ before application operations")
 	}
-	if net.ParseIP(endpoint.Hostname()) == nil && !strings.EqualFold(strings.TrimSuffix(trust.ServerName, "."), strings.TrimSuffix(endpoint.Hostname(), ".")) {
+	if useTLS && net.ParseIP(endpoint.Hostname()) == nil && !strings.EqualFold(strings.TrimSuffix(trust.ServerName, "."), strings.TrimSuffix(endpoint.Hostname(), ".")) {
 		return nil, nil, &ProtectionError{Host: endpoint.Hostname(), Err: errors.New("TLS server name must identify the LDAP endpoint")}
 	}
 	if err := ctx.Err(); err != nil {
@@ -87,7 +131,7 @@ func Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, 
 		bounded = wrap(bounded)
 	}
 	owned = bounded
-	if endpoint.Scheme == "ldap" {
+	if useTLS && endpoint.Scheme == "ldap" {
 		if err := negotiateStartTLS(bounded); err != nil {
 			if ctx.Err() != nil {
 				return fail(ctx.Err())
@@ -95,15 +139,28 @@ func Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, 
 			return fail(protectionFailure(trust.ServerName, err))
 		}
 	}
-	secure := tls.Client(bounded, trust.Clone())
-	owned = secure
-	if err := secure.HandshakeContext(ctx); err != nil {
-		if ctx.Err() != nil {
-			return fail(ctx.Err())
+	if useTLS {
+		secure := tls.Client(bounded, trust.Clone())
+		owned = secure
+		if err := secure.HandshakeContext(ctx); err != nil {
+			if ctx.Err() != nil {
+				return fail(ctx.Err())
+			}
+			return fail(protectionFailure(trust.ServerName, err))
 		}
-		return fail(protectionFailure(trust.ServerName, err))
+		bounded = secure
 	}
-	conn := ldap.NewConn(secure, true)
+	if bind != nil {
+		sealed, err := negotiateSealedBind(bounded, bind.Client, bind.SPN)
+		if err != nil {
+			if ctx.Err() != nil {
+				return fail(ctx.Err())
+			}
+			return fail(protectionFailure(endpoint.Hostname(), err))
+		}
+		bounded, owned = sealed, sealed
+	}
+	conn := ldap.NewConn(bounded, useTLS)
 	conn.Start()
 	conn.SetTimeout(2 * time.Second)
 	if !stop() || ctx.Err() != nil {
@@ -114,6 +171,7 @@ func Dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, 
 		conn.Close()
 		return nil, nil, err
 	}
+	transferred = true
 	return conn, raw, nil
 }
 

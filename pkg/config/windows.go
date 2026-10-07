@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"gopkg.in/yaml.v3"
 )
 
@@ -414,8 +415,8 @@ func dnsDomain(raw string) (string, error) {
 }
 
 func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
-	if p.Protection != "tls" && p.Protection != "gss_seal" && p.Protection != "tls_gss_seal" {
-		return fmt.Errorf("ldap.protection must be tls, gss_seal or tls_gss_seal")
+	if err := ldaptransport.ValidatePolicy(ldaptransport.Policy{Protection: p.Protection}); err != nil {
+		return err
 	}
 	if c.LDAP.UseTLS != (p.Protection != "gss_seal") {
 		return fmt.Errorf("ldap.use_tls must match ldap.protection; TLS cannot be silently disabled")

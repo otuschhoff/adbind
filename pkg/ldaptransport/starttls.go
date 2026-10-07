@@ -26,48 +26,61 @@ func negotiateStartTLS(conn net.Conn) error {
 	} else if written != len(body) {
 		return io.ErrShortWrite
 	}
-	header := make([]byte, 2, 5)
-	if _, err := io.ReadFull(conn, header); err != nil {
-		return err
-	}
-	if header[0] != 0x30 {
-		return errors.New("StartTLS response is not an LDAPMessage")
-	}
-	if header[1]&0x80 != 0 {
-		width := int(header[1] & 0x7f)
-		if width == 0 || width > 3 {
-			return errors.New("StartTLS response has an invalid bounded BER length")
-		}
-		header = append(header, make([]byte, width)...)
-		if _, err := io.ReadFull(conn, header[2:]); err != nil {
-			return err
-		}
-	}
-	length, _, err := elementLength(header)
-	if err != nil || length > maxStartTLSResponse-len(header) {
-		return errors.New("StartTLS response exceeds the bounded BER frame limit")
-	}
-	body = make([]byte, length)
-	if _, err := io.ReadFull(conn, body); err != nil {
-		return err
+	body, err := readLDAPFrame(conn, maxStartTLSResponse)
+	if err != nil {
+		return fmt.Errorf("StartTLS response: %w", err)
 	}
 	return validateStartTLSResponse(body)
 }
 
+func readLDAPFrame(reader io.Reader, limit int) ([]byte, error) {
+	header := make([]byte, 2, 6)
+	if _, err := io.ReadFull(reader, header); err != nil {
+		return nil, err
+	}
+	if header[0] != 0x30 {
+		return nil, errors.New("response is not an LDAPMessage")
+	}
+	if header[1]&0x80 != 0 {
+		width := int(header[1] & 0x7f)
+		if width == 0 || width > 4 {
+			return nil, errors.New("response has an invalid bounded BER length")
+		}
+		header = append(header, make([]byte, width)...)
+		if _, err := io.ReadFull(reader, header[2:]); err != nil {
+			return nil, err
+		}
+	}
+	length, _, err := elementLength(header)
+	if err != nil || length > limit-len(header) {
+		return nil, errors.New("response exceeds the bounded BER frame limit")
+	}
+	body := make([]byte, length)
+	if _, err := io.ReadFull(reader, body); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
 func elementLength(body []byte) (length, header int, err error) {
 	if len(body) < 2 {
-		return 0, 0, errors.New("truncated StartTLS BER element")
+		return 0, 0, errors.New("truncated LDAP BER element")
 	}
 	header, length = 2, int(body[1])
 	if body[1]&0x80 != 0 {
 		width := int(body[1] & 0x7f)
-		if width == 0 || width > 3 || len(body) < 2+width {
-			return 0, 0, errors.New("invalid StartTLS BER length")
+		if width == 0 || width > 4 || len(body) < 2+width {
+			return 0, 0, errors.New("invalid LDAP BER length")
 		}
-		header, length = 2+width, 0
+		header = 2 + width
+		var bounded uint64
 		for _, octet := range body[2:header] {
-			length = length<<8 | int(octet)
+			bounded = bounded<<8 | uint64(octet)
 		}
+		if bounded > maxSASLFrame {
+			return 0, 0, errors.New("LDAP BER length exceeds bounded frame limit")
+		}
+		length = int(bounded)
 	}
 	return length, header, nil
 }
@@ -75,14 +88,15 @@ func elementLength(body []byte) (length, header int, err error) {
 func takeElement(body []byte, expected byte) (value, rest []byte, err error) {
 	length, header, err := elementLength(body)
 	if err != nil || body[0] != expected || length > len(body)-header {
-		return nil, nil, errors.New("invalid StartTLS LDAP response element")
+		return nil, nil, errors.New("invalid LDAP response element")
 	}
 	return body[header : header+length], body[header+length:], nil
 }
 
 func validateStartTLSResponse(body []byte) error {
 	id, remaining, err := takeElement(body, 0x02)
-	if err != nil || len(id) != 1 || id[0] != 1 {
+	value, integerErr := responseInteger(id)
+	if err != nil || integerErr != nil || value != 1 {
 		return errors.New("StartTLS response has an unexpected message ID")
 	}
 	response, remaining, err := takeElement(remaining, 0x78)
@@ -96,12 +110,9 @@ func validateStartTLSResponse(body []byte) error {
 		}
 	}
 	code, response, err := takeElement(response, 0x0a)
-	if err != nil || len(code) < 1 || len(code) > 4 || code[0]&0x80 != 0 {
+	result, integerErr := responseInteger(code)
+	if err != nil || integerErr != nil {
 		return errors.New("invalid StartTLS LDAP result code")
-	}
-	result := uint32(0)
-	for _, octet := range code {
-		result = result<<8 | uint32(octet)
 	}
 	if result != 0 {
 		return fmt.Errorf("DC refused StartTLS (LDAP result code %d); verified TLS is required", result)
@@ -123,4 +134,15 @@ func validateStartTLSResponse(body []byte) error {
 		return errors.New("StartTLS response contains unexpected application data")
 	}
 	return nil
+}
+
+func responseInteger(encoded []byte) (uint32, error) {
+	if len(encoded) == 0 || len(encoded) > 4 || encoded[0]&128 != 0 {
+		return 0, errors.New("invalid bounded nonnegative LDAP integer")
+	}
+	var value uint32
+	for _, octet := range encoded {
+		value = value<<8 | uint32(octet)
+	}
+	return value, nil
 }

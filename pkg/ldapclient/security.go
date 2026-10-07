@@ -1,11 +1,45 @@
 package ldapclient
 
 import (
+	"context"
+	"crypto/tls"
 	"fmt"
+	"net"
 	"strings"
+	"time"
 
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
+
+func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config Config, host string, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
+	if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
+		return nil, nil, fmt.Errorf("gss_seal requires a machine keytab and principal")
+	}
+	spn, err := validatedLDAPSPN(config, host)
+	if err != nil {
+		return nil, nil, err
+	}
+	authStart := time.Now()
+	service := krb5.NewContextService(ctx, toKrb5Config(config), config.KerberosKDCOverride)
+	defer service.Close()
+	adapter, err := service.GetGSSAPIClient(spn)
+	if err != nil {
+		stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
+		return nil, nil, err
+	}
+	if err := adapter.RequireConfidentiality(); err != nil {
+		_ = adapter.DeleteSecContext()
+		return nil, nil, err
+	}
+	tcpStart := time.Now()
+	conn, raw, err := ldaptransport.DialSealed(ctx, server, trust, config.Dialer, wrap, ldaptransport.SealedBind{Client: adapter, SPN: spn})
+	stats.ObserveDCTCPHandshake(host, "ldap_dial", time.Since(tcpStart), err)
+	stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
+	return conn, raw, err
+}
 
 func validatedLDAPSPN(config Config, host string) (string, error) {
 	realm := strings.ToUpper(strings.TrimSuffix(config.DNSDomain, "."))

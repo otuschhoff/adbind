@@ -123,7 +123,7 @@ func TestWindowsPlanValidatesCommonBudgetsWithoutCredentialFiles(t *testing.T) {
 }
 
 func TestWindowsProtectionDependentDefaults(t *testing.T) {
-	for _, protection := range []string{"tls", "tls_gss_seal", "gss_seal"} {
+	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			cfg := windowsPlan(t, fmt.Sprintf("ldap: {protection: %s}\n", protection))
 			settings, err := cfg.EffectiveWindowsSettings()
@@ -289,7 +289,6 @@ func TestWindowsPolicyValidation(t *testing.T) {
 			c.Listeners.LDAP.AllowedClients = []string{"192.0.2.1/24"}
 		},
 		func(c *Config) { c.Logging.Syslog.Address = "[::1]:6514"; c.Logging.Syslog.Transport = "tls" },
-		func(c *Config) { c.LDAP.Protection = "tls_gss_seal" },
 		func(c *Config) {
 			c.Domain.DNSDomain, c.LDAP.BaseDN = "EXAMPLE.TEST.", ""
 			c.LDAPProxy.SearchBases = nil

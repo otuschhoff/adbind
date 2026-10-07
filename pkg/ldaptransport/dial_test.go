@@ -228,7 +228,7 @@ func TestTrustInputAndPolicyAreStrict(t *testing.T) {
 			t.Fatal("malformed trust accepted")
 		}
 	}
-	for _, mode := range []string{"gss_seal", "tls_gss_seal", "plaintext"} {
+	for _, mode := range []string{"tls_gss_seal", "plaintext"} {
 		if _, err := NewTrust(Policy{Protection: mode}); !errors.Is(err, ErrUnsupportedProtection) {
 			t.Fatalf("unsupported confidentiality mode %s: %v", mode, err)
 		}

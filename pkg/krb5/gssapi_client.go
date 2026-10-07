@@ -24,6 +24,8 @@ type gssapiClient struct {
 	sender, receiver uint64
 	state            uint8
 	lease            *ClientLease
+	confidential     bool
+	sendLimit        int
 }
 
 const (
@@ -63,7 +65,11 @@ func (c *gssapiClient) InitSecContextWithOptions(target string, input []byte, op
 		if c.krbClient == nil || c.krbClient.Credentials == nil || c.krbClient.Credentials.UserName() == "" || request == "" || request != strings.Join(c.ticket.SName.NameString, "/") {
 			return fail("invalid ticket or target")
 		}
-		token, err := spnego.NewKRB5TokenAPREQ(c.krbClient, c.ticket, c.ekey, []int{krb5gssapi.ContextFlagInteg, krb5gssapi.ContextFlagMutual, krb5gssapi.ContextFlagReplay, krb5gssapi.ContextFlagSequence}, options)
+		contextFlags := []int{krb5gssapi.ContextFlagInteg, krb5gssapi.ContextFlagMutual, krb5gssapi.ContextFlagReplay, krb5gssapi.ContextFlagSequence}
+		if c.confidential {
+			contextFlags = append(contextFlags, krb5gssapi.ContextFlagConf)
+		}
+		token, err := spnego.NewKRB5TokenAPREQ(c.krbClient, c.ticket, c.ekey, contextFlags, options)
 		if err != nil {
 			return fail("AP-REQ construction failed")
 		}
@@ -116,6 +122,9 @@ func (c *gssapiClient) NegotiateSaslAuth(input []byte, authzid string) ([]byte, 
 	if err := unmarshalWrapToken(&token, input, true); err != nil {
 		return fail("invalid SASL wrap token")
 	}
+	if (token.Flags&4 != 0) != (len(c.subkey.KeyValue) != 0) {
+		return fail("SASL token does not match the negotiated context key")
+	}
 	key := c.auth.SubKey
 	if len(key.KeyValue) == 0 {
 		key = c.ekey
@@ -133,15 +142,30 @@ func (c *gssapiClient) NegotiateSaslAuth(input []byte, authzid string) ([]byte, 
 	if ok, err := token.Verify(key, keyusage.GSSAPI_ACCEPTOR_SEAL); err != nil || !ok {
 		return fail("SASL integrity verification failed")
 	}
-	if len(token.Payload) != 4 || token.Payload[0]&1 == 0 || token.Payload[0]&^byte(7) != 0 {
+	layer := byte(1)
+	if c.confidential {
+		layer = 4
+	}
+	if len(token.Payload) != 4 || token.Payload[0]&layer == 0 || token.Payload[0]&^byte(7) != 0 {
 		return fail("no supported SASL security layer")
+	}
+	selection := []byte{layer, 0, 0, 0}
+	if c.confidential {
+		c.sendLimit = int(token.Payload[1])<<16 | int(token.Payload[2])<<8 | int(token.Payload[3])
+		if c.sendLimit > MaxSASLToken {
+			c.sendLimit = MaxSASLToken
+		}
+		if c.sendLimit <= sealedOverhead {
+			return fail("server SASL receive limit cannot carry a sealed message")
+		}
+		selection[1], selection[2], selection[3] = byte(MaxSASLToken>>16), byte((MaxSASLToken>>8)&255), byte(MaxSASLToken&255)
 	}
 	flags := byte(0)
 	if len(c.subkey.KeyValue) > 0 {
 		flags = 4
 		key = c.subkey
 	}
-	output := krb5gssapi.WrapToken{Flags: flags, EC: uint16(etype.GetHMACBitLength() / 8), SndSeqNum: c.sender, Payload: append([]byte{1, 0, 0, 0}, []byte(authzid)...)}
+	output := krb5gssapi.WrapToken{Flags: flags, EC: uint16(etype.GetHMACBitLength() / 8), SndSeqNum: c.sender, Payload: append(selection, []byte(authzid)...)}
 	if err := output.SetCheckSum(key, keyusage.GSSAPI_INITIATOR_SEAL); err != nil {
 		return fail("SASL response integrity failed")
 	}
@@ -149,7 +173,25 @@ func (c *gssapiClient) NegotiateSaslAuth(input []byte, authzid string) ([]byte, 
 	if err != nil {
 		return fail("SASL response encoding failed")
 	}
+	if c.confidential {
+		c.krbClient = nil
+		c.ticket = messages.Ticket{}
+		if len(c.subkey.KeyValue) != 0 {
+			clear(c.auth.SubKey.KeyValue)
+			c.auth = types.Authenticator{}
+		}
+		if len(c.subkey.KeyValue) != 0 || len(c.auth.SubKey.KeyValue) != 0 {
+			clear(c.ekey.KeyValue)
+			c.ekey = types.EncryptionKey{}
+		}
+		if c.lease != nil {
+			c.lease.Release()
+			c.lease = nil
+		}
+	}
 	c.state = gssNegotiated
+	c.sender++
+	c.receiver++
 	return encoded, nil
 }
 
@@ -171,6 +213,9 @@ func (c *gssapiClient) dispose() {
 	c.ticket = messages.Ticket{}
 	c.krbClient = nil
 	c.state = gssDeleted
+	c.sendLimit = 0
+	c.sender, c.receiver = 0, 0
+	c.confidential = false
 	if c.lease != nil {
 		c.lease.Release()
 		c.lease = nil

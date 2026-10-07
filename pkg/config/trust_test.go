@@ -7,7 +7,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
 
-func TestPlannedGSSConfidentialityCannotClaimW04RuntimeSupport(t *testing.T) {
+func TestGSSConfidentialityCapabilityValidation(t *testing.T) {
 	for _, mode := range []string{"gss_seal", "tls_gss_seal"} {
 		cfg := &Config{
 			Runtime:         RuntimeConfig{Profile: WindowsProxyProfile},
@@ -16,11 +16,19 @@ func TestPlannedGSSConfidentialityCannotClaimW04RuntimeSupport(t *testing.T) {
 			Kerberos:        &KerberosConfig{},
 			ProtocolVersion: 33,
 		}
-		if err := cfg.ValidatePlan(); err != nil {
-			t.Fatalf("future mode %s lost planning support: %v", mode, err)
+		if err := cfg.ValidatePlan(); mode == "tls_gss_seal" {
+			if !errors.Is(err, ldaptransport.ErrUnsupportedProtection) {
+				t.Fatalf("AD-incompatible mode must be rejected during planning: %v", err)
+			}
+		} else if err != nil {
+			t.Fatalf("sealed mode lost planning support: %v", err)
 		}
-		if err := cfg.Validate(); !errors.Is(err, ldaptransport.ErrUnsupportedProtection) {
-			t.Fatalf("future mode %s advertised authentication-only GSS as sealing: %v", mode, err)
+		err := cfg.Validate()
+		if mode == "tls_gss_seal" && !errors.Is(err, ldaptransport.ErrUnsupportedProtection) {
+			t.Fatalf("AD-incompatible mode %s was accepted: %v", mode, err)
+		}
+		if mode == "gss_seal" && (errors.Is(err, ldaptransport.ErrUnsupportedProtection) || err == nil || cfg.LDAPTrust() == nil) {
+			t.Fatalf("sealed mode must validate transport but require provisioned credentials: %v", err)
 		}
 	}
 }

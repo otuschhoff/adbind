@@ -185,8 +185,10 @@ keytab principal and validated DC SPN. Support an explicitly selected alternativ
 of mutually authenticated GSSAPI with an actual SASL confidentiality layer
 (sign **and** seal) protecting every subsequent LDAP message. Authentication-only
 GSSAPI or signing without sealing is not equivalent to confidentiality.
-StartTLS plus GSSAPI authentication is the default; additional GSS sealing may
-be selected when supported. A simple password bind requires TLS even when
+StartTLS plus GSSAPI authentication is the default; explicit `gss_seal` uses
+SASL confidentiality instead of TLS for machine connections. Active Directory
+does not permit SASL-layer protection over TLS, so `tls_gss_seal` is rejected
+rather than treated as TLS-only. A simple password bind requires TLS even when
 machine connections use GSS sealing, since it cannot inherit their protection.
 
 Fail closed if the configured transport/security layer cannot be established.
@@ -211,7 +213,9 @@ connections, retaining the old valid generation on invalid reload.
 
 W04 applies mandatory verified TLS to Linux as well as Windows, including the
 administrative and diagnostic commands. Omitted `use_tls` defaults true;
-explicit false is rejected. `ldap.tls_revocation` defaults to `none`: chain,
+explicit false is rejected on Linux. W05 permits it only with explicitly selected
+Windows `gss_seal`; password, administrative and diagnostic connections still
+require verified TLS. `ldap.tls_revocation` defaults to `none`: chain,
 SAN, expiry and server-auth checks remain mandatory. Explicit `strict` fails
 closed. Windows verifies the non-root chain using native CRL/OCSP retrieval with
 a 2-second accumulated budget. Linux requires valid, fresh, good stapled OCSP;
@@ -732,7 +736,7 @@ file and usable identity metadata, and W14 owns Windows ACL/install validation.
 | Concurrent authentication / caller rate / account rate | 64 / 10 per second / 1 per second | 1-4096 concurrent; rates 1-1000 per second |
 | Password cache enabled / fresh TTL / absolute TTL | False / 60s / 5m | Fresh 0-300s; absolute 1-900s, at least fresh |
 | Password cache entries / bytes | 1000 / 4 MiB | 1-100000 / 1 KiB-1 GiB |
-| Outgoing LDAP protection | `tls`, with `ldap.use_tls: true` | `tls`, `gss_seal`, `tls_gss_seal`; TLS flag must agree |
+| Outgoing LDAP protection | `tls`, with `ldap.use_tls: true` | `tls` or `gss_seal`; TLS flag must agree; `tls_gss_seal` explicitly rejected |
 | Event Log / syslog / file enabled | True / false / false | At least Event Log or file must be enabled for local diagnostics |
 | Syslog transport / address | `tcp` / `syslog.<ad-dns-domain>:514` | `tcp` or `tls`, explicit `host:port` override; TLS defaults to 6514 |
 | File size / retained files / compression | 10 MiB / 7 / true | 1-1024 MiB / 1-1000 files |
@@ -758,7 +762,8 @@ insecure runtime fallback.
 
 Windows machine queries reject LDAP bind credentials and inconsistent/unknown
 protection modes. `gss_seal` selects no TLS for machine queries; actual sealed
-records are W05, and simple password binds still require verified TLS under W09.
+records are implemented and qualified in W05. Separate simple password binds
+still require verified TLS; W09 owns racing, not this transport requirement.
 Host/enterprise trust is W04; `ldap.tls_ca_file` is the configured additional
 bundle. Attribute validation denies known password, LAPS/gMSA/recovery secrets
 and security descriptors. This schema check does not replace W06/W08 runtime
@@ -941,7 +946,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W02 | Platform separation and foreground runtime | W00 | 1, 11 | done |
 | W03 | Independent listener supervisor | W01, W02 | 2, 3 | done |
 | W04 | Protected upstream LDAP and host CA trust | W01, W02 | 6, 13 | done (Linux + native library qualification; Windows runtime remains gated) |
-| W05 | Actual GSSAPI sign-and-seal transport | W04 | 13 | pending |
+| W05 | Actual GSSAPI sign-and-seal transport | W04 | 13 | done (synthetic, native Windows and consenting read-only AD qualification; TLS-plus-seal rejected by AD design) |
 | W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | pending |
 | W07 | LDAP search forwarding and read racing | W06 | 6, 7, 12 | pending |
 | W08 | Exact-query cache and safe object reuse | W07 | 7 | pending |
@@ -1711,6 +1716,87 @@ The selected mode works against a consenting AD lab with sign/seal policy.
 If dependency capability is missing and cannot be added safely, mark this phase
 blocked; never advertise authentication-only GSS as the requested feature.
 **Non-goals:** NTLM fallback or a general Kerberos library rewrite.
+
+#### W05 completion record (2026-10-07)
+
+**Complete: actual post-bind confidentiality, not authentication-only GSSAPI.**
+The operator approved bounded read-only qualification against the existing AD
+lab and the explicit rejection of AD-incompatible `tls_gss_seal`.
+[Microsoft's SASL specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/989e0748-0953-455d-9d37-d08dfbf3998b)
+forbids SASL integrity/confidentiality layers on TLS-protected AD connections.
+The first live double-layer experiment also failed closed; no fallback was added.
+
+Implementation and repeated completeness reviews:
+
+- The pinned `otuschhoff/ldap` replacement remains in use without an upgrade.
+  Its bind helper deletes the GSS context and has no post-bind layer hook.
+  The shared transport instead completes bounded mutual SASL bind negotiation
+  before constructing/starting its LDAP client reader.
+- [The GSS adapter](pkg/krb5/gssapi_client.go) explicitly requests confidentiality,
+  selects layer 4, verifies the offer's integrity/direction/key/sequence, and
+  advances both sequence counters past negotiation. Layer 1 remains the default
+  for TLS authentication; signing-only and unsupported offers never satisfy seal.
+- [Per-message sealing](pkg/krb5/gssapi_seal.go) uses the dependency's public AES
+  encryption/decryption primitives, with adapter-owned erasable keys, strict
+  CFX headers, protected-header verification, rotation handling and fail-closed
+  replay/sequence exhaustion. AES128/AES256 work with either initiator or
+  acceptor subkeys. The dependency's generic security context lacks a key-disposal
+  API and permits unknown wrap flags; the minimal strict adapter therefore reuses
+  public crypto primitives rather than its private key-owning context. No unsafe
+  access to private dependency state is used.
+- [The framed connection](pkg/ldaptransport/seal.go) enforces four-byte SASL
+  framing, 1 MiB token/handshake caps and the peer's advertised token limit
+  including the 60-byte AES overhead. Direction serialization, split writes,
+  fragmented/coalesced records and read residuals preserve the LDAP byte stream.
+  Close interrupts IO, disposes the context once and clears plaintext residuals.
+- [Production AD clients](pkg/ldapclient/security.go), including trusted-domain
+  and replacement clients, select sealing only through explicit protection
+  policy. Anonymous/pure-seal and LDAPS/pure-seal combinations are rejected.
+  Separate password connections retain verified TLS and immutable trust.
+  Linux runtime configuration still requires TLS. Windows runtime/SCM startup
+  and the inbound LDAP listener remain gated by their later phases.
+- Live qualification exposed valid fixed-width AD BER lengths rejected by the
+  W04 parser. StartTLS and SASL now share a non-recursive bounded frame reader
+  supporting four-byte lengths and bounded nonnegative BER integers, without
+  weakening allocation limits or TLS validation.
+- A retained setup-client lease initially delayed service shutdown by five
+  seconds. Sealed negotiation now releases setup leases and erases unused
+  handshake keys while retaining only the message key. Unit tests prove prompt
+  cache drain and continued sealing; the production live constructor finishes
+  in under a second instead of exhausting its five-second operation budget.
+
+Qualification evidence:
+
+| Gate | Result |
+| --- | --- |
+| Synthetic AES128/AES256 bidirectional CFX interoperability, both subkey styles and rotated replies | Pass |
+| Tamper, replay, unsealed/unknown flags, direction/subkey/filler/padding/rotation/sequence rejection and counter exhaustion | Pass; owned keys erased on failure |
+| Real-loopback sealed LDAP paging, fragmented headers/BER, negotiated send splitting and five concurrent reused searches | Pass |
+| Exact receive/send/frame thresholds, oversized/truncated frames, malformed bind replies, active cancellation and close residual cleanup | Pass |
+| Consenting read-only AD transport fixture, repeated three times | Pass: rootDSE, two one-entry pages, cursor release and reuse after setup-service shutdown |
+| Production AD-client fixture, repeated three times | Pass: constructor, sealed search/paging and independent hostname/chain-verified TLS password channel; no password bind performed |
+| Native Windows GSS/sealed-wire selectors, full config and targeted sealing/TLS/trust suites, shuffled count 3 | Pass |
+| Full native protected-transport suite, count 3 with recorded shuffle seed 1791373317800210200 | Pass; handle counts 302/302, 320/320, 326/326 |
+| Offline `make check`, Windows command cross-build/all-package vet, module verification and whitespace checks | Pass |
+
+No AD accounts, passwords, SPNs, directory data or policy were changed. Native
+Windows qualification used the existing non-admin Windows 10.0.17763 amd64 host,
+not Server 2022/2025 or Windows 11 release certification. No machine CA-store,
+service or firewall changes were made.
+
+During broader validation, the legacy paired-ephemeral UDP/TCP Kerberos fixture
+once collided with an occupied TCP port; 20 isolated race repetitions passed.
+Native cold-process runs occasionally triggered the process-wide handle assertion
+(including 203/209); later repetitions were stable. A separately archived and
+built, unchanged W04 HEAD reproduced the assertion (201/213 and 215/221),
+confirming it is not introduced by W05. An earlier standalone full count-3 run
+passed with 308/308, 324/324 and 328/328 handles; the final full recorded-order
+run also passed as listed above. The cold-process assertion remains a baseline
+qualification limitation, not a fixed issue, relaxed threshold or hidden failure.
+
+**No unresolved W05 implementation finding remains.** The next serial phase is
+**W06 inbound LDAP protocol and local trust policy**. W17's broader interoperability,
+service-identity and release qualification gates remain open.
 
 ### W06 - Implement the inbound LDAP boundary
 

@@ -99,7 +99,7 @@ func TestGSSAPIMutualAuthenticationAndSASL(t *testing.T) {
 				if ok, err := token.Verify(contextKey, keyusage.GSSAPI_INITIATOR_SEAL); err != nil || !ok {
 					t.Fatal("invalid response integrity", err)
 				}
-				if !bytes.Equal(token.Payload, []byte{1, 0, 0, 0, 'm', 'a', 'c', 'h', 'i', 'n', 'e'}) || token.SndSeqNum != adapter.sender {
+				if !bytes.Equal(token.Payload, []byte{1, 0, 0, 0, 'm', 'a', 'c', 'h', 'i', 'n', 'e'}) || token.SndSeqNum != adapter.sender-1 {
 					t.Fatal("invalid layer selection or sequence")
 				}
 				if _, err := adapter.NegotiateSaslAuth(response, ""); err == nil {

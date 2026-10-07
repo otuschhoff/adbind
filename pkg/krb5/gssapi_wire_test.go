@@ -1,0 +1,236 @@
+package krb5
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"fmt"
+	"io"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
+	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v8/spnego"
+	"github.com/otuschhoff/gokrb5/v8/types"
+)
+
+type sealedWireDialer struct{ address string }
+
+func (d sealedWireDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, network, d.address)
+}
+
+func wireResult(id int64, code byte, token []byte, tag ber.Tag, cookie []byte) []byte {
+	message := ber.NewSequence("LDAP")
+	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "ID"))
+	response := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "response")
+	response.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, int64(code), "code"))
+	response.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "DN"))
+	response.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnostic"))
+	if token != nil {
+		data := ber.Encode(ber.ClassContext, ber.TypePrimitive, 7, nil, "credentials")
+		data.Data.Write(token)
+		response.AppendChild(data)
+	}
+	message.AppendChild(response)
+	if cookie != nil {
+		controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
+		paging := ldap.NewControlPaging(1)
+		paging.SetCookie(cookie)
+		controls.AppendChild(paging.Encode())
+		message.AppendChild(controls)
+	}
+	encoded := message.Bytes()
+	// AD emits fixed-width BER lengths, including on small replies.
+	width := 2
+	if encoded[1]&128 != 0 {
+		width += int(encoded[1] & 127)
+	}
+	length := len(encoded) - width
+	header := []byte{0x30, 0x84, 0, 0, 0, 0}
+	binary.BigEndian.PutUint32(header[2:], uint32(length))
+	return append(header, encoded[width:]...)
+}
+
+type serverSealedReader struct {
+	raw     net.Conn
+	context *krb5gssapi.SecurityContext
+	pending []byte
+	records int
+}
+
+func (r *serverSealedReader) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		var header [4]byte
+		if _, err := io.ReadFull(r.raw, header[:]); err != nil {
+			return 0, err
+		}
+		length := binary.BigEndian.Uint32(header[:])
+		if length <= 60 || length > 128 {
+			return 0, fmt.Errorf("client exceeded negotiated send record limit: %d", length)
+		}
+		token := make([]byte, length)
+		if _, err := io.ReadFull(r.raw, token); err != nil {
+			return 0, err
+		}
+		plaintext, confidential, err := r.context.Unwrap(token)
+		if err != nil || !confidential {
+			return 0, fmt.Errorf("client did not seal: %v", err)
+		}
+		r.pending = plaintext
+		r.records++
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
+func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
+	adapter, key := testGSSContext(t)
+	adapter.state, adapter.auth = gssNew, types.Authenticator{}
+	if err := adapter.RequireConfidentiality(); err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	serverDone := make(chan error, 1)
+	var captured bytes.Buffer
+	var captureMu sync.Mutex
+	go func() {
+		raw, err := listener.Accept()
+		if err != nil {
+			serverDone <- err
+			return
+		}
+		defer raw.Close()
+		raw.SetDeadline(time.Now().Add(5 * time.Second))
+		err = func() error {
+			request, err := ber.ReadPacket(raw)
+			if err != nil {
+				return err
+			}
+			var ap spnego.KRB5Token
+			if err := ap.Unmarshal(request.Children[1].Children[2].Children[1].Data.Bytes()); err != nil {
+				return err
+			}
+			if err := ap.APReq.DecryptAuthenticator(key); err != nil {
+				return err
+			}
+			auth := ap.APReq.Authenticator
+			if len(auth.Cksum.Checksum) < 24 || binary.LittleEndian.Uint32(auth.Cksum.Checksum[20:24])&uint32(krb5gssapi.ContextFlagConf) == 0 {
+				return fmt.Errorf("AP-REQ did not request confidentiality")
+			}
+			subkey := types.EncryptionKey{KeyType: 17, KeyValue: bytes.Repeat([]byte{21}, 16)}
+			reply, err := messages.NewAPRepFromAuthenticator(auth, key, subkey, 23)
+			if err != nil {
+				return err
+			}
+			replyToken := spnego.NewKRB5TokenAPREP(reply, false)
+			token, err := replyToken.Marshal()
+			if err != nil {
+				return err
+			}
+			if _, err := raw.Write(wireResult(1, 14, token, ldap.ApplicationBindResponse, nil)); err != nil {
+				return err
+			}
+			if _, err := ber.ReadPacket(raw); err != nil {
+				return err
+			}
+			offer := testSASLOffer(t, subkey, 5, 23, []byte{7, 0, 0, 128}, 12)
+			if _, err := raw.Write(wireResult(2, 14, offer, ldap.ApplicationBindResponse, nil)); err != nil {
+				return err
+			}
+			selection, err := ber.ReadPacket(raw)
+			if err != nil {
+				return err
+			}
+			var selected krb5gssapi.WrapToken
+			if err := selected.Unmarshal(selection.Children[1].Children[2].Children[1].Data.Bytes(), false); err != nil || !bytes.Equal(selected.Payload, []byte{4, 16, 0, 0}) {
+				return fmt.Errorf("invalid confidentiality selection: %v", err)
+			}
+			context, err := krb5gssapi.NewSecurityContext(subkey, false, 24, uint64(auth.SeqNumber)+1, true)
+			if err != nil {
+				return err
+			}
+			if _, err := raw.Write(wireResult(3, 0, nil, ldap.ApplicationBindResponse, nil)); err != nil {
+				return err
+			}
+			reader := &serverSealedReader{raw: raw, context: context}
+			for count := 0; count < 7; count++ {
+				request, err := ber.ReadPacket(reader)
+				if err != nil {
+					return err
+				}
+				cookie := []byte{}
+				if count == 0 {
+					cookie = []byte("page-two")
+				}
+				done := wireResult(request.Children[0].Value.(int64), 0, nil, ldap.ApplicationSearchResultDone, cookie)
+				// Split LDAP BER across sealed records and fragment record headers.
+				for _, part := range [][]byte{done[:3], done[3:]} {
+					encoded, err := context.Wrap(part, true)
+					if err != nil {
+						return err
+					}
+					header := make([]byte, 4)
+					binary.BigEndian.PutUint32(header, uint32(len(encoded)))
+					frame := append(header, encoded...)
+					captureMu.Lock()
+					captured.Write(frame)
+					captureMu.Unlock()
+					for _, fragment := range [][]byte{frame[:1], frame[1:4], frame[4:]} {
+						if _, err := raw.Write(fragment); err != nil {
+							return err
+						}
+					}
+				}
+			}
+			if reader.records < 14 {
+				return fmt.Errorf("large requests did not split into negotiated records")
+			}
+			return nil
+		}()
+		serverDone <- err
+	}()
+	conn, _, err := ldaptransport.DialSealed(context.Background(), "ldap://dc.example.test:389", nil, sealedWireDialer{listener.Addr().String()}, nil, ldaptransport.SealedBind{Client: adapter, SPN: "ldap/dc.example.test@EXAMPLE.TEST"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	request := ldap.NewSearchRequest("DC=example,DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 2, false, "(cn="+string(bytes.Repeat([]byte("private-marker-"), 30))+")", []string{"cn"}, nil)
+	if _, err := conn.SearchWithPaging(request, 1); err != nil {
+		t.Fatal("sealed paging", err)
+	}
+	var workers sync.WaitGroup
+	for range 5 {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			if _, err := conn.Search(request); err != nil {
+				t.Error("sealed concurrent reuse", err)
+			}
+		}()
+	}
+	workers.Wait()
+	if err := <-serverDone; err != nil {
+		t.Fatal(err)
+	}
+	captureMu.Lock()
+	defer captureMu.Unlock()
+	if bytes.Contains(captured.Bytes(), []byte("page-two")) {
+		t.Fatal("paging cookie was visible on sealed wire")
+	}
+	conn.Close()
+	if adapter.state != gssDeleted {
+		t.Fatal("LDAP close did not dispose the sealed context")
+	}
+}
