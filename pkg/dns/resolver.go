@@ -604,7 +604,7 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 				resolver := &net.Resolver{
 					PreferGo: true,
 					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-						d := net.Dialer{Timeout: 2 * time.Second}
+						d := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
@@ -755,7 +755,7 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 				resolver := &net.Resolver{
 					PreferGo: true,
 					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-						d := net.Dialer{Timeout: 2 * time.Second}
+						d := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
@@ -904,7 +904,7 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 				resolver := &net.Resolver{
 					PreferGo: true,
 					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-						d := net.Dialer{Timeout: 2 * time.Second}
+						d := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
@@ -1068,7 +1068,7 @@ func resolverForServer(server string) *net.Resolver {
 	return &net.Resolver{
 		PreferGo: true,
 		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			dialer := net.Dialer{Timeout: LookupTimeout}
+			dialer := net.Dialer{Timeout: LookupTimeout, Control: netutil.GuardLocalProxyDial}
 			return dialer.DialContext(ctx, network, addr)
 		},
 	}

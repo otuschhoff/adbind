@@ -1,0 +1,136 @@
+package proxylisteners
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"sync"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/listeners"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+type Forwarders struct {
+	DNS      func(context.Context, []byte) ([]byte, error)
+	Kerberos func(context.Context, []byte, string) ([]byte, string, string, error)
+}
+
+type Service struct {
+	supervisor *listeners.Supervisor
+	unregister func()
+	once       sync.Once
+}
+
+func (s *Service) Snapshot() listeners.Health { return s.supervisor.Snapshot() }
+
+func (s *Service) Wait() error {
+	err := s.supervisor.Wait()
+	if err == nil {
+		s.once.Do(s.unregister)
+	}
+	return err
+}
+
+func (s *Service) Close() error {
+	err := s.supervisor.Close()
+	if err == nil {
+		s.once.Do(s.unregister)
+	}
+	return err
+}
+
+// Start explicitly opts into independent DNS/Kerberos ownership. Callers must
+// supply generation-aware forwarders; this is not a Windows runtime bootstrap.
+// LDAP ownership remains with W06 and is not included in these health snapshots.
+func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts listeners.Options) (*Service, error) {
+	if cfg == nil {
+		return nil, errors.New("proxy listeners require configuration")
+	}
+	if err := cfg.ValidatePlan(); err != nil {
+		return nil, err
+	}
+	settings, err := cfg.EffectiveWindowsSettings()
+	if err != nil {
+		return nil, err
+	}
+	if (settings.DNS.Enabled && forwarders.DNS == nil) || (settings.Kerberos.Enabled && forwarders.Kerberos == nil) {
+		return nil, errors.New("enabled proxy listeners require explicit generation-aware forwarders")
+	}
+	var endpoints []listeners.Endpoint
+	var excluded []netip.AddrPort
+	for _, item := range []struct {
+		name string
+		config.EffectiveListener
+	}{{"dns", settings.DNS}, {"kerberos", settings.Kerberos}, {"ldap", settings.LDAP}} {
+		address, err := netip.ParseAddr(item.Address)
+		if err != nil {
+			return nil, err
+		}
+		addr := netip.AddrPortFrom(address, uint16(item.Port))
+		if item.Enabled {
+			excluded = append(excluded, addr)
+		}
+		if item.name == "ldap" {
+			continue
+		}
+		var allowed []netip.Prefix
+		for _, client := range item.AllowedClients {
+			prefix, err := netip.ParsePrefix(client)
+			if err != nil {
+				return nil, err
+			}
+			allowed = append(allowed, prefix)
+		}
+		for _, transport := range item.Transports {
+			endpoints = append(endpoints, listeners.Endpoint{Service: item.name, Address: addr, Transport: transport, Enabled: item.Enabled, AllowedClients: allowed})
+		}
+	}
+	if err := listeners.Validate(endpoints); err != nil {
+		return nil, err
+	}
+	unregister := netutil.RegisterLocalEndpoints(excluded)
+	limits := cfg.ServiceLimits
+	if opts.Event == nil {
+		opts.Event = func(event listeners.Event) {
+			message := fmt.Sprintf("[LISTENER] event=%s service=%s transport=%s endpoint=%s retries=%d error_code=%d next_retry=%s error=%s",
+				event.Kind, event.Service, event.Transport, event.Address, event.RetryCount, event.ErrorCode, event.NextRetry.Format("2006-01-02T15:04:05.999Z07:00"), event.Error)
+			if event.Kind == "recovered" {
+				logging.Infof("%s", message)
+			} else {
+				logging.Warnf("%s", message)
+			}
+		}
+	}
+	bind := func(ctx context.Context, endpoint listeners.Endpoint) (listeners.Bound, error) {
+		switch endpoint.Service {
+		case "dns":
+			bound, err := dns.StartResolverEndpoint(ctx, endpoint, limits, forwarders.DNS)
+			if err != nil {
+				return nil, err
+			}
+			return bound, nil
+		case "kerberos":
+			bound, err := krb5.StartProxyEndpoint(ctx, endpoint, limits, forwarders.Kerberos)
+			if err != nil {
+				return nil, err
+			}
+			return bound, nil
+		default:
+			return nil, errors.New("unsupported proxy listener service")
+		}
+	}
+	supervisor, err := listeners.Start(ctx, endpoints, bind, opts)
+	if err != nil {
+		unregister()
+		return nil, err
+	}
+	service := &Service{supervisor: supervisor, unregister: unregister}
+	// Failed drain is terminal and retains exclusion for any surviving work.
+	go service.Wait()
+	return service, nil
+}
