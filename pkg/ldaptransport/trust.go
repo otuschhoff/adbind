@@ -23,7 +23,7 @@ type ProtectionError struct {
 }
 
 func (e *ProtectionError) Error() string {
-	return fmt.Sprintf("LDAP protection failed for %s: %v; check the DC SAN, validity and enterprise CA trust (ldap.tls_ca_file adds trusted roots)", e.Host, e.Err)
+	return fmt.Sprintf("LDAP protection failed for %s: %v; check the DC identity, protection mode and enterprise TLS trust (ldap.tls_ca_file adds trusted roots)", e.Host, e.Err)
 }
 func (e *ProtectionError) Unwrap() error        { return e.Err }
 func (e *ProtectionError) Is(target error) bool { return target == ErrProtection }
@@ -56,8 +56,11 @@ type systemTrust struct {
 }
 
 func ValidatePolicy(policy Policy) error {
-	if policy.Protection != "" && policy.Protection != "tls" {
-		return fmt.Errorf("%w: %s (W05 owns GSS sign-and-seal)", ErrUnsupportedProtection, policy.Protection)
+	if policy.Protection == "tls_gss_seal" {
+		return fmt.Errorf("%w: Active Directory does not permit SASL sign/seal over TLS; select tls or gss_seal", ErrUnsupportedProtection)
+	}
+	if policy.Protection != "" && policy.Protection != "tls" && policy.Protection != "gss_seal" {
+		return fmt.Errorf("%w: %s", ErrUnsupportedProtection, policy.Protection)
 	}
 	if policy.Revocation != "" && policy.Revocation != "none" && policy.Revocation != "strict" {
 		return errors.New("ldap.tls_revocation must be none or strict")

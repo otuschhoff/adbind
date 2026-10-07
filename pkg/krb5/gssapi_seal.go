@@ -1,0 +1,107 @@
+package krb5
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"math"
+
+	"github.com/otuschhoff/gokrb5/v8/crypto"
+	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
+	"github.com/otuschhoff/gokrb5/v8/types"
+)
+
+const MaxSASLToken = 1 << 20
+const sealedOverhead = 60 // CFX header, AES confounder, encrypted header, SHA1-96.
+
+func (c *gssapiClient) RequireConfidentiality() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != gssNew {
+		return fmt.Errorf("GSSAPI confidentiality must be selected before context establishment")
+	}
+	c.confidential = true
+	return nil
+}
+
+func (c *gssapiClient) SealLimits() (send, receive int, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != gssNegotiated || !c.confidential || c.sendLimit <= sealedOverhead {
+		return 0, 0, fmt.Errorf("GSSAPI confidentiality was not negotiated")
+	}
+	return c.sendLimit - sealedOverhead, MaxSASLToken, nil
+}
+
+func (c *gssapiClient) messageKey() (types.EncryptionKey, byte) {
+	if len(c.subkey.KeyValue) != 0 {
+		return c.subkey, 4
+	}
+	if len(c.auth.SubKey.KeyValue) != 0 {
+		return c.auth.SubKey, 0
+	}
+	return c.ekey, 0
+}
+
+func (c *gssapiClient) sealFailure(message string) error {
+	c.dispose()
+	return fmt.Errorf("GSSAPI sealed context: %s", message)
+}
+
+func (c *gssapiClient) Wrap(message []byte) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != gssNegotiated || !c.confidential || len(message) == 0 || len(message) > c.sendLimit-sealedOverhead || c.sender == math.MaxUint64 {
+		return nil, c.sealFailure("invalid state, message size or exhausted sender sequence")
+	}
+	key, flags := c.messageKey()
+	header := make([]byte, 16)
+	header[0], header[1], header[2], header[3] = 5, 4, flags|2, 255
+	binary.BigEndian.PutUint64(header[8:], c.sender)
+	plaintext := make([]byte, len(message)+len(header))
+	copy(plaintext, message)
+	copy(plaintext[len(message):], header)
+	defer clear(plaintext)
+	etype, err := crypto.GetEtype(key.KeyType)
+	if err != nil {
+		return nil, c.sealFailure("unsupported message enctype")
+	}
+	_, ciphertext, err := etype.EncryptMessage(key.KeyValue, plaintext, keyusage.GSSAPI_INITIATOR_SEAL)
+	if err != nil {
+		return nil, c.sealFailure("message encryption failed")
+	}
+	c.sender++
+	return append(header, ciphertext...), nil
+}
+
+func (c *gssapiClient) Unwrap(encoded []byte) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != gssNegotiated || !c.confidential || len(encoded) < sealedOverhead+1 || len(encoded) > MaxSASLToken || c.receiver == math.MaxUint64 {
+		return nil, c.sealFailure("invalid state, token size or exhausted receiver sequence")
+	}
+	key, flags := c.messageKey()
+	header := encoded[:16]
+	if header[0] != 5 || header[1] != 4 || header[2] != flags|3 || header[3] != 255 || binary.BigEndian.Uint64(header[8:]) != c.receiver {
+		return nil, c.sealFailure("invalid confidentiality, direction, subkey or sequence")
+	}
+	body := bytes.Clone(encoded[16:])
+	defer clear(body)
+	rotation := int(binary.BigEndian.Uint16(header[6:8])) % len(body)
+	if rotation != 0 {
+		copy(body, append(bytes.Clone(body[rotation:]), body[:rotation]...))
+	}
+	plaintext, err := crypto.DecryptMessage(body, key, keyusage.GSSAPI_ACCEPTOR_SEAL)
+	defer clear(plaintext)
+	if err != nil {
+		return nil, c.sealFailure("message integrity verification failed")
+	}
+	extra := int(binary.BigEndian.Uint16(header[4:6]))
+	expected := bytes.Clone(header)
+	expected[6], expected[7] = 0, 0
+	if len(plaintext) <= 16+extra || !bytes.Equal(plaintext[len(plaintext)-16:], expected) {
+		return nil, c.sealFailure("encrypted header or padding mismatch")
+	}
+	c.receiver++
+	return bytes.Clone(plaintext[:len(plaintext)-16-extra]), nil
+}

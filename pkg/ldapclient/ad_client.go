@@ -187,9 +187,9 @@ type TrustedDomainInfo struct {
 type SiteSubnet = sitedetect.SiteSubnet
 
 // NewADClient creates and connects a new Active Directory LDAP client.
-// It requires verified StartTLS/LDAPS before any bind/search and performs GSSAPI
-// authentication by default. UseTLS is retained for source compatibility only;
-// zero-valued library configurations are protected, never plaintext.
+// It requires verified TLS or explicitly selected GSSAPI sealing before any
+// search. UseTLS is retained for source compatibility only; zero-valued library
+// configurations use verified TLS, never plaintext.
 // Anonymous bind can be explicitly enabled for root-context-only scenarios.
 func NewADClient(config Config) (*ADClient, error) {
 	return NewADClientContext(context.Background(), config)
@@ -235,6 +235,10 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		return nil, err
 	}
 	serverHost := strings.TrimSuffix(endpoint.Hostname(), ".")
+	sealed := config.Protection == "gss_seal"
+	if sealed && config.AllowAnonymousRootBind {
+		return nil, fmt.Errorf("gss_seal requires machine GSSAPI authentication; anonymous root bind is incompatible")
+	}
 	policy := ldaptransport.Policy{Protection: config.Protection, CAFile: config.TLSCAFile, Revocation: config.TLSRevocation}
 	if err := ldaptransport.ValidatePolicy(policy); err != nil {
 		return nil, err
@@ -265,8 +269,15 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	if config.DebugLDAP {
 		wrap = func(conn net.Conn) net.Conn { return newLoggingConn(conn, captureDir()) }
 	}
-	conn, raw, err := ldaptransport.Dial(ctx, server, trust, config.Dialer, wrap)
-	stats.ObserveDCTCPHandshake(serverHost, "ldap_dial", time.Since(tcpStart), err)
+	var raw net.Conn
+	if sealed {
+		conn, raw, err = dialSealedAD(ctx, server, trust, config, serverHost, wrap)
+	} else {
+		conn, raw, err = ldaptransport.Dial(ctx, server, trust, config.Dialer, wrap)
+	}
+	if !sealed {
+		stats.ObserveDCTCPHandshake(serverHost, "ldap_dial", time.Since(tcpStart), err)
+	}
 
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to protected LDAP: %w", err)
@@ -293,7 +304,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("failed anonymous LDAP bind: %w", err)
 		}
 		logging.Infof("Authenticated to AD LDAP with anonymous bind override")
-	} else {
+	} else if !sealed {
 		if config.KerberosKeytab == "" || config.KerberosPrincipal == "" {
 			conn.Close()
 			return nil, fmt.Errorf("kerberos keytab/principal required for GSSAPI bind (or enable anonymous root bind override)")
@@ -307,6 +318,8 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 			return nil, fmt.Errorf("failed to bind with GSSAPI: %w", err)
 		}
 		logging.Infof("Authenticated to AD LDAP with GSSAPI (principal: %s)", config.KerberosPrincipal)
+	} else {
+		logging.Infof("Authenticated to AD LDAP with mutual GSSAPI confidentiality (principal: %s)", config.KerberosPrincipal)
 	}
 	if !stop() || ctx.Err() != nil {
 		conn.Close()
