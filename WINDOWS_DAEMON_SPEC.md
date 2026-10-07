@@ -948,7 +948,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W04 | Protected upstream LDAP and host CA trust | W01, W02 | 6, 13 | done (Linux + native library qualification; Windows runtime remains gated) |
 | W05 | Actual GSSAPI sign-and-seal transport | W04 | 13 | done (synthetic, native Windows and consenting read-only AD qualification; TLS-plus-seal rejected by AD design) |
 | W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | done (Linux + native Windows library qualification; forwarding/auth/runtime remain gated) |
-| W07 | LDAP search forwarding and read racing | W06 | 6, 7, 12 | pending |
+| W07 | LDAP search forwarding and read racing | W06 | 6, 7, 12 | done (bounded opt-in library; Linux/native/read-only AD qualification; user Bind/cache/runtime remain gated) |
 | W08 | Exact-query cache and safe object reuse | W07 | 7 | pending |
 | W09 | Live password binds and race decisions | W07 | 4, 5, 6 | pending |
 | W10 | Optional credential cache and cached sessions | W08, W09 | 6, 14 | pending |
@@ -1921,6 +1921,116 @@ authorization contexts. A user-context hedge cannot reuse machine privileges
 or secretly multiply password binds; if a second authorized session is absent,
 use the single existing session and report that the hedge was not eligible.
 **Non-goals:** cache hits, arbitrary all-DC fan-out, general offline LDAP execution.
+
+#### W07 completion record (2026-10-07)
+
+**Implemented and re-evaluated:**
+
+- Explicit library wiring: `domain.Config.LDAPProxyReads` creates protected
+  bounded machine sessions; `Forwarders.LDAPDomain`, `ldapproxy.NewBackend`
+  and `PrepareWithBackend` connect the frontend. Non-opted-in legacy/unbound/
+  anonymous clients cannot be borrowed. Omitted backend preserves W06's
+  unavailable directory-search boundary, and disabled LDAP performs no
+  backend/certificate initialization. No normal Windows bootstrap is enabled.
+- Existing domain discovery, ordering, borrowing, generation ownership,
+  transport retirement and DC health are reused. A shared two-attempt hedge
+  helper also preserves legacy typed-query failover, named-DC errors and the
+  disable-timer setting. Proxy attempt deadlines are distinguished from caller
+  deadlines, winner cancellation and retired generations for health feedback.
+- Preferred immediately, one additional DC after 100 ms or immediate retryable
+  failure, at most two launched searches. Timer disable retains failure
+  failover. First complete successful result, including empty, wins. Losers are
+  canceled/joined, every lease is released or explicitly transferred, and
+  errors/partial entries never become a success or interleave on the wire.
+  Static error diagnostics do not disclose upstream payloads.
+- Identity-bound tests use private authenticated-session contexts only:
+  matching identity, live existing user session and different DC are required;
+  machine sessions are excluded even if their identity matches. Single-session
+  reads report hedge ineligible. Actual verified-StartTLS fixtures authenticate
+  each synthetic user connection once and prove read hedging performs no
+  additional password Bind, machine fallback or projection expansion.
+  Production password Bind still returns unavailable until W09.
+- RFC 2696 is the only supported control. Response cookies become random
+  32-byte, connection/query-bound, single-use tokens. Continuations and
+  size-zero abandonment retain the exact owning authenticated session/DC/
+  generation and never re-race/reborrow. Cross-client reuse, replay, query
+  mutation, stale owners and size overflow are refused. Bind, StartTLS,
+  connection close and two-minute expiry invalidate pins.
+- Plain requested AD ranged attributes are completed before winner selection
+  on the same owning DC/object. Explicit range requests preserve their slices.
+  Binary values survive encoding. Gaps/cardinality errors, changed objects,
+  out-of-query DNs, duplicate/unrequested attributes, referrals and unsupported
+  controls fail closed; partial membership cannot be mistaken for absence.
+- Raw async searches bypass persistent projection caches entirely. Cancellation
+  drains/joins the LDAP fork's response producer, including early byte/value
+  refusal. Opted-in readers cap decrypted frames before dependency allocation,
+  bound BER traversal and validate response shapes before unchecked fork
+  decoding. Legacy clients keep their previous transport limits.
+- Measured limits: upstream frame and complete emitted result <= 1 MiB;
+  upstream BER body depth <= 8 and nodes <= 8,192; result values <= 8,192; range
+  follow-ups <= 32; at most 16 pins/connection; upstream cookies <= 4,096 bytes.
+  A wired search reserves 16,842,752 bytes/one worker; a pin reserves
+  131,072 bytes/one worker. Pins retain query/cursor state, not completed entries.
+  The default 64 MiB LDAP admission pool allows at most three wired searches,
+  fewer with existing connections/pins; credits are not total-process RSS.
+  `Backend.Snapshot` exposes reads/attempts/second-attempt races or failovers/
+  hedge-ineligible reads/failures without query or password payloads.
+
+**Re-evaluation fixes:** removed retained completed page entries outside cursor
+credit; increased cursor-state credit; made expiry cleanup part of Work drain;
+rechecked generation after range completion; validated explicit-range
+cardinality, primitive/constructed tags and nontruncating result codes/message
+IDs; launched retry before potentially slow discarded-cursor cleanup; preserved
+disable-timer retry failover; distinguished attempt timeout health from caller
+cancellation. Each has focused or wire regression coverage.
+
+**Qualification:** final three shuffled race repetitions passed across netutil,
+domain, ldaptransport, ldaputil, ldapclient, ldapproxy and proxylisteners; the
+expanded wired frontend also passed five repetitions. Linux command build and
+full pkg/cmd vet passed. A broad three-pass randomized pkg/cmd race run passed
+with exactly the two baseline fixtures below explicitly excluded. Earlier
+unmodified full runs passed build/test/vet/fixed-seed races but failed random
+qualification on those fixtures; a clean complete `make check` is **not claimed**.
+Upstream response fuzzing passed 380,098 executions/20 seconds; final inbound
+framing/message/query/filter/control fuzzing passed 346,987/20 seconds.
+Three race-instrumented consenting read-only AD repetitions passed both bounded
+verified-TLS and GSS-seal machine search/paging and the existing sealing fixture.
+No password authentication attempt or directory mutation was performed.
+
+Both Windows commands and all seven related test packages cross-built;
+changed-package Windows vet passed. Native Windows 10.0.17763 amd64 ran
+shuffled three-pass framing/proxy/range/paging/user-wire/domain/hedge/bounded
+search/listener suites, with the disclosed native baseline assertions isolated.
+Final proxy/domain/netutil/bounded-transport repetitions passed after the last
+health/cancellation changes. This is portability evidence, not W17 release
+certification for Server 2022/2025 or Windows 11.
+
+**Explicit baseline limitations, not W07 fixes:** unmodified `make check`
+intermittently fails the previously documented partial-conflict test's
+asynchronous readiness probe (connection refused), or Kerberos' UDP-selected
+ephemeral port colliding with TCP (`TestProxyCloseDrainsUDPAndIdleTCP`).
+The broad qualifying command excluded exactly
+`TestCustomPortsPartialConflictRecoveryAndDrain` and
+`TestProxyCloseDrainsUDPAndIdleTCP`; all seven W07 package race suites passed
+without exclusions. An initial loaded run also hit the existing one-millisecond
+Work shutdown fixture; 30 isolated repetitions and final related-package races
+passed. Native certificate verification's aggregate process-handle assertion
+failed 197/215 and 314/320; archived unchanged W06 HEAD reproduced 203/215 under
+the same seed `1791382195502439800`. The final native transport scope excluded
+only that assertion. Native legacy packet-capture qualification also has a
+Unix permission-bit assertion incompatible with Windows; it was excluded from
+the qualifying legacy client suite, not relaxed or reported as passing.
+
+**Deliberate limits:** known discarded paging cookies get a bounded 200-ms
+size-zero cleanup on their owner. Cancellation before receiving a cookie cannot
+remove unknown server cursor state; server expiry still applies. The required
+LDAP fork's concrete-type `TLSConnectionState` accessor is unavailable behind
+the bounded proxy wrapper; trust and confidentiality remain construction-time
+requirements, never inferred from that accessor or silently downgraded.
+User authentication is still fixture-only; W08 caching, W09 password decisions,
+W10 cached credentials, SCM/logging/installation and production Windows startup
+retain their later gates. No unresolved W07 implementation finding remains;
+repository-wide clean baseline qualification and W17 certification remain open.
 
 ### W08 - Add directory-query caching
 

@@ -1,0 +1,237 @@
+package ldapproxy
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+const searchCredit = 16*MaxFrame + 65536
+
+type readSession interface {
+	DC() string
+	Identity() string
+	IsMachine() bool
+	Current() bool
+	Search(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
+	Close()
+}
+
+// authorization is populated only by authenticated-session fixtures until W09.
+// It never invokes the machine provider or opens another password connection.
+type authorization struct {
+	identity string
+	sessions []readSession
+}
+
+type Backend struct {
+	machine                                       func() ([]readSession, error)
+	disableHedge                                  bool
+	reads, attempts, hedges, ineligible, failures atomic.Uint64
+}
+
+type ReadStats struct {
+	Reads, Attempts, Hedges, HedgeIneligible, Failures uint64
+}
+
+func (b *Backend) Snapshot() ReadStats {
+	return ReadStats{b.reads.Load(), b.attempts.Load(), b.hedges.Load(), b.ineligible.Load(), b.failures.Load()}
+}
+
+func NewBackend(d *domain.Domain) (*Backend, error) {
+	if d == nil || !d.ProxyReadsEnabled() {
+		return nil, errors.New("LDAP proxy backend requires a domain configured with LDAPProxyReads")
+	}
+	return &Backend{disableHedge: !d.ProxyReadHedgeEnabled(), machine: func() ([]readSession, error) {
+		sessions, err := d.BorrowProxyReadSessions()
+		if err != nil {
+			return nil, err
+		}
+		result := make([]readSession, len(sessions))
+		for i, session := range sessions {
+			result[i] = session
+		}
+		return result, nil
+	}}, nil
+}
+
+type readLease struct {
+	readSession
+	release func()
+	once    sync.Once
+}
+
+func (s *readLease) Close() { s.once.Do(s.release) }
+
+type readResult struct {
+	result *ldap.SearchResult
+	lease  *readLease
+	query  Query
+}
+
+func (r *readResult) close() {
+	if r == nil || r.lease == nil {
+		return
+	}
+	if page, ok := ldap.FindControl(r.result.Controls, ldap.ControlTypePaging).(*ldap.ControlPaging); ok && r.query.Page != nil {
+		if cookie := page.Cookie; len(cookie) != 0 && len(cookie) <= 4096 && r.lease.Current() {
+			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+			request, err := upstreamRequest(r.query)
+			if err == nil {
+				control := ldap.NewControlPaging(0)
+				control.SetCookie(slices.Clone(cookie))
+				request.Controls = []ldap.Control{control}
+				_, err = r.lease.Search(ctx, request)
+			}
+			cancel()
+			if err != nil {
+				logging.Warnf("[LDAP-SVC] paging cleanup failed kind=%s", dcrouter.ClassifyError(err))
+			}
+		}
+	}
+	r.lease.Close()
+}
+
+func upstreamRequest(q Query) (*ldap.SearchRequest, error) {
+	packet, err := ber.DecodePacketErr(q.Filter)
+	if err != nil {
+		return nil, denied(2, "invalid bounded filter")
+	}
+	filter, err := ldap.DecompileFilter(packet)
+	if err != nil {
+		return nil, denied(2, "unsupported bounded filter")
+	}
+	request := ldap.NewSearchRequest(q.BaseDN, int(q.Scope), int(q.Deref), int(q.Size), int(q.Time), q.TypesOnly, filter, slices.Clone(q.Attributes), nil)
+	if q.Page != nil {
+		page := ldap.NewControlPaging(q.Page.Size)
+		page.SetCookie(slices.Clone(q.Page.Cookie))
+		request.Controls = []ldap.Control{page}
+	}
+	return request, nil
+}
+
+func (b *Backend) read(ctx context.Context, q Query, user *authorization, pinned *readLease) (*readResult, error) {
+	b.reads.Add(1)
+	var leases []*readLease
+	if pinned != nil {
+		leases = []*readLease{pinned}
+	} else if user != nil {
+		if user.identity == "" {
+			return nil, denied(50, "authenticated session identity is unavailable")
+		}
+		for _, session := range user.sessions {
+			if session != nil && session.Current() && !session.IsMachine() && session.Identity() == user.identity {
+				leases = append(leases, &readLease{readSession: session, release: func() {}})
+			}
+		}
+	} else {
+		if b.machine == nil {
+			return nil, denied(52, "machine read provider is unavailable")
+		}
+		sessions, err := b.machine()
+		if err != nil {
+			return nil, err
+		}
+		for _, session := range sessions {
+			if session != nil && session.IsMachine() {
+				leases = append(leases, &readLease{readSession: session, release: session.Close})
+			} else if session != nil {
+				session.Close()
+			}
+		}
+	}
+	if len(leases) == 0 {
+		b.failures.Add(1)
+		return nil, denied(52, "no authorized LDAP session is available")
+	}
+	var winner *readLease
+	defer func() {
+		for _, lease := range leases {
+			if lease != winner {
+				lease.Close()
+			}
+		}
+	}()
+	seen := make(map[string]bool)
+	eligible := make(map[string]bool)
+	for _, lease := range leases {
+		if lease.Current() && lease.DC() != "" {
+			eligible[lease.DC()] = true
+		}
+	}
+	next := 0
+	admit := func() (func(context.Context) (*readResult, error), bool) {
+		for next < len(leases) {
+			lease := leases[next]
+			next++
+			if !lease.Current() || lease.DC() == "" || seen[lease.DC()] {
+				continue
+			}
+			seen[lease.DC()] = true
+			return func(ctx context.Context) (*readResult, error) {
+				b.attempts.Add(1)
+				ctx, cancel := context.WithTimeoutCause(ctx, 2*time.Second, netutil.ErrReadAttemptTimeout)
+				defer cancel()
+				request, err := upstreamRequest(q)
+				if err != nil {
+					return nil, err
+				}
+				result, err := lease.Search(ctx, request)
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				}
+				if err == nil && (result == nil || !lease.Current()) {
+					err = denied(52, "search did not complete on a current authorized session")
+				}
+				if err == nil {
+					err = completeRanges(ctx, lease, q, result)
+				}
+				if err == nil && !lease.Current() {
+					err = denied(52, "search owner changed before complete result selection")
+				}
+				if ctx.Err() != nil {
+					err = ctx.Err()
+				}
+				if err != nil {
+					b.failures.Add(1)
+					if result != nil {
+						return &readResult{result: result, lease: lease, query: q}, err
+					}
+					return nil, err
+				}
+				return &readResult{result: result, lease: lease, query: q}, nil
+			}, true
+		}
+		return nil, false
+	}
+	if pinned == nil && (b.disableHedge || len(eligible) < 2) {
+		b.ineligible.Add(1)
+	}
+	retry := func(err error) bool {
+		var refusal *refusal
+		return dcrouter.Retryable(err) || errors.As(err, &refusal) && (refusal.code == 51 || refusal.code == 52)
+	}
+	delay := 100 * time.Millisecond
+	if b.disableHedge {
+		delay = -1
+	}
+	result, err := netutil.Hedge(ctx, admit, delay, retry, func(r *readResult) { r.close() })
+	if result.Attempts == 2 {
+		b.hedges.Add(1)
+	}
+	if err != nil {
+		return nil, err
+	}
+	winner = result.Value.lease
+	return result.Value, nil
+}

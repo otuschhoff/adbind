@@ -99,9 +99,10 @@ func readFrame(reader io.Reader) ([]byte, error) {
 }
 
 type request struct {
-	id       int32
-	op       element
-	controls bool
+	id          int32
+	op          element
+	controls    bool
+	controlData []byte
 }
 
 func message(frame []byte) (request, error) {
@@ -119,13 +120,15 @@ func message(frame []byte) (request, error) {
 		return request{}, err
 	}
 	hasControls := len(body) > 0
+	var controlData []byte
 	if hasControls {
 		controls, remaining, err := expected(body, 0xa0)
 		if err != nil || len(remaining) != 0 || validateControls(controls) != nil {
 			return request{}, errors.New("invalid LDAP controls")
 		}
+		controlData = controls
 	}
-	return request{id: value, op: op, controls: hasControls}, nil
+	return request{id: value, op: op, controls: hasControls, controlData: controlData}, nil
 }
 
 func text(data []byte, limit int) (string, error) {
@@ -184,6 +187,10 @@ func envelope(id int32, operation *ber.Packet) *ber.Packet {
 }
 
 func result(id int32, tag byte, code uint16, diagnostic, oid string) []byte {
+	return resultPacket(id, tag, code, diagnostic, oid).Bytes()
+}
+
+func resultPacket(id int32, tag byte, code uint16, diagnostic, oid string) *ber.Packet {
 	op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ber.Tag(tag&31), nil, "LDAPResult")
 	op.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, int64(code), "resultCode"))
 	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matchedDN"))
@@ -191,7 +198,7 @@ func result(id int32, tag byte, code uint16, diagnostic, oid string) []byte {
 	if oid != "" {
 		op.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 10, oid, "responseName"))
 	}
-	return envelope(id, op).Bytes()
+	return envelope(id, op)
 }
 
 type refusal struct {

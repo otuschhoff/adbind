@@ -9,6 +9,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/listeners"
@@ -20,6 +21,7 @@ type Forwarders struct {
 	DNS                func(context.Context, []byte) ([]byte, error)
 	Kerberos           func(context.Context, []byte, string) ([]byte, string, string, error)
 	LDAPStateDirectory string
+	LDAPDomain         *domain.Domain
 }
 
 type Service struct {
@@ -48,7 +50,7 @@ func (s *Service) Close() error {
 
 // Start explicitly opts into independent DNS/Kerberos/LDAP ownership. Callers must
 // supply generation-aware forwarders; this is not a Windows runtime bootstrap.
-// LDAP exposes W06 protocol/policy only; directory forwarding/auth are not wired.
+// LDAP forwarding requires an opted-in bounded machine domain; user Bind stays gated.
 func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts listeners.Options) (*Service, error) {
 	if cfg == nil {
 		return nil, errors.New("proxy listeners require configuration")
@@ -65,7 +67,14 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	}
 	var ldapServer *ldapproxy.Server
 	if settings.LDAP.Enabled {
-		ldapServer, err = ldapproxy.Prepare(settings.LDAP, settings.LDAPProxy, forwarders.LDAPStateDirectory, cfg.ServiceLimits)
+		var backend *ldapproxy.Backend
+		if forwarders.LDAPDomain != nil {
+			backend, err = ldapproxy.NewBackend(forwarders.LDAPDomain)
+			if err != nil {
+				return nil, err
+			}
+		}
+		ldapServer, err = ldapproxy.PrepareWithBackend(settings.LDAP, settings.LDAPProxy, forwarders.LDAPStateDirectory, cfg.ServiceLimits, backend)
 		if err != nil {
 			return nil, fmt.Errorf("prepare LDAP boundary: %w", err)
 		}

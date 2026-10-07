@@ -38,6 +38,7 @@ type Config struct {
 	LDAPBaseDN                string
 	UseTLS                    bool
 	DisableLDAPReadHedge      bool
+	LDAPProxyReads            bool
 
 	DebugLDAP              bool
 	TLSCAFile              string
@@ -641,6 +642,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	client, err := factory(ctx, ldapclient.Config{
 		Dialer:                    directoryDialer{dc: dc},
 		Server:                    server,
+		ProxySearch:               cfg.LDAPProxyReads,
 		BaseDN:                    d.baseDN,
 		HomeDirBasePath:           cfg.HomeDirBasePath,
 		UseTLS:                    cfg.UseTLS,
@@ -850,14 +852,10 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		return zero, 0, fmt.Errorf("%s failed: no LDAP DC connection available for domain %s", opName, d.dnsDomain)
 	}
 
-	results := make(chan ldapQueryResult[T], 2)
 	start := time.Now()
-	var workers sync.WaitGroup
-	defer workers.Wait()
-	defer cancel()
-	next, active, launched := 0, 0, 0
-	launch := func() bool {
-		for next < len(clients) && launched < 2 {
+	next := 0
+	admit := func() (func(context.Context) (ldapQueryResult[T], error), bool) {
+		for next < len(clients) {
 			candidate := clients[next]
 			next++
 			release, borrowed := d.borrowLDAPClient(candidate)
@@ -869,11 +867,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 				release()
 				continue
 			}
-			active++
-			launched++
-			workers.Add(1)
-			go func() {
-				defer workers.Done()
+			return func(ctx context.Context) (ldapQueryResult[T], error) {
 				defer release()
 				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
 				defer cancelAttempt()
@@ -886,53 +880,33 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 					feedback = context.Canceled
 				}
 				d.router.FinishAttempt(attempt, feedback)
-				select {
-				case results <- ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result, err: err}:
-				case <-ctx.Done():
-					return
+				if err != nil && ctx.Err() == nil {
+					logLDAPQueryFailure(d, opName, target, candidate.fqdn, err)
+					if dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
+						d.retireLDAPCandidate(candidate)
+					}
 				}
-			}()
-			return true
+				if err != nil {
+					return ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result, err: err}, fmt.Errorf("%s: %w", candidate.fqdn, err)
+				}
+				return ldapQueryResult[T]{fqdn: candidate.fqdn, client: candidate.client, result: result}, nil
+			}, true
 		}
-		return false
+		return nil, false
 	}
 
-	launch()
-	hedge := time.NewTimer(100 * time.Millisecond)
+	delay := 100 * time.Millisecond
 	if d.cfg.DisableLDAPReadHedge {
-		hedge.Stop()
+		delay = -1
 	}
-	defer hedge.Stop()
-	failures := make([]error, 0, 2)
-	for active > 0 {
-		var res ldapQueryResult[T]
-		select {
-		case <-ctx.Done():
-			return zero, time.Since(start), ctx.Err()
-		case <-hedge.C:
-			launch()
-			continue
-		case res = <-results:
-		}
-		active--
-		if res.err == nil {
-			return res.result, time.Since(start), nil
-		}
-
-		logLDAPQueryFailure(d, opName, target, res.fqdn, res.err)
-		if ctx.Err() == nil && dcrouter.ClassifyError(res.err) == dcrouter.FailureTransport {
-			d.retireLDAPCandidate(ldapClientCandidate{fqdn: res.fqdn, client: res.client})
-		}
-		failures = append(failures, fmt.Errorf("%s: %w", res.fqdn, res.err))
-		if isRetryableLDAPError(res.err) {
-			launch()
-		}
+	result, err := netutil.Hedge(ctx, admit, delay, isRetryableLDAPError, nil)
+	if err == nil {
+		return result.Value.result, time.Since(start), nil
 	}
-
-	if len(failures) == 0 {
-		failures = append(failures, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("all LDAP candidates are in backoff")))
+	if result.Attempts == 0 {
+		err = ldap.NewError(ldap.LDAPResultUnavailable, errors.New("all LDAP candidates are in backoff"))
 	}
-	return zero, time.Since(start), fmt.Errorf("%s failed across %d LDAP DCs for %s: %w", opName, launched, target, errors.Join(failures...))
+	return zero, time.Since(start), fmt.Errorf("%s failed across %d LDAP DCs for %s: %w", opName, result.Attempts, target, err)
 }
 
 func (d *Domain) watchDN(dn string) {

@@ -1,0 +1,62 @@
+package ldapproxy
+
+import (
+	"context"
+	"errors"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+)
+
+func proxyError(err error) (uint16, string) {
+	var policy *refusal
+	if errors.As(err, &policy) {
+		return policy.code, policy.message
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return 3, "directory request deadline or cancellation"
+	}
+	var upstream *ldap.Error
+	if errors.As(err, &upstream) && upstream.ResultCode > 0 && upstream.ResultCode <= 80 {
+		return upstream.ResultCode, "upstream LDAP search failed"
+	}
+	return 52, "protected directory search is unavailable"
+}
+
+func searchResult(id int32, result *ldap.SearchResult, cookie []byte) ([]byte, error) {
+	var output []byte
+	for _, entry := range result.Entries {
+		op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "SearchResultEntry")
+		op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, 4, entry.DN, "objectName"))
+		list := ber.NewSequence("attributes")
+		for _, attr := range entry.Attributes {
+			attribute := ber.NewSequence("attribute")
+			attribute.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, 4, attr.Name, "type"))
+			values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
+			for _, value := range attr.ByteValues {
+				values.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, 4, string(value), "value"))
+			}
+			attribute.AppendChild(values)
+			list.AppendChild(attribute)
+		}
+		op.AppendChild(list)
+		output = append(output, envelope(id, op).Bytes()...)
+		if len(output) > MaxFrame-4096 {
+			return nil, denied(11, "encoded complete result exceeds byte budget")
+		}
+	}
+	done := resultPacket(id, 0x65, 0, "", "")
+	if len(result.Controls) != 0 {
+		page := result.Controls[0].(*ldap.ControlPaging)
+		control := ldap.NewControlPaging(page.PagingSize)
+		control.SetCookie(cookie)
+		controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
+		controls.AppendChild(control.Encode())
+		done.AppendChild(controls)
+	}
+	output = append(output, done.Bytes()...)
+	if len(output) > MaxFrame {
+		return nil, denied(11, "complete result exceeds wire byte budget")
+	}
+	return output, nil
+}

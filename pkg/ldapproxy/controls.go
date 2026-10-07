@@ -1,0 +1,79 @@
+package ldapproxy
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"errors"
+	"slices"
+
+	"github.com/go-ldap/ldap/v3"
+)
+
+type PageRequest struct {
+	Size   uint32
+	Cookie []byte
+}
+
+func pageControl(body []byte) (*PageRequest, error) {
+	control, remaining, err := expected(body, 0x30)
+	if err != nil || len(remaining) != 0 {
+		return nil, denied(12, "only one paging control is supported")
+	}
+	oid, rest, err := expected(control, 4)
+	if err != nil || string(oid) != ldap.ControlTypePaging {
+		return nil, denied(12, "unsupported LDAP search control")
+	}
+	if len(rest) > 0 && rest[0] == 1 {
+		_, rest, err = expected(rest, 1)
+		if err != nil {
+			return nil, err
+		}
+	}
+	value, rest, err := expected(rest, 4)
+	if err != nil || len(rest) != 0 {
+		return nil, errors.New("invalid paging value")
+	}
+	value, rest, err = expected(value, 0x30)
+	if err != nil || len(rest) != 0 {
+		return nil, errors.New("invalid paging sequence")
+	}
+	size, value, err := expected(value, 2)
+	limit, sizeErr := integer(size)
+	if err != nil || sizeErr != nil || limit > 5000 {
+		return nil, denied(11, "paging size exceeds policy limit")
+	}
+	cookie, rest, err := expected(value, 4)
+	if err != nil || len(rest) != 0 || len(cookie) > 4096 {
+		return nil, errors.New("invalid bounded paging cookie")
+	}
+	return &PageRequest{Size: uint32(limit), Cookie: bytes.Clone(cookie)}, nil
+}
+
+func queryKey(q Query) [32]byte {
+	q.Page = nil
+	request, err := upstreamRequest(q)
+	if err != nil {
+		return [32]byte{}
+	}
+	// Fields are length-framed to prevent ambiguous concatenation.
+	var body []byte
+	add := func(value []byte) {
+		size := uint32(len(value))
+		body = append(body, byte(size>>24), byte(size>>16), byte(size>>8), byte(size))
+		body = append(body, value...)
+	}
+	add([]byte(request.BaseDN))
+	add(q.Filter)
+	add([]byte{byte(q.Scope), byte(q.Deref), byte(q.Size >> 8), byte(q.Size), byte(q.Time)})
+	if q.TypesOnly {
+		add([]byte{1})
+	} else {
+		add([]byte{0})
+	}
+	attrs := slices.Clone(q.Attributes)
+	slices.Sort(attrs)
+	for _, attr := range attrs {
+		add([]byte(attr))
+	}
+	return sha256.Sum256(body)
+}

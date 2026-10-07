@@ -18,6 +18,7 @@ type Query struct {
 	TypesOnly                bool
 	Attributes               []string
 	Filter                   []byte
+	Page                     *PageRequest
 }
 
 func trustedLocal(bound netip.Addr, peer net.Addr, enabled bool) bool {
@@ -130,7 +131,8 @@ func (s *Server) restrict(q *Query) error {
 		case "+":
 			return denied(50, "operational wildcard attributes are not permitted")
 		default:
-			if !s.allowed[name] || ldappolicy.SensitiveAttribute(name) {
+			base, _, _, _, _, err := rangeAttribute(name)
+			if err != nil || !s.allowed[base] || ldappolicy.SensitiveAttribute(name) {
 				return denied(50, "requested attribute is not permitted")
 			}
 			restricted = append(restricted, name)
