@@ -1,11 +1,14 @@
 package logging
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +21,7 @@ type Logger struct {
 	warnLog          *log.Logger
 	errorLog         *log.Logger
 	debugLog         *log.Logger
-	fileLog          *os.File
+	dispatcher       *Dispatcher
 	mirrorFilePath   string
 	useJournal       bool
 	useStdout        bool
@@ -26,11 +29,11 @@ type Logger struct {
 	journalEnabled   bool
 	journalConnected bool
 	debugEnabled     bool
+	shutdownTimeout  time.Duration
 }
 
 var (
 	defaultLogger *Logger
-	loggerOnce    sync.Once
 	defaultMu     sync.Mutex
 )
 
@@ -39,9 +42,13 @@ type Severity int
 
 // Options configures logger initialization behavior.
 type Options struct {
-	Debug          bool
-	MirrorFilePath string
-	AutoSuffixFile bool
+	Debug           bool
+	MirrorFilePath  string
+	AutoSuffixFile  bool
+	File            *FileOptions
+	Structured      *DispatcherOptions
+	DisableConsole  bool
+	ShutdownTimeout time.Duration
 }
 
 const (
@@ -64,11 +71,15 @@ func Init(debugFlag bool) error {
 func InitWithOptions(opts Options) error {
 	defaultMu.Lock()
 	defer defaultMu.Unlock()
-	var err error
-	loggerOnce.Do(func() {
-		defaultLogger, err = NewLoggerWithOptions(opts)
-	})
-	return err
+	if defaultLogger != nil {
+		return errors.New("logger already initialized; configure logging before first use")
+	}
+	logger, err := NewLoggerWithOptions(opts)
+	if err != nil {
+		return err
+	}
+	defaultLogger = logger
+	return nil
 }
 
 // NewLogger creates a new logger instance.
@@ -85,6 +96,9 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 	}
 	l := &Logger{
 		debugEnabled: opts.Debug,
+	}
+	if opts.ShutdownTimeout < 0 || opts.ShutdownTimeout > 30*time.Second {
+		return nil, errors.New("logging shutdown timeout must be between zero and 30 seconds")
 	}
 
 	// Detect if running under systemd
@@ -112,31 +126,79 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 		l.journalConnected = false
 	}
 
-	// Create loggers
-	l.infoLog = log.New(l.newWriter(SevInfo), "", log.LstdFlags)
-	l.warnLog = log.New(l.newWriter(SevWarn), "", log.LstdFlags)
-	l.errorLog = log.New(l.newWriter(SevError), "", log.LstdFlags)
-	l.debugLog = log.New(l.newWriter(SevDebug), "", log.LstdFlags)
-
+	var fileOptions *FileOptions
+	if opts.File != nil {
+		copy := *opts.File
+		fileOptions = &copy
+	}
 	if strings.TrimSpace(opts.MirrorFilePath) != "" {
+		if fileOptions != nil {
+			return nil, errors.New("choose either File or MirrorFilePath logging options")
+		}
 		resolvedPath := strings.TrimSpace(opts.MirrorFilePath)
+		familyPath := ""
 		if opts.AutoSuffixFile {
+			familyPath = resolvedPath
 			resolvedPath = withTimestampSuffix(resolvedPath, time.Now().UTC())
 		}
-		if dir := filepath.Dir(resolvedPath); dir != "" && dir != "." {
-			if err := os.MkdirAll(dir, 0755); err != nil {
-				return nil, fmt.Errorf("failed to create log directory %q: %w", dir, err)
+		resolvedPath, err := filepath.Abs(resolvedPath)
+		if err != nil {
+			return nil, err
+		}
+		fileOptions = &FileOptions{Path: resolvedPath}
+		if familyPath != "" {
+			fileOptions.FamilyPath, err = filepath.Abs(familyPath)
+			if err != nil {
+				return nil, err
 			}
 		}
-		fh, err := os.OpenFile(resolvedPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open log file %q: %w", resolvedPath, err)
-		}
-		l.fileLog = fh
-		l.mirrorFilePath = resolvedPath
-		l.useFile = true
 	}
-
+	if opts.Structured != nil || fileOptions != nil || opts.DisableConsole || runtime.GOOS == "windows" {
+		policy := DispatcherOptions{}
+		if opts.Structured != nil {
+			policy = *opts.Structured
+		}
+		if policy.Emergency == nil {
+			policy.Emergency = func(event Event) {
+				fmt.Fprintf(os.Stderr, "adbind logging emergency: event=%d sink=%s code=%s\n", event.ID, safeCode(event.Endpoint), safeCode(event.ErrorCode))
+			}
+		}
+		var specs []SinkSpec
+		if l.useStdout && !opts.DisableConsole {
+			specs = append(specs, SinkSpec{Name: "console", Sink: consoleSink{}})
+		}
+		if l.useJournal {
+			specs = append(specs, SinkSpec{Name: "journal", Local: true, Sink: journalSink{}})
+		}
+		if fileOptions != nil {
+			file, err := OpenFileSink(*fileOptions)
+			if err != nil {
+				return nil, err
+			}
+			specs = append(specs, SinkSpec{Name: "file", Local: true, Sink: file})
+			l.mirrorFilePath, l.useFile = fileOptions.Path, true
+		}
+		dispatcher, err := NewDispatcher(policy, specs...)
+		if err != nil {
+			for _, spec := range specs {
+				err = errors.Join(err, spec.Sink.Close())
+			}
+			return nil, err
+		}
+		l.dispatcher = dispatcher
+	}
+	flags := log.LstdFlags
+	if l.dispatcher != nil {
+		flags = 0
+	}
+	l.infoLog = log.New(l.newWriter(SevInfo), "", flags)
+	l.warnLog = log.New(l.newWriter(SevWarn), "", flags)
+	l.errorLog = log.New(l.newWriter(SevError), "", flags)
+	l.debugLog = log.New(l.newWriter(SevDebug), "", flags)
+	l.shutdownTimeout = opts.ShutdownTimeout
+	if l.shutdownTimeout == 0 {
+		l.shutdownTimeout = 2 * time.Second
+	}
 	return l, nil
 }
 
@@ -225,46 +287,98 @@ type multiWriter struct {
 }
 
 func (mw *multiWriter) Write(p []byte) (int, error) {
-	mw.logger.mu.Lock()
-	defer mw.logger.mu.Unlock()
+	record, err := EncodeEvent(Event{ID: EventLegacy, Severity: mw.severity, Component: "legacy", Message: strings.TrimSuffix(string(p), "\n")})
+	if err != nil {
+		return 0, err
+	}
+	if mw.logger.dispatcher != nil {
+		err := mw.logger.dispatcher.Emit(record.Event)
+		return len(p), err
+	}
+	return len(p), mw.logger.writeLegacy(record.Event.Message, mw.severity)
+}
 
-	msg := strings.TrimSuffix(string(p), "\n")
+func (l *Logger) writeLegacy(msg string, severity Severity) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 
 	// Write to stdout if configured
-	if mw.logger.useStdout {
+	if l.useStdout {
 		fmt.Fprintln(os.Stdout, msg)
 	}
 
 	// Write to journal if configured and connected
-	if mw.logger.journalEnabled && mw.logger.journalConnected {
-		err := sendJournal(msg, mw.severity)
+	if l.journalEnabled && l.journalConnected {
+		err := sendJournal(msg, severity)
 		if err != nil {
 			// If journal write fails, fall back to stderr
 			fmt.Fprintf(os.Stderr, "journal.Send failed: %v\n", err)
 		}
 	}
 
-	if mw.logger.useFile && mw.logger.fileLog != nil {
-		if _, err := fmt.Fprintln(mw.logger.fileLog, msg); err != nil {
-			fmt.Fprintf(os.Stderr, "file log write failed: %v\n", err)
-		}
-	}
-
-	return len(p), nil
+	return nil
 }
 
 // Close closes the logger and releases resources
 func (l *Logger) Close() error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.fileLog != nil {
-		err := l.fileLog.Close()
-		l.fileLog = nil
-		l.useFile = false
-		return err
+	ctx, cancel := context.WithTimeout(context.Background(), l.shutdownTimeout)
+	defer cancel()
+	return l.CloseContext(ctx)
+}
+
+func (l *Logger) CloseContext(ctx context.Context) error {
+	if l.dispatcher != nil {
+		return l.dispatcher.Close(ctx)
 	}
 	return nil
 }
+
+func (l *Logger) Health() LoggingHealth {
+	if l.dispatcher != nil {
+		return l.dispatcher.Snapshot()
+	}
+	return LoggingHealth{Sinks: []SinkHealth{{Name: "legacy", Local: l.useJournal, State: "healthy"}}}
+}
+
+func (l *Logger) Emit(event Event) error {
+	if event.Severity == SevDebug && !l.debugEnabled {
+		return nil
+	}
+	if l.dispatcher != nil {
+		return l.dispatcher.Emit(event)
+	}
+	record, err := EncodeEvent(event)
+	if err != nil {
+		return err
+	}
+	return l.writeLegacy(strings.TrimSuffix(record.Line, "\n"), event.Severity)
+}
+
+func Emit(event Event) error { return Default().Emit(event) }
+
+type consoleSink struct{}
+
+func (consoleSink) Write(ctx context.Context, record Record) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	n, err := io.WriteString(os.Stdout, record.Line)
+	if err == nil && n != len(record.Line) {
+		err = io.ErrShortWrite
+	}
+	return err
+}
+func (consoleSink) Close() error { return nil }
+
+type journalSink struct{}
+
+func (journalSink) Write(ctx context.Context, record Record) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return sendJournal(strings.TrimSuffix(record.Line, "\n"), record.Event.Severity)
+}
+func (journalSink) Close() error { return nil }
 
 // MirrorFilePath returns the active mirror log file path if configured.
 func (l *Logger) MirrorFilePath() string {

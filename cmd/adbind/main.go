@@ -79,7 +79,7 @@ func main() {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       version,
-		RunE: func(cmd *cobra.Command, args []string) error {
+		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
 			defer func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
@@ -99,9 +99,10 @@ func main() {
 				MirrorFilePath: logFile,
 				AutoSuffixFile: logFileAutoSuffix,
 			}); err != nil {
-				log.Printf("Warning: failed to initialize systemd journal logger: %v", err)
+				return fmt.Errorf("initialize logging: %w", err)
 			}
 			logger := logging.Default()
+			defer func() { runErr = errors.Join(runErr, logger.Close()) }()
 			if mirrorPath := logger.MirrorFilePath(); mirrorPath != "" {
 				logger.Infof("Log mirroring enabled: %s", mirrorPath)
 			}
@@ -499,7 +500,7 @@ func main() {
 	rootCmd.Flags().StringVar(&pprofAddr, "pprof-addr", "127.0.0.1:6060", "pprof listen address (localhost recommended)")
 	rootCmd.Flags().IntVar(&pprofBlockRate, "pprof-block-rate", 0, "Enable block profiling with runtime.SetBlockProfileRate (0=disabled; e.g. 10000=10us)")
 	rootCmd.Flags().IntVar(&pprofMutexFrac, "pprof-mutex-fraction", 0, "Enable mutex profiling with runtime.SetMutexProfileFraction (0=disabled; e.g. 5 profiles ~1/5 of contended mutex events)")
-	rootCmd.Flags().StringVar(&logFile, "log-file", "", "Mirror all logs to a file path (append mode)")
+	rootCmd.Flags().StringVar(&logFile, "log-file", "", "Bounded JSON-lines mirror in a dedicated private directory (10 MiB, seven gzip archives)")
 	rootCmd.Flags().BoolVar(&logFileAutoSuffix, "log-file-auto-suffix", false, "Auto-suffix --log-file with adbind start timestamp (YYYYMMDD-HHMMSS)")
 
 	if err := rootCmd.Execute(); err != nil {
