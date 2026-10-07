@@ -115,6 +115,10 @@ adbind --config config.yaml --host-config-dry-run
 
 Dry-run checks rendering/readiness assumptions, not real bind availability, AD authentication, include precedence or service activation. Offline generation/failure/borrow, loopback proxy and temp-directory crash/conflict tests qualify implementation behavior. Actual daemon reload under live AD traffic and privileged disposable-host activation/recovery were not run; R0.3/R5 live blockers remain unchanged.
 
+### Protocol Contract (R7)
+
+Production handler generations use Domain for reads and an explicit single-submission authentication backend. Native opcode mappings, unsupported operations, enumeration and machine-verification limits, replay exceptions, ABI measurements and fuzz/native-client evidence are documented in [PROTOCOL_COMMANDS.md](PROTOCOL_COMMANDS.md). Unsupported native commands return ERROR on the wire; internal replay aliases are not native opcodes. Complete Samba/AD parity is not implied.
+
 ### Offline Development Gate
 
 Run `make check` with Go 1.26.3, a C compiler for the race detector, and dependencies already downloaded. It builds all commands and runs tests, vet, both historical failing shuffle seeds twice under `-race`, and three randomly shuffled race passes across `./pkg/... ./cmd/...`. `make build`, `make test`, `make vet`, `make race`, and `make shuffle` run individual gates. Commands clear an inherited `GOROOT` to avoid mixing toolchain versions.

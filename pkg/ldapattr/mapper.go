@@ -148,7 +148,7 @@ func ExtractSID(sidBytes string) string {
 
 	revision := data[0]
 	subCount := int(data[1])
-	if len(data) < 8+(subCount*4) {
+	if revision != 1 || subCount > 15 || len(data) != 8+(subCount*4) {
 		return ""
 	}
 
@@ -187,7 +187,7 @@ func RIDToGID(sidBytes string) uint32 {
 // FormatGUID converts binary GUID data to string format.
 // Formats GUID as XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX using little-endian for first three components.
 func FormatGUID(guidBytes []byte) string {
-	if len(guidBytes) < 16 {
+	if len(guidBytes) != 16 {
 		return ""
 	}
 	data1 := binary.LittleEndian.Uint32(guidBytes[0:4])

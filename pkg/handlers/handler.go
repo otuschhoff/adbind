@@ -24,8 +24,13 @@ import (
 // It connects to Active Directory via LDAP to fulfill requests.
 type Handler struct {
 	*handlerState
-	adClient  *ldapclient.ADClient
-	domainObj *domain.Domain
+	adClient    *ldapclient.ADClient
+	domainObj   *domain.Domain
+	authBackend AuthBackend
+}
+
+type AuthBackend interface {
+	AuthenticateUser(username, password string) error
 }
 
 type handlerState struct {
@@ -281,9 +286,7 @@ func looksLikeLDAPDN(value string) bool {
 
 func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 	if h.domainObj != nil {
-		if sam := h.domainObj.GetSAMAccountNameByDN(dn); sam != "" {
-			return sam
-		}
+		return h.domainObj.GetSAMAccountNameByDN(dn)
 	}
 
 	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
@@ -321,7 +324,6 @@ func (h *Handler) lookupSAMAccountNameByDN(dn string) string {
 type handlerBackend interface {
 	GetNetbiosName() (string, error)
 	GetDomainSID() (string, error)
-	AuthenticateUser(username, password string) error
 	GetUserByName(username string) (*ldapclient.UserInfo, error)
 	GetUserByUID(uid uint32) (*ldapclient.UserInfo, error)
 	GetGroupByName(groupname string) (*ldapclient.GroupInfo, error)
@@ -458,7 +460,28 @@ func (h *Handler) backend() (handlerBackend, error) {
 	if h.adClient != nil {
 		return adBackend{adClient: h.adClient, ldapClient: h.ldapClient}, nil
 	}
+	if h.ldapClient != nil {
+		return legacyBackend{Client: h.ldapClient}, nil
+	}
 	return nil, fmt.Errorf("no backend initialized")
+}
+
+type legacyBackend struct{ adldap.Client }
+
+func (legacyBackend) GetNetbiosName() (string, error) {
+	return "", fmt.Errorf("legacy facade has no domain metadata")
+}
+func (legacyBackend) GetDomainSID() (string, error) {
+	return "", fmt.Errorf("legacy facade has no domain metadata")
+}
+func (legacyBackend) GetComputerSID(string) (string, error) {
+	return "", fmt.Errorf("legacy facade has no computer SID query")
+}
+func (legacyBackend) GetUserSIDsBySID(string) ([]string, error) {
+	return nil, fmt.Errorf("legacy facade has no expanded user SID query")
+}
+func (legacyBackend) GetUserAliasSIDsBySID(string) ([]string, error) {
+	return nil, fmt.Errorf("legacy facade has no alias SID query")
 }
 
 // Helper methods route through a single backend selector.
@@ -616,15 +639,19 @@ func (h *Handler) getGroupByGIDTimed(gid uint32) (*ldapclient.GroupInfo, time.Du
 }
 
 func (h *Handler) authenticateUser(username, password string) error {
+	if h.authBackend != nil {
+		return h.authBackend.AuthenticateUser(username, password)
+	}
 	if h.ldapClient != nil {
-		var b handlerBackend = adBackend{adClient: h.adClient, ldapClient: h.ldapClient}
-		return b.AuthenticateUser(username, password)
+		return h.ldapClient.Authenticate(username, password)
 	}
-	b, err := h.backend()
-	if err != nil {
-		return fmt.Errorf("neither ADClient nor ldapClient initialized")
+	if h.domainObj != nil {
+		return h.domainObj.AuthenticateUser(username, password)
 	}
-	return b.AuthenticateUser(username, password)
+	if h.adClient != nil {
+		return h.adClient.AuthenticateUser(username, password)
+	}
+	return fmt.Errorf("no auth backend initialized")
 }
 
 func (h *Handler) listUsers() ([]*ldapclient.UserInfo, error) {
@@ -895,6 +922,18 @@ func NewHandler(adClient *ldapclient.ADClient, domain, dnsDomain string, protoco
 	return h
 }
 
+func NewDomainHandler(owner *domain.Domain, auth AuthBackend, netbios, dnsDomain string, version int, cfg *config.Config) (*Handler, error) {
+	if owner == nil || auth == nil {
+		return nil, fmt.Errorf("production handler requires Domain read ownership and an auth backend")
+	}
+	if cfg != nil {
+		cfg = cfg.Snapshot()
+	}
+	handler := NewHandler(nil, netbios, dnsDomain, version, cfg)
+	handler.domainObj, handler.authBackend = owner, auth
+	return handler, nil
+}
+
 func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
@@ -907,6 +946,14 @@ func (h *Handler) HandleRequestContext(ctx context.Context, request *protocol.Wi
 	}
 	if h.domainObj != nil {
 		scoped.domainObj = h.domainObj.WithContext(ctx)
+	}
+	switch auth := h.authBackend.(type) {
+	case *domain.Domain:
+		scoped.authBackend = auth.WithContext(ctx)
+	case *ldapclient.ADClient:
+		scoped.authBackend = auth.WithContext(ctx)
+	default:
+		scoped.authBackend = auth
 	}
 	return scoped.HandleRequest(request)
 }

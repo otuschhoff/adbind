@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
 // Searcher handles basic LDAP search operations with paging support.
@@ -151,9 +152,6 @@ type Client interface {
 	UserSearcher
 	GroupSearcher
 	SIDResolver
-	ForestQuerier
-	SiteQuerier
-	ComputerQuerier
 
 	// Close closes the underlying LDAP connection.
 	Close() error
@@ -172,25 +170,10 @@ type Client interface {
 }
 
 // UserInfo contains Active Directory user information including POSIX attributes.
-type UserInfo struct {
-	Username      string
-	UID           uint32
-	GID           uint32
-	Gecos         string
-	HomeDirectory string
-	Shell         string
-	SID           string
-	DN            string
-}
+type UserInfo = ldapattr.UserInfo
 
 // GroupInfo contains Active Directory group information including members.
-type GroupInfo struct {
-	Name    string
-	GID     uint32
-	SID     string
-	Members []string
-	DN      string
-}
+type GroupInfo = ldapattr.GroupInfo
 
 // TrustedDomainInfo describes a trusted domain entry.
 type TrustedDomainInfo struct {

@@ -26,6 +26,69 @@ type mockHandler struct {
 	handleFunc func(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
 }
 
+func FuzzSocketSidebands(f *testing.F) {
+	f.Add([]byte("S-1-5-21-5-7-6-500\x00"))
+	f.Add([]byte("U1000\nG1000\n"))
+	f.Add([]byte("500,501\x00"))
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) > protocol.WINBINDD_MAX_EXTRA_DATA {
+			return
+		}
+		before := append([]byte(nil), raw...)
+		isValidSIDToUIDSideband(raw)
+		isValidXIDsToSIDsSideband(raw)
+		isValidLookupRIDSSideband(raw)
+		sidToUIDSideband(raw)
+		if !bytes.Equal(raw, before) {
+			t.Fatal("sideband parser mutated input")
+		}
+	})
+}
+
+func TestNativeDeclaredExtraDataAtSocket(t *testing.T) {
+	for _, size := range []uint32{2128, 2136} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "socket"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			received := make(chan *protocol.WinbinddRequest, 1)
+			handler := &mockHandler{handleFunc: func(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+				received <- request
+				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK}, nil
+			}}
+			service, err := NewServerWithListenerAndLimits("", handler, listener, netutil.Limits{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer service.Stop()
+			go service.Start()
+			client, err := net.Dial("unix", listener.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			client.SetDeadline(time.Now().Add(time.Second))
+			packet := make([]byte, size+3)
+			binary.LittleEndian.PutUint32(packet, size)
+			_, offset, _ := protocol.NativeRequestLayout(size)
+			binary.LittleEndian.PutUint32(packet[offset:], 3)
+			copy(packet[size:], "ok\x00")
+			if _, err := client.Write(packet); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case request := <-received:
+				if string(request.ExtraData) != "ok\x00" {
+					t.Fatalf("extra data %q", request.ExtraData)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("native extra data did not reach handler")
+			}
+		})
+	}
+}
+
 type blockingContextHandler struct {
 	mockHandler
 	entered  chan struct{}

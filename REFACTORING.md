@@ -125,6 +125,8 @@ Stabilize fixtures and global cleanup before changing protocol or lifecycle beha
 
 ### F12 / P2: Overlapping abstractions and compatibility logic slow safe changes
 
+**R7 implementation/offline contract remediation DONE, 2026-10-07.** Production generations use Domain reads plus explicit authentication; legacy types reuse `ldapattr`, unused facade implementations are removed, and the single dispatcher consumes protocol-owned version metadata. Native frame/status boundary fixes and the supported/unsupported matrix are covered by golden/table/socket/fuzz tests. See [PROTOCOL_COMMANDS.md](PROTOCOL_COMMANDS.md) for ABI, replay and native-client evidence and the limits of live parity qualification. The following describes the original assessment.
+
 **Source-confirmed.** [The LDAP facade](pkg/ldap/client.go#L118) still has forest/site/computer stubs; the production [ADClient](pkg/ldapclient/ad_client.go) uses other query packages. Domain-first reads and separate authentication backends coexist in [handlers](pkg/handlers/handler.go). [Protocol dispatch](pkg/handlers/handler_requests.go) mixes version remapping, compatibility payload handling, lookups, authentication, and serialization. Trace-specific payload/order accommodations must not be mistaken for general AD semantics.
 
 Converge production reads behind the existing Domain owner; retain a separate explicit auth contract until it is correctly implemented. Split files by responsibility inside current packages before creating more subpackages. Centralize version mapping and typed errors; share response builders only where golden tests prove byte-for-byte equivalence. Use existing `ldapattr` and domain types rather than introducing a second broad AD model. **Owner: R7.**
@@ -344,7 +346,13 @@ Deterministic evidence: failed/stale/blocked/canceled reload and preparation, cr
 
 Implementation completion is not deployment qualification: no actual daemon deployment, live AD reload during traffic, privileged host activation/service reload, deployment-filesystem crash or platform resolver API test was performed. Atomic generation publication does not make multiple host-file renames atomic to external readers. Required disposable-host/live checks remain explicit external release gates; R0.3/R5 certificate/mutation/parity/lifetime blockers are unchanged. Operator contract: [R6 migration](README.md#runtime-reload-and-host-ownership-r6).
 
-### R7: Simplify ownership and protocol maintenance / TODO
+### R7: Simplify ownership and protocol maintenance / Implementation And Offline Contract DONE
+
+**Completed 2026-10-07.** Daemon generations construct Domain-owned read handlers with explicit context-scoped auth; DN misses cannot bypass that owner. User/group/SID/DC/auth files remain in the existing package with one metadata-driven dispatcher. The unused LDAP facade topology/site/computer stubs are removed after caller checks; shared attribute types replace duplicate user/group structs. A narrow standalone legacy facade adapter rejects capabilities it does not provide.
+
+Public Samba v31/v32/v33 headers establish the measured x86-64 ABI and enum shifts. Native trailing lengths/flags, bounded socket sidebands, exact PAM/name/SID union fields, native domain-group SID filtering and actual response result serialization are corrected. All unsupported native commands reject both empty and SID-shaped payloads without wire success. Historical replay tails and exact group ordering guards remain characterized; the fresh scenario does not justify removing unrelated replay exceptions.
+
+Worktree and exact staged-tree clean-export `GOPROXY=off make check`, module verification, whitespace and touched-Go diagnostics qualify this delivery. Four real bounded fuzz runs pass. Fresh isolated Fedora native v33 NSS name/UID/GID requests pass through actual handlers with synthetic data and no AD/host-service changes. [PROTOCOL_COMMANDS.md](PROTOCOL_COMMANDS.md) records the complete implemented-command matrix and sanitized evidence. Native v31/v32 binary-client certification and full live Samba-reference/AD parity are not claimed; existing R0.3/R5/R6/platform limitations remain independent release gates.
 
 Dependencies: R1 and stabilized runtime contracts. **R7.1 / medium / F12.** Make Domain the production read owner, retain an explicit auth backend, and migrate one lookup family at a time. Complete or remove unused LDAP facade stubs only after checking callers. Reuse `ldapattr`/domain types; add parsing wrappers only for demonstrated boundary bugs. No new universal LDAP bridge or duplicate object model.
 
@@ -435,4 +443,4 @@ Do not carry unverified protocol examples from those drafts into implementation:
 - **IMPLEMENTED:** R5.1 bounded generation-fenced leased Kerberos clients and R5.2 supported metadata/single validated GSSAPI adapter. Offline qualification passes; the full R0.3/R5 live promotion gate remains partial for the explicit reasons above.
 - **IMPLEMENTED:** R6.1 validated leased multi-protocol generations and R6.2 explicit durable host ownership/recovery. Offline gates qualify implementation; designated-host/live reload and platform activation remain external qualification gates.
 - **TODO:** R7-R8 and the remaining separate R0.3 lab gate. Offline implementation completion does not establish all live interoperability or production capacity.
-- **Next implementation phase:** R7. Foreign certificate qualification and separately authorized R0.3/platform lab operations remain pending; do not begin them implicitly.
+- **Next implementation phase:** R8. R7 implementation/offline contracts are complete; native-client/live Samba-reference parity limits are explicit in PROTOCOL_COMMANDS.md. Foreign certificate qualification and separately authorized R0.3/platform lab operations remain pending; do not begin them implicitly.

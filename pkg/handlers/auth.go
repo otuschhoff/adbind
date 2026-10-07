@@ -1,0 +1,562 @@
+package handlers
+
+import (
+	"bytes"
+	"encoding/binary"
+	"fmt"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// handlePamAuth performs PAM-style authentication for a user.
+// It validates credentials against Active Directory via LDAP bind.
+func (h *Handler) handlePamAuth(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	username := extractPamAuthUsername(req)
+	password := extractPamAuthPassword(req)
+
+	// Strip domain prefix
+	if idx := strings.Index(username, "\\"); idx != -1 {
+		username = username[idx+1:]
+	} else if idx := strings.Index(username, "@"); idx != -1 {
+		username = username[:idx]
+	}
+
+	if username == "" {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("empty username in PAM auth request")
+	}
+
+	logging.Infof("PAM authentication request for user: %s", username)
+
+	err := h.authenticateUser(username, password)
+	if err != nil {
+		logging.Infof("Authentication failed for %s: %v", username, err)
+		resp := &protocol.WinbinddResponse{
+			Result:        protocol.WINBINDD_ERROR,
+			StructVersion: 2,
+		}
+		if isNoSuchUserAuthError(err) {
+			resp.StructVersion = 0
+			setPamAuthResponseData(resp, 0xC0000064, 10, "NT_STATUS_NO_SUCH_USER", "The specified account does not exist.")
+			setPamAuthAuthoritative(resp, 1)
+		} else if isWrongPasswordAuthError(err) {
+			resp.StructVersion = 0
+			setPamAuthResponseData(resp, 0xC000006A, 7, "NT_STATUS_WRONG_PASSWORD", "When trying to update a password, this return status indicates that the value provided as the current password is not correct.")
+			setPamAuthAuthoritative(resp, 1)
+		} else {
+			setPamAuthResponseData(resp, 1, 1, "NT_STATUS_LOGON_FAILURE", "Logon failure")
+		}
+		return resp, err
+	}
+
+	logging.Infof("Authentication successful for user: %s", username)
+
+	resp := &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+	}
+	setPamAuthResponseData(resp, 0, 0, "NT_STATUS_OK", "The operation completed successfully.")
+
+	var extraEntries []string
+	if extraEntries, err := h.buildPamAuthExtraEntries(username); err != nil {
+		logging.Infof("PAM auth SID expansion unavailable for %s: %v", username, err)
+	} else if len(extraEntries) > 0 {
+		resp.ExtraData = formatPamAuthExtraData(extraEntries)
+	}
+
+	h.populatePamAuthResponseFields(resp, req, username, extraEntries)
+
+	return resp, nil
+}
+
+func extractPamAuthUsername(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+	if len(req.CommandData) >= 512 {
+		return protocol.ExtractString(req.CommandData[:256])
+	}
+
+	candidateFromField := func(field []byte) string {
+		candidate := strings.TrimSpace(protocol.ExtractString(field))
+		if candidate == "" || isKnownWinbindClientTag(candidate) {
+			return ""
+		}
+		return candidate
+	}
+
+	for _, field := range [][]byte{
+		req.Agent[40:],
+		req.Agent[32:],
+		req.AgentExtra[40:],
+		req.AgentExtra[32:],
+		req.Data[256:],
+	} {
+		if username := candidateFromField(field); username != "" {
+			if idx := strings.Index(username, "\\"); idx != -1 {
+				username = username[idx+1:]
+			} else if idx := strings.Index(username, "@"); idx != -1 {
+				username = username[:idx]
+			}
+			username = strings.TrimSpace(username)
+			if username != "" {
+				return username
+			}
+		}
+	}
+
+	return ""
+}
+
+func extractPamAuthPassword(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+	if len(req.CommandData) >= 512 {
+		return protocol.ExtractString(req.CommandData[256:512])
+	}
+
+	full := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[32:]))
+	if full != "" && !isKnownWinbindClientTag(full) {
+		return full
+	}
+
+	prefix := strings.TrimSpace(protocol.ExtractString(req.Data[:]))
+	tail := strings.TrimSpace(protocol.ExtractString(req.AgentExtra[40:]))
+	if tail != "" && isKnownWinbindClientTag(tail) {
+		tail = ""
+	}
+
+	if prefix == "" {
+		return tail
+	}
+	if tail == "" {
+		return prefix
+	}
+	return prefix + tail
+}
+
+func setPamAuthResponseData(resp *protocol.WinbinddResponse, ntStatusCode uint32, pamError uint32, ntStatus, message string) {
+	if resp == nil {
+		return
+	}
+	binary.LittleEndian.PutUint32(resp.Data[0:4], ntStatusCode)
+	protocol.SetString(resp.Data[4:4+protocol.FSTRING_LEN], ntStatus)
+	protocol.SetString(resp.Data[4+protocol.FSTRING_LEN:4+2*protocol.FSTRING_LEN], message)
+	// Canonical pam_error field location in Samba auth_reply.
+	binary.LittleEndian.PutUint32(resp.Data[4+2*protocol.FSTRING_LEN:4+2*protocol.FSTRING_LEN+4], pamError)
+}
+
+func setPamAuthAuthoritative(resp *protocol.WinbinddResponse, authoritative uint8) {
+	if resp == nil {
+		return
+	}
+	const authAuthoritativeOffset = 4 + protocol.FSTRING_LEN + protocol.FSTRING_LEN + 4 + 16 + 8 + protocol.FSTRING_LEN + 4
+	resp.Data[authAuthoritativeOffset] = authoritative
+}
+
+func isWrongPasswordAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "invalid credentials") ||
+		strings.Contains(msg, "ldap error 49") ||
+		strings.Contains(msg, "ldap result code 49") ||
+		strings.Contains(msg, "wrong password") ||
+		strings.Contains(msg, "data 52e")
+}
+
+func isNoSuchUserAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "not found") ||
+		strings.Contains(msg, "no such user") ||
+		strings.Contains(msg, "no such object") ||
+		strings.Contains(msg, "ldap error 32") ||
+		strings.Contains(msg, "ldap result code 32") ||
+		strings.Contains(msg, "result code 32")
+}
+
+func (h *Handler) populatePamAuthResponseFields(resp *protocol.WinbinddResponse, req *protocol.WinbinddRequest, username string, entries []string) {
+	if resp == nil {
+		return
+	}
+
+	userInfo, err := h.getUserByName(username)
+	if err != nil || userInfo == nil {
+		return
+	}
+
+	const (
+		authOffset             = 0
+		authKrb5CCNameOffset   = authOffset + 4 + protocol.FSTRING_LEN + protocol.FSTRING_LEN + 4 + 16 + 8
+		authAuthoritative      = authOffset + 4 + protocol.FSTRING_LEN + protocol.FSTRING_LEN + 4 + 16 + 8 + protocol.FSTRING_LEN + 4
+		authValidationLevel    = authAuthoritative + 2
+		info3Offset            = 840
+		info3LogonTime         = info3Offset + 0
+		info3LogoffTime        = info3Offset + 8
+		info3KickoffTime       = info3Offset + 16
+		info3PassLastSetTime   = info3Offset + 24
+		info3PassCanChangeTime = info3Offset + 32
+		info3PassMustChange    = info3Offset + 40
+		info3LogonCount        = info3Offset + 48
+		info3UserRID           = info3Offset + 56
+		info3GroupRID          = info3Offset + 60
+		info3NumGroups         = info3Offset + 64
+		info3UserFlags         = info3Offset + 68
+		info3AcctFlags         = info3Offset + 72
+		info3NumOtherSIDs      = info3Offset + 76
+		info3DomSID            = info3Offset + 80
+		info3UserName          = info3Offset + 80 + protocol.FSTRING_LEN
+		info3FullName          = info3Offset + 80 + protocol.FSTRING_LEN*2
+		info3LogonScript       = info3Offset + 80 + protocol.FSTRING_LEN*3
+		info3HomeDir           = info3Offset + 80 + protocol.FSTRING_LEN*5
+		info3LogonSrv          = info3Offset + 80 + protocol.FSTRING_LEN*7
+		info3LogonDom          = info3Offset + 80 + protocol.FSTRING_LEN*8
+		info6DNSDomain         = 3224
+		info6PrincipalName     = 3224 + protocol.FSTRING_LEN
+		unixUsername           = 3224 + protocol.FSTRING_LEN*2
+	)
+
+	if cc := derivePamAuthKrb5CCName(req); cc != "" {
+		protocol.SetString(resp.Data[authKrb5CCNameOffset:authKrb5CCNameOffset+protocol.FSTRING_LEN], cc)
+	}
+
+	resp.Data[authAuthoritative] = 1
+	binary.LittleEndian.PutUint16(resp.Data[authValidationLevel:authValidationLevel+2], 6)
+
+	now := uint64(time.Now().Unix())
+	const never uint64 = 0x000000D4098444E5
+	binary.LittleEndian.PutUint64(resp.Data[info3LogonTime:info3LogonTime+8], now)
+	binary.LittleEndian.PutUint64(resp.Data[info3LogoffTime:info3LogoffTime+8], never)
+	binary.LittleEndian.PutUint64(resp.Data[info3KickoffTime:info3KickoffTime+8], never)
+	binary.LittleEndian.PutUint64(resp.Data[info3PassLastSetTime:info3PassLastSetTime+8], now)
+	binary.LittleEndian.PutUint64(resp.Data[info3PassCanChangeTime:info3PassCanChangeTime+8], now)
+	binary.LittleEndian.PutUint64(resp.Data[info3PassMustChange:info3PassMustChange+8], never)
+	binary.LittleEndian.PutUint32(resp.Data[info3LogonCount:info3LogonCount+4], 1)
+
+	if rid, ok := sidRID(userInfo.SID); ok {
+		binary.LittleEndian.PutUint32(resp.Data[info3UserRID:info3UserRID+4], rid)
+	}
+	binary.LittleEndian.PutUint32(resp.Data[info3GroupRID:info3GroupRID+4], userInfo.GID)
+
+	numGroups, numOther := countPamAuthEntryClasses(entries)
+	binary.LittleEndian.PutUint32(resp.Data[info3NumGroups:info3NumGroups+4], uint32(numGroups))
+	binary.LittleEndian.PutUint32(resp.Data[info3NumOtherSIDs:info3NumOtherSIDs+4], uint32(numOther))
+
+	userFlags := uint32(0x00000120)
+	if derivePamAuthKrb5CCName(req) != "" {
+		userFlags = 0x00000220
+	}
+	binary.LittleEndian.PutUint32(resp.Data[info3UserFlags:info3UserFlags+4], userFlags)
+	binary.LittleEndian.PutUint32(resp.Data[info3AcctFlags:info3AcctFlags+4], 0x00000210)
+
+	if domainSID, err := h.getDomainSID(); err == nil {
+		protocol.SetString(resp.Data[info3DomSID:info3DomSID+protocol.FSTRING_LEN], strings.TrimSpace(domainSID))
+	}
+	protocol.SetString(resp.Data[info3UserName:info3UserName+protocol.FSTRING_LEN], strings.TrimSpace(userInfo.Username))
+	protocol.SetString(resp.Data[info3FullName:info3FullName+protocol.FSTRING_LEN], strings.TrimSpace(userInfo.Gecos))
+	protocol.SetString(resp.Data[info3LogonScript:info3LogonScript+protocol.FSTRING_LEN], "logon_kix.bat")
+	protocol.SetString(resp.Data[info3HomeDir:info3HomeDir+protocol.FSTRING_LEN], strings.TrimSpace(userInfo.HomeDirectory))
+
+	if netbios, err := h.getNetbiosName(); err == nil {
+		netbios = strings.TrimSpace(netbios)
+		protocol.SetString(resp.Data[info3LogonDom:info3LogonDom+protocol.FSTRING_LEN], strings.ToUpper(netbios))
+		if netbios != "" {
+			protocol.SetString(resp.Data[info3LogonSrv:info3LogonSrv+protocol.FSTRING_LEN], strings.ToUpper(netbios)+"-PDC")
+		}
+	}
+
+	if h.dnsDomain != "" {
+		protocol.SetString(resp.Data[info6DNSDomain:info6DNSDomain+protocol.FSTRING_LEN], strings.ToUpper(strings.TrimSpace(h.dnsDomain)))
+		protocol.SetString(resp.Data[info6PrincipalName:info6PrincipalName+protocol.FSTRING_LEN], strings.ToLower(strings.TrimSpace(userInfo.Username))+"@"+strings.ToLower(strings.TrimSpace(h.dnsDomain)))
+	}
+	protocol.SetString(resp.Data[unixUsername:unixUsername+protocol.FSTRING_LEN], strings.TrimSpace(userInfo.Username))
+}
+
+func derivePamAuthKrb5CCName(req *protocol.WinbinddRequest) string {
+	if req == nil {
+		return ""
+	}
+
+	tokens := parseStringListBytes(req.ExtraData)
+	if len(tokens) == 0 {
+		tokens = splitNonEmptyString(string(bytes.Trim(req.ExtraData, "\x00")), "\n")
+	}
+
+	ccType := ""
+	for _, token := range tokens {
+		t := strings.TrimSpace(token)
+		if t == "" {
+			continue
+		}
+		u := strings.ToUpper(t)
+		switch {
+		case u == "FILE", u == "WRFILE", u == "KEYRING", u == "KCM":
+			ccType = u
+		case strings.HasPrefix(u, "FILE:/"), strings.HasPrefix(u, "WRFILE:/"), strings.HasPrefix(u, "DIR:/"):
+			return t
+		}
+		if ccType != "" {
+			break
+		}
+	}
+
+	if ccType == "" {
+		return ""
+	}
+
+	uid := req.UID
+	switch ccType {
+	case "FILE":
+		return fmt.Sprintf("FILE:/tmp/krb5cc_%d", uid)
+	case "WRFILE":
+		return fmt.Sprintf("WRFILE:/tmp/krb5cc_%d", uid)
+	case "KEYRING":
+		return fmt.Sprintf("KEYRING:persistent:%d", uid)
+	case "KCM":
+		return fmt.Sprintf("KCM:%d", uid)
+	default:
+		return ""
+	}
+}
+
+func parseStringListBytes(data []byte) []string {
+	trimmed := bytes.TrimRight(data, "\x00")
+	if len(trimmed) == 0 {
+		return nil
+	}
+	parts := bytes.Split(trimmed, []byte{0})
+	list := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if len(p) == 0 {
+			continue
+		}
+		list = append(list, string(p))
+	}
+	if len(list) == 1 && strings.Contains(list[0], "\n") {
+		return splitNonEmptyString(list[0], "\n")
+	}
+	return list
+}
+
+func splitNonEmptyString(value string, sep string) []string {
+	parts := strings.Split(value, sep)
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func countPamAuthEntryClasses(entries []string) (int, int) {
+	numGroups := 0
+	numOther := 0
+	for _, entry := range entries {
+		principal, _, _ := parsePamAuthTokenEntry(entry)
+		principal = strings.TrimSpace(principal)
+		if principal == "" {
+			continue
+		}
+		if strings.HasPrefix(principal, "S-") {
+			numOther++
+			continue
+		}
+		numGroups++
+	}
+	return numGroups, numOther
+}
+
+func (h *Handler) buildPamAuthExtraEntries(username string) ([]string, error) {
+	if strings.TrimSpace(username) == "" {
+		return nil, fmt.Errorf("empty username")
+	}
+
+	userSID := ""
+	if userInfo, err := h.getUserByName(username); err == nil && userInfo != nil {
+		userSID = strings.TrimSpace(userInfo.SID)
+	}
+	if userSID == "" && h.ldapClient != nil {
+		if userInfo, err := h.ldapClient.GetUserByName(username); err == nil && userInfo != nil {
+			userSID = strings.TrimSpace(userInfo.SID)
+		}
+	}
+	if userSID == "" {
+		if lookedUpSID, _, err := h.lookupName(username); err == nil {
+			userSID = strings.TrimSpace(lookedUpSID)
+		}
+	}
+	if userSID == "" {
+		return nil, fmt.Errorf("no SID found for user %s", username)
+	}
+
+	sids, err := h.collectUserSIDList(username, userSID, true)
+	if err != nil {
+		return nil, err
+	}
+
+	aliasSet := make(map[string]struct{}, 16)
+	if aliasSIDs, aliasErr := h.collectUserSIDList(username, userSID, false); aliasErr == nil {
+		for _, sid := range aliasSIDs {
+			sid = strings.TrimSpace(sid)
+			if sid == "" {
+				continue
+			}
+			aliasSet[sid] = struct{}{}
+		}
+	}
+
+	return formatPamAuthTokenEntries(userSID, sids, aliasSet), nil
+}
+
+func formatPamAuthExtraData(entries []string) []byte {
+	if len(entries) == 0 {
+		return nil
+	}
+	return []byte(strings.Join(entries, "\n") + "\n\x00")
+}
+
+func formatPamAuthTokenEntries(userSID string, sids []string, aliasSet map[string]struct{}) []string {
+	if len(sids) == 0 {
+		return nil
+	}
+	userRID, hasUserRID := sidRID(userSID)
+	userDomain, hasUserDomain := sidDomain(userSID)
+	if aliasSet == nil {
+		aliasSet = make(map[string]struct{})
+	}
+	seen := make(map[string]struct{}, len(sids))
+	entries := make([]string, 0, len(sids))
+	for _, token := range sids {
+		principal, attr, hasExplicitAttr := parsePamAuthTokenEntry(token)
+		principal = strings.TrimSpace(principal)
+		if principal == "" {
+			continue
+		}
+
+		if !hasExplicitAttr {
+			attr = 0x00000007
+			if _, isAlias := aliasSet[principal]; isAlias {
+				attr = 0x20000007
+			}
+		}
+
+		rid, hasRID := sidRID(principal)
+		if hasRID {
+			if hasUserRID && rid == userRID {
+				continue
+			}
+			if rid == 545 && (attr&0x20000000) != 0 {
+				continue
+			}
+		}
+
+		if rid, ok := sidRID(principal); ok {
+			if domain, hasDomain := sidDomain(principal); hasUserDomain && hasDomain && strings.EqualFold(domain, userDomain) {
+				principal = fmt.Sprintf("0x%08X", rid)
+			}
+		}
+
+		entry := fmt.Sprintf("%s:0x%08X", principal, attr)
+		if _, ok := seen[entry]; ok {
+			continue
+		}
+		seen[entry] = struct{}{}
+		entries = append(entries, entry)
+	}
+
+	return entries
+}
+
+func parsePamAuthTokenEntry(raw string) (string, uint32, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", 0, false
+	}
+
+	parts := strings.SplitN(raw, ":", 2)
+	if len(parts) != 2 {
+		return raw, 0, false
+	}
+
+	principal := strings.TrimSpace(parts[0])
+	attrRaw := strings.TrimSpace(parts[1])
+	if principal == "" || attrRaw == "" {
+		return raw, 0, false
+	}
+
+	base := 10
+	if strings.HasPrefix(attrRaw, "0x") || strings.HasPrefix(attrRaw, "0X") {
+		base = 16
+		attrRaw = attrRaw[2:]
+	}
+	v, err := strconv.ParseUint(attrRaw, base, 32)
+	if err != nil {
+		return raw, 0, false
+	}
+
+	return principal, uint32(v), true
+}
+
+func sidRID(sid string) (uint32, bool) {
+	sid = strings.TrimSpace(sid)
+	if sid == "" {
+		return 0, false
+	}
+	idx := strings.LastIndex(sid, "-")
+	if idx <= 0 || idx >= len(sid)-1 {
+		return 0, false
+	}
+	v, err := strconv.ParseUint(sid[idx+1:], 10, 32)
+	if err != nil {
+		return 0, false
+	}
+	return uint32(v), true
+}
+
+func sidDomain(sid string) (string, bool) {
+	sid = strings.TrimSpace(sid)
+	if sid == "" || !strings.HasPrefix(strings.ToUpper(sid), "S-") {
+		return "", false
+	}
+	idx := strings.LastIndex(sid, "-")
+	if idx <= 0 || idx >= len(sid)-1 {
+		return "", false
+	}
+	if _, err := strconv.ParseUint(sid[idx+1:], 10, 32); err != nil {
+		return "", false
+	}
+	return sid[:idx], true
+}
+
+// handleCheckMachineAccount verifies if the machine account can be resolved.
+// It checks that both the domain SID and the local computer SID are available.
+func (h *Handler) handleCheckMachineAccount(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if ridList := parseCmd23RIDList(req); len(ridList) > 0 {
+		return h.handleLookupRIDsCompat(req, ridList)
+	}
+
+	logging.Infof("Machine account check requested")
+	if h.domainObj == nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("domain object is required")
+	}
+
+	domainSID, computerSID, err := h.domainObj.CheckMachineAccount(h.domain)
+	if err != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("machine account check failed: %w", err)
+	}
+
+	logging.Infof("Machine account check ok: domainSID=%s computerSID=%s", domainSID, computerSID)
+	return &protocol.WinbinddResponse{
+		Result:        protocol.WINBINDD_OK,
+		StructVersion: 2,
+	}, nil
+}

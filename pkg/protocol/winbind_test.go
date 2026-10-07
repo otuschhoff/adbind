@@ -189,6 +189,77 @@ func TestProto31CommandName(t *testing.T) {
 	}
 }
 
+func TestNativeRequestFlagsAndTrailingExtraLength(t *testing.T) {
+	for _, size := range []uint32{2128, 2136} {
+		_, extraOffset, _ := NativeRequestLayout(size)
+		packet := make([]byte, int(size)+3)
+		binary.LittleEndian.PutUint32(packet, size)
+		binary.LittleEndian.PutUint32(packet[20:], ^uint32(0))
+		binary.LittleEndian.PutUint32(packet[extraOffset:], 3)
+		copy(packet[size:], []byte("ok\x00"))
+		request, err := ParseRequest(packet)
+		if err != nil || request.ExtraLen != 3 || string(request.ExtraData) != "ok\x00" {
+			t.Fatalf("native size%d: %+v %v", size, request, err)
+		}
+		if _, err := ParseRequest(packet[:size]); err == nil {
+			t.Fatalf("accepted missing native extra bytes for size%d", size)
+		}
+	}
+}
+
+func FuzzParseRequest(f *testing.F) {
+	f.Add([]byte{})
+	f.Add(make([]byte, 1824))
+	for _, size := range []uint32{2128, 2136} {
+		packet := make([]byte, size)
+		binary.LittleEndian.PutUint32(packet, size)
+		f.Add(packet)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		before := append([]byte(nil), data...)
+		request, err := ParseRequest(data)
+		if !bytes.Equal(before, data) {
+			t.Fatal("parser mutated input")
+		}
+		if err == nil && (len(request.ExtraData) > WINBINDD_MAX_EXTRA_DATA || len(request.ExtraData) != int(request.ExtraLen)) {
+			t.Fatal("unbounded or inconsistent extra data")
+		}
+	})
+}
+
+func FuzzResponseSerialization(f *testing.F) {
+	f.Add([]byte("sample\x00"), uint32(WINBINDD_OK))
+	f.Fuzz(func(t *testing.T, extra []byte, result uint32) {
+		if len(extra) > WINBINDD_MAX_EXTRA_DATA {
+			return
+		}
+		response := &WinbinddResponse{Result: result % 3, StructVersion: 2, ExtraData: extra}
+		copy(response.Data[:], extra)
+		wire, err := response.Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if int(binary.LittleEndian.Uint32(wire)) != len(wire) || binary.LittleEndian.Uint32(wire[4:8]) != response.Result || !bytes.Equal(wire[8:4008], response.Data[:]) || !bytes.Equal(wire[4008:], extra) {
+			t.Fatal("serialization round trip mismatch")
+		}
+	})
+}
+
+func TestParseRequestRejectsTruncationAndForgedExtraLength(t *testing.T) {
+	for _, size := range []int{24, 280, 800, 1823} {
+		if _, err := ParseRequest(make([]byte, size)); err == nil {
+			t.Fatalf("accepted truncated fixed frame of %d bytes", size)
+		}
+	}
+	for _, extra := range []uint32{1, WINBINDD_MAX_EXTRA_DATA + 1, ^uint32(0)} {
+		packet := make([]byte, 1824)
+		binary.LittleEndian.PutUint32(packet[20:], extra)
+		if _, err := ParseRequest(packet); err == nil {
+			t.Fatalf("accepted unavailable extra length %d", extra)
+		}
+	}
+}
+
 func TestParseRequestDecodesGetPwUidFromNSSWinbindOverlay(t *testing.T) {
 	buf := bytes.NewBuffer(nil)
 	binary.Write(buf, binary.LittleEndian, uint32(0))
@@ -396,6 +467,19 @@ func TestSerialize(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSerializeCarriesActualResultCode(t *testing.T) {
+	for _, result := range []uint32{WINBINDD_ERROR, WINBINDD_PENDING, WINBINDD_OK} {
+		response := &WinbinddResponse{Result: result, StructVersion: 2}
+		wire, err := response.Serialize()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := binary.LittleEndian.Uint32(wire[4:8]); got != result {
+			t.Fatalf("result=%d serialized as %d", result, got)
+		}
 	}
 }
 
