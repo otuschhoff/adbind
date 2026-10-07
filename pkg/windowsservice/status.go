@@ -1,0 +1,128 @@
+package windowsservice
+
+import (
+	"errors"
+	"net/netip"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/listeners"
+	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+type Report struct {
+	Generation uint64
+	Listeners  listeners.Health
+	DCs        []dcrouter.HealthSnapshot
+	Logging    logging.LoggingHealth
+}
+
+type EndpointStatus struct {
+	Service    string         `json:"service"`
+	Address    netip.AddrPort `json:"address"`
+	Transport  string         `json:"transport"`
+	State      string         `json:"state"`
+	RetryCount uint64         `json:"retry_count"`
+	ErrorCode  uint64         `json:"error_code"`
+	NextRetry  time.Time      `json:"next_retry"`
+}
+
+type DCStatus struct {
+	Host       string                `json:"host"`
+	Role       dcrouter.DCRole       `json:"role"`
+	State      dcrouter.HealthStatus `json:"state"`
+	Reason     dcrouter.FailureKind  `json:"reason"`
+	Generation uint64                `json:"generation"`
+	Revision   uint64                `json:"revision"`
+	At         time.Time             `json:"at"`
+	NextProbe  time.Time             `json:"next_probe"`
+}
+
+type Status struct {
+	SchemaVersion int                   `json:"schema_version"`
+	Name          string                `json:"name"`
+	Instance      string                `json:"instance"`
+	ProcessID     int                   `json:"process_id"`
+	ProcessState  string                `json:"process_state"`
+	Readiness     string                `json:"readiness"`
+	Generation    uint64                `json:"configuration_generation"`
+	Listeners     []EndpointStatus      `json:"listeners"`
+	DCs           []DCStatus            `json:"dc_health"`
+	DCsOmitted    int                   `json:"dc_health_omitted,omitempty"`
+	Logging       logging.LoggingHealth `json:"logging"`
+}
+
+func validName(name string) error {
+	if len(name) > 64 || name != "adbind" && !strings.HasPrefix(name, "adbind-") {
+		return errors.New("service name must be adbind or a bounded adbind- instance")
+	}
+	for _, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return errors.New("invalid service instance name")
+		}
+	}
+	return nil
+}
+
+func makeStatus(name, instance, phase string, report Report) Status {
+	status := Status{SchemaVersion: 1, Name: name, Instance: instance, ProcessID: os.Getpid(),
+		ProcessState: phase, Readiness: "unavailable", Generation: report.Generation,
+		Logging: report.Logging}
+	for _, dc := range report.DCs {
+		if len(status.DCs) == 64 {
+			status.DCsOmitted++
+			continue
+		}
+		status.DCs = append(status.DCs, DCStatus{Host: dc.Host, Role: dc.Role, State: dc.Status, Reason: dc.Reason,
+			Generation: dc.Generation, Revision: dc.Revision, At: dc.At.UTC(), NextProbe: dc.NextProbe.UTC()})
+	}
+	bound, enabled := 0, 0
+	roles := make(map[dcrouter.DCRole]bool)
+	for _, endpoint := range report.Listeners.Endpoints {
+		status.Listeners = append(status.Listeners, EndpointStatus{Service: endpoint.Service, Address: endpoint.Address,
+			Transport: endpoint.Transport, State: endpoint.State, RetryCount: endpoint.RetryCount,
+			ErrorCode: endpoint.ErrorCode, NextRetry: endpoint.NextRetry.UTC()})
+		if endpoint.State != "disabled" {
+			enabled++
+			switch endpoint.Service {
+			case "dns":
+				roles[dcrouter.DCRoleDNS] = false
+			case "kerberos":
+				roles[dcrouter.DCRoleKRB] = false
+			case "ldap":
+				roles[dcrouter.DCRoleLDAP] = false
+			}
+		}
+		if endpoint.State == "bound" {
+			bound++
+		}
+	}
+	if phase != "running" || bound == 0 {
+		return status
+	}
+	status.Readiness = "degraded"
+	for _, dc := range report.DCs {
+		if dc.Status == dcrouter.HealthHealthy {
+			for role := range roles {
+				if dc.Role&role != 0 {
+					roles[role] = true
+				}
+			}
+		}
+	}
+	healthy := bound == enabled && len(roles) > 0
+	for _, ready := range roles {
+		healthy = healthy && ready
+	}
+	local := false
+	for _, sink := range report.Logging.Sinks {
+		healthy = healthy && sink.State == "healthy"
+		local = local || sink.Local && sink.State == "healthy"
+	}
+	if healthy && local {
+		status.Readiness = "ready"
+	}
+	return status
+}

@@ -1,0 +1,240 @@
+package windowsservice
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"runtime"
+	"sync"
+	"time"
+
+	"github.com/Microsoft/go-winio"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"golang.org/x/sys/windows"
+)
+
+func PipeName(name string) (string, error) {
+	if err := validName(name); err != nil {
+		return "", err
+	}
+	return `\\.\pipe\` + name + `.control.v1`, nil
+}
+
+type pipeOwner struct {
+	state    windowsplatform.State
+	listener net.Listener
+	mu       sync.Mutex
+	active   map[net.Conn]bool
+	closed   bool
+	done     chan struct{}
+	wg       sync.WaitGroup
+}
+
+func (p *pipeOwner) Close() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		<-p.done
+		return nil
+	}
+	p.closed = true
+	err := p.listener.Close()
+	for connection := range p.active {
+		err = errors.Join(err, connection.Close())
+	}
+	p.mu.Unlock()
+	p.wg.Wait()
+	err = errors.Join(err, p.state.Close())
+	close(p.done)
+	return err
+}
+
+func openPlatform(r *runtimeOwner) (io.Closer, error) {
+	name, err := PipeName(r.opts.Name)
+	if err != nil {
+		return nil, err
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, err
+	}
+	owner := user.User.Sid.String()
+	readers := map[string]bool{owner: true}
+	descriptor := "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;" + owner + ")"
+	for _, raw := range r.opts.ReaderSIDs {
+		sid, err := windows.StringToSid(raw)
+		if err != nil || sid.String() != raw {
+			return nil, errors.New("control reader requires a canonical Windows SID")
+		}
+		if !readers[raw] {
+			// Grant data I/O, not GENERIC_WRITE (which includes permission
+			// to create additional server instances of a named pipe).
+			descriptor += "(A;;0x0012008b;;;" + raw + ")"
+			readers[raw] = true
+		}
+	}
+	state, err := windowsplatform.OpenState(r.opts.StateDirectory)
+	if err != nil {
+		return nil, err
+	}
+	listener, err := winio.ListenPipe(name, &winio.PipeConfig{SecurityDescriptor: descriptor,
+		InputBufferSize: 4096, OutputBufferSize: 4096})
+	if err != nil {
+		return nil, errors.Join(err, state.Close())
+	}
+	p := &pipeOwner{state: state, listener: listener, active: make(map[net.Conn]bool), done: make(chan struct{})}
+	p.wg.Add(1)
+	go func() {
+		defer p.wg.Done()
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				p.mu.Lock()
+				closed := p.closed
+				p.mu.Unlock()
+				if !closed {
+					r.diagnostic("control_accept_failed")
+					r.fail(errors.New("control listener failed"))
+				}
+				return
+			}
+			p.mu.Lock()
+			if p.closed || len(p.active) >= 16 {
+				p.mu.Unlock()
+				if err := connection.Close(); err != nil {
+					r.diagnostic("control_close_failed")
+				}
+				continue
+			}
+			p.active[connection] = true
+			p.wg.Add(1)
+			p.mu.Unlock()
+			go func() {
+				defer p.wg.Done()
+				defer func() {
+					p.mu.Lock()
+					delete(p.active, connection)
+					p.mu.Unlock()
+					if err := connection.Close(); err != nil {
+						r.diagnostic("control_close_failed")
+					}
+				}()
+				err := r.handle(connection, func(conn net.Conn) (subject, error) { return pipeSubject(conn, readers) })
+				if err != nil {
+					r.diagnostic("control_request_failed")
+				}
+			}()
+		}
+	}()
+	return p, nil
+}
+
+func pipeSubject(connection net.Conn, readers map[string]bool) (_ subject, err error) {
+	file, ok := connection.(interface{ Fd() uintptr })
+	if !ok {
+		return subject{}, errors.New("control connection lacks native pipe handle")
+	}
+	runtime.LockOSThread()
+	impersonate := windows.NewLazySystemDLL("advapi32.dll").NewProc("ImpersonateNamedPipeClient")
+	if success, _, callErr := impersonate.Call(file.Fd()); success == 0 {
+		runtime.UnlockOSThread()
+		return subject{}, callErr
+	}
+	defer func() {
+		revertErr := windows.RevertToSelf()
+		err = errors.Join(err, revertErr)
+		// On failure, Go terminates this locked OS thread when the goroutine
+		// exits instead of returning an impersonated thread to the pool.
+		if revertErr == nil {
+			runtime.UnlockOSThread()
+		} else {
+			diagnostic("control_impersonation_revert_failed")
+			runtime.Goexit()
+		}
+	}()
+	var token windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &token); err != nil {
+		return subject{}, err
+	}
+	defer func() { err = errors.Join(err, token.Close()) }()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return subject{}, err
+	}
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return subject{}, err
+	}
+	admin, err := token.IsMember(admins)
+	if err != nil {
+		return subject{}, err
+	}
+	sid := user.User.Sid.String()
+	reader := readers[sid]
+	for raw := range readers {
+		if reader {
+			break
+		}
+		group, err := windows.StringToSid(raw)
+		if err != nil {
+			return subject{}, err
+		}
+		member, err := token.IsMember(group)
+		if err != nil {
+			return subject{}, err
+		}
+		reader = member
+	}
+	return subject{reader: reader, admin: admin || sid == "S-1-5-18"}, nil
+}
+
+// Call authenticates the server PID against a separately trusted SCM/process
+// observation before sending data. No unauthenticated pipe-name-only client.
+func Call(ctx context.Context, name string, expectedPID uint32, request Request) (response Response, err error) {
+	path, err := PipeName(name)
+	if err != nil || expectedPID == 0 {
+		return Response{}, errors.Join(errors.New("control call requires a valid name and trusted server PID"), err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	connection, err := winio.DialPipeAccessImpLevel(ctx, path, windows.FILE_GENERIC_READ|windows.FILE_WRITE_DATA, winio.PipeImpLevelIdentification)
+	if err != nil {
+		return Response{}, err
+	}
+	defer func() { err = errors.Join(err, connection.Close()) }()
+	native, ok := connection.(interface{ Fd() uintptr })
+	if !ok {
+		return Response{}, errors.New("control client lacks a native handle")
+	}
+	var pid uint32
+	if err := windows.GetNamedPipeServerProcessId(windows.Handle(native.Fd()), &pid); err != nil || pid != expectedPID {
+		return Response{}, errors.Join(errors.New("control server process identity mismatch"), err)
+	}
+	deadline, _ := ctx.Deadline()
+	if err := connection.SetDeadline(deadline); err != nil {
+		return Response{}, err
+	}
+	stopped := make(chan struct{})
+	var cancellationClose error
+	stop := context.AfterFunc(ctx, func() {
+		cancellationClose = connection.Close()
+		close(stopped)
+	})
+	defer func() {
+		if !stop() {
+			<-stopped
+			err = errors.Join(err, ctx.Err(), cancellationClose)
+		}
+	}()
+	if err := writeFrame(connection, request); err != nil {
+		return Response{}, err
+	}
+	if err := readFrame(connection, &response); err != nil {
+		return Response{}, err
+	}
+	if err := validateResponse(request, response, name, expectedPID); err != nil {
+		return Response{}, err
+	}
+	return response, nil
+}

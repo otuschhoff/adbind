@@ -33,7 +33,9 @@ func TestUnsupportedNormalAndSCMStartup(t *testing.T) {
 		cmd := newWindowsCommand()
 		cmd.SetArgs(args)
 		cmd.SetOut(io.Discard)
-		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "not implemented") {
+		err := cmd.Execute()
+		if err == nil || len(args) == 0 && !strings.Contains(err.Error(), "not implemented") ||
+			len(args) != 0 && !strings.Contains(err.Error(), "SCM-launched") {
 			t.Fatal("unfinished production/service runtime activated", args, err)
 		}
 	}
