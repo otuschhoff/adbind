@@ -2,16 +2,13 @@ package reconfigure
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -214,32 +211,5 @@ func TestWindowsFileSourceRejectsUnsafeKeytabIdentity(t *testing.T) {
 				t.Fatal("unsafe keytab yielded a configuration snapshot", err)
 			}
 		})
-	}
-}
-
-func TestUnimplementedWindowsProfileCannotPrepareOrReplaceGeneration(t *testing.T) {
-	var prepares atomic.Int32
-	manager := New(func(context.Context, *config.Config) (Candidate, error) {
-		prepares.Add(1)
-		return Candidate{Handler: &testHandler{}}, nil
-	})
-	t.Cleanup(func() {
-		if err := manager.Close(context.Background()); err != nil {
-			t.Error(err)
-		}
-	})
-	source := func(context.Context) (Snapshot, error) {
-		return Snapshot{Config: &config.Config{Runtime: config.RuntimeConfig{Profile: config.WindowsProxyProfile}}}, nil
-	}
-	if err := manager.Reload(context.Background(), source, false); !errors.Is(err, config.ErrRuntimeUnsupported) || prepares.Load() != 0 || manager.Status().Generation != 0 {
-		t.Fatal("unfinished runtime prepared initial resources", err)
-	}
-	var version atomic.Uint32
-	version.Store(1)
-	if err := manager.Reload(context.Background(), testSource(&version), false); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.Reload(context.Background(), source, true); !errors.Is(err, config.ErrRuntimeUnsupported) || prepares.Load() != 1 || manager.Status().Generation != 1 {
-		t.Fatal("unfinished runtime replaced active generation", err)
 	}
 }

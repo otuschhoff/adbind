@@ -1,3 +1,5 @@
+//go:build !windows
+
 package hostconfig
 
 import (
@@ -12,16 +14,7 @@ import (
 	"syscall"
 )
 
-const maxFileBytes = 1 << 20
-
 var ErrConflict = errors.New("host configuration changed outside adbind ownership")
-
-type Change struct {
-	Path      string
-	Content   []byte
-	Mode      os.FileMode
-	Exclusive bool
-}
 
 type record struct {
 	Path          string

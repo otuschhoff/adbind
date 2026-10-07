@@ -5,13 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"golang.org/x/sys/unix"
 	"net"
 	"net/http"
-	"os"
 	"runtime"
-	"strconv"
-	"strings"
 	"sync"
 	"time"
 )
@@ -22,7 +18,8 @@ type ProcessSnapshot struct {
 	GC               uint32  `json:"gc_cycles"`
 	Goroutines       int     `json:"goroutines"`
 	RSSBytes         uint64  `json:"rss_bytes"`
-	FDs              int     `json:"file_descriptors"`
+	FDs              int     `json:"file_descriptors,omitempty"`
+	Handles          uint32  `json:"handles,omitempty"`
 	UserCPUSeconds   float64 `json:"user_cpu_seconds"`
 	SystemCPUSeconds float64 `json:"system_cpu_seconds"`
 }
@@ -31,31 +28,8 @@ func Process() (ProcessSnapshot, error) {
 	var memory runtime.MemStats
 	runtime.ReadMemStats(&memory)
 	result := ProcessSnapshot{HeapBytes: memory.HeapAlloc, HeapObjects: memory.HeapObjects, GC: memory.NumGC, Goroutines: runtime.NumGoroutine()}
-	raw, err := os.ReadFile("/proc/self/statm")
-	if err != nil {
-		return result, err
-	}
-	fields := strings.Fields(string(raw))
-	if len(fields) < 2 {
-		return result, fmt.Errorf("invalid proc statm")
-	}
-	pages, err := strconv.ParseUint(fields[1], 10, 64)
-	if err != nil {
-		return result, err
-	}
-	result.RSSBytes = pages * uint64(os.Getpagesize())
-	files, err := os.ReadDir("/proc/self/fd")
-	if err != nil {
-		return result, err
-	}
-	result.FDs = len(files)
-	var usage unix.Rusage
-	if err := unix.Getrusage(unix.RUSAGE_SELF, &usage); err != nil {
-		return result, err
-	}
-	result.UserCPUSeconds = float64(usage.Utime.Sec) + float64(usage.Utime.Usec)/1e6
-	result.SystemCPUSeconds = float64(usage.Stime.Sec) + float64(usage.Stime.Usec)/1e6
-	return result, nil
+	err := processAccounting(&result)
+	return result, err
 }
 
 type Observation struct {

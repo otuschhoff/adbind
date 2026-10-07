@@ -9,8 +9,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/coreos/go-systemd/v22/journal"
 )
 
 // Logger wraps logging to both stdout and systemd journal
@@ -82,6 +80,9 @@ func NewLogger(debugFlag bool) (*Logger, error) {
 
 // NewLoggerWithOptions creates a new logger instance with advanced options.
 func NewLoggerWithOptions(opts Options) (*Logger, error) {
+	if err := validateLoggingOptions(opts); err != nil {
+		return nil, err
+	}
 	l := &Logger{
 		debugEnabled: opts.Debug,
 	}
@@ -155,27 +156,6 @@ func (l *Logger) newWriter(severity Severity) io.Writer {
 		logger:   l,
 		severity: severity,
 	}
-}
-
-// isRunningUnderSystemd detects if the process is running under systemd
-func isRunningUnderSystemd() bool {
-	// Check 1: Standard method - if systemd is managing this process
-	if os.Getenv("INVOCATION_ID") != "" {
-		return true
-	}
-
-	// Check 2: Check if running in a systemd service context
-	if os.Getenv("JOURNAL_STREAM") != "" {
-		return true
-	}
-
-	return false
-}
-
-// isJournalAvailable checks if the systemd journal socket is accessible
-func isJournalAvailable() bool {
-	_, err := os.Stat("/run/systemd/journal/socket")
-	return err == nil
 }
 
 // Info logs an info-level message
@@ -257,9 +237,7 @@ func (mw *multiWriter) Write(p []byte) (int, error) {
 
 	// Write to journal if configured and connected
 	if mw.logger.journalEnabled && mw.logger.journalConnected {
-		err := journal.Send(msg, journal.Priority(mw.severity), map[string]string{
-			"PRIORITY": fmt.Sprintf("%d", mw.severity),
-		})
+		err := sendJournal(msg, mw.severity)
 		if err != nil {
 			// If journal write fails, fall back to stderr
 			fmt.Fprintf(os.Stderr, "journal.Send failed: %v\n", err)

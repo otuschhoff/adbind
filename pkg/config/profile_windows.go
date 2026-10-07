@@ -1,0 +1,10 @@
+package config
+
+import "errors"
+
+func validateHostProfile(profile string) error {
+	if profile != WindowsProxyProfile {
+		return errors.New("linux_winbind profile is unsupported on Windows; configure windows_proxy")
+	}
+	return nil
+}

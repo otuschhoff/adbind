@@ -694,11 +694,14 @@ and the need to configure each consuming application.
 
 ### W01 schema defaults, validation, and reload contract
 
-Omitting `runtime.profile` preserves `linux_winbind`; `windows_proxy` must be
-explicit. AD DNS domains are validated, lowercased, and stripped of one trailing
+Omitting `runtime.profile` preserves `linux_winbind` on Linux; native Windows
+rejects that profile before legacy defaults or domain detection. `windows_proxy`
+must be explicit. AD DNS domains are validated, lowercased, and stripped of one trailing
 dot before deriving the realm/base DN/syslog host. Windows planning never fills
 Unix socket, `/etc/krb5.keytab`, or `/home` paths and does not pick a principal
-without keytab metadata. W02 owns known-folder/private-state path provisioning.
+without keytab metadata. W02 implements trusted known-folder defaults in the
+Windows platform backend/qualification command; pure planning APIs still leave
+unprovisioned paths unresolved. W14 owns actual service credential provisioning.
 Paths are literal (no environment expansion); NUL/newline and whitespace-only
 paths are rejected. Empty optional file-log paths remain unresolved until W02.
 Planning can omit a keytab path; `Config.Validate` and `reconfigure.FileSource`
@@ -924,7 +927,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | --- | --- | --- | --- | --- |
 | W00 | Baseline and requirement/test inventory | None | Baseline for all | done |
 | W01 | Configuration and principal selection | W00 | 15, configuration portions of 3/6/14 | done |
-| W02 | Platform separation and foreground runtime | W00 | 1, 11 | pending |
+| W02 | Platform separation and foreground runtime | W00 | 1, 11 | done |
 | W03 | Independent listener supervisor | W01, W02 | 2, 3 | pending |
 | W04 | Protected upstream LDAP and host CA trust | W01, W02 | 6, 13 | pending |
 | W05 | Actual GSSAPI sign-and-seal transport | W04 | 13 | pending |
@@ -1282,6 +1285,131 @@ and duplicate-instance rejection.
 startup/shutdown works without Unix resources and leaves no handles/workers.
 Unsupported command surfaces report explicit errors.
 **Non-goals:** working SCM installation or enabling unfinished LDAP endpoints.
+
+#### W02 completion record - 2026-10-07
+
+**Status: done.** Prerequisites: W00 `8f53acb`, with the completed W01 planning
+interfaces from `fd2523e`. The user-approved phase boundary is an explicit
+`--platform-check` foreground lifecycle, not a success-shaped proxy/service stub.
+Native Windows access became available during this phase; W00/W01's historical
+environment records remain historical, not current availability claims.
+
+**Implemented surfaces:**
+
+- [Windows command](cmd/adbind/main_windows.go) separates foreground qualification
+  from the existing Linux orchestration. Normal Windows startup and `--service`
+  fail explicitly. Qualification starts no Unix sockets/systemd/resolver/host
+  integration, discovery, Kerberos/LDAP operations, proxy endpoints, pprof,
+  observer listeners, cache workers, or configured log sinks. Readiness is
+  explicitly `unavailable`, even while the qualification process is running.
+- [Windows platform backend](pkg/windowsplatform/) resolves ProgramData and
+  ProgramFiles using Windows known-folder APIs, not environment variables.
+  Defaults are `ProgramData\adbind\config.yaml`, `state`, `secrets\adbind.keytab`,
+  `logs\adbind.jsonl`, and `ProgramFiles\adbind` for installation. This exposes
+  paths; it does not install binaries, create credentials, or qualify their ACLs.
+- Missing private-state path components are created with an explicit protected
+  DACL granting full control only to the current process user, SYSTEM, and
+  Administrators, inheriting to files/directories. Existing state must already
+  meet that policy; unsafe ownership, null/inherited/broad/unsupported ACLs are
+  errors, not silently repaired. Foreground state is not an SCM service-account
+  provisioning policy; W14 owns that transition.
+- State ownership retains a non-delete-shared directory handle and an exclusive
+  `instance.lock` file handle. The lock opens relative to the validated directory
+  handle with no reparse traversal, rather than re-resolving its pathname.
+  A competing process fails clearly; idempotent close releases both handles.
+  The empty lock file may remain after exit; it is the handle, not file existence,
+  that determines ownership. No PID deletion or stale-lock override is needed.
+- Native file inputs use bounded regular-file handling and no-follow final opens.
+  Local absolute fixed-drive/RAM-disk paths are required; UNC/device/alternate
+  stream/reserved/ambiguous paths and reparse/junction ancestors are rejected.
+  File handles allow atomic credential/certificate replacement while reads remain
+  tied to the opened file. Linux retains its existing nonblocking FIFO protection.
+- [Configuration](pkg/config/) adds policy-only `ValidatePlan` so foreground
+  budgets and existing bounds can be checked without pretending credentials are
+  provisioned. Native Windows rejects Linux profiles before defaults. Production
+  runtime/bootstrap/publication gates stay in place.
+- [Host integration](pkg/hostconfig/), [socket/systemd code](pkg/server/), Unix
+  orchestration/signals, and journal/UID/private-record handling now have platform
+  boundaries. Shared handler interfaces retain their existing behavior. Windows
+  host integration returns explicit unsupported errors and never fills Unix paths.
+- [Logging](pkg/logging/) uses stdout on Windows, regardless of spoofed systemd
+  environment. Legacy unbounded file mirroring is explicitly rejected (W11 owns
+  bounded Windows logging). Existing bounded metadata recordings use the private
+  ACL backend. Event Log/TCP syslog remain W12, not silently activated.
+- [Process accounting](pkg/stats/) keeps Linux proc/rusage behavior and adds real
+  Windows working-set, process-handle, and CPU-time accounting. Windows reports
+  `handles` rather than pretending POSIX file descriptors were measured.
+- [Control commands](cmd/adctl/) build and show version/help on Windows; join,
+  host SPN actions, and `service` helpers fail before prompts or mutations.
+  SCM/service implementations remain W13-W15. Existing Linux command behavior
+  and test intent are preserved.
+
+**Foreground qualification usage:** provide a real absolute temporary config
+with `runtime.profile: windows_proxy` and an explicit AD DNS domain, then run:
+
+```powershell
+.\adbind.exe --platform-check --config 'C:\absolute\test\config.yaml' --state-dir 'C:\absolute\test\private-state'
+```
+
+The config is policy-validated; no real keytab/CA/AD access is needed. The command
+reports the selected state/keytab paths and the lack of operational endpoints.
+Ctrl+C cancels the foreground context, closes state ownership, and reports released
+handles. Console Ctrl+C acceptance is explicitly restored because launchers/SSH
+can pass an inherited ignore flag. Pre-cancelled startup creates no state; output
+failures are errors and also release ownership. Use a separate private state
+directory for each qualification instance; unsafe existing directories are refused.
+
+**Validation:** pinned Go 1.26.8; Linux plus an authorized native Windows
+10.0.17763 amd64 host using a non-administrator token. This older Windows build
+is platform-development evidence, **not** release qualification of Server
+2022/2025 or Windows 11. No live AD, real keytab, host policy, installed service,
+firewall, resolver, CA store, or system-wide permission changes were performed.
+
+| Evidence | Result |
+| --- | --- |
+| `GOOS=windows GOARCH=amd64 go build ./cmd/...` with the pinned toolchain | Pass: both primary commands and diagnostic commands compile |
+| Windows-targeted `go vet` for both primary commands and changed configuration/host/logging/file/reconfigure/stats/platform packages | Pass |
+| `make check` (build, all short pkg/cmd tests, vet, two fixed-seed race/shuffle runs count 2 each, randomized race/shuffle count 3) | Pass, including final standalone full run |
+| Native test executables for `pkg/config`, `pkg/logging`, `pkg/hostconfig`, `pkg/netutil`, `pkg/stats`, `pkg/reconfigure`, `pkg/windowsplatform`, `cmd/adbind`, `cmd/adctl`; `-test.count=3 -test.shuffle=on -test.timeout=120s` | All nine packages pass; repeated after final rooted-lock changes |
+| Actual `adbind.exe` selected via `ADBIND_W02_BINARY` in native foreground integration test; dedicated real console and generated Ctrl+C | Pass: final shutdown measurements 2.3223 / 2.2843 / 5.9244 ms, below the 5-second test bound and 10-second default budget |
+| Cross-process competing `adbind.exe` with identical config/state | Rejected; state can be reacquired after Ctrl+C |
+| 50 repeated private-state ownership/duplicate/release cycles after native cache warmup | No handle growth: final measured pairs 136/136, 208/208, 208/208 |
+| Caller-controlled ProgramData/ProgramFiles environment; native junction; permissive existing ACL; attempted active state rename; output failure and pre-cancellation | Defaults unchanged; unsafe paths/ACLs/replacement rejected; failures cleanly release resources |
+| Native primary command `--version` | Both pass |
+| `go mod verify`; `git diff --check` | Pass |
+
+Native tests compile with `GOOS=windows GOARCH=amd64 go test -c -o OUTDIR/` and
+the nine package selectors above, then execute on Windows. Alternatively, with
+the pinned native Go toolchain, run the corresponding package tests directly.
+Set `ADBIND_W02_BINARY` to the absolute built daemon path to exercise the real
+executable; otherwise the integration test executes the same command constructor
+in its isolated helper process. Native tests are non-AD and use only synthetic
+fixtures and dedicated temporary paths. Linux-only fixtures/integration tests
+retain Linux build constraints; portable Windows planning/source tests run natively.
+
+**Re-evaluation:** native execution exposed inherited Ctrl+C suppression; fixed
+and verified against the real executable. Resource tests were corrected to measure
+steady-state handle counts after native DLL/runtime cache warmup and compare
+before/after ACLs rather than assuming Windows preserves input SDDL formatting.
+Review additionally anchored lock creation to its validated directory handle,
+validated shared foreground budgets, rejected the native Linux profile, retained
+portable logger tests, and preserved existing integration build conditions.
+`golang.org/x/sys v0.47.0` became a direct dependency; no dependency versions changed.
+
+One intermediate full run under concurrent cross-compilation hit the unchanged
+Kerberos fixture's one-second transport-start timeout; its fatal-path deferred
+`Destroy` raced the still-running login goroutine. That pre-existing scheduling/
+fixture issue is outside W02: no Kerberos source/test changes were made. The
+isolated race test passed 20 repetitions, and the final full standalone check
+passed. This observed failure is retained here rather than concealed.
+
+**No unresolved W02 implementation finding remains.** All W02 offline/native
+exit gates pass at the agreed qualification boundary. Section 9 operational
+proxy/service/release gates remain with their existing owners. Next serial phase:
+**W03 independent listener supervision** (W01/W02 now complete); W04 is also
+dependency-ready. Keep production runtime gates until the corresponding protected
+proxy capabilities exist. Native qualification of the release target Windows
+versions and live AD still belongs to W17.
 
 ### W03 - Supervise independent listeners
 
