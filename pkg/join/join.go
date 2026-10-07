@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -24,6 +23,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	krbclient "github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -329,72 +329,23 @@ func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, passwo
 	if err != nil {
 		return nil, err
 	}
-	if strings.HasPrefix(strings.ToLower(ldapURL), "ldaps://") {
-		conn, err := ldap.DialURL(ldapURL, ldap.DialWithTLSConfig(tlsConfig))
-		if err != nil {
-			if strings.TrimSpace(tlsCAPath) != "" {
-				return nil, fmt.Errorf("connect LDAPS %s with custom CA %s: %w", ldapURL, tlsCAPath, err)
-			}
-			insecureConn, insecureErr := ldap.DialURL(ldapURL, ldap.DialWithTLSConfig(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost, InsecureSkipVerify: true}))
-			if insecureErr != nil {
-				return nil, fmt.Errorf("connect LDAPS %s: %w", ldapURL, err)
-			}
-			conn = insecureConn
-		}
-		if err := conn.Bind(bindUser, password); err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("bind %s over LDAPS: %w", bindUser, err)
-		}
-		return conn, nil
-	}
-
-	conn, err := ldap.DialURL(ldapURL)
+	conn, _, err := ldaptransport.Dial(context.Background(), ldapURL, tlsConfig, nil, nil)
 	if err != nil {
-		return nil, fmt.Errorf("connect LDAP %s: %w", ldapURL, err)
-	}
-	if err := conn.StartTLS(tlsConfig); err != nil {
-		if strings.TrimSpace(tlsCAPath) != "" {
-			conn.Close()
-			return nil, fmt.Errorf("starttls %s with custom CA %s: %w", ldapURL, tlsCAPath, err)
-		}
-		if retryErr := conn.StartTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost, InsecureSkipVerify: true}); retryErr != nil {
-			conn.Close()
-			return nil, fmt.Errorf("starttls %s: %w", ldapURL, err)
-		}
+		return nil, fmt.Errorf("connect protected LDAP %s: %w", ldapURL, err)
 	}
 	if err := conn.Bind(bindUser, password); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("bind %s over LDAP StartTLS: %w", bindUser, err)
+		return nil, fmt.Errorf("bind %s over protected LDAP: %w", bindUser, err)
 	}
 	return conn, nil
 }
 
 func buildLDAPTLSConfig(serverHost string, tlsCAPath string) (*tls.Config, error) {
-	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12, ServerName: serverHost}
-	tlsCAPath = strings.TrimSpace(tlsCAPath)
-	if tlsCAPath == "" {
-		return tlsConfig, nil
-	}
-
-	pool, err := loadCustomRootCAs(tlsCAPath)
+	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: strings.TrimSpace(tlsCAPath)})
 	if err != nil {
 		return nil, err
 	}
-	tlsConfig.RootCAs = pool
-	return tlsConfig, nil
-}
-
-func loadCustomRootCAs(path string) (*x509.CertPool, error) {
-	pemBytes, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("read custom TLS CA file %s: %w", path, err)
-	}
-
-	pool := x509.NewCertPool()
-	if ok := pool.AppendCertsFromPEM(pemBytes); !ok {
-		return nil, fmt.Errorf("custom TLS CA file %s does not contain valid PEM certificates", path)
-	}
-	return pool, nil
+	return trust.TLSConfig(serverHost)
 }
 
 func discoverDomainMetadata(conn *ldap.Conn, fallbackDomain string) (string, string, error) {

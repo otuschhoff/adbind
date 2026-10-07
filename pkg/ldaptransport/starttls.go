@@ -1,0 +1,126 @@
+package ldaptransport
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+)
+
+const startTLSOID = "1.3.6.1.4.1.1466.20037"
+const maxStartTLSResponse = 64 << 10
+
+// Negotiate before creating the LDAP client so TLS and IO errors keep their
+// original types; the LDAP dependency erases handshake causes in StartTLS.
+func negotiateStartTLS(conn net.Conn) error {
+	request := ber.NewSequence("LDAPMessage")
+	request.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 1, "messageID"))
+	extended := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 23, nil, "ExtendedRequest")
+	extended.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, startTLSOID, "requestName"))
+	request.AppendChild(extended)
+	body := request.Bytes()
+	if written, err := conn.Write(body); err != nil {
+		return err
+	} else if written != len(body) {
+		return io.ErrShortWrite
+	}
+	header := make([]byte, 2, 5)
+	if _, err := io.ReadFull(conn, header); err != nil {
+		return err
+	}
+	if header[0] != 0x30 {
+		return errors.New("StartTLS response is not an LDAPMessage")
+	}
+	if header[1]&0x80 != 0 {
+		width := int(header[1] & 0x7f)
+		if width == 0 || width > 3 {
+			return errors.New("StartTLS response has an invalid bounded BER length")
+		}
+		header = append(header, make([]byte, width)...)
+		if _, err := io.ReadFull(conn, header[2:]); err != nil {
+			return err
+		}
+	}
+	length, _, err := elementLength(header)
+	if err != nil || length > maxStartTLSResponse-len(header) {
+		return errors.New("StartTLS response exceeds the bounded BER frame limit")
+	}
+	body = make([]byte, length)
+	if _, err := io.ReadFull(conn, body); err != nil {
+		return err
+	}
+	return validateStartTLSResponse(body)
+}
+
+func elementLength(body []byte) (length, header int, err error) {
+	if len(body) < 2 {
+		return 0, 0, errors.New("truncated StartTLS BER element")
+	}
+	header, length = 2, int(body[1])
+	if body[1]&0x80 != 0 {
+		width := int(body[1] & 0x7f)
+		if width == 0 || width > 3 || len(body) < 2+width {
+			return 0, 0, errors.New("invalid StartTLS BER length")
+		}
+		header, length = 2+width, 0
+		for _, octet := range body[2:header] {
+			length = length<<8 | int(octet)
+		}
+	}
+	return length, header, nil
+}
+
+func takeElement(body []byte, expected byte) (value, rest []byte, err error) {
+	length, header, err := elementLength(body)
+	if err != nil || body[0] != expected || length > len(body)-header {
+		return nil, nil, errors.New("invalid StartTLS LDAP response element")
+	}
+	return body[header : header+length], body[header+length:], nil
+}
+
+func validateStartTLSResponse(body []byte) error {
+	id, remaining, err := takeElement(body, 0x02)
+	if err != nil || len(id) != 1 || id[0] != 1 {
+		return errors.New("StartTLS response has an unexpected message ID")
+	}
+	response, remaining, err := takeElement(remaining, 0x78)
+	if err != nil {
+		return err
+	}
+	if len(remaining) > 0 {
+		_, remaining, err = takeElement(remaining, 0xa0)
+		if err != nil || len(remaining) != 0 {
+			return errors.New("invalid StartTLS response controls")
+		}
+	}
+	code, response, err := takeElement(response, 0x0a)
+	if err != nil || len(code) < 1 || len(code) > 4 || code[0]&0x80 != 0 {
+		return errors.New("invalid StartTLS LDAP result code")
+	}
+	result := uint32(0)
+	for _, octet := range code {
+		result = result<<8 | uint32(octet)
+	}
+	if result != 0 {
+		return fmt.Errorf("DC refused StartTLS (LDAP result code %d); verified TLS is required", result)
+	}
+	for i := 0; i < 2; i++ {
+		_, response, err = takeElement(response, 0x04)
+		if err != nil {
+			return err
+		}
+	}
+	if len(response) > 0 && response[0] == 0x8a {
+		var name []byte
+		name, response, err = takeElement(response, 0x8a)
+		if err != nil || string(name) != startTLSOID {
+			return errors.New("StartTLS response has an unexpected responseName")
+		}
+	}
+	if len(response) != 0 {
+		return errors.New("StartTLS response contains unexpected application data")
+	}
+	return nil
+}

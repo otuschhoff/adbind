@@ -29,7 +29,7 @@ func (handler *testHandler) HandleRequest(*protocol.WinbinddRequest) (*protocol.
 
 func testSource(version *atomic.Uint32) Source {
 	return func(context.Context) (Snapshot, error) {
-		return Snapshot{Config: &config.Config{ProtocolVersion: 33, Domain: config.DomainConfig{DNSDomain: "example.test"}, LDAP: config.LDAPConfig{BindDN: "synthetic", BindPassword: "synthetic"}}, Fingerprint: [32]byte{byte(version.Load())}}, nil
+		return Snapshot{Config: &config.Config{ProtocolVersion: 33, Domain: config.DomainConfig{DNSDomain: "example.test"}, LDAP: config.LDAPConfig{UseTLS: true, BindDN: "synthetic", BindPassword: "synthetic"}}, Fingerprint: [32]byte{byte(version.Load())}}, nil
 	}
 }
 

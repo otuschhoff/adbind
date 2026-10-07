@@ -13,8 +13,10 @@ ldap:
   # server: ldap://dc.example.com:389  # Optional: auto-discovered via DNS SRV if not set
   # base_dn: DC=example,DC=com         # Optional: auto-generated from dns_domain if not set
   # home_dir_base_path: /home          # Optional: fallback base when LDAP homeDirectory is missing
-  use_tls: true  # Required for password authentication; trust the AD CA in the OS CA store
-  # tls_ca_file: /etc/adbind/ad-ca.pem  # Optional: PEM trust bundle; content changes trigger validated reload
+  use_tls: true  # Default and required for every outgoing LDAP operation; false is rejected
+  protection: tls  # Verified StartTLS for ldap://, or TLS for ldaps://; no plaintext fallback
+  tls_revocation: none  # Default: chain/SAN/expiry/usage; strict requires revocation evidence (see README)
+  # tls_ca_file: /etc/adbind/ad-ca.pem  # Optional additive PEM CA bundle; validated trust reload
   # disable_read_hedge: true  # Optional: disable the delayed second LDAP read; retain bounded failover and health
 
 # LDAP settings except base_dn and Kerberos settings reload after validation.

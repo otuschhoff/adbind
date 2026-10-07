@@ -1,0 +1,269 @@
+package ldaptransport
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/testcert"
+)
+
+func result(id interface{}, tag ber.Tag, code int64, paging ...bool) []byte {
+	message := ber.NewSequence("LDAPMessage")
+	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "messageID"))
+	reply := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "result")
+	reply.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, code, "resultCode"))
+	reply.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matchedDN"))
+	reply.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnostic"))
+	message.AppendChild(reply)
+	if len(paging) > 0 && paging[0] {
+		controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
+		controls.AppendChild(ldap.NewControlPaging(1).Encode())
+		message.AppendChild(controls)
+	}
+	return message.Bytes()
+}
+
+func serveTLSLDAP(t *testing.T, scheme string, certificate tls.Certificate, reject bool) (string, *atomic.Int32) {
+	t.Helper()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var application atomic.Int32
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		listener.Close()
+		select {
+		case <-done:
+		case <-time.After(4 * time.Second):
+			t.Error("TLS LDAP fixture did not drain")
+		}
+	})
+	go func() {
+		defer close(done)
+		raw, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer raw.Close()
+		raw.SetDeadline(time.Now().Add(3 * time.Second))
+		if scheme == "ldap" {
+			packet, err := ber.ReadPacket(raw)
+			if err != nil {
+				return
+			}
+			if len(packet.Children) != 2 || packet.Children[1].Tag != ldap.ApplicationExtendedRequest {
+				application.Add(1)
+				return
+			}
+			if reject {
+				raw.Write(result(packet.Children[0].Value, ldap.ApplicationExtendedResponse, 53))
+				return
+			}
+			if _, err := raw.Write(result(packet.Children[0].Value, ldap.ApplicationExtendedResponse, 0)); err != nil {
+				return
+			}
+		}
+		secure := tls.Server(raw, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}})
+		if err := secure.Handshake(); err != nil {
+			return
+		}
+		for {
+			packet, err := ber.ReadPacket(secure)
+			if err != nil {
+				return
+			}
+			if len(packet.Children) < 2 {
+				return
+			}
+			tag := packet.Children[1].Tag
+			if tag == ldap.ApplicationUnbindRequest {
+				return
+			}
+			application.Add(1)
+			reply := ber.Tag(ldap.ApplicationSearchResultDone)
+			if tag == ldap.ApplicationBindRequest {
+				reply = ldap.ApplicationBindResponse
+			}
+			if _, err := secure.Write(result(packet.Children[0].Value, reply, 0, len(packet.Children) > 2)); err != nil {
+				return
+			}
+		}
+	}()
+	return scheme + "://" + listener.Addr().String(), &application
+}
+
+type fixtureDialer struct{ address string }
+
+func (d fixtureDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, network, d.address)
+}
+
+func dialFixture(ctx context.Context, server string, config *tls.Config) (*ldap.Conn, net.Conn, error) {
+	endpoint, err := Endpoint(server)
+	if err != nil {
+		return nil, nil, err
+	}
+	address := endpoint.Host
+	endpoint.Host = net.JoinHostPort(config.ServerName, endpoint.Port())
+	return Dial(ctx, endpoint.String(), config, fixtureDialer{address}, nil)
+}
+
+func TestVerifiedTransportBeforeBindSearchAndPaging(t *testing.T) {
+	for _, scheme := range []string{"ldap", "ldaps"} {
+		t.Run(scheme, func(t *testing.T) {
+			authority := testcert.NewAuthority(t, nil)
+			certificate := authority.Server(t, "dc.example.test", nil)
+			server, count := serveTLSLDAP(t, scheme, certificate, false)
+			trust, err := NewTrustFromPEM(Policy{CAFile: "synthetic.pem"}, authority.PEM())
+			if err != nil {
+				t.Fatal(err)
+			}
+			config, err := trust.TLSConfig("dc.example.test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, _, err := dialFixture(context.Background(), server, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.UnauthenticatedBind(""); err != nil {
+				t.Fatal(err)
+			}
+			request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 1, false, "(objectClass=*)", []string{"supportedLDAPVersion"}, nil)
+			if _, err := conn.Search(request); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.SearchWithPaging(request, 1); err != nil {
+				t.Fatal(err)
+			}
+			if count.Load() != 3 {
+				t.Fatalf("protected operations missing: %d", count.Load())
+			}
+		})
+	}
+}
+
+func TestTLSFailuresNeverSendApplicationLDAP(t *testing.T) {
+	authority := testcert.NewAuthority(t, nil)
+	for _, scenario := range []string{"unknown-ca", "hostname", "expired", "usage", "starttls-rejected", "intermediate-not-anchor"} {
+		t.Run(scenario, func(t *testing.T) {
+			issuer := authority
+			body := authority.PEM()
+			if scenario == "unknown-ca" {
+				body = testcert.NewAuthority(t, nil).PEM()
+			}
+			if scenario == "intermediate-not-anchor" {
+				issuer = testcert.NewAuthority(t, authority)
+				body = issuer.PEM()
+			}
+			certificate := issuer.Server(t, "dc.example.test", func(c *x509.Certificate) {
+				if scenario == "expired" {
+					c.NotBefore = time.Now().Add(-2 * time.Hour)
+					c.NotAfter = time.Now().Add(-time.Hour)
+				}
+				if scenario == "usage" {
+					c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}
+				}
+			})
+			server, count := serveTLSLDAP(t, "ldap", certificate, scenario == "starttls-rejected")
+			trust, err := NewTrustFromPEM(Policy{CAFile: "fixture.pem"}, body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			host := "dc.example.test"
+			if scenario == "hostname" {
+				host = "wrong.example.test"
+			}
+			config, err := trust.TLSConfig(host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conn, _, err := dialFixture(context.Background(), server, config)
+			if conn != nil {
+				conn.Close()
+			}
+			if err == nil || !errors.Is(err, ErrProtection) || count.Load() != 0 {
+				t.Fatalf("unprotected LDAP/failure classification: conn=%v err=%v app=%d", conn, err, count.Load())
+			}
+		})
+	}
+}
+
+type failingDialer struct{ err error }
+
+func (d failingDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	return nil, d.err
+}
+
+func TestTransportOutageIsNotCertificateRejection(t *testing.T) {
+	trust, err := NewTrust(Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := trust.TLSConfig("dc.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	outage := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("synthetic connection unavailable")}
+	_, _, err = Dial(context.Background(), "ldap://dc.example.test", config, failingDialer{outage}, nil)
+	if !errors.Is(err, outage) || errors.Is(err, ErrProtection) {
+		t.Fatalf("outage was misclassified: %v", err)
+	}
+}
+
+func TestTrustInputAndPolicyAreStrict(t *testing.T) {
+	root := testcert.NewAuthority(t, nil)
+	for _, body := range [][]byte{nil, []byte("not a CA"), append(root.PEM(), []byte("secret trailing material")...), []byte("-----BEGIN CERTIFICATE-----\nmalformed\n-----END CERTIFICATE-----")} {
+		if _, err := NewTrustFromPEM(Policy{CAFile: "fixture.pem"}, body); err == nil {
+			t.Fatal("malformed trust accepted")
+		}
+	}
+	for _, mode := range []string{"gss_seal", "tls_gss_seal", "plaintext"} {
+		if _, err := NewTrust(Policy{Protection: mode}); !errors.Is(err, ErrUnsupportedProtection) {
+			t.Fatalf("unsupported confidentiality mode %s: %v", mode, err)
+		}
+	}
+	if _, err := NewTrust(Policy{Revocation: "best-effort"}); err == nil {
+		t.Fatal("ambiguous revocation policy accepted")
+	}
+	first, err := NewTrustFromPEM(Policy{CAFile: "fixture.pem"}, root.PEM())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := NewTrustFromPEM(Policy{CAFile: "fixture.pem"}, root.PEM())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Fingerprint() != second.Fingerprint() {
+		t.Fatal("stable trust changed fingerprint")
+	}
+	third, err := NewTrustFromPEM(Policy{CAFile: "fixture.pem"}, testcert.NewAuthority(t, nil).PEM())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Fingerprint() == third.Fingerprint() {
+		t.Fatal("changed CA ignored")
+	}
+	config, err := first.TLSConfig("dc.example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if config.InsecureSkipVerify || config.MinVersion != tls.VersionTLS12 || config.ServerName != "dc.example.test" || config.VerifyConnection == nil {
+		t.Fatal("verification disabled")
+	}
+	config.RootCAs = x509.NewCertPool()
+	another, _ := first.TLSConfig("dc.example.test")
+	if len(another.RootCAs.Subjects()) == 0 {
+		t.Fatal("mutable TLS config altered generation trust")
+	}
+}

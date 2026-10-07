@@ -1,60 +1,15 @@
 package ldapclient
 
 import (
-	"crypto/tls"
 	"fmt"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
-
-func dialLDAPWithCapture(server string, useTLS bool) (*ldap.Conn, error) {
-	addr := server
-	if useTLS {
-		addr = "ldaps://" + strings.TrimPrefix(server, "ldap://")
-	}
-
-	u, err := url.Parse(addr)
-	if err != nil {
-		return nil, ldap.NewError(ldap.ErrorNetwork, err)
-	}
-
-	host := u.Host
-	if host == "" {
-		host = u.Path
-	}
-	if !strings.Contains(host, ":") {
-		if u.Scheme == "ldaps" || useTLS {
-			host = net.JoinHostPort(host, "636")
-		} else {
-			host = net.JoinHostPort(host, "389")
-		}
-	}
-
-	dialer := &net.Dialer{Timeout: ldap.DefaultTimeout}
-	var rawConn net.Conn
-	if u.Scheme == "ldaps" || useTLS {
-		rawConn, err = tls.DialWithDialer(dialer, "tcp", host, &tls.Config{})
-	} else {
-		rawConn, err = dialer.Dial("tcp", host)
-	}
-	if err != nil {
-		return nil, ldap.NewError(ldap.ErrorNetwork, err)
-	}
-
-	rawConn = newLoggingConn(rawConn, captureDir())
-
-	conn := ldap.NewConn(rawConn, u.Scheme == "ldaps" || useTLS)
-	conn.Start()
-	return conn, nil
-}
 
 type loggingConn struct {
 	net.Conn

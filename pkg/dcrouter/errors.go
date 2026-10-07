@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
@@ -24,6 +25,7 @@ const (
 	FailureCredentials   FailureKind = "invalid-credentials"
 	FailureNotFound      FailureKind = "not-found"
 	FailureOther         FailureKind = "other"
+	FailureProtection    FailureKind = "protection"
 )
 
 func ClassifyError(err error) FailureKind {
@@ -35,6 +37,9 @@ func ClassifyError(err error) FailureKind {
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return FailureTimeout
+	}
+	if errors.Is(err, ldaptransport.ErrProtection) {
+		return FailureProtection
 	}
 	var aggregate interface{ Unwrap() []error }
 	if errors.As(err, &aggregate) {

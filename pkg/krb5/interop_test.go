@@ -3,7 +3,6 @@ package krb5
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"fmt"
 	"net"
 	"os"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -32,6 +32,18 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{CAFile: os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")})
+	if err != nil {
+		t.Fatal("live LDAP trust unavailable", err)
+	}
+	dialLDAP := func(host string) (*ldap.Conn, error) {
+		tlsConfig, err := trust.TLSConfig(host)
+		if err != nil {
+			return nil, err
+		}
+		conn, _, err := ldaptransport.Dial(ctx, "ldap://"+net.JoinHostPort(host, "389"), tlsConfig, nil, nil)
+		return conn, err
+	}
 	kt, err := keytab.Load(path)
 	if err != nil {
 		t.Fatal("live keytab unavailable")
@@ -155,15 +167,12 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 		nextKey.KeyValue[index] = 0
 	}
 	t.Logf("TGS reuse: PASS; enctype=%d KVNO=%d", ticket.EncPart.EType, ticket.EncPart.KVNO)
-	conn, err := ldap.DialURL("ldap://"+net.JoinHostPort(hosts[0], "389"), ldap.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}))
+	conn, err := dialLDAP(hosts[0])
 	if err != nil {
 		t.Fatal("live LDAP dial failed", err)
 	}
 	defer conn.Close()
 	conn.SetTimeout(5 * time.Second)
-	if err := conn.StartTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: hosts[0]}); err != nil {
-		t.Fatal("verified live LDAP StartTLS failed", err)
-	}
 	_, bindKey, _, err := service.serviceTicket(ctx, lease, spn)
 	if err != nil {
 		t.Fatal(err)
@@ -247,19 +256,13 @@ func TestLiveADReadOnlyInterop(t *testing.T) {
 			for index := range foreignKey.KeyValue {
 				foreignKey.KeyValue[index] = 0
 			}
-			foreignConn, err := ldap.DialURL("ldap://"+net.JoinHostPort(host, "389"), ldap.DialWithDialer(&net.Dialer{Timeout: 3 * time.Second}))
+			foreignConn, err := dialLDAP(host)
 			if err != nil {
 				foreignAdapter.DeleteSecContext()
 				t.Logf("foreign LDAP candidate rejected: %v", err)
 				continue
 			}
 			foreignConn.SetTimeout(5 * time.Second)
-			if err := foreignConn.StartTLS(&tls.Config{MinVersion: tls.VersionTLS12, ServerName: host}); err != nil {
-				foreignAdapter.DeleteSecContext()
-				foreignConn.Close()
-				t.Logf("foreign candidate failed certificate verification: %v", err)
-				continue
-			}
 			err = foreignConn.GSSAPIBindRequestWithAPOptions(foreignAdapter, &ldap.GSSAPIBindRequest{ServicePrincipalName: foreignSPN}, []int{flags.APOptionMutualRequired})
 			foreignAdapter.DeleteSecContext()
 			foreignConn.Close()

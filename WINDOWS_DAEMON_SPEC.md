@@ -209,6 +209,16 @@ diagnostic with remediation, never certificate-verification bypass or trust on
 first use of a remote DC certificate. Validate trust changes before replacing
 connections, retaining the old valid generation on invalid reload.
 
+W04 applies mandatory verified TLS to Linux as well as Windows, including the
+administrative and diagnostic commands. Omitted `use_tls` defaults true;
+explicit false is rejected. `ldap.tls_revocation` defaults to `none`: chain,
+SAN, expiry and server-auth checks remain mandatory. Explicit `strict` fails
+closed. Windows verifies the non-root chain using native CRL/OCSP retrieval with
+a 2-second accumulated budget. Linux requires valid, fresh, good stapled OCSP;
+intermediate-CA chains are rejected in strict mode because a leaf-only staple
+cannot establish intermediate revocation. No revocation-availability fallback
+is allowed. These defaults were explicitly selected during W04 implementation.
+
 Return explicit LDAP errors for writes, unsupported SASL mechanisms, controls,
 and extensions. Advertise only implemented capabilities in root DSE. Do not
 silently ignore critical controls. Preserve message IDs, search result ordering,
@@ -670,6 +680,7 @@ kerberos:
 ldap:
   protection: tls
   use_tls: true
+  tls_revocation: none  # Explicit strict is fail-closed; see upstream policy.
   # Use host/enterprise CA trust; tls_ca_file may supply additional trusted CAs.
 logging:
   max_queue_events: 1024
@@ -929,7 +940,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W01 | Configuration and principal selection | W00 | 15, configuration portions of 3/6/14 | done |
 | W02 | Platform separation and foreground runtime | W00 | 1, 11 | done |
 | W03 | Independent listener supervisor | W01, W02 | 2, 3 | done |
-| W04 | Protected upstream LDAP and host CA trust | W01, W02 | 6, 13 | pending |
+| W04 | Protected upstream LDAP and host CA trust | W01, W02 | 6, 13 | done (Linux + native library qualification; Windows runtime remains gated) |
 | W05 | Actual GSSAPI sign-and-seal transport | W04 | 13 | pending |
 | W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | pending |
 | W07 | LDAP search forwarding and read racing | W06 | 6, 7, 12 | pending |
@@ -1581,6 +1592,108 @@ Tests distinguish certificate rejection from an ordinary transport outage.
 Run Linux transport regressions and native Windows trust checks.
 **Non-goals:** trust-on-first-use, certificate-verification bypass, claiming that
 successful GSSAPI authentication implies message sealing.
+
+#### W04 completion record - 2026-10-07
+
+**Status: done.** Prerequisite W03 revision: `cccd3e1`. The exit gates pass at
+the protected transport/client library boundary. Production Windows proxy/SCM
+startup remains explicitly gated; this is not service installation or W17
+release/live-AD certification.
+
+Implemented surfaces:
+
+- [Shared transport/trust](pkg/ldaptransport/): mandatory TLS 1.2+ StartTLS/LDAPS,
+  strict endpoints, setup bounds/cancellation, wrapper ownership and recursion
+  exclusions. No LDAP client is exposed before certificate protection succeeds.
+  StartTLS negotiation has a definite-length, non-recursive 64-KiB response
+  boundary and preserves original handshake/IO errors.
+- [Machine/trusted/password clients](pkg/ldapclient/), [domain
+  bootstrap/recovery](pkg/domain/) and [daemon generations](cmd/adbind/):
+  immutable trust/policy propagation, exact connected-DC/target-realm LDAP SPNs,
+  protected discovery/probes/paging, and separate password connections retaining
+  the chosen LDAP/LDAPS scheme and custom port. Authentication-only GSS is not
+  advertised as sign/seal.
+- [Configuration](pkg/config/) and [reload source](pkg/reconfigure/source.go):
+  secure omitted-TLS defaults, explicit plaintext rejection on both profiles,
+  additive bounded signing-CA PEM validation, fresh host trust fingerprints and
+  pinned preparation. File replacement cannot change an already-validated
+  snapshot; invalid trust preserves the working generation.
+- [Join/SPN administration](pkg/join/) and [Kerberos
+  diagnostics](cmd/krbdiag/main.go): use the same verified transport; remove the
+  join helper's implicit unverified-certificate retries. The opt-in [live
+  interop fixture](pkg/krb5/interop_test.go) also uses this policy and permits an
+  explicit `ADBIND_LIVE_LDAP_CA_FILE`; it was not run against AD in this phase.
+- Windows trust snapshots LocalMachine ROOT/CA stores read-only, uses a
+  machine-store exclusive-root CryptoAPI engine plus Go signature/chain
+  verification, and never promotes configured intermediates to final anchors.
+  The mandatory callback checks the full anchored chain even when the initial
+  TLS verifier can terminate at supplied intermediate material. Unsupported
+  machine certificates are excluded with explicit fingerprint-only diagnostics
+  and a bounded 256-entry warning cache, not accepted or silently ignored.
+  Serialized certificate contexts preserve native store properties (including
+  EKU restrictions) in both verification and generation fingerprints. A
+  duplicate CA from PEM or peer chain material cannot erase machine policy;
+  explicitly adding a root already present in the CA store preserves its
+  properties while extending trust.
+- Linux discovers readable host bundle/directory trust afresh, including
+  `SSL_CERT_FILE`/`SSL_CERT_DIR`; inaccessible optional OS-alternate directories
+  produce bounded diagnostics. Explicit unavailable inputs fail. Actual CA
+  bytes, not cached subject names, participate in generation identity.
+
+Policy decisions explicitly approved during implementation: require verified
+LDAP TLS on Linux as well as Windows; default revocation to `none` while
+retaining mandatory chain/SAN/expiry/server-auth checks; offer explicit
+fail-closed `strict`. Windows strict verifies non-root chain CRL/OCSP status
+with a 2-second accumulated retrieval budget. Linux strict requires valid,
+fresh, good stapled OCSP and rejects intermediate-CA chains when their
+revocation cannot be established. There is no best-effort fallback.
+
+Validation with pinned Go 1.26.8:
+
+| Evidence | Result |
+| --- | --- |
+| Affected Linux race/short tests: transport, client, config, reconfigure, domain, router, join and commands | Pass |
+| Standalone `make check`: command builds, complete short pkg/cmd suite, vet, both fixed-seed race/shuffle count-2 suites, randomized count-3 suite | Pass |
+| Windows amd64 build of every command and vet of every pkg/cmd package | Pass |
+| Native Windows transport and configuration suites, randomized count 3 | Pass |
+| Native W04 client TLS/SPN/owned-bind selectors, randomized count 3 | Pass |
+| Final native chain handles, 50 successful plus 50 native-rejected chain verifications per repetition | 304/304, 314/314, 318/319; maximum +1, within the <=2 runtime-variation gate; prior repetitions were exactly stable |
+| `go mod verify` and `git diff --check` | Pass |
+
+Native evidence uses the authorized non-administrator Windows 10.0.17763 host,
+synthetic ECDSA CAs and local TCP fixtures. Machine stores are read but never
+modified. Tests prove StartTLS/LDAPS before bind/root-DSE/paging; unknown CA,
+wrong SAN, expiry, EKU, refused StartTLS and unanchored intermediate rejection;
+configured intermediate chain completion; cancellation/wrapper drain; typed
+handshake EOF versus protection rejection; native exclusive-anchor rejection
+even after provisional Go trust is deliberately widened; strict missing-status
+rejection, actual locally served good/revoked CRLs, and preserved machine EKU
+restrictions despite duplicated additional/peer certificates. Unix tests additionally
+cover fresh/additive bundle-directory trust and OCSP good/revoked/unknown,
+stale/future/missing expiry, wrong serial and invalid signature.
+
+Re-evaluation fixed a real legacy machine intermediate that Go cannot parse,
+an unsupported native restricted-store/engine combination, loss of typed TLS
+causes in the LDAP dependency, configured intermediate completion, mutable CA
+file reloads, administrative/diagnostic transport bypasses, and loss of native
+certificate-store policy properties. The final
+repeated checks pass. One broader native client run failed only the unchanged
+metadata-capture fixture's Unix `0600` assertion (Windows reports permissions
+differently); no runtime ACL failure was observed or inferred from that check.
+The relevant native W04 selectors and all Linux capture tests pass. That
+pre-existing cross-platform test assertion is not claimed as fixed.
+
+An intermediate full regression repetition also hit an unchanged Linux
+paired-listener fixture: UDP's ephemeral port was already occupied for TCP
+(`TestResolverServiceTCPDeadlineAndSuccess`, bind `address already in use`).
+Twenty isolated race repetitions and the final complete standalone
+`make check` passed. No DNS implementation/test change was made to conceal that
+observed environmental/fixture collision.
+
+**No unresolved W04 implementation finding remains.** Native SCM identity,
+consenting AD operation/sign-and-seal, and Server 2022/2025/Windows 11 release
+qualification remain with their owning phases. Next serial phase:
+**W05 actual GSSAPI sign-and-seal**.
 
 ### W05 - Implement and prove GSSAPI sign-and-seal
 

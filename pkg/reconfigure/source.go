@@ -10,6 +10,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -39,17 +40,8 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 		if cfg.Kerberos != nil {
 			paths = append(paths, cfg.Kerberos.Keytab)
 		}
-		if cfg.LDAP.UseTLS || cfg.Profile() == config.WindowsProxyProfile {
-			ca := cfg.LDAP.TLSCAFile
-			if ca == "" && cfg.Profile() != config.WindowsProxyProfile {
-				ca = "/etc/ssl/certs/ca-certificates.crt"
-				if _, err := os.Stat(ca); errors.Is(err, os.ErrNotExist) {
-					ca = ""
-				}
-			}
-			if ca != "" {
-				paths = append(paths, ca)
-			}
+		if cfg.LDAP.TLSCAFile != "" {
+			paths = append(paths, cfg.LDAP.TLSCAFile)
 		}
 		if cfg.Profile() == config.WindowsProxyProfile {
 			settings, err := cfg.EffectiveWindowsSettings()
@@ -71,6 +63,7 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			}
 		}
 		seenPaths := make(map[string]bool)
+		var caBody []byte
 		for _, filePath := range paths {
 			if seenPaths[filePath] {
 				continue
@@ -85,6 +78,9 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			}
 			fileHash := sha256.Sum256(body)
 			hash.Write(fileHash[:])
+			if filePath == cfg.LDAP.TLSCAFile {
+				caBody = append([]byte(nil), body...)
+			}
 			if cfg.Profile() == config.WindowsProxyProfile && filePath == cfg.Kerberos.Keytab {
 				kt := keytab.New()
 				parseErr := kt.Unmarshal(body)
@@ -119,6 +115,13 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 				body[index] = 0
 			}
 		}
+		trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{Protection: cfg.LDAP.Protection, CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation}, caBody)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		cfg = cfg.WithLDAPTrust(trust)
+		trustHash := trust.Fingerprint()
+		hash.Write(trustHash[:])
 		if topology != nil {
 			body, err := json.Marshal(topology())
 			if err != nil || len(body) > 1<<20 {

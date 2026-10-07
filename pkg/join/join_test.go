@@ -125,8 +125,8 @@ func TestLoadCustomRootCAs_InvalidPEM(t *testing.T) {
 		t.Fatalf("WriteFile ca.pem: %v", err)
 	}
 
-	if _, err := loadCustomRootCAs(caPath); err == nil {
-		t.Fatalf("loadCustomRootCAs should fail for invalid pem")
+	if _, err := buildLDAPTLSConfig("dc.example.com", caPath); err == nil {
+		t.Fatalf("buildLDAPTLSConfig should fail for invalid pem")
 	}
 }
 
@@ -137,12 +137,12 @@ func TestLoadCustomRootCAs_ValidPEM(t *testing.T) {
 		t.Fatalf("WriteFile ca.pem: %v", err)
 	}
 
-	pool, err := loadCustomRootCAs(caPath)
+	config, err := buildLDAPTLSConfig("dc.example.com", caPath)
 	if err != nil {
 		t.Fatalf("loadCustomRootCAs valid pem: %v", err)
 	}
-	if pool == nil {
-		t.Fatalf("loadCustomRootCAs returned nil pool")
+	if config.RootCAs == nil || config.InsecureSkipVerify || config.VerifyConnection == nil {
+		t.Fatalf("buildLDAPTLSConfig did not establish verified host/additional trust")
 	}
 }
 
