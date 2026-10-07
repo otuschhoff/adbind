@@ -1,0 +1,218 @@
+package logging
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+type SyslogOptions struct {
+	Address   string
+	Transport string
+	Hostname  string
+	TLS       *tls.Config
+}
+
+var ErrSyslogTLS = errors.New("syslog TLS handshake failed; plaintext fallback is prohibited")
+
+// SyslogSink owns one connection on its dispatcher worker. It never registers
+// listeners, falls back to UDP/plaintext, or spools failed records.
+type SyslogSink struct {
+	opts      SyslogOptions
+	conn      net.Conn
+	connected atomic.Bool
+	closed    bool
+	procid    string
+}
+
+func syslogHostname(host string) bool {
+	if host == "" || len(host) > 255 {
+		return false
+	}
+	for _, c := range host {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.') {
+			return false
+		}
+	}
+	return true
+}
+
+func ValidateSyslogAddress(address string) (string, error) {
+	host, port, err := net.SplitHostPort(address)
+	number, numberErr := strconv.Atoi(port)
+	if err != nil || numberErr != nil || number < 1 || number > 65535 || len(address) > 320 {
+		return "", errors.New("syslog requires a bounded host:port destination")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap() == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+			return "", errors.New("syslog requires a unicast destination")
+		}
+	} else {
+		name := strings.TrimSuffix(host, ".")
+		if !syslogHostname(name) || len(name) > 253 {
+			return "", errors.New("invalid syslog destination hostname")
+		}
+		for _, label := range strings.Split(name, ".") {
+			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+				return "", errors.New("invalid syslog destination DNS label")
+			}
+		}
+	}
+	return host, nil
+}
+
+func NewSyslogSink(opts SyslogOptions) (*SyslogSink, error) {
+	host, err := ValidateSyslogAddress(opts.Address)
+	if err != nil {
+		return nil, err
+	}
+	if opts.Transport == "" {
+		opts.Transport = "tcp"
+	}
+	if opts.Transport != "tcp" && opts.Transport != "tls" {
+		return nil, errors.New("syslog transport must be tcp or tls")
+	}
+	if opts.Hostname == "" {
+		opts.Hostname, err = os.Hostname()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if !syslogHostname(opts.Hostname) {
+		return nil, errors.New("syslog requires an ASCII host identity")
+	}
+	if opts.Transport == "tcp" && opts.TLS != nil {
+		return nil, errors.New("plaintext syslog must not contain TLS settings")
+	}
+	if opts.Transport == "tls" {
+		cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+		if opts.TLS != nil {
+			cfg = opts.TLS.Clone()
+		}
+		if cfg.InsecureSkipVerify || cfg.MinVersion != 0 && cfg.MinVersion < tls.VersionTLS12 ||
+			cfg.MaxVersion != 0 && cfg.MaxVersion < tls.VersionTLS12 || cfg.Renegotiation != tls.RenegotiateNever {
+			return nil, errors.New("syslog TLS requires verified TLS 1.2 or newer without renegotiation")
+		}
+		if cfg.ServerName != "" && !strings.EqualFold(strings.TrimSuffix(cfg.ServerName, "."), strings.TrimSuffix(host, ".")) {
+			return nil, errors.New("syslog TLS server identity must match the destination")
+		}
+		cfg.MinVersion, cfg.ServerName = max(cfg.MinVersion, tls.VersionTLS12), host
+		if cfg.RootCAs != nil {
+			cfg.RootCAs = cfg.RootCAs.Clone()
+		}
+		opts.TLS = cfg
+	}
+	return &SyslogSink{opts: opts, procid: strconv.Itoa(os.Getpid())}, nil
+}
+
+func (s *SyslogSink) Description() SinkDescription {
+	return SinkDescription{Destination: s.opts.Address, Transport: s.opts.Transport, Plaintext: s.opts.Transport == "tcp"}
+}
+func (s *SyslogSink) Connected() bool { return s.connected.Load() }
+
+func FormatSyslog(record Record, hostname, procid string) (string, error) {
+	if !syslogHostname(hostname) || procid == "" || len(procid) > 32 {
+		return "", errors.New("invalid syslog header identity")
+	}
+	for _, c := range procid {
+		if c < '0' || c > '9' {
+			return "", errors.New("invalid syslog process identity")
+		}
+	}
+	normalized, err := EncodeEvent(record.Event)
+	if err != nil {
+		return "", err
+	}
+	record = normalized
+	// daemon facility (3), shared severity, RFC5424 version 1. All metadata is
+	// in the versioned JSON MSG, avoiding an invented enterprise SD-ID.
+	header := fmt.Sprintf("<%d>1 %s %s adbind %s event-%d - ", 3*8+int(record.Event.Severity),
+		record.Event.Timestamp.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano), hostname, procid, record.Event.ID)
+	bounded, err := encodeEventLimit(record.Event, MaxEventBytes-len(header)-3+1)
+	if err != nil {
+		return "", err
+	}
+	message := header + "\xef\xbb\xbf" + strings.TrimSuffix(bounded.Line, "\n")
+	return strconv.Itoa(len(message)) + " " + message, nil
+}
+
+func (s *SyslogSink) disconnect() error {
+	s.connected.Store(false)
+	if s.conn == nil {
+		return nil
+	}
+	err := s.conn.Close()
+	s.conn = nil
+	return err
+}
+
+func (s *SyslogSink) Write(ctx context.Context, record Record) error {
+	if s.closed {
+		return os.ErrClosed
+	}
+	frame, err := FormatSyslog(record, s.opts.Hostname, s.procid)
+	if err != nil {
+		return err
+	}
+	// A direct caller also gets a finite budget; the dispatcher may impose a
+	// shorter one. The same budget covers resolution, connect, TLS and write.
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.conn == nil {
+		dialer := &net.Dialer{KeepAlive: 30 * time.Second}
+		conn, err := dialer.DialContext(ctx, "tcp", s.opts.Address)
+		if err != nil {
+			return err
+		}
+		s.conn = conn
+		if s.opts.Transport == "tls" {
+			secured := tls.Client(conn, s.opts.TLS)
+			s.conn = secured
+			if err := secured.HandshakeContext(ctx); err != nil {
+				return errors.Join(ErrSyslogTLS, err, s.disconnect())
+			}
+		}
+		s.connected.Store(true)
+	}
+	deadline, _ := ctx.Deadline()
+	if err := s.conn.SetWriteDeadline(deadline); err != nil {
+		return errors.Join(err, s.disconnect())
+	}
+	// Cancel active socket I/O even when the context ends before its deadline.
+	stopped := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = s.conn.SetWriteDeadline(time.Now())
+		close(stopped)
+	})
+	n, err := io.WriteString(s.conn, frame)
+	if !stop() {
+		<-stopped
+	}
+	if err == nil && n != len(frame) {
+		err = io.ErrShortWrite
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		return errors.Join(err, ctx.Err(), s.disconnect())
+	}
+	return nil
+}
+
+func (s *SyslogSink) Close() error {
+	s.closed = true
+	return s.disconnect()
+}

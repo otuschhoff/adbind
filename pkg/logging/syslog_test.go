@@ -1,0 +1,309 @@
+package logging
+
+import (
+	"bufio"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/internal/testcert"
+)
+
+func readSyslogFrame(reader *bufio.Reader) (string, error) {
+	prefix, err := reader.ReadString(' ')
+	if err != nil {
+		return "", err
+	}
+	size, err := strconv.Atoi(strings.TrimSuffix(prefix, " "))
+	if err != nil || size < 1 || size > MaxEventBytes {
+		return "", errors.New("invalid RFC6587 octet count")
+	}
+	data := make([]byte, size)
+	_, err = io.ReadFull(reader, data)
+	return string(data), err
+}
+
+func TestSyslogRFC5424OctetFramingAndLimit(t *testing.T) {
+	for _, message := range []string{"one\nembedded newline \u96ea", strings.Repeat("a", 100000), strings.Repeat("\x00", 100000)} {
+		record, err := EncodeEvent(Event{ID: EventListener, Severity: SevWarn, Instance: "instance", Generation: 12,
+			Timestamp: time.Date(2026, 10, 7, 12, 0, 0, 123456789, time.UTC), Message: message})
+		if err != nil {
+			t.Fatal(err)
+		}
+		frame, err := FormatSyslog(record, "host.example.test", "42")
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader := bufio.NewReader(strings.NewReader(frame + frame))
+		for i := 0; i < 2; i++ {
+			actual, err := readSyslogFrame(reader)
+			header := "<28>1 2026-10-07T12:00:00.123456Z host.example.test adbind 42 event-1001 - \xef\xbb\xbf"
+			if err != nil || !strings.HasPrefix(actual, header) || len(actual) > MaxEventBytes {
+				t.Fatal("RFC5424/6587 frame or byte cap", len(actual), err)
+			}
+			var event Event
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(actual, header)), &event); err != nil ||
+				event.ID != EventListener || event.Generation != 12 || event.Instance != "instance" ||
+				event.Timestamp.Nanosecond() != 123456789 {
+				t.Fatal("shared event metadata lost", event, err)
+			}
+			if len(message) > MaxEventBytes && (!event.Truncated || event.OriginalBytes != len(message)) {
+				t.Fatal("transport truncation metadata lost", event)
+			}
+		}
+	}
+}
+
+func TestSyslogTCPConnectionReuseAndReconnect(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	result := make(chan error, 1)
+	go func() {
+		connection, err := listener.Accept()
+		if err != nil {
+			result <- err
+			return
+		}
+		defer connection.Close()
+		reader := bufio.NewReader(connection)
+		for i := 0; i < 2; i++ {
+			if _, err := readSyslogFrame(reader); err != nil {
+				result <- err
+				return
+			}
+		}
+		result <- nil
+	}()
+	sink, err := NewSyslogSink(SyslogOptions{Address: listener.Addr().String(), Transport: "tcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	record := fileRecord(t, 100)
+	for i := 0; i < 2; i++ {
+		if err := sink.Write(context.Background(), record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := <-result; err != nil || !sink.Connected() {
+		t.Fatal("TCP connection/framing", err)
+	}
+	// A failed local socket write must retire, not keep, a poisoned connection.
+	if err := sink.conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := sink.Write(context.Background(), record); err == nil || sink.Connected() || sink.conn != nil {
+		t.Fatal("failed connection retained", err)
+	}
+	result = make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			result <- err
+			return
+		}
+		defer conn.Close()
+		_, err = readSyslogFrame(bufio.NewReader(conn))
+		result <- err
+	}()
+	if err := sink.Write(context.Background(), record); err != nil {
+		t.Fatal("reconnect failed", err)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSyslogVerifiedTLSAndNoDowngrade(t *testing.T) {
+	authority := testcert.NewAuthority(t, nil)
+	pool := x509.NewCertPool()
+	pool.AddCert(authority.Certificate)
+	for _, fixture := range []struct {
+		name string
+		host string
+		pool *x509.CertPool
+		pass bool
+	}{{"verified", "localhost", pool, true}, {"wrong identity", "wrong.example.test", pool, false},
+		{"untrusted", "localhost", x509.NewCertPool(), false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			certificate := authority.Server(t, fixture.host, nil)
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			result := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					result <- err
+					return
+				}
+				defer conn.Close()
+				tlsConn := tls.Server(conn, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{certificate}})
+				if err := tlsConn.Handshake(); err != nil {
+					result <- err
+					return
+				}
+				_, err = readSyslogFrame(bufio.NewReader(tlsConn))
+				result <- err
+			}()
+			_, port, _ := net.SplitHostPort(listener.Addr().String())
+			sink, err := NewSyslogSink(SyslogOptions{Address: net.JoinHostPort("localhost", port), Transport: "tls",
+				TLS: &tls.Config{RootCAs: fixture.pool, MinVersion: tls.VersionTLS12}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sink.Close()
+			err = sink.Write(context.Background(), fileRecord(t, 100))
+			if fixture.pass {
+				if err != nil || !sink.Connected() {
+					t.Fatal("verified TLS rejected", err)
+				}
+				if err := <-result; err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if !errors.Is(err, ErrSyslogTLS) || sink.Connected() || sink.conn != nil {
+					t.Fatal("TLS failure downgraded or retained", err)
+				}
+				<-result
+			}
+		})
+	}
+}
+
+func TestSyslogStalledHandshakeHonorsContext(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := listener.Accept()
+		if err == nil {
+			defer conn.Close()
+			io.Copy(io.Discard, conn)
+		}
+	}()
+	sink, err := NewSyslogSink(SyslogOptions{Address: listener.Addr().String(), Transport: "tls"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sink.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = sink.Write(ctx, fileRecord(t, 20))
+	if err == nil || time.Since(start) > time.Second || sink.Connected() {
+		t.Fatal("stalled collector ignored context", err)
+	}
+	<-done
+}
+
+func TestSyslogInvalidOptionsFailClosed(t *testing.T) {
+	for _, options := range []SyslogOptions{
+		{Address: ".:514"}, {Address: "bad..example:514"}, {Address: "-bad.example:514"},
+		{Address: "bad-.example:514"}, {Address: strings.Repeat("a", 64) + ".example:514"},
+		{Address: "example.test:514", Transport: "udp"}, {Address: "0.0.0.0:514"}, {Address: "224.0.0.1:514"},
+		{Address: "255.255.255.255:514"}, {Address: "example.test:0"}, {Address: "ldap://user:secret@example.test"},
+		{Address: "example.test:514", TLS: &tls.Config{}}, {Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{InsecureSkipVerify: true}},
+		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{MinVersion: tls.VersionTLS10}},
+		{Address: "example.test:6514", Transport: "tls", TLS: &tls.Config{ServerName: "other.test"}},
+	} {
+		if _, err := NewSyslogSink(options); err == nil {
+			t.Fatal("unsafe syslog options accepted", options)
+		}
+	}
+}
+
+func TestSyslogBlockedWriteDeadlineAndEarlyCancellation(t *testing.T) {
+	for _, early := range []bool{false, true} {
+		t.Run(strconv.FormatBool(early), func(t *testing.T) {
+			sink, err := NewSyslogSink(SyslogOptions{Address: "localhost:514"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writer, reader := net.Pipe()
+			defer reader.Close()
+			defer sink.Close()
+			sink.conn = writer
+			sink.connected.Store(true)
+			var ctx context.Context
+			var cancel context.CancelFunc
+			if early {
+				ctx, cancel = context.WithCancel(context.Background())
+				timer := time.AfterFunc(20*time.Millisecond, cancel)
+				defer timer.Stop()
+			} else {
+				ctx, cancel = context.WithTimeout(context.Background(), 40*time.Millisecond)
+			}
+			defer cancel()
+			start := time.Now()
+			err = sink.Write(ctx, fileRecord(t, 100))
+			if err == nil || time.Since(start) > time.Second || sink.Connected() || sink.conn != nil {
+				t.Fatal("blocked socket was not bounded and retired", err)
+			}
+			expected := "write_timeout"
+			if early {
+				expected = "write_cancelled"
+			}
+			if code := sinkErrorCode(err); code != expected {
+				t.Fatal("socket failure lost deadline/cancellation cause", code, err)
+			}
+		})
+	}
+}
+
+type shortSyslogConn struct{ net.Conn }
+
+func (shortSyslogConn) Write(data []byte) (int, error) { return len(data) - 1, nil }
+
+func TestSyslogShortWriteRetiresConnection(t *testing.T) {
+	sink, err := NewSyslogSink(SyslogOptions{Address: "localhost:514"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, reader := net.Pipe()
+	defer reader.Close()
+	defer sink.Close()
+	sink.conn = shortSyslogConn{writer}
+	sink.connected.Store(true)
+	if err := sink.Write(context.Background(), fileRecord(t, 100)); !errors.Is(err, io.ErrShortWrite) ||
+		sink.conn != nil || sink.Connected() {
+		t.Fatal("short write reported success or retained stream", err)
+	}
+}
+
+func TestSyslogDefaultWriteBudget(t *testing.T) {
+	sink, err := NewSyslogSink(SyslogOptions{Address: "localhost:514"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer, reader := net.Pipe()
+	defer reader.Close()
+	defer sink.Close()
+	sink.conn = writer
+	sink.connected.Store(true)
+	start := time.Now()
+	err = sink.Write(context.Background(), fileRecord(t, 100))
+	elapsed := time.Since(start)
+	if sinkErrorCode(err) != "write_timeout" || elapsed < 1900*time.Millisecond || elapsed > 4*time.Second ||
+		sink.conn != nil || sink.Connected() {
+		t.Fatal("default two-second write budget not enforced", elapsed, err)
+	}
+}

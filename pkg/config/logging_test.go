@@ -10,7 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-func TestConfiguredBoundedLoggingOwnerAndPendingSinks(t *testing.T) {
+func TestConfiguredBoundedLoggingOwnerAndSinkBounds(t *testing.T) {
 	settings, err := effectiveLogging(&LoggingConfig{EventLog: EventLogConfig{Enabled: new(false)},
 		File: FileLogConfig{Enabled: new(true), Path: filepath.Join(t.TempDir(), "private", "adbind.jsonl")}}, "example.test")
 	if err != nil {
@@ -56,7 +56,7 @@ func TestConfiguredBoundedLoggingOwnerAndPendingSinks(t *testing.T) {
 	}
 	for _, change := range []func(*EffectiveLogging){
 		func(s *EffectiveLogging) { s.EventLogEnabled = true },
-		func(s *EffectiveLogging) { s.SyslogEnabled = true },
+		func(s *EffectiveLogging) { s.SyslogEnabled = true; s.SyslogTransport = "udp" },
 		func(s *EffectiveLogging) { s.FileEnabled = false },
 		func(s *EffectiveLogging) { s.MaxQueueBytes = 1 },
 	} {

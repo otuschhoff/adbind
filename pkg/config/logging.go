@@ -1,25 +1,26 @@
 package config
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"time"
 
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 // NewLogger is an explicit library owner, not a runtime bootstrap.
-// W12 sinks must not be silently ignored while they remain unimplemented.
 func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logger, error) {
-	if settings.EventLogEnabled || settings.SyslogEnabled {
-		return nil, errors.New("configured Event Log/syslog sinks require W12; they are not implemented")
-	}
-	if !settings.FileEnabled {
-		return nil, errors.New("configured logging requires a local bounded file sink")
+	if !settings.FileEnabled && !settings.EventLogEnabled {
+		return nil, errors.New("configured logging requires a local bounded file or Event Log sink")
 	}
 	if settings.MaxSizeMiB < 1 || settings.MaxSizeMiB > 1024 || settings.MaxRetainedFiles < 1 || settings.MaxRetainedFiles > 1000 ||
 		settings.MaxQueueEvents < 1 || settings.MaxQueueEvents > 65536 || settings.MaxQueueBytes < logging.MaxEventBytes || settings.MaxQueueBytes > 64<<20 {
 		return nil, errors.New("configured logging limits exceed supported ranges")
 	}
-	if opts.File != nil || opts.MirrorFilePath != "" {
+	if opts.File != nil || opts.MirrorFilePath != "" || opts.Syslog != nil || opts.EventLog != nil && !settings.EventLogEnabled {
 		return nil, errors.New("configured logger options must not override configured sink bounds")
 	}
 	policy := logging.DispatcherOptions{}
@@ -30,9 +31,86 @@ func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logge
 			return nil, errors.New("configured logger options must not override configured queue bounds")
 		}
 	}
-	opts.File = &logging.FileOptions{Path: settings.FilePath, MaxBytes: int64(settings.MaxSizeMiB) << 20,
-		MaxRetainedFiles: settings.MaxRetainedFiles, Compress: &settings.Compress}
+	if settings.FileEnabled {
+		opts.File = &logging.FileOptions{Path: settings.FilePath, MaxBytes: int64(settings.MaxSizeMiB) << 20,
+			MaxRetainedFiles: settings.MaxRetainedFiles, Compress: &settings.Compress}
+	}
+	if settings.EventLogEnabled && opts.EventLog == nil {
+		opts.EventLog = &logging.EventLogOptions{}
+	}
+	if settings.SyslogEnabled {
+		var err error
+		opts.Syslog, err = settings.syslogOptions()
+		if err != nil {
+			return nil, err
+		}
+	}
 	policy.MaxQueueEvents, policy.MaxQueueBytes, policy.RequireLocal = settings.MaxQueueEvents, settings.MaxQueueBytes, true
 	opts.Structured = &policy
 	return logging.NewLoggerWithOptions(opts)
+}
+
+func (settings EffectiveLogging) syslogOptions() (*logging.SyslogOptions, error) {
+	host, err := logging.ValidateSyslogAddress(settings.SyslogAddress)
+	if err != nil {
+		return nil, err
+	}
+	if settings.SyslogTransport != "tcp" && settings.SyslogTransport != "tls" {
+		return nil, errors.New("syslog transport must be tcp or tls")
+	}
+	opts := &logging.SyslogOptions{Address: settings.SyslogAddress, Transport: settings.SyslogTransport}
+	if settings.SyslogTransport == "tcp" {
+		if settings.SyslogCAFile != "" || settings.SyslogCertFile != "" || settings.SyslogKeyFile != "" {
+			return nil, errors.New("plaintext syslog must not contain TLS configuration")
+		}
+		return opts, nil
+	}
+	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", CAFile: settings.SyslogCAFile})
+	if err != nil {
+		return nil, err
+	}
+	opts.TLS, err = trust.TLSConfig(host)
+	if err != nil {
+		return nil, err
+	}
+	if (settings.SyslogCertFile == "") != (settings.SyslogKeyFile == "") {
+		return nil, errors.New("syslog client TLS requires both certificate and private key")
+	}
+	if settings.SyslogCertFile != "" {
+		certificate, err := syslogClientCertificate(settings.SyslogCertFile, settings.SyslogKeyFile)
+		if err != nil {
+			return nil, err
+		}
+		opts.TLS.Certificates = []tls.Certificate{certificate}
+	}
+	return opts, nil
+}
+
+func syslogClientCertificate(publicPath, privatePath string) (tls.Certificate, error) {
+	public, err := netutil.ReadRegularFile(publicPath, 1<<20)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	private, err := netutil.ReadPrivateFile(privatePath, 1<<20)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	defer clear(private)
+	certificate, err := tls.X509KeyPair(public, private)
+	if err != nil || len(certificate.Certificate) == 0 || len(certificate.Certificate) > 16 {
+		return tls.Certificate{}, errors.New("syslog client certificate/key pair is invalid")
+	}
+	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
+	if err != nil || leaf.IsCA || time.Now().Before(leaf.NotBefore) || !time.Now().Before(leaf.NotAfter) {
+		return tls.Certificate{}, errors.New("syslog client certificate is invalid, expired or not yet valid")
+	}
+	clientAuth := len(leaf.ExtKeyUsage) == 0
+	for _, usage := range leaf.ExtKeyUsage {
+		clientAuth = clientAuth || usage == x509.ExtKeyUsageClientAuth || usage == x509.ExtKeyUsageAny
+	}
+	if !clientAuth {
+		return tls.Certificate{}, errors.New("syslog client certificate requires clientAuth EKU")
+	}
+	certificate.Leaf = leaf
+	return certificate, nil
 }

@@ -989,8 +989,8 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W08 | Exact-query cache and safe object reuse | W07 | 7 | done (bounded memory-only scoped cache; Linux/native qualification; authentication/runtime remain gated) |
 | W09 | Live password binds and race decisions | W07 | 4, 5, 6 | done (protected user sessions, offline/native race gates; live policy W17 remains gated) |
 | W10 | Optional credential cache and cached sessions | W08, W09 | 6, 14 | done (opt-in bounded memory store, fixed-age live/fresh/outage decisions, restricted cached authority and offline/native gates) |
-| W11 | Structured logging and bounded file sink | W01, W02 | 9 | done (structured events, bounded independent queues, private rotating/gzip files, offline/native qualification; W12 sinks/runtime remain gated) |
-| W12 | Event Log and TCP/TLS syslog sinks | W04, W11 | 9, 15 | pending |
+| W11 | Structured logging and bounded file sink | W01, W02 | 9 | done (structured events, bounded independent queues, private rotating/gzip files, offline/native qualification) |
+| W12 | Event Log and TCP/TLS syslog sinks | W04, W11 | 9, 15 | done (registered Application source/resources, framed TCP/verified TLS/mTLS, local failure diagnostics and offline/native gates; runtime/installation/log CLI remain gated) |
 | W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | pending |
 | W14 | Transactional installation and secure provisioning | W01, W06, W13 | 1, 8, 12, 15 | pending |
 | W15 | Service management and log-query CLI | W14 | 1, 10 | pending |
@@ -2568,6 +2568,78 @@ and transport tests; native Event Log integration and source metadata for W15.
 and collector failures preserve a working local diagnostic channel.
 Use controlled registration/cleanup in tests, not production host changes.
 **Non-goals:** UDP fallback or querying syslog collector history.
+
+**Implementation/evidence (W12 complete):**
+
+- `pkg/logging` now owns independently selectable Event Log and TCP/TLS
+  syslog sinks under W11's bounded workers, queues, priority admission, deadlines,
+  backoff, loss accounting and drain. `EffectiveLogging.NewLogger` wires
+  effective selections and bounds, requires a local Event Log/file channel,
+  rejects invalid overrides, and closes opened owners on construction failure.
+  Linux console/journal presentation and opt-in Windows runtime gates are
+  unchanged.
+- The classic registered `adbind` Application source has IDs 1000-1003 and
+  one shared JSON insertion string. Native Error/Warning/Information mapping
+  preserves all eight exact severities in JSON. The explicit elevated
+  install/remove helpers reject unowned registrations, validate data-only
+  message resources, support idempotent owned updates and report rollback
+  errors. Initialization requires valid registration; event writes never
+  install it. Failed native handles retire and reopen on subsequent attempts.
+  Source metadata exposes effective capacity/retention/overwrite policy without
+  modifying the shared Application channel.
+- Event Log JSON is capped at 24 KiB, conservatively accounting for UTF-16 and
+  the native 61,440-byte event limit. Common schema/redaction/truncation metadata
+  is shared; other sinks retain their 64 KiB event budget. Pure-Go reproducible
+  COFF message objects for amd64/arm64/386 link into Windows binaries without
+  an SDK dependency. `make resources` checks them; `make check` includes that
+  gate and the internal generator tests.
+- Syslog uses daemon facility, RFC 5424 UTC timestamps with no more than six
+  fractional digits, stable event MSGID, UTF-8 BOM/versioned JSON, and RFC 6587
+  encoded-byte framing. JSON preserves nanosecond timestamps. The complete
+  message (excluding the octet prefix) stays within 64 KiB. Primary-domain
+  defaults are TCP/514 and explicitly selected TLS/6514; explicit bounded
+  unicast destinations override them. There is no UDP/broadcast/downgrade.
+- One lazy persistent socket per sink uses a single two-second maximum budget
+  for resolution/connect/handshake/write, honors shorter deadlines and early
+  cancellation, retires failed/short streams, and reconnects for queued events
+  through bounded backoff. TLS requires destination identity verification,
+  host/Windows LocalMachine trust plus optional CA additions, TLS 1.2+, and no
+  renegotiation. Optional mTLS loads bounded private key input and rejects
+  mismatched, expired, future, CA or inappropriate-EKU client identities.
+- Plain TCP emits an explicit confidentiality/authenticity warning. Health
+  exposes destination/transport/plaintext/connected state. Safe runtime failure
+  notices fan out to another healthy local sink through its existing bounded
+  priority queue, excluding the failed sink, and retain the bounded emergency
+  channel. Failed records are not replayed; recovery reports loss before
+  normal events. TCP write completion is not a collector acknowledgement:
+  delivery is best-effort, with no spool or remote history API.
+- Three shuffled Linux race repetitions pass for logging/config/netutil/
+  ldapcert/ldaptransport/proxylisteners/ldapproxy, both daemon commands and
+  internal helpers. Full offline short regression, Linux command builds,
+  complete vet and reproducible-resource verification pass. Windows amd64
+  command builds/complete vet and arm64/386 daemon command links pass.
+- Native Windows 10.0.17763 amd64 logging and configured syslog/mTLS suites
+  pass three shuffled repetitions, including collector refusal/local-file
+  diagnostics/recovery ordering, hostname/CA refusal, blocked handshake/write,
+  early cancellation, short-write retirement and fixed write budget. With
+  explicit user consent and an elevated terminal, three shuffled native
+  repetitions pass temporary-source installation/idempotence/unowned refusal,
+  resource loading, native ReportEvent/ReadEventLog ID/severity/metadata/size
+  round-trip and unchanged channel retention. All temporary sources are
+  removed, with absence independently checked. Synthetic Application entries
+  remain as disclosed; production `adbind` registration and log policy were
+  not changed.
+- Re-evaluation corrected repeated normalization in the PID loop, malformed
+  DNS-label admission, RFC 5424 fractional precision, private-input close
+  errors, deadline/cancellation error classification, and collector fixtures
+  that closed before consuming frames or lacked private Windows key
+  directories. Added direct default-budget, short-write, cancellation and
+  invalid-client-identity regressions; no remaining W12 exit-gate findings.
+
+SCM/runtime bootstrap, transactional production registration/install and
+`adctl service log` remain W13-W16 gates. This portability qualification is
+not W17 Windows/AD production certification; no live AD/password experiments,
+production collector use or trust/policy changes were performed.
 
 ### W13 - Add SCM lifecycle and a local control channel
 

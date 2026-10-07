@@ -163,9 +163,15 @@ func TestSlowSinkIsolationTimeoutAndBoundedDrain(t *testing.T) {
 		t.Fatal("uninterruptible sink exceeded shutdown budget silently", err)
 	}
 	fast.mu.Lock()
-	written := len(fast.records)
+	written, diagnostic := 0, false
+	for _, record := range fast.records {
+		if record.Event.Message == "authentication continues" {
+			written++
+		}
+		diagnostic = diagnostic || record.Event.ID == EventSink && record.Event.ErrorCode == "write_timeout"
+	}
 	fast.mu.Unlock()
-	if written != 1 {
+	if written != 1 || !diagnostic {
 		t.Fatal("slow sink blocked independent local sink")
 	}
 	close(slow.gate)
