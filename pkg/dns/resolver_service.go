@@ -5,13 +5,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"golang.org/x/net/dns/dnsmessage"
@@ -24,13 +28,75 @@ const (
 
 // ResolverService exposes adbind's internal DNS resolver as a local UDP/TCP DNS service.
 type ResolverService struct {
-	resolver  Resolver
-	query     func(context.Context, []byte) ([]byte, error)
-	udpConn   *net.UDPConn
-	tcpLn     net.Listener
-	wg        sync.WaitGroup
-	work      *netutil.Work
-	closeOnce sync.Once
+	resolver   Resolver
+	query      func(context.Context, []byte) ([]byte, error)
+	udpConn    *net.UDPConn
+	tcpLn      net.Listener
+	wg         sync.WaitGroup
+	work       *netutil.Work
+	closeOnce  sync.Once
+	endpoint   *listeners.Endpoint
+	failed     chan error
+	closeErr   error
+	unregister func()
+}
+
+// StartResolverEndpoint owns exactly one transport without changing legacy
+// resolver/host integration state. Configuration is validated before binding.
+func StartResolverEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, query func(context.Context, []byte) ([]byte, error)) (*ResolverService, error) {
+	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
+		return nil, err
+	}
+	if !endpoint.Enabled || endpoint.Service != "dns" || query == nil {
+		return nil, errors.New("enabled DNS endpoint and packet handler are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
+	s := &ResolverService{query: query, endpoint: &endpoint, failed: make(chan error, 1), work: netutil.NewWork(limits)}
+	s.unregister = netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.Address})
+	fail := func(err error) (*ResolverService, error) {
+		s.work.Stop()
+		s.unregister()
+		return nil, err
+	}
+	lc := net.ListenConfig{}
+	if endpoint.Transport == "udp" {
+		packet, err := lc.ListenPacket(ctx, endpoint.Network(), endpoint.Address.String())
+		if err != nil {
+			return fail(err)
+		}
+		udp, ok := packet.(*net.UDPConn)
+		if !ok {
+			return fail(errors.Join(errors.New("DNS endpoint requires a UDP socket"), packet.Close()))
+		}
+		s.udpConn = udp
+		s.wg.Add(1)
+		go s.serveUDP()
+	} else {
+		tcp, err := lc.Listen(ctx, endpoint.Network(), endpoint.Address.String())
+		if err != nil {
+			return fail(err)
+		}
+		s.tcpLn = tcp
+		s.wg.Add(1)
+		go s.serveTCP()
+	}
+	return s, nil
+}
+
+func (s *ResolverService) Done() <-chan error { return s.failed }
+
+func (s *ResolverService) terminal(err error) bool {
+	if s.endpoint == nil {
+		return false
+	}
+	select {
+	case s.failed <- err:
+	default:
+	}
+	return true
 }
 
 // StartLocalResolverService starts UDP and TCP DNS listeners on localhost:53.
@@ -109,17 +175,27 @@ func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolve
 // Close stops all resolver service listeners.
 func (s *ResolverService) Close() error {
 	s.closeOnce.Do(func() {
-		setResolverServiceRunning(false)
+		if s.endpoint == nil {
+			setResolverServiceRunning(false)
+		}
 		s.work.Stop()
 		if s.udpConn != nil {
-			s.udpConn.Close()
+			if err := s.udpConn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				s.closeErr = errors.Join(s.closeErr, err)
+			}
 		}
 		if s.tcpLn != nil {
-			s.tcpLn.Close()
+			if err := s.tcpLn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				s.closeErr = errors.Join(s.closeErr, err)
+			}
 		}
 	})
 	s.wg.Wait()
-	return s.work.Wait()
+	err := errors.Join(s.closeErr, s.work.Wait())
+	if err == nil && s.unregister != nil {
+		s.unregister()
+	}
+	return err
 }
 
 func (s *ResolverService) serveUDP() {
@@ -129,8 +205,14 @@ func (s *ResolverService) serveUDP() {
 	for {
 		n, remoteAddr, err := s.udpConn.ReadFromUDP(buf)
 		if err != nil {
+			if s.terminal(err) {
+				return
+			}
 			if isClosedNetErr(err) {
 				return
+			}
+			if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
+				continue
 			}
 			logging.Warnf("[DNS-SVC] UDP read error: %v", err)
 			continue
@@ -163,8 +245,15 @@ func (s *ResolverService) serveTCP() {
 	for {
 		conn, err := s.tcpLn.Accept()
 		if err != nil {
+			if s.terminal(err) {
+				return
+			}
 			if isClosedNetErr(err) {
 				return
+			}
+			if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
+				conn.Close()
+				continue
 			}
 			logging.Warnf("[DNS-SVC] TCP accept error: %v", err)
 			continue

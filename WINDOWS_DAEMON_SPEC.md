@@ -928,7 +928,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W00 | Baseline and requirement/test inventory | None | Baseline for all | done |
 | W01 | Configuration and principal selection | W00 | 15, configuration portions of 3/6/14 | done |
 | W02 | Platform separation and foreground runtime | W00 | 1, 11 | done |
-| W03 | Independent listener supervisor | W01, W02 | 2, 3 | pending |
+| W03 | Independent listener supervisor | W01, W02 | 2, 3 | done |
 | W04 | Protected upstream LDAP and host CA trust | W01, W02 | 6, 13 | pending |
 | W05 | Actual GSSAPI sign-and-seal transport | W04 | 13 | pending |
 | W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | pending |
@@ -1425,6 +1425,145 @@ real loopback socket tests for partial binds, recovery, and shutdown.
 requests on custom ports, 60-second retry cap, and no retry of working endpoints.
 LDAP integration is completed in W06, not claimed here.
 **Non-goals:** killing competing services, implicit firewall/DNS changes.
+
+#### W03 completion record - 2026-10-07
+
+**Status: done.** Prerequisites: W01 `fd2523e`, W02 `92d04a8`.
+This phase implements the reusable transport ownership layer and explicit
+DNS/Kerberos library opt-in, without bypassing the production runtime gates.
+The W02 `--platform-check` command still never activates endpoints.
+
+**Implemented surfaces:**
+
+- [Supervisor](pkg/listeners/supervisor.go): one serial bind/retry/serve owner per
+  enabled address/transport. Disabled endpoints never bind. All endpoint/IP/port/
+  allowlist/conflict validation happens before workers start; malformed settings
+  cannot become endless socket retries. IPv4/IPv6 use explicit `tcp4`/`udp4` or
+  `tcp6`/`udp6`, with no implicit dual-stack dependency.
+- Retry starts at 5 seconds, doubles through 10/20/40 to a capped 60-second base,
+  applies +/-20% jitter, then clamps again to a **hard 60-second maximum**.
+  At the cap the jittered interval is 48-60 seconds; the initial interval is
+  4-6 seconds. Only failed endpoints retry, and successful recovery resets the
+  consecutive failure count. Cancellation stops the active timer and drains its
+  endpoint; a bind completing after cancellation is closed without publication.
+- Owned health snapshots report service, address/port, transport, state
+  (`disabled`, `binding`, `bound`, `retrying`, `draining`, `stopped`, or terminal
+  `failed`), consecutive retry count, error text, numeric OS/Winsock error code,
+  and next retry time. Readiness is `ready`, `degraded`, or `unavailable` for
+  **the endpoints owned by that supervisor**, not a claim of AD/LDAP/daemon
+  readiness. Readiness is withdrawn before draining work.
+- First failure, changed error, recovery, and unchanged-error summaries no more
+  than once per minute emit structured event data. The
+  [proxy coordinator](pkg/proxylisteners/service.go) supplies bounded warning/
+  information logging through the existing logger when no event callback is
+  supplied. Callback/clock injection allows deterministic tests; callbacks must
+  not block, binders must honor cancellation, and bound adapters must respect
+  their drain budgets.
+- [DNS](pkg/dns/resolver_service.go) and
+  [Kerberos](pkg/krb5/proxy_service.go) add single-transport constructors using
+  existing packet handling, TCP framing, work/byte/connection admission, request/
+  I/O deadlines, and drain limits. Actual peer allowlists run before admission
+  for both UDP and TCP. Terminal receive/accept failure closes that transport and
+  follows the same recovery path, not an infinite immediate error loop.
+- Close is idempotent, surfaces resource/drain failures, and cancels admitted
+  work and connections. An undrained endpoint is **terminal**, not replaced
+  alongside surviving workers. Its error is returned by `Wait`/`Close`; caller
+  action/process restart is required. Safety exclusions are retained on failed
+  drains instead of allowing surviving work to recurse.
+- The existing Linux paired DNS/Kerberos entry points and orchestration remain
+  all-or-nothing, including their original failure-cleanup tests. Independent
+  behavior requires an explicit call to `proxylisteners.Start` with a validated
+  Windows planning profile and generation-aware DNS/Kerberos forwarding callbacks.
+  That API does not create a domain, load credentials, initialize global caches,
+  claim outgoing LDAP protection, provision state, or publish a generation.
+  Production credential/security validation and active-generation-aware dispatch
+  remain prerequisites for its eventual daemon wiring; invalid credentials never
+  enter this API's bind recovery loop.
+- [Outbound exclusion](pkg/netutil/local_endpoints.go) reference-counts configured
+  local endpoints, including custom ports and enabled future LDAP addresses,
+  across overlapping owners. Each standalone transport also registers its own
+  address. DNS wire and SRV/A/AAAA/PTR resolver paths and KDC forwarding check the
+  **resolved** address before connection, preventing hostname aliases, wildcard
+  local interfaces, or shared/detached DNS work from evading exclusions. Guard
+  lifetime covers work drain; normal close synchronously removes ownership without
+  removing another owner's registration. Local ports never replace upstream
+  DNS/KDC ports. LDAP outbound transport integration belongs to W04/W06.
+- Listener reconfiguration remains restart-only via the existing W01 generation
+  diff/publication gate. The API is process-owned, not for constructing a listener
+  set per generation; existing external-infrastructure orchestration is unchanged.
+  LDAP can reuse the supervisor's `Bound`/`Binder` interface in W06, but there is
+  no LDAP engine, LDAP socket, or 1389 protocol claim in W03.
+
+**Alternate port configuration** (planning/library input, not permission to start
+the still-gated Windows daemon):
+
+```yaml
+runtime:
+  profile: windows_proxy
+domain:
+  dns_domain: example.test
+listeners:
+  dns:
+    address: 127.0.0.1
+    port: 1053
+    transports: [udp, tcp]
+  kerberos:
+    address: 127.0.0.1
+    port: 1088
+    transports: [udp, tcp]
+  ldap:
+    enabled: false
+    port: 1389
+```
+
+Use `::1` for an explicit IPv6 instance. Non-loopback addresses require explicit
+`allowed_clients` CIDRs and a separate operator firewall decision; no firewall,
+resolver, host-service, or upstream-port settings are changed by this API.
+Alternate ports do not make clients which hardcode 53/88 compatible or automatically
+reconfigure Windows. W06 owns enabling/testing the planned LDAP port.
+
+**Validation/evidence:** pinned Go 1.26.8, Linux amd64 plus native Windows
+10.0.17763 amd64 under the authorized non-administrator token. Native executables
+were cross-compiled with `GOOS=windows GOARCH=amd64 go test -c -o OUTDIR/` and
+executed with `-test.count=3 -test.shuffle=on -test.timeout=120s`.
+
+| Gate | Evidence/result |
+| --- | --- |
+| Controlled retry, jitter and cap | Tests prove 5/10/20/40/60 progression at midpoint jitter, exact 4/6/32/48/60-second extrema, repeated capped failures, one active retry timer, error changes/codes, minute-limited summaries, recovery/reset, and no rebind/close of the healthy transport |
+| Lifecycle/obsolete ownership | Tests cover pre-cancellation, a bind returning after cancellation, unexpected listener failure, stop during retry, disabled endpoints, readiness withdrawal before drain, and terminal drain failure without a replacement |
+| Real DNS/Kerberos ports | Native and Linux wire tests send/parse real DNS requests/responses and Kerberos AS-REQ/KRB-ERROR frames on **1053/1088**, both UDP/TCP; no default-port fallback |
+| Partial conflicts | Actual occupied TCP or UDP on both protocol ports leaves the other transports answering; releasing conflicts and firing controlled retry restores all four endpoints |
+| All-port conflicts | All four occupied endpoints remain unavailable but responsive; cancellation drains the four retry owners in less than the one-second test bound |
+| Real scheduling/recovery | Real clock, actual occupied TCP, maximum initial jitter: final native measured 6.0026916 / 6.0027025 / 6.0028234 seconds, within the 6-second interval plus 2-second allowance; every later interval is deterministically capped at 60 seconds (62 with the allowance) |
+| IPv6 | Native/Linux real UDP/TCP DNS and Kerberos requests on explicit `::1` custom addresses pass, without IPv4/dual-stack dependency |
+| Faulted native sockets | DNS/Kerberos tests forcibly close actual owned TCP/UDP sockets, observe terminal errors, then verify zero admitted work/connections and successful cleanup |
+| Permissions/reserved/unavailable addresses | Controlled bind-error tests cover access denied, address unavailable, and conflicts; native tests additionally preserve/retry actual Winsock error classes 10013/10048/10049. Occupied-port errors are native OS evidence; excluded-range/permission faults are injected, not claims of altering/testing host excluded-port policy |
+| Recursion/allowlists | Tests reject custom-port/hostname recursion, wildcard local interfaces, and disallowed peers; independent overlapping owners and snapshot/input copies retain correct exclusion lifetimes |
+| Linux regression | Full standalone `make check`: command builds, all short pkg/cmd tests, vet, both fixed-seed race/shuffle count-2 runs, randomized race/shuffle count 3 pass |
+| Windows regression | All command packages cross-build; affected listener/proxy/DNS/Kerberos/netutil packages pass Windows-targeted vet; all supervisor/coordinator/netutil/config native tests and selected DNS/Kerberos endpoint/legacy paired-binding tests pass count 3 |
+
+No credentials, AD accounts, trust/service settings, excluded-port ranges, or
+firewall policy were changed. The older native host provides platform evidence,
+not W17 certification of Server 2022/2025 or Windows 11 or live AD forwarding.
+Native race-detector results are not claimed; race tests ran on Linux.
+
+**Re-evaluation/fixes:** cap the exponential base before jitter as well as after
+jitter; retain explicit peer checks and immutable endpoint/limit snapshots;
+withdraw readiness before draining; make failed drain terminal; close obsolete
+bind results; synchronize normal exclusion release; cover standalone adapters
+and all DNS resolver paths rather than only the coordinator/wire path. Repeated
+native and Linux tests verify these changes.
+
+One intermediate randomized affected-package run hit the unchanged
+`TestWorkReportsShutdownTimeout` fixture's 1-ms second-wait scheduling threshold
+after its worker was released. No work-helper/test changes were made for that
+pre-existing timing issue. Twenty isolated race repetitions and the final full
+standalone check passed; this observed failure is recorded rather than hidden.
+
+**No unresolved W03 implementation finding remains.** DNS/Kerberos portions of
+section 9 gates 2-3 pass at this phase's library boundary. LDAP portions remain
+W06; production Windows runtime/SCM remain gated. Next serial phase:
+**W04 protected upstream LDAP and CA trust discovery**.
 
 ### W04 - Protect upstream LDAP and discover CA trust
 

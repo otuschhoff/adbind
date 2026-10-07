@@ -9,11 +9,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
@@ -30,12 +33,73 @@ const (
 // ProxyService exposes a local Kerberos proxy that forwards KDC requests to
 // KRB-enabled domain controllers for the request's target realm.
 type ProxyService struct {
-	udpConn   *net.UDPConn
-	tcpLn     net.Listener
-	wg        sync.WaitGroup
-	work      *netutil.Work
-	closeOnce sync.Once
-	forward   func(context.Context, []byte, string) ([]byte, string, string, error)
+	udpConn    *net.UDPConn
+	tcpLn      net.Listener
+	wg         sync.WaitGroup
+	work       *netutil.Work
+	closeOnce  sync.Once
+	forward    func(context.Context, []byte, string) ([]byte, string, string, error)
+	endpoint   *listeners.Endpoint
+	failed     chan error
+	closeErr   error
+	unregister func()
+}
+
+// StartProxyEndpoint owns one transport; legacy all-or-nothing callers are unchanged.
+func StartProxyEndpoint(ctx context.Context, endpoint listeners.Endpoint, limits netutil.Limits, forward func(context.Context, []byte, string) ([]byte, string, string, error)) (*ProxyService, error) {
+	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
+		return nil, err
+	}
+	if !endpoint.Enabled || endpoint.Service != "kerberos" || forward == nil {
+		return nil, errors.New("enabled Kerberos endpoint and forwarder are required")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
+	s := &ProxyService{forward: forward, endpoint: &endpoint, failed: make(chan error, 1), work: netutil.NewWork(limits)}
+	s.unregister = netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.Address})
+	fail := func(err error) (*ProxyService, error) {
+		s.work.Stop()
+		s.unregister()
+		return nil, err
+	}
+	lc := net.ListenConfig{}
+	if endpoint.Transport == "udp" {
+		packet, err := lc.ListenPacket(ctx, endpoint.Network(), endpoint.Address.String())
+		if err != nil {
+			return fail(err)
+		}
+		udp, ok := packet.(*net.UDPConn)
+		if !ok {
+			return fail(errors.Join(errors.New("Kerberos endpoint requires a UDP socket"), packet.Close()))
+		}
+		s.udpConn = udp
+		s.wg.Add(1)
+		go s.serveUDP()
+	} else {
+		tcp, err := lc.Listen(ctx, endpoint.Network(), endpoint.Address.String())
+		if err != nil {
+			return fail(err)
+		}
+		s.tcpLn = tcp
+		s.wg.Add(1)
+		go s.serveTCP()
+	}
+	return s, nil
+}
+
+func (s *ProxyService) Done() <-chan error { return s.failed }
+
+func (s *ProxyService) terminal(err error) bool {
+	if s.endpoint == nil {
+		return false
+	}
+	select {
+	case s.failed <- err:
+	default:
+	}
+	return true
 }
 
 // StartProxyService starts UDP and TCP Kerberos proxy listeners on localhost:88.
@@ -144,17 +208,27 @@ func startProxyService(addr string, limits netutil.Limits, forward func(context.
 // Close shuts down the proxy listeners.
 func (s *ProxyService) Close() error {
 	s.closeOnce.Do(func() {
-		setProxyServiceRunning(false)
+		if s.endpoint == nil {
+			setProxyServiceRunning(false)
+		}
 		s.work.Stop()
 		if s.udpConn != nil {
-			s.udpConn.Close()
+			if err := s.udpConn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				s.closeErr = errors.Join(s.closeErr, err)
+			}
 		}
 		if s.tcpLn != nil {
-			s.tcpLn.Close()
+			if err := s.tcpLn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				s.closeErr = errors.Join(s.closeErr, err)
+			}
 		}
 	})
 	s.wg.Wait()
-	return s.work.Wait()
+	err := errors.Join(s.closeErr, s.work.Wait())
+	if err == nil && s.unregister != nil {
+		s.unregister()
+	}
+	return err
 }
 
 func (s *ProxyService) serveUDP() {
@@ -164,8 +238,14 @@ func (s *ProxyService) serveUDP() {
 	for {
 		n, remoteAddr, err := s.udpConn.ReadFromUDP(buf)
 		if err != nil {
+			if s.terminal(err) {
+				return
+			}
 			if isClosedNetErr(err) {
 				return
+			}
+			if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
+				continue
 			}
 			logging.Warnf("[KRB5-PROXY] UDP read error: %v", err)
 			continue
@@ -198,8 +278,15 @@ func (s *ProxyService) serveTCP() {
 	for {
 		conn, err := s.tcpLn.Accept()
 		if err != nil {
+			if s.terminal(err) {
+				return
+			}
 			if isClosedNetErr(err) {
 				return
+			}
+			if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
+				conn.Close()
+				continue
 			}
 			logging.Warnf("[KRB5-PROXY] TCP accept error: %v", err)
 			continue
@@ -425,7 +512,7 @@ func raceForwardContext(ctx context.Context, payload []byte, candidates []string
 func forwardToKDC(ctx context.Context, payload []byte, candidate, transport string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, kdcDialTimeout)
 	defer cancel()
-	dialer := net.Dialer{Timeout: kdcDialTimeout}
+	dialer := net.Dialer{Timeout: kdcDialTimeout, Control: netutil.GuardLocalProxyDial}
 	conn, err := dialer.DialContext(ctx, transport, candidate)
 	if err != nil {
 		return nil, err

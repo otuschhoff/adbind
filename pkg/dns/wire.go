@@ -461,7 +461,7 @@ func exchangeWireOnce(ctx context.Context, server string, question dnsmessage.Qu
 		return nil, err
 	}
 	for _, transport := range []string{"udp", "tcp"} {
-		dialer := net.Dialer{Timeout: 2 * time.Second}
+		dialer := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
 		conn, err := dialer.DialContext(ctx, transport, normalizeDNSServerEndpoint(server, "53"))
 		if err != nil {
 			return nil, err
