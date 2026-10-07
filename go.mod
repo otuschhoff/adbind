@@ -2,7 +2,7 @@ module github.com/otuschhoff/adbind
 
 go 1.26.0
 
-toolchain go1.26.3
+toolchain go1.26.8
 
 require (
 	github.com/coreos/go-systemd/v22 v22.5.0
@@ -19,7 +19,7 @@ require (
 )
 
 require (
-	github.com/Azure/go-ntlmssp v0.0.0-20221128193559-754e69321358 // indirect
+	github.com/Azure/go-ntlmssp v0.1.1 // indirect
 	github.com/github/smimesign v0.2.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/hashicorp/go-uuid v1.0.3 // indirect

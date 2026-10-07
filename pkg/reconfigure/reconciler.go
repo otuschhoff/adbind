@@ -10,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 var (
@@ -31,6 +32,7 @@ type Candidate struct {
 	ForwardKRB func(context.Context, []byte, string) ([]byte, string, string, error)
 	Commit     func(context.Context) error
 	Close      func() error
+	Ready      func() bool
 }
 
 type Prepare func(context.Context, *config.Config) (Candidate, error)
@@ -40,6 +42,7 @@ type Status struct {
 	Retired    int
 	Preparing  bool
 	LastError  string
+	Closed     bool
 }
 
 type generation struct {
@@ -79,7 +82,19 @@ func (manager *Manager) Status() Status {
 	defer manager.mu.Unlock()
 	status := manager.status
 	status.Retired = len(manager.retired)
+	status.Closed = manager.closed
 	return status
+}
+
+func (manager *Manager) Ready() bool {
+	manager.mu.Lock()
+	if manager.closed || manager.current == nil {
+		manager.mu.Unlock()
+		return false
+	}
+	check := manager.current.candidate.Ready
+	manager.mu.Unlock()
+	return check == nil || check()
 }
 
 func (manager *Manager) notifyLocked() {
@@ -311,7 +326,9 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 	}, nil
 }
 
-func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) ([]byte, error) {
+func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) (response []byte, err error) {
+	started := time.Now()
+	defer func() { stats.ObserveRequest("dns", time.Since(started), err, len(response) == 0) }()
 	entry, release, err := manager.acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -323,7 +340,9 @@ func (manager *Manager) ForwardDNS(ctx context.Context, payload []byte) ([]byte,
 	return entry.candidate.ForwardDNS(ctx, payload)
 }
 
-func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transport string) ([]byte, string, string, error) {
+func (manager *Manager) ForwardKRB(ctx context.Context, payload []byte, transport string) (response []byte, dc, realm string, err error) {
+	started := time.Now()
+	defer func() { stats.ObserveRequest("kerberos", time.Since(started), err, len(response) == 0) }()
 	entry, release, err := manager.acquire(ctx)
 	if err != nil {
 		return nil, "", "", err

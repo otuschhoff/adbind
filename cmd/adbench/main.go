@@ -1,0 +1,211 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/stats"
+	"math/bits"
+	"os"
+	"os/signal"
+	"runtime"
+	"runtime/debug"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"time"
+)
+
+type settings struct {
+	Duration time.Duration
+	Workers  int
+	Entries  int
+	Warmup   time.Duration
+}
+type histogram struct{ buckets [64]atomic.Uint64 }
+
+func (hist *histogram) observe(duration time.Duration) {
+	bucket := bits.Len64(uint64(max(duration.Nanoseconds(), 1)))
+	if bucket > 63 {
+		bucket = 63
+	}
+	hist.buckets[bucket].Add(1)
+}
+func (hist *histogram) percentile(percent uint64) uint64 {
+	var count uint64
+	for index := range hist.buckets {
+		count += hist.buckets[index].Load()
+	}
+	threshold := (count*percent + 99) / 100
+	var seen uint64
+	for index := range hist.buckets {
+		seen += hist.buckets[index].Load()
+		if threshold > 0 && seen >= threshold {
+			return uint64(1) << index
+		}
+	}
+	return 0
+}
+
+func run(ctx context.Context, config settings, encoder *json.Encoder) error {
+	if config.Duration <= 0 || config.Duration > 48*time.Hour || config.Workers < 1 || config.Workers > 64 || config.Entries < 1 || config.Entries > 100000 || config.Warmup < 0 || config.Warmup >= config.Duration {
+		return fmt.Errorf("invalid bounded duration/workers/entries/warmup")
+	}
+	directory, err := os.MkdirTemp("", "adbind-capacity-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(directory)
+	store, err := persist.Open(directory)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	keys := make([]string, config.Entries)
+	for index := range keys {
+		keys[index] = fmt.Sprintf("fixture:%06d", index)
+	}
+	for first := 0; first < len(keys); first += 500 {
+		end := min(first+500, len(keys))
+		if err := store.Update(func(transaction *persist.Transaction) error {
+			for _, key := range keys[first:end] {
+				if err := transaction.SetJSONWithExpiry(key, uint64(1), time.Time{}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	information, _ := debug.ReadBuildInfo()
+	var build any
+	if information != nil {
+		build = information.Settings
+	}
+	cpu, err := os.ReadFile("/proc/cpuinfo")
+	if err != nil {
+		return err
+	}
+	memory, err := os.ReadFile("/proc/meminfo")
+	if err != nil {
+		return err
+	}
+	if err := encoder.Encode(map[string]any{"kind": "manifest", "schema": "r8-storage-v1", "toolchain": runtime.Version(), "build": build, "cpu_info": string(cpu), "ram_info": string(memory), "gomaxprocs": runtime.GOMAXPROCS(0), "config": config, "dataset": "synthetic bounded integer records", "mix": "95% reads (including misses), 5% fixed-key writes; DC telemetry churn per 1000 requests", "cache_state": "seeded bbolt; Go JSON decode each hit; OS page cache not flushed", "queue_depth": 0}); err != nil {
+		return err
+	}
+	before, err := stats.Process()
+	if err != nil {
+		return err
+	}
+	var initial runtime.MemStats
+	runtime.ReadMemStats(&initial)
+	started := time.Now()
+	budget, cancel := context.WithTimeout(ctx, config.Duration)
+	defer cancel()
+	var requests, failures, measured atomic.Uint64
+	var latencies histogram
+	var workers sync.WaitGroup
+	for worker := 0; worker < config.Workers; worker++ {
+		worker := worker
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			for budget.Err() == nil {
+				index := requests.Add(1)
+				began := time.Now()
+				var err error
+				key := keys[(int(index%uint64(len(keys)))+worker)%len(keys)]
+				if index%20 == 0 {
+					err = store.SetJSON(key, index)
+				} else {
+					var record uint64
+					if index%10 == 1 {
+						key = "absent"
+					}
+					found, readErr := store.GetJSON(key, &record)
+					err = readErr
+					if err == nil && found != (key != "absent") {
+						err = fmt.Errorf("unexpected lookup outcome")
+					}
+				}
+				if err != nil {
+					failures.Add(1)
+				}
+				if time.Since(started) >= config.Warmup {
+					measured.Add(1)
+					latencies.observe(time.Since(began))
+				}
+				if index%1000 == 0 {
+					stats.ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index/1000%128), "connect", time.Millisecond, nil)
+				}
+			}
+		}()
+	}
+	done := make(chan struct{})
+	go func() { workers.Wait(); close(done) }()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	samples := make([]stats.ProcessSnapshot, 0, 128)
+	for {
+		select {
+		case <-done:
+			final, err := stats.Process()
+			if err != nil {
+				return err
+			}
+			var current runtime.MemStats
+			runtime.ReadMemStats(&current)
+			count, err := store.CountPrefix("fixture:")
+			if err != nil {
+				return err
+			}
+			p50, p95, p99 := latencies.percentile(50), latencies.percentile(95), latencies.percentile(99)
+			successful := failures.Load() == 0 && count == config.Entries && p99 > 0 && p99 <= uint64(10*time.Millisecond) && final.FDs <= before.FDs+4 && final.Goroutines <= before.Goroutines+4
+			summary := map[string]any{"kind": "summary", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": requests.Load(), "measured_requests": measured.Load(), "errors": failures.Load(), "p50_upper_ns": p50, "p95_upper_ns": p95, "p99_upper_ns": p99, "process_before": before, "process_after": final, "alloc_bytes": current.TotalAlloc - initial.TotalAlloc, "alloc_objects": current.Mallocs - initial.Mallocs, "cache_entries": count, "queue_depth": 0, "samples_retained": len(samples), "component_checks_pass": successful, "full_daemon_soak": false}
+			if err := encoder.Encode(summary); err != nil {
+				return err
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if !successful {
+				return fmt.Errorf("component latency/resource/cardinality checks failed")
+			}
+			return nil
+		case <-ticker.C:
+			process, err := stats.Process()
+			if err != nil {
+				cancel()
+				<-done
+				return err
+			}
+			if len(samples) == 128 {
+				copy(samples, samples[1:])
+				samples = samples[:127]
+			}
+			samples = append(samples, process)
+			if err := encoder.Encode(map[string]any{"kind": "sample", "elapsed_ns": time.Since(started).Nanoseconds(), "requests": requests.Load(), "errors": failures.Load(), "process": process, "dc_series": len(stats.DCOperations())}); err != nil {
+				cancel()
+				<-done
+				return err
+			}
+		}
+	}
+}
+
+func main() {
+	duration := flag.Duration("duration", 10*time.Second, "Measured component run duration")
+	warmup := flag.Duration("warmup", time.Second, "Excluded latency warmup")
+	workers := flag.Int("workers", 4, "Bounded concurrency (1-64)")
+	entries := flag.Int("entries", 10000, "Fixed synthetic records (1-100000)")
+	flag.Parse()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, settings{Duration: *duration, Warmup: *warmup, Workers: *workers, Entries: *entries}, json.NewEncoder(os.Stdout)); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

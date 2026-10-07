@@ -34,6 +34,10 @@ func TestWorkBoundsAndDrain(t *testing.T) {
 	if connections != 0 || workers != 0 || size != 0 {
 		t.Fatalf("leaked resources: %d %d %d", connections, workers, size)
 	}
+	status := work.Admission()
+	if !status.Stopped || status.RejectedConnections != 2 || status.RejectedWork != 3 || status.QueueDepth != 0 {
+		t.Fatalf("admission counters: %+v", status)
+	}
 }
 
 func TestWorkReportsShutdownTimeout(t *testing.T) {

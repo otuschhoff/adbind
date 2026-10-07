@@ -362,7 +362,9 @@ Dependencies: R1 and stabilized runtime contracts. **R7.1 / medium / F12.** Make
 
 Gate: supported-command wire parity across documented versions; intentional unsupported operations never report placeholder success; no handler behavior loss. Rollback: one command family at a time using preserved golden outputs. File length is a review signal, not a rule that justifies gratuitous abstraction.
 
-### R8: Capacity, observability, and release qualification / TODO
+### R8: Capacity, observability, and release qualification / PARTIAL
+
+**Offline delivery 2026-10-07; full phase not complete.** Bounded identity-free DC/request telemetry, admission and Linux process accounting, loopback-only owned diagnostics/pprof, generation-health readiness, component benchmarks/resource runner, patched Go 1.26.8/NTLM dependency, immutable CI actions, candidate SBOM/provenance preparation and hardened units are implemented. See [R8_QUALIFICATION.md](R8_QUALIFICATION.md) for measurements, regression coverage, limitations and exact pending gates. Component/storage data is not actual AD/domain/paging capacity. A short run is not the full-daemon 24-hour soak. AD mutation/replication/trust qualification, activated signed canary rollback and hosted provenance remain blocked/unqualified, not silently promoted to DONE.
 
 Dependencies: all resilience work above; baseline instrumentation can land earlier. **R8.1 / medium / F10/F13.** Add reproducible benchmarks for warm/cold/missing lookups, concurrent persistence reads/writes, large groups, paged refresh, and DC churn. Report CPU time, RSS and Go heap separately (bbolt mmap is not just Go heap), allocations/op, GC, descriptors, goroutines, cache sizes, queue depth, p50/p95/p99, and recovery duration. Record commit/toolchain, CPU/RAM, dataset cardinality, request mix, concurrency, and cache state. Use repeated runs and compare with benchstat; never use log-heavy debug benchmarks as capacity claims.
 
@@ -443,4 +445,4 @@ Do not carry unverified protocol examples from those drafts into implementation:
 - **IMPLEMENTED:** R5.1 bounded generation-fenced leased Kerberos clients and R5.2 supported metadata/single validated GSSAPI adapter. Offline qualification passes; the full R0.3/R5 live promotion gate remains partial for the explicit reasons above.
 - **IMPLEMENTED:** R6.1 validated leased multi-protocol generations and R6.2 explicit durable host ownership/recovery. Offline gates qualify implementation; designated-host/live reload and platform activation remain external qualification gates.
 - **TODO:** R7-R8 and the remaining separate R0.3 lab gate. Offline implementation completion does not establish all live interoperability or production capacity.
-- **Next implementation phase:** R8. R7 implementation/offline contracts are complete; native-client/live Samba-reference parity limits are explicit in PROTOCOL_COMMANDS.md. Foreign certificate qualification and separately authorized R0.3/platform lab operations remain pending; do not begin them implicitly.
+- **Active phase:** R8 PARTIAL. Finish the declared capacity/lab/soak/deployment/provenance gates in R8_QUALIFICATION.md before marking it complete. R7's external parity limits and R0.3/R5/R6 certificate/platform limits remain independent; do not implicitly authorize AD mutations or host changes.

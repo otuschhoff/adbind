@@ -22,6 +22,7 @@ type dcOpAggregate struct {
 	Count   uint64
 	Errors  uint64
 	TotalNS uint64
+	Latency [6]uint64
 }
 
 type dcRating struct {
@@ -42,6 +43,7 @@ var (
 )
 
 const (
+	MaxObservedDCs       = 64
 	dcRatingLatencyAlpha = 0.35
 	dcRatingPenaltyAlpha = 0.45
 	tcpWeight            = 0.55
@@ -53,7 +55,11 @@ const (
 )
 
 func normalizeDC(dc string) string {
-	dc = strings.ToLower(strings.TrimSpace(dc))
+	dc = strings.TrimSpace(dc)
+	if len(dc) > 253 {
+		return "other"
+	}
+	dc = strings.ToLower(dc)
 	if dc == "" {
 		return "unknown"
 	}
@@ -70,6 +76,21 @@ func normalizeLabel(v, fallback string) string {
 
 func recordDCOperation(dc, category, op, method string, dur time.Duration, err error) {
 	normalizedDC := normalizeDC(dc)
+	switch category {
+	case "tcp":
+		op, method = "connect", "network"
+	case "krb":
+		if op != "as" && op != "tgs" {
+			op = "other"
+		}
+		method = "kerberos"
+	case "dns":
+		op, method = "discovery", "dns"
+	case "ldap":
+		op, method = "search", "ldap"
+	default:
+		category, op, method = "other", "other", "other"
+	}
 	key := dcOpKey{
 		DC:       normalizedDC,
 		Category: normalizeLabel(category, "other"),
@@ -78,6 +99,22 @@ func recordDCOperation(dc, category, op, method string, dur time.Duration, err e
 	}
 
 	dcStatsMu.Lock()
+	if _, exists := dcRatings[normalizedDC]; !exists && len(dcRatings) >= MaxObservedDCs {
+		oldest := ""
+		var updated time.Time
+		for name, rating := range dcRatings {
+			if oldest == "" || rating.UpdatedAt.Before(updated) {
+				oldest, updated = name, rating.UpdatedAt
+			}
+		}
+		delete(dcRatings, oldest)
+		for key := range dcStats {
+			if key.DC == oldest {
+				delete(dcStats, key)
+				delete(dcStatsLast, key)
+			}
+		}
+	}
 	agg := dcStats[key]
 	agg.Count++
 	if err != nil {
@@ -86,6 +123,14 @@ func recordDCOperation(dc, category, op, method string, dur time.Duration, err e
 	if dur > 0 {
 		agg.TotalNS += uint64(dur.Nanoseconds())
 	}
+	bucket := 5
+	for index, limit := range []time.Duration{time.Millisecond, 10 * time.Millisecond, 100 * time.Millisecond, time.Second, 5 * time.Second} {
+		if dur <= limit {
+			bucket = index
+			break
+		}
+	}
+	agg.Latency[bucket]++
 	dcStats[key] = agg
 	updateDCRatingLocked(normalizedDC, key.Category, dur, err)
 	dcStatsMu.Unlock()
@@ -157,11 +202,40 @@ func ObserveDCTCPHandshake(dc, op string, dur time.Duration, err error) {
 }
 
 func ObserveDCKRBAS(dc, kdcAddr string, dur time.Duration, err error) {
-	recordDCOperation(dc, "krb", normalizeLabel(kdcAddr, "as"), "AuthenticateToServer/AS", dur, err)
+	recordDCOperation(dc, "krb", "as", "kerberos", dur, err)
 }
 
 func ObserveDCKRBTGS(dc, spn string, dur time.Duration, err error) {
-	recordDCOperation(dc, "krb", normalizeLabel(spn, "tgs"), "AuthenticateToServer/TGS", dur, err)
+	recordDCOperation(dc, "krb", "tgs", "kerberos", dur, err)
+}
+
+type DCOperationSnapshot struct {
+	DC        string    `json:"dc"`
+	Service   string    `json:"service"`
+	Operation string    `json:"operation"`
+	Count     uint64    `json:"count"`
+	Errors    uint64    `json:"errors"`
+	TotalNS   uint64    `json:"total_ns"`
+	Latency   [6]uint64 `json:"latency_buckets"`
+}
+
+func DCOperations() []DCOperationSnapshot {
+	dcStatsMu.Lock()
+	defer dcStatsMu.Unlock()
+	result := make([]DCOperationSnapshot, 0, len(dcStats))
+	for key, value := range dcStats {
+		result = append(result, DCOperationSnapshot{DC: key.DC, Service: key.Category, Operation: key.Op, Count: value.Count, Errors: value.Errors, TotalNS: value.TotalNS, Latency: value.Latency})
+	}
+	sort.Slice(result, func(left, right int) bool {
+		if result[left].DC != result[right].DC {
+			return result[left].DC < result[right].DC
+		}
+		if result[left].Service != result[right].Service {
+			return result[left].Service < result[right].Service
+		}
+		return result[left].Operation < result[right].Operation
+	})
+	return result
 }
 
 func ObserveDCDNSQuery(dc, query, method string, dur time.Duration, err error) {

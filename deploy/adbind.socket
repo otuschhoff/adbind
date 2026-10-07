@@ -1,0 +1,14 @@
+[Unit]
+Description=Native winbind identity socket
+
+[Socket]
+ListenStream=/run/samba/winbindd/pipe
+SocketUser=root
+SocketGroup=root
+SocketMode=0666
+DirectoryMode=0755
+RemoveOnStop=yes
+Service=adbind.service
+
+[Install]
+WantedBy=sockets.target
