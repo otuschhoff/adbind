@@ -1,0 +1,155 @@
+package windowsplatform_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/otuschhoff/adbind/pkg/stats"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"golang.org/x/sys/windows"
+)
+
+func setFileDACL(t *testing.T, path, sddl string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPrivateFileExclusiveCreationReadOnlyInputAndUnsafeACL(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "private")
+	if err := windowsplatform.PreparePrivateDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "key.pem")
+	file, err := windowsplatform.OpenPrivateFile(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte("synthetic-private-input")); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if file, err := windowsplatform.OpenPrivateFile(path, true); file != nil || !errors.Is(err, os.ErrExist) {
+		t.Fatal("private creation overwrote an existing identity", err)
+	}
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := user.User.Sid.String()
+	full := "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;" + sid + ")"
+	// Supplied keys may be read-only inputs in an ordinary configuration folder.
+	destination := filepath.Join(base, "supplied-key.pem")
+	if err := os.Rename(path, destination); err != nil {
+		t.Fatal(err)
+	}
+	path = destination
+	defer setFileDACL(t, path, full)
+	setFileDACL(t, path, "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FR;;;"+sid+")")
+	file, err = windowsplatform.OpenPrivateFile(path, false)
+	if err != nil {
+		t.Fatal("read-only supplied key required writable/private parent", err)
+	}
+	if _, err := file.Write([]byte("must-not-write")); err == nil {
+		t.Fatal("private input was opened for writing")
+	}
+	file.Close()
+	setFileDACL(t, path, "D:P(A;;FA;;;WD)")
+	before, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file, err := windowsplatform.OpenPrivateFile(path, false); file != nil || err == nil {
+		t.Fatal("world-readable private input accepted")
+	}
+	after, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	if err != nil || after.String() != before.String() {
+		t.Fatal("unsafe supplied ACL was silently repaired", err)
+	}
+	missing := filepath.Join(base, "absent", "key.pem")
+	if file, err := windowsplatform.OpenPrivateFile(missing, false); file != nil || err == nil {
+		t.Fatal("missing private input accepted")
+	}
+	if _, err := os.Stat(filepath.Dir(missing)); !os.IsNotExist(err) {
+		t.Fatal("read-only load created a parent directory", err)
+	}
+	if file, err := windowsplatform.OpenPrivateFile(root, false); file != nil || err == nil {
+		t.Fatal("directory accepted as private input")
+	}
+}
+
+func TestPrivateFileRepeatedOpenAndRejectionLeaksNoHandles(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private")
+	if err := windowsplatform.PreparePrivateDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "key.pem")
+	file, err := windowsplatform.OpenPrivateFile(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	rejected := filepath.Join(root, "unsafe.pem")
+	file, err = windowsplatform.OpenPrivateFile(rejected, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file.Close()
+	setFileDACL(t, rejected, "D:P(A;;FA;;;WD)")
+	cycle := func() {
+		file, err := windowsplatform.OpenPrivateFile(path, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if file, err := windowsplatform.OpenPrivateFile(root, false); file != nil || err == nil {
+			t.Fatal("unexpected file type accepted")
+		}
+		if file, err := windowsplatform.OpenPrivateFile(rejected, false); file != nil || err == nil {
+			t.Fatal("unsafe file accepted")
+		}
+		// Opens omit FILE_SHARE_DELETE. Renaming both files proves that accepted
+		// and rejected opens released their own handles, independently of Go's
+		// process-wide runtime event/thread handle growth.
+		for _, candidate := range []string{path, rejected} {
+			moved := candidate + "-moved"
+			if err := os.Rename(candidate, moved); err != nil {
+				t.Fatal("private file handle survived close/rejection", err)
+			}
+			if err := os.Rename(moved, candidate); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for range 10 {
+		cycle()
+	}
+	initial, err := stats.Process()
+	if err != nil || initial.Handles == 0 {
+		t.Fatal(err)
+	}
+	for range 50 {
+		cycle()
+	}
+	final, err := stats.Process()
+	if err != nil {
+		t.Fatal("native process accounting failed", err)
+	}
+	t.Logf("handles before/after 50 private-file open/rejection cycles: %d/%d", initial.Handles, final.Handles)
+}

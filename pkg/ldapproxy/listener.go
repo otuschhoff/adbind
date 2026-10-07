@@ -1,0 +1,90 @@
+package ldapproxy
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/listeners"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+type Endpoint struct {
+	listener   net.Listener
+	work       *netutil.Work
+	failed     chan error
+	wg         sync.WaitGroup
+	closeOnce  sync.Once
+	closeErr   error
+	unregister func()
+}
+
+func (s *Server) StartEndpoint(ctx context.Context, endpoint listeners.Endpoint) (*Endpoint, error) {
+	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
+		return nil, err
+	}
+	if !endpoint.Enabled || endpoint.Service != "ldap" || endpoint.Transport != "tcp" || endpoint.Address.Addr() != s.bound {
+		return nil, errors.New("LDAP endpoint must match its prepared listener policy")
+	}
+	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
+	listener, err := (&net.ListenConfig{}).Listen(ctx, endpoint.Network(), endpoint.Address.String())
+	if err != nil {
+		return nil, err
+	}
+	e := &Endpoint{listener: listener, work: netutil.NewWork(s.limits), failed: make(chan error, 1),
+		unregister: netutil.RegisterLocalEndpoints([]netip.AddrPort{endpoint.Address})}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				select {
+				case e.failed <- err:
+				default:
+				}
+				return
+			}
+			if !endpoint.Allows(conn.RemoteAddr()) || !e.work.Add(conn) {
+				logging.Debugf("[LDAP-SVC] peer or connection admission rejected")
+				conn.Close()
+				continue
+			}
+			go func() { defer e.work.Remove(conn); s.serve(conn, e.work) }()
+		}
+	}()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		timer := time.NewTimer(time.Until(s.expires.Add(-14 * 24 * time.Hour)))
+		defer timer.Stop()
+		select {
+		case <-e.work.Context.Done():
+		case <-timer.C:
+			s.warnRenewal()
+		}
+	}()
+	return e, nil
+}
+
+func (e *Endpoint) Done() <-chan error { return e.failed }
+
+func (e *Endpoint) Close() error {
+	e.closeOnce.Do(func() {
+		e.work.Stop()
+		if err := e.listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			e.closeErr = err
+		}
+	})
+	e.wg.Wait()
+	err := errors.Join(e.closeErr, e.work.Wait())
+	if err == nil {
+		e.unregister()
+	}
+	return err
+}

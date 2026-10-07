@@ -10,14 +10,16 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 type Forwarders struct {
-	DNS      func(context.Context, []byte) ([]byte, error)
-	Kerberos func(context.Context, []byte, string) ([]byte, string, string, error)
+	DNS                func(context.Context, []byte) ([]byte, error)
+	Kerberos           func(context.Context, []byte, string) ([]byte, string, string, error)
+	LDAPStateDirectory string
 }
 
 type Service struct {
@@ -44,9 +46,9 @@ func (s *Service) Close() error {
 	return err
 }
 
-// Start explicitly opts into independent DNS/Kerberos ownership. Callers must
+// Start explicitly opts into independent DNS/Kerberos/LDAP ownership. Callers must
 // supply generation-aware forwarders; this is not a Windows runtime bootstrap.
-// LDAP ownership remains with W06 and is not included in these health snapshots.
+// LDAP exposes W06 protocol/policy only; directory forwarding/auth are not wired.
 func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts listeners.Options) (*Service, error) {
 	if cfg == nil {
 		return nil, errors.New("proxy listeners require configuration")
@@ -61,6 +63,13 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	if (settings.DNS.Enabled && forwarders.DNS == nil) || (settings.Kerberos.Enabled && forwarders.Kerberos == nil) {
 		return nil, errors.New("enabled proxy listeners require explicit generation-aware forwarders")
 	}
+	var ldapServer *ldapproxy.Server
+	if settings.LDAP.Enabled {
+		ldapServer, err = ldapproxy.Prepare(settings.LDAP, settings.LDAPProxy, forwarders.LDAPStateDirectory, cfg.ServiceLimits)
+		if err != nil {
+			return nil, fmt.Errorf("prepare LDAP boundary: %w", err)
+		}
+	}
 	var endpoints []listeners.Endpoint
 	var excluded []netip.AddrPort
 	for _, item := range []struct {
@@ -74,9 +83,6 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 		addr := netip.AddrPortFrom(address, uint16(item.Port))
 		if item.Enabled {
 			excluded = append(excluded, addr)
-		}
-		if item.name == "ldap" {
-			continue
 		}
 		var allowed []netip.Prefix
 		for _, client := range item.AllowedClients {
@@ -116,6 +122,12 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 			return bound, nil
 		case "kerberos":
 			bound, err := krb5.StartProxyEndpoint(ctx, endpoint, limits, forwarders.Kerberos)
+			if err != nil {
+				return nil, err
+			}
+			return bound, nil
+		case "ldap":
+			bound, err := ldapServer.StartEndpoint(ctx, endpoint)
 			if err != nil {
 				return nil, err
 			}

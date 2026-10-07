@@ -4,7 +4,53 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W05 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos listener supervision, protected upstream LDAP with host/enterprise trust, and actual GSSAPI sign-and-seal are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [W03's library API](pkg/proxylisteners/service.go) is qualified with real custom-port UDP/TCP traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied forwarders and does not implement an LDAP listener or change legacy Linux startup.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W06 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, and the inbound LDAP protocol/local-policy boundary are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
+
+### Inbound LDAP boundary (W06 library API)
+
+`proxylisteners.Start` now includes an enabled LDAP TCP listener in independent
+bind/retry, health and bounded drain. For generated TLS identity, explicitly set
+`Forwarders.LDAPStateDirectory` to an absolute private state directory. Disabled
+LDAP touches no certificate state. Alternatively configure both
+`listeners.ldap.tls_certificate` and `tls_private_key`; an invalid supplied pair
+fails preflight, never falls back to generation.
+
+Only an exclusively loopback-bound listener **and** an actual loopback peer can
+use `trusted_local` access, which is shared-host trust, not caller authentication:
+other local users/processes may connect. Wildcard bindings are never trusted-local.
+Plain loopback LDAP needs no TLS or Bind. Other bindings require TLS and explicit
+client CIDRs, but have no anonymous machine-query access. RootDSE exposes local
+LDAPv3/StartTLS/naming-context metadata only. Ordinary Search returns LDAP
+`unavailable` (W07); password Bind returns `unavailable` (W09). No AD backend,
+password cache or fake authentication is enabled. Failed Bind cancels old work
+and removes local authorization; Unbind/Abandon and StartTLS barriers are enforced.
+Writes, SASL, all controls (including paging), alias dereferencing and extensible
+filters are explicitly unsupported. Do not interpret listener readiness as working
+AD forwarding/authentication.
+
+Queries are constrained to configured DN subtrees and explicit identity/membership
+attributes, including filter predicates. Empty/`*` selections narrow to that list;
+`1.1` remains no attributes, while `+`, credential/LAPS/gMSA/recovery/security
+descriptor attributes are denied. Frames are capped at 1 MiB; filters at 32 KiB,
+depth 16 and 256 nodes; connections allow at most 16 outstanding searches.
+Search defaults are 1,000 entries/5 seconds, with ceilings of 5,000/30 seconds
+and the service request deadline also enforced. Existing connection/worker/byte
+admission applies: each accepted connection and asynchronous search reserves
+2,113,536 bytes and one worker credit, so default 64 MiB memory admission can
+limit concurrency before the 128-connection ceiling.
+
+Generated identity is a persistent, self-signed P-256/SHA-256 serverAuth certificate
+valid for 90 days, with localhost, validated local hostname and loopback SANs.
+Private storage is caller-owned 0700/0600 on Unix and validated owner/trusted
+Windows ACLs; supplied keys may be read-only. Public fingerprints/expiry are logged;
+the listener warns at the 14-day renewal threshold and refuses expired TLS identity.
+Use `ldapcert.Provision` and its `PublicPEM` for **explicit client trust**, never
+disable verification or install global trust automatically. Explicit
+`ldapcert.Options{Directory: ..., Renew: true}` renewal replaces the persisted
+identity; update client pins/trust and restart/reprepare the listener. Expiry,
+corruption or changed required SANs never silently rotate identity. Service
+installation and certificate-management CLI remain W14 work. Inbound TLS policy
+does not weaken outgoing verified TLS or GSS sealing.
 
 ## Objective
 

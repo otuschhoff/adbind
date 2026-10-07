@@ -1,0 +1,276 @@
+package ldapcert
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+const maxPEM = 1 << 20
+
+type Options struct {
+	Directory, CertificateFile, KeyFile, Hostname string
+	LoopbackAddresses                             []netip.Addr
+	Now                                           time.Time
+	Renew                                         bool
+}
+
+type Material struct {
+	Certificate tls.Certificate
+	PublicPEM   []byte
+	Fingerprint string
+	Expires     time.Time
+	RenewalDue  bool
+	Generated   bool
+	Path        string
+}
+
+func (m Material) TLSConfig() *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if m.Certificate.Leaf == nil || time.Now().Before(m.Certificate.Leaf.NotBefore) || !time.Now().Before(m.Certificate.Leaf.NotAfter) {
+			return nil, errors.New("inbound LDAP certificate is outside its validity period; explicit renewal is required")
+		}
+		return &m.Certificate, nil
+	}}
+}
+
+func Provision(opts Options) (Material, error) {
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	if (opts.CertificateFile == "") != (opts.KeyFile == "") {
+		return Material{}, errors.New("inbound LDAP TLS requires both certificate and key files")
+	}
+	if opts.CertificateFile != "" {
+		if opts.Renew {
+			return Material{}, errors.New("configured inbound certificates must be renewed by their operator")
+		}
+		public, err := netutil.ReadRegularFile(opts.CertificateFile, maxPEM)
+		if err != nil {
+			return Material{}, fmt.Errorf("read configured LDAP certificate: %w", err)
+		}
+		defer clear(public)
+		key, err := readPrivate(opts.KeyFile)
+		if err != nil {
+			return Material{}, fmt.Errorf("read configured LDAP private key: %w", err)
+		}
+		defer clear(key)
+		return parse(public, key, now, false, opts.CertificateFile)
+	}
+	if err := privateDirectory(opts.Directory); err != nil {
+		return Material{}, fmt.Errorf("LDAP certificate state directory: %w", err)
+	}
+	path := filepath.Join(opts.Directory, "ldap-server.pem")
+	if !opts.Renew {
+		body, err := readPrivate(path)
+		if err == nil {
+			defer clear(body)
+			material, err := parse(body, body, now, true, path)
+			if err != nil {
+				return Material{}, err
+			}
+			host, addresses, err := localNames(opts)
+			if err != nil {
+				return Material{}, err
+			}
+			names := []string{"localhost", host}
+			for _, address := range addresses {
+				names = append(names, address.String())
+			}
+			for _, name := range names {
+				if err := material.Certificate.Leaf.VerifyHostname(name); err != nil {
+					return Material{}, fmt.Errorf("retained LDAP certificate lacks a required local SAN; explicitly renew it: %w", err)
+				}
+			}
+			return material, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return Material{}, fmt.Errorf("load retained LDAP certificate: %w", err)
+		}
+	}
+	public, key, err := generate(opts, now)
+	if err != nil {
+		return Material{}, err
+	}
+	defer clear(key)
+	combined := append(append([]byte(nil), public...), key...)
+	defer clear(combined)
+	target := path
+	if opts.Renew {
+		var random [16]byte
+		if _, err := rand.Read(random[:]); err != nil {
+			return Material{}, err
+		}
+		target = filepath.Join(opts.Directory, ".ldap-renew-"+hex.EncodeToString(random[:]))
+	}
+	file, err := privateFile(target, true)
+	if err != nil {
+		return Material{}, fmt.Errorf("create private LDAP certificate: %w", err)
+	}
+	_, writeErr := io.Copy(file, bytes.NewReader(combined))
+	syncErr := file.Sync()
+	closeErr := file.Close()
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
+		return Material{}, errors.Join(fmt.Errorf("persist LDAP certificate: %w", err), os.Remove(target))
+	}
+	if opts.Renew {
+		if err := os.Rename(target, path); err != nil {
+			return Material{}, errors.Join(fmt.Errorf("replace LDAP certificate: %w", err), os.Remove(target))
+		}
+	}
+	return parse(public, key, now, true, path)
+}
+
+func readPrivate(path string) ([]byte, error) {
+	file, err := privateFile(path, false)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil || info.Size() > maxPEM {
+		return nil, errors.New("inbound LDAP private key must be a bounded regular file")
+	}
+	body, err := io.ReadAll(io.LimitReader(file, maxPEM+1))
+	if err != nil || len(body) > maxPEM {
+		clear(body)
+		return nil, errors.Join(err, errors.New("inbound LDAP private key exceeds size limit"))
+	}
+	return body, nil
+}
+
+func parse(public, key []byte, now time.Time, generated bool, path string) (Material, error) {
+	certificate, err := tls.X509KeyPair(public, key)
+	if err != nil || len(certificate.Certificate) == 0 || len(certificate.Certificate) > 16 {
+		return Material{}, errors.New("inbound LDAP certificate/key pair is invalid")
+	}
+	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
+	if err != nil || leaf.IsCA || now.Before(leaf.NotBefore) || !now.Before(leaf.NotAfter) || len(leaf.DNSNames)+len(leaf.IPAddresses) == 0 {
+		return Material{}, errors.New("inbound LDAP server certificate is invalid, expired, not yet valid or has no SAN")
+	}
+	serverAuth := false
+	for _, usage := range leaf.ExtKeyUsage {
+		serverAuth = serverAuth || usage == x509.ExtKeyUsageServerAuth
+	}
+	if !serverAuth {
+		return Material{}, errors.New("inbound LDAP certificate requires serverAuth EKU")
+	}
+	if generated {
+		public, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+		if !ok || public.Curve != elliptic.P256() || leaf.SignatureAlgorithm != x509.ECDSAWithSHA256 ||
+			!bytes.Equal(leaf.RawIssuer, leaf.RawSubject) || leaf.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature) != nil {
+			return Material{}, errors.New("retained generated LDAP identity must be an intact self-signed P-256/SHA-256 certificate")
+		}
+	}
+	switch public := leaf.PublicKey.(type) {
+	case *rsa.PublicKey:
+		if public.N.BitLen() < 2048 {
+			return Material{}, errors.New("inbound LDAP RSA key must be at least 2048 bits")
+		}
+	case *ecdsa.PublicKey:
+		if public.Curve.Params().BitSize < 256 {
+			return Material{}, errors.New("inbound LDAP ECDSA key must be at least 256 bits")
+		}
+	case ed25519.PublicKey:
+	default:
+		return Material{}, errors.New("unsupported inbound LDAP certificate public key")
+	}
+	switch leaf.SignatureAlgorithm {
+	case x509.SHA256WithRSA, x509.SHA384WithRSA, x509.SHA512WithRSA, x509.SHA256WithRSAPSS, x509.SHA384WithRSAPSS, x509.SHA512WithRSAPSS,
+		x509.ECDSAWithSHA256, x509.ECDSAWithSHA384, x509.ECDSAWithSHA512, x509.PureEd25519:
+	default:
+		return Material{}, errors.New("inbound LDAP certificate requires a modern signature algorithm")
+	}
+	for _, der := range certificate.Certificate[1:] {
+		if _, err := x509.ParseCertificate(der); err != nil {
+			return Material{}, errors.New("invalid inbound LDAP certificate chain")
+		}
+	}
+	certificate.Leaf = leaf
+	fingerprint := sha256.Sum256(leaf.Raw)
+	return Material{Certificate: certificate, PublicPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leaf.Raw}), Fingerprint: hex.EncodeToString(fingerprint[:]), Expires: leaf.NotAfter,
+		RenewalDue: !now.Before(leaf.NotAfter.Add(-14 * 24 * time.Hour)), Generated: generated, Path: path}, nil
+}
+
+func localNames(opts Options) (string, []net.IP, error) {
+	host := opts.Hostname
+	if host == "" {
+		var err error
+		host, err = os.Hostname()
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	if len(host) == 0 || len(host) > 253 {
+		return "", nil, errors.New("invalid local TLS hostname")
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", nil, errors.New("invalid local TLS hostname")
+		}
+		for _, char := range label {
+			if !(char >= 'a' && char <= 'z' || char >= '0' && char <= '9' || char == '-') {
+				return "", nil, errors.New("invalid local TLS hostname")
+			}
+		}
+	}
+	addresses := []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}
+	for _, address := range opts.LoopbackAddresses {
+		if !address.IsValid() || !address.IsLoopback() || address.Is4In6() || address.Zone() != "" {
+			return "", nil, errors.New("generated certificate addresses must be unzoned loopback IPs")
+		}
+		addresses = append(addresses, net.IP(address.AsSlice()))
+	}
+	return host, addresses, nil
+}
+
+func generate(opts Options, now time.Time) ([]byte, []byte, error) {
+	host, addresses, err := localNames(opts)
+	if err != nil {
+		return nil, nil, err
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, nil, err
+	}
+	template := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "adbind local LDAP"}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(90 * 24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}, DNSNames: []string{"localhost", host},
+		IPAddresses: addresses}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		return nil, nil, err
+	}
+	encoded, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer clear(encoded)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: encoded}), nil
+}

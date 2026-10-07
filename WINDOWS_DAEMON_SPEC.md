@@ -947,7 +947,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W03 | Independent listener supervisor | W01, W02 | 2, 3 | done |
 | W04 | Protected upstream LDAP and host CA trust | W01, W02 | 6, 13 | done (Linux + native library qualification; Windows runtime remains gated) |
 | W05 | Actual GSSAPI sign-and-seal transport | W04 | 13 | done (synthetic, native Windows and consenting read-only AD qualification; TLS-plus-seal rejected by AD design) |
-| W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | pending |
+| W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | done (Linux + native Windows library qualification; forwarding/auth/runtime remain gated) |
 | W07 | LDAP search forwarding and read racing | W06 | 6, 7, 12 | pending |
 | W08 | Exact-query cache and safe object reuse | W07 | 7 | pending |
 | W09 | Live password binds and race decisions | W07 | 4, 5, 6 | pending |
@@ -1814,6 +1814,90 @@ frames, concurrent requests, TLS upgrades, failed rebinds, denied attributes,
 non-loopback rejection, and generated certificate trust. LDAP port recovery
 integrates with W03. No path executes arbitrary unbound queries as the machine.
 **Non-goals:** LDAP writes, unsupported SASL/controls, password caching.
+
+#### W06 completion record
+
+Implemented the inbound boundary as an explicitly opted-in library, without
+enabling normal Windows daemon/SCM startup or changing the Linux winbind runtime:
+
+- `pkg/ldapproxy` owns bounded LDAPv3 framing/state, real TCP endpoints, message
+  IDs, concurrent searches, duplicate-ID disconnects, Bind authorization reset,
+  cancellation/Abandon/Unbind, and synchronous verified StartTLS transitions.
+  Reads never prefetch plaintext beyond the TLS boundary. Malformed/oversized
+  frames receive bounded protocol-error disconnects where transport permits.
+  Non-loopback/wildcard listeners require TLS and never gain anonymous machine
+  context; configured CIDRs are enforced against the actual peer.
+- Static rootDSE reports only LDAPv3, available StartTLS and configured naming
+  contexts. No SASL, paging or backend capability is advertised. Ordinary
+  directory Search explicitly returns unavailable pending W07; nonempty-password
+  Bind returns unavailable pending W09. The asynchronous fixture hook is private
+  to package tests; no production path queries AD or validates passwords.
+- Physical loopback eligibility is separate from enabling trusted-local queries.
+  Search DN ancestry, requested attributes and filter attributes are restricted;
+  shared `pkg/ldappolicy` retains configuration denylist behavior and covers LAPS
+  password families/options. Wildcards are narrowed and deduplicated; `1.1` stays
+  an explicit no-attribute selection. Aliases cannot escape the local policy:
+  dereferencing is unsupported, as are extensible filters, controls, writes and
+  administrative requests. Loopback remains shared-host trust, not per-user identity.
+- Admission uses existing Work connection/worker/byte/deadline/drain ownership.
+  Each connection and asynchronous Search reserves two 1 MiB frames plus 16 KiB
+  (2,113,536 bytes), one worker, and at most 16 outstanding searches per connection.
+  Search defaults/ceilings are 1,000/5,000 entries and 5/30 seconds, further bounded
+  by service request timeout. Filters cap at 32 KiB, depth 16 and 256 nodes;
+  attributes at 128 and configured DN subtrees at 64.
+- `pkg/ldapcert` provides retained/supplied identities and explicit renewal for
+  W14 reuse: generated P-256/SHA-256, serverAuth, 90-day certificate; localhost,
+  validated local hostname and loopback SANs; exclusive private initial creation,
+  synchronized writes and temporary-file replacement on explicit renewal.
+  Invalid supplied pairs never trigger generation. Corrupt/expired retained
+  identity, bad self-signature or missing current required SANs requires operator
+  action. TLS refuses live expiry; endpoint-owned warning timers cover crossing
+  the 14-day renewal threshold without startup or implicit rotation.
+  Public PEM/fingerprint metadata supports explicit client trust only.
+- Unix state/key ownership/mode/no-follow validation and Windows protected
+  creation/owner/trusted-ACL/reparse validation preserve private inputs.
+  Read-only supplied Windows key loading neither creates nor modifies its parent;
+  strict W02 directory/instance-lock validation is not relaxed.
+- `proxylisteners.Start` now supervises LDAP together with DNS/Kerberos and takes
+  explicit `Forwarders.LDAPStateDirectory` for generated identity. Certificate
+  errors fail before binding; disabled LDAP has no filesystem side effects.
+  Real occupied-LDAP-port qualification keeps all four DNS/Kerberos transports
+  operational, then recovers LDAP on W03's deterministic five-second retry.
+  Review found and fixed a typed-nil LDAP bind result at the Bound interface:
+  failed binds now return a genuinely nil interface, preserving graceful retry.
+
+**Qualification and re-evaluation:** complete offline Linux `make check`, repeated
+shuffled race checks of all six related packages, Windows command/test cross-builds
+and changed-package vet, plus bounded framing/message/query/filter fuzzing
+(413,918 executions in the final 20-second run). Real wire tests cover fragmentation,
+coalescing, exact frame/filter thresholds, concurrency and admission, cancellation,
+deadline/Unbind cleanup, failed Bind forms, controls/operations, TLS trust/repeat/
+plaintext-pipeline rejection, actual wildcard and IPv6 bindings, CIDR rejection,
+denied attributes/filter predicates and listener retry/exclusion cleanup.
+Certificate fixtures verify persistence, SANs, supplied precedence, mismatched
+keys, weak signatures/keys, EKU/validity, corruption and explicit renewal.
+
+Native Windows qualification on the consenting non-admin Windows 10.0.17763
+amd64 host ran real certificate/LDAP/listener/platform/config suites three times
+with shuffling. The final certificate/protocol/platform run used seed
+`1791376480481759100`; the new private-file ACL/accepted-and-rejected handle paths
+also passed 20 repetitions. File renames with opens that omit FILE_SHARE_DELETE
+verify exact handle release rather than treating process-wide runtime event/thread
+handle growth as a proxy for owned-file leakage.
+
+**Baseline limitations remain explicit:** the existing W02 process-wide private
+state assertion intermittently failed (214/218 handles); unchanged archived W05
+HEAD reproduced the same failure under the identical seed (215/220, 226/232,
+232/238). The final full native platform repetition passed without relaxing its
+threshold. One full Linux run hit the existing partial-conflict fixture's
+asynchronous readiness race (TCP connection refused); 20 isolated repetitions
+passed. These are recorded, not silently hidden or claimed fixed by W06.
+This older native host is portability evidence, not Server 2022/2025 or Windows 11
+release certification. W17 qualification remains open.
+
+**No unresolved W06 implementation finding remains.** The next serial phase is
+**W07 bounded LDAP search forwarding/read racing**. Authentication, caching, SCM,
+installation/logging and production runtime wiring retain their later phase gates.
 
 ### W07 - Forward LDAP searches with bounded read racing
 

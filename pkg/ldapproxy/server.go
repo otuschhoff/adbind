@@ -1,0 +1,393 @@
+package ldapproxy
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/ldapcert"
+	"github.com/otuschhoff/adbind/pkg/ldappolicy"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+const bufferCredit = 2*MaxFrame + 16384
+
+type Server struct {
+	bound      netip.Addr
+	trusted    bool
+	bases      []*ldap.DN
+	attributes []string
+	allowed    map[string]bool
+	tls        *tls.Config
+	limits     netutil.Limits
+	expires    time.Time
+	warnOnce   sync.Once
+	// W06 has no directory backend. A private hook exercises asynchronous
+	// cancellation/state invariants without advertising live forwarding.
+	search func(context.Context, Query) error
+}
+
+func Prepare(listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits) (*Server, error) {
+	address, err := netip.ParseAddr(listener.Address)
+	if err != nil || len(listener.Transports) != 1 || listener.Transports[0] != "tcp" || listener.TrustedLocal && !address.IsLoopback() {
+		return nil, errors.New("LDAP requires a TCP listener and exclusively loopback trusted-local policy")
+	}
+	if len(policy.SearchBases) == 0 || len(policy.SearchBases) > 64 || len(policy.AllowedAttributes) == 0 || len(policy.AllowedAttributes) > 128 {
+		return nil, errors.New("LDAP requires bounded search bases and attributes")
+	}
+	s := &Server{bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults()}
+	for _, value := range policy.SearchBases {
+		dn, err := ldap.ParseDN(value)
+		if err != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
+			return nil, errors.New("invalid LDAP search base")
+		}
+		s.bases = append(s.bases, dn)
+	}
+	for _, value := range policy.AllowedAttributes {
+		name := strings.ToLower(value)
+		if !ldappolicy.AttributeName(name) || ldappolicy.SensitiveAttribute(name) || s.allowed[name] {
+			return nil, errors.New("invalid, duplicate or sensitive LDAP attribute policy")
+		}
+		s.attributes = append(s.attributes, name)
+		s.allowed[name] = true
+	}
+	opts := ldapcert.Options{Directory: directory, CertificateFile: listener.TLSCertificate, KeyFile: listener.TLSPrivateKey}
+	if address.IsLoopback() {
+		opts.LoopbackAddresses = []netip.Addr{address}
+	}
+	material, err := ldapcert.Provision(opts)
+	if err != nil {
+		return nil, err
+	}
+	s.tls = material.TLSConfig()
+	s.expires = material.Expires
+	logging.Infof("[LDAP-SVC] TLS certificate SHA256=%s expires=%s generated=%t", material.Fingerprint, material.Expires.UTC().Format(time.RFC3339), material.Generated)
+	if material.RenewalDue {
+		s.warnRenewal()
+	}
+	return s, nil
+}
+
+func (s *Server) warnRenewal() {
+	s.warnOnce.Do(func() {
+		logging.Warnf("[LDAP-SVC] TLS certificate expires within 14 days; explicitly renew it and update client pins/trust")
+	})
+}
+
+type operation struct{ cancel context.CancelFunc }
+type connection struct {
+	server    *Server
+	raw, conn net.Conn
+	work      *netutil.Work
+	local     bool
+	trusted   bool
+	secure    bool
+	mu        sync.Mutex
+	writeMu   sync.Mutex
+	ops       map[int32]*operation
+}
+
+func (s *Server) serve(raw net.Conn, work *netutil.Work) {
+	c := &connection{server: s, raw: raw, conn: raw, work: work, local: trustedLocal(s.bound, raw.RemoteAddr(), true), ops: make(map[int32]*operation)}
+	c.trusted = c.local && s.trusted
+	defer c.cancelOperations()
+	if !work.Acquire(bufferCredit) {
+		logging.Debugf("[LDAP-SVC] connection buffer admission rejected")
+		return
+	}
+	defer work.Release(bufferCredit)
+	for {
+		if err := c.conn.SetReadDeadline(time.Now().Add(work.Limits.IOTimeout)); err != nil {
+			return
+		}
+		frame, err := readFrame(c.conn)
+		if err != nil {
+			var network net.Error
+			if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, net.ErrClosed) && !errors.As(err, &network) {
+				c.write(result(0, 0x78, 2, "malformed or oversized LDAP frame", disconnectOID))
+			}
+			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) {
+				logging.Debugf("[LDAP-SVC] bounded frame read failed: %v", err)
+			}
+			return
+		}
+		req, err := message(frame)
+		if err != nil {
+			clear(frame)
+			c.write(result(0, 0x78, 2, "invalid LDAPMessage", disconnectOID))
+			return
+		}
+		c.mu.Lock()
+		_, duplicate := c.ops[req.id]
+		c.mu.Unlock()
+		if duplicate {
+			clear(frame)
+			c.write(result(0, 0x78, 2, "duplicate outstanding message ID", disconnectOID))
+			return
+		}
+		keep := c.dispatch(req)
+		clear(frame)
+		if !keep {
+			return
+		}
+	}
+}
+
+func (c *connection) write(packet []byte) bool {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	return c.writeLocked(packet)
+}
+
+func (c *connection) writeLocked(packet []byte) bool {
+	if err := c.conn.SetWriteDeadline(time.Now().Add(c.work.Limits.IOTimeout)); err != nil {
+		c.raw.Close()
+		return false
+	}
+	n, err := c.conn.Write(packet)
+	if err != nil || n != len(packet) {
+		c.raw.Close()
+		return false
+	}
+	return true
+}
+
+func (c *connection) cancelOperations() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for id, op := range c.ops {
+		op.cancel()
+		delete(c.ops, id)
+	}
+}
+
+func (c *connection) dispatch(req request) bool {
+	if req.op.tag == 0x42 {
+		return false
+	}
+	if req.op.tag == 0x50 {
+		id, err := integer(req.op.data)
+		if err != nil || id == 0 || req.controls {
+			c.write(result(0, 0x78, 2, "invalid Abandon request", disconnectOID))
+			return false
+		}
+		c.mu.Lock()
+		if op := c.ops[id]; op != nil {
+			op.cancel()
+			delete(c.ops, id)
+		}
+		c.mu.Unlock()
+		return true
+	}
+	responseTag := byte(0)
+	switch req.op.tag {
+	case 0x60:
+		responseTag = 0x61
+		c.cancelOperations()
+		c.trusted = false
+	case 0x63:
+		responseTag = 0x65
+	case 0x77:
+		responseTag = 0x78
+	case 0x66, 0x68, 0x4a, 0x6c, 0x6e:
+		responseTag = req.op.tag + 1
+	default:
+		c.write(result(0, 0x78, 2, "unsupported LDAP operation", disconnectOID))
+		return false
+	}
+	if req.controls {
+		return c.write(result(req.id, responseTag, 12, "LDAP controls are not implemented", ""))
+	}
+	if req.op.tag == 0x77 {
+		return c.extended(req)
+	}
+	if !c.local && !c.secure {
+		return c.write(result(req.id, responseTag, 13, "TLS is required for this listener", ""))
+	}
+	switch req.op.tag {
+	case 0x60:
+		return c.bind(req)
+	case 0x63:
+		return c.searchRequest(req)
+	default:
+		return c.write(result(req.id, responseTag, 53, "LDAP writes and administrative operations are not supported", ""))
+	}
+}
+
+func (c *connection) bind(req request) bool {
+	version, rest, err := expected(req.op.data, 2)
+	value, valueErr := integer(version)
+	if err != nil || valueErr != nil || value != 3 {
+		return c.write(result(req.id, 0x61, 2, "only LDAPv3 Bind is supported", ""))
+	}
+	name, rest, err := expected(rest, 4)
+	if err != nil {
+		return c.write(result(req.id, 0x61, 2, "invalid Bind name", ""))
+	}
+	username, err := text(name, 1024)
+	auth, rest, authErr := take(rest)
+	if err != nil || authErr != nil || len(rest) != 0 {
+		return c.write(result(req.id, 0x61, 2, "invalid Bind request", ""))
+	}
+	if auth.tag != 0x80 {
+		return c.write(result(req.id, 0x61, 7, "inbound SASL authentication is not supported", ""))
+	}
+	if len(auth.data) > 65536 {
+		return c.write(result(req.id, 0x61, 11, "password length limit exceeded", ""))
+	}
+	if username == "" && len(auth.data) == 0 {
+		if !c.local || !c.server.trusted {
+			return c.write(result(req.id, 0x61, 48, "anonymous machine-query access is disabled for this connection", ""))
+		}
+		c.trusted = true
+		return c.write(result(req.id, 0x61, 0, "", ""))
+	}
+	if username == "" || len(auth.data) == 0 {
+		return c.write(result(req.id, 0x61, 49, "unauthenticated password Bind is not permitted", ""))
+	}
+	return c.write(result(req.id, 0x61, 52, "password authentication is not implemented (W09)", ""))
+}
+
+func (c *connection) extended(req request) bool {
+	name, rest, err := expected(req.op.data, 0x80)
+	if err != nil || len(rest) != 0 || string(name) != StartTLSOID {
+		return c.write(result(req.id, 0x78, 2, "unsupported LDAP extended request", ""))
+	}
+	c.mu.Lock()
+	busy := len(c.ops) != 0
+	c.mu.Unlock()
+	if c.secure || busy {
+		return c.write(result(req.id, 0x78, 1, "StartTLS requires plaintext and no outstanding operations", ""))
+	}
+	c.trusted = false
+	if !c.write(result(req.id, 0x78, 0, "", StartTLSOID)) {
+		return false
+	}
+	secure := tls.Server(c.raw, c.server.tls.Clone())
+	ctx, cancel := context.WithTimeout(c.work.Context, c.work.Limits.IOTimeout)
+	defer cancel()
+	if err := secure.SetDeadline(time.Now().Add(c.work.Limits.IOTimeout)); err != nil {
+		return false
+	}
+	if err := secure.HandshakeContext(ctx); err != nil {
+		logging.Debugf("[LDAP-SVC] StartTLS handshake failed: %v", err)
+		return false
+	}
+	c.conn, c.secure, c.trusted = secure, true, c.local && c.server.trusted
+	return secure.SetDeadline(time.Time{}) == nil
+}
+
+func (c *connection) searchRequest(req request) bool {
+	q, err := query(req.op.data)
+	if err != nil {
+		code, diagnostic := errorResult(err)
+		return c.write(result(req.id, 0x65, code, diagnostic, ""))
+	}
+	if q.BaseDN == "" && q.Scope == 0 {
+		return c.rootDSE(req.id, q)
+	}
+	if !c.trusted {
+		return c.write(result(req.id, 0x65, 50, "no authorized directory-query context", ""))
+	}
+	if err := c.server.restrict(&q); err != nil {
+		code, diagnostic := errorResult(err)
+		return c.write(result(req.id, 0x65, code, diagnostic, ""))
+	}
+	c.mu.Lock()
+	busy := len(c.ops) >= 16
+	c.mu.Unlock()
+	if busy || !c.work.Acquire(bufferCredit) {
+		return c.write(result(req.id, 0x65, 51, "LDAP request admission limit exceeded", ""))
+	}
+	timeout := min(c.work.Limits.RequestTimeout, time.Duration(q.Time)*time.Second)
+	ctx, cancel := context.WithTimeout(c.work.Context, timeout)
+	op := &operation{cancel: cancel}
+	c.mu.Lock()
+	c.ops[req.id] = op
+	c.mu.Unlock()
+	go func() {
+		defer c.work.Release(bufferCredit)
+		defer cancel()
+		code, diagnostic := uint16(52), "directory search forwarding is not implemented (W07)"
+		if c.server.search != nil {
+			err := c.server.search(ctx, q)
+			code, diagnostic = 0, ""
+			if err != nil {
+				code, diagnostic = errorResult(err)
+			}
+		}
+		c.writeMu.Lock()
+		defer c.writeMu.Unlock()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.ops[req.id] != op {
+			return
+		}
+		delete(c.ops, req.id)
+		if ctx.Err() != nil {
+			code, diagnostic = 3, "directory request deadline exceeded"
+		}
+		c.writeLocked(result(req.id, 0x65, code, diagnostic, ""))
+	}()
+	return true
+}
+
+func (c *connection) rootDSE(id int32, q Query) bool {
+	filter, rest, err := take(q.Filter)
+	if err != nil || len(rest) != 0 || filter.tag != 0x87 || !strings.EqualFold(string(filter.data), "objectClass") {
+		return c.write(result(id, 0x65, 53, "rootDSE supports the objectClass presence filter only", ""))
+	}
+	attrs := map[string][]string{"objectclass": {"top"}, "supportedldapversion": {"3"}}
+	for _, base := range c.server.bases {
+		attrs["namingcontexts"] = append(attrs["namingcontexts"], base.String())
+	}
+	if !c.secure {
+		attrs["supportedextension"] = []string{StartTLSOID}
+	}
+	names := q.Attributes
+	if len(names) == 0 || slices.Contains(names, "*") || slices.Contains(names, "+") {
+		names = []string{"objectClass", "supportedLDAPVersion", "supportedExtension", "namingContexts"}
+	}
+	op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "SearchResultEntry")
+	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "objectName"))
+	list := ber.NewSequence("attributes")
+	seen := make(map[string]bool)
+	for _, name := range names {
+		canonical := strings.ToLower(name)
+		if seen[canonical] {
+			continue
+		}
+		seen[canonical] = true
+		values, ok := attrs[strings.ToLower(name)]
+		if !ok {
+			continue
+		}
+		attribute := ber.NewSequence("attribute")
+		attribute.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, name, "type"))
+		set := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
+		if !q.TypesOnly {
+			for _, value := range values {
+				set.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, value, "value"))
+			}
+		}
+		attribute.AppendChild(set)
+		list.AppendChild(attribute)
+	}
+	op.AppendChild(list)
+	packet := append(envelope(id, op).Bytes(), result(id, 0x65, 0, "", "")...)
+	if len(packet) > MaxFrame {
+		return c.write(result(id, 0x65, 11, "rootDSE response size limit exceeded", ""))
+	}
+	return c.write(packet)
+}
