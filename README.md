@@ -4,7 +4,7 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Proposed Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). This is a future feature specification, not a claim of current Windows support.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00/W01 are complete: offline configuration planning, validation, principal selection, and generation fingerprints are implemented. Production loading/startup explicitly rejects `windows_proxy`; this is not a claim of current Windows runtime support.
 
 ## Objective
 

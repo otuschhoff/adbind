@@ -1,0 +1,411 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
+)
+
+func pointer[T any](value T) *T { return &value }
+
+func windowsPlan(t *testing.T, fields string) *Config {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	body := "runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: EXAMPLE.TEST.\n" + fields
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := LoadConfigPlan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg
+}
+
+func TestWindowsPlanDefaultsAndRuntimeGate(t *testing.T) {
+	cfg := windowsPlan(t, "")
+	settings, err := cfg.EffectiveWindowsSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SocketPath != "" || cfg.LDAP.HomeDirBase != "" || cfg.Kerberos == nil || cfg.Kerberos.Keytab != "" || cfg.Kerberos.Principal != "" || !cfg.LDAP.UseTLS {
+		t.Fatal("Windows plan inherited Linux paths, selected an unchecked principal or disabled TLS")
+	}
+	if settings.Profile != WindowsProxyProfile || settings.Domain != "example.test" ||
+		settings.DNS.Port != 53 || settings.Kerberos.Port != 88 || settings.LDAP.Port != 389 ||
+		!settings.DNS.Enabled || !settings.Kerberos.Enabled || !settings.LDAP.Enabled || !settings.LDAP.TrustedLocal ||
+		!reflect.DeepEqual(settings.DNS.Transports, []string{"tcp", "udp"}) || !reflect.DeepEqual(settings.LDAP.Transports, []string{"tcp"}) ||
+		!settings.LDAPProxy.CacheEnabled || settings.LDAPProxy.NegativeTTL != 5*time.Second ||
+		settings.LDAPProxy.Auth.Mode != "single_dc" || settings.LDAPProxy.Auth.Deadline != 10*time.Second ||
+		settings.LDAPProxy.Auth.MaxDCs != 3 || settings.LDAPProxy.Auth.MaxConcurrent != 64 ||
+		settings.LDAPProxy.Auth.CallerRatePerSecond != 10 || settings.LDAPProxy.Auth.AccountRatePerSecond != 1 {
+		t.Fatalf("wrong defaults: %+v", settings)
+	}
+	cache := settings.LDAPProxy.Auth.PasswordCache
+	if cache != (EffectivePasswordCache{false, time.Minute, 5 * time.Minute, 1000, 4 << 20}) {
+		t.Fatal("wrong credential defaults", cache)
+	}
+	logs := settings.Logging
+	if !logs.EventLogEnabled || logs.SyslogEnabled || logs.FileEnabled || logs.SyslogAddress != "syslog.example.test:514" ||
+		logs.SyslogTransport != "tcp" || logs.MaxSizeMiB != 10 || logs.MaxRetainedFiles != 7 || !logs.Compress ||
+		logs.MaxQueueEvents != 1024 || logs.MaxQueueBytes != 4<<20 {
+		t.Fatal("wrong logging defaults", logs)
+	}
+	if !errors.Is(cfg.RequireSupportedRuntime(), ErrRuntimeUnsupported) {
+		t.Fatal("unfinished runtime accepted")
+	}
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if loaded, err := LoadConfig(path); loaded != nil || !errors.Is(err, ErrRuntimeUnsupported) {
+		t.Fatal("production loader activated future runtime", loaded, err)
+	}
+}
+
+func TestWindowsExplicitAndDisabledPolicies(t *testing.T) {
+	cfg := windowsPlan(t, `
+listeners:
+  dns: {enabled: false, address: "::1", port: 1053, transports: [tcp]}
+  kerberos: {enabled: false, port: 1088, transports: [udp]}
+  ldap: {enabled: false, port: 1389, trusted_local: false}
+ldap:
+  protection: gss_seal
+  use_tls: false
+ldap_proxy:
+  cache_enabled: false
+  negative_ttl: 0s
+  search_bases: ["OU=Users,DC=example,DC=test"]
+  allowed_attributes: [cn, member]
+  auth:
+    mode: race
+    deadline: 30s
+    max_dcs: 8
+    max_concurrent: 1
+    caller_rate_per_second: 1
+    account_rate_per_second: 1
+    password_cache: {enabled: true, fresh_ttl: 0s, absolute_ttl: 1s, max_entries: 1, max_bytes: 1024}
+logging:
+  eventlog: {enabled: false}
+  syslog: {enabled: true, transport: tls}
+  file: {enabled: true, max_size_mib: 1, max_retained_files: 1, compress: false}
+  max_queue_events: 1
+  max_queue_bytes: 65536
+`)
+	s, err := cfg.EffectiveWindowsSettings()
+	if err != nil || s.DNS.Enabled || s.Kerberos.Enabled || s.LDAP.Enabled || s.LDAP.TrustedLocal || s.LDAPProxy.CacheEnabled ||
+		s.LDAPProxy.NegativeTTL != 0 || s.LDAPProxy.Auth.PasswordCache.FreshTTL != 0 || !s.LDAPProxy.Auth.PasswordCache.Enabled ||
+		s.Logging.SyslogAddress != "syslog.example.test:6514" || s.Logging.Compress || s.LDAPProxy.Protection != "gss_seal" {
+		t.Fatalf("explicit zero/false policy lost: %+v, %v", s, err)
+	}
+}
+
+func TestWindowsProtectionDependentDefaults(t *testing.T) {
+	for _, protection := range []string{"tls", "tls_gss_seal", "gss_seal"} {
+		t.Run(protection, func(t *testing.T) {
+			cfg := windowsPlan(t, fmt.Sprintf("ldap: {protection: %s}\n", protection))
+			settings, err := cfg.EffectiveWindowsSettings()
+			if err != nil || cfg.LDAP.UseTLS != (protection != "gss_seal") || settings.LDAPProxy.Protection != protection {
+				t.Fatal("omitted TLS flag did not follow the selected protection", err)
+			}
+		})
+	}
+}
+
+func TestWindowsPlanStrictYAML(t *testing.T) {
+	base := "runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\n"
+	for _, fields := range []string{
+		"listeners: {dns: {unknown: true}}\n", "ldap_proxy: {auth: {unknown: 1}}\n",
+		"logging: {syslog: {password: leaked-value}}\n", "listeners: null\n",
+		"listeners: {dns: {enabled: null}}\n", "listeners: {dns: {port: null}}\n",
+		"listeners: {dns: {address: \"\"}}\n", "logging: {syslog: {transport: \"\"}}\n",
+		"ldap_proxy: {auth: {deadline: null}}\n", "ldap_proxy: {auth: {password_cache: {fresh_ttl: null}}}\n",
+		"ldap_proxy: {cache_enabled: yes}\n", "ldap: {use_tls: null}\n",
+		"ldap: {use_tls: true}\nlogging: {eventlog: {enabled: null}}\n",
+		"listeners: {dns: {port: 1}, dns: {port: 2}}\n",
+		"logging: {eventlog: &event {enabled: true}, syslog: *event}\n",
+		"ldap: &ldap {use_tls: false}\n",
+		"kerberos: {principal: null}\n", "kerberos: {keytab: \"\"}\n", "ldap: null\n",
+	} {
+		t.Run(fields, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if err := os.WriteFile(path, []byte(base+fields), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := LoadConfigPlan(path); err == nil {
+				t.Fatal("invalid or ambiguous YAML accepted")
+			} else if strings.Contains(err.Error(), "leaked-value") {
+				t.Fatal("YAML error exposed input value")
+			}
+		})
+	}
+	for _, body := range []string{
+		"runtime: {profile: unknown}\n", "runtime: {profile: \"\"}\n", "runtime: {profile: linux_winbind}\nlisteners: {}\n",
+		"ldap_proxy: {}\n", "logging: {}\n", "ldap: {protection: tls}\n",
+	} {
+		path := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := LoadConfigPlan(path); err == nil {
+			t.Fatal("invalid profile or Linux opt-in accepted", body)
+		}
+	}
+}
+
+func TestWindowsPolicyValidation(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*Config)
+	}{
+		{"bad IP", func(c *Config) { c.Listeners.DNS.Address = "localhost" }},
+		{"IPv4 mapped", func(c *Config) { c.Listeners.DNS.Address = "::ffff:127.0.0.1" }},
+		{"zone", func(c *Config) { c.Listeners.DNS.Address = "fe80::1%eth0" }},
+		{"multicast", func(c *Config) { c.Listeners.DNS.Address = "224.0.0.1" }},
+		{"broadcast", func(c *Config) { c.Listeners.DNS.Address = "255.255.255.255" }},
+		{"keytab NUL", func(c *Config) { c.Kerberos.Keytab = "invalid\x00path" }},
+		{"CA newline", func(c *Config) { c.LDAP.TLSCAFile = "invalid\npath" }},
+		{"file whitespace", func(c *Config) { c.Logging.File.Path = "   " }},
+		{"zero port", func(c *Config) { c.Listeners.DNS.Port = pointer(0) }},
+		{"negative port", func(c *Config) { c.Listeners.DNS.Port = pointer(-1) }},
+		{"large port", func(c *Config) { c.Listeners.DNS.Port = pointer(65536) }},
+		{"empty transports", func(c *Config) { c.Listeners.DNS.Transports = []string{} }},
+		{"duplicate transports", func(c *Config) { c.Listeners.DNS.Transports = []string{"tcp", "tcp"} }},
+		{"invalid transport", func(c *Config) { c.Listeners.DNS.Transports = []string{"tls"} }},
+		{"CLDAP", func(c *Config) { c.Listeners.LDAP.Transports = []string{"udp"} }},
+		{"DNS trust options", func(c *Config) { c.Listeners.DNS.TrustedLocal = pointer(false) }},
+		{"remote needs allowlist", func(c *Config) { c.Listeners.LDAP.Address = "192.0.2.1" }},
+		{"wildcard", func(c *Config) { c.Listeners.DNS.Address = "0.0.0.0" }},
+		{"remote trusted local", func(c *Config) {
+			c.Listeners.LDAP.Address = "192.0.2.1"
+			c.Listeners.LDAP.AllowedClients = []string{"192.0.2.0/24"}
+			c.Listeners.LDAP.TrustedLocal = pointer(true)
+		}},
+		{"invalid clients", func(c *Config) { c.Listeners.DNS.AllowedClients = []string{"client.example.test"} }},
+		{"certificate pair", func(c *Config) { c.Listeners.LDAP.TLSCertificate = "cert.pem" }},
+		{"port conflict", func(c *Config) { c.Listeners.LDAP.Port = pointer(53) }},
+		{"wildcard conflict", func(c *Config) {
+			c.Listeners.DNS.Address = "0.0.0.0"
+			c.Listeners.DNS.AllowedClients = []string{"192.0.2.0/24"}
+			c.Listeners.Kerberos.Port = pointer(53)
+		}},
+		{"unprotected LDAP", func(c *Config) { c.LDAP.UseTLS = false }},
+		{"sign only", func(c *Config) { c.LDAP.Protection = "gss_sign" }},
+		{"inconsistent seal", func(c *Config) { c.LDAP.Protection = "gss_seal" }},
+		{"machine simple bind", func(c *Config) { c.LDAP.BindDN = "synthetic" }},
+		{"negative TTL", func(c *Config) { c.LDAPProxy.NegativeTTL = pointer(-time.Second) }},
+		{"long negative TTL", func(c *Config) { c.LDAPProxy.NegativeTTL = pointer(6 * time.Second) }},
+		{"empty bases", func(c *Config) { c.LDAPProxy.SearchBases = []string{} }},
+		{"too many bases", func(c *Config) { c.LDAPProxy.SearchBases = make([]string, 65) }},
+		{"foreign base", func(c *Config) { c.LDAPProxy.SearchBases = []string{"DC=foreign,DC=test"} }},
+		{"malformed base", func(c *Config) { c.LDAPProxy.SearchBases = []string{"malformed"} }},
+		{"empty attributes", func(c *Config) { c.LDAPProxy.AllowedAttributes = []string{} }},
+		{"too many attributes", func(c *Config) { c.LDAPProxy.AllowedAttributes = make([]string, 129) }},
+		{"sensitive", func(c *Config) { c.LDAPProxy.AllowedAttributes = []string{"msLAPS-Password"} }},
+		{"attribute alias", func(c *Config) { c.LDAPProxy.AllowedAttributes = []string{"1.2.3"} }},
+		{"wildcard projection", func(c *Config) { c.LDAPProxy.AllowedAttributes = []string{"*"} }},
+		{"duplicate projection", func(c *Config) { c.LDAPProxy.AllowedAttributes = []string{"cn", "CN"} }},
+		{"bad mode", func(c *Config) { c.LDAPProxy.Auth.Mode = "all_dcs" }},
+		{"short deadline", func(c *Config) { c.LDAPProxy.Auth.Deadline = pointer(time.Millisecond) }},
+		{"long deadline", func(c *Config) { c.LDAPProxy.Auth.Deadline = pointer(31 * time.Second) }},
+		{"zero max DCs", func(c *Config) { c.LDAPProxy.Auth.MaxDCs = pointer(0) }},
+		{"large max DCs", func(c *Config) { c.LDAPProxy.Auth.MaxDCs = pointer(9) }},
+		{"zero races", func(c *Config) { c.LDAPProxy.Auth.MaxConcurrent = pointer(0) }},
+		{"large races", func(c *Config) { c.LDAPProxy.Auth.MaxConcurrent = pointer(4097) }},
+		{"zero caller rate", func(c *Config) { c.LDAPProxy.Auth.CallerRatePerSecond = pointer(0) }},
+		{"large account rate", func(c *Config) { c.LDAPProxy.Auth.AccountRatePerSecond = pointer(1001) }},
+		{"large caller rate", func(c *Config) { c.LDAPProxy.Auth.CallerRatePerSecond = pointer(1001) }},
+		{"zero account rate", func(c *Config) { c.LDAPProxy.Auth.AccountRatePerSecond = pointer(0) }},
+		{"negative fresh TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.FreshTTL = pointer(-time.Second) }},
+		{"large fresh TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.FreshTTL = pointer(301 * time.Second) }},
+		{"small absolute TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.AbsoluteTTL = pointer(time.Millisecond) }},
+		{"large absolute TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.AbsoluteTTL = pointer(901 * time.Second) }},
+		{"fresh exceeds absolute", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.AbsoluteTTL = pointer(59 * time.Second) }},
+		{"zero entries", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.MaxEntries = pointer(0) }},
+		{"large entries", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.MaxEntries = pointer(100001) }},
+		{"large password bytes", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.MaxBytes = pointer(int64(1<<30 + 1)) }},
+		{"small bytes", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.MaxBytes = pointer(int64(1023)) }},
+		{"UDP syslog", func(c *Config) { c.Logging.Syslog.Transport = "udp" }},
+		{"syslog port", func(c *Config) { c.Logging.Syslog.Address = "logs.example.test:0" }},
+		{"syslog no port", func(c *Config) { c.Logging.Syslog.Address = "logs.example.test" }},
+		{"syslog URL", func(c *Config) { c.Logging.Syslog.Address = "tcp://logs.example.test:514" }},
+		{"syslog wildcard", func(c *Config) { c.Logging.Syslog.Address = "0.0.0.0:514" }},
+		{"syslog broadcast", func(c *Config) { c.Logging.Syslog.Address = "255.255.255.255:514" }},
+		{"syslog pair", func(c *Config) { c.Logging.Syslog.Transport = "tls"; c.Logging.Syslog.TLSCertificate = "cert.pem" }},
+		{"syslog TLS ignored", func(c *Config) { c.Logging.Syslog.TLSCAFile = "ca.pem" }},
+		{"no emergency channel", func(c *Config) { c.Logging.EventLog.Enabled = pointer(false) }},
+		{"zero file size", func(c *Config) { c.Logging.File.MaxSizeMiB = pointer(0) }},
+		{"large file size", func(c *Config) { c.Logging.File.MaxSizeMiB = pointer(1025) }},
+		{"zero retention", func(c *Config) { c.Logging.File.MaxRetainedFiles = pointer(0) }},
+		{"large retention", func(c *Config) { c.Logging.File.MaxRetainedFiles = pointer(1001) }},
+		{"zero events", func(c *Config) { c.Logging.MaxQueueEvents = pointer(0) }},
+		{"large events", func(c *Config) { c.Logging.MaxQueueEvents = pointer(65537) }},
+		{"large queue", func(c *Config) { c.Logging.MaxQueueBytes = pointer(int64(64<<20 + 1)) }},
+		{"small queue", func(c *Config) { c.Logging.MaxQueueBytes = pointer(int64(65535)) }},
+		{"invalid domain", func(c *Config) { c.Domain.DNSDomain = "example..test" }},
+		{"IP domain", func(c *Config) { c.Domain.DNSDomain = "192.0.2.1" }},
+		{"socket", func(c *Config) { c.SocketPath = "/tmp/winbind" }},
+		{"host ownership", func(c *Config) { c.HostIntegration.SSH = true }},
+	}
+	base := windowsPlan(t, "listeners:\n  dns: {}\n  kerberos: {}\n  ldap: {}\nldap_proxy: {}\nlogging: {}\n")
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			cfg := base.Snapshot()
+			test.mutate(cfg)
+			if _, err := cfg.EffectiveWindowsSettings(); err == nil {
+				t.Fatal("invalid policy accepted")
+			}
+		})
+	}
+	for _, mutate := range []func(*Config){
+		func(c *Config) { c.Listeners.DNS.Port = pointer(1); c.Listeners.Kerberos.Port = pointer(65535) },
+		func(c *Config) { c.Listeners.DNS.Port = pointer(389); c.Listeners.DNS.Transports = []string{"udp"} },
+		func(c *Config) { c.Listeners.DNS.Enabled = pointer(false); c.Listeners.DNS.Port = pointer(389) },
+		func(c *Config) { c.Listeners.DNS.Address = "::1"; c.Listeners.DNS.Port = pointer(389) },
+		func(c *Config) {
+			c.Listeners.LDAP.Address = "192.0.2.1"
+			c.Listeners.LDAP.AllowedClients = []string{"192.0.2.1/24"}
+		},
+		func(c *Config) { c.Logging.Syslog.Address = "[::1]:6514"; c.Logging.Syslog.Transport = "tls" },
+		func(c *Config) { c.LDAP.Protection = "tls_gss_seal" },
+		func(c *Config) {
+			c.Domain.DNSDomain, c.LDAP.BaseDN = "EXAMPLE.TEST.", ""
+			c.LDAPProxy.SearchBases = nil
+		},
+		func(c *Config) {
+			a := &c.LDAPProxy.Auth
+			a.Deadline, a.MaxDCs, a.MaxConcurrent = pointer(30*time.Second), pointer(8), pointer(4096)
+			a.CallerRatePerSecond, a.AccountRatePerSecond = pointer(1000), pointer(1000)
+			a.PasswordCache.FreshTTL, a.PasswordCache.AbsoluteTTL = pointer(300*time.Second), pointer(900*time.Second)
+			a.PasswordCache.MaxEntries, a.PasswordCache.MaxBytes = pointer(100000), pointer(int64(1<<30))
+			c.Logging.File.MaxSizeMiB, c.Logging.File.MaxRetainedFiles = pointer(1024), pointer(1000)
+			c.Logging.MaxQueueEvents, c.Logging.MaxQueueBytes = pointer(65536), pointer(int64(64<<20))
+			c.LDAPProxy.SearchBases = make([]string, 64)
+			for index := range c.LDAPProxy.SearchBases {
+				c.LDAPProxy.SearchBases[index] = c.LDAP.BaseDN
+			}
+			c.LDAPProxy.AllowedAttributes = make([]string, 128)
+			for index := range c.LDAPProxy.AllowedAttributes {
+				c.LDAPProxy.AllowedAttributes[index] = fmt.Sprintf("attr%d", index)
+			}
+		},
+	} {
+		cfg := base.Snapshot()
+		mutate(cfg)
+		if _, err := cfg.EffectiveWindowsSettings(); err != nil {
+			t.Fatal("valid boundary policy rejected", err)
+		}
+	}
+}
+
+func TestWindowsSnapshotReloadAndSafeSettings(t *testing.T) {
+	cfg := windowsPlan(t, `
+listeners:
+  dns: {enabled: true, port: 1053, transports: [tcp, udp], allowed_clients: ["127.0.0.0/8"]}
+  ldap: {trusted_local: true}
+ldap_proxy:
+  cache_enabled: true
+  negative_ttl: 5s
+  search_bases: ["DC=example,DC=test"]
+  allowed_attributes: [cn]
+  auth:
+    deadline: 10s
+    max_dcs: 3
+    max_concurrent: 64
+    caller_rate_per_second: 10
+    account_rate_per_second: 1
+    password_cache: {enabled: false, fresh_ttl: 60s, absolute_ttl: 5m, max_entries: 1000, max_bytes: 4194304}
+logging:
+  eventlog: {enabled: true}
+  syslog: {enabled: true}
+  file: {enabled: false, max_size_mib: 10, max_retained_files: 7, compress: true}
+  max_queue_events: 1024
+  max_queue_bytes: 4194304
+`)
+	key := filepath.Join(t.TempDir(), "synthetic.keytab")
+	if err := os.WriteFile(key, []byte("metadata-only validation fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Kerberos.Keytab = key
+	before := cfg.Snapshot()
+	copy := cfg.Snapshot()
+	*copy.Listeners.DNS.Enabled, *copy.Listeners.DNS.Port = false, 53
+	copy.Listeners.DNS.Transports[0], copy.Listeners.DNS.AllowedClients[0] = "udp", "::1/128"
+	*copy.Listeners.LDAP.TrustedLocal = false
+	*copy.LDAPProxy.CacheEnabled, *copy.LDAPProxy.NegativeTTL = false, 0
+	copy.LDAPProxy.SearchBases[0], copy.LDAPProxy.AllowedAttributes[0] = "DC=other,DC=test", "name"
+	a := &copy.LDAPProxy.Auth
+	*a.Deadline, *a.MaxDCs, *a.MaxConcurrent = time.Second, 1, 1
+	*a.CallerRatePerSecond, *a.AccountRatePerSecond = 1, 2
+	*a.PasswordCache.Enabled, *a.PasswordCache.FreshTTL, *a.PasswordCache.AbsoluteTTL = true, 0, time.Second
+	*a.PasswordCache.MaxEntries, *a.PasswordCache.MaxBytes = 1, 1024
+	l := copy.Logging
+	*l.EventLog.Enabled, *l.Syslog.Enabled, *l.File.Enabled = false, false, true
+	*l.File.MaxSizeMiB, *l.File.MaxRetainedFiles, *l.File.Compress = 1, 1, false
+	*l.MaxQueueEvents, *l.MaxQueueBytes = 1, 65536
+	if !reflect.DeepEqual(cfg, before) {
+		t.Fatal("snapshot aliases nested policy")
+	}
+	for _, mutate := range []func(*Config){
+		func(c *Config) { *c.LDAPProxy.Auth.Deadline = 20 * time.Second },
+		func(c *Config) { *c.LDAPProxy.CacheEnabled = false },
+		func(c *Config) { c.LDAPProxy.AllowedAttributes = []string{"name"} },
+		func(c *Config) {
+			c.Kerberos.Principal = "WEBHOST$@EXAMPLE.TEST"
+			c.principalSelection.Source = "hostname"
+		},
+		func(c *Config) { c.LDAP.Protection = "tls_gss_seal" },
+	} {
+		next := cfg.Snapshot()
+		mutate(next)
+		if err := cfg.ValidateReload(next); err != nil {
+			t.Fatal("generation policy incorrectly requires restart", err)
+		}
+	}
+	for _, mutate := range []func(*Config){
+		func(c *Config) { c.Runtime.Profile = LinuxWinbindProfile },
+		func(c *Config) { *c.Listeners.DNS.Port = 2053 },
+		func(c *Config) { *c.Listeners.DNS.Enabled = false },
+		func(c *Config) { c.Logging.Syslog.Address = "other.example.test:514" },
+	} {
+		next := cfg.Snapshot()
+		mutate(next)
+		if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart required") {
+			t.Fatal("static policy reloaded", err)
+		}
+	}
+	invalid := cfg.Snapshot()
+	*invalid.LDAPProxy.Auth.MaxDCs = 9
+	if err := cfg.ValidateReload(invalid); err == nil {
+		t.Fatal("invalid reloadable policy accepted")
+	}
+	settings, err := cfg.EffectiveWindowsSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.DNS.Transports[0] = "mutated"
+	settings.LDAPProxy.AllowedAttributes[0] = "mutated"
+	if !reflect.DeepEqual(cfg, before) {
+		t.Fatal("effective settings alias raw config")
+	}
+	body, err := json.Marshal(settings)
+	if err != nil || strings.Contains(string(body), "BindPassword") || strings.Contains(string(body), "KeyValue") {
+		t.Fatal("unsafe status shape", err)
+	}
+	resolved, selection, err := cfg.ResolveWindowsPrincipal("webhost", []keytabutil.EntryMetadata{{Realm: "EXAMPLE.TEST", Components: []string{"RENAMED$"}, Enctype: 18, KeyLength: 32}})
+	if err != nil || !selection.HostnameMismatch || cfg.Kerberos.Principal != "" || resolved.Kerberos.Principal != "RENAMED$@EXAMPLE.TEST" {
+		t.Fatal("principal resolution mutated template or lost mismatch", selection, err)
+	}
+	view, err := resolved.EffectiveWindowsSettings()
+	if err != nil || view.Identity != selection {
+		t.Fatal("status lost resolved identity", view.Identity, err)
+	}
+}

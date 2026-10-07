@@ -161,6 +161,9 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if snapshot.Config == nil {
 		return errors.New("source returned no configuration")
 	}
+	if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
+		return err
+	}
 	manager.mu.Lock()
 	current := manager.current
 	capacity := len(manager.retired) < 2

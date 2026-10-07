@@ -88,6 +88,11 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 // StartFromApp constructs and starts a Domain from application config.
 // Returns (nil, nil) when domain lifecycle is not enabled.
 func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
+	if cfg != nil {
+		if err := cfg.RequireSupportedRuntime(); err != nil {
+			return nil, err
+		}
+	}
 	if opts.ExternalInfrastructure {
 		domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 		if !enabled {
@@ -170,6 +175,9 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if cfg == nil {
 		return nil, errors.New("infrastructure requires configuration")
 	}
+	if err := cfg.RequireSupportedRuntime(); err != nil {
+		return nil, err
+	}
 	limits := cfg.CacheLimits
 	if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: time.Duration(limits.LDAPTTLSeconds) * time.Second, MaxEntries: limits.LDAPMaxEntries, MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes}); err != nil {
 		return nil, err
@@ -222,6 +230,11 @@ func LDAPDialer(dc dcrouter.DC) ldapclient.ContextDialer {
 }
 
 func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient) (*Domain, error) {
+	if cfg != nil {
+		if err := cfg.RequireSupportedRuntime(); err != nil {
+			return nil, err
+		}
+	}
 	if client == nil || client.ServerHost() == "" {
 		return nil, errors.New("generation requires a probed LDAP client")
 	}

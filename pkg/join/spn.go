@@ -11,6 +11,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -438,23 +439,7 @@ func collectSPNPrincipals(kt *keytab.Keytab) []string {
 }
 
 func selectMachineEntryIndexes(kt *keytab.Keytab, realm string, computerAccount string) []int {
-	indexes := make([]int, 0)
-	seen := make(map[string]struct{})
-	for idx, entry := range kt.Entries {
-		if !strings.EqualFold(entry.Principal.Realm, realm) {
-			continue
-		}
-		if len(entry.Principal.Components) != 1 || !strings.EqualFold(entry.Principal.Components[0], computerAccount) {
-			continue
-		}
-		key := fmt.Sprintf("%d:%d", entry.KVNO, entry.Key.KeyType)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		indexes = append(indexes, idx)
-	}
-	return indexes
+	return keytabutil.MachineEntryIndexes(kt, realm, computerAccount)
 }
 
 func keytabContainsPrincipal(kt *keytab.Keytab, realm string, components []string) bool {
@@ -467,18 +452,7 @@ func keytabContainsPrincipal(kt *keytab.Keytab, realm string, components []strin
 }
 
 func matchesPrincipal(entryRealm string, entryComponents []string, realm string, components []string) bool {
-	if !strings.EqualFold(entryRealm, realm) {
-		return false
-	}
-	if len(entryComponents) != len(components) {
-		return false
-	}
-	for idx := range components {
-		if !strings.EqualFold(entryComponents[idx], components[idx]) {
-			return false
-		}
-	}
-	return true
+	return keytabutil.Matches(entryRealm, entryComponents, realm, components)
 }
 
 func parseSPNKeytabPrincipal(spn string, fallbackRealm string) (string, string) {

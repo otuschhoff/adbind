@@ -1,0 +1,662 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	LinuxWinbindProfile = "linux_winbind"
+	WindowsProxyProfile = "windows_proxy"
+)
+
+var ErrRuntimeUnsupported = errors.New("windows_proxy runtime is not implemented")
+
+type RuntimeConfig struct {
+	Profile string `yaml:"profile"`
+}
+
+type ListenersConfig struct {
+	DNS      *ListenerConfig `yaml:"dns"`
+	Kerberos *ListenerConfig `yaml:"kerberos"`
+	LDAP     *ListenerConfig `yaml:"ldap"`
+}
+
+type ListenerConfig struct {
+	Enabled        *bool    `yaml:"enabled"`
+	Address        string   `yaml:"address"`
+	Port           *int     `yaml:"port"`
+	Transports     []string `yaml:"transports"`
+	AllowedClients []string `yaml:"allowed_clients"`
+	TrustedLocal   *bool    `yaml:"trusted_local"`
+	TLSCertificate string   `yaml:"tls_certificate"`
+	TLSPrivateKey  string   `yaml:"tls_private_key"`
+}
+
+type LDAPProxyConfig struct {
+	CacheEnabled      *bool          `yaml:"cache_enabled"`
+	NegativeTTL       *time.Duration `yaml:"negative_ttl"`
+	SearchBases       []string       `yaml:"search_bases"`
+	AllowedAttributes []string       `yaml:"allowed_attributes"`
+	Auth              LDAPAuthConfig `yaml:"auth"`
+}
+
+type LDAPAuthConfig struct {
+	Mode                 string              `yaml:"mode"`
+	Deadline             *time.Duration      `yaml:"deadline"`
+	MaxDCs               *int                `yaml:"max_dcs"`
+	MaxConcurrent        *int                `yaml:"max_concurrent"`
+	CallerRatePerSecond  *int                `yaml:"caller_rate_per_second"`
+	AccountRatePerSecond *int                `yaml:"account_rate_per_second"`
+	PasswordCache        PasswordCacheConfig `yaml:"password_cache"`
+}
+
+type PasswordCacheConfig struct {
+	Enabled     *bool          `yaml:"enabled"`
+	FreshTTL    *time.Duration `yaml:"fresh_ttl"`
+	AbsoluteTTL *time.Duration `yaml:"absolute_ttl"`
+	MaxEntries  *int           `yaml:"max_entries"`
+	MaxBytes    *int64         `yaml:"max_bytes"`
+}
+
+type LoggingConfig struct {
+	EventLog       EventLogConfig `yaml:"eventlog"`
+	Syslog         SyslogConfig   `yaml:"syslog"`
+	File           FileLogConfig  `yaml:"file"`
+	MaxQueueEvents *int           `yaml:"max_queue_events"`
+	MaxQueueBytes  *int64         `yaml:"max_queue_bytes"`
+}
+
+type EventLogConfig struct {
+	Enabled *bool `yaml:"enabled"`
+}
+
+type SyslogConfig struct {
+	Enabled        *bool  `yaml:"enabled"`
+	Transport      string `yaml:"transport"`
+	Address        string `yaml:"address"`
+	TLSCAFile      string `yaml:"tls_ca_file"`
+	TLSCertificate string `yaml:"tls_certificate"`
+	TLSPrivateKey  string `yaml:"tls_private_key"`
+}
+
+type FileLogConfig struct {
+	Enabled          *bool  `yaml:"enabled"`
+	Path             string `yaml:"path"`
+	MaxSizeMiB       *int   `yaml:"max_size_mib"`
+	MaxRetainedFiles *int   `yaml:"max_retained_files"`
+	Compress         *bool  `yaml:"compress"`
+}
+
+type EffectiveListener struct {
+	Enabled        bool     `json:"enabled"`
+	Address        string   `json:"address"`
+	Port           int      `json:"port"`
+	Transports     []string `json:"transports"`
+	AllowedClients []string `json:"allowed_clients"`
+	TrustedLocal   bool     `json:"trusted_local"`
+	TLSCertificate string   `json:"tls_certificate,omitempty"`
+	TLSPrivateKey  string   `json:"tls_private_key,omitempty"`
+}
+
+type EffectivePasswordCache struct {
+	Enabled     bool          `json:"enabled"`
+	FreshTTL    time.Duration `json:"fresh_ttl"`
+	AbsoluteTTL time.Duration `json:"absolute_ttl"`
+	MaxEntries  int           `json:"max_entries"`
+	MaxBytes    int64         `json:"max_bytes"`
+}
+
+type EffectiveAuth struct {
+	Mode                 string                 `json:"mode"`
+	Deadline             time.Duration          `json:"deadline"`
+	MaxDCs               int                    `json:"max_dcs"`
+	MaxConcurrent        int                    `json:"max_concurrent"`
+	CallerRatePerSecond  int                    `json:"caller_rate_per_second"`
+	AccountRatePerSecond int                    `json:"account_rate_per_second"`
+	PasswordCache        EffectivePasswordCache `json:"password_cache"`
+}
+
+type EffectiveLDAPProxy struct {
+	CacheEnabled      bool          `json:"cache_enabled"`
+	NegativeTTL       time.Duration `json:"negative_ttl"`
+	SearchBases       []string      `json:"search_bases"`
+	AllowedAttributes []string      `json:"allowed_attributes"`
+	Auth              EffectiveAuth `json:"auth"`
+	Protection        string        `json:"protection"`
+}
+
+type EffectiveLogging struct {
+	EventLogEnabled  bool   `json:"eventlog_enabled"`
+	SyslogEnabled    bool   `json:"syslog_enabled"`
+	SyslogTransport  string `json:"syslog_transport"`
+	SyslogAddress    string `json:"syslog_address"`
+	SyslogCAFile     string `json:"syslog_ca_file,omitempty"`
+	SyslogCertFile   string `json:"syslog_cert_file,omitempty"`
+	SyslogKeyFile    string `json:"syslog_key_file,omitempty"`
+	FileEnabled      bool   `json:"file_enabled"`
+	FilePath         string `json:"file_path"`
+	MaxSizeMiB       int    `json:"max_size_mib"`
+	MaxRetainedFiles int    `json:"max_retained_files"`
+	Compress         bool   `json:"compress"`
+	MaxQueueEvents   int    `json:"max_queue_events"`
+	MaxQueueBytes    int64  `json:"max_queue_bytes"`
+}
+
+// WindowsSettings contains configuration metadata only, never credential bytes.
+type WindowsSettings struct {
+	Profile    string               `json:"profile"`
+	Domain     string               `json:"domain"`
+	DNS        EffectiveListener    `json:"dns"`
+	Kerberos   EffectiveListener    `json:"kerberos"`
+	LDAP       EffectiveListener    `json:"ldap"`
+	LDAPProxy  EffectiveLDAPProxy   `json:"ldap_proxy"`
+	Logging    EffectiveLogging     `json:"logging"`
+	Identity   keytabutil.Selection `json:"identity"`
+	KeytabPath string               `json:"keytab_path"`
+}
+
+func (c *Config) Profile() string {
+	if c.Runtime.Profile == "" {
+		return LinuxWinbindProfile
+	}
+	return c.Runtime.Profile
+}
+
+func (c *Config) validateProfile() error {
+	if c == nil {
+		return fmt.Errorf("configuration is required")
+	}
+	switch c.Profile() {
+	case LinuxWinbindProfile:
+		if c.Listeners != nil || c.LDAPProxy != nil || c.Logging != nil || c.LDAP.Protection != "" {
+			return fmt.Errorf("listeners, ldap_proxy, logging and ldap.protection require runtime.profile: windows_proxy")
+		}
+	case WindowsProxyProfile:
+	default:
+		return fmt.Errorf("runtime.profile must be linux_winbind or windows_proxy")
+	}
+	return nil
+}
+
+func (c *Config) RequireSupportedRuntime() error {
+	if err := c.validateProfile(); err != nil {
+		return err
+	}
+	if c.Profile() == WindowsProxyProfile {
+		return ErrRuntimeUnsupported
+	}
+	return nil
+}
+
+func valueOr[T any](value *T, fallback T) T {
+	if value != nil {
+		return *value
+	}
+	return fallback
+}
+
+func defaultString(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
+func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
+	if err := c.validateProfile(); err != nil {
+		return WindowsSettings{}, err
+	}
+	if c.Profile() != WindowsProxyProfile {
+		return WindowsSettings{}, fmt.Errorf("Windows settings require runtime.profile: windows_proxy")
+	}
+	domain, err := dnsDomain(c.Domain.DNSDomain)
+	if err != nil {
+		return WindowsSettings{}, err
+	}
+	listeners := ListenersConfig{}
+	if c.Listeners != nil {
+		listeners = *c.Listeners
+	}
+	settings := WindowsSettings{Profile: WindowsProxyProfile, Domain: domain}
+	for _, item := range []struct {
+		name string
+		port int
+		raw  *ListenerConfig
+		out  *EffectiveListener
+	}{{"dns", 53, listeners.DNS, &settings.DNS}, {"kerberos", 88, listeners.Kerberos, &settings.Kerberos}, {"ldap", 389, listeners.LDAP, &settings.LDAP}} {
+		*item.out, err = effectiveListener(item.name, item.port, item.raw)
+		if err != nil {
+			return WindowsSettings{}, err
+		}
+	}
+	if err := listenerConflicts(settings.DNS, settings.Kerberos, settings.LDAP); err != nil {
+		return WindowsSettings{}, err
+	}
+	proxy := LDAPProxyConfig{}
+	if c.LDAPProxy != nil {
+		proxy = *c.LDAPProxy
+	}
+	auth, cache := proxy.Auth, proxy.Auth.PasswordCache
+	settings.LDAPProxy = EffectiveLDAPProxy{
+		CacheEnabled: valueOr(proxy.CacheEnabled, true), NegativeTTL: valueOr(proxy.NegativeTTL, 5*time.Second),
+		SearchBases: slices.Clone(proxy.SearchBases), AllowedAttributes: slices.Clone(proxy.AllowedAttributes),
+		Protection: defaultString(c.LDAP.Protection, "tls"),
+		Auth: EffectiveAuth{
+			Mode: defaultString(auth.Mode, "single_dc"), Deadline: valueOr(auth.Deadline, 10*time.Second),
+			MaxDCs: valueOr(auth.MaxDCs, 3), MaxConcurrent: valueOr(auth.MaxConcurrent, 64),
+			CallerRatePerSecond: valueOr(auth.CallerRatePerSecond, 10), AccountRatePerSecond: valueOr(auth.AccountRatePerSecond, 1),
+			PasswordCache: EffectivePasswordCache{
+				Enabled: valueOr(cache.Enabled, false), FreshTTL: valueOr(cache.FreshTTL, 60*time.Second),
+				AbsoluteTTL: valueOr(cache.AbsoluteTTL, 5*time.Minute), MaxEntries: valueOr(cache.MaxEntries, 1000), MaxBytes: valueOr(cache.MaxBytes, int64(4<<20)),
+			},
+		},
+	}
+	if settings.LDAPProxy.SearchBases == nil {
+		settings.LDAPProxy.SearchBases = []string{defaultString(c.LDAP.BaseDN, domainToBaseDN(domain))}
+	}
+	if settings.LDAPProxy.AllowedAttributes == nil {
+		settings.LDAPProxy.AllowedAttributes = []string{"objectClass", "objectGUID", "objectSid", "distinguishedName", "cn", "name", "sAMAccountName", "userPrincipalName", "member", "memberOf", "primaryGroupID"}
+	}
+	if err := validateLDAPProxy(c, settings.LDAPProxy, domain); err != nil {
+		return WindowsSettings{}, err
+	}
+	settings.Logging, err = effectiveLogging(c.Logging, domain)
+	if err != nil {
+		return WindowsSettings{}, err
+	}
+	if c.SocketPath != "" || c.HostIntegration.Enabled() {
+		return WindowsSettings{}, fmt.Errorf("windows_proxy does not support socket_path or Linux host integration")
+	}
+	if c.Kerberos != nil {
+		if c.Kerberos.Principal != "" {
+			if _, err := keytabutil.ParsePrincipal(c.Kerberos.Principal, strings.ToUpper(domain)); err != nil {
+				return WindowsSettings{}, err
+			}
+		}
+		settings.KeytabPath = c.Kerberos.Keytab
+		settings.Identity = c.principalSelection
+		settings.Identity.Principal = c.Kerberos.Principal
+		if settings.Identity.Source == "" && c.Kerberos.Principal != "" {
+			settings.Identity.Source = "explicit"
+		}
+	}
+	for _, file := range []struct{ name, path string }{
+		{"kerberos.keytab", settings.KeytabPath}, {"ldap.tls_ca_file", c.LDAP.TLSCAFile},
+		{"listeners.ldap.tls_certificate", settings.LDAP.TLSCertificate}, {"listeners.ldap.tls_private_key", settings.LDAP.TLSPrivateKey},
+		{"logging.syslog.tls_ca_file", settings.Logging.SyslogCAFile}, {"logging.syslog.tls_certificate", settings.Logging.SyslogCertFile},
+		{"logging.syslog.tls_private_key", settings.Logging.SyslogKeyFile}, {"logging.file.path", settings.Logging.FilePath},
+	} {
+		if strings.ContainsAny(file.path, "\x00\r\n") || (file.path != "" && strings.TrimSpace(file.path) == "") {
+			return WindowsSettings{}, fmt.Errorf("%s must be a valid file path", file.name)
+		}
+	}
+	return settings, nil
+}
+
+func effectiveListener(name string, port int, raw *ListenerConfig) (EffectiveListener, error) {
+	cfg := ListenerConfig{}
+	if raw != nil {
+		cfg = *raw
+	}
+	transports := slices.Clone(cfg.Transports)
+	if transports == nil {
+		transports = []string{"udp", "tcp"}
+		if name == "ldap" {
+			transports = []string{"tcp"}
+		}
+	}
+	result := EffectiveListener{
+		Enabled: valueOr(cfg.Enabled, true), Address: defaultString(cfg.Address, "127.0.0.1"), Port: valueOr(cfg.Port, port),
+		Transports: transports, AllowedClients: slices.Clone(cfg.AllowedClients),
+		TLSCertificate: cfg.TLSCertificate, TLSPrivateKey: cfg.TLSPrivateKey,
+	}
+	ip, err := netip.ParseAddr(result.Address)
+	if err != nil || ip.Zone() != "" || ip.Is4In6() || ip.IsMulticast() || ip == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+		return result, fmt.Errorf("listeners.%s.address must be an explicit unicast or wildcard IP without a zone", name)
+	}
+	result.Address = ip.String()
+	if result.Port < 1 || result.Port > 65535 || len(transports) == 0 {
+		return result, fmt.Errorf("listeners.%s requires port 1-65535 and at least one transport", name)
+	}
+	seen := make(map[string]bool)
+	for _, transport := range transports {
+		if (transport != "tcp" && transport != "udp") || (name == "ldap" && transport != "tcp") || seen[transport] {
+			return result, fmt.Errorf("listeners.%s has unsupported or duplicate transports", name)
+		}
+		seen[transport] = true
+	}
+	slices.Sort(result.Transports)
+	for index, client := range result.AllowedClients {
+		prefix, err := netip.ParsePrefix(client)
+		if err != nil || prefix.Addr().Is4In6() {
+			return result, fmt.Errorf("listeners.%s.allowed_clients requires CIDR networks", name)
+		}
+		result.AllowedClients[index] = prefix.Masked().String()
+	}
+	slices.Sort(result.AllowedClients)
+	if result.Enabled && !ip.IsLoopback() && len(result.AllowedClients) == 0 {
+		return result, fmt.Errorf("non-loopback listeners.%s requires allowed_clients", name)
+	}
+	if name == "ldap" {
+		result.TrustedLocal = valueOr(cfg.TrustedLocal, ip.IsLoopback())
+		if result.TrustedLocal && !ip.IsLoopback() {
+			return result, fmt.Errorf("listeners.ldap.trusted_local requires a loopback bind address")
+		}
+		if (result.TLSCertificate == "") != (result.TLSPrivateKey == "") {
+			return result, fmt.Errorf("listeners.ldap requires both TLS certificate and private key or neither")
+		}
+	} else if cfg.TrustedLocal != nil || cfg.TLSCertificate != "" || cfg.TLSPrivateKey != "" {
+		return result, fmt.Errorf("listeners.%s does not support LDAP trust/TLS options", name)
+	}
+	return result, nil
+}
+
+func listenerConflicts(listeners ...EffectiveListener) error {
+	for left, a := range listeners {
+		if !a.Enabled {
+			continue
+		}
+		for _, b := range listeners[left+1:] {
+			if !b.Enabled || a.Port != b.Port {
+				continue
+			}
+			ipA, _ := netip.ParseAddr(a.Address)
+			ipB, _ := netip.ParseAddr(b.Address)
+			overlap := ipA == ipB || (ipA.Is4() == ipB.Is4() && (ipA.IsUnspecified() || ipB.IsUnspecified()))
+			if overlap {
+				for _, transport := range a.Transports {
+					if slices.Contains(b.Transports, transport) {
+						return fmt.Errorf("listeners contain conflicting address/port/transport endpoints")
+					}
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func dnsDomain(raw string) (string, error) {
+	domain := strings.ToLower(strings.TrimSuffix(raw, "."))
+	if domain == "" || len(domain) > 253 || net.ParseIP(domain) != nil {
+		return "", fmt.Errorf("domain.dns_domain must be an AD DNS domain")
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return "", fmt.Errorf("domain.dns_domain has an invalid DNS label")
+		}
+		for _, char := range label {
+			if !((char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || char == '-') {
+				return "", fmt.Errorf("domain.dns_domain has an invalid DNS label")
+			}
+		}
+	}
+	return domain, nil
+}
+
+func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
+	if p.Protection != "tls" && p.Protection != "gss_seal" && p.Protection != "tls_gss_seal" {
+		return fmt.Errorf("ldap.protection must be tls, gss_seal or tls_gss_seal")
+	}
+	if c.LDAP.UseTLS != (p.Protection != "gss_seal") {
+		return fmt.Errorf("ldap.use_tls must match ldap.protection; TLS cannot be silently disabled")
+	}
+	if c.LDAP.BindDN != "" || c.LDAP.BindPassword != "" {
+		return fmt.Errorf("windows_proxy machine queries require a keytab, not LDAP bind credentials")
+	}
+	if p.NegativeTTL < 0 || p.NegativeTTL > 5*time.Second || len(p.SearchBases) == 0 || len(p.SearchBases) > 64 || len(p.AllowedAttributes) == 0 || len(p.AllowedAttributes) > 128 {
+		return fmt.Errorf("ldap_proxy requires bounded negative TTL, search bases and allowed attributes")
+	}
+	base, err := ldap.ParseDN(defaultString(c.LDAP.BaseDN, domainToBaseDN(domain)))
+	if err != nil || len(base.RDNs) == 0 {
+		return fmt.Errorf("ldap.base_dn must be a nonempty LDAP DN")
+	}
+	for _, raw := range p.SearchBases {
+		dn, err := ldap.ParseDN(raw)
+		if err != nil || len(dn.RDNs) == 0 || (!dn.EqualFold(base) && !base.AncestorOfFold(dn)) {
+			return fmt.Errorf("ldap_proxy.search_bases must be within ldap.base_dn")
+		}
+	}
+	seen := make(map[string]bool)
+	for _, attribute := range p.AllowedAttributes {
+		name := strings.ToLower(attribute)
+		if !attributeName(name) || sensitiveAttribute(name) || seen[name] {
+			return fmt.Errorf("ldap_proxy.allowed_attributes has an invalid, sensitive or duplicate attribute")
+		}
+		seen[name] = true
+	}
+	a, cache := p.Auth, p.Auth.PasswordCache
+	if a.Mode != "single_dc" && a.Mode != "race" {
+		return fmt.Errorf("ldap_proxy.auth.mode must be single_dc or race")
+	}
+	if a.Deadline < time.Second || a.Deadline > 30*time.Second || a.MaxDCs < 1 || a.MaxDCs > 8 || a.MaxConcurrent < 1 || a.MaxConcurrent > 4096 ||
+		a.CallerRatePerSecond < 1 || a.CallerRatePerSecond > 1000 || a.AccountRatePerSecond < 1 || a.AccountRatePerSecond > 1000 {
+		return fmt.Errorf("ldap_proxy.auth limits exceed supported ranges")
+	}
+	if cache.FreshTTL < 0 || cache.FreshTTL > 300*time.Second || cache.AbsoluteTTL < time.Second || cache.AbsoluteTTL > 900*time.Second || cache.FreshTTL > cache.AbsoluteTTL ||
+		cache.MaxEntries < 1 || cache.MaxEntries > 100000 || cache.MaxBytes < 1024 || cache.MaxBytes > 1<<30 {
+		return fmt.Errorf("ldap_proxy.auth.password_cache limits exceed supported ranges")
+	}
+	return nil
+}
+
+func attributeName(name string) bool {
+	for index, char := range name {
+		if !((char >= 'a' && char <= 'z') || (index > 0 && ((char >= '0' && char <= '9') || char == '-'))) {
+			return false
+		}
+	}
+	return name != ""
+}
+
+func sensitiveAttribute(name string) bool {
+	return slices.Contains([]string{
+		"unicodepwd", "userpassword", "supplementalcredentials", "dbcspwd", "ntpwdhistory", "lmpwdhistory",
+		"ms-mcs-admpwd", "mslaps-password", "mslaps-encryptedpassword", "mslaps-encrypteddsrmpassword",
+		"mslaps-encryptedpasswordhistory", "msds-managedpassword", "msds-managedpasswordid",
+		"msfve-recoverypassword", "msfve-keypackage", "ntsecuritydescriptor", "mspkiaccountcredentials",
+	}, name)
+}
+
+func effectiveLogging(raw *LoggingConfig, domain string) (EffectiveLogging, error) {
+	cfg := LoggingConfig{}
+	if raw != nil {
+		cfg = *raw
+	}
+	syslog, file := cfg.Syslog, cfg.File
+	result := EffectiveLogging{
+		EventLogEnabled: valueOr(cfg.EventLog.Enabled, true), SyslogEnabled: valueOr(syslog.Enabled, false),
+		SyslogTransport: defaultString(syslog.Transport, "tcp"), SyslogAddress: syslog.Address,
+		SyslogCAFile: syslog.TLSCAFile, SyslogCertFile: syslog.TLSCertificate, SyslogKeyFile: syslog.TLSPrivateKey,
+		FileEnabled: valueOr(file.Enabled, false), FilePath: file.Path,
+		MaxSizeMiB: valueOr(file.MaxSizeMiB, 10), MaxRetainedFiles: valueOr(file.MaxRetainedFiles, 7), Compress: valueOr(file.Compress, true),
+		MaxQueueEvents: valueOr(cfg.MaxQueueEvents, 1024), MaxQueueBytes: valueOr(cfg.MaxQueueBytes, int64(4<<20)),
+	}
+	if result.SyslogTransport != "tcp" && result.SyslogTransport != "tls" {
+		return result, fmt.Errorf("logging.syslog.transport must be tcp or tls")
+	}
+	if result.SyslogAddress == "" {
+		port := "514"
+		if result.SyslogTransport == "tls" {
+			port = "6514"
+		}
+		result.SyslogAddress = net.JoinHostPort("syslog."+domain, port)
+	}
+	host, port, err := net.SplitHostPort(result.SyslogAddress)
+	number, portErr := strconv.Atoi(port)
+	if err != nil || portErr != nil || number < 1 || number > 65535 {
+		return result, fmt.Errorf("logging.syslog.address requires a host and port 1-65535")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		if ip.Zone() != "" || ip.IsUnspecified() || ip.IsMulticast() || ip.Unmap() == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {
+			return result, fmt.Errorf("logging.syslog.address requires a unicast destination")
+		}
+	} else if _, err := dnsDomain(host); err != nil {
+		return result, fmt.Errorf("logging.syslog.address has an invalid host")
+	}
+	if (syslog.TLSCertificate == "") != (syslog.TLSPrivateKey == "") {
+		return result, fmt.Errorf("logging.syslog requires both client certificate and private key")
+	}
+	if result.SyslogTransport != "tls" && (syslog.TLSCAFile != "" || syslog.TLSCertificate != "" || syslog.TLSPrivateKey != "") {
+		return result, fmt.Errorf("logging.syslog TLS settings require transport: tls")
+	}
+	if !result.EventLogEnabled && !result.FileEnabled {
+		return result, fmt.Errorf("logging requires a local Event Log or file diagnostic channel")
+	}
+	if result.MaxSizeMiB < 1 || result.MaxSizeMiB > 1024 || result.MaxRetainedFiles < 1 || result.MaxRetainedFiles > 1000 ||
+		result.MaxQueueEvents < 1 || result.MaxQueueEvents > 65536 || result.MaxQueueBytes < 65536 || result.MaxQueueBytes > 64<<20 {
+		return result, fmt.Errorf("logging limits exceed supported ranges")
+	}
+	return result, nil
+}
+
+func validatePlanYAML(body []byte, c *Config) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		return fmt.Errorf("invalid configuration YAML")
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return fmt.Errorf("configuration must be a YAML mapping")
+	}
+	if c.Profile() == WindowsProxyProfile {
+		var rejectAliases func(*yaml.Node) error
+		rejectAliases = func(node *yaml.Node) error {
+			if node.Kind == yaml.AliasNode || node.Tag == "!!merge" {
+				return fmt.Errorf("windows_proxy configuration does not allow YAML aliases or merges")
+			}
+			for _, child := range node.Content {
+				if err := rejectAliases(child); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		if err := rejectAliases(&doc); err != nil {
+			return err
+		}
+	}
+	var visit func(*yaml.Node, string) error
+	visit = func(node *yaml.Node, path string) error {
+		if node.Tag == "!!null" || node.Kind == yaml.AliasNode {
+			return fmt.Errorf("%s does not allow null values or aliases", path)
+		}
+		if node.Kind == yaml.MappingNode {
+			for index := 0; index < len(node.Content); index += 2 {
+				if err := visit(node.Content[index+1], path+"."+node.Content[index].Value); err != nil {
+					return err
+				}
+			}
+		}
+		if node.Kind == yaml.SequenceNode {
+			for _, item := range node.Content {
+				if err := visit(item, path); err != nil {
+					return err
+				}
+			}
+		}
+		if node.Kind == yaml.ScalarNode && (strings.HasSuffix(path, ".enabled") || strings.HasSuffix(path, ".trusted_local") ||
+			strings.HasSuffix(path, ".cache_enabled") || strings.HasSuffix(path, ".compress") || path == "ldap.use_tls") && node.Tag != "!!bool" {
+			return fmt.Errorf("%s must be a YAML boolean", path)
+		}
+		if node.Kind == yaml.ScalarNode && node.Tag == "!!str" && node.Value == "" && !strings.HasSuffix(path, ".path") {
+			return fmt.Errorf("%s cannot be explicitly empty", path)
+		}
+		return nil
+	}
+	useTLSConfigured := false
+	for index := 0; index < len(doc.Content[0].Content); index += 2 {
+		key, value := doc.Content[0].Content[index], doc.Content[0].Content[index+1]
+		if c.Profile() == WindowsProxyProfile || slices.Contains([]string{"runtime", "listeners", "ldap_proxy", "logging"}, key.Value) {
+			if err := visit(value, key.Value); err != nil {
+				return err
+			}
+		}
+		if key.Value == "ldap" && c.Profile() == WindowsProxyProfile {
+			if value.Kind != yaml.MappingNode {
+				return fmt.Errorf("ldap must be a YAML mapping")
+			}
+			for field := 0; field < len(value.Content); field += 2 {
+				name := value.Content[field].Value
+				if name == "use_tls" || name == "protection" {
+					if err := visit(value.Content[field+1], "ldap."+name); err != nil {
+						return err
+					}
+					useTLSConfigured = useTLSConfigured || name == "use_tls"
+				}
+			}
+		}
+	}
+	if c.Profile() == WindowsProxyProfile && !useTLSConfigured {
+		c.LDAP.UseTLS = defaultString(c.LDAP.Protection, "tls") != "gss_seal"
+	}
+	return nil
+}
+
+func cloneValue[T any](value *T) *T {
+	if value == nil {
+		return nil
+	}
+	copy := *value
+	return &copy
+}
+
+func cloneListener(value *ListenerConfig) *ListenerConfig {
+	copy := cloneValue(value)
+	if copy != nil {
+		copy.Enabled, copy.Port, copy.TrustedLocal = cloneValue(value.Enabled), cloneValue(value.Port), cloneValue(value.TrustedLocal)
+		copy.Transports, copy.AllowedClients = slices.Clone(value.Transports), slices.Clone(value.AllowedClients)
+	}
+	return copy
+}
+
+func (c *Config) cloneWindows() {
+	if c.Listeners != nil {
+		c.Listeners = &ListenersConfig{cloneListener(c.Listeners.DNS), cloneListener(c.Listeners.Kerberos), cloneListener(c.Listeners.LDAP)}
+	}
+	if c.LDAPProxy != nil {
+		copy := *c.LDAPProxy
+		copy.CacheEnabled, copy.NegativeTTL = cloneValue(copy.CacheEnabled), cloneValue(copy.NegativeTTL)
+		copy.SearchBases, copy.AllowedAttributes = slices.Clone(copy.SearchBases), slices.Clone(copy.AllowedAttributes)
+		a := &copy.Auth
+		a.Deadline, a.MaxDCs, a.MaxConcurrent = cloneValue(a.Deadline), cloneValue(a.MaxDCs), cloneValue(a.MaxConcurrent)
+		a.CallerRatePerSecond, a.AccountRatePerSecond = cloneValue(a.CallerRatePerSecond), cloneValue(a.AccountRatePerSecond)
+		cache := &a.PasswordCache
+		cache.Enabled, cache.FreshTTL, cache.AbsoluteTTL = cloneValue(cache.Enabled), cloneValue(cache.FreshTTL), cloneValue(cache.AbsoluteTTL)
+		cache.MaxEntries, cache.MaxBytes = cloneValue(cache.MaxEntries), cloneValue(cache.MaxBytes)
+		c.LDAPProxy = &copy
+	}
+	if c.Logging != nil {
+		copy := *c.Logging
+		copy.EventLog.Enabled, copy.Syslog.Enabled, copy.File.Enabled = cloneValue(copy.EventLog.Enabled), cloneValue(copy.Syslog.Enabled), cloneValue(copy.File.Enabled)
+		copy.File.MaxSizeMiB, copy.File.MaxRetainedFiles, copy.File.Compress = cloneValue(copy.File.MaxSizeMiB), cloneValue(copy.File.MaxRetainedFiles), cloneValue(copy.File.Compress)
+		copy.MaxQueueEvents, copy.MaxQueueBytes = cloneValue(copy.MaxQueueEvents), cloneValue(copy.MaxQueueBytes)
+		c.Logging = &copy
+	}
+}
+
+func (c *Config) ResolveWindowsPrincipal(shortName string, entries []keytabutil.EntryMetadata) (*Config, keytabutil.Selection, error) {
+	if _, err := c.EffectiveWindowsSettings(); err != nil {
+		return nil, keytabutil.Selection{}, err
+	}
+	if c.Kerberos == nil {
+		return nil, keytabutil.Selection{}, fmt.Errorf("Windows principal selection requires kerberos configuration")
+	}
+	selection, err := keytabutil.SelectPrincipal(entries, c.Kerberos.Principal, shortName, strings.ToUpper(strings.TrimSuffix(c.Domain.DNSDomain, ".")))
+	if err != nil {
+		return nil, keytabutil.Selection{}, err
+	}
+	resolved := c.Snapshot()
+	resolved.Kerberos.Principal = selection.Principal
+	resolved.principalSelection = selection
+	return resolved, selection, nil
+}

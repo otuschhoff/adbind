@@ -616,13 +616,18 @@ and show the configured collector when local history is unavailable.
 
 ## 8. Proposed configuration contract
 
-The following is a design example, not configuration accepted by today's binary.
-New keys must be documented and strictly validated when implemented; preserve
-existing Linux defaults and existing `cache_limits`, `ldap`, and `kerberos` keys.
+W01 implements the following **planning schema**, not an operational Windows
+daemon. `config.LoadConfigPlan` parses and validates it without starting resources.
+`config.LoadConfig`, domain bootstrap, and generation publication explicitly return
+`ErrRuntimeUnsupported` for `windows_proxy`. Do not use the planning API as a
+runtime-support check. Existing Linux defaults and `cache_limits`, `ldap`, and
+`kerberos` keys remain intact; Windows-only blocks on a Linux profile are errors.
 
 ```yaml
 runtime:
   profile: windows_proxy
+domain:
+  dns_domain: example.com  # Required AD DNS domain; not inferred from host DNS.
 listeners:
   dns:
     enabled: true
@@ -643,10 +648,16 @@ listeners:
     # Certificate/key omitted: generate a secured self-signed StartTLS certificate.
 ldap_proxy:
   cache_enabled: true
+  negative_ttl: 5s
+  # search_bases: ["DC=example,DC=com"]  # Default: ldap.base_dn.
+  # allowed_attributes: [cn, sAMAccountName, member, memberOf]
   auth:
     mode: race
     deadline: 10s
     max_dcs: 3
+    max_concurrent: 64
+    caller_rate_per_second: 10
+    account_rate_per_second: 1
     password_cache:
       enabled: true  # Explicit availability/security tradeoff; default is false.
       fresh_ttl: 60s
@@ -657,9 +668,12 @@ kerberos:
   keytab: 'C:\ProgramData\adbind\secrets\adbind.keytab'
   # principal omitted: prefer <SHORTNAME>$@<REALM>, then unique machine fallback.
 ldap:
+  protection: tls
   use_tls: true
   # Use host/enterprise CA trust; tls_ca_file may supply additional trusted CAs.
 logging:
+  max_queue_events: 1024
+  max_queue_bytes: 4194304
   eventlog:
     enabled: true
   syslog:
@@ -677,6 +691,98 @@ logging:
 For example, changing DNS to 1053, Kerberos to 1088, and LDAP to 1389 changes only
 local listener ports. Installation validation must report the effective ports
 and the need to configure each consuming application.
+
+### W01 schema defaults, validation, and reload contract
+
+Omitting `runtime.profile` preserves `linux_winbind`; `windows_proxy` must be
+explicit. AD DNS domains are validated, lowercased, and stripped of one trailing
+dot before deriving the realm/base DN/syslog host. Windows planning never fills
+Unix socket, `/etc/krb5.keytab`, or `/home` paths and does not pick a principal
+without keytab metadata. W02 owns known-folder/private-state path provisioning.
+Paths are literal (no environment expansion); NUL/newline and whitespace-only
+paths are rejected. Empty optional file-log paths remain unresolved until W02.
+Planning can omit a keytab path; `Config.Validate` and `reconfigure.FileSource`
+require an explicit provisioned path. Existence validation alone does not qualify
+keytab contents or permissions; `FileSource` separately requires a bounded regular
+file and usable identity metadata, and W14 owns Windows ACL/install validation.
+
+| Setting | Effective default | Accepted bounds/options |
+| --- | --- | --- |
+| Listener enabled/address/port | Enabled, `127.0.0.1`, DNS 53 / Kerberos 88 / LDAP 389 | Explicit IP, port 1-65535 |
+| Listener transports | DNS/Kerberos TCP+UDP; LDAP TCP | Nonempty, unique; no CLDAP |
+| LDAP trusted local | True for loopback, false otherwise | Cannot be true on non-loopback |
+| Directory cache / negative TTL | Enabled / 5s | TTL 0-5s; zero disables negative caching |
+| Query search bases | `ldap.base_dn` (derived from AD DNS domain when omitted) | 1-64 nonempty DNs within that base |
+| Allowed attributes | `objectClass`, `objectGUID`, `objectSid`, `distinguishedName`, `cn`, `name`, `sAMAccountName`, `userPrincipalName`, `member`, `memberOf`, `primaryGroupID` | 1-128 unique named descriptors; no wildcards, OIDs, options, or known sensitive attributes |
+| Authentication mode / deadline / DCs | `single_dc` / 10s / 3 | `single_dc` or `race`; 1-30s; 1-8 DCs |
+| Concurrent authentication / caller rate / account rate | 64 / 10 per second / 1 per second | 1-4096 concurrent; rates 1-1000 per second |
+| Password cache enabled / fresh TTL / absolute TTL | False / 60s / 5m | Fresh 0-300s; absolute 1-900s, at least fresh |
+| Password cache entries / bytes | 1000 / 4 MiB | 1-100000 / 1 KiB-1 GiB |
+| Outgoing LDAP protection | `tls`, with `ldap.use_tls: true` | `tls`, `gss_seal`, `tls_gss_seal`; TLS flag must agree |
+| Event Log / syslog / file enabled | True / false / false | At least Event Log or file must be enabled for local diagnostics |
+| Syslog transport / address | `tcp` / `syslog.<ad-dns-domain>:514` | `tcp` or `tls`, explicit `host:port` override; TLS defaults to 6514 |
+| File size / retained files / compression | 10 MiB / 7 / true | 1-1024 MiB / 1-1000 files |
+| Per-sink queue events / bytes | 1024 / 4 MiB | 1-65536 / 64 KiB-64 MiB |
+
+These upper bounds are explicit W01 schema safeguards, not claims that runtime
+admission, caching, queues, or rotation already operate. Pointer-valued fields
+distinguish omission from explicit false/zero; disabled policies still require
+valid settings. New blocks use strict YAML: unknown/duplicate keys, aliases,
+merges, nulls, empty required string values, and non-boolean flag spellings are
+rejected. Windows documents also reject null/alias/merge ambiguity in existing
+identity/security fields. An explicit empty list is not an omitted default.
+
+Listener addresses reject hostnames, zones, IPv4-mapped IPv6, multicast, and
+limited broadcast. Non-loopback enabled listeners require `allowed_clients`
+CIDR networks. Conflicting address/port/transport endpoints, including same-family
+wildcard overlap, are rejected; disabled listeners and disjoint transports/IP
+families do not conflict. W03 owns actual dual-stack socket behavior and
+custom-port bootstrap recursion guards. Only LDAP accepts `trusted_local`,
+`tls_certificate`, and `tls_private_key`; configured certificate/key pairs are
+all-or-neither. Omission reserves generated certificates for W06/W14, not an
+insecure runtime fallback.
+
+Windows machine queries reject LDAP bind credentials and inconsistent/unknown
+protection modes. `gss_seal` selects no TLS for machine queries; actual sealed
+records are W05, and simple password binds still require verified TLS under W09.
+Host/enterprise trust is W04; `ldap.tls_ca_file` is the configured additional
+bundle. Attribute validation denies known password, LAPS/gMSA/recovery secrets
+and security descriptors. This schema check does not replace W06/W08 runtime
+filter, authorization, sensitive-data, or cache-eligibility checks.
+
+Syslog overrides are destinations, not URLs or UDP endpoints; unspecified,
+multicast, limited-broadcast, or scoped IP destinations are rejected. TLS client
+certificates require their key; TLS files under `tcp` are errors rather than
+silently ignored settings. No sinks are implemented by W01.
+
+`EffectiveWindowsSettings` returns fresh, non-secret metadata: effective Windows
+policies, paths, and selected identity/source/mismatch status, never key bytes,
+passwords, tickets, or private-key contents. JSON durations are nanoseconds.
+An omitted planning identity is empty; an explicit configured identity can be
+shown before keytab resolution, but its presence/key usability is not yet
+established. Explicit principals must be fully
+qualified in the configured AD realm, without escapes, whitespace, NUL, or
+empty components. `ResolveWindowsPrincipal` returns a copied snapshot and selects:
+explicit existing identity; otherwise `<SHORTNAME>$@<REALM>`; otherwise a unique
+same-realm single-component machine account ending `$`. Implicit SPNs/users are
+excluded. Alternate identities are case-insensitively deduplicated, not chosen by
+file order. Ambiguity (even an alternate with unusable keys), absent explicit
+identity, or selected identity without correctly sized AES 17-20 keys is an error.
+An existing but unusable expected identity never falls back. Explicit SPNs remain
+possible only when deliberately configured and present with usable keys.
+
+`Config.ValidateReload` classifies LDAP proxy policy, outgoing LDAP security, and
+Kerberos identity/credential settings as generation-reloadable. Runtime, listeners,
+logging, domain/discovery, LDAP base DN, DNS/cache/service limits, protocol/socket,
+and host integration remain restart-only. Static comparison is conservative:
+rewriting omitted settings as explicit equivalent defaults can require restart.
+Snapshots deep-copy nested policy pointers/slices. `FileSource` fingerprints
+semantic configuration, keytab content and freshly selected identity, configured
+LDAP trust/certificate/key content, enabled TLS syslog security files, and topology.
+Disabled LDAP listener/syslog TLS resources are not read. File content changes
+invalidate a generation even when the path is unchanged; YAML formatting does
+not. Raw credential buffers are best-effort wiped; this is not a guarantee of
+secure zeroization of all Go/library copies. Publication remains runtime-gated.
 
 ## 9. Acceptance criteria and release gates
 
@@ -817,7 +923,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | Phase | Deliverable | Requires | Section 9 gates covered | Status |
 | --- | --- | --- | --- | --- |
 | W00 | Baseline and requirement/test inventory | None | Baseline for all | done |
-| W01 | Configuration and principal selection | W00 | 15, configuration portions of 3/6/14 | pending |
+| W01 | Configuration and principal selection | W00 | 15, configuration portions of 3/6/14 | done |
 | W02 | Platform separation and foreground runtime | W00 | 1, 11 | pending |
 | W03 | Independent listener supervisor | W01, W02 | 2, 3 | pending |
 | W04 | Protected upstream LDAP and host CA trust | W01, W02 | 6, 13 | pending |
@@ -1099,6 +1205,67 @@ New keys must not silently activate unfinished capabilities.
 endpoints, disabled policies, TCP/514 discovery defaults, principal ambiguity and
 SPN exclusion. Existing Linux configuration tests pass unchanged in intent.
 **Non-goals:** service installation, port binding, AD account modification.
+
+#### W01 completion record - 2026-10-07
+
+**Status: done.** Prerequisite W00 revision:
+`8f53acbcc96afd73e25fc3331062951358f3db9d`. All three checkpoints and the offline
+exit gate pass; section 9's native/runtime criteria remain with their phase owners.
+Section 8 is now the implemented planning schema and records exact defaults,
+ranges, intentional conservative reload behavior, and deferred platform policies.
+
+Implemented surfaces:
+
+- [Configuration](pkg/config/): profile opt-in, effective defaults and strict
+  validation; deep snapshots; restart-only/reloadable classification; safe
+  effective metadata; production loader explicitly gates the unfinished profile.
+- [Keytab metadata/selection](pkg/keytabutil/): pure AES-capable machine identity
+  selection and syntax validation. Existing [join/SPN](pkg/join/spn.go) matching
+  prior art is reused without changing Linux join behavior.
+- [Generation inputs](pkg/reconfigure/source.go): bounded file hashing,
+  re-selection after keytab replacement, additional TLS inputs, topology, and
+  no Linux trust/path fallback for Windows. Missing/corrupt/unusable inputs fail.
+- [Reconciler](pkg/reconfigure/reconciler.go) and
+  [bootstrap](pkg/domain/bootstrap.go): reject Windows plans before preparation,
+  publication, cache/resolver initialization, or legacy listener startup.
+
+Validation on Linux with the pinned Go 1.26.8 toolchain:
+
+| Evidence | Result |
+| --- | --- |
+| `env -u GOROOT GOTOOLCHAIN=go1.26.8 go test -short -count=1 -timeout=120s ./pkg/config ./pkg/keytabutil ./pkg/join ./pkg/domain ./pkg/reconfigure` | Pass |
+| `make check` command build, all `./pkg/... ./cmd/...` short tests, and vet | Pass |
+| `make check` race/shuffle seeds `1789043125467111301` and `1789043125432650147`, count 2 each | Pass |
+| `make check` randomized race/shuffle, count 3 | Pass |
+| Final targeted `go test -race -short -shuffle=on -count=3 -timeout=120s ./pkg/config ./pkg/keytabutil ./pkg/reconfigure ./pkg/domain ./pkg/join` with the pinned toolchain | Pass, including the last dependent-default regression |
+| `env -u GOROOT GOTOOLCHAIN=go1.26.8 GOOS=windows GOARCH=amd64 go build ./pkg/keytabutil` | Pass; portable helper compilation only |
+| `git diff --check` | Pass |
+
+Tests cover omitted/explicit/disabled policies, exact defaults including TCP/514,
+lower/upper/out-of-range bounds, conflicting and disjoint endpoints, TLS-policy
+consistency, strict YAML, sensitive projections, and snapshot isolation. Synthetic
+keytabs cover expected/alternate/explicit principals, SPN/user/foreign-realm
+exclusion, unusable keys, ambiguity, duplicates, and order independence.
+Source tests exercise key material/identity replacement, every configured TLS
+input (including a shared CA path), policy/topology changes, formatting stability,
+disabled/missing resources, corrupt keytabs, cancellation, and immutable prior
+snapshots. Runtime tests prove rejected initial/reload attempts never invoke
+preparation or replace an active Linux generation, and all three bootstrap
+entry points reject the unfinished profile.
+
+Re-evaluation fixed strict boolean traversal, explicit principal syntax and
+Unicode whitespace handling, duplicate input reads, malformed path and broadcast
+handling, identity-field null ambiguity, and trailing-dot domain consistency in
+programmatic defaults. Subsequent targeted/full checks passed. **No unresolved W01
+finding remains.** No dependencies, services, host configuration, AD accounts,
+firewall/trust settings, or real credentials were changed.
+
+**Handoff:** W02 is the next serial phase. Whole-command Windows build blockers,
+native foreground/SCM tests, actual upstream TLS/GSS sealing, LDAP proxy/cache/race
+behavior, log sinks, provisioning/ACLs, and Windows/AD qualification remain W02-W17.
+W00's unavailable native/AD environments remain unchanged; they do not block
+W01's pure configuration/metadata gate. Do not remove production runtime gates
+merely because planning validation succeeds.
 
 ### W02 - Separate platform code and run in the foreground
 
