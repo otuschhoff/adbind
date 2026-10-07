@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"gopkg.in/yaml.v3"
 )
@@ -461,21 +462,11 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 }
 
 func attributeName(name string) bool {
-	for index, char := range name {
-		if !((char >= 'a' && char <= 'z') || (index > 0 && ((char >= '0' && char <= '9') || char == '-'))) {
-			return false
-		}
-	}
-	return name != ""
+	return ldappolicy.AttributeName(name)
 }
 
 func sensitiveAttribute(name string) bool {
-	return slices.Contains([]string{
-		"unicodepwd", "userpassword", "supplementalcredentials", "dbcspwd", "ntpwdhistory", "lmpwdhistory",
-		"ms-mcs-admpwd", "mslaps-password", "mslaps-encryptedpassword", "mslaps-encrypteddsrmpassword",
-		"mslaps-encryptedpasswordhistory", "msds-managedpassword", "msds-managedpasswordid",
-		"msfve-recoverypassword", "msfve-keypackage", "ntsecuritydescriptor", "mspkiaccountcredentials",
-	}, name)
+	return ldappolicy.SensitiveAttribute(name)
 }
 
 func effectiveLogging(raw *LoggingConfig, domain string) (EffectiveLogging, error) {

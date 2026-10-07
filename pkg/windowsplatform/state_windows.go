@@ -77,6 +77,10 @@ func privateDirectory(path string) (windows.Handle, error) {
 }
 
 func validatePrivateHandle(handle windows.Handle, sid string, directory bool) error {
+	return validatePrivateHandleAccess(handle, sid, directory, false)
+}
+
+func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, allowReadOnly bool) error {
 	var info windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
 		return err
@@ -113,8 +117,8 @@ func validatePrivateHandle(handle windows.Handle, sid string, directory bool) er
 		if err := windows.GetAce(acl, index, &ace); err != nil {
 			return err
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Mask != fileAllAccess {
-			return errors.New("private state permits only explicit full-control grants to trusted identities")
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return errors.New("private state permits only explicit allow grants to trusted identities")
 		}
 		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
 			return errors.New("private state cannot use inherit-only access grants")
@@ -123,6 +127,10 @@ func validatePrivateHandle(handle windows.Handle, sid string, directory bool) er
 		identity := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
 		if !identity.IsValid() || !trusted(identity.String()) {
 			return errors.New("private state DACL grants access to an untrusted identity")
+		}
+		readOnly := allowReadOnly && !directory && identity.String() == sid && (ace.Mask == windows.FILE_GENERIC_READ || ace.Mask == windows.GENERIC_READ)
+		if ace.Mask != fileAllAccess && !readOnly {
+			return errors.New("private state permits only full control, or explicit read-only private-input access")
 		}
 		if directory && ace.Header.AceFlags&(windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE) != windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE {
 			return errors.New("private state permissions must inherit to files and directories")
