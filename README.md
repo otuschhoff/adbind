@@ -4,7 +4,7 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W06 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, and the inbound LDAP protocol/local-policy boundary are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W07 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, and bounded LDAP search forwarding/read racing are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
 
 ### Inbound LDAP boundary (W06 library API)
 
@@ -20,13 +20,14 @@ use `trusted_local` access, which is shared-host trust, not caller authenticatio
 other local users/processes may connect. Wildcard bindings are never trusted-local.
 Plain loopback LDAP needs no TLS or Bind. Other bindings require TLS and explicit
 client CIDRs, but have no anonymous machine-query access. RootDSE exposes local
-LDAPv3/StartTLS/naming-context metadata only. Ordinary Search returns LDAP
-`unavailable` (W07); password Bind returns `unavailable` (W09). No AD backend,
-password cache or fake authentication is enabled. Failed Bind cancels old work
+LDAPv3/StartTLS/naming-context metadata only. Without an explicit W07 backend,
+ordinary Search returns LDAP `unavailable`; password Bind remains `unavailable`
+(W09). No password cache or fake authentication is enabled. Failed Bind cancels old work
 and removes local authorization; Unbind/Abandon and StartTLS barriers are enforced.
-Writes, SASL, all controls (including paging), alias dereferencing and extensible
-filters are explicitly unsupported. Do not interpret listener readiness as working
-AD forwarding/authentication.
+Writes, SASL, alias dereferencing and extensible filters are explicitly unsupported.
+Controls require the W07 backend and are restricted to RFC 2696 paging; rootDSE
+does not support paging. Do not interpret listener readiness as working AD
+forwarding/authentication without an explicitly supplied backend.
 
 Queries are constrained to configured DN subtrees and explicit identity/membership
 attributes, including filter predicates. Empty/`*` selections narrow to that list;
@@ -36,8 +37,55 @@ depth 16 and 256 nodes; connections allow at most 16 outstanding searches.
 Search defaults are 1,000 entries/5 seconds, with ceilings of 5,000/30 seconds
 and the service request deadline also enforced. Existing connection/worker/byte
 admission applies: each accepted connection and asynchronous search reserves
-2,113,536 bytes and one worker credit, so default 64 MiB memory admission can
+2,113,536 bytes and one worker credit for the boundary-only API, so default 64 MiB memory admission can
 limit concurrency before the 128-connection ceiling.
+
+### Bounded LDAP read forwarding (W07 library API)
+
+Create a protected machine `domain.Domain` with the Go-library option
+`domain.Config.LDAPProxyReads: true`, then supply it through
+`Forwarders.LDAPDomain`. Alternatively use `ldapproxy.NewBackend` and
+`ldapproxy.PrepareWithBackend`. This opt-in creates per-connection bounded
+upstream readers; an ordinary legacy domain/client cannot be borrowed as a
+proxy session. It is not a YAML switch or Windows runtime bootstrap.
+
+Trusted-local reads lease existing authenticated machine DC sessions in shared
+discovery/health order. One preferred search starts immediately; at most one
+additional DC starts after 100 ms, or sooner on retryable failure. Each attempt
+has a two-second budget within the request deadline. The first **complete**
+success, including empty, wins; losing/partial/error entries are never emitted.
+`DisableLDAPReadHedge` suppresses the timer, not retryable failure failover.
+Losers are canceled and joined before release. Raw searches bypass projection
+expansion and persistent caches; query caching is W08.
+
+RFC 2696 cookies are replaced with connection-local, query-bound, single-use
+random tokens. Continuations/size-zero abandonment stay on the owning DC and
+authenticated connection generation, never re-race or fall back. Pins expire
+after two minutes (or earlier on connection close, Bind or StartTLS), with at
+most 16 per connection and total requested size enforced across pages. Pins
+retain cursor/query state only, not completed entries. Plain requested AD
+ranged attributes are completed on the same DC before selection; explicit
+range requests remain explicit slices. Gaps, referrals, unsupported controls,
+out-of-scope DNs or unrequested/duplicate attributes fail closed.
+
+Decrypted upstream frames and complete emitted results cap at 1 MiB; upstream
+BER body depth/node caps are 8/8,192. Result values cap at 8,192, with at most 32
+range continuation reads. Each wired search reserves 16,842,752 bytes and one
+worker; each pin reserves 131,072 bytes and one worker. Thus the default 64 MiB
+LDAP admission pool permits at most three simultaneous wired searches, often
+fewer depending on connection/pin reservations. These are admission credits,
+not a claim that total process RSS equals the configured budget.
+
+`Backend.Snapshot` reports reads, attempts, second-attempt races/failovers,
+hedge-ineligible reads and failures, without request/password payloads.
+Identity-bound user tests use only already authenticated matching user sessions;
+they never borrow machine privileges or open extra password binds. Production
+user Bind remains W09. Known discarded server paging cursors receive bounded
+200-ms size-zero cleanup; cancellation before receiving a cookie cannot clean
+unknown server state, which remains subject to server expiry. The LDAP fork's
+concrete-type `TLSConnectionState` getter is unavailable behind the bounded
+proxy reader; verified TLS/GSS protection is enforced by construction, not
+inferred from that getter. Legacy unwrapped transports retain it.
 
 Generated identity is a persistent, self-signed P-256/SHA-256 serverAuth certificate
 valid for 90 days, with localhost, validated local hostname and loopback SANs.

@@ -88,6 +88,7 @@ type ADClient struct {
 	debugGSSAPI               bool
 	debugGSSAPISPNCandidates  bool
 	debugLDAP                 bool
+	proxySearch               bool
 
 	// Query executor for search operations
 	queryExecutor *ldapquery.QueryExecutor
@@ -129,6 +130,7 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
+	ProxySearch   bool
 	Dialer        ContextDialer
 	Server        string
 	BindDN        string
@@ -273,7 +275,11 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	if sealed {
 		conn, raw, err = dialSealedAD(ctx, server, trust, config, serverHost, wrap)
 	} else {
-		conn, raw, err = ldaptransport.Dial(ctx, server, trust, config.Dialer, wrap)
+		dial := ldaptransport.Dial
+		if config.ProxySearch {
+			dial = ldaptransport.DialProxy
+		}
+		conn, raw, err = dial(ctx, server, trust, config.Dialer, wrap)
 	}
 	if !sealed {
 		stats.ObserveDCTCPHandshake(serverHost, "ldap_dial", time.Since(tcpStart), err)
@@ -354,6 +360,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		debugGSSAPI:               config.DebugGSSAPI,
 		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
 		debugLDAP:                 config.DebugLDAP,
+		proxySearch:               config.ProxySearch && !config.AllowAnonymousRootBind,
 		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, serverHost, config.DebugLDAP), config.BaseDN, int(pageSize), config.HomeDirBasePath),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN, config.HomeDirBasePath),

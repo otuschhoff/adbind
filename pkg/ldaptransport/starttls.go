@@ -34,32 +34,41 @@ func negotiateStartTLS(conn net.Conn) error {
 }
 
 func readLDAPFrame(reader io.Reader, limit int) ([]byte, error) {
-	header := make([]byte, 2, 6)
-	if _, err := io.ReadFull(reader, header); err != nil {
+	frame, header, err := readLDAPEnvelope(reader, limit)
+	if err != nil {
 		return nil, err
 	}
+	return frame[header:], nil
+}
+
+func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
+	header := make([]byte, 2, 6)
+	if _, err := io.ReadFull(reader, header); err != nil {
+		return nil, 0, err
+	}
 	if header[0] != 0x30 {
-		return nil, errors.New("response is not an LDAPMessage")
+		return nil, 0, errors.New("response is not an LDAPMessage")
 	}
 	if header[1]&0x80 != 0 {
 		width := int(header[1] & 0x7f)
 		if width == 0 || width > 4 {
-			return nil, errors.New("response has an invalid bounded BER length")
+			return nil, 0, errors.New("response has an invalid bounded BER length")
 		}
 		header = append(header, make([]byte, width)...)
 		if _, err := io.ReadFull(reader, header[2:]); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
 	length, _, err := elementLength(header)
 	if err != nil || length > limit-len(header) {
-		return nil, errors.New("response exceeds the bounded BER frame limit")
+		return nil, 0, errors.New("response exceeds the bounded BER frame limit")
 	}
-	body := make([]byte, length)
-	if _, err := io.ReadFull(reader, body); err != nil {
-		return nil, err
+	frame := make([]byte, len(header)+length)
+	copy(frame, header)
+	if _, err := io.ReadFull(reader, frame[len(header):]); err != nil {
+		return nil, 0, err
 	}
-	return body, nil
+	return frame, len(header), nil
 }
 
 func elementLength(body []byte) (length, header int, err error) {

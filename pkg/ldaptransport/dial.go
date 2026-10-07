@@ -44,6 +44,7 @@ type SealedBind struct {
 	Client SealingClient
 	SPN    string
 	TLS    bool
+	Proxy  bool
 }
 
 // DialSealed completes mutual authentication and confidentiality negotiation
@@ -63,6 +64,14 @@ func DialSealed(ctx context.Context, server string, trust *tls.Config, dialer Di
 }
 
 func dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind) (*ldap.Conn, net.Conn, error) {
+	return dialProxy(ctx, server, trust, dialer, wrap, bind, bind != nil && bind.Proxy)
+}
+
+func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
+	return dialProxy(ctx, server, trust, dialer, wrap, nil, true)
+}
+
+func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy bool) (*ldap.Conn, net.Conn, error) {
 	transferred := false
 	if bind != nil {
 		defer func() {
@@ -159,6 +168,9 @@ func dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, 
 			return fail(protectionFailure(endpoint.Hostname(), err))
 		}
 		bounded, owned = sealed, sealed
+	}
+	if proxy {
+		bounded = ProxyFrames(bounded)
 	}
 	conn := ldap.NewConn(bounded, useTLS)
 	conn.Start()

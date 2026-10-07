@@ -33,12 +33,17 @@ type Server struct {
 	limits     netutil.Limits
 	expires    time.Time
 	warnOnce   sync.Once
+	backend    *Backend
 	// W06 has no directory backend. A private hook exercises asynchronous
 	// cancellation/state invariants without advertising live forwarding.
 	search func(context.Context, Query) error
 }
 
 func Prepare(listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits) (*Server, error) {
+	return PrepareWithBackend(listener, policy, directory, limits, nil)
+}
+
+func PrepareWithBackend(listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits, backend *Backend) (*Server, error) {
 	address, err := netip.ParseAddr(listener.Address)
 	if err != nil || len(listener.Transports) != 1 || listener.Transports[0] != "tcp" || listener.TrustedLocal && !address.IsLoopback() {
 		return nil, errors.New("LDAP requires a TCP listener and exclusively loopback trusted-local policy")
@@ -46,7 +51,7 @@ func Prepare(listener config.EffectiveListener, policy config.EffectiveLDAPProxy
 	if len(policy.SearchBases) == 0 || len(policy.SearchBases) > 64 || len(policy.AllowedAttributes) == 0 || len(policy.AllowedAttributes) > 128 {
 		return nil, errors.New("LDAP requires bounded search bases and attributes")
 	}
-	s := &Server{bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults()}
+	s := &Server{bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults(), backend: backend}
 	for _, value := range policy.SearchBases {
 		dn, err := ldap.ParseDN(value)
 		if err != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
@@ -96,12 +101,26 @@ type connection struct {
 	mu        sync.Mutex
 	writeMu   sync.Mutex
 	ops       map[int32]*operation
+	pages     map[[32]byte]*pagePin
+	user      *authorization
 }
 
 func (s *Server) serve(raw net.Conn, work *netutil.Work) {
-	c := &connection{server: s, raw: raw, conn: raw, work: work, local: trustedLocal(s.bound, raw.RemoteAddr(), true), ops: make(map[int32]*operation)}
+	s.serveAuthorized(raw, work, nil)
+}
+
+func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authorization) {
+	c := &connection{server: s, raw: raw, conn: raw, work: work, local: trustedLocal(s.bound, raw.RemoteAddr(), true),
+		ops: make(map[int32]*operation), pages: make(map[[32]byte]*pagePin), user: user}
 	c.trusted = c.local && s.trusted
-	defer c.cancelOperations()
+	defer func() {
+		c.cancelOperations()
+		if c.user != nil {
+			for _, session := range c.user.sessions {
+				session.Close()
+			}
+		}
+	}()
 	if !work.Acquire(bufferCredit) {
 		logging.Debugf("[LDAP-SVC] connection buffer admission rejected")
 		return
@@ -165,10 +184,31 @@ func (c *connection) writeLocked(packet []byte) bool {
 
 func (c *connection) cancelOperations() {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	for id, op := range c.ops {
 		op.cancel()
 		delete(c.ops, id)
+	}
+	var pages []*pagePin
+	for token, pin := range c.pages {
+		pin.timer.Stop()
+		pages = append(pages, pin)
+		delete(c.pages, token)
+	}
+	c.mu.Unlock()
+	for _, pin := range pages {
+		c.work.Release(pageCredit)
+		pin.result.close()
+	}
+}
+
+func (c *connection) clearAuthorization() {
+	c.cancelOperations()
+	c.trusted = false
+	if c.user != nil {
+		for _, session := range c.user.sessions {
+			session.Close()
+		}
+		c.user = nil
 	}
 }
 
@@ -194,8 +234,7 @@ func (c *connection) dispatch(req request) bool {
 	switch req.op.tag {
 	case 0x60:
 		responseTag = 0x61
-		c.cancelOperations()
-		c.trusted = false
+		c.clearAuthorization()
 	case 0x63:
 		responseTag = 0x65
 	case 0x77:
@@ -206,7 +245,7 @@ func (c *connection) dispatch(req request) bool {
 		c.write(result(0, 0x78, 2, "unsupported LDAP operation", disconnectOID))
 		return false
 	}
-	if req.controls {
+	if req.controls && (req.op.tag != 0x63 || c.server.backend == nil) {
 		return c.write(result(req.id, responseTag, 12, "LDAP controls are not implemented", ""))
 	}
 	if req.op.tag == 0x77 {
@@ -270,7 +309,7 @@ func (c *connection) extended(req request) bool {
 	if c.secure || busy {
 		return c.write(result(req.id, 0x78, 1, "StartTLS requires plaintext and no outstanding operations", ""))
 	}
-	c.trusted = false
+	c.clearAuthorization()
 	if !c.write(result(req.id, 0x78, 0, "", StartTLSOID)) {
 		return false
 	}
@@ -294,32 +333,85 @@ func (c *connection) searchRequest(req request) bool {
 		code, diagnostic := errorResult(err)
 		return c.write(result(req.id, 0x65, code, diagnostic, ""))
 	}
+	if req.controls {
+		q.Page, err = pageControl(req.controlData)
+		if err != nil {
+			code, diagnostic := errorResult(err)
+			return c.write(result(req.id, 0x65, code, diagnostic, ""))
+		}
+	}
 	if q.BaseDN == "" && q.Scope == 0 {
+		if q.Page != nil {
+			return c.write(result(req.id, 0x65, 12, "rootDSE does not support paging", ""))
+		}
 		return c.rootDSE(req.id, q)
 	}
-	if !c.trusted {
+	if !c.trusted && c.user == nil {
 		return c.write(result(req.id, 0x65, 50, "no authorized directory-query context", ""))
 	}
 	if err := c.server.restrict(&q); err != nil {
 		code, diagnostic := errorResult(err)
 		return c.write(result(req.id, 0x65, code, diagnostic, ""))
 	}
+	pin, err := c.takePage(&q)
+	if err != nil {
+		code, diagnostic := proxyError(err)
+		return c.write(result(req.id, 0x65, code, diagnostic, ""))
+	}
+	credit := int64(bufferCredit)
+	if c.server.backend != nil {
+		credit = searchCredit
+	}
 	c.mu.Lock()
 	busy := len(c.ops) >= 16
 	c.mu.Unlock()
-	if busy || !c.work.Acquire(bufferCredit) {
+	if busy || !c.work.Acquire(credit) {
+		if pin != nil {
+			pin.result.close()
+		}
 		return c.write(result(req.id, 0x65, 51, "LDAP request admission limit exceeded", ""))
 	}
 	timeout := min(c.work.Limits.RequestTimeout, time.Duration(q.Time)*time.Second)
 	ctx, cancel := context.WithTimeout(c.work.Context, timeout)
 	op := &operation{cancel: cancel}
+	user := c.user
 	c.mu.Lock()
 	c.ops[req.id] = op
 	c.mu.Unlock()
 	go func() {
-		defer c.work.Release(bufferCredit)
+		defer c.work.Release(credit)
 		defer cancel()
 		code, diagnostic := uint16(52), "directory search forwarding is not implemented (W07)"
+		var read *readResult
+		total := 0
+		if pin != nil {
+			total = pin.total
+		}
+		if c.server.backend != nil {
+			var owner *readLease
+			if pin != nil {
+				owner = pin.result.lease
+			}
+			var err error
+			read, err = c.server.backend.read(ctx, q, user, owner)
+			code, diagnostic = 0, ""
+			if err != nil {
+				code, diagnostic = proxyError(err)
+			} else {
+				total += len(read.result.Entries)
+				if total > int(q.Size) {
+					code, diagnostic = 4, "paged result exceeds total requested size limit"
+				}
+			}
+		}
+		retained := false
+		defer func() {
+			if read != nil && !retained {
+				read.close()
+			} else if read == nil && pin != nil {
+				pin.result.close()
+			}
+		}()
 		if c.server.search != nil {
 			err := c.server.search(ctx, q)
 			code, diagnostic = 0, ""
@@ -338,7 +430,31 @@ func (c *connection) searchRequest(req request) bool {
 		if ctx.Err() != nil {
 			code, diagnostic = 3, "directory request deadline exceeded"
 		}
-		c.writeLocked(result(req.id, 0x65, code, diagnostic, ""))
+		if code != 0 || read == nil {
+			c.writeLocked(result(req.id, 0x65, code, diagnostic, ""))
+			return
+		}
+		cookie, err := c.pinPageLocked(q, read, total)
+		if err != nil {
+			code, diagnostic := proxyError(err)
+			c.writeLocked(result(req.id, 0x65, code, diagnostic, ""))
+			return
+		}
+		packet, err := searchResult(req.id, read.result, cookie)
+		if err != nil {
+			if len(cookie) != 0 {
+				var token [32]byte
+				copy(token[:], cookie)
+				c.pages[token].timer.Stop()
+				delete(c.pages, token)
+				c.work.Release(pageCredit)
+			}
+			code, diagnostic := proxyError(err)
+			c.writeLocked(result(req.id, 0x65, code, diagnostic, ""))
+			return
+		}
+		retained = len(cookie) != 0
+		c.writeLocked(packet)
 	}()
 	return true
 }
@@ -349,6 +465,9 @@ func (c *connection) rootDSE(id int32, q Query) bool {
 		return c.write(result(id, 0x65, 53, "rootDSE supports the objectClass presence filter only", ""))
 	}
 	attrs := map[string][]string{"objectclass": {"top"}, "supportedldapversion": {"3"}}
+	if c.server.backend != nil {
+		attrs["supportedcontrol"] = []string{ldap.ControlTypePaging}
+	}
 	for _, base := range c.server.bases {
 		attrs["namingcontexts"] = append(attrs["namingcontexts"], base.String())
 	}
@@ -357,7 +476,7 @@ func (c *connection) rootDSE(id int32, q Query) bool {
 	}
 	names := q.Attributes
 	if len(names) == 0 || slices.Contains(names, "*") || slices.Contains(names, "+") {
-		names = []string{"objectClass", "supportedLDAPVersion", "supportedExtension", "namingContexts"}
+		names = []string{"objectClass", "supportedLDAPVersion", "supportedExtension", "supportedControl", "namingContexts"}
 	}
 	op := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "SearchResultEntry")
 	op.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "objectName"))

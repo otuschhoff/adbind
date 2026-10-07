@@ -30,6 +30,10 @@ func prepare(t *testing.T, address string, trusted bool) *Server {
 }
 
 func fixture(t *testing.T, server *Server) string {
+	return fixtureAuthorized(t, server, nil)
+}
+
+func fixtureAuthorized(t *testing.T, server *Server, user *authorization) string {
 	t.Helper()
 	network := "tcp4"
 	if server.bound.Is6() {
@@ -52,7 +56,7 @@ func fixture(t *testing.T, server *Server) string {
 				conn.Close()
 				continue
 			}
-			go func() { defer work.Remove(conn); server.serve(conn, work) }()
+			go func() { defer work.Remove(conn); server.serveAuthorized(conn, work, user) }()
 		}
 	}()
 	t.Cleanup(func() {
