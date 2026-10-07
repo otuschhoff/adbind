@@ -778,6 +778,21 @@ func (s *Server) handleConnection(conn net.Conn) {
 			}
 		}
 
+		_, extraOffset, native := protocol.NativeRequestLayout(length)
+		if native {
+			extraLen := binary.LittleEndian.Uint32(requestData[extraOffset : extraOffset+4])
+			if extraLen > protocol.WINBINDD_MAX_EXTRA_DATA-length {
+				return
+			}
+			if extraLen > 0 {
+				extra := make([]byte, extraLen)
+				if _, err := io.ReadFull(reader, extra); err != nil {
+					return
+				}
+				requestData = append(requestData, extra...)
+			}
+		}
+
 		// Parse request
 		req, err := protocol.ParseRequest(requestData)
 		if err != nil {

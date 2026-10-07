@@ -1,9 +1,7 @@
 package ldap
 
 import (
-	"fmt"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"net"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -107,61 +105,6 @@ func (c *client) UIDToSID(uid uint32) (string, error) {
 
 func (c *client) GIDToSID(gid uint32) (string, error) {
 	return c.sidResolver.GIDToSID(gid)
-}
-
-// ForestQuerier interface methods (stubs for now)
-func (c *client) GetForestName() (string, error) {
-	return "", fmt.Errorf("GetForestName not yet implemented")
-}
-
-func (c *client) GetDomainGUID(dnsDomain string) (string, error) {
-	return "", fmt.Errorf("GetDomainGUID not yet implemented")
-}
-
-func (c *client) GetDomainSID() (string, error) {
-	return "", fmt.Errorf("GetDomainSID not yet implemented")
-}
-
-func (c *client) GetNetbiosName() (string, error) {
-	return "", fmt.Errorf("GetNetbiosName not yet implemented")
-}
-
-func (c *client) ListTrustedDomains() ([]TrustedDomainInfo, error) {
-	return nil, fmt.Errorf("ListTrustedDomains not yet implemented")
-}
-
-func (c *client) GetTrustedDomainGUID(dnsDomain string) (string, error) {
-	return "", fmt.Errorf("GetTrustedDomainGUID not yet implemented")
-}
-
-func (c *client) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
-	return nil, fmt.Errorf("GetTrustedDomainSites not yet implemented")
-}
-
-// SiteQuerier interface methods (stubs for now)
-func (c *client) ListSites() ([]string, error) {
-	return nil, fmt.Errorf("ListSites not yet implemented")
-}
-
-func (c *client) ListSiteSubnets() ([]SiteSubnet, error) {
-	return nil, fmt.Errorf("ListSiteSubnets not yet implemented")
-}
-
-func (c *client) DetectClientSiteBySubnet(ip net.IP) (string, error) {
-	return "", fmt.Errorf("DetectClientSiteBySubnet not yet implemented")
-}
-
-func (c *client) GetClientSiteName() (string, error) {
-	return "", fmt.Errorf("GetClientSiteName not yet implemented")
-}
-
-func (c *client) GetClientSiteWithFallback(clientAddr string) (string, string, error) {
-	return "", "", fmt.Errorf("GetClientSiteWithFallback not yet implemented")
-}
-
-// ComputerQuerier interface methods (stub for now)
-func (c *client) GetComputerSID(hostname string) (string, error) {
-	return "", fmt.Errorf("GetComputerSID not yet implemented")
 }
 
 // Client-specific methods

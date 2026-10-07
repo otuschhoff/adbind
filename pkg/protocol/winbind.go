@@ -78,128 +78,10 @@ const (
 // Proto31CommandName returns the Samba 4.16.10 (interface version 31)
 // command symbol for a raw command ID.
 func Proto31CommandName(cmd uint32) string {
-	switch cmd {
-	case 0:
-		return "WINBINDD_INTERFACE_VERSION"
-	case 1:
-		return "WINBINDD_GETPWNAM"
-	case 2:
-		return "WINBINDD_GETPWUID"
-	case 3:
-		return "WINBINDD_GETPWSID"
-	case 4:
-		return "WINBINDD_GETGRNAM"
-	case 5:
-		return "WINBINDD_GETGRGID"
-	case 6:
-		return "WINBINDD_GETGROUPS"
-	case 7:
-		return "WINBINDD_SETPWENT"
-	case 8:
-		return "WINBINDD_ENDPWENT"
-	case 9:
-		return "WINBINDD_GETPWENT"
-	case 10:
-		return "WINBINDD_SETGRENT"
-	case 11:
-		return "WINBINDD_ENDGRENT"
-	case 12:
-		return "WINBINDD_GETGRENT"
-	case 13:
-		return "WINBINDD_PAM_AUTH"
-	case 14:
-		return "WINBINDD_PAM_AUTH_CRAP"
-	case 15:
-		return "WINBINDD_PAM_CHAUTHTOK"
-	case 16:
-		return "WINBINDD_PAM_LOGOFF"
-	case 17:
-		return "WINBINDD_PAM_CHNG_PSWD_AUTH_CRAP"
-	case 18:
-		return "WINBINDD_LIST_USERS"
-	case 19:
-		return "WINBINDD_LIST_GROUPS"
-	case 20:
-		return "WINBINDD_LIST_TRUSTDOM"
-	case 21:
-		return "WINBINDD_LOOKUPSID"
-	case 22:
-		return "WINBINDD_LOOKUPNAME"
-	case 23:
-		return "WINBINDD_LOOKUPRIDS"
-	case 24:
-		return "WINBINDD_LOOKUPSIDS"
-	case 25:
-		return "WINBINDD_SIDS_TO_XIDS"
-	case 26:
-		return "WINBINDD_XIDS_TO_SIDS"
-	case 27:
-		return "WINBINDD_ALLOCATE_UID"
-	case 28:
-		return "WINBINDD_ALLOCATE_GID"
-	case 29:
-		return "WINBINDD_CHECK_MACHACC"
-	case 30:
-		return "WINBINDD_CHANGE_MACHACC"
-	case 31:
-		return "WINBINDD_PING_DC"
-	case 32:
-		return "WINBINDD_PING"
-	case 33:
-		return "WINBINDD_INFO"
-	case 34:
-		return "WINBINDD_DOMAIN_NAME"
-	case 35:
-		return "WINBINDD_DOMAIN_INFO"
-	case 36:
-		return "WINBINDD_GETDCNAME"
-	case 37:
-		return "WINBINDD_DSGETDCNAME"
-	case 38:
-		return "WINBINDD_DC_INFO"
-	case 39:
-		return "WINBINDD_SHOW_SEQUENCE"
-	case 40:
-		return "WINBINDD_WINS_BYIP"
-	case 41:
-		return "WINBINDD_WINS_BYNAME"
-	case 42:
-		return "WINBINDD_GETGRLST"
-	case 43:
-		return "WINBINDD_NETBIOS_NAME"
-	case 44:
-		return "WINBINDD_PRIV_PIPE_DIR"
-	case 45:
-		return "WINBINDD_GETUSERSIDS"
-	case 46:
-		return "WINBINDD_GETUSERDOMGROUPS"
-	case 47:
-		return "WINBINDD_GETSIDALIASES"
-	case 48:
-		return "WINBINDD_INIT_CONNECTION"
-	case 49:
-		return "WINBINDD_DUAL_SID2UID"
-	case 50:
-		return "WINBINDD_DUAL_SID2GID"
-	case 51:
-		return "WINBINDD_DUAL_SIDS2XIDS"
-	case 52:
-		return "WINBINDD_DUAL_UID2SID"
-	case 53:
-		return "WINBINDD_DUAL_GID2SID"
-	case 54:
-		return "WINBINDD_DUAL_USERINFO"
-	case 55:
-		return "WINBINDD_DUAL_GETSIDALIASES"
-	case 56:
-		return "WINBINDD_DUAL_NDRCMD"
-	case 57:
-		return "WINBINDD_CCACHE_NTLMAUTH"
-	case 58:
-		return "WINBINDD_CCACHE_SAVE"
-	default:
-		return fmt.Sprintf("UNKNOWN_%d", cmd)
+	if info, found := NativeCommand(31, cmd); found {
+		return "WINBINDD_" + info.Name
 	}
+	return fmt.Sprintf("UNKNOWN_%d", cmd)
 }
 
 // Response flags control various aspects of the response behavior
@@ -243,19 +125,20 @@ const (
 
 // WinbinddRequest represents a winbindd protocol request from NSS/PAM libraries.
 type WinbinddRequest struct {
-	Length     uint32
-	Cmd        uint32
-	OrigCmd    uint32
-	Pid        uint32
-	Flags      uint32
-	ExtraLen   uint32
-	ExtraData  []byte
-	Domain     [256]byte
-	Agent      [256]byte
-	AgentExtra [256]byte
-	UID        uint32
-	GID        uint32
-	Data       [1024]byte
+	Length      uint32
+	Cmd         uint32
+	OrigCmd     uint32
+	Pid         uint32
+	Flags       uint32
+	ExtraLen    uint32
+	ExtraData   []byte
+	CommandData []byte
+	Domain      [256]byte
+	Agent       [256]byte
+	AgentExtra  [256]byte
+	UID         uint32
+	GID         uint32
+	Data        [1024]byte
 }
 
 // GetFstringAt extracts a null-terminated string at a specific byte offset within the request.
@@ -295,7 +178,7 @@ func (r *WinbinddRequest) GetFstringAt(offset int, length int) string {
 // WinbinddResponse represents a winbindd protocol response sent to NSS/PAM libraries.
 type WinbinddResponse struct {
 	Length        uint32
-	StructVersion uint32 // Always 2 in Samba protocol
+	StructVersion uint32 // Legacy replay metadata; not the native wire result.
 	Result        uint32
 	ExtraLen      uint32
 	ExtraData     []byte
@@ -350,8 +233,8 @@ type WinbinddDCInfo struct {
 // ParseRequest reads and parses a winbindd request from raw bytes.
 // It returns an error if the data is too short or malformed.
 func ParseRequest(data []byte) (*WinbinddRequest, error) {
-	if len(data) < 24 {
-		return nil, fmt.Errorf("insufficient data for request header")
+	if len(data) < 1824 || len(data) > WINBINDD_MAX_EXTRA_DATA {
+		return nil, fmt.Errorf("invalid fixed request frame size")
 	}
 
 	req := &WinbinddRequest{}
@@ -363,6 +246,15 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 	binary.Read(buf, binary.LittleEndian, &req.Pid)
 	binary.Read(buf, binary.LittleEndian, &req.Flags)
 	binary.Read(buf, binary.LittleEndian, &req.ExtraLen)
+	if req.Length != 0 && (req.Length < 1824 || uint64(req.Length) > uint64(len(data))) {
+		return nil, fmt.Errorf("declared request frame is unavailable")
+	}
+	dataOffset, extraOffset, native := NativeRequestLayout(req.Length)
+	if native {
+		req.ExtraLen = binary.LittleEndian.Uint32(data[extraOffset : extraOffset+4])
+		req.Flags = binary.LittleEndian.Uint32(data[20:24])
+		req.CommandData = append([]byte(nil), data[dataOffset:extraOffset]...)
+	}
 
 	// Read fixed-size fields
 	buf.Read(req.Domain[:])
@@ -371,9 +263,15 @@ func ParseRequest(data []byte) (*WinbinddRequest, error) {
 	binary.Read(buf, binary.LittleEndian, &req.UID)
 	binary.Read(buf, binary.LittleEndian, &req.GID)
 	buf.Read(req.Data[:])
+	if native {
+		buf.Seek(int64(req.Length), 0)
+	}
 
 	// Read extra data if present
-	if req.ExtraLen > 0 && req.ExtraLen <= WINBINDD_MAX_EXTRA_DATA {
+	if req.ExtraLen > WINBINDD_MAX_EXTRA_DATA || uint64(req.ExtraLen) > uint64(buf.Len()) {
+		return nil, fmt.Errorf("declared request extra data is unavailable")
+	}
+	if req.ExtraLen > 0 {
 		req.ExtraData = make([]byte, req.ExtraLen)
 		buf.Read(req.ExtraData)
 	}
@@ -433,6 +331,10 @@ func isNSSWinbindLayout(req *WinbinddRequest) bool {
 	if req == nil {
 		return false
 	}
+	_, _, native := NativeRequestLayout(req.Length)
+	if native || req.Length == 2096 {
+		return true
+	}
 	if req.Flags == 0x00020000 {
 		return true
 	}
@@ -445,13 +347,15 @@ func isNSSWinbindLayout(req *WinbinddRequest) bool {
 func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	buf := new(bytes.Buffer)
 
-	// winbindd_response wire format is: length (4), structversion (4), data[4000], extra data
-	// Protocol v33 uses 8-byte header with Length + StructVersion (not Result/ExtraLen)
+	// Native Samba responses use an 8-byte length/result header in versions 31-33.
 	dataSize := len(r.Data)
 	extraLen := len(r.ExtraData)
+	if extraLen > WINBINDD_MAX_EXTRA_DATA {
+		return nil, fmt.Errorf("response extra data exceeds limit")
+	}
 
 	// Length includes header, fixed data, and any extra data.
-	// Length = 8 (header: length + structVersion) + data + extra
+	// Length = 8 (header: length + result) + data + extra
 	r.Length = uint32(8 + dataSize + extraLen)
 
 	wireLength := r.Length
@@ -460,7 +364,7 @@ func (r *WinbinddResponse) Serialize() ([]byte, error) {
 	}
 
 	binary.Write(buf, binary.LittleEndian, wireLength)
-	binary.Write(buf, binary.LittleEndian, r.StructVersion)
+	binary.Write(buf, binary.LittleEndian, r.Result)
 	buf.Write(r.Data[:])
 
 	if extraLen > 0 {

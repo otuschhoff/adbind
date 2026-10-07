@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,183 @@ import (
 )
 
 const testProtocolVersion = 32
+
+type authSpy struct {
+	calls int
+	err   error
+}
+
+type legacyReadFixture struct{ ldap.Client }
+
+func (legacyReadFixture) GetUserByName(name string) (*ldap.UserInfo, error) {
+	return &ldap.UserInfo{Username: name, UID: 40123, GID: 40124}, nil
+}
+
+func (legacyReadFixture) LookupSID(sid string) (string, int, error) {
+	if sid != "S-1-5-21-5-7-6-500" {
+		return "", 0, errors.New("SID not found")
+	}
+	return "longusername", 1, nil
+}
+
+func (source legacyReadFixture) GetUserBySID(sid string) (*ldap.UserInfo, error) {
+	name, _, err := source.LookupSID(sid)
+	if err != nil {
+		return nil, err
+	}
+	return source.GetUserByName(name)
+}
+func (legacyReadFixture) LookupName(name string) (string, int, error) {
+	if name != "longusername" {
+		return "", 0, errors.New("name not found")
+	}
+	return "S-1-5-21-5-7-6-500", 1, nil
+}
+
+func TestNativeSIDAndNameFields(t *testing.T) {
+	for _, version := range []int{31, 32, 33} {
+		size := uint32(2136)
+		if version == 31 {
+			size = 2128
+		}
+		handler := NewHandlerWithLDAP(nil, legacyReadFixture{}, "TEST", "test.invalid", version, nil)
+		for _, name := range []string{"LOOKUPSID", "LOOKUPNAME", "GETPWSID"} {
+			packet := make([]byte, size)
+			binary.LittleEndian.PutUint32(packet, size)
+			commands, _ := protocol.NativeCommands(version)
+			for _, command := range commands {
+				if command.Name == name {
+					binary.LittleEndian.PutUint32(packet[4:], command.Wire)
+				}
+			}
+			offset, _, _ := protocol.NativeRequestLayout(size)
+			if name == "LOOKUPSID" || name == "GETPWSID" {
+				copy(packet[offset:], "S-1-5-21-5-7-6-500")
+			} else {
+				copy(packet[offset:], "TEST")
+				copy(packet[offset+256:], "longusername")
+			}
+			request, err := protocol.ParseRequest(packet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := handler.HandleRequest(request)
+			if err != nil || response.Result != protocol.WINBINDD_OK {
+				t.Fatalf("v%d %s: %+v %v", version, name, response, err)
+			}
+		}
+	}
+}
+
+func TestNativePamCredentialFields(t *testing.T) {
+	for _, size := range []uint32{2128, 2136} {
+		packet := make([]byte, size)
+		binary.LittleEndian.PutUint32(packet, size)
+		dataOffset, _, _ := protocol.NativeRequestLayout(size)
+		copy(packet[dataOffset:], "EXAMPLE\\longusername")
+		copy(packet[dataOffset+256:], " leading and trailing ")
+		request, err := protocol.ParseRequest(packet)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if extractPamAuthUsername(request) != "EXAMPLE\\longusername" || extractPamAuthPassword(request) != " leading and trailing " {
+			t.Fatalf("native credentials were truncated or trimmed for %d", size)
+		}
+	}
+}
+
+func (auth *authSpy) AuthenticateUser(string, string) error { auth.calls++; return auth.err }
+
+func TestProductionHandlerRequiresOwners(t *testing.T) {
+	if _, err := NewDomainHandler(nil, &authSpy{}, "EXAMPLE", "example.com", 33, nil); err == nil {
+		t.Fatal("production handler accepted a missing Domain")
+	}
+	legacy := newTestHandlerWithLDAP(t, "EXAMPLE", "example.com", nil)
+	if _, err := NewDomainHandler(legacy.domainObj, nil, "EXAMPLE", "example.com", 33, nil); err == nil {
+		t.Fatal("production handler accepted a missing auth backend")
+	}
+	rejection := errors.New("synthetic credential rejection")
+	auth := &authSpy{err: rejection}
+	handler, err := NewDomainHandler(legacy.domainObj, auth, "EXAMPLE", "example.com", 33, legacy.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if handler.adClient != nil || handler.ldapClient != nil {
+		t.Fatal("production handler retained a raw LDAP read backend")
+	}
+	backend, err := handler.backend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := backend.(domainBackend); !ok {
+		t.Fatal("production reads do not use Domain")
+	}
+	if err := handler.authenticateUser("alice", "synthetic"); !errors.Is(err, rejection) || auth.calls != 1 {
+		t.Fatalf("auth rejection retried or replaced: err=%v calls=%d", err, auth.calls)
+	}
+	if _, err := handler.getDomainSID(); err != nil {
+		t.Fatalf("Domain metadata read failed: %v", err)
+	}
+}
+
+func TestAllUnsupportedNativeCommandsFailOnWire(t *testing.T) {
+	for _, version := range []int{31, 32, 33} {
+		handler := NewHandler(nil, "TEST", "test.invalid", version, nil)
+		commands, err := protocol.NativeCommands(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size := uint32(2136)
+		if version == 31 {
+			size = 2128
+		}
+		for _, command := range commands {
+			if command.Supported {
+				continue
+			}
+			for _, extra := range [][]byte{nil, []byte("S-1-5-21-5-7-6-500\x00")} {
+				response, err := handler.HandleRequest(&protocol.WinbinddRequest{Length: size, Cmd: command.Wire, ExtraData: extra})
+				if err == nil || response == nil || response.Result != protocol.WINBINDD_ERROR {
+					t.Fatalf("v%d %s reported success: %+v %v", version, command.Name, response, err)
+				}
+				wire, err := response.Serialize()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if binary.LittleEndian.Uint32(wire[4:8]) != protocol.WINBINDD_ERROR {
+					t.Fatalf("v%d %s wire success", version, command.Name)
+				}
+			}
+		}
+	}
+}
+
+func TestStandaloneLegacyReadBackendSelected(t *testing.T) {
+	handler := NewHandlerWithLDAP(nil, nil, "TEST", "test.invalid", 33, nil)
+	handler.ldapClient = legacyReadFixture{}
+	backend, err := handler.backend()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := backend.(legacyBackend); !ok {
+		t.Fatalf("backend=%T", backend)
+	}
+	if _, err := backend.GetDomainSID(); err == nil {
+		t.Fatal("legacy metadata fabricated success")
+	}
+	user, err := handler.getUserByName("fixture")
+	if err != nil || user.UID != 40123 {
+		t.Fatalf("injected read=%+v %v", user, err)
+	}
+}
+
+func TestDomainGroupSIDListExcludesUserAndForeignAliases(t *testing.T) {
+	user := "S-1-5-21-5-7-6-500"
+	groups := domainGroupSIDList(user, []string{user, "S-1-5-21-5-7-6-513", "S-1-5-32-544", "S-1-5-21-3-6-5-513", "malformed"})
+	if len(groups) != 1 || groups[0] != "S-1-5-21-5-7-6-513" {
+		t.Fatalf("domain groups=%v", groups)
+	}
+}
 
 func expectedNetbiosName(fallback string) string {
 	hostname, err := os.Hostname()
@@ -81,6 +259,22 @@ func TestHandleRequestPing(t *testing.T) {
 
 	if resp.Result != protocol.WINBINDD_OK {
 		t.Errorf("PING response result = %d, want %d (WINBINDD_OK)", resp.Result, protocol.WINBINDD_OK)
+	}
+}
+
+func TestNativeUnsupportedCommandsNeverSucceed(t *testing.T) {
+	for _, version := range []int{31, 32, 33} {
+		handler := newTestHandler("EXAMPLE", "example.com")
+		handler.protocolVersion = version
+		for _, raw := range []uint32{14, 15, 17, 27, 28, 29, 30, 48} {
+			response, err := handler.HandleRequest(&protocol.WinbinddRequest{Length: 2136, Cmd: raw})
+			if err == nil || response == nil || response.Result != protocol.WINBINDD_ERROR {
+				t.Fatalf("v%d unsupported raw%d succeeded: %+v %v", version, raw, response, err)
+			}
+		}
+	}
+	if response, err := newTestHandler("EXAMPLE", "example.com").HandleRequest(nil); err == nil || response.Result != protocol.WINBINDD_ERROR {
+		t.Fatal("nil request did not fail safely")
 	}
 }
 

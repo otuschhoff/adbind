@@ -174,8 +174,13 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 		if err != nil {
 			return closeClient, err
 		}
-		handler := handlers.NewHandler(client, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg.Snapshot())
-		handler.SetDomainObject(currentDomain)
+		handler, err := handlers.NewDomainHandler(currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+		if err != nil {
+			if currentDomain != nil {
+				currentDomain.Close()
+			}
+			return closeClient, err
+		}
 		handler.SetLogCallDuration(logDuration)
 		candidate := reconfigure.Candidate{Handler: handler, ForwardDNS: func(ctx context.Context, packet []byte) ([]byte, error) {
 			return dns.QueryWithResolver(ctx, privateDNS, packet)
