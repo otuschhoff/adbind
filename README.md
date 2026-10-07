@@ -4,6 +4,8 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
+Proposed Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). This is a future feature specification, not a claim of current Windows support.
+
 ## Objective
 
 **adbind** enables Linux systems to authenticate against Active Directory using LDAP, implementing the winbindd protocol to provide seamless integration with standard Linux NSS (Name Service Switch) and PAM (Pluggable Authentication Modules) libraries.
