@@ -12,6 +12,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
@@ -35,9 +36,15 @@ type authorization struct {
 }
 
 type Backend struct {
-	machine                                       func() ([]readSession, error)
-	disableHedge                                  bool
-	reads, attempts, hedges, ineligible, failures atomic.Uint64
+	machine                                                                    func() ([]readSession, error)
+	disableHedge                                                               bool
+	reads, attempts, hedges, ineligible, failures                              atomic.Uint64
+	cache                                                                      *ldapcache.QueryCache
+	cacheNow                                                                   func() time.Time
+	cacheTTL                                                                   time.Duration
+	cacheGeneration                                                            func() string
+	cacheFlights                                                               netutil.Flights
+	cacheHits, objectHits, cacheMisses, cacheShared, cacheBypasses, cacheFills atomic.Uint64
 }
 
 type ReadStats struct {
@@ -49,10 +56,14 @@ func (b *Backend) Snapshot() ReadStats {
 }
 
 func NewBackend(d *domain.Domain) (*Backend, error) {
+	return NewBackendWithCachePolicy(d, ldapcache.CurrentPolicy())
+}
+
+func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Backend, error) {
 	if d == nil || !d.ProxyReadsEnabled() {
 		return nil, errors.New("LDAP proxy backend requires a domain configured with LDAPProxyReads")
 	}
-	return &Backend{disableHedge: !d.ProxyReadHedgeEnabled(), machine: func() ([]readSession, error) {
+	backend := &Backend{cacheGeneration: d.ProxyReadCacheGeneration, disableHedge: !d.ProxyReadHedgeEnabled(), machine: func() ([]readSession, error) {
 		sessions, err := d.BorrowProxyReadSessions()
 		if err != nil {
 			return nil, err
@@ -62,7 +73,11 @@ func NewBackend(d *domain.Domain) (*Backend, error) {
 			result[i] = session
 		}
 		return result, nil
-	}}, nil
+	}}
+	if err := backend.configureCache(policy, nil); err != nil {
+		return nil, err
+	}
+	return backend, nil
 }
 
 type readLease struct {

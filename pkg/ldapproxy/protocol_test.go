@@ -214,7 +214,11 @@ func FuzzBoundedLDAPMessage(f *testing.F) {
 				filter, rest, err := take(q.Filter)
 				if err == nil && len(rest) == 0 {
 					nodes := 0
-					validateFilter(filter, 0, &nodes, func(string) bool { return true })
+					if validateFilter(filter, 0, &nodes, func(string) bool { return true }) == nil {
+						cacheEligible(q)
+						objectPredicate(q)
+						queryKey(q)
+					}
 				}
 			}
 		}

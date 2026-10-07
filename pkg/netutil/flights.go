@@ -20,6 +20,16 @@ type Flights struct {
 	pending map[string]*flight
 }
 
+func (flights *Flights) Snapshot() (lookups, waiters int) {
+	flights.mu.Lock()
+	defer flights.mu.Unlock()
+	for _, flight := range flights.pending {
+		lookups++
+		waiters += flight.waiters
+	}
+	return lookups, waiters
+}
+
 func (flights *Flights) Do(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error, bool) {
 	if err := ctx.Err(); err != nil {
 		return nil, err, false

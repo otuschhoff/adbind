@@ -1,0 +1,77 @@
+package ldapcache
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/persist"
+)
+
+func TestQueryRecordExactAccountingThreshold(t *testing.T) {
+	snapshot := querySnapshot("")
+	overhead, err := snapshotBytes(snapshot)
+	if err != nil || overhead >= 1024 {
+		t.Fatal("invalid accounting fixture", overhead, err)
+	}
+	for _, extra := range []int{0, 1} {
+		cache, err := NewQueryCache(Policy{MaxRecordBytes: 1024}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshot := querySnapshot(strings.Repeat("x", 1024-overhead+extra))
+		inserted, _, err := cache.Put([32]byte{1}, [32]byte{2}, snapshot, time.Minute, 0)
+		if err != nil || inserted != (extra == 0) {
+			t.Fatal("per-record boundary not enforced", extra, inserted, err)
+		}
+		stats := cache.Stats()
+		if extra == 0 && (stats.Bytes != 1024 || stats.Entries != 2) {
+			t.Fatal("result and index accounting mismatch", stats)
+		}
+		if extra == 1 && (stats.Bytes != 0 || stats.Entries != 0 || stats.Rejected != 1) {
+			t.Fatal("oversize record retained", stats)
+		}
+	}
+}
+
+func TestLegacyDirectoryObserversFenceQueryScopes(t *testing.T) {
+	_, err := persist.InitializeGlobal(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { persist.CloseGlobal() })
+	prior := CurrentPolicy()
+	t.Cleanup(func() {
+		if err := ConfigurePolicy(prior); err != nil {
+			t.Error(err)
+		}
+	})
+	snapshot := querySnapshot("CN=alice,DC=example,DC=test")
+	for _, observe := range []struct {
+		name string
+		run  func() error
+	}{
+		{"save", func() error { return SaveProjectedEntries("dc1", snapshot.Result.Entries, snapshot.Projection) }},
+		{"delete", func() error { return DeleteRecord(snapshot.Result.Entries[0].DN) }},
+		{"flush", FlushAll},
+		{"policy", func() error { return ConfigurePolicy(prior) }},
+	} {
+		t.Run(observe.name, func(t *testing.T) {
+			before := QueryRevision()
+			if err := observe.run(); err != nil {
+				t.Fatal(err)
+			}
+			if QueryRevision() <= before {
+				t.Fatal("directory observation left old query scope reachable")
+			}
+		})
+	}
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
+	before := QueryRevision()
+	if err := FlushAll(); err != nil || QueryRevision() <= before {
+		t.Fatal("memory-only flush did not fence queries", err)
+	}
+}

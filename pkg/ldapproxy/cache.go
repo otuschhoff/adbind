@@ -1,0 +1,290 @@
+package ldapproxy
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+type cacheOptions struct {
+	enabled     bool
+	negativeTTL time.Duration
+	generation  uint64
+	work        *netutil.Work
+}
+
+var policyGeneration atomic.Uint64
+
+type CacheStats struct {
+	Hits, ObjectHits, Misses, Shared, Bypasses, Fills, Invalidations uint64
+	Storage                                                          ldapcache.QueryCacheStats
+	Flights, Waiters                                                 int
+}
+
+func (b *Backend) CacheSnapshot() CacheStats {
+	stats := CacheStats{Hits: b.cacheHits.Load(), ObjectHits: b.objectHits.Load(), Misses: b.cacheMisses.Load(),
+		Shared: b.cacheShared.Load(), Bypasses: b.cacheBypasses.Load(), Fills: b.cacheFills.Load()}
+	if b.cache != nil {
+		stats.Storage = b.cache.Stats()
+		stats.Invalidations = stats.Storage.Invalidations
+	}
+	stats.Flights, stats.Waiters = b.cacheFlights.Snapshot()
+	return stats
+}
+
+func (b *Backend) InvalidateCache() {
+	if b.cache != nil {
+		b.cache.Clear()
+	}
+}
+
+func cacheEligible(q Query) bool {
+	if q.Page != nil || q.BaseDN == "" {
+		return false
+	}
+	volatile := func(name string) bool {
+		name = strings.ToLower(name)
+		switch name {
+		case "whenchanged", "usnchanged", "usncreated", "highestcommittedusn", "currenttime", "invocationid",
+			"lastlogon", "lastlogontimestamp", "logoncount", "badpwdcount", "badpasswordtime", "lockouttime", "pwdlastset",
+			"msds-user-account-control-computed", "msds-userpasswordexpirytimecomputed":
+			return true
+		}
+		return strings.HasPrefix(name, "tokengroups") || strings.Contains(name, ";")
+	}
+	for _, name := range q.Attributes {
+		if volatile(name) {
+			return false
+		}
+	}
+	filter, rest, err := take(q.Filter)
+	if err != nil || len(rest) != 0 {
+		return false
+	}
+	nodes := 0
+	return validateFilter(filter, 0, &nodes, func(name string) bool { return !volatile(name) }) == nil
+}
+
+func (b *Backend) cacheScope(options cacheOptions, user *authorization) ([32]byte, string, error) {
+	identity := "trusted_local"
+	if user != nil {
+		authorized := false
+		for _, session := range user.sessions {
+			if session != nil && session.Current() && !session.IsMachine() && user.identity != "" && session.Identity() == user.identity {
+				authorized = true
+			}
+		}
+		if !authorized {
+			return [32]byte{}, "", denied(52, "no current authenticated cache context")
+		}
+		identity = fmt.Sprintf("user:%s:%p", user.identity, user)
+	}
+	generation := ""
+	if b.cacheGeneration != nil {
+		generation = b.cacheGeneration()
+	}
+	scope := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%d", generation, options.generation, identity, ldapcache.QueryRevision())))
+	return scope, generation, nil
+}
+
+func exactCacheKey(scope [32]byte, q Query) [32]byte {
+	query := queryKey(q)
+	body := append(scope[:], query[:]...)
+	return sha256.Sum256(body)
+}
+
+func objectPredicate(q Query) ([]string, func(*ldap.Entry) (bool, bool)) {
+	if q.Scope != ldap.ScopeBaseObject {
+		return nil, nil
+	}
+	filter, rest, err := take(q.Filter)
+	if err != nil || len(rest) != 0 {
+		return nil, nil
+	}
+	if filter.tag == 0x87 && strings.EqualFold(string(filter.data), "objectClass") {
+		return nil, func(*ldap.Entry) (bool, bool) { return true, true }
+	}
+	if filter.tag != 0xa3 {
+		return nil, nil
+	}
+	name, rest, err := expected(filter.data, 4)
+	value, rest, other := expected(rest, 4)
+	attribute := strings.ToLower(string(name))
+	if err != nil || other != nil || len(rest) != 0 || attribute != "member" && attribute != "memberof" && attribute != "distinguishedname" {
+		return nil, nil
+	}
+	expectedDN, err := ldap.ParseDN(string(value))
+	if err != nil {
+		return nil, nil
+	}
+	predicates := []string{attribute}
+	if attribute == "distinguishedname" {
+		predicates = nil
+	}
+	return predicates, func(entry *ldap.Entry) (bool, bool) {
+		values := entry.GetRawAttributeValues(attribute)
+		if attribute == "distinguishedname" {
+			values = [][]byte{[]byte(entry.DN)}
+		}
+		match := false
+		for _, value := range values {
+			dn, err := ldap.ParseDN(string(value))
+			if err != nil {
+				return false, false
+			}
+			match = match || expectedDN.EqualFold(dn)
+		}
+		return match, true
+	}
+}
+
+func (b *Backend) cacheLookup(scope, key [32]byte, q Query, negativeTTL time.Duration) (ldapcache.QuerySnapshot, bool) {
+	if snapshot, ok := b.cache.Get(key); ok {
+		b.cacheHits.Add(1)
+		return snapshot, true
+	}
+	predicates, match := objectPredicate(q)
+	if match != nil {
+		if snapshot, ok := b.cache.Reuse(scope, q.BaseDN, q.Attributes, predicates, match, q.TypesOnly, negativeTTL); ok {
+			b.objectHits.Add(1)
+			return snapshot, true
+		}
+	}
+	return ldapcache.QuerySnapshot{}, false
+}
+
+func cachedResult(snapshot ldapcache.QuerySnapshot) (*readResult, error) {
+	if snapshot.Code != 0 {
+		return nil, denied(snapshot.Code, "cached directory object not found")
+	}
+	return &readResult{result: ldapcache.CloneResult(snapshot.Result)}, nil
+}
+
+func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, pinned *readLease, options cacheOptions) (*readResult, error) {
+	if !options.enabled || b.cache == nil || !cacheEligible(q) || pinned != nil {
+		b.cacheBypasses.Add(1)
+		return b.read(ctx, q, user, pinned)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	scope, generation, err := b.cacheScope(options, user)
+	if err != nil {
+		return nil, err
+	}
+	key := exactCacheKey(scope, q)
+	if snapshot, ok := b.cacheLookup(scope, key, q, options.negativeTTL); ok {
+		return b.checkedCachedResult(ctx, scope, options, user, snapshot)
+	}
+	revision := b.cache.Revision()
+	b.cacheMisses.Add(1)
+	var version [8]byte
+	binary.BigEndian.PutUint64(version[:], revision)
+	flightKey := string(key[:]) + string(version[:])
+	value, err, shared := b.cacheFlights.Do(ctx, flightKey, func(worker context.Context) (any, error) {
+		if snapshot, ok := b.cacheLookup(scope, key, q, options.negativeTTL); ok {
+			return snapshot, nil
+		}
+		if options.work != nil {
+			if !options.work.Acquire(searchCredit) {
+				return nil, denied(51, "directory lookup admission limit exceeded")
+			}
+			defer options.work.Release(searchCredit)
+		}
+		worker, cancel := context.WithTimeout(worker, min(5*time.Second, time.Duration(q.Time)*time.Second))
+		defer cancel()
+		started := b.cacheNow()
+		read, err := b.read(worker, q, user, nil)
+		snapshot := ldapcache.QuerySnapshot{Result: &ldap.SearchResult{}, Projection: q.Attributes, Reusable: !q.TypesOnly, ObservedAt: started}
+		ttl := b.cacheTTL
+		if err != nil {
+			if !ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+				return nil, err
+			}
+			snapshot.Code = ldap.LDAPResultNoSuchObject
+			snapshot.Reusable = false
+			snapshot.MissingDN = q.BaseDN
+			ttl = options.negativeTTL
+		} else {
+			defer read.close()
+			snapshot.Result = read.result
+			if len(read.result.Entries) == 0 {
+				ttl = options.negativeTTL
+				predicates, match := objectPredicate(q)
+				if match != nil && len(predicates) == 0 && len(q.Filter) > 0 && q.Filter[0] == 0x87 {
+					snapshot.MissingDN = q.BaseDN
+				}
+			}
+			if _, err := searchResult(0x7fffffff, read.result, nil); err != nil {
+				snapshot.Revision = revision
+				return snapshot, nil
+			}
+		}
+		if err := worker.Err(); err != nil {
+			return nil, err
+		}
+		current, currentGeneration, err := b.cacheScope(options, user)
+		if err != nil || current != scope || currentGeneration != generation {
+			return nil, denied(52, "directory cache generation changed during lookup")
+		}
+		inserted, currentRevision, err := b.cache.Put(key, scope, snapshot, ttl-b.cacheNow().Sub(started), revision)
+		if err != nil {
+			return nil, fmt.Errorf("store bounded directory query: %w", err)
+		}
+		if inserted {
+			b.cacheFills.Add(1)
+		}
+		snapshot.Revision = currentRevision
+		return snapshot, nil
+	})
+	if shared {
+		b.cacheShared.Add(1)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	snapshot, ok := value.(ldapcache.QuerySnapshot)
+	if !ok {
+		return nil, errors.New("directory query flight returned invalid snapshot")
+	}
+	return b.checkedCachedResult(ctx, scope, options, user, snapshot)
+}
+
+func (b *Backend) checkedCachedResult(ctx context.Context, scope [32]byte, options cacheOptions, user *authorization, snapshot ldapcache.QuerySnapshot) (*readResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	current, _, err := b.cacheScope(options, user)
+	if err != nil || current != scope || b.cache.Revision() != snapshot.Revision {
+		return nil, denied(52, "directory cache context changed")
+	}
+	return cachedResult(snapshot)
+}
+
+func (b *Backend) configureCache(policy ldapcache.Policy, now func() time.Time) error {
+	policy, err := ldapcache.NormalizePolicy(policy)
+	if err != nil {
+		return err
+	}
+	cache, err := ldapcache.NewQueryCache(policy, now)
+	if err != nil {
+		return err
+	}
+	if now == nil {
+		now = time.Now
+	}
+	b.cache, b.cacheNow, b.cacheTTL = cache, now, policy.TTL
+	return nil
+}

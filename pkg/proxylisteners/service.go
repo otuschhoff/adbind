@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/netip"
 	"sync"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -69,7 +71,9 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	if settings.LDAP.Enabled {
 		var backend *ldapproxy.Backend
 		if forwarders.LDAPDomain != nil {
-			backend, err = ldapproxy.NewBackend(forwarders.LDAPDomain)
+			policy := ldapcache.Policy{TTL: time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
+				MaxEntries: cfg.CacheLimits.LDAPMaxEntries, MaxBytes: cfg.CacheLimits.LDAPMaxBytes, MaxRecordBytes: cfg.CacheLimits.LDAPMaxRecordBytes}
+			backend, err = ldapproxy.NewBackendWithCachePolicy(forwarders.LDAPDomain, policy)
 			if err != nil {
 				return nil, err
 			}

@@ -35,6 +35,16 @@ func CurrentPolicy() Policy {
 }
 
 func ConfigurePolicy(policy Policy) error {
+	policy, err := NormalizePolicy(policy)
+	if err != nil {
+		return err
+	}
+	cachePolicy.Store(&policy)
+	InvalidateQueries()
+	return nil
+}
+
+func NormalizePolicy(policy Policy) (Policy, error) {
 	defaults := Policy{RecordTTL, 10000, 64 << 20, 1 << 20}
 	if policy.TTL == 0 {
 		policy.TTL = defaults.TTL
@@ -49,10 +59,9 @@ func ConfigurePolicy(policy Policy) error {
 		policy.MaxRecordBytes = defaults.MaxRecordBytes
 	}
 	if policy.TTL < time.Second || policy.MaxEntries < 1 || policy.MaxBytes < 4096 || policy.MaxRecordBytes < 1024 || policy.MaxRecordBytes > policy.MaxBytes {
-		return fmt.Errorf("invalid LDAP cache policy")
+		return Policy{}, fmt.Errorf("invalid LDAP cache policy")
 	}
-	cachePolicy.Store(&policy)
-	return nil
+	return policy, nil
 }
 
 func DomainForDN(dn string) string {
@@ -175,6 +184,7 @@ func SaveEntries(dc string, entries []*ldap.Entry) {
 
 // FlushAll removes all persisted LDAP object cache entries.
 func FlushAll() error {
+	InvalidateQueries()
 	store := persist.Global()
 	if store == nil {
 		return nil
@@ -198,6 +208,7 @@ func SaveProjectedEntry(dc string, entry *ldap.Entry, projection []string) error
 }
 
 func SaveProjectedEntries(dc string, entries []*ldap.Entry, projection []string) error {
+	defer InvalidateQueries()
 	store := persist.Global()
 	if store == nil {
 		return fmt.Errorf("LDAP cache persistence unavailable")
@@ -408,6 +419,7 @@ func deleteRecordIndexes(tx *persist.Transaction, record ObjectRecord) error {
 }
 
 func DeleteRecord(dn string) error {
+	defer InvalidateQueries()
 	store := persist.Global()
 	if store == nil {
 		return fmt.Errorf("LDAP cache persistence unavailable")

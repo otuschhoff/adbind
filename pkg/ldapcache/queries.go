@@ -1,0 +1,355 @@
+package ldapcache
+
+import (
+	"bytes"
+	"container/list"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unicode"
+
+	"github.com/go-ldap/ldap/v3"
+)
+
+var queryRevision atomic.Uint64
+
+// QueryRevision fences proxy snapshots when existing directory storage observes
+// updates/deletes. Authorization-scoped snapshots never enter that persistence.
+func QueryRevision() uint64 { return queryRevision.Load() }
+func InvalidateQueries()    { queryRevision.Add(1) }
+
+type QuerySnapshot struct {
+	Result     *ldap.SearchResult
+	Code       uint16
+	Projection []string
+	Reusable   bool
+	MissingDN  string
+	Revision   uint64
+	ObservedAt time.Time
+}
+
+type queryRecord struct {
+	key, scope   [32]byte
+	snapshot     QuerySnapshot
+	expires      time.Time
+	bytes, count int
+}
+
+type QueryCacheStats struct {
+	Entries, Bytes               int
+	Evictions, Expired, Rejected uint64
+	Invalidations                uint64
+}
+
+// QueryCache accounts results and lookup/projection metadata in one bounded,
+// memory-only pool using the same Policy as existing directory storage.
+type QueryCache struct {
+	mu                           sync.Mutex
+	policy                       Policy
+	now                          func() time.Time
+	records                      map[[32]byte]*list.Element
+	lru                          list.List
+	bytes, count                 int
+	revision                     uint64
+	evictions, expired, rejected uint64
+}
+
+func NewQueryCache(policy Policy, now func() time.Time) (*QueryCache, error) {
+	policy, err := NormalizePolicy(policy)
+	if err != nil {
+		return nil, err
+	}
+	if now == nil {
+		now = time.Now
+	}
+	return &QueryCache{policy: policy, now: now, records: make(map[[32]byte]*list.Element)}, nil
+}
+
+func (c *QueryCache) Revision() uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.revision
+}
+
+func (c *QueryCache) Clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.records = make(map[[32]byte]*list.Element)
+	c.lru.Init()
+	c.bytes, c.count = 0, 0
+	c.revision++
+}
+
+func (c *QueryCache) remove(element *list.Element) {
+	record := element.Value.(*queryRecord)
+	delete(c.records, record.key)
+	c.bytes -= record.bytes
+	c.count -= record.count
+	c.lru.Remove(element)
+}
+
+func (c *QueryCache) prune() {
+	now := c.now()
+	for element := c.lru.Back(); element != nil; {
+		previous := element.Prev()
+		if !now.Before(element.Value.(*queryRecord).expires) {
+			c.remove(element)
+			c.expired++
+		}
+		element = previous
+	}
+}
+
+func (c *QueryCache) Stats() QueryCacheStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prune()
+	return QueryCacheStats{c.count, c.bytes, c.evictions, c.expired, c.rejected, c.revision}
+}
+
+func CloneResult(result *ldap.SearchResult) *ldap.SearchResult {
+	copy := &ldap.SearchResult{}
+	for _, entry := range result.Entries {
+		cloned := &ldap.Entry{DN: entry.DN}
+		for _, attribute := range entry.Attributes {
+			attr := &ldap.EntryAttribute{Name: attribute.Name}
+			for _, value := range rawValues(attribute) {
+				attr.ByteValues = append(attr.ByteValues, bytes.Clone(value))
+			}
+			cloned.Attributes = append(cloned.Attributes, attr)
+		}
+		copy.Entries = append(copy.Entries, cloned)
+	}
+	return copy
+}
+
+func rawValues(attribute *ldap.EntryAttribute) [][]byte {
+	if len(attribute.ByteValues) != 0 {
+		return attribute.ByteValues
+	}
+	values := make([][]byte, len(attribute.Values))
+	for i, value := range attribute.Values {
+		values[i] = []byte(value)
+	}
+	return values
+}
+
+func snapshotBytes(snapshot QuerySnapshot) (int, error) {
+	if snapshot.Result == nil || len(snapshot.Result.Controls) != 0 || len(snapshot.Result.Referrals) != 0 {
+		return 0, fmt.Errorf("query cache requires a complete control-free result")
+	}
+	size := 256 + len(snapshot.MissingDN)
+	for _, attr := range snapshot.Projection {
+		size += len(attr) + 32
+	}
+	for _, entry := range snapshot.Result.Entries {
+		if entry == nil {
+			return 0, fmt.Errorf("query cache received a nil entry")
+		}
+		size += len(entry.DN) + 128
+		for _, attribute := range entry.Attributes {
+			if attribute == nil {
+				return 0, fmt.Errorf("query cache received a nil attribute")
+			}
+			size += len(attribute.Name) + 96
+			for _, value := range rawValues(attribute) {
+				size += len(value) + 32
+			}
+		}
+	}
+	return size, nil
+}
+
+func equalAttributes(left, right *ldap.Entry, projection, other []string) bool {
+	for _, name := range projection {
+		if slices.Contains(other, name) && !slices.EqualFunc(left.GetRawAttributeValues(name), right.GetRawAttributeValues(name), bytes.Equal) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameDN(left, right string) bool {
+	a, err := ldap.ParseDN(left)
+	b, other := ldap.ParseDN(right)
+	return err == nil && other == nil && a.EqualFold(b)
+}
+
+func dnKey(dn *ldap.DN) string {
+	fold := func(value string) string {
+		return strings.Map(func(value rune) rune {
+			minimum := value
+			for next := unicode.SimpleFold(value); next != value; next = unicode.SimpleFold(next) {
+				if next < minimum {
+					minimum = next
+				}
+			}
+			return minimum
+		}, value)
+	}
+	var key strings.Builder
+	for _, rdn := range dn.RDNs {
+		var attributes []string
+		for _, attr := range rdn.Attributes {
+			name, value := fold(attr.Type), fold(attr.Value)
+			attributes = append(attributes, fmt.Sprintf("%d:%s%d:%s", len(name), name, len(value), value))
+		}
+		slices.Sort(attributes)
+		for _, attr := range attributes {
+			fmt.Fprintf(&key, "%d:%s", len(attr), attr)
+		}
+		key.WriteByte(0)
+	}
+	return key.String()
+}
+
+func (c *QueryCache) Put(key, scope [32]byte, snapshot QuerySnapshot, ttl time.Duration, revision uint64) (bool, uint64, error) {
+	size, err := snapshotBytes(snapshot)
+	if err != nil {
+		return false, revision, err
+	}
+	count := len(snapshot.Result.Entries) + 1
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prune()
+	if revision != c.revision {
+		return false, revision, nil
+	}
+	// An observed conflicting projection invalidates complete query dependencies,
+	// not just a group's member list. In-flight fills carry the prior revision.
+	changed := false
+	freshEntries := make(map[string]*ldap.Entry)
+	for _, entry := range snapshot.Result.Entries {
+		dn, err := ldap.ParseDN(entry.DN)
+		if err != nil {
+			return false, c.revision, fmt.Errorf("query cache received invalid DN")
+		}
+		key := dnKey(dn)
+		if freshEntries[key] != nil {
+			return false, c.revision, fmt.Errorf("query cache received duplicate object DN")
+		}
+		freshEntries[key] = entry
+	}
+	for _, element := range c.records {
+		record := element.Value.(*queryRecord)
+		if record.scope != scope {
+			continue
+		}
+		for _, old := range record.snapshot.Result.Entries {
+			dn, err := ldap.ParseDN(old.DN)
+			if err != nil {
+				continue
+			}
+			if fresh := freshEntries[dnKey(dn)]; fresh != nil && record.snapshot.Reusable && snapshot.Reusable && !equalAttributes(old, fresh, record.snapshot.Projection, snapshot.Projection) {
+				changed = true
+			}
+			if snapshot.MissingDN != "" && sameDN(old.DN, snapshot.MissingDN) {
+				changed = true
+			}
+		}
+	}
+	if changed {
+		for _, element := range c.records {
+			c.remove(element)
+		}
+		c.revision++
+	}
+	if ttl <= 0 {
+		return false, c.revision, nil
+	}
+	if size > c.policy.MaxRecordBytes || size > c.policy.MaxBytes || count > c.policy.MaxEntries {
+		c.rejected++
+		return false, c.revision, nil
+	}
+	if element := c.records[key]; element != nil {
+		c.remove(element)
+	}
+	for c.count+count > c.policy.MaxEntries || c.bytes+size > c.policy.MaxBytes {
+		c.remove(c.lru.Back())
+		c.evictions++
+	}
+	snapshot.Result = CloneResult(snapshot.Result)
+	snapshot.Projection = slices.Clone(snapshot.Projection)
+	if snapshot.ObservedAt.IsZero() {
+		snapshot.ObservedAt = c.now()
+	}
+	record := &queryRecord{key: key, scope: scope, snapshot: snapshot, expires: c.now().Add(min(ttl, c.policy.TTL)), bytes: size, count: count}
+	c.records[key] = c.lru.PushFront(record)
+	c.bytes += size
+	c.count += count
+	return true, c.revision, nil
+}
+
+func (c *QueryCache) Get(key [32]byte) (QuerySnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prune()
+	element := c.records[key]
+	if element == nil {
+		return QuerySnapshot{}, false
+	}
+	c.lru.MoveToFront(element)
+	snapshot := element.Value.(*queryRecord).snapshot
+	snapshot.Revision = c.revision
+	snapshot.Result = CloneResult(snapshot.Result)
+	snapshot.Projection = slices.Clone(snapshot.Projection)
+	return snapshot, true
+}
+
+// Reuse requires one complete snapshot covering every requested and predicate
+// attribute. Unknown predicates/projections never establish absence.
+func (c *QueryCache) Reuse(scope [32]byte, dn string, projection, predicates []string,
+	match func(*ldap.Entry) (bool, bool), typesOnly bool, negativeTTL time.Duration) (QuerySnapshot, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prune()
+	for element := c.lru.Front(); element != nil; element = element.Next() {
+		record := element.Value.(*queryRecord)
+		if record.scope != scope || !record.snapshot.Reusable || record.snapshot.Code != 0 {
+			continue
+		}
+		covered := true
+		for _, name := range append(slices.Clone(projection), predicates...) {
+			if name != "1.1" && !slices.Contains(record.snapshot.Projection, name) {
+				covered = false
+			}
+		}
+		if !covered {
+			continue
+		}
+		for _, entry := range record.snapshot.Result.Entries {
+			if !sameDN(entry.DN, dn) {
+				continue
+			}
+			matches, known := match(entry)
+			if !known {
+				continue
+			}
+			if !matches && (negativeTTL <= 0 || !c.now().Before(record.snapshot.ObservedAt.Add(negativeTTL))) {
+				continue
+			}
+			result := &ldap.SearchResult{}
+			if matches {
+				selected := &ldap.Entry{DN: entry.DN}
+				for _, attr := range entry.Attributes {
+					if slices.Contains(projection, strings.ToLower(attr.Name)) {
+						cloned := &ldap.EntryAttribute{Name: attr.Name}
+						if !typesOnly {
+							for _, value := range rawValues(attr) {
+								cloned.ByteValues = append(cloned.ByteValues, bytes.Clone(value))
+							}
+						}
+						selected.Attributes = append(selected.Attributes, cloned)
+					}
+				}
+				result.Entries = []*ldap.Entry{selected}
+			}
+			c.lru.MoveToFront(element)
+			return QuerySnapshot{Result: result, Revision: c.revision}, true
+		}
+	}
+	return QuerySnapshot{}, false
+}
