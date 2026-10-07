@@ -110,6 +110,10 @@ func completedDecision(code uint16) bindDecision {
 }
 
 func (b *Backend) authenticate(ctx context.Context, a *authenticator, name string, password []byte, release func()) bindDecision {
+	return b.authenticateWithMode(ctx, a, name, password, release, false)
+}
+
+func (b *Backend) authenticateWithMode(ctx context.Context, a *authenticator, name string, password []byte, release func(), forceLive bool) bindDecision {
 	if ctx.Err() != nil || !b.available() {
 		clear(password)
 		release()
@@ -120,8 +124,9 @@ func (b *Backend) authenticate(ctx context.Context, a *authenticator, name strin
 	}
 	generation := b.credentialGeneration()
 	match, matched := a.credentials.match(name, password, generation)
+	mayFallback := matched && !forceLive && match.absolute.After(a.now())
 	outage := b.credentialOutageState != nil && b.credentialOutageState()
-	if matched && (match.fresh || outage) {
+	if mayFallback && (match.fresh || outage) {
 		defer clear(password)
 		return cachedDecision(ctx, a, b, match, !match.fresh, release)
 	}
@@ -132,7 +137,7 @@ func (b *Backend) authenticate(ctx context.Context, a *authenticator, name strin
 	}
 	released := make(chan struct{})
 	attempt := ctx
-	if matched {
+	if mayFallback {
 		if deadline, ok := ctx.Deadline(); ok {
 			remaining := time.Until(deadline)
 			// Reserve bounded time to join canceled attempts, inspect every
@@ -147,7 +152,7 @@ func (b *Backend) authenticate(ctx context.Context, a *authenticator, name strin
 	if decision.code == 0 {
 		return decision
 	}
-	if matched && decision.outageOnly && ctx.Err() == nil && match.absolute.After(a.now()) {
+	if mayFallback && decision.outageOnly && ctx.Err() == nil && match.absolute.After(a.now()) {
 		// The live account reservation belongs to cleanup; do not bypass it.
 		select {
 		case <-decision.cleanup:

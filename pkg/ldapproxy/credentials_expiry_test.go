@@ -13,7 +13,7 @@ func TestCredentialStoreWipesIdleExpiredSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := newCredentialStore(policy, time.Now)
+	store := testCredentialStore(t, policy, time.Now)
 	defer store.close()
 	match, ok := store.put("id", "CN=user", "user", "", []byte("password"), "generation", store.revisionFor("generation"))
 	if !ok {
@@ -26,7 +26,7 @@ func TestCredentialStoreWipesIdleExpiredSecrets(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		store.mu.Lock()
-		expired := len(store.records) == 0
+		expired := store.stats.Passwords == 0
 		wiped := bytes.Equal(secret, make([]byte, len(secret)))
 		store.mu.Unlock()
 		if expired {

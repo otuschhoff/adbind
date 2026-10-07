@@ -20,7 +20,7 @@ func TestAuthPolicyDefaultsAndInvalidCredentialCacheFailExplicitly(t *testing.T)
 		{MaxConcurrent: -1},
 		{CallerRatePerSecond: 1001},
 		{AccountRatePerSecond: -1},
-		{PasswordCache: config.EffectivePasswordCache{Enabled: true, AbsoluteTTL: 901 * time.Second}},
+		{PasswordCache: config.EffectivePasswordCache{Enabled: true, AbsoluteTTL: 24*time.Hour + time.Second}},
 	} {
 		if _, err := newAuthenticator(policy); err == nil {
 			t.Fatal("invalid/unsupported authentication policy accepted", policy)

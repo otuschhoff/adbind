@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -86,6 +87,23 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 	}
 	if submissions.Load() != 1 || searches.Load() != 1 || b.CredentialSnapshot().Fresh != 100 || dc.PlainOperations.Load() != 0 {
 		t.Fatal("wire gate failed", submissions.Load(), searches.Load(), b.CredentialSnapshot())
+	}
+	clock.advance(6 * time.Minute)
+	b.credentialOutageState = func() bool { return true }
+	if err := client.Bind("user@example.test", secret); err != nil || submissions.Load() != 1 {
+		t.Fatal("verifier-only outage Bind submitted a password", err, submissions.Load())
+	}
+	cold := search("DC=example,DC=test", "(cn=*)", "cn")
+	cold.SizeLimit = 999
+	if _, err := client.Search(cold); !ldap.IsErrorWithCode(err, 52) || !strings.Contains(err.Error(), "live rebind required") {
+		t.Fatal("verifier-only query miss did not request protected rebind", err)
+	}
+	clock.advance(2 * time.Millisecond)
+	if err := client.Bind("user@example.test", secret); err != nil || submissions.Load() != 2 {
+		t.Fatal("requested rebind was answered from cache", err, submissions.Load())
+	}
+	if _, err := client.Search(cold); err != nil || searches.Load() != 2 {
+		t.Fatal("protected rebind did not restore user-only search", err, searches.Load())
 	}
 	clock.advance(2 * time.Millisecond)
 	assertCode(t, client.Bind("user@example.test", "different-password"), 49)
