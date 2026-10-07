@@ -1,11 +1,14 @@
 GO := env -u GOROOT GOTOOLCHAIN=go1.26.8 go
-PACKAGES := ./pkg/... ./cmd/...
+PACKAGES := ./pkg/... ./cmd/... ./internal/...
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
 
-.PHONY: check build test vet race shuffle tools security bench release
+.PHONY: check resources build test vet race shuffle tools security bench release
 
-check: build test vet race shuffle
+check: resources build test vet race shuffle
+
+resources:
+	$(GO) run ./cmd/eventlog-resource -check
 
 build:
 	$(GO) build ./cmd/...

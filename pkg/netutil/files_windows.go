@@ -9,3 +9,7 @@ import (
 func openRegularInput(path string) (*os.File, error) {
 	return windowsplatform.OpenRegularFile(path)
 }
+
+func OpenPrivateInput(path string) (*os.File, error) {
+	return windowsplatform.OpenPrivateFile(path, false)
+}

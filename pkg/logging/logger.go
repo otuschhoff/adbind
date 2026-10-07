@@ -46,6 +46,8 @@ type Options struct {
 	MirrorFilePath  string
 	AutoSuffixFile  bool
 	File            *FileOptions
+	Syslog          *SyslogOptions
+	EventLog        *EventLogOptions
 	Structured      *DispatcherOptions
 	DisableConsole  bool
 	ShutdownTimeout time.Duration
@@ -153,7 +155,7 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 			}
 		}
 	}
-	if opts.Structured != nil || fileOptions != nil || opts.DisableConsole || runtime.GOOS == "windows" {
+	if opts.Structured != nil || fileOptions != nil || opts.Syslog != nil || opts.EventLog != nil || opts.DisableConsole || runtime.GOOS == "windows" {
 		policy := DispatcherOptions{}
 		if opts.Structured != nil {
 			policy = *opts.Structured
@@ -164,6 +166,12 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 			}
 		}
 		var specs []SinkSpec
+		cleanup := func(cause error) error {
+			for _, spec := range specs {
+				cause = errors.Join(cause, spec.Sink.Close())
+			}
+			return cause
+		}
 		if l.useStdout && !opts.DisableConsole {
 			specs = append(specs, SinkSpec{Name: "console", Sink: consoleSink{}})
 		}
@@ -173,17 +181,28 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 		if fileOptions != nil {
 			file, err := OpenFileSink(*fileOptions)
 			if err != nil {
-				return nil, err
+				return nil, cleanup(err)
 			}
 			specs = append(specs, SinkSpec{Name: "file", Local: true, Sink: file})
 			l.mirrorFilePath, l.useFile = fileOptions.Path, true
 		}
+		if opts.EventLog != nil {
+			sink, err := NewEventLogSink(*opts.EventLog)
+			if err != nil {
+				return nil, cleanup(err)
+			}
+			specs = append(specs, SinkSpec{Name: "eventlog", Local: true, Sink: sink})
+		}
+		if opts.Syslog != nil {
+			sink, err := NewSyslogSink(*opts.Syslog)
+			if err != nil {
+				return nil, cleanup(err)
+			}
+			specs = append(specs, SinkSpec{Name: "syslog", Sink: sink})
+		}
 		dispatcher, err := NewDispatcher(policy, specs...)
 		if err != nil {
-			for _, spec := range specs {
-				err = errors.Join(err, spec.Sink.Close())
-			}
-			return nil, err
+			return nil, cleanup(err)
 		}
 		l.dispatcher = dispatcher
 	}
@@ -198,6 +217,12 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 	l.shutdownTimeout = opts.ShutdownTimeout
 	if l.shutdownTimeout == 0 {
 		l.shutdownTimeout = 2 * time.Second
+	}
+	if opts.Syslog != nil && (opts.Syslog.Transport == "" || opts.Syslog.Transport == "tcp") {
+		if err := l.Emit(Event{ID: EventSink, Severity: SevWarn, Component: "logging", Endpoint: opts.Syslog.Address,
+			ErrorCode: "plaintext_syslog", Message: "TCP syslog provides neither encryption nor collector authentication; select verified TLS for sensitive deployments"}); err != nil {
+			return nil, errors.Join(err, l.Close())
+		}
 	}
 	return l, nil
 }

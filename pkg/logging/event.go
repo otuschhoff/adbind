@@ -81,6 +81,13 @@ func safeCode(code string) string {
 }
 
 func EncodeEvent(event Event) (Record, error) {
+	return encodeEventLimit(event, MaxEventBytes)
+}
+
+func encodeEventLimit(event Event, limit int) (Record, error) {
+	if limit < 1024 || limit > MaxEventBytes {
+		return Record{}, errors.New("invalid structured event serialization limit")
+	}
 	if event.ID == 0 || event.Severity < SevEmerg || event.Severity > SevDebug || event.Duration < 0 {
 		return Record{}, errors.New("invalid structured logging event")
 	}
@@ -106,10 +113,10 @@ func EncodeEvent(event Event) (Record, error) {
 		if err != nil {
 			return Record{}, err
 		}
-		if len(data)+1 <= MaxEventBytes {
+		if len(data)+1 <= limit {
 			return Record{Event: event, Line: string(data) + "\n"}, nil
 		}
-		excess := len(data) + 1 - MaxEventBytes
+		excess := len(data) + 1 - limit
 		if len(event.Message) == 0 {
 			return Record{}, errors.New("event metadata exceeds serialization limit")
 		}

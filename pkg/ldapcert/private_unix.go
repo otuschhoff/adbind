@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 func privateDirectory(path string) error {
@@ -28,6 +30,9 @@ func privateDirectory(path string) error {
 }
 
 func privateFile(path string, create bool) (*os.File, error) {
+	if !create {
+		return netutil.OpenPrivateInput(path)
+	}
 	flags := os.O_RDONLY | syscall.O_NOFOLLOW | syscall.O_NONBLOCK
 	if create {
 		flags = os.O_WRONLY | os.O_CREATE | os.O_EXCL | syscall.O_NOFOLLOW

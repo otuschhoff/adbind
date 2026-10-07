@@ -28,6 +28,15 @@ type SinkSpec struct {
 	Sink  Sink
 }
 
+type SinkDescription struct {
+	Destination string
+	Transport   string
+	Plaintext   bool
+}
+
+type describedSink interface{ Description() SinkDescription }
+type connectedSink interface{ Connected() bool }
+
 type DispatcherOptions struct {
 	Instance       string
 	Generation     uint64
@@ -53,6 +62,10 @@ type SinkHealth struct {
 	Failures      uint64 `json:"failures"`
 	LossReported  uint64 `json:"loss_reported"`
 	LastErrorCode string `json:"last_error_code"`
+	Destination   string `json:"destination,omitempty"`
+	Transport     string `json:"transport,omitempty"`
+	Plaintext     bool   `json:"plaintext,omitempty"`
+	Connected     *bool  `json:"connected,omitempty"`
 }
 
 type LoggingHealth struct {
@@ -89,10 +102,12 @@ type sinkWorker struct {
 
 func sinkErrorCode(err error) string {
 	switch {
-	case errors.Is(err, context.DeadlineExceeded):
-		return "write_timeout"
 	case errors.Is(err, context.Canceled):
 		return "write_cancelled"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
+		return "write_timeout"
+	case errors.Is(err, ErrSyslogTLS):
+		return "tls_failed"
 	case logDiskFull(err):
 		return "disk_full"
 	case errors.Is(err, os.ErrPermission):
@@ -151,6 +166,10 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 	for _, spec := range specs {
 		w := &sinkWorker{dispatcher: d, spec: spec, wake: make(chan struct{}, 1), done: make(chan struct{}),
 			health: SinkHealth{Name: spec.Name, Local: spec.Local, State: "healthy"}}
+		if sink, ok := spec.Sink.(describedSink); ok {
+			info := sink.Description()
+			w.health.Destination, w.health.Transport, w.health.Plaintext = info.Destination, info.Transport, info.Plaintext
+		}
 		d.workers = append(d.workers, w)
 		go w.run(ctx)
 	}
@@ -188,6 +207,24 @@ func (d *Dispatcher) emergencyEvent(event Event) {
 	if d.closed && event.ID != EventSink {
 		return
 	}
+	if !d.closed {
+		record, err := EncodeEvent(event)
+		if err != nil {
+			d.rejected++
+		} else {
+			for _, w := range d.workers {
+				if !w.spec.Local || w.spec.Name == event.Endpoint {
+					continue
+				}
+				w.mu.Lock()
+				healthy := w.health.State == "healthy"
+				w.mu.Unlock()
+				if healthy {
+					w.enqueue(record)
+				}
+			}
+		}
+	}
 	select {
 	case d.emergency <- event:
 	default:
@@ -212,47 +249,54 @@ func (d *Dispatcher) Emit(event Event) error {
 	}
 	accepted := false
 	for _, w := range d.workers {
-		w.mu.Lock()
-		before := w.health.Dropped
-		size := int64(len(record.Line))
-		for len(w.queue) >= d.opts.MaxQueueEvents || w.health.QueueBytes+size > d.opts.MaxQueueBytes {
-			victim := -1
-			for i, candidate := range w.queue {
-				if candidate.Event.Severity > record.Event.Severity &&
-					(victim < 0 || candidate.Event.Severity > w.queue[victim].Event.Severity) {
-					victim = i
-				}
-			}
-			if victim < 0 {
-				break
-			}
-			w.health.QueueBytes -= int64(len(w.queue[victim].Line))
-			copy(w.queue[victim:], w.queue[victim+1:])
-			w.queue[len(w.queue)-1] = Record{}
-			w.queue = w.queue[:len(w.queue)-1]
-			w.health.Dropped++
-		}
-		if len(w.queue) < d.opts.MaxQueueEvents && w.health.QueueBytes+size <= d.opts.MaxQueueBytes {
-			w.queue = append(w.queue, record)
-			w.health.QueueBytes += size
-			accepted = true
-			select {
-			case w.wake <- struct{}{}:
-			default:
-			}
-		} else {
-			w.health.Dropped++
-		}
-		w.health.QueueEvents = len(w.queue)
-		if w.health.Dropped != before {
-			w.health.State, w.health.LastErrorCode = "degraded", "queue_full"
-		}
-		w.mu.Unlock()
+		accepted = w.enqueue(record) || accepted
 	}
 	if !accepted {
 		return ErrQueueFull
 	}
 	return nil
+}
+
+func (w *sinkWorker) enqueue(record Record) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	opts := w.dispatcher.opts
+	before := w.health.Dropped
+	size := int64(len(record.Line))
+	accepted := false
+	for len(w.queue) >= opts.MaxQueueEvents || w.health.QueueBytes+size > opts.MaxQueueBytes {
+		victim := -1
+		for i, candidate := range w.queue {
+			if candidate.Event.Severity > record.Event.Severity &&
+				(victim < 0 || candidate.Event.Severity > w.queue[victim].Event.Severity) {
+				victim = i
+			}
+		}
+		if victim < 0 {
+			break
+		}
+		w.health.QueueBytes -= int64(len(w.queue[victim].Line))
+		copy(w.queue[victim:], w.queue[victim+1:])
+		w.queue[len(w.queue)-1] = Record{}
+		w.queue = w.queue[:len(w.queue)-1]
+		w.health.Dropped++
+	}
+	if len(w.queue) < opts.MaxQueueEvents && w.health.QueueBytes+size <= opts.MaxQueueBytes {
+		w.queue = append(w.queue, record)
+		w.health.QueueBytes += size
+		accepted = true
+		select {
+		case w.wake <- struct{}{}:
+		default:
+		}
+	} else {
+		w.health.Dropped++
+	}
+	w.health.QueueEvents = len(w.queue)
+	if w.health.Dropped != before {
+		w.health.State, w.health.LastErrorCode = "degraded", "queue_full"
+	}
+	return accepted
 }
 
 func (d *Dispatcher) Snapshot() LoggingHealth {
@@ -261,7 +305,12 @@ func (d *Dispatcher) Snapshot() LoggingHealth {
 	health := LoggingHealth{Closed: d.closed, EmergencyDropped: d.emDropped, Rejected: d.rejected}
 	for _, w := range d.workers {
 		w.mu.Lock()
-		health.Sinks = append(health.Sinks, w.health)
+		state := w.health
+		if sink, ok := w.spec.Sink.(connectedSink); ok {
+			connected := sink.Connected()
+			state.Connected = &connected
+		}
+		health.Sinks = append(health.Sinks, state)
 		w.mu.Unlock()
 	}
 	return health

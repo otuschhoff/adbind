@@ -1,4 +1,4 @@
-# Systemd Journal Logging for adbind
+# Logging for adbind
 
 ## Bounded structured logging (W11)
 
@@ -87,11 +87,119 @@ timestamped active files become bounded archives. Restarting cannot bypass
 retention by creating an unlimited set of timestamped files.
 
 `config.EffectiveLogging.NewLogger(options)` explicitly constructs a configured
-file owner and wires configuration queue/file limits. Instance/generation,
+sink owners and wires configuration queue/file limits. Instance/generation,
 write/drain budgets, and emergency diagnostics can be provided by its owner.
-It rejects selected Event Log/syslog sinks until W12 rather than silently
-ignoring them. Normal Windows proxy/SCM startup and `adctl service log` remain
+W12 implements explicitly selected Event Log and TCP/TLS syslog sinks; invalid
+or unprovisioned selections fail initialization rather than being ignored.
+Normal Windows proxy/SCM startup and `adctl service log` remain
 gated for their later phases; platform-check still activates no configured sinks.
+
+## Windows Event Log and TCP/TLS syslog (W12)
+
+These are library APIs, not a Windows runtime bootstrap. Configure an explicit
+owner with `config.EffectiveLogging.NewLogger(options)`, or use
+`logging.Options.EventLog` / `Syslog`. The configured owner requires Event Log
+or bounded files as a local diagnostic channel. Collector unavailability does
+not prevent startup; a missing or invalid Event Log registration does.
+Construction failure closes already opened sink owners.
+
+### Registered Windows Event Log source
+
+The default classic registered source is **adbind** in **Application**.
+`InstallEventLogSource(source, absoluteMessageFile)` and
+`RemoveEventLogSource(source)` are explicit elevated provisioning helpers.
+They are never called automatically by sink initialization or event writes.
+Only the bounded `adbind` / `adbind-...` namespace is accepted. The registrar
+refuses unrelated/unowned registrations, validates embedded message resources
+through data-only loading, permits idempotent owned updates, and reports
+rollback failures. The executable/resource path must be canonical, local, and
+free of reparse points. W14 will wire these helpers into transactional enable;
+there is no service-install command for them yet.
+
+Stable IDs **1000-1003** use one structured JSON insertion string. Severity
+0-3 maps to native Error, 4 to Warning, and 5-7 to Information; JSON preserves
+the exact severity and all common metadata. Event Log records have a stricter
+**24 KiB JSON limit**, with shared truncation metadata, to remain safely below
+the native UTF-16/event-size ceiling. This does not lower the file/syslog cap.
+Report failures retire the source handle; subsequent queued writes reopen it
+under the dispatcher backoff policy.
+
+`InspectEventLogSource(source)` exposes the source/channel, resource path,
+schema version, IDs, native types, effective Application capacity, retention
+seconds, and overwrite policy. Registration does not change shared Application
+capacity or retention; **host policy controls Event Log history**. Removing a
+source does not remove historical events, but future rendering needs its message
+resources to remain available.
+
+The checked-in `provider_windows_{amd64,arm64,386}.syso` message tables link
+transitively into Windows commands. Regenerate with
+`go run ./cmd/eventlog-resource`; verify with
+`go run ./cmd/eventlog-resource -check` or `make resources`. The deterministic
+pure-Go generator needs no Windows SDK/resource compiler; `make check` includes
+resource freshness and generator tests.
+
+### Direct syslog transport
+
+With `logging.syslog.enabled: true`, omission of `address` selects
+**syslog.&lt;validated-primary-AD-DNS-domain&gt;:514** for `transport: tcp`,
+or port **6514** for explicitly selected `transport: tls`. Explicit bounded
+unicast host:port destinations take precedence, including IPv6 literals in
+brackets. This is the daemon's primary AD DNS domain, never a user's domain,
+NetBIOS name or DNS search suffix. There is no UDP, broadcast or plaintext
+fallback.
+
+Messages use **RFC 5424**, daemon facility, shared severity, a UTC timestamp
+with at most six fractional digits, app name `adbind`, process ID, and
+`event-<id>` MSGID. The UTF-8 BOM and full versioned JSON are in MSG; JSON keeps
+the original nanosecond timestamp. **RFC 6587 octet counting** measures encoded
+bytes, not characters or lines; embedded newlines cannot break framing.
+The complete RFC 5424 message is capped at 64 KiB, with explicit shared
+truncation metadata; its length prefix is additional framing.
+
+TLS enforces hostname/IP verification, TLS 1.2 or newer, and no renegotiation
+or downgrade. The configured owner reuses upstream LDAP's host CA loader,
+including Windows LocalMachine trust, plus optional `tls_ca_file`. Additional
+CA trust does not replace host trust. Optional mTLS requires both
+`tls_certificate` and `tls_private_key`; the latter must be an owned private
+regular input, not a reparse/symlink leaf. Inputs are capped at 1 MiB, chains
+at 16 certificates, and the leaf must be currently valid, non-CA and usable for
+client authentication. Temporary private-key input bytes are erased after
+parsing; the TLS key remains in memory for connection use.
+
+Example logging fragment for a future configured Windows runtime:
+
+```yaml
+logging:
+  eventlog:
+    enabled: true
+  syslog:
+    enabled: true
+    transport: tls
+    # address: collector.example.test:6514
+    # tls_ca_file: 'C:\ProgramData\adbind\collector-ca.pem'
+    # tls_certificate: 'C:\ProgramData\adbind\client.pem'
+    # tls_private_key: 'C:\ProgramData\adbind\private\client.key'
+```
+
+Plain TCP emits a local structured `plaintext_syslog` warning: **TCP/514 has
+neither encryption nor collector authentication**. Select verified TLS for
+sensitive deployments. Credentials are forbidden in either transport.
+
+Each worker lazily owns one persistent connection. A single two-second maximum
+budget (or shorter caller/dispatcher budget) covers DNS A/AAAA resolution,
+connect, TLS handshake and write. Cancellation interrupts blocked socket I/O;
+failed/short writes retire the connection. Reconnection occurs for pending
+events through bounded dispatcher backoff, not background idle probes. Failed
+events are counted as lost, never replayed onto a possibly partial stream.
+Recovery sends a loss summary before a normal event.
+
+Health additionally exposes destination, transport, plaintext selection and
+connected state. Runtime failure notices use the same bounded priority queues
+of another healthy local sink, excluding the failed sink, plus the existing
+bounded emergency channel. Local sink failure and collector failure cannot
+block authentication or each other's workers. TCP write success is not a
+collector acknowledgement: delivery remains **best-effort**, with no durable
+spool or collector-history query. W15 log inspection will use local sources.
 
 ## Overview
 
