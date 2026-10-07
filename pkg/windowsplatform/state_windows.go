@@ -1,0 +1,207 @@
+package windowsplatform
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+const fileAllAccess windows.ACCESS_MASK = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff
+
+type state struct {
+	directory windows.Handle
+	lock      windows.Handle
+	once      sync.Once
+	err       error
+}
+
+func currentSID() (string, error) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return "", err
+	}
+	return user.User.Sid.String(), nil
+}
+
+func privateDirectory(path string) (windows.Handle, error) {
+	if err := ValidateLocalPath(path); err != nil {
+		return windows.InvalidHandle, err
+	}
+	sid, err := currentSID()
+	if err != nil {
+		return windows.InvalidHandle, err
+	}
+	descriptor, err := windows.SecurityDescriptorFromString("O:" + sid + "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;" + sid + ")")
+	if err != nil {
+		return windows.InvalidHandle, err
+	}
+	security := windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: descriptor}
+	clean := filepath.Clean(path)
+	current := clean[:3]
+	for _, part := range strings.Split(clean[3:], string(filepath.Separator)) {
+		if part == "" {
+			continue
+		}
+		current = filepath.Join(current, part)
+		pointer, err := windows.UTF16PtrFromString(current)
+		if err != nil {
+			return windows.InvalidHandle, err
+		}
+		if err := windows.CreateDirectory(pointer, &security); err != nil && !errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
+			return windows.InvalidHandle, err
+		}
+		attributes, err := windows.GetFileAttributes(pointer)
+		if err != nil || attributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 || attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return windows.InvalidHandle, errors.Join(errors.New("state path must contain only real directories"), err)
+		}
+	}
+	pointer, err := windows.UTF16PtrFromString(clean)
+	if err != nil {
+		return windows.InvalidHandle, err
+	}
+	handle, err := windows.CreateFile(pointer, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return windows.InvalidHandle, err
+	}
+	if err := validatePrivateHandle(handle, sid, true); err != nil {
+		return windows.InvalidHandle, errors.Join(err, windows.CloseHandle(handle))
+	}
+	return handle, nil
+}
+
+func validatePrivateHandle(handle windows.Handle, sid string, directory bool) error {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 || (info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory {
+		return errors.New("private state must not use reparse points or unexpected file types")
+	}
+	descriptor, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, err := descriptor.Owner()
+	if err != nil || owner == nil {
+		return errors.Join(errors.New("private state owner is unavailable"), err)
+	}
+	trusted := func(value string) bool { return value == sid || value == "S-1-5-18" || value == "S-1-5-32-544" }
+	if !trusted(owner.String()) {
+		return errors.New("private state owner is not the current user, SYSTEM or Administrators")
+	}
+	control, _, err := descriptor.Control()
+	if err != nil {
+		return err
+	}
+	if directory && control&windows.SE_DACL_PROTECTED == 0 {
+		return errors.New("private state directory requires a protected DACL; inherited permissions are not accepted")
+	}
+	acl, _, err := descriptor.DACL()
+	if err != nil || acl == nil || acl.AceCount == 0 || acl.AceCount > 16 {
+		return errors.Join(errors.New("private state requires a bounded non-null DACL"), err)
+	}
+	currentUser := false
+	for index := uint32(0); index < uint32(acl.AceCount); index++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, index, &ace); err != nil {
+			return err
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Mask != fileAllAccess {
+			return errors.New("private state permits only explicit full-control grants to trusted identities")
+		}
+		if ace.Header.AceFlags&windows.INHERIT_ONLY_ACE != 0 {
+			return errors.New("private state cannot use inherit-only access grants")
+		}
+		// ACCESS_ALLOWED_ACE stores its variable-length SID starting at SidStart.
+		identity := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if !identity.IsValid() || !trusted(identity.String()) {
+			return errors.New("private state DACL grants access to an untrusted identity")
+		}
+		if directory && ace.Header.AceFlags&(windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE) != windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE {
+			return errors.New("private state permissions must inherit to files and directories")
+		}
+		currentUser = currentUser || identity.String() == sid
+	}
+	if !currentUser {
+		return errors.New("private state DACL must grant the current user access")
+	}
+	return nil
+}
+
+func PreparePrivateDirectory(path string) error {
+	handle, err := privateDirectory(path)
+	if err != nil {
+		return err
+	}
+	return windows.CloseHandle(handle)
+}
+
+func OpenState(path string) (State, error) {
+	directory, err := privateDirectory(path)
+	if err != nil {
+		return nil, fmt.Errorf("private state directory: %w", err)
+	}
+	fail := func(err error) (State, error) { return nil, errors.Join(err, windows.CloseHandle(directory)) }
+	name, err := windows.NewNTUnicodeString("instance.lock")
+	if err != nil {
+		return fail(err)
+	}
+	// Anchor the lock in the validated directory, not a second pathname lookup.
+	attributes := windows.OBJECT_ATTRIBUTES{
+		Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: directory,
+		ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE,
+	}
+	var handle windows.Handle
+	var status windows.IO_STATUS_BLOCK
+	err = windows.NtCreateFile(&handle, windows.GENERIC_READ|windows.GENERIC_WRITE|windows.READ_CONTROL|windows.SYNCHRONIZE, &attributes, &status,
+		nil, windows.FILE_ATTRIBUTE_NORMAL, 0, windows.FILE_OPEN_IF, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	if errors.Is(err, windows.STATUS_SHARING_VIOLATION) {
+		return fail(ErrAlreadyRunning)
+	}
+	if err != nil {
+		return fail(fmt.Errorf("open state instance lock: %w", err))
+	}
+	sid, err := currentSID()
+	if err == nil {
+		err = validatePrivateHandle(handle, sid, false)
+	}
+	if err != nil {
+		return fail(errors.Join(err, windows.CloseHandle(handle)))
+	}
+	return &state{directory: directory, lock: handle}, nil
+}
+
+func (s *state) Close() error {
+	s.once.Do(func() { s.err = errors.Join(windows.CloseHandle(s.lock), windows.CloseHandle(s.directory)) })
+	return s.err
+}
+
+func OpenRegularFile(path string) (*os.File, error) {
+	if err := ValidateLocalPath(path); err != nil {
+		return nil, err
+	}
+	pointer, err := windows.UTF16PtrFromString(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	handle, err := windows.CreateFile(pointer, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return nil, errors.Join(err, windows.CloseHandle(handle))
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+		return nil, errors.Join(errors.New("input must be a regular file, not a directory or reparse point"), windows.CloseHandle(handle))
+	}
+	return os.NewFile(uintptr(handle), path), nil
+}

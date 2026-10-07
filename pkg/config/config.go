@@ -144,6 +144,9 @@ func LoadConfigPlan(path string) (*Config, error) {
 	if err := config.validateProfile(); err != nil {
 		return nil, err
 	}
+	if err := validateHostProfile(config.Profile()); err != nil {
+		return nil, err
+	}
 
 	// Set defaults
 	defaults := []struct {
@@ -242,7 +245,7 @@ func LoadConfigPlan(path string) (*Config, error) {
 	}
 
 	if config.Profile() == WindowsProxyProfile {
-		if _, err := config.EffectiveWindowsSettings(); err != nil {
+		if err := config.ValidatePlan(); err != nil {
 			return nil, err
 		}
 	}
@@ -253,6 +256,15 @@ func LoadConfigPlan(path string) (*Config, error) {
 // It returns an error if any required field is missing or invalid.
 // Only dns_domain is required; authentication via either bind credentials or Kerberos.
 func (c *Config) Validate() error {
+	return c.validate(true)
+}
+
+// ValidatePlan checks policy without requiring provisioned credential files.
+func (c *Config) ValidatePlan() error {
+	return c.validate(false)
+}
+
+func (c *Config) validate(checkFiles bool) error {
 	if c == nil {
 		return fmt.Errorf("configuration is required")
 	}
@@ -263,8 +275,8 @@ func (c *Config) Validate() error {
 		if _, err := c.EffectiveWindowsSettings(); err != nil {
 			return err
 		}
-		if c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "" {
-			return fmt.Errorf("windows_proxy requires an explicit keytab path until Windows path provisioning is implemented")
+		if checkFiles && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
+			return fmt.Errorf("windows_proxy runtime validation requires a provisioned keytab path")
 		}
 	}
 	if c.LDAP.PageSize < 0 || c.LDAP.PageSize > 10000 {
@@ -321,13 +333,13 @@ func (c *Config) Validate() error {
 
 	// Check authentication: either bind credentials or Kerberos
 	hasBindCreds := c.LDAP.BindDN != "" && c.LDAP.BindPassword != ""
-	hasKerberos := c.Kerberos != nil && c.Kerberos.Keytab != "" && (c.Kerberos.Principal != "" || c.Profile() == WindowsProxyProfile)
+	hasKerberos := c.Kerberos != nil && ((c.Kerberos.Keytab != "" && (c.Kerberos.Principal != "" || c.Profile() == WindowsProxyProfile)) || (!checkFiles && c.Profile() == WindowsProxyProfile))
 
 	if !hasBindCreds && !hasKerberos {
 		return fmt.Errorf("either LDAP bind credentials or Kerberos configuration is required")
 	}
 
-	if hasKerberos {
+	if checkFiles && hasKerberos {
 		// Validate keytab file exists
 		if _, err := os.Stat(c.Kerberos.Keytab); err != nil {
 			return fmt.Errorf("keytab file not found: %v", err)

@@ -1,0 +1,187 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"golang.org/x/sys/windows"
+)
+
+func foregroundFixture(t *testing.T) (string, string) {
+	t.Helper()
+	root := t.TempDir()
+	path := filepath.Join(root, "config.yaml")
+	if err := os.WriteFile(path, []byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path, filepath.Join(root, "state")
+}
+
+func TestUnsupportedNormalAndSCMStartup(t *testing.T) {
+	for _, args := range [][]string{{}, {"--service"}, {"--service", "--platform-check"}} {
+		cmd := newWindowsCommand()
+		cmd.SetArgs(args)
+		cmd.SetOut(io.Discard)
+		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "not implemented") {
+			t.Fatal("unfinished production/service runtime activated", args, err)
+		}
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("synthetic output failure") }
+
+func TestForegroundFailureAndCancellationReleaseResources(t *testing.T) {
+	path, state := foregroundFixture(t)
+	cfg, err := config.LoadConfigPlan(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := runPlatformCheck(cancelled, state, cfg, io.Discard); !errors.Is(err, context.Canceled) {
+		t.Fatal("pre-cancelled startup was accepted", err)
+	}
+	if _, err := os.Stat(state); !os.IsNotExist(err) {
+		t.Fatal("pre-cancelled startup created state", err)
+	}
+	if err := runPlatformCheck(context.Background(), state, cfg, failingWriter{}); err == nil || !strings.Contains(err.Error(), "synthetic output failure") {
+		t.Fatal("output failure ignored", err)
+	}
+	owner, err := windowsplatform.OpenState(state)
+	if err != nil {
+		t.Fatal("failed startup retained state handles", err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWindowsForegroundHelper(t *testing.T) {
+	if os.Getenv("ADBIND_W02_HELPER") != "1" {
+		return
+	}
+	cmd := newWindowsCommand()
+	cmd.SetArgs([]string{"--platform-check", "--config", os.Getenv("ADBIND_W02_CONFIG"), "--state-dir", os.Getenv("ADBIND_W02_STATE")})
+	if err := cmd.Execute(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
+	path, state := foregroundFixture(t)
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	arguments := []string{"-test.run=^TestWindowsForegroundHelper$"}
+	if binary := os.Getenv("ADBIND_W02_BINARY"); binary != "" {
+		executable = binary
+		arguments = []string{"--platform-check", "--config", path, "--state-dir", state}
+	}
+	output := filepath.Join(t.TempDir(), "foreground.log")
+	file, err := os.Create(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	child := exec.Command(executable, arguments...)
+	child.Env = append(os.Environ(), "ADBIND_W02_HELPER=1", "ADBIND_W02_CONFIG="+path, "ADBIND_W02_STATE="+state)
+	child.Stdout, child.Stderr = file, file
+	child.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NEW_CONSOLE}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	finished := false
+	defer func() {
+		if !finished {
+			if err := child.Process.Kill(); err != nil {
+				t.Error(err)
+			}
+			<-done
+		}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		body, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(body, []byte("readiness=unavailable")) {
+			break
+		}
+		select {
+		case err := <-done:
+			finished = true
+			t.Fatalf("foreground exited before readiness metadata: %v: %s", err, body)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("foreground initialization exceeded 10s: %s", body)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	duplicateCtx, cancelDuplicate := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelDuplicate()
+	duplicate := exec.CommandContext(duplicateCtx, executable, arguments...)
+	duplicate.Env = child.Env
+	body, err := duplicate.CombinedOutput()
+	if err == nil || !bytes.Contains(body, []byte("another adbind process owns")) {
+		t.Fatalf("cross-process duplicate accepted: %v: %s", err, body)
+	}
+	kernel := windows.NewLazySystemDLL("kernel32.dll")
+	free := kernel.NewProc("FreeConsole")
+	attach := kernel.NewProc("AttachConsole")
+	control := kernel.NewProc("SetConsoleCtrlHandler")
+	event := kernel.NewProc("GenerateConsoleCtrlEvent")
+	if ok, _, err := free.Call(); ok == 0 && !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
+		t.Fatal("detach test harness console", err)
+	}
+	if ok, _, err := attach.Call(uintptr(child.Process.Pid)); ok == 0 {
+		t.Fatal("attach dedicated child console", err)
+	}
+	defer free.Call()
+	if ok, _, err := control.Call(0, 1); ok == 0 {
+		t.Fatal("protect test harness from Ctrl+C", err)
+	}
+	defer control.Call(0, 0)
+	started := time.Now()
+	if ok, _, err := event.Call(windows.CTRL_C_EVENT, 0); ok == 0 {
+		t.Fatal("send native Ctrl+C", err)
+	}
+	select {
+	case err := <-done:
+		finished = true
+		if err != nil {
+			t.Fatal("foreground Ctrl+C failed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("foreground Ctrl+C exceeded 5s")
+	}
+	t.Logf("native Ctrl+C shutdown: %s", time.Since(started))
+	owner, err := windowsplatform.OpenState(state)
+	if err != nil {
+		t.Fatal("Ctrl+C leaked state/instance handles", err)
+	}
+	if err := owner.Close(); err != nil {
+		t.Fatal(err)
+	}
+	body, err = os.ReadFile(output)
+	if err != nil || !bytes.Contains(body, []byte("state handles released")) {
+		t.Fatal("shutdown did not report released resources", err)
+	}
+}

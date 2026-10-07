@@ -15,6 +15,13 @@ func main() {
 		log.Printf("Warning: failed to initialize logging: %v", err)
 	}
 
+	if err := newControlCommand().Execute(); err != nil {
+		log.Printf("Error: %v", err)
+		os.Exit(1)
+	}
+}
+
+func newControlCommand() *cobra.Command {
 	rootCmd := &cobra.Command{
 		Use:           "adctl",
 		Short:         "Active Directory control tool for adbind",
@@ -26,9 +33,7 @@ func main() {
 
 	rootCmd.AddCommand(newJoinCmd())
 	rootCmd.AddCommand(newSPNCmd())
+	addPlatformCommands(rootCmd)
 
-	if err := rootCmd.Execute(); err != nil {
-		log.Printf("Error: %v", err)
-		os.Exit(1)
-	}
+	return rootCmd
 }

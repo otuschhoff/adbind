@@ -22,6 +22,9 @@ type Policy struct {
 func (policy Policy) Enabled() bool { return policy.Resolver || policy.Kerberos || policy.SSH }
 
 func (policy Policy) WithDefaults() Policy {
+	if hostPlatformError() != nil {
+		return policy
+	}
 	defaults := []struct {
 		value    *string
 		fallback string
@@ -43,6 +46,9 @@ func (policy Policy) WithDefaults() Policy {
 func (policy Policy) Validate() error {
 	if !policy.Enabled() {
 		return nil
+	}
+	if err := hostPlatformError(); err != nil {
+		return err
 	}
 	policy = policy.WithDefaults()
 	seen := make(map[string]bool)

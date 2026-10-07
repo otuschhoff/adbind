@@ -193,6 +193,9 @@ func (c *Config) RequireSupportedRuntime() error {
 	if err := c.validateProfile(); err != nil {
 		return err
 	}
+	if err := validateHostProfile(c.Profile()); err != nil {
+		return err
+	}
 	if c.Profile() == WindowsProxyProfile {
 		return ErrRuntimeUnsupported
 	}

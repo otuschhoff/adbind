@@ -108,6 +108,20 @@ logging:
 	}
 }
 
+func TestWindowsPlanValidatesCommonBudgetsWithoutCredentialFiles(t *testing.T) {
+	cfg := windowsPlan(t, "")
+	if err := cfg.ValidatePlan(); err != nil {
+		t.Fatal("unprovisioned policy planning rejected", err)
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("unprovisioned runtime validation accepted")
+	}
+	cfg.ServiceLimits.ShutdownTimeout = -time.Second
+	if err := cfg.ValidatePlan(); err == nil || !strings.Contains(err.Error(), "service_limits") {
+		t.Fatal("negative foreground drain budget accepted", err)
+	}
+}
+
 func TestWindowsProtectionDependentDefaults(t *testing.T) {
 	for _, protection := range []string{"tls", "tls_gss_seal", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {

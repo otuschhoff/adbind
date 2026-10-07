@@ -3,15 +3,13 @@ package netutil
 import (
 	"errors"
 	"io"
-	"os"
-	"syscall"
 )
 
 func ReadRegularFile(path string, maxBytes int64) ([]byte, error) {
 	if maxBytes < 1 {
 		return nil, errors.New("invalid file size limit")
 	}
-	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	file, err := openRegularInput(path)
 	if err != nil {
 		return nil, err
 	}

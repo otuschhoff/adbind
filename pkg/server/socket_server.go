@@ -1,3 +1,5 @@
+//go:build !windows
+
 // Package server implements the Unix domain socket server for winbindd protocol communication.
 // It handles incoming connections from NSS/PAM libraries and routes requests to handlers.
 package server
@@ -26,7 +28,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
-	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 var winbindNameRe = regexp.MustCompile(`(?i)^winbind.*`)
@@ -35,12 +36,6 @@ type socketHolder struct {
 	pid     int
 	name    string
 	cmdline string
-}
-
-type DeferredHandler struct {
-	mu      sync.RWMutex
-	handler RequestHandler
-	ready   chan struct{}
 }
 
 // Server represents a Unix domain socket server that accepts winbindd protocol connections.
@@ -64,79 +59,6 @@ func (s *Server) Admission() netutil.AdmissionSnapshot { return s.work.Admission
 type socketConversationRecorder struct {
 	file    *logging.PrivateRecord
 	started time.Time
-}
-
-// RequestHandler defines the interface for handling winbindd requests.
-// Implementations must process requests and return appropriate responses.
-type RequestHandler interface {
-	HandleRequest(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
-}
-
-type ContextRequestHandler interface {
-	HandleRequestContext(context.Context, *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
-}
-
-func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest) (response *protocol.WinbinddResponse, err error) {
-	started := time.Now()
-	defer func() {
-		stats.ObserveRequest("nss", time.Since(started), err, response == nil || response.Result != protocol.WINBINDD_OK)
-	}()
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if contextual, ok := handler.(ContextRequestHandler); ok {
-		return contextual.HandleRequestContext(ctx, req)
-	}
-	return handler.HandleRequest(req)
-}
-
-type protocolVersionProvider interface {
-	EffectiveProtocolVersion() int
-}
-
-func NewDeferredHandler() *DeferredHandler {
-	return &DeferredHandler{ready: make(chan struct{})}
-}
-
-func (d *DeferredHandler) SetHandler(handler RequestHandler) {
-	d.mu.Lock()
-	d.handler = handler
-	select {
-	case <-d.ready:
-		// Already closed.
-	default:
-		close(d.ready)
-	}
-	d.mu.Unlock()
-}
-
-func (d *DeferredHandler) HandleRequest(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return d.HandleRequestContext(ctx, req)
-}
-
-func (d *DeferredHandler) HandleRequestContext(ctx context.Context, req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
-	d.mu.RLock()
-	h := d.handler
-	d.mu.RUnlock()
-	if h != nil {
-		return handleRequestContext(ctx, h, req)
-	}
-
-	select {
-	case <-d.ready:
-		d.mu.RLock()
-		h = d.handler
-		d.mu.RUnlock()
-		if h != nil {
-			return handleRequestContext(ctx, h, req)
-		}
-	case <-ctx.Done():
-		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, ctx.Err()
-	}
-
-	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("handler not ready")
 }
 
 // NewServer creates a new Unix domain socket server.

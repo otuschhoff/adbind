@@ -1,3 +1,5 @@
+//go:build !windows
+
 package reconfigure
 
 import (
@@ -28,6 +30,33 @@ func (handler *testHandler) HandleRequest(*protocol.WinbinddRequest) (*protocol.
 func testSource(version *atomic.Uint32) Source {
 	return func(context.Context) (Snapshot, error) {
 		return Snapshot{Config: &config.Config{ProtocolVersion: 33, Domain: config.DomainConfig{DNSDomain: "example.test"}, LDAP: config.LDAPConfig{BindDN: "synthetic", BindPassword: "synthetic"}}, Fingerprint: [32]byte{byte(version.Load())}}, nil
+	}
+}
+
+func TestUnimplementedWindowsProfileCannotPrepareOrReplaceGeneration(t *testing.T) {
+	var prepares atomic.Int32
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		prepares.Add(1)
+		return Candidate{Handler: &testHandler{}}, nil
+	})
+	t.Cleanup(func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	source := func(context.Context) (Snapshot, error) {
+		return Snapshot{Config: &config.Config{Runtime: config.RuntimeConfig{Profile: config.WindowsProxyProfile}}}, nil
+	}
+	if err := manager.Reload(context.Background(), source, false); !errors.Is(err, config.ErrRuntimeUnsupported) || prepares.Load() != 0 || manager.Status().Generation != 0 {
+		t.Fatal("unfinished runtime prepared initial resources", err)
+	}
+	var version atomic.Uint32
+	version.Store(1)
+	if err := manager.Reload(context.Background(), testSource(&version), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Reload(context.Background(), source, true); !errors.Is(err, config.ErrRuntimeUnsupported) || prepares.Load() != 1 || manager.Status().Generation != 1 {
+		t.Fatal("unfinished runtime replaced active generation", err)
 	}
 }
 
