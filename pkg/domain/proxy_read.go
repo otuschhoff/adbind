@@ -2,7 +2,11 @@ package domain
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -19,6 +23,27 @@ type ProxyReadSession struct {
 func (d *Domain) ProxyReadsEnabled() bool { return d != nil && d.cfg.LDAPProxyReads }
 func (d *Domain) ProxyReadHedgeEnabled() bool {
 	return d != nil && !d.cfg.DisableLDAPReadHedge
+}
+
+func (d *Domain) ProxyReadCacheGeneration() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	var hosts []string
+	for host := range d.dcClients {
+		hosts = append(hosts, host)
+	}
+	slices.Sort(hosts)
+	var state strings.Builder
+	fmt.Fprintf(&state, "%s:%s:%d", d.dnsDomain, d.cfg.KerberosPrincipal, d.ldapTopologyGeneration)
+	for _, host := range hosts {
+		fmt.Fprintf(&state, "\x00%s:%p:%d", host, d.dcClients[host], d.ldapGeneration[host])
+	}
+	select {
+	case <-d.stopCh:
+		state.WriteString("\x00stopped")
+	default:
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(state.String())))
 }
 
 func (s *ProxyReadSession) DC() string       { return s.candidate.fqdn }

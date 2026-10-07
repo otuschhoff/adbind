@@ -949,7 +949,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W05 | Actual GSSAPI sign-and-seal transport | W04 | 13 | done (synthetic, native Windows and consenting read-only AD qualification; TLS-plus-seal rejected by AD design) |
 | W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | done (Linux + native Windows library qualification; forwarding/auth/runtime remain gated) |
 | W07 | LDAP search forwarding and read racing | W06 | 6, 7, 12 | done (bounded opt-in library; Linux/native/read-only AD qualification; user Bind/cache/runtime remain gated) |
-| W08 | Exact-query cache and safe object reuse | W07 | 7 | pending |
+| W08 | Exact-query cache and safe object reuse | W07 | 7 | done (bounded memory-only scoped cache; Linux/native qualification; authentication/runtime remain gated) |
 | W09 | Live password binds and race decisions | W07 | 4, 5, 6 | pending |
 | W10 | Optional credential cache and cached sessions | W08, W09 | 6, 14 | pending |
 | W11 | Structured logging and bounded file sink | W01, W02 | 9 | pending |
@@ -2048,6 +2048,127 @@ requests, authorization separation, bypass, TTLs, and no inference from partial
 attributes/member sets. Race/cache statistics are exposed without payloads.
 **Non-goals:** password verdict storage or evaluating arbitrary filters over a
 partial directory replica.
+
+#### W08 completion record (2026-10-07)
+
+**Implemented and re-evaluated:**
+
+- `ldapcache.QueryCache` is a bounded memory-only snapshot overlay using the
+  existing `Policy`, defaults and normalization. Persistent machine records
+  cannot safely carry user authorization data, so they are not replayed,
+  expanded or modified by proxy fills. A single backend pool combines all its
+  policy/auth namespaces and charges result bytes, projections, query indexes
+  and an index-entry credit within 10,000 entries/64 MiB/1 MiB defaults.
+  LRU eviction, record rejection, expiry and invalidation are observable.
+  This bounded proxy pool is distinct from the existing persistent machine
+  store; their combined storage/process RSS is not claimed to be 64 MiB.
+- `NewBackend` uses current LDAP policy; `NewBackendWithCachePolicy` and the
+  listener service carry configured `cache_limits` explicitly. The existing
+  `ldap_proxy.cache_enabled` bypasses cache and singleflight entirely;
+  `negative_ttl` is wired with its zero-to-five-second bound. Positive TTL
+  defaults to 300 seconds and starts at the earliest live lookup contribution,
+  not completion, hit, reuse or later range chunk.
+- Exact keys include domain/authenticated pool and topology/stop generation,
+  server policy generation, trusted-local or authenticated identity/context,
+  base/scope/filter/projection/types-only and size/time limits. Only proven
+  equivalences are normalized. Access-context/pool/policy changes cannot turn a
+  user hit into a machine result. User disconnect, failed Bind and StartTLS
+  invalidate snapshots; obsolete fills carry revision fences.
+- Existing cancelable `netutil.Flights` coalesces cold queries, not password
+  submissions. One waiter cancellation does not cancel another; the last
+  waiter cancels and joins. Immutable complete winner snapshots are cloned
+  per caller and own no DC/cursor lease after filling. Cold leaders retain
+  W07's preferred-plus-one race and two-attempt cap.
+- One eligible request charges 2,113,536 bytes/one worker; a shared cold
+  lookup additionally charges 16,842,752 bytes/one worker once. Bypasses retain
+  W07 credits. Real 100-client wire tests use valid explicit 512 MiB/256-worker
+  admission; default limits continue to reject excess concurrency instead of
+  implicitly exceeding memory/worker budgets.
+- Complete authoritative empty/not-found results cache for at most five
+  seconds, never errors/partial responses/timeouts/access denial. Derived
+  negative membership proof also respects five seconds and zero-TTL disable.
+  Hits/reuse do not extend source age; expired groups cannot authorize offline.
+- Proven object reuse is base-object presence/DN equality and complete smaller
+  projections; proven membership reuse is base-object direct `member`/
+  `memberOf` DN equality. Every output/predicate attribute must have been
+  requested in one complete snapshot. No unfetched attribute absence,
+  membership graph traversal, primary-group inclusion or arbitrary filter
+  evaluation is inferred. Missing `memberOf` is not evidence against
+  primary-group or nested membership.
+- Plain AD ranges finish before filling; explicit range projections are
+  excluded. All client paging, even terminal pages, bypasses the general
+  cache, retaining W07 ownership and never storing opaque cookies. RootDSE,
+  unsupported controls/filters and volatile/computed predicates/projections
+  do not enter query storage.
+- Observed changed/deleted projections and missing objects invalidate query
+  dependencies conservatively and fence older flights. Legacy
+  `SaveProjectedEntries`/`DeleteRecord`/`FlushAll` and policy updates advance an
+  observer revision; old scopes are unreachable. DN invalidation handles
+  Unicode simple-fold and multivalue RDN equivalence. Types-only responses
+  cannot masquerade as deleted member values.
+- `CacheSnapshot` exposes hits/object hits/request misses/shared waits/bypasses/
+  fills/invalidation, entries/bytes/evictions/expiry/rejection, and active
+  flights/waiters. Existing `Snapshot` retains logical upstream-read versus
+  attempt counts. Neither diagnostics nor stats export query/password payloads.
+
+**Measured exit-gate evidence:** 100 sequential eligible queries execute one
+logical read/one attempt; 100 cold concurrent lookups execute one logical
+read/one attempt, or exactly two with the permitted 100-ms hedge. A real
+100-client cold wire cohort followed by 100 warm searches executes one
+upstream search. Verified-StartTLS fixtures serve 100 cached user reads using
+exactly their two pre-existing user binds and two initial hedged searches,
+with zero machine reads or additional password submissions. A complete ranged
+group needs two initial same-DC search calls and one logical read for 100
+requests; a failed range never fills or proves absence.
+
+**Re-evaluation fixes:** charged shared cold leaders separately from waiter
+buffers; added revision-fenced result delivery as well as insertion; removed
+mutable/leased sharing; bounded derived negatives by the original observation
+age; invalidated deleted values/objects even when negatives are disabled;
+prevented types-only false deletion; handled LDAP-equivalent Unicode/multivalue
+DNs; rejected duplicate object DNs. Tests cover policy/filter/projection/limit/
+control/identity separation, stale sessions, TTL exact boundaries and outage,
+zero negatives, authoritative not-found, bypass, cancellation/drain, changed
+generation during fill, deep-copy mutation, oversized/entry/byte caps, observer
+invalidation, no persistent user data, failed Bind and partial/nested/primary
+semantics.
+
+**Qualification:** related Linux cache/proxy/domain/netutil/listener suites passed
+three randomized race repetitions, plus both historical shuffle seeds twice,
+without exclusions; the complete cache/proxy scope also passed five shuffled
+race repetitions. Command build and full pkg/cmd vet passed. Broad pkg/cmd
+three-pass randomized races passed with the two W07 baseline fixtures explicitly
+isolated. The unmodified full `make check` hit the previously recorded Kerberos
+UDP-selected ephemeral TCP port collision, not a W08 regression; a clean strict
+full-gate pass is not claimed. The qualifying broad command excluded exactly
+`TestCustomPortsPartialConflictRecoveryAndDrain` and
+`TestProxyCloseDrainsUDPAndIdleTCP`, without modifying their assertions or code.
+
+Both Windows commands and all five affected test packages cross-built, and
+changed-package Windows vet passed. Complete native Windows 10.0.17763 amd64
+cache/proxy/domain/netutil/listener suites passed three shuffled repetitions
+without exclusions, including the 100-client cohort, protected-user wire tests,
+private temporary persistence proof and drain/expiry/limit/generation tests.
+DN-equivalence invalidation fuzzing passed 529,563 executions; expanded bounded
+request/cache-key/predicate fuzzing passed 340,392 executions (20-second runs).
+Final re-evaluation additionally tested exact 1,024/1,025-byte record boundaries,
+real legacy save/delete/flush/policy observer hooks, memory-only flush, and
+worker/byte refusal of shared cold leaders without searches, fills or retained
+waiters. After these additions, the five related Linux suites passed three
+shuffled race repetitions, Linux command build/full pkg/cmd vet passed again,
+and both Windows commands/all five native test binaries were rebuilt. Windows
+vet and all five refreshed native suites passed three shuffled repetitions
+without exclusions.
+No live password attempt, AD mutation, CA/service/firewall change or new
+production user authentication was introduced; live AD cache policy/revocation
+qualification remains W17, not inferred from synthetic fixtures.
+
+**No unresolved W08 implementation finding remains.** Reuse remains deliberately
+small and memory-only, not a general offline replica. Revocation delay remains
+bounded by positive TTL; use bypass where immediate freshness is required.
+The next serial phase is **W09 live password Bind and race decisions**.
+Credential caching, logging/SCM/installation, production Windows bootstrap and
+W17 release certification retain their later gates.
 
 ### W09 - Implement live password binds and race aggregation
 

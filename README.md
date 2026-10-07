@@ -4,7 +4,7 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W07 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, and bounded LDAP search forwarding/read racing are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W08 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, and authorization-scoped query caching are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
 
 ### Inbound LDAP boundary (W06 library API)
 
@@ -56,7 +56,7 @@ has a two-second budget within the request deadline. The first **complete**
 success, including empty, wins; losing/partial/error entries are never emitted.
 `DisableLDAPReadHedge` suppresses the timer, not retryable failure failover.
 Losers are canceled and joined before release. Raw searches bypass projection
-expansion and persistent caches; query caching is W08.
+expansion and persistent caches; W08's scoped query layer operates above them.
 
 RFC 2696 cookies are replaced with connection-local, query-bound, single-use
 random tokens. Continuations/size-zero abandonment stay on the owning DC and
@@ -70,7 +70,7 @@ out-of-scope DNs or unrequested/duplicate attributes fail closed.
 
 Decrypted upstream frames and complete emitted results cap at 1 MiB; upstream
 BER body depth/node caps are 8/8,192. Result values cap at 8,192, with at most 32
-range continuation reads. Each wired search reserves 16,842,752 bytes and one
+range continuation reads. Each uncached/bypassed wired search reserves 16,842,752 bytes and one
 worker; each pin reserves 131,072 bytes and one worker. Thus the default 64 MiB
 LDAP admission pool permits at most three simultaneous wired searches, often
 fewer depending on connection/pin reservations. These are admission credits,
@@ -86,6 +86,70 @@ unknown server state, which remains subject to server expiry. The LDAP fork's
 concrete-type `TLSConnectionState` getter is unavailable behind the bounded
 proxy reader; verified TLS/GSS protection is enforced by construction, not
 inferred from that getter. Legacy unwrapped transports retain it.
+
+### Authorization-scoped LDAP cache (W08 library API)
+
+With a W07 backend, `ldap_proxy.cache_enabled` (default `true`) enables complete
+exact-query snapshots and cancelable singleflight. Setting it to `false` bypasses
+both cache and query coalescing for applications requiring fresh authorization.
+`cache_limits.ldap_ttl_seconds` defaults to 300 seconds; authoritative empty or
+not-found results use `ldap_proxy.negative_ttl` (default 5 seconds, zero disables
+negative caching). Errors, timeouts, partial results and access denials are not
+cached. Hits never refresh age; expired memberships cannot authorize during an
+outage. Cached groups permit revocation delay up to their TTL and are unsuitable
+for immediate-revocation requirements.
+
+Keys include the backend's domain/authenticated pool generation, server policy
+generation, trusted-local versus identity-bound authorization context, base,
+scope, exact bounded filter, canonical projection, size/time limits and
+types-only flag. Only attribute ordering/case and proven DN equality are
+normalized; arbitrary filter equivalence is not assumed. User contexts are
+separate even for the same principal after a new authentication context.
+Failed Bind, StartTLS and user disconnect clear scoped snapshots. Observed
+legacy store updates/deletes/flush, changed cached projections or missing
+objects fence old fills; pool/topology/stop changes and new policy generations
+cannot reuse old keys. Invalidation is deliberately conservative.
+
+All proxy snapshots are memory-only, including user data; none are written into
+the legacy machine-authorized object store/indexes. One pool per backend,
+shared across its authorization/policy namespaces, uses the existing LDAP
+policy defaults: 10,000 charged entries, 64 MiB total, 1 MiB per query record.
+Results, projections and query indexes share that budget; a query consumes an
+additional index-entry credit. LRU eviction and fixed-age expiry are bounded;
+oversize results bypass storage without disabling admission or singleflight.
+`proxylisteners.Start` passes configured limits explicitly; direct library
+users can use `NewBackendWithCachePolicy`, while `NewBackend` uses
+`ldapcache.CurrentPolicy`. These are logical cache budgets, not process RSS.
+The legacy persistent machine cache remains a separate existing allocation;
+its storage plus proxy snapshots is not advertised as a combined 64 MiB limit.
+
+Safe cross-query reuse is deliberately small: a base-DN object lookup using
+`(objectClass=*)` or DN equality can reuse a complete entry and a fully covered
+smaller projection. Base-object `member`/`memberOf` equality can use an explicitly
+fetched complete direct relationship set; a derived negative answer has the
+same five-second bound as exact negatives. Unfetched attributes, types-only
+sources and explicit partial ranges cannot establish absence. Plain requested
+AD ranges must complete before filling. Direct `memberOf` does **not** include
+primary-group membership; no total/nested/primary membership is inferred from
+it, and matching-rule-in-chain remains unsupported by the inbound policy.
+There is no general offline filter evaluator or partial-directory replica.
+
+All client paging requests bypass the general cache, including terminal pages:
+no opaque cursor/page is stored or replayed. RootDSE and volatile/computed
+projections or predicates also bypass it. Each eligible cache request reserves
+2,113,536 bytes/one worker; its shared cold lookup additionally reserves
+16,842,752 bytes/one worker once. Canceled waiters leave surviving waiters intact;
+the last waiter cancels and joins the producer. Tests with explicit
+512 MiB/256-worker admission prove 100 cold concurrent wire requests use one
+logical lookup; the default pool may reject excess concurrency.
+
+`Backend.CacheSnapshot` exposes hits, object hits, request misses, shared waits,
+bypasses, fills, invalidations, charged entries/bytes, evictions/expiry/rejections
+and active lookup/waiter counts without payloads. `Backend.Snapshot` distinguishes
+logical upstream reads from their permitted hedged attempts. `InvalidateCache`
+is available for an owner observing external authorization changes. Cache data
+never confirms passwords; production user Bind and password verdict caching
+remain W09/W10 work.
 
 Generated identity is a persistent, self-signed P-256/SHA-256 serverAuth certificate
 valid for 90 days, with localhost, validated local hostname and loopback SANs.

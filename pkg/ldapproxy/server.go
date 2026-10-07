@@ -24,16 +24,17 @@ import (
 const bufferCredit = 2*MaxFrame + 16384
 
 type Server struct {
-	bound      netip.Addr
-	trusted    bool
-	bases      []*ldap.DN
-	attributes []string
-	allowed    map[string]bool
-	tls        *tls.Config
-	limits     netutil.Limits
-	expires    time.Time
-	warnOnce   sync.Once
-	backend    *Backend
+	bound        netip.Addr
+	trusted      bool
+	bases        []*ldap.DN
+	attributes   []string
+	allowed      map[string]bool
+	tls          *tls.Config
+	limits       netutil.Limits
+	expires      time.Time
+	warnOnce     sync.Once
+	backend      *Backend
+	cacheOptions cacheOptions
 	// W06 has no directory backend. A private hook exercises asynchronous
 	// cancellation/state invariants without advertising live forwarding.
 	search func(context.Context, Query) error
@@ -51,7 +52,11 @@ func PrepareWithBackend(listener config.EffectiveListener, policy config.Effecti
 	if len(policy.SearchBases) == 0 || len(policy.SearchBases) > 64 || len(policy.AllowedAttributes) == 0 || len(policy.AllowedAttributes) > 128 {
 		return nil, errors.New("LDAP requires bounded search bases and attributes")
 	}
+	if policy.NegativeTTL < 0 || policy.NegativeTTL > 5*time.Second {
+		return nil, errors.New("LDAP negative cache TTL must be between zero and five seconds")
+	}
 	s := &Server{bound: address, trusted: listener.TrustedLocal, allowed: make(map[string]bool), limits: limits.WithDefaults(), backend: backend}
+	s.cacheOptions = cacheOptions{enabled: policy.CacheEnabled, negativeTTL: policy.NegativeTTL, generation: policyGeneration.Add(1)}
 	for _, value := range policy.SearchBases {
 		dn, err := ldap.ParseDN(value)
 		if err != nil || len(value) > 4096 || len(dn.RDNs) == 0 || len(dn.RDNs) > 64 {
@@ -116,6 +121,9 @@ func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authori
 	defer func() {
 		c.cancelOperations()
 		if c.user != nil {
+			if c.server.backend != nil {
+				c.server.backend.InvalidateCache()
+			}
 			for _, session := range c.user.sessions {
 				session.Close()
 			}
@@ -205,6 +213,9 @@ func (c *connection) clearAuthorization() {
 	c.cancelOperations()
 	c.trusted = false
 	if c.user != nil {
+		if c.server.backend != nil {
+			c.server.backend.InvalidateCache()
+		}
 		for _, session := range c.user.sessions {
 			session.Close()
 		}
@@ -359,7 +370,7 @@ func (c *connection) searchRequest(req request) bool {
 		return c.write(result(req.id, 0x65, code, diagnostic, ""))
 	}
 	credit := int64(bufferCredit)
-	if c.server.backend != nil {
+	if c.server.backend != nil && !(c.server.cacheOptions.enabled && c.server.backend.cache != nil && cacheEligible(q)) {
 		credit = searchCredit
 	}
 	c.mu.Lock()
@@ -393,7 +404,9 @@ func (c *connection) searchRequest(req request) bool {
 				owner = pin.result.lease
 			}
 			var err error
-			read, err = c.server.backend.read(ctx, q, user, owner)
+			options := c.server.cacheOptions
+			options.work = c.work
+			read, err = c.server.backend.cachedRead(ctx, q, user, owner, options)
 			code, diagnostic = 0, ""
 			if err != nil {
 				code, diagnostic = proxyError(err)
