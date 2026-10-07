@@ -6,6 +6,27 @@ See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, meas
 
 Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W12 are complete at their documented phase gates: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, authorization-scoped query caching, live password Bind with explicit race decisions, and optional bounded credential caching are implemented. W11 adds shared structured events and bounded asynchronous JSON-lines files; see [logging](LOGGING.md#bounded-structured-logging-w11) for limits, migration, health, and shutdown. W12 adds [registered Windows Event Log and RFC 5424/6587 TCP/TLS syslog library sinks](LOGGING.md#windows-event-log-and-tcptls-syslog-w12), verified host CA/mTLS support, local failure diagnostics, and bounded reconnect/loss reporting. Native temporary-source tests qualify Event Log resources, IDs and severity without changing shared retention. Both commands cross-build for Windows amd64, arm64 and 386 with embedded provider resources. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
 
+### Shared Windows lifecycle and local control (W13)
+
+W13 adds [SCM/foreground lifecycle and authenticated local control](pkg/windowsservice)
+with bounded start/drain, private instance ownership, native checkpoints, and
+readiness separate from process state. Prepared proxy/domain/log owners can use
+`windowsservice.NewProxyEngine` with the same foreground/SCM runner.
+Status exposes generation, listener retry schedules, DC role health and sinks
+without raw listener errors. Local named-pipe readers need explicit SID access;
+mutation requires an enabled administrator token. Clients verify a separately
+trusted server PID. See [W13 qualification and remaining gates](WINDOWS_DAEMON_SPEC.md#w13---add-scm-lifecycle-and-a-local-control-channel).
+
+Explicit `--service --platform-check` now supports lifecycle qualification under
+an already installed SCM instance; outside SCM it errors. `--name adbind-test`
+selects a separate qualification/control instance (also use a separate
+`--state-dir`). This never installs a service or activates AD/proxy/log sinks.
+Normal `--service --config PATH` proxy bootstrap, virtual-account provisioning,
+transactional install and service CLI remain later-phase gates. Consenting
+native tests verified isolated SCM crash recovery, clean stop without restart,
+duplicate refusal and bounded drain failures; LocalSystem was only a synthetic
+test identity, not the intended production account.
+
 ### Inbound LDAP boundary (W06 library API)
 
 `proxylisteners.Start` now includes an enabled LDAP TCP listener in independent

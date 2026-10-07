@@ -203,6 +203,15 @@ spool or collector-history query. W15 log inspection will use local sources.
 
 ## Overview
 
+W13's shared lifecycle/control owner exposes `Logger.Health()` alongside
+listener/DC readiness through authenticated local status. Pass the prepared
+logger in `windowsservice.Options.Logger`, or transfer it through
+`NewProxyEngine`; lifecycle/control failures then use that owner's typed safe
+diagnostics. Shutdown closes upstream/proxy work before bounded logging drain.
+Failed drain is explicit and retains instance ownership conservatively.
+SCM Running does not imply healthy logging. Production bootstrap and the W15
+log-query CLI remain gated.
+
 ### Credential-Safe Diagnostics
 
 Socket debug summaries and `--record-socket DIR` omit all request/response payloads, including unknown commands. `--debug-ldap` records only timestamp, direction, and byte count; it does not decode BER or dump plaintext, SASL tokens, or encrypted packet bytes. LDAP library packet debug is disabled on authentication paths.

@@ -1,0 +1,74 @@
+package windowsservice
+
+import (
+	"context"
+	"errors"
+	"sync"
+
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/proxylisteners"
+)
+
+// ProxyEngine transfers ownership of prepared proxy, logging and domain owners
+// to the shared lifecycle. Preparation/bootstrap remains the factory's job.
+type ProxyEngine struct {
+	service    *proxylisteners.Service
+	logger     *logging.Logger
+	domains    []*domain.Domain
+	generation func() uint64
+	done       chan error
+	once       sync.Once
+	closed     chan struct{}
+	closeErr   error
+}
+
+func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, generation func() uint64, domains ...*domain.Domain) (*ProxyEngine, error) {
+	if service == nil || logger == nil || generation == nil || len(domains) == 0 || len(domains) > 64 {
+		return nil, errors.New("proxy engine requires prepared listeners, logging, generation and protected domains")
+	}
+	seen := make(map[*domain.Domain]bool)
+	for _, item := range domains {
+		if item == nil || seen[item] {
+			return nil, errors.New("proxy engine domains must be non-nil and unique")
+		}
+		seen[item] = true
+	}
+	engine := &ProxyEngine{service: service, logger: logger, generation: generation,
+		domains: append([]*domain.Domain(nil), domains...), done: make(chan error, 1), closed: make(chan struct{})}
+	go func() { engine.done <- service.Wait() }()
+	return engine, nil
+}
+
+func (e *ProxyEngine) Snapshot() Report {
+	report := Report{Generation: e.generation(), Listeners: e.service.Snapshot(), Logging: e.logger.Health()}
+	for _, item := range e.domains {
+		for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
+			report.DCs = append(report.DCs, item.RuntimeHealth(role))
+		}
+	}
+	return report
+}
+
+func (e *ProxyEngine) Done() <-chan error                { return e.done }
+func (e *ProxyEngine) DiagnosticLogger() *logging.Logger { return e.logger }
+
+func (e *ProxyEngine) Close(ctx context.Context) error {
+	e.once.Do(func() {
+		go func() {
+			e.closeErr = e.service.Close()
+			for _, item := range e.domains {
+				e.closeErr = errors.Join(e.closeErr, item.Close())
+			}
+			e.closeErr = errors.Join(e.closeErr, e.logger.CloseContext(ctx))
+			close(e.closed)
+		}()
+	})
+	select {
+	case <-e.closed:
+		return e.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

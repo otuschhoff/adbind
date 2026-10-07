@@ -7,10 +7,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"github.com/otuschhoff/adbind/pkg/windowsservice"
 	"github.com/spf13/cobra"
 	"golang.org/x/sys/windows"
 )
@@ -26,17 +26,20 @@ func main() {
 }
 
 func newWindowsCommand() *cobra.Command {
-	var configPath, stateDir string
+	var configPath, stateDir, name string
 	var platformCheck, service bool
 	cmd := &cobra.Command{
 		Use: "adbind", Short: "Windows Active Directory proxy (platform qualification only)",
 		Version: version, SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if service {
-				return errors.New("Windows SCM execution is not implemented (W13); --service is unsupported")
+				native, err := windowsservice.IsService()
+				if err != nil || !native {
+					return errors.Join(errors.New("--service requires an SCM-launched process"), err)
+				}
 			}
 			if !platformCheck {
-				return fmt.Errorf("%w; W02 provides only explicit --platform-check foreground qualification", config.ErrRuntimeUnsupported)
+				return fmt.Errorf("%w; only explicit --platform-check lifecycle qualification is available until runtime bootstrap", config.ErrRuntimeUnsupported)
 			}
 			paths, err := windowsplatform.DefaultPaths()
 			if err != nil {
@@ -64,6 +67,9 @@ func newWindowsCommand() *cobra.Command {
 			if cfg.Logging.File.Path == "" {
 				cfg.Logging.File.Path = paths.LogFile
 			}
+			if service {
+				return runQualification(cmd.Context(), stateDir, cfg, cmd.OutOrStdout(), name, true)
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 			defer stop()
 			// SSH/launcher processes can pass an inherited Ctrl+C ignore flag.
@@ -71,17 +77,30 @@ func newWindowsCommand() *cobra.Command {
 			if ok, _, err := control.Call(0, 0); ok == 0 {
 				return fmt.Errorf("enable foreground console interrupts: %w", err)
 			}
-			return runPlatformCheck(ctx, stateDir, cfg, cmd.OutOrStdout())
+			return runQualification(ctx, stateDir, cfg, cmd.OutOrStdout(), name, false)
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Absolute config path (default: ProgramData known folder/adbind/config.yaml)")
 	cmd.Flags().StringVar(&stateDir, "state-dir", "", "Absolute private state directory (default: ProgramData known folder/adbind/state)")
 	cmd.Flags().BoolVar(&platformCheck, "platform-check", false, "Qualify foreground platform lifecycle only; no proxy listeners, AD or configured log sinks")
-	cmd.Flags().BoolVar(&service, "service", false, "SCM execution (not implemented)")
+	cmd.Flags().BoolVar(&service, "service", false, "SCM execution (currently requires explicit --platform-check; production bootstrap remains gated)")
+	cmd.Flags().StringVar(&name, "name", "adbind", "Service/control instance name (foreground instances need distinct names and state)")
 	return cmd
 }
 
 func runPlatformCheck(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer) (err error) {
+	return runQualification(ctx, stateDir, cfg, output, "adbind", false)
+}
+
+type qualificationEngine struct {
+	done chan error
+}
+
+func (*qualificationEngine) Snapshot() windowsservice.Report { return windowsservice.Report{} }
+func (e *qualificationEngine) Done() <-chan error            { return e.done }
+func (*qualificationEngine) Close(context.Context) error     { return nil }
+
+func runQualification(ctx context.Context, stateDir string, cfg *config.Config, output io.Writer, name string, service bool) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -92,21 +111,20 @@ func runPlatformCheck(ctx context.Context, stateDir string, cfg *config.Config, 
 	if err != nil {
 		return err
 	}
-	owner, err := windowsplatform.OpenState(stateDir)
-	if err != nil {
+	opts := windowsservice.Options{Name: name, StateDirectory: stateDir, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout}
+	factory := func(context.Context) (windowsservice.Engine, error) {
+		if !service {
+			if _, err := fmt.Fprintf(output, "W02 platform-check running: readiness=unavailable; state=%s; keytab=%s\nNo proxy listeners, AD operations, or configured log sinks are active. Ctrl+C or authenticated service stop ends qualification.\n", stateDir, settings.KeytabPath); err != nil {
+				return nil, err
+			}
+		}
+		return &qualificationEngine{done: make(chan error)}, nil
+	}
+	if service {
+		return windowsservice.RunSCM(opts, factory)
+	}
+	if err := windowsservice.RunForeground(ctx, opts, factory); err != nil {
 		return err
-	}
-	defer func() { err = errors.Join(err, owner.Close()) }()
-	if _, err := fmt.Fprintf(output, "W02 platform-check running: readiness=unavailable; state=%s; keytab=%s\nNo proxy listeners, AD operations, or configured log sinks are active. Ctrl+C stops this qualification process.\n", stateDir, settings.KeytabPath); err != nil {
-		return err
-	}
-	<-ctx.Done()
-	started := time.Now()
-	if err := owner.Close(); err != nil {
-		return fmt.Errorf("foreground state drain failed: %w", err)
-	}
-	if elapsed := time.Since(started); elapsed > cfg.ServiceLimits.WithDefaults().ShutdownTimeout {
-		return fmt.Errorf("foreground drain exceeded shutdown budget: %s", elapsed)
 	}
 	_, err = fmt.Fprintln(output, "W02 platform-check stopped; state handles released")
 	return err

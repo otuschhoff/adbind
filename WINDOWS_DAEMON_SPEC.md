@@ -991,7 +991,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W10 | Optional credential cache and cached sessions | W08, W09 | 6, 14 | done (opt-in bounded memory store, fixed-age live/fresh/outage decisions, restricted cached authority and offline/native gates) |
 | W11 | Structured logging and bounded file sink | W01, W02 | 9 | done (structured events, bounded independent queues, private rotating/gzip files, offline/native qualification) |
 | W12 | Event Log and TCP/TLS syslog sinks | W04, W11 | 9, 15 | done (registered Application source/resources, framed TCP/verified TLS/mTLS, local failure diagnostics and offline/native gates; runtime/installation/log CLI remain gated) |
-| W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | pending |
+| W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | done (shared bounded lifecycle, authenticated local named pipe, SCM checkpoints/stop/recovery and native qualification; production bootstrap/install/CLI remain gated) |
 | W14 | Transactional installation and secure provisioning | W01, W06, W13 | 1, 8, 12, 15 | pending |
 | W15 | Service management and log-query CLI | W14 | 1, 10 | pending |
 | W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | pending |
@@ -2654,6 +2654,106 @@ service tests for stop, recovery, duplicate instances, and drain timeout.
 retry schedule, DC health and sinks; unauthorized mutations fail. Native tests
 show bounded start/stop and no false readiness when every listener fails.
 **Non-goals:** production installation or weakening ACLs to make tests pass.
+
+**Implementation/evidence (W13 complete):**
+
+- `pkg/windowsservice` supplies `RunForeground` and `RunSCM` over the same
+  factory/engine owner. Private Windows state locking and the named-pipe owner
+  precede engine preparation; name collisions and cross-process state collisions
+  reject startup. Factories receive the full process lifetime context, not a
+  startup context canceled immediately after initialization. Start and shutdown
+  budgets default to 10 seconds, bounded to 1 ms-30 seconds. Context cancellation,
+  Ctrl+C, authenticated pipe stop and SCM Stop/Shutdown converge on one drain.
+- The SCM adapter validates actual service context, reports start/stop pending
+  with wait hints and advancing checkpoints, accepts stop/shutdown while running,
+  answers interrogate, and reports lifecycle/drain failures through nonzero
+  service-specific exit status. Running means local ownership/supervision is
+  initialized, not that listeners/DCs/logging are ready. It does not configure
+  production SCM recovery/account settings; that is W14's transaction.
+- `NewProxyEngine` transfers prepared W03 proxy, W12 logger and protected domain
+  owners into this lifecycle, with generation-aware listener/retry, domain
+  role-health and sink snapshots. Close cancels/drains proxy work, then domains
+  and logging. It owns only one close worker. An explicit logger option and the
+  prepared engine's logger receive safe lifecycle/control diagnostic codes.
+  W16 still owns automatic effective-config/keytab/discovery bootstrap.
+- Status/control uses the local-only `\\.\pipe\<name>.control.v1` namespace,
+  names restricted to `adbind` / bounded `adbind-...` instances. Maintained
+  go-winio supplies cancellable overlapped I/O, exclusive first pipe creation
+  and remote-client rejection. The protected DACL grants SYSTEM, Administrators
+  and the owner full access; at most 16 explicitly supplied canonical reader
+  SIDs receive data I/O rights, without named-pipe-instance creation rights.
+  Both user and enabled group membership are checked.
+- Read operations impersonate the actual pipe client on a locked OS thread
+  after reading its request, query its token, and revert before dispatch.
+  Reversion failure terminates the locked thread rather than returning an
+  impersonated thread to Go's pool. Status allows authorized readers/admins;
+  stop requires an enabled administrator token or SYSTEM. An unelevated
+  filtered administrator token is not mutation authority. No caller-supplied
+  identity or PID grants authorization.
+- Client calls require a trusted expected process ID (from SCM or a known
+  foreground process) and verify the kernel-reported server PID before sending
+  requests. Identification-level client tokens allow authorization without
+  granting the service delegation. Versioned four-byte big-endian framing is
+  capped at 64 KiB, with strict fields, duplicate-field and trailing-data
+  rejection, explicit errors and status identity/schema validation. Supported
+  operations are `status` and accepted asynchronous `stop`; reload/log querying
+  remain unsupported, not no-op successes.
+- Control admission permits at most 16 active clients and one accept owner,
+  with a two-second per-connection/call budget, deadlines and cancellation.
+  Idle/partial connections cannot spawn unbounded tasks. Status contains
+  process state/instance/PID, effective generation, listener state/retry count/
+  error code/UTC retry schedule, typed role-health and logging health. Raw
+  listener error strings are never exported. DC rows cap at 64 with an explicit
+  omitted count; responses exceeding the frame cap fail explicitly.
+- Readiness is recomputed from real endpoint states, not a supplied readiness
+  string: no bound endpoints is unavailable even under SCM Running; partial
+  endpoints, missing healthy required roles or unhealthy/local-missing logging
+  are degraded. Ready requires all configured endpoints, healthy required roles
+  and healthy sinks including a local channel. Starting/stopping never imply
+  readiness.
+- Late initialization/uncooperative close has one retained worker/owner, not
+  expanding timeout goroutines. Deadlines return explicit errors. The state
+  lock is retained until late work relinquishes its resources; a failed drain
+  conservatively keeps duplicate protection until process exit. Close cannot
+  publish success or permit a second engine to overlap surviving work.
+- Windows `--platform-check` now uses this shared lifecycle/control API; explicit
+  `--service --platform-check` qualifies it under an already installed SCM
+  instance. `--name` selects a distinct foreground/qualification instance.
+  Outside SCM, `--service` errors clearly. Foreground never installs anything;
+  normal foreground/service proxy bootstrap remains explicitly unsupported
+  until W16. Qualification activates no AD, credentials, proxy endpoints or
+  configured log sinks.
+- Portable tests pass strict authorization/versions/framing/output-shape,
+  unavailable/degraded/ready separation, cancellation/start/fatal-engine/drain
+  errors, late work ownership and real disabled-proxy/domain/logger ownership.
+  Three shuffled Linux race repetitions pass for windowsservice and related
+  listener/proxy/config/logging/command packages. Full offline short regression,
+  Linux builds/complete vet/resource freshness, Windows amd64 builds/complete
+  vet and arm64/386 daemon command links pass.
+- Native Windows 10.0.17763 amd64 foreground/control/command tests pass three
+  shuffled repetitions, including kernel server identity, duplicate pipe/state
+  owners, authenticated read, unelevated mutation denial, pre-cancellation,
+  Ctrl+C and released handles. With explicit consent/elevation, three isolated
+  SCM repetitions pass native pending checkpoints/wait hints, Running with all
+  configured listeners failing, reported retries, duplicate instance refusal,
+  actual process-crash recovery to a new PID, authenticated stop, no graceful
+  restart, released-state restart and explicit bounded drain timeout.
+- Re-evaluation tightened strict response/request shape, duplicate fields,
+  client cancellation/close errors, UTC/status bounds, graceful engine-done
+  cancellation races and configured diagnostic routing. Initial qualification
+  exposed a cleanup race while SCM was still starting and a dependency query
+  helper that omits checkpoint/wait-hint fields. Tests now inspect raw
+  `QueryServiceStatusEx` and retry cleanup through pending states. Three initial
+  leftover services were stopped/deleted by exact verified names with user
+  assistance; subsequent test cleanup succeeds and independent registry
+  inspection finds no W13 services. No remaining W13 exit-gate findings.
+
+Native test services used explicitly consented LocalSystem solely to execute
+private synthetic test binaries; this is not the production identity. W14 must
+provision the least-privileged virtual account/service SID, recovery policy and
+production paths transactionally. No production services, firewall, CA/AD
+policy or credentials were modified. Service-management/log CLI, full bootstrap,
+packaging and W17 production certification remain later gates.
 
 ### W14 - Provision the service transactionally
 
