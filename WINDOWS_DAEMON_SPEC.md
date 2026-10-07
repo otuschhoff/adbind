@@ -332,28 +332,38 @@ live qualification against the deployment's lockout/replication policy. Operator
 requiring strict authoritative revocation must use `single_dc` with credential
 caching disabled; even then AD replication/policy determines authoritative state.
 
-### Optional cleartext credential cache
+### Optional memory-only credential verifier and short-lived password cache
 
 Support explicit `password_cache.enabled: true` for the requested repeated
-webapp authentication and short DC-outage use case. Keep it disabled by default
-and require `--acknowledge-password-cache-risk` on service enable. This stores
-recoverable passwords, not just identity data: compromise of the daemon's memory
-can expose reusable AD credentials. A non-reversible verifier would reduce that
-exposure for local comparison, but does not meet the requested cleartext-cache
-mode. Never describe this mode as equivalent to fresh AD authentication.
+webapp authentication and DC-outage use case. Keep it disabled by default and
+require `--acknowledge-password-cache-risk` on service enable. The approved
+amendment separates 8-hour verifier retention, 60-second online freshness,
+1-hour outage acceptance, and at most 5-minute recoverable-password retention.
+Never describe cached confirmation as equivalent to fresh AD authentication.
 
 - Cache only a password that just completed a real successful protected DC bind.
   Use a canonical domain + immutable user identity key, with only aliases proven
-  by that live authentication. Store one current password per identity; a new
+  by that live authentication. Store one current verifier per identity; a new
   live success replaces and best-effort wipes the previous value.
-- Hold cleartext only in a dedicated bounded in-memory store: default maximum
+- Derive an identity-bound HMAC-SHA-256 verifier from the submitted password and
+  a cryptographically random 256-bit store-owner key. Keep both memory-only;
+  never use a bare fast hash or reusable NT hash. Fixed-size verifier comparison
+  must be timing-resistant, without password case folding or normalization.
+  Independent owners/restarts must use independent keys. Full process-memory
+  compromise can expose the key and permit offline guessing; this is not a
+  password-database KDF and does not remove stale-credential risk.
+- Retain recoverable password bytes only to support protected query-miss upgrades,
+  for at most 5 minutes from live success (or the absolute acceptance lifetime,
+  if shorter). Erasure must not erase the verifier or extend its age.
+- Hold both only in a dedicated bounded in-memory store: default maximum
   1,000 entries and 4 MiB including metadata, evicting least recently used entries
   within both caps. Never write it to bbolt, files, logs, syslog, telemetry,
-  exported status, or crash diagnostics. Do not expose a password-cache dump API.
+  exported status, or crash diagnostics. Do not expose a verifier/key/password
+  dump API.
 - Default fresh-hit lifetime is 60 seconds from the last **live DC success**.
   A matching password within that interval may confirm a repeat bind immediately
   without contacting AD, including while DC health is unknown.
-- Permit outage-only use until an absolute age of 5 minutes from that same live
+- Permit outage-only use until an absolute age of 1 hour from that same live
   success. After the fresh window, attempt normal live validation first unless
   all eligible DCs are already in transport-unavailable backoff. If the result
   is solely connectivity/timeouts/unavailability and the supplied password
@@ -361,9 +371,12 @@ mode. Never describe this mode as equivalent to fresh AD authentication.
   No eligible routes qualifies only for a previously validated unchanged domain
   context with recorded connectivity/discovery failure, not bad configuration.
 - Fresh lifetime is configurable from 0-300 seconds; zero disables the online
-  fast path. Absolute lifetime is configurable from 1-900 seconds and must be
-  at least the fresh lifetime. No hit, outage, service restart, or background
-  touch extends either age. Expired credentials cannot authenticate offline.
+  fast path. Absolute lifetime is configurable from 1 second to 24 hours and
+  must be at least the fresh lifetime. `verifier_ttl` defaults to 8 hours, is
+  configurable up to 7 days, and must be at least the absolute lifetime.
+  Verifier retention after absolute expiry is not permission to authenticate.
+  No hit, outage, service restart or unchanged directory observation extends any
+  deadline. Only a new protected live success starts new ages.
 - A cache mismatch is a miss, not a cached rejection: try live AD within the
   usual budget, or return unavailable if offline. Never learn a password from a
   failure or allow one successful password to confirm a different password.
@@ -373,20 +386,33 @@ mode. Never describe this mode as equivalent to fresh AD authentication.
   does not by itself prove the stored password invalid. Never let cached success
   override a definitive rejection of the current request, an observed policy
   denial, a TLS/SPN/integrity failure, or an administrative disable.
+- Observed `uSNChanged` is an early-invalidation hint, not permission to retain
+  credentials indefinitely. USNs are DC-local, not comparable across raced DCs;
+  replication/watcher gaps and time-based expiry or policy changes mean absence
+  of observed change is not fresh authentication. Current conservative handling
+  retires a proven-DN credential on any explicit `uSNChanged`/`pwdLastSet`
+  observation. No continuous watcher or DC-independent USN baseline is implied.
 - Outage fallback requires operational failures only, not even a minority
   negative credential vote. Cache misses/disabled caching follow the race
   decision table below without change.
 - Compare supplied passwords exactly without Unicode normalization or case
   folding and use timing-resistant equality for equal-length byte sequences.
-  Use mutable buffers where practical, minimize copies, best-effort clear them
-  on eviction/expiry/shutdown, and restrict service debugging/dump access.
+  Use mutable buffers where practical, minimize copies, best-effort clear
+  passwords, verifiers and owner keys on their respective expiry/eviction/
+  shutdown, and restrict service debugging/dump access.
   Managed-runtime copies, paging, and administrator-controlled dumps prevent a
   guarantee of complete erasure or never reaching disk; document that limit.
 - Cache-backed Bind success creates a `cached_identity` session capped by the
   credential's absolute expiry. Subsequent user-scoped searches may use only
   still-fresh results previously authorized for that identity. A cache miss
   requires a new protected upstream user bind; failure returns unavailable,
-  never a machine-identity fallback. Do not retain a second password copy in
+  never a machine-identity fallback. If recoverable bytes have been erased,
+  return LDAP unavailable with a live-rebind-required diagnostic and force the
+  next simple Bind on that frontend through protected live authentication,
+  without fresh/outage fallback. Successful live rebind may start new ages;
+  a failed live rebind must not be turned into cached success. Existing
+  authorized fresh query hits and pinned user leases do not require password
+  reconstruction. Do not retain a second password copy in
   the session or extend the credential TTL to keep a session alive.
 - Record safe outcome metadata distinguishing `live`, `cache_fresh`, and
   `cache_outage`, with hit/miss/expiry/eviction counters in status. Plain LDAP
@@ -396,7 +422,8 @@ mode. Never describe this mode as equivalent to fresh AD authentication.
 Passwords can change, accounts can be locked/disabled, and rights can be revoked
 without the daemon learning of it during an outage or cache-hit window. Thus
 fresh hits can accept superseded credentials for up to 60 seconds by default,
-and outage hits for up to 5 minutes. This is a deliberate availability tradeoff,
+and outage hits for up to 1 hour. Keeping a verifier for 8 hours does not extend
+that acceptance window. This is a deliberate availability tradeoff,
 not a substitute for MFA or immediate revocation. Group-cache TTLs remain
 independent: cached password success must never revive expired authorization
 data or cause user data to leak into the trusted-local context.
@@ -675,7 +702,8 @@ ldap_proxy:
     password_cache:
       enabled: true  # Explicit availability/security tradeoff; default is false.
       fresh_ttl: 60s
-      absolute_ttl: 5m
+      absolute_ttl: 1h
+      verifier_ttl: 8h
       max_entries: 1000
       max_bytes: 4194304
 kerberos:
@@ -734,7 +762,7 @@ file and usable identity metadata, and W14 owns Windows ACL/install validation.
 | Allowed attributes | `objectClass`, `objectGUID`, `objectSid`, `distinguishedName`, `cn`, `name`, `sAMAccountName`, `userPrincipalName`, `member`, `memberOf`, `primaryGroupID` | 1-128 unique named descriptors; no wildcards, OIDs, options, or known sensitive attributes |
 | Authentication mode / deadline / DCs | `single_dc` / 10s / 3 | `single_dc` or `race`; 1-30s; 1-8 DCs |
 | Concurrent authentication / caller rate / account rate | 64 / 10 per second / 1 per second | 1-4096 concurrent; rates 1-1000 per second |
-| Password cache enabled / fresh TTL / absolute TTL | False / 60s / 5m | Fresh 0-300s; absolute 1-900s, at least fresh |
+| Credential cache enabled / fresh / absolute / verifier retention | False / 60s / 1h / 8h | Fresh 0-300s; absolute 1s-24h, at least fresh; verifier at least absolute, at most 7d; recoverable bytes at most 5m |
 | Password cache entries / bytes | 1000 / 4 MiB | 1-100000 / 1 KiB-1 GiB |
 | Outgoing LDAP protection | `tls`, with `ldap.use_tls: true` | `tls` or `gss_seal`; TLS flag must agree; `tls_gss_seal` explicitly rejected |
 | Event Log / syslog / file enabled | True / false / false | At least Event Log or file must be enabled for local diagnostics |
@@ -871,10 +899,12 @@ secure zeroization of all Go/library copies. Publication remains runtime-gated.
     and sealing when selected; never mistake authentication-only GSS for sealing.
 14. **Password cache:** after live success, 100 permitted identical fresh checks
     make zero new upstream password submissions. Test wrong-password misses,
-    zero fresh TTL, fixed-age expiry despite repeated hits, 5-minute outage
+    zero fresh TTL, fixed-age expiry despite repeated hits, 1-hour outage
     cutoff, no extension by restart, limits/eviction, and invalidation. Mixed
     negative votes, TLS failure, and policy denial must not trigger outage
-    fallback. Cached sessions must not obtain machine rights or stale groups.
+    fallback. Test independent 5-minute password erasure/8-hour verifier expiry,
+    process-local keys, retained-verifier rejection, and mandatory protected
+    rebind after erasure. Cached sessions must not obtain machine rights or stale groups.
 15. **Principal and syslog defaults:** test expected machine principal, unique
     renamed-host alternate, SPN-only keytab, ambiguous alternatives, unusable
     expected keys, and explicit override. Enabling syslog with only `enabled`
@@ -2308,14 +2338,15 @@ SCM/installation/Windows bootstrap retain later gates.
 
 ### W10 - Add the opt-in credential cache
 
-**Scope:** implement the section 5 bounded cleartext-memory cache, live-success
+**Scope:** implement the section 5 bounded memory-only credential cache, live-success
 insertion, fixed-age fresh/offline decisions, invalidation, and cached session
 authorization. Keep disabled by default and segregated from directory storage.
 
 **Checkpoints:** pure clock/identity/cache-policy tests; integration with race
 outcomes and admission; cached-session searches and secret-lifetime cleanup.
 
-**Exit gate:** gate 14 passes, including 60-second fresh and 5-minute absolute
+**Exit gate:** gate 14 passes, including 60-second fresh, 1-hour absolute,
+8-hour verifier retention and independent 5-minute recoverable-password erasure
 defaults, no expiry extension, matching-password-only hits, outage classification,
 bounded memory, and no credentials in persistent stores or diagnostics.
 Verify a rejection/security failure cannot be overridden and a cached session
@@ -2333,7 +2364,8 @@ of perfect erasure from managed-runtime memory.
   LDAP Unicode/simple-fold and multi-valued-RDN key. Dotted-I/lowercase-i and
   invalid UTF-8 name bytes cannot accidentally merge. Password equality remains
   byte-exact and timing-resistant for equal-length buffers.
-- Fresh/absolute defaults are fixed at 60/300 seconds from live success;
+- Original W10 fresh/absolute defaults were fixed at 60/300 seconds from live
+  success; the approved verifier amendment below supersedes those defaults.
   configured zero fresh remains zero. Hits/outages/query upgrades do not renew
   age. Replacement, eviction, expiry and shutdown clear owned mutable buffers.
   A single revision-fenced store timer also wipes idle expired secrets without
@@ -2418,6 +2450,32 @@ paging/dump limits remain explicitly documented. Linux PAM defaults are unchange
 Service-install risk acknowledgement, structured/redacted sinks, SCM/control,
 dump/access policy and production Windows bootstrap retain their later gates;
 the next serial phase is **W11 structured logging and bounded local files**.
+
+**Approved verifier amendment (2026-10-07):** the user selected 8-hour memory-only
+verifier retention, 60-second fresh acceptance and 1-hour outage grace. This
+supersedes the original W10 5-minute acceptance default without allowing
+indefinite USN-based authentication. Recoverable password bytes retain a separate
+at-most-5-minute lifetime. A random owner key produces identity-bound keyed
+verifiers; status exports neither verifiers nor keys. Acceptance and verifier
+retention expire independently; stored-password rejection still invalidates
+after cleartext erasure. Query misses after erasure explicitly require a
+protected live rebind, and that rebind cannot fall back to cached success.
+Explicit observed `uSNChanged` retires credentials conservatively; there is no
+continuous watcher or claim that unchanged DC-local USN proves current eligibility.
+Configuration supports `verifier_ttl`, clones it independently and validates its
+ordering/cap alongside fresh/absolute acceptance. Tests qualify verifier-only
+outage confirmation, hard acceptance/retention cutoffs, key isolation/wiping,
+erased-password rejection, earlier timer rescheduling, and actual frontend
+query-miss/rebind escalation with no machine rights or persistent secret state.
+The affected configuration/proxy/listener/CLI Linux suites passed three shuffled
+race repetitions; refreshed verifier/USN/boundary gates passed three more.
+Command builds and full package/command vet pass. Both commands cross-build for
+Windows, affected Windows vet passes, and native configuration/proxy/listener
+suites passed three shuffled repetitions without exclusions. No live AD password
+or host policy mutation was used. See [verifier tests](pkg/ldapproxy/verifier_test.go),
+[exact-byte tests](pkg/ldapproxy/verifier_exact_test.go),
+[wire escalation test](pkg/ldapproxy/credentials_wire_test.go), and
+[configuration boundaries](pkg/config/password_cache_bounds_test.go).
 
 ### W11 - Structure logging and bound local files
 

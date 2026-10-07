@@ -80,9 +80,13 @@ func TestCredentialsHundredPermittedFreshChecksAndFixedAges(t *testing.T) {
 	if outage.code != 0 || outage.source != "cache_outage" || outage.user.credential.match.absolute != absolute {
 		t.Fatal("fixed-age outage confirmation failed", outage.code, outage.source)
 	}
-	clock.advance(5 * time.Minute)
-	if live.user.credential.valid() || b.CredentialSnapshot().Entries != 0 {
+	clock.advance(time.Hour)
+	if live.user.credential.valid() || b.CredentialSnapshot().Passwords != 0 || b.CredentialSnapshot().Entries != 1 {
 		t.Fatal("hits extended absolute expiry")
+	}
+	clock.advance(8 * time.Hour)
+	if b.CredentialSnapshot().Entries != 0 {
+		t.Fatal("hits extended verifier retention")
 	}
 }
 
@@ -165,14 +169,14 @@ func TestCredentialsDifferentWrongPasswordPreservesExistingCredential(t *testing
 
 func TestCredentialStoreCapsWipingAliasesAndFences(t *testing.T) {
 	policy, err := normalizePasswordPolicy(config.EffectivePasswordCache{Enabled: true})
-	if err != nil || policy.FreshTTL != time.Minute || policy.AbsoluteTTL != 5*time.Minute || policy.MaxEntries != 1000 || policy.MaxBytes != 4<<20 {
+	if err != nil || policy.FreshTTL != time.Minute || policy.AbsoluteTTL != time.Hour || policy.VerifierTTL != 8*time.Hour || policy.MaxEntries != 1000 || policy.MaxBytes != 4<<20 {
 		t.Fatal("incorrect defaults", policy, err)
 	}
 	clock := &cacheClock{}
 	clock.nanos.Store(time.Now().UnixNano())
 	policy.MaxEntries = 2
 	policy.MaxBytes = 1800
-	store := newCredentialStore(policy, clock.now)
+	store := testCredentialStore(t, policy, clock.now)
 	t.Cleanup(store.close)
 	revision := store.revisionFor("generation")
 	put := func(identity string) credentialMatch {
@@ -255,7 +259,7 @@ func TestCredentialsCachedSearchSnapshotsAndUserOnlyUpgrade(t *testing.T) {
 	if cached.user.credential.match.absolute != absolute || b.CredentialSnapshot().Live != 1 || b.CredentialSnapshot().Upgrades != 1 {
 		t.Fatal("query upgrade refreshed credential age", b.CredentialSnapshot())
 	}
-	clock.advance(5 * time.Minute)
+	clock.advance(time.Hour)
 	if _, err := b.cachedRead(context.Background(), backendQuery(), cached.user, nil, options); err == nil {
 		t.Fatal("expired cached authority answered a query")
 	}

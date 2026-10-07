@@ -122,6 +122,7 @@ type connection struct {
 	ops       map[int32]*operation
 	pages     map[[32]byte]*pagePin
 	user      *authorization
+	forceLive bool
 }
 
 func (s *Server) serve(raw net.Conn, work *netutil.Work) {
@@ -426,6 +427,7 @@ func (c *connection) searchRequest(req request) bool {
 		defer cancel()
 		code, diagnostic := uint16(52), "directory search forwarding is not implemented (W07)"
 		var read *readResult
+		requireLive := false
 		total := 0
 		if pin != nil {
 			total = pin.total
@@ -441,7 +443,11 @@ func (c *connection) searchRequest(req request) bool {
 			read, err = c.server.backend.cachedRead(ctx, q, user, owner, options)
 			code, diagnostic = 0, ""
 			if err != nil {
+				requireLive = errors.Is(err, errCredentialRebind)
 				code, diagnostic = proxyError(err)
+				if requireLive {
+					code, diagnostic = 52, errCredentialRebind.Error()
+				}
 			} else {
 				total += len(read.result.Entries)
 				if total > int(q.Size) {
@@ -472,6 +478,9 @@ func (c *connection) searchRequest(req request) bool {
 			return
 		}
 		delete(c.ops, req.id)
+		if requireLive {
+			c.forceLive = true
+		}
 		if ctx.Err() != nil {
 			code, diagnostic = 3, "directory request deadline exceeded"
 		}

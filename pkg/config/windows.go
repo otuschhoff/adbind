@@ -67,6 +67,7 @@ type PasswordCacheConfig struct {
 	Enabled     *bool          `yaml:"enabled"`
 	FreshTTL    *time.Duration `yaml:"fresh_ttl"`
 	AbsoluteTTL *time.Duration `yaml:"absolute_ttl"`
+	VerifierTTL *time.Duration `yaml:"verifier_ttl"`
 	MaxEntries  *int           `yaml:"max_entries"`
 	MaxBytes    *int64         `yaml:"max_bytes"`
 }
@@ -115,6 +116,7 @@ type EffectivePasswordCache struct {
 	Enabled     bool          `json:"enabled"`
 	FreshTTL    time.Duration `json:"fresh_ttl"`
 	AbsoluteTTL time.Duration `json:"absolute_ttl"`
+	VerifierTTL time.Duration `json:"verifier_ttl"`
 	MaxEntries  int           `json:"max_entries"`
 	MaxBytes    int64         `json:"max_bytes"`
 }
@@ -269,7 +271,8 @@ func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
 			CallerRatePerSecond: valueOr(auth.CallerRatePerSecond, 10), AccountRatePerSecond: valueOr(auth.AccountRatePerSecond, 1),
 			PasswordCache: EffectivePasswordCache{
 				Enabled: valueOr(cache.Enabled, false), FreshTTL: valueOr(cache.FreshTTL, 60*time.Second),
-				AbsoluteTTL: valueOr(cache.AbsoluteTTL, 5*time.Minute), MaxEntries: valueOr(cache.MaxEntries, 1000), MaxBytes: valueOr(cache.MaxBytes, int64(4<<20)),
+				AbsoluteTTL: valueOr(cache.AbsoluteTTL, time.Hour), VerifierTTL: valueOr(cache.VerifierTTL, 8*time.Hour),
+				MaxEntries: valueOr(cache.MaxEntries, 1000), MaxBytes: valueOr(cache.MaxBytes, int64(4<<20)),
 			},
 		},
 	}
@@ -454,9 +457,8 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 		a.CallerRatePerSecond < 1 || a.CallerRatePerSecond > 1000 || a.AccountRatePerSecond < 1 || a.AccountRatePerSecond > 1000 {
 		return fmt.Errorf("ldap_proxy.auth limits exceed supported ranges")
 	}
-	if cache.FreshTTL < 0 || cache.FreshTTL > 300*time.Second || cache.AbsoluteTTL < time.Second || cache.AbsoluteTTL > 900*time.Second || cache.FreshTTL > cache.AbsoluteTTL ||
-		cache.MaxEntries < 1 || cache.MaxEntries > 100000 || cache.MaxBytes < 1024 || cache.MaxBytes > 1<<30 {
-		return fmt.Errorf("ldap_proxy.auth.password_cache limits exceed supported ranges")
+	if err := ValidatePasswordCache(cache); err != nil {
+		return err
 	}
 	return nil
 }
@@ -636,6 +638,7 @@ func (c *Config) cloneWindows() {
 		a.CallerRatePerSecond, a.AccountRatePerSecond = cloneValue(a.CallerRatePerSecond), cloneValue(a.AccountRatePerSecond)
 		cache := &a.PasswordCache
 		cache.Enabled, cache.FreshTTL, cache.AbsoluteTTL = cloneValue(cache.Enabled), cloneValue(cache.FreshTTL), cloneValue(cache.AbsoluteTTL)
+		cache.VerifierTTL = cloneValue(cache.VerifierTTL)
 		cache.MaxEntries, cache.MaxBytes = cloneValue(cache.MaxEntries), cloneValue(cache.MaxBytes)
 		c.LDAPProxy = &copy
 	}

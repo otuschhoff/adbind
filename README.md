@@ -240,23 +240,30 @@ corruption or changed required SANs never silently rotate identity. Service
 installation and certificate-management CLI remain W14 work. Inbound TLS policy
 does not weaken outgoing verified TLS or GSS sealing.
 
-### Optional cleartext-memory credentials (W10 library API)
+### Optional memory-only credential verifiers (W10 library API)
 
 Explicit `ldap_proxy.auth.password_cache.enabled: true` enables a dedicated
 memory-only credential store, disabled by default. **Daemon memory compromise
-can expose reusable AD passwords.** Only a protected live user Bind can populate
-it: one exact password per canonical domain/SID, with the proven submitted name
+can expose short-lived reusable passwords or the verifier key and enable offline
+guessing.** Only a protected live user Bind can populate
+it: one identity-bound HMAC-SHA-256 verifier per canonical domain/SID, with the proven submitted name
 and resolved DN as aliases. Name aliases fold ASCII case only; DN aliases use
 LDAP-equivalent Unicode/multi-valued-RDN comparison, not unsafe lowercasing.
 Passwords are never case-folded or Unicode-normalized.
 
 Defaults are 1,000 entries/4 MiB including charged record/index metadata, LRU
-eviction, 60 seconds fresh and five minutes absolute from live success.
-`fresh_ttl_seconds` accepts 0-300 (zero disables the fast path);
-`absolute_ttl_seconds` accepts 1-900 and must be at least the fresh lifetime.
-Hits, outages and query upgrades never renew either age. A single store-owned
-expiry timer also wipes idle expired buffers; replacement, eviction, flush and
-shutdown best-effort clear owned mutable password buffers.
+eviction, **60 seconds fresh / 1 hour absolute acceptance / 8 hours verifier
+retention** from live success. YAML `fresh_ttl` accepts 0s-300s (zero disables
+the fast path); `absolute_ttl` accepts 1s-24h and must be at least fresh;
+`verifier_ttl` must be at least absolute and at most 168h (seven days). Retention is not permission
+to accept a login after the absolute cutoff. Recoverable password bytes are
+erased after at most five minutes, even though the verifier remains. A random
+256-bit memory-only owner key binds verifiers to identity and daemon ownership;
+this is neither an unkeyed SHA hash nor an NT hash, and is never persisted.
+Hits, outages and query upgrades renew none of these ages. A single store-owned
+expiry timer wipes idle passwords/verifiers at their separate deadlines;
+replacement, eviction, flush and shutdown also best-effort clear owned buffers.
+Terminal shutdown wipes the verifier key.
 
 Permitted matching fresh Binds need no upstream password submission, even with
 unknown DC health. After freshness expires, live validation is attempted unless
@@ -268,8 +275,10 @@ publish fallback before the overall deadline. Even a minority credential
 rejection, TLS/integrity/protocol failure or observed account-policy denial
 vetoes fallback. Different wrong-password attempts do not alone erase the old
 credential; disabled/locked/password-state observations and security/identity
-generation changes do. Explicit `pwdLastSet` observations conservatively retire
-credentials rather than infer a password baseline. Transport-pool retirement
+generation changes do. Explicit `pwdLastSet` or `uSNChanged` observations
+conservatively retire credentials rather than infer a password/version baseline.
+USNs are DC-local; no update observed is not evidence of continued account
+eligibility, and no continuous change watcher is implied. Transport-pool retirement
 does not itself erase outage credentials.
 
 A cache-backed Bind holds a token, **not another password copy or machine
@@ -277,7 +286,11 @@ authorization**, capped by the original absolute expiry. It may reuse only
 still-fresh query snapshots previously authorized under that token and listener
 policy. On query miss/bypass it must perform another protected user Bind,
 confirm the same immutable identity, and close the temporary user lease after
-search/paging; this does not refresh credential age. Directory TTLs are
+search/paging; this does not refresh credential age. After password bytes are
+erased, a query miss returns LDAP `unavailable` with a protected-live-rebind
+diagnostic. The next simple Bind on that connection is forced live, never
+satisfied by fresh/outage fallback; only actual live success establishes new
+ages. Directory TTLs are
 independent, so cached password success cannot revive expired group data.
 Caller/account/global and worker/byte limits still apply: cold query upgrades
 can explicitly return `busy` when a recent Bind exhausted the account rate.
@@ -285,7 +298,8 @@ Failed rebind immediately clears frontend authority without restoring machine
 rights; retained token-scoped snapshots remain inaccessible to that frontend.
 
 `Backend.CredentialSnapshot` exports only counts/charged sizes for live fills,
-fresh/outage hits, misses, expiry, eviction, rejection, invalidation and upgrades.
+fresh/outage hits, misses, expiry, eviction, rejection, invalidation and upgrades,
+plus recoverable-password count/bytes/erasure count. Verifiers and keys are not exported.
 LDAP BindResponse itself cannot express cached/offline confidence. Owners can
 use `InvalidateCredentials` or `InvalidateCache` for externally observed changes.
 The listener service closes its owned backend on shutdown, including failed
@@ -295,7 +309,7 @@ Go/LDAP string copies, paging and administrator-controlled dumps prevent any
 promise of perfect erasure or never reaching disk.
 
 Fresh hits can accept changed passwords or revoked account state for up to
-60 seconds by default, outage hits for up to five minutes if no denial was
+60 seconds by default, outage hits for up to one hour if no denial was
 observed. This is an explicit availability tradeoff, not fresh AD authentication
 or a substitute for MFA/immediate revocation. Service-install risk acknowledgement,
 dump/access policy, live AD lockout/replication certification and normal Windows

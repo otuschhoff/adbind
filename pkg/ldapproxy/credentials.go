@@ -3,9 +3,11 @@ package ldapproxy
 import (
 	"bytes"
 	"container/list"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
-	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,17 +24,22 @@ type credentialToken struct {
 }
 
 type credentialRecord struct {
-	token                 credentialToken
-	identity, dn, pool    string
-	aliases               [][32]byte
-	password              []byte
-	live, fresh, absolute time.Time
-	bytes                 int64
+	token                   credentialToken
+	identity, dn, pool      string
+	aliases                 [][32]byte
+	password                []byte
+	verifier                [32]byte
+	retained, passwordUntil time.Time
+	live, fresh, absolute   time.Time
+	bytes                   int64
 }
 
 type CredentialStats struct {
 	Entries                                                                                int
 	Bytes                                                                                  int64
+	Passwords                                                                              int
+	PasswordBytes                                                                          int64
+	PasswordExpired                                                                        uint64
 	Live, Fresh, Outage, Misses, Expired, Evicted, Rejected, Invalidated, Unsafe, Upgrades uint64
 }
 
@@ -50,7 +57,12 @@ type credentialStore struct {
 	closed         bool
 	expiry         *time.Timer
 	expiryRevision uint64
+	expiryAt       time.Time
+	verifierKey    [32]byte
 }
+
+const credentialMetadataCharge = 576
+const credentialPasswordTTL = 5 * time.Minute
 
 type credentialMatch struct {
 	token              credentialToken
@@ -62,11 +74,14 @@ type credentialMatch struct {
 func normalizePasswordPolicy(policy config.EffectivePasswordCache) (config.EffectivePasswordCache, error) {
 	// A wholly omitted direct-library policy receives the documented defaults;
 	// explicit zero fresh TTL remains the way to disable fast confirmations.
-	if policy.FreshTTL == 0 && policy.AbsoluteTTL == 0 && policy.MaxEntries == 0 && policy.MaxBytes == 0 {
+	if policy.FreshTTL == 0 && policy.AbsoluteTTL == 0 && policy.VerifierTTL == 0 && policy.MaxEntries == 0 && policy.MaxBytes == 0 {
 		policy.FreshTTL = time.Minute
 	}
 	if policy.AbsoluteTTL == 0 {
-		policy.AbsoluteTTL = 5 * time.Minute
+		policy.AbsoluteTTL = time.Hour
+	}
+	if policy.VerifierTTL == 0 {
+		policy.VerifierTTL = 8 * time.Hour
 	}
 	if policy.MaxEntries == 0 {
 		policy.MaxEntries = 1000
@@ -74,15 +89,33 @@ func normalizePasswordPolicy(policy config.EffectivePasswordCache) (config.Effec
 	if policy.MaxBytes == 0 {
 		policy.MaxBytes = 4 << 20
 	}
-	if policy.FreshTTL < 0 || policy.FreshTTL > 300*time.Second || policy.AbsoluteTTL < time.Second || policy.AbsoluteTTL > 900*time.Second ||
-		policy.FreshTTL > policy.AbsoluteTTL || policy.MaxEntries < 1 || policy.MaxEntries > 100000 || policy.MaxBytes < 1024 || policy.MaxBytes > 1<<30 {
-		return policy, errors.New("invalid LDAP credential cache policy")
+	if err := config.ValidatePasswordCache(policy); err != nil {
+		return policy, err
 	}
 	return policy, nil
 }
 
-func newCredentialStore(policy config.EffectivePasswordCache, now func() time.Time) *credentialStore {
-	return &credentialStore{policy: policy, now: now, records: make(map[[32]byte]*list.Element), aliases: make(map[[32]byte][32]byte)}
+func newCredentialStore(policy config.EffectivePasswordCache, now func() time.Time) (*credentialStore, error) {
+	store := &credentialStore{policy: policy, now: now, records: make(map[[32]byte]*list.Element), aliases: make(map[[32]byte][32]byte)}
+	if _, err := rand.Read(store.verifierKey[:]); err != nil {
+		return nil, fmt.Errorf("initialize credential verifier key: %w", err)
+	}
+	return store, nil
+}
+
+func (s *credentialStore) verifier(identity [32]byte, password []byte) [32]byte {
+	hash := hmac.New(sha256.New, s.verifierKey[:])
+	hash.Write([]byte("adbind-memory-credential-v1\x00"))
+	hash.Write(identity[:])
+	hash.Write(password)
+	var result [32]byte
+	copy(result[:], hash.Sum(nil))
+	return result
+}
+
+func (s *credentialStore) matches(record *credentialRecord, password []byte) bool {
+	candidate := s.verifier(record.token.key, password)
+	return subtle.ConstantTimeCompare(record.verifier[:], candidate[:]) == 1
 }
 
 func credentialAlias(name string) [32]byte {
@@ -101,13 +134,10 @@ func credentialAlias(name string) [32]byte {
 	return sha256.Sum256(normalized)
 }
 
-func passwordEqual(left, right []byte) bool {
-	return len(left) == len(right) && subtle.ConstantTimeCompare(left, right) == 1
-}
-
 func (s *credentialStore) remove(element *list.Element) {
 	record := element.Value.(*credentialRecord)
-	clear(record.password)
+	s.erasePassword(record)
+	clear(record.verifier[:])
 	for _, alias := range record.aliases {
 		if s.aliases[alias] == record.token.key {
 			delete(s.aliases, alias)
@@ -117,6 +147,19 @@ func (s *credentialStore) remove(element *list.Element) {
 	s.stats.Bytes -= record.bytes
 	s.stats.Entries--
 	s.lru.Remove(element)
+}
+
+func (s *credentialStore) erasePassword(record *credentialRecord) {
+	if record.password == nil {
+		return
+	}
+	size := int64(len(record.password))
+	clear(record.password)
+	record.password = nil
+	record.bytes -= size
+	s.stats.Bytes -= size
+	s.stats.PasswordBytes -= size
+	s.stats.Passwords--
 }
 
 func (s *credentialStore) align(generation string) {
@@ -129,9 +172,13 @@ func (s *credentialStore) align(generation string) {
 		s.revision++
 	}
 	for _, element := range s.records {
-		if !s.now().Before(element.Value.(*credentialRecord).absolute) {
+		record := element.Value.(*credentialRecord)
+		if !s.now().Before(record.retained) {
 			s.remove(element)
 			s.stats.Expired++
+		} else if record.password != nil && !s.now().Before(record.passwordUntil) {
+			s.erasePassword(record)
+			s.stats.PasswordExpired++
 		}
 	}
 }
@@ -149,7 +196,7 @@ func (s *credentialStore) match(name string, password []byte, generation string)
 	s.align(generation)
 	key, proven := s.aliases[credentialAlias(name)]
 	element := s.records[key]
-	if s.closed || !proven || element == nil || !passwordEqual(element.Value.(*credentialRecord).password, password) {
+	if s.closed || !proven || element == nil || !s.matches(element.Value.(*credentialRecord), password) {
 		s.stats.Misses++
 		return credentialMatch{}, false
 	}
@@ -182,7 +229,7 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 	if alias := credentialAlias(dn); alias != aliases[0] {
 		aliases = append(aliases, alias)
 	}
-	size := int64(512 + len(identity) + len(dn) + len(pool) + len(password) + len(aliases)*64)
+	size := int64(credentialMetadataCharge + len(identity) + len(dn) + len(pool) + len(password) + len(aliases)*64)
 	if size > s.policy.MaxBytes {
 		s.stats.Rejected++
 		return credentialMatch{}, false
@@ -202,29 +249,44 @@ func (s *credentialStore) put(identity, dn, name, pool string, password []byte, 
 	s.next++
 	now := s.now()
 	record := &credentialRecord{token: credentialToken{key, s.next}, identity: identity, dn: dn, pool: pool,
-		aliases: aliases, password: bytes.Clone(password), live: now, fresh: now.Add(s.policy.FreshTTL), absolute: now.Add(s.policy.AbsoluteTTL), bytes: size}
+		aliases: aliases, password: bytes.Clone(password), verifier: s.verifier(key, password),
+		retained: now.Add(s.policy.VerifierTTL), passwordUntil: now.Add(min(credentialPasswordTTL, s.policy.AbsoluteTTL)),
+		live: now, fresh: now.Add(s.policy.FreshTTL), absolute: now.Add(s.policy.AbsoluteTTL), bytes: size}
 	s.records[key] = s.lru.PushFront(record)
 	for _, alias := range aliases {
 		s.aliases[alias] = key
 	}
 	s.stats.Entries++
 	s.stats.Bytes += size
+	s.stats.Passwords++
+	s.stats.PasswordBytes += int64(len(password))
 	s.stats.Live++
 	s.scheduleExpiry()
 	return credentialMatch{record.token, identity, dn, pool, record.absolute, s.now().Before(record.fresh)}, true
 }
 
 func (s *credentialStore) scheduleExpiry() {
-	if s.closed || s.expiry != nil || len(s.records) == 0 {
+	if s.closed || len(s.records) == 0 {
 		return
 	}
 	var earliest time.Time
 	for _, element := range s.records {
-		expiry := element.Value.(*credentialRecord).absolute
+		record := element.Value.(*credentialRecord)
+		expiry := record.retained
+		if record.password != nil {
+			expiry = minTime(expiry, record.passwordUntil)
+		}
 		if earliest.IsZero() || expiry.Before(earliest) {
 			earliest = expiry
 		}
 	}
+	if s.expiry != nil {
+		if !earliest.Before(s.expiryAt) {
+			return
+		}
+		s.expiry.Stop()
+	}
+	s.expiryAt = earliest
 	s.expiryRevision++
 	revision := s.expiryRevision
 	s.expiry = time.AfterFunc(max(time.Millisecond, earliest.Sub(s.now())), func() {
@@ -244,7 +306,7 @@ func (s *credentialStore) valid(token credentialToken, generation string) bool {
 	defer s.mu.Unlock()
 	s.align(generation)
 	element := s.records[token.key]
-	return !s.closed && element != nil && element.Value.(*credentialRecord).token == token
+	return !s.closed && element != nil && element.Value.(*credentialRecord).token == token && s.now().Before(element.Value.(*credentialRecord).absolute)
 }
 
 func (s *credentialStore) copyPassword(token credentialToken, generation string) ([]byte, bool) {
@@ -252,10 +314,20 @@ func (s *credentialStore) copyPassword(token credentialToken, generation string)
 	defer s.mu.Unlock()
 	s.align(generation)
 	element := s.records[token.key]
-	if s.closed || element == nil || element.Value.(*credentialRecord).token != token {
+	if s.closed || element == nil || element.Value.(*credentialRecord).token != token ||
+		!s.now().Before(element.Value.(*credentialRecord).absolute) || element.Value.(*credentialRecord).password == nil {
 		return nil, false
 	}
 	return bytes.Clone(element.Value.(*credentialRecord).password), true
+}
+
+func (s *credentialStore) passwordAvailable(token credentialToken, generation string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.align(generation)
+	element := s.records[token.key]
+	return !s.closed && element != nil && element.Value.(*credentialRecord).token == token &&
+		s.now().Before(element.Value.(*credentialRecord).absolute) && element.Value.(*credentialRecord).password != nil
 }
 
 func (s *credentialStore) observe(identity string, password []byte, unsafe bool) {
@@ -265,7 +337,7 @@ func (s *credentialStore) observe(identity string, password []byte, unsafe bool)
 	// live success for which there was no prior record to invalidate.
 	s.revision++
 	if element := s.records[sha256.Sum256([]byte(identity))]; element != nil &&
-		(unsafe || passwordEqual(element.Value.(*credentialRecord).password, password)) {
+		(unsafe || s.matches(element.Value.(*credentialRecord), password)) {
 		s.remove(element)
 		s.stats.Invalidated++
 	}
@@ -299,7 +371,7 @@ func (s *credentialStore) observeDirectory(result *ldap.SearchResult) {
 		for _, attribute := range entry.Attributes {
 			name := strings.ToLower(attribute.Name)
 			switch name {
-			case "pwdlastset":
+			case "pwdlastset", "usnchanged":
 				// An explicit password-state observation conservatively retires
 				// credentials; query caches never infer a credential baseline.
 				unsafe = true
@@ -343,5 +415,15 @@ func (s *credentialStore) clear(terminal bool) {
 		s.stats.Invalidated++
 	}
 	s.closed = s.closed || terminal
+	if terminal {
+		clear(s.verifierKey[:])
+	}
 	s.revision++
+}
+
+func minTime(left, right time.Time) time.Time {
+	if right.Before(left) {
+		return right
+	}
+	return left
 }

@@ -107,7 +107,7 @@ func TestCredentialsLiveAdmissionAppliesToFreshHits(t *testing.T) {
 }
 
 func TestCredentialsGenerationFlushAndObservedPolicyInvalidation(t *testing.T) {
-	for _, cause := range []string{"generation", "flush", "disable", "lockout", "password", "shutdown"} {
+	for _, cause := range []string{"generation", "flush", "disable", "lockout", "password", "usn", "shutdown"} {
 		t.Run(cause, func(t *testing.T) {
 			b, a, _, _ := credentialFixture(t)
 			live := credentialBind(t, b, a, "user", "password")
@@ -125,6 +125,9 @@ func TestCredentialsGenerationFlushAndObservedPolicyInvalidation(t *testing.T) {
 				}
 				if cause == "password" {
 					name, value = "pwdLastSet", "456"
+				}
+				if cause == "usn" {
+					name, value = "uSNChanged", "789"
 				}
 				a.credentials.observeDirectory(&ldap.SearchResult{Entries: []*ldap.Entry{
 					ldap.NewEntry("CN=user,DC=example", map[string][]string{name: {value}}),
@@ -179,9 +182,9 @@ func TestCredentialStoreExactByteThresholdAndAliases(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		store := newCredentialStore(policy, clock.now)
+		store := testCredentialStore(t, policy, clock.now)
 		// One proven DN spelling is both submitted alias and canonical DN.
-		password := bytes.Repeat([]byte("x"), size-(512+len("id")+len("CN=user")+64))
+		password := bytes.Repeat([]byte("x"), size-(credentialMetadataCharge+len("id")+len("CN=user")+64))
 		_, ok := store.put("id", "CN=user", "CN=user", "", password, "generation", store.revisionFor("generation"))
 		if ok != (size == 1024) || store.snapshot("generation").Bytes > 1024 {
 			t.Fatal("exact byte threshold not enforced", size, ok, store.snapshot("generation"))
@@ -190,9 +193,6 @@ func TestCredentialStoreExactByteThresholdAndAliases(t *testing.T) {
 			t.Fatal("unproven alias accepted")
 		}
 		store.close()
-	}
-	if passwordEqual([]byte("\u00e9"), []byte("e\u0301")) || passwordEqual([]byte("A"), []byte("a")) {
-		t.Fatal("passwords were normalized")
 	}
 	if credentialAlias("\u0130") == credentialAlias("i") || credentialAlias("CN=\u0130") == credentialAlias("CN=i") {
 		t.Fatal("distinct Unicode identities were merged")

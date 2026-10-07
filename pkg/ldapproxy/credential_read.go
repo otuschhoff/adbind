@@ -8,6 +8,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+var errCredentialRebind = errors.New("recoverable credential expired; protected live rebind required")
+
 type credentialReadSession struct {
 	readSession
 	authority *credentialAuthority
@@ -38,6 +40,9 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 	b.authMu.Unlock()
 	if auth == nil || auth.credentials != user.credential.store {
 		return nil, denied(52, "cached authentication policy changed")
+	}
+	if !auth.credentials.passwordAvailable(user.credential.match.token, b.credentialGeneration()) {
+		return nil, errCredentialRebind
 	}
 	release, admitted := auth.admit(user.caller)
 	if !admitted {
@@ -91,7 +96,7 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 			work.Release(userSessionCredit)
 		}
 		finish()
-		return nil, denied(52, "cached credential authority expired or invalidated")
+		return nil, errCredentialRebind
 	}
 	hooks := &credentialHooks{backend: b, store: auth.credentials, generation: b.credentialGeneration()}
 	decision := auth.raceWithHooks(ctx, user.identity, user.credential.match.dn, secret, candidates, finish, hooks)

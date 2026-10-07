@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -120,7 +121,10 @@ func newAuthenticator(policy config.EffectiveAuth) (*authenticator, error) {
 	}
 	auth := &authenticator{policy: policy, now: time.Now, rates: make(map[[32]byte]authRate)}
 	if policy.PasswordCache.Enabled {
-		auth.credentials = newCredentialStore(policy.PasswordCache, func() time.Time { return auth.now() })
+		auth.credentials, err = newCredentialStore(policy.PasswordCache, func() time.Time { return auth.now() })
+		if err != nil {
+			return nil, fmt.Errorf("prepare LDAP credential cache: %w", err)
+		}
 	}
 	return auth, nil
 }

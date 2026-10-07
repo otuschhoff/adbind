@@ -50,7 +50,7 @@ func TestWindowsPlanDefaultsAndRuntimeGate(t *testing.T) {
 		t.Fatalf("wrong defaults: %+v", settings)
 	}
 	cache := settings.LDAPProxy.Auth.PasswordCache
-	if cache != (EffectivePasswordCache{false, time.Minute, 5 * time.Minute, 1000, 4 << 20}) {
+	if cache != (EffectivePasswordCache{Enabled: false, FreshTTL: time.Minute, AbsoluteTTL: time.Hour, VerifierTTL: 8 * time.Hour, MaxEntries: 1000, MaxBytes: 4 << 20}) {
 		t.Fatal("wrong credential defaults", cache)
 	}
 	logs := settings.Logging
@@ -142,6 +142,7 @@ func TestWindowsPlanStrictYAML(t *testing.T) {
 		"listeners: {dns: {enabled: null}}\n", "listeners: {dns: {port: null}}\n",
 		"listeners: {dns: {address: \"\"}}\n", "logging: {syslog: {transport: \"\"}}\n",
 		"ldap_proxy: {auth: {deadline: null}}\n", "ldap_proxy: {auth: {password_cache: {fresh_ttl: null}}}\n",
+		"ldap_proxy: {auth: {password_cache: {verifier_ttl: null}}}\n",
 		"ldap_proxy: {cache_enabled: yes}\n", "ldap: {use_tls: null}\n",
 		"ldap: {use_tls: true}\nlogging: {eventlog: {enabled: null}}\n",
 		"listeners: {dns: {port: 1}, dns: {port: 2}}\n",
@@ -241,7 +242,9 @@ func TestWindowsPolicyValidation(t *testing.T) {
 		{"negative fresh TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.FreshTTL = pointer(-time.Second) }},
 		{"large fresh TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.FreshTTL = pointer(301 * time.Second) }},
 		{"small absolute TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.AbsoluteTTL = pointer(time.Millisecond) }},
-		{"large absolute TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.AbsoluteTTL = pointer(901 * time.Second) }},
+		{"large absolute TTL", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.AbsoluteTTL = pointer(24*time.Hour + time.Second) }},
+		{"short verifier retention", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.VerifierTTL = pointer(59 * time.Minute) }},
+		{"large verifier retention", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.VerifierTTL = pointer(7*24*time.Hour + time.Second) }},
 		{"fresh exceeds absolute", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.AbsoluteTTL = pointer(59 * time.Second) }},
 		{"zero entries", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.MaxEntries = pointer(0) }},
 		{"large entries", func(c *Config) { c.LDAPProxy.Auth.PasswordCache.MaxEntries = pointer(100001) }},
@@ -298,6 +301,7 @@ func TestWindowsPolicyValidation(t *testing.T) {
 			a.Deadline, a.MaxDCs, a.MaxConcurrent = pointer(30*time.Second), pointer(8), pointer(4096)
 			a.CallerRatePerSecond, a.AccountRatePerSecond = pointer(1000), pointer(1000)
 			a.PasswordCache.FreshTTL, a.PasswordCache.AbsoluteTTL = pointer(300*time.Second), pointer(900*time.Second)
+			a.PasswordCache.VerifierTTL = pointer(7 * 24 * time.Hour)
 			a.PasswordCache.MaxEntries, a.PasswordCache.MaxBytes = pointer(100000), pointer(int64(1<<30))
 			c.Logging.File.MaxSizeMiB, c.Logging.File.MaxRetainedFiles = pointer(1024), pointer(1000)
 			c.Logging.MaxQueueEvents, c.Logging.MaxQueueBytes = pointer(65536), pointer(int64(64<<20))
