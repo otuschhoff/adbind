@@ -950,7 +950,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | done (Linux + native Windows library qualification; forwarding/auth/runtime remain gated) |
 | W07 | LDAP search forwarding and read racing | W06 | 6, 7, 12 | done (bounded opt-in library; Linux/native/read-only AD qualification; user Bind/cache/runtime remain gated) |
 | W08 | Exact-query cache and safe object reuse | W07 | 7 | done (bounded memory-only scoped cache; Linux/native qualification; authentication/runtime remain gated) |
-| W09 | Live password binds and race decisions | W07 | 4, 5, 6 | pending |
+| W09 | Live password binds and race decisions | W07 | 4, 5, 6 | done (protected user sessions, offline/native race gates; credential cache W10 and live policy W17 remain gated) |
 | W10 | Optional credential cache and cached sessions | W08, W09 | 6, 14 | pending |
 | W11 | Structured logging and bounded file sink | W01, W02 | 9 | pending |
 | W12 | Event Log and TCP/TLS syslog sinks | W04, W11 | 9, 15 | pending |
@@ -2186,6 +2186,126 @@ loser cleanup target, and no repeated password submission to a selected DC.
 Verify user searches after success and failed-rebind privilege clearing.
 Live lockout/replication policy validation is explicitly reserved for W17.
 **Non-goals:** credential caching, changing Linux PAM defaults.
+
+#### W09 completion record (2026-10-07)
+
+**Implemented:** the opt-in backend now resolves an authoritative DN/SID using
+bounded raw protected machine reads and existing read racing/failover, then
+freezes writable DCs from shared discovery/site/health ordering. Internal
+machine reads cannot produce a user credential vote: lookup transport/policy
+failures return unavailable; only a confirmed missing/invalid authoritative
+identity returns the non-enumerating credentials error. Submitted names support
+bare sAMAccountName, own-domain UPN, DNS-domain-qualified names and in-scope DN.
+Unknown short NetBIOS domains/foreign UPN suffixes are intentionally rejected,
+not guessed or routed to another domain.
+
+Writable capability comes from protected RootDSE `dsServiceName`/
+`configurationNamingContext` and an own-DC NTDS settings query for explicit
+`msDS-isRODC: FALSE` plus a unique 16-byte `objectGUID`. Unknown metadata is
+excluded rather than assumed writable. Stable DSA GUIDs deduplicate aliases/
+multiple addresses; canonical host identity supplies another duplicate fence.
+Discovery generation changes during eligibility or Bind cannot publish a
+winner. Eligibility is bounded to 64 known protected candidates, with at most
+the configured selected count of concurrent probes, before password submission.
+These cold prerequisite reads can add latency within the same overall budget;
+the fast-auth fixture uses ready eligible adapters.
+
+`single_dc` remains the default and submits a password to one selected DC only.
+Explicit `race` starts at most three dedicated verified-TLS user connections by
+default, bounded to 1-8. The required LDAP fork and W04 trust/revocation policy
+are reused; machine GSS sealing never weakens password TLS. One submission per
+selected DSA, no password retry/hedge/probe or referral chasing. After a successful
+Bind, a bounded own-user SID/DN query verifies that the name was not reassigned
+between resolution and authentication. The returned winning session contains
+only identity/transport ownership, no retained credentials.
+
+The serialized decision reducer handles zero through eight selected DCs,
+immediate first validated success, immediate all-negative decisions, strict
+majority at deadline or complete mixed outcomes, and unavailable without
+majority. Result 49 explicitly covers AD credential/account policy failures;
+only fixed known reason categories (unknown account, password, restriction,
+disabled, expired, reset-required, locked) enter counters. Operational,
+security, authorization, malformed and late results never become negative
+votes. Raw upstream diagnostics and account/password payloads are not exported.
+
+The existing ten-second configurable 1-30-second authentication budget covers
+resolution, eligibility, dial/TLS and Bind without resetting per DC; dial/TLS
+retain two-second ceilings. Only Bind overrides the ordinary request default.
+Asynchronous frontend operation ownership supports disconnect, Abandon, rebind,
+late replies and exactly-once response delivery. Pending Bind prevents other
+directory operations. New/failed Bind immediately clears old authority and
+cached user snapshots; explicit anonymous Bind restores eligible local trust.
+Winning user searches/paging use only the retained user session, never a machine
+fallback or another password submission.
+
+Admission is shared per backend: 64 active authentications, one active canonical
+SID account, ten new races/second per peer IP and one/second per account, burst
+one. Hash-keyed caller/account rate records cap at 8,192 and expire after five
+inactive minutes; active cleanup records cannot be evicted to admit more work.
+Overload returns busy without queueing password material. Each retained session
+charges 1,114,112 bytes/one worker; each Bind worker charges
+`selected_max * 1,114,112 + 65,536` bytes/one worker, plus existing connection
+credits. Ordinary admission can reject below the configured auth concurrency.
+
+Response delivery never waits for loser cleanup. Tracked cancellation closes
+owned raw transports before joining the LDAP producer; global/account/worker/
+byte credits remain until cleanup, and winning-session credit remains until
+rebind/disconnect. A one-second watchdog reports a stalled adapter without
+rewriting the sent decision or silently freeing its reservation. Owned secret
+buffers are cleared after all attempts; managed-runtime/library copies are
+best-effort lifetime reduction, not guaranteed erasure. `AuthSnapshot` reports
+counts, admission/rate-state sizes, cleanup overruns and fixed safe reason
+categories without secrets.
+
+**Re-evaluation fixes:** used NTDS settings rather than assuming a RootDSE RODC
+flag; deduplicated stable DSA GUIDs as well as hosts; confirmed the winning SID/DN
+after Bind; rejected ambiguous, malformed, multivalued/duplicate and missing
+identity/capability attributes while respecting LDAP attribute-name case;
+distinguished machine lookup failure from user rejection; fenced topology
+changes throughout election and completion; reserved session and worker credits
+independently; kept cleanup credit after a fast response; extended only Bind's
+read/deadline budget; synchronized authorization publication and rebind clearing;
+avoided publishing shared backend policy on failed listener preflight. Existing
+anonymous-root override cannot enter the machine proxy pool and was not weakened
+for qualification fixtures.
+
+**Offline/native evidence:** pure state tests cover every electorate/quorum size,
+zero/one/two DCs and mixed results. A 50-ms success/10-ms rejection/hang fixture
+passes the 250-ms bound and one-second normal cleanup target. Real protected
+synthetic DCs prove the same through LDAP Bind and user searches; cancellation
+detaches the winner, closes losers, and never repeats submitted passwords.
+Thirty simultaneous-success/final-negative schedules per test preserve exactly
+one winning session. Real ten-second tests verify two negatives plus one hang
+returns invalid credentials at deadline, while one negative plus two hangs
+returns unavailable, within 10.5 seconds. A real frontend Bind proves the
+ordinary five-second listener/search budget does not truncate this deadline.
+Wire disconnect/Abandon/rebind tests prove no late/duplicate verdict or retained
+privilege. Tests also cover exact whitespace/case-sensitive passwords, failed
+trust before submission, malformed/referral/busy results, resource/rate caps,
+aliases, expiry, SID reassignment and duplicate/unknown writability, direct
+machine/user connection separation and intentionally stalled cleanup warnings.
+
+Strict full offline `make check` passed without exclusions, including builds,
+vet, both historical two-pass shuffle seeds and three randomized race passes.
+Final related Linux suites also passed three shuffled race repetitions after
+preflight/cleanup refinements; command build/full pkg/cmd and fixture-helper vet
+passed. Identity-query fuzzing passed 202,193 executions in a 20-second run.
+Both Windows commands and all five affected test packages cross-built; Windows
+vet passed. Native Windows 10.0.17763 amd64 proxy/domain/adapter/netutil/listener
+suites passed three shuffled repetitions, with exactly the previously documented
+Unix permission-bit assertion `TestLDAPPacketCaptureOmitsPayloadAndCloses`
+excluded from the legacy adapter suite. No W09 test was excluded. Refreshed
+native ownership/adapter and simultaneous-decision tests passed three more runs.
+This is portability evidence, not W17 Server/Windows 11 certification.
+
+**No unresolved W09 implementation finding remains.** No live user password,
+AD mutation, lockout/replication experiment, CA/service/firewall change or new
+production Windows runtime was introduced. Live AD policy/replication/lockout
+qualification remains W17. Credential caching enabled-path acceptance belongs
+to W10: W09 explicitly refuses enabled cache policy instead of silently ignoring
+it. Linux PAM defaults and single-attempt behavior remain unchanged. Logging/
+SCM/installation/Windows bootstrap retain later gates; the next serial phase is
+**W10 opt-in credential cache**.
 
 ### W10 - Add the opt-in credential cache
 

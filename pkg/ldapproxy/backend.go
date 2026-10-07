@@ -28,11 +28,24 @@ type readSession interface {
 	Close()
 }
 
-// authorization is populated only by authenticated-session fixtures until W09.
-// It never invokes the machine provider or opens another password connection.
+// authorization owns only authenticated user sessions; reads never invoke the
+// machine provider or open another password connection.
 type authorization struct {
 	identity string
 	sessions []readSession
+	release  func()
+	once     sync.Once
+}
+
+func (a *authorization) close() {
+	a.once.Do(func() {
+		for _, session := range a.sessions {
+			session.Close()
+		}
+		if a.release != nil {
+			a.release()
+		}
+	})
 }
 
 type Backend struct {
@@ -45,6 +58,10 @@ type Backend struct {
 	cacheGeneration                                                            func() string
 	cacheFlights                                                               netutil.Flights
 	cacheHits, objectHits, cacheMisses, cacheShared, cacheBypasses, cacheFills atomic.Uint64
+	resolveIdentity                                                            func(context.Context, string) (string, string, error)
+	bindCandidates                                                             func(context.Context, int) ([]bindCandidate, int, error)
+	authMu                                                                     sync.Mutex
+	auth                                                                       *authenticator
 }
 
 type ReadStats struct {
@@ -74,6 +91,21 @@ func NewBackendWithCachePolicy(d *domain.Domain, policy ldapcache.Policy) (*Back
 		}
 		return result, nil
 	}}
+	backend.resolveIdentity = d.ResolveProxyBindIdentity
+	backend.bindCandidates = func(ctx context.Context, limit int) ([]bindCandidate, int, error) {
+		candidates, excluded, err := d.ProxyBindCandidates(ctx, limit)
+		result := make([]bindCandidate, 0, len(candidates))
+		for _, candidate := range candidates {
+			result = append(result, bindCandidate{dc: candidate.Host, id: candidate.ID, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
+				session, err := candidate.Bind(ctx, identity, dn, password)
+				if err != nil {
+					return nil, err
+				}
+				return session, nil
+			}})
+		}
+		return result, excluded, err
+	}
 	if err := backend.configureCache(policy, nil); err != nil {
 		return nil, err
 	}

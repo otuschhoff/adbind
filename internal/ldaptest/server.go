@@ -1,0 +1,175 @@
+package ldaptest
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"net"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/testcert"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+)
+
+type Server struct {
+	URL             string
+	Trust           *ldaptransport.Trust
+	Address         string
+	Active, Closed  atomic.Int32
+	PlainOperations atomic.Int32
+}
+
+func (s *Server) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	return (&net.Dialer{}).DialContext(ctx, network, s.Address)
+}
+
+func Start(t testing.TB, host string, handler func(*ber.Packet) []byte) *Server {
+	t.Helper()
+	authority := testcert.NewAuthority(t, nil)
+	certificate := authority.Server(t, host, nil)
+	trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, authority.PEM())
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	s := &Server{URL: "ldap://" + net.JoinHostPort(host, port), Trust: trust, Address: listener.Addr().String()}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	connections := make(map[net.Conn]bool)
+	stopped := false
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			raw, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			mu.Lock()
+			if stopped {
+				mu.Unlock()
+				raw.Close()
+				return
+			}
+			connections[raw] = true
+			mu.Unlock()
+			s.Active.Add(1)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				defer func() {
+					raw.Close()
+					mu.Lock()
+					delete(connections, raw)
+					mu.Unlock()
+					s.Active.Add(-1)
+					s.Closed.Add(1)
+				}()
+				raw.SetDeadline(time.Now().Add(35 * time.Second))
+				first, err := ber.ReadPacket(raw)
+				if err != nil {
+					return
+				}
+				if first.Children[1].Tag != ldap.ApplicationExtendedRequest {
+					s.PlainOperations.Add(1)
+					return
+				}
+				if _, err := raw.Write(Result(first, ldap.ApplicationExtendedResponse, 0)); err != nil {
+					return
+				}
+				secure := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+				if err := secure.Handshake(); err != nil {
+					return
+				}
+				for {
+					packet, err := ber.ReadPacket(secure)
+					if err != nil {
+						return
+					}
+					if response := handler(packet); response != nil {
+						if _, err := secure.Write(response); err != nil {
+							return
+						}
+					}
+				}
+			}()
+		}
+	}()
+	t.Cleanup(func() {
+		listener.Close()
+		mu.Lock()
+		stopped = true
+		for raw := range connections {
+			raw.Close()
+		}
+		mu.Unlock()
+		done := make(chan struct{})
+		go func() { wg.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Error("TLS fixture failed to drain")
+		}
+	})
+	return s
+}
+
+func Result(request *ber.Packet, tag ber.Tag, code uint16) []byte {
+	message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, request.Children[0].Value, ""))
+	result := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "")
+	result.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, int64(code), ""))
+	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+	message.AppendChild(result)
+	return message.Bytes()
+}
+
+func Search(request *ber.Packet, entries ...*ldap.Entry) []byte {
+	var response []byte
+	for _, entry := range entries {
+		message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+		message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, request.Children[0].Value, ""))
+		result := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchResultEntry, nil, "")
+		result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, entry.DN, ""))
+		attributes := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+		for _, attribute := range entry.Attributes {
+			attr := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+			attr.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, attribute.Name, ""))
+			values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "")
+			for _, value := range attribute.Values {
+				values.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, value, ""))
+			}
+			attr.AppendChild(values)
+			attributes.AppendChild(attr)
+		}
+		result.AppendChild(attributes)
+		message.AppendChild(result)
+		response = append(response, message.Bytes()...)
+	}
+	return append(response, Result(request, ldap.ApplicationSearchResultDone, 0)...)
+}
+
+func BindPassword(request *ber.Packet) (string, []byte, error) {
+	if request.Children[1].Tag != ldap.ApplicationBindRequest || len(request.Children[1].Children) != 3 {
+		return "", nil, errors.New("not a simple Bind")
+	}
+	fields := request.Children[1].Children
+	if fields[2].ClassType != ber.ClassContext || fields[2].Tag != 0 {
+		return "", nil, errors.New("not a simple Bind")
+	}
+	name, ok := fields[1].Value.(string)
+	if !ok {
+		return "", nil, errors.New("not a Bind name")
+	}
+	return name, fields[2].Data.Bytes(), nil
+}

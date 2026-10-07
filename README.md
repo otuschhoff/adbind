@@ -4,7 +4,7 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W08 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, and authorization-scoped query caching are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W09 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, authorization-scoped query caching, and live password Bind with explicit race decisions are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
 
 ### Inbound LDAP boundary (W06 library API)
 
@@ -21,8 +21,9 @@ other local users/processes may connect. Wildcard bindings are never trusted-loc
 Plain loopback LDAP needs no TLS or Bind. Other bindings require TLS and explicit
 client CIDRs, but have no anonymous machine-query access. RootDSE exposes local
 LDAPv3/StartTLS/naming-context metadata only. Without an explicit W07 backend,
-ordinary Search returns LDAP `unavailable`; password Bind remains `unavailable`
-(W09). No password cache or fake authentication is enabled. Failed Bind cancels old work
+ordinary Search and password Bind return LDAP `unavailable`. With a protected
+backend, W09 provides real user Bind as described below; no password cache or
+fake authentication is enabled. Failed Bind cancels old work
 and removes local authorization; Unbind/Abandon and StartTLS barriers are enforced.
 Writes, SASL, alias dereferencing and extensible filters are explicitly unsupported.
 Controls require the W07 backend and are restricted to RFC 2696 paging; rootDSE
@@ -80,7 +81,7 @@ not a claim that total process RSS equals the configured budget.
 hedge-ineligible reads and failures, without request/password payloads.
 Identity-bound user tests use only already authenticated matching user sessions;
 they never borrow machine privileges or open extra password binds. Production
-user Bind remains W09. Known discarded server paging cursors receive bounded
+user Bind is now provided by W09 below. Known discarded server paging cursors receive bounded
 200-ms size-zero cleanup; cancellation before receiving a cookie cannot clean
 unknown server state, which remains subject to server expiry. The LDAP fork's
 concrete-type `TLSConnectionState` getter is unavailable behind the bounded
@@ -148,8 +149,85 @@ bypasses, fills, invalidations, charged entries/bytes, evictions/expiry/rejectio
 and active lookup/waiter counts without payloads. `Backend.Snapshot` distinguishes
 logical upstream reads from their permitted hedged attempts. `InvalidateCache`
 is available for an owner observing external authorization changes. Cache data
-never confirms passwords; production user Bind and password verdict caching
-remain W09/W10 work.
+never confirms passwords; W09 live Bind is separate, and password verdict
+caching remains W10 work.
+
+### Live user Bind and explicit password racing (W09 library API)
+
+An explicitly supplied protected `NewBackend`/`NewBackendWithCachePolicy`
+now supports ordinary LDAPv3 simple user Bind. `ldap_proxy.auth.mode` defaults
+to `single_dc`: one writable DC, one password submission, no password failover.
+The requested webapp use case may explicitly select `race` (three DCs by default,
+configurable 1-8). Race mode can multiply bad-password counters/lockouts and
+accept stale password/account state from a replica. Operators requiring strict
+authoritative revocation should choose `single_dc`, disable credential caching,
+and qualify AD replication/policy; even this does not eliminate replication lag.
+The future installer must require its auth-race risk acknowledgment.
+
+Names may be authoritative-domain UPNs, bare sAMAccountNames, DNS-domain-qualified
+`domain.example\user`, or DNs within the configured domain search base.
+Unverified short NetBIOS domains, foreign UPN suffixes and password-bearing
+referrals are rejected rather than guessed or routed to a trust. A bounded
+protected machine read resolves one DN/SID using existing read failover/racing;
+it never authorizes subsequent user searches. The shared discovery/site/health
+snapshot supplies eligible protected DCs. RootDSE `dsServiceName` and
+`configurationNamingContext` locate the NTDS settings; explicit
+`msDS-isRODC: FALSE` and a unique 16-byte `objectGUID` establish writable DC
+identity. Unknown/RODC/missing metadata is excluded; aliases/addresses cannot
+add a second vote or password submission. Eligibility probes happen before
+submission and may add cold-start latency.
+
+Every selected attempt opens its own verified StartTLS/LDAPS connection, even
+when machine reads use GSS sealing. No pooled machine connection is rebound,
+no submitted password is retried/probed/hedged, and referrals are not followed.
+After success, an own-user SID/DN read confirms the pre-resolved identity before
+accepting the winner. Only that credential-free winning user connection is
+retained; user searches/paging/cache misses never gain machine privileges or
+submit the password again. If it closes or its generation changes, searches
+return unavailable until the client reauthenticates.
+
+The overall Bind deadline defaults to ten seconds (configurable 1-30), covering
+identity resolution, eligibility, TLS and Bind together; dial/TLS steps retain
+their two-second ceiling. It overrides only the ordinary five-second search
+budget. First validated success returns immediately. All definitive negatives
+return promptly; pending attempts otherwise wait until the deadline. A strict
+majority of the frozen electorate can return `invalidCredentials` at deadline,
+or when all attempts finish; lacking that majority returns `unavailable`.
+Only result 49 is a credential/account-policy rejection. TLS/network/protocol
+errors, referrals, busy, denied searches and timeouts are operational failures.
+Client diagnostics are non-enumerating; fixed AD policy reason categories are
+kept as counters, not raw upstream diagnostic text.
+
+Bind runs asynchronously. Disconnect, Abandon and rebind cancel its work;
+operation ownership serializes exactly one response and fences late replies.
+Pending Bind prevents other directory operations. A new/failed Bind immediately
+removes old authority and query snapshots; only explicit anonymous Bind or a
+new eligible connection restores trusted-local query access.
+
+Admission defaults are 64 active authentications, one per canonical SID account,
+10 new races/second per peer IP and one/second per account, all burst one.
+Caller ports/username aliases cannot bypass them. Rate state is capped at 8,192
+hashed caller/account records, expires after five inactive minutes, and refuses
+excess work with LDAP `busy` without queueing password material. These limits
+are shared by listeners using one backend; ordinary worker/byte admission may
+reject sooner. A retained user session reserves 1,114,112 bytes/one worker;
+the Bind worker reserves `selected_max * 1,114,112 + 65,536` bytes/one worker
+until cleanup, separately from the connection's existing buffer credits.
+
+Success does not wait for losers. Cancellation closes owned transports; tracked
+cleanup targets one second and retains global/account/worker/byte credit until
+finished. A stalled adapter emits a payload-free warning and keeps its credits
+instead of pretending to have drained. Owned password buffers are best-effort
+wiped after all attempts finish; Go/library copies are not guaranteed erased.
+`Backend.AuthSnapshot` reports selected/excluded/submitted counts, verdicts,
+admission/rate-state size, cleanup overruns and fixed credential-policy reason
+counters, with no account names, passwords or LDAP payloads.
+
+`password_cache.enabled: true` is explicitly refused by W09 listener preparation
+until W10 implements it; it is never silently ignored or treated as success.
+Linux PAM authentication/defaults are unchanged. Native Windows fixture
+qualification is not live AD lockout/replication qualification or production
+Windows/SCM readiness; those retain W17 and later runtime/install gates.
 
 Generated identity is a persistent, self-signed P-256/SHA-256 serverAuth certificate
 valid for 90 days, with localhost, validated local hostname and loopback SANs.
@@ -204,7 +282,7 @@ Provision a valid LDAP server certificate on every eligible DC, with the DC's DN
 
 `ldap.tls_revocation` defaults to `none`: chain, SAN, expiry and server-auth verification remain mandatory, but revocation availability is not required. Explicit `strict` fails closed: Windows checks non-root chain revocation with CryptoAPI and a 2-second accumulated retrieval budget; Linux requires a correctly signed, fresh, good stapled OCSP response. Linux also rejects intermediate-CA chains in strict mode because a leaf-only staple cannot prove intermediate revocation. DCs without the required revocation evidence cannot use strict mode; there is no best-effort downgrade. Configure `none` only as a deliberate policy choice.
 
-Configuration, additional CA bytes and host trust changes use validated generation reloads. Preparation uses the already-validated trust snapshot rather than rereading a replaced CA file; invalid trust never replaces the working generation. Certificate/protection rejection is explicit and distinct from retryable network outages. Password rejection still is not retried across DCs; W09 owns the requested password-racing policy.
+Configuration, additional CA bytes and host trust changes use validated generation reloads. Preparation uses the already-validated trust snapshot rather than rereading a replaced CA file; invalid trust never replaces the working generation. Certificate/protection rejection is explicit and distinct from retryable network outages. Linux PAM password rejection still is not retried across DCs; the separate W09 proxy API owns explicitly configured password racing.
 
 `--record-socket DIR` now records metadata only. Use a dedicated directory owned by the daemon user with mode `0700`; unsafe existing directories are rejected rather than silently chmodded. Files are `0600`, capped at 1 MiB each, with at most 32 retained/active recordings per recorder prefix in a directory. The oldest closed recording is removed when a new one needs space; if all slots are active or a file reaches its cap, recording stops without interrupting authentication. See [LOGGING.md](LOGGING.md) for LDAP capture behavior.
 

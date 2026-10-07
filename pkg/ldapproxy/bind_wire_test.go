@@ -1,0 +1,187 @@
+package ldapproxy
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+)
+
+func wireBindBackend(t *testing.T, mode string) (*Server, *Backend) {
+	t.Helper()
+	server := prepare(t, "127.0.0.1", true)
+	server.auth = authFixture(t, mode)
+	backend, _, options := cachingBackend(t)
+	backend.auth = server.auth
+	backend.resolveIdentity = func(_ context.Context, name string) (string, string, error) {
+		if name == "unknown" {
+			return "", "", ldap.NewError(49, errors.New("identity not confirmed"))
+		}
+		return "canonical-user-sid", "CN=user,DC=example,DC=test", nil
+	}
+	backend.machine = func() ([]readSession, error) {
+		t.Error("authenticated request acquired machine authority")
+		return nil, errors.New("must not use machine")
+	}
+	server.backend, server.cacheOptions = backend, options
+	return server, backend
+}
+
+func TestLiveWireBindProtectedRaceUserSearchAndFailedRebind(t *testing.T) {
+	server, backend := wireBindBackend(t, "race")
+	now := time.Now()
+	server.auth.now = func() time.Time { return now }
+	var submissions, searches atomic.Int32
+	var candidates []bindCandidate
+	var fixtures []*ldaptest.Server
+	for index, delay := range []time.Duration{50 * time.Millisecond, 10 * time.Millisecond, -1} {
+		host := []string{"dc1.example.test", "dc2.example.test", "dc3.example.test"}[index]
+		dc := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
+			switch packet.Children[1].Tag {
+			case ldap.ApplicationBindRequest:
+				name, password, err := ldaptest.BindPassword(packet)
+				if err != nil || name != "CN=user,DC=example,DC=test" || string(password) != "fixture-only-password" {
+					t.Error("unexpected credential submission")
+				}
+				submissions.Add(1)
+				if delay < 0 {
+					return nil
+				}
+				time.Sleep(delay)
+				code := uint16(49)
+				if index == 0 {
+					code = 0
+				}
+				return ldaptest.Result(packet, ldap.ApplicationBindResponse, code)
+			case ldap.ApplicationSearchRequest:
+				searches.Add(1)
+				return ldaptest.Search(packet, ldap.NewEntry("CN=user,DC=example,DC=test", map[string][]string{"cn": {"user-visible"}}))
+			}
+			return nil
+		})
+		fixtures = append(fixtures, dc)
+		candidates = append(candidates, bindCandidate{dc: host, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
+			user, err := ldapclient.BindProxyUser(ctx, ldapclient.Config{Server: dc.URL, Trust: dc.Trust, Dialer: dc}, identity, dn, password)
+			if err != nil {
+				return nil, err
+			}
+			return user, nil
+		}})
+	}
+	backend.bindCandidates = func(context.Context, int) ([]bindCandidate, int, error) { return candidates, 0, nil }
+	client := dial(t, fixture(t, server))
+	client.SetTimeout(12 * time.Second)
+	start := time.Now()
+	if err := client.Bind("user@example.test", "fixture-only-password"); err != nil || time.Since(start) > 250*time.Millisecond {
+		t.Fatal("protected successful wire Bind was delayed", err, time.Since(start))
+	}
+	waitCache(t, func() bool {
+		return backend.AuthSnapshot().Active == 0 && fixtures[1].Active.Load() == 0 && fixtures[2].Active.Load() == 0
+	})
+	for range 2 {
+		result, err := client.Search(search("DC=example,DC=test", "(cn=*)", "cn"))
+		if err != nil || result.Entries[0].GetAttributeValue("cn") != "user-visible" {
+			t.Fatal("winning user connection was not retained", result, err)
+		}
+	}
+	if submissions.Load() != 3 || searches.Load() != 1 || backend.AuthSnapshot().Attempts != 3 {
+		t.Fatal("user query/cache resubmitted passwords", submissions.Load(), searches.Load(), backend.AuthSnapshot())
+	}
+	for _, dc := range fixtures {
+		if dc.PlainOperations.Load() != 0 {
+			t.Fatal("password/search operation preceded verified TLS")
+		}
+	}
+	assertCode(t, client.Bind("unknown", "fixture-only-password"), 51)
+	// Caller burst one rejects this immediate rebind, but still clears identity.
+	if _, err := client.Search(search("DC=example,DC=test", "(cn=*)", "cn")); !ldap.IsErrorWithCode(err, 50) {
+		t.Fatal("failed rebind retained privileges", err)
+	}
+	if backend.CacheSnapshot().Storage.Entries != 0 {
+		t.Fatal("failed rebind retained cached user data")
+	}
+	if err := client.UnauthenticatedBind(""); err != nil {
+		t.Fatal("explicit anonymous Bind did not restore local policy", err)
+	}
+}
+
+func TestWireBindAbandonDisconnectAndRebindFenceLateVerdicts(t *testing.T) {
+	for _, action := range []string{"abandon", "disconnect", "rebind"} {
+		t.Run(action, func(t *testing.T) {
+			server, backend := wireBindBackend(t, "single_dc")
+			started := make(chan struct{})
+			session := &fixtureSession{dc: "dc1", identity: "canonical-user-sid"}
+			backend.bindCandidates = func(context.Context, int) ([]bindCandidate, int, error) {
+				return []bindCandidate{{dc: "dc1", bind: func(ctx context.Context, _, _ string, _ []byte) (readSession, error) {
+					close(started)
+					<-ctx.Done()
+					return session, nil
+				}}}, 0, nil
+			}
+			raw, err := net.Dial("tcp", strings.TrimPrefix(fixture(t, server), "ldap://"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer raw.Close()
+			// Build a simple Bind without relying on a synchronous client API.
+			message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+			message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(1), ""))
+			bind := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationBindRequest, nil, "")
+			bind.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(3), ""))
+			bind.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "user", ""))
+			bind.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, "fixture-only-password", ""))
+			message.AppendChild(bind)
+			if _, err := raw.Write(message.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-started:
+			case <-time.After(time.Second):
+				t.Fatal("Bind did not start")
+			}
+			switch action {
+			case "disconnect":
+				raw.Close()
+			case "abandon":
+				abandon := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+				abandon.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(2), ""))
+				abandon.AppendChild(ber.NewInteger(ber.ClassApplication, ber.TypePrimitive, ldap.ApplicationAbandonRequest, int64(1), ""))
+				raw.Write(abandon.Bytes())
+			case "rebind":
+				message.Children[0].Value = int64(2)
+				message.Children[0] = ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int64(2), "")
+				bind.Children[1] = ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "")
+				bind.Children[2] = ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, "", "")
+				// Rebuild parent Data after replacing children.
+				rebind := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+				rebind.AppendChild(message.Children[0])
+				anonymous := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationBindRequest, nil, "")
+				for _, field := range bind.Children {
+					anonymous.AppendChild(field)
+				}
+				rebind.AppendChild(anonymous)
+				raw.Write(rebind.Bytes())
+				raw.SetReadDeadline(time.Now().Add(time.Second))
+				response, err := ber.ReadPacket(raw)
+				if err != nil || response.Children[0].Value != int64(2) || response.Children[1].Children[0].Value != int64(0) {
+					t.Fatal("new Bind did not fence old verdict", response, err)
+				}
+			}
+			waitCache(t, func() bool { return backend.AuthSnapshot().Active == 0 && session.releases.Load() == 1 })
+			if action != "disconnect" {
+				raw.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+				if packet, err := ber.ReadPacket(raw); err == nil {
+					t.Fatal("late or duplicate Bind verdict", packet)
+				}
+			}
+		})
+	}
+}

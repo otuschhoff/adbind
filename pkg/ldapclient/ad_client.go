@@ -71,6 +71,7 @@ type ADClient struct {
 	dnsDomain       string
 	serverHost      string // Track server hostname for Kerberos SPN
 	serverURL       string
+	dialer          ContextDialer
 	pageSize        int
 	useTLS          bool
 	tlsConfig       *tls.Config
@@ -345,6 +346,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		dnsDomain:                 config.DNSDomain,
 		serverHost:                serverHost,
 		serverURL:                 server,
+		dialer:                    config.Dialer,
 		pageSize:                  pageSize,
 		useTLS:                    true,
 		tlsConfig:                 trust,
