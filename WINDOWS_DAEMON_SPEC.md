@@ -760,8 +760,9 @@ and the need to configure each consuming application.
 
 This section is the implementation queue for this feature. Sections 1-9 remain
 the behavior contract; completing a phase does not waive their requirements.
-All phases below are initially **pending**. Do not interpret this plan as
-evidence that any feature is implemented or Windows-qualified.
+The ledger below records current phase status; unstarted phases remain
+**pending**. An inventory phase completing does not mean the feature is
+implemented or Windows-qualified.
 
 ### Execution rules
 
@@ -815,7 +816,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 
 | Phase | Deliverable | Requires | Section 9 gates covered | Status |
 | --- | --- | --- | --- | --- |
-| W00 | Baseline and requirement/test inventory | None | Baseline for all | pending |
+| W00 | Baseline and requirement/test inventory | None | Baseline for all | done |
 | W01 | Configuration and principal selection | W00 | 15, configuration portions of 3/6/14 | pending |
 | W02 | Platform separation and foreground runtime | W00 | 1, 11 | pending |
 | W03 | Independent listener supervisor | W01, W02 | 2, 3 | pending |
@@ -850,6 +851,238 @@ each unavailable environment is identified with the exact gate it blocks.
 Missing lab access does not prevent this inventory phase from completing.
 **Non-goals:** dependency upgrades, unrelated fixes, live authentication against
 production accounts, or claiming Windows support from a build.
+
+#### W00 completion record - 2026-10-07
+
+**Status: done (inventory only).** Source/test inventory, Linux baseline,
+Windows compile probe, dependency capability checks, and environment/access
+limitations are recorded below. No production code, dependencies, test behavior,
+service installation, AD accounts, or host settings changed. W01-W17 are still
+pending; the known feature gaps are their work, not failures to complete W00.
+
+**Prerequisite revision:** `eae755c76cfe2a1f7086f163fe1472494f57f602`
+(`docs: specify Windows proxy daemon and phased implementation`). The worktree
+was clean before these checks. Evidence describes that revision, using its
+existing [Go module](go.mod), [Makefile](Makefile), and CI configuration.
+
+##### Baseline commands and outcomes
+
+Host: Linux/amd64. Toolchain: `go1.26.8`; module language version: `go 1.26.0`.
+`CGO_ENABLED=1` was the observed Linux test environment, not a promise that the
+Windows race detector or native dependencies work. The package selectors
+`./pkg/... ./cmd/...` resolve to 38 packages: 26 with executed tests and 12
+reporting no test files. Root standalone programs and `integration`-tagged
+tests are intentionally outside this offline baseline.
+
+| Check | Exact command | Outcome |
+| --- | --- | --- |
+| Toolchain/environment | `go version`; `env -u GOROOT GOTOOLCHAIN=go1.26.8 go env GOOS GOARCH GOVERSION CGO_ENABLED` | `go1.26.8`, `linux`, `amd64`, CGO `1` |
+| Module integrity | `env -u GOROOT GOTOOLCHAIN=go1.26.8 go mod verify` | All modules verified; no downloads/manifest changes needed |
+| Full Linux baseline | `make check` | Exit 0; all six commands below ran successfully |
+| Windows command cross-build | `env -u GOROOT GOTOOLCHAIN=go1.26.8 GOOS=windows GOARCH=amd64 go build ./cmd/...` | Exit 1; existing platform compile blockers below |
+| Isolated portable packages | `env -u GOROOT GOTOOLCHAIN=go1.26.8 GOOS=windows GOARCH=amd64 go build ./pkg/netutil ./pkg/persist ./pkg/protocol` | Exit 0; compile evidence only |
+| Upstream dependency cross-build | `env -u GOROOT GOTOOLCHAIN=go1.26.8 GOOS=windows GOARCH=amd64 go build github.com/go-ldap/ldap/v3 github.com/otuschhoff/gokrb5/v8/client github.com/coreos/go-systemd/v22/journal` | Exit 0; does not qualify OS behavior or LDAP security layers |
+| GSS protection primitive tests | `env -u GOROOT GOTOOLCHAIN=go1.26.8 go test -count=1 -timeout=120s github.com/otuschhoff/gokrb5/v8/gssapi -run '^Test(SecurityContext\|ChannelBindings)' -v` | Exit 0; five top-level tests, including both rotated-token subtests, passed |
+| Explicitly unavailable live gate | `env -u GOROOT -u ADBIND_LIVE_AD_DOMAIN -u ADBIND_LIVE_KEYTAB GOTOOLCHAIN=go1.26.8 go test -v -short -count=1 -timeout=120s ./pkg/krb5 -run '^TestLiveADReadOnlyInterop$'` | Test skipped for missing explicit domain/keytab; package PASS is **not** live qualification |
+
+The successful `make check` expanded to:
+
+```sh
+env -u GOROOT GOTOOLCHAIN=go1.26.8 go build ./cmd/...
+env -u GOROOT GOTOOLCHAIN=go1.26.8 go test -short -count=1 -timeout=120s ./pkg/... ./cmd/...
+env -u GOROOT GOTOOLCHAIN=go1.26.8 go vet ./pkg/... ./cmd/...
+env -u GOROOT GOTOOLCHAIN=go1.26.8 go test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./pkg/... ./cmd/...
+env -u GOROOT GOTOOLCHAIN=go1.26.8 go test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s ./pkg/... ./cmd/...
+env -u GOROOT GOTOOLCHAIN=go1.26.8 go test -race -short -shuffle=on -count=3 -timeout=120s ./pkg/... ./cmd/...
+```
+
+There were no Linux failures in this baseline. The Windows compiler reported:
+
+```text
+pkg/logging/private_record.go:34:36: undefined: syscall.Stat_t
+pkg/hostconfig/ownership.go:64:35: undefined: syscall.Stat_t
+pkg/hostconfig/ownership.go:68:93: undefined: syscall.O_NOFOLLOW
+pkg/hostconfig/ownership.go:73:20: undefined: syscall.Flock
+pkg/hostconfig/ownership.go:73:38: undefined: syscall.LOCK_EX
+pkg/hostconfig/ownership.go:73:54: undefined: syscall.LOCK_NB
+pkg/hostconfig/ownership.go:293:57: undefined: syscall.O_NOFOLLOW
+pkg/hostconfig/ownership.go:303:35: undefined: syscall.Stat_t
+```
+
+These are pre-existing failures for the new target, not regressions introduced
+by W00. They are the **first observed blockers**, not an exhaustive compiler
+error list: failures in prerequisite packages can hide downstream compilation
+errors. W02 must re-run the cross-build after each coherent platform split.
+
+##### Platform and lifecycle inventory
+
+| Surface and current evidence | Reuse or required boundary | Owner |
+| --- | --- | --- |
+| [Private recordings](pkg/logging/private_record.go) use Unix owner IDs, mode bits, and `syscall.Stat_t`. | Preserve redaction/caps; use Windows effective ACL and safe-path validation rather than bypassing ownership checks. | W02, W14 |
+| [Host ownership](pkg/hostconfig/ownership.go) uses Unix stat/UID/GID, `O_NOFOLLOW`, `Flock`, and chown-based atomic replacement; [include integration](pkg/hostconfig/includes.go) checks Linux paths and invokes SSH/systemctl. | Keep the Linux adapter intact and exclude it from Windows runtime behavior. Windows install rollback needs a separate ACL/reparse-point implementation, not chmod substitutions. | W02, W14 |
+| [Socket server](pkg/server/socket_server.go) contains more `syscall.Stat_t` checks, Unix socket bind/dial, and UID/mode rules; [systemd activation](pkg/server/systemd_socket.go) adopts file descriptor 3. | Additional source-confirmed separation work hidden behind the first compiler failures. Windows proxy mode must not instantiate this winbind server. | W02 |
+| [Main orchestration](cmd/adbind/main.go) unconditionally creates the Unix server, uses SIGTERM/SIGHUP, starts listeners before validating the initial generation, and exits on initial generation validation failure. | Extract shared process ownership and platform startup/reload triggers. Windows must remain responsive during remote outage, without publishing unvalidated credentials/configuration. | W02, W13 |
+| [Configuration](pkg/config/config.go), [persistent store](pkg/persist/store.go), [join](pkg/join/join.go), and [Kerberos file output](pkg/krb5/proxy_krb5conf.go) default to `/run`, `/var/lib`, `/etc`, and `/home`. | Use known-folder/private instance paths in the Windows profile, not environment-based or working-directory defaults. Existing POSIX modes are not proof of Windows ACL protection. | W01, W02, W14 |
+| [DNS OS bootstrap](pkg/dns/resolver.go) and [resolver parsing](pkg/dns/resolver_resolvconf.go) read `/etc/resolv.conf`. | Windows needs actual OS resolver discovery and recursion guards for every configured local proxy port; retain Linux bootstrap behavior. | W02, W03 |
+| [Regular-file reader](pkg/netutil/files.go) uses `O_NONBLOCK` and bounded regular-file checks. It cross-compiles in the isolated probe. | Preserve size/regular-file guarantees, but independently validate Windows reparse-point, handle identity, and blocking behavior. Compilation is not a Windows safe-file test. | W02, W14 |
+| [DNS listener](pkg/dns/resolver_service.go) and [Kerberos listener](pkg/krb5/proxy_service.go) require UDP then TCP; a TCP failure closes working UDP. [Infrastructure startup](pkg/domain/bootstrap.go) hardcodes loopback 53/88, logs individual failures, and has no listener retry supervisor. | Reuse packet handlers, forwarder injection, and work limits; add per-transport supervision and readiness. Do not silently change the existing Linux all-or-nothing listener contract. | W03 |
+| [Logging](pkg/logging/logger.go) synchronously writes console/journal/file output; the ordinary file mirror is unrotated and lacks the proposed queues. [adctl](cmd/adctl/main.go) registers only join/SPN commands. | Preserve existing logging callers and command patterns, then add Windows sinks, installation, service management, and log inspection explicitly. | W11-W15 |
+| [Configuration tests](pkg/config/config_test.go) call `syscall.Mkfifo`; [socket tests](pkg/server/socket_server_test.go), [ownership tests](pkg/hostconfig/ownership_test.go), and [recording tests](pkg/logging/private_record_test.go) assume Unix sockets or POSIX ownership/mode semantics. | Separate genuinely Linux-specific tests and add Windows equivalents for common guarantees. A production cross-build does not compile or qualify these test files; do not skip whole shared suites to obtain a green Windows job. | W02, W16 |
+| [Offline CI](.github/workflows/check.yml) uses Ubuntu; [release CI](.github/workflows/release.yml) emits Linux/amd64 artifacts; no repository `*windows*.go` implementations were found. | Add native Windows jobs/resources/artifacts later, with separate qualification of each named Windows version. | W02, W16, W17 |
+
+Shared resource ownership must remain explicit:
+
+- [Process infrastructure](pkg/domain/bootstrap.go) owns the process DNS/Kerberos
+  listeners. [Reconfiguration](pkg/reconfigure/reconciler.go) owns validated
+  generations and borrower retirement; [runtime preparation](cmd/adbind/reconfigure.go)
+  uses `ExternalInfrastructure` so generations do not recreate those listeners.
+  Reuse this ownership split for LDAP/control/sink lifetimes rather than creating
+  one listener or retry loop per generation.
+- [Domain lifecycle](pkg/domain/domain.go) owns LDAP pools, recovery/scanner/
+  refresh workers, lifecycle cancellation, and tracked leases/retirement.
+  Its `Close` waits on its worker group; this is not by itself proof of a single
+  end-to-end SCM drain deadline.
+- [Bounded work](pkg/netutil/work.go) owns admitted connections, workers, byte
+  reservations, cancellation, and default 10-second drain per owner.
+  [Shared flights](pkg/netutil/flights.go) supports independent waiter cancellation.
+  [Kerberos service](pkg/krb5/service.go) owns leased credential clients.
+  Do not confuse separate owners' deadlines with one overall shutdown budget:
+  current main also uses 20-second generation drains and a 5-second Kerberos drain.
+- [Runtime health](pkg/domain/state.go), [DC health](pkg/dcrouter/health.go), and
+  [local observer](pkg/stats/observer.go) provide useful status inputs. They do
+  not yet implement SCM status, named-pipe ACLs, or per-failed-listener retry state.
+
+##### LDAP, cache, and dependency capability inventory
+
+The effective LDAP dependency is the replacement in [go.mod](go.mod):
+`github.com/go-ldap/ldap/v3 v3.4.6` resolves to
+`github.com/otuschhoff/ldap/v3 v3.0.0-20260212000640-570560be831a`.
+Kerberos is `github.com/otuschhoff/gokrb5/v8 v8.5.3`.
+Checks inspected these pinned local module sources; no third-party code or
+credentials were sent to external services.
+
+| Current capability | Evidence and gap | Owner |
+| --- | --- | --- |
+| Verified password-bind transport | [AD client](pkg/ldapclient/ad_client.go) rejects empty passwords and `use_tls: false`, requires hostname-verified StartTLS/TLS 1.2+, and uses an operation-owned connection. Tests cover trusted/untrusted/expired/wrong-host/refused TLS and invalid credentials. User auth currently has a 5-second total and 2-second step/write ceilings; it does not supply the requested 10-second race budget or retained winner session. | W04, W09 |
+| Machine directory protection | The same constructor enables StartTLS only when `UseTLS` is true, otherwise performing authentication-only GSSAPI; `ldaps://` is rewritten to `ldap://`. Existing protected password tests do not prove protection of every machine/search/probe/referral path. Windows defaults must enforce protection while preserving Linux policy. | W04 |
+| CA trust | `loadLDAPTLSConfig` reads a Linux CA bundle by default, or leaves `RootCAs` nil when it is absent; an explicit bundle builds a new pool rather than augmenting host roots. Go's native Windows verification path is potentially reusable, but service-context enterprise trust, additional roots, revocation policy, and live chain handling are not qualified. | W04 |
+| GSSAPI handshake | [Adapter](pkg/krb5/gssapi_client.go) verifies AP-REP and SASL integrity/sequence but selects payload `{1,0,0,0}`: **no post-bind SASL layer**. [Its tests](pkg/krb5/gssapi_client_test.go) assert that selection and reject sealed negotiation tokens. | W05 |
+| Post-bind sign/seal building blocks | Pinned gokrb5 `gssapi.SecurityContext` exposes `NewSecurityContext`, `Wrap(message, confidential)`, `Unwrap`, MIC, and sequence/integrity support for AES enctypes 17-20. Five selected primitive tests passed, including tamper/replay and rotated confidential tokens. However, the LDAP dependency's `GSSAPIClient` interface has handshake methods only, `GSSAPIBindRequestWithAPOptions` defers `DeleteSecContext`, and its connection reader/writer consumes/emits ordinary BER over `net.Conn`. A retained negotiated context and bounded SASL record transport are missing. Reuse primitives after qualification; do not replace dependencies speculatively or claim sealed LDAP already works. | W05 |
+| Directory hedging | [Domain read helper](pkg/domain/domain.go) starts a preferred DC, hedges after 100 ms, caps at two launched attempts, uses 2-second attempt/5-second total budgets, feeds DC health, and cancels/joins losers. Its inputs are machine-authorized typed queries, not inbound LDAP sessions. | W07 |
+| Password behavior | [Domain authentication](pkg/domain/winbind.go) returns after one submitted DC attempt. `TestPasswordAuthenticationIsSingleAttempt` protects that contract. The AD-client method closes the successful user-bind connection; returning only `error` cannot preserve the winner for subsequent user-authorized searches. Add a Windows-specific ownership/result interface without altering PAM defaults. | W09 |
+| Object cache | [Store](pkg/ldapcache/store.go) supplies bounded domain/DN records, projections, per-attribute expiry, indexes, and persisted freshness; defaults already match 300 seconds/10,000 entries/64 MiB/1 MiB. Keys do not include user authorization context or full query shape. [Persistent searcher](pkg/ldapclient/persistent_searcher.go) adds identity attributes and saves successful projections into the global object store. Do not reuse it unchanged for restricted user sessions or blindly return its expanded attributes. | W06, W08 |
+| Cache/query semantics | [Domain lookups](pkg/domain/query.go), [membership resolution](pkg/domain/member_resolver.go), and [refresh](pkg/domain/refresh.go) provide identity/membership/invalidation prior art. They are not a general exact-query result cache with client controls, authorization, paging, completeness, or singleflight keys. | W07, W08 |
+| Principal discovery | [Config defaults](pkg/config/config.go) already derive `<SHORTNAME>$@<REALM>`. [SPN/keytab helpers](pkg/join/spn.go) match same-realm single-component machine entries and deduplicate key versions/types for a known account. Neither performs the new unique alternate-account selection. Do not reuse the live interop test's first-eligible-entry selection as production policy. | W01 |
+| Missing Windows features | No inbound LDAP proxy state machine, anonymous-local allowlist, generated server certificate lifecycle, password-race majority state machine, cleartext credential cache, or cached-identity session policy exists in the inspected surfaces. | W06, W09, W10, W14 |
+
+##### Requirement-to-test ownership map
+
+Each row maps **all of that numbered acceptance criterion** to current evidence
+and missing work. Named existing tests ran in the Linux baseline unless explicitly
+marked excluded/skipped. They are reusable partial evidence, not a passing
+Windows/proxy release gate. Owners must add tests for every listed missing case;
+W17 owns native/live/soak qualification across the applicable rows.
+
+| Section 9 criterion | Existing tests / reusable evidence | Missing tests and implementing owner |
+| --- | --- | --- |
+| 1 - Native Windows/service | [Work tests](pkg/netutil/work_test.go) (`TestWorkBoundsAndDrain`, `TestWorkReportsShutdownTimeout`); [reload tests](pkg/reconfigure/reconciler_test.go) (`TestShutdownCancelsPreparationAndReportsBorrowedTimeout`). Neither executable has a Windows lifecycle test. | W02/W13-W15: actual Windows binaries, foreground Ctrl+C, SCM enable/start/stop/restart/disable, reboot/autostart and recovery on each target OS; no Unix resources; identity/ACL and handle cleanup. |
+| 2 - Port conflicts/recovery | [DNS binding](pkg/dns/resolver_binding_test.go) `TestResolverRequiresBothTransports` and [KRB binding](pkg/krb5/proxy_binding_test.go) `TestProxyRequiresBothTransports` deliberately prove today's all-or-nothing behavior. | W03/W06: independent TCP/UDP and all-port conflicts, responsive degraded status, unaffected traffic, one retry worker, capped/jittered retry, recovery within 62 seconds, no duplicates/leaks. Preserve existing Linux tests unless a profile explicitly changes behavior. |
+| 3 - Custom ports | [DNS service tests](pkg/dns/resolver_service_test.go) and [KRB service tests](pkg/krb5/proxy_service_test.go) exercise custom ephemeral addresses, real traffic, framing, idle/unread deadlines, overload and drain. | W01/W03/W06: configured 1053/1088/1389 actual UDP/TCP protocols, unbound local search/simple Bind and optional StartTLS, default ports unused, IPv6, excluded/reserved ports, access denied, and stopping during retry. |
+| 4 - Fast password race | [Read failover tests](pkg/domain/failover_test.go) `TestWithLDAPFailoverReturnsParallelSuccess` and `TestDomainQueryBudgetCancelsAndJoinsWorkers` are **directory-read**, not password-race timing tests. | W09: password-specific 50-ms success/10-ms rejection/hung DC fixture; response within 250 ms; exactly one verdict; losers cleaned within one second without delaying BindResponse. |
+| 5 - Negative aggregation | [DC classifier tests](pkg/dcrouter/errors_test.go) cover failure classes; no password quorum/deadline tests exist. | W09: frozen unique electorate, zero/one/two/three DCs, all-negative early result, two-negative/one-hang at 10 seconds, one-negative/two-hang unavailable, 10.5-second wall bound, mixed failures, simultaneous success/final negative, cancellation and late replies. |
+| 6 - Authentication safety | [AD-client tests](pkg/ldapclient/ad_client_test.go) `TestPasswordAuthenticationRequiresTLS`, `TestAuthBindTLSVerification`, `TestOwnedAuthCloseInterruptsBlockedBindWrite`, `TestLDAPPacketCaptureOmitsPayloadAndCloses`; [single-attempt test](pkg/domain/failover_test.go) `TestPasswordAuthenticationIsSingleAttempt`; [legacy facade test](pkg/ldap/ldap_test.go) `TestUserSearcherAuthenticationFailsClosed`. | W04/W07/W09/W10/W11-W12: protection on every upstream operation, no downgrade/duplicate vote/retry, per-account/caller limits, winner-session ownership, redaction across all new sinks, both credential-cache modes. W17: dedicated-account lockout multiplication, stale/expired passwords, disabled accounts and AD replication-policy behavior. |
+| 7 - LDAP query cache | [Cache tests](pkg/ldapcache/store_test.go) `TestAtomicProjectionRenameDeletionAndFreshness`, `TestCorruptRecordFreshnessFailsClosed`, `TestCacheCapsAndPartialUpdateDoesNotRenewMembership`; [identity-cache tests](pkg/domain/winbind_cache_lookup_test.go) and [refresh tests](pkg/domain/refresh_test.go). | W07/W08: measured 100 sequential/100 concurrent query counts, scoped singleflight, identity/filter/control/limit separation, complete nested/ranged/paged results, empty-result TTL, generation invalidation, bypass, failed rebind, capped memory-only user records, expiry during outage, cross-query reuse and no false absence/primary-group inference. |
+| 8 - Secure keytab installation | [Keytab/SPN tests](pkg/join/spn_test.go) cover machine-entry selection/key preservation; [host ownership tests](pkg/hostconfig/ownership_test.go) cover Linux rollback/conflicts/symlink refusal. Not Windows ACL or installation evidence. | W14: actual ordinary-user/service-SID access and replacement tests, executable/config/keytab/TLS-key parents, spaced paths, reparse attacks, corrupt/wrong principal keys, unreachable DC, idempotent enable, injected rollback at every stage, source preservation and secret-free output. |
+| 9 - Logging sinks/rotation | [Logger test](pkg/logging/logger_test.go) `TestDefaultConcurrentFirstUse`; [private recording tests](pkg/logging/private_record_test.go) cover bounded diagnostic recordings, not ordinary mirror logs. | W11/W12: Event Log provider/IDs/severities, collector-side RFC framing and TLS, reconnect/full queues/loss counters, bounded flush, 10-MiB cap/seven compressed archives, interrupted compression, disk-full/ACL failures and authentication responsiveness. |
+| 10 - Log CLI | No `adctl service log` or log-filter/follow test exists; [current command registration](cmd/adctl/main.go) is join/SPN only. | W15: equivalent Event Log/file filter results; gzip history; bookmarks/gaps; rotation/restart follow without duplicates; ordering/limit, times/priorities/regex/access denial, JSON and explicit remote-syslog history limitation. |
+| 11 - Regression/soak | `make check` passes; [router health tests](pkg/dcrouter/health_test.go), [domain state](pkg/domain/state_test.go), [recovery/failover](pkg/domain/failover_test.go), [generation tests](pkg/reconfigure/reconciler_test.go), and [observer tests](pkg/stats/observer_test.go) cover bounded offline building blocks. | W16: preserve full Linux and add Windows-native checks/race where supported. W17: combined port/DC/collector/authentication faults, two-hour soak and 100 restarts with handle/goroutine/queue/memory measurements, baseline comparison, and recovery without monotonic growth. |
+| 12 - Local LDAP/TLS | [TLS-bind tests](pkg/ldapclient/ad_client_test.go) are outgoing-client tests; no inbound LDAP/certificate lifecycle tests exist. | W06/W07/W14: certificate-free clean install, unbound loopback identity/group reads, optional trusted StartTLS and renewal/persistence, non-loopback restrictions, denied attributes, failed-bind clearing, user/machine context isolation, all outgoing search/probe protection. |
+| 13 - Upstream trust/GSS | [GSS adapter tests](pkg/krb5/gssapi_client_test.go) verify mutual auth and negotiation integrity, **not sealing**; selected dependency primitive tests pass. [Live interop](pkg/krb5/interop_test.go) `TestLiveADReadOnlyInterop` is explicitly skipped. | W04/W05: service-identity enterprise roots/extra CA bundle, hostname/expiry/revocation and trust-reload behavior, actual bounded post-bind confidentiality with tamper/replay checks, unsupported-layer refusal. W17: protected LDAP operations and negotiated sign/seal against lab AD. |
+| 14 - Credential cache | No password-cache/session tests exist. [Kerberos ticket metadata tests](pkg/krb5/ticket_cache_test.go) are a different cache and must not be counted as password caching. | W10: 100 admitted identical hits/zero submits, mismatches, fresh TTL zero, fixed-age/5-minute expiry without renewal/restart persistence, caps/eviction/wiping, observed rejection/policy/generation invalidation, TLS and mixed-negative no-fallback, restricted cached sessions and no stale authorization/persistence. |
+| 15 - Principal/syslog defaults | [Configuration tests](pkg/config/config_test.go) `TestLoadConfig`/`TestConfigDefaults` cover derived machine principal; [SPN tests](pkg/join/spn_test.go) `TestSelectMachineEntryIndexesAndContains` covers known-account key selection. No syslog backend/default-discovery tests exist. | W01/W12/W14: expected/unique alternate/SPN-only/ambiguous keytabs, unusable expected keys and explicit overrides, live chosen identity validation; primary-domain TCP/514 discovery, missing domain, DNS/connect failures/retry, destination overrides and TLS no-downgrade. |
+
+Cross-cutting configuration/reload tests to retain include
+`TestImmutableSnapshotsAndRestartPolicy` and
+`TestReloadInputsAreStrictBoundedAndNonblocking` in
+[configuration tests](pkg/config/config_test.go), plus
+`TestFileSourceTracksCredentialCertificateAndTopologyContent`,
+`TestFailedReloadPreservesGenerationAndBorrowersDrain`, and
+`TestProxyRoutingRemainsOnValidatedGeneration` in
+[source tests](pkg/reconfigure/source_test.go) and
+[generation tests](pkg/reconfigure/reconciler_test.go).
+W01 must test strict acceptance of new keys and unchanged Linux defaults; later
+phases must test cancellation, invalid/stale publication, and deadline propagation
+on their actual wire paths, not only helper return values.
+
+##### Environment availability and deferred gates
+
+- **Native Windows:** no Windows execution environment or remote Windows test
+  host was supplied/authorized. Local discovery found no PowerShell, Wine, or
+  `virsh`; in any case, an emulator would not satisfy the named-OS SCM gates.
+  Both configured CI workflows are Linux-only. Native gates in W02-W17 remain
+  unexecuted until an authorized Windows host/runner is provided.
+- **Docker:** the CLI exists and its active context is `default`, but
+  `docker info --format '{{.OSType}} {{.Architecture}}'` fails with permission
+  denied for the daemon socket. No container was launched, no privilege
+  escalation attempted, and no alternative context/remote host probed.
+  Docker availability is not evidence of native Windows SCM support.
+- **AD lab:** `ADBIND_LIVE_AD_DOMAIN` and `ADBIND_LIVE_KEYTAB` were unset; no
+  dedicated domain, DC allowlist, or disposable user accounts were authorized.
+  The explicit no-live test invocation above confirms a skip. Repository-local
+  keytabs/configs/historical traces were not used to infer authorization or
+  inspected for credentials. Read-only interop alone would not cover password
+  lockout/replication, sign/seal, or install validation even if it ran.
+- **Excluded harnesses:** [Linux integration](pkg/integration/) requires the
+  `integration` build tag, local config, Samba tooling, and root/passwordless
+  sudo; it is not part of `make check`. The
+  [R6 Docker harness](test/live/r6-docker/) and
+  [its qualification guide](R6_DOCKER_QUALIFICATION.md) are prior art for
+  consented Linux host-configuration testing, not Windows qualification.
+  Neither was run here. No daemon was started with the deployment configuration.
+- **Additional release checks:** `make security`, release packaging/attestations,
+  benchmarks, and live tests are separate targets, not implicit in `make check`.
+  W00 did not install analysis tools or run these targets. W16/W17 must record
+  them where required by the existing release pipeline.
+
+##### Completion re-evaluation and handoff
+
+First review of W00 evidence identified three inventory gaps: the first Windows
+compiler failure could be mistaken for all porting work; GSS bind success could
+be mistaken for sealing capability; and existing typed identity-cache tests could
+be mistaken for query/session-cache coverage. Follow-up source inspection,
+isolated cross-builds, pinned primitive tests, and the per-criterion map above
+resolved those evidence gaps without implementing later phases.
+
+Final W00 exit-gate check:
+
+- [x] Exact clean source revision and pinned environment recorded.
+- [x] All Linux baseline stages ran; no baseline failure hidden.
+- [x] Windows build attempted; observed errors distinguished from masked
+      downstream/platform-runtime work and from new regressions.
+- [x] Platform imports, path/file semantics, lifecycle owners, LDAP protection,
+      cache boundaries, principal prior art, and dependency capabilities traced.
+- [x] Every section 9 criterion maps to existing partial/skipped evidence and
+      explicit missing tests with implementation owners.
+- [x] Native Windows, Docker, live AD, excluded integration, and separate release
+      targets have explicit availability/authorization limitations.
+- [x] No credential/host mutation, unrelated fix, dependency upgrade, or later
+      feature implementation was needed for W00.
+
+Handoff validation: `git diff --check` passed. A read-only `python3` audit verified
+that all relative documentation links resolve, all 15 criterion rows are present
+exactly once, named repository tests exist, the 18-phase ledger is intact, and
+the baseline log contains all six stages and 26 passing test-bearing packages
+per test invocation. Manual re-evaluation also distinguishes Windows test-file
+portability work from the production cross-build's first observed failures.
+
+**No unresolved W00 inventory finding remains.** Windows build failures and
+unavailable native/AD gates are deliberately recorded future-phase blockers,
+not claims of successful Windows qualification. Next ready phases are **W01**
+(configuration/principal selection) and **W02** (platform separation); recommended
+next session is W01. W01 can proceed with pure configuration/keytab metadata
+fixtures, but must not activate incomplete endpoints or authentication policies.
+W02 can begin source separation/offline builds; its native foreground exit gate
+will require an authorized Windows environment.
 
 ### W01 - Define configuration and machine identity
 
