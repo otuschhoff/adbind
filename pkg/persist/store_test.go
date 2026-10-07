@@ -3,6 +3,7 @@ package persist
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -59,6 +60,102 @@ func TestReadOnlyHitsAndAtomicBoundedWrites(t *testing.T) {
 	}
 	if count, _ := store.CountPrefix("cache:"); count != 3 {
 		t.Fatal("failed admission damaged cache")
+	}
+}
+
+func BenchmarkStoreLookup(b *testing.B) {
+	for _, mode := range []string{"warm", "missing", "cold_decode"} {
+		mode := mode
+		b.Run(mode, func(b *testing.B) {
+			store, err := Open(b.TempDir())
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer store.Close()
+			payload := map[string]any{"username": "fixture", "uid": 40123, "groups": []int{40124, 40125}}
+			if err := store.Update(func(transaction *Transaction) error {
+				for index := 0; index < 10000; index++ {
+					if err := transaction.SetJSONWithExpiry(fmt.Sprintf("user:%05d", index), payload, time.Time{}); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				b.Fatal(err)
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for index := 0; index < b.N; index++ {
+				key := "user:00000"
+				if mode == "missing" {
+					key = "missing"
+				}
+				if mode == "cold_decode" {
+					key = fmt.Sprintf("user:%05d", index%10000)
+				}
+				var record map[string]any
+				found, err := store.GetJSON(key, &record)
+				if err != nil || found != (mode != "missing") {
+					b.Fatalf("lookup=%t %v", found, err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkStoreConcurrent(b *testing.B) {
+	store, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.SetJSON("shared", uint64(1)); err != nil {
+		b.Fatal(err)
+	}
+	var operations atomic.Uint64
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(worker *testing.PB) {
+		for worker.Next() {
+			index := operations.Add(1)
+			if index%20 == 0 {
+				if err := store.SetJSON("shared", index); err != nil {
+					b.Error(err)
+				}
+			} else {
+				var value uint64
+				found, err := store.GetJSON("shared", &value)
+				if err != nil || !found {
+					b.Errorf("read=%t %v", found, err)
+				}
+			}
+		}
+	})
+}
+
+func BenchmarkStorePagedWrite(b *testing.B) {
+	store, err := Open(b.TempDir())
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer store.Close()
+	keys := make([]string, 500)
+	for index := range keys {
+		keys[index] = fmt.Sprintf("refresh:%03d", index)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for iteration := 0; iteration < b.N; iteration++ {
+		if err := store.Update(func(transaction *Transaction) error {
+			for _, key := range keys {
+				if err := transaction.SetJSONWithExpiry(key, iteration, time.Time{}); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			b.Fatal(err)
+		}
 	}
 }
 

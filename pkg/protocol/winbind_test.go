@@ -3,6 +3,7 @@ package protocol
 import (
 	"bytes"
 	"encoding/binary"
+	"fmt"
 	"testing"
 )
 
@@ -480,6 +481,24 @@ func TestSerializeCarriesActualResultCode(t *testing.T) {
 		if got := binary.LittleEndian.Uint32(wire[4:8]); got != result {
 			t.Fatalf("result=%d serialized as %d", result, got)
 		}
+	}
+}
+
+func BenchmarkLargeGroupSerialization(b *testing.B) {
+	for _, members := range []int{100, 10000} {
+		members := members
+		b.Run(fmt.Sprint(members), func(b *testing.B) {
+			extra := bytes.Repeat([]byte("fixture-member,"), members)
+			response := &WinbinddResponse{Result: WINBINDD_OK, ExtraData: extra}
+			b.ReportAllocs()
+			b.SetBytes(int64(len(extra)))
+			b.ResetTimer()
+			for index := 0; index < b.N; index++ {
+				if _, err := response.Serialize(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

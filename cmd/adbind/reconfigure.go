@@ -193,6 +193,15 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 			client.Close()
 			return err
 		}}
+		candidate.Ready = func() bool {
+			for _, role := range []dcrouter.DCRole{dcrouter.DCRoleLDAP, dcrouter.DCRoleKRB} {
+				health := currentDomain.RuntimeHealth(role).Status
+				if health == dcrouter.HealthUnavailable || health == dcrouter.HealthStopped {
+					return false
+				}
+			}
+			return true
+		}
 		candidate.Commit = func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err

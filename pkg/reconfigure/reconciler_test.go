@@ -75,6 +75,39 @@ func TestFailedReloadPreservesGenerationAndBorrowersDrain(t *testing.T) {
 	}
 }
 
+func TestReadinessTracksHealthAndClosedLifecycle(t *testing.T) {
+	var version atomic.Uint32
+	version.Store(1)
+	var healthy atomic.Bool
+	healthy.Store(true)
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		return Candidate{Handler: &testHandler{}, Ready: healthy.Load}, nil
+	})
+	if manager.Ready() {
+		t.Fatal("ready without generation")
+	}
+	if err := manager.Reload(context.Background(), testSource(&version), false); err != nil {
+		t.Fatal(err)
+	}
+	if !manager.Ready() {
+		t.Fatal("validated healthy generation not ready")
+	}
+	healthy.Store(false)
+	if manager.Ready() {
+		t.Fatal("unavailable backend remained ready")
+	}
+	healthy.Store(true)
+	if !manager.Ready() {
+		t.Fatal("recovery did not restore readiness")
+	}
+	if err := manager.Close(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if manager.Ready() || !manager.Status().Closed {
+		t.Fatal("closed owner remained ready/live")
+	}
+}
+
 func TestStalePreparationAndCommitFailureCannotPublish(t *testing.T) {
 	for _, stale := range []bool{false, true} {
 		var version atomic.Uint32

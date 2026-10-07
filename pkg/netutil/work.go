@@ -40,17 +40,19 @@ func (limits Limits) WithDefaults() Limits {
 }
 
 type Work struct {
-	Limits      Limits
-	Context     context.Context
-	cancel      context.CancelFunc
-	mu          sync.Mutex
-	stopped     bool
-	connections map[net.Conn]struct{}
-	workers     int
-	bytes       int64
-	wg          sync.WaitGroup
-	stopOnce    sync.Once
-	done        chan struct{}
+	Limits              Limits
+	Context             context.Context
+	cancel              context.CancelFunc
+	mu                  sync.Mutex
+	stopped             bool
+	connections         map[net.Conn]struct{}
+	workers             int
+	bytes               int64
+	rejectedConnections uint64
+	rejectedWork        uint64
+	wg                  sync.WaitGroup
+	stopOnce            sync.Once
+	done                chan struct{}
 }
 
 func NewWork(limits Limits) *Work {
@@ -62,6 +64,7 @@ func (work *Work) Add(conn net.Conn) bool {
 	work.mu.Lock()
 	defer work.mu.Unlock()
 	if work.stopped || len(work.connections) >= work.Limits.MaxConnections {
+		work.rejectedConnections++
 		return false
 	}
 	if _, exists := work.connections[conn]; exists {
@@ -87,6 +90,7 @@ func (work *Work) Acquire(size int64) bool {
 	work.mu.Lock()
 	defer work.mu.Unlock()
 	if work.stopped || size < 0 || work.workers >= work.Limits.MaxWorkers || size > work.Limits.MaxBytes-work.bytes {
+		work.rejectedWork++
 		return false
 	}
 	work.workers++
@@ -136,4 +140,20 @@ func (work *Work) Snapshot() (int, int, int64) {
 	work.mu.Lock()
 	defer work.mu.Unlock()
 	return len(work.connections), work.workers, work.bytes
+}
+
+type AdmissionSnapshot struct {
+	Connections         int    `json:"connections"`
+	Workers             int    `json:"workers"`
+	ReservedBytes       int64  `json:"reserved_bytes"`
+	RejectedConnections uint64 `json:"rejected_connections"`
+	RejectedWork        uint64 `json:"rejected_work"`
+	QueueDepth          int    `json:"queue_depth"`
+	Stopped             bool   `json:"stopped"`
+}
+
+func (work *Work) Admission() AdmissionSnapshot {
+	work.mu.Lock()
+	defer work.mu.Unlock()
+	return AdmissionSnapshot{Connections: len(work.connections), Workers: work.workers, ReservedBytes: work.bytes, RejectedConnections: work.rejectedConnections, RejectedWork: work.rejectedWork, Stopped: work.stopped}
 }

@@ -26,6 +26,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 
 	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
 var winbindNameRe = regexp.MustCompile(`(?i)^winbind.*`)
@@ -58,6 +59,8 @@ type Server struct {
 	setupMu     sync.Mutex
 }
 
+func (s *Server) Admission() netutil.AdmissionSnapshot { return s.work.Admission() }
+
 type socketConversationRecorder struct {
 	file    *logging.PrivateRecord
 	started time.Time
@@ -73,7 +76,11 @@ type ContextRequestHandler interface {
 	HandleRequestContext(context.Context, *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error)
 }
 
-func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+func handleRequestContext(ctx context.Context, handler RequestHandler, req *protocol.WinbinddRequest) (response *protocol.WinbinddResponse, err error) {
+	started := time.Now()
+	defer func() {
+		stats.ObserveRequest("nss", time.Since(started), err, response == nil || response.Result != protocol.WINBINDD_OK)
+	}()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}

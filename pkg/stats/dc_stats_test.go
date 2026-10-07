@@ -23,6 +23,50 @@ func TestDCStatsHeaderAndDataLineFormat(t *testing.T) {
 	}
 }
 
+func TestDCStatsBoundedLabelsAndChurn(t *testing.T) {
+	dcStatsMu.Lock()
+	oldStats, oldLast, oldRatings := dcStats, dcStatsLast, dcRatings
+	dcStats = make(map[dcOpKey]dcOpAggregate)
+	dcStatsLast = make(map[dcOpKey]dcOpAggregate)
+	dcRatings = make(map[string]dcRating)
+	dcStatsMu.Unlock()
+	t.Cleanup(func() {
+		dcStatsMu.Lock()
+		defer dcStatsMu.Unlock()
+		dcStats, dcStatsLast, dcRatings = oldStats, oldLast, oldRatings
+	})
+	for index := 0; index < 2000; index++ {
+		dc := fmt.Sprintf("dc-%d.invalid", index)
+		ObserveDCKRBTGS(dc, fmt.Sprintf("user-secret-%d/spn", index), time.Millisecond, nil)
+		ObserveDCLDAPQuery(dc, fmt.Sprintf("user-secret-%d", index), "arbitrary", 2*time.Millisecond, fmt.Errorf("failure"))
+	}
+	if len(dcRatings) != MaxObservedDCs || len(dcStats) > MaxObservedDCs*6 || len(dcStatsLast) > MaxObservedDCs*6 {
+		t.Fatalf("unbounded stats: %d %d %d", len(dcRatings), len(dcStats), len(dcStatsLast))
+	}
+	for _, snapshot := range DCOperations() {
+		if strings.Contains(snapshot.Operation, "secret") {
+			t.Fatal("identity retained in label")
+		}
+		var count uint64
+		for _, bucket := range snapshot.Latency {
+			count += bucket
+		}
+		if count != snapshot.Count {
+			t.Fatal("histogram count mismatch")
+		}
+	}
+	if _, ok := DCRatingScore("dc-1999.invalid"); !ok {
+		t.Fatal("new DC rating dropped at capacity")
+	}
+}
+
+func BenchmarkDCChurn(b *testing.B) {
+	b.ReportAllocs()
+	for index := 0; index < b.N; index++ {
+		ObserveDCTCPHandshake(fmt.Sprintf("dc-%d.invalid", index%128), "ldap_dial", time.Millisecond, nil)
+	}
+}
+
 func TestFormatDCAvgDurationMs_BelowThresholdUsesMarker(t *testing.T) {
 	got := formatDCAvgDurationMs(49_000, 1)
 	if got != "  <   " {

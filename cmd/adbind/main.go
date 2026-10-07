@@ -54,6 +54,7 @@ func main() {
 		pprofAddr         string
 		pprofBlockRate    int
 		pprofMutexFrac    int
+		observeAddr       string
 		logFile           string
 		logFileAutoSuffix bool
 		noLDAPAutoRefresh bool
@@ -117,12 +118,14 @@ func main() {
 					runtime.SetMutexProfileFraction(pprofMutexFrac)
 					logger.Infof("pprof mutex profiling enabled (fraction=%d)", pprofMutexFrac)
 				}
-				go func() {
-					logger.Infof("pprof enabled on http://%s/debug/pprof/", addr)
-					if err := http.ListenAndServe(addr, nil); err != nil {
-						logger.Warnf("pprof server stopped: %v", err)
-					}
-				}()
+				listener, err := stats.ListenLoopback(addr)
+				if err != nil {
+					return fmt.Errorf("pprof listener: %w", err)
+				}
+				profiler := &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: 2 * time.Second, ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
+				defer profiler.Close()
+				go profiler.Serve(listener)
+				logger.Infof("pprof enabled on http://%s/debug/pprof/", addr)
 			}
 
 			logger.Infof("Loading configuration from: %s", configPath)
@@ -357,6 +360,18 @@ func main() {
 				}
 			}, runtimeTopology)
 			deferredHandler.SetHandler(manager)
+			if observeAddr != "" {
+				stop, err := stats.StartObserver(runCtx, observeAddr, func() stats.Observation {
+					status := manager.Status()
+					admission := srv.Admission()
+					live := runCtx.Err() == nil && !status.Closed && !admission.Stopped
+					return stats.Observation{Live: live, Ready: live && manager.Ready(), Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing, ReloadFailed: status.LastError != "", Admission: admission}
+				})
+				if err != nil {
+					return fmt.Errorf("observability listener: %w", err)
+				}
+				defer stop()
+			}
 			reloadCtx, cancelReload := context.WithCancel(runCtx)
 			var reloadDone chan struct{}
 			defer func() {
@@ -443,6 +458,7 @@ func main() {
 	}
 
 	rootCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
+	rootCmd.Flags().StringVar(&observeAddr, "observe-addr", "", "Loopback-only liveness, readiness and JSON metrics address (disabled by default)")
 	rootCmd.Flags().BoolVar(&hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
 	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
 	rootCmd.Flags().BoolVar(&debugKrb5Cache, "debug-krb5-cache", false, "Enable Kerberos cache hit/miss logging (client/TGT/TGS)")
