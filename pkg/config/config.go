@@ -14,6 +14,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"gopkg.in/yaml.v3"
 )
@@ -23,10 +24,15 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
-	SocketPath      string            `yaml:"socket_path"`
-	ServiceLimits   netutil.Limits    `yaml:"service_limits"`
-	CacheLimits     CacheLimitsConfig `yaml:"cache_limits"`
-	HostIntegration hostconfig.Policy `yaml:"host_integration"`
+	Runtime            RuntimeConfig    `yaml:"runtime"`
+	Listeners          *ListenersConfig `yaml:"listeners,omitempty"`
+	LDAPProxy          *LDAPProxyConfig `yaml:"ldap_proxy,omitempty"`
+	Logging            *LoggingConfig   `yaml:"logging,omitempty"`
+	principalSelection keytabutil.Selection
+	SocketPath         string            `yaml:"socket_path"`
+	ServiceLimits      netutil.Limits    `yaml:"service_limits"`
+	CacheLimits        CacheLimitsConfig `yaml:"cache_limits"`
+	HostIntegration    hostconfig.Policy `yaml:"host_integration"`
 
 	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (31-33, default 33)
 	LDAP            LDAPConfig      `yaml:"ldap"`
@@ -44,6 +50,7 @@ type LDAPConfig struct {
 	BaseDN           string `yaml:"base_dn"`            // Optional: auto-generated from dns_domain if not set
 	HomeDirBase      string `yaml:"home_dir_base_path"` // Optional: fallback base path for derived home directories (default /home)
 	UseTLS           bool   `yaml:"use_tls"`
+	Protection       string `yaml:"protection,omitempty"`
 	TLSCAFile        string `yaml:"tls_ca_file"`
 	DisableReadHedge bool   `yaml:"disable_read_hedge"`
 	PageSize         int    `yaml:"page_size"` // Optional: LDAP paging size (default 1000)
@@ -98,6 +105,18 @@ type DomainConfig struct {
 // It returns an error if the file cannot be read or parsed.
 // Default values are set for optional fields (e.g., socket_path).
 func LoadConfig(path string) (*Config, error) {
+	config, err := LoadConfigPlan(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := config.RequireSupportedRuntime(); err != nil {
+		return nil, err
+	}
+	return config, nil
+}
+
+// LoadConfigPlan parses configuration without activating or requiring its runtime.
+func LoadConfigPlan(path string) (*Config, error) {
 	data, err := netutil.ReadRegularFile(path, 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %v", err)
@@ -119,6 +138,12 @@ func LoadConfig(path string) (*Config, error) {
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return nil, fmt.Errorf("config file must contain one YAML document")
 	}
+	if err := validatePlanYAML(data, &config); err != nil {
+		return nil, err
+	}
+	if err := config.validateProfile(); err != nil {
+		return nil, err
+	}
 
 	// Set defaults
 	defaults := []struct {
@@ -134,7 +159,7 @@ func LoadConfig(path string) (*Config, error) {
 			*setting.value = setting.fallback
 		}
 	}
-	if config.SocketPath == "" {
+	if config.SocketPath == "" && config.Profile() != WindowsProxyProfile {
 		config.SocketPath = "/run/samba/winbindd/pipe"
 	}
 
@@ -153,8 +178,15 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	// Auto-detect DNS domain if not specified
-	if config.Domain.DNSDomain == "" {
+	if config.Domain.DNSDomain == "" && config.Profile() != WindowsProxyProfile {
 		config.Domain.DNSDomain = detectDNSDomain()
+	}
+	if config.Profile() == WindowsProxyProfile {
+		domain, err := dnsDomain(config.Domain.DNSDomain)
+		if err != nil {
+			return nil, err
+		}
+		config.Domain.DNSDomain = domain
 	}
 
 	// Auto-generate domain name from DNS domain if not set
@@ -175,19 +207,21 @@ func LoadConfig(path string) (*Config, error) {
 	}
 
 	// Default and normalize fallback home directory base path
-	config.LDAP.HomeDirBase = normalizeHomeDirBasePath(config.LDAP.HomeDirBase)
+	if config.Profile() != WindowsProxyProfile {
+		config.LDAP.HomeDirBase = normalizeHomeDirBasePath(config.LDAP.HomeDirBase)
+	}
 
 	// Default Kerberos settings when Kerberos is requested, or when no LDAP bind
 	// credentials are provided (Kerberos becomes the implicit auth path).
 	hasBindCreds := strings.TrimSpace(config.LDAP.BindDN) != "" && strings.TrimSpace(config.LDAP.BindPassword) != ""
-	if config.Kerberos != nil || !hasBindCreds {
+	if config.Kerberos != nil || !hasBindCreds || config.Profile() == WindowsProxyProfile {
 		if config.Kerberos == nil {
 			config.Kerberos = &KerberosConfig{}
 		}
-		if strings.TrimSpace(config.Kerberos.Keytab) == "" {
+		if strings.TrimSpace(config.Kerberos.Keytab) == "" && config.Profile() != WindowsProxyProfile {
 			config.Kerberos.Keytab = defaultKerberosKeytabPath
 		}
-		if strings.TrimSpace(config.Kerberos.Principal) == "" {
+		if strings.TrimSpace(config.Kerberos.Principal) == "" && config.Profile() != WindowsProxyProfile {
 			config.Kerberos.Principal = defaultMachinePrincipal(config.Domain.DNSDomain, config.Domain.Name)
 		}
 	}
@@ -207,6 +241,11 @@ func LoadConfig(path string) (*Config, error) {
 		config.Domain.SiteRescanMins = 24 * 60
 	}
 
+	if config.Profile() == WindowsProxyProfile {
+		if _, err := config.EffectiveWindowsSettings(); err != nil {
+			return nil, err
+		}
+	}
 	return &config, nil
 }
 
@@ -216,6 +255,17 @@ func LoadConfig(path string) (*Config, error) {
 func (c *Config) Validate() error {
 	if c == nil {
 		return fmt.Errorf("configuration is required")
+	}
+	if err := c.validateProfile(); err != nil {
+		return err
+	}
+	if c.Profile() == WindowsProxyProfile {
+		if _, err := c.EffectiveWindowsSettings(); err != nil {
+			return err
+		}
+		if c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "" {
+			return fmt.Errorf("windows_proxy requires an explicit keytab path until Windows path provisioning is implemented")
+		}
 	}
 	if c.LDAP.PageSize < 0 || c.LDAP.PageSize > 10000 {
 		return fmt.Errorf("ldap.page_size must be between 1 and 10000; zero selects the default")
@@ -271,7 +321,7 @@ func (c *Config) Validate() error {
 
 	// Check authentication: either bind credentials or Kerberos
 	hasBindCreds := c.LDAP.BindDN != "" && c.LDAP.BindPassword != ""
-	hasKerberos := c.Kerberos != nil && c.Kerberos.Keytab != "" && c.Kerberos.Principal != ""
+	hasKerberos := c.Kerberos != nil && c.Kerberos.Keytab != "" && (c.Kerberos.Principal != "" || c.Profile() == WindowsProxyProfile)
 
 	if !hasBindCreds && !hasKerberos {
 		return fmt.Errorf("either LDAP bind credentials or Kerberos configuration is required")
@@ -300,6 +350,7 @@ func (c *Config) Snapshot() *Config {
 		kerberos := *c.Kerberos
 		copy.Kerberos = &kerberos
 	}
+	copy.cloneWindows()
 	return &copy
 }
 
@@ -309,9 +360,11 @@ func (c *Config) ValidateReload(next *Config) error {
 	}
 	previousStatic, nextStatic := *c.Snapshot(), *next.Snapshot()
 	previousStatic.Kerberos, nextStatic.Kerberos = nil, nil
+	previousStatic.principalSelection, nextStatic.principalSelection = keytabutil.Selection{}, keytabutil.Selection{}
+	previousStatic.LDAPProxy, nextStatic.LDAPProxy = nil, nil
 	previousStatic.LDAP, nextStatic.LDAP = LDAPConfig{BaseDN: c.LDAP.BaseDN}, LDAPConfig{BaseDN: next.LDAP.BaseDN}
 	if !reflect.DeepEqual(previousStatic, nextStatic) {
-		return fmt.Errorf("restart required for socket, protocol, domain, base DN, discovery, DNS, limits or host-integration changes")
+		return fmt.Errorf("restart required for runtime, listeners, logging, socket, protocol, domain, base DN, discovery, DNS, limits or host-integration changes")
 	}
 	return next.Validate()
 }

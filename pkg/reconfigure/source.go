@@ -9,7 +9,9 @@ import (
 	"os"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
 func FileSource(path string, override func(*config.Config), topology func() any) Source {
@@ -17,7 +19,7 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, err
 		}
-		cfg, err := config.LoadConfig(path)
+		cfg, err := config.LoadConfigPlan(path)
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -37,9 +39,9 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 		if cfg.Kerberos != nil {
 			paths = append(paths, cfg.Kerberos.Keytab)
 		}
-		if cfg.LDAP.UseTLS {
+		if cfg.LDAP.UseTLS || cfg.Profile() == config.WindowsProxyProfile {
 			ca := cfg.LDAP.TLSCAFile
-			if ca == "" {
+			if ca == "" && cfg.Profile() != config.WindowsProxyProfile {
 				ca = "/etc/ssl/certs/ca-certificates.crt"
 				if _, err := os.Stat(ca); errors.Is(err, os.ErrNotExist) {
 					ca = ""
@@ -49,7 +51,31 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 				paths = append(paths, ca)
 			}
 		}
+		if cfg.Profile() == config.WindowsProxyProfile {
+			settings, err := cfg.EffectiveWindowsSettings()
+			if err != nil {
+				return Snapshot{}, err
+			}
+			if settings.KeytabPath == "" {
+				return Snapshot{}, errors.New("Windows reload requires a provisioned keytab path")
+			}
+			if settings.LDAP.Enabled && settings.LDAP.TLSCertificate != "" {
+				paths = append(paths, settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey)
+			}
+			if settings.Logging.SyslogEnabled && settings.Logging.SyslogTransport == "tls" {
+				for _, path := range []string{settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile} {
+					if path != "" {
+						paths = append(paths, path)
+					}
+				}
+			}
+		}
+		seenPaths := make(map[string]bool)
 		for _, filePath := range paths {
+			if seenPaths[filePath] {
+				continue
+			}
+			seenPaths[filePath] = true
 			if err := ctx.Err(); err != nil {
 				return Snapshot{}, err
 			}
@@ -59,6 +85,36 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			}
 			fileHash := sha256.Sum256(body)
 			hash.Write(fileHash[:])
+			if cfg.Profile() == config.WindowsProxyProfile && filePath == cfg.Kerberos.Keytab {
+				kt := keytab.New()
+				parseErr := kt.Unmarshal(body)
+				metadata := keytabutil.Metadata(kt)
+				for _, entry := range kt.Entries {
+					for index := range entry.Key.KeyValue {
+						entry.Key.KeyValue[index] = 0
+					}
+				}
+				for index := range body {
+					body[index] = 0
+				}
+				if parseErr != nil {
+					return Snapshot{}, errors.New("Windows reload keytab has invalid format")
+				}
+				hostname, err := os.Hostname()
+				if err != nil {
+					return Snapshot{}, fmt.Errorf("cannot determine machine principal hostname: %w", err)
+				}
+				resolved, selection, err := cfg.ResolveWindowsPrincipal(hostname, metadata)
+				if err != nil {
+					return Snapshot{}, err
+				}
+				cfg = resolved
+				identity, err := json.Marshal(selection)
+				if err != nil {
+					return Snapshot{}, err
+				}
+				hash.Write(identity)
+			}
 			for index := range body {
 				body[index] = 0
 			}

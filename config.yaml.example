@@ -1,4 +1,6 @@
 # adbind configuration
+# This example retains the Linux profile/defaults. See WINDOWS_DAEMON_SPEC.md
+# section 8 for the Windows planning schema; Windows runtime is not implemented.
 
 # Domain settings
 # dns_domain is auto-detected from hostname or reverse DNS if not specified
