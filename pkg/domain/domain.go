@@ -93,6 +93,7 @@ type domainState struct {
 	ldapEndpoints          map[string]string
 	ldapPendingEndpoints   map[string]string
 	ldapTopologyGeneration uint64
+	proxyCredentialTrust   string
 	newLDAPClient          func(context.Context, ldapclient.Config) (*ldapclient.ADClient, error)
 	lifecycleCtx           context.Context
 	lifecycleCancel        context.CancelFunc

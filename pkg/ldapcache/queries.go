@@ -178,6 +178,12 @@ func sameDN(left, right string) bool {
 	return err == nil && other == nil && a.EqualFold(b)
 }
 
+// CanonicalDNKey preserves LDAP EqualFold equivalence, including multi-valued
+// RDN ordering, without Unicode lowercasing collisions.
+func CanonicalDNKey(dn *ldap.DN) string {
+	return dnKey(dn)
+}
+
 func dnKey(dn *ldap.DN) string {
 	fold := func(value string) string {
 		return strings.Map(func(value rune) rune {

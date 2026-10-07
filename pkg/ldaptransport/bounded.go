@@ -2,6 +2,7 @@ package ldaptransport
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 
@@ -10,6 +11,8 @@ import (
 )
 
 const ProxyFrameLimit = 1 << 20
+
+var ErrProxyProtocol = errors.New("invalid bounded LDAP protocol")
 
 type boundedLDAPConn struct {
 	net.Conn
@@ -30,10 +33,10 @@ func (c *boundedLDAPConn) Read(output []byte) (int, error) {
 			return 0, err
 		}
 		if err := boundedBER(frame[header:]); err != nil {
-			return 0, err
+			return 0, fmt.Errorf("%w: %v", ErrProxyProtocol, err)
 		}
 		if err := proxyResponseShape(frame); err != nil {
-			return 0, err
+			return 0, fmt.Errorf("%w: %v", ErrProxyProtocol, err)
 		}
 		c.frame = frame
 	}

@@ -7,7 +7,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
-func TestAuthPolicyDefaultsAndUnsupportedCredentialCacheFailExplicitly(t *testing.T) {
+func TestAuthPolicyDefaultsAndInvalidCredentialCacheFailExplicitly(t *testing.T) {
 	a, err := newAuthenticator(config.EffectiveAuth{})
 	if err != nil || a.policy.Mode != "single_dc" || a.policy.Deadline != 10*time.Second || a.policy.MaxDCs != 3 ||
 		a.policy.MaxConcurrent != 64 || a.policy.CallerRatePerSecond != 10 || a.policy.AccountRatePerSecond != 1 {
@@ -20,7 +20,7 @@ func TestAuthPolicyDefaultsAndUnsupportedCredentialCacheFailExplicitly(t *testin
 		{MaxConcurrent: -1},
 		{CallerRatePerSecond: 1001},
 		{AccountRatePerSecond: -1},
-		{PasswordCache: config.EffectivePasswordCache{Enabled: true}},
+		{PasswordCache: config.EffectivePasswordCache{Enabled: true, AbsoluteTTL: 901 * time.Second}},
 	} {
 		if _, err := newAuthenticator(policy); err == nil {
 			t.Fatal("invalid/unsupported authentication policy accepted", policy)

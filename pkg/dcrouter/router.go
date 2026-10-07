@@ -108,6 +108,7 @@ type Router struct {
 	health              map[healthKey]*endpointHealth
 	healthGeneration    uint64
 	healthRevision      uint64
+	protectionRevision  uint64
 	healthStopped       bool
 	healthClock         func() time.Time
 	healthJitter        func() float64

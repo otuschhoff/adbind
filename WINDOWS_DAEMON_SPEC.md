@@ -950,8 +950,8 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W06 | Inbound LDAP protocol and local trust policy | W03, W04 | 3, 12 | done (Linux + native Windows library qualification; forwarding/auth/runtime remain gated) |
 | W07 | LDAP search forwarding and read racing | W06 | 6, 7, 12 | done (bounded opt-in library; Linux/native/read-only AD qualification; user Bind/cache/runtime remain gated) |
 | W08 | Exact-query cache and safe object reuse | W07 | 7 | done (bounded memory-only scoped cache; Linux/native qualification; authentication/runtime remain gated) |
-| W09 | Live password binds and race decisions | W07 | 4, 5, 6 | done (protected user sessions, offline/native race gates; credential cache W10 and live policy W17 remain gated) |
-| W10 | Optional credential cache and cached sessions | W08, W09 | 6, 14 | pending |
+| W09 | Live password binds and race decisions | W07 | 4, 5, 6 | done (protected user sessions, offline/native race gates; live policy W17 remains gated) |
+| W10 | Optional credential cache and cached sessions | W08, W09 | 6, 14 | done (opt-in bounded memory store, fixed-age live/fresh/outage decisions, restricted cached authority and offline/native gates) |
 | W11 | Structured logging and bounded file sink | W01, W02 | 9 | pending |
 | W12 | Event Log and TCP/TLS syslog sinks | W04, W11 | 9, 15 | pending |
 | W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | pending |
@@ -1123,7 +1123,7 @@ W17 owns native/live/soak qualification across the applicable rows.
 | 11 - Regression/soak | `make check` passes; [router health tests](pkg/dcrouter/health_test.go), [domain state](pkg/domain/state_test.go), [recovery/failover](pkg/domain/failover_test.go), [generation tests](pkg/reconfigure/reconciler_test.go), and [observer tests](pkg/stats/observer_test.go) cover bounded offline building blocks. | W16: preserve full Linux and add Windows-native checks/race where supported. W17: combined port/DC/collector/authentication faults, two-hour soak and 100 restarts with handle/goroutine/queue/memory measurements, baseline comparison, and recovery without monotonic growth. |
 | 12 - Local LDAP/TLS | [TLS-bind tests](pkg/ldapclient/ad_client_test.go) are outgoing-client tests; no inbound LDAP/certificate lifecycle tests exist. | W06/W07/W14: certificate-free clean install, unbound loopback identity/group reads, optional trusted StartTLS and renewal/persistence, non-loopback restrictions, denied attributes, failed-bind clearing, user/machine context isolation, all outgoing search/probe protection. |
 | 13 - Upstream trust/GSS | [GSS adapter tests](pkg/krb5/gssapi_client_test.go) verify mutual auth and negotiation integrity, **not sealing**; selected dependency primitive tests pass. [Live interop](pkg/krb5/interop_test.go) `TestLiveADReadOnlyInterop` is explicitly skipped. | W04/W05: service-identity enterprise roots/extra CA bundle, hostname/expiry/revocation and trust-reload behavior, actual bounded post-bind confidentiality with tamper/replay checks, unsupported-layer refusal. W17: protected LDAP operations and negotiated sign/seal against lab AD. |
-| 14 - Credential cache | No password-cache/session tests exist. [Kerberos ticket metadata tests](pkg/krb5/ticket_cache_test.go) are a different cache and must not be counted as password caching. | W10: 100 admitted identical hits/zero submits, mismatches, fresh TTL zero, fixed-age/5-minute expiry without renewal/restart persistence, caps/eviction/wiping, observed rejection/policy/generation invalidation, TLS and mixed-negative no-fallback, restricted cached sessions and no stale authorization/persistence. |
+| 14 - Credential cache | W10 [store/auth/session tests](pkg/ldapproxy/credentials_test.go), [edge tests](pkg/ldapproxy/credentials_edges_test.go), [actual TLS test](pkg/ldapproxy/credentials_tls_test.go), [wire/persistence test](pkg/ldapproxy/credentials_wire_test.go), [deadline test](pkg/ldapproxy/credentials_deadline_test.go), [idle expiry test](pkg/ldapproxy/credentials_expiry_test.go), and [domain authority tests](pkg/domain/proxy_credentials_test.go). Kerberos ticket metadata is a different cache and is not counted. | Implemented/qualified: 100 permitted hits/zero new submits, mismatch/zero fresh/fixed expiry, caps/wiping, recorded-outage versus unknown eligibility, minority negative and protection/protocol vetoes, policy/generation invalidation, user-only upgrade and independent group TTL. Installation/dump policy and live AD revocation/replication behavior retain W14/W17. |
 | 15 - Principal/syslog defaults | [Configuration tests](pkg/config/config_test.go) `TestLoadConfig`/`TestConfigDefaults` cover derived machine principal; [SPN tests](pkg/join/spn_test.go) `TestSelectMachineEntryIndexesAndContains` covers known-account key selection. No syslog backend/default-discovery tests exist. | W01/W12/W14: expected/unique alternate/SPN-only/ambiguous keytabs, unusable expected keys and explicit overrides, live chosen identity validation; primary-domain TCP/514 discovery, missing domain, DNS/connect failures/retry, destination overrides and TLS no-downgrade. |
 
 Cross-cutting configuration/reload tests to retain include
@@ -2301,11 +2301,10 @@ This is portability evidence, not W17 Server/Windows 11 certification.
 **No unresolved W09 implementation finding remains.** No live user password,
 AD mutation, lockout/replication experiment, CA/service/firewall change or new
 production Windows runtime was introduced. Live AD policy/replication/lockout
-qualification remains W17. Credential caching enabled-path acceptance belongs
-to W10: W09 explicitly refuses enabled cache policy instead of silently ignoring
-it. Linux PAM defaults and single-attempt behavior remain unchanged. Logging/
-SCM/installation/Windows bootstrap retain later gates; the next serial phase is
-**W10 opt-in credential cache**.
+qualification remains W17. At W09, enabled credential-cache policy was explicitly
+refused rather than silently ignored; W10 below now completes that opt-in path.
+Linux PAM defaults and single-attempt behavior remain unchanged. Logging/
+SCM/installation/Windows bootstrap retain later gates.
 
 ### W10 - Add the opt-in credential cache
 
@@ -2323,6 +2322,102 @@ Verify a rejection/security failure cannot be overridden and a cached session
 cannot turn into a machine-authorized session on a directory-cache miss.
 **Non-goals:** persistent/offline credential databases, password export, promises
 of perfect erasure from managed-runtime memory.
+
+**Completed implementation and gate-14 evidence (2026-10-07):**
+
+- Added a private store separate from directory/persistent caches, defaulting to
+  1,000 records/4 MiB with record/index charges and both LRU bounds. Only an actual
+  successful protected live user Bind learns one password/domain+SID. Aliases
+  are the proven submitted spelling and authoritative DN, not guessed UPN/SAM/
+  NetBIOS routes. Name aliases fold ASCII only; DN aliases reuse W08's canonical
+  LDAP Unicode/simple-fold and multi-valued-RDN key. Dotted-I/lowercase-i and
+  invalid UTF-8 name bytes cannot accidentally merge. Password equality remains
+  byte-exact and timing-resistant for equal-length buffers.
+- Fresh/absolute defaults are fixed at 60/300 seconds from live success;
+  configured zero fresh remains zero. Hits/outages/query upgrades do not renew
+  age. Replacement, eviction, expiry and shutdown clear owned mutable buffers.
+  A single revision-fenced store timer also wipes idle expired secrets without
+  waiting for another request; closing the owner stops it and rejects late fills.
+- Fresh hits apply the same caller/global/account admission. After freshness,
+  normal live validation is tried unless every eligible route has recorded
+  connectivity backoff. Unknown/empty eligibility, unverified writable capability
+  or bad configuration is not an outage. Sole transport/timeout/unavailability
+  can fall back before the overall deadline; matching requests reserve up to
+  500 ms/10% of remaining time for joined cleanup and the final decision.
+  A minority negative, disabled/locked/expired-password policy reason, TLS/SPN/
+  integrity/protocol failure or invalid identity cannot become cached success.
+  A different ordinary wrong password alone preserves the old validated entry.
+- Race observers run before reply publication, success insertion precedes
+  request-secret clearing, and revision fences prevent unsafe in-flight fills.
+  Late negative/security observations also retire a just-learned credential.
+  Writable-selection failures retain typed causes even when another eligible
+  DC may still produce a real live success. Bounded BER/truncated/shape failures
+  have a protocol marker, not an undifferentiated network failure.
+- Domain/security authority survives ordinary transport-pool retirement for
+  outage use, but includes domain/base/principal/protection/trust, bounded-read
+  opt-in, stop state and a monotonic protection-observation fence. Shared router
+  health cannot preserve old transport-backoff evidence after a protocol/TLS
+  failure, nor clear the security fence on recovery. Directory observation/
+  owner flush revisions conservatively invalidate credentials; observed
+  disable/lockout does so by proven DN. Explicit `pwdLastSet` observations retire
+  credentials rather than manufacture a password-change baseline.
+- Cached identity holds only its immutable credential token, DN/SID and original
+  absolute expiry. It can reuse fresh query snapshots previously authorized
+  under that token/listener policy, including during transport-pool churn.
+  Rebind/disconnect always removes frontend authority; preserving token-scoped
+  snapshots never restores machine privileges after a failed rebind.
+  Cold/bypassed queries perform a new protected user Bind with the original
+  identity proof, retain no session password copy, and close temporary user
+  sessions/losers under tracked worker/session/byte credits. Pinned pages retain
+  that user owner and expiry checks. Query upgrades never refresh credential age;
+  expired group snapshots require live user validation, not offline stale data.
+- `Backend.CredentialSnapshot` exports only counts/charged sizes, distinguishing
+  live fills/fresh/outage hits and misses/expiry/eviction/invalidation/upgrades.
+  No entry/password dump API exists. `InvalidateCredentials`/`InvalidateCache`
+  support owner-observed changes; `Backend.Close` terminally wipes and retires
+  the backend. The listener service invokes it on shutdown/failed drain/preflight
+  failure; direct owners must close the backend and stop their endpoints.
+  Restart creates a new empty store, never reloads or extends credentials.
+- Gate 14 passes in injected-clock, actual verified-TLS and actual frontend
+  fixtures: 100 permitted fresh Binds cause exactly zero additional upstream
+  password submissions; previous user query snapshots survive safe rebinding
+  without another Bind/search. Tests cover default/fixed age, zero fresh,
+  mismatches/live replacement, exact 1,024/1,025-byte refusal, LRU, buffer wiping,
+  idle expiry, alias collisions, rate caps, minority negatives, strict aggregate
+  error causes, real CA rejection before password submission, late hazards,
+  unknown routes/configuration, observed policy/security generations, timely
+  outage decisions, user-only cache-miss upgrade and expired directory data.
+  Persistent state is byte-compared before/after authentication and safe exported
+  statistics are checked for password/identity absence.
+- Affected Linux suites passed three shuffled race repetitions; refreshed
+  credential/security gates passed three more. Strict full offline `make check`
+  passed initially without exclusions. Final default-parallel retries encountered
+  unrelated ephemeral DNS TCP/UDP port collision and the existing partial-listener
+  readiness fixture; the unchanged final gate then passed with `GOFLAGS=-p=1`,
+  including build/vet, both historical two-pass seeds and three randomized race
+  repetitions, without skipping any test or changing its thresholds.
+  Both Windows commands cross-build and affected Windows vet passes.
+  Six native Windows 10.0.17763 amd64 suites
+  passed three shuffled repetitions, with no W10 test excluded. The legacy
+  adapter Unix permission assertion remains excluded on Windows; the legacy
+  router site-persistence fixture's open-bbolt-handle cleanup failure was
+  reproduced on archived unchanged W09 HEAD, then explicitly excluded there.
+  An additional explicit [restart gate](pkg/ldapproxy/credentials_restart_test.go)
+  passed three Linux race and three refreshed native repetitions, proving a
+  stopped/recreated owner cannot restore the password or manufacture outage success.
+  This is portability evidence, not W17 target-platform/live-policy certification.
+
+**Re-evaluation:** corrected conservative alias equivalence, secret expiry during
+idle periods, background protection-observation invalidation, eligibility-error
+propagation, account-state observation, shutdown/fill fencing, pre-deadline outage
+grace and frontend publication-time authority checks. No unresolved W10
+implementation finding remains. No live user password, AD mutation, lockout/
+replication experiment or CA/service/firewall policy change was performed.
+Recoverable-secret compromise/stale-credential grace and managed-runtime copying/
+paging/dump limits remain explicitly documented. Linux PAM defaults are unchanged.
+Service-install risk acknowledgement, structured/redacted sinks, SCM/control,
+dump/access policy and production Windows bootstrap retain their later gates;
+the next serial phase is **W11 structured logging and bounded local files**.
 
 ### W11 - Structure logging and bound local files
 

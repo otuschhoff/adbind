@@ -28,12 +28,13 @@ type authRate struct {
 }
 
 type authenticator struct {
-	policy config.EffectiveAuth
-	now    func() time.Time
-	mu     sync.Mutex
-	active int
-	rates  map[[32]byte]authRate
-	stats  authCounters
+	policy      config.EffectiveAuth
+	now         func() time.Time
+	mu          sync.Mutex
+	active      int
+	rates       map[[32]byte]authRate
+	stats       authCounters
+	credentials *credentialStore
 }
 
 type authCounters struct {
@@ -75,6 +76,9 @@ func (b *Backend) configureAuth(policy config.EffectiveAuth) (*authenticator, er
 	}
 	b.authMu.Lock()
 	defer b.authMu.Unlock()
+	if b.closed {
+		return nil, errors.New("LDAP backend is closed")
+	}
 	if b.auth != nil {
 		if b.auth.policy != auth.policy {
 			return nil, errors.New("an LDAP backend cannot share incompatible authentication policies")
@@ -109,10 +113,16 @@ func newAuthenticator(policy config.EffectiveAuth) (*authenticator, error) {
 		policy.CallerRatePerSecond < 1 || policy.CallerRatePerSecond > 1000 || policy.AccountRatePerSecond < 1 || policy.AccountRatePerSecond > 1000 {
 		return nil, errors.New("invalid LDAP authentication policy")
 	}
-	if policy.PasswordCache.Enabled {
-		return nil, errors.New("LDAP credential caching requires W10; refusing an unsupported authentication policy")
+	var err error
+	policy.PasswordCache, err = normalizePasswordPolicy(policy.PasswordCache)
+	if err != nil {
+		return nil, err
 	}
-	return &authenticator{policy: policy, now: time.Now, rates: make(map[[32]byte]authRate)}, nil
+	auth := &authenticator{policy: policy, now: time.Now, rates: make(map[[32]byte]authRate)}
+	if policy.PasswordCache.Enabled {
+		auth.credentials = newCredentialStore(policy.PasswordCache, func() time.Time { return auth.now() })
+	}
+	return auth, nil
 }
 
 func (a *authenticator) rateLocked(namespace, value string, rate int, account bool) ([32]byte, bool) {
@@ -194,12 +204,15 @@ type bindReply struct {
 }
 
 type bindDecision struct {
-	user    *authorization
-	code    uint16
-	cleanup <-chan struct{}
+	user            *authorization
+	code            uint16
+	cleanup         <-chan struct{}
+	outageOnly      bool
+	source          string
+	accountAdmitted bool
 }
 
-func (b *Backend) authenticate(ctx context.Context, a *authenticator, name string, password []byte, release func()) bindDecision {
+func (b *Backend) authenticateLive(ctx context.Context, a *authenticator, name string, password []byte, release func(), hooks *credentialHooks) bindDecision {
 	failure := func(code uint16) bindDecision {
 		clear(password)
 		release()
@@ -209,12 +222,17 @@ func (b *Backend) authenticate(ctx context.Context, a *authenticator, name strin
 	}
 	identity, dn, err := b.resolveIdentity(ctx, name)
 	if err != nil {
+		if hooks != nil && hooks.previous != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
+			hooks.store.observe(hooks.previous.identity, password, !credentialRejection(err) || credentialReason(err) >= 3)
+		}
 		if credentialRejection(err) {
 			a.stats.negatives.Add(1)
 			return failure(49)
 		}
 		a.stats.unavailable.Add(1)
-		return failure(52)
+		decision := failure(52)
+		decision.outageOnly = credentialOutage(err)
+		return decision
 	}
 	if identity == "" || dn == "" || ctx.Err() != nil {
 		a.stats.unavailable.Add(1)
@@ -230,12 +248,34 @@ func (b *Backend) authenticate(ctx context.Context, a *authenticator, name strin
 	}
 	candidates, excluded, err := b.bindCandidates(ctx, limit)
 	a.stats.excluded.Add(uint64(excluded))
-	if err != nil || ctx.Err() != nil {
+	usable := false
+	if warning, ok := err.(interface{ EligibleBindCandidates() bool }); ok {
+		usable = warning.EligibleBindCandidates() && len(candidates) != 0
+	}
+	if hooks != nil && err != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
+		hooks.store.observe(identity, password, true)
+		hooks.insert = false
+	}
+	if err != nil && !usable || ctx.Err() != nil {
 		accountRelease()
 		a.stats.unavailable.Add(1)
-		return failure(52)
+		decision := failure(52)
+		decision.outageOnly = credentialOutage(err)
+		decision.accountAdmitted = true
+		return decision
 	}
-	return a.race(ctx, identity, dn, password, candidates, func() { accountRelease(); release() })
+	if hooks != nil {
+		if generation := hooks.backend.credentialGeneration(); generation != hooks.generation {
+			hooks.generation = generation
+			hooks.revision = hooks.store.revisionFor(generation)
+		}
+	}
+	decision := a.raceWithHooks(ctx, identity, dn, password, candidates, func() { accountRelease(); release() }, hooks)
+	if err != nil && !credentialOutage(err) {
+		decision.outageOnly = false
+	}
+	decision.accountAdmitted = true
+	return decision
 }
 
 func credentialRejection(err error) bool {
@@ -284,6 +324,10 @@ func credentialReason(err error) int {
 }
 
 func (a *authenticator) race(ctx context.Context, identity, dn string, password []byte, candidates []bindCandidate, release func()) bindDecision {
+	return a.raceWithHooks(ctx, identity, dn, password, candidates, release, nil)
+}
+
+func (a *authenticator) raceWithHooks(ctx context.Context, identity, dn string, password []byte, candidates []bindCandidate, release func(), hooks *credentialHooks) bindDecision {
 	limit := a.policy.MaxDCs
 	if a.policy.Mode == "single_dc" {
 		limit = 1
@@ -315,6 +359,9 @@ func (a *authenticator) race(ctx context.Context, identity, dn string, password 
 				!strings.EqualFold(strings.TrimSuffix(session.DC(), "."), candidate.dc)) {
 				err = errors.New("invalid authenticated winning session")
 			}
+			if hooks != nil && err != nil && !credentialOutage(err) && !errors.Is(err, context.Canceled) {
+				hooks.store.observe(identity, password, !credentialRejection(err) || credentialReason(err) >= 3)
+			}
 			replies <- bindReply{session, err, time.Now()}
 		}()
 	}
@@ -322,10 +369,14 @@ func (a *authenticator) race(ctx context.Context, identity, dn string, password 
 	received := 0
 	var winner readSession
 	var discarded []readSession
+	outageOnly := len(selected) != 0
 	deadline, hasDeadline := ctx.Deadline()
 	accept := func(reply bindReply) {
 		received++
 		votes.completed++
+		if reply.err == nil || !credentialOutage(reply.err) && !errors.Is(reply.err, context.Canceled) {
+			outageOnly = false
+		}
 		if (ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded)) && (!hasDeadline || reply.at.Before(deadline)) && reply.err == nil && winner == nil {
 			winner = reply.session
 			return
@@ -371,6 +422,19 @@ func (a *authenticator) race(ctx context.Context, identity, dn string, password 
 	}
 decided:
 	cancel()
+	var user *authorization
+	if code == 0 && winner != nil {
+		user = &authorization{identity: identity, sessions: []readSession{winner}}
+		if hooks != nil && hooks.insert && (ctx.Err() == nil || errors.Is(ctx.Err(), context.DeadlineExceeded)) && hooks.backend.credentialGeneration() == hooks.generation {
+			pool := ""
+			if hooks.backend.cacheGeneration != nil {
+				pool = hooks.backend.cacheGeneration()
+			}
+			if match, ok := hooks.store.put(identity, dn, hooks.name, pool, password, hooks.generation, hooks.revision); ok {
+				user.credential = &credentialAuthority{match: match, store: hooks.store, backend: hooks.backend}
+			}
+		}
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -402,11 +466,11 @@ decided:
 	switch code {
 	case 0:
 		a.stats.successes.Add(1)
-		return bindDecision{&authorization{identity: identity, sessions: []readSession{winner}}, 0, done}
+		return bindDecision{user: user, code: 0, cleanup: done, source: "live"}
 	case 49:
 		a.stats.negatives.Add(1)
 	default:
 		a.stats.unavailable.Add(1)
 	}
-	return bindDecision{code: code, cleanup: done}
+	return bindDecision{code: code, cleanup: done, outageOnly: outageOnly}
 }

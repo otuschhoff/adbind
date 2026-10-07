@@ -69,11 +69,15 @@ func (s *ProxyReadSession) Close() { s.release() }
 
 func (s *ProxyReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
 	if !s.Current() {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("owning LDAP generation is no longer current"))
+		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
 	}
 	attempt, admitted := s.domain.router.BeginAttempt(s.DC(), dcrouter.DCRoleLDAP)
 	if !admitted {
-		return nil, ldap.NewError(ldap.LDAPResultBusy, errors.New("owning DC is in health backoff"))
+		health := s.domain.router.Health(s.DC(), dcrouter.DCRoleLDAP)
+		if !connectivityHealth(health, time.Now()) {
+			return nil, ldap.NewError(ldap.LDAPResultBusy, ErrProxyEligibility)
+		}
+		return nil, ldap.NewError(ldap.LDAPResultBusy, errors.New("owning DC is in connectivity backoff"))
 	}
 	attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -97,7 +101,7 @@ func proxyReadFeedback(ctx context.Context, current bool, err error) error {
 // connections from shared discovery/health ordering. It never opens a user bind.
 func (d *Domain) BorrowProxyReadSessions() ([]*ProxyReadSession, error) {
 	if d == nil || !d.cfg.LDAPProxyReads {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("domain requires explicit LDAPProxyReads bounded-session opt-in"))
+		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
 	}
 	var sessions []*ProxyReadSession
 	for _, candidate := range d.orderedLDAPClients() {
@@ -114,7 +118,7 @@ func (d *Domain) BorrowProxyReadSessions() ([]*ProxyReadSession, error) {
 		}
 	}
 	if len(sessions) == 0 {
-		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("no protected machine DC session available"))
+		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
 	}
 	return sessions, nil
 }

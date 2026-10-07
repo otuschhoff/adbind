@@ -4,7 +4,7 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W09 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, authorization-scoped query caching, and live password Bind with explicit race decisions are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W10 are complete: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, authorization-scoped query caching, live password Bind with explicit race decisions, and optional bounded credential caching are implemented. Both commands cross-build for Windows. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
 
 ### Inbound LDAP boundary (W06 library API)
 
@@ -22,8 +22,8 @@ Plain loopback LDAP needs no TLS or Bind. Other bindings require TLS and explici
 client CIDRs, but have no anonymous machine-query access. RootDSE exposes local
 LDAPv3/StartTLS/naming-context metadata only. Without an explicit W07 backend,
 ordinary Search and password Bind return LDAP `unavailable`. With a protected
-backend, W09 provides real user Bind as described below; no password cache or
-fake authentication is enabled. Failed Bind cancels old work
+backend, W09 provides real user Bind as described below; W10 credential caching
+is disabled by default and must be explicitly enabled. Failed Bind cancels old work
 and removes local authorization; Unbind/Abandon and StartTLS barriers are enforced.
 Writes, SASL, alias dereferencing and extensible filters are explicitly unsupported.
 Controls require the W07 backend and are restricted to RFC 2696 paging; rootDSE
@@ -149,8 +149,8 @@ bypasses, fills, invalidations, charged entries/bytes, evictions/expiry/rejectio
 and active lookup/waiter counts without payloads. `Backend.Snapshot` distinguishes
 logical upstream reads from their permitted hedged attempts. `InvalidateCache`
 is available for an owner observing external authorization changes. Cache data
-never confirms passwords; W09 live Bind is separate, and password verdict
-caching remains W10 work.
+never confirms passwords; W09 live Bind and the optional W10 credential store
+are separate.
 
 ### Live user Bind and explicit password racing (W09 library API)
 
@@ -223,8 +223,6 @@ wiped after all attempts finish; Go/library copies are not guaranteed erased.
 admission/rate-state size, cleanup overruns and fixed credential-policy reason
 counters, with no account names, passwords or LDAP payloads.
 
-`password_cache.enabled: true` is explicitly refused by W09 listener preparation
-until W10 implements it; it is never silently ignored or treated as success.
 Linux PAM authentication/defaults are unchanged. Native Windows fixture
 qualification is not live AD lockout/replication qualification or production
 Windows/SCM readiness; those retain W17 and later runtime/install gates.
@@ -241,6 +239,67 @@ identity; update client pins/trust and restart/reprepare the listener. Expiry,
 corruption or changed required SANs never silently rotate identity. Service
 installation and certificate-management CLI remain W14 work. Inbound TLS policy
 does not weaken outgoing verified TLS or GSS sealing.
+
+### Optional cleartext-memory credentials (W10 library API)
+
+Explicit `ldap_proxy.auth.password_cache.enabled: true` enables a dedicated
+memory-only credential store, disabled by default. **Daemon memory compromise
+can expose reusable AD passwords.** Only a protected live user Bind can populate
+it: one exact password per canonical domain/SID, with the proven submitted name
+and resolved DN as aliases. Name aliases fold ASCII case only; DN aliases use
+LDAP-equivalent Unicode/multi-valued-RDN comparison, not unsafe lowercasing.
+Passwords are never case-folded or Unicode-normalized.
+
+Defaults are 1,000 entries/4 MiB including charged record/index metadata, LRU
+eviction, 60 seconds fresh and five minutes absolute from live success.
+`fresh_ttl_seconds` accepts 0-300 (zero disables the fast path);
+`absolute_ttl_seconds` accepts 1-900 and must be at least the fresh lifetime.
+Hits, outages and query upgrades never renew either age. A single store-owned
+expiry timer also wipes idle expired buffers; replacement, eviction, flush and
+shutdown best-effort clear owned mutable password buffers.
+
+Permitted matching fresh Binds need no upstream password submission, even with
+unknown DC health. After freshness expires, live validation is attempted unless
+all eligible routes have recorded connectivity backoff. Outage fallback requires
+sole connectivity/timeouts/unavailability in an unchanged validated domain;
+unknown/missing eligibility or invalid configuration is not an outage.
+Live attempts reserve up to 500 ms (10% of remaining time) to join cleanup and
+publish fallback before the overall deadline. Even a minority credential
+rejection, TLS/integrity/protocol failure or observed account-policy denial
+vetoes fallback. Different wrong-password attempts do not alone erase the old
+credential; disabled/locked/password-state observations and security/identity
+generation changes do. Explicit `pwdLastSet` observations conservatively retire
+credentials rather than infer a password baseline. Transport-pool retirement
+does not itself erase outage credentials.
+
+A cache-backed Bind holds a token, **not another password copy or machine
+authorization**, capped by the original absolute expiry. It may reuse only
+still-fresh query snapshots previously authorized under that token and listener
+policy. On query miss/bypass it must perform another protected user Bind,
+confirm the same immutable identity, and close the temporary user lease after
+search/paging; this does not refresh credential age. Directory TTLs are
+independent, so cached password success cannot revive expired group data.
+Caller/account/global and worker/byte limits still apply: cold query upgrades
+can explicitly return `busy` when a recent Bind exhausted the account rate.
+Failed rebind immediately clears frontend authority without restoring machine
+rights; retained token-scoped snapshots remain inaccessible to that frontend.
+
+`Backend.CredentialSnapshot` exports only counts/charged sizes for live fills,
+fresh/outage hits, misses, expiry, eviction, rejection, invalidation and upgrades.
+LDAP BindResponse itself cannot express cached/offline confidence. Owners can
+use `InvalidateCredentials` or `InvalidateCache` for externally observed changes.
+The listener service closes its owned backend on shutdown, including failed
+drain; direct backend owners must call `Backend.Close` and stop their endpoints.
+Restart never reloads credentials. There is no password dump/persistence API.
+Go/LDAP string copies, paging and administrator-controlled dumps prevent any
+promise of perfect erasure or never reaching disk.
+
+Fresh hits can accept changed passwords or revoked account state for up to
+60 seconds by default, outage hits for up to five minutes if no denial was
+observed. This is an explicit availability tradeoff, not fresh AD authentication
+or a substitute for MFA/immediate revocation. Service-install risk acknowledgement,
+dump/access policy, live AD lockout/replication certification and normal Windows
+runtime/SCM startup retain their later implementation/qualification gates.
 
 ## Objective
 

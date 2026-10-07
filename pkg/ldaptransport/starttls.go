@@ -43,30 +43,33 @@ func readLDAPFrame(reader io.Reader, limit int) ([]byte, error) {
 
 func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
 	header := make([]byte, 2, 6)
-	if _, err := io.ReadFull(reader, header); err != nil {
+	if n, err := io.ReadFull(reader, header); err != nil {
+		if n != 0 {
+			return nil, 0, ErrProxyProtocol
+		}
 		return nil, 0, err
 	}
 	if header[0] != 0x30 {
-		return nil, 0, errors.New("response is not an LDAPMessage")
+		return nil, 0, ErrProxyProtocol
 	}
 	if header[1]&0x80 != 0 {
 		width := int(header[1] & 0x7f)
 		if width == 0 || width > 4 {
-			return nil, 0, errors.New("response has an invalid bounded BER length")
+			return nil, 0, ErrProxyProtocol
 		}
 		header = append(header, make([]byte, width)...)
 		if _, err := io.ReadFull(reader, header[2:]); err != nil {
-			return nil, 0, err
+			return nil, 0, ErrProxyProtocol
 		}
 	}
 	length, _, err := elementLength(header)
 	if err != nil || length > limit-len(header) {
-		return nil, 0, errors.New("response exceeds the bounded BER frame limit")
+		return nil, 0, ErrProxyProtocol
 	}
 	frame := make([]byte, len(header)+length)
 	copy(frame, header)
 	if _, err := io.ReadFull(reader, frame[len(header):]); err != nil {
-		return nil, 0, err
+		return nil, 0, ErrProxyProtocol
 	}
 	return frame, len(header), nil
 }
