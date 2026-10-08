@@ -13,10 +13,12 @@ import (
 )
 
 type Report struct {
-	Generation uint64
-	Listeners  listeners.Health
-	DCs        []dcrouter.HealthSnapshot
-	Logging    logging.LoggingHealth
+	Generation          uint64
+	Listeners           listeners.Health
+	DCs                 []dcrouter.HealthSnapshot
+	Logging             logging.LoggingHealth
+	CredentialsVerified bool
+	ServiceSID          string
 }
 
 type EndpointStatus struct {
@@ -41,17 +43,19 @@ type DCStatus struct {
 }
 
 type Status struct {
-	SchemaVersion int                   `json:"schema_version"`
-	Name          string                `json:"name"`
-	Instance      string                `json:"instance"`
-	ProcessID     int                   `json:"process_id"`
-	ProcessState  string                `json:"process_state"`
-	Readiness     string                `json:"readiness"`
-	Generation    uint64                `json:"configuration_generation"`
-	Listeners     []EndpointStatus      `json:"listeners"`
-	DCs           []DCStatus            `json:"dc_health"`
-	DCsOmitted    int                   `json:"dc_health_omitted,omitempty"`
-	Logging       logging.LoggingHealth `json:"logging"`
+	SchemaVersion       int                   `json:"schema_version"`
+	Name                string                `json:"name"`
+	Instance            string                `json:"instance"`
+	ProcessID           int                   `json:"process_id"`
+	ProcessState        string                `json:"process_state"`
+	Readiness           string                `json:"readiness"`
+	Generation          uint64                `json:"configuration_generation"`
+	Listeners           []EndpointStatus      `json:"listeners"`
+	DCs                 []DCStatus            `json:"dc_health"`
+	DCsOmitted          int                   `json:"dc_health_omitted,omitempty"`
+	Logging             logging.LoggingHealth `json:"logging"`
+	CredentialsVerified bool                  `json:"credentials_verified"`
+	ServiceSID          string                `json:"service_sid,omitempty"`
 }
 
 func validName(name string) error {
@@ -69,7 +73,7 @@ func validName(name string) error {
 func makeStatus(name, instance, phase string, report Report) Status {
 	status := Status{SchemaVersion: 1, Name: name, Instance: instance, ProcessID: os.Getpid(),
 		ProcessState: phase, Readiness: "unavailable", Generation: report.Generation,
-		Logging: report.Logging}
+		Logging: report.Logging, CredentialsVerified: report.CredentialsVerified, ServiceSID: report.ServiceSID}
 	for _, dc := range report.DCs {
 		if len(status.DCs) == 64 {
 			status.DCsOmitted++

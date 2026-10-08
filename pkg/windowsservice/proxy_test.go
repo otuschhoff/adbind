@@ -45,6 +45,14 @@ func TestProxyEngineTransfersRealOwnerHealthAndDrain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	released := 0
+	engine.afterClose = func() error {
+		released++
+		if logger.Health().Closed {
+			t.Error("diagnostic binding was released after its logger closed")
+		}
+		return nil
+	}
 	report := engine.Snapshot()
 	if report.Generation != 42 || len(report.DCs) != 3 || len(report.Logging.Sinks) == 0 ||
 		makeStatus("adbind", "instance", "running", report).Readiness != "unavailable" {
@@ -59,6 +67,9 @@ func TestProxyEngineTransfersRealOwnerHealthAndDrain(t *testing.T) {
 	}
 	if !engine.Snapshot().Logging.Closed {
 		t.Fatal("logging owner was not drained")
+	}
+	if released != 1 {
+		t.Fatal("diagnostic binding was not released exactly once")
 	}
 	if _, err := NewProxyEngine(service, logger, nil, account); err == nil {
 		t.Fatal("missing generation provider accepted")

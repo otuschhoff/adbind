@@ -400,8 +400,15 @@ func (d *Domain) bindRuntimeHealth() {
 	generation := d.stateGeneration
 	d.stateMu.RUnlock()
 	d.unsubHealth = d.router.OnHealth(func(event dcrouter.HealthSnapshot) {
-		d.applyRuntimeHealth(generation, d.router.ServiceHealth(event.Role))
+		d.applyRuntimeHealth(generation, d.serviceHealth(event.Role))
 	})
+}
+
+func (d *Domain) serviceHealth(role dcrouter.DCRole) dcrouter.HealthSnapshot {
+	if d.cfg.FollowDiscovery {
+		return d.router.RouteHealth(role)
+	}
+	return d.router.ServiceHealth(role)
 }
 
 func (d *Domain) applyRuntimeHealth(generation uint64, snapshot dcrouter.HealthSnapshot) {

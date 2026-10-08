@@ -22,6 +22,8 @@ type Engine interface {
 
 type Factory func(context.Context) (Engine, error)
 
+type instanceContextKey struct{}
+
 type Options struct {
 	Name            string
 	StateDirectory  string
@@ -110,6 +112,7 @@ func run(ctx context.Context, opts Options, factory Factory, open acquire, chang
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	r := &runtimeOwner{opts: opts, phase: "starting", instance: hex.EncodeToString(id[:]), cancel: cancel}
+	ctx = context.WithValue(ctx, instanceContextKey{}, r.instance)
 	publish := func(phase string) {
 		r.mu.Lock()
 		r.phase = phase

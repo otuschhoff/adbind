@@ -1,0 +1,267 @@
+package windowsinstall
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
+	"sort"
+
+	ole "github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
+)
+
+func withFirewall(operation func(*ole.IDispatch) error) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := ole.CoInitializeEx(0, ole.COINIT_APARTMENTTHREADED); err != nil {
+		var native *ole.OleError
+		if !errors.As(err, &native) || native.Code() != 1 {
+			return err
+		}
+	}
+	defer ole.CoUninitialize()
+	object, err := oleutil.CreateObject("HNetCfg.FwPolicy2")
+	if err != nil {
+		return err
+	}
+	defer object.Release()
+	policy, err := object.QueryInterface(ole.IID_IDispatch)
+	if err != nil {
+		return err
+	}
+	defer policy.Release()
+	value, err := oleutil.GetProperty(policy, "Rules")
+	if err != nil {
+		return err
+	}
+	rules := value.ToIDispatch()
+	if rules == nil {
+		return errors.Join(errors.New("firewall returned no rules collection"), value.Clear())
+	}
+	rules.AddRef()
+	if err := value.Clear(); err != nil {
+		rules.Release()
+		return err
+	}
+	defer rules.Release()
+	return operation(rules)
+}
+
+func firewallItem(rules *ole.IDispatch, name string) (*ole.IDispatch, bool, error) {
+	value, err := oleutil.CallMethod(rules, "Item", name)
+	if err != nil {
+		var native *ole.OleError
+		if errors.As(err, &native) {
+			code := uint32(native.Code())
+			if code == 0x80020009 {
+				var exception ole.EXCEPINFO
+				if errors.As(native.SubError(), &exception) {
+					code = exception.SCODE()
+				}
+			}
+			if code == 0x80070002 {
+				return nil, false, nil
+			}
+			return nil, false, fmt.Errorf("read firewall rule (HRESULT=%#x): %w", code, err)
+		}
+		return nil, false, err
+	}
+	item := value.ToIDispatch()
+	if item == nil {
+		return nil, false, errors.Join(errors.New("firewall returned no rule object"), value.Clear())
+	}
+	item.AddRef()
+	if err := value.Clear(); err != nil {
+		item.Release()
+		return nil, false, err
+	}
+	return item, true, nil
+}
+
+func ruleProperties(rule firewallRule) []struct {
+	name  string
+	value interface{}
+} {
+	return []struct {
+		name  string
+		value interface{}
+	}{
+		{"Name", rule.Name}, {"Description", rule.Description}, {"Grouping", rule.Grouping},
+		{"ApplicationName", rule.ApplicationName}, {"ServiceName", rule.ServiceName}, {"Protocol", rule.Protocol},
+		{"LocalAddresses", rule.LocalAddresses}, {"RemoteAddresses", rule.RemoteAddresses}, {"LocalPorts", rule.LocalPorts},
+		{"Direction", rule.Direction}, {"Action", rule.Action}, {"Profiles", rule.Profiles}, {"Enabled", rule.Enabled},
+	}
+}
+
+func checkFirewallRule(item *ole.IDispatch, expected firewallRule) error {
+	for _, property := range ruleProperties(expected) {
+		value, err := oleutil.GetProperty(item, property.name)
+		if err != nil {
+			return err
+		}
+		matches := false
+		switch want := property.value.(type) {
+		case string:
+			matches = value.VT == ole.VT_BSTR && value.ToString() == want
+			if value.VT == ole.VT_BSTR && (property.name == "LocalAddresses" || property.name == "RemoteAddresses") {
+				actual, actualErr := canonicalFirewallAddresses(value.ToString())
+				expected, expectedErr := canonicalFirewallAddresses(want)
+				matches = actualErr == nil && expectedErr == nil && actual == expected
+			}
+		case int32:
+			matches = value.VT == ole.VT_I4 && value.Val == int64(want)
+		case bool:
+			matches = value.VT == ole.VT_BOOL && (value.Val != 0) == want
+		}
+		clearErr := value.Clear()
+		if !matches || clearErr != nil {
+			return errors.Join(fmt.Errorf("firewall rule %s differs from owned property %s", expected.Name, property.name), clearErr)
+		}
+	}
+	return nil
+}
+
+func removeFirewallRule(rules *ole.IDispatch, name string) error {
+	value, err := oleutil.CallMethod(rules, "Remove", name)
+	if err != nil {
+		return err
+	}
+	return value.Clear()
+}
+
+func addFirewallRule(rules *ole.IDispatch, rule firewallRule) error {
+	item, err := createFirewallRule(rule)
+	if err != nil {
+		return err
+	}
+	defer item.Release()
+	value, err := oleutil.CallMethod(rules, "Add", item)
+	if err != nil {
+		return err
+	}
+	return value.Clear()
+}
+
+func createFirewallRule(rule firewallRule) (*ole.IDispatch, error) {
+	object, err := oleutil.CreateObject("HNetCfg.FWRule")
+	if err != nil {
+		return nil, err
+	}
+	defer object.Release()
+	item, err := object.QueryInterface(ole.IID_IDispatch)
+	if err != nil {
+		return nil, err
+	}
+	for _, property := range ruleProperties(rule) {
+		value, err := oleutil.PutProperty(item, property.name, property.value)
+		if err != nil {
+			item.Release()
+			return nil, err
+		}
+		if err := value.Clear(); err != nil {
+			item.Release()
+			return nil, err
+		}
+	}
+	return item, nil
+}
+
+func (n *nativeInstall) firewallActions() ([]Action, error) {
+	desired, err := firewallPlan(n.plan)
+	if err != nil {
+		return nil, err
+	}
+	previous := map[string]firewallRule{}
+	if n.prior != nil && n.prior.Firewall != nil {
+		previous = n.prior.Firewall
+	}
+	names := make(map[string]bool)
+	for name := range desired {
+		names[name] = true
+	}
+	for name := range previous {
+		names[name] = true
+	}
+	var ordered []string
+	for name := range names {
+		ordered = append(ordered, name)
+	}
+	sort.Strings(ordered)
+	var actions []Action
+	for _, name := range ordered {
+		before, existed := previous[name]
+		after, needed := desired[name]
+		actions = append(actions, Action{Name: "firewall:" + name, Apply: func(ctx context.Context) (Undo, error) {
+			changed := false
+			undo := func(ctx context.Context) error {
+				if !changed {
+					return nil
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				return withFirewall(func(rules *ole.IDispatch) error {
+					item, found, err := firewallItem(rules, name)
+					if err != nil {
+						return err
+					}
+					if found {
+						check := checkFirewallRule(item, after)
+						if check != nil && existed && checkFirewallRule(item, before) == nil {
+							item.Release()
+							return nil
+						}
+						item.Release()
+						if check != nil {
+							return check
+						}
+						if err := removeFirewallRule(rules, name); err != nil {
+							return err
+						}
+					}
+					if existed {
+						return addFirewallRule(rules, before)
+					}
+					return nil
+				})
+			}
+			if err := ctx.Err(); err != nil {
+				return undo, err
+			}
+			err := withFirewall(func(rules *ole.IDispatch) error {
+				item, found, err := firewallItem(rules, name)
+				if err != nil {
+					return err
+				}
+				if found {
+					defer item.Release()
+					if !existed {
+						return errors.New("refusing an unrelated firewall rule collision")
+					}
+					if err := checkFirewallRule(item, before); err != nil {
+						return err
+					}
+				} else if existed {
+					return errors.New("owned firewall rule is missing; refusing implicit repair")
+				}
+				if found && needed && before == after {
+					return nil
+				}
+				changed = true
+				if found {
+					if err := removeFirewallRule(rules, name); err != nil {
+						return err
+					}
+				}
+				if needed {
+					return addFirewallRule(rules, after)
+				}
+				return nil
+			})
+			return undo, err
+		}})
+	}
+	n.next.Firewall = desired
+	return actions, nil
+}

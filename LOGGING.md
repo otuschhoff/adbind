@@ -91,12 +91,13 @@ sink owners and wires configuration queue/file limits. Instance/generation,
 write/drain budgets, and emergency diagnostics can be provided by its owner.
 W12 implements explicitly selected Event Log and TCP/TLS syslog sinks; invalid
 or unprovisioned selections fail initialization rather than being ignored.
-Normal Windows proxy/SCM startup and `adctl service log` remain
-gated for their later phases; platform-check still activates no configured sinks.
+W14 wires these owners into managed Windows proxy/SCM startup.
+General foreground integration and `adctl service log` remain gated for their
+later phases; platform-check still activates no configured sinks.
 
 ## Windows Event Log and TCP/TLS syslog (W12)
 
-These are library APIs, not a Windows runtime bootstrap. Configure an explicit
+These sinks can be used through library APIs or W14 managed SCM bootstrap. Configure an explicit
 owner with `config.EffectiveLogging.NewLogger(options)`, or use
 `logging.Options.EventLog` / `Syslog`. The configured owner requires Event Log
 or bounded files as a local diagnostic channel. Collector unavailability does
@@ -113,8 +114,9 @@ Only the bounded `adbind` / `adbind-...` namespace is accepted. The registrar
 refuses unrelated/unowned registrations, validates embedded message resources
 through data-only loading, permits idempotent owned updates, and reports
 rollback failures. The executable/resource path must be canonical, local, and
-free of reparse points. W14 will wire these helpers into transactional enable;
-there is no service-install command for them yet.
+free of reparse points. W14 `adctl service enable` wires these helpers into
+owned transactional installation/rollback, validates resources even when
+Event Log is disabled, and never changes shared Application retention.
 
 Stable IDs **1000-1003** use one structured JSON insertion string. Severity
 0-3 maps to native Error, 4 to Warning, and 5-7 to Information; JSON preserves
@@ -209,8 +211,11 @@ logger in `windowsservice.Options.Logger`, or transfer it through
 `NewProxyEngine`; lifecycle/control failures then use that owner's typed safe
 diagnostics. Shutdown closes upstream/proxy work before bounded logging drain.
 Failed drain is explicit and retains instance ownership conservatively.
-SCM Running does not imply healthy logging. Production bootstrap and the W15
-log-query CLI remain gated.
+SCM Running does not imply healthy logging. W14 managed SCM bootstrap binds
+legacy package diagnostics to the configured owner, disables console output,
+stamps the actual lifecycle instance and installation generation, and releases
+that binding only after upstream/proxy work stops. General
+foreground/reload bootstrap and the W15 log-query CLI remain gated.
 
 ### Credential-Safe Diagnostics
 

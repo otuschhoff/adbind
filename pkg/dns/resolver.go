@@ -60,7 +60,7 @@ func NewResolverWithOptions(opts ResolverOptions) Resolver {
 	domainServerCount := seedTierManagerFromTopology(tierManager)
 
 	// Load usable OS DNS servers.
-	osServers := sanitizeBootstrapDNSServers(loadOSDNSServersFromResolvConf())
+	osServers := sanitizeBootstrapDNSServers(loadOSDNSServers())
 	if len(osServers) == 0 && domainServerCount == 0 {
 		fallback := strings.TrimSpace(opts.BootstrapFallbackDNS)
 		if fallback != "" {
