@@ -55,6 +55,51 @@ func (m Material) TLSConfig() *tls.Config {
 	}}
 }
 
+// GeneratePEM produces local certificate material without filesystem mutations.
+// The caller must erase the returned private key after secure publication.
+func GeneratePEM(opts Options) ([]byte, []byte, error) {
+	if opts.CertificateFile != "" || opts.KeyFile != "" || opts.Renew {
+		return nil, nil, errors.New("certificate generation does not accept configured inputs or renewal")
+	}
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	return generate(opts, now)
+}
+
+// ValidatePEM applies the same certificate admission as Provision to a snapshot.
+// Without configured certificate paths, generated local identity rules apply.
+func ValidatePEM(public, key []byte, opts Options) error {
+	now := opts.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+	generated := opts.CertificateFile == ""
+	material, err := parse(public, key, now, generated, opts.CertificateFile)
+	if err != nil || !generated {
+		return err
+	}
+	return validateLocalNames(material, opts)
+}
+
+func validateLocalNames(material Material, opts Options) error {
+	host, addresses, err := localNames(opts)
+	if err != nil {
+		return err
+	}
+	names := []string{"localhost", host}
+	for _, address := range addresses {
+		names = append(names, address.String())
+	}
+	for _, name := range names {
+		if err := material.Certificate.Leaf.VerifyHostname(name); err != nil {
+			return fmt.Errorf("retained LDAP certificate lacks a required local SAN; explicitly renew it: %w", err)
+		}
+	}
+	return nil
+}
+
 func Provision(opts Options) (Material, error) {
 	now := opts.Now
 	if now.IsZero() {
@@ -91,18 +136,8 @@ func Provision(opts Options) (Material, error) {
 			if err != nil {
 				return Material{}, err
 			}
-			host, addresses, err := localNames(opts)
-			if err != nil {
+			if err := validateLocalNames(material, opts); err != nil {
 				return Material{}, err
-			}
-			names := []string{"localhost", host}
-			for _, address := range addresses {
-				names = append(names, address.String())
-			}
-			for _, name := range names {
-				if err := material.Certificate.Leaf.VerifyHostname(name); err != nil {
-					return Material{}, fmt.Errorf("retained LDAP certificate lacks a required local SAN; explicitly renew it: %w", err)
-				}
 			}
 			return material, nil
 		}

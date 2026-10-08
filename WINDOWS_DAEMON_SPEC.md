@@ -992,7 +992,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W11 | Structured logging and bounded file sink | W01, W02 | 9 | done (structured events, bounded independent queues, private rotating/gzip files, offline/native qualification) |
 | W12 | Event Log and TCP/TLS syslog sinks | W04, W11 | 9, 15 | done (registered Application source/resources, framed TCP/verified TLS/mTLS, local failure diagnostics and offline/native gates; runtime/installation/log CLI remain gated) |
 | W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | done (shared bounded lifecycle, authenticated local named pipe, SCM checkpoints/stop/recovery and native qualification; production bootstrap/install/CLI remain gated) |
-| W14 | Transactional installation and secure provisioning | W01, W06, W13 | 1, 8, 12, 15 | pending |
+| W14 | Transactional installation and secure provisioning | W01, W06, W13 | 1, 8, 12, 15 | done (owned secure publication, virtual account, actual-identity TGT/protected LDAP, native enable/update/rollback; optional firewall publication remains an authorized release qualification) |
 | W15 | Service management and log-query CLI | W14 | 1, 10 | pending |
 | W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | pending |
 | W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | pending |
@@ -2771,6 +2771,109 @@ source credentials, unrelated-service refusal, repeated enable, and verification
 under the real service identity. Test TGT/protected LDAP provisioning in an
 isolated lab within the 30-second budget. Incomplete rollback is reported.
 **Non-goals:** implicit AD join/reset, arbitrary ACL repair, secrets in arguments.
+
+**Implementation and qualification:** complete for the W14 provisioning gate.
+[Installer](pkg/windowsinstall) provides bounded immutable input snapshots,
+principal/risk admission, a protected installer mutex, manifest/digest ownership,
+same-volume secured publication, retained/generated LDAP identity, provider/SCM/
+recovery provisioning and independent reverse rollback. The minimal
+[`service enable`](cmd/adctl/commands_windows.go) emits schema-versioned JSON and
+supports explicit sources, instance name, principal, risk acknowledgments,
+dry-run, timeout, readiness and optional scoped firewall rules. An existing
+installation's opted-in rules stay owned and are reconciled on re-enable.
+Obsolete copied TLS inputs are removed transactionally. Native SCM creation
+retains the service handle before subsequent configuration, so partial failure
+belongs to the transaction rather than a helper's unreported cleanup.
+
+[Managed ACLs](pkg/windowsplatform/managed_windows.go) use SYSTEM/Administrators
+full control and an exact virtual-service SID: immutable inputs are read/execute,
+state/log directories writable. Ancestor handles prevent rename/reparse swaps;
+files are opened relative to protected parents, require a single link and a
+protected exact DACL, and are never silently ACL-repaired.
+[Managed admission](pkg/windowsinstall/identity_windows.go) checks the actual
+process user, generation, all owned input digests and denied individual
+write/append/delete/ACL/owner rights. Config parsing consumes the verified bytes,
+not a second pathname read.
+
+[Installed factory](pkg/windowsservice/installed.go) activates real supervised
+DNS/Kerberos/LDAP proxies, configured trust/sinks and a live protected domain.
+First enable/re-enable verifies TGT and protected LDAP as the virtual account
+inside the apply deadline (default/max 30 seconds), then removes first-enable
+verification from the persistent SCM command. Ordinary subsequent starts may
+run degraded during a DC outage. `--require-ready` additionally requires listener,
+DC-role and logging readiness. Global legacy diagnostics stay attached until
+proxy/domain work closes, even if the caller's shutdown deadline expires.
+General foreground/reload integration and the remaining CLI are not enabled here.
+
+Native qualification used an explicitly approved read-only lab keytab copy and
+isolated `adbind-w14-*` virtual-account services on Windows 10 amd64 build 17763:
+
+- Initial enable and repeat enable acquired a machine TGT, completed protected
+  GSS-sealed LDAP and returned authenticated PID/SID/generation status. Healthy
+  initial enable explicitly requires `ready` within 30 seconds. A separate held
+  LDAP-port fixture succeeds as responsive/verified/degraded by default, while
+  `--require-ready` reaches its 5-second deadline and restores the prior installed
+  state. Source credential bytes remained unchanged.
+  Repeat enable also uses the installed managed configuration, re-reading TLS
+  keys through the managed service-SID policy without granting the installer user
+  extra final-file access.
+- Ordinary-user restricted-token reads and individual write/append/delete/
+  ACL/owner probes fail for executable/config/keytab/TLS key and parents; the
+  actual service reads all owned inputs and cannot replace them. Program Files
+  paths exercise spaces.
+- Dry-run creates no roots and contacts no AD. Wrong principal, corrupt keytab,
+  expired caller deadline, unreachable KDC, unowned roots, a hostile directory
+  symlink and an unrelated service fail without adoption. The unreachable-KDC
+  fixture uses a 5-second apply deadline; observed total including rollback was
+  10.93 seconds in the final suite, below the separate bounded apply/rollback budgets.
+- All 18 recorded stages passed fresh-install and existing-install injected
+  rollback. Update comparisons include every owned file digest, manifest bytes,
+  SCM config/running state, recovery settings and provider/channel metadata.
+  Both obsolete TLS-input removal stages restore prior state on injection;
+  successful update deletes the obsolete inputs.
+- Windows executable deletion can briefly return access/sharing failure after
+  SCM/process/resource use. File and root rollback retry for at most 5 seconds
+  per object within the shared cleanup context, preserving the original error
+  on timeout. Native held-file release/deadline tests pass ten repetitions.
+  Independent registry/known-folder inspection found no leftover W14 services,
+  providers or managed roots.
+- Native adapter DNS discovery fixes the Unix resolver-file assumption.
+  Bounded active-adapter/server collection, filtering, deduplication, nil/cyclic/
+  oversized chains and explicit buffer lifetime are covered natively.
+  `domain.Config.FollowDiscovery` opts the installed factory into live topology;
+  tests preserve frozen external-generation routing by default.
+  Exact readiness qualification exposed stale bootstrap-DNS failure history
+  contaminating current DC-role health. Opted-in live domains now use
+  `Router.RouteHealth`: only current role-capable routes count, and hostname/IP
+  evidence coalesces by latest outcome. Bootstrap/retired failures cannot poison
+  readiness, but failed active DCs still degrade it and topology alone establishes
+  no healthy state. Legacy `ServiceHealth`/Linux aggregation is unchanged.
+  Focused shuffled race tests and live native role evidence verify this boundary.
+- Scoped firewall plans reject unrestricted clients and collisions. Native
+  detached COM object construction/read-only collection lookup passed three
+  repetitions, including native subnet-mask normalization and exception-wrapped
+  not-found HRESULTs. **No firewall rule was published or mutated:** permission
+  expressly prohibited host firewall changes. Native publication/removal and
+  rollback need an authorized W17 release fixture; this is not recorded as a pass.
+- Windows enable flag/JSON/failure tests passed three native repetitions.
+  Installed logging uses the lifecycle's process-instance ID and the verified
+  installation generation, rather than an unrelated instance or generation zero.
+  Lifecycle/file-event identity tests exercise the exact metadata wiring.
+  Portable fault injection/snapshot/principal/risk/certificate/serialization
+  tests, focused shuffled races, full offline short regressions, resource checks,
+  Linux build/vet and Windows-target vet pass. Full `make check` passes with
+  `GOFLAGS=-p=1`, including both fixed-seed race runs and random shuffled races.
+  The concurrent run hit existing DNS-port, work-shutdown and proxy-port fixture
+  timing failures; the same failing seed passes with serialized packages.
+  Cross-target amd64/arm64/386 links remain portability checks, not
+  OS/architecture certification. The final expanded native suite passed in
+  148.24 seconds; all temporary lab-keytab copies and the native staging files
+  were removed.
+
+No AD credential, production service, host CA or firewall policy was changed.
+The native host is not one of the W17 release targets; reboot/autostart,
+target-OS matrix, firewall publication and fault soak remain release gates.
+W15 service/log commands and W16 general integration/packaging remain pending.
 
 ### W15 - Complete service commands and log inspection
 

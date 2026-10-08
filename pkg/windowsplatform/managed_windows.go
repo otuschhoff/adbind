@@ -1,0 +1,246 @@
+package windowsplatform
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"unsafe"
+
+	"golang.org/x/sys/windows"
+)
+
+// ManagedDirectory keeps every ancestor open without delete sharing. Installer
+// operations are relative to this handle, not a second pathname resolution.
+type ManagedDirectory struct {
+	handles []windows.Handle
+	sid     string
+}
+
+func ServiceSID(name string) (string, error) {
+	if name == "" || len(name) > 64 || strings.ContainsAny(name, `/\`+"\x00") {
+		return "", errors.New("invalid service name")
+	}
+	text, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return "", err
+	}
+	buffer := make([]byte, 68)
+	size := uint32(len(buffer))
+	status, _, _ := windows.NewLazySystemDLL("ntdll.dll").NewProc("RtlCreateServiceSid").Call(
+		uintptr(unsafe.Pointer(text)), uintptr(unsafe.Pointer(&buffer[0])), uintptr(unsafe.Pointer(&size)))
+	if status != 0 {
+		return "", windows.NTStatus(status)
+	}
+	sid := (*windows.SID)(unsafe.Pointer(&buffer[0]))
+	if !sid.IsValid() {
+		return "", errors.New("Windows returned an invalid service SID")
+	}
+	return sid.String(), nil
+}
+
+func managedDescriptor(sid string, directory, writable, executable bool) (*windows.SECURITY_DESCRIPTOR, error) {
+	parsed, err := windows.StringToSid(sid)
+	if err != nil || !parsed.IsValid() || !strings.HasPrefix(sid, "S-1-5-80-") {
+		return nil, errors.Join(errors.New("managed access requires a service SID"), err)
+	}
+	flags, access := "", "FR"
+	if directory || executable {
+		access = "0x1200a9"
+	}
+	if directory {
+		flags = "OICI"
+	}
+	if writable {
+		access = "FA"
+	}
+	return windows.SecurityDescriptorFromString("O:BAD:P(A;" + flags + ";FA;;;SY)(A;" + flags +
+		";FA;;;BA)(A;" + flags + ";" + access + ";;;" + sid + ")")
+}
+
+func ValidateManagedHandle(handle windows.Handle, sid string, directory, writable bool) error {
+	return validateManagedHandle(handle, sid, directory, writable, false)
+}
+
+func validateManagedHandle(handle windows.Handle, sid string, directory, writable, executable bool) error {
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return err
+	}
+	if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		(info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0) != directory ||
+		!directory && info.NumberOfLinks != 1 {
+		return errors.New("managed objects require real directories or single-link regular files")
+	}
+	want, err := managedDescriptor(sid, directory, writable, executable)
+	if err != nil {
+		return err
+	}
+	actual, err := windows.GetSecurityInfo(handle, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	if err != nil {
+		return err
+	}
+	owner, _, err := actual.Owner()
+	if err != nil || owner == nil || owner.String() != "S-1-5-32-544" && owner.String() != "S-1-5-18" {
+		return errors.Join(errors.New("managed owner must be Administrators or SYSTEM"), err)
+	}
+	control, _, err := actual.Control()
+	if err != nil || control&windows.SE_DACL_PROTECTED == 0 {
+		return errors.Join(errors.New("managed objects require protected DACLs"), err)
+	}
+	acl, _, err := actual.DACL()
+	if err != nil || acl == nil || acl.AceCount != 3 {
+		return errors.Join(errors.New("managed DACL must contain exactly three explicit grants"), err)
+	}
+	expected, _, err := want.DACL()
+	if err != nil {
+		return err
+	}
+	seen := make(map[string]bool, 3)
+	for i := uint32(0); i < 3; i++ {
+		var ace *windows.ACCESS_ALLOWED_ACE
+		if err := windows.GetAce(acl, i, &ace); err != nil {
+			return err
+		}
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE {
+			return errors.New("managed DACL contains an unexpected ACE")
+		}
+		identity := (*windows.SID)(unsafe.Pointer(&ace.SidStart))
+		if !identity.IsValid() || seen[identity.String()] {
+			return errors.New("managed DACL contains an invalid or duplicate identity")
+		}
+		seen[identity.String()] = true
+		matched := false
+		for j := uint32(0); j < 3; j++ {
+			var other *windows.ACCESS_ALLOWED_ACE
+			if err := windows.GetAce(expected, j, &other); err != nil {
+				return err
+			}
+			otherSID := (*windows.SID)(unsafe.Pointer(&other.SidStart))
+			matched = matched || identity.Equals(otherSID) && ace.Mask == other.Mask && ace.Header.AceFlags == other.Header.AceFlags
+		}
+		if !matched {
+			return errors.New("managed access differs from the least-privilege policy")
+		}
+	}
+	return nil
+}
+
+// OpenManagedDirectory never repairs existing ACLs. created contains only
+// directories exclusively created by this call, including on partial failure.
+func OpenManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDirectory, created []string, err error) {
+	if err := ValidateLocalPath(path); err != nil {
+		return nil, nil, err
+	}
+	descriptor, err := managedDescriptor(sid, true, writable, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	clean := filepath.Clean(path)
+	root, err := windows.UTF16PtrFromString(clean[:3])
+	if err != nil {
+		return nil, nil, err
+	}
+	handle, err := windows.CreateFile(root, windows.FILE_READ_ATTRIBUTES|windows.READ_CONTROL|windows.SYNCHRONIZE,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	dir := &ManagedDirectory{handles: []windows.Handle{handle}, sid: sid}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, dir.Close())
+		}
+	}()
+	current := clean[:3]
+	parts := strings.Split(clean[3:], string(filepath.Separator))
+	for index, part := range parts {
+		current = filepath.Join(current, part)
+		name, nameErr := windows.NewNTUnicodeString(part)
+		if nameErr != nil {
+			return nil, created, nameErr
+		}
+		attributes := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
+			RootDirectory: dir.Handle(), ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE}
+		disposition := uint32(windows.FILE_OPEN)
+		if create && index == len(parts)-1 {
+			disposition = windows.FILE_OPEN_IF
+			attributes.SecurityDescriptor = descriptor
+		}
+		var next windows.Handle
+		var status windows.IO_STATUS_BLOCK
+		openErr := windows.NtCreateFile(&next, windows.FILE_READ_ATTRIBUTES|windows.READ_CONTROL|windows.SYNCHRONIZE,
+			&attributes, &status, nil, windows.FILE_ATTRIBUTE_DIRECTORY, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE,
+			disposition, windows.FILE_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+		if openErr != nil {
+			return nil, created, openErr
+		}
+		dir.handles = append(dir.handles, next)
+		if status.Information == 2 { // FILE_CREATED
+			created = append(created, current)
+		}
+		var info windows.ByHandleFileInformation
+		if err := windows.GetFileInformationByHandle(next, &info); err != nil {
+			return nil, created, err
+		}
+		if info.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return nil, created, errors.New("managed directory traversal encountered a reparse point")
+		}
+	}
+	if err := ValidateManagedHandle(dir.Handle(), sid, true, writable); err != nil {
+		return nil, created, fmt.Errorf("managed directory policy: %w", err)
+	}
+	return dir, created, nil
+}
+
+func (d *ManagedDirectory) Handle() windows.Handle { return d.handles[len(d.handles)-1] }
+
+func (d *ManagedDirectory) Close() error {
+	var err error
+	for i := len(d.handles) - 1; i >= 0; i-- {
+		err = errors.Join(err, windows.CloseHandle(d.handles[i]))
+	}
+	d.handles = nil
+	return err
+}
+
+func (d *ManagedDirectory) OpenFile(name string, create, writable bool) (*os.File, error) {
+	return d.openFile(name, create, writable, false)
+}
+
+func (d *ManagedDirectory) OpenExecutable(name string, create bool) (*os.File, error) {
+	return d.openFile(name, create, false, true)
+}
+
+func (d *ManagedDirectory) openFile(name string, create, writable, executable bool) (*os.File, error) {
+	if name == "" || filepath.Base(name) != name || strings.ContainsAny(name, `\/:`) || deviceName(name) {
+		return nil, errors.New("managed file name must be a simple local component")
+	}
+	text, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return nil, err
+	}
+	attributes := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})),
+		RootDirectory: d.Handle(), ObjectName: text, Attributes: windows.OBJ_CASE_INSENSITIVE | windows.OBJ_DONT_REPARSE}
+	disposition, access := uint32(windows.FILE_OPEN), uint32(windows.GENERIC_READ|windows.READ_CONTROL|windows.SYNCHRONIZE)
+	if create {
+		attributes.SecurityDescriptor, err = managedDescriptor(d.sid, false, writable, executable)
+		if err != nil {
+			return nil, err
+		}
+		disposition, access = windows.FILE_CREATE, access|windows.GENERIC_WRITE
+	}
+	var handle windows.Handle
+	var status windows.IO_STATUS_BLOCK
+	err = windows.NtCreateFile(&handle, access, &attributes, &status, nil, windows.FILE_ATTRIBUTE_NORMAL,
+		windows.FILE_SHARE_READ, disposition, windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateManagedHandle(handle, d.sid, false, writable, executable); err != nil {
+		return nil, errors.Join(err, windows.CloseHandle(handle))
+	}
+	return os.NewFile(uintptr(handle), name), nil
+}

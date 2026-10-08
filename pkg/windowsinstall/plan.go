@@ -1,0 +1,266 @@
+package windowsinstall
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"debug/pe"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/ldapcert"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"github.com/otuschhoff/adbind/pkg/windowsservice"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"gopkg.in/yaml.v3"
+)
+
+const owner = "github.com/otuschhoff/adbind/windows-install/v1"
+
+type Result struct {
+	SchemaVersion int                    `json:"schema_version"`
+	DryRun        bool                   `json:"dry_run"`
+	Plan          *Plan                  `json:"plan,omitempty"`
+	Status        *windowsservice.Status `json:"status,omitempty"`
+}
+
+type Options struct {
+	Name, Config, Binary, Keytab, Principal string
+	AcknowledgeAuthRaceRisk                 bool
+	AcknowledgePasswordCacheRisk            bool
+	Firewall, DryRun, RequireReady          bool
+	Timeout                                 time.Duration
+}
+
+type Plan struct {
+	SchemaVersion int                    `json:"schema_version"`
+	Name          string                 `json:"name"`
+	Paths         windowsplatform.Paths  `json:"paths"`
+	Principal     keytabutil.Selection   `json:"identity"`
+	Settings      config.WindowsSettings `json:"settings"`
+	Firewall      bool                   `json:"firewall"`
+	config        *config.Config
+	files         []inputFile
+}
+
+type inputFile struct {
+	path       string
+	body       []byte
+	executable bool
+}
+
+func (p *Plan) Close() {
+	for _, file := range p.files {
+		clear(file.body)
+	}
+	p.files = nil
+}
+
+func ValidateOptions(opts Options) error {
+	if opts.Name == "" || len(opts.Name) > 64 || opts.Name != "adbind" && !strings.HasPrefix(opts.Name, "adbind-") {
+		return errors.New("service name must be adbind or a bounded adbind- instance")
+	}
+	for _, char := range opts.Name {
+		if !(char >= 'a' && char <= 'z' || char >= 'A' && char <= 'Z' || char >= '0' && char <= '9' || char == '-' || char == '_') {
+			return errors.New("invalid service name")
+		}
+	}
+	if opts.Config == "" || opts.Binary == "" {
+		return errors.New("enable requires explicit --config and --binary")
+	}
+	if opts.Timeout < 0 || opts.Timeout > 30*time.Second {
+		return errors.New("provisioning timeout must be at most 30 seconds; zero selects the default")
+	}
+	return nil
+}
+
+// Prepare reads bounded snapshots. It does not mutate the host or contact AD.
+// The caller owns Close, including on a later inspection or installation error.
+func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPrivate func(string, int64) ([]byte, error)) (_ *Plan, err error) {
+	if err := ValidateOptions(opts); err != nil {
+		return nil, err
+	}
+	if readPrivate == nil {
+		return nil, errors.New("private-input reader is required")
+	}
+	cfg, err := config.LoadConfigPlan(opts.Config)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Profile() != config.WindowsProxyProfile || cfg.Kerberos == nil {
+		return nil, errors.New("enable requires windows_proxy with a machine keytab")
+	}
+	if cfg.LDAP.BindPassword != "" || cfg.LDAP.BindDN != "" {
+		return nil, errors.New("managed service uses machine GSSAPI, not simple-bind credentials")
+	}
+	source := opts.Keytab
+	if source == "" {
+		source = paths.Keytab
+	}
+	body, err := readPrivate(source, 1<<20)
+	if err != nil {
+		return nil, fmt.Errorf("read provisioning keytab: %w", err)
+	}
+	defer clear(body)
+	if len(body) == 0 || len(body) > 1<<20 {
+		return nil, errors.New("provisioning keytab must be nonempty and at most 1 MiB")
+	}
+	kt := keytab.New()
+	defer func() {
+		for i := range kt.Entries {
+			clear(kt.Entries[i].Key.KeyValue)
+		}
+	}()
+	if err := kt.Unmarshal(body); err != nil {
+		return nil, errors.New("provisioning keytab is corrupt or unsupported")
+	}
+	if opts.Principal != "" {
+		cfg.Kerberos.Principal = opts.Principal
+	}
+	cfg, selection, err := cfg.ResolveWindowsPrincipal(shortName, keytabutil.Metadata(kt))
+	if err != nil {
+		return nil, err
+	}
+	cfg.Kerberos.Keytab = paths.Keytab
+	if cfg.Logging == nil {
+		cfg.Logging = &config.LoggingConfig{}
+	}
+	cfg.Logging.File.Path = paths.LogFile
+	settings, err := cfg.EffectiveWindowsSettings()
+	if err != nil {
+		return nil, err
+	}
+	if settings.LDAPProxy.Auth.Mode == "race" && !opts.AcknowledgeAuthRaceRisk {
+		return nil, errors.New("auth racing requires --acknowledge-auth-race-risk")
+	}
+	if settings.LDAPProxy.Auth.PasswordCache.Enabled && !opts.AcknowledgePasswordCacheRisk {
+		return nil, errors.New("password caching requires --acknowledge-password-cache-risk")
+	}
+	p := &Plan{SchemaVersion: 1, Name: opts.Name, Paths: paths, Principal: selection, Firewall: opts.Firewall,
+		config: cfg}
+	defer func() {
+		if err != nil {
+			p.Close()
+		}
+	}()
+	p.files = append(p.files, inputFile{path: paths.Keytab, body: bytes.Clone(body)})
+	executable, err := netutil.ReadRegularFile(opts.Binary, 64<<20)
+	if err != nil {
+		return nil, fmt.Errorf("read service executable: %w", err)
+	}
+	p.files = append(p.files, inputFile{path: filepath.Join(paths.InstallDir, "adbind.exe"), body: executable, executable: true})
+	image, err := pe.NewFile(bytes.NewReader(executable))
+	if err != nil {
+		return nil, errors.New("service binary must be a Windows PE executable")
+	}
+	defer image.Close()
+	if image.Characteristics&pe.IMAGE_FILE_EXECUTABLE_IMAGE == 0 || image.Characteristics&pe.IMAGE_FILE_DLL != 0 ||
+		image.Section(".rsrc") == nil {
+		return nil, errors.New("service binary must include the Windows message resources and cannot be a DLL")
+	}
+	addInput := func(source *string, name string, private bool) error {
+		if *source == "" {
+			return nil
+		}
+		reader := netutil.ReadRegularFile
+		if private {
+			reader = readPrivate
+		}
+		data, err := reader(*source, 1<<20)
+		if err != nil {
+			return fmt.Errorf("read %s input: %w", name, err)
+		}
+		*source = filepath.Join(filepath.Dir(paths.Keytab), name)
+		p.files = append(p.files, inputFile{path: *source, body: data})
+		return nil
+	}
+	for _, item := range []struct {
+		path    *string
+		name    string
+		private bool
+	}{
+		{&cfg.LDAP.TLSCAFile, "ldap-ca.pem", false},
+		{&cfg.Logging.Syslog.TLSCAFile, "syslog-ca.pem", false},
+		{&cfg.Logging.Syslog.TLSCertificate, "syslog-client.pem", false},
+		{&cfg.Logging.Syslog.TLSPrivateKey, "syslog-client.key", true},
+	} {
+		if err := addInput(item.path, item.name, item.private); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Listeners != nil && cfg.Listeners.LDAP != nil {
+		if err := addInput(&cfg.Listeners.LDAP.TLSCertificate, "ldap-server.crt", false); err != nil {
+			return nil, err
+		}
+		if err := addInput(&cfg.Listeners.LDAP.TLSPrivateKey, "ldap-server.key", true); err != nil {
+			return nil, err
+		}
+		if cfg.Listeners.LDAP.TLSCertificate != "" {
+			var public, private []byte
+			for _, file := range p.files {
+				switch file.path {
+				case cfg.Listeners.LDAP.TLSCertificate:
+					public = file.body
+				case cfg.Listeners.LDAP.TLSPrivateKey:
+					private = file.body
+				}
+			}
+			if err := ldapcert.ValidatePEM(public, private, ldapcert.Options{
+				CertificateFile: cfg.Listeners.LDAP.TLSCertificate, KeyFile: cfg.Listeners.LDAP.TLSPrivateKey}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	p.Settings, err = cfg.EffectiveWindowsSettings()
+	if err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *Plan) configInput() (inputFile, error) {
+	body, err := yaml.Marshal(p.config)
+	if err == nil {
+		var node yaml.Node
+		err = yaml.Unmarshal(body, &node)
+		clear(body)
+		if err == nil {
+			omitUnset(&node)
+			body, err = yaml.Marshal(&node)
+		}
+	}
+	if err != nil || len(body) > 1<<20 {
+		clear(body)
+		return inputFile{}, errors.Join(errors.New("serialize bounded managed config"), err)
+	}
+	return inputFile{path: p.Paths.Config, body: body}, nil
+}
+
+func omitUnset(node *yaml.Node) {
+	for _, child := range node.Content {
+		omitUnset(child)
+	}
+	if node.Kind != yaml.MappingNode {
+		return
+	}
+	var fields []*yaml.Node
+	for i := 0; i < len(node.Content); i += 2 {
+		value := node.Content[i+1]
+		if value.Tag != "!!null" && !(value.Tag == "!!str" && value.Value == "") &&
+			!(value.Kind == yaml.SequenceNode && len(value.Content) == 0) {
+			fields = append(fields, node.Content[i], node.Content[i+1])
+		}
+	}
+	node.Content = fields
+}
+
+func digest(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}

@@ -4,6 +4,7 @@ package config
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -124,16 +125,20 @@ func LoadConfigPlan(path string) (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to read config file: %v", err)
 	}
+	defer clear(data)
+	return ParseConfigPlan(data)
+}
 
+// ParseConfigPlan validates a bounded snapshot without rereading its pathname.
+// The caller retains ownership of the input bytes.
+func ParseConfigPlan(data []byte) (*Config, error) {
+	if len(data) == 0 || len(data) > 1<<20 {
+		return nil, errors.New("configuration snapshot must be nonempty and at most 1 MiB")
+	}
 	config := Config{LDAP: LDAPConfig{UseTLS: true}}
-	defer func() {
-		for index := range data {
-			data[index] = 0
-		}
-	}()
 	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(true)
-	err = decoder.Decode(&config)
+	err := decoder.Decode(&config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse config file: invalid YAML or unknown fields")
 	}

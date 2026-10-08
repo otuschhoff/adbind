@@ -22,6 +22,7 @@ type ProxyEngine struct {
 	once       sync.Once
 	closed     chan struct{}
 	closeErr   error
+	afterClose func() error
 }
 
 func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, generation func() uint64, domains ...*domain.Domain) (*ProxyEngine, error) {
@@ -60,6 +61,9 @@ func (e *ProxyEngine) Close(ctx context.Context) error {
 			e.closeErr = e.service.Close()
 			for _, item := range e.domains {
 				e.closeErr = errors.Join(e.closeErr, item.Close())
+			}
+			if e.afterClose != nil {
+				e.closeErr = errors.Join(e.closeErr, e.afterClose())
 			}
 			e.closeErr = errors.Join(e.closeErr, e.logger.CloseContext(ctx))
 			close(e.closed)

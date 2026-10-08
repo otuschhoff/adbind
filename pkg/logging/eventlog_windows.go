@@ -24,7 +24,9 @@ type EventLogSink struct {
 	closed    bool
 }
 
-func validateMessageFile(path string) (err error) {
+// ValidateEventLogMessageFile checks the stable insertion resources without
+// executing provider code or modifying registration.
+func ValidateEventLogMessageFile(path string) (err error) {
 	if err := windowsplatform.ValidateLocalPath(path); err != nil {
 		return err
 	}
@@ -72,7 +74,7 @@ func InstallEventLogSource(source, messageFile string) (err error) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return errors.New("Event Log source registration requires elevation")
 	}
-	if err := validateMessageFile(messageFile); err != nil {
+	if err := ValidateEventLogMessageFile(messageFile); err != nil {
 		return err
 	}
 	key, existed, err := registry.CreateKey(registry.LOCAL_MACHINE, sourceKey(source), registry.QUERY_VALUE|registry.SET_VALUE)
@@ -163,7 +165,7 @@ func InspectEventLogSource(source string) (_ EventLogSourceInfo, err error) {
 	if err != nil || kind != registry.SZ {
 		return EventLogSourceInfo{}, errors.Join(errors.New("invalid Event Log message-file registration"), err)
 	}
-	if err := validateMessageFile(path); err != nil {
+	if err := ValidateEventLogMessageFile(path); err != nil {
 		return EventLogSourceInfo{}, err
 	}
 	types, kind, err := key.GetIntegerValue("TypesSupported")

@@ -1,10 +1,10 @@
 # adbind
 
-A Go implementation of a winbind-like service for Active Directory integration on Linux systems.
+A Go implementation of a winbind-like service for Active Directory integration on Linux, with phased Windows proxy/service support.
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W12 are complete at their documented phase gates: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, authorization-scoped query caching, live password Bind with explicit race decisions, and optional bounded credential caching are implemented. W11 adds shared structured events and bounded asynchronous JSON-lines files; see [logging](LOGGING.md#bounded-structured-logging-w11) for limits, migration, health, and shutdown. W12 adds [registered Windows Event Log and RFC 5424/6587 TCP/TLS syslog library sinks](LOGGING.md#windows-event-log-and-tcptls-syslog-w12), verified host CA/mTLS support, local failure diagnostics, and bounded reconnect/loss reporting. Native temporary-source tests qualify Event Log resources, IDs and severity without changing shared retention. Both commands cross-build for Windows amd64, arm64 and 386 with embedded provider resources. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. Normal Windows proxy/SCM startup remains explicitly unsupported. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; it requires explicitly supplied DNS/Kerberos forwarders and does not change legacy Linux startup.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W14 are complete at their documented phase gates: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, authorization-scoped query caching, live password Bind with explicit race decisions, and optional bounded credential caching are implemented. W11 adds shared structured events and bounded asynchronous JSON-lines files; see [logging](LOGGING.md#bounded-structured-logging-w11) for limits, migration, health, and shutdown. W12 adds [registered Windows Event Log and RFC 5424/6587 TCP/TLS syslog library sinks](LOGGING.md#windows-event-log-and-tcptls-syslog-w12), verified host CA/mTLS support, local failure diagnostics, and bounded reconnect/loss reporting. Native temporary-source tests qualify Event Log resources, IDs and severity without changing shared retention. Both commands cross-build for Windows amd64, arm64 and 386 with embedded provider resources. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. W14 enables the transactionally installed SCM proxy described below; general foreground bootstrap, the remaining service/log commands and release certification remain gated. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; Linux startup is unchanged.
 
 ### Shared Windows lifecycle and local control (W13)
 
@@ -21,11 +21,75 @@ Explicit `--service --platform-check` now supports lifecycle qualification under
 an already installed SCM instance; outside SCM it errors. `--name adbind-test`
 selects a separate qualification/control instance (also use a separate
 `--state-dir`). This never installs a service or activates AD/proxy/log sinks.
-Normal `--service --config PATH` proxy bootstrap, virtual-account provisioning,
-transactional install and service CLI remain later-phase gates. Consenting
+W14 now wires managed `--service --config PATH` proxy bootstrap and virtual-account
+provisioning; general foreground bootstrap and the remaining service CLI are
+later-phase gates. Consenting
 native tests verified isolated SCM crash recovery, clean stop without restart,
 duplicate refusal and bounded drain failures; LocalSystem was only a synthetic
 test identity, not the intended production account.
+
+### Transactional Windows service enable (W14)
+
+Run from an elevated terminal with an existing approved machine keytab; Windows
+domain membership does not provide an exportable keytab, and enable never joins,
+resets or rotates AD credentials:
+
+```powershell
+.\adctl.exe service enable --config "C:\Provisioning\proxy.yaml" `
+  --binary "C:\Provisioning\adbind.exe" --keytab "C:\Provisioning\machine.keytab"
+```
+
+The source config must select `runtime.profile: windows_proxy`. Supply private
+source keytab/TLS-key files, secured for the provisioning account, Administrators
+and SYSTEM. The installer selects a usable AES machine principal (or validates
+`--principal`), copies bounded snapshots, and never changes source bytes.
+`--acknowledge-auth-race-risk` and `--acknowledge-password-cache-risk` are required
+when the corresponding risky features are configured. This is not implicit consent
+to enable either feature.
+
+The managed executable is under the Program Files known folder and configuration,
+credentials, state and logs under the ProgramData known folder. `--name adbind-test`
+uses distinct sibling roots, not arbitrary install paths. The account is
+`NT SERVICE\adbind` (or the selected instance), not LocalSystem. Protected ACLs
+grant SYSTEM/Administrators full control, the service read/execute on immutable
+inputs and write only on state/log directories. Ordinary users cannot read or
+replace inputs. Existing roots/services/providers must prove installation ownership;
+unsafe ACLs/reparse points are refused, not repaired.
+
+Enable sets delayed automatic start, service SID and crash recovery delays of
+5/30/60 seconds with a daily reset, registers the owned Event Log provider when
+configured, provisions/retains a local self-signed LDAP identity if needed, starts
+real proxy listeners and verifies a TGT plus protected LDAP under the actual
+virtual account. Default apply/verification deadline is 30 seconds
+(`--timeout` may lower it; zero selects the default). SCM responsiveness does not
+imply readiness: `--require-ready` additionally waits for all configured listeners,
+DC roles and sinks. Subsequent ordinary SCM starts may run degraded during DC
+outages rather than require first-enable credential verification again.
+
+`--dry-run` validates inputs/ownership and emits schema-versioned, credential-free
+JSON without mutation or AD contact. Re-enable uses the existing managed keytab
+when `--keytab` is omitted, including when the installed managed config is used
+as the source; managed TLS keys retain their service-SID ACL policy. Replacement
+requires an explicit source. Updates are
+generation-checked, staged on the destination volume and rolled back in reverse
+order, with an independent 30-second cleanup budget and explicit incomplete-rollback
+errors. Removed TLS inputs are deleted transactionally, not left as orphaned keys.
+Retained generated identities are validated, not silently renewed; replace expired
+or changed identity explicitly using paired `listeners.ldap.tls_certificate` /
+`tls_private_key`, and update client trust.
+
+Firewall changes are **opt-in** with `--firewall`: rules are restricted to the
+executable, service, nonloopback address/port/transport and explicit client CIDRs;
+unrestricted clients/collisions are refused. Previously owned rules remain managed
+and are reconciled on re-enable. No global CA or firewall-policy changes are made.
+Native COM construction/inspection is qualified without publication; native rule
+mutation/rollback still needs an authorized release qualification environment.
+
+The isolated native installer suite verifies live TGT/GSS sealing, service/ordinary
+ACL access, repeated enable, unsafe inputs and every recorded new/update rollback
+stage. This is portability qualification on Windows 10 build 17763, not certification
+of the W17 target OS matrix. `disable/show/restart/status/log` remain explicit W15
+unsupported commands; general foreground/reload/package integration remains W16.
 
 ### Inbound LDAP boundary (W06 library API)
 
@@ -258,7 +322,8 @@ disable verification or install global trust automatically. Explicit
 `ldapcert.Options{Directory: ..., Renew: true}` renewal replaces the persisted
 identity; update client pins/trust and restart/reprepare the listener. Expiry,
 corruption or changed required SANs never silently rotate identity. Service
-installation and certificate-management CLI remain W14 work. Inbound TLS policy
+installation now provisions/retains the certificate in W14; a dedicated
+certificate-management CLI remains future work. Inbound TLS policy
 does not weaken outgoing verified TLS or GSS sealing.
 
 ### Optional memory-only credential verifiers (W10 library API)
@@ -332,9 +397,10 @@ promise of perfect erasure or never reaching disk.
 Fresh hits can accept changed passwords or revoked account state for up to
 60 seconds by default, outage hits for up to one hour if no denial was
 observed. This is an explicit availability tradeoff, not fresh AD authentication
-or a substitute for MFA/immediate revocation. Service-install risk acknowledgement,
-dump/access policy, live AD lockout/replication certification and normal Windows
-runtime/SCM startup retain their later implementation/qualification gates.
+or a substitute for MFA/immediate revocation. W14 enforces service-install risk
+acknowledgement and wires the managed SCM runtime. Dump/access policy, live AD
+lockout/replication certification and general foreground/release qualification
+retain their later gates.
 
 ## Objective
 

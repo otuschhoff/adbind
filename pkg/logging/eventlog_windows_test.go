@@ -219,7 +219,7 @@ func TestNativeMessageResourcesWithoutRegistration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := validateMessageFile(executable); err != nil {
+	if err := ValidateEventLogMessageFile(executable); err != nil {
 		t.Fatal("native provider resource loading failed", err)
 	}
 }

@@ -191,12 +191,43 @@ func (r *Router) Health(host string, role DCRole) HealthSnapshot {
 func (r *Router) ServiceHealth(role DCRole) HealthSnapshot {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	snapshot := HealthSnapshot{Role: role, Status: HealthUnknown, Generation: r.healthGeneration, Revision: r.healthRevision}
-	healthy, degraded, failed := 0, 0, 0
+	var states []*endpointHealth
 	for _, state := range r.health {
-		if state.Role != role {
+		if state.Role == role {
+			states = append(states, state)
+		}
+	}
+	return r.aggregateHealthLocked(role, states)
+}
+
+// RouteHealth excludes bootstrap/retired endpoints from current route health
+// and coalesces hostname/IP observations using the most recent applied outcome.
+func (r *Router) RouteHealth(role DCRole) HealthSnapshot {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var states []*endpointHealth
+	for host, entry := range r.entries {
+		if !entry.dc.HasRole(role) {
 			continue
 		}
+		state := r.health[healthKey{host, role}]
+		for _, address := range entry.dc.IPs {
+			alias := r.health[healthKey{address.String(), role}]
+			if alias != nil && (state == nil || alias.Revision > state.Revision) {
+				state = alias
+			}
+		}
+		if state != nil {
+			states = append(states, state)
+		}
+	}
+	return r.aggregateHealthLocked(role, states)
+}
+
+func (r *Router) aggregateHealthLocked(role DCRole, states []*endpointHealth) HealthSnapshot {
+	snapshot := HealthSnapshot{Role: role, Status: HealthUnknown, Generation: r.healthGeneration, Revision: r.healthRevision}
+	healthy, degraded, failed := 0, 0, 0
+	for _, state := range states {
 		if state.At.After(snapshot.At) {
 			snapshot.At = state.At
 		}

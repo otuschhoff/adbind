@@ -7,8 +7,10 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/windowsinstall"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
 	"github.com/otuschhoff/adbind/pkg/windowsservice"
 	"github.com/spf13/cobra"
@@ -28,8 +30,10 @@ func main() {
 func newWindowsCommand() *cobra.Command {
 	var configPath, stateDir, name string
 	var platformCheck, service bool
+	var verifyCredentials bool
+	var generation uint64
 	cmd := &cobra.Command{
-		Use: "adbind", Short: "Windows Active Directory proxy (platform qualification only)",
+		Use: "adbind", Short: "Windows Active Directory proxy service",
 		Version: version, SilenceUsage: true, SilenceErrors: true, Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if service {
@@ -39,6 +43,18 @@ func newWindowsCommand() *cobra.Command {
 				}
 			}
 			if !platformCheck {
+				if service {
+					cfg, sid, err := windowsinstall.ManagedServiceConfig(name, configPath, stateDir, generation)
+					if err != nil {
+						return err
+					}
+					return windowsservice.RunSCM(windowsservice.Options{Name: name, StateDirectory: stateDir,
+						StartTimeout: 30 * time.Second, ShutdownTimeout: cfg.ServiceLimits.WithDefaults().ShutdownTimeout},
+						func(ctx context.Context) (windowsservice.Engine, error) {
+							return windowsservice.PrepareInstalled(ctx, cfg, windowsservice.InstalledOptions{Name: name,
+								StateDirectory: stateDir, ServiceSID: sid, Generation: generation, VerifyCredentials: verifyCredentials})
+						})
+				}
 				return fmt.Errorf("%w; only explicit --platform-check lifecycle qualification is available until runtime bootstrap", config.ErrRuntimeUnsupported)
 			}
 			paths, err := windowsplatform.DefaultPaths()
@@ -83,8 +99,10 @@ func newWindowsCommand() *cobra.Command {
 	cmd.Flags().StringVar(&configPath, "config", "", "Absolute config path (default: ProgramData known folder/adbind/config.yaml)")
 	cmd.Flags().StringVar(&stateDir, "state-dir", "", "Absolute private state directory (default: ProgramData known folder/adbind/state)")
 	cmd.Flags().BoolVar(&platformCheck, "platform-check", false, "Qualify foreground platform lifecycle only; no proxy listeners, AD or configured log sinks")
-	cmd.Flags().BoolVar(&service, "service", false, "SCM execution (currently requires explicit --platform-check; production bootstrap remains gated)")
+	cmd.Flags().BoolVar(&service, "service", false, "SCM execution of a transactionally provisioned installation")
 	cmd.Flags().StringVar(&name, "name", "adbind", "Service/control instance name (foreground instances need distinct names and state)")
+	cmd.Flags().Uint64Var(&generation, "generation", 0, "Managed installation generation (set by enable)")
+	cmd.Flags().BoolVar(&verifyCredentials, "verify-credentials", false, "Require actual-identity TGT and protected LDAP validation before running (set by enable)")
 	return cmd
 }
 

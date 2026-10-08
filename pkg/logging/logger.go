@@ -289,6 +289,32 @@ func (l *Logger) Debugf(format string, args ...interface{}) {
 	}
 }
 
+// BindDefault routes legacy package diagnostics through an explicitly owned
+// logger without transferring its lifetime. Restoration detects owner changes.
+func BindDefault(logger *Logger) (func() error, error) {
+	if logger == nil {
+		return nil, errors.New("default logger binding requires a logger")
+	}
+	defaultMu.Lock()
+	previous := defaultLogger
+	defaultLogger = logger
+	defaultMu.Unlock()
+	var once sync.Once
+	var restoreErr error
+	return func() error {
+		once.Do(func() {
+			defaultMu.Lock()
+			defer defaultMu.Unlock()
+			if defaultLogger != logger {
+				restoreErr = errors.New("default logger changed while an explicit owner was active")
+				return
+			}
+			defaultLogger = previous
+		})
+		return restoreErr
+	}, nil
+}
+
 // Default returns the global logger instance
 func Default() *Logger {
 	defaultMu.Lock()

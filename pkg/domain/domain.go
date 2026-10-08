@@ -47,6 +47,9 @@ type Config struct {
 	LDAPTrust              *ldaptransport.Trust
 	ExternalInfrastructure bool
 	IsolatedKerberos       bool
+	// FollowDiscovery opts externally owned infrastructure into live topology;
+	// prepared generations otherwise retain their frozen router snapshot.
+	FollowDiscovery bool
 
 	NegativeDNSCacheTTL  time.Duration
 	DNSFallbackWait      time.Duration
@@ -211,7 +214,7 @@ func New(cfg Config) (*Domain, error) {
 		idx:                newIndex(dnsDomain, persist.Global()),
 	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
-	if cfg.ExternalInfrastructure {
+	if cfg.ExternalInfrastructure && !cfg.FollowDiscovery {
 		d.router = d.router.Fork()
 	}
 	d.lifecycleCtx, d.lifecycleCancel = context.WithCancel(context.Background())
@@ -407,7 +410,7 @@ func (d *Domain) startDNSInfrastructure(cfg Config) error {
 	d.stateMu.RLock()
 	generation := d.stateGeneration
 	d.stateMu.RUnlock()
-	d.applyRuntimeHealth(generation, d.router.ServiceHealth(dcrouter.DCRoleDNS))
+	d.applyRuntimeHealth(generation, d.serviceHealth(dcrouter.DCRoleDNS))
 	return nil
 }
 
@@ -444,7 +447,7 @@ func (d *Domain) startLDAPPool(cfg Config) error {
 	d.unsubTopology = d.router.OnTopology(func(snapshot dcrouter.TopologySnapshot) {
 		d.reconcileLDAPSnapshot(snapshot)
 		for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
-			d.applyRuntimeHealth(generation, d.router.ServiceHealth(role))
+			d.applyRuntimeHealth(generation, d.serviceHealth(role))
 		}
 		select {
 		case d.poolWake <- struct{}{}:
