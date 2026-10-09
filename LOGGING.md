@@ -201,7 +201,7 @@ of another healthy local sink, excluding the failed sink, plus the existing
 bounded emergency channel. Local sink failure and collector failure cannot
 block authentication or each other's workers. TCP write success is not a
 collector acknowledgement: delivery remains **best-effort**, with no durable
-spool or collector-history query. W15 log inspection will use local sources.
+spool or collector-history query. W15 log inspection uses local sources only.
 
 ## Overview
 
@@ -214,8 +214,66 @@ Failed drain is explicit and retains instance ownership conservatively.
 SCM Running does not imply healthy logging. W14 managed SCM bootstrap binds
 legacy package diagnostics to the configured owner, disables console output,
 stamps the actual lifecycle instance and installation generation, and releases
-that binding only after upstream/proxy work stops. General
-foreground/reload bootstrap and the W15 log-query CLI remain gated.
+that binding only after upstream/proxy work stops. W15 exposes these health
+counters through owned service inspection and queries local structured history.
+General foreground/reload bootstrap remains gated.
+
+## Local history inspection (W15)
+
+`adctl.exe service log` queries the selected installed instance without changing
+SCM, source registration, file ACLs or retention. `--source auto` prefers configured
+Event Log, otherwise configured files; it never combines copies from both sinks.
+Explicit `--source eventlog|file` requires that sink to be configured. Inspection
+still verifies protected installation ownership/input digests and authenticates
+a running daemon's control PID/generation; missing or disconnected sources and
+access denial are errors.
+
+Every source decodes the same bounded structured event and applies the same
+inclusive time, severity threshold/range, component, stable event ID and message
+regexp filters **before** choosing the matching tail. `-n 100` is the default;
+`-n 0 -f` skips retained history. The selected tail follows oldest-to-newest source
+record order (archive/offset or Event Log record ID), preserving causal order even
+if event timestamps jump backward. RFC3339
+timestamps accept explicit zones; relative positive durations such as `"10m ago"`
+are resolved once per query. JSON timestamps are UTC. Invalid/reversed ranges,
+unknown severity, invalid regex, corrupt archives and over-limit data are errors,
+not successful empty results.
+
+File queries include the unsuffixed family's active/timestamped files and retained
+gzip archives. Readers open only regular single-link objects, refuse unsafe
+symlinks/reparse traversal, permit active writer/rotation sharing, and never take
+the writer lock or repair/create a directory. Follow reconciles archive publication,
+compression and process restart rather than emitting migrated copies again.
+Windows follows Event Log with a native strict bookmark subscription and reports
+missing history explicitly rather than resuming silently at the newest record.
+No shared Application channel retention policy is changed.
+
+Reader limits are independent of writer retention: events are at most 64 KiB,
+the selected tail at most 8 MiB of encoded payload, and follow stages at most
+another 8 MiB for one file member. This is a 16 MiB payload bound plus bounded
+metadata/buffers and Go allocation overhead, not a process-RSS promise. `--lines`
+accepts 0 through 8,388,608, but the byte cap is always enforced independently;
+an excessive matching tail/burst fails explicitly. Up to 1,002 logical family
+members (2,004 plain/gzip representations) are accepted; each plaintext member
+and decompressed gzip stream is capped at 1 GiB, compressed input at 1 GiB + 1 MiB.
+Queries never extend file retention or create a disk spool.
+
+Scanning uses 64 KiB buffers, directory batches of 128, up to three stable-snapshot
+attempts separated by 25ms, and a 250ms follow poll. Each previous/next/candidate
+cursor set contains at most 1,002 bounded entries (identity/offset/32-byte digest),
+not retained event bodies. Changed files may be rescanned and unmatched migration
+may require a second streaming scan. At most three file handles or five native
+Event Log handles are owned; rendered native XML is at most 512 KiB UTF-16.
+Each active Event Log query pins one OS thread because Windows query handles are
+thread-affine. Thread/handle ownership ends with the query; no per-event goroutines
+or background readers accumulate.
+
+Short output quotes message newlines/control characters so one event occupies one
+line; JSON outputs the existing event schema, not a new wrapper or raw payload.
+There is no pager (`--no-pager` is accepted explicitly). Ctrl+C stops follow.
+TCP/TLS syslog is a delivery sink, **not a historical query API**: use the configured
+collector's own tools for remote history. The CLI names that collector when no
+local history can be selected. SCM still requires a working local diagnostic sink.
 
 ### Credential-Safe Diagnostics
 

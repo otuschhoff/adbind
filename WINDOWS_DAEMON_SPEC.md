@@ -993,7 +993,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W12 | Event Log and TCP/TLS syslog sinks | W04, W11 | 9, 15 | done (registered Application source/resources, framed TCP/verified TLS/mTLS, local failure diagnostics and offline/native gates; runtime/installation/log CLI remain gated) |
 | W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | done (shared bounded lifecycle, authenticated local named pipe, SCM checkpoints/stop/recovery and native qualification; production bootstrap/install/CLI remain gated) |
 | W14 | Transactional installation and secure provisioning | W01, W06, W13 | 1, 8, 12, 15 | done (owned secure publication, virtual account, actual-identity TGT/protected LDAP, native enable/update/rollback; optional firewall publication remains an authorized release qualification) |
-| W15 | Service management and log-query CLI | W14 | 1, 10 | pending |
+| W15 | Service management and log-query CLI | W14 | 1, 10 | done |
 | W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | pending |
 | W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | pending |
 
@@ -2876,6 +2876,71 @@ target-OS matrix, firewall publication and fault soak remain release gates.
 W15 service/log commands and W16 general integration/packaging remain pending.
 
 ### W15 - Complete service commands and log inspection
+
+**Execution handoff (done):** W14 prerequisite `8f3b6a1`. Implementation, native
+qualification and final repeated Linux validation are complete.
+No target-OS release-certification claim is made.
+
+- Owned `disable/show/restart/status/log` are wired alongside enable, with common
+  instance selection and JSON flags. Inspection uses query-only SCM access;
+  mutations require elevation and the same protected installer mutex. Roots,
+  manifest/file digests, SID/account/command, keytab AES metadata, exact immutable
+  and writable ACL policies and provider resources are verified before use.
+  Show includes non-secret effective configuration, resource limits, upstream
+  protection, startup/recovery policy and host Event Log capacity/overwrite policy.
+- Disable stops the process and changes only startup type using the precise
+  native API. Configuration, credentials, certificates, logs, provider, recovery
+  and AD account remain. Restart never enables a disabled service implicitly,
+  waits for actual process exit, and checks authenticated PID/SID/generation
+  responsiveness. `--require-ready` distinguishes responsive degraded operation
+  from healthy listeners/DC roles/logging. Deadlines are shared across operations;
+  failures are explicit, not success-shaped output.
+- Status JSON is schema version 1, with SCM state, readiness, active generation,
+  listener retry details, DC roles, usable-keytab summary, real aggregate LDAP
+  read/cache/authentication/credential-cache counters and logging health.
+  Status exit 0 is ready, 2 is inspected non-ready/stopped/not-installed, and 1 is
+  inspection failure. Non-service/Linux command failures retain their prior exit 1.
+  Credential fields are structurally excluded from shown configuration.
+- Common local-history queries validate relative/RFC3339 ranges, severity names/
+  numbers/ranges, component/event ID and message regexp before inspection. Filters
+  precede the bounded tail, and output is oldest-to-newest source-record order
+  rather than clock sorting. UTC JSON, quoted short messages, no-pager, clean
+  Ctrl+C, explicit empty/error distinction and collector-history limitations
+  are documented. Auto selects one configured local source, never sink merging.
+- File history includes retained gzip and timestamped/ordinary active members.
+  Follow preserves separate byte-identical events and suppresses proven
+  rotation/compression/restart replay, using bounded cursor metadata and streaming
+  reads. Windows reader traversal is anchored relative to validated directory
+  handles, rejecting file/ancestor reparse points and multiple links while sharing
+  read/write/delete with the actual writer. Readers never repair ACLs or own the
+  writer lock. Exact payload/cursor/member/handle limits are in `LOGGING.md`.
+- Native Event Log history and strict bookmark follow pin one OS thread.
+  Pull subscription obeys initially-signaled bootstrap, signal/drain/reset/wait;
+  native errors remain precise and are mapped to cancellation only when warranted.
+  The decisive fixture independently queried newly appended native record IDs,
+  verified matching delivery/excluded records, and clean caller cancellation.
+  Missing-bookmark gaps are exercised with a deterministic native strict-subscribe
+  fixture, without clearing or changing the shared Application channel.
+- Native full service command sequence passed in 24.08 seconds, including
+  unrelated-service refusal, ready/degraded deadlines and verified unchanged
+  keytab/configuration/certificate/manifest digests after disable. Native CLI
+  flags/schema/exit tests passed three repetitions. The final elevated full local
+  log suite passed three repetitions, including Event Log/file filter parity,
+  actual bookmark delivery/cancellation/gaps, gzip history, rotation/restart,
+  identical-event/out-of-order-time handling, writer sharing and hardlink/ancestor
+  reparse refusal. Existing-overwrite-gap observation was explicitly skipped
+  because the shared channel still begins at record 1; this is not recorded as
+  an overwrite-policy pass. W17 still owns real retention/clear release scenarios.
+- Portable repeated shuffled races, complete serialized Linux `make check`,
+  final full Windows-target vet, and amd64/arm64/386 command cross-builds pass.
+  The final complete serialized Linux repeat also passed. Temporary protected
+  lab-keytab copies, scoped services/providers/managed roots, staging assets and
+  compiled qualifier binaries were removed. The original lab keytab is unchanged
+  and remains mode 0600. No production service, AD state, firewall or host CA change.
+
+W16 integration/packaging is next; W17 OS matrix/reboot/soak and real host-policy
+release qualification remain unpassed. The native Windows 10 build 17763 fixture
+provides portability evidence only.
 
 **Scope:** wire enable/disable/show/restart/status/log to the installed service
 and local log sources. Implement documented exit codes, JSON schema,

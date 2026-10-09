@@ -15,9 +15,11 @@ func main() {
 		log.Printf("Warning: failed to initialize logging: %v", err)
 	}
 
-	if err := newControlCommand().Execute(); err != nil {
+	ctx, cancel := controlContext()
+	defer cancel()
+	if err := newControlCommand().ExecuteContext(ctx); err != nil {
 		log.Printf("Error: %v", err)
-		os.Exit(1)
+		os.Exit(commandExitCode(err))
 	}
 }
 

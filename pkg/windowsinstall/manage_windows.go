@@ -1,0 +1,364 @@
+package windowsinstall
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"github.com/otuschhoff/adbind/pkg/windowsservice"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+)
+
+type ownedService struct {
+	service *mgr.Service
+	base    ServiceView
+}
+
+func Inspect(ctx context.Context, opts ManageOptions) (ServiceView, error) {
+	return manageNative(ctx, opts, "")
+}
+
+func Disable(ctx context.Context, opts ManageOptions) (ServiceView, error) {
+	return manageNative(ctx, opts, "disable")
+}
+
+func Restart(ctx context.Context, opts ManageOptions) (ServiceView, error) {
+	return manageNative(ctx, opts, "restart")
+}
+
+func manageNative(ctx context.Context, opts ManageOptions, operation string) (_ ServiceView, err error) {
+	opts, err = normalizeManage(opts)
+	if err != nil {
+		return ServiceView{}, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, opts.Timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return ServiceView{}, err
+	}
+	mutating := operation != ""
+	if mutating {
+		if !windows.GetCurrentProcessToken().IsElevated() {
+			return ServiceView{}, errors.New("service " + operation + " requires elevation")
+		}
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		release, lockErr := installationLock(ctx, opts.Name)
+		if lockErr != nil {
+			return ServiceView{}, lockErr
+		}
+		defer func() { err = errors.Join(err, release()) }()
+	}
+	service, err := openOwnedService(ctx, opts.Name, mutating)
+	if err != nil {
+		return ServiceView{}, err
+	}
+	if service.service == nil {
+		if mutating {
+			return ServiceView{}, errors.New("owned service is not installed")
+		}
+		return service.base, nil
+	}
+	defer func() { err = errors.Join(err, service.service.Close()) }()
+	if !mutating {
+		return inspectService(ctx, opts, service)
+	}
+	if operation == "restart" && service.base.Startup == "disabled" {
+		return ServiceView{}, errors.New("service is disabled; enable it explicitly before restart")
+	}
+	return mutateService(ctx, opts, operation, service)
+}
+
+func openOwnedService(ctx context.Context, name string, mutating bool) (_ *ownedService, err error) {
+	paths, err := instancePaths(name)
+	if err != nil {
+		return nil, err
+	}
+	access := uint32(windows.SERVICE_QUERY_CONFIG | windows.SERVICE_QUERY_STATUS)
+	if mutating {
+		access |= windows.SERVICE_STOP | windows.SERVICE_START | windows.SERVICE_CHANGE_CONFIG
+	}
+	service, err := openServiceAccess(name, access)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		for _, root := range []string{paths.DataDir, paths.InstallDir} {
+			if _, statErr := os.Lstat(root); !errors.Is(statErr, os.ErrNotExist) {
+				return nil, errors.Join(errors.New("service missing but installation roots remain; inspect the incomplete installation"), statErr)
+			}
+		}
+		return &ownedService{base: ServiceView{SchemaVersion: 1, Name: name, SCMState: "not-installed", Readiness: "unavailable"}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, service.Close())
+		}
+	}()
+	sid, err := windowsplatform.ServiceSID(name)
+	if err != nil {
+		return nil, err
+	}
+	reader := nativeInstall{plan: &Plan{Name: name, Paths: paths}, next: installation{SID: sid}}
+	body, err := reader.readManaged(filepath.Join(paths.DataDir, "installation.json"), false)
+	if err != nil {
+		return nil, fmt.Errorf("inspect managed ownership: %w", err)
+	}
+	defer clear(body)
+	if len(body) > 64<<10 {
+		return nil, errors.New("managed ownership manifest exceeds its size bound")
+	}
+	var manifest installation
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&manifest); err != nil || decoder.Decode(new(any)) != io.EOF ||
+		manifest.Owner != owner || manifest.Name != name || manifest.SID != sid || manifest.Generation == 0 ||
+		len(manifest.Files) < 3 || len(manifest.Files) > 12 {
+		return nil, errors.New("invalid or unrelated managed installation ownership")
+	}
+	reader.next.Generation = manifest.Generation
+	if manifest.Command != reader.command(false) {
+		return nil, errors.New("managed command does not match the owned paths and generation")
+	}
+	sc, err := service.Config()
+	if err != nil {
+		return nil, err
+	}
+	if sc.Description != owner || sc.BinaryPathName != manifest.Command ||
+		!strings.EqualFold(sc.ServiceStartName, `NT SERVICE\`+name) ||
+		sc.ServiceType != windows.SERVICE_WIN32_OWN_PROCESS || sc.SidType != windows.SERVICE_SID_TYPE_UNRESTRICTED {
+		return nil, errors.New("refusing an unrelated or modified service configuration")
+	}
+	view := ServiceView{SchemaVersion: 1, Name: name, Installed: true, Readiness: "unavailable",
+		Executable: filepath.Join(paths.InstallDir, "adbind.exe"), Account: sc.ServiceStartName,
+		ServiceSID: sid, Generation: manifest.Generation, Paths: &paths, DelayedStart: sc.DelayedAutoStart}
+	view.ACLs = append(view.ACLs, ACLCheck{Path: filepath.Join(paths.DataDir, "installation.json"),
+		Policy: "immutable-service-read", Verified: true})
+	switch sc.StartType {
+	case mgr.StartAutomatic:
+		view.Startup = "automatic"
+	case mgr.StartManual:
+		view.Startup = "manual"
+	case mgr.StartDisabled:
+		view.Startup = "disabled"
+	default:
+		return nil, errors.New("owned service has an unexpected startup policy")
+	}
+	var configBody, keytabBody []byte
+	defer func() { clear(configBody); clear(keytabBody) }()
+	for path, expected := range manifest.Files {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !reader.allowedFile(path) || len(expected) != 64 {
+			return nil, errors.New("ownership manifest contains an unmanaged input")
+		}
+		data, err := reader.readManaged(path, path == view.Executable)
+		if err != nil {
+			return nil, fmt.Errorf("inspect managed input %s: %w", path, err)
+		}
+		actual := digest(data)
+		switch path {
+		case paths.Config:
+			configBody = bytes.Clone(data)
+		case paths.Keytab:
+			keytabBody = bytes.Clone(data)
+		}
+		clear(data)
+		if actual != expected {
+			return nil, errors.New("managed input changed outside enable: " + path)
+		}
+		view.ACLs = append(view.ACLs, ACLCheck{Path: path, Policy: "immutable-service-read", Verified: true})
+	}
+	if len(configBody) == 0 || len(keytabBody) == 0 || manifest.Files[view.Executable] == "" {
+		return nil, errors.New("managed manifest omits required configuration, executable or keytab")
+	}
+	cfg, err := config.ParseConfigPlan(configBody)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Kerberos == nil || cfg.Kerberos.Keytab != paths.Keytab || cfg.Kerberos.Principal == "" {
+		return nil, errors.New("managed configuration does not identify the owned keytab and principal")
+	}
+	kt := keytab.New()
+	defer func() {
+		for i := range kt.Entries {
+			clear(kt.Entries[i].Key.KeyValue)
+		}
+	}()
+	if err := kt.Unmarshal(keytabBody); err != nil {
+		return nil, errors.New("managed keytab is corrupt or unsupported")
+	}
+	shortName, err := os.Hostname()
+	if err != nil {
+		return nil, err
+	}
+	cfg, selection, err := cfg.ResolveWindowsPrincipal(shortName, keytabutil.Metadata(kt))
+	if err != nil {
+		return nil, err
+	}
+	settings, err := cfg.EffectiveWindowsSettings()
+	if err != nil {
+		return nil, err
+	}
+	if settings.Logging.FilePath != paths.LogFile {
+		return nil, errors.New("managed log family differs from the owned log path")
+	}
+	view.Settings, view.Keytab = &settings, &KeytabSummary{State: "valid-aes", Identity: selection}
+	view.Configuration = nonSecretConfig(cfg)
+	if settings.Logging.EventLogEnabled {
+		info, err := logging.InspectEventLogSource(name)
+		if err != nil {
+			return nil, fmt.Errorf("inspect configured Event Log source: %w", err)
+		}
+		if !strings.EqualFold(info.MessageFile, view.Executable) {
+			return nil, errors.New("Event Log provider points outside the owned executable")
+		}
+		view.EventLog = &info
+	}
+	for _, item := range []struct {
+		path     string
+		writable bool
+	}{{paths.InstallDir, false}, {paths.DataDir, false}, {filepath.Dir(paths.Keytab), false},
+		{paths.StateDir, true}, {filepath.Dir(paths.LogFile), true}} {
+		dir, _, err := windowsplatform.OpenManagedDirectory(item.path, sid, item.writable, false)
+		if err != nil {
+			return nil, fmt.Errorf("inspect managed directory %s: %w", item.path, err)
+		}
+		if err := dir.Close(); err != nil {
+			return nil, err
+		}
+		policy := "immutable-service-read"
+		if item.writable {
+			policy = "service-writable"
+		}
+		view.ACLs = append(view.ACLs, ACLCheck{Path: item.path, Policy: policy, Verified: true})
+	}
+	recovery := &RecoveryPolicy{}
+	actions, err := service.RecoveryActions()
+	if err != nil {
+		return nil, err
+	}
+	for _, action := range actions {
+		kind := "none"
+		if action.Type == mgr.ServiceRestart {
+			kind = "restart"
+		} else if action.Type != mgr.NoAction {
+			return nil, errors.New("owned service has an unexpected reboot or command recovery action")
+		}
+		recovery.Steps = append(recovery.Steps, RecoveryStep{Action: kind, Delay: action.Delay})
+	}
+	recovery.ResetSeconds, err = service.ResetPeriod()
+	if err != nil {
+		return nil, err
+	}
+	recovery.OnNonCrashFailures, err = service.RecoveryActionsOnNonCrashFailures()
+	if err != nil {
+		return nil, err
+	}
+	recovery.Command, err = service.RecoveryCommand()
+	if err != nil || recovery.Command != "" {
+		return nil, errors.Join(errors.New("owned service has an unexpected recovery command"), err)
+	}
+	recovery.RebootMessage, err = service.RebootMessage()
+	if err != nil {
+		return nil, err
+	}
+	view.Recovery = recovery
+	sort.Slice(view.ACLs, func(i, j int) bool { return view.ACLs[i].Path < view.ACLs[j].Path })
+	return &ownedService{service: service, base: view}, nil
+}
+
+func openServiceAccess(name string, access uint32) (*mgr.Service, error) {
+	text, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	scm, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return nil, err
+	}
+	handle, openErr := windows.OpenService(scm, text, access)
+	err = errors.Join(openErr, windows.CloseServiceHandle(scm))
+	if err != nil {
+		if handle != 0 {
+			err = errors.Join(err, windows.CloseServiceHandle(handle))
+		}
+		return nil, err
+	}
+	return &mgr.Service{Name: name, Handle: handle}, nil
+}
+
+func (s *ownedService) snapshot(ctx context.Context) (ServiceView, error) {
+	if err := ctx.Err(); err != nil {
+		return ServiceView{}, err
+	}
+	view := s.base
+	native, err := nativeStatus(s.service)
+	if err != nil {
+		return ServiceView{}, err
+	}
+	view.ProcessID, view.Win32ExitCode, view.ServiceExitCode = native.ProcessId, native.Win32ExitCode, native.ServiceSpecificExitCode
+	switch svc.State(native.CurrentState) {
+	case svc.Stopped:
+		view.SCMState = "stopped"
+	case svc.StartPending:
+		view.SCMState = "starting"
+	case svc.StopPending:
+		view.SCMState = "stopping"
+	case svc.Running:
+		view.SCMState = "running"
+		response, err := windowsservice.Call(ctx, view.Name, native.ProcessId, windowsservice.Request{SchemaVersion: 1, Operation: "status"})
+		if err != nil {
+			return ServiceView{}, fmt.Errorf("owned service control channel: %w", err)
+		}
+		if !response.OK || response.Status == nil {
+			return ServiceView{}, errors.New("owned service control status rejected: " + response.ErrorCode)
+		}
+		status := response.Status
+		if status.Generation != view.Generation || status.ServiceSID != view.ServiceSID || status.ProcessState != "running" {
+			return ServiceView{}, errors.New("control status does not attest the installed identity and running generation")
+		}
+		if status.Readiness != "ready" && status.Readiness != "degraded" && status.Readiness != "unavailable" {
+			return ServiceView{}, errors.New("control status returned an invalid readiness state")
+		}
+		view.Daemon, view.Readiness = status, status.Readiness
+	default:
+		return ServiceView{}, fmt.Errorf("unexpected owned SCM state %d", native.CurrentState)
+	}
+	return view, nil
+}
+
+func (s *ownedService) stop(ctx context.Context) error { return stopService(ctx, s.service) }
+func (s *ownedService) start(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return s.service.Start()
+}
+func (s *ownedService) disable(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := windows.ChangeServiceConfig(s.service.Handle, windows.SERVICE_NO_CHANGE, mgr.StartDisabled,
+		windows.SERVICE_NO_CHANGE, nil, nil, nil, nil, nil, nil, nil); err != nil {
+		return err
+	}
+	s.base.Startup = "disabled"
+	return nil
+}

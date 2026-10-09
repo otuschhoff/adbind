@@ -4,7 +4,7 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W14 are complete at their documented phase gates: configuration planning, principal selection, platform separation, native foreground platform qualification, opt-in independent DNS/Kerberos/LDAP listener supervision, protected upstream LDAP with host/enterprise trust, actual GSSAPI sign-and-seal, the inbound LDAP protocol/local-policy boundary, bounded LDAP search forwarding/read racing, authorization-scoped query caching, live password Bind with explicit race decisions, and optional bounded credential caching are implemented. W11 adds shared structured events and bounded asynchronous JSON-lines files; see [logging](LOGGING.md#bounded-structured-logging-w11) for limits, migration, health, and shutdown. W12 adds [registered Windows Event Log and RFC 5424/6587 TCP/TLS syslog library sinks](LOGGING.md#windows-event-log-and-tcptls-syslog-w12), verified host CA/mTLS support, local failure diagnostics, and bounded reconnect/loss reporting. Native temporary-source tests qualify Event Log resources, IDs and severity without changing shared retention. Both commands cross-build for Windows amd64, arm64 and 386 with embedded provider resources. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` still exercises private state, instance locking, and Ctrl+C only; it reports unavailable readiness and activates no proxy endpoints, AD operations, or configured log sinks. W14 enables the transactionally installed SCM proxy described below; general foreground bootstrap, the remaining service/log commands and release certification remain gated. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; Linux startup is unchanged.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W14 provide configuration planning, principal selection, platform separation, opt-in independently supervised DNS/Kerberos/LDAP listeners, protected upstream LDAP with host/enterprise trust and actual GSSAPI sign-and-seal, bounded read/authentication racing, authorization-scoped query caching, opt-in credential caching, structured bounded logging, Event Log/TCP/TLS syslog, shared lifecycle/control, and transactional virtual-account SCM provisioning. W15 adds the service-management and local-history commands below; native command and log fixtures pass. See [logging](LOGGING.md) for queue, storage, reader and shutdown limits. Both commands cross-build for Windows amd64, arm64 and 386 with embedded provider resources; this is not target-OS release certification. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` remains a platform-only qualifier with unavailable readiness and no proxy/AD/log sinks. General foreground/reload/packaging integration and W17 release qualification remain gated. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; Linux startup is unchanged.
 
 ### Shared Windows lifecycle and local control (W13)
 
@@ -21,9 +21,9 @@ Explicit `--service --platform-check` now supports lifecycle qualification under
 an already installed SCM instance; outside SCM it errors. `--name adbind-test`
 selects a separate qualification/control instance (also use a separate
 `--state-dir`). This never installs a service or activates AD/proxy/log sinks.
-W14 now wires managed `--service --config PATH` proxy bootstrap and virtual-account
-provisioning; general foreground bootstrap and the remaining service CLI are
-later-phase gates. Consenting
+W14 wires managed `--service --config PATH` proxy bootstrap and virtual-account
+provisioning; W15 adds the owned service and local-history commands below.
+General foreground bootstrap and packaging remain later-phase gates. Consenting
 native tests verified isolated SCM crash recovery, clean stop without restart,
 duplicate refusal and bounded drain failures; LocalSystem was only a synthetic
 test identity, not the intended production account.
@@ -88,8 +88,68 @@ mutation/rollback still needs an authorized release qualification environment.
 The isolated native installer suite verifies live TGT/GSS sealing, service/ordinary
 ACL access, repeated enable, unsafe inputs and every recorded new/update rollback
 stage. This is portability qualification on Windows 10 build 17763, not certification
-of the W17 target OS matrix. `disable/show/restart/status/log` remain explicit W15
-unsupported commands; general foreground/reload/package integration remains W16.
+of the W17 target OS matrix. General foreground/reload/package integration remains W16.
+
+### Owned Windows service commands and local history (W15)
+
+```powershell
+.\adctl.exe service show --json
+.\adctl.exe service status --require-ready --timeout 10s --json
+.\adctl.exe service restart --require-ready --timeout 30s --json
+.\adctl.exe service disable --json
+.\adctl.exe service log -n 100 --since "10m ago" -p warning --output json
+.\adctl.exe service log -f --source file --component listener.ldap --no-pager
+```
+
+Each command accepts `--name adbind-test` for an isolated managed instance.
+Enable continues to emit schema-versioned JSON by default (`--json` is accepted);
+show/status/restart/disable use a readable summary unless `--json` is supplied.
+`show` includes non-secret effective settings/resource limits/upstream policy,
+executable/account/paths, offline usable-AES keytab validation, exact ACL checks,
+startup/recovery policy, and configured Event Log capacity/retention. It never
+prints bind credentials or key material. `status` adds the authenticated live
+generation, listener retries, DC roles, aggregate LDAP read/cache/authentication/
+credential-cache counters and logging queue/loss health. Backend counter members
+retain their existing Go names beneath the stable lower-case category names.
+
+Disable stops the process and sets only disabled startup: installed configuration,
+keytab, certificates, logs, provider registration, and the AD account are retained.
+Repeated disable is safe. Restart does not implicitly enable a disabled service;
+use explicit enable with the approved executable and configuration. Mutations
+require elevation and serialize with enable's protected installation lock.
+Read-only inspection requests only SCM query rights, but managed input ACLs still
+require an authorized principal (normally an elevated administrator); access
+denial is an error, not an empty result. Unowned or altered installations are
+refused, never repaired by these commands.
+
+Command deadlines default to 30 seconds, accept 1ms through 30s (zero selects the
+default), and cover stop/start/inspection. Mutation exit 0 means completion and,
+when started, authenticated control responsiveness. Default restart can succeed
+**degraded**; `--require-ready` also waits for all listeners, DC roles and sinks.
+A failed readiness deadline leaves the restarted service running if it can run;
+restart is not an installation rollback. Stop/start/control failures exit 1.
+Status exits 0 only for ready, 2 for an inspected degraded/unavailable/stopped/
+not-installed result (including a readiness wait deadline), and 1 for inspection
+errors. Show of an absent installation succeeds with explicit `not-installed`.
+
+Log queries support RFC3339 and positive duration-relative times (`"10m ago"`),
+inclusive `--since`/`--until`, severity names/numbers and inclusive ranges such as
+`err..debug`, exact `--component`/`--event-id`, and a validated message `--grep`.
+Filters apply before `--lines` (default 100); the selected tail is oldest source
+record first (archive/offset or Event Log record ID), not reordered by clock jumps.
+`--lines 0 -f` skips history and follows only new records. JSON is one structured
+event per line with UTC times; short output quotes message controls/newlines.
+Output is never paged; `--no-pager` is an explicit accepted no-op. Ctrl+C cancels
+follow cleanly. Gzip history, active-file rotation and process-restart follow are
+supported, and Event Log follow uses bookmarks with explicit gap errors.
+
+`--source auto` selects configured Event Log, otherwise configured files; it never
+merges duplicate copies across sinks. `--json` aliases `--output json` for log.
+Missing/denied sources, corrupt archives, invalid filters, retention gaps and
+disconnected control channels fail explicitly; no matching events is successful
+empty output. TCP syslog is output-only: the command cannot query remote collector
+history, and reports the configured collector when no local history is available.
+See [logging](LOGGING.md) for reader bounds and rotation/follow behavior.
 
 ### Inbound LDAP boundary (W06 library API)
 

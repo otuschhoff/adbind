@@ -43,7 +43,8 @@ func NewProxyEngine(service *proxylisteners.Service, logger *logging.Logger, gen
 }
 
 func (e *ProxyEngine) Snapshot() Report {
-	report := Report{Generation: e.generation(), Listeners: e.service.Snapshot(), Logging: e.logger.Health()}
+	report := Report{Generation: e.generation(), Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
+		LDAPMetrics: e.service.LDAPMetrics()}
 	for _, item := range e.domains {
 		for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
 			report.DCs = append(report.DCs, item.RuntimeHealth(role))
