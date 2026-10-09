@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/servicelog"
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
 
 	"github.com/spf13/cobra"
@@ -35,9 +36,9 @@ func newSPNCmd() *cobra.Command {
 func newServiceCmd() *cobra.Command {
 	cmd := &cobra.Command{Use: "service", Short: "Manage the Windows proxy service"}
 	cmd.AddCommand(newEnableCmd())
-	for _, name := range []string{"disable", "show", "restart", "status", "log"} {
-		cmd.AddCommand(unsupportedCommand(name, "Windows service management/log inspection awaits W15"))
-	}
+	cmd.AddCommand(newManageCommand("disable", windowsinstall.Disable), newManageCommand("show", windowsinstall.Inspect),
+		newManageCommand("restart", windowsinstall.Restart), newManageCommand("status", windowsinstall.Inspect),
+		newLogCommand(windowsinstall.Inspect, servicelog.Query))
 	return cmd
 }
 
@@ -56,6 +57,7 @@ func newEnableCommand(enable func(context.Context, windowsinstall.Options) (wind
 			return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
 		}}
 	flags := cmd.Flags()
+	flags.Bool("json", false, "Output schema-versioned JSON (enable always emits JSON)")
 	flags.StringVar(&opts.Name, "name", "adbind", "Owned service instance name (distinct names use isolated known-folder roots)")
 	flags.StringVar(&opts.Config, "config", "", "Absolute source Windows proxy configuration")
 	flags.StringVar(&opts.Binary, "binary", "", "Absolute source adbind Windows executable")

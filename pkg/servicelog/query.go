@@ -1,0 +1,269 @@
+// Package servicelog provides read-only, bounded local structured-log queries.
+package servicelog
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+const (
+	DefaultLines = 100
+	MaxTailBytes = 8 << 20
+	MaxFiles     = 1002
+	MaxFileBytes = 1 << 30
+	pollInterval = 250 * time.Millisecond
+)
+
+var (
+	ErrCorrupt     = errors.New("corrupt structured log")
+	ErrLimit       = errors.New("log query resource limit exceeded")
+	ErrGap         = errors.New("log retention or continuity gap")
+	ErrUnsafe      = errors.New("unsafe log path")
+	ErrUnsupported = errors.New("log source unsupported on this platform")
+)
+
+type Source struct {
+	Kind        string
+	Path        string
+	EventSource string
+}
+
+// Options uses Lines=0 for no history (including when Follow is true).
+// Callers wanting the CLI default must set Lines to DefaultLines.
+// Priority is an inclusive syslog threshold (0..priority) or range (a..b).
+// Since/Until accept RFC3339Nano or a positive Go duration followed by " ago".
+type Options struct {
+	Lines     int
+	Follow    bool
+	Since     string
+	Until     string
+	Priority  string
+	Component string
+	EventID   uint32
+	Grep      string
+}
+
+type filter struct {
+	opts         Options
+	since, until time.Time
+	low, high    int
+	re           *regexp.Regexp
+}
+
+func ValidateOptions(opts Options, now time.Time) error {
+	_, err := compile(opts, now)
+	return err
+}
+
+func compile(opts Options, now time.Time) (filter, error) {
+	f := filter{opts: opts, high: 7}
+	if opts.Lines < 0 || opts.Lines > MaxTailBytes {
+		return f, fmt.Errorf("%w: invalid line count", ErrLimit)
+	}
+	var err error
+	if f.since, err = parseTime(opts.Since, now); err != nil {
+		return f, fmt.Errorf("since: %w", err)
+	}
+	if f.until, err = parseTime(opts.Until, now); err != nil {
+		return f, fmt.Errorf("until: %w", err)
+	}
+	if !f.since.IsZero() && !f.until.IsZero() && f.until.Before(f.since) {
+		return f, errors.New("until precedes since")
+	}
+	if len(opts.Component) > 128 || !utf8.ValidString(opts.Component) {
+		return f, errors.New("invalid component filter")
+	}
+	if opts.Priority != "" {
+		parts := strings.Split(opts.Priority, "..")
+		if len(parts) > 2 {
+			return f, errors.New("invalid priority range")
+		}
+		f.high, err = priority(parts[len(parts)-1])
+		if err != nil {
+			return f, err
+		}
+		if len(parts) == 2 {
+			f.low, err = priority(parts[0])
+			if err != nil {
+				return f, err
+			}
+			if f.low > f.high {
+				return f, errors.New("reversed priority range")
+			}
+		}
+	}
+	if len(opts.Grep) > 4096 {
+		return f, errors.New("regular expression exceeds 4096 bytes")
+	}
+	if opts.Grep != "" {
+		f.re, err = regexp.Compile(opts.Grep)
+		if err != nil {
+			return f, fmt.Errorf("grep: %w", err)
+		}
+	}
+	return f, nil
+}
+
+func parseTime(value string, now time.Time) (time.Time, error) {
+	if value == "" {
+		return time.Time{}, nil
+	}
+	if strings.HasSuffix(value, " ago") {
+		d, err := time.ParseDuration(strings.TrimSuffix(value, " ago"))
+		if err != nil || d <= 0 {
+			return time.Time{}, errors.New("relative time requires a positive duration, for example 10m ago")
+		}
+		return now.Add(-d).UTC(), nil
+	}
+	t, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}, errors.New("time requires RFC3339 or a positive duration followed by ' ago'")
+	}
+	return t.UTC(), nil
+}
+
+func priority(value string) (int, error) {
+	names := map[string]int{"emerg": 0, "panic": 0, "alert": 1, "crit": 2, "critical": 2,
+		"err": 3, "error": 3, "warning": 4, "warn": 4, "notice": 5, "info": 6, "informational": 6, "debug": 7}
+	if p, ok := names[strings.ToLower(value)]; ok {
+		return p, nil
+	}
+	if len(value) == 1 {
+		if p, err := strconv.Atoi(value); err == nil && p >= 0 && p <= 7 {
+			return p, nil
+		}
+	}
+	return 0, fmt.Errorf("invalid syslog priority %q", value)
+}
+
+func (f filter) match(e logging.Event) bool {
+	return (f.since.IsZero() || !e.Timestamp.Before(f.since)) &&
+		(f.until.IsZero() || !e.Timestamp.After(f.until)) &&
+		int(e.Severity) >= f.low && int(e.Severity) <= f.high &&
+		(f.opts.Component == "" || e.Component == f.opts.Component) &&
+		(f.opts.EventID == 0 || e.ID == f.opts.EventID) &&
+		(f.re == nil || f.re.MatchString(e.Message))
+}
+
+func decode(data []byte) (logging.Event, error) {
+	var e logging.Event
+	if len(data) > logging.MaxEventBytes || !utf8.Valid(data) {
+		return e, fmt.Errorf("%w: oversized or non-UTF8 event", ErrCorrupt)
+	}
+	if err := json.Unmarshal(data, &e); err != nil {
+		return e, fmt.Errorf("%w: invalid JSON: %w", ErrCorrupt, err)
+	}
+	if e.SchemaVersion != 1 || e.Timestamp.IsZero() || e.ID == 0 ||
+		e.Severity < 0 || e.Severity > 7 || e.Duration < 0 || e.OriginalBytes < 0 {
+		return e, fmt.Errorf("%w: invalid event schema", ErrCorrupt)
+	}
+	// The writer's shared encoder is also the redaction boundary. It leaves
+	// valid writer-produced fields intact, including truncation/loss metadata.
+	record, err := logging.EncodeEvent(e)
+	if err != nil {
+		return e, fmt.Errorf("%w: %w", ErrCorrupt, err)
+	}
+	return record.Event, nil
+}
+
+func eventBytes(e logging.Event) int {
+	// Count the complete redacted output schema, including JSON escaping,
+	// rather than trusting a potentially sparse input JSON representation.
+	r, err := logging.EncodeEvent(e)
+	if err != nil {
+		// All callers have already passed decode's shared encoder validation.
+		return logging.MaxEventBytes
+	}
+	return len(r.Line)
+}
+
+func Query(ctx context.Context, source Source, opts Options, emit func(logging.Event) error) error {
+	if ctx == nil || emit == nil {
+		return errors.New("log query requires a context and callback")
+	}
+	f, err := compile(opts, time.Now())
+	if err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	switch source.Kind {
+	case "file":
+		return queryFiles(ctx, source.Path, f, emit)
+	case "eventlog":
+		return queryEventLog(ctx, source.EventSource, f, emit)
+	default:
+		return errors.New("log source must be explicitly file or eventlog")
+	}
+}
+
+type selected struct {
+	event logging.Event
+	bytes int
+}
+
+type tail struct {
+	items  []selected
+	head   int
+	bytes  int
+	lines  int
+	total  int64
+	strict bool
+}
+
+func (t *tail) add(e logging.Event, size int) error {
+	if t.lines == 0 {
+		return nil
+	}
+	t.total++
+	if len(t.items)-t.head == t.lines {
+		t.bytes -= t.items[t.head].bytes
+		t.items[t.head] = selected{}
+		t.head++
+	}
+	if size > MaxTailBytes-t.bytes {
+		if t.strict || size > MaxTailBytes {
+			return fmt.Errorf("%w: selected tail exceeds %d bytes; request fewer lines", ErrLimit, MaxTailBytes)
+		}
+		// Intermediate tails may be too large even though the final tail fits.
+		// Keep only a bounded suffix, and refuse output if any byte-evicted
+		// record still belongs to the final requested line window.
+		for size > MaxTailBytes-t.bytes {
+			t.bytes -= t.items[t.head].bytes
+			t.items[t.head] = selected{}
+			t.head++
+		}
+	}
+	t.items = append(t.items, selected{e, size})
+	t.bytes += size
+	if t.head > 1024 && t.head*2 > len(t.items) {
+		t.items = append([]selected(nil), t.items[t.head:]...)
+		t.head = 0
+	}
+	return nil
+}
+
+func (t *tail) emit(ctx context.Context, emit func(logging.Event) error) error {
+	if int64(len(t.items)-t.head) < min(t.total, int64(t.lines)) {
+		return fmt.Errorf("%w: selected tail exceeds %d bytes; request fewer lines", ErrLimit, MaxTailBytes)
+	}
+	for _, item := range t.items[t.head:] {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if err := emit(item.event); err != nil {
+			return err
+		}
+	}
+	return nil
+}

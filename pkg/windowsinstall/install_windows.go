@@ -954,6 +954,9 @@ func stopService(ctx context.Context, service *mgr.Service) (err error) {
 		}
 	}()
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		status, err := nativeStatus(service)
 		if err != nil {
 			return err
