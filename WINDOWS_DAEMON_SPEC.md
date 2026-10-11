@@ -3157,6 +3157,14 @@ budget and still assert exactly one release, no reborrow and no switched DC.
 The exact failing seed passed 100 focused race repetitions. Response delivery
 still does not block on cleanup.
 
+The subsequent documentation-commit run
+[38171373476](https://github.com/otuschhoff/adbind/actions/runs/38171373476)
+exposed the equivalent UDP/TCP ephemeral-port collision in the Kerberos shutdown
+fixture. That fixture now uses the same bounded 32-attempt, logged TCP-listen
+retry as the DNS fixture; other errors fail immediately. Production bind failure
+behavior remains unchanged. The complete Kerberos package passed 50 race
+repetitions with the exact failing seed `1789043125432650147`.
+
 **Verified prerequisite completion:** final source `bc890e9` passed all jobs in
 [38170089872](https://github.com/otuschhoff/adbind/actions/runs/38170089872)
 with Go 1.26.9. Ubuntu's full build/test/vet/two fixed-seed race passes (two
