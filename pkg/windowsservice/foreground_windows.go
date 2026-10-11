@@ -31,6 +31,9 @@ func ForegroundSource(path string, override func(*config.Config)) reconfigure.So
 		if override != nil {
 			override(cfg)
 		}
+		if err := cfg.RequireCredentialBackend(); err != nil {
+			return reconfigure.Snapshot{}, err
+		}
 		settings, err := cfg.EffectiveWindowsSettings()
 		if err != nil {
 			return reconfigure.Snapshot{}, err

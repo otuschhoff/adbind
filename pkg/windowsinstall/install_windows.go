@@ -19,6 +19,7 @@ import (
 	"unsafe"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldapcert"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -30,13 +31,14 @@ import (
 )
 
 type installation struct {
-	Owner      string                  `json:"owner"`
-	Name       string                  `json:"name"`
-	SID        string                  `json:"service_sid"`
-	Generation uint64                  `json:"generation"`
-	Files      map[string]string       `json:"files"`
-	Command    string                  `json:"command"`
-	Firewall   map[string]firewallRule `json:"firewall,omitempty"`
+	Credentials *credentialbackend.Identity `json:"credentials,omitempty"`
+	Owner       string                      `json:"owner"`
+	Name        string                      `json:"name"`
+	SID         string                      `json:"service_sid"`
+	Generation  uint64                      `json:"generation"`
+	Files       map[string]string           `json:"files"`
+	Command     string                      `json:"command"`
+	Firewall    map[string]firewallRule     `json:"firewall,omitempty"`
 }
 
 type nativeInstall struct {
@@ -155,7 +157,8 @@ func enableNative(ctx context.Context, opts Options, paths windowsplatform.Paths
 	defer func() { err = errors.Join(err, manager.Disconnect()) }()
 	n := &nativeInstall{plan: plan, manager: manager, directories: make(map[string]*windowsplatform.ManagedDirectory),
 		requireReady: opts.RequireReady, afterMutation: after,
-		next: installation{Owner: owner, Name: opts.Name, SID: sid, Generation: 1, Files: make(map[string]string)}}
+		next: installation{Owner: owner, Name: opts.Name, SID: sid, Generation: 1, Files: make(map[string]string),
+			Credentials: &credentialbackend.Identity{Backend: plan.config.CredentialBackend(), Principal: plan.config.Kerberos.Principal}}}
 	defer func() {
 		for _, body := range n.backups {
 			clear(body)
@@ -316,6 +319,14 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 			previous.SID != n.next.SID || previous.Generation == 0 || len(previous.Files) < 3 || len(previous.Files) > 12 {
 			return errors.New("refusing an unrelated or invalid installation manifest")
 		}
+		if err := validateStoredCredentials(previous.Credentials); err != nil {
+			return err
+		}
+		for _, required := range []string{n.plan.Paths.Config, n.plan.Paths.Keytab, filepath.Join(n.plan.Paths.InstallDir, "adbind.exe")} {
+			if previous.Files[required] == "" {
+				return errors.New("installation ownership omits required credential, configuration or executable input")
+			}
+		}
 		n.prior, n.next.Generation = &previous, previous.Generation+1
 		if n.next.Generation == 0 {
 			return errors.New("installation generation exhausted")
@@ -329,6 +340,17 @@ func (n *nativeInstall) inspect(ctx context.Context) error {
 				return err
 			}
 			actual := digest(body)
+			if path == n.plan.Paths.Config {
+				cfg, err := config.ParseConfigPlan(body)
+				if err != nil {
+					clear(body)
+					return err
+				}
+				if err := validateCredentialManifest(previous.Credentials, cfg); err != nil {
+					clear(body)
+					return err
+				}
+			}
 			clear(body)
 			if actual != expected {
 				return errors.New("managed file differs from the owned installation generation")

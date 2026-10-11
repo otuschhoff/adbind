@@ -132,6 +132,9 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 		return nil, errors.New("invalid or unrelated managed installation ownership")
 	}
 	reader.next.Generation = manifest.Generation
+	if err := validateStoredCredentials(manifest.Credentials); err != nil {
+		return nil, err
+	}
 	if manifest.Command != reader.command(false) {
 		return nil, errors.New("managed command does not match the owned paths and generation")
 	}
@@ -190,6 +193,9 @@ func openOwnedService(ctx context.Context, name string, mutating bool) (_ *owned
 	}
 	cfg, err := config.ParseConfigPlan(configBody)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateCredentialManifest(manifest.Credentials, cfg); err != nil {
 		return nil, err
 	}
 	if cfg.Kerberos == nil || cfg.Kerberos.Keytab != paths.Keytab || cfg.Kerberos.Principal == "" {

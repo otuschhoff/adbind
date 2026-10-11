@@ -23,9 +23,12 @@ func dialSealedAD(ctx context.Context, server string, trust *tls.Config, config 
 		return nil, nil, err
 	}
 	authStart := time.Now()
-	service := krb5.NewContextService(ctx, toKrb5Config(config), config.KerberosKDCOverride)
+	service, err := krb5.NewMachineContextService(ctx, config.CredentialBackend, toKrb5Config(config), config.KerberosKDCOverride)
+	if err != nil {
+		return nil, nil, err
+	}
 	defer service.Close()
-	adapter, err := service.GetGSSAPIClient(spn)
+	adapter, err := service.MachineSecurityContext(spn)
 	if err != nil {
 		stats.ObserveDCKRBAS(host, config.KerberosKDCOverride, time.Since(authStart), err)
 		return nil, nil, err

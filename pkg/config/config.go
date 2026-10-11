@@ -73,8 +73,9 @@ type CacheLimitsConfig struct {
 // KerberosConfig holds Kerberos/GSSAPI authentication settings.
 // When configured, GSSAPI is used instead of simple bind.
 type KerberosConfig struct {
-	Keytab    string `yaml:"keytab"`    // Path to MIT krb5 keytab file
-	Principal string `yaml:"principal"` // Client principal name
+	CredentialBackend string `yaml:"credential_backend,omitempty"`
+	Keytab            string `yaml:"keytab"`    // Path to MIT krb5 keytab file
+	Principal         string `yaml:"principal"` // Client principal name
 	// ServiceSPN overrides the default LDAP service principal name.
 	// Example: ldap/host.example.com@EXAMPLE.COM
 	ServiceSPN string `yaml:"service_spn,omitempty"`
@@ -229,6 +230,9 @@ func ParseConfigPlan(data []byte) (*Config, error) {
 		if config.Kerberos == nil {
 			config.Kerberos = &KerberosConfig{}
 		}
+		if config.Profile() == WindowsProxyProfile && config.Kerberos.CredentialBackend == "" {
+			config.Kerberos.CredentialBackend = "keytab"
+		}
 		if strings.TrimSpace(config.Kerberos.Keytab) == "" && config.Profile() != WindowsProxyProfile {
 			config.Kerberos.Keytab = defaultKerberosKeytabPath
 		}
@@ -278,6 +282,11 @@ func (c *Config) validate(checkFiles bool) error {
 	}
 	if err := c.validateProfile(); err != nil {
 		return err
+	}
+	if checkFiles {
+		if err := c.RequireCredentialBackend(); err != nil {
+			return err
+		}
 	}
 	if err := c.validateTLSRevocation(); err != nil {
 		return err
@@ -394,6 +403,12 @@ func (c *Config) Snapshot() *Config {
 func (c *Config) ValidateReload(next *Config) error {
 	if c == nil || next == nil {
 		return fmt.Errorf("reload requires two configuration snapshots")
+	}
+	if c.CredentialBackend() != next.CredentialBackend() {
+		return fmt.Errorf("restart required for machine credential backend changes")
+	}
+	if c.Profile() == WindowsProxyProfile && c.MachineIdentity() != next.MachineIdentity() {
+		return fmt.Errorf("restart required for machine credential identity changes")
 	}
 	previousStatic, nextStatic := *c.Snapshot(), *next.Snapshot()
 	previousStatic.Kerberos, nextStatic.Kerberos = nil, nil

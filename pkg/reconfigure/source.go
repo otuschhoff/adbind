@@ -27,6 +27,9 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 		if override != nil {
 			override(cfg)
 		}
+		if err := cfg.RequireCredentialBackend(); err != nil {
+			return Snapshot{}, err
+		}
 		hash := sha256.New()
 		restartHash := sha256.New()
 		restartInputs := make(map[string]bool)

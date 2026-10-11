@@ -107,6 +107,18 @@ func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing
 	if err := client.UnauthenticatedBind(""); err != nil {
 		t.Fatal(err)
 	}
+	for _, backend := range []string{"sspi", "unknown"} {
+		replacement := cfg.Snapshot()
+		replacement.Kerberos.CredentialBackend = backend
+		replacement.Kerberos.Keytab, replacement.Kerberos.Principal = "", ""
+		current = Snapshot{Config: replacement, Fingerprint: [32]byte{9}}
+		if err := manager.Reload(t.Context(), source, false); err == nil || prepared.Load() != 1 || closed.Load() != 0 {
+			t.Fatal("failed backend replacement retired active credentials", err)
+		}
+		if err := client.UnauthenticatedBind(""); err != nil {
+			t.Fatal("failed backend replacement invalidated active LDAP session", err)
+		}
+	}
 	invalid := cfg.Snapshot()
 	port := 1390
 	invalid.Listeners = &config.ListenersConfig{LDAP: &config.ListenerConfig{Port: &port}}

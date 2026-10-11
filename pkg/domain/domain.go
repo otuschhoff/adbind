@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
@@ -25,9 +26,10 @@ import (
 )
 
 type Config struct {
-	ServiceLimits   netutil.Limits
-	DNSDomain       string
-	HomeDirBasePath string
+	CredentialBackend credentialbackend.Kind
+	ServiceLimits     netutil.Limits
+	DNSDomain         string
+	HomeDirBasePath   string
 
 	KerberosKeytab            string
 	KerberosPrincipal         string
@@ -178,6 +180,14 @@ type ldapQueryResult[T any] struct {
 }
 
 func New(cfg Config) (*Domain, error) {
+	backend, err := credentialbackend.Parse(string(cfg.CredentialBackend))
+	if err != nil {
+		return nil, err
+	}
+	if err := credentialbackend.RequireAvailable(backend); err != nil {
+		return nil, err
+	}
+	cfg.CredentialBackend = backend
 	dnsDomain := normalizeDomain(cfg.DNSDomain)
 	if dnsDomain == "" {
 		return nil, fmt.Errorf("domain dns name is required")
@@ -239,6 +249,9 @@ func (d *Domain) queryContext() context.Context {
 func (d *Domain) Router() *dcrouter.Router { return d.router }
 
 func (d *Domain) Start(ctx context.Context, cfg Config) error {
+	if err := credentialbackend.RequireAvailable(cfg.CredentialBackend); err != nil {
+		return err
+	}
 	select {
 	case <-d.stopCh:
 		return ErrStopped
@@ -659,6 +672,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		DNSDomain:                 d.dnsDomain,
 		PageSize:                  cfg.LDAPPageSize,
 		KerberosKeytab:            cfg.KerberosKeytab,
+		CredentialBackend:         cfg.CredentialBackend,
 		KerberosPrincipal:         cfg.KerberosPrincipal,
 		KerberosServiceSPN:        cfg.KerberosServiceSPN,
 		KerberosKDCOverride:       cfg.KerberosKDCOverride,

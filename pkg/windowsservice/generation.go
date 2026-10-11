@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
@@ -15,14 +16,15 @@ import (
 // PolicyStatus is bounded, non-secret runtime metadata. Full paths and query
 // projections belong to the owned service show command, not the control frame.
 type PolicyStatus struct {
-	Domain      string               `json:"domain"`
-	Principal   string               `json:"principal"`
-	Protection  string               `json:"ldap_protection"`
-	QueryCache  bool                 `json:"query_cache_enabled"`
-	QueryTTL    time.Duration        `json:"query_cache_ttl"`
-	SearchBases int                  `json:"search_base_count"`
-	Attributes  int                  `json:"allowed_attribute_count"`
-	Auth        config.EffectiveAuth `json:"authentication"`
+	CredentialBackend credentialbackend.Kind `json:"credential_backend"`
+	Domain            string                 `json:"domain"`
+	Principal         string                 `json:"principal"`
+	Protection        string                 `json:"ldap_protection"`
+	QueryCache        bool                   `json:"query_cache_enabled"`
+	QueryTTL          time.Duration          `json:"query_cache_ttl"`
+	SearchBases       int                    `json:"search_base_count"`
+	Attributes        int                    `json:"allowed_attribute_count"`
+	Auth              config.EffectiveAuth   `json:"authentication"`
 }
 
 type generationEngine struct {
@@ -90,7 +92,8 @@ func (e *generationEngine) Snapshot() Report {
 			return
 		}
 		report.Policy = &PolicyStatus{Domain: settings.Domain, Principal: cfg.Kerberos.Principal,
-			Protection: settings.LDAPProxy.Protection, QueryCache: settings.LDAPProxy.CacheEnabled,
+			CredentialBackend: settings.CredentialBackend,
+			Protection:        settings.LDAPProxy.Protection, QueryCache: settings.LDAPProxy.CacheEnabled,
 			QueryTTL:    time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
 			SearchBases: len(settings.LDAPProxy.SearchBases), Attributes: len(settings.LDAPProxy.AllowedAttributes),
 			Auth: settings.LDAPProxy.Auth}

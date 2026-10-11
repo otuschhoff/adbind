@@ -87,7 +87,8 @@ func TestPlanIsImmutableBoundedAndSecretFree(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := config.LoadConfigPlan(path)
-	if err != nil || cfg.Kerberos.Keytab != paths.Keytab || cfg.Kerberos.Principal != "HOST$@EXAMPLE.TEST" {
+	if err != nil || cfg.Kerberos.Keytab != paths.Keytab || cfg.Kerberos.Principal != "HOST$@EXAMPLE.TEST" ||
+		cfg.Kerberos.CredentialBackend != "keytab" {
 		t.Fatalf("managed config does not round-trip: %v", err)
 	}
 	input := p.files[0].body

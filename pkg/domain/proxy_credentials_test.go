@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
@@ -16,6 +17,13 @@ func TestProxyCredentialGenerationSurvivesPoolChurnNotSecurityChanges(t *testing
 		t.Fatal(err)
 	}
 	generation := d.ProxyCredentialGeneration()
+	readGeneration := d.ProxyReadCacheGeneration()
+	d.cfg.CredentialBackend = credentialbackend.SSPI
+	if d.ProxyCredentialGeneration() == generation || d.ProxyReadCacheGeneration() == readGeneration {
+		t.Fatal("backend switch retained credential or query cache authority")
+	}
+	d.cfg.CredentialBackend = credentialbackend.Keytab
+	generation = d.ProxyCredentialGeneration()
 	d.ldapTopologyGeneration++
 	d.ldapGeneration = map[string]uint64{"dc.test": 1}
 	if d.ProxyCredentialGeneration() != generation {

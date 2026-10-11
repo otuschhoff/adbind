@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -159,15 +160,16 @@ type EffectiveLogging struct {
 
 // WindowsSettings contains configuration metadata only, never credential bytes.
 type WindowsSettings struct {
-	Profile    string               `json:"profile"`
-	Domain     string               `json:"domain"`
-	DNS        EffectiveListener    `json:"dns"`
-	Kerberos   EffectiveListener    `json:"kerberos"`
-	LDAP       EffectiveListener    `json:"ldap"`
-	LDAPProxy  EffectiveLDAPProxy   `json:"ldap_proxy"`
-	Logging    EffectiveLogging     `json:"logging"`
-	Identity   keytabutil.Selection `json:"identity"`
-	KeytabPath string               `json:"keytab_path"`
+	CredentialBackend credentialbackend.Kind `json:"credential_backend"`
+	Profile           string                 `json:"profile"`
+	Domain            string                 `json:"domain"`
+	DNS               EffectiveListener      `json:"dns"`
+	Kerberos          EffectiveListener      `json:"kerberos"`
+	LDAP              EffectiveListener      `json:"ldap"`
+	LDAPProxy         EffectiveLDAPProxy     `json:"ldap_proxy"`
+	Logging           EffectiveLogging       `json:"logging"`
+	Identity          keytabutil.Selection   `json:"identity"`
+	KeytabPath        string                 `json:"keytab_path"`
 }
 
 func (c *Config) Profile() string {
@@ -180,6 +182,25 @@ func (c *Config) Profile() string {
 func (c *Config) validateProfile() error {
 	if c == nil {
 		return fmt.Errorf("configuration is required")
+	}
+	raw := ""
+	if c.Kerberos != nil {
+		raw = c.Kerberos.CredentialBackend
+	}
+	backend, err := credentialbackend.Parse(raw)
+	if err != nil {
+		return err
+	}
+	if backend == credentialbackend.SSPI {
+		if c.Profile() != WindowsProxyProfile {
+			return fmt.Errorf("SSPI credentials require runtime.profile: windows_proxy")
+		}
+		if c.Kerberos.Keytab != "" || c.Kerberos.Principal != "" {
+			return fmt.Errorf("SSPI credentials do not accept kerberos.keytab or kerberos.principal")
+		}
+		if c.LDAP.BindDN != "" || c.LDAP.BindPassword != "" {
+			return fmt.Errorf("SSPI credentials cannot fall back to LDAP simple-bind credentials")
+		}
 	}
 	switch c.Profile() {
 	case LinuxWinbindProfile:
@@ -201,6 +222,9 @@ func (c *Config) validateProfile() error {
 
 func (c *Config) RequireSupportedRuntime() error {
 	if err := c.validateProfile(); err != nil {
+		return err
+	}
+	if err := c.RequireCredentialBackend(); err != nil {
 		return err
 	}
 	if err := validateHostProfile(c.Profile()); err != nil {
@@ -251,7 +275,7 @@ func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
 	if c.Listeners != nil {
 		listeners = *c.Listeners
 	}
-	settings := WindowsSettings{Profile: WindowsProxyProfile, Domain: domain}
+	settings := WindowsSettings{Profile: WindowsProxyProfile, Domain: domain, CredentialBackend: c.CredentialBackend()}
 	for _, item := range []struct {
 		name string
 		port int
@@ -560,6 +584,9 @@ func validatePlanYAML(body []byte, c *Config) error {
 	}
 	var visit func(*yaml.Node, string) error
 	visit = func(node *yaml.Node, path string) error {
+		if path == "kerberos.credential_backend" && (node.Kind != yaml.ScalarNode || node.Tag != "!!str" || node.Value == "") {
+			return fmt.Errorf("kerberos.credential_backend must be an explicit string: keytab or sspi")
+		}
 		if node.Tag == "!!null" || node.Kind == yaml.AliasNode {
 			return fmt.Errorf("%s does not allow null values or aliases", path)
 		}
@@ -589,6 +616,15 @@ func validatePlanYAML(body []byte, c *Config) error {
 	useTLSConfigured := false
 	for index := 0; index < len(doc.Content[0].Content); index += 2 {
 		key, value := doc.Content[0].Content[index], doc.Content[0].Content[index+1]
+		if key.Value == "kerberos" && value.Kind == yaml.MappingNode {
+			for field := 0; field < len(value.Content); field += 2 {
+				if value.Content[field].Value == "credential_backend" {
+					if err := visit(value.Content[field+1], "kerberos.credential_backend"); err != nil {
+						return err
+					}
+				}
+			}
+		}
 		if c.Profile() == WindowsProxyProfile || slices.Contains([]string{"runtime", "listeners", "ldap_proxy", "logging"}, key.Value) {
 			if err := visit(value, key.Value); err != nil {
 				return err
@@ -662,6 +698,9 @@ func (c *Config) cloneWindows() {
 }
 
 func (c *Config) ResolveWindowsPrincipal(shortName string, entries []keytabutil.EntryMetadata) (*Config, keytabutil.Selection, error) {
+	if err := c.RequireCredentialBackend(); err != nil {
+		return nil, keytabutil.Selection{}, err
+	}
 	if _, err := c.EffectiveWindowsSettings(); err != nil {
 		return nil, keytabutil.Selection{}, err
 	}

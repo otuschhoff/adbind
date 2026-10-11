@@ -49,6 +49,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 	}
 
 	return Config{
+		CredentialBackend:         cfg.CredentialBackend(),
 		ServiceLimits:             cfg.ServiceLimits,
 		MaxWatchedDNs:             cfg.CacheLimits.MaxWatchedDNs,
 		DNSDomain:                 cfg.Domain.DNSDomain,

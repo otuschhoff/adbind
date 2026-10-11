@@ -34,7 +34,7 @@ func (d *Domain) ProxyReadCacheGeneration() string {
 	}
 	slices.Sort(hosts)
 	var state strings.Builder
-	fmt.Fprintf(&state, "%s:%s:%d", d.dnsDomain, d.cfg.KerberosPrincipal, d.ldapTopologyGeneration)
+	fmt.Fprintf(&state, "%s:%s:%s:%d", d.dnsDomain, d.cfg.CredentialBackend, d.cfg.KerberosPrincipal, d.ldapTopologyGeneration)
 	for _, host := range hosts {
 		fmt.Fprintf(&state, "\x00%s:%p:%d", host, d.dcClients[host], d.ldapGeneration[host])
 	}

@@ -1,5 +1,14 @@
 # Deployment Guide
 
+Windows credential backends (W18): `kerberos.credential_backend: keytab` is
+optional and preserves the existing default. `sspi` remains planning-only;
+foreground startup, service enable and reload reject it before reading credentials.
+Windows domain membership still does not replace the required approved keytab.
+Backend/account changes require restart or transactional re-enable; same-account
+keytab rotation can still replace a validated generation. New installation
+manifests pin backend/account ownership, and pre-W18 executables reject those
+manifests; use matched daemon/controller versions rather than an in-place downgrade.
+
 ## Windows proxy service and foreground (W16)
 
 Windows supports the DNS/Kerberos/LDAP proxy profile, not winbind sockets or
@@ -97,7 +106,7 @@ bounded source pass. Public host/enterprise trust-store discovery remains
 separate; do not weaken global CA permissions.
 
 Foreground polls configuration/input fingerprints every two seconds. Only
-Kerberos identity/credentials, outgoing LDAP trust/security and LDAP/auth/cache
+same-account keytab credentials, outgoing LDAP trust/security and LDAP/auth/cache
 policies can replace a generation. A replacement must successfully validate TGT
 and protected machine LDAP within the bounded preparation deadline. Missing,
 unsafe, malformed, changing or unverified inputs retain the active generation.
