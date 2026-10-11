@@ -3148,6 +3148,15 @@ further gates:
   reachable vulnerabilities; an uncalled module advisory is not a reachable
   pass failure.
 
+The patched local full Linux gate passed. Hosted run
+[38168893300](https://github.com/otuschhoff/adbind/actions/runs/38168893300)
+exposed a paging fixture that read its release counter immediately after the
+client received the response, before the asynchronous search worker's deferred
+lease cleanup. Paging tests now wait up to the existing one-second cleanup
+budget and still assert exactly one release, no reborrow and no switched DC.
+The exact failing seed passed 100 focused race repetitions. Response delivery
+still does not block on cleanup.
+
 **Scope:** execute all section 9 gates on Windows Server 2022/2025 and Windows 11
 amd64, including SCM reboot behavior, actual AD trust and sign/seal, replication
 lag, dedicated-account lockout tests, offline credentials, and failure soak.

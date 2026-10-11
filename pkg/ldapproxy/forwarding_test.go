@@ -96,6 +96,7 @@ func TestWirePagingPinsDCConnectionQueryAndGeneration(t *testing.T) {
 	}
 	_, err = client.Search(request)
 	assertCode(t, err, 53)
+	waitCache(t, func() bool { return first.releases.Load() != 0 })
 	if sourceCalls.Load() != 1 || first.calls.Load() != 2 || second.calls.Load() != 0 || first.releases.Load() != 1 {
 		t.Fatal("continuation reraced/reborrowed or retained its lease", sourceCalls.Load(), first.calls.Load(), first.releases.Load())
 	}
