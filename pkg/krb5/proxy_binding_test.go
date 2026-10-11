@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	kconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/messages"
@@ -13,10 +14,8 @@ import (
 )
 
 func TestProxyRequiresBothTransports(t *testing.T) {
-	occupied, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	occupied, probe := nettest.ListenPair(t)
+	probe.Close()
 	defer occupied.Close()
 	address := occupied.Addr().String()
 	service, err := startProxyService(address, netutil.Limits{}, nil)

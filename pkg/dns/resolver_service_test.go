@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 
@@ -22,15 +23,7 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 	question := dnsmessage.Question{Name: name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}
 	for _, scenario := range []string{"truncated-udp", "wrong-id", "truncated-tcp"} {
 		t.Run(scenario, func(t *testing.T) {
-			tcp, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
-			udp, err := net.ListenPacket("udp", tcp.Addr().String())
-			if err != nil {
-				tcp.Close()
-				t.Fatal(err)
-			}
+			tcp, udp := nettest.ListenPair(t)
 			var workers sync.WaitGroup
 			t.Cleanup(func() { tcp.Close(); udp.Close(); workers.Wait() })
 			reply := func(request dnsmessage.Message, truncated bool) []byte {

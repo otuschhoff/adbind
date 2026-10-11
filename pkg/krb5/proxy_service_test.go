@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 
 	"github.com/otuschhoff/gokrb5/v8/client"
@@ -239,19 +240,8 @@ func (transport *observedKDCTransport) RoundTrip(request *http.Request) (*http.R
 }
 
 func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	listener, udp := nettest.ListenPair(t)
 	defer listener.Close()
-	udpAddress, err := net.ResolveUDPAddr("udp", listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	udp, err := net.ListenUDP("udp", udpAddress)
-	if err != nil {
-		t.Fatal(err)
-	}
 	defer udp.Close()
 	reply := messages.NewKRBError(types.PrincipalName{NameType: 2, NameString: []string{"krbtgt", "EXAMPLE.COM"}},
 		"EXAMPLE.COM", errorcode.KRB_ERR_RESPONSE_TOO_BIG, "synthetic TCP fallback")
