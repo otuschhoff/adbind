@@ -35,6 +35,7 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 	}
 	var submissions, searches atomic.Int32
 	var replicated atomic.Bool
+	negativeConfirmed := make(chan struct{})
 	var controllers []*ldaptest.Server
 	var candidates []bindCandidate
 	for index, host := range []string{"positive.example.test", "negative.example.test", "faulty.example.test"} {
@@ -50,6 +51,14 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 					return nil
 				}
 				if index == 0 {
+					if !replicated.Load() {
+						select {
+						case <-negativeConfirmed:
+						case <-time.After(time.Second):
+							t.Error("negative DC did not confirm its protected verdict")
+							return nil
+						}
+					}
 					time.Sleep(30 * time.Millisecond)
 					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
 				}
@@ -66,6 +75,9 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 		controllers = append(controllers, controller)
 		candidates = append(candidates, bindCandidate{dc: host, bind: func(ctx context.Context, identity, dn string, password []byte) (readSession, error) {
 			session, err := ldapclient.BindProxyUser(ctx, ldapclient.Config{Server: controller.URL, Trust: controller.Trust, Dialer: controller}, identity, dn, password)
+			if index == 1 && ldap.IsErrorWithCode(err, 49) && !replicated.Load() {
+				close(negativeConfirmed)
+			}
 			if err != nil {
 				return nil, err
 			}

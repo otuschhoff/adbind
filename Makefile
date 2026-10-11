@@ -1,4 +1,4 @@
-GO := env -u GOROOT GOTOOLCHAIN=go1.26.8 go
+GO := env -u GOROOT GOTOOLCHAIN=go1.26.9 go
 PACKAGES := ./pkg/... ./cmd/... ./internal/...
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
