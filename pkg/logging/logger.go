@@ -127,6 +127,7 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 		l.journalEnabled = false
 		l.journalConnected = false
 	}
+	l.useStdout = l.useStdout && !opts.DisableConsole
 
 	var fileOptions *FileOptions
 	if opts.File != nil {
@@ -200,11 +201,15 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 			}
 			specs = append(specs, SinkSpec{Name: "syslog", Sink: sink})
 		}
-		dispatcher, err := NewDispatcher(policy, specs...)
-		if err != nil {
-			return nil, cleanup(err)
+		// Disabling the only default output is a valid silent logger. Explicit
+		// dispatcher policies still require sinks and retain their validation.
+		if len(specs) != 0 || opts.Structured != nil {
+			dispatcher, err := NewDispatcher(policy, specs...)
+			if err != nil {
+				return nil, cleanup(err)
+			}
+			l.dispatcher = dispatcher
 		}
-		l.dispatcher = dispatcher
 	}
 	flags := log.LstdFlags
 	if l.dispatcher != nil {
@@ -389,6 +394,15 @@ func (l *Logger) Health() LoggingHealth {
 		return l.dispatcher.Snapshot()
 	}
 	return LoggingHealth{Sinks: []SinkHealth{{Name: "legacy", Local: l.useJournal, State: "healthy"}}}
+}
+
+// SetGeneration updates structured logging after a successful configuration
+// publication. Legacy loggers have no structured dispatcher metadata to update.
+func (l *Logger) SetGeneration(generation uint64) error {
+	if l.dispatcher == nil {
+		return nil
+	}
+	return l.dispatcher.SetGeneration(generation)
 }
 
 func (l *Logger) Emit(event Event) error {

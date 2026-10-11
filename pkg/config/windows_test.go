@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -59,15 +60,16 @@ func TestWindowsPlanDefaultsAndRuntimeGate(t *testing.T) {
 		logs.MaxQueueEvents != 1024 || logs.MaxQueueBytes != 4<<20 {
 		t.Fatal("wrong logging defaults", logs)
 	}
-	if !errors.Is(cfg.RequireSupportedRuntime(), ErrRuntimeUnsupported) {
-		t.Fatal("unfinished runtime accepted")
+	if err := cfg.RequireSupportedRuntime(); runtime.GOOS == "windows" && err != nil || runtime.GOOS != "windows" && !errors.Is(err, ErrRuntimeUnsupported) {
+		t.Fatal("incorrect native runtime gate", err)
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("runtime:\n  profile: windows_proxy\ndomain:\n  dns_domain: example.test\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if loaded, err := LoadConfig(path); loaded != nil || !errors.Is(err, ErrRuntimeUnsupported) {
-		t.Fatal("production loader activated future runtime", loaded, err)
+	if loaded, err := LoadConfig(path); runtime.GOOS == "windows" && (loaded == nil || err != nil) ||
+		runtime.GOOS != "windows" && (loaded != nil || !errors.Is(err, ErrRuntimeUnsupported)) {
+		t.Fatal("incorrect production loader runtime gate", loaded, err)
 	}
 }
 

@@ -1,4 +1,152 @@
-# Deployment Guide: Systemd Journal Logging
+# Deployment Guide
+
+## Windows proxy service and foreground (W16)
+
+Windows supports the DNS/Kerberos/LDAP proxy profile, not winbind sockets or
+Linux resolver/Kerberos/SSH file ownership. Linux instructions follow below.
+Use the versioned Windows amd64 ZIP and [windows.yaml.example](windows.yaml.example);
+[config.yaml.example](config.yaml.example) remains a Linux example. W17 release
+certification is separate from building/installing an implementation package.
+
+### Clean service installation
+
+1. Verify the downloaded ZIP's published SHA-256 checksum/provenance before
+   extracting to a new directory. Inspect `manifest.json` and `SHA256SUMS`;
+   never combine unknown files from an earlier installation. The two command
+   SBOMs describe the exact linked dependencies. Packages are not implicitly
+   Authenticode-signed.
+2. Run both `.\adbind.exe --version` and `.\adctl.exe --version`; versions must
+   match the package manifest. Provider messages are embedded in each executable,
+   so no workstation DLL/resource files are required.
+3. Copy the public Windows example to a provisioning config and set the actual
+   AD DNS domain. Provision an approved usable AES machine keytab separately.
+   Domain membership does not provide/export one; neither command resets AD
+   credentials or modifies domain policy.
+4. From an **elevated** PowerShell terminal:
+
+```powershell
+.\adctl.exe service enable --config "C:\Provisioning\proxy.yaml" `
+  --binary "$PWD\adbind.exe" --keytab "C:\Provisioning\machine.keytab" `
+  --require-ready
+.\adctl.exe service status --require-ready --json
+.\adctl.exe service show --json
+.\adctl.exe service log --lines 100 --priority warning..debug
+```
+
+Secure provisioning secret inputs for SYSTEM/Administrators and the provisioning
+account only. Enable snapshots bounded inputs and verifies a TGT plus protected
+LDAP under `NT SERVICE\adbind`; it never copies a password from a config.
+The protected installation/state/input ACLs are created transactionally. Do not
+install with `sc.exe create`, copy binaries into owned roots by hand, run as
+LocalSystem, or repair rejected ACLs by opening access to Users/Everyone.
+
+Listeners default independently to loopback DNS 53, Kerberos 88 and LDAP 389.
+Change `listeners.*.port` for conflicts; bind failures are explicit degraded
+status and bounded retry, not process success/readiness. Non-loopback listeners
+require explicit client CIDRs and LDAP client protection. Loopback LDAP may
+be unbound/plaintext; upstream LDAP still requires verified TLS or actual
+GSSAPI confidentiality. Omitted local TLS identity is generated privately.
+For AD without usable TLS trust, deliberately select `ldap.protection: gss_seal`
+and `ldap.use_tls: false`; password binds still independently require verified TLS.
+Add an AD CA bundle when host/enterprise trust cannot validate DC certificates.
+No global CA-store or firewall change is implied by enable.
+
+### Standalone foreground execution
+
+Use a distinct instance name and private state/log directories. No elevation is
+required for current-user private fixtures and available listener ports. An
+unregistered standalone process must disable Event Log and enable a private file
+sink; startup never registers a provider or silently falls back between sinks.
+Here is one protected root example (use a **new**, task-owned directory):
+
+```powershell
+$root = "$env:LOCALAPPDATA\adbind-foreground"
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+New-Item -ItemType Directory $root -ErrorAction Stop | Out-Null
+icacls.exe $root /inheritance:r /grant:r `
+  "*$($sid):(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
+if ($LASTEXITCODE -ne 0) { throw "Private ACL provisioning failed" }
+Copy-Item "C:\Provisioning\approved-machine.keytab" "$root\machine.keytab"
+@"
+runtime: {profile: windows_proxy}
+domain: {dns_domain: ad.example.test}
+kerberos: {keytab: '$root\machine.keytab'}
+ldap: {use_tls: true, protection: tls}
+listeners:
+  dns: {port: 1053}
+  kerberos: {port: 1088}
+  ldap: {port: 1389}
+logging:
+  eventlog: {enabled: false}
+  file: {enabled: true, path: '$root\logs\events.jsonl'}
+"@ | Set-Content -Encoding UTF8 "$root\proxy.yaml"
+.\adbind.exe --config "$root\proxy.yaml" --state-dir "$root\state" `
+  --name adbind-manual --verify-credentials
+```
+
+Ctrl+C performs bounded drain; a duplicate state/control instance is refused.
+Initial verification may be omitted to permit degraded offline startup, not to
+disable upstream trust. The process uses the current user's identity, not the
+installed service's virtual-account permissions; do not reuse managed state
+directories or weaken their ACLs to make manual execution work.
+
+Configured foreground CA bundles, TLS certificates and private keys must also
+be private local inputs. Read opens are anchored from the drive root, reject
+reparse ancestors and hard links, and hold validated input handles during each
+bounded source pass. Public host/enterprise trust-store discovery remains
+separate; do not weaken global CA permissions.
+
+Foreground polls configuration/input fingerprints every two seconds. Only
+Kerberos identity/credentials, outgoing LDAP trust/security and LDAP/auth/cache
+policies can replace a generation. A replacement must successfully validate TGT
+and protected machine LDAP within the bounded preparation deadline. Missing,
+unsafe, malformed, changing or unverified inputs retain the active generation.
+Publication disconnects old LDAP sessions and cancels/drains old operations;
+clients must reconnect. A busy retirement budget rejects further publication.
+Restart-only changes are explicitly rejected, not partially applied.
+Changing listener certificate/key or syslog TLS file contents at an unchanged
+pathname also requires restart; a path-only comparison is not sufficient.
+
+### Elevation, restart and risk acknowledgments
+
+| Control | Requirement |
+| --- | --- |
+| Enable/update, disable, restart | Enabled administrator token; bounded lifecycle deadline |
+| Show/status/local log reads | Owned inspection and applicable SCM/file/Event Log read permission; no mutation |
+| Foreground start/Ctrl+C | Current-user private inputs/state and available ports; no implicit SCM/host changes |
+| Listener, logging, domain/discovery, base DN, limits, host policy | Restart; foreground rejects live replacement |
+| Managed credential/trust/policy/binary changes | Transactional `service enable`; never edit manifest-owned inputs |
+| Foreground credential/trust/LDAP policies | Validated generation replacement; old LDAP sessions reconnect |
+| `ldap_proxy.auth.mode: race` | `--acknowledge-auth-race-risk` for enable/foreground; more DC password submissions and lockout risk |
+| Password cache enabled | `--acknowledge-password-cache-risk`; bounded recoverable bytes/verifier retention and stale offline acceptance |
+| Firewall management | Separate explicit opt-in/elevation; not included in foreground startup or default enable |
+
+The cache is off by default. Freshness, absolute offline acceptance, verifier
+retention and recoverable-password lifetime are distinct: retention does not
+extend positive acceptance, cache hits do not slide ages, and a verifier alone
+cannot authorize a new live LDAP query. See the configuration/specification
+before changing durations. Syslog defaults to TCP
+`syslog.<ad-dns-domain>:514` when enabled; it is output-only, not a historical
+query server.
+
+### Migration, update and rollback
+
+Keep the previous trusted package, approved source config/keytab and a verified
+source backup outside the managed roots. Disable never deletes credentials,
+manifest, certificates or diagnostic history. Moving from foreground to SCM
+requires stopping the foreground instance and applying service enable from
+the new package; do not copy its writable state/secret files into owned roots.
+
+For upgrade or rollback, run the desired version's `adctl service enable`
+with its `adbind.exe` and approved source inputs for the **same** instance name.
+Enable verifies candidate ownership/inputs before publication and restores the
+previous service/resources on failed validation. `--require-ready` additionally
+requires every configured endpoint/DC role/sink, not merely an SCM Running state.
+Keep compatibility with the existing ownership-manifest/control schema; an
+unsupported schema/version is a blocking error, not a reason to delete roots.
+Do not treat one successful lab install as the W17 OS/reboot/upgrade/soak gate.
+
+## Linux systemd journal logging
 
 ## Quick Start
 

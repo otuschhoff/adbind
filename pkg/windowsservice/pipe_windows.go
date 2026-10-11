@@ -29,6 +29,7 @@ type pipeOwner struct {
 	closed   bool
 	done     chan struct{}
 	wg       sync.WaitGroup
+	closeErr error
 }
 
 func (p *pipeOwner) Close() error {
@@ -36,16 +37,21 @@ func (p *pipeOwner) Close() error {
 	if p.closed {
 		p.mu.Unlock()
 		<-p.done
-		return nil
+		return p.closeErr
 	}
 	p.closed = true
-	err := p.listener.Close()
+	connections := make([]net.Conn, 0, len(p.active))
 	for connection := range p.active {
-		err = errors.Join(err, connection.Close())
+		connections = append(connections, connection)
 	}
 	p.mu.Unlock()
+	err := p.listener.Close()
+	for _, connection := range connections {
+		err = errors.Join(err, connection.Close())
+	}
 	p.wg.Wait()
 	err = errors.Join(err, p.state.Close())
+	p.closeErr = err
 	close(p.done)
 	return err
 }

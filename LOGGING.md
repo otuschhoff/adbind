@@ -1,5 +1,28 @@
 # Logging for adbind
 
+## Windows runtime and packaged operator controls (W16)
+
+Normal foreground and SCM execution share the structured logger and independent
+sink queues. Foreground also writes console diagnostics; a standalone instance
+does not register an Event Log source. Configure Event Log off and a private
+file sink on when no owned provider has been installed. Event Log startup errors
+are explicit, not an implicit file/syslog fallback. See
+[deployment](DEPLOYMENT_GUIDE.md#windows-proxy-service-and-foreground-w16).
+
+`adctl service log` inspects an owned installation and selects Event Log before
+file history by default; specify `--source file` for configured file archives.
+Syslog is output-only. Follow is cancellable; all filters apply before the line
+limit and clock jumps do not reorder source records. `adctl service status --json`
+includes actual sink/cache/auth health and non-secret effective runtime policies.
+
+Foreground configuration reload rejection/publication emits component
+`configuration` events. A failed replacement preserves active policies; an
+accepted replacement disconnects/drains old LDAP sessions. Managed service
+inputs use immutable manifests, so updates must go through `service enable`.
+Logging configuration and local TLS identity remain restart-only. Cache ages,
+rate limits, verified upstream LDAP, and local sink bounds are never relaxed by
+a reload failure.
+
 ## Bounded structured logging (W11)
 
 W11 adds a shared version-1 event schema: UTC timestamp, numeric severity and

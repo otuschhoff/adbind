@@ -66,6 +66,7 @@ type Backend struct {
 	authMu                                                                     sync.Mutex
 	auth                                                                       *authenticator
 	closed                                                                     bool
+	credentialReads                                                            sync.WaitGroup
 	credentialGenerationSource                                                 func() string
 	credentialOutageState                                                      func() bool
 }

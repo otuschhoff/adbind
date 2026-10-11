@@ -214,6 +214,22 @@ func TestCustomPortsPartialConflictRecoveryAndDrain(t *testing.T) {
 			if conflict == "tcp" {
 				working = "udp"
 			}
+			deadline := time.Now().Add(3 * time.Second)
+			for {
+				bound := 0
+				for _, endpoint := range s.Snapshot().Endpoints {
+					if endpoint.Transport == working && endpoint.State == "bound" {
+						bound++
+					}
+				}
+				if bound == 2 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("working transports did not bind", s.Snapshot())
+				}
+				time.Sleep(time.Millisecond)
+			}
 			request(t, "dns", working, dnsAddr)
 			request(t, "kerberos", working, krbAddr)
 			first.Close()

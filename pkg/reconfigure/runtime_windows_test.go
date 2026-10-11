@@ -17,7 +17,7 @@ func TestWindowsNeverPreparesUnsupportedProfiles(t *testing.T) {
 			return Candidate{}, nil
 		})
 		source := func(context.Context) (Snapshot, error) {
-			return Snapshot{Config: &config.Config{Runtime: config.RuntimeConfig{Profile: profile}}}, nil
+			return Snapshot{Config: &config.Config{Runtime: config.RuntimeConfig{Profile: profile}, LDAP: config.LDAPConfig{UseTLS: true}}}, nil
 		}
 		err := manager.Reload(context.Background(), source, false)
 		if err == nil || prepares != 0 || manager.Status().Generation != 0 {

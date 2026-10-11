@@ -31,6 +31,7 @@ func newWindowsCommand() *cobra.Command {
 	var configPath, stateDir, name string
 	var platformCheck, service bool
 	var verifyCredentials bool
+	var acknowledgeRace, acknowledgeCache bool
 	var generation uint64
 	cmd := &cobra.Command{
 		Use: "adbind", Short: "Windows Active Directory proxy service",
@@ -55,7 +56,6 @@ func newWindowsCommand() *cobra.Command {
 								StateDirectory: stateDir, ServiceSID: sid, Generation: generation, VerifyCredentials: verifyCredentials})
 						})
 				}
-				return fmt.Errorf("%w; only explicit --platform-check lifecycle qualification is available until runtime bootstrap", config.ErrRuntimeUnsupported)
 			}
 			paths, err := windowsplatform.DefaultPaths()
 			if err != nil {
@@ -86,6 +86,9 @@ func newWindowsCommand() *cobra.Command {
 			if service {
 				return runQualification(cmd.Context(), stateDir, cfg, cmd.OutOrStdout(), name, true)
 			}
+			if generation != 0 {
+				return errors.New("--generation is reserved for managed SCM execution")
+			}
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
 			defer stop()
 			// SSH/launcher processes can pass an inherited Ctrl+C ignore flag.
@@ -93,7 +96,23 @@ func newWindowsCommand() *cobra.Command {
 			if ok, _, err := control.Call(0, 0); ok == 0 {
 				return fmt.Errorf("enable foreground console interrupts: %w", err)
 			}
-			return runQualification(ctx, stateDir, cfg, cmd.OutOrStdout(), name, false)
+			if platformCheck {
+				return runQualification(ctx, stateDir, cfg, cmd.OutOrStdout(), name, false)
+			}
+			source := windowsservice.ForegroundSource(configPath, func(candidate *config.Config) {
+				if candidate.Kerberos.Keytab == "" {
+					candidate.Kerberos.Keytab = paths.Keytab
+				}
+				if candidate.Logging == nil {
+					candidate.Logging = &config.LoggingConfig{}
+				}
+				if candidate.Logging.File.Path == "" {
+					candidate.Logging.File.Path = paths.LogFile
+				}
+			})
+			return windowsservice.RunProxyForeground(ctx, source, windowsservice.InstalledOptions{
+				Name: name, StateDirectory: stateDir, VerifyCredentials: verifyCredentials,
+				AcknowledgeAuthRaceRisk: acknowledgeRace, AcknowledgePasswordCacheRisk: acknowledgeCache})
 		},
 	}
 	cmd.Flags().StringVar(&configPath, "config", "", "Absolute config path (default: ProgramData known folder/adbind/config.yaml)")
@@ -103,6 +122,8 @@ func newWindowsCommand() *cobra.Command {
 	cmd.Flags().StringVar(&name, "name", "adbind", "Service/control instance name (foreground instances need distinct names and state)")
 	cmd.Flags().Uint64Var(&generation, "generation", 0, "Managed installation generation (set by enable)")
 	cmd.Flags().BoolVar(&verifyCredentials, "verify-credentials", false, "Require actual-identity TGT and protected LDAP validation before running (set by enable)")
+	cmd.Flags().BoolVar(&acknowledgeRace, "acknowledge-auth-race-risk", false, "Acknowledge multi-DC password submissions when foreground auth racing is configured")
+	cmd.Flags().BoolVar(&acknowledgeCache, "acknowledge-password-cache-risk", false, "Acknowledge in-memory credential retention and bounded stale offline acceptance when configured")
 	return cmd
 }
 

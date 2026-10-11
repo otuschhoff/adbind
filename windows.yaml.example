@@ -1,0 +1,23 @@
+# Public Windows service example; this file is not an installed configuration.
+# Replace the domain and provision an approved AES machine keytab separately.
+runtime:
+  profile: windows_proxy
+domain:
+  dns_domain: ad.example.test
+ldap:
+  use_tls: true
+  protection: tls
+  tls_revocation: none
+listeners:
+  dns: {address: "127.0.0.1", port: 53}
+  kerberos: {address: "127.0.0.1", port: 88}
+  ldap: {address: "127.0.0.1", port: 389, trusted_local: true}
+ldap_proxy:
+  cache_enabled: true
+  auth:
+    mode: single_dc
+    password_cache: {enabled: false}
+logging:
+  eventlog: {enabled: true}
+  syslog: {enabled: false}
+  file: {enabled: false}

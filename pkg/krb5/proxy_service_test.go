@@ -5,8 +5,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
+	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
 )
@@ -210,12 +213,56 @@ func TestForwardContextCancelsHungKDC(t *testing.T) {
 	}
 }
 
+type observedKDCTransport struct {
+	transport contextKDCTransport
+	entered   chan struct{}
+	once      sync.Once
+}
+
+func (transport *observedKDCTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	transport.once.Do(func() { close(transport.entered) })
+	return transport.transport.RoundTrip(request)
+}
+
 func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
+	udpAddress, err := net.ResolveUDPAddr("udp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	udp, err := net.ListenUDP("udp", udpAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer udp.Close()
+	reply := messages.NewKRBError(types.PrincipalName{NameType: 2, NameString: []string{"krbtgt", "EXAMPLE.COM"}},
+		"EXAMPLE.COM", errorcode.KRB_ERR_RESPONSE_TOO_BIG, "synthetic TCP fallback")
+	response, err := reply.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	udpResult := make(chan error, 1)
+	go func() {
+		udp.SetReadDeadline(time.Now().Add(time.Second))
+		payload := make([]byte, 65535)
+		count, remote, err := udp.ReadFromUDP(payload)
+		if err == nil {
+			realm, kind, requestErr := extractRealmFromKRBRequest(payload[:count])
+			switch {
+			case requestErr != nil:
+				err = requestErr
+			case realm != "EXAMPLE.COM" || kind != "AS-REQ":
+				err = fmt.Errorf("unexpected UDP Kerberos fixture request")
+			default:
+				_, err = udp.WriteToUDP(response, remote)
+			}
+		}
+		udpResult <- err
+	}()
 	entered := make(chan struct{})
 	drained := make(chan struct{})
 	go func() {
@@ -236,14 +283,27 @@ func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	config.LibDefaults.DNSLookupKDC = false
 	config.LibDefaults.DefaultRealm = "EXAMPLE.COM"
 	ensureRealmKDCs(config, "EXAMPLE.COM", []string{contextKDCURL}, true)
-	kerberos := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: contextKDCTransport{ctx: ctx, override: listener.Addr().String()}}))
+	transport := &observedKDCTransport{transport: contextKDCTransport{ctx: ctx, override: listener.Addr().String()}, entered: make(chan struct{})}
+	kerberos := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: transport}))
 	defer kerberos.Destroy()
 	done := make(chan error, 1)
 	go func() { done <- kerberos.Login() }()
 	select {
-	case <-entered:
+	case <-transport.entered:
+	case err := <-done:
+		t.Fatalf("library login failed before invoking pinned transport: %v", err)
 	case <-time.After(time.Second):
 		t.Fatal("library transport not invoked")
+	}
+	select {
+	case <-entered:
+	case err := <-done:
+		t.Fatalf("pinned transport failed before TCP fallback: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("pinned transport invoked but TCP fallback did not reach fixture")
+	}
+	if err := <-udpResult; err != nil {
+		t.Fatalf("UDP response-too-big fixture failed: %v", err)
 	}
 	cancel()
 	select {

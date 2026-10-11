@@ -113,6 +113,10 @@ logging:
 		if err != nil || next.Fingerprint == previous.Fingerprint {
 			t.Fatalf("generation input %d ignored: %v", index, err)
 		}
+		restartChanged := next.RestartFingerprint != previous.RestartFingerprint
+		if restartChanged != (index >= 2 && index < 2+len(files)) {
+			t.Fatalf("generation input %d had wrong restart-only classification", index)
+		}
 		if previous.Config.Kerberos.Principal != account+"@EXAMPLE.TEST" && index < 2 {
 			t.Fatal("old snapshot changed during identity replacement")
 		}

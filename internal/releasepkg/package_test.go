@@ -1,0 +1,354 @@
+package releasepkg
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestVersion(t *testing.T) {
+	for _, value := range []string{"dev", "v1.2.3", "1.2.3", "v1.2.3-rc.1+build.9"} {
+		if err := ValidateVersion(value); err != nil {
+			t.Fatal(value, err)
+		}
+	}
+	for _, value := range []string{"", "../secret", "v1", "main", "v1.2.3 -X main.version=evil", "v1.2.3\n", strings.Repeat("1", 65), "v1.2.3/", "v1.2.3;echo", "v01.2.3", "v1.2.3-rc..1", "v1.2.3-01", "v1.2.3+build..1"} {
+		if ValidateVersion(value) == nil {
+			t.Fatalf("accepted invalid version %q", value)
+		}
+	}
+}
+
+func TestExampleCredentials(t *testing.T) {
+	for _, body := range []string{
+		"kerberos:\n  keytab: actual.keytab\n",
+		"ldap:\n  bind_password: secret\n",
+		"ldap:\n  tls_ca_file: local.pem\n",
+		"logging:\n  tls_private_key: local.key\n",
+		"ldap:\n  tls_certificate: local.pem\n",
+		"ldap:\n  tls_key_file: local.key\n",
+		"logging:\n  auth_token: secret\n",
+		"certificate: '-----BEGIN CERTIFICATE-----'\n",
+		"x: &secret harmless\ny: *secret\n",
+		"password: [secret]\n",
+		"keytab: {path: local}\n",
+	} {
+		if safeExample([]byte(body)) == nil {
+			t.Fatalf("accepted sensitive example %q", body)
+		}
+	}
+	if err := safeExample([]byte("domain:\n  dns_domain: example.com\nkerberos:\n  keytab: ''\npassword_cache:\n  enabled: false\n# password: not active\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBoundedRegularInputs(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("large"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := read(root, "file", 2); err == nil {
+		t.Fatal("oversized input accepted")
+	}
+	if _, err := read(root, "../outside", 100); err == nil {
+		t.Fatal("escape accepted")
+	}
+	if _, err := read(root, ".", 100); err == nil {
+		t.Fatal("directory accepted")
+	}
+	if err := os.Symlink("file", filepath.Join(dir, "link")); err == nil {
+		if _, err := read(root, "link", 100); err == nil {
+			t.Fatal("symlink accepted")
+		}
+	}
+}
+
+func fixtureFiles() map[string][]byte {
+	return map[string][]byte{
+		"adbind.exe": []byte("binary1"), "adctl.exe": []byte("binary2"),
+		"config.yaml.example":  []byte("domain:\n  dns_domain: example.com\n"),
+		"windows.yaml.example": []byte("domain:\n  dns_domain: example.com\n"),
+		"README.txt":           []byte(packageReadme),
+		"DEPLOYMENT_GUIDE.md":  []byte("operators"), "LOGGING.md": []byte("logging"),
+		"LOGGING_QUICK_REFERENCE.md": []byte("reference"),
+		"README.md":                  []byte("overview"),
+		"WINDOWS_DAEMON_SPEC.md":     []byte("policy and security bounds"),
+		"sbom.adbind.cdx.json":       []byte(`{"bomFormat":"CycloneDX"}`),
+		"sbom.adctl.cdx.json":        []byte(`{"bomFormat":"CycloneDX"}`),
+	}
+}
+
+func TestArchiveManifestAndReproducibility(t *testing.T) {
+	files := fixtureFiles()
+	first, err := archive(files, "v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := archive(files, "v1.2.3")
+	if err != nil || !bytes.Equal(first, second) {
+		t.Fatal("archive is not reproducible", err)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(first), int64(len(first)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reader.File) != 14 {
+		t.Fatalf("archive has %d entries", len(reader.File))
+	}
+	payload := make(map[string][]byte)
+	for _, entry := range reader.File {
+		if entry.Mode().Perm() != 0644 || entry.Modified.Year() != 1980 {
+			t.Fatalf("nonreproducible metadata for %s", entry.Name)
+		}
+		f, err := entry.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b bytes.Buffer
+		_, err = b.ReadFrom(f)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		payload[entry.Name] = b.Bytes()
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(payload["manifest.json"], &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.Version != "v1.2.3" || manifest.Target != "windows-amd64" || len(manifest.Files) != 12 {
+		t.Fatalf("invalid manifest %+v", manifest)
+	}
+	for _, entry := range manifest.Files {
+		body := payload[entry.Name]
+		if len(body) != entry.Size || fmt.Sprintf("%x", sha256.Sum256(body)) != entry.SHA256 {
+			t.Fatalf("manifest digest mismatch: %s", entry.Name)
+		}
+		if !strings.Contains(string(payload["SHA256SUMS"]), entry.SHA256+"  "+entry.Name+"\n") {
+			t.Fatal("checksum omitted", entry.Name)
+		}
+	}
+}
+
+func TestWindowsExampleRequiredAndLicenseManifest(t *testing.T) {
+	files := fixtureFiles()
+	delete(files, "windows.yaml.example")
+	if _, err := archive(files, "v1.2.3"); err == nil {
+		t.Fatal("missing Windows example accepted")
+	}
+	files = fixtureFiles()
+	files["LICENSE"] = []byte("license fixture")
+	body, err := archive(files, "v1.2.3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(reader.File) != 15 {
+		t.Fatal("optional license missing from archive")
+	}
+	if !strings.Contains(string(files["README.txt"]), "Linux only") ||
+		!strings.Contains(string(files["README.txt"]), "windows.yaml.example") {
+		t.Fatal("package README does not distinguish platform examples")
+	}
+}
+
+func TestOperatorSourceWhitelist(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range append(append([]string{}, documents...), "config.yaml.example") {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# public fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if _, err := operatorFiles(root); err == nil {
+		t.Fatal("absent Windows source accepted")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("domain:\n  dns_domain: example.com\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "local.keytab"), []byte("never package"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := operatorFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != 8 || files["windows.yaml.example"] == nil || files["config.yaml.example"] == nil ||
+		files["DEPLOYMENT_GUIDE.md"] == nil || files["README.md"] == nil || files["WINDOWS_DAEMON_SPEC.md"] == nil {
+		t.Fatal("operator manifest incorrect", files)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err = operatorFiles(root)
+	if err != nil || files["LICENSE"] == nil {
+		t.Fatal("source license not included", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("-----BEGIN PRIVATE KEY-----"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := operatorFiles(root); err == nil {
+		t.Fatal("sensitive optional source accepted")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "windows.yaml.example"), []byte("kerberos:\n  keytab: local.keytab\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := operatorFiles(root); err == nil {
+		t.Fatal("sensitive Windows source accepted")
+	}
+}
+
+func TestLinkedOperatorDocumentsRequiredAndBounded(t *testing.T) {
+	dir := t.TempDir()
+	for _, name := range append(append([]string{}, documents...), "config.yaml.example", "windows.yaml.example") {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# public fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	for _, name := range []string{"README.md", "WINDOWS_DAEMON_SPEC.md"} {
+		if err := root.Remove(name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := operatorFiles(root); err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatal("missing linked operator document accepted", name, err)
+		}
+		file, err := root.OpenFile(name, os.O_CREATE|os.O_WRONLY, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = file.Truncate(maxOperatorBytes + 1)
+		closeErr := file.Close()
+		if err != nil || closeErr != nil {
+			t.Fatal(err, closeErr)
+		}
+		if _, err := operatorFiles(root); err == nil || !strings.Contains(err.Error(), "bounded") {
+			t.Fatal("oversized linked operator document accepted", name, err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("public fixture\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestCanonicalInventory(t *testing.T) {
+	first, err := canonicalSBOM([]byte(`{"bomFormat":"CycloneDX","serialNumber":"random1","metadata":{"timestamp":"now","component":{"name":"adbind"}},"components":[{"name":"dependency"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := canonicalSBOM([]byte(`{"components":[{"name":"dependency"}],"metadata":{"component":{"name":"adbind"},"timestamp":"later"},"serialNumber":"random2","bomFormat":"CycloneDX"}`))
+	if err != nil || !bytes.Equal(first, second) || !bytes.Contains(first, []byte("dependency")) {
+		t.Fatal("inventory normalization lost components or is nondeterministic", err)
+	}
+	for _, body := range []string{`{"bomFormat":"other"}`, `{"bomFormat":`, `null`} {
+		if _, err := canonicalSBOM([]byte(body)); err == nil {
+			t.Fatal("invalid inventory accepted", body)
+		}
+	}
+}
+
+func TestInventoryBoundToExecutable(t *testing.T) {
+	executable := []byte("production")
+	body := []byte(fmt.Sprintf(`{"metadata":{"component":{"version":"v1.2.3"},"properties":[{"name":"cdx:gomod:binary:hash:SHA-256","value":"%x"},{"name":"cdx:gomod:binary:name","value":"adbind.exe"}]}}`, sha256.Sum256(executable)))
+	if err := verifyInventory(body, executable, "adbind.exe", "v1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	for _, check := range []struct {
+		executable []byte
+		name       string
+		version    string
+	}{
+		{[]byte("other"), "adbind.exe", "v1.2.3"},
+		{executable, "adctl.exe", "v1.2.3"},
+		{executable, "adbind.exe", "v1.2.4"},
+	} {
+		if verifyInventory(body, check.executable, check.name, check.version) == nil {
+			t.Fatal("unrelated inventory accepted")
+		}
+	}
+}
+
+func TestRejectUnlistedAssets(t *testing.T) {
+	for _, name := range []string{"machine.keytab", "testcert.pem", "private.key", "config.yaml", "local.yaml", "../escape", "testdata/cert.pem", "extra.exe"} {
+		files := fixtureFiles()
+		files[name] = []byte("sensitive")
+		if _, err := archive(files, "v1.2.3"); err == nil {
+			t.Fatal("extra entry accepted", name)
+		}
+		delete(files, "adbind.exe")
+		if _, err := archive(files, "v1.2.3"); err == nil {
+			t.Fatal("substituted entry accepted", name)
+		}
+	}
+	dir := t.TempDir()
+	for _, name := range append(append([]string{}, artifacts...), "local.keytab") {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Collect(dir, dir, "v1.2.3"); err == nil || !strings.Contains(err.Error(), "exactly") {
+		t.Fatal("extra staging asset accepted", err)
+	}
+}
+
+// CI supplies freshly built production artifacts, never an installed service.
+func TestProductionArtifacts(t *testing.T) {
+	dir := os.Getenv("ADBIND_RELEASE_TEST_ARTIFACT_DIR")
+	if dir == "" {
+		t.Skip("explicit fresh release artifact fixture not supplied")
+	}
+	version := os.Getenv("ADBIND_RELEASE_TEST_VERSION")
+	source := os.Getenv("ADBIND_RELEASE_TEST_SOURCE_DIR")
+	if source == "" {
+		source = filepath.Join("..", "..")
+	}
+	files, err := Collect(source, dir, version)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := archive(files, version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Collect(source, dir, "v0.0.0-mismatch"); err == nil {
+		t.Fatal("mismatched embedded versions accepted")
+	}
+	for _, name := range []string{"adbind.exe", "adctl.exe"} {
+		if runtime.GOOS == "windows" {
+			path, err := filepath.Abs(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			output, err := exec.Command(path, "--version").CombinedOutput()
+			if err != nil || !strings.Contains(string(output), version) {
+				t.Fatalf("%s --version: %s (%v)", name, output, err)
+			}
+		}
+	}
+}

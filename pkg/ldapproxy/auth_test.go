@@ -168,9 +168,9 @@ func TestBindWallClockNegativeDeadline(t *testing.T) {
 				}
 				candidates = append(candidates, candidateFixture(fmt.Sprint(i), delay, code, &calls))
 			}
+			start := time.Now()
 			ctx, cancel := context.WithTimeout(context.Background(), a.policy.Deadline)
 			defer cancel()
-			start := time.Now()
 			decision := a.race(ctx, "identity", "CN=user", []byte("test"), candidates, func() {})
 			elapsed := time.Since(start)
 			want := uint16(52)

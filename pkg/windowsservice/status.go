@@ -21,6 +21,11 @@ type Report struct {
 	CredentialsVerified bool
 	ServiceSID          string
 	LDAPMetrics         *proxylisteners.LDAPMetrics
+	Policy              *PolicyStatus
+	Revision            uint64
+	ReloadPreparing     bool
+	ReloadFailed        bool
+	RetiredGenerations  int
 }
 
 type EndpointStatus struct {
@@ -59,6 +64,11 @@ type Status struct {
 	CredentialsVerified bool                        `json:"credentials_verified"`
 	ServiceSID          string                      `json:"service_sid,omitempty"`
 	LDAPMetrics         *proxylisteners.LDAPMetrics `json:"ldap_metrics,omitempty"`
+	Policy              *PolicyStatus               `json:"effective_policy,omitempty"`
+	Revision            uint64                      `json:"policy_revision,omitempty"`
+	ReloadPreparing     bool                        `json:"reload_preparing,omitempty"`
+	ReloadFailed        bool                        `json:"reload_failed,omitempty"`
+	RetiredGenerations  int                         `json:"retired_generations,omitempty"`
 }
 
 func validName(name string) error {
@@ -78,6 +88,8 @@ func makeStatus(name, instance, phase string, report Report) Status {
 		ProcessState: phase, Readiness: "unavailable", Generation: report.Generation,
 		Logging: report.Logging, CredentialsVerified: report.CredentialsVerified, ServiceSID: report.ServiceSID,
 		LDAPMetrics: report.LDAPMetrics}
+	status.Policy, status.Revision = report.Policy, report.Revision
+	status.ReloadPreparing, status.ReloadFailed, status.RetiredGenerations = report.ReloadPreparing, report.ReloadFailed, report.RetiredGenerations
 	for _, dc := range report.DCs {
 		if len(status.DCs) == 64 {
 			status.DCsOmitted++

@@ -2,6 +2,11 @@ name: Release Candidate Build
 
 on:
   workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (dev or semantic version)'
+        required: true
+        default: dev
   push:
     tags:
       - 'v*'
@@ -31,14 +36,31 @@ jobs:
         run: make security
       - name: Build and generate CycloneDX inventory
         env:
-          RELEASE_VERSION: ${{ github.ref_name }}
+          RELEASE_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
         run: make release
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
         with:
-          subject-path: 'dist/*'
+          subject-path: |
+            dist/adbind
+            dist/adctl
+            dist/sbom.cdx.json
+            dist/SHA256SUMS
+            dist/*-windows-amd64.zip
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: adbind-linux-amd64
-          path: dist/
+          path: |
+            dist/adbind
+            dist/adctl
+            dist/sbom.cdx.json
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: adbind-windows-amd64
+          path: |
+            dist/*-windows-amd64.zip
+            dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14

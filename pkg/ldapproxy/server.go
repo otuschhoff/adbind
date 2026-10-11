@@ -24,18 +24,21 @@ import (
 const bufferCredit = 2*MaxFrame + 16384
 
 type Server struct {
-	bound        netip.Addr
-	trusted      bool
-	bases        []*ldap.DN
-	attributes   []string
-	allowed      map[string]bool
-	tls          *tls.Config
-	limits       netutil.Limits
-	expires      time.Time
-	warnOnce     sync.Once
-	backend      *Backend
-	cacheOptions cacheOptions
-	auth         *authenticator
+	bound         netip.Addr
+	trusted       bool
+	bases         []*ldap.DN
+	attributes    []string
+	allowed       map[string]bool
+	tls           *tls.Config
+	limits        netutil.Limits
+	expires       time.Time
+	warnOnce      sync.Once
+	backend       *Backend
+	cacheOptions  cacheOptions
+	auth          *authenticator
+	connectionsMu sync.Mutex
+	connections   map[net.Conn]struct{}
+	retired       bool
 	// W06 has no directory backend. A private hook exercises asynchronous
 	// cancellation/state invariants without advertising live forwarding.
 	search func(context.Context, Query) error
@@ -123,6 +126,24 @@ type connection struct {
 	pages     map[[32]byte]*pagePin
 	user      *authorization
 	forceLive bool
+	workers   sync.WaitGroup
+}
+
+// Retire refuses new sessions and cancels existing sessions before an old
+// configuration's authorization, caches and domain owners are disposed.
+func (s *Server) Retire() {
+	s.connectionsMu.Lock()
+	defer s.connectionsMu.Unlock()
+	s.retired = true
+	for conn := range s.connections {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			logging.Debugf("[LDAP-SVC] retiring connection close failed: %v", err)
+		}
+	}
+}
+
+func (s *Server) ServeConnection(raw net.Conn, work *netutil.Work) {
+	s.serve(raw, work)
 }
 
 func (s *Server) serve(raw net.Conn, work *netutil.Work) {
@@ -130,11 +151,30 @@ func (s *Server) serve(raw net.Conn, work *netutil.Work) {
 }
 
 func (s *Server) serveAuthorized(raw net.Conn, work *netutil.Work, user *authorization) {
+	s.connectionsMu.Lock()
+	if s.retired {
+		s.connectionsMu.Unlock()
+		if user != nil {
+			user.close()
+		}
+		return
+	}
+	if s.connections == nil {
+		s.connections = make(map[net.Conn]struct{})
+	}
+	s.connections[raw] = struct{}{}
+	s.connectionsMu.Unlock()
+	defer func() {
+		s.connectionsMu.Lock()
+		delete(s.connections, raw)
+		s.connectionsMu.Unlock()
+	}()
 	c := &connection{server: s, raw: raw, conn: raw, work: work, local: trustedLocal(s.bound, raw.RemoteAddr(), true),
 		ops: make(map[int32]*operation), pages: make(map[[32]byte]*pagePin), user: user}
 	c.trusted = c.local && s.trusted
 	defer func() {
 		c.clearAuthorization()
+		c.workers.Wait()
 	}()
 	if !work.Acquire(bufferCredit) {
 		logging.Debugf("[LDAP-SVC] connection buffer admission rejected")
@@ -422,7 +462,9 @@ func (c *connection) searchRequest(req request) bool {
 	c.mu.Lock()
 	c.ops[req.id] = op
 	c.mu.Unlock()
+	c.workers.Add(1)
 	go func() {
+		defer c.workers.Done()
 		defer c.work.Release(credit)
 		defer cancel()
 		code, diagnostic := uint16(52), "directory search forwarding is not implemented (W07)"

@@ -28,6 +28,8 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			override(cfg)
 		}
 		hash := sha256.New()
+		restartHash := sha256.New()
+		restartInputs := make(map[string]bool)
 		body, err := json.Marshal(cfg)
 		if err != nil {
 			return Snapshot{}, err
@@ -53,11 +55,13 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			}
 			if settings.LDAP.Enabled && settings.LDAP.TLSCertificate != "" {
 				paths = append(paths, settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey)
+				restartInputs[settings.LDAP.TLSCertificate], restartInputs[settings.LDAP.TLSPrivateKey] = true, true
 			}
 			if settings.Logging.SyslogEnabled && settings.Logging.SyslogTransport == "tls" {
 				for _, path := range []string{settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile} {
 					if path != "" {
 						paths = append(paths, path)
+						restartInputs[path] = true
 					}
 				}
 			}
@@ -78,6 +82,9 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			}
 			fileHash := sha256.Sum256(body)
 			hash.Write(fileHash[:])
+			if restartInputs[filePath] {
+				restartHash.Write(fileHash[:])
+			}
 			if filePath == cfg.LDAP.TLSCAFile {
 				caBody = append([]byte(nil), body...)
 			}
@@ -130,7 +137,11 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			hash.Write(body)
 		}
 		var identity [32]byte
+		var restartIdentity [32]byte
 		copy(identity[:], hash.Sum(nil))
-		return Snapshot{Config: cfg.Snapshot(), Fingerprint: identity}, ctx.Err()
+		if len(restartInputs) != 0 {
+			copy(restartIdentity[:], restartHash.Sum(nil))
+		}
+		return Snapshot{Config: cfg.Snapshot(), Fingerprint: identity, RestartFingerprint: restartIdentity}, ctx.Err()
 	}
 }

@@ -22,7 +22,7 @@ const (
 	WindowsProxyProfile = "windows_proxy"
 )
 
-var ErrRuntimeUnsupported = errors.New("windows_proxy runtime is not implemented")
+var ErrRuntimeUnsupported = errors.New("windows_proxy requires the Windows proxy runtime")
 
 type RuntimeConfig struct {
 	Profile string `yaml:"profile"`
@@ -206,8 +206,18 @@ func (c *Config) RequireSupportedRuntime() error {
 	if err := validateHostProfile(c.Profile()); err != nil {
 		return err
 	}
-	if c.Profile() == WindowsProxyProfile {
+	if c.Profile() == WindowsProxyProfile && !nativeWindowsProxy() {
 		return ErrRuntimeUnsupported
+	}
+	return nil
+}
+
+func (s WindowsSettings) CheckRiskAcknowledgments(authRace, passwordCache bool) error {
+	if s.LDAPProxy.Auth.Mode == "race" && !authRace {
+		return errors.New("auth racing requires --acknowledge-auth-race-risk")
+	}
+	if s.LDAPProxy.Auth.PasswordCache.Enabled && !passwordCache {
+		return errors.New("password caching requires --acknowledge-password-cache-risk")
 	}
 	return nil
 }

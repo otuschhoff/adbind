@@ -136,11 +136,8 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	if err != nil {
 		return nil, err
 	}
-	if settings.LDAPProxy.Auth.Mode == "race" && !opts.AcknowledgeAuthRaceRisk {
-		return nil, errors.New("auth racing requires --acknowledge-auth-race-risk")
-	}
-	if settings.LDAPProxy.Auth.PasswordCache.Enabled && !opts.AcknowledgePasswordCacheRisk {
-		return nil, errors.New("password caching requires --acknowledge-password-cache-risk")
+	if err := settings.CheckRiskAcknowledgments(opts.AcknowledgeAuthRaceRisk, opts.AcknowledgePasswordCacheRisk); err != nil {
+		return nil, err
 	}
 	p := &Plan{SchemaVersion: 1, Name: opts.Name, Paths: paths, Principal: selection, Firewall: opts.Firewall,
 		config: cfg}

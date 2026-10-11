@@ -1,0 +1,99 @@
+package windowsservice
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/reconfigure"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+)
+
+// ForegroundSource requires private local inputs before each bounded fingerprint
+// pass. An installed service instead uses its immutable ownership manifest.
+func ForegroundSource(path string, override func(*config.Config)) reconfigure.Source {
+	source := reconfigure.FileSource(path, override, nil)
+	return func(ctx context.Context) (_ reconfigure.Snapshot, err error) {
+		if err := ctx.Err(); err != nil {
+			return reconfigure.Snapshot{}, err
+		}
+		file, err := windowsplatform.OpenPrivateFile(path, false)
+		if err != nil {
+			return reconfigure.Snapshot{}, fmt.Errorf("foreground config requires private local access: %w", err)
+		}
+		defer func() { err = errors.Join(err, file.Close()) }()
+		cfg, err := config.LoadConfigPlan(path)
+		if err != nil {
+			return reconfigure.Snapshot{}, err
+		}
+		if override != nil {
+			override(cfg)
+		}
+		settings, err := cfg.EffectiveWindowsSettings()
+		if err != nil {
+			return reconfigure.Snapshot{}, err
+		}
+		seen := map[string]bool{path: true}
+		for _, path := range []string{settings.KeytabPath, cfg.LDAP.TLSCAFile,
+			settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey,
+			settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile} {
+			if path == "" || seen[path] {
+				continue
+			}
+			seen[path] = true
+			input, err := windowsplatform.OpenPrivateFile(path, false)
+			if err != nil {
+				return reconfigure.Snapshot{}, fmt.Errorf("foreground trust/credential input requires private local access: %w", err)
+			}
+			defer func() { err = errors.Join(err, input.Close()) }()
+		}
+		return source(ctx)
+	}
+}
+
+// RunProxyForeground runs the same proxy/logging/lifecycle owners as SCM. Only
+// this non-manifest configuration source is watched for validated reloads.
+func RunProxyForeground(ctx context.Context, source reconfigure.Source, opts InstalledOptions) error {
+	if source == nil || opts.ServiceSID != "" || opts.Generation != 0 {
+		return errors.New("foreground proxy requires its own source, without a managed SID/generation")
+	}
+	input := source
+	source = func(ctx context.Context) (reconfigure.Snapshot, error) {
+		snapshot, err := input(ctx)
+		if err != nil {
+			return reconfigure.Snapshot{}, err
+		}
+		if snapshot.Config == nil {
+			return reconfigure.Snapshot{}, errors.New("foreground source returned no configuration")
+		}
+		settings, err := snapshot.Config.EffectiveWindowsSettings()
+		if err != nil {
+			return reconfigure.Snapshot{}, err
+		}
+		if err := settings.CheckRiskAcknowledgments(opts.AcknowledgeAuthRaceRisk, opts.AcknowledgePasswordCacheRisk); err != nil {
+			return reconfigure.Snapshot{}, err
+		}
+		return snapshot, nil
+	}
+	snapshot, err := source(ctx)
+	if err != nil {
+		return err
+	}
+	if snapshot.Config == nil {
+		return errors.New("foreground source returned no configuration")
+	}
+	if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
+		return err
+	}
+	if err := snapshot.Config.Validate(); err != nil {
+		return err
+	}
+	opts.Generation = 1
+	return RunForeground(ctx, Options{Name: opts.Name, StateDirectory: opts.StateDirectory,
+		StartTimeout: 30 * time.Second, ShutdownTimeout: snapshot.Config.ServiceLimits.WithDefaults().ShutdownTimeout},
+		func(ctx context.Context) (Engine, error) {
+			return prepareProxy(ctx, snapshot.Config, opts, source)
+		})
+}

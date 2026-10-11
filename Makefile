@@ -3,7 +3,7 @@ PACKAGES := ./pkg/... ./cmd/... ./internal/...
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
 
-.PHONY: check resources build test vet race shuffle tools security bench release
+.PHONY: check resources build test vet race shuffle tools security bench release release-windows
 
 check: resources build test vet race shuffle
 
@@ -41,7 +41,14 @@ bench:
 release: SHELL := /bin/bash
 release:
 	mkdir -p dist
-	version="$${RELEASE_VERSION:-dev}" && [[ "$$version" =~ ^[a-zA-Z0-9._+-]+$$ ]] && $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/adbind ./cmd/adbind
-	$(GO) build -trimpath -buildvcs=true -o dist/adctl ./cmd/adctl
+	version="$${RELEASE_VERSION:-dev}" && $(GO) run ./cmd/release-package -validate-version -version "$$version" && $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/adbind ./cmd/adbind && $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/adctl ./cmd/adctl
 	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/cyclonedx-gomod" mod -json -output dist/sbom.cdx.json
-	cd dist && sha256sum adbind adctl sbom.cdx.json > SHA256SUMS
+	$(MAKE) release-windows
+	version="$${RELEASE_VERSION:-dev}" && cd dist && sha256sum adbind adctl sbom.cdx.json "adbind-$$version-windows-amd64.zip" > SHA256SUMS
+
+release-windows: SHELL := /bin/bash
+release-windows: resources
+	mkdir -p dist/windows-amd64
+	version="$${RELEASE_VERSION:-dev}" && $(GO) run ./cmd/release-package -validate-version -version "$$version" && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/windows-amd64/adbind.exe ./cmd/adbind && GOOS=windows GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/windows-amd64/adctl.exe ./cmd/adctl
+	version="$${RELEASE_VERSION:-dev}" && GOOS=windows GOARCH=amd64 env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/cyclonedx-gomod" bin -json -noserial -version "$$version" -output dist/windows-amd64/sbom.adbind.cdx.json dist/windows-amd64/adbind.exe && GOOS=windows GOARCH=amd64 env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/cyclonedx-gomod" bin -json -noserial -version "$$version" -output dist/windows-amd64/sbom.adctl.cdx.json dist/windows-amd64/adctl.exe
+	version="$${RELEASE_VERSION:-dev}" && $(GO) run ./cmd/release-package -version "$$version"

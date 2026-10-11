@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"strconv"
 	"sync"
@@ -25,6 +26,8 @@ type Forwarders struct {
 	Kerberos           func(context.Context, []byte, string) ([]byte, string, string, error)
 	LDAPStateDirectory string
 	LDAPDomain         *domain.Domain
+	ServeLDAP          func(net.Conn, *netutil.Work)
+	LDAPMetrics        func() *LDAPMetrics
 }
 
 type Service struct {
@@ -32,6 +35,7 @@ type Service struct {
 	unregister func()
 	once       sync.Once
 	backend    *ldapproxy.Backend
+	metrics    func() *LDAPMetrics
 }
 
 func (s *Service) Snapshot() listeners.Health { return s.supervisor.Snapshot() }
@@ -154,7 +158,11 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 			}
 			return bound, nil
 		case "ldap":
-			bound, err := ldapServer.StartEndpoint(ctx, endpoint)
+			serve := forwarders.ServeLDAP
+			if serve == nil {
+				serve = ldapServer.ServeConnection
+			}
+			bound, err := ldapServer.StartEndpointWithHandler(ctx, endpoint, serve)
 			if err != nil {
 				return nil, err
 			}
@@ -168,7 +176,7 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 		unregister()
 		return nil, err
 	}
-	service := &Service{supervisor: supervisor, unregister: unregister, backend: backend}
+	service := &Service{supervisor: supervisor, unregister: unregister, backend: backend, metrics: forwarders.LDAPMetrics}
 	owned = true
 	// Failed drain is terminal and retains exclusion for any surviving work.
 	go service.Wait()

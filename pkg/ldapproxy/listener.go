@@ -25,10 +25,16 @@ type Endpoint struct {
 }
 
 func (s *Server) StartEndpoint(ctx context.Context, endpoint listeners.Endpoint) (*Endpoint, error) {
+	return s.StartEndpointWithHandler(ctx, endpoint, s.ServeConnection)
+}
+
+// StartEndpointWithHandler keeps socket/admission ownership stable while the
+// handler borrows a validated LDAP generation for each connection.
+func (s *Server) StartEndpointWithHandler(ctx context.Context, endpoint listeners.Endpoint, serve func(net.Conn, *netutil.Work)) (*Endpoint, error) {
 	if err := listeners.Validate([]listeners.Endpoint{endpoint}); err != nil {
 		return nil, err
 	}
-	if !endpoint.Enabled || endpoint.Service != "ldap" || endpoint.Transport != "tcp" || endpoint.Address.Addr() != s.bound {
+	if serve == nil || !endpoint.Enabled || endpoint.Service != "ldap" || endpoint.Transport != "tcp" || endpoint.Address.Addr() != s.bound {
 		return nil, errors.New("LDAP endpoint must match its prepared listener policy")
 	}
 	endpoint.AllowedClients = slices.Clone(endpoint.AllowedClients)
@@ -55,7 +61,7 @@ func (s *Server) StartEndpoint(ctx context.Context, endpoint listeners.Endpoint)
 				conn.Close()
 				continue
 			}
-			go func() { defer e.work.Remove(conn); s.serve(conn, e.work) }()
+			go func() { defer e.work.Remove(conn); serve(conn, e.work) }()
 		}
 	}()
 	e.wg.Add(1)

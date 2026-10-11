@@ -4,7 +4,7 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W14 provide configuration planning, principal selection, platform separation, opt-in independently supervised DNS/Kerberos/LDAP listeners, protected upstream LDAP with host/enterprise trust and actual GSSAPI sign-and-seal, bounded read/authentication racing, authorization-scoped query caching, opt-in credential caching, structured bounded logging, Event Log/TCP/TLS syslog, shared lifecycle/control, and transactional virtual-account SCM provisioning. W15 adds the service-management and local-history commands below; native command and log fixtures pass. See [logging](LOGGING.md) for queue, storage, reader and shutdown limits. Both commands cross-build for Windows amd64, arm64 and 386 with embedded provider resources; this is not target-OS release certification. `adbind.exe --platform-check --config ABSOLUTE_PATH --state-dir ABSOLUTE_PATH` remains a platform-only qualifier with unavailable readiness and no proxy/AD/log sinks. General foreground/reload/packaging integration and W17 release qualification remain gated. [The opt-in listener API](pkg/proxylisteners/service.go) is qualified with real custom-port traffic, partial bind recovery, and bounded retries on Linux and native Windows; Linux startup is unchanged.
+Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W15 provide configuration planning, principal selection, platform separation, independently supervised DNS/Kerberos/LDAP listeners, protected upstream LDAP with host/enterprise trust and actual GSSAPI sign-and-seal, bounded read/authentication racing, authorization-scoped query caching, opt-in credential caching, bounded logging, Event Log/TCP/TLS syslog, shared lifecycle/control, transactional virtual-account SCM provisioning, service management and local log history. W16 connects normal foreground execution, validated proxy generation replacement, effective runtime policies, native Windows CI and clean versioned amd64 ZIPs. Use [windows.yaml.example](windows.yaml.example), not the Linux example, and follow the [Windows deployment/migration guide](DEPLOYMENT_GUIDE.md#windows-proxy-service-and-foreground-w16). See [logging](LOGGING.md) for queue/storage/reader/shutdown limits. Cross-builds for amd64, arm64 and 386 include provider resources; packaged amd64 builds are still subject to **W17 target-OS release certification**. `adbind.exe --platform-check` remains a platform-only qualifier with unavailable readiness and no proxy/AD/log sinks. [The listener API](pkg/proxylisteners/service.go) preserves independent custom-port recovery; Linux startup remains unchanged.
 
 ### Shared Windows lifecycle and local control (W13)
 
@@ -23,10 +23,48 @@ selects a separate qualification/control instance (also use a separate
 `--state-dir`). This never installs a service or activates AD/proxy/log sinks.
 W14 wires managed `--service --config PATH` proxy bootstrap and virtual-account
 provisioning; W15 adds the owned service and local-history commands below.
-General foreground bootstrap and packaging remain later-phase gates. Consenting
+Normal foreground execution now uses the same proxy engine; see the deployment
+guide for private inputs, console cancellation and reload boundaries. Consenting
 native tests verified isolated SCM crash recovery, clean stop without restart,
 duplicate refusal and bounded drain failures; LocalSystem was only a synthetic
 test identity, not the intended production account.
+
+### Windows foreground and runtime policies (W16)
+
+`adbind.exe --config ABSOLUTE_PATH --state-dir ABSOLUTE_PRIVATE_DIRECTORY
+--name adbind-manual` starts DNS/Kerberos/LDAP proxies without installing a
+service, changing host DNS or registering a provider. Ctrl+C drains the same
+owners used by SCM. Foreground config/keytab/TLS identity and configured CA inputs must have
+private local ACLs; the keytab is selected and validated before listeners start.
+Use file logging with Event Log disabled for a standalone unregistered instance.
+`--verify-credentials` additionally requires initial actual-identity TGT/protected
+LDAP validation; otherwise the process may start degraded during DC outages.
+Authentication race/password-cache policies require the same explicit risk
+acknowledgments as service enable.
+
+Foreground checks its source every two seconds. Allowed credential/trust/LDAP
+policy replacements are prepared, positively validated, and fingerprint-rechecked
+before publication. Failed replacements retain the current generation and emit
+diagnostics. Listener/logging/domain/limit changes require restart. Publication
+disconnects old LDAP sessions, cancels their operations and drains borrowed
+generations before disposing authorization/cache/domain owners; clients reconnect.
+No winbind handler is constructed. Live status includes effective non-secret
+policy, policy revision, reload-failure/preparation state and retired-generation
+count in addition to listener/DC/log/cache/auth counters.
+
+Managed inputs are immutable ownership-manifest resources, **not** watched
+editable foreground files. Apply service credential/config/binary changes with
+`adctl service enable`; verification failure restores the previous installation.
+The managed installation generation and the in-process policy revision are
+separate status fields.
+
+Build a credential-free Windows package with
+`RELEASE_VERSION=vX.Y.Z make release-windows`. Both commands report that version;
+the ZIP contains provider-enabled executables, public examples/operator docs,
+per-command SBOMs, an explicit manifest and checksums. No keytab, actual local
+config, certificate/private key, DLL from a workstation, or test binary belongs
+in the package. Native CI on Server 2022/2025 does not authorize a Windows release
+or substitute for W17 live-AD/reboot/soak gates.
 
 ### Transactional Windows service enable (W14)
 

@@ -1,8 +1,6 @@
 package dns
 
 import (
-	"bufio"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -42,33 +40,9 @@ func init() {
 	defaultDNSServers = LoadOSDNSServers()
 }
 
-// LoadOSDNSServers reads OS resolver configuration and returns nameserver IPs.
+// LoadOSDNSServers reads the platform resolver configuration.
 func LoadOSDNSServers() []string {
-	file, err := os.Open("/etc/resolv.conf")
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-
-	servers := []string{}
-	seen := make(map[string]struct{})
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			addr := fields[1]
-			if _, ok := seen[addr]; ok {
-				continue
-			}
-			seen[addr] = struct{}{}
-			servers = append(servers, addr)
-		}
-	}
-	return servers
+	return loadOSDNSServers()
 }
 
 // DefaultDNSServers returns the configured OS DNS servers.

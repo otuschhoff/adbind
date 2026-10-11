@@ -92,6 +92,9 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 // Returns (nil, nil) when domain lifecycle is not enabled.
 func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions) (*Domain, error) {
 	if cfg != nil {
+		if cfg.Profile() == config.WindowsProxyProfile {
+			return nil, config.ErrRuntimeUnsupported
+		}
 		if err := cfg.RequireSupportedRuntime(); err != nil {
 			return nil, err
 		}
@@ -178,6 +181,9 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if cfg == nil {
 		return nil, errors.New("infrastructure requires configuration")
 	}
+	if cfg.Profile() == config.WindowsProxyProfile {
+		return nil, config.ErrRuntimeUnsupported
+	}
 	if err := cfg.RequireSupportedRuntime(); err != nil {
 		return nil, err
 	}
@@ -234,6 +240,9 @@ func LDAPDialer(dc dcrouter.DC) ldapclient.ContextDialer {
 
 func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient) (*Domain, error) {
 	if cfg != nil {
+		if cfg.Profile() == config.WindowsProxyProfile {
+			return nil, config.ErrRuntimeUnsupported
+		}
 		if err := cfg.RequireSupportedRuntime(); err != nil {
 			return nil, err
 		}
