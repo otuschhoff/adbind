@@ -10,7 +10,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
-	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -19,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
@@ -646,15 +646,20 @@ func TestSocketDiagnosticsNeverRecordPayloads(t *testing.T) {
 }
 
 func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
-	output, err := os.CreateTemp(t.TempDir(), "debug")
+	output := filepath.Join(t.TempDir(), "private", "debug.jsonl")
+	logger, err := logging.NewLoggerWithOptions(logging.Options{
+		DisableConsole: true,
+		File:           &logging.FileOptions{Path: output},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer output.Close()
-	oldOutput, oldStdout := log.Writer(), os.Stdout
-	log.SetOutput(output)
-	os.Stdout = output
-	defer func() { log.SetOutput(oldOutput); os.Stdout = oldStdout }()
+	defer logger.Close()
+	restore, err := logging.BindDefault(logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restore()
 	secret := []byte("synthetic-secret-session-key")
 	response := &protocol.WinbinddResponse{StructVersion: 2, ExtraData: secret}
 	copy(response.Data[256:], secret)
@@ -678,7 +683,10 @@ func TestSocketDebugOutputOmitsResponseBytes(t *testing.T) {
 	}
 	client.Close()
 	<-done
-	data, err := os.ReadFile(output.Name())
+	if err := logger.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(output)
 	if err != nil {
 		t.Fatal(err)
 	}

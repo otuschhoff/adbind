@@ -131,6 +131,64 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 	}
 }
 
+func TestBoundedDeletionBatchRollsBackRecordsAndIndexes(t *testing.T) {
+	persist.CloseGlobal()
+	store, err := persist.InitializeGlobal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { persist.CloseGlobal() })
+	dns := make([]string, 128)
+	for index := range dns {
+		name := fmt.Sprintf("user%03d", index)
+		dns[index] = "CN=" + name + ",DC=example,DC=test"
+		if err := SaveProjectedEntry("dc1", ldap.NewEntry(dns[index], map[string][]string{
+			"objectClass": {"user"}, "sAMAccountName": {name},
+		}), nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := DeleteRecords(nil); err == nil {
+		t.Fatal("empty batch accepted")
+	}
+	if err := DeleteRecords(append(append([]string(nil), dns...), dns[0])); err == nil {
+		t.Fatal("oversized batch accepted")
+	}
+	var last ObjectRecord
+	if _, err := store.GetJSON(keyForDN(dns[127]), &last); err != nil {
+		t.Fatal(err)
+	}
+	// A valid JSON value of the wrong type fails decoding after earlier deletions.
+	if err := store.SetJSON(keyForDN(dns[127]), "corrupt-record"); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteRecords(dns); err == nil {
+		t.Fatal("corrupt record did not abort batch")
+	}
+	for index := range 127 {
+		name := fmt.Sprintf("user%03d", index)
+		if FindDN("example.test", "samaccountname", name) != dns[index] {
+			t.Fatal("failed batch partially removed record/index", index)
+		}
+	}
+	if err := store.SetJSON(keyForDN(dns[127]), last); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteRecords(dns); err != nil {
+		t.Fatal(err)
+	}
+	for index, dn := range dns {
+		if _, found, err := LoadObjectRecordByDN(dn); err != nil || found {
+			t.Fatal("deleted record retained", index, err)
+		}
+		var indexed string
+		key := ldapIndexPrefix + "example.test:samaccountname:" + fmt.Sprintf("user%03d", index)
+		if found, err := store.GetJSON(key, &indexed); err != nil || found {
+			t.Fatal("deleted index retained", index, err)
+		}
+	}
+}
+
 func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 	persist.CloseGlobal()
 	store, err := persist.InitializeGlobal(t.TempDir())

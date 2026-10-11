@@ -419,20 +419,33 @@ func deleteRecordIndexes(tx *persist.Transaction, record ObjectRecord) error {
 }
 
 func DeleteRecord(dn string) error {
+	return DeleteRecords([]string{dn})
+}
+
+// DeleteRecords removes a bounded batch and its indexes in one durable transaction.
+func DeleteRecords(dns []string) error {
+	if len(dns) == 0 || len(dns) > 128 {
+		return fmt.Errorf("LDAP cache deletion requires between 1 and 128 records")
+	}
 	defer InvalidateQueries()
 	store := persist.Global()
 	if store == nil {
 		return fmt.Errorf("LDAP cache persistence unavailable")
 	}
 	return store.Update(func(tx *persist.Transaction) error {
-		var record ObjectRecord
-		if _, err := tx.GetJSON(keyForDN(dn), &record); err != nil {
-			return err
+		for _, dn := range dns {
+			var record ObjectRecord
+			if _, err := tx.GetJSON(keyForDN(dn), &record); err != nil {
+				return err
+			}
+			if err := deleteRecordIndexes(tx, record); err != nil {
+				return err
+			}
+			if err := tx.Delete(keyForDN(dn)); err != nil {
+				return err
+			}
 		}
-		if err := deleteRecordIndexes(tx, record); err != nil {
-			return err
-		}
-		return tx.Delete(keyForDN(dn))
+		return nil
 	})
 }
 
