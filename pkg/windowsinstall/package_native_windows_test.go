@@ -20,6 +20,7 @@ var packageBinary = flag.String("w16-binary", "", "Explicit extracted clean-pack
 var packageControl = flag.String("w16-adctl", "", "Explicit extracted clean-package adctl executable")
 var packageKeytab = flag.String("w16-keytab", "", "Protected task-owned temporary W16 lab.keytab")
 var packageDomain = flag.String("w16-domain", "", "Explicit approved read-only AD domain")
+var packagePrefix = flag.String("qualification-prefix", "adbind-w16-", "Isolated instance prefix: adbind-w16- or adbind-w17-")
 
 func TestW16NativeCleanPackageInstallation(t *testing.T) {
 	if *packageBinary == "" || *packageControl == "" || *packageKeytab == "" || *packageDomain == "" {
@@ -28,10 +29,13 @@ func TestW16NativeCleanPackageInstallation(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		t.Fatal("clean package install qualification requires manual elevation")
 	}
-	if filepath.Base(*packageKeytab) != "lab.keytab" || !strings.Contains(filepath.Dir(*packageKeytab), "adbind-w16-") {
-		t.Fatal("qualification requires a protected task-owned W16 credential copy")
+	if *packagePrefix != "adbind-w16-" && *packagePrefix != "adbind-w17-" {
+		t.Fatal("unsupported isolated qualification prefix")
 	}
-	name := strings.Replace(nativeName(t), "adbind-w14-", "adbind-w16-", 1)
+	if filepath.Base(*packageKeytab) != "lab.keytab" || !strings.HasPrefix(filepath.Base(filepath.Dir(*packageKeytab)), *packagePrefix) {
+		t.Fatal("qualification requires a protected task-owned credential copy")
+	}
+	name := strings.Replace(nativeName(t), "adbind-w14-", *packagePrefix, 1)
 	t.Cleanup(func() { nativeCleanup(t, name) })
 	root := filepath.Join(t.TempDir(), "private")
 	if err := windowsplatform.PreparePrivateDirectory(root); err != nil {

@@ -24,19 +24,23 @@ import (
 var foregroundBinary = flag.String("w16-binary", "", "Explicit approved clean-package adbind executable")
 var foregroundKeytab = flag.String("w16-keytab", "", "Protected task-owned temporary lab.keytab")
 var foregroundDomain = flag.String("w16-domain", "", "Explicit approved read-only AD domain")
+var foregroundPrefix = flag.String("qualification-prefix", "adbind-w16-", "Isolated instance prefix: adbind-w16- or adbind-w17-")
 
 func TestW16NativeForegroundTrafficReloadAndCtrlC(t *testing.T) {
 	if *foregroundBinary == "" || *foregroundKeytab == "" || *foregroundDomain == "" {
 		t.Skip("explicit isolated W16 clean-package/read-only AD consent required")
 	}
-	if filepath.Base(*foregroundKeytab) != "lab.keytab" || !strings.Contains(filepath.Dir(*foregroundKeytab), "adbind-w16-") {
-		t.Fatal("qualification requires a protected task-owned W16 credential copy")
+	if *foregroundPrefix != "adbind-w16-" && *foregroundPrefix != "adbind-w17-" {
+		t.Fatal("unsupported isolated qualification prefix")
+	}
+	if filepath.Base(*foregroundKeytab) != "lab.keytab" || !strings.HasPrefix(filepath.Base(filepath.Dir(*foregroundKeytab)), *foregroundPrefix) {
+		t.Fatal("qualification requires a protected task-owned credential copy")
 	}
 	var unique [8]byte
 	if _, err := rand.Read(unique[:]); err != nil {
 		t.Fatal(err)
 	}
-	name := "adbind-w16-fg-" + hex.EncodeToString(unique[:])
+	name := *foregroundPrefix + "fg-" + hex.EncodeToString(unique[:])
 	root := filepath.Join(t.TempDir(), "private")
 	if err := windowsplatform.PreparePrivateDirectory(root); err != nil {
 		t.Fatal(err)
