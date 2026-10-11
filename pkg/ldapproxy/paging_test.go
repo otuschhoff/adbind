@@ -100,6 +100,7 @@ func TestWireExplicitAbandonAndStartTLSInvalidatePaging(t *testing.T) {
 			_, err = client.Search(request)
 			assertCode(t, err, 53)
 		}
+		waitCache(t, func() bool { return session.releases.Load() != 0 })
 		if session.calls.Load() != 2 || session.releases.Load() != 1 {
 			t.Fatal("abandon/StartTLS retained state or changed owner", session.calls.Load(), session.releases.Load())
 		}
