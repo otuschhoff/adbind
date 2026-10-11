@@ -994,8 +994,8 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | done (shared bounded lifecycle, authenticated local named pipe, SCM checkpoints/stop/recovery and native qualification; production bootstrap/install/CLI remain gated) |
 | W14 | Transactional installation and secure provisioning | W01, W06, W13 | 1, 8, 12, 15 | done (owned secure publication, virtual account, actual-identity TGT/protected LDAP, native enable/update/rollback; optional firewall publication remains an authorized release qualification) |
 | W15 | Service management and log-query CLI | W14 | 1, 10 | done |
-| W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | implemented; native qualification follow-up blocked |
-| W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | pending |
+| W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | done (supported offline CI and isolated clean-install evidence; live release certification remains W17) |
+| W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | supported offline prerequisite done; live qualification blocked pending designated environments/consent |
 
 ### W00 - Establish the baseline
 
@@ -3013,8 +3013,8 @@ credentials, test certificates/private keys, or local configuration.
   updates atomically at foreground commit without relabeling queued events.
 - Native Windows 2022/2025 CI is wired alongside Linux. It runs real common
   build/test/vet/race/shuffle and clean extraction/version/resource/package
-  checks, not cross-builds disguised as native tests. Hosted execution has
-  **not** occurred in this work session and is not counted as passing.
+  checks, not cross-builds disguised as native tests. Supported-host qualification
+  subsequently passed in the W17 prerequisite checkpoint recorded below.
 - `make release-windows` builds both commands with the same requested version
   and embedded Event Log resources. The deterministic amd64 ZIP uses a strict
   public-input/artifact whitelist, manifest, hashes and per-command SBOMs.
@@ -3070,7 +3070,7 @@ credentials, test certificates/private keys, or local configuration.
   service/provider/managed roots, temporary credential copy and native staging
   were removed; the original repository keytab remains unchanged and mode 0600.
 
-**Exact remaining W16 blocker:** the rebuilt native race-instrumented
+**Historical W16 handoff blocker, resolved by supported hosted execution:** the rebuilt native race-instrumented
 `windowsplatform.test.exe` disappeared from its task-owned staging path twice,
 including after a verified copy; launch first reported missing-file, then access
 denied, then the file was absent again. A runnable peer retained the expected
@@ -3079,18 +3079,18 @@ existing object-audit queries provided no explanation (visibility/audit coverage
 is incomplete). No exclusion, renamed/rebuilt evasion, protection setting change,
 quarantine restore or host audit reconfiguration was attempted. Its revised
 private-state test retains the original +2 handle threshold, warms setup GC and
-additionally proves closed directory handles permit rename, but **that revised
-native race test is unpassed** until the unexplained host removal is resolved
-or it runs on an independently approved supported CI host. W16 is not marked
-fully qualified and W17 is not authorized.
+additionally proves closed directory handles permit rename. That revised native
+race test subsequently passed on both independently approved Server 2022/2025
+CI hosts, without protection changes or threshold relaxation. The old lab's
+unexplained removal remains unexplained, but no longer blocks W16's offline gate.
 
 Session evidence is retained outside the repository under the W16-named files:
 Linux checks, initial/final native suites, race failures and requalification,
 clean package/install/foreground logs, read-only host diagnostics and exact
 reproduction scripts. No native-lab trace/keytab enters the release package or
 git. The lab OS remains portability evidence, not Windows 11/Server 2022/2025
-certification; hosted CI execution, W17 OS/reboot/soak/lockout/retention/firewall
-release qualification remain explicit future gates.
+certification; the W17 live OS/reboot/soak/lockout/retention/firewall release
+qualification remains an explicit future gate.
 
 ### W17 - Qualify and authorize release
 
@@ -3156,6 +3156,29 @@ lease cleanup. Paging tests now wait up to the existing one-second cleanup
 budget and still assert exactly one release, no reborrow and no switched DC.
 The exact failing seed passed 100 focused race repetitions. Response delivery
 still does not block on cleanup.
+
+**Verified prerequisite completion:** final source `bc890e9` passed all jobs in
+[38170089872](https://github.com/otuschhoff/adbind/actions/runs/38170089872)
+with Go 1.26.9. Ubuntu's full build/test/vet/two fixed-seed race passes (two
+repetitions each)/random race pass (three repetitions) and reachable vulnerability
+gate passed in 8m46s. Native Server 2022 passed in 13m14s and Server 2025 in
+17m29s, including production builds/resources, clean package/SBOM/version/
+reproducibility checks, common tests/vet and every repeated race/shuffle pass.
+The private-state 50-cycle test retained its +2 handle threshold and closed-root
+rename checks. No live/elevated fixture skips are counted as passing live tests.
+Full patched local serialized Linux `make check`, affected Windows vet, and
+`make security` also passed. Sanitized logs and run metadata are retained in the
+session evidence directory, not packaged credentials or AD traces.
+
+Re-evaluation: W16's supported offline/native execution blocker is resolved;
+its previous isolated clean-install/foreground evidence remains scoped to that
+approved lab. W17 release authorization is **not complete**. No Windows 11
+target, dedicated AD mutation/lockout/replication fixtures, target-host reboot
+permission, two-hour combined-fault soak, 100 restart cycles or authorized
+firewall publication/rollback environment was supplied for this checkpoint.
+These actual tests, applicable service-identity trust/retention checks and their
+measured section 9 evidence must be executed on designated consenting hosts
+before release. Hosted mock/offline success cannot substitute for them.
 
 **Scope:** execute all section 9 gates on Windows Server 2022/2025 and Windows 11
 amd64, including SCM reboot behavior, actual AD trust and sign/seal, replication
