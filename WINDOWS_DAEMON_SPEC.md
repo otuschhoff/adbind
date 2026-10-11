@@ -3128,6 +3128,26 @@ retry only paired TCP-listen fixture failures, with diagnostics and a 32-attempt
 bound; production fixed-port failure behavior and both-transport checks are
 unchanged. The exact failing seed passed 30 native Linux race repetitions.
 
+Both native Windows jobs in run 38166265755 completed every fixed/random
+race/shuffle pass, including the revised private-state ownership/handle test.
+Run [38167536996](https://github.com/otuschhoff/adbind/actions/runs/38167536996)
+also passed Server 2022 and the complete Ubuntu `make check`, but exposed two
+further gates:
+
+- Server 2025's combined credential-cache test assumed the negative DC's TLS
+  connection finished before the positive DC's 30ms delay. When cancellation
+  prevented an actual negative verdict, caching the live success was correct.
+  The fixture now fences the positive response on receipt of the protected
+  negative verdict, explicitly exercising the conflicting-vote cache rule.
+  The final fixture passed 15 local race repetitions.
+- The reachable vulnerability gate reported newly published Go standard-library
+  and `x/net` advisories. Build/module/release/CI now consistently select Go
+  1.26.9 and `x/net` 0.60.0, with the dependency graph's required `x/crypto`
+  0.57.0, `x/sys` 0.48.0 and `x/term` 0.46.0. The module's minimum language
+  version remains 1.26.0. The patched local `make security` reports zero
+  reachable vulnerabilities; an uncalled module advisory is not a reachable
+  pass failure.
+
 **Scope:** execute all section 9 gates on Windows Server 2022/2025 and Windows 11
 amd64, including SCM reboot behavior, actual AD trust and sign/seal, replication
 lag, dedicated-account lockout tests, offline credentials, and failure soak.
