@@ -181,7 +181,7 @@ func (tiers fallbackTestTiers) LookupPlanWithReason(string) ([]string, []string,
 }
 
 func TestZeroDelayFallbackStillResolves(t *testing.T) {
-	service, err := startResolverService("127.0.0.1:0", netutil.Limits{}, &stubResolver{})
+	service, err := startResolverTestService(t, netutil.Limits{}, &stubResolver{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func (provider outcomeDNSProvider) BeginDNSAttempt(string, string) (func(error),
 
 func TestSERVFAILFeedbackAndRecoveryAreNotNegativeCached(t *testing.T) {
 	backend := &recoveringResolver{}
-	service, err := startResolverService("127.0.0.1:0", netutil.Limits{}, backend)
+	service, err := startResolverTestService(t, netutil.Limits{}, backend)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +339,7 @@ func (resolver *blockingResolver) LookupHost(ctx context.Context, hostname strin
 
 func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 	resolver := &blockingResolver{entered: make(chan struct{}), exited: make(chan struct{})}
-	service, err := startResolverService("127.0.0.1:0", netutil.Limits{MaxConnections: 2, MaxWorkers: 3, ShutdownTimeout: time.Second}, resolver)
+	service, err := startResolverTestService(t, netutil.Limits{MaxConnections: 2, MaxWorkers: 3, ShutdownTimeout: time.Second}, resolver)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -395,8 +395,27 @@ func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 	}
 }
 
+func startResolverTestService(t *testing.T, limits netutil.Limits, resolver Resolver) (*ResolverService, error) {
+	t.Helper()
+	var err error
+	for range 32 {
+		var service *ResolverService
+		service, err = startResolverService("127.0.0.1:0", limits, resolver)
+		if err == nil {
+			return service, nil
+		}
+		// UDP port zero does not reserve the same port in TCP's ephemeral pool.
+		var bind *net.OpError
+		if !errors.As(err, &bind) || bind.Op != "listen" || bind.Net != "tcp" {
+			return nil, err
+		}
+		t.Logf("retrying common UDP/TCP fixture port after bind failure: %v", err)
+	}
+	return nil, err
+}
+
 func TestResolverServiceTCPDeadlineAndSuccess(t *testing.T) {
-	service, err := startResolverService("127.0.0.1:0", netutil.Limits{IOTimeout: 50 * time.Millisecond}, &stubResolver{})
+	service, err := startResolverTestService(t, netutil.Limits{IOTimeout: 50 * time.Millisecond}, &stubResolver{})
 	if err != nil {
 		t.Fatal(err)
 	}

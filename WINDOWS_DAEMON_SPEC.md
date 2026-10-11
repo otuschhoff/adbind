@@ -3119,6 +3119,15 @@ full race/shuffle reruns are required before changing the W16 ledger; actual AD,
 Windows 11, reboot, two-hour soak and 100 service restart gates still require
 designated environments and explicit phase-specific consent.
 
+The corrected local serialized Linux `make check` passed. The second hosted
+run, [38166265755](https://github.com/otuschhoff/adbind/actions/runs/38166265755),
+passed Ubuntu build/test/vet and both fixed race seeds, then exposed a separate
+random-shuffle fixture collision: UDP port-zero allocation selected a port
+already occupied in TCP's independent ephemeral pool. Shared resolver tests now
+retry only paired TCP-listen fixture failures, with diagnostics and a 32-attempt
+bound; production fixed-port failure behavior and both-transport checks are
+unchanged. The exact failing seed passed 30 native Linux race repetitions.
+
 **Scope:** execute all section 9 gates on Windows Server 2022/2025 and Windows 11
 amd64, including SCM reboot behavior, actual AD trust and sign/seal, replication
 lag, dedicated-account lockout tests, offline credentials, and failure soak.
