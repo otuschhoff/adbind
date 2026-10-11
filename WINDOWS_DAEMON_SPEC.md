@@ -3180,6 +3180,45 @@ These actual tests, applicable service-identity trust/retention checks and their
 measured section 9 evidence must be executed on designated consenting hosts
 before release. Hosted mock/offline success cannot substitute for them.
 
+#### Limited consenting-lab follow-up
+
+The user supplied only `labd1-node01` and authorized isolated `adbind-w17-*`
+instances, protected temporary keytab copies and read-only AD checks, with manual
+elevation and no reboot, AD-account/password/policy changes, firewall changes or
+protection-setting changes. The host reports Windows 10.0.17763; this is **not**
+the required Windows 11/Server 2022/2025 live certification matrix.
+
+Existing native clean-package and foreground fixtures now accept only the
+explicit `adbind-w16-` or `adbind-w17-` qualification prefixes (default unchanged).
+The credential must be `lab.keytab` directly inside a matching isolated staging
+directory; no production service-name/path override is introduced. The patched
+Go 1.26.9 `v0.0.0-w17` package was built with both SBOMs, manifest, resources and
+matching executable versions, then extracted into the private isolated stage.
+
+- Unelevated actual foreground qualification passed three repetitions in
+  8.58s/8.58s/8.52s. Verified GSS-sealed read-only AD queries, unbound loopback
+  LDAP, exact-query hits, independent endpoint recovery, duplicate ownership
+  refusal, rejected restart-only reload, positively verified policy publication,
+  old-session retirement and Ctrl+C all passed. Native shutdown measured
+  10.7205ms/17.0771ms/11.0706ms.
+- Manually elevated clean service qualification passed three repetitions in
+  9.36s/9.29s/9.44s: service-SID credential verification/readiness, effective
+  managed/live status, restart, Event Log/file queries and disable preserving
+  protected managed inputs. Each fixture cleaned its exact service/provider/
+  managed roots; no production service or firewall was modified.
+- Cleanup confirmed no isolated service/provider/managed roots. The temporary
+  credential's elevated-account ACL correctly denied SSH deletion; manual
+  elevated cleanup removed it, the exact staging directory and bootstrap.
+  Independent SSH checks confirmed both staging/bootstrap absent. Local compiled
+  fixtures were removed; original ignored source keytab remains mode 0600.
+
+Session-only `w17-lab-*` logs/scripts retain the commands and measured evidence.
+Affected native fixtures compiled and passed Windows vet. This checkpoint
+qualifies the patched package on the supplied lab and preserves strict input
+ACLs; it does not complete W17. Unsupported host OS, missing dedicated-account
+mutation/lockout/replication fixtures, reboots, two-hour soak, 100 restart cycles
+and firewall publication/rollback remain unexecuted and block release.
+
 **Scope:** execute all section 9 gates on Windows Server 2022/2025 and Windows 11
 amd64, including SCM reboot behavior, actual AD trust and sign/seal, replication
 lag, dedicated-account lockout tests, offline credentials, and failure soak.
