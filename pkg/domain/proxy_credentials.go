@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 )
 
@@ -49,7 +50,8 @@ func (d *Domain) ProxyCredentialGeneration() string {
 	default:
 	}
 	state := fmt.Sprintf("%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%s\x00%t\x00%d\x00%t", d.dnsDomain, d.baseDN,
-		d.cfg.KerberosPrincipal, trust, d.cfg.TLSCAFile, d.cfg.TLSRevocation, d.cfg.Protection, stopped, d.router.ProtectionRevision(), d.cfg.LDAPProxyReads)
+		(credentialbackend.Identity{Backend: d.cfg.CredentialBackend, Principal: d.cfg.KerberosPrincipal}).Scope(),
+		trust, d.cfg.TLSCAFile, d.cfg.TLSRevocation, d.cfg.Protection, stopped, d.router.ProtectionRevision(), d.cfg.LDAPProxyReads)
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(state)))
 }
 

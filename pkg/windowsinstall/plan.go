@@ -96,6 +96,12 @@ func Prepare(opts Options, paths windowsplatform.Paths, shortName string, readPr
 	if cfg.Profile() != config.WindowsProxyProfile || cfg.Kerberos == nil {
 		return nil, errors.New("enable requires windows_proxy with a machine keytab")
 	}
+	if cfg.CredentialBackend() == "sspi" && (opts.Keytab != "" || opts.Principal != "") {
+		return nil, errors.New("SSPI credentials do not accept --keytab or --principal")
+	}
+	if err := cfg.RequireCredentialBackend(); err != nil {
+		return nil, err
+	}
 	if cfg.LDAP.BindPassword != "" || cfg.LDAP.BindDN != "" {
 		return nil, errors.New("managed service uses machine GSSAPI, not simple-bind credentials")
 	}

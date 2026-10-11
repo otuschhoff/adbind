@@ -4,6 +4,8 @@ runtime:
   profile: windows_proxy
 domain:
   dns_domain: ad.example.test
+kerberos:
+  credential_backend: keytab
 ldap:
   use_tls: true
   protection: tls

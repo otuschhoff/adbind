@@ -377,10 +377,6 @@ logging:
 		func(c *Config) { *c.LDAPProxy.Auth.Deadline = 20 * time.Second },
 		func(c *Config) { *c.LDAPProxy.CacheEnabled = false },
 		func(c *Config) { c.LDAPProxy.AllowedAttributes = []string{"name"} },
-		func(c *Config) {
-			c.Kerberos.Principal = "WEBHOST$@EXAMPLE.TEST"
-			c.principalSelection.Source = "hostname"
-		},
 	} {
 		next := cfg.Snapshot()
 		mutate(next)
@@ -389,6 +385,10 @@ logging:
 		}
 	}
 	for _, mutate := range []func(*Config){
+		func(c *Config) {
+			c.Kerberos.Principal = "WEBHOST$@EXAMPLE.TEST"
+			c.principalSelection.Source = "hostname"
+		},
 		func(c *Config) { c.Runtime.Profile = LinuxWinbindProfile },
 		func(c *Config) { *c.Listeners.DNS.Port = 2053 },
 		func(c *Config) { *c.Listeners.DNS.Enabled = false },

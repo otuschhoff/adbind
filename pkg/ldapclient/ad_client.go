@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
@@ -131,21 +132,22 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
-	ProxySearch   bool
-	Dialer        ContextDialer
-	Server        string
-	BindDN        string
-	BindPassword  string
-	BaseDN        string
-	UseTLS        bool
-	TLSCAFile     string
-	Protection    string
-	TLSRevocation string
-	Trust         *ldaptransport.Trust
-	Isolated      bool
-	Domain        string
-	DNSDomain     string
-	PageSize      int
+	CredentialBackend credentialbackend.Kind
+	ProxySearch       bool
+	Dialer            ContextDialer
+	Server            string
+	BindDN            string
+	BindPassword      string
+	BaseDN            string
+	UseTLS            bool
+	TLSCAFile         string
+	Protection        string
+	TLSRevocation     string
+	Trust             *ldaptransport.Trust
+	Isolated          bool
+	Domain            string
+	DNSDomain         string
+	PageSize          int
 	// Kerberos/GSSAPI authentication (optional, takes precedence over BindDN/BindPassword)
 	KerberosKeytab     string
 	KerberosPrincipal  string
@@ -199,6 +201,9 @@ func NewADClient(config Config) (*ADClient, error) {
 }
 
 func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
+	if err := credentialbackend.RequireAvailable(config.CredentialBackend); err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -386,7 +391,10 @@ type ContextDialer interface {
 }
 
 func bindGSSAPIContext(ctx context.Context, conn *ldap.Conn, config Config, host string) error {
-	service := krb5.NewContextService(ctx, toKrb5Config(config), config.KerberosKDCOverride)
+	service, err := krb5.NewMachineContextService(ctx, config.CredentialBackend, toKrb5Config(config), config.KerberosKDCOverride)
+	if err != nil {
+		return err
+	}
 	defer service.Close()
 	spn, err := validatedLDAPSPN(config, host)
 	if err != nil {

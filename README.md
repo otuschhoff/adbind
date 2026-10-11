@@ -42,7 +42,7 @@ LDAP validation; otherwise the process may start degraded during DC outages.
 Authentication race/password-cache policies require the same explicit risk
 acknowledgments as service enable.
 
-Foreground checks its source every two seconds. Allowed credential/trust/LDAP
+Foreground checks its source every two seconds. Allowed same-account keytab/trust/LDAP
 policy replacements are prepared, positively validated, and fingerprint-rechecked
 before publication. Failed replacements retain the current generation and emit
 diagnostics. Listener/logging/domain/limit changes require restart. Publication
@@ -67,6 +67,17 @@ in the package. Native CI on Server 2022/2025 does not authorize a Windows relea
 or substitute for W17 live-AD/reboot/soak gates.
 
 ### Transactional Windows service enable (W14)
+
+W18 makes `kerberos.credential_backend` explicit: omitted means `keytab`.
+`sspi` is accepted only as a Windows configuration plan and is **not implemented**;
+runtime, source loading and service enable fail before acquiring credentials.
+It cannot be combined with keytab/principal overrides or simple-bind credentials.
+Windows machine backend/account changes require restart or transactional re-enable,
+not hot reload; same-account keytab replacement remains generation-reloadable.
+New installations pin non-secret backend/account ownership in the installation
+manifest. Legacy keytab manifests remain readable, but older binaries reject the
+new manifest rather than silently interpreting another backend as keytab.
+Native SSPI and separate-account Windows join remain future W19/W20 work.
 
 Run from an elevated terminal with an existing approved machine keytab; Windows
 domain membership does not provide an exportable keytab, and enable never joins,

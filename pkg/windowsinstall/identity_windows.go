@@ -62,6 +62,9 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 		manifest.Owner != owner || manifest.Name != name || manifest.SID != sid || manifest.Generation != generation {
 		return nil, "", errors.Join(errors.New("managed service ownership or generation is invalid"), dir.Close())
 	}
+	if err := validateStoredCredentials(manifest.Credentials); err != nil {
+		return nil, "", errors.Join(err, dir.Close())
+	}
 	body, err := read(filepath.Base(paths.Config))
 	if err != nil {
 		return nil, "", errors.Join(err, dir.Close())
@@ -75,6 +78,9 @@ func ManagedServiceConfig(name, configPath, stateDir string, generation uint64) 
 	}
 	cfg, err := config.ParseConfigPlan(body)
 	if err != nil {
+		return nil, "", err
+	}
+	if err := validateCredentialManifest(manifest.Credentials, cfg); err != nil {
 		return nil, "", err
 	}
 	if cfg.Kerberos == nil || cfg.Kerberos.Keytab != paths.Keytab {

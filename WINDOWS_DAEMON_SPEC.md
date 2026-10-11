@@ -47,7 +47,9 @@ amd64. Other architectures require their own build and runtime qualification.
 - SCM service name is `adbind`, with automatic delayed start and bounded recovery
   actions after unexpected process failure. Graceful stop does not restart it.
 - Default identity is the least-privileged virtual service account
-  `NT SERVICE\adbind`, not LocalSystem. AD access uses the configured keytab.
+  `NT SERVICE\adbind`, not LocalSystem. Current AD access uses the configured
+  keytab; the proposed SSPI extension below may use Windows-managed machine
+  credentials without changing the local service identity.
 - Use `%ProgramFiles%\adbind` for installed executables and
   `%ProgramData%\adbind` for configuration, credentials, state, and optional logs.
   Resolve paths through Windows known-folder APIs, not a caller-controlled
@@ -139,7 +141,7 @@ not a supplied hostname or forwarded header. Wildcard/non-loopback listeners
 must require TLS and authenticated clients and cannot enable this anonymous
 machine-query policy. Allow operators to disable trusted-local access entirely.
 
-Unbound local queries execute using protected, keytab-authenticated machine
+Unbound local queries execute using protected, machine-authenticated
 connections under a distinct `trusted_local` authorization context. Restrict
 that context to read-only user/group identity and membership data within
 configured domain search bases, with an explicit attribute allowlist, query
@@ -181,7 +183,8 @@ transport protection. TLS 1.2 is the minimum; prefer TLS 1.3 where supported
 and use platform/library secure cipher defaults without legacy overrides.
 
 Authenticate directory connections with Kerberos GSSAPI using the selected
-keytab principal and validated DC SPN. Support an explicitly selected alternative
+credential backend and validated DC SPN (currently a keytab principal; proposed
+SSPI below uses the confirmed Windows computer identity). Support an explicitly selected alternative
 of mutually authenticated GSSAPI with an actual SASL confidentiality layer
 (sign **and** seal) protecting every subsequent LDAP message. Authentication-only
 GSSAPI or signing without sealing is not equivalent to confidentiality.
@@ -583,6 +586,10 @@ JSON includes a schema version and the same explicit states.
 
 ### Keytab provisioning as part of enable
 
+This is the existing `keytab` backend contract. The proposed `sspi` backend
+instead requires actual-identity native verification and no keytab, as defined
+below; neither backend may silently fall back to the other.
+
 1. Require an explicit existing keytab or an already provisioned managed one.
    Validate format, intended principal/realm, usable encryption types, and
    compatibility with configured AD identity without printing key material.
@@ -618,6 +625,181 @@ Document how an administrator provisions a dedicated keytab using the existing
 [join workflow](cmd/adctl/join.go) where supported or approved AD tooling.
 Do not assume the current join command's Linux file outputs work on Windows.
 
+### Proposed native SSPI and Windows-aware account provisioning
+
+**Status:** specification only, not implemented or qualified by W00-W17.
+These are two independent extensions: native Windows machine authentication
+without a keytab, and explicit provisioning of a separate AD account/keytab.
+Neither authorizes implicit Windows domain join/rejoin or AD mutation during
+service enable. Linux join, authentication and defaults remain unchanged.
+
+#### Credential backend selection and identity
+
+- Add Windows-profile `kerberos.credential_backend: keytab|sspi`, defaulting
+  to `keytab` for existing installations. Linux rejects `sspi`; unsupported
+  values/field combinations are explicit errors. W18 implements the selector;
+  native credential acquisition and provisioning commands remain unsupported
+  until their separate phases are implemented and qualified.
+- `keytab` retains the existing private-input, principal-selection, TGT and
+  protected LDAP rules. Accept either an approved imported keytab or one from
+  the dedicated-account provisioning command below.
+- `sspi` uses Windows-managed credentials for the domain-joined host's confirmed
+  computer account. Never extract machine passwords/LSA secrets, export tickets
+  or session keys, or create a host-machine keytab. Windows manages computer
+  password and ticket rotation; adbind does not reset the secure channel.
+- Acquire native credentials under the actual `NT SERVICE\adbind` network
+  context. Verify intended computer identity, domain membership and protected AD
+  access through supported native APIs and directory checks; a hostname suffix,
+  local username or successful credential-handle acquisition is insufficient.
+  Do not run as LocalSystem or broaden privileges to obtain a pass.
+- Ordinary foreground default credentials belong to the interactive user.
+  Reject SSPI foreground unless its actual token/network identity can be proven
+  to be the intended computer identity. Never substitute user directory authority.
+  Keep current-user, non-domain-joined keytab foreground operation available.
+- In SSPI mode reject keytab/principal configuration and `--keytab`/`--principal`
+  overrides rather than ignore them. No automatic keytab, NTLM, simple-bind or
+  alternate-user fallback. Report missing domain membership, wrong identity,
+  expired/unavailable credentials and broken secure channel distinctly.
+- Backend/identity changes require transactional re-enable and restart, positive
+  candidate verification, old-session retirement and cache invalidation.
+  Include backend and confirmed identity in generation/cache scope. Failed
+  switches preserve the working installation; never transfer user authority.
+
+#### SSPI Kerberos and protected LDAP
+
+- Reuse DC routing, pinned endpoints/validated `ldap/<dc-fqdn>` targets, bounded
+  work, LDAP framing, authorization and generation ownership. Add a native
+  credential/security-context adapter, not a replacement proxy/policy engine.
+- Select the Kerberos SSPI package explicitly rather than unrestricted Negotiate.
+  Require mutual authentication and handle continuation/final server tokens
+  plus LDAP SASL security-layer negotiation. Verify negotiated identity and
+  capabilities before any application request; do not equate API success with
+  protected LDAP.
+- For `tls`, retain verified StartTLS/LDAPS, trust/revocation policy and the
+  existing TLS minimum. Implement applicable TLS channel binding and qualify
+  with AD LDAP channel-binding enforcement; never weaken AD policy or certificate
+  verification. For `gss_seal`, negotiate actual SASL confidentiality and native
+  SSPI wrap/unwrap for every record; authentication-only/signing-only contexts,
+  unencrypted QOP, tampering, replay and invalid sequences fail closed.
+  `tls_gss_seal` remains rejected.
+- Bound native tokens/records with the existing transport budgets. Test stream
+  fragmentation/coalescing, concurrency, paging, referrals and disconnects.
+  Unsupported realm/SPN/confidentiality combinations fail without downgrade.
+  No ambient user impersonation or unconstrained delegation.
+- Caller password confirmation remains verified-TLS user simple Bind, including
+  the existing race/negative/cache rules. SSPI host success cannot confirm a
+  user's password or grant machine rights to a user session.
+- Free credential handles, contexts and native allocations exactly once on
+  success, failure, cancellation and retirement; zero owned sensitive buffers.
+  Never log tokens/keys/passwords. Integrate setup deadlines and 10-second drain;
+  retain ownership/admission for uninterruptible native calls rather than spawn
+  unbounded workers or report disposal before it finishes.
+- Reacquire usable native credentials for new contexts after ticket expiration
+  or Windows computer-password rotation. Existing contexts may drain normally.
+  Recovery is bounded and visible; restart neither resets AD credentials nor
+  extends cached-password ages. No native session secrets are persisted.
+
+#### Windows `adctl join`: separate account and keytab
+
+Windows `adctl join` will mean **provision an adbind AD account**, not join the
+Windows OS. Initially support a dedicated computer-style account ending in `$`,
+separate from the server's Windows computer account. Ordinary user accounts,
+gMSA password retrieval, host join/rejoin and automatic account deletion are
+outside this extension.
+
+```powershell
+# Proposed only; currently unsupported on Windows.
+adctl.exe join --domain ad.example.com --account ADBIND-PROXY01$ `
+  --ou "OU=Service Computers,DC=ad,DC=example,DC=com" `
+  --keytab "C:\Provisioning\adbind-inputs\machine.keytab" --dry-run --json
+```
+
+- Require explicit domain, dedicated account, target OU, output path and
+  delegated provisioning authority. Validate names, escaping and realm/OU.
+  Refuse the host's existing account by confirmed SID/GUID as well as name,
+  including renamed-host aliases. Never reset its password with join/`ktpass`.
+- Default to new-account creation and refuse existing names. Adoption requires
+  explicit SID/GUID, proven durable ownership and separate acknowledgement;
+  rotation is an explicit operation, never a consequence of repeated join,
+  service enable, startup or a DC outage. Define mutually exclusive
+  `--adopt-existing` and `--rotate` modes with `--account-guid`,
+  `--ownership-record` and `--acknowledge-account-change`; default creation
+  requires neither mode. A `--resume OPERATION-ID` mode reconciles a recorded
+  recovery state and cannot be combined with a new operation. All modes expose
+  `--dry-run`, `--json` and the documented bounded `--timeout`.
+- Obtain provisioning credentials through secure interactive input or a
+  documented explicit noninteractive secret-input channel. No passwords in
+  arguments, environment, SCM command lines, plaintext config or logs.
+  Explicit ambient native authentication may be supported but must report
+  non-secret authority metadata. Use least-privileged OU/account delegation,
+  not a Domain Admin requirement. Local elevation does not imply AD authority.
+- Require elevation for protected local publication. Dry-run consumes no
+  password and performs no local/AD mutation; disclose any read-only AD lookups
+  and distinguish an unverified permission estimate from a successful operation.
+  Live AD mutation requires separately authorized hosts/accounts.
+- Use authenticated, verified protected AD APIs for creation/password writes.
+  Generate a strong random secret with a cryptographic RNG and derive AES keys
+  from confirmed AD salt/principal/encryption-type/key-version semantics.
+  Do not guess salt from display names or permit RC4/DES fallback. Never change
+  domain/lockout/encryption policy, host secure-channel credentials, unrelated
+  attributes, DNS/firewall or global CA trust. SPN management is not implicit.
+- Validate TGT and protected machine LDAP on the selected DC before publication;
+  report replication readiness without blind password retries against lagging
+  DCs. Reuse keytab validation/writing and anchored private staging/ACL helpers.
+  Output only usable AES keys for the dedicated machine principal; record that
+  explicit principal rather than rely on hostname-based fallback.
+- Publish keytab and non-secret ownership metadata only after validation.
+  Reject unsafe ACLs/reparse points/hardlinks; protect backups and staging
+  equally. Existing destinations require explicit replacement/generation checks.
+  Service enable is a separate action validating actual service-SID access.
+- Journal the AD/local stages with non-secret operation ID, account SID/GUID,
+  owning DC, version and stage, never recoverable account passwords. This is
+  not an atomic cross-system transaction. Bound each network step and total
+  operation (default 60s, maximum 5m), with independent 30s compensation.
+- Compensate only newly created objects proven owned and unchanged. Never
+  delete/reset a pre-existing account as rollback. Ambiguous writes,
+  replication uncertainty or AD/local divergence return nonzero
+  `recovery_required` and safe recovery guidance. Resume proves remote state/
+  ownership before mutation; no blind account-creation/password-reset retry.
+- Define explicit rotation coordinated with local installations, preserving
+  prior local inputs until validated publication and reporting the unavoidable
+  remote password-change boundary. An old local keytab cannot roll back a
+  changed AD password. Verify versions/replication and publish replacement
+  through service enable; document administrator-managed expiry/rotation policy.
+  Disabled/deleted/expired accounts are health failures, not triggers to reset.
+- Disable preserves the account/keytab. Duplicate names, wrong authority,
+  uncertain publication and incomplete cleanup are explicit sanitized errors,
+  with schema-versioned JSON; join does not install/start the service implicitly.
+
+#### Proposed configuration, migration and visibility
+
+These extend section 8 and are **not accepted by the current loader**:
+
+```yaml
+kerberos:
+  credential_backend: sspi
+  # No keytab/principal; use the confirmed Windows host computer identity.
+```
+
+```yaml
+kerberos:
+  credential_backend: keytab
+  keytab: 'C:\ProgramData\adbind\secrets\adbind.keytab'
+  principal: 'ADBIND-PROXY01$@AD.EXAMPLE.COM'
+```
+
+Omitting the new selector preserves existing keytab behavior. Provisioning
+credentials are never daemon configuration. Managed manifests/configuration and
+service show/status/control JSON expose backend, intended/confirmed non-secret
+account, verification state, ownership reference and recovery errors; SSPI
+reports keytab `not_applicable`, not fabricated validity. Unsupported newer
+manifest backends fail closed. Upgrade cannot silently change identity.
+
+Document both deployment paths, native foreground limitations, local service
+vs network identity, delegated account lifecycle/recovery and temporary-secret
+cleanup. Packages/release notes identify qualified backends/targets; proposed
+commands remain labelled unsupported until their phases pass.
+
 ### Automatic machine-principal selection
 
 1. An explicit principal wins and must exist with usable keys in the keytab.
@@ -639,6 +821,9 @@ Do not assume the current join command's Linux file outputs work on Windows.
 6. Validate the selected identity by TGT and protected machine LDAP bind during
    enable, then record it in managed configuration. Re-evaluate a missing
    principal only on validated configuration/keytab replacement, not per query.
+
+These rules apply only to keytabs. Dedicated-account provisioning records its
+explicit principal; SSPI verifies native computer identity and rejects overrides.
 
 ### Log inspection
 
@@ -663,6 +848,11 @@ duplicate copies across sinks. TCP syslog is an output, not a query API:
 and show the configured collector when local history is unavailable.
 
 ## 8. Proposed configuration contract
+
+W18 implements the backend selector in section 7, with omitted selection retaining
+the keytab default. SSPI is planning-only and every operational entry point rejects
+it explicitly until W19 qualification. Windows account provisioning remains
+proposed W20 work. These additions do not retroactively complete W17 live gates.
 
 W01 implements the following **planning schema**, not an operational Windows
 daemon. `config.LoadConfigPlan` parses and validates it without starting resources.
@@ -826,7 +1016,9 @@ An existing but unusable expected identity never falls back. Explicit SPNs remai
 possible only when deliberately configured and present with usable keys.
 
 `Config.ValidateReload` classifies LDAP proxy policy, outgoing LDAP security, and
-Kerberos identity/credential settings as generation-reloadable. Runtime, listeners,
+same-account Kerberos keytab replacement as generation-reloadable. W18 makes
+Windows backend and machine-account changes restart/re-enable-only; Linux
+Kerberos reload semantics remain unchanged. Runtime, listeners,
 logging, domain/discovery, LDAP base DN, DNS/cache/service limits, protocol/socket,
 and host integration remain restart-only. Static comparison is conservative:
 rewriting omitted settings as explicit equivalent defaults can require restart.
@@ -917,6 +1109,33 @@ secure zeroization of all Go/library copies. Publication remains runtime-gated.
     expected keys, and explicit override. Enabling syslog with only `enabled`
     connects to `syslog.<primary-ad-dns-domain>:514`; test unknown domain,
     DNS/connect failure/retry, explicit destination, and TLS with no downgrade.
+16. **Native SSPI:** on each target OS under the actual virtual service account,
+    prove intended host-computer authentication without keytab/password export,
+    explicit Kerberos/no NTLM, mutual LDAP authentication, verified TLS including
+    enforced channel binding, and actual GSS confidentiality when selected.
+    Test computer-password rotation, ticket expiry, secure-channel/DC outages,
+    cancellation, wrong SPNs, tamper/replay, unsupported referrals and handle/
+    context cleanup. Ordinary-user foreground must not gain machine authority.
+    Password-confirmation racing and user-session authorization remain unchanged.
+17. **Dedicated-account join:** with explicit delegated lab authority, create a
+    new isolated computer-style account and protected AES keytab, then enable
+    under the actual service identity. Verify host-account name/SID/GUID refusal,
+    minimum delegation, duplicate/adoption ownership, AES salt/KVNO correctness,
+    secret-free output, ACL/reparse/hardlink protection, dry-run nonmutation,
+    wrong/expired authority, unreachable DC and replication lag. Inject failures
+    before/after every remote/local stage, including uncertain write completion;
+    prove compensation scope and explicit recovery-required outcomes.
+18. **Backend/lifecycle migration:** preserve old keytab installs with omitted
+    selector; test verified keytab-to-SSPI and SSPI-to-keytab changes, unsupported
+    manifest downgrade, actual authority/cache separation and failed-switch
+    preservation. Qualify dedicated-account rotation and recovery without
+    pretending old local keys undo remote password changes. Run the two-hour
+    fault soak and 100 restarts for each newly qualified backend on applicable
+    target OSes; verify settled resource bounds and no restart cache-age extension.
+
+Gates 16-18 qualify the proposed credential extensions separately in W21.
+They do not retroactively invalidate recorded W00-W16 implementation evidence
+or count as passed by W17's original 1-15 qualification.
 
 ## 10. LLM-executable implementation plan
 
@@ -996,6 +1215,10 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W15 | Service management and log-query CLI | W14 | 1, 10 | done |
 | W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | done (supported offline CI and isolated clean-install evidence; live release certification remains W17) |
 | W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | supported offline prerequisite done; live qualification blocked pending designated environments/consent |
+| W18 | Explicit credential-backend contract and adapters | W16 | Configuration/migration portions of 16-18 | done (offline contracts, ownership, migration and preserved keytab gates; SSPI remains unavailable) |
+| W19 | Native SSPI machine authentication and protected LDAP | W18, W05, W13 | 16, SSPI portions of 18 | pending |
+| W20 | Windows dedicated-account join and keytab lifecycle | W18, W14 | 17, account portions of 18 | pending |
+| W21 | Extended credential deployment and release qualification | W17, W19, W20 | 16-18 plus regressions of 1-15 | pending |
 
 ### W00 - Establish the baseline
 
@@ -3249,7 +3472,7 @@ Record configured limits, queue/cache peaks, handles/goroutines, settled memory,
 and pre/post baselines; investigate monotonic growth instead of calling it
 bounded merely because the process survived.
 
-**Exit gate:** every section 9 criterion has a recorded passing result on its
+**Exit gate:** every original section 9 criterion (1-15) has a recorded passing result on its
 applicable target, with commands, versions, fixtures, measured thresholds, and
 sanitized evidence. No missing DC/Windows test may be counted as a pass.
 Security/availability tradeoffs and unsupported surfaces are in release notes.
@@ -3257,6 +3480,133 @@ If access or prerequisites are missing, leave the release blocked with the
 exact remaining tests; offline implementation may still be handed off.
 **Non-goals:** tests against real users or production domain policy, uploading
 credentials/traces, or substituting mocked AD behavior for live qualification.
+
+### W18 - Define explicit credential-backend ownership
+
+**Scope:** implement the section 7 selector/validation and minimal credential/
+security-context adapter contracts after inspecting current keytab ownership,
+LDAP transport, installed/foreground factories and status schemas. Preserve
+Linux behavior and default Windows keytab semantics. Native SSPI remains
+explicitly unavailable until W19, not a stub that reports success.
+
+**Checkpoints:** schema/effective policy; backend-owned initialization and
+generation/cache scope; manifest migration/install validation and non-secret
+status; preserved keytab tests and documentation.
+
+**Exit gate:** targeted/full offline gates pass; omitted selector behaves
+identically to current installs; incompatible keytab/principal/SSPI fields and
+unsupported platforms fail explicitly. Manifest ownership/downgrade checks,
+failed backend replacement and cache retirement are tested. No new AD mutation,
+native credential acquisition or privilege broadening occurs in this phase.
+**Non-goals:** implementing account provisioning or claiming native SSPI works.
+
+#### W18 implementation and verified handoff
+
+- [Backend contracts](pkg/credentialbackend/backend.go) define the explicit
+  keytab/SSPI selector, stable unavailable error and non-secret identity scope.
+  Omitted selection retains keytab operation; Linux rejects SSPI. Planning
+  accepts SSPI only without keytab, principal or simple-bind credentials.
+  Explicit empty/null/non-string/unknown selections are rejected.
+- [Configuration ownership](pkg/config/credentials.go) is checked before private
+  inputs in installed/foreground sources, installation planning, proxy factories,
+  domain initialization/start and operation-owned LDAP credential acquisition.
+  SSPI cannot invoke keytab selection, acquire native credentials or report
+  success. CLI keytab/principal overrides are incompatible, not ignored.
+- [Machine credential/context adapters](pkg/krb5/machine.go) preserve existing
+  operation-owned keytab services and the existing mutual-authentication,
+  confidentiality and bounded LDAP wrapping contract. Existing service/context
+  cleanup remains with its caller; no native SSPI handle or parallel proxy engine
+  is introduced.
+- Windows backend/account changes now require restart/transactional re-enable.
+  Same-account keytab replacement and LDAP/trust policy generation replacement
+  remain supported. Linux Kerberos reload semantics are unchanged. Both query
+  and password-verifier generation scopes include the backend and identity.
+  Rejected backend candidates preserve active LDAP sessions and owners; successful
+  permitted replacements retain existing retirement/drain behavior.
+- New installation manifests add non-secret `credentials.backend` and
+  `credentials.principal`. All ownership readers validate support and cross-check
+  managed configuration before interpreting credentials. Legacy manifests without
+  that object retain keytab behavior; unsupported/mismatched/incomplete ownership
+  fails closed. Re-enable requires the owned configuration/keytab/executable
+  inputs. Older strict decoders reject the new object rather than downgrade its
+  meaning. Use matched controller/daemon versions.
+- Effective policy/status reports the backend and existing principal, alongside
+  the existing actual-credential-verification/readiness fields. The public Windows
+  example, README and deployment guide describe the unavailable SSPI boundary and
+  restart/downgrade requirements.
+
+**Verified gates:** focused package race tests; repeated backend/manifest/source/
+factory/status/cache-scope/replacement tests; complete serialized `make check`
+(build, short tests, vet, both fixed-seed race passes and randomized three-pass
+race/shuffle); full Windows amd64 vet; Windows arm64/386 command cross-builds;
+`make security` reports zero reachable vulnerabilities; whitespace/format checks.
+Native-only manifest decoder coverage is compiled by Windows vet, not claimed
+executed on Linux. No new native Windows or live AD qualification was performed.
+W17 live release certification remains blocked, and W19-W21 remain pending.
+Repeated completeness review found no unresolved W18 implementation findings.
+
+### W19 - Implement and prove native SSPI machine transport
+
+**Scope:** Windows Kerberos SSPI credential/context adapter for the actual
+virtual service account; mutually authenticated LDAP SASL over verified TLS
+with applicable channel binding and explicit native GSS sealing. Integrate
+shared routing, health, generation ownership and status without changing
+user-password confirmation or introducing fallback.
+
+**Checkpoints:** owned native credentials/tokens/context cleanup; actual
+computer-identity verification; LDAP SASL/framing and protection negotiation;
+service bootstrap/reload/retirement and documented foreground restrictions;
+native target-OS and consenting read-only AD transport qualification.
+
+**Exit gate:** section 9 gate 16 has recorded native evidence on every target,
+including enforced channel binding and sign/seal payload protection, password/
+ticket rotation and bounded handle/resource cleanup. Gate 18's backend-switch/
+cache-isolation checks pass; full Linux and native Windows regressions remain.
+Missing suitable domain-joined hosts or rotation permissions block qualification,
+not justify extracting secrets or weakening host policy.
+**Non-goals:** host domain join/reset, NTLM/delegation, password export, dedicated
+account mutation or automatic conversion of existing keytab installations.
+
+### W20 - Provision a separate AD account/keytab on Windows
+
+**Scope:** explicit Windows `adctl join` and dedicated-account rotation/recovery
+according to section 7. Reuse current keytab and secure publication helpers,
+but do not route Windows execution through Linux file/shell assumptions.
+Inspect existing join/SPN behavior before selecting protected AD APIs.
+
+**Checkpoints:** pure option validation/host-account exclusion and dry-run;
+secure delegated authority input; protected new-account/AES key derivation and
+positive validation; journal/compensation/ambiguous-state recovery; coordinated
+explicit rotation; CLI/ownership/status and native delegated-lab qualification.
+
+**Exit gate:** gate 17 and account-lifecycle portions of 18 pass with dedicated
+disposable accounts and separately authorized mutation/cleanup. Test every
+remote/local failure boundary and ensure no host account or unrelated object
+changes. No passwords/keys in sinks, arguments or journal; current service-enable
+and source-preservation guarantees remain. Full offline/native regressions pass.
+**Non-goals:** resetting existing Windows computer credentials, implicit service
+installation, automatic account deletion, gMSA support or unsafe secret export.
+
+### W21 - Qualify and release both credential extensions
+
+**Scope:** package/document qualified SSPI and dedicated-account paths; execute
+gates 16-18 and regressions of 1-15 on Windows Server 2022/2025 and Windows 11.
+Preserve W17's exact missing/live gate record rather than replace it with mocked
+extension evidence. W18-W20 may be implemented independently of the blocked W17
+lab gate, but extended release requires W17, W19 and W20 to be complete.
+
+**Checkpoints:** environment and separate native/AD mutation permission; both
+deployments and verified migration/rotation/recovery; at least two-hour combined
+fault soak and 100 service restart cycles per newly qualified backend; final
+evidence/release notes, migration and rollback review.
+
+**Exit gate:** all applicable extension/original gates have measured passing
+results under actual identities on target hosts, with sanitized commands,
+versions, limits, queue/cache peaks and settled handle/goroutine/memory baselines.
+No unsupported OS, absent account, skipped mutation or missing reboot/soak test
+counts as passing. Block release with exact remaining requirements if needed.
+**Non-goals:** extending old lab consent, testing production users/policies,
+uploading credentials, or declaring proposal-only commands operational.
 
 ### Suggested prompt for an execution session
 

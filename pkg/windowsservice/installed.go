@@ -46,6 +46,9 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 }
 
 func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ Engine, err error) {
+	if err := cfg.RequireCredentialBackend(); err != nil {
+		return nil, err
+	}
 	if err := cfg.ValidatePlan(); err != nil {
 		return nil, err
 	}
@@ -169,6 +172,9 @@ func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions
 }
 
 func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool) (_ reconfigure.Candidate, err error) {
+	if err := cfg.RequireCredentialBackend(); err != nil {
+		return reconfigure.Candidate{}, err
+	}
 	settings, err := cfg.EffectiveWindowsSettings()
 	if err != nil {
 		return reconfigure.Candidate{}, err
@@ -197,7 +203,10 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 		defer cancel()
 		krbConfig := krb5.Config{Keytab: cfg.Kerberos.Keytab, Principal: cfg.Kerberos.Principal,
 			DNSDomain: cfg.Domain.DNSDomain, ServiceSPN: cfg.Kerberos.ServiceSPN}
-		service := krb5.NewContextService(verification, krbConfig, cfg.Kerberos.KDCOverride)
+		service, err := krb5.NewMachineContextService(verification, cfg.CredentialBackend(), krbConfig, cfg.Kerberos.KDCOverride)
+		if err != nil {
+			return reconfigure.Candidate{}, err
+		}
 		lease, _, acquireErr := service.AcquireClient(verification, krbConfig, cfg.Kerberos.KDCOverride, false)
 		if lease != nil {
 			lease.Release()
