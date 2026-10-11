@@ -3,11 +3,14 @@ package reconfigure
 import (
 	"context"
 	"errors"
+	"net"
 	"sync"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/ldapproxy"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/adbind/pkg/stats"
@@ -20,19 +23,23 @@ var (
 )
 
 type Snapshot struct {
-	Config      *config.Config
-	Fingerprint [32]byte
+	Config             *config.Config
+	Fingerprint        [32]byte
+	RestartFingerprint [32]byte
 }
 
 type Source func(context.Context) (Snapshot, error)
 
 type Candidate struct {
-	Handler    server.RequestHandler
-	ForwardDNS func(context.Context, []byte) ([]byte, error)
-	ForwardKRB func(context.Context, []byte, string) ([]byte, string, string, error)
-	Commit     func(context.Context) error
-	Close      func() error
-	Ready      func() bool
+	Handler     server.RequestHandler
+	ForwardDNS  func(context.Context, []byte) ([]byte, error)
+	ForwardKRB  func(context.Context, []byte, string) ([]byte, string, string, error)
+	Commit      func(context.Context) error
+	Close       func() error
+	Ready       func() bool
+	LDAP        *ldapproxy.Server
+	ProxyHealth func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics)
+	Retire      func()
 }
 
 type Prepare func(context.Context, *config.Config) (Candidate, error)
@@ -50,6 +57,7 @@ type generation struct {
 	snapshot  Snapshot
 	refs      int
 	retired   bool
+	revision  uint64
 }
 
 type Manager struct {
@@ -70,11 +78,20 @@ type Manager struct {
 	commitBlocked     bool
 	lastFailure       error
 	closeError        error
+	proxy             bool
 }
 
 func New(prepare Prepare) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{gate: make(chan struct{}, 1), ready: make(chan struct{}), changed: make(chan struct{}), lifecycle: ctx, cancel: cancel, prepare: prepare, retired: make(map[*generation]bool)}
+}
+
+// NewProxy opts into proxy-only generation ownership, without a winbind handler
+// or Linux host mutations. Process entry points still enforce the host profile.
+func NewProxy(prepare Prepare) *Manager {
+	manager := New(prepare)
+	manager.proxy = true
+	return manager
 }
 
 func (manager *Manager) Status() Status {
@@ -161,8 +178,17 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if snapshot.Config == nil {
 		return errors.New("source returned no configuration")
 	}
-	if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
-		return err
+	if manager.proxy {
+		if snapshot.Config.Profile() != config.WindowsProxyProfile {
+			return config.ErrRuntimeUnsupported
+		}
+	} else {
+		if snapshot.Config.Profile() == config.WindowsProxyProfile {
+			return config.ErrRuntimeUnsupported
+		}
+		if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
+			return err
+		}
 	}
 	manager.mu.Lock()
 	current := manager.current
@@ -181,6 +207,9 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		if err := current.snapshot.Config.ValidateReload(snapshot.Config); err != nil {
 			return err
 		}
+		if current.snapshot.RestartFingerprint != snapshot.RestartFingerprint {
+			return errors.New("restart required for listener identity or logging TLS input changes")
+		}
 	} else if err := snapshot.Config.Validate(); err != nil {
 		return err
 	}
@@ -197,14 +226,26 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if err != nil {
 		return err
 	}
-	if candidate.Handler == nil {
+	if !manager.proxy && candidate.Handler == nil {
 		return errors.New("factory returned no request handler")
+	}
+	if manager.proxy {
+		settings, settingsErr := snapshot.Config.EffectiveWindowsSettings()
+		if settingsErr != nil {
+			return settingsErr
+		}
+		if candidate.Handler != nil || candidate.ProxyHealth == nil || candidate.Retire == nil ||
+			settings.DNS.Enabled && candidate.ForwardDNS == nil ||
+			settings.Kerberos.Enabled && candidate.ForwardKRB == nil ||
+			settings.LDAP.Enabled && candidate.LDAP == nil {
+			return errors.New("factory returned an incomplete proxy generation")
+		}
 	}
 	latest, err := source(ctx)
 	if err != nil {
 		return err
 	}
-	if latest.Fingerprint != snapshot.Fingerprint {
+	if latest.Fingerprint != snapshot.Fingerprint || latest.RestartFingerprint != snapshot.RestartFingerprint {
 		return ErrChanged
 	}
 	manager.mu.Lock()
@@ -223,8 +264,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		}
 	}
 	previous := manager.current
-	manager.current = &generation{candidate: candidate, snapshot: snapshot}
 	manager.status.Generation++
+	manager.current = &generation{candidate: candidate, snapshot: snapshot, revision: manager.status.Generation}
 	owned = false
 	select {
 	case <-manager.ready:
@@ -233,6 +274,9 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	}
 	var closePrevious *generation
 	if previous != nil {
+		if previous.candidate.Retire != nil {
+			previous.candidate.Retire()
+		}
 		previous.retired = true
 		if previous.refs == 0 {
 			closePrevious = previous
@@ -275,6 +319,9 @@ func (manager *Manager) HandleRequestContext(ctx context.Context, request *proto
 		return nil, err
 	}
 	defer release()
+	if entry.candidate.Handler == nil {
+		return nil, errors.New("winbind requests are unavailable in the proxy runtime")
+	}
 	if handler, ok := entry.candidate.Handler.(server.ContextRequestHandler); ok {
 		return handler.HandleRequestContext(ctx, request)
 	}
@@ -376,6 +423,9 @@ func (manager *Manager) Close(ctx context.Context) error {
 	entry := manager.current
 	manager.current = nil
 	if entry != nil {
+		if entry.candidate.Retire != nil {
+			entry.candidate.Retire()
+		}
 		entry.retired = true
 		manager.retired[entry] = true
 	}
@@ -402,6 +452,32 @@ func (manager *Manager) Close(ctx context.Context) error {
 	}
 }
 
+func (manager *Manager) ServeLDAP(conn net.Conn, work *netutil.Work) {
+	entry, release, err := manager.acquire(work.Context)
+	if err != nil {
+		stats.ObserveRequest("ldap", 0, err, true)
+		return
+	}
+	defer release()
+	if entry.candidate.LDAP == nil {
+		stats.ObserveRequest("ldap", 0, errors.New("validated LDAP generation unavailable"), true)
+		return
+	}
+	entry.candidate.LDAP.ServeConnection(conn, work)
+}
+
+func (manager *Manager) InspectProxy(ctx context.Context, inspect func(*config.Config, Candidate, uint64)) error {
+	if !manager.proxy || inspect == nil {
+		return errors.New("proxy inspection requires a proxy manager and callback")
+	}
+	entry, release, err := manager.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	inspect(entry.snapshot.Config.Snapshot(), entry.candidate, entry.revision)
+	return nil
+}
 func (manager *Manager) Run(ctx context.Context, source Source, reload <-chan struct{}, report func(Status, error)) {
 	ticker := time.NewTicker(2 * time.Second)
 	defer ticker.Stop()

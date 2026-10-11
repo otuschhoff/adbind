@@ -26,6 +26,43 @@ func setFileDACL(t *testing.T, path, sddl string) {
 	}
 }
 
+func TestPrivateInputsRejectHardLinksAndAncestorReparse(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "private")
+	if err := windowsplatform.PreparePrivateDirectory(root); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "input")
+	file, err := windowsplatform.OpenPrivateFile(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "hardlink")
+	if err := os.Link(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if input, err := windowsplatform.OpenPrivateFile(path, false); input != nil || err == nil {
+		t.Fatal("hard-linked private input accepted", err)
+	}
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("ancestor-reparse", func(t *testing.T) {
+		alias := filepath.Join(t.TempDir(), "linked")
+		if err := os.Symlink(root, alias); err != nil {
+			if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+				t.Skip("ancestor symlink fixture requires native symlink privilege")
+			}
+			t.Fatal(err)
+		}
+		if input, err := windowsplatform.OpenPrivateFile(filepath.Join(alias, "input"), false); input != nil || err == nil {
+			t.Fatal("private input below a reparse ancestor accepted", err)
+		}
+	})
+}
+
 func TestPrivateFileExclusiveCreationReadOnlyInputAndUnsafeACL(t *testing.T) {
 	base := t.TempDir()
 	root := filepath.Join(base, "private")

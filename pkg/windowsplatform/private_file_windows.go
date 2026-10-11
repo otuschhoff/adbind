@@ -37,15 +37,11 @@ func openPrivateFile(path string, create, writable, logReaders bool) (*os.File, 
 		return nil, err
 	}
 	if !create && !writable {
-		pointer, err := windows.UTF16PtrFromString(filepath.Clean(path))
+		handle, err := openAnchoredPrivateInput(path)
 		if err != nil {
 			return nil, err
 		}
-		handle, err := windows.CreateFile(pointer, windows.GENERIC_READ|windows.READ_CONTROL, windows.FILE_SHARE_READ,
-			nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-		if err != nil {
-			return nil, err
-		}
+
 		if err := validatePrivateHandleAccess(handle, sid, false, true); err != nil {
 			return nil, errors.Join(err, windows.CloseHandle(handle))
 		}

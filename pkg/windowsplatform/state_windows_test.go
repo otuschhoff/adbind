@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/stats"
@@ -45,11 +46,19 @@ func TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles(t *testing.T) {
 		if err := owner.Close(); err != nil {
 			t.Fatal("state close was not idempotent", err)
 		}
+		moved := root + "-closed"
+		if err := os.Rename(root, moved); err != nil {
+			t.Fatal("closed state retained its directory handle", err)
+		}
+		if err := os.Rename(moved, root); err != nil {
+			t.Fatal(err)
+		}
 	}
 	// Warm native DLL/runtime caches before checking repeated ownership cycles.
 	for index := 0; index < 10; index++ {
 		exercise()
 	}
+	runtime.GC()
 	initial, err := stats.Process()
 	if err != nil || initial.Handles == 0 || initial.RSSBytes == 0 {
 		t.Fatal("native accounting unavailable", initial, err)

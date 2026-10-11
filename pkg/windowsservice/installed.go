@@ -2,6 +2,8 @@ package windowsservice
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -10,13 +12,17 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
+	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/gokrb5/v8/krberror"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"syscall"
@@ -26,26 +32,20 @@ type InstalledOptions struct {
 	Name, StateDirectory, ServiceSID string
 	Generation                       uint64
 	VerifyCredentials                bool
+	AcknowledgeAuthRaceRisk          bool
+	AcknowledgePasswordCacheRisk     bool
 }
 
-type installedEngine struct {
-	*ProxyEngine
-	verified bool
-	sid      string
-}
-
-func (e *installedEngine) Snapshot() Report {
-	report := e.ProxyEngine.Snapshot()
-	report.CredentialsVerified, report.ServiceSID = e.verified, e.sid
-	return report
-}
-
-// PrepareInstalled prepares only the managed, explicitly provisioned Windows
-// service. General foreground/reload bootstrap remains a separate integration.
-func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOptions) (_ Engine, err error) {
+// PrepareInstalled accepts immutable, ownership-validated installation inputs.
+// Managed changes remain transactions through service enable, not file polling.
+func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOptions) (Engine, error) {
 	if cfg == nil || cfg.Profile() != config.WindowsProxyProfile || opts.Generation == 0 || opts.ServiceSID == "" {
 		return nil, errors.New("installed proxy requires a managed Windows identity and generation")
 	}
+	return prepareProxy(ctx, cfg, opts, nil)
+}
+
+func prepareProxy(ctx context.Context, cfg *config.Config, opts InstalledOptions, reload reconfigure.Source) (_ Engine, err error) {
 	if err := cfg.ValidatePlan(); err != nil {
 		return nil, err
 	}
@@ -53,13 +53,16 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 	if err != nil {
 		return nil, err
 	}
-	trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: settings.LDAPProxy.Protection,
-		CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation})
-	if err != nil {
-		return nil, err
+	if cfg.LDAPTrust() == nil {
+		trust, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: settings.LDAPProxy.Protection,
+			CAFile: cfg.LDAP.TLSCAFile, Revocation: cfg.LDAP.TLSRevocation})
+		if err != nil {
+			return nil, err
+		}
+		cfg = cfg.WithLDAPTrust(trust)
 	}
-	cfg = cfg.WithLDAPTrust(trust)
 	loggerOptions := installedLoggingOptions(ctx, opts.Generation)
+	loggerOptions.DisableConsole = opts.ServiceSID != ""
 	if settings.Logging.EventLogEnabled {
 		loggerOptions.EventLog = &logging.EventLogOptions{Source: opts.Name}
 	}
@@ -90,16 +93,96 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond})
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	initial := reconfigure.Snapshot{Config: cfg.Snapshot(), Fingerprint: sha256.Sum256(body)}
+	clear(body)
+	source := reload
+	if source == nil {
+		source = func(context.Context) (reconfigure.Snapshot, error) { return initial, nil }
+	}
+	first := true
+	var manager *reconfigure.Manager
+	manager = reconfigure.NewProxy(func(ctx context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
+		if first {
+			if err := cfg.ValidateReload(candidate); err != nil {
+				return reconfigure.Candidate{}, err
+			}
+		}
+		verify := opts.VerifyCredentials || !first
+		prepared, err := prepareProxyGeneration(ctx, candidate, opts.StateDirectory, verify)
+		if err == nil {
+			first = false
+			if opts.ServiceSID == "" {
+				revision := manager.Status().Generation + 1
+				prepared.Commit = func(ctx context.Context) error {
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					return logger.SetGeneration(revision)
+				}
+			}
+		}
+		return prepared, err
+	})
+	defer func() {
+		if err != nil {
+			cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+			defer cancel()
+			err = errors.Join(err, manager.Close(cleanup))
+		}
+	}()
+	if err := manager.Reload(ctx, source, false); err != nil {
+		return nil, err
+	}
+	forwarders := proxylisteners.Forwarders{LDAPStateDirectory: filepath.Join(opts.StateDirectory, "ldap"),
+		DNS: manager.ForwardDNS, Kerberos: manager.ForwardKRB, ServeLDAP: manager.ServeLDAP,
+		LDAPMetrics: func() *proxylisteners.LDAPMetrics {
+			var metrics *proxylisteners.LDAPMetrics
+			inspection, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+			defer cancel()
+			if err := manager.InspectProxy(inspection, func(_ *config.Config, candidate reconfigure.Candidate, _ uint64) {
+				_, metrics = candidate.ProxyHealth()
+			}); err != nil && !errors.Is(err, reconfigure.ErrClosed) {
+				diagnosticTo(logger, "proxy_metrics_inspection_failed")
+			}
+			return metrics
+		}}
+	proxy, err := proxylisteners.Start(ctx, cfg, forwarders, listeners.Options{
+		Event: func(event listeners.Event) {
+			severity := logging.SevWarn
+			if event.Kind == "recovered" {
+				severity = logging.SevInfo
+			}
+			_ = logger.Emit(logging.Event{ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
+				Endpoint: event.Address.String(), Outcome: event.Kind, Message: "configured listener changed state"})
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	engine := newGenerationEngine(proxy, logger, manager, opts, restore)
+	engine.watch(reload)
+	return engine, nil
+}
+
+func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirectory string, verify bool) (_ reconfigure.Candidate, err error) {
+	settings, err := cfg.EffectiveWindowsSettings()
+	if err != nil {
+		return reconfigure.Candidate{}, err
+	}
 	domainConfig, enabled := domain.BuildConfigFromApp(cfg, domain.BootstrapOptions{
 		ExternalInfrastructure: true, DNSBootstrapFallback: cfg.DNSCache.DNSFallback})
 	if !enabled {
-		return nil, errors.New("installed proxy requires a resolved machine principal and keytab")
+		return reconfigure.Candidate{}, errors.New("proxy requires a resolved machine principal and keytab")
 	}
 	domainConfig.LDAPProxyReads = settings.LDAP.Enabled
 	domainConfig.FollowDiscovery = true
 	current, err := domain.New(domainConfig)
 	if err != nil {
-		return nil, err
+		return reconfigure.Candidate{}, err
 	}
 	defer func() {
 		if err != nil {
@@ -107,10 +190,10 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 		}
 	}()
 	if err := current.Start(ctx, domainConfig); err != nil {
-		return nil, err
+		return reconfigure.Candidate{}, err
 	}
-	if opts.VerifyCredentials {
-		verification, cancel := context.WithTimeout(ctx, 25*time.Second)
+	if verify {
+		verification, cancel := context.WithTimeout(ctx, 18*time.Second)
 		defer cancel()
 		krbConfig := krb5.Config{Keytab: cfg.Kerberos.Keytab, Principal: cfg.Kerberos.Principal,
 			DNSDomain: cfg.Domain.DNSDomain, ServiceSPN: cfg.Kerberos.ServiceSPN}
@@ -127,18 +210,18 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 			if acquireErr == nil {
 				stage = "shutdown"
 			}
-			return nil, &credentialFailure{stage: stage, code: credentialFailureCode(err), cause: err}
+			return reconfigure.Candidate{}, &credentialFailure{stage: stage, code: credentialFailureCode(err), cause: err}
 		}
 		if err := current.WaitFor(verification, domain.TargetLDAPOnline); err != nil {
-			return nil, errors.New("service identity could not complete a protected LDAP machine bind")
+			return reconfigure.Candidate{}, errors.New("proxy identity could not complete a protected LDAP machine bind")
 		}
 	}
 	resolver := dns.NewResolverWithOptions(dns.ResolverOptions{PrimaryDomain: cfg.Domain.DNSDomain,
 		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback,
 		NegativeTTL:          time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
 		FallbackWait:         time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond})
-	forwarders := proxylisteners.Forwarders{LDAPDomain: current, LDAPStateDirectory: filepath.Join(opts.StateDirectory, "ldap"),
-		DNS: func(ctx context.Context, body []byte) ([]byte, error) {
+	candidate := reconfigure.Candidate{
+		ForwardDNS: func(ctx context.Context, body []byte) ([]byte, error) {
 			controllers, err := current.GetDnsDCs()
 			if err != nil {
 				return nil, err
@@ -152,7 +235,7 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 			resolver.GetServerTierManager().SetDomainServers(cfg.Domain.DNSDomain, addresses)
 			return dns.QueryWithResolver(ctx, resolver, body)
 		},
-		Kerberos: func(ctx context.Context, body []byte, transport string) ([]byte, string, string, error) {
+		ForwardKRB: func(ctx context.Context, body []byte, transport string) ([]byte, string, string, error) {
 			controllers, err := current.GetKrbDCs()
 			if err != nil {
 				return nil, "", "", err
@@ -169,25 +252,39 @@ func PrepareInstalled(ctx context.Context, cfg *config.Config, opts InstalledOpt
 			}
 			return forward(ctx, body, transport)
 		}}
-	proxy, err := proxylisteners.Start(ctx, cfg, forwarders, listeners.Options{
-		Event: func(event listeners.Event) {
-			severity := logging.SevWarn
-			if event.Kind == "recovered" {
-				severity = logging.SevInfo
-			}
-			_ = logger.Emit(logging.Event{ID: logging.EventListener, Severity: severity, Component: "listener." + event.Service,
-				Endpoint: event.Address.String(), Outcome: event.Kind, Message: "configured listener changed state"})
-		},
-	})
-	if err != nil {
-		return nil, err
+	var backend *ldapproxy.Backend
+	if settings.LDAP.Enabled {
+		policy := ldapcache.Policy{TTL: time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
+			MaxEntries: cfg.CacheLimits.LDAPMaxEntries, MaxBytes: cfg.CacheLimits.LDAPMaxBytes, MaxRecordBytes: cfg.CacheLimits.LDAPMaxRecordBytes}
+		backend, err = ldapproxy.NewBackendWithCachePolicy(current, policy)
+		if err != nil {
+			return reconfigure.Candidate{}, err
+		}
+		candidate.LDAP, err = ldapproxy.PrepareWithBackend(settings.LDAP, settings.LDAPProxy, filepath.Join(stateDirectory, "ldap"), cfg.ServiceLimits, backend)
+		if err != nil {
+			backend.Close()
+			return reconfigure.Candidate{}, err
+		}
 	}
-	engine, err := NewProxyEngine(proxy, logger, func() uint64 { return opts.Generation }, current)
-	if err != nil {
-		return nil, errors.Join(err, proxy.Close())
+	candidate.Retire = func() {
+		if candidate.LDAP != nil {
+			candidate.LDAP.Retire()
+		}
 	}
-	engine.afterClose = restore
-	return &installedEngine{ProxyEngine: engine, verified: opts.VerifyCredentials, sid: opts.ServiceSID}, nil
+	candidate.Close = func() error {
+		if backend != nil {
+			backend.CloseAndDrain()
+		}
+		return current.Close()
+	}
+	candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
+		var health []dcrouter.HealthSnapshot
+		for _, role := range []dcrouter.DCRole{dcrouter.DCRoleDNS, dcrouter.DCRoleKRB, dcrouter.DCRoleLDAP} {
+			health = append(health, current.RuntimeHealth(role))
+		}
+		return health, backend.Metrics()
+	}
+	return candidate, nil
 }
 
 type credentialFailure struct {

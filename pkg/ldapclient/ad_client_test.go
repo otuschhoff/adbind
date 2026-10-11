@@ -240,10 +240,7 @@ func TestLDAPPacketCaptureOmitsPayloadAndCloses(t *testing.T) {
 		if bytes.Contains(data, secret) || bytes.Contains(data, []byte(hex.EncodeToString(secret))) || bytes.Contains(data, secret[:8]) || !bytes.Contains(data, []byte("payload=omitted")) {
 			t.Fatal("capture leaked payload or lacks metadata")
 		}
-		info, err := os.Stat(file)
-		if err != nil || info.Mode().Perm() != 0600 {
-			t.Fatalf("unsafe capture permissions: %v, %v", info, err)
-		}
+		assertPrivateCaptureFile(t, file)
 	}
 	failed := newPacketCapture("TX", t.TempDir())
 	if failed.file != nil {

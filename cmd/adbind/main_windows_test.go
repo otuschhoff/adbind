@@ -28,15 +28,15 @@ func foregroundFixture(t *testing.T) (string, string) {
 	return path, filepath.Join(root, "state")
 }
 
-func TestUnsupportedNormalAndSCMStartup(t *testing.T) {
-	for _, args := range [][]string{{}, {"--service"}, {"--service", "--platform-check"}} {
+func TestUnprovisionedForegroundAndNonSCMStartup(t *testing.T) {
+	path, state := foregroundFixture(t)
+	for _, args := range [][]string{{"--config", path, "--state-dir", state}, {"--service"}, {"--service", "--platform-check"}} {
 		cmd := newWindowsCommand()
 		cmd.SetArgs(args)
 		cmd.SetOut(io.Discard)
 		err := cmd.Execute()
-		if err == nil || len(args) == 0 && !strings.Contains(err.Error(), "not implemented") ||
-			len(args) != 0 && !strings.Contains(err.Error(), "SCM-launched") {
-			t.Fatal("unfinished production/service runtime activated", args, err)
+		if err == nil || args[0] == "--service" && !strings.Contains(err.Error(), "SCM-launched") {
+			t.Fatal("unprovisioned/non-SCM runtime activated", args, err)
 		}
 	}
 }
@@ -145,26 +145,8 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	if err == nil || !bytes.Contains(body, []byte("another adbind process owns")) {
 		t.Fatalf("cross-process duplicate accepted: %v: %s", err, body)
 	}
-	kernel := windows.NewLazySystemDLL("kernel32.dll")
-	free := kernel.NewProc("FreeConsole")
-	attach := kernel.NewProc("AttachConsole")
-	control := kernel.NewProc("SetConsoleCtrlHandler")
-	event := kernel.NewProc("GenerateConsoleCtrlEvent")
-	if ok, _, err := free.Call(); ok == 0 && !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
-		t.Fatal("detach test harness console", err)
-	}
-	if ok, _, err := attach.Call(uintptr(child.Process.Pid)); ok == 0 {
-		t.Fatal("attach dedicated child console", err)
-	}
-	defer free.Call()
-	if ok, _, err := control.Call(0, 1); ok == 0 {
-		t.Fatal("protect test harness from Ctrl+C", err)
-	}
-	defer control.Call(0, 0)
 	started := time.Now()
-	if ok, _, err := event.Call(windows.CTRL_C_EVENT, 0); ok == 0 {
-		t.Fatal("send native Ctrl+C", err)
-	}
+	signalForegroundCtrlC(t, child.Process.Pid)
 	select {
 	case err := <-done:
 		finished = true
@@ -185,5 +167,28 @@ func TestNativeForegroundCtrlCAndCrossProcessDuplicateRejection(t *testing.T) {
 	body, err = os.ReadFile(output)
 	if err != nil || !bytes.Contains(body, []byte("state handles released")) {
 		t.Fatal("shutdown did not report released resources", err)
+	}
+}
+
+func signalForegroundCtrlC(t *testing.T, pid int) {
+	t.Helper()
+	kernel := windows.NewLazySystemDLL("kernel32.dll")
+	free := kernel.NewProc("FreeConsole")
+	attach := kernel.NewProc("AttachConsole")
+	control := kernel.NewProc("SetConsoleCtrlHandler")
+	event := kernel.NewProc("GenerateConsoleCtrlEvent")
+	if ok, _, err := free.Call(); ok == 0 && !errors.Is(err, windows.ERROR_INVALID_HANDLE) {
+		t.Fatal("detach test harness console", err)
+	}
+	if ok, _, err := attach.Call(uintptr(pid)); ok == 0 {
+		t.Fatal("attach dedicated child console", err)
+	}
+	t.Cleanup(func() { free.Call() })
+	if ok, _, err := control.Call(0, 1); ok == 0 {
+		t.Fatal("protect test harness from Ctrl+C", err)
+	}
+	t.Cleanup(func() { control.Call(0, 0) })
+	if ok, _, err := event.Call(windows.CTRL_C_EVENT, 0); ok == 0 {
+		t.Fatal("send native Ctrl+C", err)
 	}
 }

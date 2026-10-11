@@ -994,7 +994,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W13 | SCM lifecycle and local control/status | W03, W12 | 1, 11 | done (shared bounded lifecycle, authenticated local named pipe, SCM checkpoints/stop/recovery and native qualification; production bootstrap/install/CLI remain gated) |
 | W14 | Transactional installation and secure provisioning | W01, W06, W13 | 1, 8, 12, 15 | done (owned secure publication, virtual account, actual-identity TGT/protected LDAP, native enable/update/rollback; optional firewall publication remains an authorized release qualification) |
 | W15 | Service management and log-query CLI | W14 | 1, 10 | done |
-| W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | pending |
+| W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | implemented; native qualification follow-up blocked |
 | W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | pending |
 
 ### W00 - Establish the baseline
@@ -2957,6 +2957,17 @@ are explained. Confirm no destructive credential cleanup on disable.
 
 ### W16 - Integrate, package, and document the feature
 
+**Implementation boundary:** normal Windows foreground execution and immutable
+managed SCM execution share the proxy generation factory, listener supervisor,
+protected LDAP backend, logging, status and lifecycle. Foreground private-file
+sources are polled for validated credential/trust/LDAP-policy replacement.
+Managed installation inputs remain immutable manifest resources and must be
+changed through transactional `service enable`; directly editing them is not
+a supported reload API. Installation generation and policy revision are distinct.
+Old LDAP sessions are explicitly disconnected/cancelled on publication; no
+credential authority or cache is transferred between policy generations.
+Listener/logging/domain/limit changes remain restart-only.
+
 **Scope:** connect all feature paths to effective config/status, add Windows CI
 and release artifacts alongside Linux, and update operator/configuration/logging
 documentation. Include generated provider resources and everything required by
@@ -2971,6 +2982,115 @@ checks pass on supported runners; Linux `make check` remains intact. Windows
 artifacts install in a clean test environment, report versions, and include no
 credentials, test certificates/private keys, or local configuration.
 **Non-goals:** declaring all Windows versions supported from one CI runner.
+
+#### W16 implementation and qualification handoff
+
+- Both actual Windows execution modes share a proxy-only generation factory;
+  no synthetic winbind handler or Unix host-infrastructure path is activated.
+  Foreground resolves usable AES machine identity, private input ACLs, bounded
+  host/enterprise/additive trust and the configured logging before listeners.
+  Normal execution retains independently retrying DNS/Kerberos/LDAP endpoints.
+  Standalone logging includes console output without provider installation.
+- The shared reconciler now explicitly owns proxy candidates as well as its
+  unchanged Linux handler candidates. Generation publication cancels/disconnects
+  old LDAP connections, waits for their asynchronous operation cleanup and
+  disposes authorization/cache/domain resources after borrowed work drains.
+  Cached-query password-upgrade loser cleanup is explicitly borrowed until its
+  release completes; retirement closes cache admission but retains the domain
+  owner for uncooperative cleanup, instead of returning success-shaped disposal.
+  Failed/unverified/input-changing/restart-only replacements preserve active
+  ownership; at most two borrowed retired generations are allowed.
+- Foreground's two-second source polling holds private anchored config,
+  credential and configured trust/TLS input handles during fingerprinting.
+  Ancestor reparse points and hard links are refused. Risk acknowledgments
+  apply on every load, so reload cannot silently turn on auth racing or password
+  caching. Listener identity and logging TLS content changes are restart-only
+  even when pathnames do not change. Managed updates remain manifest-validated
+  transactions through `service enable`, not direct config/keytab editing.
+- Live status exposes bounded effective authentication/query/security policies,
+  actual backend counters, installation generation, policy revision,
+  preparation/rejection state and retired counts. Structured event generation
+  updates atomically at foreground commit without relabeling queued events.
+- Native Windows 2022/2025 CI is wired alongside Linux. It runs real common
+  build/test/vet/race/shuffle and clean extraction/version/resource/package
+  checks, not cross-builds disguised as native tests. Hosted execution has
+  **not** occurred in this work session and is not counted as passing.
+- `make release-windows` builds both commands with the same requested version
+  and embedded Event Log resources. The deterministic amd64 ZIP uses a strict
+  public-input/artifact whitelist, manifest, hashes and per-command SBOMs.
+  Required public examples and linked operator/security documentation are
+  present; local configs, credentials, TLS keys/certificates, test programs and
+  extra staging files are rejected. Linux artifacts/release behavior remain.
+- Combined real mock-DC LDAP tests cover verified TLS before every operation,
+  positive/negative/faulty racing, conflicting-verdict credential invalidation,
+  replication convergence, 100 repeated scoped queries/password confirmations,
+  verifier-only outage restrictions and explicit retirement. Admission remains
+  bounded; no machine fallback rights or persistent credentials are introduced.
+- Native common-suite qualification exposed actual Windows constructor/DNS
+  integration and test lifecycle/portability issues. Fixes retain strict ACL
+  checks and Linux behavior: platform DNS discovery is reused by public lookup
+  planning; silent logger construction respects explicit dispatcher bounds;
+  named-pipe close never waits while holding its active-connection lock;
+  bbolt fixtures close before Windows TempDir removal. TCP/UDP transport tests
+  synchronize actual endpoint readiness and use a common available port.
+  Kerberos cancellation tests use a genuine UDP-too-big/TCP path instead of
+  relying on a closed-port ICMP response. Deadline measurement includes context
+  creation rather than starting after its budget has begun.
+
+**Recorded passing implementation evidence:**
+
+- Full serialized Linux `make check` passed after integration; targeted affected
+  suites passed race/shuffle repeated runs. Full Windows-targeted vet and
+  production cross-builds for amd64/arm64/386 passed.
+- A complete native offline run of `./pkg/... ./cmd/... ./internal/...`
+  test binaries passed on the approved Windows 10.0.17763 amd64 lab.
+  Tests requiring live consent/elevation were explicitly skipped in that run,
+  not counted as live qualification.
+- Complete native race/shuffle suites executed three repetitions; all but the
+  two original process-wide handle-baseline assertions passed. Chain verification
+  was requalified with ten native race/shuffle repetitions after exercising both
+  native success/failure paths and collecting setup garbage before its baseline:
+  every measured 50-cycle before/after handle pair was equal. Final source/
+  reload/lifecycle suites passed ten native race/shuffle repetitions.
+- Clean extracted `v0.0.0-w16` package manifest/resources/SBOMs, both native
+  `--version` outputs and deterministic regeneration passed repeated tests.
+  Isolated clean service enable/show/restart/Event Log/file queries/disable
+  passed twice (12.94s and 13.41s), including real virtual-account TGT and
+  protected LDAP validation and preservation of managed credentials on disable.
+- Packaged normal foreground passed conflict/retry, five endpoint recovery,
+  unbound local/protected outgoing LDAP traffic, query-cache counters,
+  restart-only rejection, positively validated policy publication, old-session
+  disconnection and Ctrl+C. Elevated and unelevated runs took 8.58s/8.57s;
+  native drain was 14.98ms/15.62ms. Separate provisioning/admin and foreground
+  accounts require separately scoped fixture input ACLs; neither production
+  ACL validation nor installed service ACLs were weakened.
+- Final held-input/restart-content-classified package/foreground requalification
+  passed (8.61s, 10.79ms drain), and final cached-query retirement ownership
+  passed complete native LDAP race/shuffle suites three repetitions. Exact W16
+  service/provider/managed roots, temporary credential copy and native staging
+  were removed; the original repository keytab remains unchanged and mode 0600.
+
+**Exact remaining W16 blocker:** the rebuilt native race-instrumented
+`windowsplatform.test.exe` disappeared from its task-owned staging path twice,
+including after a verified copy; launch first reported missing-file, then access
+denied, then the file was absent again. A runnable peer retained the expected
+private ACL. Manually elevated read-only Defender/CodeIntegrity/AppLocker and
+existing object-audit queries provided no explanation (visibility/audit coverage
+is incomplete). No exclusion, renamed/rebuilt evasion, protection setting change,
+quarantine restore or host audit reconfiguration was attempted. Its revised
+private-state test retains the original +2 handle threshold, warms setup GC and
+additionally proves closed directory handles permit rename, but **that revised
+native race test is unpassed** until the unexplained host removal is resolved
+or it runs on an independently approved supported CI host. W16 is not marked
+fully qualified and W17 is not authorized.
+
+Session evidence is retained outside the repository under the W16-named files:
+Linux checks, initial/final native suites, race failures and requalification,
+clean package/install/foreground logs, read-only host diagnostics and exact
+reproduction scripts. No native-lab trace/keytab enters the release package or
+git. The lab OS remains portability evidence, not Windows 11/Server 2022/2025
+certification; hosted CI execution, W17 OS/reboot/soak/lockout/retention/firewall
+release qualification remain explicit future gates.
 
 ### W17 - Qualify and authorize release
 

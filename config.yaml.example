@@ -1,6 +1,6 @@
 # adbind configuration
 # This example retains the Linux profile/defaults. See WINDOWS_DAEMON_SPEC.md
-# section 8 for the Windows planning schema; Windows runtime is not implemented.
+# section 8 and windows.yaml.example for the separate Windows proxy runtime.
 
 # Domain settings
 # dns_domain is auto-detected from hostname or reverse DNS if not specified

@@ -37,7 +37,18 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 	}
 	b.authMu.Lock()
 	auth := b.auth
+	if b.closed {
+		b.authMu.Unlock()
+		return nil, denied(52, "cached authentication backend is closed")
+	}
+	b.credentialReads.Add(1)
 	b.authMu.Unlock()
+	transferred := false
+	defer func() {
+		if !transferred {
+			b.credentialReads.Done()
+		}
+	}()
 	if auth == nil || auth.credentials != user.credential.store {
 		return nil, denied(52, "cached authentication policy changed")
 	}
@@ -107,7 +118,9 @@ func (b *Backend) authorizedRead(ctx context.Context, q Query, user *authorizati
 			}
 		}
 	}
+	transferred = true
 	go func() {
+		defer b.credentialReads.Done()
 		<-decision.cleanup
 		if work != nil {
 			work.Release(credit)

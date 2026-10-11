@@ -3,6 +3,7 @@ package ldaptransport
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -47,11 +48,15 @@ func TestNativeMachineChainAndStrictRevocation(t *testing.T) {
 	if err := strict.verify(state, "dc.example.test"); err == nil || !strings.Contains(err.Error(), "revocation") {
 		t.Fatalf("strict revocation accepted missing CRL/OCSP: %v", err)
 	}
-	for i := 0; i < 3; i++ {
+	for i := 0; i < 10; i++ {
 		if err := trust.verify(state, "dc.example.test"); err != nil {
 			t.Fatal(err)
 		}
+		if err := provisional.verify(state, "dc.example.test"); err == nil {
+			t.Fatal("untrusted certificate changed classification during warmup")
+		}
 	}
+	runtime.GC()
 	before, err := stats.Process()
 	if err != nil {
 		t.Fatal(err)

@@ -45,7 +45,9 @@ func (c *connection) passwordBind(id int32, name string, password []byte) bool {
 	forceLive := c.forceLive
 	c.mu.Unlock()
 	secret := bytes.Clone(password)
+	c.workers.Add(1)
 	go func() {
+		defer c.workers.Done()
 		defer cancel()
 		decision := b.authenticateWithMode(ctx, c.server.auth, name, secret, release, forceLive)
 		retained := decision.user != nil

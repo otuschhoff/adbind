@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -76,17 +77,18 @@ type LoggingHealth struct {
 }
 
 type Dispatcher struct {
-	opts      DispatcherOptions
-	workers   []*sinkWorker
-	mu        sync.Mutex
-	closed    bool
-	rejected  uint64
-	emDropped uint64
-	emClosed  bool
-	emergency chan Event
-	done      chan struct{}
-	cancel    context.CancelFunc
-	stop      chan struct{}
+	opts       DispatcherOptions
+	generation atomic.Uint64
+	workers    []*sinkWorker
+	mu         sync.Mutex
+	closed     bool
+	rejected   uint64
+	emDropped  uint64
+	emClosed   bool
+	emergency  chan Event
+	done       chan struct{}
+	cancel     context.CancelFunc
+	stop       chan struct{}
 }
 
 type sinkWorker struct {
@@ -161,6 +163,7 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 		return nil, errors.New("invalid logging service instance identifier")
 	}
 	d := &Dispatcher{opts: opts, emergency: make(chan Event, 16), done: make(chan struct{}), stop: make(chan struct{})}
+	d.generation.Store(opts.Generation)
 	ctx, cancel := context.WithCancel(context.Background())
 	d.cancel = cancel
 	for _, spec := range specs {
@@ -195,10 +198,10 @@ func NewDispatcher(opts DispatcherOptions, specs ...SinkSpec) (*Dispatcher, erro
 }
 
 func (d *Dispatcher) emergencyEvent(event Event) {
-	event.Instance, event.Generation = d.opts.Instance, d.opts.Generation
-	event.SchemaVersion, event.Timestamp = 1, time.Now().UTC()
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	event.Instance, event.Generation = d.opts.Instance, d.generation.Load()
+	event.SchemaVersion, event.Timestamp = 1, time.Now().UTC()
 	if d.emClosed {
 		return
 	}
@@ -232,21 +235,33 @@ func (d *Dispatcher) emergencyEvent(event Event) {
 	}
 }
 
-func (d *Dispatcher) Emit(event Event) error {
-	event.Instance, event.Generation = d.opts.Instance, d.opts.Generation
-	record, err := EncodeEvent(event)
-	if err != nil {
-		d.mu.Lock()
-		d.rejected++
-		d.mu.Unlock()
-		d.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", ErrorCode: "invalid_event"})
-		return err
-	}
+// SetGeneration affects newly enqueued events, not records already queued or
+// in flight. The service instance and immutable dispatcher policy do not change.
+func (d *Dispatcher) SetGeneration(generation uint64) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.closed {
 		return ErrClosed
 	}
+	d.generation.Store(generation)
+	return nil
+}
+
+func (d *Dispatcher) Emit(event Event) error {
+	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return ErrClosed
+	}
+	event.Instance, event.Generation = d.opts.Instance, d.generation.Load()
+	record, err := EncodeEvent(event)
+	if err != nil {
+		d.rejected++
+		d.mu.Unlock()
+		d.emergencyEvent(Event{ID: EventSink, Severity: SevError, Component: "logging", ErrorCode: "invalid_event"})
+		return err
+	}
+	defer d.mu.Unlock()
 	accepted := false
 	for _, w := range d.workers {
 		accepted = w.enqueue(record) || accepted
@@ -425,7 +440,7 @@ func (w *sinkWorker) run(ctx context.Context) {
 		var err error
 		if lost > 0 {
 			summary, encodeErr := EncodeEvent(Event{ID: EventLoss, Severity: SevWarn, Component: "logging", Endpoint: w.spec.Name,
-				Instance: w.dispatcher.opts.Instance, Generation: w.dispatcher.opts.Generation, Dropped: lost, Message: "logging events lost"})
+				Instance: w.dispatcher.opts.Instance, Generation: w.dispatcher.generation.Load(), Dropped: lost, Message: "logging events lost"})
 			if encodeErr != nil {
 				err = encodeErr
 			} else {

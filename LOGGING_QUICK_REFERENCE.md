@@ -1,5 +1,20 @@
 # Quick Reference: Using the Logging Package
 
+## Windows operator commands
+
+```powershell
+.\adctl.exe service status --json
+.\adctl.exe service log --lines 100 --priority warning..debug
+.\adctl.exe service log --source file --follow --component configuration
+```
+
+These read an owned installation, not arbitrary paths or the remote syslog
+collector. Filters precede the line limit; Ctrl+C cancels follow. Service
+enable/restart/disable require elevation. Standalone foreground execution uses
+the same bounded logger plus console output, but needs file logging with Event
+Log disabled when no owned provider is registered. Configure private inputs and
+directories as described in [Windows deployment](DEPLOYMENT_GUIDE.md#windows-proxy-service-and-foreground-w16).
+
 ## Import
 
 ```go

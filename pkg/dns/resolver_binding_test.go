@@ -9,12 +9,27 @@ import (
 )
 
 func TestResolverRequiresBothTransports(t *testing.T) {
-	occupied, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	var occupied net.Listener
+	var address string
+	for range 32 {
+		reservation, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		address = reservation.Addr().String()
+		probe, err := net.ListenPacket("udp4", address)
+		if err != nil {
+			reservation.Close()
+			continue
+		}
+		probe.Close()
+		occupied = reservation
+		break
+	}
+	if occupied == nil {
+		t.Fatal("no common TCP/UDP fixture port available after 32 attempts")
 	}
 	defer occupied.Close()
-	address := occupied.Addr().String()
 	service, err := startResolverService(address, netutil.Limits{}, nil)
 	if err == nil || service != nil {
 		if service != nil {

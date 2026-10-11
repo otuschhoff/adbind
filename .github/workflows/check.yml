@@ -26,3 +26,84 @@ jobs:
         run: |
           env -u GOROOT GOTOOLCHAIN=go1.26.8 go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
           make security
+
+  windows-offline:
+    name: Windows offline (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: go1.26.8
+      RELEASE_VERSION: v0.0.0-ci
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.8'
+          cache: true
+      - name: Verify dependencies and production provider resources
+        run: |
+          Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
+          # Live AD and elevated mutation suites require explicit fixtures.
+          Get-ChildItem Env:ADBIND_* | Remove-Item
+          go mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go run ./cmd/eventlog-resource -check
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build ./cmd/...
+          exit $LASTEXITCODE
+      - name: Build and verify a clean native release package
+        run: |
+          Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force dist/windows-amd64 | Out-Null
+          go build -trimpath -buildvcs=true -ldflags "-X main.version=$env:RELEASE_VERSION" -o dist/windows-amd64/adbind.exe ./cmd/adbind
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -buildvcs=true -ldflags "-X main.version=$env:RELEASE_VERSION" -o dist/windows-amd64/adctl.exe ./cmd/adctl
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($name in @("adbind", "adctl")) {
+            & "$(go env GOPATH)/bin/cyclonedx-gomod.exe" bin -json -noserial -version $env:RELEASE_VERSION -output "dist/windows-amd64/sbom.$name.cdx.json" "dist/windows-amd64/$name.exe"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          go run ./cmd/release-package -version $env:RELEASE_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $archive = Get-ChildItem dist/*-windows-amd64.zip
+          $before = (Get-FileHash $archive.FullName -Algorithm SHA256).Hash
+          go run ./cmd/release-package -version $env:RELEASE_VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($before -ne (Get-FileHash $archive.FullName -Algorithm SHA256).Hash) { throw "Non-reproducible ZIP" }
+          Expand-Archive $archive.FullName -DestinationPath dist/clean-install
+          foreach ($name in @("adbind", "adctl")) {
+            $version = & "./dist/clean-install/$name.exe" --version
+            if ($LASTEXITCODE -ne 0 -or $version -notmatch [regex]::Escape($env:RELEASE_VERSION)) { throw "Wrong $name version" }
+          }
+      - name: Native shared tests and vet
+        run: |
+          Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
+          Get-ChildItem Env:ADBIND_* | Remove-Item
+          $env:ADBIND_RELEASE_TEST_ARTIFACT_DIR = "$pwd/dist/windows-amd64"
+          $env:ADBIND_RELEASE_TEST_VERSION = $env:RELEASE_VERSION
+          go test -short -count=1 -timeout=120s ./pkg/... ./cmd/... ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet ./pkg/... ./cmd/... ./internal/...
+          exit $LASTEXITCODE
+      - name: Native repeated race and shuffle
+        run: |
+          Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
+          Get-ChildItem Env:ADBIND_* | Remove-Item
+          $env:ADBIND_RELEASE_TEST_ARTIFACT_DIR = "$pwd/dist/windows-amd64"
+          $env:ADBIND_RELEASE_TEST_VERSION = $env:RELEASE_VERSION
+          # Hosted amd64 Windows runners provide the MinGW compiler required by Go race.
+          go test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./pkg/... ./cmd/... ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s ./pkg/... ./cmd/... ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test -race -short -shuffle=on -count=3 -timeout=120s ./pkg/... ./cmd/... ./internal/...
+          exit $LASTEXITCODE

@@ -1,0 +1,127 @@
+package windowsservice
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/proxylisteners"
+	"github.com/otuschhoff/adbind/pkg/reconfigure"
+)
+
+// PolicyStatus is bounded, non-secret runtime metadata. Full paths and query
+// projections belong to the owned service show command, not the control frame.
+type PolicyStatus struct {
+	Domain      string               `json:"domain"`
+	Principal   string               `json:"principal"`
+	Protection  string               `json:"ldap_protection"`
+	QueryCache  bool                 `json:"query_cache_enabled"`
+	QueryTTL    time.Duration        `json:"query_cache_ttl"`
+	SearchBases int                  `json:"search_base_count"`
+	Attributes  int                  `json:"allowed_attribute_count"`
+	Auth        config.EffectiveAuth `json:"authentication"`
+}
+
+type generationEngine struct {
+	service  *proxylisteners.Service
+	logger   *logging.Logger
+	manager  *reconfigure.Manager
+	opts     InstalledOptions
+	restore  func() error
+	cancel   context.CancelFunc
+	monitor  context.Context
+	watching chan struct{}
+	done     chan error
+	once     sync.Once
+	closed   chan struct{}
+	closeErr error
+}
+
+func newGenerationEngine(service *proxylisteners.Service, logger *logging.Logger, manager *reconfigure.Manager, opts InstalledOptions, restore func() error) *generationEngine {
+	engine := &generationEngine{service: service, logger: logger, manager: manager, opts: opts, restore: restore,
+		done: make(chan error, 1), watching: make(chan struct{}), closed: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	engine.cancel = cancel
+	// This context belongs to the process, not a reload preparation deadline.
+	engine.monitor = ctx
+	go func() { engine.done <- service.Wait() }()
+	return engine
+}
+
+func (e *generationEngine) watch(source reconfigure.Source) {
+	if source == nil {
+		close(e.watching)
+		return
+	}
+	go func() {
+		defer close(e.watching)
+		e.manager.Run(e.monitor, source, nil, func(status reconfigure.Status, err error) {
+			event := logging.Event{ID: logging.EventLegacy, Severity: logging.SevInfo,
+				Component: "configuration", Generation: status.Generation, Outcome: "published", Message: "validated proxy generation published"}
+			if err != nil {
+				event.Severity, event.Outcome, event.ErrorCode, event.Message = logging.SevError, "retained", "reload_rejected", err.Error()
+			}
+			if emitErr := e.logger.Emit(event); emitErr != nil {
+				diagnosticTo(e.logger, "reload_diagnostic_failed")
+			}
+		})
+	}()
+}
+
+func (e *generationEngine) Snapshot() Report {
+	report := Report{Generation: e.opts.Generation, Listeners: e.service.Snapshot(), Logging: e.logger.Health(),
+		CredentialsVerified: e.opts.VerifyCredentials, ServiceSID: e.opts.ServiceSID}
+	status := e.manager.Status()
+	report.ReloadPreparing, report.ReloadFailed, report.RetiredGenerations = status.Preparing, status.LastError != "", status.Retired
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := e.manager.InspectProxy(ctx, func(cfg *config.Config, candidate reconfigure.Candidate, revision uint64) {
+		report.Revision = revision
+		if e.opts.ServiceSID == "" {
+			report.Generation = revision
+		}
+		report.DCs, report.LDAPMetrics = candidate.ProxyHealth()
+		settings, err := cfg.EffectiveWindowsSettings()
+		if err != nil {
+			diagnosticTo(e.logger, "effective_policy_inspection_failed")
+			return
+		}
+		report.Policy = &PolicyStatus{Domain: settings.Domain, Principal: cfg.Kerberos.Principal,
+			Protection: settings.LDAPProxy.Protection, QueryCache: settings.LDAPProxy.CacheEnabled,
+			QueryTTL:    time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
+			SearchBases: len(settings.LDAPProxy.SearchBases), Attributes: len(settings.LDAPProxy.AllowedAttributes),
+			Auth: settings.LDAPProxy.Auth}
+	}); err != nil && !errors.Is(err, reconfigure.ErrClosed) {
+		diagnosticTo(e.logger, "proxy_snapshot_inspection_failed")
+	}
+	return report
+}
+
+func (e *generationEngine) Done() <-chan error                { return e.done }
+func (e *generationEngine) DiagnosticLogger() *logging.Logger { return e.logger }
+
+func (e *generationEngine) Close(ctx context.Context) error {
+	e.once.Do(func() {
+		e.cancel()
+		go func() {
+			e.closeErr = e.service.Close()
+			e.closeErr = errors.Join(e.closeErr, e.manager.Close(ctx))
+			select {
+			case <-e.watching:
+			case <-ctx.Done():
+				e.closeErr = errors.Join(e.closeErr, ctx.Err())
+			}
+			e.closeErr = errors.Join(e.closeErr, e.restore(), e.logger.CloseContext(ctx))
+			close(e.closed)
+		}()
+	})
+	select {
+	case <-e.closed:
+		return e.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

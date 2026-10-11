@@ -74,6 +74,13 @@ func (b *Backend) Close() {
 	b.InvalidateCache()
 }
 
+// CloseAndDrain keeps a retired domain alive until cached-query password races
+// have relinquished their loser sessions and admission reservations.
+func (b *Backend) CloseAndDrain() {
+	b.Close()
+	b.credentialReads.Wait()
+}
+
 func (b *Backend) available() bool {
 	b.authMu.Lock()
 	defer b.authMu.Unlock()

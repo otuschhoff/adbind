@@ -1,0 +1,195 @@
+package reconfigure
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/ldapproxy"
+	"github.com/otuschhoff/adbind/pkg/listeners"
+)
+
+func proxyPlan(t *testing.T) *config.Config {
+	t.Helper()
+	cfg, err := config.ParseConfigPlan([]byte("runtime: {profile: windows_proxy}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: synthetic.keytab, principal: 'MACHINE$@EXAMPLE.TEST'}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "synthetic.keytab")
+	if err := os.WriteFile(path, []byte("synthetic fixture; not a usable credential"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Kerberos.Keytab = path
+	return cfg
+}
+
+func mustAddrPort(t *testing.T, address string) netip.AddrPort {
+	t.Helper()
+	result, err := netip.ParseAddrPort(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestProxyGenerationsRetireConnectionsAndRejectInvalidReplacement(t *testing.T) {
+	cfg := proxyPlan(t)
+	current := Snapshot{Config: cfg, Fingerprint: [32]byte{1}}
+	source := func(context.Context) (Snapshot, error) { return current, nil }
+	var prepared, closed atomic.Int32
+	var first *ldapproxy.Server
+	manager := NewProxy(func(_ context.Context, candidate *config.Config) (Candidate, error) {
+		prepared.Add(1)
+		settings, err := candidate.EffectiveWindowsSettings()
+		if err != nil {
+			return Candidate{}, err
+		}
+		server, err := ldapproxy.Prepare(settings.LDAP, settings.LDAPProxy, filepath.Join(t.TempDir(), "private"), candidate.ServiceLimits)
+		if err != nil {
+			return Candidate{}, err
+		}
+		if first == nil {
+			first = server
+		}
+		return Candidate{LDAP: server, Retire: server.Retire,
+			ForwardDNS: func(context.Context, []byte) ([]byte, error) { return []byte("dns"), nil },
+			ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
+				return []byte("krb"), "", "", nil
+			},
+			ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
+			Close:       func() error { closed.Add(1); return nil }}, nil
+	})
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := manager.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := manager.Reload(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.HandleRequest(nil); err == nil {
+		t.Fatal("proxy generation advertised winbind")
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	listener.Close()
+	endpoint, err := first.StartEndpointWithHandler(t.Context(), listeners.Endpoint{Service: "ldap",
+		Address: mustAddrPort(t, address), Transport: "tcp", Enabled: true}, manager.ServeLDAP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := endpoint.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	client, err := ldap.DialURL("ldap://" + address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.SetTimeout(time.Second)
+	if err := client.UnauthenticatedBind(""); err != nil {
+		t.Fatal(err)
+	}
+	invalid := cfg.Snapshot()
+	port := 1390
+	invalid.Listeners = &config.ListenersConfig{LDAP: &config.ListenerConfig{Port: &port}}
+	current = Snapshot{Config: invalid, Fingerprint: [32]byte{2}}
+	if err := manager.Reload(t.Context(), source, false); err == nil || prepared.Load() != 1 || closed.Load() != 0 {
+		t.Fatal("restart-only replacement prepared or retired the active generation", err)
+	}
+	if err := client.UnauthenticatedBind(""); err != nil {
+		t.Fatal("invalid replacement broke the active connection", err)
+	}
+	replacement := cfg.Snapshot()
+	replacement.LDAPProxy = &config.LDAPProxyConfig{}
+	enabled := false
+	replacement.LDAPProxy.CacheEnabled = &enabled
+	current = Snapshot{Config: replacement, Fingerprint: [32]byte{3}}
+	if err := manager.Reload(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.UnauthenticatedBind(""); err == nil {
+		t.Fatal("retired LDAP connection retained old authorization")
+	}
+	deadline := time.Now().Add(time.Second)
+	for closed.Load() != 1 && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if closed.Load() != 1 || manager.Status().Generation != 2 || manager.Status().Retired != 0 {
+		t.Fatal("retired session generation did not drain", manager.Status(), closed.Load())
+	}
+	if err := manager.InspectProxy(t.Context(), func(candidate *config.Config, _ Candidate, revision uint64) {
+		policy, err := candidate.EffectiveWindowsSettings()
+		if err != nil || policy.LDAPProxy.CacheEnabled || revision != 2 {
+			t.Error("published effective policy/revision mismatch", revision, err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProxyPreparationFailureAndInputChangeRetainGeneration(t *testing.T) {
+	cfg := proxyPlan(t)
+	current := Snapshot{Config: cfg, Fingerprint: [32]byte{1}}
+	var fail, change bool
+	var discarded atomic.Int32
+	manager := NewProxy(func(context.Context, *config.Config) (Candidate, error) {
+		candidate := Candidate{LDAP: &ldapproxy.Server{}, Retire: func() {}, ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
+			ForwardDNS: func(context.Context, []byte) ([]byte, error) { return []byte("active"), nil },
+			ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) { return nil, "", "", nil },
+			Close:      func() error { discarded.Add(1); return nil }}
+		if fail {
+			return candidate, errors.New("protected replacement validation failed")
+		}
+		if change {
+			current.Fingerprint[0]++
+		}
+		return candidate, nil
+	})
+	t.Cleanup(func() {
+		if err := manager.Close(context.Background()); err != nil {
+			t.Error(err)
+		}
+	})
+	source := func(context.Context) (Snapshot, error) { return current, nil }
+	if err := manager.Reload(t.Context(), source, false); err != nil {
+		t.Fatal(err)
+	}
+	current.Fingerprint[0]++
+	current.RestartFingerprint[0]++
+	if err := manager.Reload(t.Context(), source, false); err == nil || !strings.Contains(err.Error(), "restart required") ||
+		discarded.Load() != 0 || manager.Status().Generation != 1 {
+		t.Fatal("restart-only file replacement entered preparation", err)
+	}
+	current.RestartFingerprint = [32]byte{}
+	current.Fingerprint[0]++
+	fail = true
+	if err := manager.Reload(t.Context(), source, true); err == nil {
+		t.Fatal("failed preparation published")
+	}
+	fail, change = false, true
+	if err := manager.Reload(t.Context(), source, true); !errors.Is(err, ErrChanged) {
+		t.Fatal("concurrently changed source published", err)
+	}
+	response, err := manager.ForwardDNS(t.Context(), nil)
+	if err != nil || string(response) != "active" || manager.Status().Generation != 1 || discarded.Load() != 2 {
+		t.Fatal("rejected candidates broke or leaked the active generation", err, discarded.Load(), manager.Status())
+	}
+}

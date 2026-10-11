@@ -24,10 +24,15 @@ func resetDCRouterTestState() {
 
 func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	_ = persist.CloseGlobal()
-	t.Cleanup(func() { persist.CloseGlobal(); resetDCRouterTestState() })
 	resetDCRouterTestState()
 
 	storeDir := t.TempDir()
+	t.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			t.Error(err)
+		}
+		resetDCRouterTestState()
+	})
 	if _, err := persist.InitializeGlobal(filepath.Join(storeDir, "badger")); err != nil {
 		t.Fatalf("persist.InitializeGlobal() error = %v", err)
 	}
