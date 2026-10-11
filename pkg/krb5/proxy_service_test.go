@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -122,7 +123,20 @@ func TestProxyCloseDrainsUDPAndIdleTCP(t *testing.T) {
 		<-ctx.Done()
 		return nil, "EXAMPLE.COM", "AS-REQ", ctx.Err()
 	}
-	service, err := startProxyService("127.0.0.1:0", netutil.Limits{ShutdownTimeout: time.Second}, forward)
+	var service *ProxyService
+	var err error
+	for range 32 {
+		service, err = startProxyService("127.0.0.1:0", netutil.Limits{ShutdownTimeout: time.Second}, forward)
+		if err == nil {
+			break
+		}
+		// UDP port zero does not reserve the same port in TCP's ephemeral pool.
+		var bind *net.OpError
+		if !errors.As(err, &bind) || bind.Op != "listen" || bind.Net != "tcp" {
+			t.Fatal(err)
+		}
+		t.Logf("retrying common UDP/TCP fixture port after bind failure: %v", err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
