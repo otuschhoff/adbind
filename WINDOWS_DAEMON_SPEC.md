@@ -3165,6 +3165,17 @@ retry as the DNS fixture; other errors fail immediately. Production bind failure
 behavior remains unchanged. The complete Kerberos package passed 50 race
 repetitions with the exact failing seed `1789043125432650147`.
 
+Run [38178608822](https://github.com/otuschhoff/adbind/actions/runs/38178608822)
+passed Ubuntu and Server 2025, but Server 2022 selected TCP ephemeral ports
+60242-60319 unavailable to UDP (Winsock access-denied). Sequential TCP port-zero
+retries did not escape the transport-specific exclusion range. Shared DNS/KDC
+paired-port fixtures now reserve both transports at randomized explicit loopback
+ports, retaining both sockets until ownership is deliberately transferred.
+Allocation has 64 logged attempts and fails explicitly on exhaustion; no host
+port exclusions or production listener behavior are changed. Endpoint, malformed
+DNS response, paired-bind cleanup and Kerberos UDP-to-TCP fixtures reuse this
+helper. DNS, Kerberos and helper suites passed 30 race/shuffle repetitions locally.
+
 **Verified prerequisite completion:** final source `bc890e9` passed all jobs in
 [38170089872](https://github.com/otuschhoff/adbind/actions/runs/38170089872)
 with Go 1.26.9. Ubuntu's full build/test/vet/two fixed-seed race passes (two

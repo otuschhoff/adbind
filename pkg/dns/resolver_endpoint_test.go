@@ -2,11 +2,11 @@ package dns
 
 import (
 	"context"
-	"net"
 	"net/netip"
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
@@ -14,12 +14,10 @@ import (
 func TestResolverEndpointReportsUnexpectedSocketFailure(t *testing.T) {
 	for _, transport := range []string{"tcp", "udp"} {
 		t.Run(transport, func(t *testing.T) {
-			reservation, err := net.Listen("tcp", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			reservation, udp := nettest.ListenPair(t)
 			address := netip.MustParseAddrPort(reservation.Addr().String())
 			reservation.Close()
+			udp.Close()
 			service, err := StartResolverEndpoint(context.Background(), listeners.Endpoint{Service: "dns", Transport: transport, Address: address, Enabled: true}, netutil.Limits{}, func(context.Context, []byte) ([]byte, error) { return nil, nil })
 			if err != nil {
 				t.Fatal(err)

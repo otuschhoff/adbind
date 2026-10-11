@@ -5,30 +5,14 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
 func TestResolverRequiresBothTransports(t *testing.T) {
-	var occupied net.Listener
-	var address string
-	for range 32 {
-		reservation, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		address = reservation.Addr().String()
-		probe, err := net.ListenPacket("udp4", address)
-		if err != nil {
-			reservation.Close()
-			continue
-		}
-		probe.Close()
-		occupied = reservation
-		break
-	}
-	if occupied == nil {
-		t.Fatal("no common TCP/UDP fixture port available after 32 attempts")
-	}
+	occupied, probe := nettest.ListenPair(t)
+	address := occupied.Addr().String()
+	probe.Close()
 	defer occupied.Close()
 	service, err := startResolverService(address, netutil.Limits{}, nil)
 	if err == nil || service != nil {
