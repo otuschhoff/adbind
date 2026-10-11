@@ -3094,6 +3094,31 @@ release qualification remain explicit future gates.
 
 ### W17 - Qualify and authorize release
 
+#### Supported-runner prerequisite checkpoint
+
+The first authorized hosted run, [38164125397](https://github.com/otuschhoff/adbind/actions/runs/38164125397),
+executed the committed W16 implementation on Ubuntu and native Windows Server
+2022/2025. Both Windows clean-package, common-test and vet steps passed.
+The full run failed and is not qualifying evidence:
+
+- Ubuntu's socket diagnostic test captured stdout, but the runner selected
+  journal-only logging. The test now binds a private structured file logger and
+  drains it before checking that sensitive response bytes are omitted.
+- Server 2022's protected wire Bind completed successfully in 281.203ms, above
+  the test's 250ms threshold measured before TLS handshakes. The wire test now
+  measures from the successful mock DC's protected password request, preserving
+  the 250ms positive-decision bound and the separate core race timing test.
+- Server 2025's 1101-record full-refresh removal exceeded the 120-second package
+  budget while synchronously flushing one durable transaction per deletion.
+  Removal now commits bounded batches of at most 128 records and their indexes,
+  retaining durable sync, query invalidation and failure-before-checkpoint
+  semantics. Tests assert batch rollback and complete multi-page removal.
+
+These are prerequisite corrections, not W17 live qualification. Supported-host
+full race/shuffle reruns are required before changing the W16 ledger; actual AD,
+Windows 11, reboot, two-hour soak and 100 service restart gates still require
+designated environments and explicit phase-specific consent.
+
 **Scope:** execute all section 9 gates on Windows Server 2022/2025 and Windows 11
 amd64, including SCM reboot behavior, actual AD trust and sign/seal, replication
 lag, dedicated-account lockout tests, offline credentials, and failure soak.

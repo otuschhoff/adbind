@@ -228,6 +228,12 @@ func TestRefreshPagingFailureResetAndIndependentDCs(t *testing.T) {
 	if domain.lastUSN[host] != 1200 || domain.lastUSN["dc2.example.test"] != 5 {
 		t.Fatal("DC checkpoints mixed")
 	}
+	if count, err := store.CountPrefix("ldap:obj:v2:example.test:"); err != nil || count != 1 {
+		t.Fatal("batched full refresh retained removed identities", count, err)
+	}
+	if dn := ldapcache.FindDN("example.test", "samaccountname", "user1100"); dn != "" {
+		t.Fatal("batched full refresh retained removed index", dn)
+	}
 	if err := domain.refreshWithSearcher(context.Background(), host, resetSearch, func() bool { return true }); err != nil {
 		t.Fatal(err)
 	}

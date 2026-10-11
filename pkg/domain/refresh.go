@@ -244,17 +244,36 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	}
 	if err := commit(func() error {
 		if full {
+			removed := make([]string, 0, 128)
 			if err := ldapcache.IterateObjectRecords(func(record ldapcache.ObjectRecord) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				if ldapcache.DomainForDN(record.DN) != d.dnsDomain || seen[strings.ToLower(record.DN)] {
 					return nil
 				}
 				if !containsFold(record.Attributes["objectclass"], "user") && !containsFold(record.Attributes["objectclass"], "group") {
 					return nil
 				}
-				return ldapcache.DeleteRecord(record.DN)
+				removed = append(removed, record.DN)
+				if len(removed) == cap(removed) {
+					if err := ldapcache.DeleteRecords(removed); err != nil {
+						return err
+					}
+					removed = removed[:0]
+				}
+				return nil
 			}); err != nil {
 				return err
 			}
+			if len(removed) > 0 {
+				if err := ldapcache.DeleteRecords(removed); err != nil {
+					return err
+				}
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
 		}
 		lastFullAt := previous.LastFullAt
 		if full {
