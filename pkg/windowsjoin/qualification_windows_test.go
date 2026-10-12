@@ -48,9 +48,7 @@ func TestW20ManualLifecycle(t *testing.T) {
 	if err != nil || !strings.EqualFold(host, "LABD1-NODE01") {
 		t.Fatal("this qualification bundle is restricted to the designated consenting lab host", err)
 	}
-	fmt.Fprintln(os.Stdout, "Delegated AD authority password (secure console input; not logged):")
-	password, err := term.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Fprintln(os.Stdout)
+	password, err := ReadAuthorityPassword(os.Stdin, os.Stdout)
 	if err != nil || len(password) == 0 {
 		clear(password)
 		t.Fatal("secure delegated-authority input failed")
@@ -227,7 +225,10 @@ func TestW20ManualLifecycle(t *testing.T) {
 }
 
 func TestW20MutationGateDoesNotConsumeCredentials(t *testing.T) {
-	if _, err := RunWindows(t.Context(), Options{}, nil); !errors.Is(err, ErrUnqualified) {
+	secret := []byte("DO-NOT-CONSUME")
+	defer clear(secret)
+	if _, err := RunWindows(t.Context(), Options{}, secret); !errors.Is(err, ErrUnqualified) ||
+		string(secret) != "DO-NOT-CONSUME" {
 		t.Fatal("unqualified mutation gate is not fail-closed")
 	}
 }
@@ -275,9 +276,7 @@ func TestW20ManualRetainedResume(t *testing.T) {
 		record.Plan.Keytab != `C:\ProgramData\adbind-w20-4924-1791825932236428400\ADBW20T01\machine.keytab` {
 		t.Fatal("exact retained operation identity/paths cannot be proven", loadErr, closeErr)
 	}
-	fmt.Fprintln(os.Stdout, "Delegated AD authority password (secure console input; not logged):")
-	password, err := term.ReadPassword(int(os.Stdin.Fd()))
-	fmt.Fprintln(os.Stdout)
+	password, err := ReadAuthorityPassword(os.Stdin, os.Stdout)
 	defer clear(password)
 	if err != nil || len(password) == 0 {
 		t.Fatal("secure authority input failed")

@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"os"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/servicelog"
@@ -27,6 +30,18 @@ func newJoinCmd() *cobra.Command {
 }
 
 func newWindowsJoinCommand(validate func(windowsjoin.Options) (windowsjoin.Plan, error)) *cobra.Command {
+	cmd := newWindowsJoinOperatorCommand(validate, windowsjoin.RequireQualifiedWindows, windowsjoin.RunWindows,
+		func(out io.Writer) ([]byte, error) { return windowsjoin.ReadAuthorityPassword(os.Stdin, out) })
+	cmd.AddCommand(newWindowsJoinStatusCommand(windowsjoin.InspectWindows))
+	return cmd
+}
+
+func newWindowsJoinOperatorCommand(
+	validate func(windowsjoin.Options) (windowsjoin.Plan, error),
+	qualified func() error,
+	run func(context.Context, windowsjoin.Options, []byte) (windowsjoin.Result, error),
+	password func(io.Writer) ([]byte, error),
+) *cobra.Command {
 	var opts windowsjoin.Options
 	cmd := &cobra.Command{Use: "join", Short: "Plan separate Windows adbind account credentials (live W20 qualification pending)",
 		SilenceUsage: true,
@@ -35,14 +50,43 @@ func newWindowsJoinCommand(validate func(windowsjoin.Options) (windowsjoin.Plan,
 			"Live mutation remains unavailable until W20 native lifecycle qualification.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
 			if !opts.DryRun {
-				return windowsjoin.ErrUnqualified
+				if err := qualified(); err != nil {
+					return err
+				}
 			}
 			plan, err := validate(opts)
 			if err != nil {
 				return err
 			}
-			return json.NewEncoder(cmd.OutOrStdout()).Encode(plan)
+			if opts.DryRun {
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(plan)
+			}
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			secret, err := password(cmd.ErrOrStderr())
+			defer clear(secret)
+			if err != nil {
+				return err
+			}
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			result, runErr := run(cmd.Context(), opts, secret)
+			if runErr == nil && result.Status != "published" {
+				runErr = errors.New("dedicated-account operation did not confirm publication")
+			}
+			if result.SchemaVersion != 0 {
+				return errors.Join(runErr, json.NewEncoder(cmd.OutOrStdout()).Encode(result))
+			}
+			if runErr == nil {
+				return errors.New("dedicated-account operation returned no verified result")
+			}
+			return runErr
 		}}
 	flags := cmd.Flags()
 	flags.StringVar(&opts.Domain, "domain", "", "Explicit AD DNS domain")
@@ -62,6 +106,32 @@ func newWindowsJoinCommand(validate func(windowsjoin.Options) (windowsjoin.Plan,
 	flags.BoolVar(&opts.DryRun, "dry-run", false, "Validate local options only; no secret input, AD lookups or mutation")
 	flags.DurationVar(&opts.Timeout, "timeout", time.Minute, "Total operation deadline (one second to five minutes)")
 	flags.Bool("json", false, "Emit schema-versioned JSON (dry-run always emits JSON)")
+	return cmd
+}
+
+func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.StatusOptions) (windowsjoin.LocalStatus, error)) *cobra.Command {
+	opts := windowsjoin.StatusOptions{Timeout: 10 * time.Second}
+	cmd := &cobra.Command{Use: "status", Short: "Inspect protected local dedicated-account evidence without contacting AD",
+		Args: cobra.NoArgs, SilenceUsage: true,
+		Long: "Read-only local ownership or exact-operation inspection. Requires local elevation, creates no files, " +
+			"prompts for no password and performs no AD lookups. Local evidence does not prove current AD health or replication.",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			view, err := inspect(cmd.Context(), opts)
+			if view.SchemaVersion == 0 {
+				if err == nil {
+					return errors.New("local inspection returned no verified result")
+				}
+				return err
+			}
+			if err == nil && view.Status == "recovery_required" {
+				err = windowsjoin.ErrRecoveryRequired
+			}
+			return errors.Join(err, json.NewEncoder(cmd.OutOrStdout()).Encode(view))
+		}}
+	cmd.Flags().StringVar(&opts.OwnershipRecord, "ownership-record", "", "Absolute protected ownership metadata path")
+	cmd.Flags().StringVar(&opts.OperationID, "operation-id", "", "Exact operation journal to inspect; omit for published ownership only")
+	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 10*time.Second, "Local inspection deadline (one second to 30 seconds)")
+	cmd.Flags().Bool("json", false, "Output schema-versioned JSON (status always emits JSON)")
 	return cmd
 }
 

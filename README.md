@@ -87,7 +87,9 @@ enforced AD channel binding/sign-and-seal, rotation/recovery and resource bounds
 still require designated Server 2019/2022/2025 and Windows 11 hosts and fresh consent.
 Service/bootstrap activation remains blocked; keep using the keytab backend.
 W20 now has a dedicated-account lifecycle prototype and a non-mutating Windows
-`adctl join --dry-run --json` planner. Live join/adoption/rotation/resume remain
+`adctl join --dry-run --json` planner and read-only local `adctl join status`
+inspection of protected ownership/recovery evidence. Status never contacts AD
+or proves current replication/account health. Live join/adoption/rotation/resume remain
 unavailable in production before password input or AD mutation. Its isolated
 manual qualification harness is not a supported deployment path; use an existing
 approved keytab until native lifecycle and recovery gates pass. See

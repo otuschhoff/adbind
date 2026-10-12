@@ -734,10 +734,12 @@ gMSA password retrieval, host join/rejoin and automatic account deletion are
 outside this extension.
 
 ```powershell
-# Proposed only; currently unsupported on Windows.
-adctl.exe join --domain ad.example.com --account ADBIND-PROXY01$ `
+# Non-mutating Windows planning is supported; live provisioning remains gated.
+adctl.exe join --domain ad.example.com --server dc01.ad.example.com `
+  --account 'ADBIND-PROXY01$' --user provisioner@ad.example.com `
   --ou "OU=Service Computers,DC=ad,DC=example,DC=com" `
-  --keytab "C:\Provisioning\adbind-inputs\machine.keytab" --dry-run --json
+  --keytab "C:\Provisioning\adbind-inputs\machine.keytab" `
+  --ownership-record "C:\Provisioning\adbind-inputs\ownership.json" --dry-run --json
 ```
 
 - Require explicit domain, dedicated account, target OU, output path and
@@ -796,6 +798,20 @@ adctl.exe join --domain ad.example.com --account ADBIND-PROXY01$ `
 - Disable preserves the account/keytab. Duplicate names, wrong authority,
   uncertain publication and incomplete cleanup are explicit sanitized errors,
   with schema-versioned JSON; join does not install/start the service implicitly.
+
+The gated operator checkpoint additionally provides local-only
+`adctl join status --ownership-record PATH [--operation-id ID] [--timeout 10s]`.
+It inspects existing protected published ownership or the latest journal for an
+exact operation, including ambiguous creation without a confirmed object.
+It acquires the existing lifecycle lock without creating artifacts, refuses
+unsafe/concurrent access, validates bounded candidate/keytab hashes and AES
+principal/KVNO, and exposes no keys or passwords. Historical publication must be
+distinguished from corrupt evidence after a proven newer generation replaces it.
+Recovery/invalid evidence is nonzero with non-secret structured status where
+available. Published-only scope does not hide its limitation by claiming that
+later operations or retained candidates were checked. Remote state/replication
+are explicitly `not_checked`; production join stays `unqualified`. This is not
+an account-health, live authentication, production resume or service command.
 
 #### Proposed configuration, migration and visibility
 
@@ -1243,7 +1259,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | supported offline prerequisite done; live qualification blocked pending designated environments/consent |
 | W18 | Explicit credential-backend contract and adapters | W16 | Configuration/migration portions of 16-18 | done (offline contracts, ownership, migration and preserved keytab gates; SSPI remains unavailable) |
 | W19 | Native SSPI machine authentication and protected LDAP | W18, W05, W13 | 16, SSPI portions of 18 | offline adapter and isolated SCM harness implemented; complete native qualification and production activation blocked |
-| W20 | Windows dedicated-account join and keytab lifecycle | W18, W14 | 17, account portions of 18 | in progress; isolated lifecycle prototype, native qualification pending |
+| W20 | Windows dedicated-account join and keytab lifecycle | W18, W14 | 17, account portions of 18 | in progress; isolated native lifecycle/service checkpoints and gated operator/status wiring; full qualification pending |
 | W21 | Extended credential deployment and release qualification | W17, W19, W20 | 16-18 plus regressions of 1-15 | pending |
 
 ### W00 - Establish the baseline
@@ -3902,9 +3918,36 @@ skips. Recovery reconciles a keytab-only publication and an authenticated USN
 refresh without stale ownership staging blocking completion. The full serialized
 offline `make check` passed again after the recovery changes.
 
+**Gated operator checkpoint:** Windows join now wires explicit validation,
+secure interactive authority input and schema-versioned operation outcomes
+behind the qualification gate; every production live mode still fails before
+input or mutation. Console-only shared input refuses redirected stdin without
+consumption, preserves password whitespace, sanitizes errors and clears returned
+buffers on completion. No plaintext-line, environment, file or password-argument
+fallback is accepted. Local read-only ownership/recovery status distinguishes
+interrupted/ambiguous operations, missing/corrupt credentials and proven
+superseded generations without claiming AD health, replication or readiness.
+Existing record validation for resume/publication is not relaxed to let an
+unconfirmed creation journal authorize mutation.
+
+This operator checkpoint passed focused Linux `windowsjoin`, existing `join`
+and `adctl` race/shuffle tests ten times, Linux vet, affected Windows
+amd64/arm64/386 vet and Windows amd64 binary builds. On Server 2019, the final credential-free
+bundle passed sixteen selected native input/status/CLI/publication test
+functions ten times each, with zero failures or skips. This includes exact
+4096-byte acceptance/4097-byte refusal, no redirected-input consumption, every
+production live-mode gate, original publication/recovery regressions, local
+nonmutation/locking, ambiguous creation inspection and historical-generation
+reconciliation. Manually elevated production-CLI inspection of the retained
+fixtures confirmed A's published KVNO 4, B's published KVNO 2 and A's historical
+KVNO 2 candidate superseded by published generation 3. Every output explicitly
+reported remote/replication `not_checked` and live join `unqualified`. No
+authority input, AD access, retained-fixture writes or service operations were
+part of this checkpoint qualification.
+
 Still pending: explicit cleanup evidence, broader remote/local
 failure and partial-publication recovery qualification, unjoined/cross-domain
-host exclusion, complete production secure-input/CLI/status integration and all
+host exclusion, production activation/coordinated installation ownership and all
 remaining gate 17/account gate 18 requirements. Do not mark W20 complete or enable
 production mutation based on offline/mock tests or a limited successful campaign.
 

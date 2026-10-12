@@ -110,13 +110,35 @@ func ValidateWindowsOptions(o Options) (Plan, error) {
 	if o.Resume == "" && !strings.EqualFold(filepath.Dir(o.Keytab), filepath.Dir(o.OwnershipRecord)) {
 		return Plan{}, errors.New("keytab and ownership record must share one private publication directory")
 	}
+	for _, path := range []string{o.Keytab, o.OwnershipRecord} {
+		if path != "" && strings.HasPrefix(strings.ToLower(filepath.Base(path)), "w20-") {
+			return Plan{}, errors.New("output names cannot use the reserved w20- operation namespace")
+		}
+	}
+	if !o.DryRun {
+		if !windows.GetCurrentProcessToken().IsElevated() {
+			return Plan{}, errors.New("dedicated keytab publication requires local elevation before authority input")
+		}
+		if _, _, err := hostNames(p.Domain); err != nil {
+			return Plan{}, err
+		}
+	}
 	return p, nil
 }
 
 // RunWindows remains gated before secret input or AD mutation until the native
 // test-only qualification entry point has proven the complete lifecycle.
-func RunWindows(context.Context, Options, []byte) (Result, error) {
-	return Result{}, ErrUnqualified
+func RunWindows(ctx context.Context, opts Options, password []byte) (Result, error) {
+	if err := RequireQualifiedWindows(); err != nil {
+		return Result{}, err
+	}
+	return runNative(ctx, opts, password)
+}
+
+// RequireQualifiedWindows must run before validation, authority input or writes
+// in the production CLI. Acknowledgements never bypass qualification.
+func RequireQualifiedWindows() error {
+	return ErrUnqualified
 }
 
 func runNative(ctx context.Context, o Options, password []byte) (_ Result, err error) {
