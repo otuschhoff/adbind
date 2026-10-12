@@ -72,7 +72,7 @@ func Start(ctx context.Context, cfg *config.Config, forwarders Forwarders, opts 
 	if err := cfg.ValidatePlan(); err != nil {
 		return nil, err
 	}
-	settings, err := cfg.EffectiveWindowsSettings()
+	settings, err := cfg.EffectiveProxySettings()
 	if err != nil {
 		return nil, err
 	}

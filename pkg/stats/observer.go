@@ -43,6 +43,7 @@ type Observation struct {
 	Admission    netutil.AdmissionSnapshot `json:"admission"`
 	Process      ProcessSnapshot           `json:"process"`
 	DCs          []DCOperationSnapshot     `json:"dc_operations"`
+	Runtime      any                       `json:"runtime,omitempty"`
 }
 
 func ObserverHandler(snapshot func() Observation) http.Handler {

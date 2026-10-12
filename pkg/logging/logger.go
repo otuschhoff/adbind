@@ -50,6 +50,7 @@ type Options struct {
 	EventLog        *EventLogOptions
 	Structured      *DispatcherOptions
 	DisableConsole  bool
+	NativeLocal     bool
 	ShutdownTimeout time.Duration
 }
 
@@ -174,7 +175,7 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 			return cause
 		}
 		if l.useStdout && !opts.DisableConsole {
-			specs = append(specs, SinkSpec{Name: "console", Sink: consoleSink{}})
+			specs = append(specs, SinkSpec{Name: "console", Local: opts.NativeLocal, Sink: consoleSink{}})
 		}
 		if l.useJournal {
 			specs = append(specs, SinkSpec{Name: "journal", Local: true, Sink: journalSink{}})
@@ -233,6 +234,10 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 }
 
 func withTimestampSuffix(path string, ts time.Time) string {
+	return TimestampedPath(path, ts)
+}
+
+func TimestampedPath(path string, ts time.Time) string {
 	ext := filepath.Ext(path)
 	base := strings.TrimSuffix(path, ext)
 	suffix := ts.Format("20060102-150405")

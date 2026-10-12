@@ -44,6 +44,8 @@ type Server struct {
 	search func(context.Context, Query) error
 }
 
+func (s *Server) HasBackend() bool { return s != nil && s.backend != nil }
+
 func Prepare(listener config.EffectiveListener, policy config.EffectiveLDAPProxy, directory string, limits netutil.Limits) (*Server, error) {
 	return PrepareWithBackend(listener, policy, directory, limits, nil)
 }

@@ -3,6 +3,7 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -14,18 +15,21 @@ import (
 func SystemdListener() (net.Listener, bool, error) {
 	listenPid := os.Getenv("LISTEN_PID")
 	listenFds := os.Getenv("LISTEN_FDS")
-	if listenPid == "" || listenFds == "" {
+	if listenPid == "" && listenFds == "" {
 		return nil, false, nil
 	}
 
 	pid, err := strconv.Atoi(listenPid)
-	if err != nil || pid != os.Getpid() {
+	if err != nil || pid < 1 {
+		return nil, false, errors.New("invalid systemd LISTEN_PID")
+	}
+	if pid != os.Getpid() {
 		return nil, false, nil
 	}
 
 	fds, err := strconv.Atoi(listenFds)
-	if err != nil || fds < 1 {
-		return nil, false, nil
+	if err != nil || fds != 1 {
+		return nil, false, errors.New("systemd activation requires exactly one winbind listener")
 	}
 
 	file := os.NewFile(uintptr(3), "systemd-socket")
@@ -33,9 +37,20 @@ func SystemdListener() (net.Listener, bool, error) {
 		return nil, false, fmt.Errorf("failed to open systemd socket fd")
 	}
 	listener, err := net.FileListener(file)
-	if err != nil {
-		return nil, false, err
+	closeErr := file.Close()
+	if err != nil || closeErr != nil {
+		if listener != nil {
+			closeErr = errors.Join(closeErr, listener.Close())
+		}
+		return nil, false, errors.Join(err, closeErr)
 	}
-
+	if _, ok := listener.(*net.UnixListener); !ok {
+		return nil, false, errors.Join(errors.New("systemd activation requires a Unix stream socket"), listener.Close())
+	}
+	for _, name := range []string{"LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"} {
+		if err := os.Unsetenv(name); err != nil {
+			return nil, false, errors.Join(err, listener.Close())
+		}
+	}
 	return listener, true, nil
 }

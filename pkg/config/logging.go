@@ -13,17 +13,15 @@ import (
 
 // NewLogger is an explicit library owner, not a runtime bootstrap.
 func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logger, error) {
-	if settings.NativeLocalEnabled {
-		return nil, ErrLinuxProxyRuntimeUnavailable
-	}
-	if !settings.FileEnabled && !settings.EventLogEnabled {
+	if !settings.NativeLocalEnabled && !settings.FileEnabled && !settings.EventLogEnabled {
 		return nil, errors.New("configured logging requires a local bounded file or Event Log sink")
 	}
 	if settings.MaxSizeMiB < 1 || settings.MaxSizeMiB > 1024 || settings.MaxRetainedFiles < 1 || settings.MaxRetainedFiles > 1000 ||
 		settings.MaxQueueEvents < 1 || settings.MaxQueueEvents > 65536 || settings.MaxQueueBytes < logging.MaxEventBytes || settings.MaxQueueBytes > 64<<20 {
 		return nil, errors.New("configured logging limits exceed supported ranges")
 	}
-	if opts.File != nil || opts.MirrorFilePath != "" || opts.Syslog != nil || opts.EventLog != nil && !settings.EventLogEnabled {
+	nativeMirror := settings.NativeLocalEnabled && settings.FileEnabled && opts.MirrorFilePath == settings.FilePath
+	if opts.File != nil || opts.MirrorFilePath != "" && !nativeMirror || opts.Syslog != nil || opts.EventLog != nil && !settings.EventLogEnabled {
 		return nil, errors.New("configured logger options must not override configured sink bounds")
 	}
 	policy := logging.DispatcherOptions{}
@@ -37,6 +35,11 @@ func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logge
 	if settings.FileEnabled {
 		opts.File = &logging.FileOptions{Path: settings.FilePath, MaxBytes: int64(settings.MaxSizeMiB) << 20,
 			MaxRetainedFiles: settings.MaxRetainedFiles, Compress: &settings.Compress}
+		if nativeMirror && opts.AutoSuffixFile {
+			opts.File.FamilyPath = settings.FilePath
+			opts.File.Path = logging.TimestampedPath(settings.FilePath, time.Now())
+		}
+		opts.MirrorFilePath = ""
 	}
 	if settings.EventLogEnabled && opts.EventLog == nil {
 		opts.EventLog = &logging.EventLogOptions{}
@@ -49,6 +52,7 @@ func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logge
 		}
 	}
 	policy.MaxQueueEvents, policy.MaxQueueBytes, policy.RequireLocal = settings.MaxQueueEvents, settings.MaxQueueBytes, true
+	opts.NativeLocal = settings.NativeLocalEnabled
 	opts.Structured = &policy
 	return logging.NewLoggerWithOptions(opts)
 }

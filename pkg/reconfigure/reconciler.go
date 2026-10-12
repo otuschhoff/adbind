@@ -58,6 +58,9 @@ type generation struct {
 	refs      int
 	retired   bool
 	revision  uint64
+	disposing bool
+	disposed  chan struct{}
+	closeErr  error
 }
 
 type Manager struct {
@@ -79,6 +82,7 @@ type Manager struct {
 	lastFailure       error
 	closeError        error
 	proxy             bool
+	linux             bool
 }
 
 func New(prepare Prepare) *Manager {
@@ -91,6 +95,13 @@ func New(prepare Prepare) *Manager {
 func NewProxy(prepare Prepare) *Manager {
 	manager := New(prepare)
 	manager.proxy = true
+	return manager
+}
+
+// NewLinux owns the independently enabled winbind and proxy surfaces.
+func NewLinux(prepare Prepare) *Manager {
+	manager := NewProxy(prepare)
+	manager.linux = true
 	return manager
 }
 
@@ -179,14 +190,18 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		return errors.New("source returned no configuration")
 	}
 	if manager.proxy {
-		if snapshot.Config.Profile() != config.WindowsProxyProfile {
+		profile := config.WindowsProxyProfile
+		if manager.linux {
+			profile = config.LinuxWinbindProfile
+		}
+		if snapshot.Config.Profile() != profile {
 			return config.ErrRuntimeUnsupported
 		}
 	} else {
 		if snapshot.Config.Profile() == config.WindowsProxyProfile {
 			return config.ErrRuntimeUnsupported
 		}
-		if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
+		if err := snapshot.Config.RequireLegacyRuntime(); err != nil {
 			return err
 		}
 	}
@@ -201,6 +216,9 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	}
 	attempted = &snapshot
 	if current != nil {
+		if manager.linux && current.snapshot.Config.MachineIdentity() != snapshot.Config.MachineIdentity() {
+			return errors.New("restart required for machine credential identity changes")
+		}
 		if !force && current.snapshot.Fingerprint == snapshot.Fingerprint {
 			return nil
 		}
@@ -220,7 +238,17 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	owned := true
 	defer func() {
 		if owned && candidate.Close != nil {
-			err = errors.Join(err, candidate.Close())
+			entry := &generation{candidate: candidate, retired: true, disposing: true, disposed: make(chan struct{})}
+			manager.mu.Lock()
+			manager.retired[entry] = true
+			manager.mu.Unlock()
+			go manager.dispose(entry)
+			select {
+			case <-entry.disposed:
+				err = errors.Join(err, entry.closeErr)
+			case <-ctx.Done():
+				err = errors.Join(err, ctx.Err())
+			}
 		}
 	}()
 	if err != nil {
@@ -230,11 +258,13 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		return errors.New("factory returned no request handler")
 	}
 	if manager.proxy {
-		settings, settingsErr := snapshot.Config.EffectiveWindowsSettings()
+		settings, settingsErr := snapshot.Config.EffectiveProxySettings()
 		if settingsErr != nil {
 			return settingsErr
 		}
-		if candidate.Handler != nil || candidate.ProxyHealth == nil || candidate.Retire == nil ||
+		winbind := manager.linux && snapshot.Config.WinbindEnabled()
+		if (candidate.Handler != nil) != winbind || candidate.ProxyHealth == nil || candidate.Retire == nil ||
+			manager.linux && candidate.Ready == nil ||
 			settings.DNS.Enabled && candidate.ForwardDNS == nil ||
 			settings.Kerberos.Enabled && candidate.ForwardKRB == nil ||
 			settings.LDAP.Enabled && candidate.LDAP == nil {
@@ -265,7 +295,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	}
 	previous := manager.current
 	manager.status.Generation++
-	manager.current = &generation{candidate: candidate, snapshot: snapshot, revision: manager.status.Generation}
+	manager.current = &generation{candidate: candidate, snapshot: snapshot, revision: manager.status.Generation, disposed: make(chan struct{})}
 	owned = false
 	select {
 	case <-manager.ready:
@@ -278,18 +308,26 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 			previous.candidate.Retire()
 		}
 		previous.retired = true
+		manager.retired[previous] = true
 		if previous.refs == 0 {
+			previous.disposing = true
 			closePrevious = previous
-		} else {
-			manager.retired[previous] = true
 		}
 	}
 	manager.notifyLocked()
 	manager.mu.Unlock()
 	if closePrevious != nil {
-		manager.dispose(closePrevious)
+		manager.retire(closePrevious)
 	}
 	return nil
+}
+
+func (manager *Manager) retire(entry *generation) {
+	if manager.linux && entry.candidate.Close != nil {
+		go manager.dispose(entry)
+	} else {
+		manager.dispose(entry)
+	}
 }
 
 func (manager *Manager) dispose(entry *generation) {
@@ -298,12 +336,14 @@ func (manager *Manager) dispose(entry *generation) {
 		err = entry.candidate.Close()
 	}
 	manager.mu.Lock()
+	entry.closeErr = err
 	delete(manager.retired, entry)
 	if err != nil {
 		manager.status.LastError = err.Error()
 		manager.closeError = errors.Join(manager.closeError, err)
 	}
 	manager.notifyLocked()
+	close(entry.disposed)
 	manager.mu.Unlock()
 }
 
@@ -367,10 +407,13 @@ func (manager *Manager) acquire(ctx context.Context) (*generation, func(), error
 		once.Do(func() {
 			manager.mu.Lock()
 			entry.refs--
-			closeEntry := entry.retired && entry.refs == 0
+			closeEntry := entry.retired && entry.refs == 0 && !entry.disposing
+			if closeEntry {
+				entry.disposing = true
+			}
 			manager.mu.Unlock()
 			if closeEntry {
-				manager.dispose(entry)
+				manager.retire(entry)
 			}
 		})
 	}, nil
@@ -429,10 +472,13 @@ func (manager *Manager) Close(ctx context.Context) error {
 		entry.retired = true
 		manager.retired[entry] = true
 	}
-	closeEntry := entry != nil && entry.refs == 0
+	closeEntry := entry != nil && entry.refs == 0 && !entry.disposing
+	if closeEntry {
+		entry.disposing = true
+	}
 	manager.mu.Unlock()
 	if closeEntry {
-		manager.dispose(entry)
+		go manager.dispose(entry)
 	}
 	for {
 		manager.mu.Lock()

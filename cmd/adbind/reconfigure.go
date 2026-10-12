@@ -20,7 +20,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/proxygeneration"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
 
@@ -56,6 +58,10 @@ func runtimeTopology() any {
 }
 
 func renderHostPlan(owner *hostconfig.Manager, cfg *config.Config, infrastructure *domain.Infrastructure) ([]hostconfig.Change, error) {
+	return renderHostPlanWithReadiness(owner, cfg, infrastructure != nil && infrastructure.DNS != nil, infrastructure != nil && infrastructure.Kerberos != nil && len(dcrouter.GetDomainRouter(cfg.Domain.DNSDomain).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0)
+}
+
+func renderHostPlanWithReadiness(owner *hostconfig.Manager, cfg *config.Config, dnsReady, kerberosReady bool) ([]hostconfig.Change, error) {
 	policy := cfg.HostIntegration.WithDefaults()
 	if !policy.Enabled() {
 		return nil, nil
@@ -80,12 +86,18 @@ func renderHostPlan(owner *hostconfig.Manager, cfg *config.Config, infrastructur
 			trusted = append(trusted, name)
 		}
 	}
-	return hostconfig.Render(policy, hostconfig.RenderInput{Domain: cfg.Domain.DNSDomain, TrustedDomains: trusted, ResolverBaseline: baseline, DNSReady: infrastructure != nil && infrastructure.DNS != nil, KerberosReady: infrastructure != nil && infrastructure.Kerberos != nil && len(dcrouter.GetDomainRouter(cfg.Domain.DNSDomain).GetAllDCsWithRole(dcrouter.DCRoleKRB)) > 0})
+	return hostconfig.Render(policy, hostconfig.RenderInput{Domain: cfg.Domain.DNSDomain, TrustedDomains: trusted, ResolverBaseline: baseline, DNSReady: dnsReady, KerberosReady: kerberosReady})
 }
 
 func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration) reconfigure.Prepare {
+	return generationFactory(template, options, infrastructure, owner, logDuration, logStats, statsInterval, "", nil)
+}
+
+func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool)) reconfigure.Prepare {
 	return func(ctx context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
 		ldapConfig := template
+		ldapConfig.Dialer = nil
+		ldapConfig.ProxySearch = cfg.LinuxLDAPProxyEnabled()
 		ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN, ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = "", "", "", "", ""
 		ldapConfig.Server, ldapConfig.BindDN, ldapConfig.BindPassword = cfg.LDAP.Server, cfg.LDAP.BindDN, cfg.LDAP.BindPassword
 		ldapConfig.BaseDN, ldapConfig.HomeDirBasePath, ldapConfig.PageSize = cfg.LDAP.BaseDN, cfg.LDAP.HomeDirBase, cfg.LDAP.PageSize
@@ -97,16 +109,19 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 			ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KDCOverride, cfg.Kerberos.KrbtgtKDCOverride
 		}
 		router := dcrouter.GetDomainRouter(cfg.Domain.DNSDomain)
+		var selected dcrouter.DC
 		if ldapConfig.Server == "" {
 			if dc, found := router.GetDCWithRole(dcrouter.DCRoleLDAP); found && len(dc.IPs) > 0 {
 				ldapConfig.Server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(dc.FQDN, "."), "389")
 				ldapConfig.Dialer = domain.LDAPDialer(dc)
+				selected = dc
 			}
 		} else {
 			host := ldaputil.ExtractHostFromURL(ldapConfig.Server)
 			for _, dc := range router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
 				if len(dc.IPs) > 0 && strings.EqualFold(strings.TrimSuffix(dc.FQDN, "."), strings.TrimSuffix(host, ".")) {
 					ldapConfig.Dialer = domain.LDAPDialer(dc)
+					selected = dc
 					break
 				}
 			}
@@ -136,6 +151,7 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 				return reconfigure.Candidate{}, errors.New("no bootstrap-resolved LDAP addresses")
 			}
 			ldapConfig.Dialer = domain.LDAPDialer(controller)
+			selected = controller
 		}
 		client, err := ldapclient.NewADClientContext(ctx, ldapConfig)
 		if err != nil {
@@ -173,22 +189,38 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 		if err != nil {
 			return closeClient, err
 		}
-		currentDomain, err := domain.StartGenerationFromApp(ctx, cfg, options, client)
+		var currentDomain *domain.Domain
+		if proxyState != "" {
+			currentDomain, err = domain.StartProtectedGeneration(ctx, cfg, options, client, selected)
+		} else {
+			currentDomain, err = domain.StartGenerationFromApp(ctx, cfg, options, client)
+		}
 		if err != nil {
 			return closeClient, err
 		}
-		handler, err := handlers.NewDomainHandler(currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+		var handler *handlers.Handler
+		if proxyState == "" || cfg.WinbindEnabled() {
+			if currentDomain == nil && proxyState != "" {
+				handler = handlers.NewHandler(client, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+			} else {
+				handler, err = handlers.NewDomainHandler(currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
+			}
+		}
 		if err != nil {
 			if currentDomain != nil {
 				currentDomain.Close()
 			}
 			return closeClient, err
 		}
-		handler.SetLogCallDuration(logDuration)
+		if handler != nil {
+			handler.SetLogCallDuration(logDuration)
+		}
 		candidate := reconfigure.Candidate{Handler: handler, ForwardDNS: func(ctx context.Context, packet []byte) ([]byte, error) {
 			return dns.QueryWithResolver(ctx, privateDNS, packet)
 		}, ForwardKRB: forwardKRB, Close: func() error {
-			handler.SetLogCallStats(false, statsInterval)
+			if handler != nil {
+				handler.SetLogCallStats(false, statsInterval)
+			}
 			var err error
 			if currentDomain != nil {
 				err = currentDomain.Close()
@@ -196,20 +228,65 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 			client.Close()
 			return err
 		}}
-		candidate.Ready = func() bool {
-			for _, role := range []dcrouter.DCRole{dcrouter.DCRoleLDAP, dcrouter.DCRoleKRB} {
-				health := currentDomain.RuntimeHealth(role).Status
-				if health == dcrouter.HealthUnavailable || health == dcrouter.HealthStopped {
-					return false
+		if proxyState != "" {
+			if currentDomain != nil {
+				candidate, err = proxygeneration.Wire(cfg, currentDomain, proxyState)
+				if err != nil {
+					return closeClient, errors.Join(err, currentDomain.Close())
+				}
+				candidate.Handler = handler
+			} else {
+				candidate.Retire = func() {}
+				candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
+					status := dcrouter.HealthHealthy
+					if client.LDAPConn() == nil || client.LDAPConn().IsClosing() {
+						status = dcrouter.HealthUnavailable
+					}
+					return []dcrouter.HealthSnapshot{
+						router.RouteHealth(dcrouter.DCRoleDNS), router.RouteHealth(dcrouter.DCRoleKRB),
+						{Role: dcrouter.DCRoleLDAP, Status: status},
+					}, nil
 				}
 			}
-			return true
+			closeGeneration := candidate.Close
+			candidate.Close = func() error {
+				if handler != nil {
+					handler.SetLogCallStats(false, statsInterval)
+				}
+				err := closeGeneration()
+				client.Close()
+				return err
+			}
+			if !cfg.WinbindEnabled() {
+				candidate.Handler = nil
+			}
+			candidate.Ready = func() bool {
+				return client.LDAPConn() != nil && !client.LDAPConn().IsClosing()
+			}
+		}
+		if proxyState == "" {
+			candidate.Ready = func() bool {
+				for _, role := range []dcrouter.DCRole{dcrouter.DCRoleLDAP, dcrouter.DCRoleKRB} {
+					health := currentDomain.RuntimeHealth(role).Status
+					if health == dcrouter.HealthUnavailable || health == dcrouter.HealthStopped {
+						return false
+					}
+				}
+				return true
+			}
 		}
 		candidate.Commit = func(ctx context.Context) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			plan, err := renderHostPlan(owner, cfg, infrastructure)
+			var plan []hostconfig.Change
+			var err error
+			if hostReady != nil {
+				dnsReady, kerberosReady := hostReady()
+				plan, err = renderHostPlanWithReadiness(owner, cfg, dnsReady, kerberosReady)
+			} else {
+				plan, err = renderHostPlan(owner, cfg, infrastructure)
+			}
 			if err != nil {
 				return err
 			}
@@ -232,10 +309,12 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 					return err
 				}
 			}
-			if cfg.Kerberos != nil {
+			if cfg.Kerberos != nil && proxyState == "" {
 				krb5.PrepareDefaultService(krb5.Config{Keytab: cfg.Kerberos.Keytab, Principal: cfg.Kerberos.Principal, ServiceSPN: cfg.Kerberos.ServiceSPN, DNSDomain: cfg.Domain.DNSDomain, Domain: cfg.Domain.Name, DebugKrb5: template.DebugKrb5, DebugKrb5Cache: template.DebugKrb5Cache, DebugGSSAPI: template.DebugGSSAPI, DebugGSSAPISPNCandidates: template.DebugGSSAPISPNCandidates})
 			}
-			handler.SetLogCallStats(logStats, statsInterval)
+			if handler != nil {
+				handler.SetLogCallStats(logStats, statsInterval)
+			}
 			return nil
 		}
 		return candidate, nil

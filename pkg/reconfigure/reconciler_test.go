@@ -33,6 +33,46 @@ func testSource(version *atomic.Uint32) Source {
 	}
 }
 
+func TestBoundedCloseRetainsBlockedOwnerAndReportsCleanupError(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	failure := errors.New("synthetic cleanup failure")
+	manager := New(func(context.Context, *config.Config) (Candidate, error) {
+		return Candidate{Handler: &testHandler{}, Close: func() error {
+			close(entered)
+			<-release
+			return failure
+		}}, nil
+	})
+	var version atomic.Uint32
+	version.Store(1)
+	if err := manager.Reload(t.Context(), testSource(&version), false); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		close(release)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := manager.Close(ctx); !errors.Is(err, failure) {
+			t.Error("completed drain lost cleanup failure", err)
+		}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if err := manager.Close(ctx); !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > time.Second {
+		t.Fatal("blocking destructor escaped close budget", err)
+	}
+	<-entered
+	if !manager.Status().Closed || manager.Status().Retired != 1 {
+		t.Fatal("timed-out close forgot owned resources", manager.Status())
+	}
+	select {
+	case <-manager.lifecycle.Done():
+	default:
+		t.Fatal("close did not cancel lifecycle")
+	}
+}
+
 func TestUnimplementedWindowsProfileCannotPrepareOrReplaceGeneration(t *testing.T) {
 	var prepares atomic.Int32
 	manager := New(func(context.Context, *config.Config) (Candidate, error) {

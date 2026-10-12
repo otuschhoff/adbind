@@ -1,0 +1,565 @@
+//go:build !windows
+
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/hostconfig"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapproxy"
+	"github.com/otuschhoff/adbind/pkg/listeners"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/proxylisteners"
+	"github.com/otuschhoff/adbind/pkg/reconfigure"
+	"github.com/otuschhoff/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/stats"
+)
+
+type linuxRuntimeOptions struct {
+	StateDirectory, ObserveAddress, RecordSocketDirectory string
+	Source                                                reconfigure.Source
+	Factory                                               func(*linuxEngine) reconfigure.Prepare
+	Reload                                                <-chan struct{}
+	Logger                                                logging.Options
+	Listeners                                             listeners.Options
+	DebugSocket, DebugRequests, DebugLDAPCache            bool
+	FlushLDAP, FlushDNS                                   bool
+	Profiler                                              bool
+	ProfilerAddress                                       string
+	ProfilerBlockRate, ProfilerMutexFraction              int
+	LogDCStats                                            bool
+	DCStatsInterval                                       time.Duration
+}
+
+type linuxRuntimeSnapshot struct {
+	StateDirectory  string                    `json:"state_directory"`
+	Readiness       string                    `json:"readiness"`
+	DirectoryReady  bool                      `json:"directory_ready"`
+	WinbindEnabled  bool                      `json:"winbind_enabled"`
+	WinbindBound    bool                      `json:"winbind_bound"`
+	SocketActivated bool                      `json:"socket_activated"`
+	ShutdownOverrun bool                      `json:"shutdown_overrun"`
+	Policy          config.LinuxSettings      `json:"policy"`
+	Listeners       listeners.Health          `json:"listeners"`
+	DCs             []dcrouter.HealthSnapshot `json:"dcs"`
+	Logging         logging.LoggingHealth     `json:"logging"`
+	LDAP            *ldapproxy.Metrics        `json:"ldap,omitempty"`
+	Generation      uint64                    `json:"generation"`
+	Retired         int                       `json:"retired_generations"`
+	Preparing       bool                      `json:"preparing"`
+	ReloadError     string                    `json:"reload_error,omitempty"`
+}
+
+type linuxEngine struct {
+	cfg        *config.Config
+	settings   config.LinuxSettings
+	state      string
+	ctx        context.Context
+	cancel     context.CancelFunc
+	lock       *os.File
+	logger     *logging.Logger
+	restore    func() error
+	store      *persist.Store
+	host       *hostconfig.Manager
+	manager    *reconfigure.Manager
+	proxy      *proxylisteners.Service
+	winbind    *server.Server
+	activated  bool
+	activation net.Listener
+	bound      atomic.Bool
+	overrun    atomic.Bool
+	watchDone  chan struct{}
+	watching   bool
+	observer   func() error
+	profiler   *http.Server
+	socketDone chan error
+	closeOnce  sync.Once
+	closed     chan struct{}
+	closeErr   error
+	background []<-chan struct{}
+}
+
+func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntimeOptions) (_ *linuxEngine, err error) {
+	if ctx == nil || cfg == nil || opts.Source == nil || opts.Factory == nil {
+		return nil, errors.New("Linux runtime requires configuration, lifecycle, source and generation factory")
+	}
+	if cfg.Profile() != config.LinuxWinbindProfile {
+		return nil, config.ErrRuntimeUnsupported
+	}
+	if err := cfg.RequireSupportedRuntime(); err != nil {
+		return nil, err
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	settings, err := cfg.EffectiveLinuxSettings()
+	if err != nil {
+		return nil, err
+	}
+	if err := validateLinuxHostListeners(cfg, settings); err != nil {
+		return nil, err
+	}
+	engine := &linuxEngine{cfg: cfg.Snapshot(), settings: settings, state: opts.StateDirectory,
+		watchDone: make(chan struct{}), closed: make(chan struct{}), socketDone: make(chan error, 1)}
+	engine.ctx, engine.cancel = context.WithCancel(ctx)
+	defer func() {
+		if err != nil {
+			drain, cancel := context.WithTimeout(context.Background(), cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
+			defer cancel()
+			err = errors.Join(err, engine.Close(drain))
+		}
+	}()
+	engine.activation, engine.activated, err = server.SystemdListener()
+	if err != nil {
+		return nil, err
+	}
+	if engine.activated && (!settings.WinbindEnabled || engine.activation.Addr().String() != settings.SocketPath) {
+		return nil, errors.New("activated winbind socket is disabled or does not match socket_path")
+	}
+	engine.lock, err = lockLinuxInstance(engine.state)
+	if err != nil {
+		return nil, err
+	}
+	engine.logger, err = settings.Proxy.Logging.NewLogger(opts.Logger)
+	if err != nil {
+		return nil, err
+	}
+	engine.restore, err = logging.BindDefault(engine.logger)
+	if err != nil {
+		return nil, err
+	}
+	if persist.Global() != nil {
+		return nil, errors.New("persistent cache is already owned by another runtime")
+	}
+	cacheDirectory := filepath.Join(engine.state, "db")
+	if err := privateLinuxDirectory(cacheDirectory); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(filepath.Join(cacheDirectory, "adbind.db")); err == nil {
+		file, err := netutil.OpenPrivateInput(filepath.Join(cacheDirectory, "adbind.db"))
+		if err != nil {
+			return nil, err
+		}
+		if err := file.Close(); err != nil {
+			return nil, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	engine.store, err = persist.InitializeGlobal(cacheDirectory)
+	if err != nil {
+		return nil, err
+	}
+	ldapcache.SetDebug(opts.DebugLDAPCache)
+	if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
+		MaxEntries: cfg.CacheLimits.LDAPMaxEntries, MaxBytes: cfg.CacheLimits.LDAPMaxBytes, MaxRecordBytes: cfg.CacheLimits.LDAPMaxRecordBytes}); err != nil {
+		return nil, err
+	}
+	if err := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); err != nil {
+		return nil, err
+	}
+	dns.InitializeGlobalResolver(dns.ResolverOptions{PrimaryDomain: cfg.Domain.DNSDomain,
+		BootstrapFallbackDNS: cfg.DNSCache.DNSFallback, NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute,
+		FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond})
+	dns.SetTopologyDNSProvider(dcrouter.DNSProvider())
+	if err := dcrouter.RestoreStateFromPersist(); err != nil {
+		return nil, fmt.Errorf("restore instance topology: %w", err)
+	}
+	if opts.FlushLDAP {
+		if err := ldapcache.FlushAll(); err != nil {
+			return nil, err
+		}
+		if err := engine.store.DeletePrefix("domain:idx:"); err != nil {
+			return nil, err
+		}
+	}
+	if opts.FlushDNS {
+		if err := dns.FlushPersistentCaches(engine.store); err != nil {
+			return nil, err
+		}
+	}
+	if cfg.HostIntegration.Enabled() {
+		engine.host, err = hostconfig.Open(cfg.HostIntegration.WithDefaults().StateDir)
+		if err != nil {
+			return nil, err
+		}
+	}
+	initial := true
+	var prepare reconfigure.Prepare
+	engine.manager = reconfigure.NewLinux(func(ctx context.Context, next *config.Config) (reconfigure.Candidate, error) {
+		if initial {
+			return engine.pendingGeneration(next)
+		}
+		candidate, err := prepare(ctx, next)
+		if err != nil {
+			return candidate, err
+		}
+		commit := candidate.Commit
+		revision := engine.manager.Status().Generation + 1
+		candidate.Commit = func(ctx context.Context) error {
+			if commit != nil {
+				if err := commit(ctx); err != nil {
+					return err
+				}
+			}
+			return engine.logger.SetGeneration(revision)
+		}
+		return candidate, nil
+	})
+	forwarders := proxylisteners.Forwarders{DNS: engine.manager.ForwardDNS, Kerberos: engine.manager.ForwardKRB,
+		LDAPStateDirectory: filepath.Join(engine.state, "ldap"), ServeLDAP: engine.manager.ServeLDAP}
+	engine.proxy, err = proxylisteners.Start(engine.ctx, cfg, forwarders, opts.Listeners)
+	if err != nil {
+		return nil, err
+	}
+	prepare = opts.Factory(engine)
+	if prepare == nil {
+		return nil, errors.New("Linux generation factory returned no preparer")
+	}
+	inputs, err := opts.Source(engine.ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.ValidateReload(inputs.Config); err != nil {
+		return nil, err
+	}
+	pending := reconfigure.Snapshot{Config: cfg.Snapshot(), RestartFingerprint: inputs.RestartFingerprint}
+	if err := engine.manager.Reload(engine.ctx, func(context.Context) (reconfigure.Snapshot, error) { return pending, nil }, false); err != nil {
+		return nil, err
+	}
+	initial = false
+	if settings.WinbindEnabled {
+		listener, activated, err := linuxWinbindListener(settings.SocketPath, engine.activation)
+		if err != nil {
+			return nil, err
+		}
+		engine.activated = activated
+		engine.winbind, err = server.NewServerWithListenerAndLimits(settings.SocketPath, engine.manager, listener, cfg.ServiceLimits)
+		if err != nil {
+			return nil, errors.Join(err, listener.Close())
+		}
+		engine.activation = nil
+		engine.winbind.SetDebugSocketSetup(opts.DebugSocket)
+		engine.winbind.SetDebugSocketRequests(opts.DebugRequests)
+		if err := engine.winbind.SetRecordSocketDir(opts.RecordSocketDirectory); err != nil {
+			return nil, err
+		}
+		engine.bound.Store(true)
+		done := make(chan struct{})
+		engine.background = append(engine.background, done)
+		go func() {
+			defer close(done)
+			err := engine.winbind.Start()
+			engine.bound.Store(false)
+			engine.socketDone <- err
+			engine.cancel()
+		}()
+	}
+	if opts.ObserveAddress != "" {
+		engine.observer, err = stats.StartObserver(engine.ctx, opts.ObserveAddress, engine.observation)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if opts.Profiler {
+		listener, err := stats.ListenLoopback(opts.ProfilerAddress)
+		if err != nil {
+			return nil, err
+		}
+		engine.profiler = &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: 2 * time.Second,
+			ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
+		if opts.ProfilerBlockRate > 0 {
+			runtime.SetBlockProfileRate(opts.ProfilerBlockRate)
+		}
+		if opts.ProfilerMutexFraction > 0 {
+			runtime.SetMutexProfileFraction(opts.ProfilerMutexFraction)
+		}
+		done := make(chan struct{})
+		engine.background = append(engine.background, done)
+		go func() {
+			defer close(done)
+			if err := engine.profiler.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				engine.logger.Error("Linux profiling listener terminated unexpectedly")
+				engine.cancel()
+			}
+		}()
+	}
+	if opts.LogDCStats {
+		done := make(chan struct{})
+		engine.background = append(engine.background, done)
+		go func() {
+			defer close(done)
+			stats.StartPeriodicDCStatsLoggerWithInterval(opts.DCStatsInterval, engine.ctx.Done())
+		}()
+	}
+	statsDone := make(chan struct{})
+	engine.background = append(engine.background, statsDone)
+	go func() {
+		defer close(statsDone)
+		stats.StartPeriodicStatsLogger(engine.ctx.Done())
+	}()
+	engine.watching = true
+	go func() {
+		defer close(engine.watchDone)
+		discovery, cancel := context.WithTimeout(engine.ctx, cfg.ServiceLimits.WithDefaults().RequestTimeout)
+		if err := dcrouter.DiscoverDomainContext(discovery, cfg.Domain.DNSDomain); err != nil && engine.ctx.Err() == nil {
+			engine.logger.Warn("Domain discovery unavailable; local listeners remain running with degraded readiness")
+		}
+		cancel()
+		if err := engine.manager.Reload(engine.ctx, opts.Source, false); err != nil && engine.ctx.Err() == nil {
+			engine.logger.Warn("Protected generation preparation failed; pending generation remains unavailable")
+		}
+		engine.manager.Run(engine.ctx, opts.Source, opts.Reload, func(status reconfigure.Status, err error) {
+			severity, outcome := logging.SevInfo, "published"
+			if err != nil {
+				severity, outcome = logging.SevWarn, "rejected"
+			}
+			_ = engine.logger.Emit(logging.Event{ID: logging.EventLegacy, Severity: severity,
+				Component: "linux.reconfigure", Outcome: outcome, Message: "generation reconciliation completed"})
+		})
+	}()
+	engine.logger.Info("Linux runtime running; readiness is independent of process and listener state")
+	return engine, nil
+}
+
+func (engine *linuxEngine) pendingGeneration(cfg *config.Config) (reconfigure.Candidate, error) {
+	candidate := reconfigure.Candidate{
+		ForwardDNS: func(context.Context, []byte) ([]byte, error) {
+			return nil, errors.New("protected generation unavailable")
+		},
+		ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
+			return nil, "", "", errors.New("protected generation unavailable")
+		},
+		Ready:       func() bool { return false },
+		ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) { return nil, nil },
+	}
+	if cfg.WinbindEnabled() {
+		candidate.Handler = server.NewDeferredHandler()
+	}
+	if engine.settings.Proxy.LDAP.Enabled {
+		var err error
+		candidate.LDAP, err = ldapproxy.Prepare(engine.settings.Proxy.LDAP, engine.settings.Proxy.LDAPProxy,
+			filepath.Join(engine.state, "ldap"), cfg.ServiceLimits)
+		if err != nil {
+			return reconfigure.Candidate{}, err
+		}
+	}
+	candidate.Retire = func() {
+		if candidate.LDAP != nil {
+			candidate.LDAP.Retire()
+		}
+	}
+	candidate.Close = func() error { return nil }
+	return candidate, nil
+}
+
+func validateLinuxHostListeners(cfg *config.Config, settings config.LinuxSettings) error {
+	policy := cfg.HostIntegration
+	complete := func(endpoint config.EffectiveListener, port int) bool {
+		return endpoint.Enabled && endpoint.Address == "127.0.0.1" && endpoint.Port == port &&
+			slices.Contains(endpoint.Transports, "tcp") && slices.Contains(endpoint.Transports, "udp")
+	}
+	if policy.Resolver && !complete(settings.Proxy.DNS, 53) || policy.Kerberos && !complete(settings.Proxy.Kerberos, 88) {
+		return errors.New("host resolver/Kerberos integration requires enabled default loopback endpoints with both TCP and UDP")
+	}
+	return nil
+}
+
+func (engine *linuxEngine) infrastructureReadiness() (bool, bool) {
+	health := engine.proxy.Snapshot()
+	dnsReady, kerberosReady := engine.settings.Proxy.DNS.Enabled, engine.settings.Proxy.Kerberos.Enabled
+	for _, endpoint := range health.Endpoints {
+		if endpoint.Service == "dns" && endpoint.State != "bound" {
+			dnsReady = false
+		}
+		if endpoint.Service == "kerberos" && endpoint.State != "bound" {
+			kerberosReady = false
+		}
+	}
+	return dnsReady, kerberosReady && dcrouter.GetDomainRouter(engine.cfg.Domain.DNSDomain).RouteHealth(dcrouter.DCRoleKRB).Status == dcrouter.HealthHealthy
+}
+
+func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
+	status := engine.manager.Status()
+	result := linuxRuntimeSnapshot{StateDirectory: engine.state, Readiness: "unavailable", Policy: engine.settings,
+		WinbindEnabled: engine.settings.WinbindEnabled, WinbindBound: engine.bound.Load(), SocketActivated: engine.activated,
+		ShutdownOverrun: engine.overrun.Load(), Listeners: engine.proxy.Snapshot(), Logging: engine.logger.Health(),
+		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing}
+	if status.LastError != "" {
+		record, err := logging.EncodeEvent(logging.Event{ID: logging.EventLegacy, Severity: logging.SevWarn, Message: status.LastError})
+		if err != nil {
+			result.ReloadError = "reload_diagnostic_unavailable"
+		} else {
+			result.ReloadError = record.Event.Message
+			if len(result.ReloadError) > 1024 {
+				result.ReloadError = result.ReloadError[:1024] + " [truncated]"
+			}
+		}
+	}
+	inspection, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if err := engine.manager.InspectProxy(inspection, func(cfg *config.Config, candidate reconfigure.Candidate, _ uint64) {
+		if settings, err := cfg.EffectiveLinuxSettings(); err == nil {
+			result.Policy = settings
+		}
+		result.DCs, result.LDAP = candidate.ProxyHealth()
+		result.DirectoryReady = candidate.Ready() && (!cfg.LinuxLDAPProxyEnabled() || candidate.LDAP.HasBackend())
+	}); err != nil && !errors.Is(err, reconfigure.ErrClosed) {
+		result.ReloadError = "runtime_inspection_unavailable"
+	}
+	enabled, bound := 0, 0
+	roles := make(map[dcrouter.DCRole]bool)
+	if result.WinbindEnabled {
+		enabled++
+		if result.WinbindBound {
+			bound++
+		}
+		roles[dcrouter.DCRoleLDAP] = false
+	}
+	for _, endpoint := range result.Listeners.Endpoints {
+		if endpoint.State == "disabled" {
+			continue
+		}
+		enabled++
+		if endpoint.State == "bound" {
+			bound++
+		}
+		switch endpoint.Service {
+		case "dns":
+			roles[dcrouter.DCRoleDNS] = false
+		case "kerberos":
+			roles[dcrouter.DCRoleKRB] = false
+		case "ldap":
+			roles[dcrouter.DCRoleLDAP] = false
+		}
+	}
+	if engine.ctx.Err() != nil || bound == 0 {
+		return result
+	}
+	result.Readiness = "degraded"
+	for _, dc := range result.DCs {
+		if dc.Status == dcrouter.HealthHealthy {
+			for role := range roles {
+				roles[role] = roles[role] || dc.Role&role != 0
+			}
+		}
+	}
+	healthy, local := bound == enabled, false
+	if roles[dcrouter.DCRoleLDAP] || result.WinbindEnabled || engine.settings.Proxy.LDAP.Enabled {
+		healthy = healthy && result.DirectoryReady
+	}
+	for _, ready := range roles {
+		healthy = healthy && ready
+	}
+	for _, sink := range result.Logging.Sinks {
+		healthy = healthy && sink.State == "healthy"
+		local = local || sink.Local && sink.State == "healthy"
+	}
+	if healthy && local {
+		result.Readiness = "ready"
+	}
+	return result
+}
+
+func (engine *linuxEngine) observation() stats.Observation {
+	status := engine.Snapshot()
+	result := stats.Observation{Live: engine.ctx.Err() == nil, Ready: status.Readiness == "ready",
+		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing,
+		ReloadFailed: status.ReloadError != "", Runtime: status}
+	if engine.winbind != nil {
+		result.Admission = engine.winbind.Admission()
+	}
+	return result
+}
+
+func (engine *linuxEngine) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("Linux shutdown requires a deadline context")
+	}
+	engine.closeOnce.Do(func() {
+		engine.cancel()
+		go func() {
+			defer close(engine.closed)
+			var wait sync.WaitGroup
+			var mu sync.Mutex
+			closeResource := func(close func() error) {
+				wait.Add(1)
+				go func() {
+					defer wait.Done()
+					err := close()
+					mu.Lock()
+					engine.closeErr = errors.Join(engine.closeErr, err)
+					mu.Unlock()
+				}()
+			}
+			if engine.proxy != nil {
+				closeResource(engine.proxy.Close)
+			}
+			if engine.activation != nil {
+				closeResource(engine.activation.Close)
+			}
+			if engine.winbind != nil {
+				closeResource(engine.winbind.Stop)
+			}
+			if engine.manager != nil {
+				closeResource(func() error { return engine.manager.Close(context.Background()) })
+			}
+			if engine.observer != nil {
+				closeResource(engine.observer)
+			}
+			if engine.profiler != nil {
+				closeResource(engine.profiler.Close)
+			}
+			if engine.watching {
+				closeResource(func() error { <-engine.watchDone; return nil })
+			}
+			for _, done := range engine.background {
+				closeResource(func() error { <-done; return nil })
+			}
+			wait.Wait()
+			if engine.host != nil {
+				restoreErr := engine.host.Close()
+				engine.closeErr = errors.Join(engine.closeErr, restoreErr)
+				if restoreErr == nil && engine.cfg.HostIntegration.SSH {
+					engine.closeErr = errors.Join(engine.closeErr, hostconfig.ValidateAndReloadSSH(ctx))
+				}
+			}
+			if engine.store != nil {
+				engine.closeErr = errors.Join(engine.closeErr, persist.CloseGlobal())
+			}
+			if engine.restore != nil {
+				engine.closeErr = errors.Join(engine.closeErr, engine.restore())
+			}
+			if engine.logger != nil {
+				engine.closeErr = errors.Join(engine.closeErr, engine.logger.CloseContext(context.Background()))
+			}
+			if engine.lock != nil {
+				engine.closeErr = errors.Join(engine.closeErr, engine.lock.Close())
+			}
+		}()
+	})
+	select {
+	case <-engine.closed:
+		return engine.closeErr
+	case <-ctx.Done():
+		engine.overrun.Store(true)
+		return fmt.Errorf("Linux runtime drain exceeded its shutdown budget: %w", ctx.Err())
+	}
+}

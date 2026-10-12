@@ -1,7 +1,7 @@
 # Linux LDAP Cache Proxy and Host Join Specification
 
-Status: L01 configuration/compatibility implementation; runtime activation and
-Linux proxy parity certification remain gated by L02 and later phases.
+Status: L01 configuration and L02 shared runtime/listener lifecycle implemented.
+Live Linux proxy/join parity certification remains gated by L03-L12.
 
 ## 1. Objective and compatibility
 
@@ -64,7 +64,7 @@ from the shipped Linux executables.
 7. Foreground and systemd use the same engine and readiness calculation.
    Process state and `ready`, `degraded`, `unavailable` are separate. Startup
    during DC outage may be degraded, but invalid credentials/configuration
-   never produce    false ready status. When winbind is enabled, its socket and protected
+   never produce false ready status. When winbind is enabled, its socket and protected
    directory access participate in readiness as well as enabled proxy endpoints.
 8. SIGINT/SIGTERM cancel retries and upstream work, stop admission, close client
    sessions and drain within the configured shutdown budget (default 10s).
@@ -341,9 +341,10 @@ bootstrap/configuration, not only exported library constructors.
 | L11: end-to-end identity | Join with default name, then with an overlong host and alternative; restart daemon and SPN commands; verify actual AD SID/GUID, selected principal, protected user/group reads and cached repeat hits |
 | L12: packaging/operations | Clean Linux artifact/example/unit/docs, actual runtime file access, restart/reboot, trust/keytab reload rollback, outage/recovery and resource soak with no accumulating workers/descriptors |
 
-L01 is the configuration/compatibility phase only. Runtime activation for new
-Linux options remains explicitly blocked until L02; a valid plan is not a
-running LDAP proxy. L02-L12 remain **unqualified**. Record the revision, toolchain,
+L01 is the configuration/compatibility phase; L02 supplies shared runtime
+activation and offline executable lifecycle qualification. A valid plan is not
+a ready directory. L03-L12 and native systemd/live platform certification remain
+**unqualified**. Record the revision, toolchain,
 distribution/version, architecture, runtime identity, AD/DC versions, policy,
 commands and measured result for each. Qualify native Linux amd64 and arm64
 on a declared glibc/systemd target and an additional musl or non-systemd
@@ -414,20 +415,19 @@ No service, account, credential or host configuration is changed by L01.
   names. `runtime_available: true` for an
   unchanged legacy configuration means that its runtime is implemented, not
   that a keytab, DC or service has been verified.
-- Every explicit new `winbind`, `listeners`, `ldap_proxy` or `logging` block
-  remains planning-only, including explicit default/disabled settings. Normal
-  startup returns the L02 gate before logger/profiler/cache/domain/listener
-  side effects. Legacy domain bootstrap and reload also refuse these plans.
-  Operators who want existing production behavior must omit the new blocks.
-  This prevents accepted policy from being silently ignored by the old runtime.
+- L01 originally gated every new optional block. L02 supersedes that gate with
+  shared runtime activation, including explicit default/disabled settings.
+  Legacy fixed-port bootstrap and reload still refuse these plans; the shipped
+  entry point routes them to the shared owner rather than silently ignoring policy.
 - Linux metadata and snapshot copies do not alias mutable policy. Shared
   Windows defaults/APIs remain compatible; Linux settings are not accepted
   by the Windows runtime. Existing PAM and winbind authentication retain their
   one-password-attempt behavior.
 
-See [linux-proxy.yaml.example](linux-proxy.yaml.example) for a planning-only
-combined configuration. Activation, systemd operation, live LDAP/caching and
-native platform certification are not L01 completion claims.
+See [linux-proxy.yaml.example](linux-proxy.yaml.example) for the combined
+configuration and [deployment guide](DEPLOYMENT_GUIDE.md#shared-runtime-ownership-and-operation-l02)
+for ownership and activation. The historical L01 evidence below remains
+configuration-only; L02 does not certify live LDAP/cache/auth/join parity.
 
 ### L01 completion evidence - 2026-10-12
 
@@ -456,3 +456,59 @@ L01 passed native Linux/amd64 offline qualification with Go 1.26.9:
 The qualified boundary is configuration/compatibility only. No live AD,
 systemd installation, host/account mutation, proxy activation or L02-L12
 qualification was performed.
+
+### L02 completion evidence - 2026-10-12
+
+Offline lifecycle implementation was validated on Debian GNU/Linux 13.7,
+Linux/amd64, Go 1.26.9, runtime UID 1000. No privileged port, host configuration,
+native service installation or live AD account was needed for these fixtures.
+
+- Shared engine activation covers winbind-only, combined, LDAP-only and neither.
+  Omitted optional blocks retain the legacy path; explicit `--state-directory`
+  selects shared ownership even for legacy YAML. Default policy remains DNS/53
+  and Kerberos/88 UDP+TCP, winbind enabled, LDAP/389 TCP disabled until opted in.
+- The actual built `adbind` executable was run in all four combinations on
+  private instance paths and custom high ports. Observer liveness was 200,
+  readiness 503 during DC outage, and LDAP anonymously bound at the protocol
+  boundary without falsely advertising a protected backend. Duplicate instance
+  startup refused ownership. SIGINT/SIGTERM completed cleanly under the 1s
+  configured fixture budget (2s scheduling tolerance); self-owned sockets were
+  removed.
+- Actual daemon subprocesses inherited a systemd-style fd3 Unix listener with
+  the correct PID. Valid activation ran through the same engine and preserved
+  the unit-owned socket. Wrong descriptor count/type/path and disabled-winbind
+  activation were rejected. This is socket-activation evidence, not a claim
+  that native systemd installation/start/reboot was exercised.
+- Native shared-listener tests exchanged valid DNS and Kerberos messages over
+  UDP and TCP on both IPv4 and IPv6 loopback. Occupied DNS TCP/UDP endpoints
+  recovered independently with controlled retry clocks; Kerberos and the
+  unaffected DNS transport stayed usable. Disabled endpoints scheduled no
+  retries or TLS identity work, and shutdown removed local upstream exclusions.
+- Private source/ownership tests covered configuration/keytab/certificate
+  permissions, redirected/hardlinked inputs, bounded reads, approved principal
+  selection, same-account keytab fingerprints, restart-only listener identities,
+  duplicate locks and existing socket refusal. SIGHUP rejected static changes
+  and unacknowledged race policy without replacing the working/pending owner.
+  Both risk acknowledgments were required by the actual startup executable.
+- Generation tests covered failed preparation preservation, successful fixture
+  publication and LDAP session retirement, blocked destructor deadlines,
+  ownership retained after shutdown overrun, cleanup-error propagation and
+  non-secret observation. Protected metadata seeding stays private; custom
+  LDAP ports survive matching-controller reconnects and stopped generations
+  cannot report healthy routes.
+- `make check` passed build, resource integrity, all short tests, vet, both
+  repeated fixed-seed race suites and randomized three-run race/shuffle.
+  Additional focused repeated race tests passed. Windows/amd64 and Linux/arm64
+  commands cross-built; these do not certify native execution on those targets.
+- The optional [shared unit](deploy/adbind-shared.service) passed
+  `systemd-analyze verify` with only its not-yet-installed executable substituted
+  by `/usr/bin/true` in a task-owned syntax fixture. No unit was installed or
+  started. The original unit expects the explicitly provisioned deployment
+  binary and approved runtime identity/inputs.
+
+Direct re-evaluation resolved initial identity-fingerprint mismatch, worker
+joining, bounded/redacted reload diagnostics, default-transport host guards,
+SSH restore/reload preservation, and account-change rejection for explicit-state
+legacy YAML. L02 has no outstanding offline implementation findings.
+Live protected LDAP/cache/auth parity, join naming/operations, native service
+installation, reboot and resource soak remain L03-L12 qualification work.

@@ -26,7 +26,7 @@ func linuxPlan(t *testing.T, fields string) *Config {
 	return cfg
 }
 
-func TestLinuxProxyPlanDefaultsAndRuntimeGate(t *testing.T) {
+func TestLinuxProxyPlanDefaultsAndSharedRuntime(t *testing.T) {
 	cfg := linuxPlan(t, "")
 	settings, err := cfg.EffectiveProxySettings()
 	if err != nil {
@@ -55,18 +55,23 @@ func TestLinuxProxyPlanDefaultsAndRuntimeGate(t *testing.T) {
 	if err := cfg.ValidatePlan(); err != nil {
 		t.Fatal("planning required provisioned files", err)
 	}
-	if err := cfg.RequireSupportedRuntime(); !errors.Is(err, ErrLinuxProxyRuntimeUnavailable) {
-		t.Fatal("missing L02 runtime gate", err)
+	if err := cfg.RequireSupportedRuntime(); err != nil {
+		t.Fatal("shared Linux runtime rejected", err)
+	}
+	if err := cfg.RequireLegacyRuntime(); !errors.Is(err, ErrLinuxProxyRuntimeUnavailable) {
+		t.Fatal("optional policy reached the fixed-port legacy owner", err)
 	}
 	path := filepath.Join(t.TempDir(), "proxy.yaml")
 	if err := os.WriteFile(path, []byte("winbind: {enabled: true}\ndomain: {dns_domain: example.test}\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if cfg, err := LoadConfig(path); cfg != nil || !errors.Is(err, ErrLinuxProxyRuntimeUnavailable) {
-		t.Fatal("production loader activated a plan", err)
+	if cfg, err := LoadConfig(path); cfg == nil || err != nil {
+		t.Fatal("production loader rejected the shared runtime", err)
 	}
-	if owner, err := settings.Logging.NewLogger(logging.Options{}); owner != nil || !errors.Is(err, ErrLinuxProxyRuntimeUnavailable) {
-		t.Fatal("planning logging activated a sink", err)
+	if owner, err := settings.Logging.NewLogger(logging.Options{}); owner == nil || err != nil {
+		t.Fatal("native Linux logging unavailable", err)
+	} else if err := owner.Close(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -233,8 +238,8 @@ func TestLinuxWinbindAndLDAPEnablementCombinations(t *testing.T) {
 				if winbind && (cfg.SocketPath == "" || cfg.ProtocolVersion != 33 || cfg.LDAP.HomeDirBase != "/home") {
 					t.Fatal("enabled winbind lost defaults")
 				}
-				if !errors.Is(cfg.RequireSupportedRuntime(), ErrLinuxProxyRuntimeUnavailable) {
-					t.Fatal("new runtime combination was activated")
+				if err := cfg.RequireSupportedRuntime(); err != nil {
+					t.Fatal("runtime combination unsupported", err)
 				}
 			})
 		}
@@ -355,7 +360,7 @@ func TestLinuxLegacyConfigurationAndAuthenticationDefaultsUnchanged(t *testing.T
 	}
 	for _, field := range []string{"listeners: {}", "ldap_proxy: {}", "logging: {}"} {
 		planned, err := ParseConfigPlan(append(append([]byte(nil), body...), []byte(field+"\n")...))
-		if err != nil || !errors.Is(planned.RequireSupportedRuntime(), ErrLinuxProxyRuntimeUnavailable) {
+		if err != nil || !errors.Is(planned.RequireLegacyRuntime(), ErrLinuxProxyRuntimeUnavailable) {
 			t.Fatal("optional policy silently ignored by legacy runtime", field, err)
 		}
 	}

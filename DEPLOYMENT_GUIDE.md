@@ -618,12 +618,12 @@ Do not treat one successful lab install as the W17 OS/reboot/upgrade/soak gate.
 
 The [Linux LDAP cache proxy and host join specification](LINUX_LDAP_PROXY_JOIN_SPEC.md)
 keeps winbind enabled by default and permits independent optional LDAP cache
-proxy enablement. L01 implements configuration and compatibility only:
+proxy enablement. L01 provides configuration and L02 activates the shared engine:
 `winbind.enabled` defaults true and `listeners.ldap.enabled` defaults false.
 There is no separate `linux_proxy` profile. Existing Linux winbind/NSS/PAM
 deployment remains unchanged when the new configuration blocks are omitted.
 
-Validate the [planning-only example](linux-proxy.yaml.example) without
+Validate the [Linux example](linux-proxy.yaml.example) without
 credentials, network discovery, listeners or file creation:
 
 ```bash
@@ -631,10 +631,77 @@ adbind --config /absolute/path/to/linux-proxy.yaml --check-config
 ```
 
 The single JSON report distinguishes effective policy from runtime availability.
-New `winbind`, `listeners`, `ldap_proxy` and `logging` blocks are explicitly
-startup-gated until L02, including explicitly disabled/default-valued blocks.
+New `winbind`, `listeners`, `ldap_proxy` and `logging` blocks select the shared
+Linux engine, including explicitly disabled/default-valued blocks. An explicit
+`--state-directory` also selects it for legacy YAML.
 `--check-config` does not verify keytab usability, TLS trust or AD readiness.
-Do not use the planning example as a running production configuration yet.
+
+### Shared runtime ownership and operation (L02)
+
+Provision the service identity and approved inputs explicitly; the daemon never
+creates an AD account, resets credentials, installs trust/firewall policy or
+modifies host configuration unless `host_integration` is explicitly enabled.
+Use [adbind-shared.service](deploy/adbind-shared.service) as an optional example,
+not alongside the legacy unit on the same endpoints. It expects an existing
+`adbind` Unix user/group, `/etc/adbind-shared/config.yaml` and an approved
+`/etc/adbind-shared/machine.keytab`. It self-binds `/run/adbind-shared/pipe` for
+winbind; NSS/PAM clients must be explicitly configured to use that socket.
+When disabling winbind, remove `socket_path` and other NSS/protocol options.
+Existing socket activation is also supported for exactly one matching Unix
+stream listener; the daemon does not unlink a unit-owned socket.
+
+State defaults to `/var/lib/adbind`; the example unit uses a separate
+`/var/lib/adbind-shared` directory. State and secret directories must be real,
+runtime-owned 0700 directories, with private 0600 files and a single exclusive
+instance lock. Ancestors must be root/runtime-owned and not group/world writable
+(trusted sticky `/tmp` is permitted for private foreground fixtures). Configuration
+may be root/runtime-owned 0600 or 0640, readable by the runtime identity; public
+CA/certificate files may be 0644. Keytabs and TLS private keys must be owned by
+the actual runtime identity and private, not made world/group readable.
+Symlinked, hardlinked or oversized inputs are rejected. For the unprivileged
+example, provision a separate approved keytab copy instead of loosening the
+system machine keytab. Private state must not be shared between instances.
+
+Default loopback DNS/53 and Kerberos/88 retain UDP+TCP; LDAP is opt-in and
+TCP-only (389 by default, 1389 in the example). The example unit grants only
+`CAP_NET_BIND_SERVICE`; remove both capability directives if every enabled
+listener uses a high port. An ordinary foreground user needs no capability for
+high ports. Set DNS and Kerberos ports to 1053 and 1088, then run:
+
+```bash
+adbind --config /absolute/private/config.yaml \
+  --state-directory /absolute/private/instance --observe-addr 127.0.0.1:9090
+```
+
+Use distinct ports, sockets and state for parallel instances. Port conflicts
+retry independently; disabled endpoints allocate no listener/TLS identity/retry
+worker. A listening boundary is not a protected directory: `/livez` is process
+liveness, `/readyz` returns 503 until all enabled endpoints, protected directory
+owners, DC roles and local logging are ready. `/metrics` includes non-secret
+effective Linux policy, listener/DC/cache/auth/log health, generation/reload
+status and cleanup overruns. An unreachable DC starts degraded/unavailable and
+does not falsely announce readiness.
+
+SIGHUP requests verified replacement for same-account keytab/trust/LDAP policy
+changes; ordinary polling also detects eligible changes. Failed preparation
+retains the active generation. Successful publication retires old LDAP sessions,
+then drains their backend/cache owners. Domain/base-DN, account, winbind enablement,
+listeners, limits, logging/identity inputs and ownership changes require restart.
+Race/password-cache policies require the explicit corresponding
+`--acknowledge-auth-race-risk` / `--acknowledge-password-cache-risk` flags at
+startup and reload; carry them in a unit's `ExecStart` only after approval.
+They do not change legacy PAM's single-password-attempt policy.
+
+SIGINT/SIGTERM stop admission and drain under one `service_limits.shutdown_timeout`
+budget (10s by default). Drain failures exit nonzero; an in-process timed-out
+drain retains the lock until owned resources finish. The optional unit's 15s
+stop timeout must remain longer than the configured daemon budget. Journal/stdout
+and bounded file/TCP/TLS syslog use the native logger. Host resolver/Kerberos
+integration additionally requires both transports on default loopback ports.
+
+These are offline-qualified lifecycle features, not native systemd installation,
+reboot, live AD or LDAP/cache/auth/join parity certification. See L03-L12 gates;
+no service/account/host mutation is authorized by this example.
 
 Linux host join defaults to `<SHORTNAME>$@<REALM>`, without the Windows
 dedicated-account underscore prefix. The short-name base has a 15-character

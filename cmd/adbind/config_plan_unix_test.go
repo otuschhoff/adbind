@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/otuschhoff/adbind/pkg/config"
 )
 
 func writeLinuxPlan(t *testing.T, body string) string {
@@ -43,7 +41,7 @@ func TestLinuxCommandChecksPolicyWithoutCredentialsOrRuntime(t *testing.T) {
 	if err := json.Unmarshal(output.Bytes(), &plan); err != nil {
 		t.Fatal("check output is not exactly one JSON object", err, output.String())
 	}
-	if plan.SchemaVersion != 1 || plan.Status != "policy-validated" || plan.RuntimeAvailable || plan.RuntimeGate == "" ||
+	if plan.SchemaVersion != 1 || plan.Status != "policy-validated" || !plan.RuntimeAvailable || plan.RuntimeGate != "" ||
 		!plan.Settings.WinbindEnabled || !plan.Settings.Proxy.LDAP.Enabled || plan.Settings.Proxy.LDAP.Port != 1389 ||
 		plan.Settings.Proxy.Identity.Principal != "ALTERNATIVE$@EXAMPLE.TEST" ||
 		plan.Settings.Proxy.LDAPProxy.Auth.Mode != "race" || !plan.Settings.Proxy.LDAPProxy.Auth.PasswordCache.Enabled ||
@@ -57,18 +55,18 @@ func TestLinuxCommandChecksPolicyWithoutCredentialsOrRuntime(t *testing.T) {
 	}
 }
 
-func TestLinuxCommandRefusesNewRuntimeBeforeSideEffects(t *testing.T) {
+func TestLinuxCommandRefusesMissingRuntimeInputsBeforeSideEffects(t *testing.T) {
 	root := t.TempDir()
 	logPath, recordPath := filepath.Join(root, "logs", "events.jsonl"), filepath.Join(root, "record")
 	path := writeLinuxPlan(t, "domain: {dns_domain: example.test}\nlisteners: {ldap: {enabled: true, port: 1389}}\n")
 	cmd := newLinuxCommand()
 	cmd.SetArgs([]string{"--config", path, "--log-file", logPath, "--record-socket", recordPath, "--pprof", "--flush-cache"})
-	if err := cmd.Execute(); !errors.Is(err, config.ErrLinuxProxyRuntimeUnavailable) {
-		t.Fatal("legacy executable accepted optional runtime policy", err)
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("executable accepted unprovisioned runtime inputs")
 	}
 	for _, file := range []string{filepath.Dir(logPath), recordPath} {
 		if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
-			t.Fatal("runtime gate ran after side effects", file, err)
+			t.Fatal("runtime input validation ran after side effects", file, err)
 		}
 	}
 }

@@ -1,9 +1,9 @@
 # adbind configuration
 # This example retains the Linux profile/defaults. See WINDOWS_DAEMON_SPEC.md
 # section 8 and windows.yaml.example for the separate Windows proxy runtime.
-# linux-proxy.yaml.example describes L01 planning-only optional LDAP policy:
-# winbind defaults enabled, LDAP proxy defaults disabled, activation awaits L02.
-# Keep the new optional blocks omitted for unchanged production Linux startup.
+# linux-proxy.yaml.example describes the shared optional Linux runtime:
+# winbind defaults enabled, LDAP proxy defaults disabled.
+# Omit optional blocks and --state-directory to retain the legacy runtime.
 
 # Domain settings
 # dns_domain is auto-detected from hostname or reverse DNS if not specified

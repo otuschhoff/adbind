@@ -38,6 +38,7 @@ type Config struct {
 	KerberosKrbtgtKDCOverride string
 	LDAPPageSize              int
 	LDAPBaseDN                string
+	LDAPServer                string
 	UseTLS                    bool
 	DisableLDAPReadHedge      bool
 	LDAPProxyReads            bool
@@ -652,6 +653,10 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	}
 
 	server := fmt.Sprintf("ldap://%s:389", fqdn)
+	if endpoint, err := ldaptransport.Endpoint(cfg.LDAPServer); cfg.LDAPServer != "" && err == nil &&
+		strings.EqualFold(strings.TrimSuffix(endpoint.Hostname(), "."), fqdn) {
+		server = cfg.LDAPServer
+	}
 	factory := d.newLDAPClient
 	if factory == nil {
 		factory = ldapclient.NewADClientContext

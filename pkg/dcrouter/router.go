@@ -159,6 +159,7 @@ func (r *Router) Fork() *Router {
 	for host, known := range r.domainHosts {
 		copy.domainHosts[host] = known
 	}
+
 	for host, entry := range r.entries {
 		cloned := *entry
 		cloned.dc.IPs = append([]netip.Addr(nil), entry.dc.IPs...)
@@ -169,6 +170,17 @@ func (r *Router) Fork() *Router {
 		copy.entries[host] = &cloned
 	}
 	return copy
+}
+
+// SeedProtectedLDAP pins metadata already verified by the generation's
+// protected LDAP probe. Unlike discovery it performs no network probing.
+func (r *Router) SeedProtectedLDAP(dc DC) {
+	r.mu.Lock()
+	entry := r._ensureEntry(strings.ToLower(strings.TrimSuffix(dc.FQDN, ".")))
+	entry.dc.IPs = append([]netip.Addr(nil), dc.IPs...)
+	entry.dc.Roles |= DCRoleLDAP
+	r.mu.Unlock()
+	r.publishTopology()
 }
 
 func (r *Router) RoutingIdentity() any {

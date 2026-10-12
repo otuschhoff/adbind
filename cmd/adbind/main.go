@@ -11,6 +11,7 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
@@ -80,6 +81,9 @@ func newLinuxCommand() *cobra.Command {
 		recordSocketDir   string
 		hostConfigDryRun  bool
 		checkConfig       bool
+		stateDirectory    string
+		ackAuthRace       bool
+		ackPasswordCache  bool
 	)
 
 	rootCmd := &cobra.Command{
@@ -105,6 +109,31 @@ func newLinuxCommand() *cobra.Command {
 			cfg, err := config.LoadConfig(configPath)
 			if err != nil {
 				return fmt.Errorf("failed to load configuration: %w", err)
+			}
+			if !hostConfigDryRun && (cfg.HasLinuxRuntimeOptions() || cmd.Flags().Changed("state-directory")) {
+				if logFile != "" {
+					logFile, err = filepath.Abs(logFile)
+					if err != nil {
+						return err
+					}
+				}
+				return runLinuxRuntime(cmd, configPath, cfg, linuxRuntimeOptions{
+					StateDirectory: stateDirectory, ObserveAddress: observeAddr, RecordSocketDirectory: recordSocketDir,
+					Logger: logging.Options{Debug: debugKrb5 || debugKrb5Cache || debugGSSAPI || debugGSSAPISPN || debugLDAP ||
+						debugLDAPCache || debugSocket || debugSockRq || debugDNSCache || debugDNSLookups || debugDNSMgr || debugDCRouter,
+						MirrorFilePath: logFile, AutoSuffixFile: logFileAutoSuffix},
+					DebugSocket: debugSocket, DebugRequests: debugSockRq, DebugLDAPCache: debugLDAPCache,
+					FlushLDAP: flushCache || flushLDAPCache, FlushDNS: flushCache || flushDNSCache,
+					Profiler: pprofEnabled, ProfilerAddress: pprofAddr, ProfilerBlockRate: pprofBlockRate, ProfilerMutexFraction: pprofMutexFrac,
+					LogDCStats: logDCStats, DCStatsInterval: time.Duration(logDCStatsIntvl) * time.Second,
+				}, ldapclient.Config{DebugKrb5: debugKrb5, DebugKrb5Cache: debugKrb5Cache, DebugGSSAPI: debugGSSAPI,
+					DebugGSSAPISPNCandidates: debugGSSAPISPN, DebugLDAP: debugLDAP, DebugDNSCache: debugDNSCache,
+					DebugDNSLookups: debugDNSLookups, AllowAnonymousRootBind: anonymousRootBind},
+					domain.BootstrapOptions{DebugLDAP: debugLDAP, DebugKrb5: debugKrb5, DebugKrb5Cache: debugKrb5Cache,
+						DebugGSSAPI: debugGSSAPI, DebugGSSAPISPN: debugGSSAPISPN, DebugDNSCache: debugDNSCache,
+						DebugDNSLookups: debugDNSLookups, DebugDNSMgr: debugDNSMgr, DebugDCRouter: debugDCRouter,
+						PollInterval: time.Minute, NoLDAPAutoRefresh: noLDAPAutoRefresh},
+					gssapiSPN, dnsFallback, ackAuthRace, ackPasswordCache, logCallDuration, logCallStats, time.Duration(logCallStatsIntvl)*time.Second)
 			}
 			defer func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -488,6 +517,9 @@ func newLinuxCommand() *cobra.Command {
 
 	rootCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
 	rootCmd.Flags().BoolVar(&checkConfig, "check-config", false, "Validate Linux policy and print non-secret JSON; no domain discovery, runtime or credential-file access")
+	rootCmd.Flags().StringVar(&stateDirectory, "state-directory", "/var/lib/adbind", "Private absolute Linux instance directory; explicitly setting this selects the shared runtime")
+	rootCmd.Flags().BoolVar(&ackAuthRace, "acknowledge-auth-race-risk", false, "Acknowledge opted-in LDAP Bind racing risks; does not change winbind/PAM authentication")
+	rootCmd.Flags().BoolVar(&ackPasswordCache, "acknowledge-password-cache-risk", false, "Acknowledge opted-in LDAP password caching risks at startup and reload")
 	rootCmd.Flags().StringVar(&observeAddr, "observe-addr", "", "Loopback-only liveness, readiness and JSON metrics address (disabled by default)")
 	rootCmd.Flags().BoolVar(&hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
 	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
