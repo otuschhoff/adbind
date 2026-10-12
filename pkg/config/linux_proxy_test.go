@@ -26,6 +26,44 @@ func linuxPlan(t *testing.T, fields string) *Config {
 	return cfg
 }
 
+func TestLinuxProxyMachineProtectionPolicy(t *testing.T) {
+	for _, winbind := range []bool{false, true} {
+		for _, protection := range []string{"tls", "gss_seal"} {
+			fields := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: %t}\nlisteners: {ldap: {enabled: true}}\n"+
+				"ldap: {server: 'ldap://dc.example.test:1389', protection: tls, use_tls: true}\nldap_proxy: {machine_protection: %s}\n", winbind, protection)
+			cfg, err := ParseOfflineConfigPlan([]byte(fields))
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := cfg.EffectiveLinuxSettings()
+			if err != nil || s.Proxy.LDAPProxy.Protection != protection || cfg.LDAP.Protection != "tls" ||
+				!cfg.LDAP.UseTLS || cfg.LDAP.Server != "ldap://dc.example.test:1389" {
+				t.Fatal("proxy protection altered TLS policy or endpoint", s, err)
+			}
+		}
+	}
+	for name, fields := range map[string]string{
+		"combined":            "ldap_proxy: {machine_protection: tls_gss_seal}",
+		"plaintext":           "ldap_proxy: {machine_protection: plain}",
+		"ntlm":                "ldap_proxy: {machine_protection: ntlm}",
+		"disabled":            "listeners: {ldap: {enabled: false}}\nldap_proxy: {machine_protection: gss_seal}",
+		"global-tls-disabled": "ldap: {use_tls: false}\nldap_proxy: {machine_protection: gss_seal}",
+		"global-seal":         "ldap: {protection: gss_seal}\nldap_proxy: {machine_protection: gss_seal}",
+		"ldaps":               "ldap: {server: 'ldaps://dc.example.test:1636'}\nldap_proxy: {machine_protection: gss_seal}",
+		"windows":             "runtime: {profile: windows_proxy}\nldap_proxy: {machine_protection: tls}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			base := "domain: {dns_domain: example.test}\n"
+			if name != "disabled" {
+				base += "listeners: {ldap: {enabled: true}}\n"
+			}
+			if _, err := ParseOfflineConfigPlan([]byte(base + fields)); err == nil {
+				t.Fatal("unsafe machine policy accepted")
+			}
+		})
+	}
+}
+
 func TestLinuxProxyPlanDefaultsAndSharedRuntime(t *testing.T) {
 	cfg := linuxPlan(t, "")
 	settings, err := cfg.EffectiveProxySettings()

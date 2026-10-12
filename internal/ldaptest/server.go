@@ -3,6 +3,7 @@ package ldaptest
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net"
 	"sync"
@@ -19,6 +20,7 @@ import (
 type Server struct {
 	URL             string
 	Trust           *ldaptransport.Trust
+	CAPEM           []byte
 	Address         string
 	Active, Closed  atomic.Int32
 	PlainOperations atomic.Int32
@@ -29,9 +31,44 @@ func (s *Server) DialContext(ctx context.Context, network, _ string) (net.Conn, 
 }
 
 func Start(t testing.TB, host string, handler func(*ber.Packet) []byte) *Server {
+	return startProtocolServer(t, host, func(s *Server, raw net.Conn, certificate tls.Certificate) {
+		first, err := ber.ReadPacket(raw)
+		if err != nil {
+			return
+		}
+		if first.Children[1].Tag != ldap.ApplicationExtendedRequest {
+			s.PlainOperations.Add(1)
+			return
+		}
+		if _, err := raw.Write(Result(first, ldap.ApplicationExtendedResponse, 0)); err != nil {
+			return
+		}
+		secure := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
+		if err := secure.Handshake(); err != nil {
+			return
+		}
+		for {
+			packet, err := ber.ReadPacket(secure)
+			if err != nil {
+				return
+			}
+			if response := handler(packet); response != nil {
+				if _, err := secure.Write(response); err != nil {
+					return
+				}
+			}
+		}
+	})
+}
+
+func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn, tls.Certificate)) *Server {
 	t.Helper()
 	authority := testcert.NewAuthority(t, nil)
-	certificate := authority.Server(t, host, nil)
+	certificate := authority.Server(t, host, func(cert *x509.Certificate) {
+		if address := net.ParseIP(host); address != nil {
+			cert.IPAddresses, cert.DNSNames = []net.IP{address}, nil
+		}
+	})
 	trust, err := ldaptransport.NewTrustFromPEM(ldaptransport.Policy{}, authority.PEM())
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +78,7 @@ func Start(t testing.TB, host string, handler func(*ber.Packet) []byte) *Server 
 		t.Fatal(err)
 	}
 	_, port, _ := net.SplitHostPort(listener.Addr().String())
-	s := &Server{URL: "ldap://" + net.JoinHostPort(host, port), Trust: trust, Address: listener.Addr().String()}
+	s := &Server{URL: "ldap://" + net.JoinHostPort(host, port), Trust: trust, CAPEM: authority.PEM(), Address: listener.Addr().String()}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	connections := make(map[net.Conn]bool)
@@ -75,32 +112,7 @@ func Start(t testing.TB, host string, handler func(*ber.Packet) []byte) *Server 
 					s.Closed.Add(1)
 				}()
 				raw.SetDeadline(time.Now().Add(35 * time.Second))
-				first, err := ber.ReadPacket(raw)
-				if err != nil {
-					return
-				}
-				if first.Children[1].Tag != ldap.ApplicationExtendedRequest {
-					s.PlainOperations.Add(1)
-					return
-				}
-				if _, err := raw.Write(Result(first, ldap.ApplicationExtendedResponse, 0)); err != nil {
-					return
-				}
-				secure := tls.Server(raw, &tls.Config{Certificates: []tls.Certificate{certificate}, MinVersion: tls.VersionTLS12})
-				if err := secure.Handshake(); err != nil {
-					return
-				}
-				for {
-					packet, err := ber.ReadPacket(secure)
-					if err != nil {
-						return
-					}
-					if response := handler(packet); response != nil {
-						if _, err := secure.Write(response); err != nil {
-							return
-						}
-					}
-				}
+				serve(s, raw, certificate)
 			}()
 		}
 	}()
@@ -135,6 +147,10 @@ func Result(request *ber.Packet, tag ber.Tag, code uint16) []byte {
 }
 
 func Search(request *ber.Packet, entries ...*ldap.Entry) []byte {
+	return SearchWithControls(request, nil, entries...)
+}
+
+func SearchWithControls(request *ber.Packet, controls []ldap.Control, entries ...*ldap.Entry) []byte {
 	var response []byte
 	for _, entry := range entries {
 		message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
@@ -156,7 +172,22 @@ func Search(request *ber.Packet, entries ...*ldap.Entry) []byte {
 		message.AppendChild(result)
 		response = append(response, message.Bytes()...)
 	}
-	return append(response, Result(request, ldap.ApplicationSearchResultDone, 0)...)
+	done, err := ber.DecodePacketErr(Result(request, ldap.ApplicationSearchResultDone, 0))
+	if err != nil {
+		panic(err)
+	}
+	if len(controls) == 0 {
+		return append(response, done.Bytes()...)
+	}
+	envelope := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
+	envelope.AppendChild(done.Children[0])
+	envelope.AppendChild(done.Children[1])
+	options := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "")
+	for _, control := range controls {
+		options.AppendChild(control.Encode())
+	}
+	envelope.AppendChild(options)
+	return append(response, envelope.Bytes()...)
 }
 
 func BindPassword(request *ber.Packet) (string, []byte, error) {

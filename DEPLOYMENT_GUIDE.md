@@ -703,6 +703,82 @@ These are offline-qualified lifecycle features, not native systemd installation,
 reboot, live AD or LDAP/cache/auth/join parity certification. See L03-L12 gates;
 no service/account/host mutation is authorized by this example.
 
+### Linux protected LDAP boundary and TLS identity (L03)
+
+Enabling `listeners.ldap` wires the shared read-only LDAPv3 boundary: simple Bind,
+Search, StartTLS, RFC 2696 paging, Unbind and Abandon. Rebind clears previous
+authority immediately, even when the new password fails. Authenticated searches
+use the winning user's protected session and AD rights, never machine fallback.
+Unsupported writes, SASL mechanisms, critical controls and extensions fail
+explicitly. Ranged membership completion and paging stay pinned to the same
+DC/session; partial, malformed, referred or out-of-scope data is refused.
+
+`trusted_local: true` gives every local process that can reach the listener
+the configured machine read authority only when both local and peer addresses
+are loopback. Machine queries/filter predicates remain restricted to configured
+DN subtrees and allowed identity/membership attributes; credential, LAPS, gMSA,
+recovery and security-descriptor data is denied. Use StartTLS with explicitly
+trusted proxy identity before password Bind: loopback plaintext alone does not
+encrypt passwords. Non-loopback listeners require a supplied server identity,
+explicit allowed client CIDRs and user authentication, and cannot enable
+trusted-local anonymous machine reads.
+
+Verified TLS remains the default for every upstream channel. To opt only the
+enabled proxy's machine channels into actual mutual GSSAPI confidentiality:
+
+```yaml
+ldap:
+  use_tls: true
+  protection: tls
+  server: ldap://dc.ad.example.test:389
+ldap_proxy:
+  machine_protection: gss_seal
+```
+
+Omit `machine_protection` or select `tls` for the default. Never disable global
+TLS: winbind, password Bind, join/SPN administration and diagnostic channels
+remain certificate-verified TLS. Combined winbind/proxy mode uses independent
+machine domains with the same immutable roots/revocation generation; LDAP-only
+mode owns the sealed machine domain directly. No plaintext, NTLM, signing-only,
+TLS-plus-seal or TLS-failure fallback is accepted. An explicit `ldaps://`
+endpoint is rejected with this opt-in rather than silently changing its scheme
+or port. An explicit `ldap://` custom port is retained for both sealed machine
+traffic and independent StartTLS channels. Same-account machine protection
+changes use verified generation replacement; failed preparation retains the
+working owner and successful publication retires old sessions.
+
+Absent a supplied pair, enabled LDAP provisions a persistent private self-signed
+P-256/SHA-256 serverAuth identity with 90-day validity and a 14-day renewal warning.
+Ordinary restart/export never renews it; expired identity is refused. Supplied
+certificate/key pairs must be complete, valid and private/controlled as above.
+Clients must explicitly approve the public certificate/fingerprint; no global
+trust is installed.
+
+Run certificate management **as the instance's runtime identity after stopping
+that instance**. These commands are offline: they do not read the machine keytab,
+contact AD, start listeners or install trust. A running instance's ownership
+lock refuses both export and renewal. For the example unit's paths:
+
+```bash
+adbind --config /etc/adbind-shared/config.yaml \
+  --state-directory /var/lib/adbind-shared --print-ldap-certificate
+adbind --config /etc/adbind-shared/config.yaml \
+  --state-directory /var/lib/adbind-shared --renew-ldap-certificate
+```
+
+Stdout contains only public certificate PEM; stderr contains its SHA-256 pin,
+expiry and renewal status. Export without an existing identity fails instead of
+generating one. Explicit renewal atomically replaces only a generated identity
+and prints its new public certificate. Approve/update every client's trust/pin
+before restarting traffic; the old pin will no longer match. Supplied identities
+must be renewed/replaced by their operator, not by the generated-identity command.
+Do not distribute the combined private identity file from the state directory.
+
+Actual Linux executable fixtures verify encrypted machine records, independent
+TLS winbind/user channels, protocol restrictions, paging/ranges, failed-rebind
+authority loss, TLS/seal replacement and bounded cleanup. They are synthetic
+loopback peers, not live AD certification or native systemd/reboot evidence.
+
 Linux host join defaults to `<SHORTNAME>$@<REALM>`, without the Windows
 dedicated-account underscore prefix. The short-name base has a 15-character
 limit; the appended `$` is not counted. The specification requires an interactive

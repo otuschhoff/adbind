@@ -1,4 +1,4 @@
-# L02 shared Linux runtime example; live parity gates remain unqualified.
+# L03 shared Linux runtime example; live parity gates remain unqualified.
 # Validate with: adbind --config /absolute/path/to/this-file --check-config
 # Provision approved private inputs first; see DEPLOYMENT_GUIDE.md.
 # For deploy/adbind-shared.service, use --state-directory /var/lib/adbind-shared.
@@ -32,6 +32,10 @@ listeners:
     trusted_local: true
 
 ldap_proxy:
+  # Machine-only opt-in: gss_seal. Keep ldap.use_tls/protection unchanged.
+  # An explicit ldap.server must then be ldap:// (custom ports are preserved).
+  # Winbind and password Bind retain separate verified TLS channels.
+  machine_protection: tls
   cache_enabled: true
   negative_ttl: 5s
   auth:
