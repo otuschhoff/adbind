@@ -1,0 +1,747 @@
+package sspimachine
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+	"unsafe"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows/svc"
+	"golang.org/x/sys/windows/svc/mgr"
+)
+
+var qualificationLive = flag.String("w19-consent", "", "Explicit temporary-service-and-read-only-ad qualification consent")
+var qualificationDomain = flag.String("w19-domain", "", "Approved canonical AD DNS domain")
+var qualificationDCs = flag.String("w19-dcs", "", "Comma-separated explicitly approved DC DNS names")
+var qualificationHash = flag.String("w19-exe-sha256", "", "Trusted SHA-256 of this qualification executable")
+var qualificationService = flag.String("w19-service", "", "Internal SCM helper identity; never a production instance")
+var qualificationData = flag.String("w19-data", "", "Internal SCM helper evidence directory")
+
+var processHandleCount = windows.NewLazySystemDLL("kernel32.dll").NewProc("GetProcessHandleCount")
+
+func qualificationHandles() (uint32, error) {
+	var count uint32
+	result, _, err := processHandleCount.Call(uintptr(windows.CurrentProcess()), uintptr(unsafe.Pointer(&count)))
+	if result == 0 {
+		return 0, err
+	}
+	return count, nil
+}
+
+type qualificationObserver struct {
+	mu       sync.Mutex
+	record   qualificationRecord
+	last     []byte
+	native   *nativeSession
+	closeErr error
+}
+
+func (o *qualificationObserver) timed(stage string, started time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.record.Calls = append(o.record.Calls, qualificationTiming{Stage: stage, Nanoseconds: int64(time.Since(started))})
+}
+
+func (o *qualificationObserver) acquire(ctx context.Context, opts Options) (session, Identity, error) {
+	started := time.Now()
+	defer func() { o.timed("acquire", started) }()
+	owned, identity, err := (nativeProvider{}).acquire(ctx, opts)
+	if owned != nil {
+		var ok bool
+		o.native, ok = owned.(*nativeSession)
+		if !ok {
+			return nil, identity, errors.Join(errors.New("qualification provider is not native SSPI"), owned.close())
+		}
+		o.record.Acquired = true
+		o.record.Machine = identity
+		return &qualificationSession{observer: o}, identity, err
+	}
+	return nil, identity, err
+}
+
+type qualificationSession struct{ observer *qualificationObserver }
+
+func (s *qualificationSession) initialize(ctx context.Context, target string, input, binding []byte, seal bool) ([]byte, bool, error) {
+	o := s.observer
+	o.mu.Lock()
+	o.record.InitializeCalls++
+	mode := o.record.Case.Binding
+	o.mu.Unlock()
+	copyBinding := bytes.Clone(binding)
+	defer clear(copyBinding)
+	switch mode {
+	case "missing":
+		copyBinding = nil
+	case "wrong":
+		if len(copyBinding) == 0 {
+			return nil, false, errors.New("wrong-binding fixture did not receive actual TLS bindings")
+		}
+		copyBinding[len(copyBinding)-1] ^= 1
+	}
+	if len(copyBinding) != 0 {
+		o.mu.Lock()
+		o.record.BindingsProvided++
+		o.mu.Unlock()
+	}
+	started := time.Now()
+	defer func() { o.timed("initialize", started) }()
+	return o.native.initialize(ctx, target, input, copyBinding, seal)
+}
+
+func (s *qualificationSession) attributes(ctx context.Context) (attributes, error) {
+	started := time.Now()
+	defer func() { s.observer.timed("attributes", started) }()
+	proof, err := s.observer.native.attributes(ctx)
+	s.observer.mu.Lock()
+	s.observer.record.Proof = proof
+	s.observer.mu.Unlock()
+	return proof, err
+}
+
+func (s *qualificationSession) wrap(body []byte, sealed bool, sequence uint32) ([]byte, error) {
+	started := time.Now()
+	defer func() { s.observer.timed("encrypt", started) }()
+	output, err := s.observer.native.wrap(body, sealed, sequence)
+	if err == nil && sealed {
+		s.observer.mu.Lock()
+		s.observer.record.EncryptedWrites++
+		s.observer.mu.Unlock()
+	}
+	return output, err
+}
+
+func (s *qualificationSession) unwrap(body []byte, sequence uint32) ([]byte, bool, error) {
+	started := time.Now()
+	defer func() { s.observer.timed("decrypt", started) }()
+	output, sealed, err := s.observer.native.unwrap(body, sequence)
+	if err == nil && sealed {
+		s.observer.mu.Lock()
+		s.observer.record.EncryptedReads++
+		clear(s.observer.last)
+		s.observer.last = bytes.Clone(body)
+		s.observer.mu.Unlock()
+	}
+	return output, sealed, err
+}
+
+func (s *qualificationSession) close() error {
+	started := time.Now()
+	defer func() { s.observer.timed("close", started) }()
+	err := s.observer.native.close()
+	s.observer.mu.Lock()
+	s.observer.closeErr = errors.Join(s.observer.closeErr, err)
+	s.observer.record.Closed = s.observer.closeErr == nil && !s.observer.native.contextOwned && !s.observer.native.credentialOwned
+	clear(s.observer.last)
+	s.observer.last = nil
+	s.observer.mu.Unlock()
+	return s.observer.closeErr
+}
+
+func runNativeQualificationCase(ctx context.Context, domain, name string, baseline uint32, test qualificationCase) qualificationRecord {
+	started := time.Now()
+	observer := &qualificationObserver{record: qualificationRecord{Case: test, HandlesBefore: baseline}}
+	var failure error
+	opts := Options{Domain: domain, DC: test.DC, ServiceName: name, Protection: "tls"}
+	server := "ldap://" + test.DC + ":389"
+	if test.Transport == "gss_seal" {
+		opts.Protection = "gss_seal"
+	} else if test.Transport == "ldaps" {
+		server = "ldaps://" + test.DC + ":636"
+	}
+	var trust *tls.Config
+	if opts.Protection == "tls" {
+		roots, err := ldaptransport.NewTrust(ldaptransport.Policy{Protection: "tls", Revocation: "none"})
+		if err != nil {
+			failure = err
+		} else {
+			trust, failure = roots.TLSConfig(test.DC)
+		}
+	}
+	var owner *Client
+	var connection *ldap.Conn
+	var raw net.Conn
+	if failure == nil {
+		bounded, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		connection, raw, failure = dialWithFactory(bounded, opts, server, trust, nil, false,
+			func(ctx context.Context, opts Options, state *tls.ConnectionState) (*Client, error) {
+				observer.record.TLSVerified = state != nil && state.HandshakeComplete && len(state.VerifiedChains) > 0
+				client, err := acquire(ctx, opts, state, observer)
+				owner = client
+				return client, err
+			})
+		if test.Binding != "valid" {
+			var refusal *ldaptransport.SASLResultError
+			if errors.As(failure, &refusal) && refusal.ResultCode == 49 {
+				observer.record.RefusalCode = refusal.ResultCode
+				failure = nil
+			} else if failure == nil {
+				failure = errors.New("DC accepted absent or incorrect TLS channel binding")
+			}
+		} else if failure == nil {
+			observer.record.Identity, failure = owner.Identity()
+			if failure == nil {
+				stop := context.AfterFunc(bounded, func() { connection.Close() })
+				result, err := connection.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+					1, 2, false, "(objectClass=*)", []string{"dnsHostName"}, nil))
+				stop()
+				failure = err
+				if bounded.Err() != nil {
+					failure = errors.Join(failure, bounded.Err())
+				}
+				if failure == nil && (result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 ||
+					!strings.EqualFold(result.Entries[0].GetEqualFoldAttributeValue("dnsHostName"), test.DC)) {
+					failure = errors.New("protected native read did not return the pinned DC")
+				}
+			}
+			if failure == nil && test.Probe != "" {
+				observer.mu.Lock()
+				token := bytes.Clone(observer.last)
+				observer.mu.Unlock()
+				if len(token) < 16 {
+					failure = errors.New("native confidentiality probe has no verified encrypted response")
+				} else {
+					if test.Probe == "tamper" {
+						token[len(token)-1] ^= 1
+					}
+					body, err := owner.Unwrap(token)
+					clear(body)
+					var refusal *nativeError
+					observer.record.ProbeRejected = errors.As(err, &refusal) && refusal.stage == "decrypt" &&
+						(refusal.status == 0x8009030f || refusal.status == 0x80090310)
+					if !observer.record.ProbeRejected {
+						failure = errors.Join(err, errors.New("native context did not prove cryptographic replay/tamper refusal"))
+					}
+				}
+				clear(token)
+			}
+		}
+	}
+	if raw != nil {
+		failure = errors.Join(failure, raw.Close())
+	}
+	if owner != nil {
+		failure = errors.Join(failure, owner.DeleteSecContext())
+	}
+	if observer.native != nil && !observer.record.Closed {
+		failure = errors.Join(failure, (&qualificationSession{observer: observer}).close())
+	}
+	count, err := qualificationHandles()
+	failure = errors.Join(failure, err)
+	observer.mu.Lock()
+	defer observer.mu.Unlock()
+	observer.record.Duration = time.Since(started)
+	observer.record.HandlesAfter = count
+	failure = errors.Join(failure, observer.closeErr)
+	if failure != nil {
+		observer.record.Error = failure.Error()
+	}
+	return observer.record
+}
+
+type qualificationHandler struct {
+	domain, name, data string
+	dcs                []string
+}
+
+func (h *qualificationHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, updates chan<- svc.Status) (bool, uint32) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	current := svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+	updates <- current
+	done := make(chan error, 1)
+	go func() {
+		cold, err := qualificationHandles()
+		report := qualificationReport{ServiceName: h.name, Domain: h.domain, Error: "native handle baseline unavailable"}
+		if err == nil {
+			warmup, baseline, warmErr := qualificationWarmup(ctx, h.domain, h.dcs,
+				func(ctx context.Context, test qualificationCase) qualificationRecord {
+					return runNativeQualificationCase(ctx, h.domain, h.name, cold, test)
+				})
+			if warmErr != nil {
+				report.Error = warmErr.Error()
+			} else {
+				report = runQualification(ctx, h.domain, h.name, h.dcs, func(ctx context.Context, test qualificationCase) qualificationRecord {
+					return runNativeQualificationCase(ctx, h.domain, h.name, baseline, test)
+				})
+			}
+			report.Warmup, report.BaselineHandles = warmup, baseline
+		}
+		key, keyErr := registry.OpenKey(registry.LOCAL_MACHINE, `SOFTWARE\Microsoft\Windows NT\CurrentVersion`, registry.QUERY_VALUE)
+		if keyErr == nil {
+			report.OS, _, keyErr = key.GetStringValue("ProductName")
+			if keyErr == nil {
+				report.Version, _, keyErr = key.GetStringValue("CurrentBuildNumber")
+			}
+			keyErr = errors.Join(keyErr, key.Close())
+		}
+		if keyErr != nil {
+			report.Passed = false
+			report.Error = errors.Join(errors.New("native OS evidence unavailable"), keyErr).Error()
+		}
+		file, fileErr := windowsplatform.OpenPrivateWritableFile(filepath.Join(h.data, "report.json"), false)
+		if fileErr == nil {
+			fileErr = errors.Join(json.NewEncoder(file).Encode(report), file.Sync(), file.Close())
+		}
+		if !report.Passed {
+			err = errors.Join(err, errors.New(report.Error))
+		}
+		done <- errors.Join(err, fileErr)
+	}()
+	tick := time.NewTicker(time.Second)
+	defer tick.Stop()
+	checkpoint := uint32(1)
+	for {
+		select {
+		case request := <-requests:
+			switch request.Cmd {
+			case svc.Stop, svc.Shutdown:
+				cancel()
+				current = svc.Status{State: svc.StopPending, CheckPoint: checkpoint, WaitHint: 10000}
+				updates <- current
+			case svc.Interrogate:
+				updates <- current
+			}
+		case <-tick.C:
+			if ctx.Err() != nil {
+				checkpoint++
+				current = svc.Status{State: svc.StopPending, CheckPoint: checkpoint, WaitHint: 10000}
+				updates <- current
+			}
+		case err := <-done:
+			if err != nil {
+				return true, 1
+			}
+			return false, 0
+		}
+	}
+}
+
+func TestW19SCMProcess(t *testing.T) {
+	if *qualificationService == "" {
+		t.Skip("qualification helper requires its isolated SCM parent")
+	}
+	if *qualificationLive != qualificationConsent {
+		t.Fatal("explicit qualification consent required")
+	}
+	dcs := strings.Split(*qualificationDCs, ",")
+	if _, err := qualificationPlan(*qualificationDomain, *qualificationService, dcs); err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(*qualificationData) != "data" || filepath.Base(filepath.Dir(*qualificationData)) != *qualificationService {
+		t.Fatal("qualification evidence directory differs from the isolated service")
+	}
+	service, err := svc.IsWindowsService()
+	if err != nil || !service {
+		t.Fatal("qualification helper requires actual SCM execution", err)
+	}
+	opts := Options{Domain: *qualificationDomain, DC: dcs[0], ServiceName: *qualificationService, Protection: "gss_seal"}
+	if _, err := New(t.Context(), opts, nil); !errors.Is(err, credentialbackend.ErrUnavailable) {
+		t.Fatal("qualification opened the public production gate", err)
+	}
+	handler := &qualificationHandler{domain: opts.Domain, name: opts.ServiceName, data: *qualificationData, dcs: dcs}
+	if err := svc.Run(opts.ServiceName, handler); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func qualificationStatus(service *mgr.Service) (windows.SERVICE_STATUS_PROCESS, error) {
+	var status windows.SERVICE_STATUS_PROCESS
+	var needed uint32
+	err := windows.QueryServiceStatusEx(service.Handle, windows.SC_STATUS_PROCESS_INFO,
+		(*byte)(unsafe.Pointer(&status)), uint32(unsafe.Sizeof(status)), &needed)
+	return status, err
+}
+
+func qualificationProcess(pid uint32, image, sid string) (_ windows.Handle, err error) {
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION|windows.PROCESS_TERMINATE|windows.SYNCHRONIZE, false, pid)
+	if err != nil {
+		return 0, err
+	}
+	owned := process
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, windows.CloseHandle(owned))
+		}
+	}()
+	var path [1024]uint16
+	size := uint32(len(path))
+	if err := windows.QueryFullProcessImageName(process, 0, &path[0], &size); err != nil {
+		return 0, err
+	}
+	if !strings.EqualFold(windows.UTF16ToString(path[:size]), image) {
+		return 0, errors.New("SCM PID image differs from the task-owned executable")
+	}
+	var token windows.Token
+	if err := windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); err != nil {
+		return 0, err
+	}
+	user, userErr := token.GetTokenUser()
+	err = errors.Join(userErr, token.Close())
+	if err != nil {
+		return 0, err
+	}
+	if user.User.Sid.String() != sid {
+		return 0, errors.New("SCM PID token is not the exact virtual service account")
+	}
+	return process, nil
+}
+
+func TestQualificationProcessOwnershipRefusesOtherImageAndToken(t *testing.T) {
+	image, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, err := windowsplatform.ServiceSID("adbind-w19-pid-negative")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := qualificationHandles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{image + "-other", image} {
+		process, err := qualificationProcess(windows.GetCurrentProcessId(), path, sid)
+		if err == nil || process != 0 {
+			if process != 0 {
+				if closeErr := windows.CloseHandle(process); closeErr != nil {
+					t.Error(closeErr)
+				}
+			}
+			t.Fatal("unrelated process acquired qualification termination capability")
+		}
+	}
+	after, err := qualificationHandles()
+	if err != nil || after > before {
+		t.Fatal("refused ownership checks leaked process/token handles", before, after, err)
+	}
+}
+
+func TestW19NativeMachineQualification(t *testing.T) {
+	if *qualificationLive == "" && *qualificationDomain == "" && *qualificationDCs == "" && *qualificationHash == "" {
+		t.Skip("explicit elevated temporary-service/read-only-AD qualification consent required")
+	}
+	if *qualificationLive != qualificationConsent || !windows.GetCurrentProcessToken().IsElevated() {
+		t.Fatal("qualification requires explicit scoped consent and manual elevation")
+	}
+	dcs := strings.Split(*qualificationDCs, ",")
+	name := fmt.Sprintf("adbind-w19-%d-%d", os.Getpid(), time.Now().UnixNano())
+	if _, err := qualificationPlan(*qualificationDomain, name, dcs); err != nil {
+		t.Fatal(err)
+	}
+	wantHash, err := hex.DecodeString(*qualificationHash)
+	if err != nil || len(wantHash) != sha256.Size {
+		t.Fatal("trusted qualification executable SHA-256 required")
+	}
+	programData, err := windows.KnownFolderPath(windows.FOLDERID_ProgramData, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(programData, name)
+	sid, err := windowsplatform.ServiceSID(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, created, err := windowsplatform.OpenManagedDirectory(root, sid, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := dir.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if len(created) != 1 || created[0] != root {
+		t.Fatal("qualification requires exclusive fresh staging ownership")
+	}
+	data, _, err := windowsplatform.OpenManagedDirectory(filepath.Join(root, "data"), sid, true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := data.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	reportFile, err := data.OpenFile("report.json", true, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reportFile.Close(); err != nil {
+		t.Fatal(err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.Open(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := dir.OpenExecutable("qualification.test.exe", true)
+	if err != nil {
+		t.Fatal(errors.Join(err, source.Close()))
+	}
+	image := filepath.Join(root, "qualification.test.exe")
+	safeImageCleanup := true
+	t.Cleanup(func() {
+		if !safeImageCleanup {
+			t.Error("preserving owned executable for explicit SCM recovery", image)
+			return
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for {
+			err := os.Remove(image)
+			if err == nil || errors.Is(err, os.ErrNotExist) {
+				return
+			}
+			if (!errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED)) || time.Now().After(deadline) {
+				t.Error("owned executable cleanup", image, err)
+				return
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	})
+	hash := sha256.New()
+	count, copyErr := io.Copy(io.MultiWriter(target, hash), io.LimitReader(source, 64<<20+1))
+	err = errors.Join(copyErr, source.Close(), target.Sync(), target.Close())
+	if err != nil || count > 64<<20 || !bytes.Equal(hash.Sum(nil), wantHash) {
+		t.Fatal("task-owned executable copy failed trusted-hash verification", err)
+	}
+	manager, err := mgr.Connect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := manager.Disconnect(); err != nil {
+			t.Error(err)
+		}
+	})
+	service, err := manager.CreateService(name, image, mgr.Config{ServiceType: windows.SERVICE_WIN32_OWN_PROCESS,
+		StartType: mgr.StartManual, ErrorControl: mgr.ErrorNormal, ServiceStartName: `NT SERVICE\` + name},
+		"-test.run=^TestW19SCMProcess$", "-test.timeout=120s", "-w19-consent="+qualificationConsent,
+		"-w19-domain="+*qualificationDomain, "-w19-dcs="+*qualificationDCs, "-w19-service="+name,
+		"-w19-data="+filepath.Join(root, "data"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	safeImageCleanup = false
+	var process windows.Handle
+	t.Cleanup(func() {
+		deadline := time.Now().Add(10 * time.Second)
+		stopped := false
+		for time.Now().Before(deadline) {
+			status, err := qualificationStatus(service)
+			if err != nil {
+				t.Error("cleanup SCM query", name, err)
+				break
+			}
+			if process == 0 && status.ProcessId != 0 && status.CurrentState != uint32(svc.Stopped) {
+				process, err = qualificationProcess(status.ProcessId, image, sid)
+				if err != nil {
+					t.Error("refusing cleanup of an unverified SCM PID", err)
+					break
+				}
+			}
+			if status.CurrentState == uint32(svc.Stopped) {
+				stopped = true
+				break
+			}
+			if status.CurrentState == uint32(svc.Running) {
+				if _, err := service.Control(svc.Stop); err != nil {
+					t.Error("cleanup SCM stop", name, err)
+					break
+				}
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		if !stopped && process != 0 {
+			t.Error("qualification watchdog required forced termination; native shutdown is not qualified")
+			if err := windows.TerminateProcess(process, 1); err != nil {
+				t.Error(err)
+			}
+			if result, err := windows.WaitForSingleObject(process, 5000); err != nil || result != windows.WAIT_OBJECT_0 {
+				t.Error("forced owned-process shutdown failed", result, err)
+			}
+		}
+		if !stopped {
+			status, err := qualificationStatus(service)
+			stopped = err == nil && status.CurrentState == uint32(svc.Stopped)
+		}
+		if stopped {
+			if err := service.Delete(); err != nil {
+				t.Error("cleanup SCM delete", name, err)
+			} else {
+				safeImageCleanup = true
+			}
+		} else {
+			t.Error("SCM recovery required; preserve evidence and remove only this instance", name)
+		}
+		if process != 0 {
+			if result, err := windows.WaitForSingleObject(process, 5000); err != nil || result != windows.WAIT_OBJECT_0 {
+				t.Error("owned service process did not exit", result, err)
+			}
+			if err := windows.CloseHandle(process); err != nil {
+				t.Error(err)
+			}
+		}
+		if err := service.Close(); err != nil {
+			t.Error(err)
+		}
+		if safeImageCleanup {
+			deadline := time.Now().Add(5 * time.Second)
+			for {
+				check, err := manager.OpenService(name)
+				if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+					break
+				}
+				if check != nil {
+					if err := check.Close(); err != nil {
+						t.Error(err)
+					}
+				}
+				if (err != nil && !errors.Is(err, windows.ERROR_SERVICE_MARKED_FOR_DELETE)) || time.Now().After(deadline) {
+					t.Error("SCM deletion not confirmed", name, err)
+					break
+				}
+				time.Sleep(25 * time.Millisecond)
+			}
+		}
+		t.Log("qualification evidence retained", filepath.Join(root, "data", "report.json"))
+	})
+	config, err := service.Config()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config.SidType = windows.SERVICE_SID_TYPE_UNRESTRICTED
+	config.Description = "adbind W19 isolated read-only qualification"
+	if err := service.UpdateConfig(config); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Start(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(150 * time.Second)
+	var finalStatus windows.SERVICE_STATUS_PROCESS
+	for {
+		status, err := qualificationStatus(service)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status.ProcessId != 0 && process == 0 && status.CurrentState != uint32(svc.Stopped) {
+			process, err = qualificationProcess(status.ProcessId, image, sid)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if status.CurrentState == uint32(svc.Stopped) {
+			finalStatus = status
+			if status.Win32ExitCode != 0 || status.ServiceSpecificExitCode != 0 {
+				t.Log("native service returned failure", status.Win32ExitCode, status.ServiceSpecificExitCode)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("qualification wall-clock watchdog expired")
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	file, err := data.OpenFile("report.json", false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report qualificationReport
+	decoder := json.NewDecoder(io.LimitReader(file, 1<<20))
+	decoder.DisallowUnknownFields()
+	decodeErr := decoder.Decode(&report)
+	if decodeErr == nil {
+		var extra json.RawMessage
+		if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+			decodeErr = errors.Join(err, errors.New("native evidence contains trailing data"))
+		}
+	}
+	if err := errors.Join(decodeErr, file.Close()); err != nil {
+		t.Fatal("native evidence unavailable", err)
+	}
+	body, err := json.MarshalIndent(report, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Log(string(body))
+	if !report.Passed || report.ServiceName != name || report.Domain != *qualificationDomain || report.OS == "" || report.Version == "" ||
+		finalStatus.Win32ExitCode != 0 || finalStatus.ServiceSpecificExitCode != 0 {
+		t.Fatal("native qualification failed; review retained evidence", report.Error)
+	}
+	plan, _ := qualificationPlan(*qualificationDomain, name, dcs)
+	if len(report.Warmup) != len(dcs)*9 {
+		t.Fatal("native evidence omitted required cold-initialization settlement")
+	}
+	index := 0
+	var firstCycleHandles uint32
+	for cycle := 0; cycle < 3; cycle++ {
+		for _, dc := range dcs {
+			for _, transport := range []string{"starttls", "ldaps", "gss_seal"} {
+				record := report.Warmup[index]
+				index++
+				expected := qualificationCase{DC: dc, Transport: transport, Binding: "valid", Repeat: cycle}
+				if record.Case != expected || record.Machine.ServiceSID != sid {
+					t.Fatal("native warmup did not preserve exact case and virtual-account ownership")
+				}
+				check := record
+				check.HandlesBefore = check.HandlesAfter
+				if err := validateQualificationRecord(check, report.Domain); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		end := report.Warmup[index-1].HandlesAfter
+		if cycle == 0 {
+			firstCycleHandles = end
+		} else if uint64(end) > uint64(firstCycleHandles)+16 {
+			t.Fatal("native initialization did not settle within its fixed warmup bound")
+		}
+	}
+	if report.BaselineHandles != report.Warmup[len(report.Warmup)-1].HandlesAfter {
+		t.Fatal("native evidence moved the measured campaign baseline")
+	}
+	if len(report.Records) != len(plan) {
+		t.Fatal("native evidence omitted required cases")
+	}
+	for index, record := range report.Records {
+		if record.Case != plan[index] {
+			t.Fatal("native evidence reordered or replaced a required case")
+		}
+		if record.Machine.ServiceSID != sid {
+			t.Fatal("native evidence did not retain the exact virtual-account identity")
+		}
+		if record.HandlesBefore != report.BaselineHandles {
+			t.Fatal("native evidence moved the fixed campaign handle baseline")
+		}
+		if record.Case.Binding == "valid" && record.Identity != report.Warmup[len(report.Warmup)-1].Identity {
+			t.Fatal("native evidence transferred computer-object authority after warmup")
+		}
+		if err := validateQualificationRecord(record, report.Domain); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

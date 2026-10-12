@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net"
 	"strconv"
 	"strings"
@@ -33,8 +34,13 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 		if err != nil {
 			return nil, err
 		}
-		if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 {
+		if result == nil {
 			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory verification requires exactly one local authoritative object")}
+		}
+		if len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 {
+			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: fmt.Errorf(
+				"SSPI directory verification requires exactly one local authoritative object (base_scope=%t entries=%d referrals=%d)",
+				request.Scope == ldap.ScopeBaseObject, len(result.Entries), len(result.Referrals))}
 		}
 		if err := validateIdentityAttributes(result.Entries[0]); err != nil {
 			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: err}
@@ -60,10 +66,7 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 	if err != nil || !dn.EqualFold(actualDN) {
 		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory naming context differs from machine authority")}
 	}
-	account := owner.identity.Computer + "$"
-	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, 2, false,
-		"(&(objectClass=computer)(sAMAccountName="+ldap.EscapeFilter(account)+"))",
-		[]string{"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl"}, nil))
+	result, err := search(machineAccountSearch(base, owner.identity.Computer))
 	if err != nil {
 		return err
 	}
@@ -74,6 +77,13 @@ func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *
 		return bounded.Err()
 	}
 	return nil
+}
+
+func machineAccountSearch(base, computer string) *ldap.SearchRequest {
+	return ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, 2, false,
+		"(&(objectClass=computer)(sAMAccountName="+ldap.EscapeFilter(computer+"$")+"))",
+		[]string{"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl"},
+		[]ldap.Control{ldap.NewControlString("1.2.840.113556.1.4.1339", true, "")})
 }
 
 func (c *Client) confirmDirectory(entry *ldap.Entry) error {

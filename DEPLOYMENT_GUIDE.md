@@ -18,6 +18,207 @@ for actual machine authority, enforced channel binding and encrypted payloads,
 rotation/recovery and native resource/time limits. Existing keytab deployment,
 foreground operation and password-confirmation behavior are unchanged.
 
+## Windows native qualification commands (W19)
+
+The qualification matrix includes Server 2019/2022/2025 and Windows 11 amd64.
+The consenting read-only preflight on `labd1-node01` identified Server 2019
+Datacenter build 17763.9245, domain membership and reachable DC TCP ports
+88/389/636. This is prerequisite evidence, not proof of TLS trust, channel
+binding, native machine credentials or sealing. Earlier kernel-version-only
+lab records do not establish a Windows 10 product edition.
+
+**Available now:** native ABI/buffer/identity-refusal tests and the portable
+SSPI/LDAP/credential-scope regression tests, executed as ordinary processes.
+They do not require administrator privileges or contact live AD; elevation
+does not turn ordinary-process tests into actual virtual-account tests.
+A separate [test-only SCM harness](pkg/sspimachine/qualification_windows_test.go)
+now creates its own isolated virtual-account service when explicitly selected
+and consented. Do not register the executable manually as a service or attempt
+`credential_backend: sspi` production service enable. Production SSPI remains
+unavailable.
+
+Build a separate, credential-free test bundle from the approved source revision
+on the Linux build host; do not add test binaries to production release ZIPs:
+
+```bash
+out="$HOME/adbind-w19-native-tests"
+mkdir -p "$out"
+```
+
+Run each build separately and stop if it fails:
+
+```bash
+env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.9 GOFLAGS=-p=1 \
+  go test -c -trimpath -o "$out/sspimachine.test.exe" ./pkg/sspimachine
+env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.9 GOFLAGS=-p=1 \
+  go test -c -trimpath -o "$out/ldaptransport.test.exe" ./pkg/ldaptransport
+env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.9 GOFLAGS=-p=1 \
+  go test -c -trimpath -o "$out/credentialbackend.test.exe" ./pkg/credentialbackend
+```
+
+After all three builds pass, archive them and communicate the archive SHA-256
+through a trusted channel:
+
+```bash
+python3 -m zipfile -c "$out.zip" "$out/sspimachine.test.exe" \
+  "$out/ldaptransport.test.exe" "$out/credentialbackend.test.exe"
+sha256sum "$out.zip"
+```
+
+Transfer the verified bundle
+manually; the preflight authorization does not authorize remote file uploads,
+service creation or test execution.
+
+The following commands may be run in an elevated PowerShell terminal after
+approving the local native/offline tests. Replace the source path and trusted
+archive hash. They create a new administrator/SYSTEM-only staging directory,
+verify the archive before extraction and retain individual test transcripts.
+The local Go 1.25.6 installation is not used: the executables contain the build
+host's pinned Go 1.26.9 runtime.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($identity)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run this staging procedure in an elevated PowerShell terminal.'
+}
+$archive = 'C:\Users\user01\Downloads\adbind-w19-native-tests.zip'
+$expectedHash = '<trusted-archive-sha256>'
+if ($expectedHash -notmatch '^[0-9a-fA-F]{64}$') {
+    throw 'Set the SHA-256 obtained from the trusted build host.'
+}
+$stage = 'C:\ProgramData\adbind-w19-native-tests'
+if (Test-Path -LiteralPath $stage) {
+    throw 'Staging path already exists; preserve previous evidence and choose a new path.'
+}
+New-Item -ItemType Directory -Path $stage | Out-Null
+$acl = New-Object Security.AccessControl.DirectorySecurity
+$acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)')
+Set-Acl -LiteralPath $stage -AclObject $acl
+$stagedArchive = Join-Path $stage 'native-tests.zip'
+Copy-Item -LiteralPath $archive -Destination $stagedArchive
+if ((Get-FileHash -LiteralPath $stagedArchive -Algorithm SHA256).Hash -ne $expectedHash) {
+    throw 'Archive checksum mismatch; do not extract or execute.'
+}
+Expand-Archive -LiteralPath $stagedArchive -DestinationPath $stage
+foreach ($name in @('sspimachine', 'ldaptransport', 'credentialbackend')) {
+    $exe = Join-Path $stage "$name.test.exe"
+    $log = Join-Path $stage "$name.log"
+    & $exe '-test.v' '-test.count=3' '-test.shuffle=on' '-test.timeout=120s' *> $log
+    $result = $LASTEXITCODE
+    Get-Content -LiteralPath $log
+    if ($result -ne 0) { throw "$name failed (exit $result); retain $log." }
+}
+Write-Host "Native/offline tests passed; evidence retained in $stage."
+```
+
+Do not delete evidence until it has been collected and reviewed. Successful
+ordinary-process execution proves only these native/offline checks, not the
+W19 exit gate. Positive virtual-account acquisition and protected live AD
+traffic require the dedicated SCM harness and separate scoped authorization
+for a temporary service and its exact cleanup. Machine-password/TGT rotation,
+fault injection, reboots and policy changes remain separately authorized work.
+No command above installs a service, resets an account, exports a secret,
+changes firewall/DC policy or opens the production SSPI gate.
+
+### Consenting live SSPI SCM qualification
+
+The user separately authorized the W19 harness, upload and manual elevated
+execution on `labd1-node01`, against `labd1dc01.eu.example.com` and
+`labd1-sdc19.eu.example.com`. That consent permits only uniquely named
+`adbind-w19-*` temporary virtual-account services and read-only native Kerberos
+LDAP tests. It does not cover other hosts/DCs, production instances, password
+rotation, ticket purges, reboot, fault injection, or host/firewall/DC-policy
+changes. The protocol probes below corrupt only their task-owned bindings or
+decrypt task-owned response copies; they do not alter DC policy or inject
+network outages.
+
+Build a fresh `sspimachine.test.exe` from the approved source with the command
+above, obtain its SHA-256 separately from the verified archive, and use a new
+protected tools staging directory. Do not reuse the earlier offline executable:
+it does not contain the live SCM harness. After the archive hash verification,
+protected staging and extraction shown above, run:
+
+```powershell
+$stage = 'C:\ProgramData\adbind-w19-scm-tools'
+$exe = Join-Path $stage 'sspimachine.test.exe'
+$expectedExeHash = '<trusted-qualification-executable-sha256>'
+if ($expectedExeHash -notmatch '^[0-9a-fA-F]{64}$' -or
+    (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $expectedExeHash) {
+    throw 'Set and verify the executable SHA-256 from the trusted build host.'
+}
+$log = Join-Path $stage 'scm-qualification.log'
+& $exe '-test.run=^TestW19NativeMachineQualification$' '-test.v' `
+    '-test.count=1' '-test.timeout=240s' `
+    '-w19-consent=temporary-service-and-read-only-ad' `
+    '-w19-domain=eu.example.com' `
+    '-w19-dcs=labd1dc01.eu.example.com' `
+    "-w19-exe-sha256=$expectedExeHash" *> $log
+$result = $LASTEXITCODE
+Get-Content -LiteralPath $log
+if ($result -ne 0) { throw "Live SCM qualification failed (exit $result); retain $log." }
+```
+
+The command selects the reviewed current-DC strict scope. To characterize the
+legacy endpoint under the separately approved scope, use
+`-w19-dcs=labd1dc01.eu.example.com,labd1-sdc19.eu.example.com` and retain its
+complete results. The reviewed legacy trial passed all positive transport,
+identity, sealing and replay/tamper checks, but accepted missing/wrong channel
+bindings; that two-DC campaign correctly failed. This is not a reason to remove
+negative probes, downgrade protection or claim a strict legacy PASS. Current-DC
+strict qualification passed all 13 required cases, with handles settled at 280,
+maximum case 66.332ms and maximum native API group 3.938ms.
+
+The harness validates consent/elevation/domain/DCs and the exact executable
+hash before creating a fresh manual-start virtual-account service. Its copied
+executable has administrator/SYSTEM ownership and service read/execute-only
+access; only the separate evidence directory grants service write access.
+It does not adopt or reconfigure existing instances or register Event Log
+providers. Successful cleanup confirms deletion of the exact task-owned
+service and removes its copied executable; protected `report.json` evidence
+is retained under the unique `C:\ProgramData\adbind-w19-*\data` path logged by
+the test.
+
+For each approved DC, the campaign records 13 cases: three fresh contexts for
+each of StartTLS, LDAPS and GSS-only sealing, plus missing/wrong channel-binding
+refusals for each TLS variant. Each positive context verifies the actual
+computer principal, enabled AD object SID/GUID and exact DC; GSS-only contexts
+must perform at least three native encrypted writes/reads. Replay and tamper
+probes must produce native cryptographic refusal, not expiry or a local
+validation error. Negative TLS cases require a real LDAP result 49 after
+successful positive controls. If the DC accepts missing/wrong bindings, the
+checkpoint fails; it never changes policy or silently removes that criterion.
+If controls fail, the corresponding negative requests are withheld while
+other planned positive evidence is collected.
+
+Cold initialization is recorded separately: three complete positive-only
+warmup cycles cover every DC/transport, verify cleanup and identical authority,
+and require the last two cycle endpoints to stay within +16 handles of the
+first cycle endpoint. The campaign then uses one fixed post-warmup baseline;
+it never advances that baseline after individual cases. The first native trial
+observed cold process handles increasing from 115 to a settled 278, so a
+pre-initialization baseline cannot measure steady-state native cleanup.
+The warmup is not permitted to mask ongoing growth or failed protected reads.
+
+Recorded limits are ten seconds per case, five seconds per native API group,
+and at most 16 additional process handles relative to that fixed post-warmup
+baseline across the campaign. These finite-run measurements are not
+soak/rotation proof or a preemptible Windows API guarantee. The service has a
+90-second cooperative campaign deadline, its test process a 120-second
+timeout, and the controller a 150-second watchdog. Cleanup attempts graceful
+stop before any last-resort termination; only a retained process handle whose
+image and actual token match this task's executable and virtual SID may be
+terminated. Forced termination always fails qualification. If ownership or
+cleanup cannot be verified, the test reports recovery required and preserves
+the isolated executable instead of touching another process/instance.
+
+Return the complete transcript and retained JSON, including failures, for
+review. No live PASS is inferred from successful cross-compilation, the
+earlier offline PASS, or a partially successful campaign. Other target OSes,
+rotation/recovery, two-hour soak/100 restarts, and production integration
+remain separate W19/W21 gates.
+
 ## Windows proxy service and foreground (W16)
 
 Windows supports the DNS/Kerberos/LDAP proxy profile, not winbind sockets or

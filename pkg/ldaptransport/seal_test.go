@@ -190,6 +190,16 @@ func TestSASLResponseParserAndSetupCancellation(t *testing.T) {
 	if _, err := saslResponse(body, 3, 0); err != nil {
 		t.Fatal(err)
 	}
+	refused := result(int64(3), ldap.ApplicationBindResponse, 49)
+	_, refusedHeader, err := elementLength(refused)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = saslResponse(refused[refusedHeader:], 3, 0)
+	var refusal *SASLResultError
+	if !errors.As(err, &refusal) || refusal.MessageID != 3 || refusal.ResultCode != 49 || refusal.ExpectedCode != 0 {
+		t.Fatal("server refusal lost typed, bounded result evidence", err)
+	}
 	paddedID := append([]byte{2, 4, 0, 0, 0, 3}, body[3:]...)
 	if _, err := saslResponse(paddedID, 3, 0); err != nil {
 		t.Fatal("valid fixed-width BER integer rejected", err)
