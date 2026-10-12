@@ -1,0 +1,50 @@
+package windowsjoin
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"golang.org/x/term"
+)
+
+// ReadJoinValue is for domain/username input only, never password input.
+func ReadJoinValue(input *os.File, out io.Writer, label string) (string, error) {
+	if input == nil || out == nil || !term.IsTerminal(int(input.Fd())) {
+		return "", errors.New("domain/username prompt requires an interactive terminal; supply --domain and --user explicitly")
+	}
+	if _, err := fmt.Fprint(out, label); err != nil {
+		return "", errors.New("domain/username prompt could not be written")
+	}
+	return readJoinLine(input)
+}
+
+func readJoinLine(input io.Reader) (string, error) {
+	var data []byte
+	var unit [1]byte
+	// Do not buffer ahead into the following prompt or secure password input.
+	for {
+		n, err := input.Read(unit[:])
+		if n == 1 {
+			if unit[0] == '\n' {
+				value := strings.TrimSpace(string(data))
+				if value == "" {
+					return "", errors.New("domain/username input cannot be empty")
+				}
+				return value, nil
+			}
+			data = append(data, unit[0])
+			if len(data) > 256 && !(len(data) == 257 && unit[0] == '\r') {
+				return "", errors.New("domain/username input exceeds 256 bytes")
+			}
+		}
+		if err != nil {
+			return "", errors.New("domain/username input failed; supply explicit flags")
+		}
+		if n == 0 {
+			return "", errors.New("domain/username input made no progress")
+		}
+	}
+}

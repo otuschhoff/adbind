@@ -30,8 +30,13 @@ func newJoinCmd() *cobra.Command {
 }
 
 func newWindowsJoinCommand(validate func(windowsjoin.Options) (windowsjoin.Plan, error)) *cobra.Command {
-	cmd := newWindowsJoinOperatorCommand(validate, windowsjoin.RequireQualifiedWindows, windowsjoin.RunWindows,
-		func(out io.Writer) ([]byte, error) { return windowsjoin.ReadAuthorityPassword(os.Stdin, out) })
+	cmd := newWindowsJoinResolvedCommand(validate, windowsjoin.RequireQualifiedWindows, windowsjoin.RunWindows,
+		func(out io.Writer) ([]byte, error) { return windowsjoin.ReadAuthorityPassword(os.Stdin, out) },
+		func(ctx context.Context, o windowsjoin.Options, out io.Writer) (windowsjoin.Options, error) {
+			return windowsjoin.ResolveWindowsOptions(ctx, o, func(label string) (string, error) {
+				return windowsjoin.ReadJoinValue(os.Stdin, out, label)
+			})
+		})
 	cmd.AddCommand(newWindowsJoinStatusCommand(windowsjoin.InspectWindows))
 	return cmd
 }
@@ -42,11 +47,25 @@ func newWindowsJoinOperatorCommand(
 	run func(context.Context, windowsjoin.Options, []byte) (windowsjoin.Result, error),
 	password func(io.Writer) ([]byte, error),
 ) *cobra.Command {
+	return newWindowsJoinResolvedCommand(validate, qualified, run, password,
+		func(_ context.Context, o windowsjoin.Options, _ io.Writer) (windowsjoin.Options, error) {
+			return o, nil
+		})
+}
+
+func newWindowsJoinResolvedCommand(
+	validate func(windowsjoin.Options) (windowsjoin.Plan, error),
+	qualified func() error,
+	run func(context.Context, windowsjoin.Options, []byte) (windowsjoin.Result, error),
+	password func(io.Writer) ([]byte, error),
+	resolve func(context.Context, windowsjoin.Options, io.Writer) (windowsjoin.Options, error),
+) *cobra.Command {
 	var opts windowsjoin.Options
 	cmd := &cobra.Command{Use: "join", Short: "Plan separate Windows adbind account credentials (live W20 qualification pending)",
 		SilenceUsage: true,
 		Long: "Windows join provisions a separate dedicated account, never the Windows host account. " +
-			"Dry-run performs no AD lookups, reads no passwords and makes no changes. " +
+			"Missing inputs use host DNS domain, LDAP DC SRV discovery, _SHORTNAME$, CN=Computers and private provisioning paths. " +
+			"Missing domain/username can prompt interactively. Dry-run may read DNS SRV records, but performs no LDAP lookups, reads no passwords and makes no changes. " +
 			"Live mutation remains unavailable until W20 native lifecycle qualification.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -58,8 +77,18 @@ func newWindowsJoinOperatorCommand(
 					return err
 				}
 			}
-			plan, err := validate(opts)
+			resolved, err := resolve(cmd.Context(), opts, cmd.ErrOrStderr())
 			if err != nil {
+				return err
+			}
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			plan, err := validate(resolved)
+			if err != nil {
+				return err
+			}
+			if err := cmd.Context().Err(); err != nil {
 				return err
 			}
 			if opts.DryRun {
@@ -76,7 +105,7 @@ func newWindowsJoinOperatorCommand(
 			if err := cmd.Context().Err(); err != nil {
 				return err
 			}
-			result, runErr := run(cmd.Context(), opts, secret)
+			result, runErr := run(cmd.Context(), resolved, secret)
 			if runErr == nil && result.Status != "published" {
 				runErr = errors.New("dedicated-account operation did not confirm publication")
 			}
@@ -89,13 +118,13 @@ func newWindowsJoinOperatorCommand(
 			return runErr
 		}}
 	flags := cmd.Flags()
-	flags.StringVar(&opts.Domain, "domain", "", "Explicit AD DNS domain")
-	flags.StringVar(&opts.Account, "account", "", "Separate computer-style account ending in $ (never the host account)")
-	flags.StringVar(&opts.OU, "ou", "", "Explicit full target OU/container DN")
-	flags.StringVar(&opts.Server, "server", "", "Exact owning DC DNS name in the selected domain")
-	flags.StringVar(&opts.User, "user", "", "Explicit delegated provisioning authority user; never include a password")
-	flags.StringVar(&opts.Keytab, "keytab", "", "Absolute local keytab publication path")
-	flags.StringVar(&opts.OwnershipRecord, "ownership-record", "", "Absolute protected ownership metadata path beside the keytab")
+	flags.StringVar(&opts.Domain, "domain", "", "AD DNS domain (default: host DNS domain, otherwise prompt)")
+	flags.StringVar(&opts.Account, "account", "", "Separate computer-style account (default: _SHORTNAME$, never the host account)")
+	flags.StringVar(&opts.OU, "ou", "", "Target OU/container DN (default: CN=Computers in the domain)")
+	flags.StringVar(&opts.Server, "server", "", "Owning DC DNS name (default: domain LDAP DC SRV discovery)")
+	flags.StringVar(&opts.User, "user", "", "Delegated username (prompt if omitted; append @REALM if unqualified); never a password")
+	flags.StringVar(&opts.Keytab, "keytab", "", "Local keytab output (default: ProgramData\\adbind-provisioning\\secrets\\adbind.keytab)")
+	flags.StringVar(&opts.OwnershipRecord, "ownership-record", "", "Protected ownership output (default: ownership.json beside keytab)")
 	flags.StringVar(&opts.CAFile, "tls-ca", "", "Optional local upstream CA PEM file")
 	flags.StringVar(&opts.AccountGUID, "account-guid", "", "Exact existing dedicated account GUID for adoption/rotation")
 	flags.StringVar(&opts.AccountSID, "account-sid", "", "Exact existing dedicated account SID for adoption/rotation")
@@ -103,7 +132,7 @@ func newWindowsJoinOperatorCommand(
 	flags.BoolVar(&opts.AdoptExisting, "adopt-existing", false, "Explicit adoption of a durably proven-owned dedicated account")
 	flags.BoolVar(&opts.Rotate, "rotate", false, "Explicit coordinated dedicated account password/keytab rotation")
 	flags.BoolVar(&opts.AcknowledgeAccountChange, "acknowledge-account-change", false, "Acknowledge the irreversible remote password-change boundary")
-	flags.BoolVar(&opts.DryRun, "dry-run", false, "Validate local options only; no secret input, AD lookups or mutation")
+	flags.BoolVar(&opts.DryRun, "dry-run", false, "Resolve and validate options; optional DNS/domain/username discovery, no password, LDAP or mutation")
 	flags.DurationVar(&opts.Timeout, "timeout", time.Minute, "Total operation deadline (one second to five minutes)")
 	flags.Bool("json", false, "Emit schema-versioned JSON (dry-run always emits JSON)")
 	return cmd
@@ -116,6 +145,16 @@ func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.Statu
 		Long: "Read-only local ownership or exact-operation inspection. Requires local elevation, creates no files, " +
 			"prompts for no password and performs no AD lookups. Local evidence does not prove current AD health or replication.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			if opts.OwnershipRecord == "" {
+				_, ownership, err := windowsjoin.DefaultWindowsJoinPaths(windowsjoin.Options{})
+				if err != nil {
+					return err
+				}
+				opts.OwnershipRecord = ownership
+			}
 			view, err := inspect(cmd.Context(), opts)
 			if view.SchemaVersion == 0 {
 				if err == nil {
@@ -128,7 +167,7 @@ func newWindowsJoinStatusCommand(inspect func(context.Context, windowsjoin.Statu
 			}
 			return errors.Join(err, json.NewEncoder(cmd.OutOrStdout()).Encode(view))
 		}}
-	cmd.Flags().StringVar(&opts.OwnershipRecord, "ownership-record", "", "Absolute protected ownership metadata path")
+	cmd.Flags().StringVar(&opts.OwnershipRecord, "ownership-record", "", "Absolute protected ownership metadata path (default: ProgramData\\adbind-provisioning\\secrets\\ownership.json)")
 	cmd.Flags().StringVar(&opts.OperationID, "operation-id", "", "Exact operation journal to inspect; omit for published ownership only")
 	cmd.Flags().DurationVar(&opts.Timeout, "timeout", 10*time.Second, "Local inspection deadline (one second to 30 seconds)")
 	cmd.Flags().Bool("json", false, "Output schema-versioned JSON (status always emits JSON)")

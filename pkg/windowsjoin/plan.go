@@ -15,7 +15,7 @@ import (
 const SchemaVersion = 1
 
 var (
-	accountName = regexp.MustCompile(`^[A-Z0-9][A-Z0-9-]{0,14}\$$`)
+	accountName = regexp.MustCompile(`^[A-Z0-9_][A-Z0-9_-]{0,14}\$$`)
 	dnsLabel    = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$`)
 	guidText    = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 	operationID = regexp.MustCompile(`^[0-9a-f]{32}$`)

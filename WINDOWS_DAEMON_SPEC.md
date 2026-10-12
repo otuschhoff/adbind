@@ -742,8 +742,23 @@ adctl.exe join --domain ad.example.com --server dc01.ad.example.com `
   --ownership-record "C:\Provisioning\adbind-inputs\ownership.json" --dry-run --json
 ```
 
-- Require explicit domain, dedicated account, target OU, output path and
-  delegated provisioning authority. Validate names, escaping and realm/OU.
+- Resolve omitted domain from the physical host DNS domain, prompting if absent
+  or unsuitable; discover an in-domain port-389 DC using domain LDAP DC SRV
+  records, bounded to 10 seconds or a shorter configured timeout. Explicit
+  domain/DC options override detection. Surface API/DNS failures without guessed
+  fallback. Missing username prompts interactively; append `@REALM` to
+  unqualified names only, preserving UPNs and down-level usernames.
+- Default dedicated account to `_<SHORTNAME>$` and target container to
+  `CN=Computers` beneath the domain naming context. Never truncate an overlong
+  default account; require an explicit dedicated name instead. Default outputs
+  to `%ProgramData%\adbind-provisioning\secrets\adbind.keytab` and
+  `ownership.json`; one explicit output anchors the other beside it.
+  Provisioning inputs remain separate from managed installed-service inputs.
+  Validate the fully resolved domain, account, OU, paths and authority; keep
+  durable plans explicit rather than rediscovering identities during recovery.
+  Resume must not invent account/OU/keytab inputs or relax the recorded DC pin.
+  A different discovered DC requires explicit recorded `--server`, not retargeting.
+  Validate names, escaping and realm/OU.
   Refuse the host's existing account by confirmed SID/GUID as well as name,
   including renamed-host aliases. Never reset its password with join/`ktpass`.
 - Default to new-account creation and refuse existing names. Adoption requires
@@ -762,7 +777,9 @@ adctl.exe join --domain ad.example.com --server dc01.ad.example.com `
   non-secret authority metadata. Use least-privileged OU/account delegation,
   not a Domain Admin requirement. Local elevation does not imply AD authority.
 - Require elevation for protected local publication. Dry-run consumes no
-  password and performs no local/AD mutation; disclose any read-only AD lookups
+  password and performs no local/AD mutation or LDAP/KDC authentication.
+  It may resolve DNS SRV records and prompt for non-secret domain/username,
+  with prompts on stderr and no redirected-input consumption. Disclose any read-only AD lookups
   and distinguish an unverified permission estimate from a successful operation.
   Live AD mutation requires separately authorized hosts/accounts.
 - Use authenticated, verified protected AD APIs for creation/password writes.
@@ -812,6 +829,9 @@ available. Published-only scope does not hide its limitation by claiming that
 later operations or retained candidates were checked. Remote state/replication
 are explicitly `not_checked`; production join stays `unqualified`. This is not
 an account-health, live authentication, production resume or service command.
+Omitting the status ownership path selects the default provisioning ownership
+record without domain/DC discovery or prompts. Live provisioning remains gated
+before any convenience resolution, DNS reads or interactive input.
 
 #### Proposed configuration, migration and visibility
 
