@@ -69,7 +69,7 @@ or substitute for W17 live-AD/reboot/soak gates.
 ### Transactional Windows service enable (W14)
 
 W18 makes `kerberos.credential_backend` explicit: omitted means `keytab`.
-`sspi` is accepted only as a Windows configuration plan and is **not implemented**;
+`sspi` is accepted only as a Windows configuration plan and is **not operational**;
 runtime, source loading and service enable fail before acquiring credentials.
 It cannot be combined with keytab/principal overrides or simple-bind credentials.
 Windows machine backend/account changes require restart or transactional re-enable,
@@ -77,7 +77,16 @@ not hot reload; same-account keytab replacement remains generation-reloadable.
 New installations pin non-secret backend/account ownership in the installation
 manifest. Legacy keytab manifests remain readable, but older binaries reject the
 new manifest rather than silently interpreting another backend as keytab.
-Native SSPI and separate-account Windows join remain future W19/W20 work.
+W19's [native transport adapter](pkg/sspimachine) has offline-tested credential/
+context ownership, actual virtual-account/domain/machine checks, TLS endpoint
+channel binding, bounded SASL continuation and confidentiality framing, and
+protected directory identity verification. It is deliberately release-gated:
+public construction and dialing fail before native acquisition or network work.
+No runtime flag bypasses qualification. Native virtual-account execution,
+enforced AD channel binding/sign-and-seal, rotation/recovery and resource bounds
+still require designated Server 2022/2025 and Windows 11 hosts and fresh consent.
+Service/bootstrap activation remains blocked; keep using the keytab backend.
+Separate-account Windows join remains future W20 work.
 
 Run from an elevated terminal with an existing approved machine keytab; Windows
 domain membership does not provide an exportable keytab, and enable never joins,

@@ -1216,7 +1216,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | done (supported offline CI and isolated clean-install evidence; live release certification remains W17) |
 | W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | supported offline prerequisite done; live qualification blocked pending designated environments/consent |
 | W18 | Explicit credential-backend contract and adapters | W16 | Configuration/migration portions of 16-18 | done (offline contracts, ownership, migration and preserved keytab gates; SSPI remains unavailable) |
-| W19 | Native SSPI machine authentication and protected LDAP | W18, W05, W13 | 16, SSPI portions of 18 | pending |
+| W19 | Native SSPI machine authentication and protected LDAP | W18, W05, W13 | 16, SSPI portions of 18 | offline adapter checkpoint implemented; native qualification and production activation blocked |
 | W20 | Windows dedicated-account join and keytab lifecycle | W18, W14 | 17, account portions of 18 | pending |
 | W21 | Extended credential deployment and release qualification | W17, W19, W20 | 16-18 plus regressions of 1-15 | pending |
 
@@ -3566,6 +3566,103 @@ Missing suitable domain-joined hosts or rotation permissions block qualification
 not justify extracting secrets or weakening host policy.
 **Non-goals:** host domain join/reset, NTLM/delegation, password export, dedicated
 account mutation or automatic conversion of existing keytab installations.
+
+#### W19 gated offline implementation checkpoint
+
+The user explicitly selected offline-testable implementation with SSPI kept
+gated, rather than extending earlier lab consent. This checkpoint is **not**
+the W19 native exit gate and does not complete W17/W21 release qualification.
+
+- [Native Windows provider](pkg/sspimachine/native_windows.go) acquires the
+  explicitly selected Kerberos package, with no password/auth-data or alternate
+  credentials. Acquisition is on the same non-impersonating thread whose actual
+  process token must equal the requested virtual service SID. Domain-join status,
+  native machine role, DNS/flat domain and computer name are checked before
+  acquiring a handle. Interactive and LocalSystem callers fail; there is no
+  privilege broadening, machine-secret export, NTLM or delegation request.
+- Native credential/context handles and native query buffers have explicit
+  owners. The provider supports continuation/completion statuses, queries actual
+  negotiated package, client/server names, mutual/replay/sequence/integrity/
+  confidentiality/delegation flags, context lifetime, effective key length and
+  security-buffer sizes.
+  It uses native EncryptMessage/DecryptMessage, not exported session keys or a
+  substitute cipher. Contexts require 128/256-bit effective keys and bounded
+  RFC 4121 CFX records with correct direction/confidentiality, refusing legacy
+  DES/RC4 envelopes without exporting secrets or guessing reserved algorithm IDs.
+  Native failures retain bounded stage/status diagnostics.
+  Partial contexts, failed preparation and disposal errors are handled explicitly.
+- [Context state machine](pkg/sspimachine/client.go) accepts only the exact
+  pinned `ldap/<dc>@<realm>` target and mutual-only options; it verifies actual
+  computer-account identity and refuses user authority, another DC/realm,
+  delegation, missing security capabilities, expired contexts and unbounded
+  tokens/continuations. Eight context steps and one-MiB tokens/records are hard
+  bounds. SASL selects no extra layer only over verified TLS, or actual
+  confidentiality for GSS-only LDAP. Signing-only offers cannot satisfy sealing.
+  Alternate authorization identities, replay/tamper, sequence exhaustion and
+  message-size violations dispose the owner.
+- [Channel binding](pkg/sspimachine/bindings.go) builds RFC 5929
+  `tls-server-end-point` data in the SEC_CHANNEL_BINDINGS layout from the actual
+  completed, hostname-verified TLS connection. It binds the verified leaf DER
+  using the certificate signature's SHA-256/384/512 hash (MD5/SHA-1 signatures
+  require SHA-256 hashing); unknown signature-hash mappings fail explicitly.
+  The binding is passed to every native context-establishment step. TLS is not
+  combined with AD SASL sealing, and TLS failure never selects GSS-only/plaintext.
+- [Shared transport](pkg/ldaptransport/machine.go) adds bounded general SASL
+  continuation while preserving the existing keytab negotiation path. No LDAP
+  reader/application operation starts before server-confirmed machine SASL.
+  Existing verified StartTLS/LDAPS, endpoint/dial/cancellation constraints,
+  proxy framing and bounded sealed-record transport are reused. Connection
+  closure releases the native context exactly once; the returned owned raw
+  connection also reports native cleanup errors that the LDAP library's void
+  Close method cannot return.
+- [Protected directory verification](pkg/sspimachine/directory.go) checks the
+  pinned DC/root naming context and exactly one enabled computer account within
+  the joined domain before exposing the connection/confirmed identity. It
+  rejects referrals, another account/domain, malformed or duplicate identity
+  attributes, ambiguous results, non-machine UAC, invalid SID/GUID and disabled
+  accounts. LDAP attribute matching is case-insensitive. Confirmed account
+  SID/GUID join backend/principal in non-secret authority scope; a changed
+  directory object retires the previous context instead of transferring authority.
+  Legacy keytab identity serialization/scope remains unchanged.
+- Public [SSPI construction/dialing](pkg/sspimachine/dial.go) and the existing
+  configuration/runtime/install gates still return `ErrUnavailable`. The
+  native provider is not reachable through a production runtime flag. This
+  checkpoint deliberately does not activate service/bootstrap/cache integration
+  before actual-identity qualification, and does not report SSPI readiness.
+
+**Offline evidence:** synthetic provider tests exercise lifecycle, cancellation,
+failed acquisition/proof, cleanup-error reporting, expiry and authority retirement.
+Protected in-process LDAP peers cover TLS/channel-binding handoff and AES sealed
+queries/responses, multistep SASL, failed/tampered/negative binds and directory
+identity refusal. These peers use the existing Go cryptographic test primitive,
+not native SSPI, and do not count as Windows/AD interoperability evidence.
+Windows-only tests cover ABI/buffer/name bounds and an ordinary-process
+acquisition refusal; cross-vet compiles them but does not execute them on Linux.
+
+**Verified local gates:** complete serialized `make check` (resources/build,
+short suite, vet, both fixed-seed count-two race passes and randomized count-three
+race/shuffle); final focused count-ten randomized race passes for the SSPI,
+LDAP transport and credential-scope packages; full Windows amd64 vet and
+arm64/386 SSPI cross-vet; `make security` with zero reachable vulnerabilities;
+formatting and whitespace checks. Later completion review added explicit
+uninitialized-owner refusal and modern-record checks, validated by those final
+focused/native static gates. No native positive credential acquisition, service
+installation, live AD request, account/password/policy mutation or host
+configuration change was performed. There are no unresolved findings within the
+approved gated/offline checkpoint; the following phase-level blockers remain.
+
+**Remaining activation/qualification gate:** actual virtual-account execution on
+Server 2022/2025 and Windows 11; consenting read-only AD with enforced channel
+binding and real native sealed payloads; machine-password/TGT rotation, outage/
+secure-channel recovery and attributable diagnostics; keytab-free installation,
+real service/bootstrap/generation/cache/status integration and migration, and
+handle/resource retirement under load. Native SSPI calls
+are synchronous: cancellation is checked before/after acquisition and handshake
+calls, but it cannot preempt a stalled Windows API. Actual call latency and safe
+bounded shutdown must be measured/resolved before opening the gate; the five-
+second cooperative context budget is not claimed as a proven native wall-clock
+limit. No existing lab consent authorizes these tests or OS/account/policy changes.
+W19 stays blocked until this evidence and activation work are complete.
 
 ### W20 - Provision a separate AD account/keytab on Windows
 
