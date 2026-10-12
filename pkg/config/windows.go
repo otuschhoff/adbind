@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,6 +25,7 @@ const (
 )
 
 var ErrRuntimeUnsupported = errors.New("windows_proxy requires the Windows proxy runtime")
+var ErrLinuxProxyRuntimeUnavailable = errors.New("optional Linux proxy/winbind configuration is planning-only; runtime activation requires phase L02")
 
 type RuntimeConfig struct {
 	Profile string `yaml:"profile"`
@@ -142,24 +144,25 @@ type EffectiveLDAPProxy struct {
 }
 
 type EffectiveLogging struct {
-	EventLogEnabled  bool   `json:"eventlog_enabled"`
-	SyslogEnabled    bool   `json:"syslog_enabled"`
-	SyslogTransport  string `json:"syslog_transport"`
-	SyslogAddress    string `json:"syslog_address"`
-	SyslogCAFile     string `json:"syslog_ca_file,omitempty"`
-	SyslogCertFile   string `json:"syslog_cert_file,omitempty"`
-	SyslogKeyFile    string `json:"syslog_key_file,omitempty"`
-	FileEnabled      bool   `json:"file_enabled"`
-	FilePath         string `json:"file_path"`
-	MaxSizeMiB       int    `json:"max_size_mib"`
-	MaxRetainedFiles int    `json:"max_retained_files"`
-	Compress         bool   `json:"compress"`
-	MaxQueueEvents   int    `json:"max_queue_events"`
-	MaxQueueBytes    int64  `json:"max_queue_bytes"`
+	NativeLocalEnabled bool   `json:"native_local_enabled,omitempty"`
+	EventLogEnabled    bool   `json:"eventlog_enabled"`
+	SyslogEnabled      bool   `json:"syslog_enabled"`
+	SyslogTransport    string `json:"syslog_transport"`
+	SyslogAddress      string `json:"syslog_address"`
+	SyslogCAFile       string `json:"syslog_ca_file,omitempty"`
+	SyslogCertFile     string `json:"syslog_cert_file,omitempty"`
+	SyslogKeyFile      string `json:"syslog_key_file,omitempty"`
+	FileEnabled        bool   `json:"file_enabled"`
+	FilePath           string `json:"file_path"`
+	MaxSizeMiB         int    `json:"max_size_mib"`
+	MaxRetainedFiles   int    `json:"max_retained_files"`
+	Compress           bool   `json:"compress"`
+	MaxQueueEvents     int    `json:"max_queue_events"`
+	MaxQueueBytes      int64  `json:"max_queue_bytes"`
 }
 
-// WindowsSettings contains configuration metadata only, never credential bytes.
-type WindowsSettings struct {
+// ProxySettings contains configuration metadata only, never credential bytes.
+type ProxySettings struct {
 	CredentialBackend credentialbackend.Kind `json:"credential_backend"`
 	Profile           string                 `json:"profile"`
 	Domain            string                 `json:"domain"`
@@ -170,6 +173,12 @@ type WindowsSettings struct {
 	Logging           EffectiveLogging       `json:"logging"`
 	Identity          keytabutil.Selection   `json:"identity"`
 	KeytabPath        string                 `json:"keytab_path"`
+}
+
+type WindowsSettings = ProxySettings
+
+func (c *Config) IsProxyProfile() bool {
+	return c != nil && c.Profile() == WindowsProxyProfile
 }
 
 func (c *Config) Profile() string {
@@ -204,8 +213,8 @@ func (c *Config) validateProfile() error {
 	}
 	switch c.Profile() {
 	case LinuxWinbindProfile:
-		if c.Listeners != nil || c.LDAPProxy != nil || c.Logging != nil {
-			return fmt.Errorf("listeners, ldap_proxy and logging require runtime.profile: windows_proxy")
+		if c.Logging != nil && c.Logging.EventLog.Enabled != nil {
+			return fmt.Errorf("logging.eventlog is unsupported on Linux; use native journal/stdout, file or syslog logging")
 		}
 		if !c.LDAP.UseTLS {
 			return fmt.Errorf("ldap.use_tls: false is no longer supported; verified LDAP TLS is required")
@@ -213,9 +222,16 @@ func (c *Config) validateProfile() error {
 		if c.LDAP.Protection != "" && c.LDAP.Protection != "tls" {
 			return fmt.Errorf("linux_winbind currently supports only ldap.protection: tls")
 		}
+		if !c.WinbindEnabled() && (c.SocketPath != "" || c.ProtocolVersion != 0 ||
+			c.LDAP.HomeDirBase != "" || c.Domain.LocalSID != "" || c.Domain.NetbiosName != "") {
+			return fmt.Errorf("winbind socket/protocol and NSS home/domain settings require winbind.enabled: true")
+		}
 	case WindowsProxyProfile:
+		if c.Winbind != nil {
+			return fmt.Errorf("winbind configuration is unsupported in windows_proxy")
+		}
 	default:
-		return fmt.Errorf("runtime.profile must be linux_winbind or windows_proxy")
+		return fmt.Errorf("runtime.profile must be linux_winbind or windows_proxy; Linux enables LDAP with listeners.ldap.enabled")
 	}
 	return nil
 }
@@ -230,13 +246,16 @@ func (c *Config) RequireSupportedRuntime() error {
 	if err := validateHostProfile(c.Profile()); err != nil {
 		return err
 	}
+	if c.HasLinuxRuntimeOptions() {
+		return ErrLinuxProxyRuntimeUnavailable
+	}
 	if c.Profile() == WindowsProxyProfile && !nativeWindowsProxy() {
 		return ErrRuntimeUnsupported
 	}
 	return nil
 }
 
-func (s WindowsSettings) CheckRiskAcknowledgments(authRace, passwordCache bool) error {
+func (s ProxySettings) CheckRiskAcknowledgments(authRace, passwordCache bool) error {
 	if s.LDAPProxy.Auth.Mode == "race" && !authRace {
 		return errors.New("auth racing requires --acknowledge-auth-race-risk")
 	}
@@ -261,11 +280,18 @@ func defaultString(value, fallback string) string {
 }
 
 func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
+	if c == nil || c.Profile() != WindowsProxyProfile {
+		return WindowsSettings{}, fmt.Errorf("Windows settings require runtime.profile: windows_proxy")
+	}
+	return c.EffectiveProxySettings()
+}
+
+func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 	if err := c.validateProfile(); err != nil {
 		return WindowsSettings{}, err
 	}
-	if c.Profile() != WindowsProxyProfile {
-		return WindowsSettings{}, fmt.Errorf("Windows settings require runtime.profile: windows_proxy")
+	if c.Profile() != WindowsProxyProfile && c.Profile() != LinuxWinbindProfile {
+		return WindowsSettings{}, fmt.Errorf("proxy settings require a supported runtime profile")
 	}
 	domain, err := dnsDomain(c.Domain.DNSDomain)
 	if err != nil {
@@ -275,14 +301,15 @@ func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
 	if c.Listeners != nil {
 		listeners = *c.Listeners
 	}
-	settings := WindowsSettings{Profile: WindowsProxyProfile, Domain: domain, CredentialBackend: c.CredentialBackend()}
+	settings := ProxySettings{Profile: c.Profile(), Domain: domain, CredentialBackend: c.CredentialBackend()}
 	for _, item := range []struct {
 		name string
 		port int
 		raw  *ListenerConfig
 		out  *EffectiveListener
 	}{{"dns", 53, listeners.DNS, &settings.DNS}, {"kerberos", 88, listeners.Kerberos, &settings.Kerberos}, {"ldap", 389, listeners.LDAP, &settings.LDAP}} {
-		*item.out, err = effectiveListener(item.name, item.port, item.raw)
+		enabled := c.Profile() == WindowsProxyProfile || item.name != "ldap"
+		*item.out, err = effectiveListenerWithDefault(item.name, item.port, item.raw, enabled)
 		if err != nil {
 			return WindowsSettings{}, err
 		}
@@ -319,12 +346,12 @@ func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
 	if err := validateLDAPProxy(c, settings.LDAPProxy, domain); err != nil {
 		return WindowsSettings{}, err
 	}
-	settings.Logging, err = effectiveLogging(c.Logging, domain)
+	settings.Logging, err = effectiveProxyLogging(c.Logging, domain, c.Profile())
 	if err != nil {
 		return WindowsSettings{}, err
 	}
-	if c.SocketPath != "" || c.HostIntegration.Enabled() {
-		return WindowsSettings{}, fmt.Errorf("windows_proxy does not support socket_path or Linux host integration")
+	if c.Profile() == WindowsProxyProfile && (c.SocketPath != "" || c.HostIntegration.Enabled()) {
+		return WindowsSettings{}, fmt.Errorf("%s does not support socket_path or Linux host integration", c.Profile())
 	}
 	if c.Kerberos != nil {
 		if c.Kerberos.Principal != "" {
@@ -348,11 +375,21 @@ func (c *Config) EffectiveWindowsSettings() (WindowsSettings, error) {
 		if strings.ContainsAny(file.path, "\x00\r\n") || (file.path != "" && strings.TrimSpace(file.path) == "") {
 			return WindowsSettings{}, fmt.Errorf("%s must be a valid file path", file.name)
 		}
+		if c.HasLinuxRuntimeOptions() && file.path != "" && !filepath.IsAbs(file.path) {
+			return WindowsSettings{}, fmt.Errorf("%s must be an absolute path for Linux proxy policy", file.name)
+		}
+	}
+	if c.Profile() == LinuxWinbindProfile && settings.Logging.FileEnabled && settings.Logging.FilePath == "" {
+		return WindowsSettings{}, fmt.Errorf("logging.file.path is required when file logging is enabled on Linux")
 	}
 	return settings, nil
 }
 
 func effectiveListener(name string, port int, raw *ListenerConfig) (EffectiveListener, error) {
+	return effectiveListenerWithDefault(name, port, raw, true)
+}
+
+func effectiveListenerWithDefault(name string, port int, raw *ListenerConfig, enabled bool) (EffectiveListener, error) {
 	cfg := ListenerConfig{}
 	if raw != nil {
 		cfg = *raw
@@ -365,7 +402,7 @@ func effectiveListener(name string, port int, raw *ListenerConfig) (EffectiveLis
 		}
 	}
 	result := EffectiveListener{
-		Enabled: valueOr(cfg.Enabled, true), Address: defaultString(cfg.Address, "127.0.0.1"), Port: valueOr(cfg.Port, port),
+		Enabled: valueOr(cfg.Enabled, enabled), Address: defaultString(cfg.Address, "127.0.0.1"), Port: valueOr(cfg.Port, port),
 		Transports: transports, AllowedClients: slices.Clone(cfg.AllowedClients),
 		TLSCertificate: cfg.TLSCertificate, TLSPrivateKey: cfg.TLSPrivateKey,
 	}
@@ -459,8 +496,8 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 	if c.LDAP.UseTLS != (p.Protection != "gss_seal") {
 		return fmt.Errorf("ldap.use_tls must match ldap.protection; TLS cannot be silently disabled")
 	}
-	if c.LDAP.BindDN != "" || c.LDAP.BindPassword != "" {
-		return fmt.Errorf("windows_proxy machine queries require a keytab, not LDAP bind credentials")
+	if (c.Profile() == WindowsProxyProfile || c.LinuxLDAPProxyEnabled()) && (c.LDAP.BindDN != "" || c.LDAP.BindPassword != "") {
+		return fmt.Errorf("%s machine queries require a keytab, not LDAP bind credentials", c.Profile())
 	}
 	if p.NegativeTTL < 0 || p.NegativeTTL > 5*time.Second || len(p.SearchBases) == 0 || len(p.SearchBases) > 64 || len(p.AllowedAttributes) == 0 || len(p.AllowedAttributes) > 128 {
 		return fmt.Errorf("ldap_proxy requires bounded negative TTL, search bases and allowed attributes")
@@ -506,13 +543,18 @@ func sensitiveAttribute(name string) bool {
 }
 
 func effectiveLogging(raw *LoggingConfig, domain string) (EffectiveLogging, error) {
+	return effectiveProxyLogging(raw, domain, WindowsProxyProfile)
+}
+
+func effectiveProxyLogging(raw *LoggingConfig, domain, profile string) (EffectiveLogging, error) {
 	cfg := LoggingConfig{}
 	if raw != nil {
 		cfg = *raw
 	}
 	syslog, file := cfg.Syslog, cfg.File
 	result := EffectiveLogging{
-		EventLogEnabled: valueOr(cfg.EventLog.Enabled, true), SyslogEnabled: valueOr(syslog.Enabled, false),
+		NativeLocalEnabled: profile == LinuxWinbindProfile,
+		EventLogEnabled:    valueOr(cfg.EventLog.Enabled, profile == WindowsProxyProfile), SyslogEnabled: valueOr(syslog.Enabled, false),
 		SyslogTransport: defaultString(syslog.Transport, "tcp"), SyslogAddress: syslog.Address,
 		SyslogCAFile: syslog.TLSCAFile, SyslogCertFile: syslog.TLSCertificate, SyslogKeyFile: syslog.TLSPrivateKey,
 		FileEnabled: valueOr(file.Enabled, false), FilePath: file.Path,
@@ -547,7 +589,7 @@ func effectiveLogging(raw *LoggingConfig, domain string) (EffectiveLogging, erro
 	if result.SyslogTransport != "tls" && (syslog.TLSCAFile != "" || syslog.TLSCertificate != "" || syslog.TLSPrivateKey != "") {
 		return result, fmt.Errorf("logging.syslog TLS settings require transport: tls")
 	}
-	if !result.EventLogEnabled && !result.FileEnabled {
+	if !result.NativeLocalEnabled && !result.EventLogEnabled && !result.FileEnabled {
 		return result, fmt.Errorf("logging requires a local Event Log or file diagnostic channel")
 	}
 	if result.MaxSizeMiB < 1 || result.MaxSizeMiB > 1024 || result.MaxRetainedFiles < 1 || result.MaxRetainedFiles > 1000 ||
@@ -565,11 +607,11 @@ func validatePlanYAML(body []byte, c *Config) error {
 	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
 		return fmt.Errorf("configuration must be a YAML mapping")
 	}
-	if c.Profile() == WindowsProxyProfile {
+	if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() {
 		var rejectAliases func(*yaml.Node) error
 		rejectAliases = func(node *yaml.Node) error {
 			if node.Kind == yaml.AliasNode || node.Tag == "!!merge" {
-				return fmt.Errorf("windows_proxy configuration does not allow YAML aliases or merges")
+				return fmt.Errorf("%s configuration does not allow YAML aliases or merges", c.Profile())
 			}
 			for _, child := range node.Content {
 				if err := rejectAliases(child); err != nil {
@@ -616,6 +658,16 @@ func validatePlanYAML(body []byte, c *Config) error {
 	useTLSConfigured := false
 	for index := 0; index < len(doc.Content[0].Content); index += 2 {
 		key, value := doc.Content[0].Content[index], doc.Content[0].Content[index+1]
+		if c.Profile() == LinuxWinbindProfile && !c.WinbindEnabled() && (key.Value == "socket_path" || key.Value == "protocol_version") {
+			return fmt.Errorf("%s requires winbind.enabled: true", key.Value)
+		}
+		if c.Profile() == LinuxWinbindProfile && key.Value == "logging" && value.Kind == yaml.MappingNode {
+			for field := 0; field < len(value.Content); field += 2 {
+				if value.Content[field].Value == "eventlog" {
+					return fmt.Errorf("logging.eventlog is unsupported on Linux")
+				}
+			}
+		}
 		if key.Value == "kerberos" && value.Kind == yaml.MappingNode {
 			for field := 0; field < len(value.Content); field += 2 {
 				if value.Content[field].Value == "credential_backend" {
@@ -625,13 +677,13 @@ func validatePlanYAML(body []byte, c *Config) error {
 				}
 			}
 		}
-		if c.Profile() == WindowsProxyProfile || slices.Contains([]string{"runtime", "listeners", "ldap_proxy", "logging"}, key.Value) {
+		if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() || slices.Contains([]string{"runtime", "winbind", "listeners", "ldap_proxy", "logging"}, key.Value) {
 			if err := visit(value, key.Value); err != nil {
 				return err
 			}
 		}
 		if key.Value == "ldap" {
-			if value.Kind == yaml.AliasNode && c.Profile() != WindowsProxyProfile {
+			if value.Kind == yaml.AliasNode && !c.IsProxyProfile() {
 				value = value.Alias
 			}
 			if value.Kind != yaml.MappingNode {

@@ -13,6 +13,9 @@ import (
 
 // NewLogger is an explicit library owner, not a runtime bootstrap.
 func (settings EffectiveLogging) NewLogger(opts logging.Options) (*logging.Logger, error) {
+	if settings.NativeLocalEnabled {
+		return nil, ErrLinuxProxyRuntimeUnavailable
+	}
 	if !settings.FileEnabled && !settings.EventLogEnabled {
 		return nil, errors.New("configured logging requires a local bounded file or Event Log sink")
 	}

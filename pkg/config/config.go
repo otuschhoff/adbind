@@ -28,6 +28,7 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 type Config struct {
 	ldapTrust          *ldaptransport.Trust
 	Runtime            RuntimeConfig    `yaml:"runtime"`
+	Winbind            *WinbindConfig   `yaml:"winbind,omitempty"`
 	Listeners          *ListenersConfig `yaml:"listeners,omitempty"`
 	LDAPProxy          *LDAPProxyConfig `yaml:"ldap_proxy,omitempty"`
 	Logging            *LoggingConfig   `yaml:"logging,omitempty"`
@@ -133,6 +134,22 @@ func LoadConfigPlan(path string) (*Config, error) {
 // ParseConfigPlan validates a bounded snapshot without rereading its pathname.
 // The caller retains ownership of the input bytes.
 func ParseConfigPlan(data []byte) (*Config, error) {
+	return parseConfigPlan(data, true)
+}
+
+// ParseOfflineConfigPlan never discovers a missing domain or reads credentials.
+func ParseOfflineConfigPlan(data []byte) (*Config, error) {
+	cfg, err := parseConfigPlan(data, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.ValidatePlan(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func parseConfigPlan(data []byte, discoverDomain bool) (*Config, error) {
 	if len(data) == 0 || len(data) > 1<<20 {
 		return nil, errors.New("configuration snapshot must be nonempty and at most 1 MiB")
 	}
@@ -171,12 +188,12 @@ func ParseConfigPlan(data []byte) (*Config, error) {
 			*setting.value = setting.fallback
 		}
 	}
-	if config.SocketPath == "" && config.Profile() != WindowsProxyProfile {
+	if config.SocketPath == "" && config.WinbindEnabled() {
 		config.SocketPath = "/run/samba/winbindd/pipe"
 	}
 
 	// Set default protocol version (33 = Samba 4.17+)
-	if config.ProtocolVersion == 0 {
+	if config.ProtocolVersion == 0 && (config.WinbindEnabled() || config.IsProxyProfile()) {
 		config.ProtocolVersion = 33
 	}
 
@@ -190,10 +207,10 @@ func ParseConfigPlan(data []byte) (*Config, error) {
 	}
 
 	// Auto-detect DNS domain if not specified
-	if config.Domain.DNSDomain == "" && config.Profile() != WindowsProxyProfile {
+	if config.Domain.DNSDomain == "" && !config.IsProxyProfile() && !config.HasLinuxRuntimeOptions() && discoverDomain {
 		config.Domain.DNSDomain = detectDNSDomain()
 	}
-	if config.Profile() == WindowsProxyProfile {
+	if config.IsProxyProfile() || config.HasLinuxRuntimeOptions() {
 		domain, err := dnsDomain(config.Domain.DNSDomain)
 		if err != nil {
 			return nil, err
@@ -219,18 +236,18 @@ func ParseConfigPlan(data []byte) (*Config, error) {
 	}
 
 	// Default and normalize fallback home directory base path
-	if config.Profile() != WindowsProxyProfile {
+	if config.WinbindEnabled() {
 		config.LDAP.HomeDirBase = normalizeHomeDirBasePath(config.LDAP.HomeDirBase)
 	}
 
 	// Default Kerberos settings when Kerberos is requested, or when no LDAP bind
 	// credentials are provided (Kerberos becomes the implicit auth path).
 	hasBindCreds := strings.TrimSpace(config.LDAP.BindDN) != "" && strings.TrimSpace(config.LDAP.BindPassword) != ""
-	if config.Kerberos != nil || !hasBindCreds || config.Profile() == WindowsProxyProfile {
+	if config.Kerberos != nil || !hasBindCreds || config.IsProxyProfile() {
 		if config.Kerberos == nil {
 			config.Kerberos = &KerberosConfig{}
 		}
-		if config.Profile() == WindowsProxyProfile && config.Kerberos.CredentialBackend == "" {
+		if config.IsProxyProfile() && config.Kerberos.CredentialBackend == "" {
 			config.Kerberos.CredentialBackend = "keytab"
 		}
 		if strings.TrimSpace(config.Kerberos.Keytab) == "" && config.Profile() != WindowsProxyProfile {
@@ -238,6 +255,7 @@ func ParseConfigPlan(data []byte) (*Config, error) {
 		}
 		if strings.TrimSpace(config.Kerberos.Principal) == "" && config.Profile() != WindowsProxyProfile {
 			config.Kerberos.Principal = defaultMachinePrincipal(config.Domain.DNSDomain, config.Domain.Name)
+			config.principalSelection = keytabutil.Selection{Principal: config.Kerberos.Principal, Source: "hostname"}
 		}
 	}
 
@@ -256,7 +274,7 @@ func ParseConfigPlan(data []byte) (*Config, error) {
 		config.Domain.SiteRescanMins = 24 * 60
 	}
 
-	if config.Profile() == WindowsProxyProfile {
+	if config.IsProxyProfile() || config.HasLinuxRuntimeOptions() {
 		if err := config.ValidatePlan(); err != nil {
 			return nil, err
 		}
@@ -305,12 +323,18 @@ func (c *Config) validate(checkFiles bool) error {
 			c.ldapTrust = trust
 		}
 	}
-	if c.Profile() == WindowsProxyProfile {
-		if _, err := c.EffectiveWindowsSettings(); err != nil {
+	if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() {
+		var err error
+		if c.IsProxyProfile() {
+			_, err = c.EffectiveWindowsSettings()
+		} else {
+			_, err = c.EffectiveLinuxSettings()
+		}
+		if err != nil {
 			return err
 		}
-		if checkFiles && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
-			return fmt.Errorf("windows_proxy runtime validation requires a provisioned keytab path")
+		if checkFiles && (c.IsProxyProfile() || c.LinuxLDAPProxyEnabled()) && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
+			return fmt.Errorf("%s runtime validation requires a provisioned keytab path", c.Profile())
 		}
 	}
 	if c.LDAP.PageSize < 0 || c.LDAP.PageSize > 10000 {
@@ -367,7 +391,7 @@ func (c *Config) validate(checkFiles bool) error {
 
 	// Check authentication: either bind credentials or Kerberos
 	hasBindCreds := c.LDAP.BindDN != "" && c.LDAP.BindPassword != ""
-	hasKerberos := c.Kerberos != nil && ((c.Kerberos.Keytab != "" && (c.Kerberos.Principal != "" || c.Profile() == WindowsProxyProfile)) || (!checkFiles && c.Profile() == WindowsProxyProfile))
+	hasKerberos := c.Kerberos != nil && ((c.Kerberos.Keytab != "" && (c.Kerberos.Principal != "" || c.IsProxyProfile())) || (!checkFiles && c.IsProxyProfile()))
 
 	if !hasBindCreds && !hasKerberos {
 		return fmt.Errorf("either LDAP bind credentials or Kerberos configuration is required")
@@ -381,7 +405,7 @@ func (c *Config) validate(checkFiles bool) error {
 	}
 
 	// Validate protocol version range (31-33)
-	if c.ProtocolVersion < 31 || c.ProtocolVersion > 33 {
+	if (c.WinbindEnabled() || c.IsProxyProfile()) && (c.ProtocolVersion < 31 || c.ProtocolVersion > 33) {
 		return fmt.Errorf("protocol_version must be between 31 and 33 (got %d)", c.ProtocolVersion)
 	}
 	return nil
@@ -396,6 +420,10 @@ func (c *Config) Snapshot() *Config {
 		kerberos := *c.Kerberos
 		copy.Kerberos = &kerberos
 	}
+	copy.Winbind = cloneValue(c.Winbind)
+	if copy.Winbind != nil {
+		copy.Winbind.Enabled = cloneValue(c.Winbind.Enabled)
+	}
 	copy.cloneWindows()
 	return &copy
 }
@@ -407,7 +435,7 @@ func (c *Config) ValidateReload(next *Config) error {
 	if c.CredentialBackend() != next.CredentialBackend() {
 		return fmt.Errorf("restart required for machine credential backend changes")
 	}
-	if c.Profile() == WindowsProxyProfile && c.MachineIdentity() != next.MachineIdentity() {
+	if (c.IsProxyProfile() || c.HasLinuxRuntimeOptions()) && c.MachineIdentity() != next.MachineIdentity() {
 		return fmt.Errorf("restart required for machine credential identity changes")
 	}
 	previousStatic, nextStatic := *c.Snapshot(), *next.Snapshot()

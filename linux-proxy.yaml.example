@@ -1,0 +1,44 @@
+# L01 planning-only Linux example; runtime activation requires L02.
+# Validate with: adbind --config /absolute/path/to/this-file --check-config
+# Do not use new optional blocks for production startup before L02.
+# Omitted runtime.profile still means linux_winbind, not a proxy-only profile.
+domain:
+  dns_domain: ad.example.test
+
+# Winbind is enabled when omitted. Set false to plan operation without NSS/PAM.
+winbind:
+  enabled: true
+
+kerberos:
+  credential_backend: keytab
+  keytab: /etc/krb5.keytab
+  # principal defaults to <SHORTNAME>$@<REALM>; use the actual join account.
+
+ldap:
+  use_tls: true
+  protection: tls
+  tls_revocation: none
+  # tls_ca_file: /etc/adbind/ad-ca.pem
+
+# DNS and Kerberos keep their Linux defaults; no second endpoint owner is added.
+# LDAP is disabled unless explicitly enabled, even if cache/auth policy exists.
+listeners:
+  ldap:
+    enabled: true
+    address: "127.0.0.1"
+    port: 1389
+    trusted_local: true
+
+ldap_proxy:
+  cache_enabled: true
+  negative_ttl: 5s
+  auth:
+    mode: single_dc
+    password_cache:
+      enabled: false
+
+# Native journal/stdout stays the local diagnostic channel.
+# Optional file/TCP/TLS syslog policy can be planned; Event Log is unsupported.
+logging:
+  syslog: {enabled: false}
+  file: {enabled: false}
