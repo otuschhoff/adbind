@@ -49,6 +49,7 @@ type ListenerConfig struct {
 }
 
 type LDAPProxyConfig struct {
+	MachineProtection string         `yaml:"machine_protection"`
 	CacheEnabled      *bool          `yaml:"cache_enabled"`
 	NegativeTTL       *time.Duration `yaml:"negative_ttl"`
 	SearchBases       []string       `yaml:"search_bases"`
@@ -330,11 +331,32 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 	if c.LDAPProxy != nil {
 		proxy = *c.LDAPProxy
 	}
+	protection := defaultString(c.LDAP.Protection, "tls")
+	if proxy.MachineProtection != "" {
+		if c.Profile() != LinuxWinbindProfile {
+			return ProxySettings{}, fmt.Errorf("ldap_proxy.machine_protection is Linux proxy-only; Windows uses ldap.protection")
+		}
+		protection = proxy.MachineProtection
+		if protection != "tls" && protection != "gss_seal" {
+			return ProxySettings{}, fmt.Errorf("ldap_proxy.machine_protection must be tls or gss_seal; TLS plus SASL sealing is unsupported")
+		}
+		if protection == "gss_seal" {
+			if !c.LinuxLDAPProxyEnabled() {
+				return ProxySettings{}, fmt.Errorf("ldap_proxy.machine_protection: gss_seal requires an enabled LDAP proxy")
+			}
+			if c.LDAP.Server != "" {
+				endpoint, err := ldaptransport.Endpoint(c.LDAP.Server)
+				if err != nil || endpoint.Scheme != "ldap" {
+					return ProxySettings{}, fmt.Errorf("proxy machine sealing requires ldap.server: ldap://; winbind and user Bind still require verified StartTLS")
+				}
+			}
+		}
+	}
 	auth, cache := proxy.Auth, proxy.Auth.PasswordCache
 	settings.LDAPProxy = EffectiveLDAPProxy{
 		CacheEnabled: valueOr(proxy.CacheEnabled, true), NegativeTTL: valueOr(proxy.NegativeTTL, 5*time.Second),
 		SearchBases: slices.Clone(proxy.SearchBases), AllowedAttributes: slices.Clone(proxy.AllowedAttributes),
-		Protection: defaultString(c.LDAP.Protection, "tls"),
+		Protection: protection,
 		Auth: EffectiveAuth{
 			Mode: defaultString(auth.Mode, "single_dc"), Deadline: valueOr(auth.Deadline, 10*time.Second),
 			MaxDCs: valueOr(auth.MaxDCs, 3), MaxConcurrent: valueOr(auth.MaxConcurrent, 64),
@@ -502,7 +524,7 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 	if err := ldaptransport.ValidatePolicy(ldaptransport.Policy{Protection: p.Protection}); err != nil {
 		return err
 	}
-	if c.LDAP.UseTLS != (p.Protection != "gss_seal") {
+	if c.Profile() == WindowsProxyProfile && c.LDAP.UseTLS != (p.Protection != "gss_seal") {
 		return fmt.Errorf("ldap.use_tls must match ldap.protection; TLS cannot be silently disabled")
 	}
 	if (c.Profile() == WindowsProxyProfile || c.LinuxLDAPProxyEnabled()) && (c.LDAP.BindDN != "" || c.LDAP.BindPassword != "") {

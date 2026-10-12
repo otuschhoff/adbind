@@ -1,6 +1,6 @@
 # Linux LDAP Cache Proxy and Host Join Specification
 
-Status: L01 configuration and L02 shared runtime/listener lifecycle implemented.
+Status: L01-L03 offline implementation and executable validation complete.
 Live Linux proxy/join parity certification remains gated by L03-L12.
 
 ## 1. Objective and compatibility
@@ -144,6 +144,10 @@ pair is an error, not a request for generation. Warn 14 days before expiry,
 refuse expired TLS identity, expose the public certificate/fingerprint for
 explicit client trust, and require explicit renewal with documented pin updates.
 Never install global trust or recommend disabling certificate verification.
+Linux L03 supplies stopped-instance `adbind --print-ldap-certificate` and
+`--renew-ldap-certificate`; export never generates or rotates missing identity,
+renewal prints the new public certificate, and running-instance locks refuse
+both operations. Supplied pairs remain operator-renewed.
 
 Every outgoing LDAP path uses verified StartTLS or LDAPS by default, including
 machine authentication, root DSE, probes, discovery, paging, password Bind,
@@ -154,8 +158,11 @@ must occur before a password or protected directory request is sent.
 
 For full shared proxy transport parity, qualify explicit `gss_seal` for
 **the opted-in LDAP proxy's machine connections only**, using the shared
-Kerberos confidentiality transport. This is L03 work, not a supported L01
-configuration. Isolate any new proxy-specific protection configuration from
+Kerberos confidentiality transport. L03 implements
+`ldap_proxy.machine_protection: gss_seal`, requiring enabled LDAP while retaining
+global `ldap.use_tls: true` / `ldap.protection: tls`; this was not supported in L01.
+An explicit server must be `ldap://`, with its custom port preserved. Isolate this
+proxy-specific protection configuration from
 the legacy winbind TLS policy, including when both features are enabled.
 Require actual mutual authentication, integrity,
 sequence checks and encrypted LDAP payloads; successful SASL authentication
@@ -342,8 +349,11 @@ bootstrap/configuration, not only exported library constructors.
 | L12: packaging/operations | Clean Linux artifact/example/unit/docs, actual runtime file access, restart/reboot, trust/keytab reload rollback, outage/recovery and resource soak with no accumulating workers/descriptors |
 
 L01 is the configuration/compatibility phase; L02 supplies shared runtime
-activation and offline executable lifecycle qualification. A valid plan is not
-a ready directory. L03-L12 and native systemd/live platform certification remain
+activation and offline executable lifecycle qualification. L03 supplies the
+protected boundary, isolated machine transport and explicit certificate lifecycle
+with real encrypted loopback executable fixtures. A valid plan is not a ready
+directory, and synthetic peers are not AD. Live L03, L04-L12 and native systemd/
+live platform certification remain
 **unqualified**. Record the revision, toolchain,
 distribution/version, architecture, runtime identity, AD/DC versions, policy,
 commands and measured result for each. Qualify native Linux amd64 and arm64
@@ -512,3 +522,57 @@ SSH restore/reload preservation, and account-change rejection for explicit-state
 legacy YAML. L02 has no outstanding offline implementation findings.
 Live protected LDAP/cache/auth parity, join naming/operations, native service
 installation, reboot and resource soak remain L03-L12 qualification work.
+
+### L03 offline completion evidence
+
+The implementation runs through the shipped Linux entry point on Debian
+GNU/Linux 13.7, amd64, runtime UID 1000 and Go 1.26.9. No privileged host,
+live account, service installation or insecure authentication bypass is used.
+
+- `ldap_proxy.machine_protection` is Linux-only and defaults to `tls`.
+  Explicit `gss_seal` requires enabled LDAP and preserves global TLS policy.
+  Config tests reject plaintext, NTLM, combined TLS/seal, disabled proxy,
+  global TLS disablement, LDAPS-to-seal rewriting and use of the Linux selector
+  on Windows. Exact custom upstream ports remain unchanged.
+- Actual daemon subprocesses use a synthetic loopback KDC issuing real encrypted
+  AS/TGS tickets and an LDAP peer performing AP-REQ/AP-REP mutual authentication,
+  SASL layer negotiation and RFC 4121 encrypted record verification. TLS and
+  GSS-seal run with winbind both enabled and disabled. Combined sealing
+  positively demonstrates an independent TLS machine owner for winbind.
+- The executable boundary exercises machine Search, verified StartTLS, live
+  synthetic-user password Bind, user-only results, failed-rebind authority
+  loss, real upstream paging cookies and complete ranged memberships.
+  Forbidden subtree/filter/credential queries, critical unknown controls and
+  writes are refused. BER Abandon/Unbind closes without late response.
+  TLS-to-seal and seal-to-TLS SIGHUP replacements publish new ready generations;
+  all machine/user channels drain at clean shutdown.
+- Shared boundary suites run natively on Linux and cover IPv6/nonlocal policy,
+  pending Bind/Search cancellation and serialization, malformed/unsupported
+  protocol, selector rules, explicit range slices, same-session/DC paging,
+  stale/partial/referral/duplicate/scope refusal and shutdown/admission bounds.
+  Existing transport tests verify expiry, wrong SAN/untrusted chains and
+  no password submission/fallback after TLS failure, plus sealed record
+  integrity, direction, sequence, replay and confidentiality enforcement.
+- Actual CLI renewal/export prints only public PEM and fingerprint diagnostics
+  without a keytab or daemon startup. Direct ownership tests verify missing
+  identity does not generate state, ordinary export does not rewrite identity,
+  explicit renewal changes pins, running-instance lock refusal, private
+  permissions, atomic temporary-file cleanup, supplied-pair validation and
+  operator-only renewal, redirected/non-private input refusal, and expired
+  identity refusal followed by explicit recovery.
+- Immutable protection-copy tests preserve roots, revocation and the trust
+  fingerprint while retaining verified TLS on independent user channels.
+  Direct re-evaluation removed shared bootstrap-option mutation and made proxy
+  readiness consult current leased domain sessions, not stale initial clients.
+  Dual-domain candidate failures and shutdown retain explicit cleanup ownership.
+- Targeted native suites and repeated race/shuffle executable/certificate tests
+  passed. The full `make check` gate covers resources, command builds, all short
+  tests, vet, both fixed-seed repeated race suites and three randomized repeats.
+  Windows/amd64 and Linux/arm64 commands cross-built; the Windows transport test
+  executable also compiled. The updated example emitted a valid offline plan.
+
+These results qualify offline implementation, not live AD or the native target
+matrix. The **live L03 release gate remains unqualified**, as do L04-L12 and
+systemd installation/reboot/soak gates. No join, password reset, SPN mutation,
+host policy change or service installation was performed. Live promotion needs
+separately scoped consenting hosts/DCs and retained non-secret evidence.

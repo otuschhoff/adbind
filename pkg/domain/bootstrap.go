@@ -31,6 +31,7 @@ type BootstrapOptions struct {
 	NoLDAPAutoRefresh      bool
 	DNSBootstrapFallback   string
 	ExternalInfrastructure bool
+	ProxyMachine           bool
 }
 
 // BuildConfigFromApp translates app config + runtime flags to domain config.
@@ -269,6 +270,19 @@ func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts Boot
 	domainCfg, enabled := BuildConfigFromApp(cfg, opts)
 	if !enabled {
 		return nil, nil
+	}
+	if opts.ProxyMachine {
+		settings, err := cfg.EffectiveProxySettings()
+		if err != nil {
+			return nil, err
+		}
+		domainCfg.Protection = settings.LDAPProxy.Protection
+		domainCfg.UseTLS = domainCfg.Protection != "gss_seal"
+		domainCfg.LDAPTrust, err = cfg.LDAPTrust().WithProtection(domainCfg.Protection)
+		if err != nil {
+			return nil, err
+		}
+		domainCfg.LDAPProxyReads = true
 	}
 	current, err := New(domainCfg)
 	if err != nil {

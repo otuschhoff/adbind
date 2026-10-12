@@ -1,0 +1,316 @@
+//go:build linux
+
+package main
+
+import (
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+)
+
+func TestLinuxProtectedLDAPExecutable(t *testing.T) {
+	root := privateFixtureDirectory(t)
+	binary := filepath.Join(root, "adbind")
+	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
+	if body, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build actual Linux entry point: %v\n%s", err, body)
+	}
+	t.Run("certificate-cli", func(t *testing.T) {
+		cfg, path := runtimeFixture(t, false, true)
+		if err := os.Remove(cfg.Kerberos.Keytab); err != nil {
+			t.Fatal(err)
+		}
+		state := filepath.Join(filepath.Dir(path), "state")
+		args := []string{"--config", path, "--state-directory", state}
+		renew := exec.CommandContext(t.Context(), binary, append(args, "--renew-ldap-certificate")...)
+		var diagnostic strings.Builder
+		renew.Stderr = &diagnostic
+		public, err := renew.Output()
+		if err != nil || !strings.HasPrefix(string(public), "-----BEGIN CERTIFICATE-----") ||
+			strings.Contains(string(public), "PRIVATE") || !strings.Contains(diagnostic.String(), "SHA256=") {
+			t.Fatal("shipped offline certificate renewal", err, diagnostic.String())
+		}
+		print := exec.CommandContext(t.Context(), binary, append(args, "--print-ldap-certificate")...)
+		exported, err := print.Output()
+		if err != nil || string(exported) != string(public) {
+			t.Fatal("shipped public export changed identity", err)
+		}
+		if body, err := exec.CommandContext(t.Context(), binary,
+			append(args, "--check-config", "--print-ldap-certificate")...).CombinedOutput(); err == nil ||
+			!strings.Contains(string(body), "cannot be combined") {
+			t.Fatal("shipped CLI allowed incompatible offline modes", err)
+		}
+	})
+	for _, protection := range []string{"tls", "gss_seal"} {
+		for _, winbind := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s-winbind-%t", protection, winbind), func(t *testing.T) {
+				cfg, path := runtimeFixture(t, winbind, true)
+				kt, err := keytab.Load(cfg.Kerberos.Keytab)
+				if err != nil {
+					t.Fatal(err)
+				}
+				upstream := ldaptest.StartMachine(t, kt, protectedFixtureResponse)
+				caPath := filepath.Join(filepath.Dir(path), "ca.pem")
+				if err := os.WriteFile(caPath, upstream.CAPEM, 0600); err != nil {
+					t.Fatal(err)
+				}
+				preflight, err := ldapclient.NewADClientContext(t.Context(), ldapclient.Config{
+					Server: upstream.URL, DNSDomain: "example.test", BaseDN: "dc=example,dc=test",
+					TLSCAFile: caPath, Protection: protection, UseTLS: protection == "tls",
+					KerberosKeytab: cfg.Kerberos.Keytab, KerberosPrincipal: cfg.Kerberos.Principal,
+					KerberosKDCOverride: upstream.KDC, Isolated: true, ProxySearch: true,
+				})
+				if err != nil {
+					t.Fatal("synthetic protected constructor", err)
+				}
+				preflight.Close()
+				upstream.TLSMachines.Store(0)
+				upstream.SealMachines.Store(0)
+				upstream.SealedReads.Store(0)
+				body, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				// Replace the fixture's Kerberos stanza, not its private keytab.
+				lines := strings.Split(string(body), "\n")
+				for i, line := range lines {
+					if strings.HasPrefix(line, "kerberos:") {
+						lines[i] = fmt.Sprintf("kerberos: {keytab: '%s', principal: 'MACHINE$@EXAMPLE.TEST', kdc_override: '%s'}", cfg.Kerberos.Keytab, upstream.KDC)
+					}
+				}
+				lines = append(lines,
+					fmt.Sprintf("ldap: {server: '%s', tls_ca_file: '%s'}", upstream.URL, caPath),
+					fmt.Sprintf("ldap_proxy: {machine_protection: %s, auth: {caller_rate_per_second: 100, account_rate_per_second: 100}}", protection))
+				if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")), 0600); err != nil {
+					t.Fatal(err)
+				}
+				state := filepath.Join(filepath.Dir(path), "state")
+				observe := fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1"))
+				process := launchLinuxProcess(t, binary, []string{"--config", path, "--state-directory", state, "--observe-addr", observe}, nil, "")
+				httpClient := &http.Client{Timeout: time.Second}
+				snapshot := func() linuxRuntimeSnapshot {
+					response, err := httpClient.Get("http://" + observe + "/metrics")
+					if err != nil {
+						return linuxRuntimeSnapshot{}
+					}
+					defer response.Body.Close()
+					var status struct {
+						Runtime linuxRuntimeSnapshot `json:"runtime"`
+					}
+					if err := json.NewDecoder(response.Body).Decode(&status); err != nil {
+						t.Fatal(err)
+					}
+					return status.Runtime
+				}
+				port := cfg.Listeners.LDAP.Port
+				var conn *ldap.Conn
+				waitLinux(t, func() bool {
+					if conn != nil {
+						conn.Close()
+					}
+					conn, err = ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", *port))
+					if err != nil {
+						return false
+					}
+					conn.SetTimeout(time.Second)
+					_, err = conn.Search(ldap.NewSearchRequest("dc=example,dc=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+						0, 1, false, "(objectClass=*)", []string{"cn"}, nil))
+					return err == nil
+				}, "shipped protected machine directory")
+				defer conn.Close()
+				if protection == "gss_seal" {
+					if upstream.SealMachines.Load() == 0 || upstream.SealedReads.Load() == 0 {
+						t.Fatal("machine Search was not encrypted with GSS")
+					}
+					if winbind && upstream.TLSMachines.Load() == 0 {
+						t.Fatal("winbind lost its independent TLS machine channel")
+					}
+				} else if upstream.TLSMachines.Load() == 0 || upstream.SealMachines.Load() != 0 {
+					t.Fatal("default machine channel was not TLS-only")
+				}
+				linuxExecutableMachineBoundary(t, conn)
+				linuxExecutableAbandonAndUnbind(t, fmt.Sprintf("127.0.0.1:%d", *port))
+				certPath := filepath.Join(state, "ldap", "ldap-server.pem")
+				cert, err := os.ReadFile(certPath)
+				if err != nil {
+					t.Fatal(err)
+				}
+				roots := x509.NewCertPool()
+				if !roots.AppendCertsFromPEM(cert) {
+					t.Fatal("generated proxy certificate unavailable")
+				}
+				if err := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}); err != nil {
+					t.Fatal("shipped StartTLS", err)
+				}
+				if err := conn.Bind("alice@example.test", "fixture-valid"); err != nil {
+					t.Fatal("verified-TLS user Bind", err)
+				}
+				result, err := conn.Search(ldap.NewSearchRequest("dc=example,dc=test", ldap.ScopeWholeSubtree,
+					ldap.NeverDerefAliases, 0, 1, false, "(objectClass=*)", []string{"cn"}, nil))
+				if err != nil || len(result.Entries) != 1 || result.Entries[0].GetAttributeValue("cn") != "user-only" {
+					t.Fatal("user authority was replaced by machine authority", result, err)
+				}
+				time.Sleep(20 * time.Millisecond) // Refill the explicit 100/s account admission bucket.
+				if err := conn.Bind("alice@example.test", "fixture-invalid"); !ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+					t.Fatal("failed rebind not rejected", err)
+				}
+				if _, err := conn.Search(ldap.NewSearchRequest("dc=example,dc=test", ldap.ScopeWholeSubtree,
+					ldap.NeverDerefAliases, 0, 1, false, "(objectClass=*)", []string{"cn"}, nil)); !ldap.IsErrorWithCode(err, ldap.LDAPResultInsufficientAccessRights) {
+					t.Fatal("failed rebind restored machine authority", err)
+				}
+				if upstream.PlainOperations.Load() != 0 || upstream.UserBinds.Load() < 2 {
+					t.Fatal("unprotected user channel or missing rebind", upstream.PlainOperations.Load(), upstream.UserBinds.Load())
+				}
+				previous := protection
+				alternative := "gss_seal"
+				if protection == "gss_seal" {
+					alternative = "tls"
+				}
+				for _, next := range []string{alternative, protection} {
+					generation := snapshot().Generation
+					body, err := os.ReadFile(path)
+					if err != nil {
+						t.Fatal(err)
+					}
+					body = []byte(strings.ReplaceAll(string(body), "machine_protection: "+previous, "machine_protection: "+next))
+					if err := os.WriteFile(path, body, 0600); err != nil {
+						t.Fatal(err)
+					}
+					if err := process.cmd.Process.Signal(syscall.SIGHUP); err != nil {
+						t.Fatal(err)
+					}
+					waitLinux(t, func() bool {
+						s := snapshot()
+						return s.Generation > generation && s.DirectoryReady && s.Policy.Proxy.LDAPProxy.Protection == next
+					}, "protected machine-policy replacement")
+					previous = next
+				}
+				process.stop(t, syscall.SIGTERM)
+				waitLinux(t, func() bool { return upstream.Active.Load() == 0 }, "all machine and user channels drained")
+			})
+		}
+	}
+}
+
+func protectedFixtureResponse(request *ber.Packet, identity string) []byte {
+	switch request.Children[1].Tag {
+	case ldap.ApplicationBindRequest:
+		_, password, err := ldaptest.BindPassword(request)
+		if err != nil || string(password) != "fixture-valid" {
+			return ldaptest.Result(request, ldap.ApplicationBindResponse, ldap.LDAPResultInvalidCredentials)
+		}
+		return ldaptest.Result(request, ldap.ApplicationBindResponse, 0)
+	case ldap.ApplicationSearchRequest:
+		base := request.Children[1].Children[0].Value.(string)
+		filter, _ := ldap.DecompileFilter(request.Children[1].Children[6])
+		if filter == "(cn=delayed)" {
+			time.Sleep(200 * time.Millisecond)
+		}
+		if filter == "(cn=page-entry)" {
+			if len(request.Children) == 3 {
+				for _, packet := range request.Children[2].Children {
+					control, err := ldap.DecodeControl(packet)
+					page, ok := control.(*ldap.ControlPaging)
+					if err == nil && ok {
+						name, cookie := "One", []byte("fixture-page-two")
+						if len(page.Cookie) > 0 {
+							name, cookie = "Two", nil
+						}
+						response := ldap.NewControlPaging(1)
+						response.SetCookie(cookie)
+						return ldaptest.SearchWithControls(request, []ldap.Control{response},
+							ldap.NewEntry("cn="+name+",dc=example,dc=test", map[string][]string{"cn": {"page-entry"}}))
+					}
+				}
+			}
+			return ldaptest.Search(request,
+				ldap.NewEntry("cn=One,dc=example,dc=test", map[string][]string{"cn": {"page-entry"}}),
+				ldap.NewEntry("cn=Two,dc=example,dc=test", map[string][]string{"cn": {"page-entry"}}))
+		}
+		if filter == "(cn=range-entry)" || strings.EqualFold(base, "cn=Range,dc=example,dc=test") {
+			attribute, values := "member;range=0-0", []string{"cn=One,dc=example,dc=test"}
+			for _, field := range request.Children[1].Children[7].Children {
+				if field.Value == "member;range=1-*" {
+					attribute, values = "member;range=1-*", []string{"cn=Two,dc=example,dc=test"}
+				}
+			}
+			return ldaptest.Search(request, ldap.NewEntry("cn=Range,dc=example,dc=test", map[string][]string{attribute: values}))
+		}
+		switch {
+		case base == "":
+			return ldaptest.Search(request, ldap.NewEntry("", map[string][]string{
+				"highestCommittedUSN": {"1"}, "defaultNamingContext": {"dc=example,dc=test"},
+				"configurationNamingContext": {"cn=Configuration,dc=example,dc=test"},
+				"dsServiceName":              {"cn=NTDS Settings,cn=DC,cn=Configuration,dc=example,dc=test"},
+			}))
+		case strings.HasPrefix(strings.ToLower(base), "cn=ntds settings"):
+			return ldaptest.Search(request, ldap.NewEntry(base, map[string][]string{
+				"msDS-isRODC": {"FALSE"}, "objectGUID": {strings.Repeat("g", 16)},
+			}))
+		case strings.EqualFold(base, "cn=Alice,dc=example,dc=test") ||
+			strings.Contains(string(request.Bytes()), "objectSid"):
+			return ldaptest.Search(request, ldap.NewEntry("cn=Alice,dc=example,dc=test",
+				map[string][]string{"objectSid": {string([]byte{1, 1, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0})}}))
+		default:
+			value := "machine-only"
+			if identity != "machine" {
+				value = "user-only"
+			}
+			return ldaptest.Search(request, ldap.NewEntry("cn=Alice,dc=example,dc=test", map[string][]string{"cn": {value}}))
+		}
+	}
+	return nil
+}
+
+func linuxExecutableMachineBoundary(t *testing.T, conn *ldap.Conn) {
+	t.Helper()
+	search := func(base, filter string, attributes []string, controls []ldap.Control) (*ldap.SearchResult, error) {
+		return conn.Search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+			0, 1, false, filter, attributes, controls))
+	}
+	result, err := conn.SearchWithPaging(ldap.NewSearchRequest("dc=example,dc=test", ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases, 0, 1, false, "(cn=page-entry)", []string{"cn"}, nil), 1)
+	if err != nil || len(result.Entries) != 2 {
+		t.Fatal("shipped paged search lost entries", result, err)
+	}
+	result, err = search("dc=example,dc=test", "(cn=range-entry)", []string{"member"}, nil)
+	if err != nil || len(result.Entries) != 1 || len(result.Entries[0].GetAttributeValues("member")) != 2 {
+		t.Fatal("shipped ranged membership was partial", result, err)
+	}
+	for _, query := range []struct {
+		base, filter string
+		attributes   []string
+	}{
+		{"dc=foreign,dc=test", "(objectClass=*)", []string{"cn"}},
+		{"dc=example,dc=test", "(unicodePwd=*)", []string{"cn"}},
+		{"dc=example,dc=test", "(objectClass=*)", []string{"unicodePwd"}},
+	} {
+		if _, err := search(query.base, query.filter, query.attributes, nil); !ldap.IsErrorWithCode(err, ldap.LDAPResultInsufficientAccessRights) {
+			t.Fatal("machine boundary allowed scope, filter or credential data", err)
+		}
+	}
+	if _, err := search("dc=example,dc=test", "(objectClass=*)", []string{"cn"},
+		[]ldap.Control{ldap.NewControlString("1.2.3.4", true, "")}); !ldap.IsErrorWithCode(err, ldap.LDAPResultUnavailableCriticalExtension) {
+		t.Fatal("critical unsupported control ignored", err)
+	}
+	modify := ldap.NewModifyRequest("cn=Alice,dc=example,dc=test", nil)
+	modify.Replace("cn", []string{"forbidden"})
+	if err := conn.Modify(modify); err == nil {
+		t.Fatal("write accepted by read-only boundary")
+	}
+}

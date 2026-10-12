@@ -142,6 +142,22 @@ func (t *Trust) Fingerprint() [32]byte      { return t.fingerprint }
 func (t *Trust) Matches(policy Policy) bool { return t != nil && t.policy == policy }
 func (t *Trust) Policy() Policy             { return t.policy }
 
+// WithProtection retains the exact validated trust generation for independent
+// machine channels. Password channels still use its verified TLS configuration.
+func (t *Trust) WithProtection(protection string) (*Trust, error) {
+	if t == nil {
+		return nil, errors.New("machine protection requires a validated trust snapshot")
+	}
+	policy := t.policy
+	policy.Protection = protection
+	if err := ValidatePolicy(policy); err != nil {
+		return nil, err
+	}
+	copy := *t
+	copy.policy = policy
+	return &copy, nil
+}
+
 func (t *Trust) TLSConfig(host string) (*tls.Config, error) {
 	host = strings.TrimSuffix(strings.TrimSpace(host), ".")
 	if t == nil || host == "" || strings.ContainsAny(host, "\x00\r\n/@") {

@@ -46,44 +46,46 @@ func main() {
 
 func newLinuxCommand() *cobra.Command {
 	var (
-		configPath        string
-		debugKrb5         bool
-		debugGSSAPI       bool
-		debugGSSAPISPN    bool
-		debugLDAP         bool
-		debugSocket       bool
-		debugSockRq       bool
-		debugDNSCache     bool
-		debugDNSLookups   bool
-		debugDNSMgr       bool
-		debugDCRouter     bool
-		debugLDAPCache    bool
-		debugKrb5Cache    bool
-		anonymousRootBind bool
-		gssapiSPN         string
-		pprofEnabled      bool
-		pprofAddr         string
-		pprofBlockRate    int
-		pprofMutexFrac    int
-		observeAddr       string
-		logFile           string
-		logFileAutoSuffix bool
-		noLDAPAutoRefresh bool
-		flushLDAPCache    bool
-		flushDNSCache     bool
-		flushCache        bool
-		logCallDuration   bool
-		logCallStats      bool
-		logCallStatsIntvl int
-		logDCStats        bool
-		logDCStatsIntvl   int
-		dnsFallback       string
-		recordSocketDir   string
-		hostConfigDryRun  bool
-		checkConfig       bool
-		stateDirectory    string
-		ackAuthRace       bool
-		ackPasswordCache  bool
+		configPath           string
+		debugKrb5            bool
+		debugGSSAPI          bool
+		debugGSSAPISPN       bool
+		debugLDAP            bool
+		debugSocket          bool
+		debugSockRq          bool
+		debugDNSCache        bool
+		debugDNSLookups      bool
+		debugDNSMgr          bool
+		debugDCRouter        bool
+		debugLDAPCache       bool
+		debugKrb5Cache       bool
+		anonymousRootBind    bool
+		gssapiSPN            string
+		pprofEnabled         bool
+		pprofAddr            string
+		pprofBlockRate       int
+		pprofMutexFrac       int
+		observeAddr          string
+		logFile              string
+		logFileAutoSuffix    bool
+		noLDAPAutoRefresh    bool
+		flushLDAPCache       bool
+		flushDNSCache        bool
+		flushCache           bool
+		logCallDuration      bool
+		logCallStats         bool
+		logCallStatsIntvl    int
+		logDCStats           bool
+		logDCStatsIntvl      int
+		dnsFallback          string
+		recordSocketDir      string
+		hostConfigDryRun     bool
+		checkConfig          bool
+		stateDirectory       string
+		ackAuthRace          bool
+		ackPasswordCache     bool
+		printLDAPCertificate bool
+		renewLDAPCertificate bool
 	)
 
 	rootCmd := &cobra.Command{
@@ -105,6 +107,9 @@ func newLinuxCommand() *cobra.Command {
 					return fmt.Errorf("--%s cannot be combined with --check-config; configure the policy in YAML", incompatible)
 				}
 				return checkLinuxProxyConfig(configPath, cmd.OutOrStdout())
+			}
+			if printLDAPCertificate || renewLDAPCertificate {
+				return manageLinuxLDAPCertificate(cmd, configPath, stateDirectory, renewLDAPCertificate)
 			}
 			cfg, err := config.LoadConfig(configPath)
 			if err != nil {
@@ -520,6 +525,8 @@ func newLinuxCommand() *cobra.Command {
 	rootCmd.Flags().StringVar(&stateDirectory, "state-directory", "/var/lib/adbind", "Private absolute Linux instance directory; explicitly setting this selects the shared runtime")
 	rootCmd.Flags().BoolVar(&ackAuthRace, "acknowledge-auth-race-risk", false, "Acknowledge opted-in LDAP Bind racing risks; does not change winbind/PAM authentication")
 	rootCmd.Flags().BoolVar(&ackPasswordCache, "acknowledge-password-cache-risk", false, "Acknowledge opted-in LDAP password caching risks at startup and reload")
+	rootCmd.Flags().BoolVar(&printLDAPCertificate, "print-ldap-certificate", false, "Print only the public LDAP certificate of a stopped Linux instance; no daemon startup")
+	rootCmd.Flags().BoolVar(&renewLDAPCertificate, "renew-ldap-certificate", false, "Explicitly renew a stopped instance's generated LDAP identity and print its public certificate; update client pins")
 	rootCmd.Flags().StringVar(&observeAddr, "observe-addr", "", "Loopback-only liveness, readiness and JSON metrics address (disabled by default)")
 	rootCmd.Flags().BoolVar(&hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
 	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")

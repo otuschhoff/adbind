@@ -16,8 +16,10 @@ listeners, protected generation replacement, private instance ownership, bounded
 shutdown and truthful readiness. See [linux-proxy.yaml.example](linux-proxy.yaml.example)
 and the [Linux deployment contract](DEPLOYMENT_GUIDE.md#linux-ldap-cache-proxy-and-host-join-specification).
 Legacy configuration without those blocks or the state flag keeps its existing
-runtime. Offline lifecycle validation is not live LDAP/cache/auth/join parity
-certification; L03-L12 still require their own evidence.
+runtime. L03 wires the protected LDAP boundary, isolated proxy-machine sealing
+and explicit public-certificate export/renewal. Offline executable/cryptographic
+validation is not live LDAP/cache/auth/join parity certification; the live L03
+gate and L04-L12 still require their own evidence.
 
 Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W15 provide configuration planning, principal selection, platform separation, independently supervised DNS/Kerberos/LDAP listeners, protected upstream LDAP with host/enterprise trust and actual GSSAPI sign-and-seal, bounded read/authentication racing, authorization-scoped query caching, opt-in credential caching, bounded logging, Event Log/TCP/TLS syslog, shared lifecycle/control, transactional virtual-account SCM provisioning, service management and local log history. W16 connects normal foreground execution, validated proxy generation replacement, effective runtime policies, native Windows CI and clean versioned amd64 ZIPs. Use [windows.yaml.example](windows.yaml.example), not the Linux example, and follow the [Windows deployment/migration guide](DEPLOYMENT_GUIDE.md#windows-proxy-service-and-foreground-w16). See [logging](LOGGING.md) for queue/storage/reader/shutdown limits. Cross-builds for amd64, arm64 and 386 include provider resources; packaged amd64 builds are still subject to **W17 target-OS release certification**. `adbind.exe --platform-check` remains a platform-only qualifier with unavailable readiness and no proxy/AD/log sinks. [The listener API](pkg/proxylisteners/service.go) preserves independent custom-port recovery; Linux startup remains unchanged.
 
@@ -479,8 +481,12 @@ disable verification or install global trust automatically. Explicit
 `ldapcert.Options{Directory: ..., Renew: true}` renewal replaces the persisted
 identity; update client pins/trust and restart/reprepare the listener. Expiry,
 corruption or changed required SANs never silently rotate identity. Service
-installation now provisions/retains the certificate in W14; a dedicated
-certificate-management CLI remains future work. Inbound TLS policy
+installation now provisions/retains the certificate in W14; a dedicated Windows
+certificate-management CLI remains future work. Linux L03 provides offline
+`adbind --print-ldap-certificate` / `--renew-ldap-certificate` for a stopped,
+privately owned instance; both emit only public PEM and refuse concurrent daemon
+ownership. See the [Linux certificate procedure](DEPLOYMENT_GUIDE.md#linux-protected-ldap-boundary-and-tls-identity-l03).
+Inbound TLS policy
 does not weaken outgoing verified TLS or GSS sealing.
 
 ### Optional memory-only credential verifiers (W10 library API)
@@ -593,7 +599,7 @@ Verified TLS remains the default for **all outgoing LDAP operations on Linux and
 
 Provision a valid LDAP server certificate on every eligible DC, with the DC's DNS hostname in its SAN and server-auth usage. Linux freshly reads its host CA bundle and certificate directories, honoring `SSL_CERT_FILE` and colon-separated `SSL_CERT_DIR`. Windows snapshots LocalMachine ROOT/CA stores, performs Go chain verification and mandatory native exclusive-root/SSL policy verification, and never trusts an interactive user's roots instead of service-context machine trust. Unsupported machine certificates are excluded with a bounded, fingerprint-only warning; they do not prevent using valid anchors. A configured `ldap.tls_ca_file` adds valid PEM signing CAs without replacing host roots. Additional intermediates complete chains but never become anchors by themselves.
 
-`ldap.protection: tls` remains the default. Windows `ldap.protection: gss_seal` selects mutual Kerberos authentication and an actual RFC 4752 confidentiality layer on `ldap://`, with `ldap.use_tls: false` for the machine channel. Every subsequent LDAP message is carried in bounded RFC 4121 AES128/AES256 sealed records; signing-only and authentication-only offers fail closed. Separate password connections still use verified TLS and the pinned trust snapshot. Anonymous root-bind overrides and `ldaps://` are incompatible with `gss_seal`. Trusted-domain and replacement clients inherit the protection policy. Linux runtime configuration still requires `tls`; sealing is qualified through the shared library and Windows policy, not enabled implicitly for Linux.
+`ldap.protection: tls` remains the default. Windows `ldap.protection: gss_seal` selects mutual Kerberos authentication and an actual RFC 4752 confidentiality layer on `ldap://`, with `ldap.use_tls: false` for the machine channel. Every subsequent LDAP message is carried in bounded RFC 4121 AES128/AES256 sealed records; signing-only and authentication-only offers fail closed. Separate password connections still use verified TLS and the pinned trust snapshot. Anonymous root-bind overrides and `ldaps://` are incompatible with `gss_seal`. Trusted-domain and replacement clients inherit the protection policy. Linux keeps global `ldap.protection: tls` / `ldap.use_tls: true`; an enabled proxy may independently opt in with `ldap_proxy.machine_protection: gss_seal`. Combined Linux winbind/proxy mode then owns separate TLS and sealed machine domains. User Bind, winbind, join/SPN administration and diagnostics never inherit the proxy's non-TLS mode. An explicit upstream endpoint must be `ldap://` for this opt-in; its configured port is preserved, using StartTLS on the independent TLS channels. There is no TLS-failure fallback.
 
 `tls_gss_seal` is explicitly rejected during planning and runtime validation: [Microsoft's AD protocol specification](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/989e0748-0953-455d-9d37-d08dfbf3998b) forbids SASL-layer signing/sealing on TLS-protected connections. Choose verified `tls` or explicitly selected `gss_seal`; no mode is silently weakened. The original planned double-layer mode was removed with operator approval after live qualification confirmed this limitation. The LDAP imports continue to resolve to the pinned [`otuschhoff/ldap`](https://github.com/otuschhoff/ldap) fork through the module replacement.
 

@@ -95,6 +95,7 @@ func runtimeFactory(template ldapclient.Config, options domain.BootstrapOptions,
 
 func generationFactory(template ldapclient.Config, options domain.BootstrapOptions, infrastructure *domain.Infrastructure, owner *hostconfig.Manager, logDuration, logStats bool, statsInterval time.Duration, proxyState string, hostReady func() (bool, bool)) reconfigure.Prepare {
 	return func(ctx context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
+		generationOptions := options
 		ldapConfig := template
 		ldapConfig.Dialer = nil
 		ldapConfig.ProxySearch = cfg.LinuxLDAPProxyEnabled()
@@ -107,6 +108,18 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		if cfg.Kerberos != nil {
 			ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN = cfg.Kerberos.Keytab, cfg.Kerberos.Principal, cfg.Kerberos.ServiceSPN
 			ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KDCOverride, cfg.Kerberos.KrbtgtKDCOverride
+		}
+		separateProxy := false
+		if proxyState != "" && cfg.LinuxLDAPProxyEnabled() {
+			proxyConfig, err := linuxProxyMachineConfig(cfg, ldapConfig)
+			if err != nil {
+				return reconfigure.Candidate{}, err
+			}
+			separateProxy = cfg.WinbindEnabled() && proxyConfig.Protection == "gss_seal"
+			if !cfg.WinbindEnabled() {
+				ldapConfig = proxyConfig
+				generationOptions.ProxyMachine = true
+			}
 		}
 		router := dcrouter.GetDomainRouter(cfg.Domain.DNSDomain)
 		var selected dcrouter.DC
@@ -161,7 +174,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		if _, err := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); err != nil {
 			return closeClient, err
 		}
-		options.ExternalInfrastructure = true
+		generationOptions.ExternalInfrastructure = true
 		privateDNS := dns.NewResolverWithOptions(dns.ResolverOptions{NegativeTTL: time.Duration(cfg.DNSCache.NegativeTTLMins) * time.Minute, FallbackWait: time.Duration(cfg.DNSCache.DNSFallbackWaitMS) * time.Millisecond, BootstrapFallbackDNS: options.DNSBootstrapFallback, PrimaryDomain: cfg.Domain.DNSDomain, DebugCache: template.DebugDNSCache, DebugLookups: template.DebugDNSLookups, DebugManager: options.DebugDNSMgr})
 		routes := make(map[string][]string)
 		for _, name := range dcrouter.GetKnownDomains() {
@@ -191,9 +204,9 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		}
 		var currentDomain *domain.Domain
 		if proxyState != "" {
-			currentDomain, err = domain.StartProtectedGeneration(ctx, cfg, options, client, selected)
+			currentDomain, err = domain.StartProtectedGeneration(ctx, cfg, generationOptions, client, selected)
 		} else {
-			currentDomain, err = domain.StartGenerationFromApp(ctx, cfg, options, client)
+			currentDomain, err = domain.StartGenerationFromApp(ctx, cfg, generationOptions, client)
 		}
 		if err != nil {
 			return closeClient, err
@@ -230,11 +243,48 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		}}
 		if proxyState != "" {
 			if currentDomain != nil {
-				candidate, err = proxygeneration.Wire(cfg, currentDomain, proxyState)
+				proxyDomain, proxyClient := currentDomain, client
+				if separateProxy {
+					proxyConfig, err := linuxProxyMachineConfig(cfg, ldapConfig)
+					if err != nil {
+						return closeClient, errors.Join(err, currentDomain.Close())
+					}
+					proxyClient, err = ldapclient.NewADClientContext(ctx, proxyConfig)
+					if err != nil {
+						return closeClient, errors.Join(err, currentDomain.Close())
+					}
+					if _, err := proxyClient.ProxyReadContext(ctx, ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
+						"(objectClass=*)", []string{"defaultNamingContext"}, nil)); err != nil {
+						proxyClient.Close()
+						return closeClient, errors.Join(err, currentDomain.Close())
+					}
+					proxyOptions := generationOptions
+					proxyOptions.ProxyMachine = true
+					proxyDomain, err = domain.StartProtectedGeneration(ctx, cfg, proxyOptions, proxyClient, selected)
+					if err != nil {
+						proxyClient.Close()
+						return closeClient, errors.Join(err, currentDomain.Close())
+					}
+				}
+				candidate, err = proxygeneration.Wire(cfg, proxyDomain, proxyState)
 				if err != nil {
-					return closeClient, errors.Join(err, currentDomain.Close())
+					return closeClient, errors.Join(err, proxyDomain.Close(), currentDomain.Close())
 				}
 				candidate.Handler = handler
+				if separateProxy {
+					closeProxy, proxyHealth := candidate.Close, candidate.ProxyHealth
+					candidate.Close = func() error { return errors.Join(closeProxy(), currentDomain.Close()) }
+					candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
+						health, metrics := proxyHealth()
+						health = append(health, currentDomain.ProxyRuntimeHealth(dcrouter.DCRoleLDAP))
+						return health, metrics
+					}
+				}
+				if cfg.LinuxLDAPProxyEnabled() {
+					candidate.Ready = func() bool {
+						return linuxProxyMachineReady(proxyDomain) && (!separateProxy || linuxProxyMachineReady(currentDomain))
+					}
+				}
 			} else {
 				candidate.Retire = func() {}
 				candidate.ProxyHealth = func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
@@ -260,8 +310,10 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if !cfg.WinbindEnabled() {
 				candidate.Handler = nil
 			}
-			candidate.Ready = func() bool {
-				return client.LDAPConn() != nil && !client.LDAPConn().IsClosing()
+			if candidate.Ready == nil {
+				candidate.Ready = func() bool {
+					return client.LDAPConn() != nil && !client.LDAPConn().IsClosing()
+				}
 			}
 		}
 		if proxyState == "" {
