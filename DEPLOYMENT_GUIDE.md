@@ -817,6 +817,37 @@ This establishes read-only daemon/cache evidence on that target, not user
 password-policy, join/rejoin, native arm64/musl, systemd, reboot or soak
 qualification. Those release gates remain outstanding.
 
+### Linux query cache bounds and coalescing (L05)
+
+The default query cache charges at most 10,000 entries and 64 MiB logical
+result/index bytes, with a 1 MiB record limit. These are not process RSS bounds.
+The legacy persistent machine-object cache is a separate allocation. Explicit
+`cache_limits.ldap_max_entries`, `ldap_max_bytes` and `ldap_max_record_bytes`
+apply to the shared proxy query owner. Oversized complete replies are returned
+without caching; eviction/admission counters are available under
+`runtime.ldap.query_cache`.
+
+The actual-daemon fixture supplies 128 connection slots, 256 worker credits
+and 512 MiB admission so 100 identical eligible cold callers all wait on one
+logical producer. It verifies 100 complete results, one upstream query/one
+fill and 100 subsequent exact hits. The `Shared` counter counts every flight
+participant, including the producer's original caller: 100 in this fixture.
+Closing one waiter preserves a survivor; closing the last joins the canceled
+producer without a fill. SIGTERM also cancels a blocked flight and drains its
+protected channel within the configured shutdown bound.
+
+Executable tests check charged limits after every insertion, entry/byte
+eviction, intact oversized replies without storage, no descriptor accumulation
+over repeated bounded-cache cycles, and disabled-cache independent producers.
+Disabling caching does not remove upstream session admission: independent
+concurrent reads may receive an explicit busy refusal rather than being
+coalesced or silently retried. Shared tests retain exact accounting boundaries,
+preferred/hedged machine read selection, attempt/deadline limits, cancellation
+joining and cold-producer admission refusal.
+
+This is deterministic native amd64 executable evidence, not live AD
+100-caller/resource-soak or certification of another libc/architecture.
+
 Linux host join defaults to `<SHORTNAME>$@<REALM>`, without the Windows
 dedicated-account underscore prefix. The short-name base has a 15-character
 limit; the appended `$` is not counted. The specification requires an interactive
