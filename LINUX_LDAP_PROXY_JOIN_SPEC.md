@@ -636,3 +636,42 @@ This evidence narrows L03/L04's outstanding qualifications; it does not certify
 the full live/native matrix, user/session AD behavior, direct live group
 membership/invalidation, joins or L05-L12. Full specification completion remains
 blocked pending those independent implementation and qualification gates.
+
+### L05 bounded query ownership executable evidence
+
+The shipped Linux daemon now has explicit regression evidence for:
+
+- Exactly 100 admitted identical cold requests within one machine namespace:
+  100 simultaneous waiters, one flight/one logical read/one upstream query,
+  one fill, 100 complete replies, then 100 exact hits. Explicit admission is
+  128 connections, 256 workers and 512 MiB; default admission is not enlarged
+  to hide limits. `Shared` includes all flight participants, so it records 100.
+- One canceled waiter leaves its survivor alive. Last-waiter cancellation
+  empties flights/waiters and joins without a fill. SIGTERM cancels an active
+  blocked flight, returns no false successful result and drains protected
+  channels within the existing two-second signal shutdown assertion.
+- Charged entry and byte caps are checked after every insert across four
+  20-query cycles. Eviction must occur, live entries remain bounded, and
+  descriptors do not accumulate. Oversized complete 2048-byte attribute
+  replies remain intact while a configured 1024-byte record budget rejects
+  storage twice with an observable counter.
+- Disabled caching forwards all 100 sequential identical reads and starts two
+  independent blocked logical producers without storage, flights or sharing.
+  Upstream session admission remains bounded and may explicitly return busy;
+  cache disable is not an unbounded concurrency promise.
+
+Existing shared tests retain the exact 1024/1025 charged-record threshold,
+combined result/index entry and byte accounting, cold-leader admission refusal,
+100ms preferred/second-attempt behavior, two-second attempt ceilings, complete
+winner selection and cancel/join credit ownership. Cache bytes are logical
+allocations, not RSS, and the persistent legacy machine cache remains separate.
+
+Three native race/shuffle repeats of the full executable bounds/coalescing/
+cancellation suite passed, including active-flight shutdown. `make check`
+passed resources, builds, short tests, vet, both fixed-seed two-run race suites
+and three randomized repeats. Non-secret logs are `l05-targeted.log` and
+`l05-check.log` in the task's session evidence directory.
+
+This phase retains shared implementation rather than adding Linux-specific
+cache logic. Live AD coalescing/soak and the full native target matrix remain
+unqualified; no host integration or live outage was performed.
