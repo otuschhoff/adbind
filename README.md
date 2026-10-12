@@ -84,9 +84,22 @@ protected directory identity verification. It is deliberately release-gated:
 public construction and dialing fail before native acquisition or network work.
 No runtime flag bypasses qualification. Native virtual-account execution,
 enforced AD channel binding/sign-and-seal, rotation/recovery and resource bounds
-still require designated Server 2022/2025 and Windows 11 hosts and fresh consent.
+still require designated Server 2019/2022/2025 and Windows 11 hosts and fresh consent.
 Service/bootstrap activation remains blocked; keep using the keytab backend.
 Separate-account Windows join remains future W20 work.
+Server 2019 is now in the qualification matrix; adding it does not certify the
+existing lab or open SSPI availability. See the
+[native qualification commands](DEPLOYMENT_GUIDE.md#windows-native-qualification-commands-w19).
+The [test-only W19 SCM harness](pkg/sspimachine/qualification_windows_test.go)
+can collect actual virtual-account, channel-binding and native sealing evidence
+on an explicitly consenting host. It is not linked into production binaries
+and does not make the SSPI backend available.
+The Server 2019/current-DC checkpoint has reviewed native evidence for actual
+machine authority, enforced channel binding, sealing, replay/tamper refusal and
+finite-run cleanup/resource bounds. The tested legacy DC passed positive
+transport compatibility but accepted missing/wrong TLS channel bindings, so it
+does not pass strict qualification. Other OSes, rotation/soak and production
+activation remain gated.
 
 Run from an elevated terminal with an existing approved machine keytab; Windows
 domain membership does not provide an exportable keytab, and enable never joins,

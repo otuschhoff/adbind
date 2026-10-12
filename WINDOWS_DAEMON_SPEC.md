@@ -34,8 +34,34 @@ an LDAP listener. Existing password authentication deliberately contacts only
 one DC. The race policy below is an explicit, separately configured behavior
 change for the Windows LDAP proxy, not a change to Linux PAM authentication.
 
-Initial qualification targets are Windows Server 2022/2025 and Windows 11,
+Initial qualification targets are Windows Server 2019/2022/2025 and Windows 11,
 amd64. Other architectures require their own build and runtime qualification.
+
+The user added Server 2019 to the target matrix on 2026-10-12. A consenting
+read-only preflight identified `labd1-node01` as Windows Server 2019 Datacenter
+amd64, build 17763.9245, joined to `eu.example.com`. Earlier references to
+"Windows 10.0.17763" recorded the kernel version, not the verified product
+edition. Historical checkpoint results retain their original scope; adding
+the OS does not retroactively pass unexecuted qualification gates.
+
+| Target (amd64) | Native offline execution | Live qualification |
+|---|---|---|
+| Server 2019 | W19 native prechecks and scoped virtual-account campaign reviewed PASS on `labd1-node01` | Strict current-DC transport checkpoint passed; legacy DC channel-binding and remaining W17/W19/W21 gates unpassed |
+| Server 2022 | Existing hosted CI | Consenting designated domain-joined host required |
+| Server 2025 | Existing hosted CI | Consenting designated domain-joined host required |
+| Windows 11 | Designated host required | Consenting designated domain-joined host required |
+
+Server 2019 uses manually authorized lab execution, not an assumed hosted
+`windows-2019` runner. All four targets require the applicable section 9 gates.
+See the [native qualification commands](DEPLOYMENT_GUIDE.md#windows-native-qualification-commands-w19).
+
+On 2026-10-12 the native/offline test bundle built from the W19 checkpoint was
+uploaded to `labd1-node01` with pinned SSH host verification; its server-side
+SHA-256 matched `f0d9af5aa1613158bdc81b10578cb5bfdd39dc8286b291099be4132f4eeadb2b`.
+The user subsequently reported `PASS` for administrator execution. Individual
+test transcripts and measurements have not yet been independently reviewed.
+This result is scoped to the ordinary-process native/offline bundle, not positive
+virtual-account acquisition, live SSPI LDAP, rotation or production activation.
 
 ## 2. Runtime and service lifecycle
 
@@ -1216,7 +1242,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W16 | Integration, packaging, CI, and operator docs | W05, W10, W15 | Cross-cutting | done (supported offline CI and isolated clean-install evidence; live release certification remains W17) |
 | W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | supported offline prerequisite done; live qualification blocked pending designated environments/consent |
 | W18 | Explicit credential-backend contract and adapters | W16 | Configuration/migration portions of 16-18 | done (offline contracts, ownership, migration and preserved keytab gates; SSPI remains unavailable) |
-| W19 | Native SSPI machine authentication and protected LDAP | W18, W05, W13 | 16, SSPI portions of 18 | offline adapter checkpoint implemented; native qualification and production activation blocked |
+| W19 | Native SSPI machine authentication and protected LDAP | W18, W05, W13 | 16, SSPI portions of 18 | offline adapter and isolated SCM harness implemented; complete native qualification and production activation blocked |
 | W20 | Windows dedicated-account join and keytab lifecycle | W18, W14 | 17, account portions of 18 | pending |
 | W21 | Extended credential deployment and release qualification | W17, W19, W20 | 16-18 plus regressions of 1-15 | pending |
 
@@ -3461,7 +3487,7 @@ ACLs; it does not complete W17. Unsupported host OS, missing dedicated-account
 mutation/lockout/replication fixtures, reboots, two-hour soak, 100 restart cycles
 and firewall publication/rollback remain unexecuted and block release.
 
-**Scope:** execute all section 9 gates on Windows Server 2022/2025 and Windows 11
+**Scope:** execute all section 9 gates on Windows Server 2019/2022/2025 and Windows 11
 amd64, including SCM reboot behavior, actual AD trust and sign/seal, replication
 lag, dedicated-account lockout tests, offline credentials, and failure soak.
 
@@ -3651,8 +3677,125 @@ installation, live AD request, account/password/policy mutation or host
 configuration change was performed. There are no unresolved findings within the
 approved gated/offline checkpoint; the following phase-level blockers remain.
 
+#### W19 isolated SCM qualification harness checkpoint
+
+Following the Server 2019 native/offline user-reported PASS, the user explicitly
+authorized a qualification-only harness, upload and manual elevated execution
+on `labd1-node01`. Scope is fresh `adbind-w19-*` virtual-account services and
+read-only native Kerberos LDAP against `labd1dc01.eu.example.com` and
+`labd1-sdc19.eu.example.com`. No production service, AD account/password,
+ticket purge, reboot, outage injection or host/firewall/DC-policy change is
+authorized by this checkpoint.
+
+The [Windows test-only harness](pkg/sspimachine/qualification_windows_test.go)
+uses the private native provider, never a public production bypass. Its SCM
+worker verifies that public SSPI construction still fails. Normal package
+tests skip live SCM work unless the explicit consent/domain/DC/hash flags are
+provided with manual elevation. The controller creates a uniquely owned
+manual-start service, hash-verifies its protected read/execute-only executable,
+uses separate writable evidence, and verifies the SCM process image and actual
+virtual-account SID before retaining any termination capability.
+
+Each DC has 13 required records: three fresh StartTLS, LDAPS and GSS-sealed
+contexts, and missing/wrong channel-binding refusals for both TLS variants.
+Native context flags, Kerberos package/modern key length, pinned server,
+computer principal and protected object SID/GUID must match; authority cannot
+transfer across records/DCs. Positive controls precede negative binding tests.
+Only typed LDAP invalid-credentials result 49 can count as a peer refusal;
+network/local failure cannot. Sealed contexts require at least three native
+encrypted writes/reads; task-owned replay/tamper response copies must cause
+native cryptographic rejection. No token/session-key/password bytes enter
+JSON or diagnostic output.
+
+The [portable campaign tests](pkg/sspimachine/qualification_test.go) cover unsafe
+plans, omitted/reordered cases, missing proof/timing, wrong package/target/client,
+delegation/weak keys, object replacement, false negative votes, failed native
+cleanup, handle growth, expiry, accepted replay/tamper and withheld negatives
+after failed controls. The shared LDAP parser preserves its refusal text while
+exposing a bounded typed result for unambiguous qualification evidence.
+
+The first native trial reached actual Kerberos machine contexts with 256-bit
+keys and verified TLS/native sealing on both DCs, but failed directory proof;
+it is not a PASS. The machine-object subtree search now sends the critical,
+valueless AD domain-scope control (`1.2.840.113556.1.4.1339`) to constrain it to
+the joined naming context without subordinate DNS-partition referrals.
+Returned referrals are still refused, never followed or ignored. Portable
+wire tests require that exact critical control and escaped account filter.
+
+The trial also recorded cold handle initialization from 115 to a stable 278.
+Three positive-only warmup cycles now record initialization separately and
+must prove cleanup, identical authority and +16 endpoint settlement relative
+to the first cycle before establishing one fixed campaign baseline. A portable
+regression rejects continuing growth during calibration. Every campaign case
+must finish within ten seconds and every measured native API group within
+five; process handles must settle within +16 of the fixed post-warmup worker
+baseline, not a moving per-case baseline. These are finite-run measurements,
+not an interruptible SSPI API or rotation/soak proof. A cooperative 90-second
+campaign deadline, 120-second worker timeout and 150-second controller watchdog
+bound this fixture. Only the verified task-owned process handle can be used
+for last-resort termination, which fails qualification. Cleanup confirms exact
+service deletion and removes the copied executable; protected evidence remains.
+Unsafe/incomplete cleanup reports recovery required without deleting unrelated
+services, providers, files or processes.
+
+See the [operator commands](DEPLOYMENT_GUIDE.md#consenting-live-sspi-scm-qualification).
+Implementation/cross-compilation does not assert a live PASS. Native evidence
+for this checkpoint was subsequently collected and reviewed as follows.
+
+**Reviewed Server 2019 native evidence (2026-10-12):** the version-two test bundle
+SHA-256 is `7db6e4cbe23609c58462597c9fe6ccfb7a147c478c2fcbaa8eb2b38303eed54b`;
+its SSPI executable is
+`4392f890c4d932b43446d3a7883b62c82231861d5d3bdd44bbdf8c27f91ae9d1`.
+The user manually executed it with the approved scope. Native prechecks,
+including process-image/token refusal and campaign/calibration regressions,
+passed three repetitions. Full native transcripts were retrieved for review,
+not inferred from the earlier user-reported offline PASS.
+
+- The two-DC trial proved actual virtual-account machine authentication and
+  256-bit Kerberos context keys on both endpoints; enabled computer-object
+  SID/GUID, exact targets and authority remained identical. All positive
+  StartTLS, LDAPS and GSS-sealed records passed, including native replay/tamper
+  refusal. Warmup cycle endpoints were 278/280/280 handles; campaign peak was
+  290 against its fixed 280 baseline, within the +16 limit.
+- `labd1dc01` rejected all four missing/wrong channel-binding probes with LDAP
+  result 49. `labd1-sdc19`, explicitly designated by the user as a legacy DC,
+  accepted all four over StartTLS/LDAPS. The complete two-DC trial correctly
+  returned FAIL. This is legacy compatibility evidence, **not** strict TLS
+  channel-binding certification; the fixture never altered DC policy or
+  removed that criterion.
+- At the user's direction, the same executable/criteria then ran only against
+  `labd1dc01` as the current DC. Service
+  `adbind-w19-7488-1791820151006063100` completed 9 warmup and all 13 strict
+  records with PASS in 6.17 seconds. Campaign handles stayed at 280/280;
+  maximum case duration was 66.332ms and maximum measured native API group
+  3.938ms. All records retained native cleanup success and identical machine
+  authority; replay/tamper and the four channel-binding refusals passed.
+  The parent independently revalidated case shapes, proof, fixed baseline,
+  timings and SCM exit status before returning PASS, confirmed service
+  deletion and removed its copied executable.
+- Complete logs and JSON remain in protected isolated evidence directories.
+  Non-secret transcripts were explicitly copied to Downloads and retrieved.
+  The non-elevated SSH account cannot enumerate SCM independently, so cleanup
+  verification comes from the elevated controller's checked operations and
+  PASS, not an unprivileged service-list claim.
+
+The approved harness/current-DC checkpoint is complete. Full W19 still requires
+the other target OSes and the activation/qualification work below; the legacy
+DC's accepted channel bindings remain a strict TLS qualification blocker.
+
+**Final offline validation:** complete serialized `make check` passed after
+the naming-context correction; final count-ten race/shuffle tests for SSPI,
+LDAP transport and credential ownership passed. Full Windows amd64 vet and
+changed-package arm64/386 vet passed, as did `make security` with zero reachable
+vulnerabilities and whitespace checks. Final review preserved detailed
+per-record failure diagnostics and StopPending status during SCM interrogation;
+those test-only changes passed the final focused/native static gates and do
+not alter the recorded version-two transport criteria or production availability.
+The approved checkpoint has no unresolved implementation findings. Missing
+phase-level evidence is still a blocker, not a success-shaped fallback.
+
 **Remaining activation/qualification gate:** actual virtual-account execution on
-Server 2022/2025 and Windows 11; consenting read-only AD with enforced channel
+Server 2019/2022/2025 and Windows 11; consenting read-only AD with enforced channel
 binding and real native sealed payloads; machine-password/TGT rotation, outage/
 secure-channel recovery and attributable diagnostics; keytab-free installation,
 real service/bootstrap/generation/cache/status integration and migration, and
@@ -3687,7 +3830,7 @@ installation, automatic account deletion, gMSA support or unsafe secret export.
 ### W21 - Qualify and release both credential extensions
 
 **Scope:** package/document qualified SSPI and dedicated-account paths; execute
-gates 16-18 and regressions of 1-15 on Windows Server 2022/2025 and Windows 11.
+gates 16-18 and regressions of 1-15 on Windows Server 2019/2022/2025 and Windows 11.
 Preserve W17's exact missing/live gate record rather than replace it with mocked
 extension evidence. W18-W20 may be implemented independently of the blocked W17
 lab gate, but extended release requires W17, W19 and W20 to be complete.

@@ -89,3 +89,17 @@ func TestSSPIScopesConfirmedDirectoryObjectNotOnlyAccountName(t *testing.T) {
 		t.Fatal("replacement AD object retained cached credential scope")
 	}
 }
+
+func TestMachineAccountSearchCannotCrossNamingContexts(t *testing.T) {
+	request := machineAccountSearch("DC=example,DC=test", "HOST*)(objectClass=*)")
+	if request.BaseDN != "DC=example,DC=test" || request.Scope != ldap.ScopeWholeSubtree ||
+		request.DerefAliases != ldap.NeverDerefAliases || request.SizeLimit != 1 ||
+		request.Filter != "(&(objectClass=computer)(sAMAccountName=HOST\\2a\\29\\28objectClass=\\2a\\29$))" ||
+		len(request.Controls) != 1 {
+		t.Fatal("machine lookup did not retain exact bounded authority", request)
+	}
+	control, ok := request.Controls[0].(*ldap.ControlString)
+	if !ok || control.ControlType != "1.2.840.113556.1.4.1339" || !control.Criticality || control.ControlValue != "" {
+		t.Fatal("machine lookup could generate subordinate naming-context referrals")
+	}
+}

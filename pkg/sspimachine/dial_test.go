@@ -168,8 +168,22 @@ func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure s
 		if err != nil {
 			return err
 		}
-		if len(request.Children) != 2 || request.Children[1].Tag != 3 {
+		expected := 2
+		if query == 1 {
+			expected = 3
+		}
+		if len(request.Children) != expected || request.Children[1].Tag != 3 {
 			return errors.New("expected first application operation to be LDAP search")
+		}
+		if query == 1 {
+			controls := request.Children[2]
+			if controls.ClassType != ber.ClassContext || controls.Tag != 0 || len(controls.Children) != 1 {
+				return errors.New("machine-object lookup omitted its naming-context restriction")
+			}
+			control := controls.Children[0]
+			if len(control.Children) != 2 || control.Children[0].Value != "1.2.840.113556.1.4.1339" || control.Children[1].Value != true {
+				return errors.New("machine-object lookup requires the critical valueless AD domain-scope control")
+			}
 		}
 		id, ok := request.Children[0].Value.(int64)
 		if !ok {

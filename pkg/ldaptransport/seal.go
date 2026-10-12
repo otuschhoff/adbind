@@ -23,6 +23,16 @@ type SealingClient interface {
 	Unwrap([]byte) ([]byte, error)
 }
 
+type SASLResultError struct {
+	MessageID    byte
+	ResultCode   uint32
+	ExpectedCode byte
+}
+
+func (e *SASLResultError) Error() string {
+	return fmt.Sprintf("DC refused SASL confidentiality at message %d (LDAP result code %d, expected %d)", e.MessageID, e.ResultCode, e.ExpectedCode)
+}
+
 func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.Conn, error) {
 	token, more, err := client.InitSecContextWithOptions(spn, nil, []int{flags.APOptionMutualRequired})
 	if err != nil || !more {
@@ -105,7 +115,7 @@ func saslResponse(body []byte, id, expected byte) ([]byte, error) {
 		return nil, errors.New("invalid SASL result code")
 	}
 	if result != uint32(expected) {
-		return nil, fmt.Errorf("DC refused SASL confidentiality at message %d (LDAP result code %d, expected %d)", id, result, expected)
+		return nil, &SASLResultError{MessageID: id, ResultCode: result, ExpectedCode: expected}
 	}
 	for range 2 {
 		_, response, err = takeElement(response, 4)
