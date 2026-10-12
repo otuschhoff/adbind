@@ -1,17 +1,19 @@
-# L01 planning-only Linux example; runtime activation requires L02.
+# L02 shared Linux runtime example; live parity gates remain unqualified.
 # Validate with: adbind --config /absolute/path/to/this-file --check-config
-# Do not use new optional blocks for production startup before L02.
+# Provision approved private inputs first; see DEPLOYMENT_GUIDE.md.
+# For deploy/adbind-shared.service, use --state-directory /var/lib/adbind-shared.
 # Omitted runtime.profile still means linux_winbind, not a proxy-only profile.
 domain:
   dns_domain: ad.example.test
 
-# Winbind is enabled when omitted. Set false to plan operation without NSS/PAM.
+# Winbind is enabled when omitted. Set false to run without NSS/PAM.
 winbind:
   enabled: true
+socket_path: /run/adbind-shared/pipe
 
 kerberos:
   credential_backend: keytab
-  keytab: /etc/krb5.keytab
+  keytab: /etc/adbind-shared/machine.keytab
   # principal defaults to <SHORTNAME>$@<REALM>; use the actual join account.
 
 ldap:
@@ -38,7 +40,7 @@ ldap_proxy:
       enabled: false
 
 # Native journal/stdout stays the local diagnostic channel.
-# Optional file/TCP/TLS syslog policy can be planned; Event Log is unsupported.
+# Optional bounded file/TCP/TLS syslog is supported; Event Log is unsupported.
 logging:
   syslog: {enabled: false}
   file: {enabled: false}

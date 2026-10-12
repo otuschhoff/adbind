@@ -1,0 +1,412 @@
+//go:build linux
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/ldapproxy"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/reconfigure"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+)
+
+func privateFixtureDirectory(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func fixtureKeytab(t *testing.T, path, account string) {
+	t.Helper()
+	kt := keytab.New()
+	if err := kt.AddEntry(account, "EXAMPLE.TEST", "synthetic-offline-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
+		t.Fatal(err)
+	}
+	body, err := kt.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clear(body)
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func availableFixturePort(t *testing.T, host string) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return port
+}
+
+func runtimeFixture(t *testing.T, winbind, ldapEnabled bool) (*config.Config, string) {
+	t.Helper()
+	root := privateFixtureDirectory(t)
+	path, key := filepath.Join(root, "config.yaml"), filepath.Join(root, "machine.keytab")
+	fixtureKeytab(t, key, "MACHINE$")
+	socket := ""
+	if winbind {
+		socket = fmt.Sprintf("socket_path: '%s'\n", filepath.Join(root, "pipe"))
+	}
+	body := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: %t}\n%s"+
+		"kerberos: {keytab: '%s', principal: 'MACHINE$@EXAMPLE.TEST'}\n"+
+		"listeners:\n  dns: {enabled: false}\n  kerberos: {enabled: false}\n"+
+		"  ldap: {enabled: %t, port: %d}\n"+
+		"service_limits: {shutdown_timeout: 1s, request_timeout: 100ms, io_timeout: 500ms}\n",
+		winbind, socket, key, ldapEnabled, availableFixturePort(t, "127.0.0.1"))
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.ParseOfflineConfigPlan([]byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg, path
+}
+
+type linuxFixtureSource struct {
+	mu      sync.Mutex
+	cfg     *config.Config
+	version byte
+}
+
+func (source *linuxFixtureSource) read(context.Context) (reconfigure.Snapshot, error) {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	return reconfigure.Snapshot{Config: source.cfg.Snapshot(), Fingerprint: [32]byte{source.version}}, nil
+}
+
+func (source *linuxFixtureSource) change(change func(*config.Config)) {
+	source.mu.Lock()
+	defer source.mu.Unlock()
+	change(source.cfg)
+	source.version++
+}
+
+type linuxFixtureHandler struct{}
+
+func (linuxFixtureHandler) HandleRequest(*protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2}, nil
+}
+
+func fixtureGeneration(engine *linuxEngine, cfg *config.Config, ready bool) (reconfigure.Candidate, error) {
+	result := reconfigure.Candidate{
+		ForwardDNS: func(context.Context, []byte) ([]byte, error) { return nil, errors.New("offline fixture") },
+		ForwardKRB: func(context.Context, []byte, string) ([]byte, string, string, error) {
+			return nil, "", "", errors.New("offline fixture")
+		},
+		Ready: func() bool { return ready },
+		ProxyHealth: func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics) {
+			return []dcrouter.HealthSnapshot{{Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy},
+				{Role: dcrouter.DCRoleDNS, Status: dcrouter.HealthHealthy}, {Role: dcrouter.DCRoleKRB, Status: dcrouter.HealthHealthy}}, nil
+		},
+	}
+	if cfg.WinbindEnabled() {
+		result.Handler = linuxFixtureHandler{}
+	}
+	if cfg.LinuxLDAPProxyEnabled() {
+		settings, err := cfg.EffectiveProxySettings()
+		if err != nil {
+			return reconfigure.Candidate{}, err
+		}
+		result.LDAP, err = ldapproxy.Prepare(settings.LDAP, settings.LDAPProxy, filepath.Join(engine.state, "ldap"), cfg.ServiceLimits)
+		if err != nil {
+			return reconfigure.Candidate{}, err
+		}
+	}
+	result.Retire = func() {
+		if result.LDAP != nil {
+			result.LDAP.Retire()
+		}
+	}
+	result.Close = func() error { return nil }
+	return result, nil
+}
+
+func fixtureEngine(t *testing.T, cfg *config.Config, source reconfigure.Source, prepare func(*linuxEngine) reconfigure.Prepare) *linuxEngine {
+	t.Helper()
+	state := filepath.Join(privateFixtureDirectory(t), "instance")
+	engine, err := startLinuxEngine(t.Context(), cfg, linuxRuntimeOptions{StateDirectory: state, Source: source, Factory: prepare})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := engine.Close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+	return engine
+}
+
+func waitLinux(t *testing.T, condition func() bool, describe string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !condition() {
+		if time.Now().After(deadline) {
+			t.Fatal("timeout waiting for", describe)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestLinuxRuntimeCombinations(t *testing.T) {
+	for _, pair := range [][2]bool{{true, false}, {true, true}, {false, true}, {false, false}} {
+		t.Run(fmt.Sprintf("wb%t-ldap%t", pair[0], pair[1]), func(t *testing.T) {
+			cfg, _ := runtimeFixture(t, pair[0], pair[1])
+			source := &linuxFixtureSource{cfg: cfg, version: 1}
+			engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
+				return func(_ context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
+					return fixtureGeneration(engine, cfg, true)
+				}
+			})
+			waitLinux(t, func() bool { return engine.manager.Status().Generation == 2 }, "protected fixture publication")
+			snapshot := engine.Snapshot()
+			if snapshot.WinbindEnabled != pair[0] || snapshot.WinbindBound != pair[0] {
+				t.Fatal("independent winbind enablement lost", snapshot)
+			}
+			if pair[0] {
+				conn, err := net.DialTimeout("unix", cfg.SocketPath, time.Second)
+				if err != nil {
+					t.Fatal("enabled winbind unavailable", err)
+				}
+				conn.Close()
+			}
+			if pair[1] {
+				waitLinux(t, func() bool {
+					for _, endpoint := range engine.proxy.Snapshot().Endpoints {
+						if endpoint.Service == "ldap" && endpoint.State == "bound" {
+							return true
+						}
+					}
+					return false
+				}, "LDAP binding")
+				settings, _ := cfg.EffectiveProxySettings()
+				client, err := ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", settings.LDAP.Port))
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.SetTimeout(time.Second)
+				if err := client.UnauthenticatedBind(""); err != nil {
+					t.Fatal("pending LDAP boundary does not speak LDAP", err)
+				}
+				client.Close()
+				if engine.Snapshot().DirectoryReady || engine.Snapshot().Readiness == "ready" {
+					t.Fatal("a boundary without a backend was reported directory-ready")
+				}
+			} else if _, err := os.Stat(filepath.Join(engine.state, "ldap")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("disabled LDAP allocated a TLS identity", err)
+			}
+			if !pair[0] && engine.winbind != nil {
+				t.Fatal("disabled winbind allocated a handler/socket owner")
+			}
+		})
+	}
+}
+
+func TestLinuxRuntimeOutageReloadAndSessionRetirement(t *testing.T) {
+	cfg, _ := runtimeFixture(t, true, true)
+	source := &linuxFixtureSource{cfg: cfg, version: 1}
+	var offline atomic.Bool
+	offline.Store(true)
+	engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
+		return func(_ context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
+			if offline.Load() {
+				return reconfigure.Candidate{}, errors.New("synthetic DC outage")
+			}
+			return fixtureGeneration(engine, cfg, false)
+		}
+	})
+	waitLinux(t, func() bool { return engine.manager.Status().LastError != "" }, "degraded preparation error")
+	if engine.manager.Status().Generation != 1 || engine.Snapshot().DirectoryReady {
+		t.Fatal("outage incorrectly published/advertised a directory")
+	}
+	offline.Store(false)
+	if err := engine.manager.Reload(t.Context(), source.read, true); err != nil {
+		t.Fatal("outage recovery failed", err)
+	}
+	settings, _ := cfg.EffectiveProxySettings()
+	waitLinux(t, func() bool { return engine.proxy.Snapshot().Readiness == "ready" }, "physical endpoints")
+	client, err := ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", settings.LDAP.Port))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	client.SetTimeout(time.Second)
+	if err := client.UnauthenticatedBind(""); err != nil {
+		t.Fatal(err)
+	}
+	source.change(func(cfg *config.Config) {
+		value := false
+		cfg.LDAPProxy = &config.LDAPProxyConfig{CacheEnabled: &value}
+	})
+	if err := engine.manager.Reload(t.Context(), source.read, true); err != nil {
+		t.Fatal("eligible policy reload rejected", err)
+	}
+	if err := client.UnauthenticatedBind(""); err == nil {
+		t.Fatal("publication preserved an old LDAP connection")
+	}
+	generation := engine.manager.Status().Generation
+	source.change(func(cfg *config.Config) { cfg.Domain.DNSDomain = "another.invalid" })
+	if err := engine.manager.Reload(t.Context(), source.read, true); err == nil || engine.manager.Status().Generation != generation {
+		t.Fatal("restart-only domain replacement was published", err)
+	}
+}
+
+func TestLinuxRuntimeShutdownRetainsOwnershipUntilDisposal(t *testing.T) {
+	cfg, _ := runtimeFixture(t, true, false)
+	source := &linuxFixtureSource{cfg: cfg, version: 1}
+	block, entered := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
+		return func(_ context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
+			candidate, err := fixtureGeneration(engine, cfg, true)
+			candidate.Close = func() error { once.Do(func() { close(entered) }); <-block; return nil }
+			return candidate, err
+		}
+	})
+	defer close(block)
+	waitLinux(t, func() bool { return engine.manager.Status().Generation == 2 }, "fixture generation")
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if err := engine.Close(ctx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("blocking cleanup was not reported", err)
+	}
+	if time.Since(start) > 500*time.Millisecond || !engine.overrun.Load() {
+		t.Fatal("shutdown did not enforce the single budget")
+	}
+	<-entered
+	if lock, err := lockLinuxInstance(engine.state); err == nil {
+		lock.Close()
+		t.Fatal("failed drain released private instance ownership")
+	}
+}
+
+func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
+	root := privateFixtureDirectory(t)
+	state := filepath.Join(root, "instance")
+	first, err := lockLinuxInstance(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := lockLinuxInstance(state); err == nil {
+		second.Close()
+		t.Fatal("duplicate instance lock accepted")
+	}
+	first.Close()
+	for _, mode := range []os.FileMode{0755, 0777} {
+		os.Chmod(state, mode)
+		if lock, err := lockLinuxInstance(state); err == nil {
+			lock.Close()
+			t.Fatal("non-private state accepted")
+		}
+	}
+	os.Chmod(state, 0700)
+	redirect := filepath.Join(root, "redirect")
+	if err := os.Symlink(state, redirect); err != nil {
+		t.Fatal(err)
+	}
+	if lock, err := lockLinuxInstance(redirect); err == nil {
+		lock.Close()
+		t.Fatal("redirected state accepted")
+	}
+	path := filepath.Join(root, "pipe")
+	firstSocket, _, err := linuxWinbindListener(path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer firstSocket.Close()
+	if duplicate, _, err := linuxWinbindListener(path, nil); err == nil {
+		duplicate.Close()
+		t.Fatal("existing socket ownership displaced")
+	}
+}
+
+func TestLinuxRuntimeObservationIsNonSecret(t *testing.T) {
+	cfg, _ := runtimeFixture(t, true, false)
+	cfg.Kerberos = nil
+	cfg.LDAP.BindDN, cfg.LDAP.BindPassword = "fixture-service", "never-print-this-value"
+	source := &linuxFixtureSource{cfg: cfg, version: 1}
+	engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
+		return func(_ context.Context, cfg *config.Config) (reconfigure.Candidate, error) {
+			return fixtureGeneration(engine, cfg, true)
+		}
+
+	})
+	waitLinux(t, func() bool { return engine.manager.Status().Generation == 2 }, "fixture publication")
+	rejected := func(context.Context) (reconfigure.Snapshot, error) {
+		return reconfigure.Snapshot{}, fmt.Errorf("bind password=%s", cfg.LDAP.BindPassword)
+	}
+	if err := engine.manager.Reload(t.Context(), rejected, true); err == nil {
+		t.Fatal("sensitive diagnostic fixture was not rejected")
+	}
+	body, err := json.Marshal(engine.observation())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(body, []byte(cfg.LDAP.BindPassword)) || bytes.Contains(body, []byte(cfg.LDAP.BindDN)) {
+		t.Fatal("observability included bind credentials")
+	}
+}
+
+func TestLinuxPendingGenerationPreservesRestartInputs(t *testing.T) {
+	cfg, _ := runtimeFixture(t, false, true)
+	source := func(context.Context) (reconfigure.Snapshot, error) {
+		return reconfigure.Snapshot{Config: cfg.Snapshot(), Fingerprint: [32]byte{1}, RestartFingerprint: [32]byte{2}}, nil
+	}
+	engine := fixtureEngine(t, cfg, source, func(engine *linuxEngine) reconfigure.Prepare {
+		return func(_ context.Context, next *config.Config) (reconfigure.Candidate, error) {
+			return fixtureGeneration(engine, next, false)
+		}
+	})
+	waitLinux(t, func() bool { return engine.manager.Status().Generation == 2 }, "initial identity-aware replacement")
+}
+
+func TestLinuxHostIntegrationRequiresBothTransports(t *testing.T) {
+	cfg, _ := runtimeFixture(t, true, false)
+	cfg.HostIntegration.Resolver, cfg.HostIntegration.Kerberos = true, true
+	settings, err := cfg.EffectiveLinuxSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.Proxy.DNS.Enabled, settings.Proxy.Kerberos.Enabled = true, true
+	settings.Proxy.DNS.Port, settings.Proxy.Kerberos.Port = 53, 88
+	if err := validateLinuxHostListeners(cfg, settings); err != nil {
+		t.Fatal(err)
+	}
+	settings.Proxy.DNS.Transports = []string{"tcp"}
+	if err := validateLinuxHostListeners(cfg, settings); err == nil {
+		t.Fatal("host resolver accepted incomplete transport ownership")
+	}
+	settings.Proxy.DNS.Transports = []string{"tcp", "udp"}
+	settings.Proxy.Kerberos.Transports = []string{"udp"}
+	if err := validateLinuxHostListeners(cfg, settings); err == nil {
+		t.Fatal("host Kerberos accepted incomplete transport ownership")
+	}
+}

@@ -25,7 +25,7 @@ const (
 )
 
 var ErrRuntimeUnsupported = errors.New("windows_proxy requires the Windows proxy runtime")
-var ErrLinuxProxyRuntimeUnavailable = errors.New("optional Linux proxy/winbind configuration is planning-only; runtime activation requires phase L02")
+var ErrLinuxProxyRuntimeUnavailable = errors.New("optional Linux listener policy requires the shared Linux runtime, not the legacy fixed-port owner")
 
 type RuntimeConfig struct {
 	Profile string `yaml:"profile"`
@@ -246,11 +246,20 @@ func (c *Config) RequireSupportedRuntime() error {
 	if err := validateHostProfile(c.Profile()); err != nil {
 		return err
 	}
-	if c.HasLinuxRuntimeOptions() {
-		return ErrLinuxProxyRuntimeUnavailable
-	}
 	if c.Profile() == WindowsProxyProfile && !nativeWindowsProxy() {
 		return ErrRuntimeUnsupported
+	}
+	return nil
+}
+
+// RequireLegacyRuntime prevents optional listener policy from reaching the
+// fixed-port legacy infrastructure owner.
+func (c *Config) RequireLegacyRuntime() error {
+	if err := c.RequireSupportedRuntime(); err != nil {
+		return err
+	}
+	if c.HasLinuxRuntimeOptions() {
+		return ErrLinuxProxyRuntimeUnavailable
 	}
 	return nil
 }
@@ -750,18 +759,28 @@ func (c *Config) cloneWindows() {
 }
 
 func (c *Config) ResolveWindowsPrincipal(shortName string, entries []keytabutil.EntryMetadata) (*Config, keytabutil.Selection, error) {
-	if err := c.RequireCredentialBackend(); err != nil {
-		return nil, keytabutil.Selection{}, err
-	}
 	if _, err := c.EffectiveWindowsSettings(); err != nil {
 		return nil, keytabutil.Selection{}, err
 	}
+	return c.ResolveProxyPrincipal(shortName, entries)
+}
+
+func (c *Config) ResolveProxyPrincipal(shortName string, entries []keytabutil.EntryMetadata) (*Config, keytabutil.Selection, error) {
+	if err := c.RequireCredentialBackend(); err != nil {
+		return nil, keytabutil.Selection{}, err
+	}
+	if _, err := c.EffectiveProxySettings(); err != nil {
+		return nil, keytabutil.Selection{}, err
+	}
 	if c.Kerberos == nil {
-		return nil, keytabutil.Selection{}, fmt.Errorf("Windows principal selection requires kerberos configuration")
+		return nil, keytabutil.Selection{}, fmt.Errorf("proxy principal selection requires kerberos configuration")
 	}
 	selection, err := keytabutil.SelectPrincipal(entries, c.Kerberos.Principal, shortName, strings.ToUpper(strings.TrimSuffix(c.Domain.DNSDomain, ".")))
 	if err != nil {
 		return nil, keytabutil.Selection{}, err
+	}
+	if c.principalSelection.Source == "hostname" {
+		selection.Source = "hostname"
 	}
 	resolved := c.Snapshot()
 	resolved.Kerberos.Principal = selection.Principal

@@ -60,7 +60,9 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		KerberosKDCOverride:       cfg.Kerberos.KDCOverride,
 		KerberosKrbtgtKDCOverride: cfg.Kerberos.KrbtgtKDCOverride,
 		LDAPPageSize:              cfg.LDAP.PageSize,
+		LDAPProxyReads:            cfg.LinuxLDAPProxyEnabled(),
 		LDAPBaseDN:                cfg.LDAP.BaseDN,
+		LDAPServer:                cfg.LDAP.Server,
 		UseTLS:                    cfg.LDAP.UseTLS,
 		TLSCAFile:                 cfg.LDAP.TLSCAFile,
 		TLSRevocation:             cfg.LDAP.TLSRevocation,
@@ -96,7 +98,7 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 		if cfg.Profile() == config.WindowsProxyProfile {
 			return nil, config.ErrRuntimeUnsupported
 		}
-		if err := cfg.RequireSupportedRuntime(); err != nil {
+		if err := cfg.RequireLegacyRuntime(); err != nil {
 			return nil, err
 		}
 	}
@@ -185,7 +187,7 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 	if cfg.Profile() == config.WindowsProxyProfile {
 		return nil, config.ErrRuntimeUnsupported
 	}
-	if err := cfg.RequireSupportedRuntime(); err != nil {
+	if err := cfg.RequireLegacyRuntime(); err != nil {
 		return nil, err
 	}
 	limits := cfg.CacheLimits
@@ -244,9 +246,21 @@ func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts Bootst
 		if cfg.Profile() == config.WindowsProxyProfile {
 			return nil, config.ErrRuntimeUnsupported
 		}
-		if err := cfg.RequireSupportedRuntime(); err != nil {
+		if err := cfg.RequireLegacyRuntime(); err != nil {
 			return nil, err
 		}
+	}
+	return StartProtectedGeneration(ctx, cfg, opts, client, dcrouter.DC{})
+}
+
+// StartProtectedGeneration adopts a positively probed client in an isolated
+// routing snapshot. The optional controller supplies pinned endpoint metadata.
+func StartProtectedGeneration(ctx context.Context, cfg *config.Config, opts BootstrapOptions, client *ldapclient.ADClient, controller dcrouter.DC) (*Domain, error) {
+	if cfg == nil {
+		return nil, errors.New("protected generation requires configuration")
+	}
+	if err := cfg.RequireSupportedRuntime(); err != nil {
+		return nil, err
 	}
 	if client == nil || client.ServerHost() == "" {
 		return nil, errors.New("generation requires a probed LDAP client")
@@ -261,6 +275,9 @@ func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts Bootst
 		return nil, err
 	}
 	host := strings.ToLower(strings.TrimSuffix(client.ServerHost(), "."))
+	if controller.FQDN != "" {
+		current.router.SeedProtectedLDAP(controller)
+	}
 	current.dcClients[host] = client
 	current.ldapEndpoints = make(map[string]string)
 	for _, dc := range current.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
@@ -274,5 +291,6 @@ func StartGenerationFromApp(ctx context.Context, cfg *config.Config, opts Bootst
 		return nil, err
 	}
 	current.setState(StateLDAPOnline)
+	current.applyRuntimeHealth(current.stateGeneration, dcrouter.HealthSnapshot{Host: host, Role: dcrouter.DCRoleLDAP, Status: dcrouter.HealthHealthy})
 	return current, nil
 }

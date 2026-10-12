@@ -16,11 +16,32 @@ import (
 )
 
 func FileSource(path string, override func(*config.Config), topology func() any) Source {
+	return fileSource(path, override, topology, false)
+}
+
+// LinuxFileSource validates inputs using the daemon identity on every read.
+// Topology changes trigger preparation of a new immutable native generation.
+func LinuxFileSource(path string, override func(*config.Config), topology func() any) Source {
+	return fileSource(path, override, topology, true)
+}
+
+func fileSource(path string, override func(*config.Config), topology func() any, linux bool) Source {
 	return func(ctx context.Context) (Snapshot, error) {
 		if err := ctx.Err(); err != nil {
 			return Snapshot{}, err
 		}
-		cfg, err := config.LoadConfigPlan(path)
+		var cfg *config.Config
+		var err error
+		if linux {
+			body, readErr := netutil.ReadControlledFile(path, 1<<20)
+			if readErr != nil {
+				return Snapshot{}, readErr
+			}
+			cfg, err = config.ParseOfflineConfigPlan(body)
+			clear(body)
+		} else {
+			cfg, err = config.LoadConfigPlan(path)
+		}
 		if err != nil {
 			return Snapshot{}, err
 		}
@@ -48,17 +69,25 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 		if cfg.LDAP.TLSCAFile != "" {
 			paths = append(paths, cfg.LDAP.TLSCAFile)
 		}
-		if cfg.Profile() == config.WindowsProxyProfile {
-			settings, err := cfg.EffectiveWindowsSettings()
+		privateInputs := make(map[string]bool)
+		if linux || cfg.Profile() == config.WindowsProxyProfile {
+			settings, err := cfg.EffectiveProxySettings()
 			if err != nil {
 				return Snapshot{}, err
 			}
-			if settings.KeytabPath == "" {
+			if settings.KeytabPath == "" && !linux {
 				return Snapshot{}, errors.New("Windows reload requires a provisioned keytab path")
+			}
+			if settings.KeytabPath != "" {
+				privateInputs[settings.KeytabPath] = true
 			}
 			if settings.LDAP.Enabled && settings.LDAP.TLSCertificate != "" {
 				paths = append(paths, settings.LDAP.TLSCertificate, settings.LDAP.TLSPrivateKey)
 				restartInputs[settings.LDAP.TLSCertificate], restartInputs[settings.LDAP.TLSPrivateKey] = true, true
+				privateInputs[settings.LDAP.TLSPrivateKey] = true
+			}
+			if settings.Logging.SyslogKeyFile != "" {
+				privateInputs[settings.Logging.SyslogKeyFile] = true
 			}
 			if settings.Logging.SyslogEnabled && settings.Logging.SyslogTransport == "tls" {
 				for _, path := range []string{settings.Logging.SyslogCAFile, settings.Logging.SyslogCertFile, settings.Logging.SyslogKeyFile} {
@@ -79,7 +108,17 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			if err := ctx.Err(); err != nil {
 				return Snapshot{}, err
 			}
-			body, err := netutil.ReadRegularFile(filePath, 1<<20)
+			read := netutil.ReadRegularFile
+			if linux {
+				read = netutil.ReadTrustedFile
+				if privateInputs[filePath] {
+					read = netutil.ReadPrivateFile
+				}
+				if err := netutil.ValidateOwnedParents(filePath); err != nil {
+					return Snapshot{}, err
+				}
+			}
+			body, err := read(filePath, 1<<20)
 			if err != nil {
 				return Snapshot{}, fmt.Errorf("reload input unavailable: %w", err)
 			}
@@ -91,7 +130,7 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 			if filePath == cfg.LDAP.TLSCAFile {
 				caBody = append([]byte(nil), body...)
 			}
-			if cfg.Profile() == config.WindowsProxyProfile && filePath == cfg.Kerberos.Keytab {
+			if (linux || cfg.Profile() == config.WindowsProxyProfile) && cfg.Kerberos != nil && filePath == cfg.Kerberos.Keytab {
 				kt := keytab.New()
 				parseErr := kt.Unmarshal(body)
 				metadata := keytabutil.Metadata(kt)
@@ -104,13 +143,13 @@ func FileSource(path string, override func(*config.Config), topology func() any)
 					body[index] = 0
 				}
 				if parseErr != nil {
-					return Snapshot{}, errors.New("Windows reload keytab has invalid format")
+					return Snapshot{}, errors.New("proxy reload keytab has invalid format")
 				}
 				hostname, err := os.Hostname()
 				if err != nil {
 					return Snapshot{}, fmt.Errorf("cannot determine machine principal hostname: %w", err)
 				}
-				resolved, selection, err := cfg.ResolveWindowsPrincipal(hostname, metadata)
+				resolved, selection, err := cfg.ResolveProxyPrincipal(hostname, metadata)
 				if err != nil {
 					return Snapshot{}, err
 				}
