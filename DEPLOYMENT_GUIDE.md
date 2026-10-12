@@ -222,7 +222,8 @@ remain separate W19/W21 gates.
 ## Windows dedicated-account planning and qualification (W20)
 
 W20 is **in progress**, not qualified for production. Windows `adctl join`
-accepts only non-mutating `--dry-run` at present; live requests fail before
+supports non-mutating `--dry-run` planning and local `join status` inspection;
+live requests fail before
 prompting for credentials or contacting AD. Windows OS domain join/rejoin and
 host-account reset remain unsupported. Linux join is unchanged.
 
@@ -242,6 +243,83 @@ Adoption and rotation additionally require exact SID/GUID and
 `--acknowledge-account-change`. Resume accepts an operation ID plus explicit
 domain/DC/authority/ownership path, without new-operation account/OU/keytab
 options. None of these live modes is enabled by supplying an acknowledgement.
+
+### Local ownership and recovery inspection
+
+Run in an elevated console with an existing private provisioning directory:
+
+```powershell
+# Validate only the published ownership record and its current keytab.
+adctl.exe join status --json `
+  --ownership-record 'C:\Provisioning\adbind-inputs\ownership.json'
+
+# Inspect the latest journal and retained candidate for one exact operation.
+adctl.exe join status --json `
+  --ownership-record 'C:\Provisioning\adbind-inputs\ownership.json' `
+  --operation-id '<32-lowercase-hex-operation-id>' --timeout 10s
+```
+
+Status always emits schema-versioned JSON. The default timeout is 10 seconds,
+with a permitted range of 1-30 seconds. It requires the already-existing anchored
+Administrators/SYSTEM-only directory and lifecycle lock, refuses an active
+operation, and never creates a directory, lock, journal or ownership record.
+Unsafe ACLs, reparse points, hardlinks and conflicting paths fail closed.
+Inspection reads bounded credential artifacts only for hash/principal/KVNO/AES
+validation, clears its byte buffers, and never exports their contents.
+
+Without `--operation-id`, `scope: published_ownership` describes only the last
+published ownership/keytab pair. It does **not** scan for later failed operations
+or imply that retained candidates are usable. Supply the operation ID reported
+by a failed attempt to inspect its recovery journal, including ambiguous
+creation before an object identity was confirmed.
+
+`status: published_local` and `valid_aes_local` mean local evidence only.
+Historical published operations can report `superseded_local` and
+`newer_published_generation` when their retained candidate is valid and a newer
+owned generation accounts for the current keytab. Published generation/operation
+fields identify that replacement; a hash mismatch without such proof is an error.
+An interrupted mutation/publication reports `recovery_required` with a nonzero
+exit, even if its candidate is valid. Missing, unreadable, mismatched or malformed
+required artifacts report errors, never a success-shaped empty result.
+
+Every status reports `read_only: true`, `remote_state: not_checked`,
+`replication: not_checked`, `live_join: unqualified` and `service_action: none`.
+Recorded object GUID/SID/USN/KVNO are journal values, not fresh directory state.
+This command cannot determine whether an AD account is disabled/deleted/expired,
+validate AD replication, rotate credentials, resume production provisioning,
+or install/restart/check readiness of a service. Use `adctl service status` for
+the separate installed-service view.
+
+### Secure input behind the live qualification gate
+
+The live CLI orchestration is wired but **still unavailable in production**:
+the qualification gate runs before validation, authority input or mutation.
+When separately qualified, its validation path requires local elevation and
+the currently supported joined-domain host proof before the secure console
+prompt. Acknowledgements do not bypass that gate.
+
+The shared authority reader used by the native harness accepts only interactive
+terminal input with echo disabled; redirected stdin and plaintext-line fallback
+are refused without consuming input. There is no password argument, environment
+variable or password-file option. Leading/trailing password whitespace is
+preserved; empty input and inputs exceeding 4096 bytes are refused. Prompt/read
+failures are sanitized, and returned password buffers are cleared on every
+completion path. Go/runtime/native copies cannot be promised immediate erasure.
+Cancellation is checked before prompting and after input; no background console
+reader is abandoned. Console input itself must finish or be interrupted by the
+operator before the command can continue; the AD lifecycle deadline begins
+after input, not while waiting for it.
+
+The wired result path preserves schema-versioned failure/recovery output when
+operation identity is available and still returns nonzero. Gate/validation/input
+failures do not fabricate operation results. These interfaces and offline tests
+do not authorize live mutation or qualify minimum delegation.
+
+The final operator checkpoint also passed native Server 2019 validation: sixteen
+selected input/status/CLI/publication test functions each passed ten repetitions
+without failures/skips, followed by local-only production-CLI inspection of the
+retained published and superseded fixtures. This confirms the local operator
+surfaces only; no AD authentication or service lifecycle work was performed.
 
 The test-only `TestW20ManualLifecycle` is restricted to manually elevated
 execution on the consenting Server 2019 lab `labd1-node01`, the current DC

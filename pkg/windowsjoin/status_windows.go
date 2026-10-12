@@ -1,0 +1,69 @@
+package windowsjoin
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+)
+
+// InspectWindows obtains the existing operation lock without creating it.
+// Neither authority input nor remote authentication is part of inspection.
+func InspectWindows(parent context.Context, opts StatusOptions) (_ LocalStatus, err error) {
+	if opts.Timeout == 0 {
+		opts.Timeout = 10 * time.Second
+	}
+	if err := opts.validate(); err != nil {
+		return LocalStatus{}, err
+	}
+	ctx, cancel := context.WithTimeout(parent, opts.Timeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return LocalStatus{}, err
+	}
+	store, err := openDiskStoreMode(Options{OwnershipRecord: opts.OwnershipRecord}, false, true)
+	if err != nil {
+		return LocalStatus{}, err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	var record Record
+	if opts.OperationID != "" {
+		record, err = store.loadRecord(ctx, opts.OperationID)
+	} else {
+		record, err = store.Ownership(ctx)
+	}
+	if err != nil {
+		return LocalStatus{}, err
+	}
+	if !strings.EqualFold(record.Plan.OwnershipRecord, filepath.Join(store.root, store.ownership)) ||
+		!strings.EqualFold(filepath.Dir(record.Plan.Keytab), store.root) {
+		return LocalStatus{}, errors.New("ownership paths do not belong to the protected inspection directory")
+	}
+	if err := windowsplatform.ValidateLocalPath(record.Plan.Keytab); err != nil {
+		return LocalStatus{}, err
+	}
+	var published *Record
+	if opts.OperationID == "" {
+		published = &record
+	} else {
+		current, err := store.Ownership(ctx)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return LocalStatus{}, err
+		}
+		if err == nil {
+			published = &current
+		} else if record.Stage == Published {
+			return LocalStatus{}, errors.New("recorded publication has no protected ownership metadata")
+		}
+	}
+	return inspectArtifacts(ctx, record, opts.OperationID == "", published, func(name string, limit int64) ([]byte, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return store.read(filepath.Base(name), limit)
+	})
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -124,6 +125,131 @@ func TestNativePublicationRejectsHardlinkedArtifact(t *testing.T) {
 	}
 	if err := s.Save(ctx, Record{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("expired journal step was not rejected", err)
+	}
+}
+
+func TestNativeReadOnlyDedicatedStatus(t *testing.T) {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("requires elevated native token; temporary local fixtures only")
+	}
+	root := filepath.Join(t.TempDir(), "private")
+	o := testOptions()
+	o.Keytab, o.OwnershipRecord = filepath.Join(root, "machine.keytab"), filepath.Join(root, "ownership.json")
+	s, err := openDiskStore(o, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, _ := newFixture(t)
+	p, err := BuildPlan(o, "WINDOWSHOST")
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	res, err := (Lifecycle{Remote: f, Store: s}).Run(t.Context(), p, o)
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	opts := StatusOptions{OwnershipRecord: o.OwnershipRecord}
+	if view, err := InspectWindows(t.Context(), opts); err == nil || view.SchemaVersion != 0 {
+		s.Close()
+		t.Fatal("inspection ignored active lifecycle lock", view, err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := func() map[string]time.Time {
+		t.Helper()
+		entries, err := os.ReadDir(root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		states := make(map[string]time.Time)
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if err != nil {
+				t.Fatal(err)
+			}
+			states[entry.Name()] = info.ModTime()
+		}
+		return states
+	}
+	before := snapshot()
+	for _, operation := range []string{"", res.OperationID} {
+		opts.OperationID = operation
+		view, err := InspectWindows(t.Context(), opts)
+		if err != nil || view.Status != "published_local" || view.KeytabState != "valid_aes_local" ||
+			view.Object.KVNO != res.KVNO || view.RemoteState != "not_checked" || !view.ReadOnly {
+			t.Fatal("local status failed", view, err)
+		}
+		if operation != "" && view.CandidateState != "valid_aes_local" {
+			t.Fatal("operation candidate was not validated", view)
+		}
+	}
+	if !reflect.DeepEqual(before, snapshot()) {
+		t.Fatal("read-only status created/modified artifacts")
+	}
+	s, err = openDiskStore(o, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Rotate, o.AcknowledgeAccountChange = true, true
+	o.AccountGUID, o.AccountSID = f.object.GUID, f.object.SID
+	p, err = BuildPlan(o, "WINDOWSHOST")
+	if err != nil {
+		s.Close()
+		t.Fatal(err)
+	}
+	rotated, rotateErr := (Lifecycle{Remote: f, Store: s}).Run(t.Context(), p, o)
+	closeErr := s.Close()
+	if rotateErr != nil || closeErr != nil {
+		t.Fatal("status rotation fixture failed", rotateErr, closeErr)
+	}
+	before = snapshot()
+	view, err := InspectWindows(t.Context(), opts)
+	if err != nil || view.Status != "superseded_local" || view.PublishedOperationID != rotated.OperationID ||
+		view.KeytabState != "newer_published_generation" || view.CandidateState != "valid_aes_local" {
+		t.Fatal("historical native operation mistaken for corrupted publication", view, err)
+	}
+	if !reflect.DeepEqual(before, snapshot()) {
+		t.Fatal("historical inspection modified publication")
+	}
+	readOnly, err := openDiskStoreMode(Options{OwnershipRecord: o.OwnershipRecord}, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := readOnly.write("unexpected", []byte("data")); err == nil {
+		readOnly.Close()
+		t.Fatal("inspection store allowed writes")
+	}
+	if err := readOnly.replace("unexpected", "ownership.json"); err == nil {
+		readOnly.Close()
+		t.Fatal("inspection store allowed replacement")
+	}
+	if err := readOnly.Close(); err != nil {
+		t.Fatal(err)
+	}
+	candidateName := filepath.Join(root, "w20-"+res.OperationID+".candidate")
+	if err := os.Remove(candidateName); err != nil {
+		t.Fatal(err)
+	}
+	view, err = InspectWindows(t.Context(), opts)
+	if err == nil || view.CandidateState != "missing" || view.Status != "invalid_local_evidence" {
+		t.Fatal("lost candidate was hidden", view, err)
+	}
+	// Published ownership can be verified without claiming retained recovery
+	// artifacts or a later failed rotation are healthy.
+	opts.OperationID = ""
+	if view, err := InspectWindows(t.Context(), opts); err != nil || view.Scope != "published_ownership" ||
+		view.CandidateState != "not_checked" {
+		t.Fatal("published-only inspection depended on recovery candidate", view, err)
+	}
+	missing := filepath.Join(root, "absent", "ownership.json")
+	if _, err := InspectWindows(t.Context(), StatusOptions{OwnershipRecord: missing}); err == nil {
+		t.Fatal("missing status directory accepted")
+	}
+	if _, err := os.Stat(filepath.Dir(missing)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("status created a missing directory", err)
 	}
 }
 

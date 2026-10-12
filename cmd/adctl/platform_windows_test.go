@@ -129,3 +129,194 @@ func TestWindowsEnableRejectsArgumentsAndSurfacesFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsJoinOperatorOrderingAndSecretClearing(t *testing.T) {
+	for _, kind := range []string{"success", "gate", "validation", "password", "cancelled", "cancelled validation", "cancelled input", "recovery", "false success", "empty result", "output failure"} {
+		t.Run(kind, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			secret := []byte(" authority secret ")
+			var events []string
+			cmd := newWindowsJoinOperatorCommand(
+				func(o windowsjoin.Options) (windowsjoin.Plan, error) {
+					events = append(events, "validate")
+					if kind == "validation" {
+						return windowsjoin.Plan{}, errors.New("invalid options")
+					}
+					if kind == "cancelled validation" {
+						cancel()
+					}
+					return windowsjoin.Plan{}, nil
+				},
+				func() error {
+					events = append(events, "gate")
+					if kind == "gate" {
+						return windowsjoin.ErrUnqualified
+					}
+					return nil
+				},
+				func(actual context.Context, _ windowsjoin.Options, password []byte) (windowsjoin.Result, error) {
+					events = append(events, "run")
+					if actual != ctx || !bytes.Equal(password, secret) {
+						t.Fatal("authority/context did not reach runner")
+					}
+					if kind == "empty result" {
+						return windowsjoin.Result{}, nil
+					}
+					if kind == "recovery" {
+						return windowsjoin.Result{SchemaVersion: 1, Status: "recovery_required"}, windowsjoin.ErrRecoveryRequired
+					}
+					if kind == "false success" {
+						return windowsjoin.Result{SchemaVersion: 1, Status: "failed"}, nil
+					}
+					return windowsjoin.Result{SchemaVersion: 1, Status: "published"}, nil
+				},
+				func(io.Writer) ([]byte, error) {
+					events = append(events, "password")
+					if kind == "password" {
+						return secret, errors.New("secure input failed")
+					}
+					if kind == "cancelled input" {
+						cancel()
+					}
+					return secret, nil
+				})
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(io.Discard)
+			if kind == "output failure" {
+				cmd.SetOut(joinErrorWriter{})
+			}
+			cmd.SetArgs(nil)
+			if kind == "cancelled" {
+				cancel()
+			}
+			err := cmd.ExecuteContext(ctx)
+			if kind == "success" {
+				if err != nil || !strings.Contains(output.String(), `"status":"published"`) {
+					t.Fatal("verified result not output", err)
+				}
+			} else if err == nil {
+				t.Fatal("failure hidden")
+			}
+			want := "gate,validate,password,run"
+			switch kind {
+			case "gate":
+				want = "gate"
+			case "validation", "cancelled validation":
+				want = "gate,validate"
+			case "password", "cancelled input":
+				want = "gate,validate,password"
+			case "cancelled":
+				want = ""
+			}
+			if strings.Join(events, ",") != want {
+				t.Fatal("incorrect operation order", events, want)
+			}
+			if strings.Contains(want, "password") && len(bytes.Trim(secret, "\x00")) != 0 {
+				t.Fatal("authority password retained after command")
+			}
+			if kind == "recovery" && (!errors.Is(err, windowsjoin.ErrRecoveryRequired) ||
+				!strings.Contains(output.String(), `"status":"recovery_required"`)) {
+				t.Fatal("nonzero recovery lost its structured result", err)
+			}
+			if strings.Contains(output.String(), "authority secret") {
+				t.Fatal("secret output")
+			}
+		})
+	}
+}
+
+type joinErrorWriter struct{}
+
+func (joinErrorWriter) Write([]byte) (int, error) { return 0, errors.New("output unavailable") }
+
+func TestWindowsJoinAllLiveModesRemainGated(t *testing.T) {
+	for _, flags := range [][]string{
+		nil, {"--rotate", "--acknowledge-account-change"},
+		{"--adopt-existing", "--acknowledge-account-change"},
+		{"--resume", strings.Repeat("a", 32)},
+	} {
+		var out, diagnostics bytes.Buffer
+		cmd := newWindowsJoinCommand(func(windowsjoin.Options) (windowsjoin.Plan, error) {
+			t.Fatal("production gate allowed validation or input")
+			return windowsjoin.Plan{}, nil
+		})
+		cmd.SetOut(&out)
+		cmd.SetErr(&diagnostics)
+		cmd.SetArgs(flags)
+		if err := cmd.Execute(); !errors.Is(err, windowsjoin.ErrUnqualified) || out.Len() != 0 ||
+			strings.Contains(diagnostics.String(), "Delegated AD authority password") {
+			t.Fatal("live mode bypassed gate or emitted usable output", flags, err)
+		}
+	}
+}
+
+func TestWindowsJoinStatusCommand(t *testing.T) {
+	for _, kind := range []string{"valid", "recovery", "invalid", "empty", "output failure", "argument"} {
+		t.Run(kind, func(t *testing.T) {
+			called := false
+			cmd := newWindowsJoinStatusCommand(func(_ context.Context, opts windowsjoin.StatusOptions) (windowsjoin.LocalStatus, error) {
+				called = true
+				if opts.OwnershipRecord != `C:\Private\ownership.json` ||
+					opts.OperationID != strings.Repeat("a", 32) || opts.Timeout != 5*time.Second {
+					t.Fatal("status options lost", opts)
+				}
+				if kind == "invalid" {
+					return windowsjoin.LocalStatus{}, errors.New("invalid protected evidence")
+				}
+				if kind == "empty" {
+					return windowsjoin.LocalStatus{}, nil
+				}
+				view := windowsjoin.LocalStatus{SchemaVersion: 1, Status: "published_local",
+					ReadOnly: true, RemoteState: "not_checked", LiveJoin: "unqualified"}
+				if kind == "recovery" {
+					view.Status = "recovery_required"
+					return view, windowsjoin.ErrRecoveryRequired
+				}
+				return view, nil
+			})
+			args := []string{"--ownership-record", `C:\Private\ownership.json`,
+				"--operation-id", strings.Repeat("a", 32), "--timeout", "5s", "--json"}
+			if kind == "argument" {
+				args = append(args, "unexpected")
+			}
+			var output bytes.Buffer
+			cmd.SetOut(&output)
+			cmd.SetErr(io.Discard)
+			if kind == "output failure" {
+				cmd.SetOut(joinErrorWriter{})
+			}
+			cmd.SetArgs(args)
+			err := cmd.Execute()
+			if kind == "valid" {
+				var view windowsjoin.LocalStatus
+				if err != nil || json.Unmarshal(output.Bytes(), &view) != nil || !view.ReadOnly || view.RemoteState != "not_checked" {
+					t.Fatal("read-only status output invalid", err)
+				}
+			} else if err == nil {
+				t.Fatal("status failure hidden")
+			}
+			if kind == "argument" && called {
+				t.Fatal("positional argument reached inspection")
+			}
+			if kind == "recovery" && (!errors.Is(err, windowsjoin.ErrRecoveryRequired) ||
+				!strings.Contains(output.String(), `"status":"recovery_required"`)) {
+				t.Fatal("status recovery output/exit missing", err)
+			}
+			if (kind == "invalid" || kind == "empty") && output.Len() != 0 {
+				t.Fatal("invalid evidence produced success-shaped output")
+			}
+		})
+	}
+	root := newControlCommand()
+	cmd, remaining, err := root.Find([]string{"join", "status"})
+	if err != nil || len(remaining) != 0 || cmd.Name() != "status" {
+		t.Fatal("join status is not registered")
+	}
+	for _, flag := range []string{"user", "password", "account", "resume", "rotate", "dry-run", "tls-ca"} {
+		if cmd.Flags().Lookup(flag) != nil {
+			t.Fatal("inspection exposed mutation/authority flags", flag)
+		}
+	}
+}

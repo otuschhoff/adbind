@@ -158,12 +158,30 @@ func validateCandidate(p Plan, object Identity, data []byte) error {
 }
 
 func validateRecord(r Record) error {
+	if err := validateJournalRecord(r); err != nil {
+		return err
+	}
+	if r.Stage == Planned || r.Stage == Creating || r.Object == (Identity{}) {
+		return errors.New("ownership/recovery object authority is unconfirmed")
+	}
+	return nil
+}
+
+func validateJournalRecord(r Record) error {
 	if r.SchemaVersion != SchemaVersion || !operationID.MatchString(r.OperationID) ||
 		r.Plan.SchemaVersion != SchemaVersion || r.Plan.DryRun || r.Plan.Mode == "resume" ||
 		r.Generation == 0 || r.NewObject != (r.Plan.Mode == "create") ||
 		r.NewObject && r.Generation != 1 || !r.NewObject && r.Generation < 2 ||
-		r.Object.Validate(r.Plan, r.Host) != nil {
+		!guidText.MatchString(r.Host.GUID) || !validSID(r.Host.SID) {
 		return errors.New("ownership/recovery evidence is invalid")
+	}
+	if r.Object == (Identity{}) {
+		if !r.NewObject || r.KeytabSHA256 != "" ||
+			r.Stage != Planned && r.Stage != Creating && r.Stage != RecoveryRequired {
+			return errors.New("unconfirmed object has inconsistent operation evidence")
+		}
+	} else if r.Object.Validate(r.Plan, r.Host) != nil {
+		return errors.New("ownership/recovery object authority is invalid")
 	}
 	o := Options{Domain: r.Plan.Domain, Account: r.Plan.Account, OU: r.Plan.OU,
 		Server: r.Plan.Server, Keytab: r.Plan.Keytab, User: r.Plan.Authority, Timeout: r.Plan.Timeout,
@@ -177,15 +195,24 @@ func validateRecord(r Record) error {
 		return errors.New("ownership/recovery plan is invalid")
 	}
 	switch r.Stage {
-	case Created, PasswordChanging, PasswordChanged, CandidateValidated, Publishing, Published, Compensating, Compensated, RecoveryRequired:
+	case Planned, Creating, Created, PasswordChanging, PasswordChanged, CandidateValidated, Publishing, Published, Compensating, Compensated, RecoveryRequired:
 	default:
 		return errors.New("ownership/recovery stage is invalid")
+	}
+	if r.Stage == Creating && !r.NewObject {
+		return errors.New("creation intent does not belong to a new object")
+	}
+	if r.NewObject && (r.Stage == Planned || r.Stage == Creating) && r.Object != (Identity{}) {
+		return errors.New("creation intent must not claim a confirmed object")
 	}
 	if (r.Stage == CandidateValidated || r.Stage == Publishing || r.Stage == Published) &&
 		(r.Object.KVNO == 0 || r.KeytabSHA256 == "") {
 		return errors.New("validated/publication evidence requires a candidate and KVNO")
 	}
 	if r.KeytabSHA256 != "" {
+		if r.Object.KVNO == 0 {
+			return errors.New("candidate hash requires a confirmed key version")
+		}
 		bytes, err := hex.DecodeString(r.KeytabSHA256)
 		if err != nil || len(bytes) != sha256.Size {
 			return errors.New("invalid candidate generation hash")

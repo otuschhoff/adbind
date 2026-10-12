@@ -25,9 +25,17 @@ type diskStore struct {
 	keytab    string
 	ownership string
 	sequence  uint32
+	readOnly  bool
 }
 
 func openDiskStore(o Options, create bool) (_ *diskStore, err error) {
+	return openDiskStoreMode(o, create, false)
+}
+
+func openDiskStoreMode(o Options, create, readOnly bool) (_ *diskStore, err error) {
+	if readOnly && create {
+		return nil, errors.New("inspection cannot create a publication directory")
+	}
 	if !windows.GetCurrentProcessToken().IsElevated() {
 		return nil, errors.New("dedicated keytab publication requires elevation, not merely AD authority")
 	}
@@ -35,7 +43,7 @@ func openDiskStore(o Options, create bool) (_ *diskStore, err error) {
 		return nil, err
 	}
 	root := filepath.Dir(o.OwnershipRecord)
-	if o.Resume == "" {
+	if o.Resume == "" && !readOnly {
 		if err := windowsplatform.ValidateLocalPath(o.Keytab); err != nil {
 			return nil, err
 		}
@@ -52,14 +60,14 @@ func openDiskStore(o Options, create bool) (_ *diskStore, err error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &diskStore{dir: dir, root: root, keytab: filepath.Base(o.Keytab), ownership: filepath.Base(o.OwnershipRecord)}
+	s := &diskStore{dir: dir, root: root, keytab: filepath.Base(o.Keytab), ownership: filepath.Base(o.OwnershipRecord), readOnly: readOnly}
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, s.Close())
 		}
 	}()
-	lock, err := dir.OpenFile("w20-lock", true, false)
-	if errors.Is(err, windows.STATUS_OBJECT_NAME_COLLISION) {
+	lock, err := dir.OpenFile("w20-lock", !readOnly, false)
+	if !readOnly && errors.Is(err, windows.STATUS_OBJECT_NAME_COLLISION) {
 		lock, err = dir.OpenFile("w20-lock", false, false)
 	}
 	if err != nil {
@@ -99,6 +107,9 @@ func (s *diskStore) read(name string, maximum int64) (_ []byte, err error) {
 }
 
 func (s *diskStore) write(name string, data []byte) (err error) {
+	if s.readOnly {
+		return errors.New("read-only inspection cannot write operation artifacts")
+	}
 	file, err := s.dir.OpenFile(name, true, false)
 	if err != nil {
 		return err
@@ -179,18 +190,38 @@ func (s *diskStore) Ownership(ctx context.Context) (Record, error) {
 }
 
 func (s *diskStore) Load(ctx context.Context, id string) (Record, []byte, error) {
-	if err := ctx.Err(); err != nil {
-		return Record{}, nil, err
-	}
-	if !operationID.MatchString(id) {
-		return Record{}, nil, errors.New("invalid operation ID")
-	}
-	entries, err := os.ReadDir(s.root)
+	record, err := s.loadRecord(ctx, id)
 	if err != nil {
 		return Record{}, nil, err
 	}
+	if err := validateRecord(record); err != nil {
+		return Record{}, nil, err
+	}
+	candidate, err := s.read("w20-"+id+".candidate", 65536)
+	return record, candidate, err
+}
+
+func (s *diskStore) loadRecord(ctx context.Context, id string) (Record, error) {
+	if err := ctx.Err(); err != nil {
+		return Record{}, err
+	}
+	if !operationID.MatchString(id) {
+		return Record{}, errors.New("invalid operation ID")
+	}
+	directory, err := os.Open(s.root)
+	if err != nil {
+		return Record{}, err
+	}
+	entries, readErr := directory.ReadDir(4097)
+	if errors.Is(readErr, io.EOF) {
+		readErr = nil
+	}
+	err = errors.Join(readErr, directory.Close())
+	if err != nil {
+		return Record{}, err
+	}
 	if len(entries) > 4096 {
-		return Record{}, nil, errors.New("publication directory exceeds its operation bound")
+		return Record{}, errors.New("publication directory exceeds its operation bound")
 	}
 	prefix := "w20-" + id + "-"
 	var names []string
@@ -200,31 +231,30 @@ func (s *diskStore) Load(ctx context.Context, id string) (Record, []byte, error)
 		}
 	}
 	if len(names) == 0 {
-		return Record{}, nil, os.ErrNotExist
+		return Record{}, os.ErrNotExist
 	}
 	sort.Strings(names)
 	latest := names[len(names)-1]
 	number, err := strconvSequence(strings.TrimSuffix(strings.TrimPrefix(latest, prefix), ".json"))
 	if err != nil {
-		return Record{}, nil, err
+		return Record{}, err
 	}
 	s.sequence = number
 	data, err := s.read(latest, 16384)
 	if err != nil {
-		return Record{}, nil, err
+		return Record{}, err
 	}
 	record, err := decodeRecord(data)
 	if err != nil {
-		return Record{}, nil, err
+		return Record{}, err
 	}
-	if validateRecord(record) != nil || record.OperationID != id ||
+	if validateJournalRecord(record) != nil || record.OperationID != id ||
 		!strings.EqualFold(record.Plan.OwnershipRecord, filepath.Join(s.root, s.ownership)) ||
 		!strings.EqualFold(filepath.Dir(record.Plan.Keytab), s.root) {
-		return Record{}, nil, errors.New("operation record does not belong to the private publication directory")
+		return Record{}, errors.New("operation record does not belong to the private publication directory")
 	}
 	s.keytab = filepath.Base(record.Plan.Keytab)
-	candidate, err := s.read("w20-"+id+".candidate", 65536)
-	return record, candidate, err
+	return record, nil
 }
 
 func strconvSequence(value string) (uint32, error) {
@@ -267,6 +297,9 @@ func (s *diskStore) immutable(name string, data []byte) error {
 }
 
 func (s *diskStore) replace(source, destination string) error {
+	if s.readOnly {
+		return errors.New("read-only inspection cannot replace operation artifacts")
+	}
 	from, err := windows.UTF16PtrFromString(filepath.Join(s.root, source))
 	if err != nil {
 		return err
