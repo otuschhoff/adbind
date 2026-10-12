@@ -24,12 +24,7 @@ import (
 )
 
 func TestLinuxProtectedLDAPExecutable(t *testing.T) {
-	root := privateFixtureDirectory(t)
-	binary := filepath.Join(root, "adbind")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
-	if body, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build actual Linux entry point: %v\n%s", err, body)
-	}
+	binary := buildLinuxDaemon(t)
 	t.Run("certificate-cli", func(t *testing.T) {
 		cfg, path := runtimeFixture(t, false, true)
 		if err := os.Remove(cfg.Kerberos.Keytab); err != nil {

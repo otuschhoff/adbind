@@ -576,3 +576,63 @@ matrix. The **live L03 release gate remains unqualified**, as do L04-L12 and
 systemd installation/reboot/soak gates. No join, password reset, SPN mutation,
 host policy change or service installation was performed. Live promotion needs
 separately scoped consenting hosts/DCs and retained non-secret evidence.
+
+### L04 cache correctness implementation and bounded live evidence
+
+The Linux daemon reuses the shared cache/backend implementation rather than a
+Linux-specific cache. New executable tests verify exact results, proven complete
+base-object projections, direct `member`/`memberOf` reuse, unfetched-attribute
+misses, types-only and limit isolation, fixed positive/negative expiry,
+partial/error refusal, paging/volatile bypass, machine/user and independent
+same-user session namespaces. Expired reads fail during an upstream outage.
+SIGHUP cache disable publishes a fresh owner with no cached entries, fills or
+coalesced requests; clean SIGTERM drains the protected machine channels.
+
+Existing shared controlled-clock/integration suites retain the precise default
+300s/5s boundaries, observed projection changes/deletes, legacy update/delete/
+flush invalidation, stale producer fences, incomplete range refusal and no
+primary/nested membership inference. Directory snapshots and indexes, including
+user results, remain memory-only. The executable fixture explicitly configures
+shorter TTLs to exercise actual runtime expiry without weakening the default
+boundary tests.
+
+Separately authorized read-only live evidence was collected on 2026-10-12:
+
+- Host: `labd1-al04.eu.example.com`; Debian GNU/Linux 13.7; native amd64;
+  Go 1.26.9; approved root runtime reads `/etc/krb5.keytab` without changing its
+  root:root 0600 ownership/permissions.
+- Domain: `eu.example.com`; authorized container `CN=Computers`; machine
+  principal `LABD1-AL04$@EU.EXAMPLE.COM`. DC discovery uses domain SRV records
+  and the shared site/health routing. The final run selected
+  `labd1-sdc19.eu.example.com` for its configured LDAP/KDC endpoint.
+  AD/DC OS versions were not established by this read-only fixture.
+- Shared live constructor tests passed protected TLS/GSS-seal bounded reads
+  and real paging, mutual sealed sessions and an independent verified TLS
+  password transport without submitting any password.
+- `TestLinuxLiveDirectoryReadOnly` passed through the actual built daemon for
+  both TLS and GSS sealing: verified local StartTLS, selected machine SID/GUID
+  read, complete exact/object cache hits with no additional fills, and bounded
+  SIGTERM. State/configuration/certificates were private temporary artifacts;
+  listeners were loopback high ports and winbind was explicitly disabled.
+- The bounded proxy correctly refuses domain-wide searches containing
+  referrals. The live owner lookup instead uses a single-level search in the
+  authorized computer container. Startup topology changes explicitly fence
+  reads with unavailable responses; the fixture logs bounded read-only retries
+  and requires a complete stable cache-hit batch, rather than counting a
+  retry/fresh fill as a hit.
+- Retained non-secret session logs: `linux-live-transport.log`,
+  `linux-live-daemon.log`, `l04-targeted.log` and `l04-check.log`. Targeted
+  shipped cache/boundary tests passed three race/shuffle repeats. `make check`
+  passed resource integrity, command builds, all short tests, vet, both
+  two-run fixed-seed race suites and three randomized race/shuffle runs.
+  The live fixture is opt-in via
+  `ADBIND_LIVE_AD_DOMAIN`, `ADBIND_LIVE_KEYTAB`, `ADBIND_LIVE_DAEMON` and optional
+  `ADBIND_LIVE_LDAP_CA_FILE`; only these narrowly selected tests were run with
+  the approved privileged identity.
+
+No password Bind, join/reset/SPN mutation, host policy change, service
+installation, outage injection or reboot was performed against live AD.
+This evidence narrows L03/L04's outstanding qualifications; it does not certify
+the full live/native matrix, user/session AD behavior, direct live group
+membership/invalidation, joins or L05-L12. Full specification completion remains
+blocked pending those independent implementation and qualification gates.
