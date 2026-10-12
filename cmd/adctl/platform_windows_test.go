@@ -71,6 +71,121 @@ func TestWindowsJoinDryRunAndLiveGate(t *testing.T) {
 	}
 }
 
+func TestWindowsJoinResolvedOptionsAndGate(t *testing.T) {
+	for _, mode := range []string{"dry-run", "live", "gated", "resolve failure", "cancelled resolution"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var events []string
+			var output, diagnostics bytes.Buffer
+			secret := []byte("test-secret")
+			cause := errors.New("discovery failed")
+			resolved := windowsjoin.Options{
+				Domain: "ad.example.com", Server: "dc.ad.example.com", User: "delegate@AD.EXAMPLE.COM",
+				Account: "_HOST$", OU: "CN=Computers,DC=ad,DC=example,DC=com",
+				Keytab: `C:\Private\adbind.keytab`, OwnershipRecord: `C:\Private\ownership.json`,
+				DryRun: mode == "dry-run",
+			}
+			cmd := newWindowsJoinResolvedCommand(
+				func(o windowsjoin.Options) (windowsjoin.Plan, error) {
+					events = append(events, "validate")
+					if o != resolved {
+						t.Fatal("validator received unresolved options", o)
+					}
+					return windowsjoin.BuildPlan(o, "HOST")
+				},
+				func() error {
+					events = append(events, "gate")
+					if mode == "gated" {
+						return windowsjoin.ErrUnqualified
+					}
+					return nil
+				},
+				func(_ context.Context, o windowsjoin.Options, _ []byte) (windowsjoin.Result, error) {
+					events = append(events, "run")
+					if o != resolved {
+						t.Fatal("runner received unresolved options", o)
+					}
+					return windowsjoin.Result{SchemaVersion: 1, Status: "published"}, nil
+				},
+				func(io.Writer) ([]byte, error) {
+					events = append(events, "password")
+					return secret, nil
+				},
+				func(_ context.Context, _ windowsjoin.Options, out io.Writer) (windowsjoin.Options, error) {
+					events = append(events, "resolve")
+					if mode == "resolve failure" {
+						return windowsjoin.Options{}, cause
+					}
+					if mode == "cancelled resolution" {
+						cancel()
+					}
+					_, err := io.WriteString(out, "Username: ")
+					return resolved, err
+				})
+			cmd.SetOut(&output)
+			cmd.SetErr(&diagnostics)
+			if mode == "dry-run" {
+				cmd.SetArgs([]string{"--dry-run"})
+			} else {
+				cmd.SetArgs(nil)
+			}
+			err := cmd.ExecuteContext(ctx)
+			want := "gate,resolve,validate,password,run"
+			switch mode {
+			case "dry-run":
+				want = "resolve,validate"
+				var plan windowsjoin.Plan
+				if err != nil || json.Unmarshal(output.Bytes(), &plan) != nil || plan.Principal != "_HOST$@AD.EXAMPLE.COM" {
+					t.Fatal("default planning output is not clean JSON", output.String(), err)
+				}
+			case "live":
+				if err != nil || len(bytes.Trim(secret, "\x00")) != 0 {
+					t.Fatal("resolved live runner failed or retained input", err)
+				}
+			case "gated":
+				want = "gate"
+				if !errors.Is(err, windowsjoin.ErrUnqualified) || strings.Contains(diagnostics.String(), "Username:") {
+					t.Fatal("gate allowed discovery or prompts", err)
+				}
+			case "resolve failure":
+				want = "gate,resolve"
+				if !errors.Is(err, cause) {
+					t.Fatal("resolution failure hidden", err)
+				}
+			case "cancelled resolution":
+				want = "gate,resolve"
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal("cancelled resolution continued", err)
+				}
+			}
+			if strings.Join(events, ",") != want || strings.Contains(output.String(), "Username:") {
+				t.Fatal("incorrect resolution/input/output order", events, output.String())
+			}
+		})
+	}
+}
+
+func TestWindowsJoinStatusDefaultOwnership(t *testing.T) {
+	_, expected, err := windowsjoin.DefaultWindowsJoinPaths(windowsjoin.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	cmd := newWindowsJoinStatusCommand(func(_ context.Context, o windowsjoin.StatusOptions) (windowsjoin.LocalStatus, error) {
+		called = true
+		if o.OwnershipRecord != expected {
+			t.Fatal("status did not select default provisioning ownership", o)
+		}
+		return windowsjoin.LocalStatus{SchemaVersion: 1, Status: "published_local"}, nil
+	})
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(io.Discard)
+	cmd.SetArgs(nil)
+	if err := cmd.Execute(); err != nil || !called {
+		t.Fatal("default local status failed", err)
+	}
+}
 func TestWindowsServiceCommandsAreRegistered(t *testing.T) {
 	root := newControlCommand()
 	for _, name := range []string{"enable", "disable", "show", "restart", "status", "log"} {

@@ -1,0 +1,162 @@
+package windowsjoin
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+	"time"
+)
+
+type optionSources struct {
+	domain func() (string, error)
+	short  func() (string, error)
+	paths  func(Options) (string, string, error)
+	server func(context.Context, string) (string, error)
+	prompt func(string) (string, error)
+}
+
+func resolveOptions(ctx context.Context, o Options, sources optionSources) (Options, error) {
+	if err := ctx.Err(); err != nil {
+		return Options{}, err
+	}
+	if o.Timeout != 0 && (o.Timeout < time.Second || o.Timeout > 5*time.Minute) {
+		return Options{}, errors.New("timeout must be between one second and five minutes")
+	}
+	if o.Domain == "" {
+		domain, err := sources.domain()
+		if err != nil {
+			return Options{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return Options{}, err
+		}
+		o.Domain = strings.ToLower(strings.TrimSuffix(domain, "."))
+		if !dnsName(o.Domain) {
+			o.Domain, err = sources.prompt("AD DNS domain (host DNS domain unavailable or unsuitable): ")
+			if err != nil {
+				return Options{}, err
+			}
+		}
+	}
+	o.Domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(o.Domain), "."))
+	if err := ctx.Err(); err != nil {
+		return Options{}, err
+	}
+	if !dnsName(o.Domain) {
+		return Options{}, errors.New("a valid AD DNS domain is required; use --domain")
+	}
+	if o.Resume == "" {
+		if o.Account == "" {
+			short, err := sources.short()
+			if err != nil {
+				return Options{}, err
+			}
+			o.Account = "_" + strings.ToUpper(short) + "$"
+			if short == "" || !accountName.MatchString(o.Account) {
+				return Options{}, errors.New("default _SHORTNAME$ account is unavailable, exceeds 15 characters before $ or has unsupported characters; specify --account without truncating the host identity")
+			}
+		}
+		if o.OU == "" {
+			o.OU = "CN=Computers,DC=" + strings.ReplaceAll(o.Domain, ".", ",DC=")
+		}
+	}
+	if o.OwnershipRecord == "" || o.Resume == "" && o.Keytab == "" {
+		if err := ctx.Err(); err != nil {
+			return Options{}, err
+		}
+		keytab, ownership, err := sources.paths(o)
+		if err != nil {
+			return Options{}, err
+		}
+		o.Keytab, o.OwnershipRecord = keytab, ownership
+	}
+	if o.User == "" {
+		if err := ctx.Err(); err != nil {
+			return Options{}, err
+		}
+		var err error
+		o.User, err = sources.prompt("Delegated AD authority username (not a password): ")
+		if err != nil {
+			return Options{}, err
+		}
+	}
+	o.User = strings.TrimSpace(o.User)
+	if o.User == "" || len(o.User) > 256 || strings.ContainsAny(o.User, "\x00\r\n") {
+		return Options{}, errors.New("a delegated authority username is required; use --user")
+	}
+	if !strings.ContainsAny(o.User, "@\\") {
+		o.User += "@" + strings.ToUpper(o.Domain)
+	} else if strings.Contains(o.User, "@") {
+		name, realm, _ := strings.Cut(o.User, "@")
+		if name == "" || realm == "" || strings.ContainsAny(realm, "@\\") || strings.Contains(name, "\\") {
+			return Options{}, errors.New("qualified username must have a nonempty name and realm")
+		}
+	} else {
+		domain, name, _ := strings.Cut(o.User, "\\")
+		if domain == "" || name == "" || strings.Contains(name, "\\") {
+			return Options{}, errors.New("down-level username must have a nonempty domain and name")
+		}
+	}
+	if len(o.User) > 256 {
+		return Options{}, errors.New("qualified authority username exceeds 256 bytes; specify --user")
+	}
+	if o.Server == "" {
+		if err := ctx.Err(); err != nil {
+			return Options{}, err
+		}
+		wait := 10 * time.Second
+		if o.Timeout != 0 && o.Timeout < wait {
+			wait = o.Timeout
+		}
+		discovery, cancel := context.WithTimeout(ctx, wait)
+		server, err := sources.server(discovery, o.Domain)
+		deadlineErr := discovery.Err()
+		cancel()
+		if err != nil {
+			return Options{}, err
+		}
+		if deadlineErr != nil {
+			return Options{}, deadlineErr
+		}
+		o.Server = server
+	}
+	o.Server = strings.ToLower(strings.TrimSuffix(o.Server, "."))
+	if err := ctx.Err(); err != nil {
+		return Options{}, err
+	}
+	return o, nil
+}
+
+func discoverServer(ctx context.Context, domain string, lookup func(context.Context, string, string, string) (string, []*net.SRV, error)) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	_, records, err := lookup(ctx, "ldap", "tcp", "dc._msdcs."+domain)
+	if err != nil {
+		return "", errors.Join(errors.New("DC DNS discovery failed; specify --server"), err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	if len(records) > 128 {
+		return "", errors.New("DC DNS discovery exceeds its record bound; specify --server")
+	}
+	var chosen *net.SRV
+	for _, record := range records {
+		if record == nil {
+			continue
+		}
+		target := strings.ToLower(strings.TrimSuffix(record.Target, "."))
+		if record.Port != 389 || !dnsName(target) || !strings.HasSuffix(target, "."+domain) {
+			continue
+		}
+		if chosen == nil || record.Priority < chosen.Priority {
+			chosen = record
+		}
+	}
+	if chosen == nil {
+		return "", errors.New("domain DNS has no usable in-domain LDAP DC SRV target on port 389; specify --server")
+	}
+	return strings.ToLower(strings.TrimSuffix(chosen.Target, ".")), nil
+}

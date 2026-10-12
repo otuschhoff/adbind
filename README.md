@@ -89,7 +89,11 @@ Service/bootstrap activation remains blocked; keep using the keytab backend.
 W20 now has a dedicated-account lifecycle prototype and a non-mutating Windows
 `adctl join --dry-run --json` planner and read-only local `adctl join status`
 inspection of protected ownership/recovery evidence. Status never contacts AD
-or proves current replication/account health. Live join/adoption/rotation/resume remain
+or proves current replication/account health. Windows planning defaults to the
+host DNS domain, LDAP DC SRV discovery, `_<SHORTNAME>$`, `CN=Computers`, and
+separate private provisioning paths; missing domain/username can prompt.
+Unqualified usernames receive `@REALM`. Dry-run may read DNS but never passwords
+or LDAP/KDC credentials. Live join/adoption/rotation/resume remain
 unavailable in production before password input or AD mutation. Its isolated
 manual qualification harness is not a supported deployment path; use an existing
 approved keytab until native lifecycle and recovery gates pass. See

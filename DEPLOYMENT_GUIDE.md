@@ -236,13 +236,45 @@ adctl.exe join --dry-run --json --domain ad.example.com `
   --ownership-record 'C:\Provisioning\adbind-inputs\ownership.json'
 ```
 
-Dry-run uses local host/path APIs only, consumes no password, creates no files
-or directories, makes no AD lookups, and reports `permission: unverified`.
+For convenient planning on a host with a suitable DNS domain:
+
+```powershell
+adctl.exe join --dry-run --json --user provisioner
+# Omit --user to prompt for a username in an interactive terminal.
+```
+
+Missing inputs are resolved as follows:
+
+| Option | Windows default |
+|---|---|
+| `--domain` | Physical host DNS domain; prompt if absent or unsuitable. No usable host domain is guessed. |
+| `--server` | An in-domain port-389 DC from `_ldap._tcp.dc._msdcs.<domain>` SRV records, respecting priority and resolver-weighted ordering. Discovery is bounded to 10 seconds or a shorter `--timeout`; failure requires an explicit server. |
+| `--account` | `_<SHORTNAME>$`, distinct from the Windows host account. No truncation: hosts with a 15-character shortname require an explicit dedicated `--account`. |
+| `--ou` | `CN=Computers` beneath the domain's `DC=...` naming context. This does not grant permission to create accounts there. |
+| `--user` | Interactive username prompt. Unqualified names receive `@<UPPERCASE-REALM>`; existing UPNs and `DOMAIN\user` are preserved. |
+| `--keytab` | `%ProgramData%\adbind-provisioning\secrets\adbind.keytab`. |
+| `--ownership-record` | `ownership.json` beside the keytab. With only an explicit ownership path, a new operation defaults to `adbind.keytab` beside it. |
+
+Explicit options override discovery. Noninteractive callers must provide any
+domain/username that would otherwise prompt; redirected stdin is not consumed.
+Prompts use stderr, leaving JSON stdout clean. Host API errors are reported,
+not silently replaced with a guessed domain.
+
+Dry-run consumes no password, creates no files or directories, performs no
+LDAP/KDC authentication or AD object lookups, and reports `permission: unverified`.
+It may perform read-only DNS SRV discovery when `--server` is absent.
+The default provisioning directory is separate from managed service credentials;
+join never replaces installed service inputs directly. Use separate explicit
+private paths for multiple dedicated accounts/services. Later service enable is
+the separately validated installation step.
 The keytab and ownership record must share a private local-drive directory.
 Adoption and rotation additionally require exact SID/GUID and
-`--acknowledge-account-change`. Resume accepts an operation ID plus explicit
-domain/DC/authority/ownership path, without new-operation account/OU/keytab
-options. None of these live modes is enabled by supplying an acknowledgement.
+`--acknowledge-account-change`. Resume accepts an operation ID and resolved
+domain/DC/authority/ownership path, without inventing new-operation account/OU/keytab
+options. Supply the recorded owning `--server` explicitly: discovery may choose
+a different DC, which must fail the exact recorded-plan check, not silently
+redirect recovery. None of these live modes is enabled by supplying an
+acknowledgement; the production gate precedes defaults, discovery and prompts.
 
 ### Local ownership and recovery inspection
 
@@ -260,7 +292,9 @@ adctl.exe join status --json `
 ```
 
 Status always emits schema-versioned JSON. The default timeout is 10 seconds,
-with a permitted range of 1-30 seconds. It requires the already-existing anchored
+with a permitted range of 1-30 seconds. Omitting `--ownership-record` selects
+`%ProgramData%\adbind-provisioning\secrets\ownership.json`, without domain/DC
+discovery or username prompts. It requires the already-existing anchored
 Administrators/SYSTEM-only directory and lifecycle lock, refuses an active
 operation, and never creates a directory, lock, journal or ownership record.
 Unsafe ACLs, reparse points, hardlinks and conflicting paths fail closed.
