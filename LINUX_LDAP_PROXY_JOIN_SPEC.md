@@ -1,0 +1,458 @@
+# Linux LDAP Cache Proxy and Host Join Specification
+
+Status: L01 configuration/compatibility implementation; runtime activation and
+Linux proxy parity certification remain gated by L02 and later phases.
+
+## 1. Objective and compatibility
+
+Make the shared LDAP cache proxy features usable end-to-end on Linux, in both
+foreground and systemd operation, and qualify every existing Linux `adctl join`
+option through a working machine keytab and protected daemon directory access.
+The default host computer account is `<SHORTNAME>$`, with a prompt for an
+alternative when the hostname-derived short name exceeds 15 characters.
+
+This specification extends, rather than replaces, the resilience roadmap in
+[REFACTORING.md](REFACTORING.md). The shared proxy behavior documented in
+[README.md](README.md#inbound-ldap-boundary-w06-library-api) and
+[WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md) is the reuse baseline. Windows
+SCM, SSPI, virtual accounts, ACLs and dedicated `_<SHORTNAME>$` provisioning are
+not Linux host-join requirements.
+
+Current foundations and gaps:
+
+| Surface | Existing foundation | Required Linux outcome |
+| --- | --- | --- |
+| Runtime | [Linux entry point](cmd/adbind/main.go), existing winbind/DNS/Kerberos services | Winbind on by default, independently opt-in LDAP proxy, with no change to omitted-profile behavior |
+| Listeners | [Shared listener supervisor](pkg/proxylisteners/) | Real Linux DNS/Kerberos/LDAP owners, independent retry and bounded drain |
+| LDAP | [Protocol boundary and backend](pkg/ldapproxy/) | Protected machine and user sessions supplied by the normal executable |
+| Cache | [LDAP object store](pkg/ldapcache/) and shared proxy snapshots | Authorization-scoped proxy caching, distinct from the legacy persistent machine cache |
+| Join | [Linux CLI](cmd/adctl/join.go) and [join library](pkg/join/join.go) | Consistent naming, safe artifact handling and verified join-to-proxy operation |
+| SPNs | [Linux commands](cmd/adctl/spn.go) | Continued operation against the selected account, including alternative names |
+
+Shared-library tests, a listening socket, a cross-build or a successful join
+message alone do not prove these outcomes. Each release gate requires evidence
+from the shipped Linux executables.
+
+## 2. Runtime, configuration and lifecycle
+
+1. Keep `runtime.profile: linux_winbind` as the Linux default. Winbind is enabled
+   by default; `winbind.enabled: false` explicitly disables its socket and
+   NSS/PAM handlers. Existing configuration, host integration and single-DC PAM
+   password authentication remain unchanged when winbind is enabled.
+2. LDAP cache proxy listening is disabled by default and enabled independently
+   with `listeners.ldap.enabled: true`. Support winbind alone, winbind plus LDAP,
+   LDAP without winbind, and neither. Do not introduce a separate `linux_proxy`
+   profile or require operators to disable winbind to use LDAP. Reject
+   `windows_proxy` and SSPI on Linux with actionable errors.
+3. Reuse shared `listeners`, `ldap_proxy`, `service_limits`, `cache_limits`,
+   domain, trust and keytab configuration. Validate all settings before opening
+   listeners. Never ignore optional settings or start two owners for the same
+   DNS/Kerberos endpoint. Socket/protocol and NSS-specific policy must be
+   rejected when winbind is disabled rather than silently dropped.
+4. Default enabled endpoints remain loopback DNS/53 UDP+TCP and Kerberos/88
+   UDP+TCP. Opted-in LDAP defaults to loopback LDAP/389 TCP. Support per-listener disable, custom addresses,
+   ports and applicable transports, IPv4 and IPv6, without changing upstream
+   DC ports. UDP LDAP/CLDAP and Global Catalog listeners are not added.
+5. An occupied endpoint leaves that endpoint retrying while usable endpoints
+   continue. DNS TCP and UDP availability are independent. Release of an
+   occupied port must recover without restart. Disabled endpoints allocate no
+   socket, TLS certificate or retry worker.
+6. Use the shared protected domain/backend owners; an LDAP boundary without a
+   backend must never be reported as directory-ready. Outbound discovery must
+   not recurse through any local DNS/Kerberos/LDAP endpoint, including aliases
+   and custom ports.
+7. Foreground and systemd use the same engine and readiness calculation.
+   Process state and `ready`, `degraded`, `unavailable` are separate. Startup
+   during DC outage may be degraded, but invalid credentials/configuration
+   never produce    false ready status. When winbind is enabled, its socket and protected
+   directory access participate in readiness as well as enabled proxy endpoints.
+8. SIGINT/SIGTERM cancel retries and upstream work, stop admission, close client
+   sessions and drain within the configured shutdown budget (default 10s).
+   Report drain failures. Prevent duplicate ownership of an instance/state
+   directory, using a separate directory and ports for test instances.
+9. Use private absolute instance paths, normally under `/var/lib/adbind`, and
+   root-controlled configuration under `/etc/adbind`. Directories containing
+   keys or private state are 0700; generated private files are 0600. Validate
+   ownership, symlinks and access by the actual runtime identity. Do not make a
+   keytab world-readable to accommodate a service user.
+10. Package a systemd proxy unit/example with an explicit service identity and
+    only required filesystem/low-port permissions. Foreground custom ports
+    must work without root. Installation/start must not silently join AD,
+    reset credentials, change firewall rules, install CA trust, change host DNS
+    or enable host integration.
+11. Retain Linux journal/stdout behavior and applicable bounded file/TCP/TLS
+    syslog features. Reject Windows Event Log configuration. Expose non-secret
+    effective policy, listener/DC readiness, cache/auth counters, reload errors
+    and cleanup overruns through the existing Linux observability facilities.
+
+### Reload and explicit risk acknowledgment
+
+Prepare and positively validate eligible same-account keytab, trust and LDAP
+policy replacements before publication. Failed preparation preserves the
+current generation and reports an error. Publication cancels/disconnects old
+LDAP sessions and drains borrowers before disposing their backend/cache owners.
+Old operations cannot refill a new generation's cache.
+
+Profile, winbind enablement, listener, domain/base-DN, limits, instance ownership and machine-account
+changes require restart. In particular, changing an account after an alternative
+join name is selected is not a same-account keytab rotation.
+
+Reuse `--acknowledge-auth-race-risk` and
+`--acknowledge-password-cache-risk` for opted-in LDAP proxy startup when those respective
+policies are enabled. Systemd must carry the same explicit acknowledgment.
+Reload cannot introduce an unacknowledged policy. These flags neither weaken
+TLS validation nor change Linux PAM authentication.
+
+## 3. LDAP protocol, transport and authorization parity
+
+Wire all supported shared proxy features, not just cached anonymous Search:
+
+- LDAPv3 simple Bind, Search, Unbind, Abandon, StartTLS and RFC 2696 paging,
+  preserving message IDs, response order, connection identity, requested
+  projections, types-only and size/time limits.
+- Correct cancellation and serialization for concurrent Search, pending Bind,
+  rebind, StartTLS, disconnect and shutdown. A rebind immediately clears old
+  authority and scoped cache; failed Bind never restores machine privileges.
+- Explicit protocol errors for writes, unsupported SASL, controls, extensions,
+  alias dereferencing and extensible filters. Advertise only implemented
+  root-DSE capabilities; never ignore a critical control.
+- Trusted-local machine reads only when both bound and peer addresses are
+  loopback and `trusted_local` is enabled. This is explicit opted-in LDAP proxy policy,
+  not an implicit change to legacy Linux authentication. Document that every
+  local process able to connect shares this read authority, and that plaintext
+  loopback simple Bind does not encrypt passwords.
+- Restrict machine queries and filter predicates to configured DN subtrees and
+  allowed identity/membership attributes. Apply shared `*`, empty selection,
+  `1.1` and `+` rules; deny credential, LAPS, gMSA, recovery and security
+  descriptor data. Possession of a DN/filter grants no extra access.
+- Non-loopback/wildcard listeners require TLS, explicit client CIDRs and user
+  authentication. They cannot provide trusted-local anonymous machine reads.
+- Live user Bind retains only the winning authenticated user session. Subsequent
+  searches use that user's AD rights, never a machine session. Anonymous Bind,
+  empty-password Bind and root-DSE discovery are not password confirmation.
+- Complete AD ranged attributes on the same DC; preserve explicit range slices.
+  Pin paging cookies to the originating client/session/DC and expire/clean them
+  using the shared bounds. Fail closed on partial ranges, referrals, scope
+  escapes, duplicate/unrequested attributes and malformed upstream BER.
+
+### TLS identity and outgoing protection
+
+Support supplied certificate/key pairs and the shared persistent self-signed
+ECDSA P-256/SHA-256 serverAuth identity (90-day validity). No supplied pair means
+generation in the private instance directory; an incomplete/invalid supplied
+pair is an error, not a request for generation. Warn 14 days before expiry,
+refuse expired TLS identity, expose the public certificate/fingerprint for
+explicit client trust, and require explicit renewal with documented pin updates.
+Never install global trust or recommend disabling certificate verification.
+
+Every outgoing LDAP path uses verified StartTLS or LDAPS by default, including
+machine authentication, root DSE, probes, discovery, paging, password Bind,
+join and SPN administration. Use Linux system trust plus an optional validated
+PEM CA bundle, SAN/expiry/serverAuth checks and the existing revocation policy.
+Preserve configured LDAPS ports and a minimum TLS version of 1.2. Trust failures
+must occur before a password or protected directory request is sent.
+
+For full shared proxy transport parity, qualify explicit `gss_seal` for
+**the opted-in LDAP proxy's machine connections only**, using the shared
+Kerberos confidentiality transport. This is L03 work, not a supported L01
+configuration. Isolate any new proxy-specific protection configuration from
+the legacy winbind TLS policy, including when both features are enabled.
+Require actual mutual authentication, integrity,
+sequence checks and encrypted LDAP payloads; successful SASL authentication
+alone is insufficient. Never disable TLS globally to opt a separate machine
+proxy channel into sealing. Keep winbind TLS validation unchanged. Reject
+`tls_gss_seal`; password Bind and administrative/diagnostic connections always
+require TLS. No plaintext, NTLM or TLS-failure fallback is allowed.
+
+## 4. Directory cache and bounded upstream reads
+
+Preserve the shared implementation's observable behavior:
+
+1. Default positive TTL is 300s, authoritative negative TTL 5s, with fixed ages
+   rather than sliding hits. Errors, access denials, incomplete paging/ranges,
+   timeouts and cancellations are not cacheable.
+2. Keys include domain/backend generation, authorization/session context,
+   policy generation, base/scope, exact bounded filter, canonical projection,
+   types-only and relevant limits/controls. Never share machine results with
+   bound users or one user's results with another session.
+3. Cache exact complete queries first. Allow only proven complete base-object
+   projection and direct `member`/`memberOf` reuse. Unfetched attributes and
+   partial relationship sets cannot establish absence. Do not infer nested,
+   primary-group or token membership from direct `memberOf`, or add an offline
+   arbitrary-filter evaluator.
+4. Paging, root-DSE/DC-local metadata and volatile/computed predicates or
+   projections bypass the general result cache. Never cache/replay opaque
+   cookies across clients or DCs.
+5. Cache disable bypasses both storage and query coalescing. Otherwise,
+   concurrent eligible identical misses share one logical producer within the
+   same authorization namespace. Canceling one waiter preserves others;
+   canceling the last waiter cancels and joins the producer.
+6. Invalidate/fence fills on observed updates, deletes, flush, changed/missing
+   projections, authentication changes, pool/topology changes and generation
+   replacement. TTL bounds freshness when notifications are unavailable.
+   Expired membership must not authorize during an outage.
+7. Default proxy cache bounds remain 10,000 charged entries, 64 MiB logical
+   bytes and 1 MiB per record, including result/index costs. Snapshots,
+   especially user results, remain memory-only. Report the legacy persistent
+   machine cache as a separate allocation, not a combined 64 MiB guarantee.
+8. Reuse machine read health/site ordering: one preferred DC, at most one
+   second attempt after 100ms or retryable failure, two-second attempt budgets
+   within the request deadline. Only complete results win; cancel/join losers.
+   Authenticated user operations do not create extra password submissions.
+
+Retain all shared frame/filter/depth/node, outstanding-request, paging, range,
+connection/worker/byte and deadline bounds. Logical cache/admission budgets are
+not total process RSS. Document membership revocation delay up to TTL and
+provide cache bypass for callers requiring fresh authorization.
+
+## 5. Password Bind, racing and optional credential caching
+
+Default `single_dc` makes one password submission to one eligible writable DC,
+without password retry/hedging. Explicit `race` preserves the shared bounded
+electorate (default three, configurable 1-8), proven writable unique DC
+identities, first validated success, definitive-negative/majority rules and
+operational-failure distinction. Do not count aliases as additional DCs or
+send passwords to referrals. Resolve authoritative-domain usernames/DNs using
+protected bounded reads; reject unproven foreign-domain routing.
+
+Retain the shared ten-second default Bind budget (configurable 1-30s),
+two-second dial/TLS ceilings, global/account/caller admission and rate limits.
+Success may return before losers drain, but their credits remain reserved until
+cleanup completes. Log cleanup overruns without payloads. Cancellation cannot
+undo submitted passwords; document lockout amplification and stale-replica
+acceptance. PAM/winbind authentication is not opted into this race policy.
+
+Optional password caching remains disabled by default and separate from the
+directory cache. Reuse the identity-bound, per-owner random-key HMAC verifier,
+constant-time comparison, bounded memory-only store and best-effort erasure.
+Preserve default 60s online freshness, 1h absolute outage acceptance, 8h verifier
+retention and at most 5min recoverable-password retention. Hits never extend
+ages; verifier retention alone never permits authentication after acceptance
+expires. Never persist passwords, verifier keys or verifier material.
+
+Only successful protected live Bind seeds the store. Wrong passwords and
+definitive account-policy failures do not become successes or renew acceptance.
+Cached Bind proves no upstream session: allow only the shared same-identity
+cached-query behavior, with a bounded protected user-session upgrade while
+eligible recoverable bytes exist. Never borrow machine rights on query misses.
+After retention expires or upgrade fails, fail explicitly as appropriate.
+Document stale offline acceptance separately from fresh AD authentication.
+
+## 6. Linux `adctl join` contract
+
+### Default name and interactive fallback
+
+- Derive the default short name from the local hostname's first DNS label,
+  retaining the existing case-insensitive hostname behavior. Canonical AD
+  `sAMAccountName` is uppercase `<SHORTNAME>$`; the Kerberos client principal is
+  `<SHORTNAME>$@<UPPERCASE-DNS-REALM>`. Never prepend `_` or use a Windows
+  dedicated-account default.
+- The NetBIOS base permits 1-15 ASCII characters; the automatically appended
+  `$` does **not** consume the 15-character allowance. Thus
+  `ABCDEFGHIJKLMNO$` is valid and `ABCDEFGHIJKLMNOP$` requires an alternative.
+  Validate AD/NetBIOS-safe name syntax as well as length before credentials or
+  network/AD mutation. Reject account suffix input rather than append `$$`.
+- A valid hostname-derived name requires no name prompt. An overlong name
+  prints the candidate and 15-character limit, then prompts on an interactive
+  terminal: `Computer name (max 15 chars, without $): `. Validate and reprompt
+  for invalid/empty/overlong input. EOF, cancellation or hostname-read failure
+  is an explicit error, not a silent default.
+- Preserve `--computer-name` as an explicit base-name override. Preserve
+  `--computer-name-short-rules`: only an explicitly supplied file may propose
+  a shortened name, using the existing ordered first-valid-match semantics.
+  Report the selected result; unreadable/malformed rules fail. If no rule
+  produces a valid name, prompt interactively. Never truncate, hash or shorten
+  silently. An invalid explicit override fails with actionable diagnostics.
+- Without a terminal, an overlong derived name fails before password input or
+  AD mutation and instructs the caller to supply `--computer-name` or valid
+  explicit shortening rules. Never block automation waiting for a prompt.
+- An alternative changes the account base, not the machine's real DNS hostname.
+  Preserve the actual validated host FQDN in `dNSHostName` and host/FQDN SPNs;
+  do not invent DNS records by substituting the shorter account name.
+
+### Existing options and join-to-runtime identity
+
+Qualify `--domain`, `--user`, `--server`, `--tls-ca`, `--ou`,
+`--computer-name`, `--computer-name-short-rules`, `--keytab`, `--krb5-conf`
+and `--verbose`, including their defaults and failure paths:
+
+1. Retain explicit-domain precedence and hostname/reverse-DNS discovery.
+   Discover domain metadata and DCs without looping through local proxies.
+   Default new-object container is `CN=Computers`; validate and escape names,
+   DNs and search filters. Require one unambiguous computer object.
+2. Prompt for missing administrative username and a non-echoed password only
+   in an interactive terminal. Preserve password bytes, including whitespace;
+   never put secrets in argv, logs, JSON, examples or persistent state.
+3. Create the computer or update an explicitly intended existing host account.
+   A same-name foreign object is not blanket permission to reset credentials;
+   confirm ownership/target identity before destructive changes. Preserve
+   unrelated attributes and SPNs and surface insufficient delegation.
+4. Generate the machine password securely, set it only over verified TLS,
+   establish workstation-trust/AES attributes, read the actual KVNO and derive
+   keys with AD-correct salt. Do not assume KVNO 1 when readback is missing.
+   Preserve unrelated keytab entries when merging the selected account/SPNs.
+5. Retain `/etc/krb5.keytab` and `/etc/krb5.conf` defaults and explicit path
+   overrides. Validate safe paths/permissions and stage durable atomic files.
+   Verify an actual machine-account TGT and protected LDAP identity using
+   candidate credentials before reporting success.
+6. AD password reset and local artifact publication are not one atomic
+   transaction. Record/report completed stages and exact recovery paths on
+   failure, including AD-updated/local-write-failed and verification failure.
+   Preserve recoverable candidate credentials in private storage when needed;
+   never claim rollback restored old credentials after an AD password change.
+7. Persist the selected non-secret account/principal binding in root-controlled
+   join ownership/configuration metadata and make normal daemon bootstrap and
+   SPN commands consume it. Explicit conflicting configuration fails.
+   A shortened name must not cause the daemon to revert to the overlong
+   hostname-derived principal. Existing installations without metadata keep
+   their valid explicit/default principal behavior.
+8. Continue `adctl spn add/list/del` against that selected account, keeping
+   keytab and directory SPNs consistent and preserving unrelated entries.
+   Join never starts/enables the daemon or modifies NSS/PAM/resolver/SSH
+   settings without separate explicit host-integration actions.
+9. Propagate command cancellation and bounded discovery/LDAP/Kerberos deadlines
+   through the join library. Exit zero only after verified completion; partial
+   mutation and recovery-required states must be nonzero and actionable.
+
+Windows dry-run/status/adoption/rotation commands are not implicitly added to
+Linux by this spec. Qualify Linux's existing host join/rejoin and related SPN
+features, without claiming automatic machine-password rotation or AD replication
+convergence.
+
+## 7. Acceptance and release gates
+
+Use the pinned toolchain and existing [Makefile](Makefile) checks. Start with
+targeted package/CLI tests, then run the repository build, vet, short tests and
+race/shuffle gates for the release candidate. Tests must cover actual Linux
+bootstrap/configuration, not only exported library constructors.
+
+| Gate | Required evidence |
+| --- | --- |
+| L01: compatibility/configuration | Winbind defaults on and LDAP proxy defaults off; all four independent enablement combinations validated; omitted configuration preserves NSS/PAM and single-DC authentication; every supported option maps to a validated plan, never silent runtime fallback; Windows profile/SSPI rejected |
+| L02: listener lifecycle | Foreground and systemd, IPv4/IPv6, default/custom ports, disabled listeners, independent occupied-port recovery, duplicate refusal, outage startup, SIGTERM/reload and bounded drain |
+| L03: LDAP boundary/transport | Real Bind/Search/StartTLS/Unbind/Abandon/paging; trusted-local/nonlocal enforcement; supplied/generated certificates; expired/untrusted/wrong-SAN refusal before secrets; live TLS and explicit machine sign-and-seal |
+| L04: cache correctness | Exact/object/direct-membership hits; user/session/generation isolation; TTL boundaries; negative limits; invalidation fences; paging/volatile bypass; disabled cache; partial/error refusal |
+| L05: cache bounds/coalescing | Entry/byte/record eviction and admission; 100 identical cold requests with explicit sufficient admission yield one logical producer; waiter cancellation and shutdown leak checks |
+| L06: password policies | Default one submission; race count/unique DCs/RODC exclusion/verdicts; cancellation/cleanup credit ownership; wrong password, locked/disabled user, TLS failure and alias rate-limit tests |
+| L07: credential cache | Disabled default; required acknowledgment; exact 60s/1h/8h/5min boundary tests with controlled clock; no sliding ages, restart persistence, machine privilege upgrade or expired offline acceptance |
+| L08: join naming | Host short label and FQDN, case normalization, 15-character pass/16-character prompt, valid/invalid override, repeated invalid/empty input, EOF/non-TTY, hostname failure and ordered rule-file outcomes |
+| L09: join operations | All flags/defaults; new account and owned rejoin; OU/escaping/duplicate/foreign-object refusal; TLS CA/server override; real AES/KVNO/TGT/protected identity; keytab merge and SPN add/list/del |
+| L10: join recovery | Fault injection before/after AD password reset and each local write/verification; private recoverable artifacts; canceled/deadline-limited operation; no false success or secret leakage |
+| L11: end-to-end identity | Join with default name, then with an overlong host and alternative; restart daemon and SPN commands; verify actual AD SID/GUID, selected principal, protected user/group reads and cached repeat hits |
+| L12: packaging/operations | Clean Linux artifact/example/unit/docs, actual runtime file access, restart/reboot, trust/keytab reload rollback, outage/recovery and resource soak with no accumulating workers/descriptors |
+
+L01 is the configuration/compatibility phase only. Runtime activation for new
+Linux options remains explicitly blocked until L02; a valid plan is not a
+running LDAP proxy. L02-L12 remain **unqualified**. Record the revision, toolchain,
+distribution/version, architecture, runtime identity, AD/DC versions, policy,
+commands and measured result for each. Qualify native Linux amd64 and arm64
+on a declared glibc/systemd target and an additional musl or non-systemd
+foreground target; do not infer one target's pass from another's cross-build.
+
+Offline fixtures establish determinism, not AD compatibility. Live gates
+require separately authorized Linux hosts, trusted DC certificates and
+disposable OU/accounts/users/groups. Join/reset/SPN mutations, password-race
+lockout tests, outage injection, service installation and reboot each require
+scoped consent; prefer isolated fixtures until that consent exists. Record exact
+cleanup and retain redacted evidence, never credential/keytab contents.
+
+Release is blocked by any unsupported or skipped required feature. A partial
+TLS-only or listener-only checkpoint may be documented as such, but must not
+be labeled full Linux proxy/join parity.
+
+## 8. Implementation sequence and deployment documentation
+
+1. **L01:** implement independent Linux winbind/LDAP configuration, shared
+   policy validation and credential-free planning with an explicit runtime gate.
+2. **L02:** activate the shared engine and all supported enablement combinations;
+   preserve the legacy runtime and establish lifecycle tests.
+3. **L03-L07:** connect protected machine/user backends, caching and optional
+   authentication policies; qualify Linux transport and memory/resource bounds.
+4. **L08-L10:** unify CLI/library name validation and prompt behavior, durable
+   identity handoff, safe candidate publication and partial-failure recovery.
+5. **L11-L12:** qualify shipped executables and publish a Linux proxy example,
+   systemd unit, join-to-proxy walkthrough and redacted certification record.
+
+Reuse shared libraries and policies rather than fork a Linux LDAP/cache/auth
+implementation or import Windows service assumptions. Update the
+[deployment guide](DEPLOYMENT_GUIDE.md), [README](README.md), Linux example and
+release packaging as implementation lands. Document exact supported commands,
+alternative-name principal selection, client certificate trust, custom-port
+configuration, risk acknowledgments, cache revocation delay, state ownership,
+recovery and remaining unqualified gates. Proposed commands/settings must be
+marked proposed until wired and tested.
+
+### L01 configuration contract and handoff
+
+The user explicitly selected configuration-only implementation on 2026-10-12
+and corrected the defaults to winbind on, independently opt-in LDAP off.
+No service, account, credential or host configuration is changed by L01.
+
+- Use the existing Linux profile, or omit `runtime.profile`. `winbind.enabled`
+  defaults true. `listeners.ldap.enabled` defaults false even when a listener
+  block, cache policy, certificates or authentication policy is supplied.
+- Shared effective policy covers listener address/port/transports/CIDRs/TLS,
+  LDAP bases/attributes/cache/authentication/rate/credential-cache bounds,
+  service/cache limits, directory TLS and Kerberos routing. Native local logging
+  remains journal/stdout; optional bounded file/TCP/TLS syslog are plans.
+  Windows Event Log settings, including explicitly disabled ones, are rejected.
+- Linux new-option plans require an explicit valid DNS domain and absolute
+  credential/certificate/log paths; credential/CA/certificate files need not
+  exist for planning. Verified TLS is mandatory in L01; machine sealing remains
+  a separate L03 qualification.
+- `adbind --config PATH --check-config` validates offline and prints one
+  schema-versioned non-secret JSON policy object. It reads only the supplied
+  bounded regular YAML file, not keytabs, CA bundles or certificates, and does
+  not discover a missing domain, acquire credentials, open sockets or logs,
+  flush caches, or alter host integration. Runtime flags cannot be combined
+  with this check; success means policy validity, not credentials/readiness.
+- The report has `schema_version: 1`, `status: policy-validated`,
+  `runtime_available`, `runtime_gate`, `settings`, `service_limits` and
+  `cache_limits`. `settings.winbind_enabled` and `settings.proxy.ldap.enabled`
+  show the independent effective flags. Duration values are JSON nanoseconds;
+  common domain/DNS/service/cache structures retain their existing Go field
+  names. `runtime_available: true` for an
+  unchanged legacy configuration means that its runtime is implemented, not
+  that a keytab, DC or service has been verified.
+- Every explicit new `winbind`, `listeners`, `ldap_proxy` or `logging` block
+  remains planning-only, including explicit default/disabled settings. Normal
+  startup returns the L02 gate before logger/profiler/cache/domain/listener
+  side effects. Legacy domain bootstrap and reload also refuse these plans.
+  Operators who want existing production behavior must omit the new blocks.
+  This prevents accepted policy from being silently ignored by the old runtime.
+- Linux metadata and snapshot copies do not alias mutable policy. Shared
+  Windows defaults/APIs remain compatible; Linux settings are not accepted
+  by the Windows runtime. Existing PAM and winbind authentication retain their
+  one-password-attempt behavior.
+
+See [linux-proxy.yaml.example](linux-proxy.yaml.example) for a planning-only
+combined configuration. Activation, systemd operation, live LDAP/caching and
+native platform certification are not L01 completion claims.
+
+### L01 completion evidence - 2026-10-12
+
+L01 passed native Linux/amd64 offline qualification with Go 1.26.9:
+
+- `make check`: provider-resource integrity, command build, all package/command/
+  internal short tests, vet, both fixed-seed repeated race suites and the
+  three-run randomized race/shuffle suite passed.
+- Focused tests covered all four winbind/LDAP combinations, default behavior,
+  complete effective settings and bounds, safe metadata, strict YAML, snapshot
+  isolation, unsupported profiles/backends/protection, and explicit L02 refusal
+  from executable startup, legacy domain/infrastructure/generation and reload.
+- Existing domain and PAM handler single-attempt authentication regressions
+  passed; no authentication, NSS/PAM or join implementation was changed.
+- A freshly built Linux executable validated both public Linux examples,
+  emitted the expected default/combined policy reports and exited 1 with the
+  explicit L02 gate on attempted optional runtime startup.
+- Windows/amd64 commands and configuration test executable cross-compiled.
+  Linux/arm64 commands cross-built. These are compile-portability checks, not
+  native Windows/arm64 certification.
+- Direct re-evaluation found and resolved disabled-listener default handling,
+  complete non-secret routing output and rejection of embedded URL credentials.
+  Final editor diagnostics and whitespace checks were clean; no L01 findings
+  remained.
+
+The qualified boundary is configuration/compatibility only. No live AD,
+systemd installation, host/account mutation, proxy activation or L02-L12
+qualification was performed.

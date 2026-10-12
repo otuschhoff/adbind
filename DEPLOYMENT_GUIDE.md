@@ -614,6 +614,39 @@ Keep compatibility with the existing ownership-manifest/control schema; an
 unsupported schema/version is a blocking error, not a reason to delete roots.
 Do not treat one successful lab install as the W17 OS/reboot/upgrade/soak gate.
 
+## Linux LDAP cache proxy and host join specification
+
+The [Linux LDAP cache proxy and host join specification](LINUX_LDAP_PROXY_JOIN_SPEC.md)
+keeps winbind enabled by default and permits independent optional LDAP cache
+proxy enablement. L01 implements configuration and compatibility only:
+`winbind.enabled` defaults true and `listeners.ldap.enabled` defaults false.
+There is no separate `linux_proxy` profile. Existing Linux winbind/NSS/PAM
+deployment remains unchanged when the new configuration blocks are omitted.
+
+Validate the [planning-only example](linux-proxy.yaml.example) without
+credentials, network discovery, listeners or file creation:
+
+```bash
+adbind --config /absolute/path/to/linux-proxy.yaml --check-config
+```
+
+The single JSON report distinguishes effective policy from runtime availability.
+New `winbind`, `listeners`, `ldap_proxy` and `logging` blocks are explicitly
+startup-gated until L02, including explicitly disabled/default-valued blocks.
+`--check-config` does not verify keytab usability, TLS trust or AD readiness.
+Do not use the planning example as a running production configuration yet.
+
+Linux host join defaults to `<SHORTNAME>$@<REALM>`, without the Windows
+dedicated-account underscore prefix. The short-name base has a 15-character
+limit; the appended `$` is not counted. The specification requires an interactive
+alternative-name prompt for an overlong hostname, or an explicit
+`--computer-name`/valid opt-in shortening rule for noninteractive use. The chosen
+account must remain consistent across AD, the keytab, daemon startup and SPN
+commands, without changing the actual DNS hostname. See the specification's
+[join contract](LINUX_LDAP_PROXY_JOIN_SPEC.md#6-linux-adctl-join-contract) and
+[release gates](LINUX_LDAP_PROXY_JOIN_SPEC.md#7-acceptance-and-release-gates)
+before treating a Linux proxy deployment as qualified.
+
 ## Linux systemd journal logging
 
 ## Quick Start

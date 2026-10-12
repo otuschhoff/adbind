@@ -31,11 +31,19 @@ import (
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var version = "v0.1.0+dev"
 
 func main() {
+	if err := newLinuxCommand().Execute(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func newLinuxCommand() *cobra.Command {
 	var (
 		configPath        string
 		debugKrb5         bool
@@ -71,6 +79,7 @@ func main() {
 		dnsFallback       string
 		recordSocketDir   string
 		hostConfigDryRun  bool
+		checkConfig       bool
 	)
 
 	rootCmd := &cobra.Command{
@@ -79,7 +88,24 @@ func main() {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 		Version:       version,
+		Args:          cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) (runErr error) {
+			if checkConfig {
+				var incompatible string
+				cmd.Flags().Visit(func(flag *pflag.Flag) {
+					if incompatible == "" && flag.Name != "config" && flag.Name != "check-config" {
+						incompatible = flag.Name
+					}
+				})
+				if incompatible != "" {
+					return fmt.Errorf("--%s cannot be combined with --check-config; configure the policy in YAML", incompatible)
+				}
+				return checkLinuxProxyConfig(configPath, cmd.OutOrStdout())
+			}
+			cfg, err := config.LoadConfig(configPath)
+			if err != nil {
+				return fmt.Errorf("failed to load configuration: %w", err)
+			}
 			defer func() {
 				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 				defer cancel()
@@ -132,10 +158,6 @@ func main() {
 			}
 
 			logger.Infof("Loading configuration from: %s", configPath)
-			cfg, err := config.LoadConfig(configPath)
-			if err != nil {
-				return fmt.Errorf("failed to load configuration: %w", err)
-			}
 			if cfg.Kerberos != nil && gssapiSPN != "" {
 				cfg.Kerberos.ServiceSPN = gssapiSPN
 			}
@@ -465,6 +487,7 @@ func main() {
 	}
 
 	rootCmd.Flags().StringVar(&configPath, "config", "config.yaml", "Path to configuration file")
+	rootCmd.Flags().BoolVar(&checkConfig, "check-config", false, "Validate Linux policy and print non-secret JSON; no domain discovery, runtime or credential-file access")
 	rootCmd.Flags().StringVar(&observeAddr, "observe-addr", "", "Loopback-only liveness, readiness and JSON metrics address (disabled by default)")
 	rootCmd.Flags().BoolVar(&hostConfigDryRun, "host-config-dry-run", false, "Render explicit host-integration plans without listeners, writes or service reloads")
 	rootCmd.Flags().BoolVar(&debugKrb5, "debug-krb5", false, "Log Kerberos exchange metadata (no keys or token payloads)")
@@ -503,8 +526,5 @@ func main() {
 	rootCmd.Flags().StringVar(&logFile, "log-file", "", "Bounded JSON-lines mirror in a dedicated private directory (10 MiB, seven gzip archives)")
 	rootCmd.Flags().BoolVar(&logFileAutoSuffix, "log-file-auto-suffix", false, "Auto-suffix --log-file with adbind start timestamp (YYYYMMDD-HHMMSS)")
 
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
-	}
+	return rootCmd
 }

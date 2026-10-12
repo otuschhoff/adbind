@@ -4,6 +4,17 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
+Linux LDAP cache proxy parity and host-join qualification are specified
+in [LINUX_LDAP_PROXY_JOIN_SPEC.md](LINUX_LDAP_PROXY_JOIN_SPEC.md), including the
+default `<SHORTNAME>$` computer account and interactive alternatives for
+overlong names. L01 adds credential-free `adbind --config PATH --check-config`
+planning: winbind defaults enabled, and the LDAP cache proxy defaults disabled
+with independent opt-in. The existing Linux profile is retained; there is no
+separate `linux_proxy` profile. New optional configuration blocks remain
+explicitly startup-gated until L02. See [linux-proxy.yaml.example](linux-proxy.yaml.example).
+Legacy configuration without those blocks keeps its existing runtime.
+This is not a claim of implemented or certified LDAP proxy parity.
+
 Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W15 provide configuration planning, principal selection, platform separation, independently supervised DNS/Kerberos/LDAP listeners, protected upstream LDAP with host/enterprise trust and actual GSSAPI sign-and-seal, bounded read/authentication racing, authorization-scoped query caching, opt-in credential caching, bounded logging, Event Log/TCP/TLS syslog, shared lifecycle/control, transactional virtual-account SCM provisioning, service management and local log history. W16 connects normal foreground execution, validated proxy generation replacement, effective runtime policies, native Windows CI and clean versioned amd64 ZIPs. Use [windows.yaml.example](windows.yaml.example), not the Linux example, and follow the [Windows deployment/migration guide](DEPLOYMENT_GUIDE.md#windows-proxy-service-and-foreground-w16). See [logging](LOGGING.md) for queue/storage/reader/shutdown limits. Cross-builds for amd64, arm64 and 386 include provider resources; packaged amd64 builds are still subject to **W17 target-OS release certification**. `adbind.exe --platform-check` remains a platform-only qualifier with unavailable readiness and no proxy/AD/log sinks. [The listener API](pkg/proxylisteners/service.go) preserves independent custom-port recovery; Linux startup remains unchanged.
 
 ### Shared Windows lifecycle and local control (W13)
