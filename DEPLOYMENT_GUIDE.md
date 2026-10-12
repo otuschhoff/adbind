@@ -779,6 +779,44 @@ TLS winbind/user channels, protocol restrictions, paging/ranges, failed-rebind
 authority loss, TLS/seal replacement and bounded cleanup. They are synthetic
 loopback peers, not live AD certification or native systemd/reboot evidence.
 
+### Linux directory cache qualification (L04)
+
+The shipped daemon uses the shared memory-only query cache. Positive results
+expire at a fixed 300-second age by default; authoritative negative results
+expire after five seconds. Hits do not renew either age. Membership revocation
+can therefore lag by the positive TTL. Use `ldap_proxy.cache_enabled: false`
+when callers require fresh upstream authorization: this disables storage and
+query coalescing, not only cache hits. Expired membership is not accepted during
+an outage. User sessions never borrow machine snapshots or another session's
+cached results.
+
+The executable regression exercises complete exact/base-object/direct
+membership reuse, unfetched projections, types-only/limit isolation, negative
+expiry, errors/partial responses, paging/volatile bypass, separate machine/user
+and user-session namespaces, outage expiry and fresh disabled-cache ownership
+after SIGHUP. Shared controlled-clock tests cover the exact default TTL
+boundaries, observed update/delete/flush fences, canceled fills and incomplete
+range refusal.
+
+`TestLinuxLiveDirectoryReadOnly` is an opt-in test, not part of unattended
+qualification. It requires `ADBIND_LIVE_AD_DOMAIN`, `ADBIND_LIVE_KEYTAB` and an
+absolute `ADBIND_LIVE_DAEMON` path to an already built daemon. An optional
+`ADBIND_LIVE_LDAP_CA_FILE` supplies trust; omission uses verified system trust.
+Authorize that host/keytab before running it as the keytab's approved runtime
+identity. It uses private temporary state and loopback high ports, reads the
+selected machine object in `CN=Computers`, verifies SID/GUID presence, and
+requires observable exact/object cache hits for TLS and machine GSS sealing.
+Startup topology fences produce explicit unavailable responses; bounded
+read-only retries must still establish a complete stable hit batch.
+It submits no user password, changes no AD object, installs no service and
+changes no NSS/PAM/resolver/SSH settings.
+
+The authorized run on `labd1-al04.eu.example.com`, Debian GNU/Linux 13.7
+amd64, with the existing root-owned host keytab passed both transports.
+This establishes read-only daemon/cache evidence on that target, not user
+password-policy, join/rejoin, native arm64/musl, systemd, reboot or soak
+qualification. Those release gates remain outstanding.
+
 Linux host join defaults to `<SHORTNAME>$@<REALM>`, without the Windows
 dedicated-account underscore prefix. The short-name base has a 15-character
 limit; the appended `$` is not counted. The specification requires an interactive
