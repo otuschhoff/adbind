@@ -1,0 +1,319 @@
+package sspimachine
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/testcert"
+)
+
+type pipeDialer struct {
+	conn  net.Conn
+	calls atomic.Int32
+}
+
+func (d *pipeDialer) DialContext(context.Context, string, string) (net.Conn, error) {
+	d.calls.Add(1)
+	return d.conn, nil
+}
+
+func bindReply(id int64, code int, token []byte) []byte {
+	message := ber.NewSequence("LDAPMessage")
+	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "id"))
+	response := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 1, nil, "BindResponse")
+	response.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, int64(code), "code"))
+	response.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matched"))
+	response.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnostic"))
+	if len(token) != 0 {
+		credentials := ber.Encode(ber.ClassContext, ber.TypePrimitive, 7, nil, "credentials")
+		credentials.Data.Write(token)
+		response.AppendChild(credentials)
+	}
+	message.AppendChild(response)
+	return message.Bytes()
+}
+
+func searchDone(id int64) []byte {
+	message := ber.NewSequence("LDAPMessage")
+	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "id"))
+	response := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 5, nil, "SearchDone")
+	response.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, int64(0), "code"))
+	response.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "matched"))
+	response.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", "diagnostic"))
+	message.AppendChild(response)
+	return message.Bytes()
+}
+
+func searchEntry(id int64, entry *ldap.Entry) []byte {
+	message := ber.NewSequence("LDAPMessage")
+	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, "id"))
+	response := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "SearchEntry")
+	response.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, entry.DN, "DN"))
+	attributes := ber.NewSequence("attributes")
+	for _, attribute := range entry.Attributes {
+		encoded := ber.NewSequence("attribute")
+		encoded.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, attribute.Name, "name"))
+		values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "values")
+		for _, value := range attribute.Values {
+			values.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, value, "value"))
+		}
+		encoded.AppendChild(values)
+		attributes.AppendChild(encoded)
+	}
+	response.AppendChild(attributes)
+	message.AppendChild(response)
+	return message.Bytes()
+}
+
+func readBind(conn net.Conn, expected int64) ([]byte, error) {
+	packet, err := ber.ReadPacket(conn)
+	if err != nil {
+		return nil, err
+	}
+	if len(packet.Children) != 2 || packet.Children[0].Value != expected ||
+		packet.Children[1].ClassType != ber.ClassApplication || packet.Children[1].Tag != 0 ||
+		len(packet.Children[1].Children) != 3 || len(packet.Children[1].Children[2].Children) != 2 ||
+		packet.Children[1].Children[2].Children[0].Value != "GSSAPI" {
+		return nil, errors.New("unexpected machine SASL bind framing")
+	}
+	return bytes.Clone(packet.Children[1].Children[2].Children[1].Data.Bytes()), nil
+}
+
+func serveFakeMachine(conn net.Conn, source *fakeProvider, protection, failure string) error {
+	for step := 1; step < source.session.iterations; step++ {
+		if _, err := readBind(conn, int64(step)); err != nil {
+			return err
+		}
+		code, reply := 14, []byte("synthetic-server-token")
+		if failure == "premature-success" {
+			code, reply = 0, nil
+		}
+		if _, err := conn.Write(bindReply(int64(step), code, reply)); err != nil {
+			return err
+		}
+		if failure == "premature-success" {
+			return nil
+		}
+	}
+	final := int64(source.session.iterations)
+	if _, err := readBind(conn, final); err != nil {
+		return err
+	}
+	offer, err := source.session.peer.Wrap([]byte{7, 0x10, 0, 0}, false)
+	if err != nil {
+		return err
+	}
+	if failure == "tamper-offer" {
+		offer[len(offer)-1] ^= 1
+	}
+	if _, err := conn.Write(bindReply(final, 14, offer)); err != nil {
+		return err
+	}
+	if failure == "tamper-offer" {
+		return nil
+	}
+	selection, err := readBind(conn, final+1)
+	if err != nil {
+		return err
+	}
+	plain, confidential, err := source.session.peer.Unwrap(selection)
+	if err != nil || confidential || len(plain) != 4 || protection == "gss_seal" && plain[0] != 4 || protection == "tls" && plain[0] != 1 {
+		return errors.Join(err, errors.New("invalid integrity-protected machine layer selection"))
+	}
+	code := 0
+	if failure == "negative-final" {
+		code = 49
+	}
+	if _, err := conn.Write(bindReply(final+1, code, nil)); err != nil {
+		return err
+	}
+	if failure == "negative-final" {
+		return nil
+	}
+	for query := 0; query < 3; query++ {
+		var request *ber.Packet
+		if protection == "tls" {
+			request, err = ber.ReadPacket(conn)
+		} else {
+			var size [4]byte
+			if _, err = io.ReadFull(conn, size[:]); err != nil {
+				return err
+			}
+			length := binary.BigEndian.Uint32(size[:])
+			if length == 0 || length > maxToken {
+				return errors.New("sealed LDAP query exceeds its frame bound")
+			}
+			token := make([]byte, length)
+			if _, err = io.ReadFull(conn, token); err != nil {
+				return err
+			}
+			body, confidential, decodeErr := source.session.peer.Unwrap(token)
+			if decodeErr != nil || !confidential {
+				return errors.Join(decodeErr, errors.New("LDAP query did not use confidentiality"))
+			}
+			request, err = ber.ReadPacket(bytes.NewReader(body))
+		}
+		if err != nil {
+			return err
+		}
+		if len(request.Children) != 2 || request.Children[1].Tag != 3 {
+			return errors.New("expected first application operation to be LDAP search")
+		}
+		id, ok := request.Children[0].Value.(int64)
+		if !ok {
+			return errors.New("invalid LDAP message id")
+		}
+		reply := searchDone(id)
+		if query < 2 {
+			entry := fakeAccount()
+			if query == 0 {
+				entry = ldap.NewEntry("", map[string][]string{"defaultNamingContext": {"DC=example,DC=test"}, "dnsHostName": {"dc.example.test"}})
+			}
+			if failure == "wrong-root" && query == 0 {
+				entry = ldap.NewEntry("", map[string][]string{"defaultNamingContext": {"DC=other,DC=test"}, "dnsHostName": {"dc.example.test"}})
+			}
+			if failure == "wrong-account" && query == 1 {
+				entry = ldap.NewEntry("CN=OTHER,DC=example,DC=test", map[string][]string{"sAMAccountName": {"OTHER$"}})
+			}
+			reply = append(searchEntry(id, entry), reply...)
+		}
+		if protection == "gss_seal" {
+			token, err := source.session.peer.Wrap(reply, true)
+			if err != nil {
+				return err
+			}
+			reply = make([]byte, 4+len(token))
+			binary.BigEndian.PutUint32(reply, uint32(len(token)))
+			copy(reply[4:], token)
+		}
+		_, err = conn.Write(reply)
+		if err != nil {
+			return err
+		}
+		if failure == "wrong-root" || failure == "wrong-account" && query == 1 {
+			return nil
+		}
+	}
+	// Keep the connection alive until the client explicitly retires its owner.
+	var one [1]byte
+	_, err = conn.Read(one[:])
+	if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+func TestSSPIMachineLDAPTLSAndSealedTransport(t *testing.T) {
+	for _, protection := range []string{"tls", "gss_seal"} {
+		for _, iterations := range []int{2, 4} {
+			t.Run(fmt.Sprintf("%s/%d", protection, iterations), func(t *testing.T) {
+				opts, source := fakeMachine(t)
+				opts.Protection, source.session.iterations = protection, iterations
+				var cleanup error
+				if iterations == 4 {
+					cleanup = errors.New("synthetic native disposal failure")
+					source.session.closeErr = cleanup
+				}
+				local, remote := net.Pipe()
+				t.Cleanup(func() { local.Close(); remote.Close() })
+				if err := remote.SetDeadline(time.Now().Add(4 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				var trust *tls.Config
+				server := remote
+				url := "ldap://dc.example.test"
+				if protection == "tls" {
+					ca := testcert.NewAuthority(t, nil)
+					cert := ca.Server(t, opts.DC, nil)
+					roots := x509.NewCertPool()
+					roots.AddCert(ca.Certificate)
+					trust = &tls.Config{RootCAs: roots, ServerName: opts.DC, MinVersion: tls.VersionTLS12}
+					server = tls.Server(remote, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+					url = "ldaps://dc.example.test"
+				}
+				done := make(chan error, 1)
+				go func() { done <- serveFakeMachine(server, source, protection, "") }()
+				var owner *Client
+				conn, raw, err := dialWithFactory(t.Context(), opts, url, trust, &pipeDialer{conn: local}, true,
+					func(ctx context.Context, options Options, state *tls.ConnectionState) (*Client, error) {
+						if protection == "tls" && (state == nil || !state.HandshakeComplete || len(state.VerifiedChains) == 0) {
+							t.Error("native context started before verified TLS")
+						}
+						var err error
+						owner, err = acquire(ctx, options, state, source)
+						return owner, err
+					})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := owner.Identity(); err != nil {
+					t.Fatal("successful machine bind did not confirm identity", err)
+				}
+				result, err := conn.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 1,
+					false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
+				if err != nil || len(result.Entries) != 0 {
+					t.Fatal("protected root-DSE operation failed", err)
+				}
+				if err := raw.Close(); !errors.Is(err, cleanup) {
+					t.Fatal("native cleanup error was not surfaced", err)
+				}
+				if err := raw.Close(); !errors.Is(err, cleanup) {
+					t.Fatal("duplicate close changed cleanup evidence", err)
+				}
+				if err := <-done; err != nil {
+					t.Fatal("server exchange", err)
+				}
+				if source.session.closeCount != 1 {
+					t.Fatal("LDAP closure did not free native owner exactly once")
+				}
+			})
+		}
+	}
+}
+
+func TestSSPIMachineBindFailuresNeverExposeConnection(t *testing.T) {
+	for _, failure := range []string{"premature-success", "tamper-offer", "negative-final", "wrong-root", "wrong-account"} {
+		t.Run(failure, func(t *testing.T) {
+			opts, source := fakeMachine(t)
+			local, remote := net.Pipe()
+			defer local.Close()
+			defer remote.Close()
+			remote.SetDeadline(time.Now().Add(3 * time.Second))
+			done := make(chan error, 1)
+			go func() { done <- serveFakeMachine(remote, source, "gss_seal", failure) }()
+			conn, raw, err := dialWithFactory(t.Context(), opts, "ldap://dc.example.test", nil, &pipeDialer{conn: local}, true,
+				func(ctx context.Context, opts Options, state *tls.ConnectionState) (*Client, error) {
+					return acquire(ctx, opts, state, source)
+				})
+			if conn != nil || raw != nil || err == nil || source.session.closeCount != 1 {
+				t.Fatal("failed machine bind exposed connection or retained owner", err, source.session.closeCount)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSSPIMachineDialValidatesBeforeNetwork(t *testing.T) {
+	opts, _ := fakeMachine(t)
+	dialer := &pipeDialer{}
+	for _, url := range []string{"ldap://other.example.test", "ldaps://dc.example.test", "ldap://dc.example.test@other.test"} {
+		conn, raw, err := dialWithFactory(t.Context(), opts, url, nil, dialer, true, New)
+		if conn != nil || raw != nil || err == nil || dialer.calls.Load() != 0 {
+			t.Fatal("invalid SSPI endpoint reached network", url, err)
+		}
+	}
+}

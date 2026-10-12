@@ -64,14 +64,14 @@ func DialSealed(ctx context.Context, server string, trust *tls.Config, dialer Di
 }
 
 func dial(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind) (*ldap.Conn, net.Conn, error) {
-	return dialProxy(ctx, server, trust, dialer, wrap, bind, bind != nil && bind.Proxy)
+	return dialProxy(ctx, server, trust, dialer, wrap, bind, bind != nil && bind.Proxy, nil)
 }
 
 func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn) (*ldap.Conn, net.Conn, error) {
-	return dialProxy(ctx, server, trust, dialer, wrap, nil, true)
+	return dialProxy(ctx, server, trust, dialer, wrap, nil, true, nil)
 }
 
-func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy bool) (*ldap.Conn, net.Conn, error) {
+func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy bool, machine *MachineBind) (*ldap.Conn, net.Conn, error) {
 	transferred := false
 	if bind != nil {
 		defer func() {
@@ -90,7 +90,12 @@ func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 			return nil, nil, &ProtectionError{Host: endpoint.Hostname(), Err: errors.New("sealed LDAP SPN must identify the connected DC and target realm")}
 		}
 	}
-	useTLS := bind == nil
+	if machine != nil {
+		if err := validateMachineSPN(machine.SPN, endpoint.Hostname()); err != nil {
+			return nil, nil, err
+		}
+	}
+	useTLS := bind == nil && (machine == nil || machine.Protection == "tls")
 	if !useTLS && endpoint.Scheme != "ldap" {
 		return nil, nil, &ProtectionError{Host: endpoint.Hostname(), Err: errors.New("GSS-only LDAP requires ldap://; select tls for ldaps://")}
 	}
@@ -148,6 +153,7 @@ func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 			return fail(protectionFailure(trust.ServerName, err))
 		}
 	}
+	var tlsState *tls.ConnectionState
 	if useTLS {
 		secure := tls.Client(bounded, trust.Clone())
 		owned = secure
@@ -158,6 +164,28 @@ func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 			return fail(protectionFailure(trust.ServerName, err))
 		}
 		bounded = secure
+		state := secure.ConnectionState()
+		tlsState = &state
+	}
+	if machine != nil {
+		client, err := machine.NewContext(ctx, tlsState)
+		if err != nil || client == nil {
+			if client != nil {
+				err = errors.Join(err, client.DeleteSecContext())
+			}
+			if err == nil {
+				err = errors.New("machine LDAP factory returned no security context")
+			}
+			return fail(err)
+		}
+		protected, err := negotiateMachineBind(bounded, client, machine.SPN, machine.Protection)
+		if err != nil {
+			if ctx.Err() != nil {
+				return fail(ctx.Err())
+			}
+			return fail(protectionFailure(endpoint.Hostname(), err))
+		}
+		bounded, owned = protected, protected
 	}
 	if bind != nil {
 		sealed, err := negotiateSealedBind(bounded, bind.Client, bind.SPN)

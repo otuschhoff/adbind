@@ -1,0 +1,145 @@
+package sspimachine
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"errors"
+	"net"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+func verifyDirectory(ctx context.Context, conn *ldap.Conn, raw net.Conn, owner *Client) error {
+	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	stop := netutil.CloseOnCancel(bounded, raw)
+	defer stop()
+	search := func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		if err := bounded.Err(); err != nil {
+			return nil, err
+		}
+		result, err := conn.Search(request)
+		if bounded.Err() != nil {
+			return nil, bounded.Err()
+		}
+		if err != nil {
+			return nil, err
+		}
+		if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 {
+			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory verification requires exactly one local authoritative object")}
+		}
+		if err := validateIdentityAttributes(result.Entries[0]); err != nil {
+			return nil, &ldaptransport.ProtectionError{Host: owner.options.DC, Err: err}
+		}
+		return result, nil
+	}
+	root, err := search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 2, false,
+		"(objectClass=*)", []string{"defaultNamingContext", "dnsHostName"}, nil))
+	if err != nil {
+		return err
+	}
+	base := domaininfo.DomainToBaseDN(owner.options.Domain)
+	dn, err := ldap.ParseDN(base)
+	if err != nil {
+		return err
+	}
+	namingContexts := root.Entries[0].GetEqualFoldAttributeValues("defaultNamingContext")
+	hosts := root.Entries[0].GetEqualFoldAttributeValues("dnsHostName")
+	if root.Entries[0].DN != "" || len(namingContexts) != 1 || len(hosts) != 1 || len(namingContexts[0]) > 2048 || !strings.EqualFold(hosts[0], owner.options.DC) {
+		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI root DSE did not confirm the pinned DC and domain")}
+	}
+	actualDN, err := ldap.ParseDN(namingContexts[0])
+	if err != nil || !dn.EqualFold(actualDN) {
+		return &ldaptransport.ProtectionError{Host: owner.options.DC, Err: errors.New("SSPI directory naming context differs from machine authority")}
+	}
+	account := owner.identity.Computer + "$"
+	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 1, 2, false,
+		"(&(objectClass=computer)(sAMAccountName="+ldap.EscapeFilter(account)+"))",
+		[]string{"objectClass", "objectGUID", "objectSid", "sAMAccountName", "userAccountControl"}, nil))
+	if err != nil {
+		return err
+	}
+	if err := owner.confirmDirectory(result.Entries[0]); err != nil {
+		return err
+	}
+	if !stop() || bounded.Err() != nil {
+		return bounded.Err()
+	}
+	return nil
+}
+
+func (c *Client) confirmDirectory(entry *ldap.Entry) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	fail := func() error {
+		return c.fail(&ldaptransport.ProtectionError{Host: c.options.DC, Err: errors.New("SSPI directory object does not confirm an enabled machine account")})
+	}
+	if c.state != negotiated || !time.Now().Before(c.expires) || entry == nil || len(entry.DN) > 2048 {
+		return fail()
+	}
+	if err := validateIdentityAttributes(entry); err != nil {
+		return fail()
+	}
+	base, err := ldap.ParseDN(domaininfo.DomainToBaseDN(c.options.Domain))
+	if err != nil {
+		return fail()
+	}
+	dn, err := ldap.ParseDN(entry.DN)
+	if err != nil || !base.AncestorOfFold(dn) {
+		return fail()
+	}
+	accounts := entry.GetEqualFoldAttributeValues("sAMAccountName")
+	uac := entry.GetEqualFoldAttributeValues("userAccountControl")
+	guids := entry.GetEqualFoldRawAttributeValues("objectGUID")
+	sids := entry.GetEqualFoldRawAttributeValues("objectSid")
+	if len(accounts) != 1 || !strings.EqualFold(accounts[0], c.identity.Computer+"$") || len(uac) != 1 || len(uac[0]) > 10 ||
+		len(guids) != 1 || len(guids[0]) != 16 || bytes.Equal(guids[0], make([]byte, 16)) || len(sids) != 1 || len(sids[0]) != 28 {
+		return fail()
+	}
+	flags, err := strconv.ParseUint(uac[0], 10, 32)
+	trust := flags & (0x1000 | 0x2000)
+	if err != nil || flags&2 != 0 || (trust != 0x1000 && trust != 0x2000) || flags&0x200 != 0 {
+		return fail()
+	}
+	computer := false
+	for _, class := range entry.GetEqualFoldAttributeValues("objectClass") {
+		computer = computer || strings.EqualFold(class, "computer")
+	}
+	sid := ldapattr.ExtractSID(string(sids[0]))
+	if !computer || !strings.HasPrefix(sid, "S-1-5-21-") {
+		return fail()
+	}
+	guid := hex.EncodeToString(guids[0])
+	if c.objectSID != "" && (c.objectSID != sid || c.objectGUID != guid) {
+		return fail()
+	}
+	c.objectSID, c.objectGUID = sid, guid
+	return nil
+}
+
+func validateIdentityAttributes(entry *ldap.Entry) error {
+	if len(entry.Attributes) > 16 {
+		return errors.New("SSPI identity response exceeds its attribute bound")
+	}
+	seen := make(map[string]bool)
+	for _, attribute := range entry.Attributes {
+		if attribute == nil || len(attribute.Name) == 0 || len(attribute.Name) > 128 ||
+			len(attribute.Values) > 128 || len(attribute.ByteValues) > 128 {
+			return errors.New("SSPI identity attribute is malformed or exceeds its bound")
+		}
+		name := strings.ToLower(attribute.Name)
+		if seen[name] {
+			return errors.New("SSPI identity response has ambiguous duplicate attributes")
+		}
+		seen[name] = true
+	}
+	return nil
+}

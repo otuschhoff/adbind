@@ -9,6 +9,15 @@ keytab rotation can still replace a validated generation. New installation
 manifests pin backend/account ownership, and pre-W18 executables reject those
 manifests; use matched daemon/controller versions rather than an in-place downgrade.
 
+W19 has a dormant, offline-tested native SSPI transport adapter, not a deployable
+SSPI service. `credential_backend: sspi` still fails explicitly before credentials
+or network acquisition. Do not replace the virtual service account with LocalSystem,
+export machine secrets, weaken LDAP policies or treat cross-build/mock results as
+native certification. Activation requires fresh consenting target-host evidence
+for actual machine authority, enforced channel binding and encrypted payloads,
+rotation/recovery and native resource/time limits. Existing keytab deployment,
+foreground operation and password-confirmation behavior are unchanged.
+
 ## Windows proxy service and foreground (W16)
 
 Windows supports the DNS/Kerberos/LDAP proxy profile, not winbind sockets or
