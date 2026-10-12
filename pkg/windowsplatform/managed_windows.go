@@ -41,6 +41,13 @@ func ServiceSID(name string) (string, error) {
 }
 
 func managedDescriptor(sid string, directory, writable, executable bool) (*windows.SECURITY_DESCRIPTOR, error) {
+	if sid == "" {
+		flags := ""
+		if directory {
+			flags = "OICI"
+		}
+		return windows.SecurityDescriptorFromString("O:BAD:P(A;" + flags + ";FA;;;SY)(A;" + flags + ";FA;;;BA)")
+	}
 	parsed, err := windows.StringToSid(sid)
 	if err != nil || !parsed.IsValid() || !strings.HasPrefix(sid, "S-1-5-80-") {
 		return nil, errors.Join(errors.New("managed access requires a service SID"), err)
@@ -90,15 +97,18 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 		return errors.Join(errors.New("managed objects require protected DACLs"), err)
 	}
 	acl, _, err := actual.DACL()
-	if err != nil || acl == nil || acl.AceCount != 3 {
-		return errors.Join(errors.New("managed DACL must contain exactly three explicit grants"), err)
+	if err != nil {
+		return err
 	}
 	expected, _, err := want.DACL()
 	if err != nil {
 		return err
 	}
-	seen := make(map[string]bool, 3)
-	for i := uint32(0); i < 3; i++ {
+	if acl == nil || acl.AceCount != expected.AceCount {
+		return errors.New("managed DACL must contain exactly the expected explicit grants")
+	}
+	seen := make(map[string]bool, int(expected.AceCount))
+	for i := uint32(0); i < uint32(expected.AceCount); i++ {
 		var ace *windows.ACCESS_ALLOWED_ACE
 		if err := windows.GetAce(acl, i, &ace); err != nil {
 			return err
@@ -112,7 +122,7 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 		}
 		seen[identity.String()] = true
 		matched := false
-		for j := uint32(0); j < 3; j++ {
+		for j := uint32(0); j < uint32(expected.AceCount); j++ {
 			var other *windows.ACCESS_ALLOWED_ACE
 			if err := windows.GetAce(expected, j, &other); err != nil {
 				return err
@@ -130,6 +140,19 @@ func validateManagedHandle(handle windows.Handle, sid string, directory, writabl
 // OpenManagedDirectory never repairs existing ACLs. created contains only
 // directories exclusively created by this call, including on partial failure.
 func OpenManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDirectory, created []string, err error) {
+	if sid == "" {
+		return nil, nil, errors.New("managed service access requires an explicit service SID")
+	}
+	return openManagedDirectory(path, sid, writable, create)
+}
+
+// OpenAdminDirectory anchors publication inputs accessible only to SYSTEM and
+// Administrators, without granting a service or interactive user access.
+func OpenAdminDirectory(path string, create bool) (*ManagedDirectory, []string, error) {
+	return openManagedDirectory(path, "", false, create)
+}
+
+func openManagedDirectory(path, sid string, writable, create bool) (_ *ManagedDirectory, created []string, err error) {
 	if err := ValidateLocalPath(path); err != nil {
 		return nil, nil, err
 	}

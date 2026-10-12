@@ -1,0 +1,221 @@
+package krb5
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/gokrb5/v8/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
+	"github.com/otuschhoff/gokrb5/v8/crypto"
+	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
+	"github.com/otuschhoff/gokrb5/v8/iana/patype"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v8/messages"
+	"github.com/otuschhoff/gokrb5/v8/types"
+)
+
+type provisioningTransport struct {
+	transport contextKDCTransport
+	hint      *messages.KRBError
+	requests  int
+}
+
+// ValidateProvisioningLDAP independently logs in with candidate keys and runs
+// the directory proof over mutually authenticated AES GSS confidentiality.
+func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, data []byte, proof func(*ldap.Conn) error) error {
+	if ctx == nil || proof == nil || len(data) == 0 || len(data) > 65536 {
+		return errors.New("bounded candidate keys and directory proof required")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	k := keytab.New()
+	if err := k.Unmarshal(data); err != nil {
+		return errors.New("candidate keytab is invalid")
+	}
+	defer func() {
+		for _, entry := range k.Entries {
+			clear(entry.Key.KeyValue)
+		}
+	}()
+	if len(k.Entries) != 1 || k.Entries[0].Principal.String() != account+"@"+realm ||
+		k.Entries[0].Key.KeyType != 18 || k.Entries[0].KVNO == 0 || len(k.Entries[0].Key.KeyValue) != 32 {
+		return errors.New("candidate must contain exactly the confirmed AES256 machine key")
+	}
+	config := krbconfig.New()
+	builder := NewConfigBuilder()
+	builder.EnsureTGSOptions(config)
+	config.LibDefaults.DefaultRealm = realm
+	config.LibDefaults.Canonicalize = false
+	config.LibDefaults.DefaultTktEnctypes = []string{"aes256-cts-hmac-sha1-96"}
+	config.LibDefaults.DefaultTktEnctypeIDs = []int32{18}
+	builder.EnsureRealm(config, realm, contextKDCURL)
+	restrictContextKDCs(config)
+	c := client.NewWithKeytab(account, realm, k, config, client.DisablePAFXFAST(true),
+		client.KKDCPClient(&http.Client{Transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}))
+	defer c.Destroy()
+	if err := c.Login(); err != nil {
+		return errors.New("selected DC did not validate candidate machine TGT")
+	}
+	spn := "ldap/" + dc
+	ticket, key, err := c.GetServiceTicket(spn)
+	if err != nil || ticket.Realm != realm || ticket.EncPart.EType != 17 && ticket.EncPart.EType != 18 ||
+		key.KeyType != 17 && key.KeyType != 18 {
+		clear(key.KeyValue)
+		return errors.New("selected DC did not issue a protected machine LDAP ticket")
+	}
+	defer clear(key.KeyValue)
+	context := NewGSSAPIClient(c, ticket, key, false)
+	if err := context.RequireConfidentiality(); err != nil {
+		_ = context.DeleteSecContext()
+		return errors.New("candidate machine LDAP confidentiality is unavailable")
+	}
+	conn, raw, err := ldaptransport.DialSealed(ctx, "ldap://"+dc, nil, nil, nil,
+		ldaptransport.SealedBind{Client: context, SPN: spn + "@" + realm, Proxy: true})
+	if err != nil {
+		return errors.New("candidate protected machine LDAP bind failed")
+	}
+	defer conn.Close()
+	stop := netutil.CloseOnCancel(ctx, raw)
+	defer stop()
+	if err := proof(conn); err != nil {
+		return errors.New("candidate protected machine LDAP identity proof failed")
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	return nil
+}
+
+func (t *provisioningTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	t.requests++
+	if t.requests > 2 {
+		request.Body.Close()
+		return nil, errors.New("provisioning permits one KDC hint and one password proof on the selected DC")
+	}
+	response, err := t.transport.RoundTrip(request)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := io.ReadAll(io.LimitReader(response.Body, maxKRBFrame+4097))
+	closeErr := response.Body.Close()
+	if err != nil || closeErr != nil || len(encoded) > maxKRBFrame+4096 {
+		return nil, errors.New("invalid bounded provisioning KDC response")
+	}
+	var proxy types.KDCProxyMessage
+	if err := proxy.Unmarshal(encoded); err != nil {
+		return nil, errors.New("invalid provisioning KDC envelope")
+	}
+	payload, err := proxy.KerberosMessage()
+	if err != nil {
+		return nil, errors.New("invalid provisioning KDC message")
+	}
+	var hint messages.KRBError
+	if hint.Unmarshal(payload) == nil {
+		if t.requests != 1 || hint.ErrorCode != errorcode.KDC_ERR_PREAUTH_REQUIRED ||
+			confirmedAESHint(&hint) != nil {
+			return nil, errors.New("provisioning KDC did not provide a usable explicit AES salt")
+		}
+		t.hint = &hint
+	} else if t.requests != 2 || t.hint == nil {
+		return nil, errors.New("provisioning requires a fresh explicit salt before password proof")
+	}
+	response.Body = io.NopCloser(bytes.NewReader(encoded))
+	return response, nil
+}
+
+func confirmedAESHint(hint *messages.KRBError) error {
+	if hint == nil || hint.ErrorCode != errorcode.KDC_ERR_PREAUTH_REQUIRED || len(hint.EData) > 65536 {
+		return errors.New("explicit AES preauthentication hints required")
+	}
+	var sequence types.PADataSequence
+	if sequence.Unmarshal(hint.EData) != nil {
+		return errors.New("invalid preauthentication hints")
+	}
+	found := false
+	for _, pa := range sequence {
+		if pa.PADataType != patype.PA_ETYPE_INFO2 {
+			continue
+		}
+		info, err := pa.GetETypeInfo2()
+		if err != nil {
+			return errors.New("invalid AES salt hints")
+		}
+		for _, entry := range info {
+			if entry.EType != 18 {
+				continue
+			}
+			if found || entry.Salt == "" || len(entry.Salt) > 1024 ||
+				strings.ContainsRune(entry.Salt, 0) || len(entry.S2KParams) != 0 && string(entry.S2KParams) != "\x00\x00\x10\x00" {
+				return errors.New("ambiguous or unsupported AES salt/derivation parameters")
+			}
+			found = true
+		}
+	}
+	if !found {
+		return errors.New("no explicit AES256 salt supplied by the KDC")
+	}
+	return nil
+}
+
+// DeriveProvisioningKeytab uses the selected DC's explicit salt, verifies the
+// resulting AS reply, and emits only that proven AES256 machine key. It never
+// guesses an AD computer salt or writes a local artifact.
+func DeriveProvisioningKeytab(ctx context.Context, account, realm, dc string, kvno uint32, password []byte) ([]byte, error) {
+	if ctx == nil || ctx.Err() != nil || kvno == 0 || len(password) < 32 ||
+		account == "" || !strings.HasSuffix(account, "$") || strings.ContainsAny(account, `/@\`+"\x00\r\n") ||
+		realm == "" || realm != strings.ToUpper(realm) || dc == "" ||
+		!strings.HasSuffix(strings.ToLower(dc), "."+strings.ToLower(realm)) {
+		return nil, errors.New("provisioning requires exact machine account, realm, DC and confirmed KVNO")
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	builder := NewConfigBuilder()
+	config := krbconfig.New()
+	builder.EnsureTGSOptions(config)
+	config.LibDefaults.DefaultRealm = realm
+	config.LibDefaults.Canonicalize = false
+	config.LibDefaults.DefaultTktEnctypes = []string{"aes256-cts-hmac-sha1-96"}
+	config.LibDefaults.DefaultTktEnctypeIDs = []int32{18}
+	builder.EnsureRealm(config, realm, contextKDCURL)
+	restrictContextKDCs(config)
+	transport := &provisioningTransport{transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}
+	c := client.NewWithPassword(account, realm, string(password), config,
+		client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: transport}))
+	defer c.Destroy()
+	request, err := messages.NewASReqForTGT(realm, config, c.Credentials.CName())
+	if err != nil {
+		return nil, errors.New("could not construct provisioning TGT request")
+	}
+	reply, err := c.ASExchange(realm, request, 0)
+	if err != nil || ctx.Err() != nil || transport.hint == nil || reply.EncPart.EType != 18 ||
+		reply.EncPart.KVNO != int(kvno) || reply.CRealm != realm ||
+		len(reply.CName.NameString) != 1 || reply.CName.NameString[0] != account ||
+		reply.Ticket.EncPart.EType != 17 && reply.Ticket.EncPart.EType != 18 ||
+		reply.DecryptedEncPart.Key.KeyType != 18 {
+		clear(reply.DecryptedEncPart.Key.KeyValue)
+		return nil, errors.New("selected DC did not confirm the exact AES machine TGT and key version")
+	}
+	defer clear(reply.DecryptedEncPart.Key.KeyValue)
+	etype, err := crypto.GetEtype(18)
+	if err != nil {
+		return nil, errors.New("AES256 derivation is unavailable")
+	}
+	key, _, err := c.Key(etype, int(kvno), transport.hint)
+	if err != nil || key.KeyType != 18 || len(key.KeyValue) != 32 {
+		clear(key.KeyValue)
+		return nil, errors.New("confirmed AES key derivation failed")
+	}
+	defer clear(key.KeyValue)
+	k := keytab.New()
+	k.Entries = []keytab.Entry{{Principal: keytab.Principal{Realm: realm, Components: []string{account}, NameType: 1},
+		Timestamp: time.Now().UTC(), KVNO: kvno, Key: key}}
+	return k.Marshal()
+}

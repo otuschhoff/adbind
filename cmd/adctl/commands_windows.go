@@ -8,6 +8,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/servicelog"
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
+	"github.com/otuschhoff/adbind/pkg/windowsjoin"
 
 	"github.com/spf13/cobra"
 )
@@ -22,7 +23,46 @@ func unsupportedCommand(name, reason string) *cobra.Command {
 }
 
 func newJoinCmd() *cobra.Command {
-	return unsupportedCommand("join", "Windows AD join/reset is not supported; service enable requires an existing keytab")
+	return newWindowsJoinCommand(windowsjoin.ValidateWindowsOptions)
+}
+
+func newWindowsJoinCommand(validate func(windowsjoin.Options) (windowsjoin.Plan, error)) *cobra.Command {
+	var opts windowsjoin.Options
+	cmd := &cobra.Command{Use: "join", Short: "Plan separate Windows adbind account credentials (live W20 qualification pending)",
+		SilenceUsage: true,
+		Long: "Windows join provisions a separate dedicated account, never the Windows host account. " +
+			"Dry-run performs no AD lookups, reads no passwords and makes no changes. " +
+			"Live mutation remains unavailable until W20 native lifecycle qualification.",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if !opts.DryRun {
+				return windowsjoin.ErrUnqualified
+			}
+			plan, err := validate(opts)
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(plan)
+		}}
+	flags := cmd.Flags()
+	flags.StringVar(&opts.Domain, "domain", "", "Explicit AD DNS domain")
+	flags.StringVar(&opts.Account, "account", "", "Separate computer-style account ending in $ (never the host account)")
+	flags.StringVar(&opts.OU, "ou", "", "Explicit full target OU/container DN")
+	flags.StringVar(&opts.Server, "server", "", "Exact owning DC DNS name in the selected domain")
+	flags.StringVar(&opts.User, "user", "", "Explicit delegated provisioning authority user; never include a password")
+	flags.StringVar(&opts.Keytab, "keytab", "", "Absolute local keytab publication path")
+	flags.StringVar(&opts.OwnershipRecord, "ownership-record", "", "Absolute protected ownership metadata path beside the keytab")
+	flags.StringVar(&opts.CAFile, "tls-ca", "", "Optional local upstream CA PEM file")
+	flags.StringVar(&opts.AccountGUID, "account-guid", "", "Exact existing dedicated account GUID for adoption/rotation")
+	flags.StringVar(&opts.AccountSID, "account-sid", "", "Exact existing dedicated account SID for adoption/rotation")
+	flags.StringVar(&opts.Resume, "resume", "", "Recorded operation ID to reconcile without password reset")
+	flags.BoolVar(&opts.AdoptExisting, "adopt-existing", false, "Explicit adoption of a durably proven-owned dedicated account")
+	flags.BoolVar(&opts.Rotate, "rotate", false, "Explicit coordinated dedicated account password/keytab rotation")
+	flags.BoolVar(&opts.AcknowledgeAccountChange, "acknowledge-account-change", false, "Acknowledge the irreversible remote password-change boundary")
+	flags.BoolVar(&opts.DryRun, "dry-run", false, "Validate local options only; no secret input, AD lookups or mutation")
+	flags.DurationVar(&opts.Timeout, "timeout", time.Minute, "Total operation deadline (one second to five minutes)")
+	flags.Bool("json", false, "Emit schema-versioned JSON (dry-run always emits JSON)")
+	return cmd
 }
 
 func newSPNCmd() *cobra.Command {

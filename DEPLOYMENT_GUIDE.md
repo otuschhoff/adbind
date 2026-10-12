@@ -219,6 +219,143 @@ earlier offline PASS, or a partially successful campaign. Other target OSes,
 rotation/recovery, two-hour soak/100 restarts, and production integration
 remain separate W19/W21 gates.
 
+## Windows dedicated-account planning and qualification (W20)
+
+W20 is **in progress**, not qualified for production. Windows `adctl join`
+accepts only non-mutating `--dry-run` at present; live requests fail before
+prompting for credentials or contacting AD. Windows OS domain join/rejoin and
+host-account reset remain unsupported. Linux join is unchanged.
+
+```powershell
+adctl.exe join --dry-run --json --domain ad.example.com `
+  --server dc01.ad.example.com --account 'ADBIND-PROXY01$' `
+  --ou 'CN=Computers,DC=ad,DC=example,DC=com' `
+  --user provisioner@ad.example.com `
+  --keytab 'C:\Provisioning\adbind-inputs\machine.keytab' `
+  --ownership-record 'C:\Provisioning\adbind-inputs\ownership.json'
+```
+
+Dry-run uses local host/path APIs only, consumes no password, creates no files
+or directories, makes no AD lookups, and reports `permission: unverified`.
+The keytab and ownership record must share a private local-drive directory.
+Adoption and rotation additionally require exact SID/GUID and
+`--acknowledge-account-change`. Resume accepts an operation ID plus explicit
+domain/DC/authority/ownership path, without new-operation account/OU/keytab
+options. None of these live modes is enabled by supplying an acknowledgement.
+
+The test-only `TestW20ManualLifecycle` is restricted to manually elevated
+execution on the consenting Server 2019 lab `labd1-node01`, the current DC
+`labd1dc01.eu.example.com`, and freshly absent `ADBW20T01$`/`ADBW20T02$` in
+`CN=Computers,DC=eu,DC=example,DC=com`. Existing accounts are never implicitly
+adopted. Enter the explicit delegated authority's password in the test's secure
+terminal prompt; never put a password in arguments, environment, config,
+transcripts or chat. Local elevation does not grant AD authority. Provisioning
+uses verified StartTLS with explicit authority; candidate validation independently
+uses selected-DC AES TGT and mutually authenticated GSS-sealed machine LDAP.
+No Windows host-secret export, implicit service installation, SPN management or
+policy changes.
+
+Authority must have the separately delegated container/account rights for new
+computer creation, the relevant new-object attributes, password reset and
+enabling the owned new account, plus reading identity/version attributes.
+Domain Admin membership is not a prerequisite.
+
+Operations have a default 60-second/max-five-minute deadline and a separate
+30-second compensation budget. Non-secret immutable stage journals and private
+candidate/backup keys are retained under an anchored Administrators/SYSTEM-only
+directory. Publication preserves prior inputs until positive validation and
+requires the expected generation/hash. It never installs/restarts a service:
+subsequent `service enable` is a separate operation validating service-SID access.
+Replication readiness is explicitly **selected DC only**, not a claim that all
+DCs already accept the new password. Rotation cannot roll back a changed AD
+password using an old local keytab.
+
+The approved initial LDAP adapter intentionally refuses automatic rollback
+deletion: verified read-only rootDSE on the selected DC does not advertise
+standard assertion control `1.3.6.1.1.12`, and a read-then-delete would not prove
+the required unchanged-object condition at the mutation boundary. Such failures
+return nonzero `recovery_required`, retain evidence, and require separately
+acknowledged administrator cleanup of the exact owned disposable object.
+Resume can validate and publish a proven retained candidate; it cannot create
+an object, reset a password or guess lost keys. An authenticated USN advance is
+accepted only when bounded same-object replication metadata accounts for the
+current USN and proves that only server-maintained `lastLogonTimestamp` changed.
+Other remote version/identity changes remain failures.
+Missing/ambiguous evidence requires administrator reconciliation, not blind retry.
+
+Isolated Server 2019/current-DC qualification has passed exact retained-candidate
+resume, duplicate refusal, owned rotation/adoption, and publication-refusal
+recovery without another password write. Separately authorized testing under the
+actual `NT SERVICE\adbind-w20-t01` account also passed protected directory GUID/SID
+proof, loopback-only listeners, restart/logging and source preservation. The
+temporary service and managed roots were removed and their absence verified.
+Elevated native private publication, hardlink rejection and genuine partial
+publication/recovery tests each passed ten times, with no skips.
+
+These runs used an authority with broader AD administrative privileges; they
+**do not qualify minimum delegation**. Production join remains gated.
+
+### Minimum-delegation requirements for administrator review
+
+This is a review plan, **not authorization or executable instructions to change
+AD permissions**. The current lab consent does not authorize new ACLs, policy
+changes, a new authority account or a new container. Agree and authorize those
+separately before modifying the fixed-scope qualification harness.
+
+Use a dedicated non-administrative provisioning identity and an empty isolated
+qualification OU, for example
+`OU=ADBind-W20-Qualification,DC=eu,DC=example,DC=com`. It must contain no Windows
+host or production service accounts. Keep local elevation separate from AD
+authority: the administrator runs the tool locally, while the console prompt
+supplies the explicitly delegated AD identity.
+
+**Do not grant creation rights across `CN=Computers` to claim name-limited
+delegation.** A normal computer-class Create Child ACE is scoped to the container
+and object class, not to the two permitted account names. An isolated OU bounds
+that permission; the harness additionally enforces its approved names/DC/host.
+An administrator precreating objects is not a substitute for testing delegated
+new-account creation.
+
+| Permission | Bounded scope and purpose |
+| --- | --- |
+| Create Child, computer class only | The dedicated qualification OU itself; no permission to create users, groups, OUs or objects elsewhere. |
+| List/read the OU and computer identity properties | Confirm the approved container, duplicate-name absence, owning object and recorded version. Ordinary read-only domain/rootDSE/host-account discovery must also work. |
+| Write the provisioned account's named attributes | Only descendant disposable computer objects: `sAMAccountName`, `userPrincipalName`, `description`, `msDS-SupportedEncryptionTypes`, and `userAccountControl`. The initial Add also sets `cn` and the computer object class; do not turn this into a general rename/class-change grant. |
+| Reset Password extended right | Only descendant disposable computer objects, for the verified-TLS `unicodePwd` replacement. This is Microsoft's [User-Force-Change-Password](https://learn.microsoft.com/en-us/windows/win32/adschema/r-user-force-change-password) right, GUID `00299570-246d-11d0-a768-00aa006e0529`. Do not substitute All Extended Rights. |
+| Read identity/version/ownership metadata | Include `objectClass`, `objectGUID`, `objectSid`, `sAMAccountName`, `userAccountControl`, `uSNChanged`, `msDS-KeyVersionNumber`, `msDS-SupportedEncryptionTypes`, `description`, and [msDS-ReplAttributeMetaData](https://learn.microsoft.com/en-us/windows/win32/adschema/a-msds-replattributemetadata). This is non-secret per-attribute replication metadata, not permission to replicate directory secrets. |
+
+Do not delegate password reset or attribute writes to the Windows host, other
+containers or unrelated accounts. Do not grant Domain/Enterprise Admin,
+GenericAll, Write DACL/Owner, group-membership management, directory-replication
+secret access, SPN/DNS-hostname management, or domain password/lockout-policy
+changes for this workflow. Explicit administrator cleanup can remain separate:
+the provisioning identity does not need Delete Child/Delete Tree or automatic
+rollback rights.
+
+Have the administrator resolve attribute/class GUIDs against the actual schema,
+review existing and inherited ACEs (including creator-owner rights), and record
+effective scope and the authority's lack of broader privileges. Do not assume
+that adding narrow ACEs removes already inherited broad access. Do not rely on
+or increase machine-account quota as proof of bounded delegation.
+
+After scope approval, qualify fresh creation, enabling, AES derivation,
+independent machine LDAP, rotation and recovery using that identity, without
+elevated AD credentials. Confirm that writes outside the test OU and changes to
+the host account are denied; any attempted negative write test needs its own
+explicit authorization and nonproduction target. Retain non-secret results and
+effective-permission evidence, never passwords/keytabs. The current disposable
+names already exist in `CN=Computers`: review their exact GUID/SID and approve
+cleanup separately before reuse. Do not move/take over existing objects or
+silently expand the current harness's container scope.
+
+The initial native adapter requires a domain-joined host so that its existing
+Windows computer SID/GUID can be confirmed and excluded. This restriction is
+not a new requirement for the existing keytab daemon/deployment path. Unjoined/
+cross-domain provisioning, broader native failure-boundary qualification,
+operator cleanup/recovery qualification, complete production CLI integration
+and the remaining W20 exit gates are still pending. A finite isolated test
+must not be presented as completed W20 or release qualification.
+
 ## Windows proxy service and foreground (W16)
 
 Windows supports the DNS/Kerberos/LDAP proxy profile, not winbind sockets or

@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/windowsinstall"
+	"github.com/otuschhoff/adbind/pkg/windowsjoin"
 )
 
 func TestWindowsUnsupportedCommandsFailBeforePromptOrMutation(t *testing.T) {
 	for _, args := range [][]string{
-		{"join", "--domain", "example.test"}, {"spn", "add", "host/fixture"},
+		{"spn", "add", "host/fixture"},
 		{"spn", "list"}, {"spn", "del", "host/fixture"},
 	} {
 		cmd := newControlCommand()
@@ -24,6 +25,48 @@ func TestWindowsUnsupportedCommandsFailBeforePromptOrMutation(t *testing.T) {
 		cmd.SetArgs(args)
 		if err := cmd.Execute(); err == nil || !strings.Contains(err.Error(), "unsupported on Windows") {
 			t.Fatalf("unsupported command %v was not rejected: %v", args, err)
+		}
+	}
+}
+
+func TestWindowsJoinDryRunAndLiveGate(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		called := false
+		cmd := newWindowsJoinCommand(func(o windowsjoin.Options) (windowsjoin.Plan, error) {
+			called = true
+			if !o.DryRun || o.Domain != "ad.example.com" || o.Account != "ADBW20T01$" ||
+				o.Server != "dc.ad.example.com" || o.User != "delegate@ad.example.com" ||
+				o.OwnershipRecord != `C:\Private\ownership.json` {
+				t.Fatal("join flags did not reach option validation", o)
+			}
+			return windowsjoin.BuildPlan(o, "HOST")
+		})
+		var output bytes.Buffer
+		cmd.SetOut(&output)
+		cmd.SetErr(io.Discard)
+		args := []string{"--domain", "ad.example.com", "--account", "ADBW20T01$", "--server", "dc.ad.example.com",
+			"--user", "delegate@ad.example.com", "--ou", "CN=Computers,DC=ad,DC=example,DC=com",
+			"--keytab", `C:\Private\candidate.keytab`, "--ownership-record", `C:\Private\ownership.json`}
+		if dryRun {
+			args = append(args, "--dry-run", "--json")
+		}
+		cmd.SetArgs(args)
+		err := cmd.Execute()
+		if !dryRun {
+			if !errors.Is(err, windowsjoin.ErrUnqualified) || called || output.Len() != 0 {
+				t.Fatal("unqualified mutation passed the gate", err)
+			}
+		} else {
+			var p windowsjoin.Plan
+			if err != nil || !called || json.Unmarshal(output.Bytes(), &p) != nil || !p.DryRun ||
+				p.Permission != "unverified" || p.ReadOnlyAD || p.SchemaVersion != 1 {
+				t.Fatal("dry-run output hides uncertainty or implies mutation", err)
+			}
+		}
+		for _, forbidden := range []string{"password", "admin-password", "force", "reset-host"} {
+			if cmd.Flags().Lookup(forbidden) != nil {
+				t.Fatal("unsafe join option registered", forbidden)
+			}
 		}
 	}
 }

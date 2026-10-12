@@ -1,0 +1,438 @@
+package windowsjoin
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+)
+
+var ErrRecoveryRequired = errors.New("dedicated account recovery required")
+
+type Stage string
+
+const (
+	Planned            Stage = "planned"
+	Creating           Stage = "creating"
+	Created            Stage = "created"
+	PasswordChanging   Stage = "password_changing"
+	PasswordChanged    Stage = "password_changed"
+	CandidateValidated Stage = "candidate_validated"
+	Publishing         Stage = "publishing"
+	Published          Stage = "published"
+	Compensating       Stage = "compensating"
+	Compensated        Stage = "compensated"
+	RecoveryRequired   Stage = "recovery_required"
+)
+
+// Record is non-secret recovery evidence, not a password escrow.
+type Record struct {
+	SchemaVersion int      `json:"schema_version"`
+	OperationID   string   `json:"operation_id"`
+	Plan          Plan     `json:"plan"`
+	Host          Identity `json:"host"`
+	Object        Identity `json:"object"`
+	Stage         Stage    `json:"stage"`
+	NewObject     bool     `json:"new_object"`
+	KeytabSHA256  string   `json:"keytab_sha256,omitempty"`
+	Generation    uint64   `json:"generation"`
+}
+
+// Remote owns one exact DC connection/authority. Writes are single attempts.
+// CompareDelete must enforce the supplied identity/version at the mutation
+// boundary, or refuse: a read-then-delete implementation is not sufficient.
+type Remote interface {
+	Preflight(context.Context, Plan) (host Identity, existing *Identity, err error)
+	Create(context.Context, Plan, string) (Identity, error)
+	SetPassword(context.Context, Plan, Identity, []byte) (Identity, error)
+	DeriveKeytab(context.Context, Plan, Identity, []byte) ([]byte, error)
+	// Validate returns the authenticated identity, allowing only independently
+	// proven server-maintained logon metadata to advance its recorded USN.
+	Validate(context.Context, Plan, Identity, []byte) (Identity, error)
+	ReadIdentity(context.Context, Plan, Identity) (Identity, error)
+	CompareDelete(context.Context, Plan, Identity, string) error
+}
+
+// Store retains exclusive anchored ownership across the entire operation.
+// Save must durably retain each intent before its corresponding mutation.
+// Publish must enforce the expected prior generation/hash, preserve old inputs
+// until validation and make publication recoverable across partial failures.
+type Store interface {
+	Begin(context.Context, Record) error
+	Save(context.Context, Record) error
+	Ownership(context.Context) (Record, error)
+	Load(context.Context, string) (Record, []byte, error)
+	StageCandidate(context.Context, Record, []byte) error
+	Publish(context.Context, Record, []byte, *Record) error
+}
+
+type Lifecycle struct {
+	Remote Remote
+	Store  Store
+}
+
+type Result struct {
+	SchemaVersion int    `json:"schema_version"`
+	Status        string `json:"status"`
+	OperationID   string `json:"operation_id"`
+	Stage         Stage  `json:"stage"`
+	Principal     string `json:"principal"`
+	AccountGUID   string `json:"account_guid"`
+	AccountSID    string `json:"account_sid"`
+	KVNO          uint32 `json:"kvno"`
+	Keytab        string `json:"keytab"`
+	Replication   string `json:"replication"`
+	ServiceAction string `json:"service_action"`
+}
+
+type Failure struct {
+	Stage            Stage
+	RecoveryRequired bool
+	cause            error
+}
+
+func (e *Failure) Error() string {
+	if e.RecoveryRequired {
+		return fmt.Sprintf("recovery_required at %s: retain protected operation evidence; do not blindly rerun join or reset the account", e.Stage)
+	}
+	return fmt.Sprintf("dedicated-account operation failed at %s; no usable keytab published", e.Stage)
+}
+
+func (e *Failure) Unwrap() []error {
+	if e.RecoveryRequired {
+		return []error{ErrRecoveryRequired, e.cause}
+	}
+	return []error{e.cause}
+}
+
+func result(r Record, status string) Result {
+	return Result{SchemaVersion: SchemaVersion, Status: status, OperationID: r.OperationID,
+		Stage: r.Stage, Principal: r.Plan.Principal, AccountGUID: r.Object.GUID, AccountSID: r.Object.SID,
+		KVNO: r.Object.KVNO, Keytab: r.Plan.Keytab, Replication: "selected_dc_only",
+		ServiceAction: "none"}
+}
+
+func sameObject(a, b Identity) bool {
+	return a.GUID == b.GUID && a.SID == b.SID && a.DN == b.DN && a.Account == b.Account
+}
+
+func sameVersion(a, b Identity) bool {
+	return sameObject(a, b) && a.USN == b.USN && a.KVNO == b.KVNO
+}
+
+func validateCandidate(p Plan, object Identity, data []byte) error {
+	if len(data) == 0 || len(data) > 65536 || object.KVNO == 0 {
+		return errors.New("candidate requires a bounded keytab and confirmed nonzero KVNO")
+	}
+	k := keytab.New()
+	if err := k.Unmarshal(data); err != nil {
+		return errors.New("candidate keytab is invalid")
+	}
+	defer func() {
+		for _, entry := range k.Entries {
+			clear(entry.Key.KeyValue)
+		}
+	}()
+	if len(k.Entries) < 1 || len(k.Entries) > 2 {
+		return errors.New("candidate must contain only usable AES machine keys")
+	}
+	seen := make(map[int32]bool)
+	for _, entry := range k.Entries {
+		if entry.Principal.String() != p.Principal || entry.KVNO != object.KVNO ||
+			(entry.Key.KeyType != 17 && entry.Key.KeyType != 18) || seen[entry.Key.KeyType] ||
+			entry.Key.KeyType == 17 && len(entry.Key.KeyValue) != 16 ||
+			entry.Key.KeyType == 18 && len(entry.Key.KeyValue) != 32 {
+			return errors.New("candidate principal, KVNO or encryption type does not match the confirmed account")
+		}
+		seen[entry.Key.KeyType] = true
+	}
+	return nil
+}
+
+func validateRecord(r Record) error {
+	if r.SchemaVersion != SchemaVersion || !operationID.MatchString(r.OperationID) ||
+		r.Plan.SchemaVersion != SchemaVersion || r.Plan.DryRun || r.Plan.Mode == "resume" ||
+		r.Generation == 0 || r.NewObject != (r.Plan.Mode == "create") ||
+		r.NewObject && r.Generation != 1 || !r.NewObject && r.Generation < 2 ||
+		r.Object.Validate(r.Plan, r.Host) != nil {
+		return errors.New("ownership/recovery evidence is invalid")
+	}
+	o := Options{Domain: r.Plan.Domain, Account: r.Plan.Account, OU: r.Plan.OU,
+		Server: r.Plan.Server, Keytab: r.Plan.Keytab, User: r.Plan.Authority, Timeout: r.Plan.Timeout,
+		OwnershipRecord: r.Plan.OwnershipRecord, AccountGUID: r.Object.GUID, AccountSID: r.Object.SID,
+		AdoptExisting: r.Plan.Mode == "adopt", Rotate: r.Plan.Mode == "rotate",
+		AcknowledgeAccountChange: r.Plan.Mode == "adopt" || r.Plan.Mode == "rotate"}
+	if r.Plan.Mode == "create" {
+		o.AccountGUID, o.AccountSID = "", ""
+	}
+	if p, err := BuildPlan(o, "confirmed-separate-host"); err != nil || p != r.Plan {
+		return errors.New("ownership/recovery plan is invalid")
+	}
+	switch r.Stage {
+	case Created, PasswordChanging, PasswordChanged, CandidateValidated, Publishing, Published, Compensating, Compensated, RecoveryRequired:
+	default:
+		return errors.New("ownership/recovery stage is invalid")
+	}
+	if (r.Stage == CandidateValidated || r.Stage == Publishing || r.Stage == Published) &&
+		(r.Object.KVNO == 0 || r.KeytabSHA256 == "") {
+		return errors.New("validated/publication evidence requires a candidate and KVNO")
+	}
+	if r.KeytabSHA256 != "" {
+		bytes, err := hex.DecodeString(r.KeytabSHA256)
+		if err != nil || len(bytes) != sha256.Size {
+			return errors.New("invalid candidate generation hash")
+		}
+	}
+	return nil
+}
+
+func (l Lifecycle) Run(parent context.Context, p Plan, o Options) (Result, error) {
+	if p.DryRun || p.Mode == "resume" || l.Remote == nil || l.Store == nil {
+		return Result{}, errors.New("lifecycle requires validated live options and owned remote/local capabilities")
+	}
+	checked, err := BuildPlan(o, "confirmed-separate-host")
+	if err != nil || checked != p {
+		return Result{}, errors.New("live plan does not match validated options")
+	}
+	ctx, cancel := context.WithTimeout(parent, p.Timeout)
+	defer cancel()
+	r := Record{SchemaVersion: SchemaVersion, Plan: p, Stage: Planned, Generation: 1, NewObject: p.Mode == "create"}
+	failBeforeWrite := func(stage Stage, cause error) (Result, error) {
+		r.Stage = stage
+		return result(r, "failed"), &Failure{Stage: stage, cause: cause}
+	}
+	host, existing, err := l.Remote.Preflight(ctx, p)
+	if err != nil || !guidText.MatchString(host.GUID) || !validSID(host.SID) {
+		return failBeforeWrite(Planned, errors.Join(err, errors.New("host authority not proven")))
+	}
+	r.Host = host
+	var previous *Record
+	if r.NewObject {
+		if existing != nil {
+			return failBeforeWrite(Planned, errors.New("account already exists; creation never adopts or resets it"))
+		}
+	} else {
+		prior, readErr := l.Store.Ownership(ctx)
+		if readErr != nil || existing == nil || validateRecord(prior) != nil || prior.Stage != Published ||
+			prior.Plan.Domain != p.Domain || prior.Plan.Account != p.Account || prior.Plan.Keytab != p.Keytab ||
+			prior.Plan.OwnershipRecord != p.OwnershipRecord ||
+			prior.Plan.OU != p.OU || existing.GUID != o.AccountGUID || existing.SID != o.AccountSID ||
+			!sameVersion(prior.Object, *existing) || existing.Validate(p, host) != nil || prior.Generation == ^uint64(0) {
+			return failBeforeWrite(Planned, errors.Join(readErr, errors.New("existing account ownership/generation cannot be proven")))
+		}
+		previous = &prior
+		r.Object, r.Generation = *existing, prior.Generation+1
+	}
+	id := make([]byte, 16)
+	if _, err := io.ReadFull(rand.Reader, id); err != nil {
+		return failBeforeWrite(Planned, err)
+	}
+	r.OperationID = hex.EncodeToString(id)
+	clear(id)
+	if err := l.Store.Begin(ctx, r); err != nil {
+		return failBeforeWrite(Planned, err)
+	}
+	save := func(stage Stage) error {
+		r.Stage = stage
+		return l.Store.Save(ctx, r)
+	}
+	mutationAttempted := false
+	recover := func(cause error) (Result, error) {
+		failedStage := r.Stage
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+		defer stop()
+		if r.NewObject && r.Object.Validate(p, host) == nil {
+			current, readErr := l.Remote.ReadIdentity(cleanup, p, r.Object)
+			if readErr == nil && sameVersion(current, r.Object) {
+				r.Stage = Compensating
+				if saveErr := l.Store.Save(cleanup, r); saveErr == nil {
+					if deleteErr := l.Remote.CompareDelete(cleanup, p, r.Object, r.OperationID); deleteErr == nil {
+						r.Stage = Compensated
+						if saveErr := l.Store.Save(cleanup, r); saveErr == nil {
+							return result(r, "failed"), &Failure{Stage: failedStage, cause: cause}
+						} else {
+							cause = errors.Join(cause, saveErr)
+						}
+					} else {
+						cause = errors.Join(cause, deleteErr)
+					}
+				} else {
+					cause = errors.Join(cause, saveErr)
+				}
+			} else {
+				cause = errors.Join(cause, readErr, errors.New("object version no longer proven"))
+			}
+		}
+		r.Stage = RecoveryRequired
+		cause = errors.Join(cause, l.Store.Save(cleanup, r))
+		return result(r, "recovery_required"), &Failure{Stage: failedStage, RecoveryRequired: true, cause: cause}
+	}
+	fail := func(cause error) (Result, error) {
+		if mutationAttempted {
+			return recover(cause)
+		}
+		return failBeforeWrite(r.Stage, cause)
+	}
+	if r.NewObject {
+		if err := save(Creating); err != nil {
+			return fail(err)
+		}
+		mutationAttempted = true
+		created, err := l.Remote.Create(ctx, p, r.OperationID)
+		if err != nil || created.Validate(p, host) != nil {
+			// Failed writes never transfer an unconfirmed object to rollback.
+			return recover(errors.Join(err, errors.New("creation identity unconfirmed")))
+		}
+		r.Object = created
+		if err := save(Created); err != nil {
+			return recover(err)
+		}
+	}
+	secretBytes := make([]byte, 48)
+	if _, err := io.ReadFull(rand.Reader, secretBytes); err != nil {
+		clear(secretBytes)
+		return fail(err)
+	}
+	secret := make([]byte, 4+base64.RawStdEncoding.EncodedLen(len(secretBytes)))
+	copy(secret, "Aa1!")
+	base64.RawStdEncoding.Encode(secret[4:], secretBytes)
+	clear(secretBytes)
+	defer clear(secret)
+	if err := save(PasswordChanging); err != nil {
+		return fail(err)
+	}
+	mutationAttempted = true
+	changed, err := l.Remote.SetPassword(ctx, p, r.Object, secret)
+	if err != nil || changed.Validate(p, host) != nil || !sameObject(r.Object, changed) ||
+		changed.KVNO == 0 || changed.KVNO <= r.Object.KVNO {
+		return recover(errors.Join(err, errors.New("password write/version unconfirmed")))
+	}
+	r.Object = changed
+	if err := save(PasswordChanged); err != nil {
+		return recover(err)
+	}
+	candidate, err := l.Remote.DeriveKeytab(ctx, p, r.Object, secret)
+	clear(secret)
+	defer clear(candidate)
+	if err != nil || validateCandidate(p, r.Object, candidate) != nil {
+		return recover(errors.Join(err, errors.New("AES candidate derivation failed")))
+	}
+	digest := sha256.Sum256(candidate)
+	r.KeytabSHA256 = hex.EncodeToString(digest[:])
+	if err := l.Store.StageCandidate(ctx, r, candidate); err != nil {
+		return recover(err)
+	}
+	proven, err := l.Remote.Validate(ctx, p, r.Object, candidate)
+	if err != nil || proven.Validate(p, host) != nil || !sameObject(proven, r.Object) ||
+		proven.KVNO != r.Object.KVNO {
+		return recover(errors.Join(err, errors.New("authenticated candidate identity unconfirmed")))
+	}
+	r.Object = proven
+	current, err := l.Remote.ReadIdentity(ctx, p, r.Object)
+	if err != nil || !sameVersion(current, r.Object) {
+		return recover(errors.Join(err, errors.New("account changed during positive validation")))
+	}
+	if err := save(CandidateValidated); err != nil {
+		return recover(err)
+	}
+	if err := save(Publishing); err != nil {
+		return recover(err)
+	}
+	// Once publication is attempted, deleting even a new remote account could
+	// strand usable local artifacts. Reconciliation, never deletion, is required.
+	if err := l.Store.Publish(ctx, r, candidate, previous); err != nil {
+		r.Stage = RecoveryRequired
+		cleanup, stop := context.WithTimeout(context.WithoutCancel(parent), 30*time.Second)
+		defer stop()
+		cause := errors.Join(err, l.Store.Save(cleanup, r))
+		return result(r, "recovery_required"), &Failure{Stage: Publishing, RecoveryRequired: true, cause: cause}
+	}
+	if err := save(Published); err != nil {
+		r.Stage = RecoveryRequired
+		return result(r, "recovery_required"), &Failure{Stage: Published, RecoveryRequired: true, cause: err}
+	}
+	return result(r, "published"), nil
+}
+
+// Resume never creates an object or changes its password. Lost/unproven
+// candidates require an explicit new rotation/adoption decision by an operator.
+func (l Lifecycle) Resume(parent context.Context, p Plan, id string) (Result, error) {
+	if p.DryRun || p.Mode != "resume" || !operationID.MatchString(id) || l.Remote == nil || l.Store == nil {
+		return Result{}, errors.New("resume requires validated live recovery options and owned capabilities")
+	}
+	o := Options{Domain: p.Domain, Server: p.Server, User: p.Authority, OwnershipRecord: p.OwnershipRecord,
+		Timeout: p.Timeout, Resume: id}
+	if checked, err := BuildPlan(o, "confirmed-separate-host"); err != nil || checked != p {
+		return Result{}, errors.New("resume plan does not match validated recovery options")
+	}
+	ctx, cancel := context.WithTimeout(parent, p.Timeout)
+	defer cancel()
+	r, candidate, err := l.Store.Load(ctx, id)
+	defer clear(candidate)
+	fail := func(cause error) (Result, error) {
+		return result(r, "recovery_required"), &Failure{Stage: r.Stage, RecoveryRequired: true, cause: cause}
+	}
+	if err != nil || validateRecord(r) != nil || r.OperationID != id || r.Plan.Domain != p.Domain ||
+		r.Plan.Server != p.Server || (r.Stage != CandidateValidated && r.Stage != Publishing &&
+		r.Stage != Published && r.Stage != RecoveryRequired) {
+		return fail(errors.Join(err, errors.New("recovery evidence/stage cannot be proven")))
+	}
+	digest := sha256.Sum256(candidate)
+	if hex.EncodeToString(digest[:]) != r.KeytabSHA256 || validateCandidate(r.Plan, r.Object, candidate) != nil {
+		return fail(errors.New("candidate generation is missing or unproven; no password retry permitted"))
+	}
+	host, existing, err := l.Remote.Preflight(ctx, r.Plan)
+	if err != nil || existing == nil || host.GUID != r.Host.GUID || host.SID != r.Host.SID ||
+		existing.Validate(r.Plan, host) != nil || !sameObject(*existing, r.Object) ||
+		existing.KVNO != r.Object.KVNO {
+		return fail(errors.Join(err, errors.New("remote ownership/version no longer matches recovery evidence")))
+	}
+	proven, err := l.Remote.Validate(ctx, r.Plan, r.Object, candidate)
+	if err != nil || proven.Validate(r.Plan, host) != nil || !sameObject(proven, r.Object) ||
+		proven.KVNO != r.Object.KVNO {
+		return fail(errors.Join(err, errors.New("authenticated recovery identity unconfirmed")))
+	}
+	r.Object = proven
+	current, err := l.Remote.ReadIdentity(ctx, r.Plan, r.Object)
+	if err != nil || !sameVersion(current, r.Object) {
+		return fail(errors.Join(err, errors.New("remote version changed during recovery validation")))
+	}
+	var previous *Record
+	if r.Generation > 1 || r.Stage == Published || r.Stage == Publishing || r.Stage == RecoveryRequired {
+		prior, err := l.Store.Ownership(ctx)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) || r.Generation > 1 || r.Stage == Published {
+				return fail(err)
+			}
+		} else {
+			if validateRecord(prior) != nil || !sameObject(prior.Object, r.Object) ||
+				prior.Plan.Domain != r.Plan.Domain || prior.Plan.Keytab != r.Plan.Keytab ||
+				prior.Plan.OwnershipRecord != r.Plan.OwnershipRecord ||
+				(prior.Generation != r.Generation-1 && prior.Generation != r.Generation) ||
+				prior.Generation == r.Generation && prior.KeytabSHA256 != r.KeytabSHA256 {
+				return fail(errors.New("local generation changed; refuse recovery replacement"))
+			}
+			previous = &prior
+		}
+	}
+	r.Stage = Publishing
+	if err := l.Store.Save(ctx, r); err != nil {
+		return fail(err)
+	}
+	if err := l.Store.Publish(ctx, r, candidate, previous); err != nil {
+		return fail(err)
+	}
+	r.Stage = Published
+	if err := l.Store.Save(ctx, r); err != nil {
+		return fail(err)
+	}
+	return result(r, "published"), nil
+}
