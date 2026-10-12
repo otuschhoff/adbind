@@ -138,6 +138,9 @@ func validatePrivateHandleAccess(handle windows.Handle, sid string, directory, a
 		currentUser = currentUser || identity.String() == sid
 	}
 	if !currentUser {
+		if !directory && windows.GetCurrentProcessToken().IsElevated() {
+			return validateManagedHandle(handle, "", false, false, false)
+		}
 		return errors.New("private state DACL must grant the current user access")
 	}
 	return nil

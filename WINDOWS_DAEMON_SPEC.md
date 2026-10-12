@@ -1243,7 +1243,7 @@ may proceed separately, but avoid concurrent edits to shared files.
 | W17 | Native Windows/AD qualification and release gate | W16 | All 1-15 | supported offline prerequisite done; live qualification blocked pending designated environments/consent |
 | W18 | Explicit credential-backend contract and adapters | W16 | Configuration/migration portions of 16-18 | done (offline contracts, ownership, migration and preserved keytab gates; SSPI remains unavailable) |
 | W19 | Native SSPI machine authentication and protected LDAP | W18, W05, W13 | 16, SSPI portions of 18 | offline adapter and isolated SCM harness implemented; complete native qualification and production activation blocked |
-| W20 | Windows dedicated-account join and keytab lifecycle | W18, W14 | 17, account portions of 18 | pending |
+| W20 | Windows dedicated-account join and keytab lifecycle | W18, W14 | 17, account portions of 18 | in progress; isolated lifecycle prototype, native qualification pending |
 | W21 | Extended credential deployment and release qualification | W17, W19, W20 | 16-18 plus regressions of 1-15 | pending |
 
 ### W00 - Establish the baseline
@@ -3826,6 +3826,87 @@ changes. No passwords/keys in sinks, arguments or journal; current service-enabl
 and source-preservation guarantees remain. Full offline/native regressions pass.
 **Non-goals:** resetting existing Windows computer credentials, implicit service
 installation, automatic account deletion, gMSA support or unsafe secret export.
+
+**Implementation in progress (not an exit-gate claim):** portable pure option/
+identity validation, failure-stage coordinator, non-secret recovery metadata,
+single-attempt selected-DC protected LDAP prototype, explicit AES256 salt/TGT
+derivation and independent GSS-sealed machine LDAP proof; anchored Windows
+Administrators/SYSTEM publication, private candidate/prior-generation retention;
+Windows dry-run CLI; isolated manually consenting qualification harness. Linux
+join and production SSPI availability are unchanged. Production live join remains
+fail-closed before authority input or mutation.
+
+The user separately authorized manual elevated qualification on `labd1-node01`
+against `labd1dc01.eu.example.com`, only freshly created `ADBW20T01$` and
+`ADBW20T02$` in `CN=Computers,DC=eu,DC=example,DC=com`, including explicit
+owned-object cleanup, rotation and client-side recovery/failure tests. This does
+not authorize unattended AD mutation, existing account takeover, host-account/
+production-service changes, policy changes, purges, reboot or server fault injection.
+The selected authority path is secure terminal password input over verified TLS,
+not ambient user/machine SSPI.
+
+A credential-free, read-only verified-StartTLS rootDSE preflight confirmed the
+selected DC/domain and absence of standard assertion control `1.3.6.1.1.12`.
+Microsoft's [documented AD controls](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3c5e87db-4728-4f29-b164-01dd7d7391ea)
+likewise do not list that control. The user approved explicit nonzero
+`recovery_required` plus administrator cleanup when safe automatic compensation
+cannot be proven. The prototype refuses automatic deletion rather than weakening
+the unchanged-object boundary to read-then-delete. Remote password writes remain
+non-atomic with local publication; GUID addressing prevents DN-name substitution,
+but pre-write version reads do not establish a general AD compare-and-swap
+transaction and must not be documented as one.
+
+The initial Server 2019/current-DC campaign reached verified-TLS account creation,
+password write/KVNO confirmation and explicit AES candidate derivation, but stopped
+before publication with `recovery_required`. Native API evidence corrected the
+joined NetBIOS/DNS domain distinction; AD initializes the newly disabled object
+with KVNO 1. Read-only exact-GUID replication metadata subsequently proved that
+the post-password USN advance was solely AD-maintained `lastLogonTimestamp` from
+first authentication. The prototype now permits that advance only after positive
+candidate authentication and a bounded same-object metadata proof accounting for
+the current USN. Any other replicated change, changed identity/KVNO, absent,
+duplicate, malformed or non-accounting metadata still fails closed. General
+version comparisons and conditional-cleanup requirements are not weakened.
+The exact retained-operation resume subsequently passed on Server 2019/current
+DC: independent candidate TGT, GSS-sealed directory proof, protected publication
+and installer-input compatibility, with unchanged GUID/SID/KVNO and no password
+reset, recreation or service action. Native offline prechecks passed three
+repetitions; the new metadata/recovery/local-host tests passed ten. This is only
+resume evidence, not the full account lifecycle exit gate. Continue the exact
+published operation with explicit consent; never rerun creation as recovery.
+
+The manually consenting continuation then passed duplicate refusal, exact-owned
+rotation/adoption (increasing selected-DC KVNO without changing GUID/SID),
+creation of the second disposable account, client-side publication refusal and
+resume without another password write. Native private-input compatibility and
+retained prior-generation publication were exercised. Both proven-owned test
+objects remain for explicitly acknowledged administrator cleanup; no automatic
+deletion was performed. These are isolated Server 2019/current-DC results, not minimum-delegation,
+replication-lag or full fault-soak qualification. The operator confirmed the
+authority had broader AD administrative privileges, so the minimum-delegation
+gate remains unproven.
+
+With separate consent for one temporary `adbind-w20-t01` service and read-only
+discovered-domain DC authentication, the provisioned dedicated keytab also passed
+under the actual `NT SERVICE\adbind-w20-t01` virtual account. The test verified
+ready loopback-only high-port listeners, explicit dedicated-principal selection,
+AES source/managed-input compatibility, GSS-sealed LDAP returning the expected
+disposable object's GUID/SID, restart/logging and unchanged provisioning source.
+Owned temporary service/provider/roots were removed, then credential-free local
+inspection confirmed `not-installed`. No production service, firewall, policy,
+global trust or host-account changes were authorized or performed.
+
+Elevated native private publication, hardlink rejection and genuine Windows
+sharing-failure partial-publication recovery passed ten repetitions with zero
+skips. Recovery reconciles a keytab-only publication and an authenticated USN
+refresh without stale ownership staging blocking completion. The full serialized
+offline `make check` passed again after the recovery changes.
+
+Still pending: explicit cleanup evidence, broader remote/local
+failure and partial-publication recovery qualification, unjoined/cross-domain
+host exclusion, complete production secure-input/CLI/status integration and all
+remaining gate 17/account gate 18 requirements. Do not mark W20 complete or enable
+production mutation based on offline/mock tests or a limited successful campaign.
 
 ### W21 - Qualify and release both credential extensions
 

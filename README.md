@@ -86,7 +86,12 @@ No runtime flag bypasses qualification. Native virtual-account execution,
 enforced AD channel binding/sign-and-seal, rotation/recovery and resource bounds
 still require designated Server 2019/2022/2025 and Windows 11 hosts and fresh consent.
 Service/bootstrap activation remains blocked; keep using the keytab backend.
-Separate-account Windows join remains future W20 work.
+W20 now has a dedicated-account lifecycle prototype and a non-mutating Windows
+`adctl join --dry-run --json` planner. Live join/adoption/rotation/resume remain
+unavailable in production before password input or AD mutation. Its isolated
+manual qualification harness is not a supported deployment path; use an existing
+approved keytab until native lifecycle and recovery gates pass. See
+[W20 qualification and planning](DEPLOYMENT_GUIDE.md#windows-dedicated-account-planning-and-qualification-w20).
 Server 2019 is now in the qualification matrix; adding it does not certify the
 existing lab or open SSPI availability. See the
 [native qualification commands](DEPLOYMENT_GUIDE.md#windows-native-qualification-commands-w19).

@@ -1,0 +1,153 @@
+package windowsjoin
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"unsafe"
+
+	"github.com/otuschhoff/adbind/pkg/windowsplatform"
+	"golang.org/x/sys/windows"
+)
+
+var ErrUnqualified = errors.New("Windows dedicated-account mutation is unavailable pending W20 native lifecycle qualification")
+
+type primaryDomainInfo struct {
+	role, flags       uint32
+	flat, dns, forest *uint16
+	guid              [16]byte
+}
+
+func boundedNativeName(pointer *uint16) (string, error) {
+	if pointer == nil {
+		return "", errors.New("Windows returned no domain name")
+	}
+	var units []uint16
+	for index := uintptr(0); index < 256; index++ {
+		value := *(*uint16)(unsafe.Add(unsafe.Pointer(pointer), index*2))
+		if value == 0 {
+			if len(units) == 0 {
+				return "", errors.New("Windows returned an empty domain name")
+			}
+			return windows.UTF16ToString(units), nil
+		}
+		units = append(units, value)
+	}
+	return "", errors.New("Windows domain name exceeds its bound")
+}
+
+func localHostName(format uint32) (string, error) {
+	var buffer [256]uint16
+	length := uint32(len(buffer))
+	if err := windows.GetComputerNameEx(format, &buffer[0], &length); err != nil {
+		return "", err
+	}
+	if length == 0 || length >= uint32(len(buffer)) {
+		return "", errors.New("Windows host identity is unavailable")
+	}
+	return windows.UTF16ToString(buffer[:length]), nil
+}
+
+func hostNames(domain string) (_ string, _ string, err error) {
+	var joinedName *uint16
+	var status uint32
+	if err := windows.NetGetJoinInformation(nil, &joinedName, &status); err != nil {
+		return "", "", err
+	}
+	defer func() { err = errors.Join(err, windows.NetApiBufferFree((*byte)(unsafe.Pointer(joinedName)))) }()
+	if status != 3 {
+		return "", "", errors.New("Windows host must be joined to the explicitly selected AD DNS domain")
+	}
+	joined, err := boundedNativeName(joinedName)
+	if err != nil {
+		return "", "", err
+	}
+	api := windows.NewLazySystemDLL("netapi32.dll")
+	var info *primaryDomainInfo
+	code, _, _ := api.NewProc("DsRoleGetPrimaryDomainInformation").Call(0, 1, uintptr(unsafe.Pointer(&info)))
+	if code != 0 {
+		return "", "", windows.Errno(code)
+	}
+	if info == nil {
+		return "", "", errors.New("Windows primary-domain information is unavailable")
+	}
+	defer api.NewProc("DsRoleFreeMemory").Call(uintptr(unsafe.Pointer(info)))
+	flat, flatErr := boundedNativeName(info.flat)
+	dnsDomain, dnsErr := boundedNativeName(info.dns)
+	if flatErr != nil || dnsErr != nil || info.role != 1 && info.role != 3 && info.role != 4 && info.role != 5 ||
+		!strings.EqualFold(dnsDomain, domain) ||
+		!strings.EqualFold(joined, flat) && !strings.EqualFold(joined, dnsDomain) {
+		return "", "", errors.New("Windows joined NetBIOS/DNS domain proof differs from the selected AD authority")
+	}
+	short, err := localHostName(windows.ComputerNamePhysicalNetBIOS)
+	if err != nil {
+		return "", "", err
+	}
+	dns, err := localHostName(windows.ComputerNamePhysicalDnsFullyQualified)
+	if err != nil || !strings.HasSuffix(strings.ToLower(dns), "."+domain) {
+		return "", "", errors.Join(errors.New("Windows host DNS identity differs from selected AD domain"), err)
+	}
+	return short, dns, nil
+}
+
+func ValidateWindowsOptions(o Options) (Plan, error) {
+	short, err := localHostName(windows.ComputerNamePhysicalNetBIOS)
+	if err != nil {
+		return Plan{}, err
+	}
+	p, err := BuildPlan(o, short)
+	if err != nil {
+		return Plan{}, err
+	}
+	for _, path := range []string{o.Keytab, o.OwnershipRecord, o.CAFile} {
+		if path != "" {
+			if err := windowsplatform.ValidateLocalPath(path); err != nil {
+				return Plan{}, err
+			}
+		}
+	}
+	if o.Resume == "" && !strings.EqualFold(filepath.Dir(o.Keytab), filepath.Dir(o.OwnershipRecord)) {
+		return Plan{}, errors.New("keytab and ownership record must share one private publication directory")
+	}
+	return p, nil
+}
+
+// RunWindows remains gated before secret input or AD mutation until the native
+// test-only qualification entry point has proven the complete lifecycle.
+func RunWindows(context.Context, Options, []byte) (Result, error) {
+	return Result{}, ErrUnqualified
+}
+
+func runNative(ctx context.Context, o Options, password []byte) (_ Result, err error) {
+	p, err := ValidateWindowsOptions(o)
+	if err != nil || p.DryRun || len(password) == 0 {
+		return Result{}, errors.Join(errors.New("validated live Windows options and secure authority input required"), err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, p.Timeout)
+	defer cancel()
+	short, dns, err := hostNames(p.Domain)
+	if err != nil {
+		return Result{}, err
+	}
+	store, err := openDiskStore(o, true)
+	if err != nil {
+		return Result{}, err
+	}
+	defer func() { err = errors.Join(err, store.Close()) }()
+	remote, err := connectAuthority(ctx, p, o.CAFile, short, dns, password)
+	if err != nil {
+		return Result{}, err
+	}
+	defer remote.conn.Close()
+	if p.Mode == "resume" {
+		record, candidate, err := store.Load(ctx, o.Resume)
+		clear(candidate)
+		if err != nil {
+			return Result{}, err
+		}
+		remote.plan = record.Plan
+		return (Lifecycle{Remote: remote, Store: store}).Resume(ctx, p, o.Resume)
+	}
+	return (Lifecycle{Remote: remote, Store: store}).Run(ctx, p, o)
+}
