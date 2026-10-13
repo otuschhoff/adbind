@@ -249,34 +249,6 @@ domain:
 			},
 		},
 		{
-			name: "Kerberos defaults keytab and principal",
-			yamlContent: `
-ldap:
-  use_tls: true
-domain:
-  dns_domain: example.com
-kerberos: {}
-`,
-			wantErr: false,
-			checkFunc: func(t *testing.T, c *Config) {
-				if c.Kerberos == nil {
-					t.Fatal("Kerberos config is nil, want defaults applied")
-				}
-				if c.Kerberos.Keytab != "/etc/krb5.keytab" {
-					t.Errorf("Kerberos.Keytab = %q, want %q", c.Kerberos.Keytab, "/etc/krb5.keytab")
-				}
-				hostname, err := os.Hostname()
-				if err != nil {
-					t.Fatalf("os.Hostname() error: %v", err)
-				}
-				short := strings.ToUpper(strings.Split(strings.TrimSpace(hostname), ".")[0])
-				wantPrincipal := short + "$@EXAMPLE.COM"
-				if c.Kerberos.Principal != wantPrincipal {
-					t.Errorf("Kerberos.Principal = %q, want %q", c.Kerberos.Principal, wantPrincipal)
-				}
-			},
-		},
-		{
 			name:        "Invalid YAML",
 			yamlContent: `invalid: yaml: content: [`,
 			wantErr:     true,
@@ -313,6 +285,27 @@ kerberos: {}
 				tt.checkFunc(t, config)
 			}
 		})
+	}
+}
+
+func TestOfflineKerberosDefaults(t *testing.T) {
+	cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.com}\nkerberos: {}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Kerberos == nil {
+		t.Fatal("Kerberos config is nil, want defaults applied")
+	}
+	if cfg.Kerberos.Keytab != "/etc/krb5.keytab" {
+		t.Errorf("Kerberos.Keytab = %q, want %q", cfg.Kerberos.Keytab, "/etc/krb5.keytab")
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	short := strings.ToUpper(strings.Split(strings.TrimSpace(hostname), ".")[0])
+	if want := short + "$@EXAMPLE.COM"; cfg.Kerberos.Principal != want {
+		t.Errorf("Kerberos.Principal = %q, want %q", cfg.Kerberos.Principal, want)
 	}
 }
 

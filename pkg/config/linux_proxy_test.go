@@ -19,7 +19,7 @@ import (
 
 func linuxPlan(t *testing.T, fields string) *Config {
 	t.Helper()
-	cfg, err := ParseConfigPlan([]byte("runtime: {profile: linux_winbind}\nwinbind: {enabled: true}\ndomain: {dns_domain: EXAMPLE.TEST.}\n" + fields))
+	cfg, err := ParseOfflineConfigPlan([]byte("runtime: {profile: linux_winbind}\nwinbind: {enabled: true}\ndomain: {dns_domain: EXAMPLE.TEST.}\n" + fields))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,7 +100,12 @@ func TestLinuxProxyPlanDefaultsAndSharedRuntime(t *testing.T) {
 		t.Fatal("optional policy reached the fixed-port legacy owner", err)
 	}
 	path := filepath.Join(t.TempDir(), "proxy.yaml")
-	if err := os.WriteFile(path, []byte("winbind: {enabled: true}\ndomain: {dns_domain: example.test}\n"), 0600); err != nil {
+	keyPath := filepath.Join(filepath.Dir(path), "synthetic.keytab")
+	if err := os.WriteFile(keyPath, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("winbind: {enabled: true}\ndomain: {dns_domain: example.test}\nkerberos: {keytab: %q}\n", keyPath)
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if cfg, err := LoadConfig(path); cfg == nil || err != nil {
@@ -246,13 +251,13 @@ func TestLinuxProxyRejectsUnsupportedAndAmbiguousConfiguration(t *testing.T) {
 			if !strings.HasPrefix(fields, "winbind:") {
 				prefix += "winbind: {enabled: true}\n"
 			}
-			cfg, err := ParseConfigPlan([]byte(prefix + fields))
+			cfg, err := ParseOfflineConfigPlan([]byte(prefix + fields))
 			if cfg != nil || err == nil || strings.Contains(err.Error(), "never-echo-this") {
 				t.Fatal("invalid configuration accepted or input leaked", err)
 			}
 		})
 	}
-	if _, err := ParseConfigPlan([]byte("winbind: {enabled: true}\n")); err == nil {
+	if _, err := ParseOfflineConfigPlan([]byte("winbind: {enabled: true}\n")); err == nil {
 		t.Fatal("planning without an explicit domain attempted automatic discovery")
 	}
 }
@@ -262,7 +267,7 @@ func TestLinuxWinbindAndLDAPEnablementCombinations(t *testing.T) {
 		for _, ldap := range []bool{false, true} {
 			fields := fmt.Sprintf("winbind: {enabled: %t}\nlisteners: {ldap: {enabled: %t}}\n", winbind, ldap)
 			t.Run(fields, func(t *testing.T) {
-				cfg, err := ParseConfigPlan([]byte("domain: {dns_domain: example.test}\n" + fields))
+				cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n" + fields))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -292,7 +297,7 @@ func TestLinuxWinbindAndLDAPEnablementCombinations(t *testing.T) {
 			t.Fatal("default Linux listeners changed", err)
 		}
 	}
-	if _, err := ParseConfigPlan([]byte("runtime: {profile: linux_proxy}\ndomain: {dns_domain: example.test}\n")); err == nil {
+	if _, err := ParseOfflineConfigPlan([]byte("runtime: {profile: linux_proxy}\ndomain: {dns_domain: example.test}\n")); err == nil {
 		t.Fatal("obsolete Linux proxy-only profile accepted")
 	}
 	if _, err := windowsPlan(t, "").EffectiveLinuxSettings(); err == nil {
@@ -358,7 +363,14 @@ func TestLinuxPlanningRoutingCannotExposeEmbeddedCredentials(t *testing.T) {
 		"kerberos: {kdc_override: 'dc.example.test:65536'}",
 	} {
 		t.Run(field, func(t *testing.T) {
-			body := "domain: {dns_domain: example.test}\nwinbind: {enabled: true}\n" + field + "\n"
+			keytabField := fmt.Sprintf("keytab: %q", filepath.Join(t.TempDir(), "synthetic.keytab"))
+			routing := field
+			if strings.HasPrefix(routing, "kerberos: {") {
+				routing = strings.Replace(routing, "kerberos: {", "kerberos: {"+keytabField+", ", 1)
+			} else {
+				routing += "\nkerberos: {" + keytabField + "}"
+			}
+			body := "domain: {dns_domain: example.test}\nwinbind: {enabled: true}\n" + routing + "\n"
 			for _, parse := range []func([]byte) (*Config, error){ParseConfigPlan, ParseOfflineConfigPlan} {
 				if cfg, err := parse([]byte(body)); cfg != nil || err == nil || strings.Contains(err.Error(), "never-echo-this") {
 					t.Fatal("secret-bearing/invalid routing accepted or leaked", err)

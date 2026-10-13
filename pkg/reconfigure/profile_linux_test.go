@@ -11,7 +11,7 @@ import (
 )
 
 func TestLegacyReconcilerRejectsOptionalLinuxPolicyBeforePreparing(t *testing.T) {
-	cfg, err := config.ParseConfigPlan([]byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\n"))
+	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
