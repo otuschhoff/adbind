@@ -50,10 +50,11 @@ host_integration:
 #   krbtgt_kdc_override: dc1.example.com:88  # Optional: force krbtgt/* TGS to this KDC
 # Note: KDCs are auto-discovered via DNS SRV (_kerberos._tcp.dc._msdcs.example.com)
 
-# Automount sync: AM00-AM05 policy/reader/compiler/renderer/publisher/lifecycle
-# libraries; no automatic reads, publication or manager jobs until AM06.
-# Enabled policies validate with --check-config but startup/reload fails explicitly.
-# Future activation requires root, systemd and protected machine-keytab LDAP reads.
+# Automount sync: AM06 shared-engine scheduling and root administrative commands.
+# --check-config is credential-free policy validation, not a live host check.
+# Activation requires explicit root authority, the host mount namespace,
+# systemd/native verification and protected machine-keytab LDAP reads.
+# Default service privileges are unchanged; live deployment certification is AM07.
 # Omitted/disabled policy does not select the shared runtime or change legacy defaults.
 # All automount policy changes require restart; disabling will not remove units.
 # automount_sync:

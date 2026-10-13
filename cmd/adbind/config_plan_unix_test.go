@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/otuschhoff/adbind/pkg/config"
 )
 
 func writeLinuxPlan(t *testing.T, body string) string {
@@ -158,7 +156,7 @@ func TestLinuxCommandChecksAutomountPolicyWithoutRuntimeInputs(t *testing.T) {
 				t.Fatal("plan is not a single JSON object", err, output.String())
 			}
 			policy := plan.Settings.AutomountSync
-			if plan.Status != "policy-validated" || plan.RuntimeAvailable || plan.RuntimeGate != config.ErrAutomountSyncRuntimeUnavailable.Error() ||
+			if plan.Status != "policy-validated" || !plan.RuntimeAvailable || plan.RuntimeGate != "" ||
 				plan.Settings.WinbindEnabled != winbind || plan.Settings.Proxy.LDAP.Enabled ||
 				policy == nil || !policy.Enabled || policy.Schema != "rfc2307bis" || policy.MasterMap != "auto.master" ||
 				policy.IdleTimeout != 0 || policy.RefreshInterval != 5*time.Minute || policy.MountTimeout != 90*time.Second ||
@@ -221,8 +219,8 @@ func TestLinuxCommandAutomountRuntimeFailsBeforeSideEffects(t *testing.T) {
 	cmd := newLinuxCommand()
 	cmd.SetArgs([]string{"--config", writeLinuxPlan(t, body), "--state-directory", state,
 		"--log-file", logPath, "--record-socket", record, "--pprof", "--flush-cache"})
-	if err := cmd.Execute(); !errors.Is(err, config.ErrAutomountSyncRuntimeUnavailable) {
-		t.Fatal("unimplemented enabled feature did not fail explicitly", err)
+	if err := cmd.Execute(); err == nil {
+		t.Fatal("runtime accepted missing protected inputs")
 	}
 	for _, path := range []string{keytab, filepath.Dir(logPath), record, state} {
 		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {

@@ -1,0 +1,108 @@
+package automount
+
+import (
+	"context"
+	"errors"
+	"net"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+)
+
+type liveMachineSession struct {
+	client   *ldapclient.ADClient
+	identity string
+}
+
+func (s *liveMachineSession) DC() string       { return s.client.ServerHost() }
+func (s *liveMachineSession) Identity() string { return s.identity }
+func (s *liveMachineSession) IsMachine() bool  { return true }
+func (s *liveMachineSession) Current() bool    { return s.client.ProxyReadReady() }
+func (s *liveMachineSession) Close()           { s.client.Close() }
+func (s *liveMachineSession) Search(ctx context.Context, r *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return s.client.MachineReadContext(ctx, r)
+}
+
+// ReadLiveGeneration uses isolated protected machine authentication, without
+// starting listeners, persistent caches, discovery owners or host integration.
+func ReadLiveGeneration(ctx context.Context, cfg *config.Config, protectedPaths ...string) (*Generation, error) {
+	if cfg == nil || !cfg.AutomountSyncEnabled() {
+		return nil, errors.New("live automount plan requires enabled policy")
+	}
+	cfg = cfg.Snapshot()
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	if cfg.Kerberos == nil || cfg.Kerberos.Keytab == "" || cfg.Kerberos.Principal == "" {
+		return nil, ErrSession
+	}
+	settings, err := cfg.EffectiveProxySettings()
+	if err != nil {
+		return nil, err
+	}
+	trust, err := cfg.LDAPTrust().WithProtection(settings.LDAPProxy.Protection)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, CycleTimeout)
+	defer cancel()
+	server := cfg.LDAP.Server
+	if server == "" {
+		_, records, err := net.DefaultResolver.LookupSRV(ctx, "ldap", "tcp", cfg.Domain.DNSDomain)
+		if err != nil {
+			return nil, &operationError{"discover live automount LDAP controller", err}
+		}
+		if len(records) == 0 || len(records) > 64 {
+			return nil, ErrLimit
+		}
+		for _, record := range records {
+			if record == nil || record.Target == "." || record.Port == 0 {
+				return nil, ErrSession
+			}
+		}
+		slices.SortStableFunc(records, func(a, b *net.SRV) int { return int(a.Priority) - int(b.Priority) })
+		controller := records[0]
+		if controller == nil || controller.Target == "." || controller.Port == 0 {
+			return nil, ErrSession
+		}
+		server = "ldap://" + net.JoinHostPort(strings.TrimSuffix(controller.Target, "."), strconv.Itoa(int(controller.Port)))
+	}
+	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
+		Server: server, BaseDN: cfg.LDAP.BaseDN, DNSDomain: cfg.Domain.DNSDomain, Domain: cfg.Domain.Name,
+		CredentialBackend: cfg.CredentialBackend(), Isolated: true, ProxySearch: true,
+		Protection: settings.LDAPProxy.Protection, Trust: trust, UseTLS: settings.LDAPProxy.Protection != "gss_seal",
+		TLSCAFile: cfg.LDAP.TLSCAFile, TLSRevocation: cfg.LDAP.TLSRevocation,
+		KerberosKeytab: cfg.Kerberos.Keytab, KerberosPrincipal: cfg.Kerberos.Principal, JoinIdentity: cfg.Kerberos.JoinIdentity,
+		KerberosServiceSPN: cfg.Kerberos.ServiceSPN, KerberosKDCOverride: cfg.Kerberos.KDCOverride,
+		KerberosKrbtgtKDCOverride: cfg.Kerberos.KrbtgtKDCOverride,
+	})
+	if err != nil {
+		return nil, err
+	}
+	session := &liveMachineSession{client: client, identity: cfg.Kerberos.Principal}
+	defer session.Close()
+	reader, err := NewReader(cfg, func(context.Context) (Session, error) { return heldSession{session}, nil })
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := reader.Read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	compiler, err := NewCompiler(cfg, nil, protectedPaths...)
+	if err != nil {
+		return nil, err
+	}
+	compilation, err := compiler.Compile(ctx, snapshot)
+	if err != nil {
+		return nil, err
+	}
+	if !session.Current() {
+		return nil, ErrSession
+	}
+	return compiler.Render(ctx, compilation)
+}

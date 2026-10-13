@@ -19,6 +19,8 @@ type Reconciler struct {
 	manager                                  LifecycleManager
 	confirmed, quiescent, recovering, closed bool
 	recoveredFailure                         bool
+	reloads                                  uint64
+	reloadDuration                           time.Duration
 }
 
 func OpenReconciler(ctx context.Context, deps LifecycleDependencies) (*Reconciler, error) {
@@ -57,7 +59,22 @@ func (r *Reconciler) Close() error {
 	return r.publisher.Close()
 }
 
+func (r *Reconciler) SetReader(reader *Reader) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deps.Reader = reader
+}
+
+func (r *Reconciler) reload(ctx context.Context) error {
+	started := time.Now()
+	err := r.manager.Reload(ctx)
+	r.reloads++
+	r.reloadDuration += time.Since(started)
+	return err
+}
+
 func (r *Reconciler) begin(ctx context.Context) error {
+	r.reloads, r.reloadDuration = 0, 0
 	if r.closed {
 		return ErrOwnership
 	}
@@ -73,6 +90,7 @@ func (r *Reconciler) begin(ctx context.Context) error {
 	r.quiescent = false
 	r.recovering = false
 	r.recoveredFailure = false
+	r.reloads, r.reloadDuration = 0, 0
 	return nil
 }
 
@@ -205,10 +223,12 @@ func resultError(result *ReconcileResult, err error) {
 func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Snapshot, scheduled bool) (result ReconcileResult, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.reloads, r.reloadDuration = 0, 0
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
 	defer func() {
 		err = r.end(err)
+		result.Reloads, result.ReloadDuration = r.reloads, r.reloadDuration
 		m := r.publication()
 		result.PublishedHash = m.Hash
 		result.PublishedSourceHash = m.SourceHash
@@ -244,6 +264,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 	old := r.publication()
 	next := generationManifest(g, old.Serial+1, old)
 	diff := changes(old, next)
+	result.ChangedUnits = changedUnitCount(old, next)
 	if r.deps.Reader != nil {
 		r.confirmed, err = r.deps.Reader.ConfirmRemovals(snapshot, diff.RemovedUnits, scheduled)
 		if err != nil {
@@ -266,6 +287,8 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 		}
 		return result, err
 	}
+	publishing := time.Now()
+	defer func() { result.PublicationDuration = time.Since(publishing) }()
 	if diff.Changed {
 		if err = r.quiesce(ctx, tx.journal.Old, tx.journal.New, diff, false); err != nil {
 			return result, r.fail(ctx, err)
@@ -277,7 +300,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 	}
 	r.quiescent = false
 	if diff.Changed {
-		if err = r.manager.Reload(ctx); err != nil {
+		if err = r.reload(ctx); err != nil {
 			return result, r.fail(ctx, err)
 		}
 		if err = r.verifyRetired(ctx, diff.RemovedUnits); err != nil {
@@ -293,6 +316,9 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 		// Recovery, rather than blind rollback, resolves that uncertainty.
 		return result, r.fail(ctx, err)
 	}
+	if !tx.noop {
+		result.Publications = 1
+	}
 	result.State = "applied"
 	for _, u := range result.Observed {
 		if u.ActiveState == "failed" || strings.HasSuffix(u.Name, ".automount") && u.ActiveState != "active" {
@@ -305,10 +331,12 @@ func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Sna
 func (r *Reconciler) Recover(ctx context.Context) (result ReconcileResult, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.reloads, r.reloadDuration = 0, 0
 	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
 	defer cancel()
 	defer func() {
 		err = r.end(err)
+		result.Reloads, result.ReloadDuration = r.reloads, r.reloadDuration
 		m := r.publication()
 		result.PublishedHash = m.Hash
 		result.PublishedSourceHash = m.SourceHash
@@ -354,7 +382,7 @@ func (r *Reconciler) recover(ctx context.Context) error {
 	}
 	r.quiescent = false
 	if tx.journal.Exposed {
-		if err = r.manager.Reload(ctx); err != nil {
+		if err = r.reload(ctx); err != nil {
 			return errors.Join(ErrRecoveryRequired, err)
 		}
 		if err = r.verifyRetired(ctx, changes(tx.journal.New, tx.journal.Old).RemovedUnits); err != nil {

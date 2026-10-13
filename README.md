@@ -4,18 +4,15 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
-Proposed opt-in AD automount synchronization is specified in
+Opt-in AD automount synchronization is specified in
 [AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md): configurable OU-scoped map
 discovery, strict static-map conversion to systemd mount/automount units,
 root-only publication, and phased implementation/qualification. AM00 implements
 strict policy validation, immutable snapshots and credential-free
 `--check-config` planning. Enabled plans include the effective policy and
-root/systemd requirements, with `runtime_available: false` and an explicit
-implementation gate. AM01 adds all three LDAP schema profiles and a bounded,
+root/systemd requirements. AM01 adds all three LDAP schema profiles and a bounded,
 protected machine-session reader with explicit paging, stable double scans and
-scheduled-cycle removal confirmation. Sync itself is not available: enabled
-startup/reload is refused until the worker/integration phase is
-implemented. AM02 adds a bounded Sun lexer and semantic compiler: snapshot-only
+scheduled-cycle removal confirmation. AM02 adds a bounded Sun lexer and semantic compiler: snapshot-only
 references, direct/indirect expansion, ordered options, exact key substitution,
 target policy and metadata-only CIFS credential checks. AM03 adds pure,
 deterministic native unit/boot-link rendering and read-only systemd/load-path
@@ -26,9 +23,19 @@ verification and restart rollback of whole unit/boot-link generations.
 AM05 adds a root-only reconciler library: confirmed scheduled removals,
 whole-generation inactive-only deferral, bounded native D-Bus reload/jobs,
 automount-only quiescence/activation, health observation and safe reconnect/
-rollback recovery. No directory reads, publication or manager jobs run
-automatically yet. Shared-engine scheduling and administrative integration
-remain AM06 work; enabled runtime is still refused.
+rollback recovery. AM06 activates one cancellable worker in the shared Linux
+engine, independent of listener combinations. Explicit root authority, the host
+mount namespace, native systemd verification and the local system manager are
+required; existing service privileges are not elevated. Generation retirement
+cancels obsolete scans and publication is fenced against credential reload.
+Outages preserve units and identity-listener readiness. Status/JSON metrics
+expose bounded aggregate health, identities, counts, retry times and error codes.
+Root `adctl automount plan --config PATH` performs protected live AD reads and
+read-only local inspection; `adctl automount cleanup --config PATH` removes only
+inactive manifest-owned units after the daemon releases its host lock, without
+AD or credential reads. Normal shutdown and disable preserve units.
+See the [deployment guide](DEPLOYMENT_GUIDE.md#automount-sync-am00-am06).
+Live AD, sandbox, reboot and distribution qualification remain AM07 release gates.
 Omitted or disabled policy preserves existing runtime selection and planning
 JSON; every automount policy change requires restart.
 

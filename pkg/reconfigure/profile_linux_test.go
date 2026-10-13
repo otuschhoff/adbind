@@ -5,6 +5,9 @@ package reconfigure
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/config"
@@ -27,23 +30,30 @@ func TestLegacyReconcilerRejectsOptionalLinuxPolicyBeforePreparing(t *testing.T)
 	}
 }
 
-func TestReconcilerGatesUnimplementedAutomountBeforePreparing(t *testing.T) {
+func TestReconcilerRoutesAutomountOnlyToSharedRuntime(t *testing.T) {
 	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n" +
 		"automount_sync: {enabled: true, base_dn: 'OU=Linux,DC=example,DC=test', allowed_mount_roots: [/home]}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, factory := range []func(Prepare) *Manager{New, NewLinux} {
+	keytab := filepath.Join(t.TempDir(), "synthetic.keytab")
+	if err := os.WriteFile(keytab, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Kerberos = &config.KerberosConfig{Keytab: keytab, Principal: "MACHINE$@EXAMPLE.TEST"}
+	failure := errors.New("synthetic protected preparation failure")
+	for index, factory := range []func(Prepare) *Manager{New, NewLinux} {
 		calls := 0
 		manager := factory(func(context.Context, *config.Config) (Candidate, error) {
 			calls++
-			return Candidate{}, errors.New("must not prepare unimplemented automount sync")
+			return Candidate{}, failure
 		})
 		source := func(context.Context) (Snapshot, error) { return Snapshot{Config: cfg}, nil }
 		err := manager.Reload(t.Context(), source, false)
 		manager.Close(context.Background())
-		if !errors.Is(err, config.ErrAutomountSyncRuntimeUnavailable) || calls != 0 {
-			t.Fatal("reload bypassed automount implementation gate", err, calls)
+		if index == 0 && (calls != 0 || err == nil || !strings.Contains(err.Error(), "shared Linux runtime")) ||
+			index == 1 && (calls != 1 || !errors.Is(err, failure)) {
+			t.Fatal("reload did not preserve legacy/runtime input gates", err, calls)
 		}
 	}
 }

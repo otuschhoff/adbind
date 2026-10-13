@@ -55,14 +55,18 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 		return nil, err
 	}
 	var created bool
-	p.state, created, err = p.directory(ctx, paths.state, true, true)
+	p.state, created, err = p.directory(ctx, paths.state, !paths.existing, true)
 	if err != nil {
 		return nil, err
 	}
 	fd := -1
 	err = p.boundary(ctx, "create:host.lock", func() error {
 		var err error
-		fd, err = unix.Openat(int(p.state.Fd()), "host.lock", unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_CLOEXEC|unix.O_NONBLOCK, 0600)
+		flags := unix.O_RDWR | unix.O_NOFOLLOW | unix.O_CLOEXEC | unix.O_NONBLOCK
+		if !paths.existing {
+			flags |= unix.O_CREAT
+		}
+		fd, err = unix.Openat(int(p.state.Fd()), "host.lock", flags, 0600)
 		return err
 	})
 	if fd >= 0 {
@@ -94,7 +98,7 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 	if err != nil {
 		return nil, err
 	}
-	p.wants, _, err = p.directory(ctx, paths.units+"/"+WantsDirectory, true, false)
+	p.wants, _, err = p.directory(ctx, paths.units+"/"+WantsDirectory, !paths.existing, false)
 	if err != nil {
 		return nil, err
 	}
@@ -116,8 +120,10 @@ func openPublisherPaths(ctx context.Context, deps PublisherDependencies, paths p
 	if err != nil {
 		return nil, err
 	}
-	if err := p.cleanStateTemps(ctx); err != nil {
-		return nil, err
+	if !paths.existing {
+		if err := p.cleanStateTemps(ctx); err != nil {
+			return nil, err
+		}
 	}
 	return p, nil
 }
@@ -400,6 +406,21 @@ func identityMap(m Manifest) map[string]ArtifactIdentity {
 		result[id.Path] = id
 	}
 	return result
+}
+
+func changedUnitCount(old, next Manifest) int {
+	files := make(map[string][32]byte, len(old.Files))
+	for _, f := range old.Files {
+		files[f.Name] = f.Hash
+	}
+	count := 0
+	for _, f := range next.Files {
+		if files[f.Name] != f.Hash {
+			count++
+		}
+		delete(files, f.Name)
+	}
+	return count + len(files)
 }
 
 func changes(old, next Manifest) PublicationChanges {

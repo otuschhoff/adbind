@@ -38,12 +38,8 @@ func checkLinuxProxyConfig(path string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	available, gate := true, ""
-	if cfg.AutomountSyncEnabled() {
-		available, gate = false, config.ErrAutomountSyncRuntimeUnavailable.Error()
-	}
 	return json.NewEncoder(output).Encode(linuxProxyPlan{
-		SchemaVersion: 1, Status: "policy-validated", RuntimeAvailable: available, RuntimeGate: gate,
+		SchemaVersion: 1, Status: "policy-validated", RuntimeAvailable: true, RuntimeGate: "",
 		Settings: settings, ServiceLimits: cfg.ServiceLimits.WithDefaults(), CacheLimits: cfg.CacheLimits,
 	})
 }

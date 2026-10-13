@@ -1,31 +1,33 @@
 # Deployment Guide
 
-## Automount sync libraries (AM00-AM05)
+## Automount sync (AM00-AM06)
 
-[AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the planned Linux
+[AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the Linux
 automount sync feature. **AM00 policy/planning, the AM01 directory reader and
 AM02 Sun semantic compiler, AM03 renderer/inspection, AM04 durable publisher
-and AM05 systemd lifecycle reconciler libraries are implemented**. They are not
-scheduled by the daemon yet; there is no automatic directory read, publication
-or manager job.
-Do not modify service privileges or writable
-paths to activate it yet.
+and AM05 systemd lifecycle reconciler, plus AM06 shared-engine scheduling,
+status and administrative commands are implemented**. Enabled synchronization
+requires explicitly provisioned root authority, the host mount namespace,
+`systemd-analyze` and local system-manager access. Startup checks prerequisites
+before acquiring runtime resources. No silent privilege elevation, service-file
+change or `CAP_SYS_ADMIN` grant is made. Namespace-remapped service sandboxes
+are refused until separately qualified; live deployment certification is AM07.
 
 The commented `automount_sync` block in [config.yaml.example](config.yaml.example)
-shows the proposed policy. To validate an enabled policy without credentials,
+shows the optional policy. To validate an enabled policy without credentials,
 elevation, LDAP or systemd access, run:
 
 ```bash
 adbind --config /absolute/path/to/config.yaml --check-config
 ```
 
-This prints `status: policy-validated`, `runtime_available: false`, the
-implementation reason in `runtime_gate`, and `settings.automount_sync`,
-including the future root/systemd and fixed unit/state-directory requirements.
+This prints `status: policy-validated`, `runtime_available: true`, an empty
+`runtime_gate`, and `settings.automount_sync`, including root/systemd and fixed
+unit/state-directory requirements.
 Durations are JSON nanoseconds, matching existing effective settings; YAML
 accepts Go duration strings and bare zero for disabling idle expiration.
 Exit success means the **policy** is valid, not that synchronization is available.
-Normal startup and runtime generation preparation reject enabled sync explicitly.
+Runtime startup still validates private credentials and host prerequisites.
 
 Enabled planning also reports `page_size`: omitted or zero `ldap.page_size`
 uses 500 for automount; explicit positive values are capped at 1000. Existing
@@ -161,8 +163,48 @@ renderer, collision or publication failures must reset reader removal evidence.
 NFS/CIFS Kerberos support remains an independently provisioned kernel/helper
 requirement; the LDAP machine TGT is not a filesystem credential.
 
-Automatic lifecycle reconciliation, scheduling and administrative commands
-remain AM06 work; live disposable-VM qualification remains AM07.
+AM06 starts one serialized, cancellable worker promptly, with +/-10% bounded
+jitter and exponential failure backoff from one second to the refresh interval.
+Credential-generation notifications and explicit retries are coalesced; only
+scheduled reads count toward removal confirmation. Pending removals/active
+targets wait for the regular poll interval. Credential retirement cancels scans;
+publication shares the reload gate without holding identity admission locks.
+Recovery is attempted before directory work, including after interrupted
+publication. Outages never replace units with an empty plan. Disabled startup
+and normal shutdown preserve persistent units and boot links.
+
+The existing runtime status and JSON `/metrics` observation includes an
+`automount` component only when enabled: state, generation, desired/applied
+content/source/policy hashes, attempt/success/retry timestamps, success age,
+map/entry/unreferenced/unit/change/pending counts, publication/reload counts and
+durations, aggregate mount/automount health and bounded error codes. Private
+options, credentials and provenance are not exported. Automount degradation
+does not change identity-listener readiness.
+
+```bash
+sudo adctl automount plan --config /absolute/path/to/config.yaml
+# Stop the automount-enabled daemon before explicit removal:
+sudo adctl automount cleanup --config /absolute/path/to/config.yaml
+```
+
+`plan` requires enabled policy and performs live protected machine-keytab LDAP
+reads. With no persistent cache/discovery/listener owners, it compiles a complete
+candidate and inspects strict private ownership plus local conflicts/active jobs.
+Structured JSON lists additions, changes, removals and pending targets; removals
+remain subject to scheduled confirmation. It never creates directories, locks,
+state or units, cleans journals, subscribes, loads units, reloads or submits jobs.
+It is an advisory snapshot, not a reservation; pending journals refuse planning.
+Unlike `--check-config`, it needs credentials, root, AD and systemd access.
+
+`cleanup` parses configuration offline and does not resolve join metadata,
+read keytab/credential contents or contact LDAP. The fixed ownership lock
+refuses a running automount worker. Whole-set inode/bytes/origin and inactive
+mount/job preflight precedes trigger quiescence; an interrupted journal is first
+recovered after checking both generations for busy mounts/jobs. Exact owned
+removal is journaled, followed by manager reload and retirement verification.
+Conflicts preserve evidence; target directories and credentials are never
+removed. Repeated successful cleanup is a no-op. Live disposable-VM,
+sandbox/platform and reboot qualification remain AM07.
 
 Enabled policy requires an explicit OU DN and 1-64 unique canonical absolute
 mount roots (not `/`). Root paths are limited to 4096 bytes. Schema is explicitly
