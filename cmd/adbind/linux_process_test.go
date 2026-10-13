@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"gopkg.in/yaml.v3"
 )
 
 // Exec preserves the helper PID so activation metadata describes the daemon,
@@ -136,6 +137,91 @@ func (process *linuxProcess) rejects(t *testing.T, message string) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("invalid startup did not fail promptly")
+	}
+}
+
+func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
+	binary := buildLinuxDaemon(t)
+	for _, dns := range []bool{false, true} {
+		for _, kerberos := range []bool{false, true} {
+			t.Run(fmt.Sprintf("dns%t-kerberos%t", dns, kerberos), func(t *testing.T) {
+				_, path := runtimeFixture(t, false, false)
+				body, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var settings map[string]any
+				if err := yaml.Unmarshal(body, &settings); err != nil {
+					t.Fatal(err)
+				}
+				rawListeners := make(map[string]any)
+				ports := map[string]int{"dns": availableFixturePort(t, "127.0.0.1"), "kerberos": availableFixturePort(t, "127.0.0.1")}
+				for ports["dns"] == ports["kerberos"] {
+					ports["kerberos"] = availableFixturePort(t, "127.0.0.1")
+				}
+				for name, enabled := range map[string]bool{"dns": dns, "kerberos": kerberos} {
+					listener := map[string]any{"port": ports[name]}
+					if !enabled {
+						listener["enabled"] = false
+					}
+					rawListeners[name] = listener
+				}
+				settings["listeners"] = rawListeners
+				settings["ldap"] = map[string]any{"server": fmt.Sprintf("ldaps://127.0.0.1:%d", availableFixturePort(t, "127.0.0.1"))}
+				body, err = yaml.Marshal(settings)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, body, 0600); err != nil {
+					t.Fatal(err)
+				}
+				f := &linuxDirectoryFixture{observe: fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1")),
+					http: &http.Client{Timeout: 200 * time.Millisecond}}
+				process := launchLinuxProcess(t, binary, []string{"--config", path, "--state-directory", filepath.Join(filepath.Dir(path), "state"),
+					"--observe-addr", f.observe}, nil, "")
+				waitLinux(t, func() bool {
+					status := f.snapshot(t)
+					if status.Generation == 0 || len(status.Listeners.Endpoints) != 5 {
+						return false
+					}
+					for _, endpoint := range status.Listeners.Endpoints {
+						enabled := endpoint.Service == "dns" && dns || endpoint.Service == "kerberos" && kerberos
+						if enabled && endpoint.State != "bound" || !enabled && (endpoint.State != "disabled" || endpoint.RetryCount != 0) {
+							return false
+						}
+					}
+					return true
+				}, "independent actual DNS/Kerberos listeners")
+				status := f.snapshot(t)
+				if status.Policy.Proxy.DNS.Enabled != dns || status.Policy.Proxy.Kerberos.Enabled != kerberos ||
+					status.Policy.Proxy.LDAP.Enabled || status.WinbindEnabled {
+					t.Fatal("shipped daemon did not preserve independent listener policy", status)
+				}
+				process.stop(t, syscall.SIGTERM)
+				for _, endpoint := range status.Listeners.Endpoints {
+					if endpoint.Service == "ldap" {
+						continue
+					}
+					if endpoint.Transport == "tcp" {
+						listener, err := net.Listen("tcp", endpoint.Address.String())
+						if err != nil {
+							t.Fatal("proxy retained TCP socket after shutdown", endpoint, err)
+						}
+						if err := listener.Close(); err != nil {
+							t.Fatal(err)
+						}
+					} else {
+						listener, err := net.ListenPacket("udp", endpoint.Address.String())
+						if err != nil {
+							t.Fatal("proxy retained UDP socket after shutdown", endpoint, err)
+						}
+						if err := listener.Close(); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+			})
+		}
 	}
 }
 

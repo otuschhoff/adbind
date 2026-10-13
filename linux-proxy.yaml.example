@@ -28,9 +28,13 @@ ldap:
   tls_revocation: none
   # tls_ca_file: /etc/adbind/ad-ca.pem
 
-# DNS and Kerberos keep their Linux defaults; no second endpoint owner is added.
+# Localhost DNS and Kerberos proxies default enabled; disable independently.
 # LDAP is disabled unless explicitly enabled, even if cache/auth policy exists.
 listeners:
+  dns:
+    enabled: true
+  kerberos:
+    enabled: true
   ldap:
     enabled: true
     address: "127.0.0.1"

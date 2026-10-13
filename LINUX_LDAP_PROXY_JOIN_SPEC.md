@@ -50,7 +50,10 @@ from the shipped Linux executables.
    DNS/Kerberos endpoint. Socket/protocol and NSS-specific policy must be
    rejected when winbind is disabled rather than silently dropped.
 4. Default enabled endpoints remain loopback DNS/53 UDP+TCP and Kerberos/88
-   UDP+TCP. Opted-in LDAP defaults to loopback LDAP/389 TCP. Support per-listener disable, custom addresses,
+   UDP+TCP. `listeners.dns.enabled` and `listeners.kerberos.enabled` each default
+   to true and independently enable or disable the localhost cache proxies,
+   without changing winbind or LDAP enablement. Opted-in LDAP defaults to loopback
+   LDAP/389 TCP. Support per-listener disable, custom addresses,
    ports and applicable transports, IPv4 and IPv6, without changing upstream
    DC ports. UDP LDAP/CLDAP and Global Catalog listeners are not added.
 5. An occupied endpoint leaves that endpoint retrying while usable endpoints

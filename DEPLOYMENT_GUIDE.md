@@ -671,7 +671,25 @@ contains no private keys. Without an explicit path, the existing adjacent
 Private state must not be shared between instances.
 
 Default loopback DNS/53 and Kerberos/88 retain UDP+TCP; LDAP is opt-in and
-TCP-only (389 by default, 1389 in the example). The example unit grants only
+TCP-only (389 by default, 1389 in the example). DNS and Kerberos cache proxies
+are independently enabled by default, including when their settings are omitted:
+
+```yaml
+listeners:
+  dns:
+    enabled: true
+  kerberos:
+    enabled: true
+```
+
+Set either `enabled` to `false` to disable that localhost proxy, or both to
+`false` to disable both. This does not disable winbind or enable LDAP.
+Restart the daemon after changing these switches. If managed host resolver or
+Kerberos integration points to localhost, disable the corresponding
+`host_integration.resolver` or `host_integration.kerberos` setting before
+disabling its proxy; incompatible host-integration settings are refused.
+
+The example unit grants only
 `CAP_NET_BIND_SERVICE`; remove both capability directives if every enabled
 listener uses a high port. An ordinary foreground user needs no capability for
 high ports. Set DNS and Kerberos ports to 1053 and 1088, then run:
