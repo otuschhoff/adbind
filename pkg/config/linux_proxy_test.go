@@ -305,6 +305,42 @@ func TestLinuxWinbindAndLDAPEnablementCombinations(t *testing.T) {
 	}
 }
 
+func TestLinuxDNSAndKerberosEnablement(t *testing.T) {
+	for _, fields := range []string{"", "listeners: {}", "listeners: {dns: {}, kerberos: {}}"} {
+		t.Run("defaults/"+fields, func(t *testing.T) {
+			settings, err := linuxPlan(t, fields+"\n").EffectiveLinuxSettings()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, listener := range []EffectiveListener{settings.Proxy.DNS, settings.Proxy.Kerberos} {
+				if !listener.Enabled || listener.Address != "127.0.0.1" ||
+					!reflect.DeepEqual(listener.Transports, []string{"tcp", "udp"}) {
+					t.Fatal("localhost proxy defaults changed", listener)
+				}
+			}
+			if settings.Proxy.DNS.Port != 53 || settings.Proxy.Kerberos.Port != 88 ||
+				!settings.WinbindEnabled || settings.Proxy.LDAP.Enabled {
+				t.Fatal("default ports or independent winbind/LDAP defaults changed", settings)
+			}
+		})
+	}
+	for _, dns := range []bool{false, true} {
+		for _, kerberos := range []bool{false, true} {
+			t.Run(fmt.Sprintf("dns%t-kerberos%t", dns, kerberos), func(t *testing.T) {
+				cfg := linuxPlan(t, fmt.Sprintf("listeners: {dns: {enabled: %t}, kerberos: {enabled: %t}}\n", dns, kerberos))
+				settings, err := cfg.EffectiveLinuxSettings()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if settings.Proxy.DNS.Enabled != dns || settings.Proxy.Kerberos.Enabled != kerberos ||
+					!settings.WinbindEnabled || settings.Proxy.LDAP.Enabled {
+					t.Fatal("DNS/Kerberos switches are not independent", settings)
+				}
+			})
+		}
+	}
+}
+
 func TestLinuxProxyValidationAndSnapshotIsolation(t *testing.T) {
 	cfg := linuxPlan(t, "listeners: {dns: {port: 1053, transports: [tcp, udp], allowed_clients: ['127.0.0.1/8']}}\nldap_proxy: {allowed_attributes: [cn], auth: {max_dcs: 3}}\nlogging: {file: {max_size_mib: 10}}\n")
 	before := cfg.Snapshot()
