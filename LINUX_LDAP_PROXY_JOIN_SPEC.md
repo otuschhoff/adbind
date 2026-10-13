@@ -675,3 +675,34 @@ and three randomized repeats. Non-secret logs are `l05-targeted.log` and
 This phase retains shared implementation rather than adding Linux-specific
 cache logic. Live AD coalescing/soak and the full native target matrix remain
 unqualified; no host integration or live outage was performed.
+
+### L06 password-policy executable evidence
+
+The Linux daemon uses the shared protected password authenticator/electorate.
+New actual-executable tests cover omitted `single_dc` and explicitly
+acknowledged `race` with one proven writable synthetic DC, winning user-only
+Search, exactly one submission and no retry, wrong password, disabled/locked
+account safe reason counters, operational failures, failed-rebind loss of
+authority, pending-Bind disconnect and cleanup credit release. RODC metadata
+excludes a controller before any password, and UPN/DN spellings of the same
+resolved SID cannot bypass account admission.
+
+With explicit machine GSS sealing, replacing trust with a different valid CA
+still leaves machine readiness available but user TLS fails before any password
+submission; no machine fallback or plaintext transport is accepted. Default
+credential caching remains empty. The loopback fixture emits synthetic AD
+diagnostic subcodes solely for safe reason classification.
+
+Shared native tests retain real verified-TLS three-DC wire Bind/Search and
+failed rebind, all electorate sizes, unique DC/alias voting, first validated
+positive timing, minority/majority/definitive negatives, operational failures,
+ten-second default wire budget independent of Search limits, late-verdict
+fences, global/account/caller rate bounds and loser cleanup credit retention.
+The shipped one-DC race fixture does not claim a shipped multi-DC or live AD
+lockout experiment.
+
+Three targeted native race/shuffle repeats and the complete Go 1.26.9
+`make check` resource/build/short/vet/repeated-race/shuffle suite passed.
+Evidence logs are `l06-targeted.log` and `l06-check.log`. No live user password,
+lockout, disabled-account mutation or password racing was performed; those
+qualification scopes and the native matrix remain outstanding.

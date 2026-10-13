@@ -848,6 +848,33 @@ joining and cold-producer admission refusal.
 This is deterministic native amd64 executable evidence, not live AD
 100-caller/resource-soak or certification of another libc/architecture.
 
+### Linux password policy qualification (L06)
+
+LDAP password Bind defaults to `single_dc`: one submission to one proven
+writable DC, with no password retry or hedging. `ldap_proxy.auth.mode: race`
+requires `--acknowledge-auth-race-risk` and uses the shared unique writable
+electorate, default three and configurable one through eight. DC aliases do
+not create votes/submissions; RODCs and unproven foreign routes are excluded.
+User passwords always use verified TLS, even when machine reads use GSS
+sealing. PAM/winbind authentication is not opted into LDAP race policy.
+
+Canceling a request cannot undo a submitted password. Racing can amplify
+lockout counters and accept stale replica credentials. First validated success
+may precede loser drain, but admission credits remain held until cleanup joins;
+cleanup overruns are logged without payloads. The default Bind budget is ten
+seconds, configurable one through thirty, with bounded dial/TLS and
+global/account/caller admission.
+
+The shipped executable now verifies default and explicitly acknowledged race
+configuration with its one writable synthetic DC, successful user-only Search,
+exactly one password submission, wrong/locked/disabled verdict classification,
+operational-failure distinction, failed-rebind authority loss, disconnect
+cleanup, RODC exclusion, UPN/DN rate-limit equivalence and TLS failure before
+password submission while sealed machine readiness remains available.
+Shared protected three-DC wire/electorate tests retain the multi-DC majority,
+alias-deduplication, deadline, positive-result timing and loser-credit evidence.
+These deterministic fixtures are not live AD lockout qualification.
+
 Linux host join defaults to `<SHORTNAME>$@<REALM>`, without the Windows
 dedicated-account underscore prefix. The short-name base has a 15-character
 limit; the appended `$` is not counted. The specification requires an interactive

@@ -136,12 +136,16 @@ func startProtocolServer(t testing.TB, host string, serve func(*Server, net.Conn
 }
 
 func Result(request *ber.Packet, tag ber.Tag, code uint16) []byte {
+	return ResultWithDiagnostic(request, tag, code, "")
+}
+
+func ResultWithDiagnostic(request *ber.Packet, tag ber.Tag, code uint16, diagnostic string) []byte {
 	message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
 	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, request.Children[0].Value, ""))
 	result := ber.Encode(ber.ClassApplication, ber.TypeConstructed, tag, nil, "")
 	result.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, int64(code), ""))
 	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
-	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+	result.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, diagnostic, ""))
 	message.AppendChild(result)
 	return message.Bytes()
 }
