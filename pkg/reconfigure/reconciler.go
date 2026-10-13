@@ -215,6 +215,11 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		return previousFailure
 	}
 	attempted = &snapshot
+	if current == nil && manager.linux && snapshot.Config.AutomountSyncEnabled() {
+		if err := snapshot.Config.RequireSupportedRuntime(); err != nil {
+			return err
+		}
+	}
 	if current != nil {
 		if manager.linux && current.snapshot.Config.MachineIdentity() != snapshot.Config.MachineIdentity() {
 			return errors.New("restart required for machine credential identity changes")

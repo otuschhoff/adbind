@@ -50,6 +50,22 @@ host_integration:
 #   krbtgt_kdc_override: dc1.example.com:88  # Optional: force krbtgt/* TGS to this KDC
 # Note: KDCs are auto-discovered via DNS SRV (_kerberos._tcp.dc._msdcs.example.com)
 
+# Automount sync: AM00 policy/planning only; no units are generated yet.
+# Enabled policies validate with --check-config but startup/reload fails explicitly.
+# Future activation requires root, systemd and protected machine-keytab LDAP reads.
+# Omitted/disabled policy does not select the shared runtime or change legacy defaults.
+# All automount policy changes require restart; disabling will not remove units.
+# automount_sync:
+#   enabled: false
+#   base_dn: OU=Linux,OU=Automount,DC=example,DC=com  # Explicit selected OU; no fallback
+#   schema: rfc2307bis  # rfc2307bis, nis or sun; never auto-detected
+#   master_map: auto.master
+#   refresh_interval: 5m  # 30s-24h
+#   idle_timeout: 5m      # 0 (or 0s) disables expiration; otherwise 1s-24h
+#   mount_timeout: 90s    # 1s-1h
+#   allowed_mount_roots: [/home, /srv, /mnt]  # Required when enabled; not /
+#   allowed_fstypes: [nfs, nfs4, cifs]        # Default; no arbitrary mount helpers
+
 # Socket path for winbindd protocol (default: /run/samba/winbindd/pipe)
 # socket_path: /run/samba/winbindd/pipe
 

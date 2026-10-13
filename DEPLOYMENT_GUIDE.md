@@ -1,5 +1,49 @@
 # Deployment Guide
 
+## Automount sync policy planning (AM00)
+
+[AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the planned Linux
+automount sync feature. **Only AM00 policy/planning is available**: no LDAP
+map reads, unit publication, systemd reloads or mount lifecycle integration
+have been implemented. Do not modify service privileges or writable paths
+to activate it yet.
+
+The commented `automount_sync` block in [config.yaml.example](config.yaml.example)
+shows the proposed policy. To validate an enabled policy without credentials,
+elevation, LDAP or systemd access, run:
+
+```bash
+adbind --config /absolute/path/to/config.yaml --check-config
+```
+
+This prints `status: policy-validated`, `runtime_available: false`, the
+implementation reason in `runtime_gate`, and `settings.automount_sync`,
+including the future root/systemd and fixed unit/state-directory requirements.
+Durations are JSON nanoseconds, matching existing effective settings; YAML
+accepts Go duration strings and bare zero for disabling idle expiration.
+Exit success means the **policy** is valid, not that synchronization is available.
+Normal startup and runtime generation preparation reject enabled sync explicitly.
+
+Enabled policy requires an explicit OU DN and 1-64 unique canonical absolute
+mount roots (not `/`). Root paths are limited to 4096 bytes. Schema is explicitly
+`rfc2307bis`, `nis` or `sun`; master map defaults to `auto.master` and is limited
+to 255 bytes. Defaults and duration ranges are in the design specification.
+Filesystem types are a nonempty unique subset of `nfs`, `nfs4`, `cifs`, `ext4`,
+`xfs`, `btrfs`, `iso9660` and `none`; the default subset is `nfs,nfs4,cifs`.
+These are compiler policy choices, not a claim that mounting is implemented.
+Enabled sync uses machine-keytab credentials, not LDAP simple-bind credentials.
+It is independent of winbind and LDAP/DNS/Kerberos listener enablement.
+
+Unknown fields, nulls, aliases/merges, invalid durations/DNs and invalid
+root/type lists are rejected even when the block is disabled. Required
+enabled-only fields may be omitted in a disabled block. Omitted and disabled
+policy retain existing runtime selection, defaults and effective planning JSON.
+Windows rejects enabled sync and retains its previous defaults when disabled.
+Every automount policy change requires restart; ordinary supported same-account
+LDAP/Kerberos changes remain reloadable when automount policy is unchanged.
+The eventual feature will preserve owned units when sync is disabled or adbind
+stops; removing them will require a separate explicit cleanup operation.
+
 Windows credential backends (W18): `kerberos.credential_backend: keytab` is
 optional and preserves the existing default. `sspi` remains planning-only;
 foreground startup, service enable and reload reject it before reading credentials.

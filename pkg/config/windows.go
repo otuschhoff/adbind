@@ -194,6 +194,9 @@ func (c *Config) validateProfile() error {
 	if c == nil {
 		return fmt.Errorf("configuration is required")
 	}
+	if _, err := c.EffectiveAutomountSync(); err != nil {
+		return err
+	}
 	if c.Kerberos != nil && c.Kerberos.JoinIdentityFile != "" {
 		if c.Profile() != LinuxWinbindProfile {
 			return fmt.Errorf("kerberos.join_identity_file is supported only on Linux")
@@ -258,6 +261,9 @@ func (c *Config) RequireSupportedRuntime() error {
 	}
 	if c.Profile() == WindowsProxyProfile && !nativeWindowsProxy() {
 		return ErrRuntimeUnsupported
+	}
+	if c.AutomountSyncEnabled() {
+		return ErrAutomountSyncRuntimeUnavailable
 	}
 	return nil
 }
@@ -537,7 +543,7 @@ func validateLDAPProxy(c *Config, p EffectiveLDAPProxy, domain string) error {
 	if c.Profile() == WindowsProxyProfile && c.LDAP.UseTLS != (p.Protection != "gss_seal") {
 		return fmt.Errorf("ldap.use_tls must match ldap.protection; TLS cannot be silently disabled")
 	}
-	if (c.Profile() == WindowsProxyProfile || c.LinuxLDAPProxyEnabled()) && (c.LDAP.BindDN != "" || c.LDAP.BindPassword != "") {
+	if (c.Profile() == WindowsProxyProfile || c.LinuxLDAPProxyEnabled() || c.AutomountSyncEnabled()) && (c.LDAP.BindDN != "" || c.LDAP.BindPassword != "") {
 		return fmt.Errorf("%s machine queries require a keytab, not LDAP bind credentials", c.Profile())
 	}
 	if p.NegativeTTL < 0 || p.NegativeTTL > 5*time.Second || len(p.SearchBases) == 0 || len(p.SearchBases) > 64 || len(p.AllowedAttributes) == 0 || len(p.AllowedAttributes) > 128 {
@@ -667,6 +673,19 @@ func validatePlanYAML(body []byte, c *Config) error {
 	}
 	var visit func(*yaml.Node, string) error
 	visit = func(node *yaml.Node, path string) error {
+		if path == "automount_sync" && node.Kind != yaml.MappingNode {
+			return fmt.Errorf("automount_sync must be a YAML mapping")
+		}
+		switch path {
+		case "automount_sync.base_dn", "automount_sync.schema", "automount_sync.master_map",
+			"automount_sync.allowed_mount_roots", "automount_sync.allowed_fstypes":
+			if strings.HasPrefix(path, "automount_sync.allowed_") && node.Kind == yaml.SequenceNode {
+				break
+			}
+			if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
+				return fmt.Errorf("%s requires string values", path)
+			}
+		}
 		if path == "kerberos.credential_backend" && (node.Kind != yaml.ScalarNode || node.Tag != "!!str" || node.Value == "") {
 			return fmt.Errorf("kerberos.credential_backend must be an explicit string: keytab or sspi")
 		}
@@ -675,6 +694,9 @@ func validatePlanYAML(body []byte, c *Config) error {
 		}
 		if node.Kind == yaml.MappingNode {
 			for index := 0; index < len(node.Content); index += 2 {
+				if strings.HasPrefix(path, "automount_sync") && node.Content[index].Tag == "!!merge" {
+					return fmt.Errorf("%s does not allow YAML merges", path)
+				}
 				if err := visit(node.Content[index+1], path+"."+node.Content[index].Value); err != nil {
 					return err
 				}
@@ -718,7 +740,7 @@ func validatePlanYAML(body []byte, c *Config) error {
 				}
 			}
 		}
-		if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() || slices.Contains([]string{"runtime", "winbind", "listeners", "ldap_proxy", "logging"}, key.Value) {
+		if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() || slices.Contains([]string{"runtime", "winbind", "listeners", "ldap_proxy", "logging", "automount_sync"}, key.Value) {
 			if err := visit(value, key.Value); err != nil {
 				return err
 			}

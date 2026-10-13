@@ -27,11 +27,12 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
 	ldapTrust          *ldaptransport.Trust
-	Runtime            RuntimeConfig    `yaml:"runtime"`
-	Winbind            *WinbindConfig   `yaml:"winbind,omitempty"`
-	Listeners          *ListenersConfig `yaml:"listeners,omitempty"`
-	LDAPProxy          *LDAPProxyConfig `yaml:"ldap_proxy,omitempty"`
-	Logging            *LoggingConfig   `yaml:"logging,omitempty"`
+	Runtime            RuntimeConfig        `yaml:"runtime"`
+	Winbind            *WinbindConfig       `yaml:"winbind,omitempty"`
+	Listeners          *ListenersConfig     `yaml:"listeners,omitempty"`
+	LDAPProxy          *LDAPProxyConfig     `yaml:"ldap_proxy,omitempty"`
+	Logging            *LoggingConfig       `yaml:"logging,omitempty"`
+	AutomountSync      *AutomountSyncConfig `yaml:"automount_sync,omitempty" json:"automount_sync,omitempty"`
 	principalSelection keytabutil.Selection
 	SocketPath         string            `yaml:"socket_path"`
 	ServiceLimits      netutil.Limits    `yaml:"service_limits"`
@@ -353,7 +354,7 @@ func (c *Config) validate(checkFiles bool) error {
 		if err != nil {
 			return err
 		}
-		if checkFiles && (c.IsProxyProfile() || c.LinuxLDAPProxyEnabled()) && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
+		if checkFiles && (c.IsProxyProfile() || c.LinuxLDAPProxyEnabled() || c.AutomountSyncEnabled()) && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
 			return fmt.Errorf("%s runtime validation requires a provisioned keytab path", c.Profile())
 		}
 	}
@@ -449,12 +450,16 @@ func (c *Config) Snapshot() *Config {
 		copy.Winbind.Enabled = cloneValue(c.Winbind.Enabled)
 	}
 	copy.cloneWindows()
+	copy.cloneAutomount()
 	return &copy
 }
 
 func (c *Config) ValidateReload(next *Config) error {
 	if c == nil || next == nil {
 		return fmt.Errorf("reload requires two configuration snapshots")
+	}
+	if !reflect.DeepEqual(c.AutomountSync, next.AutomountSync) {
+		return fmt.Errorf("restart required for automount_sync policy changes")
 	}
 	if c.CredentialBackend() != next.CredentialBackend() {
 		return fmt.Errorf("restart required for machine credential backend changes")
