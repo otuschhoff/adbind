@@ -305,14 +305,20 @@ func (c *machineSealedConn) Read(p []byte) (int, error) {
 }
 
 func (c *machineSealedConn) Write(p []byte) (int, error) {
-	record, err := c.context.Wrap(p, true)
-	if err != nil {
-		return 0, err
+	written := 0
+	for len(p) > 0 {
+		chunk := p[:min(len(p), 64<<10)]
+		record, err := c.context.Wrap(chunk, true)
+		if err != nil {
+			return written, err
+		}
+		header := make([]byte, 4)
+		binary.BigEndian.PutUint32(header, uint32(len(record)))
+		if _, err := c.Conn.Write(append(header, record...)); err != nil {
+			return written, err
+		}
+		written += len(chunk)
+		p = p[len(chunk):]
 	}
-	header := make([]byte, 4)
-	binary.BigEndian.PutUint32(header, uint32(len(record)))
-	if _, err := c.Conn.Write(append(header, record...)); err != nil {
-		return 0, err
-	}
-	return len(p), nil
+	return written, nil
 }

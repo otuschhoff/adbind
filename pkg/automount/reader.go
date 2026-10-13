@@ -1,0 +1,243 @@
+package automount
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
+)
+
+const CycleTimeout = 120 * time.Second
+
+var (
+	ErrSession  = errors.New("automount protected machine session is unavailable or obsolete")
+	ErrPaging   = errors.New("automount LDAP paging is incomplete or invalid")
+	ErrUnstable = errors.New("automount directory changed during consecutive scans")
+	ErrBusy     = errors.New("automount snapshot read is already in progress")
+)
+
+// Session is one leased, positively authenticated protected machine connection.
+// Current must become false on connection or credential-generation retirement.
+type Session interface {
+	DC() string
+	Identity() string
+	IsMachine() bool
+	Current() bool
+	Search(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error)
+	Close()
+}
+
+type BorrowSession func(context.Context) (Session, error)
+
+type Reader struct {
+	policy     config.EffectiveAutomountSync
+	sourceHash [32]byte
+	pageSize   uint32
+	borrow     BorrowSession
+	active     atomic.Bool
+	sequence   atomic.Uint64
+	removals   removalEvidence
+}
+
+// NewReader freezes the source policy. Reuse it across scheduled cycles, but
+// recreate it when replacing the protected generation or directory source.
+func NewReader(cfg *config.Config, borrow BorrowSession) (*Reader, error) {
+	if cfg == nil || borrow == nil {
+		return nil, errors.New("automount reader requires policy and a protected session provider")
+	}
+	cfg = cfg.Snapshot()
+	if err := cfg.ValidatePlan(); err != nil {
+		return nil, err
+	}
+	policy, err := cfg.EffectiveAutomountSync()
+	if err != nil {
+		return nil, err
+	}
+	if !policy.Enabled {
+		return nil, errors.New("automount reader requires enabled policy")
+	}
+	body, err := json.Marshal(struct {
+		Domain string
+		Policy config.EffectiveAutomountSync
+	}{cfg.Domain.DNSDomain, policy})
+	if err != nil {
+		return nil, err
+	}
+	return &Reader{policy: policy, sourceHash: sha256.Sum256(body), pageSize: uint32(policy.PageSize), borrow: borrow}, nil
+}
+
+// Read never returns a partial snapshot. A connection loss ends this cycle;
+// another Read must acquire a new lease and start with an empty paging cookie.
+func (r *Reader) Read(ctx context.Context) (snapshot *Snapshot, err error) {
+	if r == nil {
+		return nil, errors.New("automount read requires reader and context")
+	}
+	defer func() {
+		if err != nil {
+			r.ResetRemovalEvidence()
+		}
+	}()
+	if ctx == nil {
+		return nil, errors.New("automount read requires reader and context")
+	}
+	r.removals.mu.Lock()
+	if !r.active.CompareAndSwap(false, true) {
+		r.removals.mu.Unlock()
+		return nil, ErrBusy
+	}
+	sequence := r.sequence.Add(1)
+	r.removals.mu.Unlock()
+	defer r.active.Store(false)
+	ctx, cancel := context.WithTimeout(ctx, CycleTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	session, err := r.borrow(ctx)
+	if err != nil {
+		if session != nil {
+			session.Close()
+		}
+		return nil, &operationError{"borrow automount machine session", err}
+	}
+	if session == nil {
+		return nil, ErrSession
+	}
+	defer session.Close()
+	dc, identity := session.DC(), session.Identity()
+	current := func() bool {
+		return session.IsMachine() && session.Current() && dc != "" && identity != "" && session.DC() == dc && session.Identity() == identity
+	}
+	if !current() {
+		return nil, ErrSession
+	}
+	var previous *Snapshot
+	for scan := 0; scan < 4; scan++ {
+		next, err := r.scan(ctx, session, current)
+		if err != nil {
+			return nil, err
+		}
+		if previous != nil && previous.Hash == next.Hash {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !current() {
+				return nil, ErrSession
+			}
+			next.SourceHash, next.DC, next.Identity = r.sourceHash, dc, identity
+			next.origin, next.sequence = r, sequence
+			return next, nil
+		}
+		previous = next
+	}
+	return nil, ErrUnstable
+}
+
+var snapshotAttributes = []string{"objectClass", "objectGUID", "uSNChanged", "automountMapName", "automountKey", "automountInformation", "ou", "cn", "nisMapName", "nisMapEntry"}
+
+const snapshotFilter = "(|(objectClass=automountMap)(objectClass=automount)(objectClass=nisMap)(objectClass=nisObject))"
+
+func (r *Reader) scan(ctx context.Context, session Session, current func() bool) (*Snapshot, error) {
+	search := func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !current() {
+			return nil, ErrSession
+		}
+		result, err := session.Search(ctx, request)
+		if err != nil {
+			return nil, &operationError{"automount LDAP search", err}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !current() {
+			return nil, ErrSession
+		}
+		if result == nil || len(result.Referrals) != 0 {
+			return nil, fmt.Errorf("%w: missing result or referral", ErrPaging)
+		}
+		return result, nil
+	}
+	root, err := search(ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
+		"(objectClass=*)", []string{"objectClass", "objectGUID", "uSNChanged"}, nil))
+	if err != nil {
+		return nil, err
+	}
+	if len(root.Entries) != 1 || len(root.Controls) != 0 {
+		return nil, fmt.Errorf("%w: selected OU is missing or ambiguous", ErrSchema)
+	}
+	// Validate the OU before accepting any subordinate search.
+	budget := 0
+	ou, err := record(root.Entries[0], &budget)
+	if err != nil {
+		return nil, err
+	}
+	base, parseErr := ldap.ParseDN(r.policy.BaseDN)
+	semantic, classErr := ou.semanticClass()
+	if parseErr != nil || classErr != nil || semantic != "" || !ou.hasClass("organizationalunit") || !ou.dn.EqualFold(base) {
+		return nil, fmt.Errorf("%w: selected base is not an OU", ErrSchema)
+	}
+	if err := ou.identity(); err != nil {
+		return nil, err
+	}
+	var entries []*ldap.Entry
+	var cookie []byte
+	cookies := make(map[[32]byte]bool)
+	for page := 0; page <= MaxObjects; page++ {
+		control := ldap.NewControlPaging(r.pageSize)
+		control.Cookie = bytes.Clone(cookie)
+		request := ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, MaxObjects+1, 0, false,
+			snapshotFilter, append([]string(nil), snapshotAttributes...), []ldap.Control{control})
+		result, err := search(request)
+		if err != nil {
+			return nil, err
+		}
+		if len(result.Controls) != 1 {
+			return nil, ErrPaging
+		}
+		paging, ok := result.Controls[0].(*ldap.ControlPaging)
+		if !ok || paging == nil || len(paging.Cookie) > 4096 || len(result.Entries) > int(r.pageSize) {
+			return nil, ErrPaging
+		}
+		if len(entries)+len(result.Entries) > MaxObjects {
+			return nil, ErrLimit
+		}
+		for _, entry := range result.Entries {
+			if _, err := record(entry, &budget); err != nil {
+				return nil, err
+			}
+		}
+		entries = append(entries, result.Entries...)
+		if len(paging.Cookie) == 0 {
+			return decodeSnapshotContext(ctx, r.policy, root.Entries[0], entries)
+		}
+		cookieHash := sha256.Sum256(paging.Cookie)
+		if len(result.Entries) == 0 || cookies[cookieHash] {
+			return nil, ErrPaging
+		}
+		cookie = bytes.Clone(paging.Cookie)
+		cookies[cookieHash] = true
+	}
+	return nil, ErrLimit
+}
+
+type removalEvidence struct {
+	mu       sync.Mutex
+	hash     [32]byte
+	observed uint64
+	pending  bool
+}
+
+func (e *removalEvidence) clear() {
+	e.pending, e.hash = false, [32]byte{}
+}

@@ -11,8 +11,11 @@ root-only publication, and phased implementation/qualification. AM00 implements
 strict policy validation, immutable snapshots and credential-free
 `--check-config` planning. Enabled plans include the effective policy and
 root/systemd requirements, with `runtime_available: false` and an explicit
-implementation gate. Sync itself is not available: enabled startup/reload is
-refused until the directory reader, publisher and worker phases are implemented.
+implementation gate. AM01 adds all three LDAP schema profiles and a bounded,
+protected machine-session reader with explicit paging, stable double scans and
+scheduled-cycle removal confirmation. Sync itself is not available: enabled
+startup/reload is refused until the compiler, publisher and worker phases are
+implemented. No LDAP map reads run automatically yet.
 Omitted or disabled policy preserves existing runtime selection and planning
 JSON; every automount policy change requires restart.
 

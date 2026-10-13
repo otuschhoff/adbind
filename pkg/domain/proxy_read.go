@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -18,6 +19,7 @@ type ProxyReadSession struct {
 	domain    *Domain
 	candidate ldapClientCandidate
 	release   func()
+	closed    atomic.Bool
 }
 
 func (d *Domain) ProxyReadsEnabled() bool { return d != nil && d.cfg.LDAPProxyReads }
@@ -51,7 +53,7 @@ func (s *ProxyReadSession) Identity() string { return s.domain.cfg.KerberosPrinc
 func (s *ProxyReadSession) IsMachine() bool  { return true }
 
 func (s *ProxyReadSession) Current() bool {
-	return s.sameGeneration() && s.candidate.client.ProxyReadReady()
+	return s != nil && !s.closed.Load() && s.sameGeneration() && s.candidate.client.ProxyReadReady()
 }
 
 func (s *ProxyReadSession) sameGeneration() bool {
@@ -65,9 +67,17 @@ func (s *ProxyReadSession) sameGeneration() bool {
 	return s.domain.dcClients[s.candidate.fqdn] == s.candidate.client
 }
 
-func (s *ProxyReadSession) Close() { s.release() }
+func (s *ProxyReadSession) Close() {
+	if s != nil && s.closed.CompareAndSwap(false, true) {
+		s.release()
+	}
+}
 
 func (s *ProxyReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return s.search(ctx, request, false)
+}
+
+func (s *ProxyReadSession) search(ctx context.Context, request *ldap.SearchRequest, machine bool) (*ldap.SearchResult, error) {
 	if !s.Current() {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
 	}
@@ -81,7 +91,11 @@ func (s *ProxyReadSession) Search(ctx context.Context, request *ldap.SearchReque
 	}
 	attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	result, err := s.candidate.client.ProxyReadContext(attemptCtx, request)
+	read := s.candidate.client.ProxyReadContext
+	if machine {
+		read = s.candidate.client.MachineReadContext
+	}
+	result, err := read(attemptCtx, request)
 	feedback := proxyReadFeedback(ctx, s.sameGeneration(), err)
 	s.domain.router.FinishAttempt(attempt, feedback)
 	if ctx.Err() == nil && dcrouter.ClassifyError(err) == dcrouter.FailureTransport {
@@ -100,6 +114,26 @@ func proxyReadFeedback(ctx context.Context, current bool, err error) error {
 // BorrowProxyReadSessions leases at most two already authenticated machine
 // connections from shared discovery/health ordering. It never opens a user bind.
 func (d *Domain) BorrowProxyReadSessions() ([]*ProxyReadSession, error) {
+	return d.borrowReadSessions(2)
+}
+
+type MachineReadSession struct{ *ProxyReadSession }
+
+func (s *MachineReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return s.ProxyReadSession.search(ctx, request, true)
+}
+
+// BorrowMachineReadSession pins one shared protected connection. It never
+// enables a listener or continues a page on a replacement DC/session.
+func (d *Domain) BorrowMachineReadSession() (*MachineReadSession, error) {
+	sessions, err := d.borrowReadSessions(1)
+	if err != nil {
+		return nil, err
+	}
+	return &MachineReadSession{sessions[0]}, nil
+}
+
+func (d *Domain) borrowReadSessions(limit int) ([]*ProxyReadSession, error) {
 	if d == nil || !d.cfg.LDAPProxyReads {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
 	}
@@ -112,8 +146,8 @@ func (d *Domain) BorrowProxyReadSessions() ([]*ProxyReadSession, error) {
 		if !ok {
 			continue
 		}
-		sessions = append(sessions, &ProxyReadSession{d, candidate, release})
-		if len(sessions) == 2 {
+		sessions = append(sessions, &ProxyReadSession{domain: d, candidate: candidate, release: release})
+		if len(sessions) == limit {
 			break
 		}
 	}

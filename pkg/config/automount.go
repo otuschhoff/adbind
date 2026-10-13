@@ -11,10 +11,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldappolicy"
 	"gopkg.in/yaml.v3"
 )
 
-var ErrAutomountSyncRuntimeUnavailable = errors.New("automount sync runtime is not implemented (AM00 policy only; AM01-AM06 required)")
+var ErrAutomountSyncRuntimeUnavailable = errors.New("automount sync runtime is not implemented (AM00-AM01 policy/reader only; AM02-AM06 required)")
 
 // AutomountDuration accepts Go duration strings and bare YAML zero, never
 // interpreting an integer as nanoseconds.
@@ -63,6 +64,7 @@ type EffectiveAutomountSync struct {
 	RefreshInterval   time.Duration         `json:"refresh_interval"`
 	IdleTimeout       time.Duration         `json:"idle_timeout"`
 	MountTimeout      time.Duration         `json:"mount_timeout"`
+	PageSize          int                   `json:"page_size"`
 	AllowedMountRoots []string              `json:"allowed_mount_roots"`
 	AllowedFSTypes    []string              `json:"allowed_fstypes"`
 	Requirements      AutomountRequirements `json:"requirements"`
@@ -90,6 +92,7 @@ func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
 		RefreshInterval:   automountDuration(raw.RefreshInterval, 5*time.Minute),
 		IdleTimeout:       automountDuration(raw.IdleTimeout, 5*time.Minute),
 		MountTimeout:      automountDuration(raw.MountTimeout, 90*time.Second),
+		PageSize:          c.AutomountPageSize(),
 		AllowedMountRoots: slices.Clone(raw.AllowedMountRoots), AllowedFSTypes: slices.Clone(raw.AllowedFSTypes),
 		Requirements: AutomountRequirements{RootRequired: true, SystemdRequired: true,
 			UnitDirectory: "/etc/systemd/system", StateDirectory: "/var/lib/adbind/automount-sync"},
@@ -114,7 +117,7 @@ func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
 		isOU := false
 		for index, rdn := range dn.RDNs {
 			for _, attribute := range rdn.Attributes {
-				if !automountDNAttributeType(attribute.Type) || !automountText(attribute.Value, 4096) {
+				if !ldappolicy.DNAttributeType(attribute.Type) || !automountText(attribute.Value, 4096) {
 					return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn contains an invalid RDN")
 				}
 				if index == 0 && (strings.EqualFold(attribute.Type, "ou") || attribute.Type == "2.5.4.11") {
@@ -169,30 +172,19 @@ func automountDuration(raw *AutomountDuration, fallback time.Duration) time.Dura
 	return time.Duration(*raw)
 }
 
+func (c *Config) AutomountPageSize() int {
+	if c.LDAP.PageSize == 0 || c.ldapPageSizeDefaulted && c.LDAP.PageSize == 1000 {
+		return 500
+	}
+	if c.LDAP.PageSize > 1000 {
+		return 1000
+	}
+	return c.LDAP.PageSize
+}
+
 func automountText(value string, maxBytes int) bool {
 	return value != "" && len(value) <= maxBytes && utf8.ValidString(value) && strings.TrimSpace(value) != "" &&
 		!strings.ContainsFunc(value, unicode.IsControl)
-}
-
-func automountDNAttributeType(value string) bool {
-	if attributeName(strings.ToLower(value)) {
-		return true
-	}
-	parts := strings.Split(value, ".")
-	if len(parts) < 2 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" || (len(part) > 1 && part[0] == '0') {
-			return false
-		}
-		for _, char := range part {
-			if char < '0' || char > '9' {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 func (c *Config) cloneAutomount() {
