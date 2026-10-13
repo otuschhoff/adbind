@@ -12,9 +12,10 @@ adbind has grown into a multi-platform identity and directory service. Its
 current package structure separates most major owners, and it has strong
 offline tests for protocol behavior, lifecycle boundaries, cache freshness,
 automount ownership, and configuration. The remaining work is not another
-large package-extraction exercise. It is to close a concrete identity-mapping
-correctness gap, surface persistence failures, and complete focused coverage
-and live capacity qualification.
+large package-extraction exercise. The identity-mapping gap has been
+implemented with an explicit provisioned-ID policy; the remaining work is to
+surface persistence failures and complete focused coverage and live capacity
+qualification.
 
 **Phase 1 is complete:** the full `GOPROXY=off make check` passes from an
 isolated clean candidate export. Automount retains every fault/boundary test,
@@ -24,10 +25,15 @@ missing-release-document regression is also repaired. Offline success does not
 establish live AD interoperability, target-OS qualification, or production
 capacity.
 
-**Next:** Phase 2 must settle the mapping policy before changing Unix IDs.
-Then make cache/index failures observable, expand focused coverage, and finish
-authorized platform/capacity qualification. Split large files only where a
-bounded behavior change and existing tests justify it.
+**Phase 2 is complete:** the final clean-export offline gate passed in 13m38s.
+Maintainers selected explicit POSIX attributes and the range 1–4294967294,
+not a replacement RID allocation algorithm. Missing and ambiguous mappings
+now fail instead of inventing IDs. **Next:** Phase 3 makes cache/index
+failures observable, followed by focused coverage and authorized
+platform/capacity qualification. The separate pre-existing D-Bus decoder
+panic discovered during qualification remains tracked as F7, not an unresolved
+identity-mapping change. Split large files only where a bounded behavior change
+and existing tests justify it.
 
 ## Review scope and evidence
 
@@ -41,7 +47,10 @@ are outside that gate.
 
 | Check | Result |
 |---|---|
-| Clean candidate `GOPROXY=off make check` | **Pass**, 13m32s: resources, command builds, short tests, vet, both fixed seeds twice and random race/shuffle three times |
+| Phase 1 clean candidate `GOPROXY=off make check` | **Pass**, 13m32s: resources, command builds, short tests, vet, both fixed seeds twice and random race/shuffle three times |
+| Phase 2 final clean candidate `GOPROXY=off make check` | **Pass**, 13m38s, same complete matrix; first attempt hit the independently reproduced, unchanged D-Bus dependency panic tracked as F7 |
+| Phase 2 identity regressions | Nine affected packages pass repeated fixed/random race runs; numeric fuzzing passes 162,589 executions in 5s |
+| Phase 2 Windows amd64 | All nine affected test packages and maintained commands cross-compile; no native execution |
 | Consolidated Linux/Windows document collection and archive regressions | Pass; 16 targeted tests, plus full gate |
 | Additional two-CPU automount random race run | Pass; three repetitions in 208.1s, 333 top-level completions |
 | Windows amd64 release-package tests | Cross-compile pass; native Windows execution not performed |
@@ -54,6 +63,12 @@ short-test coverage run, representative results were: `ldapclient` 20.4%,
 `persist` 53.7%, and `automount` 82.6%. Several small/platform-specific
 packages had no direct tests. Cross-package execution is not attributed to a
 package unless its code is instrumented with that package's tests.
+
+Phase 2's scoped repeated race/coverage run measured `ldapattr` 90.4%,
+`sidmapper` 84.2%, `ldapquery` 85.4%, `domain` 46.0% and `handlers` 65.3%.
+Every function in the new shared identity contract has 100% statement
+coverage in its owner tests. This is not a new repository-wide coverage figure
+or proof of live compatibility.
 
 This is a source-quality and offline validation review, not a penetration
 test, dependency audit, or live compatibility certification.
@@ -84,6 +99,12 @@ models. Important implemented contracts:
   service health is independent per DC/service; failed refreshes do not advance
   durable checkpoints; DNS response authority and TTLs are preserved; caches
   and leased Kerberos clients are bounded.
+- **POSIX identity:** `ldapattr` owns parsing and typed mapping errors;
+  `sidmapper` owns scoped forward/reverse directory checks. Production and
+  legacy LDAP clients share that contract. Domain cache indexes are hints,
+  not uniqueness authority; fresh scoped records are checked before returning
+  IDs. Unix enumeration is distinct from name-only AD inventory, and bind-DN
+  discovery does not require POSIX eligibility.
 - **Linux automount (AM00-AM06):** one explicitly selected AD subtree feeds a
   deterministic systemd-unit generation. Unsupported map semantics fail
   closed. Root authority is explicit; no helper silently elevates privileges.
@@ -108,23 +129,20 @@ models. Important implemented contracts:
 
 Priorities describe remediation order, not a formal vulnerability score.
 
-### F1 / P1: SID-to-UID/GID fallback returns a constant
+### F1 / P1: SID-to-UID/GID fallback returns a constant — RESOLVED
 
-[`RIDToUID` and `RIDToGID`](pkg/ldapattr/mapper.go) return `10000` regardless
-of the input SID. The comments describe deriving an ID from the RID, but the
-implementation does not. [`sidmapper.Mapper`](pkg/sidmapper/mapper.go) calls
-these fallbacks when POSIX attributes are absent, and
-[`EntryToUserInfo` / `EntryToGroupInfo`](pkg/ldapattr/mapper.go) also expose the
-fallback. Distinct accounts can therefore collapse to one Unix ID on paths
-using these helpers. Related LDAP mapping paths ignore `fmt.Sscanf` errors,
-which can turn malformed or overflowing `uidNumber` / `gidNumber` values into
-zero-valued success.
+At the original baseline, RID fallback helpers returned `10000` regardless
+of SID, while unchecked `fmt.Sscanf` paths could turn malformed attributes
+into zero-valued success. The initial Phase 2 regression run reproduced 15
+failures covering fabricated IDs, prefix parsing, ambiguity and lost errors.
 
-**Remediation:** establish one explicit policy: require `uidNumber` /
-`gidNumber`, or implement a documented configurable SID/RID mapping with
-collision and range guarantees. Parse numeric attributes strictly as bounded
-unsigned integers and return typed errors for missing, malformed, or ambiguous
-mappings. Do not replace `10000` with another guessed constant.
+**Implemented in Phase 2:** removed the fallback functions and duplicated
+unchecked implementations; require explicit, single-valued POSIX attributes
+with typed missing/invalid/ambiguous/not-found failures. Both numeric and SID
+lookups reject duplicate or noninvertible mappings. Cache normalization
+preserves repeated identity attributes rather than concealing ambiguity.
+See [Phase 2](#phase-2--correct-identity-mapping-f1) for policy, verification
+and limitations.
 
 ### F2 / P1: Automount race repetition exceeds the package timeout — RESOLVED
 
@@ -172,7 +190,7 @@ percentage threshold or count consumer execution as owner coverage.
 ### F5 / P2: Some files remain costly to review and modify
 
 The extracted package layout is useful, but several files still combine broad
-responsibilities: `cmd/strace-decode/main.go` (5,128 lines),
+responsibilities. At the original review: `cmd/strace-decode/main.go` (5,128 lines),
 `pkg/dns/resolver.go` (1,622), `pkg/domain/index.go` (1,409),
 `pkg/domain/winbind.go` (1,381), and `pkg/server/socket_server.go` (1,343).
 Size alone is not a defect; it increases review and regression risk when
@@ -196,7 +214,29 @@ complete cross-realm testing.
 sanitized evidence, target/toolchain and policy details, rollback steps, and
 measured load/resource limits. Track open gates in the current
 [R8 qualification record](R8_QUALIFICATION.md) and deployment docs; do not
-mark code phases complete based on offline tests alone.
+mark live/platform qualification complete based on offline tests alone.
+
+### F7 / P1: Existing D-Bus decoder can panic on connection closure — OPEN
+
+Phase 2's first full gate reached random automount testing, then panicked
+inside the unchanged `github.com/godbus/dbus/v5` v5.0.4 dependency:
+`DecodeMessage` calls header-padding alignment outside its decoder recovery
+boundary. A closed reader at that point panics instead of returning an error.
+The observed random seed was `1791925262648223780`; this was not a timeout
+or an identity-mapping failure.
+
+The committed Phase 1 baseline passed that seed three times in 218.4s and
+passed 20 focused wire repetitions. A deterministic synthetic padding reader
+then reproduced the same closed-connection panic against its unchanged
+dependency, without executing identity code or contacting a bus. A separate
+200-repetition stress attempt exceeded its aggregate 120s deadline and is
+not evidence of a hang or another defect.
+
+**Remediation:** separately qualify an approved dependency update or narrow
+upstream padding-read fix, preserving error propagation. Retain a deterministic
+closed-padding regression and the complete race matrix; do not hide the panic
+with broad recovery, sleeps, skips or weaker gate budgets. This pre-existing
+dependency issue is outside Phase 2's identity-mapping scope.
 
 ## Phased remediation plan
 
@@ -259,16 +299,63 @@ Native Windows, hosted CI and live AD/systemd qualification are not claimed.
 
 ### Phase 2 — Correct identity mapping (F1)
 
-1. Add table tests for distinct SIDs, missing POSIX attributes, malformed and
-   overflowing numeric attributes, duplicate mappings, and reverse lookups.
-2. Choose/document the supported mapping policy with maintainers; implement
-   strict parsing and typed failures in the owning mapper, then migrate callers
-   without changing wire statuses unintentionally.
-3. Remove or clearly deprecate duplicate fallback implementations only after
-   all callers use the same contract.
-4. **Gate:** no two distinct identities silently receive the same fallback;
-   malformed data never returns UID/GID zero as success; handler/protocol
-   behavior remains covered.
+**DONE.** Verified against `cef222f` plus the scoped Phase 2 changes.
+
+**Objective/policy:** administrator-provisioned `uidNumber` / `gidNumber`
+only, range **1–4294967294**. Reject root 0, the all-ones sentinel, overflow,
+signs, whitespace, suffixes and multiple values, including differently-cased
+repeated attributes. Decimal leading zeros normalize to the same numeric ID.
+UID uniqueness is among users; GID uniqueness among groups. Users may share a
+primary GID and the UID/GID namespaces may use the same number. Full Unix
+records also need an unambiguous account name; SID conversions require a valid
+binary/canonical SID. Scalar SID-to-UID does not require a primary GID.
+
+**Structure/decisions:** [shared parsing/errors](pkg/ldapattr/identity.go),
+[scoped mapping checks](pkg/sidmapper/mapper.go), query executor and SID
+lookup are reused by production and legacy LDAP facades. DN equality and
+returned account names/numeric/SID values are verified, not just result counts.
+Cached, timed, DN and reverse Domain paths use fresh domain-scoped records and reject
+duplicate mappings instead of trusting last-writer-wins index hints.
+Cache revision changes reject multi-scan mapped answers.
+
+Unix enumeration uses a separate linear validation pass, excludes missing
+POSIX mappings, and rejects malformed/duplicate data without a partial payload.
+UID collision checks include partially provisioned users and computers before
+excluding them from passwd output. Explicit POSIX groups remain enumerable;
+supplementary membership still excludes distribution and non-POSIX groups.
+Group type signed/unsigned representations now agree across live/cache paths.
+Name-only AD inventory and verified-bind credential authentication remain
+independent of Unix eligibility. Production metadata defaults and wire layouts
+are retained; legacy facades now adopt the shared production attribute/default
+precedence rather than their divergent conversion logic. Native failures return
+ERROR, while compatibility raw 25 retains its historical newline/NUL no-ID shape.
+
+**API changes:** entry converters now return `(info, error)`; Domain
+`GetUIDByDN` / `GetGIDByDN` return `(uint32, error)`; constant RID fallback
+methods are removed. Repository callers have been migrated. Downstream Go
+callers must handle the new errors rather than treat zero/nil as success.
+
+**Verification:** targeted parsing, cache, facade, query, membership and
+v31/v32/v33 handler tests pass, including IDs above 65535 and 4294967294,
+binary SID round trips, distinct same-RID SIDs, malformed/missing/ambiguous
+attributes, duplicate IDs across pages, noninvertible SID mappings and
+preserved underlying directory errors. The final staged-source clean export
+passes `GOPROXY=off make check` in **818.402s**, covering resources, command
+builds, all 61 maintained packages, vet, both fixed race seeds twice and random
+race/shuffle three times. No tests, repetitions or Phase 1 budgets were removed.
+Automount's final random three-pass suite took **219.801s**. Nine affected
+Windows test packages and all maintained commands cross-compile; native Windows,
+live AD and hosted CI are not claimed. First-run D-Bus failure and baseline
+diagnostic evidence are retained separately; see F7 rather than treating a
+successful rerun as resolution of that pre-existing dependency issue.
+
+**Limits/cost:** cached uniqueness covers observed fresh records only, not
+unseen/ACL-hidden identities or forest-wide allocation. Cached single lookups
+scan scoped records, while enumeration stays linear; live name/SID answers
+can require up to three LDAP searches for bidirectional checks. These reads
+are not an AD transaction and do not certify production capacity. Enforce
+provisioning uniqueness and qualify platform/schema/filesystem limits,
+especially for large IDs. See [migration guidance](DEPLOYMENT_GUIDE.md#posix-identity-provisioning-and-migration).
 
 ### Phase 3 — Make persistence health observable (F3)
 

@@ -303,6 +303,7 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 		}
 	}
 
+	identitySeen := make(map[string]bool, 4)
 	for _, attr := range entry.Attributes {
 		if attr == nil {
 			continue
@@ -312,6 +313,12 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 			continue
 		}
 		values := append([]string(nil), attr.Values...)
+		identityAttribute := name == "uidnumber" || name == "gidnumber" || name == "objectsid" || name == "samaccountname"
+		if identityAttribute && len(values) == 0 {
+			for _, raw := range attr.ByteValues {
+				values = append(values, string(raw))
+			}
+		}
 		if name == "objectguid" {
 			raw := entry.GetRawAttributeValues(attr.Name)
 			if len(raw) > 0 {
@@ -340,6 +347,10 @@ func saveProjectedEntry(tx *persist.Transaction, dc string, entry *ldap.Entry, p
 			record.PerDCVariant[dc][name] = values
 			continue
 		}
+		if identityAttribute && identitySeen[name] {
+			values = append(record.Attributes[name], values...)
+		}
+		identitySeen[name] = identityAttribute
 		record.Attributes[name] = values
 		record.AttributeExpiry[name] = record.ExpiresAt
 	}

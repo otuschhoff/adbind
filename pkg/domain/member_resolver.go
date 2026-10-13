@@ -1,11 +1,14 @@
 package domain
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
 	gldap "github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/sidmapper"
 )
 
 const (
@@ -70,106 +73,92 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) string {
 	return strings.ToLower(sam)
 }
 
-// GetUIDByDN resolves a DN to uidNumber using dn->uid fast path first.
-func (d *Domain) GetUIDByDN(dn string) uint32 {
-	dn = strings.TrimSpace(dn)
-	if dn == "" {
-		return 0
-	}
-
-	if indexedUID := d.idx.GetUIDByDN(dn); indexedUID != 0 {
-		d.scheduleDNIndexVerification(dn)
-		return indexedUID
-	}
-
-	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
-		if uid := parseUint32Value(firstNonEmpty(rec.Attributes["uidnumber"])); uid != 0 {
-			d.idx.setDNUID(rec.DN, uid)
-			return uid
-		}
-	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil || client.LDAPConn() == nil {
-		return 0
-	}
-
-	req := gldap.NewSearchRequest(
-		dn,
-		gldap.ScopeBaseObject,
-		gldap.NeverDerefAliases,
-		1,
-		5,
-		false,
-		"(objectClass=*)",
-		[]string{"uidNumber"},
-		nil,
-	)
-
-	sr, err := client.Search(req)
-	if err != nil || len(sr.Entries) == 0 {
-		return 0
-	}
-
-	uid := parseUint32Value(strings.TrimSpace(sr.Entries[0].GetAttributeValue("uidNumber")))
-	if uid == 0 {
-		return 0
-	}
-
-	d.idx.setDNUID(dn, uid)
-	return uid
+// GetUIDByDN resolves an explicit UID; invalid mappings are never zero-success.
+func (d *Domain) GetUIDByDN(dn string) (uint32, error) {
+	return d.posixIDByDN(dn, "uidNumber")
 }
 
-// GetGIDByDN resolves a DN to gidNumber using dn->gid fast path first.
-func (d *Domain) GetGIDByDN(dn string) uint32 {
+func (d *Domain) GetGIDByDN(dn string) (uint32, error) {
+	return d.posixIDByDN(dn, "gidNumber")
+}
+
+func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	dn = strings.TrimSpace(dn)
-	if dn == "" {
-		return 0
+	parsed, parseErr := gldap.ParseDN(dn)
+	if parseErr != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
+		return 0, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
 	}
-
-	if indexedGID := d.idx.GetGIDByDN(dn); indexedGID != 0 {
-		d.scheduleDNIndexVerification(dn)
-		return indexedGID
+	rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+	if err != nil {
+		return 0, fmt.Errorf("cached DN mapping: %w", err)
 	}
-
-	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
-		if gid := parseUint32Value(firstNonEmpty(rec.Attributes["gidnumber"])); gid != 0 {
-			d.idx.setDNGID(rec.DN, gid)
-			return gid
+	if found {
+		entry := recordToEntry(rec)
+		id, err := ldapattr.POSIXID(entry, attribute)
+		if err != nil {
+			return 0, err
 		}
+		class := "user"
+		if attribute == "gidNumber" {
+			if containsFold(rec.Attributes["objectclass"], "group") {
+				class = "group"
+			} else if containsFold(rec.Attributes["objectclass"], "user") {
+				return id, nil
+			} else {
+				return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+			}
+		} else if !containsFold(rec.Attributes["objectclass"], "user") {
+			return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+		}
+		mapped, matched, err := d.cachedMappedEntry(class, attribute, fmt.Sprint(id))
+		if err != nil {
+			return 0, err
+		}
+		if !matched {
+			return 0, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrIdentityNotFound}
+		}
+		if err := ldapattr.SameIdentity(entry, mapped, attribute); err != nil {
+			return 0, err
+		}
+		return id, nil
 	}
-
 	client, release := d.pickClient()
 	defer release()
 	if client == nil || client.LDAPConn() == nil {
-		return 0
+		return 0, &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrIdentityNotFound}
 	}
-
 	req := gldap.NewSearchRequest(
-		dn,
-		gldap.ScopeBaseObject,
-		gldap.NeverDerefAliases,
-		1,
-		5,
-		false,
-		"(objectClass=*)",
-		[]string{"gidNumber"},
-		nil,
+		dn, gldap.ScopeBaseObject, gldap.NeverDerefAliases, 0, 5, false,
+		"(objectClass=*)", []string{attribute, "objectClass"}, nil,
 	)
-
 	sr, err := client.Search(req)
-	if err != nil || len(sr.Entries) == 0 {
-		return 0
+	if err != nil {
+		return 0, fmt.Errorf("DN mapping search: %w", err)
 	}
-
-	gid := parseUint32Value(strings.TrimSpace(sr.Entries[0].GetAttributeValue("gidNumber")))
-	if gid == 0 {
-		return 0
+	entry, err := ldapattr.EntryFromResult(sr, attribute)
+	if err != nil {
+		return 0, err
 	}
-
-	d.idx.setDNGID(dn, gid)
-	return gid
+	if err := ldapattr.SameIdentity(entry, &gldap.Entry{DN: dn}, "distinguishedName"); err != nil {
+		return 0, err
+	}
+	class := "user"
+	classes := entry.GetEqualFoldAttributeValues("objectClass")
+	if attribute == "gidNumber" {
+		if containsFold(classes, "user") && !containsFold(classes, "group") {
+			return ldapattr.POSIXID(entry, attribute)
+		}
+		if !containsFold(classes, "group") {
+			return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+		}
+		class = "group"
+	} else if !containsFold(classes, "user") {
+		return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if err := sidmapper.NewMapper(client, d.baseDN).ValidateID(entry, class, attribute); err != nil {
+		return 0, err
+	}
+	return ldapattr.POSIXID(entry, attribute)
 }
 
 func (d *Domain) startDNSAMVerificationLoop() {
@@ -249,8 +238,8 @@ func (d *Domain) verifyDNIndexMappings(dn string) {
 
 	if rec, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
 		sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
-		uid := parseUint32Value(firstNonEmpty(rec.Attributes["uidnumber"]))
-		gid := parseUint32Value(firstNonEmpty(rec.Attributes["gidnumber"]))
+		uid := recordPOSIXIDHint(rec, "uidNumber")
+		gid := recordPOSIXIDHint(rec, "gidNumber")
 		if sam != "" || uid != 0 || gid != 0 {
 			lowerSAM := strings.ToLower(sam)
 			if lowerSAM != "" && lowerSAM != indexedSAM {
@@ -290,8 +279,9 @@ func (d *Domain) verifyDNIndexMappings(dn string) {
 	}
 
 	sam := strings.TrimSpace(sr.Entries[0].GetAttributeValue("sAMAccountName"))
-	uid := parseUint32Value(strings.TrimSpace(sr.Entries[0].GetAttributeValue("uidNumber")))
-	gid := parseUint32Value(strings.TrimSpace(sr.Entries[0].GetAttributeValue("gidNumber")))
+	rec := ldapcache.ObjectRecord{DN: sr.Entries[0].DN, Attributes: entryAttrsToLowerMap(sr.Entries[0])}
+	uid := recordPOSIXIDHint(rec, "uidNumber")
+	gid := recordPOSIXIDHint(rec, "gidNumber")
 
 	if sam != "" {
 		d.idx.setDNSAM(dn, sam)

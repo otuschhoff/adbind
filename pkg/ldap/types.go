@@ -128,22 +128,16 @@ type ComputerQuerier interface {
 // EntryConverter converts LDAP entries to domain objects (internal use).
 type EntryConverter interface {
 	// EntryToUserInfo converts an LDAP entry to UserInfo.
-	EntryToUserInfo(entry *ldap.Entry) *UserInfo
+	EntryToUserInfo(entry *ldap.Entry) (*UserInfo, error)
 
 	// EntryToGroupInfo converts an LDAP entry to GroupInfo.
-	EntryToGroupInfo(entry *ldap.Entry) *GroupInfo
+	EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error)
 }
 
 // SIDExtractor handles SID byte extraction and conversion (internal use).
 type SIDExtractor interface {
 	// ExtractSID converts binary SID bytes to string representation.
 	ExtractSID(sidBytes string) string
-
-	// RIDToUID converts the RID from a SID to a Unix UID.
-	RIDToUID(sidBytes string) uint32
-
-	// RIDToGID converts the RID from a SID to a Unix GID.
-	RIDToGID(sidBytes string) uint32
 }
 
 // Client is the main LDAP client interface combining all subsystem interfaces.

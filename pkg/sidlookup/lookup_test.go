@@ -1,11 +1,84 @@
 package sidlookup
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
+
+type membershipSearcher func(*ldap.SearchRequest) (*ldap.SearchResult, error)
+
+func (s membershipSearcher) Search(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return s(req)
+}
+
+func TestMembershipMappingStrictValuesAndSignedness(t *testing.T) {
+	for _, groupType := range []string{"-2147483646", "2147483650"} {
+		for _, values := range [][]string{nil, {"bad"}, {"0"}, {"4294967295"}, {"65536", "65537"}, {"65536"}} {
+			t.Run(fmt.Sprintf("%s/%v", groupType, values), func(t *testing.T) {
+				group := ldap.NewEntry("CN=devs,DC=example,DC=test", map[string][]string{"gidNumber": values, "groupType": {groupType}})
+				user := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"memberOf": {group.DN, group.DN}})
+				lookup := NewLookup(membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+					if strings.Contains(req.Filter, "sAMAccountName") {
+						return &ldap.SearchResult{Entries: []*ldap.Entry{user}}, nil
+					}
+					return &ldap.SearchResult{Entries: []*ldap.Entry{group}}, nil
+				}), "DC=example,DC=test", "")
+				gids, err := lookup.GetUserGroups("alice")
+				switch {
+				case len(values) == 0:
+					if err != nil || len(gids) != 0 {
+						t.Fatalf("non-POSIX membership not excluded: %v %v", gids, err)
+					}
+				case len(values) == 1 && values[0] == "65536":
+					if err != nil || len(gids) != 1 || gids[0] != 65536 {
+						t.Fatalf("valid membership not deduplicated: %v %v", gids, err)
+					}
+				default:
+					if err == nil || gids != nil {
+						t.Fatalf("invalid membership returned partial IDs: %v %v", gids, err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestMembershipRejectsDuplicateGIDsAndPreservesSearchFailures(t *testing.T) {
+	group := ldap.NewEntry("CN=devs,DC=example,DC=test", map[string][]string{"gidNumber": {"65536"}, "groupType": {"-2147483646"}})
+	other := ldap.NewEntry("CN=ops,DC=example,DC=test", map[string][]string{"gidNumber": {"65536"}, "groupType": {"-2147483646"}})
+	user := ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{"memberOf": {group.DN, other.DN}})
+	cause := errors.New("directory unavailable")
+	for _, failure := range []string{"duplicate", "membership-search", "reverse-search"} {
+		lookup := NewLookup(membershipSearcher(func(req *ldap.SearchRequest) (*ldap.SearchResult, error) {
+			if strings.Contains(req.Filter, "sAMAccountName") {
+				return &ldap.SearchResult{Entries: []*ldap.Entry{user}}, nil
+			}
+			if strings.Contains(req.Filter, "distinguishedName") {
+				if failure == "membership-search" {
+					return nil, cause
+				}
+				return &ldap.SearchResult{Entries: []*ldap.Entry{group}}, nil
+			}
+			if failure == "reverse-search" {
+				return nil, cause
+			}
+			return &ldap.SearchResult{Entries: []*ldap.Entry{group, other}}, nil
+		}), "DC=example,DC=test", "")
+		gids, err := lookup.GetUserGroups("alice")
+		want := cause
+		if failure == "duplicate" {
+			want = ldapattr.ErrAmbiguousMapping
+		}
+		if gids != nil || !errors.Is(err, want) {
+			t.Fatalf("%s returned partial success or lost cause: %v %v", failure, gids, err)
+		}
+	}
+}
 
 type mockSearcher struct {
 	results map[string]*ldap.SearchResult
@@ -74,6 +147,8 @@ func TestGetUserGroupsFiltersDistributionAndDeduplicates(t *testing.T) {
 			},
 		},
 	}
+	searcher.results["(&(objectClass=group)(gidNumber=50004))"] = searcher.results[secFilter]
+	searcher.results["(&(objectClass=group)(gidNumber=50006))"] = searcher.results[sec2Filter]
 
 	lookup := NewLookup(searcher, baseDN, "")
 	gids, err := lookup.GetUserGroups(username)

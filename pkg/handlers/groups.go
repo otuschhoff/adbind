@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -316,15 +317,30 @@ func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 }
 
 func (h *Handler) enumerateGroups() ([]*ldapclient.GroupInfo, error) {
+	if h.domainObj != nil {
+		groups, err := h.domainObj.ListPOSIXGroups()
+		return filterExcludedGroups(groups), err
+	}
 	return h.listGroups()
 }
 
 func packGroupEnumeration(groups []*ldapclient.GroupInfo) (*protocol.WinbinddResponse, error) {
 	buf := new(bytes.Buffer)
+	seen := make(map[uint32]struct{}, len(groups))
 	for _, group := range groups {
 		if group == nil {
-			continue
+			return nil, &ldapattr.MappingError{Attribute: "enumeration", Kind: ldapattr.ErrInvalidMapping}
 		}
+		if strings.TrimSpace(group.Name) == "" {
+			return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		}
+		if err := ldapattr.ValidatePOSIXID(group.GID, "gidNumber"); err != nil {
+			return nil, err
+		}
+		if _, duplicate := seen[group.GID]; duplicate {
+			return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
+		}
+		seen[group.GID] = struct{}{}
 		entry := protocol.Wingroup{GRGID: group.GID, NumGrMem: uint32(len(group.Members))}
 		protocol.SetString(entry.GRName[:], group.Name)
 		protocol.SetString(entry.GRPasswd[:], "x")

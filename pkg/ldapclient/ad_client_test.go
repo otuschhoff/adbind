@@ -373,6 +373,7 @@ func TestEntryToUserInfo(t *testing.T) {
 		name     string
 		entry    *ldap.Entry
 		expected UserInfo
+		wantErr  bool
 	}{
 		{
 			name: "User with all attributes",
@@ -384,7 +385,7 @@ func TestEntryToUserInfo(t *testing.T) {
 				"homeDirectory":     {"/fme/users/testuser"},
 				"unixHomeDirectory": {"/home/testuser"},
 				"loginShell":        {"/bin/bash"},
-				"objectSid":         {"dummy-sid"},
+				"objectSid":         {"S-1-5-21-5-7-6-10001"},
 				"distinguishedName": {"CN=testuser,CN=Users,DC=example,DC=com"},
 			}),
 			expected: UserInfo{
@@ -398,7 +399,8 @@ func TestEntryToUserInfo(t *testing.T) {
 			},
 		},
 		{
-			name: "User with minimal attributes and defaults",
+			name:    "User without POSIX mapping fails",
+			wantErr: true,
 			entry: ldap.NewEntry("CN=minuser,CN=Users,DC=example,DC=com", map[string][]string{
 				"sAMAccountName":    {"minuser"},
 				"objectSid":         {""},
@@ -406,8 +408,6 @@ func TestEntryToUserInfo(t *testing.T) {
 			}),
 			expected: UserInfo{
 				Username:      "minuser",
-				UID:           10000,
-				GID:           10000,
 				HomeDirectory: "/home/minuser",
 				Shell:         "/bin/bash",
 				DN:            "CN=minuser,CN=Users,DC=example,DC=com",
@@ -436,7 +436,16 @@ func TestEntryToUserInfo(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := client.entryToUserInfo(tt.entry)
+			result, err := client.entryToUserInfo(tt.entry)
+			if tt.wantErr {
+				if err == nil || result != nil {
+					t.Fatalf("unmapped user succeeded: %+v %v", result, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			if result.Username != tt.expected.Username {
 				t.Errorf("Username = %q, want %q", result.Username, tt.expected.Username)
@@ -475,13 +484,14 @@ func TestEntryToGroupInfo(t *testing.T) {
 		name     string
 		entry    *ldap.Entry
 		expected GroupInfo
+		wantErr  bool
 	}{
 		{
 			name: "Group with all attributes",
 			entry: ldap.NewEntry("CN=testgroup,CN=Groups,DC=example,DC=com", map[string][]string{
 				"sAMAccountName":    {"testgroup"},
 				"gidNumber":         {"20001"},
-				"objectSid":         {"dummy-sid"},
+				"objectSid":         {"S-1-5-21-5-7-6-20001"},
 				"member":            {"CN=user1,CN=Users,DC=example,DC=com", "CN=user2,CN=Users,DC=example,DC=com"},
 				"distinguishedName": {"CN=testgroup,CN=Groups,DC=example,DC=com"},
 			}),
@@ -493,7 +503,8 @@ func TestEntryToGroupInfo(t *testing.T) {
 			},
 		},
 		{
-			name: "Group with minimal attributes",
+			name:    "Group without POSIX mapping fails",
+			wantErr: true,
 			entry: ldap.NewEntry("CN=mingroup,CN=Groups,DC=example,DC=com", map[string][]string{
 				"sAMAccountName":    {"mingroup"},
 				"objectSid":         {""},
@@ -501,7 +512,6 @@ func TestEntryToGroupInfo(t *testing.T) {
 			}),
 			expected: GroupInfo{
 				Name:    "mingroup",
-				GID:     10000,
 				Members: []string{},
 				DN:      "CN=mingroup,CN=Groups,DC=example,DC=com",
 			},
@@ -524,7 +534,16 @@ func TestEntryToGroupInfo(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := client.entryToGroupInfo(tt.entry)
+			result, err := client.entryToGroupInfo(tt.entry)
+			if tt.wantErr {
+				if err == nil || result != nil {
+					t.Fatalf("unmapped group succeeded: %+v %v", result, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
 
 			if result.Name != tt.expected.Name {
 				t.Errorf("Name = %q, want %q", result.Name, tt.expected.Name)
@@ -588,82 +607,6 @@ func TestExtractSID(t *testing.T) {
 			result := client.extractSID(tt.sidBytes)
 			if result != tt.want {
 				t.Errorf("extractSID() = %q, want %q", result, tt.want)
-			}
-		})
-	}
-}
-
-// TestRidToUID tests the ridToUID helper method
-func TestRidToUID(t *testing.T) {
-	client := &ADClient{
-		baseDN:    "DC=example,DC=com",
-		domain:    "EXAMPLE",
-		dnsDomain: "example.com",
-	}
-
-	tests := []struct {
-		name     string
-		sidBytes string
-	}{
-		{
-			name:     "Valid SID bytes",
-			sidBytes: "dummy-sid",
-		},
-		{
-			name:     "Empty SID bytes",
-			sidBytes: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := client.ridToUID(tt.sidBytes)
-
-			// The current implementation returns 10000
-			// We just verify it returns a reasonable UID value
-			if result == 0 {
-				t.Error("ridToUID() returned 0, want non-zero UID")
-			}
-			if result < 1000 {
-				t.Errorf("ridToUID() = %d, want >= 1000", result)
-			}
-		})
-	}
-}
-
-// TestRidToGID tests the ridToGID helper method
-func TestRidToGID(t *testing.T) {
-	client := &ADClient{
-		baseDN:    "DC=example,DC=com",
-		domain:    "EXAMPLE",
-		dnsDomain: "example.com",
-	}
-
-	tests := []struct {
-		name     string
-		sidBytes string
-	}{
-		{
-			name:     "Valid SID bytes",
-			sidBytes: "dummy-sid",
-		},
-		{
-			name:     "Empty SID bytes",
-			sidBytes: "",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := client.ridToGID(tt.sidBytes)
-
-			// The current implementation returns 10000
-			// We just verify it returns a reasonable GID value
-			if result == 0 {
-				t.Error("ridToGID() returned 0, want non-zero GID")
-			}
-			if result < 1000 {
-				t.Errorf("ridToGID() = %d, want >= 1000", result)
 			}
 		})
 	}

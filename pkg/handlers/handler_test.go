@@ -2514,7 +2514,7 @@ func TestHandleRequestGetGrNamRootExcluded(t *testing.T) {
 func TestFilterExcludedUsers(t *testing.T) {
 	users := []*ldapclient.UserInfo{
 		{Username: "root", UID: 0},
-		{Username: "alice", UID: 1001},
+		{Username: "alice", UID: 1001, GID: 1002},
 		{Username: "svc", UID: 0},
 	}
 

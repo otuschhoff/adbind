@@ -245,8 +245,8 @@ func TestExtractSID(t *testing.T) {
 		expected string
 	}{
 		{
-			input:    "\xe8\x03\x00\x00", // RID 1000 in little-endian
-			expected: "RID-1000",
+			input:    "\x01\x01\x00\x00\x00\x00\x00\x05\xe8\x03\x00\x00",
+			expected: "S-1-5-1000",
 		},
 		{
 			input:    "",
@@ -259,28 +259,6 @@ func TestExtractSID(t *testing.T) {
 		if result != test.expected {
 			t.Errorf("Test %d: Expected %s, got %s", i+1, test.expected, result)
 		}
-	}
-}
-
-// Test RIDToUID extracts UID from binary SID
-func TestRIDToUID(t *testing.T) {
-	// Binary representation of RID 1000 (little-endian: 0xE8 0x03 0x00 0x00)
-	sidBytes := "\xe8\x03\x00\x00"
-	result := ridToUID(sidBytes)
-
-	if result != 1000 {
-		t.Errorf("Expected UID 1000, got %d", result)
-	}
-}
-
-// Test RIDToGID extracts GID from binary SID
-func TestRIDToGID(t *testing.T) {
-	// Binary representation of RID 1000 (little-endian: 0xE8 0x03 0x00 0x00)
-	sidBytes := "\xe8\x03\x00\x00"
-	result := ridToGID(sidBytes)
-
-	if result != 1000 {
-		t.Errorf("Expected GID 1000, got %d", result)
 	}
 }
 

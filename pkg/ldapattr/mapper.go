@@ -2,6 +2,7 @@ package ldapattr
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -34,51 +35,59 @@ type GroupInfo struct {
 
 // EntryToUserInfo converts an LDAP entry to UserInfo.
 // Maps POSIX and AD attributes to application-level user information.
-// Uses UID/GID from POSIX attributes if available, otherwise derives from SID RID.
-func EntryToUserInfo(entry *ldap.Entry) *UserInfo {
+// Requires explicit, valid POSIX UID/GID attributes.
+func EntryToUserInfo(entry *ldap.Entry) (*UserInfo, error) {
 	return EntryToUserInfoWithHomeDirBase(entry, defaultHomeDirBasePath)
 }
 
 // EntryToUserInfoWithHomeDirBase converts an LDAP entry to UserInfo with a configurable fallback home directory base path.
-func EntryToUserInfoWithHomeDirBase(entry *ldap.Entry, homeDirBasePath string) *UserInfo {
+func EntryToUserInfoWithHomeDirBase(entry *ldap.Entry, homeDirBasePath string) (*UserInfo, error) {
+	uid, err := POSIXID(entry, "uidNumber")
+	if err != nil {
+		return nil, err
+	}
+	gid, err := POSIXID(entry, "gidNumber")
+	if err != nil {
+		return nil, err
+	}
+	username, err := SingleAttribute(entry, "sAMAccountName")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(username) == "" {
+		return nil, &MappingError{Attribute: "sAMAccountName", Kind: ErrInvalidMapping}
+	}
 	userInfo := &UserInfo{
-		Username: entry.GetAttributeValue("sAMAccountName"),
+		Username: username,
 		DN:       entry.DN,
+		UID:      uid,
+		GID:      gid,
 	}
 
-	if uidStr := entry.GetAttributeValue("uidNumber"); uidStr != "" {
-		fmt.Sscanf(uidStr, "%d", &userInfo.UID)
-	} else {
-		userInfo.UID = RIDToUID(entry.GetAttributeValue("objectSid"))
-	}
-
-	if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
-		fmt.Sscanf(gidStr, "%d", &userInfo.GID)
-	} else {
-		userInfo.GID = 10000
-	}
-
-	userInfo.Gecos = entry.GetAttributeValue("displayName")
+	userInfo.Gecos = entry.GetEqualFoldAttributeValue("displayName")
 	if userInfo.Gecos == "" {
-		userInfo.Gecos = entry.GetAttributeValue("cn")
+		userInfo.Gecos = entry.GetEqualFoldAttributeValue("cn")
 	}
 
-	userInfo.HomeDirectory = entry.GetAttributeValue("homeDirectory")
+	userInfo.HomeDirectory = entry.GetEqualFoldAttributeValue("homeDirectory")
 	if userInfo.HomeDirectory == "" {
-		userInfo.HomeDirectory = entry.GetAttributeValue("unixHomeDirectory")
+		userInfo.HomeDirectory = entry.GetEqualFoldAttributeValue("unixHomeDirectory")
 	}
 	if userInfo.HomeDirectory == "" {
 		userInfo.HomeDirectory = DeriveHomeDirectory(strings.ToLower(userInfo.Username), homeDirBasePath)
 	}
 
-	userInfo.Shell = entry.GetAttributeValue("loginShell")
+	userInfo.Shell = entry.GetEqualFoldAttributeValue("loginShell")
 	if userInfo.Shell == "" {
 		userInfo.Shell = "/bin/bash"
 	}
 
-	userInfo.SID = ExtractSID(entry.GetAttributeValue("objectSid"))
+	userInfo.SID, err = EntrySID(entry)
+	if err != nil && !errors.Is(err, ErrMissingMapping) {
+		return nil, err
+	}
 
-	return userInfo
+	return userInfo, nil
 }
 
 // DeriveHomeDirectory builds a fallback home directory from username and base path.
@@ -111,28 +120,37 @@ func normalizeHomeDirBasePath(path string) string {
 
 // EntryToGroupInfo converts an LDAP entry to GroupInfo.
 // Maps group attributes and members list from LDAP entry.
-func EntryToGroupInfo(entry *ldap.Entry) *GroupInfo {
+func EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
+	gid, err := POSIXID(entry, "gidNumber")
+	if err != nil {
+		return nil, err
+	}
+	name, err := SingleAttribute(entry, "sAMAccountName")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(name) == "" {
+		return nil, &MappingError{Attribute: "sAMAccountName", Kind: ErrInvalidMapping}
+	}
 	groupInfo := &GroupInfo{
-		Name: entry.GetAttributeValue("sAMAccountName"),
+		Name: name,
 		DN:   entry.DN,
+		GID:  gid,
 	}
 
-	if gidStr := entry.GetAttributeValue("gidNumber"); gidStr != "" {
-		fmt.Sscanf(gidStr, "%d", &groupInfo.GID)
-	} else {
-		groupInfo.GID = RIDToGID(entry.GetAttributeValue("objectSid"))
-	}
-
-	if members := entry.GetAttributeValues("member"); len(members) > 0 {
+	if members := entry.GetEqualFoldAttributeValues("member"); len(members) > 0 {
 		groupInfo.Members = members
-	} else if memberUIDs := entry.GetAttributeValues("memberUid"); len(memberUIDs) > 0 {
+	} else if memberUIDs := entry.GetEqualFoldAttributeValues("memberUid"); len(memberUIDs) > 0 {
 		groupInfo.Members = memberUIDs
-	} else if sfuMemberUIDs := entry.GetAttributeValues("msSFU30MemberUid"); len(sfuMemberUIDs) > 0 {
+	} else if sfuMemberUIDs := entry.GetEqualFoldAttributeValues("msSFU30MemberUid"); len(sfuMemberUIDs) > 0 {
 		groupInfo.Members = sfuMemberUIDs
 	}
-	groupInfo.SID = ExtractSID(entry.GetAttributeValue("objectSid"))
+	groupInfo.SID, err = EntrySID(entry)
+	if err != nil && !errors.Is(err, ErrMissingMapping) {
+		return nil, err
+	}
 
-	return groupInfo
+	return groupInfo, nil
 }
 
 // ExtractSID parses binary objectSid data into string format.
@@ -166,22 +184,6 @@ func ExtractSID(sidBytes string) string {
 	}
 
 	return strings.Join(parts, "-")
-}
-
-// RIDToUID converts SID RID to UID.
-// In production, this would extract the RID from the SID and map to POSIX UID range.
-// Currently returns a standard AD range value.
-func RIDToUID(sidBytes string) uint32 {
-	// TODO: Extract RID from SID and implement proper mapping
-	// For now, return a value in the typical AD range
-	return 10000
-}
-
-// RIDToGID converts SID RID to GID.
-// In production, this would extract the RID from the SID and map to POSIX GID range.
-// Currently returns a standard AD range value.
-func RIDToGID(sidBytes string) uint32 {
-	return 10000
 }
 
 // FormatGUID converts binary GUID data to string format.

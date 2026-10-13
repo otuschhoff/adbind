@@ -2,12 +2,16 @@ package ldapquery
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/sidmapper"
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
@@ -58,8 +62,8 @@ type dcNameProvider interface {
 
 // EntryConverter defines how LDAP entries are converted to application types.
 type EntryConverter interface {
-	UserFromEntry(entry *ldap.Entry) *ldapattr.UserInfo
-	GroupFromEntry(entry *ldap.Entry) *ldapattr.GroupInfo
+	UserFromEntry(entry *ldap.Entry) (*ldapattr.UserInfo, error)
+	GroupFromEntry(entry *ldap.Entry) (*ldapattr.GroupInfo, error)
 }
 
 // DefaultEntryConverter uses ldapattr package for conversions.
@@ -67,11 +71,11 @@ type DefaultEntryConverter struct {
 	homeDirBasePath string
 }
 
-func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) *ldapattr.UserInfo {
+func (d *DefaultEntryConverter) UserFromEntry(entry *ldap.Entry) (*ldapattr.UserInfo, error) {
 	return ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.homeDirBasePath)
 }
 
-func (d *DefaultEntryConverter) GroupFromEntry(entry *ldap.Entry) *ldapattr.GroupInfo {
+func (d *DefaultEntryConverter) GroupFromEntry(entry *ldap.Entry) (*ldapattr.GroupInfo, error) {
 	return ldapattr.EntryToGroupInfo(entry)
 }
 
@@ -122,6 +126,9 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 		if err != nil {
 			return nil, err
 		}
+		if sr == nil {
+			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
+		}
 		return sr.Entries, nil
 	}
 
@@ -138,6 +145,9 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 			qe.observe(queryType, method, start, err)
 			return nil, err
 		}
+		if sr == nil {
+			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
+		}
 		entries = append(entries, sr.Entries...)
 
 		control := ldap.FindControl(sr.Controls, ldap.ControlTypePaging)
@@ -153,7 +163,7 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 }
 
 // GetUserByName retrieves a user by username.
-// Returns the first matching user or error if not found.
+// Requires a unique identity and a unique explicit POSIX UID.
 func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, error) {
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
@@ -168,19 +178,32 @@ func (qe *QueryExecutor) GetUserByName(username string) (*ldapattr.UserInfo, err
 	sr, err := qe.searcher.Search(searchRequest)
 	qe.observe("user.by_samaccountname", "QueryExecutor.GetUserByName", start, err)
 	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
+		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
-	if len(sr.Entries) == 0 {
-		return nil, fmt.Errorf("user not found: %s", username)
+	entry, err := ldapattr.EntryFromResult(sr, "sAMAccountName")
+	if err != nil {
+		return nil, err
 	}
-
-	return qe.converter.UserFromEntry(sr.Entries[0]), nil
+	user, err := qe.converter.UserFromEntry(entry)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(strings.TrimSpace(user.Username), strings.TrimSpace(username)) {
+		return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateID(entry, "user", "uidNumber"); err != nil {
+		return nil, err
+	}
+	return user, nil
 }
 
 // GetUserByUID retrieves a user by POSIX UID.
-// Returns the first matching user or error if not found.
+// Rejects duplicate UID mappings instead of choosing the first match.
 func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
+	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
@@ -194,18 +217,28 @@ func (qe *QueryExecutor) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
 	sr, err := qe.searcher.Search(searchRequest)
 	qe.observe("user.by_uid", "QueryExecutor.GetUserByUID", start, err)
 	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
+		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
-	if len(sr.Entries) == 0 {
-		return nil, fmt.Errorf("user not found with uid: %d", uid)
+	entry, err := ldapattr.EntryFromResult(sr, "uidNumber")
+	if err != nil {
+		return nil, err
 	}
-
-	return qe.converter.UserFromEntry(sr.Entries[0]), nil
+	user, err := qe.converter.UserFromEntry(entry)
+	if err != nil {
+		return nil, err
+	}
+	if user.UID != uid {
+		return nil, &ldapattr.MappingError{Attribute: "uidNumber", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateSID(entry, "user", "uidNumber"); err != nil {
+		return nil, err
+	}
+	return user, nil
 }
 
 // GetGroupByName retrieves a group by group name.
-// Returns the first matching group or error if not found.
+// Requires a unique identity and a unique explicit POSIX GID.
 func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, error) {
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
@@ -219,19 +252,32 @@ func (qe *QueryExecutor) GetGroupByName(groupname string) (*ldapattr.GroupInfo, 
 	sr, err := qe.searcher.Search(searchRequest)
 	qe.observe("group.by_samaccountname", "QueryExecutor.GetGroupByName", start, err)
 	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
+		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
-	if len(sr.Entries) == 0 {
-		return nil, fmt.Errorf("group not found: %s", groupname)
+	entry, err := ldapattr.EntryFromResult(sr, "sAMAccountName")
+	if err != nil {
+		return nil, err
 	}
-
-	return qe.converter.GroupFromEntry(sr.Entries[0]), nil
+	group, err := qe.converter.GroupFromEntry(entry)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(strings.TrimSpace(group.Name), strings.TrimSpace(groupname)) {
+		return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateID(entry, "group", "gidNumber"); err != nil {
+		return nil, err
+	}
+	return group, nil
 }
 
 // GetGroupByGID retrieves a group by POSIX GID.
-// Returns the first matching group or error if not found.
+// Rejects duplicate GID mappings instead of choosing the first match.
 func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) {
+	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+		return nil, err
+	}
 	start := time.Now()
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
@@ -244,14 +290,24 @@ func (qe *QueryExecutor) GetGroupByGID(gid uint32) (*ldapattr.GroupInfo, error) 
 	sr, err := qe.searcher.Search(searchRequest)
 	qe.observe("group.by_gid", "QueryExecutor.GetGroupByGID", start, err)
 	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
+		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
-	if len(sr.Entries) == 0 {
-		return nil, fmt.Errorf("group not found with gid: %d", gid)
+	entry, err := ldapattr.EntryFromResult(sr, "gidNumber")
+	if err != nil {
+		return nil, err
 	}
-
-	return qe.converter.GroupFromEntry(sr.Entries[0]), nil
+	group, err := qe.converter.GroupFromEntry(entry)
+	if err != nil {
+		return nil, err
+	}
+	if group.GID != gid {
+		return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if err := sidmapper.NewMapper(qe.searcher, qe.baseDN).ValidateSID(entry, "group", "gidNumber"); err != nil {
+		return nil, err
+	}
+	return group, nil
 }
 
 // ListUsers returns all users from AD matching the user filter.
@@ -261,21 +317,48 @@ func (qe *QueryExecutor) ListUsers() ([]*ldapattr.UserInfo, error) {
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		"(&(objectClass=user)(objectCategory=person))",
+		"(&(objectClass=user)(uidNumber=*))",
 		[]string{"sAMAccountName", "uidNumber", "gidNumber", "gecos", "homeDirectory", "unixHomeDirectory",
-			"loginShell", "objectSid", "cn", "displayName", "distinguishedName"},
+			"loginShell", "objectSid", "cn", "displayName", "distinguishedName", "objectClass", "objectCategory"},
 		nil,
 	)
 
 	entries, err := qe.SearchWithPaging(searchRequest)
 	qe.observe("user.list_all", "QueryExecutor.ListUsers", start, err)
 	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
+		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
 	users := make([]*ldapattr.UserInfo, 0, len(entries))
+	seen := make(map[uint32]struct{}, len(entries))
+	seenSIDs := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
-		users = append(users, qe.converter.UserFromEntry(entry))
+		id, err := ldapattr.POSIXID(entry, "uidNumber")
+		if err != nil {
+			return nil, err
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return nil, &ldapattr.MappingError{Attribute: "uidNumber", Kind: ldapattr.ErrAmbiguousMapping}
+		}
+		seen[id] = struct{}{}
+		if err := checkEnumerationSID(entry, seenSIDs); err != nil {
+			return nil, err
+		}
+		if isNonPersonEntry(entry) {
+			continue
+		}
+		if _, err := ldapattr.POSIXID(entry, "gidNumber"); err != nil {
+			if errors.Is(err, ldapattr.ErrMissingMapping) {
+				logging.Debugf("[LDAP] Excluding non-POSIX enumeration entry: %v", err)
+				continue
+			}
+			return nil, err
+		}
+		user, err := qe.converter.UserFromEntry(entry)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, user)
 	}
 
 	return users, nil
@@ -288,7 +371,7 @@ func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	searchRequest := ldap.NewSearchRequest(
 		qe.baseDN,
 		ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
-		"(objectClass=group)",
+		"(&(objectClass=group)(gidNumber=*))",
 		[]string{"sAMAccountName", "gidNumber", "objectSid", "member", "memberUid", "msSFU30MemberUid", "distinguishedName"},
 		nil,
 	)
@@ -296,13 +379,80 @@ func (qe *QueryExecutor) ListGroups() ([]*ldapattr.GroupInfo, error) {
 	entries, err := qe.SearchWithPaging(searchRequest)
 	qe.observe("group.list_all", "QueryExecutor.ListGroups", start, err)
 	if err != nil {
-		return nil, fmt.Errorf("search failed: %v", err)
+		return nil, fmt.Errorf("search failed: %w", err)
 	}
 
 	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
+	seen := make(map[uint32]struct{}, len(entries))
+	seenSIDs := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
-		groups = append(groups, qe.converter.GroupFromEntry(entry))
+		group, err := qe.converter.GroupFromEntry(entry)
+		if err != nil {
+			return nil, err
+		}
+		if _, duplicate := seen[group.GID]; duplicate {
+			return nil, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
+		}
+		seen[group.GID] = struct{}{}
+		if err := checkEnumerationSID(entry, seenSIDs); err != nil {
+			return nil, err
+		}
+		groups = append(groups, group)
 	}
 
 	return groups, nil
+}
+
+func checkEnumerationSID(entry *ldap.Entry, seen map[string]struct{}) error {
+	sid, err := ldapattr.EntrySID(entry)
+	if errors.Is(err, ldapattr.ErrMissingMapping) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, duplicate := seen[sid]; duplicate {
+		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+	}
+	seen[sid] = struct{}{}
+	return nil
+}
+
+func isNonPersonEntry(entry *ldap.Entry) bool {
+	for _, class := range entry.GetEqualFoldAttributeValues("objectClass") {
+		if strings.EqualFold(class, "computer") {
+			return true
+		}
+	}
+	categories := entry.GetEqualFoldAttributeValues("objectCategory")
+	for _, category := range categories {
+		if strings.Contains(strings.ToLower(category), "person") {
+			return false
+		}
+	}
+	return len(categories) > 0
+}
+
+// UserDNByName resolves a bind target without requiring a Unix identity.
+func (qe *QueryExecutor) UserDNByName(username string) (string, error) {
+	start := time.Now()
+	request := ldap.NewSearchRequest(
+		qe.baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
+		fmt.Sprintf("(&(objectClass=user)(sAMAccountName=%s))", ldap.EscapeFilter(username)),
+		[]string{"distinguishedName"}, nil,
+	)
+	result, err := qe.searcher.Search(request)
+	qe.observe("user.bind_dn", "QueryExecutor.UserDNByName", start, err)
+	if err != nil {
+		return "", fmt.Errorf("bind target search: %w", err)
+	}
+	entry, err := ldapattr.EntryFromResult(result, "sAMAccountName")
+	if err != nil {
+		return "", err
+	}
+	dn, err := ldap.ParseDN(entry.DN)
+	if err != nil || len(dn.RDNs) == 0 {
+		return "", &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
+	}
+	return entry.DN, nil
 }

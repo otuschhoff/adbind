@@ -359,6 +359,7 @@ func TestGetUserBySIDCacheFirstNoClient(t *testing.T) {
 		{Name: "sAMAccountName", Values: []string{"alice"}},
 		{Name: "objectSid", Values: []string{"S-1-5-21-5-7-6-1001"}},
 		{Name: "uidNumber", Values: []string{"1001"}},
+		{Name: "gidNumber", Values: []string{"1002"}},
 	}
 	ldapcache.SaveEntry("dc1.testdomain.local", userEntry)
 

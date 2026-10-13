@@ -1,9 +1,9 @@
 package domain
 
 import (
-	"strconv"
 	"strings"
 
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
@@ -37,14 +37,11 @@ func isEligibleListUserWithPOSIXRecord(rec ldapcache.ObjectRecord) bool {
 		return false
 	}
 
-	attrs := rec.Attributes
-	uid, ok := parseLDAPInt64(firstNonEmpty(attrs["uidnumber"]))
-	if !ok || uid <= 0 {
+	entry := recordToEntry(rec)
+	if _, err := ldapattr.POSIXID(entry, "uidNumber"); err != nil {
 		return false
 	}
-
-	gid, ok := parseLDAPInt64(firstNonEmpty(attrs["gidnumber"]))
-	if !ok || gid < 0 {
+	if _, err := ldapattr.POSIXID(entry, "gidNumber"); err != nil {
 		return false
 	}
 
@@ -65,8 +62,7 @@ func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
 		return false
 	}
 
-	gid, ok := parseLDAPInt64(firstNonEmpty(attrs["gidnumber"]))
-	if !ok || gid < 0 {
+	if _, err := ldapattr.POSIXID(recordToEntry(rec), "gidNumber"); err != nil {
 		return false
 	}
 
@@ -76,18 +72,6 @@ func isEligibleListGroupRecord(rec ldapcache.ObjectRecord) bool {
 	}
 
 	return true
-}
-
-func parseLDAPInt64(raw string) (int64, bool) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0, false
-	}
-	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return v, true
 }
 
 func attrContainsFold(values []string, token string) bool {

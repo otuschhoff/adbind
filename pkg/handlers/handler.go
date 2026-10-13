@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	adldap "github.com/otuschhoff/adbind/pkg/ldap"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
@@ -104,22 +105,23 @@ func isExcludedUserInfo(user *ldapclient.UserInfo) bool {
 	if user == nil {
 		return false
 	}
-	return user.UID == 0 || isExcludedUserName(user.Username)
+	return ldapattr.ValidatePOSIXID(user.UID, "uidNumber") != nil ||
+		ldapattr.ValidatePOSIXID(user.GID, "gidNumber") != nil || isExcludedUserName(user.Username)
 }
 
 func isExcludedGroupInfo(group *ldapclient.GroupInfo) bool {
 	if group == nil {
 		return false
 	}
-	return group.GID == 0 || isExcludedGroupName(group.Name)
+	return ldapattr.ValidatePOSIXID(group.GID, "gidNumber") != nil || isExcludedGroupName(group.Name)
 }
 
 func excludedUserNotFoundError() error {
-	return fmt.Errorf("user not found: excluded root/uid0 entry")
+	return fmt.Errorf("user not found: excluded root or invalid POSIX identity")
 }
 
 func excludedGroupNotFoundError() error {
-	return fmt.Errorf("group not found: excluded root/gid0 entry")
+	return fmt.Errorf("group not found: excluded root or invalid POSIX identity")
 }
 
 func filterExcludedUsers(users []*ldapclient.UserInfo) []*ldapclient.UserInfo {
@@ -540,6 +542,9 @@ func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 	if uid == 0 {
 		return nil, excludedUserNotFoundError()
 	}
+	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+		return nil, err
+	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
@@ -557,6 +562,9 @@ func (h *Handler) getUserByUID(uid uint32) (*ldapclient.UserInfo, error) {
 func (h *Handler) getUserByUIDTimed(uid uint32) (*ldapclient.UserInfo, time.Duration, time.Duration, error) {
 	if uid == 0 {
 		return nil, 0, 0, excludedUserNotFoundError()
+	}
+	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+		return nil, 0, 0, err
 	}
 	if h.domainObj != nil {
 		user, dur, err := h.domainObj.GetUserByUIDTimed(uid)
@@ -608,6 +616,9 @@ func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 	if gid == 0 {
 		return nil, excludedGroupNotFoundError()
 	}
+	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+		return nil, err
+	}
 	b, err := h.backend()
 	if err != nil {
 		return nil, fmt.Errorf("neither ADClient nor ldapClient initialized")
@@ -625,6 +636,9 @@ func (h *Handler) getGroupByGID(gid uint32) (*ldapclient.GroupInfo, error) {
 func (h *Handler) getGroupByGIDTimed(gid uint32) (*ldapclient.GroupInfo, time.Duration, time.Duration, error) {
 	if gid == 0 {
 		return nil, 0, 0, excludedGroupNotFoundError()
+	}
+	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+		return nil, 0, 0, err
 	}
 	if h.domainObj != nil {
 		grp, dur, err := h.domainObj.GetGroupByGIDTimed(gid)
@@ -869,6 +883,9 @@ func (h *Handler) sidToUID(sid string) (uint32, error) {
 	if uid == 0 {
 		return 0, excludedUserNotFoundError()
 	}
+	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+		return 0, err
+	}
 	return uid, nil
 }
 
@@ -884,12 +901,18 @@ func (h *Handler) sidToGID(sid string) (uint32, error) {
 	if gid == 0 {
 		return 0, excludedGroupNotFoundError()
 	}
+	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+		return 0, err
+	}
 	return gid, nil
 }
 
 func (h *Handler) uidToSID(uid uint32) (string, error) {
 	if uid == 0 {
 		return "", excludedUserNotFoundError()
+	}
+	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+		return "", err
 	}
 	b, err := h.backend()
 	if err != nil {
@@ -901,6 +924,9 @@ func (h *Handler) uidToSID(uid uint32) (string, error) {
 func (h *Handler) gidToSID(gid uint32) (string, error) {
 	if gid == 0 {
 		return "", excludedGroupNotFoundError()
+	}
+	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+		return "", err
 	}
 	b, err := h.backend()
 	if err != nil {

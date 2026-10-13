@@ -3,6 +3,7 @@ package handlers
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -211,15 +212,33 @@ func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 }
 
 func (h *Handler) enumerateUsers() ([]*ldapclient.UserInfo, error) {
+	if h.domainObj != nil {
+		users, err := h.domainObj.ListPOSIXUsers()
+		return filterExcludedUsers(users), err
+	}
 	return h.listUsers()
 }
 
 func packUserEnumeration(users []*ldapclient.UserInfo) (*protocol.WinbinddResponse, error) {
 	buf := new(bytes.Buffer)
+	seen := make(map[uint32]struct{}, len(users))
 	for _, user := range users {
 		if user == nil {
-			continue
+			return nil, &ldapattr.MappingError{Attribute: "enumeration", Kind: ldapattr.ErrInvalidMapping}
 		}
+		if strings.TrimSpace(user.Username) == "" {
+			return nil, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		}
+		if err := ldapattr.ValidatePOSIXID(user.UID, "uidNumber"); err != nil {
+			return nil, err
+		}
+		if err := ldapattr.ValidatePOSIXID(user.GID, "gidNumber"); err != nil {
+			return nil, err
+		}
+		if _, duplicate := seen[user.UID]; duplicate {
+			return nil, &ldapattr.MappingError{Attribute: "uidNumber", Kind: ldapattr.ErrAmbiguousMapping}
+		}
+		seen[user.UID] = struct{}{}
 		passwd := protocol.Winpasswd{PWUID: user.UID, PWGID: user.GID}
 		protocol.SetString(passwd.PWName[:], user.Username)
 		protocol.SetString(passwd.PWPasswd[:], "x")
