@@ -1103,6 +1103,8 @@ For a root runtime, compile the test executable as the build user, then run
 only that named test under the approved identity; never run a broad test suite
 with production credentials. Never supply passwords in environment variables,
 argv or logs, and do not construct replacement metadata to make a gate pass.
+Omit `ADBIND_LIVE_LDAP_CA_FILE` to use verified system trust; the generated
+configuration must omit `tls_ca_file`, not emit an explicitly empty value.
 
 The test omits `kerberos.principal`, checks selected SID/GUID/account through
 verified local StartTLS and the protected upstream, proves complete identical
@@ -1113,6 +1115,16 @@ loopback high ports with winbind/DNS/Kerberos listeners disabled. Retain join
 commands/results, revision/toolchain/OS/runtime/DC versions and redacted test
 output together; this read-only test alone does not establish that the required
 joins, password policies, service lifecycle or platform matrix were qualified.
+
+The actual short-host default gate has passed on Debian 13.7 amd64 after a
+separately approved owned reset and active-keytab/identity publication at KVNO 2:
+protected machine/user/group reads, complete cache repeats, physical-host SPN
+listing and two daemon starts for both TLS and machine-only sealing. No user
+password Bind or membership mutation was included. This is not new-account,
+overlong-host, service/reboot, outage/soak or full native-platform evidence.
+See the specification's certification record for retained evidence and remaining
+boundaries. Synthetic configuration tests must use offline planning or isolated
+credential paths; never remove genuine host identity metadata to run the suite.
 
 ### Clean Linux packages and join-to-service handoff (L12)
 

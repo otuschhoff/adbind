@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"gopkg.in/yaml.v3"
@@ -92,7 +93,7 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 			settings := map[string]any{
 				"domain": map[string]any{"dns_domain": domain}, "winbind": map[string]any{"enabled": false},
 				"kerberos": map[string]any{"keytab": keyPath, "kdc_override": dc},
-				"ldap":     map[string]any{"server": "ldap://" + dc + ":389", "tls_ca_file": os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")},
+				"ldap":     liveJoinedLDAPSettings("ldap://"+dc+":389", os.Getenv("ADBIND_LIVE_LDAP_CA_FILE")),
 				"listeners": map[string]any{"dns": map[string]any{"enabled": false}, "kerberos": map[string]any{"enabled": false},
 					"ldap": map[string]any{"enabled": true, "port": port}},
 				"ldap_proxy": map[string]any{"machine_protection": protection,
@@ -185,6 +186,14 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 	}
 }
 
+func liveJoinedLDAPSettings(server, ca string) map[string]any {
+	settings := map[string]any{"server": server}
+	if ca != "" {
+		settings["tls_ca_file"] = ca
+	}
+	return settings
+}
+
 func liveJoinedSearch(t *testing.T, conn *ldap.Conn, query *ldap.SearchRequest) *ldap.SearchResult {
 	t.Helper()
 	deadline := time.Now().Add(8 * time.Second)
@@ -205,6 +214,26 @@ func equalLiveDN(left, right string) bool {
 	l, lerr := ldap.ParseDN(left)
 	r, rerr := ldap.ParseDN(right)
 	return lerr == nil && rerr == nil && l.EqualFold(r)
+}
+
+func TestLiveJoinedFixtureOptionalTrustSettings(t *testing.T) {
+	for _, ca := range []string{"", "/etc/ssl/certs/ca-certificates.crt"} {
+		settings := map[string]any{
+			"domain":    map[string]any{"dns_domain": "example.test"},
+			"winbind":   map[string]any{"enabled": false},
+			"kerberos":  map[string]any{"keytab": "/no-offline-credential-read/machine.keytab"},
+			"ldap":      liveJoinedLDAPSettings("ldap://dc.example.test:389", ca),
+			"listeners": map[string]any{"ldap": map[string]any{"enabled": true, "port": 1389}},
+		}
+		body, err := yaml.Marshal(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := config.ParseOfflineConfigPlan(body)
+		if err != nil || cfg.LDAP.TLSCAFile != ca {
+			t.Fatal("actual qualifier did not preserve optional verified system/custom trust", ca, err)
+		}
+	}
 }
 
 func TestLiveJoinedHostQualificationCannotSubstituteAnOverride(t *testing.T) {

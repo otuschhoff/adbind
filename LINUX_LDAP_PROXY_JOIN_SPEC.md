@@ -925,7 +925,7 @@ direct member/memberOf, physical-host SPN listing and two starts for both TLS
 and machine-only sealing. It refuses a short-host account override as
 overlong-host qualification. No mutation/service action is hidden in this test.
 
-**L11 remains live-unqualified:** secure local administrative input is still
+**At the L11 implementation commit, live qualification remained blocked:** secure local administrative input was still
 missing for authorized join/reset/SPN operations; direct user/group fixtures
 and a real overlong physical host/DNS scope are not yet provided. The current
 production short-name host cannot substitute for the overlong-host gate.
@@ -973,19 +973,19 @@ No account, production keytab, service or host policy was changed.
 
 | Evidence class | Result and boundary |
 | --- | --- |
-| Revision/toolchain | Phase commits L01-L11 retained; L12 candidate uses pinned Go 1.26.9; exact final L12 revision is its implementation commit |
+| Revision/toolchain | All L01-L12 implementation commits retained; actual default-identity qualification used production binaries from L12 `2eb1fad`, pinned Go 1.26.9 |
 | Native host | Debian GNU/Linux 13.7 amd64 `labd1-al04`; foreground root/UID 65534 temporary instances only |
-| Existing live AD | Authorized read-only `eu.example.com` / `LABD1-AL04$`; actual protected SID/GUID ownership and TLS/sealing machine-cache reads retained in L04/L09/L10 evidence |
+| Existing live AD | Separately approved default-name owned reset/published KVNO 2 on `eu.example.com` / `LABD1-AL04$`; fresh-key protected ownership, TLS/sealing machine/user/group cache reads and two starts per mode passed |
 | AD/DC version | Not established by read-only qualification; remains required certification input |
-| L01-L10 implementation | Committed, with full pinned offline gates and documented live/native boundaries; no actual AD mutation yet |
-| L11 implementation | Actual executable metadata restart repair and opt-in default/overlong-host/user/group qualifier committed; mutating joins and real overlong-host/user/group gate blocked |
+| L01-L10 implementation | Committed, with full pinned offline gates and documented boundaries; actual owned default reset passed, but new-account/SPN mutation and live fault/cancellation gates remain unqualified |
+| L11 implementation | Actual default-name reset, executable identity handoff, direct authorized user/group membership/cache reads, physical-host SPN listing and restarts passed; real overlong-host alternative remains blocked |
 | L12 packaging/runtime ownership | Real amd64/arm64 artifact checks and native amd64 unprivileged protected foreground file-access tests; cross-builds are not native arm64 certification |
 | Native arm64 glibc/systemd | Unavailable/unqualified |
 | Native musl or non-systemd target | Unavailable/unqualified |
 | Service/reboot/rollback/outage/soak | No scoped permission/infrastructure for actual service installation, reboot, outage or required resource soak; unqualified |
-| Password/race/cache live fixtures | Controlled user/group/password/locked/disabled fixtures and associated explicit consent still missing |
-| Join/reset/SPN live credentials | Specific production reset/SPN-transfer consent retained; username `ot`; no secure local administrative password session supplied, no mutation performed |
-| Cleanup/secrets | Only synthetic temporary keys/state used for added native tests; retained logs contain no keytab/password bytes; installed production inputs unchanged |
+| Password/race/cache live fixtures | Direct read-only user `user01` / group `res_unix_it` authorized and passed; password Bind/locked/disabled/race/stale-password experiments remain unauthorized/unqualified |
+| Join/reset/SPN live credentials | User performed the approved default reset once as `ot`, with password only in the local non-echoing prompt; new-account/SPN mutation not performed |
+| Cleanup/secrets | Approved active keytab/adjacent identity published; staged Kerberos config only in private `/root` qualification directory; active Kerberos config/services/host policy unchanged by qualification commands; no password/keytab bytes retained in logs |
 
 **The complete specification is not certified and release remains blocked.**
 Offline completion claims do not satisfy any still-missing live/native gate.
@@ -1012,3 +1012,60 @@ generation, and runtime-owned/missing explicit metadata is refused
 long-host/user/group, services/reboot/soak and missing native targets remain
 unqualified. An interactive local terminal has now been offered for `ot`;
 this is an input prerequisite, not evidence that any command or mutation ran.
+
+### Actual default-identity qualification follow-up
+
+After the implementation commits, the operator separately approved publication
+of the active `/etc/krb5.keytab` and adjacent root-controlled identity, without
+changing `/etc/krb5.conf`, services or host policy. The operator executed once,
+using only the local non-echoing password prompt:
+
+```sh
+sudo mkdir -m 0700 /root/adbind-live-l11-default &&
+sudo /home/dev01/proj2/adbind/dist/linux-amd64/adctl join \
+  --domain eu.example.com --user ot \
+  --server ldap://labd1-sdc19.eu.example.com:389 \
+  --keytab /etc/krb5.keytab \
+  --krb5-conf /root/adbind-live-l11-default/krb5.conf
+```
+
+Published metadata and independent fresh-key protected AD readback confirmed
+the default `LABD1-AL04$@EU.EXAMPLE.COM`, unchanged physical FQDN/SID/GUID,
+and actual KVNO 2. The keytab is root:root 0600; adjacent non-secret identity
+is root:root 0644; private staging directory is root:root 0700. No pending
+join fence remains. This is an owned rejoin/reset, not new-account evidence.
+
+On Debian 13.7 amd64, kernel `6.12.111+deb13-amd64`, the actual shipped daemon
+then passed fresh-key TLS and isolated machine-sealing cache reads. Separately
+authorized read-only fixtures `user01` and `res_unix_it` passed the actual L11
+qualifier: no principal override, matching machine SID/GUID/account, direct
+`member`/`memberOf`, complete identical cache repeats, physical-host SPN listing,
+and two daemon starts for each protection mode. The selected read DC was
+`labd2-pdc19.eu.example.com`. No user password Bind or directory membership
+mutation was performed. Bounded explicit unavailable responses during topology
+reconciliation were logged and retried; they were not recorded as successful
+reads or cache evidence.
+
+The first live fixture run exposed an explicitly empty optional CA setting.
+The generator now omits absent `tls_ca_file`, preserving verified system trust;
+schema regressions cover both system trust and an explicit custom CA. Production
+schema rejection of empty CA settings remains unchanged. A subsequent full
+suite exposed synthetic plans accidentally consuming the genuine production
+identity. Pure planning assertions now use credential-free offline parsing;
+the production-loader/routing fixtures use isolated synthetic keytab paths.
+Exact default keytab/principal assertions and runtime metadata/fail-closed tests
+remain. No installed credential, identity or production validation was changed
+to make these tests pass.
+
+Non-secret evidence remains in the session evidence directory: default
+identity/permissions, `l11-live-default-ownership.log`,
+`l11-live-default-daemon.log`, `l11-authorized-fixtures.log`,
+`l11-live-default-joined-identity-reviewed.log`,
+`linux-qualification-isolation.log` and the full pinned
+`linux-qualification-check-reviewed.log`. Initial failing runs are retained
+separately and are not passing qualification evidence.
+
+This narrows the earlier historical qualification boundaries; it does not
+qualify actual overlong-host input, new-account/SPN mutations, live user-password
+policies, fault/cancellation/recovery, services/reboot/outage/soak or the missing
+native platforms. The entire specification remains incomplete and uncertified.

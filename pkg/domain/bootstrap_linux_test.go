@@ -11,7 +11,7 @@ import (
 )
 
 func TestOptionalLinuxPolicyCannotStartLegacyInfrastructure(t *testing.T) {
-	cfg, err := config.ParseConfigPlan([]byte("domain: {dns_domain: example.test}\nlisteners: {ldap: {enabled: true}}\n"))
+	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\nlisteners: {ldap: {enabled: true}}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
