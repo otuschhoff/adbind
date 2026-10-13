@@ -33,6 +33,17 @@ import (
 	"github.com/otuschhoff/adbind/pkg/stats"
 )
 
+const (
+	linuxAuthorityTimeout         = 10 * time.Second
+	linuxInspectionTimeout        = 100 * time.Millisecond
+	maxLinuxReloadDiagnosticBytes = 1024
+	profilerHeaderTimeout         = 2 * time.Second
+	profilerReadTimeout           = 5 * time.Second
+	profilerWriteTimeout          = 60 * time.Second
+	profilerIdleTimeout           = 5 * time.Second
+	profilerMaxHeaderBytes        = 8192
+)
+
 type linuxRuntimeOptions struct {
 	StateDirectory, ObserveAddress, RecordSocketDirectory string
 	Source                                                reconfigure.Source
@@ -115,7 +126,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		return nil, err
 	}
 	if cfg.AutomountSyncEnabled() && opts.Automount == nil {
-		check, cancel := context.WithTimeout(ctx, 10*time.Second)
+		check, cancel := context.WithTimeout(ctx, linuxAuthorityTimeout)
 		err := automount.CheckRuntimeAuthority(check)
 		cancel()
 		if err != nil {
@@ -314,8 +325,8 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if err != nil {
 			return nil, err
 		}
-		engine.profiler = &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: 2 * time.Second,
-			ReadTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 5 * time.Second, MaxHeaderBytes: 8192}
+		engine.profiler = &http.Server{Handler: http.DefaultServeMux, ReadHeaderTimeout: profilerHeaderTimeout,
+			ReadTimeout: profilerReadTimeout, WriteTimeout: profilerWriteTimeout, IdleTimeout: profilerIdleTimeout, MaxHeaderBytes: profilerMaxHeaderBytes}
 		if opts.ProfilerBlockRate > 0 {
 			runtime.SetBlockProfileRate(opts.ProfilerBlockRate)
 		}
@@ -443,12 +454,12 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 			result.ReloadError = "reload_diagnostic_unavailable"
 		} else {
 			result.ReloadError = record.Event.Message
-			if len(result.ReloadError) > 1024 {
-				result.ReloadError = result.ReloadError[:1024] + " [truncated]"
+			if len(result.ReloadError) > maxLinuxReloadDiagnosticBytes {
+				result.ReloadError = result.ReloadError[:maxLinuxReloadDiagnosticBytes] + " [truncated]"
 			}
 		}
 	}
-	inspection, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	inspection, cancel := context.WithTimeout(context.Background(), linuxInspectionTimeout)
 	defer cancel()
 	if err := engine.manager.InspectProxy(inspection, func(cfg *config.Config, candidate reconfigure.Candidate, _ uint64) {
 		if settings, err := cfg.EffectiveLinuxSettings(); err == nil {

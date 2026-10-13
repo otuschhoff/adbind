@@ -33,9 +33,11 @@ now fail instead of inventing IDs.
 **Phase 3 is complete:** the clean-export offline gate passed in 13m41s.
 Cache/index failures have bounded warnings and process-lifetime counters;
 authoritative scans reject corruption and discard partial results, while
-valid memory/live results survive optional durability failure. **Next:**
-Phase 4 addresses focused coverage and maintainability gaps, followed by
-authorized platform/capacity qualification. The separate pre-existing D-Bus decoder
+valid memory/live results survive optional durability failure.
+**Phase 4 is complete:** the unchanged clean-export offline gate passed in
+14m05s after focused failure-path tests and owner-local responsibility
+extraction. **Next:** authorized
+platform/capacity qualification. The separate pre-existing D-Bus decoder
 panic discovered during qualification remains tracked as F7, not an unresolved
 identity-mapping change. Split large files only where a bounded behavior change
 and existing tests justify it.
@@ -59,6 +61,9 @@ are outside that gate.
 | Phase 3 clean candidate `GOPROXY=off make check` | **Pass**, 13m41s, complete unchanged resource/build/test/vet and repeated race/shuffle matrix; random automount count3 passes in 221.8s |
 | Phase 3 targeted qualification | Eight packages pass additional fixed count2 and random count3 race runs; all eight test packages and maintained commands cross-compile for Windows amd64 |
 | Phase 3 owner statement coverage | Like-for-like single-pass baseline to candidate: persist 53.7→69.4%, DNS 47.1→48.9%, LDAP cache 74.3→77.4%, LDAP client 20.3→22.5%, Domain 46.0→48.2%, stats 58.8→62.0% |
+| Phase 4 clean candidate `GOPROXY=off make check` | **Pass**, 14m05s, all 61 maintained packages, unchanged resource/build/test/vet and repeated race/shuffle matrix; random automount count3 passes in 224.4s |
+| Phase 4 targeted qualification | Seven owners pass additional fixed count2/random count3 races; Windows amd64 test owners and maintained commands cross-compile; four offline decoder modes preserve byte-identical output |
+| Phase 4 owner statement coverage | LDAP client 22.5→25.4%, DC router 35.5→57.3%, Domain 48.2→51.0%, server 40.0→41.8%, daemon 40.2→41.5%; extraction-only DNS and decoder unchanged |
 | Consolidated Linux/Windows document collection and archive regressions | Pass; 16 targeted tests, plus full gate |
 | Additional two-CPU automount random race run | Pass; three repetitions in 208.1s, 333 top-level completions |
 | Windows amd64 release-package tests | Cross-compile pass; native Windows execution not performed |
@@ -194,6 +199,9 @@ for the boundary, implementation decisions, and qualification evidence.
 
 ### F4 / P2: Test coverage is concentrated away from several core owners
 
+**Status:** Phase 4 complete for the selected critical behavior; uncovered
+branches outside that bounded scope remain a prioritization signal.
+
 Aggregate short-test coverage is 56.6%, while LDAP client, DC routing, domain
 orchestration, socket server, and daemon entry points are notably lower. A
 passing test suite alone does not validate timeout, cache, failover, reload,
@@ -205,6 +213,9 @@ package-local coverage for changed owners; do not introduce a blanket
 percentage threshold or count consumer execution as owner coverage.
 
 ### F5 / P2: Some files remain costly to review and modify
+
+**Status:** Phase 4 complete. All five named files have cohesive owner-local
+extractions, with APIs and compatibility outputs preserved.
 
 The extracted package layout is useful, but several files still combine broad
 responsibilities. At the original review: `cmd/strace-decode/main.go` (5,128 lines),
@@ -464,17 +475,113 @@ defect. See [operator recovery guidance](DEPLOYMENT_GUIDE.md#persistence-diagnos
 
 ### Phase 4 — Close critical coverage and maintainability gaps (F4-F5)
 
-1. Add focused tests for the uncovered branches in `ldapclient`, `dcrouter`,
-   `domain`, `server`, and `cmd/adbind`, prioritizing retries, cancellation,
-   partial startup, reload, and stale-generation behavior.
-2. Select one oversized file at a time. Extract cohesive responsibilities
-   behind existing package boundaries, preserving golden outputs and command
-   behavior.
-3. Review hard-coded timeouts, capacities, limits, and protocol values. Keep
-   protocol constants fixed; name/document policy values and expose only
-   operationally justified settings.
-4. **Gate:** changed package coverage and race tests improve for the behavior
-   changed; no unrelated API churn or behavior drift.
+**Complete:** clean-export offline qualification passed in **845.146s
+(14m05s)**. No phase-specific finding remains after iterative re-evaluation.
+The scope is deterministic failure paths and cohesive separation, not blanket
+coverage targets, new service abstractions, or a protocol rewrite.
+
+#### Objectives and implementation decisions
+
+- **LDAP client:** setup errors retain their causes and do not retry; cancelled
+  setup and trusted-domain waits terminate, and rejected security policies do
+  not reach the dialer. Tests use synthetic failures, not AD credentials.
+- **DC router:** tests cover failed/empty/unavailable-resolver discovery,
+  cancellation without establishing a cooldown, cancelled-probe admission,
+  stale-generation rejection, reentrant health observers and unsubscribe.
+  Loopback-only TCP fixtures verify reachable LDAP/Kerberos role publication.
+  An optional DNS capability probe now explicitly defers with a debug
+  diagnostic before resolver initialization instead of panicking asynchronously.
+  Existing retry, hysteresis, service isolation and topology tests remain.
+- **Domain:** complete cache scans are required before promoting NetBIOS,
+  domain/computer SID, or fallback name/SID results. Corruption discards partial
+  payloads and retains typed errors; already verified in-memory metadata and
+  directly validated cache hits remain usable. Authentication now borrows its
+  client until its single attempt completes, including topology retirement;
+  password attempts are still never hedged or replayed.
+- **Socket server:** permanent accept failures terminate with the original
+  cause instead of looping/logging indefinitely. Temporary failures use
+  cancellable exponential delays, reset after successful accept. Tests pin
+  failure propagation, shutdown interruption and the exact optional-sideband
+  byte boundary; no privileged socket-directory repair is exercised.
+- **Daemon:** table fixtures reject partial startup at factory, source,
+  restart-input, recording, observer and profiler boundaries. Rollback releases
+  the instance lock, persistent owner and bound endpoints. Rejected startup
+  does not displace or close another runtime's persistent store.
+
+#### Responsibility map
+
+| Owner | Retained orchestration | Extracted responsibilities |
+|---|---|---|
+| Domain index | `index.go`: state, getters, authoritative scans and refresh metadata | `index_hints.go`: bounded memory admission, setters, projected-record hints and optional persistence |
+| Domain winbind API | `winbind.go`: authentication and identity/membership lookup | `enumeration.go`: inventories, eligibility and refresh; `metadata.go`: domain metadata and machine-account checks |
+| Unix socket server | `socket_server.go`: public configuration, request dispatch and framing | `socket_listener.go`: lifecycle and socket ownership; `socket_sideband.go`: legacy optional framing; `socket_recording.go`: private recording; `socket_diagnostics.go`: redacted summaries |
+| DNS resolver | `resolver.go`: cache-aware public lookup orchestration | `resolver_bootstrap.go`: global initialization/topology seeding; `resolver_endpoint.go`: normalization and IP capability filtering; `resolver_queries.go`: tier workers; `resolver_legacy.go`: compatibility wrappers |
+| Trace decoder | `main.go`: command setup, packet selection and assembly | `trace_parse.go`: syscall parsing; `protocol_compat.go`: compatibility interpretation; `comparison.go`: comparison/live-test orchestration; `attributes.go`: decoded attribute projection; `packet_decode.go` and `packet_payload.go`: display and payload interpretation |
+
+All extractions stay in their existing packages and preserve exported APIs and
+build tags. Twelve unreachable index disk-fallback tails were removed: each
+getter already returned through its authoritative path when storage existed,
+and only the memory path could reach the nil-store fallback. This does not
+remove a reachable persistence path. Existing SID/UID/GID semantics, LDAP
+protection, wire offsets, command numbers and display formatting are unchanged.
+
+#### Literal-policy inventory
+
+Values below are named, unchanged policy defaults unless explicitly noted.
+Existing operational configuration remains the tuning surface; no speculative
+new knobs were added.
+
+| Boundary | Policy and rationale |
+|---|---|
+| LDAP setup | 1,000-entry default page size; 2s I/O/bind budget; 10s topology server-side query limit |
+| Domain repair/read | 5s recovery budget, at most two repair/address attempts, 2s attempt/probe budget, 100ms read hedge; existing hedge-disable setting retained |
+| Domain inventory | 20s server-side query limit; existing cache TTL determines completed-refresh freshness |
+| Discovery/tracking | 1min default refresh, 4,096 default watched DNs; existing overrides retained |
+| Router health | 15min staleness; two recovery successes; exponent capped at eight; 250ms initial/30s maximum backoff with +/-20% jitter |
+| Router discovery | 5s query budget, 2s role checks, 30s success/1s failure cooldown |
+| DNS | Existing mutable lookup/fallback defaults remain 2s/20ms; no tier or cancellation policy change |
+| Index hints | 16,000 hints/16MiB working-set estimate; 1MiB admission record ceiling, 256-byte overhead estimate; metadata persistence 32 records/32KiB |
+| Socket | 6MiB connection reservation, 1MiB extra response ceiling; optional sideband 5ms/4,096 bytes; stale-socket probe 1s dial/2s I/O |
+| Socket accept retry | New failure policy: 5ms initial delay, doubling to a 1s cap; cancellation interrupts the wait and permanent failures surface |
+| Linux runtime | 10s authority check, 100ms observation budget, 1,024-byte reload diagnostic cap; profiler header/read/write/idle budgets 2s/5s/60s/5s and 8KiB headers |
+| Trace classification | 95% text threshold, 1,000-byte response-length slack, 4,096-byte frame allowance; 5s live comparison DNS budget |
+
+Protocol sizes, flags, version ranges, command IDs, payload offsets, Unix
+ownership/modes and bounded display-preview lengths remain fixed compatibility
+values, not deployment tuning settings.
+
+#### Re-evaluation and evidence
+
+- Regressions first reproduced permanent-accept retry, five partial metadata
+  successes, authentication without a retirement lease and a pre-initialization
+  optional DNS probe panic; all now pass.
+- Editor test runner: **33 passed**, no failures before the final additional
+  discovery fixtures. Seven changed owners pass
+  additional fixed-seed count2 and random-shuffle count3 race suites; vet passes.
+- Token-level declaration checks preserve every existing function in the four
+  extraction owners. All 158 decoder function bodies were initially identical;
+  subsequent decoder changes only substitute named, unchanged policy literals.
+- Offline decoder `show`, `show --dump-packet`, filtered `show`, and same-file
+  `compare` outputs are byte-identical before/after extraction.
+- Like-for-like owner-local single-pass coverage: LDAP client **22.5->25.4%**,
+  DC router **35.5->57.3%**, Domain **48.2->51.0%**, server **40.0->41.8%**,
+  daemon **40.2->41.5%**. Extraction-only DNS **48.9%** and decoder **41.2%**
+  are unchanged. These are owner tests, not consumer-attributed execution.
+- Final clean-export `GOPROXY=off make check`: **pass**, 845.146s. Resources,
+  maintained command builds, short tests, vet, both fixed race seeds twice and
+  random shuffle three times remain unchanged; random automount count3 passes
+  in 224.385s. No unrelated dependency change or weakened gate was needed.
+- Windows amd64: the seven owner test targets and maintained commands
+  cross-compile; the Unix-only server target reports no Windows tests, and
+  Linux-only daemon rollback fixtures are excluded on Windows. This is not
+  native Windows execution.
+- Final editor diagnostics and patch whitespace checks pass. Scoped Go sources
+  are checked byte-for-byte against the passing candidate export.
+
+This closes the selected F4/F5 behavior and ownership gaps, not every uncovered
+branch or every large file. Native platform execution, privileged repair, live
+AD interoperability and workload/capacity qualification remain Phase 5 gates.
+The independent F7 dependency defect remains open.
 
 ### Phase 5 — Complete authorized release qualification (F6)
 

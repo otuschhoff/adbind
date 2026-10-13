@@ -10,6 +10,17 @@ import (
 
 type HealthStatus string
 
+// Recovery requires repeated success; stale routes are revalidated by a single probe.
+const (
+	healthStaleAfter        = 15 * time.Minute
+	healthRecoverySuccesses = 2
+	healthFailureExponent   = 8
+	healthInitialBackoff    = 250 * time.Millisecond
+	healthMaximumBackoff    = 30 * time.Second
+	healthJitterMinimum     = 0.8
+	healthJitterWidth       = 0.4
+)
+
 const (
 	HealthUnknown     HealthStatus = "unknown"
 	HealthHealthy     HealthStatus = "healthy"
@@ -41,6 +52,7 @@ type healthKey struct {
 	host string
 	role DCRole
 }
+
 type endpointHealth struct {
 	HealthSnapshot
 	failures  int
@@ -76,7 +88,7 @@ func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 	}
 	stale := false
 	if entry := r.entries[host]; entry != nil {
-		stale = r.nowLocked().Sub(state.At) > 15*time.Minute || (state.Status == HealthUnknown && (entry.seenAt.IsZero() || r.nowLocked().Sub(entry.seenAt) > 15*time.Minute))
+		stale = r.nowLocked().Sub(state.At) > healthStaleAfter || (state.Status == HealthUnknown && (entry.seenAt.IsZero() || r.nowLocked().Sub(entry.seenAt) > healthStaleAfter))
 	}
 	probe := state.failures > 0 || stale
 	if probe && (state.probing || r.nowLocked().Before(state.NextProbe)) {
@@ -128,7 +140,7 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 			state.Reason = kind
 		}
 
-		if state.failures == 0 || state.successes >= 2 {
+		if state.failures == 0 || state.successes >= healthRecoverySuccesses {
 			state.Status = HealthHealthy
 			state.failures = 0
 			state.NextProbe = time.Time{}
@@ -138,20 +150,20 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 		}
 	} else if Retryable(err) {
 		state.successes = 0
-		if state.failures < 8 {
+		if state.failures < healthFailureExponent {
 			state.failures++
 		}
-		delay := 250 * time.Millisecond << (state.failures - 1)
-		if delay > 30*time.Second {
-			delay = 30 * time.Second
+		delay := healthInitialBackoff << (state.failures - 1)
+		if delay > healthMaximumBackoff {
+			delay = healthMaximumBackoff
 		}
 		jitter := rand.Float64()
 		if r.healthJitter != nil {
 			jitter = r.healthJitter()
 		}
-		delay = time.Duration(float64(delay) * (0.8 + 0.4*jitter))
-		if delay > 30*time.Second {
-			delay = 30 * time.Second
+		delay = time.Duration(float64(delay) * (healthJitterMinimum + healthJitterWidth*jitter))
+		if delay > healthMaximumBackoff {
+			delay = healthMaximumBackoff
 		}
 		state.Status = HealthUnavailable
 		state.Reason = kind

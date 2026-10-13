@@ -704,6 +704,10 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 	if dc == nil || len(dc.IPs) == 0 || dc.FQDN == "" {
 		return
 	}
+	if !dns.IsResolverInitialized() {
+		logging.Debugf("%s DNS capability probe deferred: global resolver is not initialized", r.logPrefix())
+		return
+	}
 
 	key := fmt.Sprintf("rolecheck|dns|%s", strings.ToLower(host))
 	result, _, shared := roleCheckSingleflight.Do(key, func() (interface{}, error) {

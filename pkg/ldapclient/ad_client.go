@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -43,6 +42,12 @@ func SetDomainSitePreference(domain string, site string) {
 func SetDomainSitePreferenceWithMatchedIP(domain string, site string, matchedIP string) {
 	dcrouter.SetDomainSitePreferenceWithMatchedIP(domain, site, matchedIP)
 }
+
+const (
+	defaultLDAPPageSize  = 1000
+	ldapIOTimeout        = 2 * time.Second
+	topologyQuerySeconds = 10
+)
 
 func FormatKrbExpiry(expiry time.Time) string {
 	if expiry.IsZero() {
@@ -231,7 +236,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	server := config.Server
 	pageSize := config.PageSize
 	if pageSize <= 0 {
-		pageSize = 1000
+		pageSize = defaultLDAPPageSize
 	}
 
 	// Auto-discover DC via DNS SRV if server not specified
@@ -311,7 +316,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	}
 	stop := netutil.CloseOnCancel(ctx, raw)
 	defer stop()
-	conn.SetTimeout(2 * time.Second)
+	conn.SetTimeout(ldapIOTimeout)
 	if config.DebugLDAP {
 		logging.Infof("[LDAP] Metadata-only capture enabled for %s; payloads omitted", server)
 	}
@@ -448,7 +453,7 @@ func (c *ADClient) OptimizeDNSServersForDomain() error {
 		Scope:        ldap.ScopeWholeSubtree,
 		DerefAliases: ldap.NeverDerefAliases,
 		SizeLimit:    0,
-		TimeLimit:    10,
+		TimeLimit:    topologyQuerySeconds,
 		TypesOnly:    false,
 		Filter:       "(objectClass=server)",
 		Attributes:   []string{"dNSHostName"},
@@ -537,7 +542,7 @@ func (c *ADClient) OptimizeDNSServersForSite(siteName string) error {
 		Scope:        ldap.ScopeSingleLevel,
 		DerefAliases: ldap.NeverDerefAliases,
 		SizeLimit:    0,
-		TimeLimit:    10,
+		TimeLimit:    topologyQuerySeconds,
 		TypesOnly:    false,
 		Filter:       "(objectClass=server)",
 		Attributes:   []string{"serverReferenceBL"},
@@ -772,7 +777,7 @@ func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Con
 	if err != nil {
 		return nil, err
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(ldapIOTimeout)
 	if total, ok := ctx.Deadline(); ok && total.Before(deadline) {
 		deadline = total
 	}
@@ -803,8 +808,6 @@ func (c *ADClient) searchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.
 func (c *ADClient) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
 	return c.searchWithPaging(searchRequest)
 }
-
-// Helper functions
 
 func (c *ADClient) entryToUserInfo(entry *ldap.Entry) (*UserInfo, error) {
 	return ldapattr.EntryToUserInfo(entry)

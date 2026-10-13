@@ -627,6 +627,12 @@ Admission occurs before frame allocation or UDP request copying. Excess TCP clie
 
 Shutdown stops admission, cancels work, closes accepted sockets and listeners, and drains tracked TCP/UDP workers. Repeated close is safe; a worker that does not finish within the budget produces an error rather than an unlimited wait. Custom request handlers should implement `server.ContextRequestHandler` and honor cancellation; a legacy handler cannot be forcibly stopped by Go. Shared LDAP search cancellation never closes unrelated operations. Dial and TLS/bind steps are individually limited to 2 seconds within a 5-second total directory/authentication budget. GSSAPI setup uses private context-bound Kerberos clients and destroys them after bind rather than mutating singleton cached clients. Live AD, referral, and ticket-policy qualification remains the R0.3 lab gate.
 
+Unix listener accept failures are explicit: permanent errors stop the listener;
+temporary errors retry with a shutdown-interruptible delay from 5 milliseconds
+up to 1 second. In-flight authentication borrows its LDAP client through
+completion, so topology retirement does not prematurely close that attempt;
+password authentication remains single-attempt and is never replayed.
+
 ### DC Health and Recovery (R3)
 
 Domain LDAP reads start with one preferred candidate. At most one additional candidate is attempted, either after a retryable failure or as a delayed hedge after 100 ms. Each attempt has a 2-second budget within the existing 5-second total; losing work is canceled and joined. Set `ldap.disable_read_hedge: true` to disable delayed hedging on the next validated reload while retaining sequential failover, health feedback, deadlines and generation guards. Password authentication always submits to one leased DC and is never hedged or retried.

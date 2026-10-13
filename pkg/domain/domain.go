@@ -26,6 +26,11 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
+const (
+	defaultDiscoveryInterval = time.Minute
+	defaultMaxWatchedDNs     = 4096
+)
+
 type Config struct {
 	CredentialBackend credentialbackend.Kind
 	ServiceLimits     netutil.Limits
@@ -265,7 +270,7 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 	}
 	interval := cfg.PollInterval
 	if interval <= 0 {
-		interval = 1 * time.Minute
+		interval = defaultDiscoveryInterval
 	}
 
 	if err := d.startDCRouter(cfg); err != nil {
@@ -895,7 +900,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 			}
 			return func(ctx context.Context) (ldapQueryResult[T], error) {
 				defer release()
-				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, ldapAttemptTimeout)
 				defer cancelAttempt()
 				result, err := fn(attemptCtx, candidate.client)
 				d.mu.RLock()
@@ -921,7 +926,7 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		return nil, false
 	}
 
-	delay := 100 * time.Millisecond
+	delay := ldapReadHedgeDelay
 	if d.cfg.DisableLDAPReadHedge {
 		delay = -1
 	}
@@ -943,7 +948,7 @@ func (d *Domain) watchDN(dn string) {
 	d.mu.Lock()
 	limit := d.cfg.MaxWatchedDNs
 	if limit <= 0 {
-		limit = 4096
+		limit = defaultMaxWatchedDNs
 	}
 	if len(d.watchedDN) >= limit {
 		for old := range d.watchedDN {
