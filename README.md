@@ -7,8 +7,14 @@ See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, meas
 Proposed opt-in AD automount synchronization is specified in
 [AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md): configurable OU-scoped map
 discovery, strict static-map conversion to systemd mount/automount units,
-root-only publication, and phased implementation/qualification. This is a
-design specification, not an available runtime feature.
+root-only publication, and phased implementation/qualification. AM00 implements
+strict policy validation, immutable snapshots and credential-free
+`--check-config` planning. Enabled plans include the effective policy and
+root/systemd requirements, with `runtime_available: false` and an explicit
+implementation gate. Sync itself is not available: enabled startup/reload is
+refused until the directory reader, publisher and worker phases are implemented.
+Omitted or disabled policy preserves existing runtime selection and planning
+JSON; every automount policy change requires restart.
 
 Linux LDAP cache proxy parity and host-join qualification are specified
 in [LINUX_LDAP_PROXY_JOIN_SPEC.md](LINUX_LDAP_PROXY_JOIN_SPEC.md), including the

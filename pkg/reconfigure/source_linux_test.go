@@ -11,6 +11,37 @@ import (
 	"testing"
 )
 
+func TestLinuxAutomountFileSourceRotationAndRestartPolicy(t *testing.T) {
+	path, key, body := linuxSourceFixture(t)
+	policy := "automount_sync: {enabled: true, base_dn: 'OU=Linux,DC=example,DC=test', allowed_mount_roots: [/home]}\n"
+	if err := os.WriteFile(path, []byte(body+policy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	source := LinuxFileSource(path, nil, nil)
+	first, err := source(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeWindowsTestKeytab(t, key, "MACHINE$", "automount-rotated")
+	second, err := source(t.Context())
+	if err != nil || first.Fingerprint == second.Fingerprint || first.RestartFingerprint != second.RestartFingerprint {
+		t.Fatal("same-account keytab rotation lost generation tracking", err)
+	}
+	if err := first.Config.ValidateReload(second.Config); err != nil {
+		t.Fatal("unchanged automount policy blocked protected credential rotation", err)
+	}
+	if err := os.WriteFile(path, []byte(body+strings.Replace(policy, "OU=Linux,", "OU=Other,", 1)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	replacement, err := source(t.Context())
+	if err != nil || second.Fingerprint == replacement.Fingerprint {
+		t.Fatal("automount policy change missing from configuration fingerprint", err)
+	}
+	if err := second.Config.ValidateReload(replacement.Config); err == nil || !strings.Contains(err.Error(), "restart required for automount_sync") {
+		t.Fatal("OU switch escaped restart boundary", err)
+	}
+}
+
 func linuxSourceFixture(t *testing.T) (string, string, string) {
 	t.Helper()
 	root := t.TempDir()

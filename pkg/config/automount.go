@@ -1,0 +1,209 @@
+package config
+
+import (
+	"errors"
+	"path"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/go-ldap/ldap/v3"
+	"gopkg.in/yaml.v3"
+)
+
+var ErrAutomountSyncRuntimeUnavailable = errors.New("automount sync runtime is not implemented (AM00 policy only; AM01-AM06 required)")
+
+// AutomountDuration accepts Go duration strings and bare YAML zero, never
+// interpreting an integer as nanoseconds.
+type AutomountDuration time.Duration
+
+func (d *AutomountDuration) UnmarshalYAML(node *yaml.Node) error {
+	if node.Kind != yaml.ScalarNode || (node.Tag != "!!str" && !(node.Tag == "!!int" && node.Value == "0")) {
+		return errors.New("automount duration requires a duration string or zero")
+	}
+	value, err := time.ParseDuration(node.Value)
+	if err != nil {
+		return errors.New("invalid automount duration")
+	}
+	*d = AutomountDuration(value)
+	return nil
+}
+
+func (d AutomountDuration) MarshalYAML() (any, error) {
+	return time.Duration(d).String(), nil
+}
+
+type AutomountSyncConfig struct {
+	Enabled           bool               `yaml:"enabled"`
+	BaseDN            string             `yaml:"base_dn"`
+	Schema            string             `yaml:"schema"`
+	MasterMap         string             `yaml:"master_map"`
+	RefreshInterval   *AutomountDuration `yaml:"refresh_interval"`
+	IdleTimeout       *AutomountDuration `yaml:"idle_timeout"`
+	MountTimeout      *AutomountDuration `yaml:"mount_timeout"`
+	AllowedMountRoots []string           `yaml:"allowed_mount_roots"`
+	AllowedFSTypes    []string           `yaml:"allowed_fstypes"`
+}
+
+type AutomountRequirements struct {
+	RootRequired    bool   `json:"root_required"`
+	SystemdRequired bool   `json:"systemd_required"`
+	UnitDirectory   string `json:"unit_directory"`
+	StateDirectory  string `json:"state_directory"`
+}
+
+type EffectiveAutomountSync struct {
+	Enabled           bool                  `json:"enabled"`
+	BaseDN            string                `json:"base_dn"`
+	Schema            string                `json:"schema"`
+	MasterMap         string                `json:"master_map"`
+	RefreshInterval   time.Duration         `json:"refresh_interval"`
+	IdleTimeout       time.Duration         `json:"idle_timeout"`
+	MountTimeout      time.Duration         `json:"mount_timeout"`
+	AllowedMountRoots []string              `json:"allowed_mount_roots"`
+	AllowedFSTypes    []string              `json:"allowed_fstypes"`
+	Requirements      AutomountRequirements `json:"requirements"`
+}
+
+func (c *Config) AutomountSyncEnabled() bool {
+	return c != nil && c.Profile() == LinuxWinbindProfile && c.AutomountSync != nil && c.AutomountSync.Enabled
+}
+
+// EffectiveAutomountSync validates policy only; it never inspects host resources.
+func (c *Config) EffectiveAutomountSync() (EffectiveAutomountSync, error) {
+	if c == nil {
+		return EffectiveAutomountSync{}, errors.New("configuration is required")
+	}
+	raw := AutomountSyncConfig{}
+	if c.AutomountSync != nil {
+		raw = *c.AutomountSync
+	}
+	if raw.Enabled && (c.Profile() != LinuxWinbindProfile || runtime.GOOS != "linux") {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.enabled requires Linux and runtime.profile: linux_winbind")
+	}
+	settings := EffectiveAutomountSync{
+		Enabled: raw.Enabled, BaseDN: raw.BaseDN,
+		Schema: defaultString(raw.Schema, "rfc2307bis"), MasterMap: defaultString(raw.MasterMap, "auto.master"),
+		RefreshInterval:   automountDuration(raw.RefreshInterval, 5*time.Minute),
+		IdleTimeout:       automountDuration(raw.IdleTimeout, 5*time.Minute),
+		MountTimeout:      automountDuration(raw.MountTimeout, 90*time.Second),
+		AllowedMountRoots: slices.Clone(raw.AllowedMountRoots), AllowedFSTypes: slices.Clone(raw.AllowedFSTypes),
+		Requirements: AutomountRequirements{RootRequired: true, SystemdRequired: true,
+			UnitDirectory: "/etc/systemd/system", StateDirectory: "/var/lib/adbind/automount-sync"},
+	}
+	if settings.AllowedFSTypes == nil {
+		settings.AllowedFSTypes = []string{"nfs", "nfs4", "cifs"}
+	}
+	if !slices.Contains([]string{"rfc2307bis", "nis", "sun"}, settings.Schema) {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.schema must be rfc2307bis, nis or sun")
+	}
+	if !automountText(settings.MasterMap, 255) {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.master_map must be a nonempty map name of at most 255 bytes without control characters")
+	}
+	if raw.BaseDN != "" {
+		if !automountText(raw.BaseDN, 4096) {
+			return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn must be a valid OU DN of at most 4096 bytes")
+		}
+		dn, err := ldap.ParseDN(raw.BaseDN)
+		if err != nil || len(dn.RDNs) == 0 {
+			return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn must be a nonempty LDAP OU DN")
+		}
+		isOU := false
+		for index, rdn := range dn.RDNs {
+			for _, attribute := range rdn.Attributes {
+				if !automountDNAttributeType(attribute.Type) || !automountText(attribute.Value, 4096) {
+					return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn contains an invalid RDN")
+				}
+				if index == 0 && (strings.EqualFold(attribute.Type, "ou") || attribute.Type == "2.5.4.11") {
+					isOU = true
+				}
+			}
+		}
+		if !isOU {
+			return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn must identify an OU")
+		}
+	} else if raw.Enabled {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.base_dn is required when enabled")
+	}
+	if settings.RefreshInterval < 30*time.Second || settings.RefreshInterval > 24*time.Hour {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.refresh_interval must be between 30s and 24h")
+	}
+	if settings.IdleTimeout != 0 && (settings.IdleTimeout < time.Second || settings.IdleTimeout > 24*time.Hour) {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.idle_timeout must be zero or between 1s and 24h")
+	}
+	if settings.MountTimeout < time.Second || settings.MountTimeout > time.Hour {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.mount_timeout must be between 1s and 1h")
+	}
+	if len(raw.AllowedMountRoots) > 64 || (raw.AllowedMountRoots != nil && len(raw.AllowedMountRoots) == 0) ||
+		(raw.Enabled && len(raw.AllowedMountRoots) == 0) {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.allowed_mount_roots requires 1-64 paths when supplied or enabled")
+	}
+	seen := make(map[string]bool)
+	for _, root := range raw.AllowedMountRoots {
+		if !automountText(root, 4096) || !path.IsAbs(root) || path.Clean(root) != root || root == "/" || seen[root] {
+			return EffectiveAutomountSync{}, errors.New("automount_sync.allowed_mount_roots must contain unique canonical absolute paths other than /")
+		}
+		seen[root] = true
+	}
+	supported := []string{"nfs", "nfs4", "cifs", "ext4", "xfs", "btrfs", "iso9660", "none"}
+	if len(settings.AllowedFSTypes) == 0 || len(settings.AllowedFSTypes) > len(supported) {
+		return EffectiveAutomountSync{}, errors.New("automount_sync.allowed_fstypes must be a nonempty subset of supported types")
+	}
+	clear(seen)
+	for _, fstype := range settings.AllowedFSTypes {
+		if !slices.Contains(supported, fstype) || seen[fstype] {
+			return EffectiveAutomountSync{}, errors.New("automount_sync.allowed_fstypes contains an unsupported or duplicate type")
+		}
+		seen[fstype] = true
+	}
+	return settings, nil
+}
+
+func automountDuration(raw *AutomountDuration, fallback time.Duration) time.Duration {
+	if raw == nil {
+		return fallback
+	}
+	return time.Duration(*raw)
+}
+
+func automountText(value string, maxBytes int) bool {
+	return value != "" && len(value) <= maxBytes && utf8.ValidString(value) && strings.TrimSpace(value) != "" &&
+		!strings.ContainsFunc(value, unicode.IsControl)
+}
+
+func automountDNAttributeType(value string) bool {
+	if attributeName(strings.ToLower(value)) {
+		return true
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) < 2 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || (len(part) > 1 && part[0] == '0') {
+			return false
+		}
+		for _, char := range part {
+			if char < '0' || char > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (c *Config) cloneAutomount() {
+	c.AutomountSync = cloneValue(c.AutomountSync)
+	if c.AutomountSync == nil {
+		return
+	}
+	policy := c.AutomountSync
+	policy.RefreshInterval = cloneValue(policy.RefreshInterval)
+	policy.IdleTimeout = cloneValue(policy.IdleTimeout)
+	policy.MountTimeout = cloneValue(policy.MountTimeout)
+	policy.AllowedMountRoots = slices.Clone(policy.AllowedMountRoots)
+	policy.AllowedFSTypes = slices.Clone(policy.AllowedFSTypes)
+}

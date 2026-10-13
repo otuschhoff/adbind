@@ -14,14 +14,15 @@ type WinbindConfig struct {
 }
 
 type LinuxSettings struct {
-	WinbindEnabled  bool                  `json:"winbind_enabled"`
-	SocketPath      string                `json:"socket_path"`
-	ProtocolVersion int                   `json:"protocol_version"`
-	Proxy           ProxySettings         `json:"proxy"`
-	LDAP            LinuxLDAPSettings     `json:"ldap"`
-	Kerberos        LinuxKerberosSettings `json:"kerberos"`
-	Domain          DomainConfig          `json:"domain"`
-	DNSCache        DNSCacheConfig        `json:"dns_cache"`
+	WinbindEnabled  bool                    `json:"winbind_enabled"`
+	SocketPath      string                  `json:"socket_path"`
+	ProtocolVersion int                     `json:"protocol_version"`
+	Proxy           ProxySettings           `json:"proxy"`
+	LDAP            LinuxLDAPSettings       `json:"ldap"`
+	Kerberos        LinuxKerberosSettings   `json:"kerberos"`
+	Domain          DomainConfig            `json:"domain"`
+	DNSCache        DNSCacheConfig          `json:"dns_cache"`
+	AutomountSync   *EffectiveAutomountSync `json:"automount_sync,omitempty"`
 }
 
 type LinuxLDAPSettings struct {
@@ -54,7 +55,7 @@ func (c *Config) LinuxLDAPProxyEnabled() bool {
 
 func (c *Config) HasLinuxRuntimeOptions() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile &&
-		(c.Winbind != nil || c.Listeners != nil || c.LDAPProxy != nil || c.Logging != nil)
+		(c.Winbind != nil || c.Listeners != nil || c.LDAPProxy != nil || c.Logging != nil || c.AutomountSyncEnabled())
 }
 
 func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
@@ -62,6 +63,10 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 		return LinuxSettings{}, fmt.Errorf("Linux settings require runtime.profile: linux_winbind (the Linux default)")
 	}
 	settings, err := c.EffectiveProxySettings()
+	if err != nil {
+		return LinuxSettings{}, err
+	}
+	automount, err := c.EffectiveAutomountSync()
 	if err != nil {
 		return LinuxSettings{}, err
 	}
@@ -89,6 +94,9 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if c.Kerberos != nil {
 		result.Kerberos = LinuxKerberosSettings{ServiceSPN: c.Kerberos.ServiceSPN,
 			KDCOverride: c.Kerberos.KDCOverride, KrbtgtKDCOverride: c.Kerberos.KrbtgtKDCOverride}
+	}
+	if automount.Enabled {
+		result.AutomountSync = &automount
 	}
 	return result, nil
 }
