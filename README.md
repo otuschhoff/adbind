@@ -717,7 +717,17 @@ Production handler generations use Domain for reads and an explicit single-submi
 
 ### Offline Development Gate
 
-Run `make check` with Go 1.26.9, a C compiler for the race detector, and dependencies already downloaded. It builds all commands and runs tests, vet, both historical failing shuffle seeds twice under `-race`, and three randomly shuffled race passes across `./pkg/... ./cmd/...`. `make build`, `make test`, `make vet`, `make race`, and `make shuffle` run individual gates. Commands clear an inherited `GOROOT` to avoid mixing toolchain versions.
+Run `make check` with Go 1.26.9, a C compiler for the race detector, and dependencies already downloaded. It builds all commands and runs tests, vet, both historical failing shuffle seeds twice under `-race`, and three randomly shuffled race passes across `./pkg/... ./cmd/... ./internal/...`. `make build`, `make test`, `make vet`, `make race`, and `make shuffle` run individual gates. Commands clear an inherited `GOROOT` to avoid mixing toolchain versions.
+
+Ordinary tests and all non-automount race packages keep a 120-second
+per-package timeout. The Linux automount fault/boundary suite runs separately
+with a 300-second timeout for each repeated race invocation: one measured pass
+takes about 72 seconds, two take 146 seconds, and the random gate repeats three
+times. No tests, shuffle seeds or repetitions are removed. The Linux CI job has
+a 30-minute overall limit to accommodate all three race invocations plus the
+ordinary gates and dependency checks. These are validation budgets, not daemon
+request or shutdown timeouts; Windows-native checks retain their existing
+budgets because the Linux-only publisher/lifecycle matrix is not selected there.
 
 R8's bounded diagnostics, scoped capacity runner, patched toolchain, release inventory/provenance workflow and hardened deployment units are described in [R8_QUALIFICATION.md](R8_QUALIFICATION.md). R8 remains partial until its authorized lab, full-daemon 24-hour soak and signed canary rollback gates pass. `make tools`, `make security`, `make bench` and `make release` are explicit online-tooling/qualification targets, separate from the offline gate.
 

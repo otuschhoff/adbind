@@ -19,12 +19,18 @@ test:
 vet:
 	$(GO) vet $(PACKAGES)
 
+# Keep the full fault/boundary matrix repeated; only automount needs 5m.
+define race_pass
+	packages="$$( $(GO) list -f '{{if ne .ImportPath "github.com/otuschhoff/adbind/pkg/automount"}}{{.ImportPath}}{{end}}' $(PACKAGES))" && $(GO) test -race -short -shuffle=$(1) -count=$(2) -timeout=120s $$packages
+	$(GO) test -race -short -shuffle=$(1) -count=$(2) -timeout=300s ./pkg/automount
+endef
+
 race:
-	$(GO) test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s $(PACKAGES)
-	$(GO) test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s $(PACKAGES)
+	$(call race_pass,1789043125467111301,2)
+	$(call race_pass,1789043125432650147,2)
 
 shuffle:
-	$(GO) test -race -short -shuffle=on -count=3 -timeout=120s $(PACKAGES)
+	$(call race_pass,on,3)
 
 tools:
 	GOBIN="$(TOOLS_DIR)" $(GO) install golang.org/x/vuln/cmd/govulncheck@v1.1.4

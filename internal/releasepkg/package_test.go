@@ -85,7 +85,7 @@ func fixtureFiles() map[string][]byte {
 		"DEPLOYMENT_GUIDE.md":  []byte("operators"), "LOGGING.md": []byte("logging"),
 		"LOGGING_QUICK_REFERENCE.md": []byte("reference"),
 		"README.md":                  []byte("overview"),
-		"WINDOWS_DAEMON_SPEC.md":     []byte("policy and security bounds"),
+		"REFACTORING.md":             []byte("implementation decisions and qualification"),
 		"sbom.adbind.cdx.json":       []byte(`{"bomFormat":"CycloneDX"}`),
 		"sbom.adctl.cdx.json":        []byte(`{"bomFormat":"CycloneDX"}`),
 	}
@@ -194,7 +194,7 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(files) != 8 || files["windows.yaml.example"] == nil || files["config.yaml.example"] == nil ||
-		files["DEPLOYMENT_GUIDE.md"] == nil || files["README.md"] == nil || files["WINDOWS_DAEMON_SPEC.md"] == nil {
+		files["DEPLOYMENT_GUIDE.md"] == nil || files["README.md"] == nil || files["REFACTORING.md"] == nil {
 		t.Fatal("operator manifest incorrect", files)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("license fixture"), 0600); err != nil {
@@ -233,7 +233,7 @@ func TestLinkedOperatorDocumentsRequiredAndBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	for _, name := range []string{"README.md", "WINDOWS_DAEMON_SPEC.md"} {
+	for _, name := range []string{"README.md", "REFACTORING.md"} {
 		if err := root.Remove(name); err != nil {
 			t.Fatal(err)
 		}
@@ -255,6 +255,21 @@ func TestLinkedOperatorDocumentsRequiredAndBounded(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("public fixture\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestWindowsOperatorDocumentsFromCheckout(t *testing.T) {
+	root, err := os.OpenRoot(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	files, err := operatorFiles(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files["REFACTORING.md"] == nil {
+		t.Fatal("consolidated implementation document omitted")
 	}
 }
 
@@ -296,7 +311,7 @@ func TestInventoryBoundToExecutable(t *testing.T) {
 }
 
 func TestRejectUnlistedAssets(t *testing.T) {
-	for _, name := range []string{"machine.keytab", "testcert.pem", "private.key", "config.yaml", "local.yaml", "../escape", "testdata/cert.pem", "extra.exe"} {
+	for _, name := range []string{"machine.keytab", "testcert.pem", "private.key", "config.yaml", "local.yaml", "../escape", "testdata/cert.pem", "extra.exe", "WINDOWS_DAEMON_SPEC.md"} {
 		files := fixtureFiles()
 		files[name] = []byte("sensitive")
 		if _, err := archive(files, "v1.2.3"); err == nil {

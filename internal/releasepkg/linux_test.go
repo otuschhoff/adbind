@@ -92,7 +92,7 @@ func TestLinuxPackageRejectsMissingExtraAndWrongTarget(t *testing.T) {
 			t.Fatal("missing Linux input accepted", name)
 		}
 	}
-	for _, name := range []string{"machine.keytab", "config.yaml", "local.pem", "private.key", "adbind.test", "../escape", "windows.yaml.example"} {
+	for _, name := range []string{"machine.keytab", "config.yaml", "local.pem", "private.key", "adbind.test", "../escape", "windows.yaml.example", "LINUX_LDAP_PROXY_JOIN_SPEC.md"} {
 		files := linuxFixtureFiles()
 		files[name] = []byte("never package")
 		if _, err := archiveLinux(files, "dev", "linux-amd64"); err == nil {
@@ -166,7 +166,7 @@ func TestLinuxOperatorAllowlistAndLicense(t *testing.T) {
 	}
 	defer root.Close()
 	files, err := linuxOperatorFiles(root)
-	if err != nil || len(files) != len(linuxDocuments)+1 || files["local.keytab"] != nil {
+	if err != nil || len(files) != len(linuxDocuments)+1 || files["local.keytab"] != nil || files["REFACTORING.md"] == nil {
 		t.Fatal("Linux operator allowlist failed", err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "LICENSE"), []byte("public license fixture"), 0600); err != nil {

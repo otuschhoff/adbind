@@ -1,9 +1,10 @@
 # Consolidated Code Review and Refactoring Plan
 
-Reviewed 2026-10-13 at `b9b644a`. This is the single design summary, current
-quality review, and active remediation plan. It supersedes the former phase
-reports, overlapping specifications, and draft roadmaps; update this document
-when a phase changes status.
+Original review: 2026-10-13 at `b9b644a`. Phase 1 verified 2026-10-13 against
+the `4a3013c` consolidation plus the changes described below. This is the
+single design summary, current quality review, and active remediation plan.
+It supersedes the former phase reports, overlapping specifications, and draft
+roadmaps; update this document when a phase changes status.
 
 ## Executive summary
 
@@ -12,40 +13,39 @@ current package structure separates most major owners, and it has strong
 offline tests for protocol behavior, lifecycle boundaries, cache freshness,
 automount ownership, and configuration. The remaining work is not another
 large package-extraction exercise. It is to close a concrete identity-mapping
-correctness gap, align automount race-test repetition with its package timeout,
-surface persistence failures, and complete focused
-coverage and live capacity qualification.
+correctness gap, surface persistence failures, and complete focused coverage
+and live capacity qualification.
 
-The ordinary short test suite and `go vet` pass. The full `make check` currently
-does **not** pass: its first fixed-seed race run exceeds the 120-second
-`pkg/automount` package timeout. One complete fixed-seed package pass takes
-74.5 seconds under `-race`; the Makefile requests two passes within the same
-120-second test process. The exact-limit renderer test active at timeout passes
-in isolation in 4.0 seconds, so it is not evidence of a renderer deadlock.
-Treat this as an open test-budget/gate issue, not a successful check. Offline
-success does not establish live AD interoperability, target-OS qualification,
-or production capacity.
+**Phase 1 is complete:** the full `GOPROXY=off make check` passes from an
+isolated clean candidate export. Automount retains every fault/boundary test,
+both fixed seeds twice, and random shuffle three times, with a measured
+300-second package budget. Other packages keep 120 seconds. The consolidation's
+missing-release-document regression is also repaired. Offline success does not
+establish live AD interoperability, target-OS qualification, or production
+capacity.
 
-**Recommended order:** restore the deterministic race gate; define and fix
-SID-to-UID/GID behavior; make cache/index failures observable; expand tests
-around the weakest critical packages; then complete authorized platform and
-capacity qualification. Split large files only where a bounded behavior change
-and existing tests justify it.
+**Next:** Phase 2 must settle the mapping policy before changing Unix IDs.
+Then make cache/index failures observable, expand focused coverage, and finish
+authorized platform/capacity qualification. Split large files only where a
+bounded behavior change and existing tests justify it.
 
 ## Review scope and evidence
 
-The review covered the tracked Go packages, their existing tests, build/test
-configuration, and the design/specification documents being consolidated. The
-tracked codebase contains 657 Go files (319 test files), about 136K Go lines,
-and 64 packages.
+The original review selectively inspected production paths, existing tests,
+build/test configuration, and the documentation being consolidated; it did not
+examine every function or establish a comprehensive audit. Its code inventory
+was 657 Go files (319 test files), about 136K Go lines, and 64 packages.
+Phase 1 validates all 61 packages selected by the maintained
+`./pkg/... ./cmd/... ./internal/...` gate; root scratch and live-test packages
+are outside that gate.
 
 | Check | Result |
 |---|---|
-| `make test` | Pass |
-| `make vet` | Pass |
-| `make check` resource validation, command build, short tests, vet | Pass |
-| `make check` race/shuffle phase | **Fail:** automount package exceeds its 120-second test timeout |
-| Short-test aggregate statement coverage | 56.6%; highly uneven by package |
+| Clean candidate `GOPROXY=off make check` | **Pass**, 13m32s: resources, command builds, short tests, vet, both fixed seeds twice and random race/shuffle three times |
+| Consolidated Linux/Windows document collection and archive regressions | Pass; 16 targeted tests, plus full gate |
+| Additional two-CPU automount random race run | Pass; three repetitions in 208.1s, 333 top-level completions |
+| Windows amd64 release-package tests | Cross-compile pass; native Windows execution not performed |
+| Original short-test aggregate statement coverage | 56.6%; historical baseline, not remeasured in Phase 1 |
 | Live AD, full-daemon soak, hosted CI, independent vulnerability scan | Not run in this review |
 
 Coverage is a prioritization signal, not a completeness claim. In the same
@@ -126,23 +126,21 @@ collision and range guarantees. Parse numeric attributes strictly as bounded
 unsigned integers and return typed errors for missing, malformed, or ambiguous
 mappings. Do not replace `10000` with another guessed constant.
 
-### F2 / P1: Automount race repetition exceeds the package timeout
+### F2 / P1: Automount race repetition exceeds the package timeout — RESOLVED
 
-`make check` fails in the fixed-seed race stage after the normal tests, build,
-and vet pass. The Makefile runs `-count=2 -timeout=120s`; one full
-`pkg/automount` race pass takes 74.5 seconds, so repeating the package suite
-exceeds its deadline. The timeout happened while
+At the original baseline, `make check` failed in the fixed-seed race stage
+after the normal tests, build, and vet passed. The Makefile ran
+`-count=2 -timeout=120s`; one full `pkg/automount` race pass took 74.5 seconds,
+so repeating the package suite exceeded its deadline. The timeout happened while
 [`TestRendererExactPairLimitAndEmptyGeneration`](pkg/automount/render_bounds_linux_test.go)
 was active. That test alone passes under `-race` in 4.0 seconds; the stack is
-not evidence that `compilationSeal` or the renderer hangs. The repeated
-package-level race gate is nevertheless not currently a reliable green gate.
+not evidence that `compilationSeal` or the renderer hangs.
 
-**Remediation:** collect per-test durations with `go test -json` under the race
-detector. Reduce unnecessary repeated work where it preserves equivalent
-coverage, or give the automount package an explicit timeout that matches the
-supported CI resource budget. Keep the exact-limit and cancellation assertions.
-Do not simply remove the boundary test or globally increase timeouts without
-measured justification.
+**Resolved in Phase 1:** JSON timing identifies the persistence recovery matrix,
+not the renderer, as the largest contributor. The race recipes now give only
+automount 300 seconds; every seed, repetition, boundary and cancellation
+assertion is preserved. Full clean-export and two-CPU checks pass. The Linux
+CI job has 30 minutes overall; hosted CI execution remains unverified.
 
 ### F3 / P2: Persistence failures are silently discarded
 
@@ -207,16 +205,57 @@ editing, inspect the current implementation and neighboring tests; add a
 regression first; run that test and package gates; update this document only
 with observed evidence.
 
-### Phase 1 — Restore the race gate (F2)
+### Phase 1 — Restore the race gate (F2) — DONE
 
-1. **Measure the suite.** Capture per-test `-json` durations for one and two
-   race-detector runs at the current seed, on the intended CI resource class.
-2. **Fix the budget mismatch.** Remove redundant repeated work only if
-   coverage remains equivalent; otherwise set an explicit automount package
-   timeout based on measurements and keep other package budgets unchanged.
-3. **Gate:** one `-count=2` automount race run and the complete fixed-seed and
-   random race/shuffle checks complete under documented CI budgets; then
-   `make check` passes from a clean working tree.
+1. **Measurement / DONE.** Go 1.26.9, Linux/amd64, 16-vCPU QEMU VM with
+   125 GiB RAM; fixed seed `1789043125467111301`, `-json -race -short`
+   with counts one and two. Whole-package times were 71.843s and 145.588s;
+   111 and 222 top-level tests passed. Slowest per-pass tests:
+   persistence-boundary recovery 27.8-28.3s, compiler pair/intermediate limits
+   8.7-9.1s, paged protected-wire reads 5.5-5.8s, native publisher fault
+   boundaries 5.2-5.3s, and exact-limit rendering 3.0s. Repeating this safety
+   matrix is intentional; there is no measured justification for removing it.
+2. **Budget repair / DONE.** The Makefile's shared race recipe dynamically
+   partitions all 61 maintained packages into 60 at 120s plus automount at
+   300s. Discovery errors fail the recipe. Both historical seeds remain
+   `-count=2`; random shuffle remains `-count=3`. Three measured passes take
+   about 217s, leaving approximately 83s headroom (38% above measured duration).
+   Ordinary tests and Windows-native CI budgets stay unchanged. The Linux
+   job's 30-minute limit covers three race invocations plus the ordinary gates,
+   setup and scanning; it does not alter daemon runtime limits.
+3. **Full gate / DONE.** An isolated `git archive` export plus the candidate
+   diff passed module verification and `GOPROXY=off make check` in 13m32s.
+   Automount fixed-seed times were 147.045s and 146.278s; random three-pass
+   time was 216.948s. All other packages passed their unchanged 120s budgets.
+4. **Completion re-evaluation / DONE.** Verified that package partitioning
+   neither drops nor duplicates packages, dry-run commands preserve all
+   seeds/counts, and no automount source/tests changed. A second random
+   three-pass run constrained by `taskset` to two CPUs and `GOMAXPROCS=2`
+   passed in 208.058s (333 top-level completions; seed
+   `1791920172352717977`). This is a local low-CPU surrogate, not hosted-runner
+   certification. No unresolved Phase 1 offline findings remain.
+
+**Prerequisite repaired:** consolidation deleted documents still required by
+both release packagers. Their allowlists, generated instructions, Windows
+manifest, tests and configuration comment now use `REFACTORING.md` and the
+deployment guide. Actual-checkout collection is tested for both platforms;
+obsolete specs are rejected as extra archive inputs. Credential exclusion,
+bounded reads, manifest hashes, reproducibility and optional license behavior
+remain tested. This repairs the full-gate blocker, not the later design-review
+or identity-mapping work.
+
+Reproduce the measurements with the pinned runner, directing JSON to a local
+artifact path:
+
+```sh
+env -u GOROOT GOTOOLCHAIN=go1.26.9 GOPROXY=off go test -json -race -short \
+  -shuffle=1789043125467111301 -count=1 -timeout=300s ./pkg/automount
+# Repeat with -count=2; the random gate uses -shuffle=on -count=3.
+GOPROXY=off make check
+```
+
+JSON/logs remain session artifacts, not release payloads.
+Native Windows, hosted CI and live AD/systemd qualification are not claimed.
 
 ### Phase 2 — Correct identity mapping (F1)
 
