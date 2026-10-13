@@ -36,6 +36,8 @@ type Compilation struct {
 	Hash         [32]byte
 	SnapshotHash [32]byte
 	SourceHash   [32]byte
+	compiler     *Compiler
+	seal         [32]byte
 }
 
 // CredentialsVerifier verifies metadata only; it must not read credential data.
@@ -489,6 +491,11 @@ func (c *Compiler) Compile(ctx context.Context, snapshot *Snapshot) (*Compilatio
 		return nil, err
 	}
 	copy(result.Hash[:], h.Sum(nil))
+	result.compiler = c
+	result.seal, err = compilationSeal(ctx, result)
+	if err != nil {
+		return nil, err
+	}
 	return result, nil
 }
 
