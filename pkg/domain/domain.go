@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
@@ -33,6 +34,7 @@ type Config struct {
 
 	KerberosKeytab            string
 	KerberosPrincipal         string
+	JoinIdentity              *keytabutil.JoinIdentity
 	KerberosServiceSPN        string
 	KerberosKDCOverride       string
 	KerberosKrbtgtKDCOverride string
@@ -679,6 +681,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		KerberosKeytab:            cfg.KerberosKeytab,
 		CredentialBackend:         cfg.CredentialBackend,
 		KerberosPrincipal:         cfg.KerberosPrincipal,
+		JoinIdentity:              cfg.JoinIdentity,
 		KerberosServiceSPN:        cfg.KerberosServiceSPN,
 		KerberosKDCOverride:       cfg.KerberosKDCOverride,
 		KerberosKrbtgtKDCOverride: cfg.KerberosKrbtgtKDCOverride,

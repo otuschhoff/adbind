@@ -74,9 +74,10 @@ type CacheLimitsConfig struct {
 // KerberosConfig holds Kerberos/GSSAPI authentication settings.
 // When configured, GSSAPI is used instead of simple bind.
 type KerberosConfig struct {
-	CredentialBackend string `yaml:"credential_backend,omitempty"`
-	Keytab            string `yaml:"keytab"`    // Path to MIT krb5 keytab file
-	Principal         string `yaml:"principal"` // Client principal name
+	JoinIdentity      *keytabutil.JoinIdentity `yaml:"-" json:"-"`
+	CredentialBackend string                   `yaml:"credential_backend,omitempty"`
+	Keytab            string                   `yaml:"keytab"`    // Path to MIT krb5 keytab file
+	Principal         string                   `yaml:"principal"` // Client principal name
 	// ServiceSPN overrides the default LDAP service principal name.
 	// Example: ldap/host.example.com@EXAMPLE.COM
 	ServiceSPN string `yaml:"service_spn,omitempty"`
@@ -253,6 +254,11 @@ func parseConfigPlan(data []byte, discoverDomain bool) (*Config, error) {
 		if strings.TrimSpace(config.Kerberos.Keytab) == "" && config.Profile() != WindowsProxyProfile {
 			config.Kerberos.Keytab = defaultKerberosKeytabPath
 		}
+		if discoverDomain {
+			if err := config.resolveJoinIdentity(); err != nil {
+				return nil, err
+			}
+		}
 		if strings.TrimSpace(config.Kerberos.Principal) == "" && config.Profile() != WindowsProxyProfile {
 			config.Kerberos.Principal = defaultMachinePrincipal(config.Domain.DNSDomain, config.Domain.Name)
 			config.principalSelection = keytabutil.Selection{Principal: config.Kerberos.Principal, Source: "hostname"}
@@ -418,6 +424,10 @@ func (c *Config) Snapshot() *Config {
 	copy := *c
 	if c.Kerberos != nil {
 		kerberos := *c.Kerberos
+		if kerberos.JoinIdentity != nil {
+			identity := *kerberos.JoinIdentity
+			kerberos.JoinIdentity = &identity
+		}
 		copy.Kerberos = &kerberos
 	}
 	copy.Winbind = cloneValue(c.Winbind)

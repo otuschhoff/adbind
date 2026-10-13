@@ -803,6 +803,8 @@ func (c *Config) ResolveProxyPrincipal(shortName string, entries []keytabutil.En
 	}
 	if c.principalSelection.Source == "hostname" {
 		selection.Source = "hostname"
+	} else if c.principalSelection.Source == "join_metadata" {
+		selection.Source = "join_metadata"
 	}
 	resolved := c.Snapshot()
 	resolved.Kerberos.Principal = selection.Principal

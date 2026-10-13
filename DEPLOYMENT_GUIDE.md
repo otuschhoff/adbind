@@ -934,8 +934,64 @@ commands, without changing the actual DNS hostname. See the specification's
 [release gates](LINUX_LDAP_PROXY_JOIN_SPEC.md#7-acceptance-and-release-gates)
 before treating a Linux proxy deployment as qualified. L08 naming/input is
 implemented and covered by native PTY, CLI, shared-library and shipped-binary
-tests; durable selected-account handoff, owned rejoin and verified artifact
-publication belong to subsequent phases and are not yet qualified.
+tests. The additional L09 implementation is described below; live mutating
+joins and recovery/operations release gates are not yet qualified.
+
+### Linux join ownership and selected identity (L09)
+
+Mutating host join requires root and root-controlled real destination ancestry.
+Use a verified `ldap://` StartTLS or `ldaps://` controller endpoint; credentials,
+query strings and DN paths are not permitted in `--server`. `--tls-ca` supplies
+additional verified administrative/machine trust. The administrative password
+is submitted once over verified TLS, never via a machine-sealing exception.
+The selected controller must have protected, unambiguous writable NTDS metadata;
+an RODC or unknown writable identity is refused before computer mutation.
+
+New objects default to `CN=Computers`. Relative CN/OU containers are resolved
+inside the verified domain naming context, full foreign DNs are refused, and
+names/filters are escaped. A new-object operation marker must survive readback.
+Existing same-name objects require current-keytab machine authentication and
+a protected SID/GUID/DN/DNS ownership match before modification. Computer or
+SPN ambiguity, foreign objects, unproven identity and foreign SPN assignments
+are errors, not permission to adopt/reset them. Writes address the immutable
+AD object GUID rather than an interchangeable DN. Existing SPNs are preserved
+by adding only missing host values; unrelated workstation flags are retained.
+
+All generated account/service aliases use the same AD machine AES salt:
+uppercase realm plus `host` plus the lowercase actual physical FQDN. Readback
+must provide a positive 32-bit KVNO; missing values are not assumed to be 1.
+Unrelated keytab principals are retained. A candidate must obtain a real
+machine-account TGT and match the protected AD identity before active keytab/
+Kerberos configuration publication. Existing runtime file ownership is
+preserved; private keytabs are never made group/world readable.
+
+Successful join writes non-secret root-owned
+`<keytab-path>.identity.json` alongside the keytab. Its domain, selected
+principal, physical FQDN, object DN/SID/GUID and KVNO bind normal Linux daemon
+startup/reload and SPN commands to the selected account. Omit
+`kerberos.principal`, or configure the exact selected principal; explicit
+domain/principal conflicts fail. The daemon also checks the protected
+SID/GUID/DNS/KVNO before accepting that machine session. Keep the metadata in
+root-controlled directories readable by the intended runtime, and provision
+the private keytab for that runtime separately. A copied/overridden keytab
+must retain its matching root-controlled metadata. Missing metadata keeps
+valid legacy explicit/default principal behavior.
+
+SPN add/delete require the same protected machine-key ownership proof and
+verified administrative TLS, using the configuration's CA policy. Keytab
+updates are prepared before AD mutation, refuse unrelated colliding service
+keys and preserve unrelated principals. SPN listing is scoped to service keys
+belonging to the selected machine account, not every principal in a merged
+keytab. Cross-realm/malformed SPNs are refused.
+
+L09 tests cover flag mapping, uniqueness/ownership refusal, escaping,
+delegation errors, writable-DC proof, TLS-before-secret enforcement, uniform
+AES/KVNO, keytab/SPN preservation, native root-controlled configuration handoff
+and runtime-owner preservation. A separately authorized real-AD read-only
+ownership check passed on the existing host keytab. It does not establish
+new-account/reset/SPN mutation qualification. L10 durable recovery,
+end-to-end cancellation and fault-injection gates remain necessary before
+release; AD password reset and local publication are not a single transaction.
 
 ## Linux systemd journal logging
 

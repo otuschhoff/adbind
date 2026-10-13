@@ -1,0 +1,130 @@
+package join
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"sort"
+	"strings"
+	"unicode"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+)
+
+func validatedSPN(spn, realm string) (string, error) {
+	if strings.IndexFunc(spn, unicode.IsSpace) >= 0 || strings.ContainsAny(spn, "\\\x00") {
+		return "", errors.New("SPN must not contain whitespace, escapes or NUL")
+	}
+	principal, selectedRealm := parseSPNKeytabPrincipal(spn, realm)
+	parts, err := keytabutil.ParsePrincipal(principal+"@"+selectedRealm, realm)
+	if err != nil || len(parts) < 2 {
+		return "", errors.New("SPN requires service/host in the joined realm")
+	}
+	return principal, nil
+}
+
+func verifySPNAccountOwnership(ctx context.Context, resolved *joinedHostConfig, ldapURL, ldapHost, baseDN string, expected *ldap.Entry) error {
+	hostname, err := hostnameFunc()
+	if err != nil {
+		return err
+	}
+	opts := &resolvedOptions{Domain: resolved.Domain, Realm: resolved.Realm, ComputerAccount: resolved.ComputerAccount,
+		ComputerPrincipal: resolved.ComputerAccount + "@" + resolved.Realm,
+		FQDN:              computeFQDN(hostname, resolved.Domain), TLSCAPath: resolved.TLSCAPath}
+	if resolved.JoinIdentity != nil {
+		sid, guid, err := computerIdentityValues(expected)
+		if err != nil || sid != resolved.JoinIdentity.ObjectSID || !strings.EqualFold(guid, resolved.JoinIdentity.ObjectGUID) {
+			return errors.New("SPN target no longer matches root-controlled join ownership")
+		}
+		if !strings.EqualFold(opts.FQDN, resolved.JoinIdentity.FQDN) {
+			return errors.New("physical host DNS name differs from join ownership metadata")
+		}
+	}
+	kt, err := loadExistingKeytab(resolved.KeytabPath)
+	if err != nil {
+		return err
+	}
+	body, err := kt.Marshal()
+	if err != nil {
+		return err
+	}
+	candidate, stageErr := stageCandidateKeytab(resolved.KeytabPath, body)
+	clear(body)
+	if stageErr != nil {
+		return stageErr
+	}
+	defer os.Remove(candidate)
+	actual, err := verifyProtectedComputerIdentity(ctx, opts, ldapURL, ldapHost, candidate, baseDN)
+	if err != nil {
+		return fmt.Errorf("refuse SPN modification without machine-key ownership: %w", err)
+	}
+	return sameComputerIdentity(expected, actual)
+}
+
+func collectMachineSPNPrincipals(kt *keytab.Keytab, realm, account string) []string {
+	indexes := selectMachineEntryIndexes(kt, realm, account)
+	seen := make(map[string]bool)
+	var values []string
+	for _, entry := range kt.Entries {
+		if len(entry.Principal.Components) < 2 || !strings.EqualFold(entry.Principal.Realm, realm) {
+			continue
+		}
+		for _, index := range indexes {
+			source := kt.Entries[index]
+			if entry.KVNO != source.KVNO || entry.Key.KeyType != source.Key.KeyType || !bytes.Equal(entry.Key.KeyValue, source.Key.KeyValue) {
+				continue
+			}
+			value := strings.Join(entry.Principal.Components, "/") + "@" + entry.Principal.Realm
+			if !seen[value] {
+				seen[value] = true
+				values = append(values, value)
+			}
+			break
+		}
+	}
+	sort.Strings(values)
+	return values
+}
+
+func prepareSPNKeytab(resolved *joinedHostConfig, spn string, add bool) (candidate string, changed bool, err error) {
+	kt, err := loadExistingKeytab(resolved.KeytabPath)
+	if err != nil {
+		return "", false, err
+	}
+	if len(selectMachineEntryIndexes(kt, resolved.Realm, resolved.ComputerAccount)) == 0 {
+		return "", false, errors.New("selected machine account has no keytab entries")
+	}
+	components := strings.Split(spn, "/")
+	for _, entry := range kt.Entries {
+		if !keytabutil.Matches(entry.Principal.Realm, entry.Principal.Components, resolved.Realm, components) {
+			continue
+		}
+		matching := false
+		for _, index := range selectMachineEntryIndexes(kt, resolved.Realm, resolved.ComputerAccount) {
+			source := kt.Entries[index]
+			matching = matching || entry.KVNO == source.KVNO && entry.Key.KeyType == source.Key.KeyType && bytes.Equal(entry.Key.KeyValue, source.Key.KeyValue)
+		}
+		if !matching {
+			return "", false, errors.New("SPN keytab principal belongs to unrelated keys; refuse mutation")
+		}
+	}
+	body, err := kt.Marshal()
+	if err != nil {
+		return "", false, err
+	}
+	defer clear(body)
+	candidate, err = stageCandidateKeytab(resolved.KeytabPath, body)
+	if err != nil {
+		return "", false, err
+	}
+	if add {
+		changed, err = addSPNToKeytab(candidate, resolved.Realm, resolved.ComputerAccount, spn)
+	} else {
+		changed, err = removeSPNFromKeytab(candidate, resolved.Realm, spn)
+	}
+	return candidate, changed, err
+}

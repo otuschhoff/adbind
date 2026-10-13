@@ -1,7 +1,9 @@
 package join
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -12,6 +14,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -79,12 +82,12 @@ func ListSPNs(ctx context.Context, opts ListSPNOptions) (*ListSPNResult, error) 
 		return nil, err
 	}
 
-	kt, err := keytab.Load(resolved.KeytabPath)
+	kt, err := loadExistingKeytab(resolved.KeytabPath)
 	if err != nil {
 		return nil, fmt.Errorf("load keytab %s: %w", resolved.KeytabPath, err)
 	}
 
-	spns := collectSPNPrincipals(kt)
+	spns := collectMachineSPNPrincipals(kt, resolved.Realm, resolved.ComputerAccount)
 	return &ListSPNResult{KeytabPath: resolved.KeytabPath, SPNs: spns}, nil
 }
 
@@ -126,7 +129,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 		return nil, err
 	}
 
-	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword, "")
+	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
 	if err != nil {
 		return nil, err
 	}
@@ -144,15 +147,40 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 	if computerEntry == nil {
 		return nil, fmt.Errorf("host is not joined: computer account %s not found in AD", resolved.ComputerAccount)
 	}
-
-	removedFromAD, err := deleteSPNFromComputer(conn, computerEntry.DN, spnValue)
+	if err := verifySPNAccountOwnership(ctx, resolved, ldapURL, ldapHost, baseDN, computerEntry); err != nil {
+		return nil, err
+	}
+	spnValue, err = validatedSPN(spnValue, resolved.Realm)
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseForeignSPNs(conn, baseDN, computerEntry, []string{spnValue}); err != nil {
+		return nil, err
+	}
+	_, guid, err := computerIdentityValues(computerEntry)
 	if err != nil {
 		return nil, err
 	}
 
-	removedFromKeytab, err := removeSPNFromKeytab(resolved.KeytabPath, resolved.Realm, spnValue)
+	candidate, removedFromKeytab, err := prepareSPNKeytab(resolved, spnValue, false)
+	if candidate != "" {
+		defer os.Remove(candidate)
+	}
 	if err != nil {
 		return nil, err
+	}
+	removedFromAD, err := deleteSPNFromComputer(conn, "<GUID="+guid+">", spnValue)
+	if err != nil {
+		return nil, err
+	}
+
+	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(encoded)
+	if err := writeFileAtomically(resolved.KeytabPath, encoded, 0600); err != nil {
+		return nil, fmt.Errorf("SPN deleted in AD but keytab publication failed: %w", err)
 	}
 
 	return &DeleteSPNResult{
@@ -207,7 +235,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 		return nil, err
 	}
 
-	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword, "")
+	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
 	if err != nil {
 		return nil, err
 	}
@@ -225,14 +253,39 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 	if computerEntry == nil {
 		return nil, fmt.Errorf("host is not joined: computer account %s not found in AD", resolved.ComputerAccount)
 	}
-
-	if err := addSPNToComputer(conn, computerEntry.DN, spnValue); err != nil {
+	if err := verifySPNAccountOwnership(ctx, resolved, ldapURL, ldapHost, baseDN, computerEntry); err != nil {
+		return nil, err
+	}
+	spnValue, err = validatedSPN(spnValue, resolved.Realm)
+	if err != nil {
+		return nil, err
+	}
+	if err := refuseForeignSPNs(conn, baseDN, computerEntry, []string{spnValue}); err != nil {
+		return nil, err
+	}
+	_, guid, err := computerIdentityValues(computerEntry)
+	if err != nil {
 		return nil, err
 	}
 
-	addedToKeytab, err := addSPNToKeytab(resolved.KeytabPath, resolved.Realm, resolved.ComputerAccount, spnValue)
+	candidate, addedToKeytab, err := prepareSPNKeytab(resolved, spnValue, true)
+	if candidate != "" {
+		defer os.Remove(candidate)
+	}
 	if err != nil {
 		return nil, err
+	}
+	if err := addSPNToComputer(conn, "<GUID="+guid+">", spnValue); err != nil {
+		return nil, err
+	}
+
+	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(encoded)
+	if err := writeFileAtomically(resolved.KeytabPath, encoded, 0600); err != nil {
+		return nil, fmt.Errorf("SPN added in AD but keytab publication failed: %w", err)
 	}
 
 	return &AddSPNResult{
@@ -255,6 +308,8 @@ type joinedHostConfig struct {
 	ComputerAccount  string
 	KeytabPath       string
 	ConfigLDAPServer string
+	TLSCAPath        string
+	JoinIdentity     *keytabutil.JoinIdentity
 }
 
 func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) (*joinedHostConfig, error) {
@@ -291,8 +346,20 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 	if keytabPath == "" {
 		keytabPath = defaultKeytabPath
 	}
-	if _, err := os.Stat(keytabPath); err != nil {
+	identity, err := keytabutil.ReadJoinIdentity(keytabPath)
+	if err != nil {
+		return nil, err
+	}
+	if identity != nil && (!strings.EqualFold(identity.Principal, machinePrincipal) ||
+		!strings.EqualFold(identity.Domain, cfg.Domain.DNSDomain)) {
+		return nil, errors.New("SPN keytab override conflicts with selected join identity")
+	}
+	kt, err := loadExistingKeytab(keytabPath)
+	if err != nil {
 		return nil, fmt.Errorf("host is not joined: keytab %s not accessible: %w", keytabPath, err)
+	}
+	if _, err := keytabutil.SelectPrincipal(keytabutil.Metadata(kt), machinePrincipal, "", realm); err != nil {
+		return nil, fmt.Errorf("selected SPN machine identity: %w", err)
 	}
 
 	domain := normalizeDomain(cfg.Domain.DNSDomain)
@@ -309,6 +376,8 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 		ComputerAccount:  computerAccount,
 		KeytabPath:       keytabPath,
 		ConfigLDAPServer: strings.TrimSpace(cfg.LDAP.Server),
+		TLSCAPath:        cfg.LDAP.TLSCAFile,
+		JoinIdentity:     identity,
 	}, nil
 }
 
@@ -316,11 +385,19 @@ func addSPNToComputer(conn *ldap.Conn, computerDN string, spn string) error {
 	modReq := ldap.NewModifyRequest(computerDN, nil)
 	modReq.Add("servicePrincipalName", []string{spn})
 	if err := conn.Modify(modReq); err != nil {
-		if ldapErr, ok := err.(*ldap.Error); ok && ldapErr.ResultCode == ldap.LDAPResultAttributeOrValueExists {
-			return nil
-		}
-		if strings.Contains(strings.ToLower(err.Error()), "type or value exists") {
-			return nil
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultAttributeOrValueExists) {
+			result, readErr := conn.Search(ldap.NewSearchRequest(computerDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+				2, 5, false, "(objectClass=computer)", []string{"servicePrincipalName"}, nil))
+			if readErr != nil {
+				return errors.Join(err, readErr)
+			}
+			if len(result.Entries) == 1 && len(result.Referrals) == 0 {
+				for _, value := range result.Entries[0].GetAttributeValues("servicePrincipalName") {
+					if strings.EqualFold(value, spn) {
+						return nil
+					}
+				}
+			}
 		}
 		return fmt.Errorf("add SPN %s to %s: %w", spn, computerDN, err)
 	}
@@ -334,17 +411,13 @@ func deleteSPNFromComputer(conn *ldap.Conn, computerDN string, spn string) (bool
 		if ldapErr, ok := err.(*ldap.Error); ok && ldapErr.ResultCode == ldap.LDAPResultNoSuchAttribute {
 			return false, nil
 		}
-		errMsg := strings.ToLower(err.Error())
-		if strings.Contains(errMsg, "no such attribute") || strings.Contains(errMsg, "no such value") {
-			return false, nil
-		}
 		return false, fmt.Errorf("delete SPN %s from %s: %w", spn, computerDN, err)
 	}
 	return true, nil
 }
 
 func addSPNToKeytab(path string, realm string, computerAccount string, spn string) (bool, error) {
-	kt, err := keytab.Load(path)
+	kt, err := loadExistingKeytab(path)
 	if err != nil {
 		return false, fmt.Errorf("load keytab %s: %w", path, err)
 	}
@@ -352,21 +425,46 @@ func addSPNToKeytab(path string, realm string, computerAccount string, spn strin
 	targetPrincipal, targetRealm := parseSPNKeytabPrincipal(spn, realm)
 	targetComponents := strings.Split(targetPrincipal, "/")
 
-	if keytabContainsPrincipal(kt, targetRealm, targetComponents) {
-		return false, nil
-	}
-
 	sourceIndexes := selectMachineEntryIndexes(kt, realm, computerAccount)
 	if len(sourceIndexes) == 0 {
 		return false, fmt.Errorf("could not find machine account entries for %s@%s in keytab", computerAccount, realm)
 	}
+	if keytabContainsPrincipal(kt, targetRealm, targetComponents) {
+		for _, entry := range kt.Entries {
+			if !keytabutil.Matches(entry.Principal.Realm, entry.Principal.Components, targetRealm, targetComponents) {
+				continue
+			}
+			matching := false
+			for _, index := range sourceIndexes {
+				source := kt.Entries[index]
+				matching = matching || entry.KVNO == source.KVNO && entry.Key.KeyType == source.Key.KeyType &&
+					bytes.Equal(entry.Key.KeyValue, source.Key.KeyValue)
+			}
+			if !matching {
+				return false, errors.New("existing service keytab principal belongs to unrelated keys; refuse replacement")
+			}
+		}
+	}
 
+	added := false
 	for _, idx := range sourceIndexes {
 		source := kt.Entries[idx]
+		exists := false
+		for _, entry := range kt.Entries {
+			exists = exists || keytabutil.Matches(entry.Principal.Realm, entry.Principal.Components, targetRealm, targetComponents) &&
+				entry.KVNO == source.KVNO && entry.Key.KeyType == source.Key.KeyType
+		}
+		if exists {
+			continue
+		}
 		clone := source
 		clone.Principal.Realm = targetRealm
 		clone.Principal.Components = append([]string(nil), targetComponents...)
 		kt.Entries = append(kt.Entries, clone)
+		added = true
+	}
+	if !added {
+		return false, nil
 	}
 
 	encoded, err := kt.Marshal()
@@ -380,7 +478,7 @@ func addSPNToKeytab(path string, realm string, computerAccount string, spn strin
 }
 
 func removeSPNFromKeytab(path string, fallbackRealm string, spn string) (bool, error) {
-	kt, err := keytab.Load(path)
+	kt, err := loadExistingKeytab(path)
 	if err != nil {
 		return false, fmt.Errorf("load keytab %s: %w", path, err)
 	}

@@ -1,0 +1,84 @@
+package keytabutil
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+type JoinIdentity struct {
+	Version    int    `json:"version"`
+	Domain     string `json:"domain"`
+	Principal  string `json:"principal"`
+	ObjectDN   string `json:"object_dn"`
+	ObjectSID  string `json:"object_sid"`
+	ObjectGUID string `json:"object_guid"`
+	FQDN       string `json:"fqdn"`
+	KVNO       uint32 `json:"kvno"`
+}
+
+func JoinIdentityPath(keytabPath string) string {
+	return keytabPath + ".identity.json"
+}
+
+func (identity JoinIdentity) Validate() error {
+	parts, err := ParsePrincipal(identity.Principal, strings.ToUpper(identity.Domain))
+	guid, guidErr := hex.DecodeString(strings.ReplaceAll(identity.ObjectGUID, "-", ""))
+	dn, dnErr := ldap.ParseDN(identity.ObjectDN)
+	sidParts := strings.Split(identity.ObjectSID, "-")
+	if identity.Version != 1 || err != nil || len(parts) != 1 || !strings.HasSuffix(parts[0], "$") ||
+		identity.Domain == "" || identity.FQDN == "" || identity.KVNO == 0 ||
+		!strings.HasPrefix(identity.ObjectSID, "S-1-5-21-") || guidErr != nil || len(guid) != 16 ||
+		dnErr != nil || len(dn.RDNs) == 0 || len(sidParts) != 8 {
+		return errors.New("invalid joined machine ownership metadata")
+	}
+	for _, part := range sidParts[4:] {
+		if _, err := strconv.ParseUint(part, 10, 32); err != nil {
+			return errors.New("invalid joined machine SID")
+		}
+	}
+	return nil
+}
+
+func ReadJoinIdentity(keytabPath string) (*JoinIdentity, error) {
+	if keytabPath == "" {
+		return nil, errors.New("join identity requires a keytab path")
+	}
+	path, err := filepath.Abs(JoinIdentityPath(keytabPath))
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	body, err := netutil.ReadRootControlledFile(path, 16<<10)
+	if err != nil {
+		return nil, fmt.Errorf("read root-controlled join identity %s: %w", path, err)
+	}
+	var identity JoinIdentity
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&identity); err != nil {
+		return nil, fmt.Errorf("decode join ownership metadata: %w", err)
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, errors.New("join ownership metadata contains trailing JSON")
+	}
+	if err := identity.Validate(); err != nil {
+		return nil, err
+	}
+	return &identity, nil
+}

@@ -100,6 +100,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		ldapConfig.Dialer = nil
 		ldapConfig.ProxySearch = cfg.LinuxLDAPProxyEnabled()
 		ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN, ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = "", "", "", "", ""
+		ldapConfig.JoinIdentity = nil
 		ldapConfig.Server, ldapConfig.BindDN, ldapConfig.BindPassword = cfg.LDAP.Server, cfg.LDAP.BindDN, cfg.LDAP.BindPassword
 		ldapConfig.BaseDN, ldapConfig.HomeDirBasePath, ldapConfig.PageSize = cfg.LDAP.BaseDN, cfg.LDAP.HomeDirBase, cfg.LDAP.PageSize
 		ldapConfig.UseTLS, ldapConfig.TLSCAFile, ldapConfig.Isolated = cfg.LDAP.UseTLS, cfg.LDAP.TLSCAFile, true
@@ -107,6 +108,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		ldapConfig.Domain, ldapConfig.DNSDomain = cfg.Domain.Name, cfg.Domain.DNSDomain
 		if cfg.Kerberos != nil {
 			ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN = cfg.Kerberos.Keytab, cfg.Kerberos.Principal, cfg.Kerberos.ServiceSPN
+			ldapConfig.JoinIdentity = cfg.Kerberos.JoinIdentity
 			ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KDCOverride, cfg.Kerberos.KrbtgtKDCOverride
 		}
 		separateProxy := false

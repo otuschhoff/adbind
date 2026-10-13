@@ -17,6 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/domainsid"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
@@ -82,6 +83,7 @@ type ADClient struct {
 
 	kerberosKeytab            string
 	kerberosPrincipal         string
+	joinIdentity              *keytabutil.JoinIdentity
 	kerberosServiceSPN        string
 	kerberosKDCOverride       string
 	kerberosKrbtgtKDCOverride string
@@ -132,6 +134,7 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
+	JoinIdentity      *keytabutil.JoinIdentity
 	CredentialBackend credentialbackend.Kind
 	ProxySearch       bool
 	Dialer            ContextDialer
@@ -201,6 +204,18 @@ func NewADClient(config Config) (*ADClient, error) {
 }
 
 func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
+	if config.JoinIdentity != nil {
+		if config.AllowAnonymousRootBind || config.KerberosKeytab == "" {
+			return nil, fmt.Errorf("joined identity verification requires machine-key authentication, not an anonymous root session")
+		}
+		if err := config.JoinIdentity.Validate(); err != nil {
+			return nil, err
+		}
+		if !strings.EqualFold(config.KerberosPrincipal, config.JoinIdentity.Principal) ||
+			!strings.EqualFold(config.DNSDomain, config.JoinIdentity.Domain) {
+			return nil, fmt.Errorf("LDAP machine configuration conflicts with joined identity")
+		}
+	}
 	if err := credentialbackend.RequireAvailable(config.CredentialBackend); err != nil {
 		return nil, err
 	}
@@ -359,6 +374,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		homeDirBasePath:           config.HomeDirBasePath,
 		kerberosKeytab:            config.KerberosKeytab,
 		kerberosPrincipal:         config.KerberosPrincipal,
+		joinIdentity:              config.JoinIdentity,
 		kerberosServiceSPN:        config.KerberosServiceSPN,
 		kerberosKDCOverride:       config.KerberosKDCOverride,
 		kerberosKrbtgtKDCOverride: config.KerberosKrbtgtKDCOverride,
@@ -375,6 +391,13 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		siteQuery:                 sitequery.NewSiteQuery(conn, config.BaseDN),
 		domainSID:                 domainsid.NewDomainSID(conn, config.BaseDN),
 		trustDomain:               trustdomain.NewTrustDomain(conn, nil, config.BaseDN, config.DNSDomain, config.KerberosKeytab, config.KerberosPrincipal, true),
+	}
+
+	if config.JoinIdentity != nil {
+		if err := verifyJoinedIdentity(ctx, conn, *config.JoinIdentity); err != nil {
+			conn.Close()
+			return nil, err
+		}
 	}
 
 	// Initialize the DC router for this domain (ensures immediate setup for DC tracking)
