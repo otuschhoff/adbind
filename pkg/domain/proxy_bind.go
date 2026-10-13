@@ -279,7 +279,7 @@ func (d *Domain) ProxyBindCandidates(ctx context.Context, limit int) ([]ProxyBin
 					return
 				}
 				defer release()
-				session := &ProxyReadSession{d, candidate.client, func() {}}
+				session := &ProxyReadSession{domain: d, candidate: candidate.client, release: func() {}}
 				id, err := probeProxyWritable(ctx, session.Search)
 				if err == nil && candidate.current() {
 					results[index] = id

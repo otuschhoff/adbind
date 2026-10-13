@@ -24,16 +24,26 @@ func (c *ADClient) ProxyReadReady() bool {
 }
 
 func (c *ADClient) ProxyReadContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return c.machineReadContext(ctx, request, ldaptransport.ProxyFrameLimit, "proxy.search", "ADClient.ProxyReadContext")
+}
+
+// MachineReadContext retains per-frame protocol bounds while allowing complete
+// pages for the independently bounded automount snapshot reader.
+func (c *ADClient) MachineReadContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return c.machineReadContext(ctx, request, 32<<20, "machine.search", "ADClient.MachineReadContext")
+}
+
+func (c *ADClient) machineReadContext(ctx context.Context, request *ldap.SearchRequest, maxBytes int, queryType, method string) (*ldap.SearchResult, error) {
 	if !c.ProxyReadReady() {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, errors.New("protected bounded machine session is unavailable"))
 	}
 	start := time.Now()
 	stats.IncLDAP()
-	result, err := ldaputil.SearchBounded(ctx, c.conn, request, ldaptransport.ProxyFrameLimit)
+	result, err := ldaputil.SearchBounded(ctx, c.conn, request, maxBytes)
 	if err == nil && c.conn.IsClosing() {
 		err = ldap.NewError(ldap.ErrorNetwork, errors.New("LDAP session closed before complete search selection"))
 		result = nil
 	}
-	stats.ObserveDCLDAPQuery(c.serverHost, "proxy.search", "ADClient.ProxyReadContext", time.Since(start), err)
+	stats.ObserveDCLDAPQuery(c.serverHost, queryType, method, time.Since(start), err)
 	return result, err
 }

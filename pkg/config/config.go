@@ -26,18 +26,19 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 // Config represents the complete application configuration.
 // It includes socket path, LDAP settings, and domain information.
 type Config struct {
-	ldapTrust          *ldaptransport.Trust
-	Runtime            RuntimeConfig        `yaml:"runtime"`
-	Winbind            *WinbindConfig       `yaml:"winbind,omitempty"`
-	Listeners          *ListenersConfig     `yaml:"listeners,omitempty"`
-	LDAPProxy          *LDAPProxyConfig     `yaml:"ldap_proxy,omitempty"`
-	Logging            *LoggingConfig       `yaml:"logging,omitempty"`
-	AutomountSync      *AutomountSyncConfig `yaml:"automount_sync,omitempty" json:"automount_sync,omitempty"`
-	principalSelection keytabutil.Selection
-	SocketPath         string            `yaml:"socket_path"`
-	ServiceLimits      netutil.Limits    `yaml:"service_limits"`
-	CacheLimits        CacheLimitsConfig `yaml:"cache_limits"`
-	HostIntegration    hostconfig.Policy `yaml:"host_integration"`
+	ldapTrust             *ldaptransport.Trust
+	ldapPageSizeDefaulted bool
+	Runtime               RuntimeConfig        `yaml:"runtime"`
+	Winbind               *WinbindConfig       `yaml:"winbind,omitempty"`
+	Listeners             *ListenersConfig     `yaml:"listeners,omitempty"`
+	LDAPProxy             *LDAPProxyConfig     `yaml:"ldap_proxy,omitempty"`
+	Logging               *LoggingConfig       `yaml:"logging,omitempty"`
+	AutomountSync         *AutomountSyncConfig `yaml:"automount_sync,omitempty" json:"automount_sync,omitempty"`
+	principalSelection    keytabutil.Selection
+	SocketPath            string            `yaml:"socket_path"`
+	ServiceLimits         netutil.Limits    `yaml:"service_limits"`
+	CacheLimits           CacheLimitsConfig `yaml:"cache_limits"`
+	HostIntegration       hostconfig.Policy `yaml:"host_integration"`
 
 	ProtocolVersion int             `yaml:"protocol_version"` // Winbind protocol version (31-33, default 33)
 	LDAP            LDAPConfig      `yaml:"ldap"`
@@ -249,6 +250,7 @@ func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config
 	// Default page size for LDAP paging
 	if config.LDAP.PageSize == 0 {
 		config.LDAP.PageSize = 1000
+		config.ldapPageSizeDefaulted = true
 	}
 
 	// Default and normalize fallback home directory base path
@@ -476,6 +478,7 @@ func (c *Config) ValidateReload(next *Config) error {
 	previousStatic.principalSelection, nextStatic.principalSelection = keytabutil.Selection{}, keytabutil.Selection{}
 	previousStatic.LDAPProxy, nextStatic.LDAPProxy = nil, nil
 	previousStatic.LDAP, nextStatic.LDAP = LDAPConfig{BaseDN: c.LDAP.BaseDN}, LDAPConfig{BaseDN: next.LDAP.BaseDN}
+	previousStatic.ldapPageSizeDefaulted, nextStatic.ldapPageSizeDefaulted = false, false
 	if !reflect.DeepEqual(previousStatic, nextStatic) {
 		return fmt.Errorf("restart required for runtime, listeners, logging, socket, protocol, domain, base DN, discovery, DNS, limits or host-integration changes")
 	}

@@ -1,12 +1,13 @@
 # Deployment Guide
 
-## Automount sync policy planning (AM00)
+## Automount sync policy planning and directory reader (AM00-AM01)
 
 [AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the planned Linux
-automount sync feature. **Only AM00 policy/planning is available**: no LDAP
-map reads, unit publication, systemd reloads or mount lifecycle integration
-have been implemented. Do not modify service privileges or writable paths
-to activate it yet.
+automount sync feature. **AM00 policy/planning and the AM01 directory reader
+library are implemented**. The reader is not scheduled by the daemon yet;
+there is no compiler, unit publication, systemd reload or mount lifecycle
+integration. Do not modify service privileges or writable paths to activate
+it yet.
 
 The commented `automount_sync` block in [config.yaml.example](config.yaml.example)
 shows the proposed policy. To validate an enabled policy without credentials,
@@ -23,6 +24,23 @@ Durations are JSON nanoseconds, matching existing effective settings; YAML
 accepts Go duration strings and bare zero for disabling idle expiration.
 Exit success means the **policy** is valid, not that synchronization is available.
 Normal startup and runtime generation preparation reject enabled sync explicitly.
+
+Enabled planning also reports `page_size`: omitted or zero `ldap.page_size`
+uses 500 for automount; explicit positive values are capped at 1000. Existing
+non-automount LDAP paging defaults remain unchanged.
+LDAP page-size changes retain their existing reloadability; changes within the
+`automount_sync` block remain restart-only.
+
+Provision the selected schema before deployment and grant the machine account
+read/list access to the complete configured OU subtree, including objectGUID,
+uSNChanged and all selected map/entry attributes. Two matching paged scans
+are not an AD transaction: ACL-hidden objects and replication lag cannot be
+reliably distinguished from removals. Missing/ambiguous fields, incompatible
+profiles, referrals, incomplete paging and resource limits reject the whole
+snapshot. No reader error supplies an empty desired state. The reader pins one
+protected machine lease without enabling the LDAP listener or using proxy
+identity/query caches. Removal confirmation is tied to two distinct scheduled
+successful reads; manual reads and failures reset evidence.
 
 Enabled policy requires an explicit OU DN and 1-64 unique canonical absolute
 mount roots (not `/`). Root paths are limited to 4096 bytes. Schema is explicitly
