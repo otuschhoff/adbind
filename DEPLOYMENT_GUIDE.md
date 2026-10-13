@@ -1,13 +1,13 @@
 # Deployment Guide
 
-## Automount sync policy planning and directory reader (AM00-AM01)
+## Automount sync policy, reader and compiler (AM00-AM02)
 
 [AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the planned Linux
-automount sync feature. **AM00 policy/planning and the AM01 directory reader
-library are implemented**. The reader is not scheduled by the daemon yet;
-there is no compiler, unit publication, systemd reload or mount lifecycle
-integration. Do not modify service privileges or writable paths to activate
-it yet.
+automount sync feature. **AM00 policy/planning, the AM01 directory reader and
+AM02 Sun semantic compiler libraries are implemented**. They are not scheduled
+by the daemon yet; there is no unit rendering/publication, systemd reload or
+mount lifecycle integration. Do not modify service privileges or writable
+paths to activate it yet.
 
 The commented `automount_sync` block in [config.yaml.example](config.yaml.example)
 shows the proposed policy. To validate an enabled policy without credentials,
@@ -41,6 +41,29 @@ snapshot. No reader error supplies an empty desired state. The reader pins one
 protected machine lease without enabling the LDAP listener or using proxy
 identity/query caches. Removal confirmation is tied to two distinct scheduled
 successful reads; manual reads and failures reset evidence.
+
+The compiler resolves only maps present in the validated snapshot; it never
+reads local maps or selects a new LDAP server. Every entry, including unused
+maps, must satisfy the supported static Sun grammar. Indirect keys produce
+one directory beneath the master base; direct maps use their absolute keys.
+Generated targets must be strict descendants of allowed roots, canonical,
+noncritical, unique and nonnested. Systemd will expose a directory for each
+explicit key, unlike autofs on-demand key discovery; `nobrowse` is unsupported.
+
+Mount options retain master-then-entry order and last-wins pairs. Map timeout
+and filesystem type are extracted, not passed as filesystem options. Unknown
+autofs/fstab/lifecycle constructs, helper selection, loop-device setup,
+background NFS retries, recursive bind and embedded passwords are rejected.
+`credentials=` and its CIFS alias `cred=` require a root-owned, exactly 0600,
+single-link regular file beneath `/etc/adbind/mount-credentials`; real
+root-controlled nonsymlink ancestors are required. Linux checks metadata with
+O_PATH and rejects autofs ancestors without triggering them; credential
+contents are never read into the model. Publication must revalidate metadata.
+NFS/CIFS Kerberos support remains an independently provisioned kernel/helper
+requirement; the LDAP machine TGT is not a filesystem credential.
+
+Target-directory safety, live mounts, fstab/autofs conflicts and systemd
+load-path/unit-name collision checks remain later pre-publication gates.
 
 Enabled policy requires an explicit OU DN and 1-64 unique canonical absolute
 mount roots (not `/`). Root paths are limited to 4096 bytes. Schema is explicitly

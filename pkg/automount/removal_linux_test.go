@@ -10,7 +10,7 @@ import (
 func TestRemovalEvidenceAllowsBothUnitsAtMountPairLimit(t *testing.T) {
 	r := fixtureReader(t, fixtureSession(0), "")
 	identifiers := make([]string, 0, maxRemovalIdentifiers)
-	for index := 0; index < MaxObjects; index++ {
+	for index := 0; index < MaxMountPairs; index++ {
 		identifiers = append(identifiers, fmt.Sprintf("srv-%d.mount", index), fmt.Sprintf("srv-%d.automount", index))
 	}
 	for _, want := range []bool{false, true} {

@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-const maxRemovalIdentifiers = 2 * MaxObjects
+const maxRemovalIdentifiers = 2 * MaxMountPairs
 
 // ConfirmRemovals accepts exact identifiers from the later compiled unit diff,
 // not raw LDAP object deletions. Only separate scheduled successful reads can
