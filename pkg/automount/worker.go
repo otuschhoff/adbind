@@ -1,0 +1,375 @@
+package automount
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"math/rand/v2"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+)
+
+type CycleLease struct {
+	Config   *config.Config
+	Revision uint64
+	Context  context.Context
+	Borrow   BorrowSession
+	Publish  func(context.Context, func(context.Context) error) error
+	Close    func()
+}
+
+type WorkerBackend interface {
+	SetReader(*Reader)
+	Recover(context.Context) (ReconcileResult, error)
+	Reconcile(context.Context, *Generation, *Snapshot, bool) (ReconcileResult, error)
+	Close() error
+}
+
+type WorkerDependencies struct {
+	Borrow         func(context.Context) (*CycleLease, error)
+	Changes        func() <-chan struct{}
+	Open           func(context.Context) (WorkerBackend, error)
+	ProtectedPaths []string
+}
+
+type HealthCounts struct {
+	Active        int `json:"active"`
+	Inactive      int `json:"inactive"`
+	Failed        int `json:"failed"`
+	Transitioning int `json:"transitioning"`
+	Jobs          int `json:"jobs"`
+}
+
+type WorkerStatus struct {
+	Enabled                    bool         `json:"enabled"`
+	State                      string       `json:"state"`
+	Generation                 uint64       `json:"generation"`
+	DesiredHash                string       `json:"desired_hash,omitempty"`
+	AppliedHash                string       `json:"applied_hash,omitempty"`
+	DesiredSourceHash          string       `json:"desired_source_hash,omitempty"`
+	AppliedSourceHash          string       `json:"applied_source_hash,omitempty"`
+	DesiredPolicyHash          string       `json:"desired_policy_hash,omitempty"`
+	AppliedPolicyHash          string       `json:"applied_policy_hash,omitempty"`
+	LastAttempt                time.Time    `json:"last_attempt"`
+	LastSuccess                time.Time    `json:"last_success"`
+	NextRetry                  time.Time    `json:"next_retry"`
+	SuccessAgeSeconds          float64      `json:"success_age_seconds"`
+	Maps                       int          `json:"maps"`
+	Entries                    int          `json:"entries"`
+	Unreferenced               int          `json:"unreferenced"`
+	Units                      int          `json:"units"`
+	Changed                    int          `json:"changed_units"`
+	Pending                    int          `json:"pending_targets"`
+	Attempts                   uint64       `json:"attempts"`
+	Failures                   uint64       `json:"failures"`
+	Publications               uint64       `json:"publications"`
+	Reloads                    uint64       `json:"reloads"`
+	LastDurationSeconds        float64      `json:"last_duration_seconds"`
+	PublicationDurationSeconds float64      `json:"publication_duration_seconds"`
+	ReloadDurationSeconds      float64      `json:"reload_duration_seconds"`
+	Mounts                     HealthCounts `json:"mounts"`
+	Automounts                 HealthCounts `json:"automounts"`
+	Error                      string       `json:"error,omitempty"`
+	RecoveryRequired           bool         `json:"recovery_required"`
+}
+
+type Worker struct {
+	mu       sync.Mutex
+	status   WorkerStatus
+	cancel   context.CancelFunc
+	done     chan struct{}
+	retry    chan struct{}
+	deps     WorkerDependencies
+	closeErr error
+}
+
+// StartWorker acquires publication authority synchronously; directory outages
+// remain background degradation, never listener admission failures.
+func StartWorker(ctx context.Context, deps WorkerDependencies) (*Worker, error) {
+	if ctx == nil || deps.Borrow == nil || deps.Changes == nil || deps.Open == nil {
+		return nil, errors.New("automount worker requires lifecycle, leases and publication dependencies")
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	backend, err := deps.Open(ctx)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	if backend == nil {
+		cancel()
+		return nil, errors.New("automount worker backend is missing")
+	}
+	deps.ProtectedPaths = append([]string(nil), deps.ProtectedPaths...)
+	w := &Worker{cancel: cancel, done: make(chan struct{}), retry: make(chan struct{}, 1), deps: deps,
+		status: WorkerStatus{Enabled: true, State: "initializing"}}
+	go w.run(ctx, backend)
+	return w, nil
+}
+
+func (w *Worker) Snapshot() WorkerStatus {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	s := w.status
+	if !s.LastSuccess.IsZero() {
+		s.SuccessAgeSeconds = time.Since(s.LastSuccess).Seconds()
+	}
+	return s
+}
+
+func (w *Worker) Retry() {
+	select {
+	case w.retry <- struct{}{}:
+	default:
+	}
+}
+
+func (w *Worker) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("automount shutdown context is required")
+	}
+	w.cancel()
+	select {
+	case <-w.done:
+		return w.closeErr
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+type heldSession struct{ Session }
+
+// Reader closes its scan lease; the worker retains the actual credential pin
+// through compilation and publication.
+func (s heldSession) Close() {}
+
+func (w *Worker) run(ctx context.Context, backend WorkerBackend) {
+	defer close(w.done)
+	defer func() {
+		w.closeErr = backend.Close()
+		w.mu.Lock()
+		w.status.State = "stopped"
+		w.status.NextRetry = time.Time{}
+		if w.closeErr != nil {
+			w.status.Error = "close_failed"
+		}
+		w.mu.Unlock()
+	}()
+	var reader *Reader
+	var revision uint64
+	var session Session
+	interval, backoff := 5*time.Minute, time.Second
+	scheduled, recovered := true, false
+	for ctx.Err() == nil {
+		changes := w.deps.Changes()
+		started := time.Now()
+		w.mu.Lock()
+		w.status.Attempts++
+		w.status.LastAttempt, w.status.NextRetry = started, time.Time{}
+		w.status.State, w.status.Error = "syncing", ""
+		w.mu.Unlock()
+		result, err := func() (ReconcileResult, error) {
+			cycle, cancel := context.WithTimeout(ctx, CycleTimeout+LifecycleTimeout)
+			defer cancel()
+			if !recovered {
+				result, err := backend.Recover(cycle)
+				if err != nil {
+					return result, err
+				}
+				recovered = true
+				w.record(result)
+				if result.RecoveryRequired {
+					recovered = false
+				}
+			}
+			lease, err := w.deps.Borrow(cycle)
+			if err != nil {
+				return ReconcileResult{}, err
+			}
+			if lease == nil || lease.Context == nil || lease.Config == nil || lease.Borrow == nil || lease.Close == nil || lease.Publish == nil {
+				if lease != nil && lease.Close != nil {
+					lease.Close()
+				}
+				return ReconcileResult{}, ErrSession
+			}
+			defer lease.Close()
+			stop := context.AfterFunc(lease.Context, cancel)
+			defer stop()
+			if lease.Context.Err() != nil {
+				return ReconcileResult{}, ErrSession
+			}
+			policy, err := lease.Config.EffectiveAutomountSync()
+			if err != nil || !policy.Enabled {
+				return ReconcileResult{}, errors.Join(ErrPolicy, err)
+			}
+			interval = policy.RefreshInterval
+			session, err = lease.Borrow(cycle)
+			if err != nil {
+				if session != nil {
+					session.Close()
+				}
+				return ReconcileResult{}, err
+			}
+			if session == nil {
+				return ReconcileResult{}, ErrSession
+			}
+			defer session.Close()
+			if reader == nil || revision != lease.Revision {
+				reader, err = NewReader(lease.Config, func(context.Context) (Session, error) { return heldSession{session}, nil })
+				if err != nil {
+					return ReconcileResult{}, err
+				}
+				revision = lease.Revision
+				backend.SetReader(reader)
+			}
+			w.mu.Lock()
+			w.status.Generation = revision
+			w.mu.Unlock()
+			snapshot, err := reader.Read(cycle)
+			if err != nil {
+				return ReconcileResult{}, err
+			}
+			compiler, err := NewCompiler(lease.Config, nil, w.deps.ProtectedPaths...)
+			if err != nil {
+				return ReconcileResult{}, err
+			}
+			compilation, err := compiler.Compile(cycle, snapshot)
+			if err != nil {
+				return ReconcileResult{}, err
+			}
+			generation, err := compiler.Render(cycle, compilation)
+			if err != nil {
+				return ReconcileResult{}, err
+			}
+			w.mu.Lock()
+			w.status.Maps, w.status.Entries = len(snapshot.Maps), 0
+			for _, m := range snapshot.Maps {
+				w.status.Entries += len(m.Entries)
+			}
+			w.status.Unreferenced, w.status.Units = len(compilation.Unreferenced), len(generation.Files)
+			w.mu.Unlock()
+			var result ReconcileResult
+			err = lease.Publish(cycle, func(ctx context.Context) error {
+				if !session.Current() || lease.Context.Err() != nil {
+					return ErrSession
+				}
+				var err error
+				result, err = backend.Reconcile(ctx, generation, snapshot, scheduled)
+				return err
+			})
+			return result, err
+		}()
+		w.record(result)
+		w.mu.Lock()
+		w.status.LastDurationSeconds = time.Since(started).Seconds()
+		wait := interval
+		if err != nil {
+			w.status.Error = workerError(err)
+			if result.State == "" {
+				w.status.State = "degraded"
+			}
+			if reader != nil && !errors.Is(err, ErrPendingConfirmation) {
+				reader.ResetRemovalEvidence()
+			}
+			if !errors.Is(err, ErrPendingConfirmation) && !errors.Is(err, ErrPendingActive) {
+				w.status.Failures++
+				wait = backoff
+				backoff = min(backoff*2, interval)
+			}
+		} else {
+			backoff = time.Second
+			w.status.LastSuccess = time.Now()
+		}
+		// Jitter is bounded to +/-10%, including failures.
+		wait = time.Duration(float64(wait) * (0.9 + 0.2*rand.Float64()))
+		w.status.NextRetry = time.Now().Add(wait)
+		w.mu.Unlock()
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+		case <-timer.C:
+			scheduled = true
+		case <-changes:
+			scheduled = false
+		case <-w.retry:
+			scheduled = false
+		}
+		timer.Stop()
+	}
+}
+
+func hashText(h [32]byte) string {
+	if h == [32]byte{} {
+		return ""
+	}
+	return hex.EncodeToString(h[:])
+}
+
+func (w *Worker) record(r ReconcileResult) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if r.State != "" {
+		w.status.State = r.State
+	}
+	if r.DesiredHash != [32]byte{} {
+		w.status.DesiredHash = hashText(r.DesiredHash)
+		w.status.DesiredSourceHash, w.status.DesiredPolicyHash = hashText(r.DesiredSourceHash), hashText(r.DesiredPolicyHash)
+	}
+	if r.PublishedHash != [32]byte{} {
+		w.status.AppliedHash = hashText(r.PublishedHash)
+		w.status.AppliedSourceHash, w.status.AppliedPolicyHash = hashText(r.PublishedSourceHash), hashText(r.PublishedPolicyHash)
+	}
+	if r.State != "" {
+		w.status.Pending, w.status.RecoveryRequired = len(r.PendingTargets), r.RecoveryRequired
+		w.status.Changed = r.ChangedUnits
+	}
+	w.status.Publications += r.Publications
+	w.status.Reloads += r.Reloads
+	w.status.PublicationDurationSeconds += r.PublicationDuration.Seconds()
+	w.status.ReloadDurationSeconds += r.ReloadDuration.Seconds()
+	if r.Observed != nil {
+		w.status.Mounts, w.status.Automounts = HealthCounts{}, HealthCounts{}
+		for _, u := range r.Observed {
+			count := &w.status.Mounts
+			if strings.HasSuffix(u.Name, ".automount") {
+				count = &w.status.Automounts
+			}
+			switch u.ActiveState {
+			case "active":
+				count.Active++
+			case "inactive":
+				count.Inactive++
+			case "failed":
+				count.Failed++
+			default:
+				count.Transitioning++
+			}
+			if u.JobID != 0 {
+				count.Jobs++
+			}
+		}
+	}
+}
+
+func workerError(err error) string {
+	switch {
+	case errors.Is(err, ErrPendingActive):
+		return "pending_active"
+	case errors.Is(err, ErrPendingConfirmation):
+		return "pending_confirmation"
+	case errors.Is(err, ErrRecoveryRequired):
+		return "recovery_required"
+	case errors.Is(err, context.Canceled), errors.Is(err, ErrSession):
+		return "obsolete_or_unavailable_session"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, ErrConflict), errors.Is(err, ErrOwnership):
+		return "ownership_or_local_conflict"
+	case errors.Is(err, ErrSchema), errors.Is(err, ErrPolicy), errors.Is(err, ErrRepresentation):
+		return "invalid_directory_candidate"
+	default:
+		return "sync_failed"
+	}
+}

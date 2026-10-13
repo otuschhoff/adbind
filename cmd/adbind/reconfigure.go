@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -112,7 +113,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KDCOverride, cfg.Kerberos.KrbtgtKDCOverride
 		}
 		separateProxy := false
-		if proxyState != "" && cfg.LinuxLDAPProxyEnabled() {
+		if proxyState != "" && (cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled()) {
 			proxyConfig, err := linuxProxyMachineConfig(cfg, ldapConfig)
 			if err != nil {
 				return reconfigure.Candidate{}, err
@@ -273,6 +274,9 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 					return closeClient, errors.Join(err, proxyDomain.Close(), currentDomain.Close())
 				}
 				candidate.Handler = handler
+				if cfg.AutomountSyncEnabled() {
+					candidate.MachineRead = automount.DomainSessions(proxyDomain)
+				}
 				if separateProxy {
 					closeProxy, proxyHealth := candidate.Close, candidate.ProxyHealth
 					candidate.Close = func() error { return errors.Join(closeProxy(), currentDomain.Close()) }

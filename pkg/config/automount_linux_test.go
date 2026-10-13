@@ -4,7 +4,6 @@ package config
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -85,10 +84,11 @@ func TestAutomountEnabledDefaultsAndRuntimeGate(t *testing.T) {
 	if err := cfg.ValidatePlan(); err != nil {
 		t.Fatal("valid enabled policy required runtime inputs", err)
 	}
-	for _, require := range []func() error{cfg.RequireSupportedRuntime, cfg.RequireLegacyRuntime} {
-		if err := require(); !errors.Is(err, ErrAutomountSyncRuntimeUnavailable) {
-			t.Fatal("AM00 silently activated unimplemented sync", err)
-		}
+	if err := cfg.RequireSupportedRuntime(); err != nil {
+		t.Fatal("shared Linux runtime unavailable", err)
+	}
+	if err := cfg.RequireLegacyRuntime(); err == nil || !strings.Contains(err.Error(), "shared Linux runtime") {
+		t.Fatal("legacy runtime accepted automount sync", err)
 	}
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	if err := os.WriteFile(path, []byte("domain: {dns_domain: example.test}\nkerberos: {keytab: '"+filepath.Join(filepath.Dir(path), "absent.keytab")+"'}\n"+automountPolicyYAML), 0600); err != nil {
@@ -97,8 +97,8 @@ func TestAutomountEnabledDefaultsAndRuntimeGate(t *testing.T) {
 	if cfg, err := LoadConfigPlan(path); cfg == nil || err != nil {
 		t.Fatal("enabled policy unavailable for planning", err)
 	}
-	if cfg, err := LoadConfig(path); cfg != nil || !errors.Is(err, ErrAutomountSyncRuntimeUnavailable) {
-		t.Fatal("production loader did not gate unimplemented sync", err)
+	if cfg, err := LoadConfig(path); cfg == nil || err != nil {
+		t.Fatal("production loader rejected supported policy", err)
 	}
 }
 

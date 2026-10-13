@@ -51,6 +51,9 @@ type ReconcileResult struct {
 	PendingTargets                                                     []string
 	Observed                                                           []UnitHealth
 	RecoveryRequired                                                   bool
+	ChangedUnits                                                       int
+	Publications, Reloads                                              uint64
+	PublicationDuration, ReloadDuration                                time.Duration
 }
 
 type pendingActiveError struct{ targets []string }

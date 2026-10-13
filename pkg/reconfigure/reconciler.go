@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
@@ -40,6 +41,7 @@ type Candidate struct {
 	LDAP        *ldapproxy.Server
 	ProxyHealth func() ([]dcrouter.HealthSnapshot, *ldapproxy.Metrics)
 	Retire      func()
+	MachineRead automount.BorrowSession
 }
 
 type Prepare func(context.Context, *config.Config) (Candidate, error)
@@ -61,6 +63,8 @@ type generation struct {
 	disposing bool
 	disposed  chan struct{}
 	closeErr  error
+	context   context.Context
+	cancel    context.CancelFunc
 }
 
 type Manager struct {
@@ -68,6 +72,7 @@ type Manager struct {
 	gate              chan struct{}
 	ready             chan struct{}
 	changed           chan struct{}
+	generationChanged chan struct{}
 	lifecycle         context.Context
 	cancel            context.CancelFunc
 	prepare           Prepare
@@ -87,7 +92,7 @@ type Manager struct {
 
 func New(prepare Prepare) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{gate: make(chan struct{}, 1), ready: make(chan struct{}), changed: make(chan struct{}), lifecycle: ctx, cancel: cancel, prepare: prepare, retired: make(map[*generation]bool)}
+	return &Manager{gate: make(chan struct{}, 1), ready: make(chan struct{}), changed: make(chan struct{}), generationChanged: make(chan struct{}), lifecycle: ctx, cancel: cancel, prepare: prepare, retired: make(map[*generation]bool)}
 }
 
 // NewProxy opts into proxy-only generation ownership, without a winbind handler
@@ -259,6 +264,9 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if err != nil {
 		return err
 	}
+	if manager.linux && snapshot.Config.AutomountSyncEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.MachineRead == nil {
+		return errors.New("factory returned no protected automount machine session provider")
+	}
 	if !manager.proxy && candidate.Handler == nil {
 		return errors.New("factory returned no request handler")
 	}
@@ -300,7 +308,10 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	}
 	previous := manager.current
 	manager.status.Generation++
-	manager.current = &generation{candidate: candidate, snapshot: snapshot, revision: manager.status.Generation, disposed: make(chan struct{})}
+	generationContext, generationCancel := context.WithCancel(manager.lifecycle)
+	manager.current = &generation{candidate: candidate, snapshot: snapshot, revision: manager.status.Generation, disposed: make(chan struct{}), context: generationContext, cancel: generationCancel}
+	close(manager.generationChanged)
+	manager.generationChanged = make(chan struct{})
 	owned = false
 	select {
 	case <-manager.ready:
@@ -309,6 +320,7 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	}
 	var closePrevious *generation
 	if previous != nil {
+		previous.cancel()
 		if previous.candidate.Retire != nil {
 			previous.candidate.Retire()
 		}
@@ -471,6 +483,7 @@ func (manager *Manager) Close(ctx context.Context) error {
 	entry := manager.current
 	manager.current = nil
 	if entry != nil {
+		entry.cancel()
 		if entry.candidate.Retire != nil {
 			entry.candidate.Retire()
 		}

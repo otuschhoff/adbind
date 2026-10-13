@@ -24,6 +24,7 @@ type publisherPaths struct {
 	root, state, units, mountinfo, fstab string
 	uid                                  uint32
 	fault                                func(string) error
+	existing                             bool
 }
 
 type Publisher struct {

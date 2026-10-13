@@ -262,9 +262,6 @@ func (c *Config) RequireSupportedRuntime() error {
 	if c.Profile() == WindowsProxyProfile && !nativeWindowsProxy() {
 		return ErrRuntimeUnsupported
 	}
-	if c.AutomountSyncEnabled() {
-		return ErrAutomountSyncRuntimeUnavailable
-	}
 	return nil
 }
 
@@ -273,6 +270,9 @@ func (c *Config) RequireSupportedRuntime() error {
 func (c *Config) RequireLegacyRuntime() error {
 	if err := c.RequireSupportedRuntime(); err != nil {
 		return err
+	}
+	if c.AutomountSyncEnabled() {
+		return errors.New("automount sync requires the shared Linux runtime")
 	}
 	if c.HasLinuxRuntimeOptions() {
 		return ErrLinuxProxyRuntimeUnavailable

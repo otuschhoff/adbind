@@ -27,6 +27,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 	if err != nil {
 		return err
 	}
+	opts.ConfigPath = path
 	if template.AllowAnonymousRootBind {
 		return errors.New("--ldap-anonymous-root-bind is unsupported in the shared runtime; a protected generation must positively authenticate")
 	}

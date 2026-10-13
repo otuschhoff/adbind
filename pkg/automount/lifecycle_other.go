@@ -16,4 +16,5 @@ func (r *Reconciler) Reconcile(context.Context, *Generation, *Snapshot, bool) (R
 func (r *Reconciler) Recover(context.Context) (ReconcileResult, error) {
 	return ReconcileResult{}, ErrUnsupported
 }
-func (r *Reconciler) Close() error { return nil }
+func (r *Reconciler) Close() error      { return nil }
+func (r *Reconciler) SetReader(*Reader) {}

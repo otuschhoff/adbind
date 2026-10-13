@@ -1036,6 +1036,30 @@ OU preserves old state until validation, disable preserves units, and cleanup
 refuses busy/unowned resources. Plan/check-config have the documented distinct
 side-effect and credential-access contracts.
 
+Implementation status: AM06 is implemented. The shared engine owns one
+serialized worker with protected generation/session pins, retirement
+cancellation and reload-gate publication fencing. Recovery precedes directory
+work; scheduled polling uses bounded jitter/backoff, and manual retries do not
+confirm removals. Startup requires explicit root authority, the host mount
+namespace, native verification and the local manager; default privileges are
+unchanged. Existing JSON observation includes bounded aggregate automount
+status independently of identity readiness. Root live planning performs only
+AD reads and strict local inspection, without persistent owners, subscriptions,
+unit loading or writes. Cleanup uses the fixed lock and private manifest,
+preflights complete ownership/inactivity and both interrupted generations,
+then performs recoverable automount-only quiescence and exact removal/reload.
+Shutdown, disable, directory outages and invalid replacement sources preserve
+units. Native namespace-remapped service installations and live AD/systemd
+certification remain explicit AM07 gates.
+
+Qualification: full automount persistence/fault and affected configuration,
+generation, domain, statistics, internal and command suites pass. Repeated
+shuffled races cover retirement/publication fencing, real isolated publication
+through outages and source restarts, read-only D-Bus planning, journal cleanup
+and listener combinations. Native, Windows amd64 and Linux arm64 command
+builds, focused vet and whitespace checks pass. Automount package statement
+coverage is 82.6%; native live AD execution remains an AM07 qualification gate.
+
 ### AM07 - Deployment and live qualification
 
 Dependencies: AM06.

@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -46,6 +47,8 @@ type linuxRuntimeOptions struct {
 	ProfilerBlockRate, ProfilerMutexFraction              int
 	LogDCStats                                            bool
 	DCStatsInterval                                       time.Duration
+	Automount                                             func(context.Context) (automount.WorkerBackend, error)
+	ConfigPath                                            string
 }
 
 type linuxRuntimeSnapshot struct {
@@ -65,6 +68,7 @@ type linuxRuntimeSnapshot struct {
 	Retired         int                       `json:"retired_generations"`
 	Preparing       bool                      `json:"preparing"`
 	ReloadError     string                    `json:"reload_error,omitempty"`
+	Automount       *automount.WorkerStatus   `json:"automount,omitempty"`
 }
 
 type linuxEngine struct {
@@ -94,6 +98,7 @@ type linuxEngine struct {
 	closed     chan struct{}
 	closeErr   error
 	background []<-chan struct{}
+	automount  *automount.Worker
 }
 
 func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntimeOptions) (_ *linuxEngine, err error) {
@@ -108,6 +113,14 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
+	}
+	if cfg.AutomountSyncEnabled() && opts.Automount == nil {
+		check, cancel := context.WithTimeout(ctx, 10*time.Second)
+		err := automount.CheckRuntimeAuthority(check)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
 	}
 	settings, err := cfg.EffectiveLinuxSettings()
 	if err != nil {
@@ -223,6 +236,24 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		}
 		return candidate, nil
 	})
+	if cfg.AutomountSyncEnabled() {
+		open := opts.Automount
+		if open == nil {
+			open = func(ctx context.Context) (automount.WorkerBackend, error) {
+				return automount.OpenReconciler(ctx, automount.LifecycleDependencies{})
+			}
+		}
+		paths := []string{engine.state}
+		if opts.ConfigPath != "" {
+			paths = append(paths, opts.ConfigPath)
+		}
+		engine.automount, err = automount.StartWorker(engine.ctx, automount.WorkerDependencies{
+			Open: open, Borrow: engine.manager.BorrowAutomount, Changes: engine.manager.AutomountChanges, ProtectedPaths: paths,
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	forwarders := proxylisteners.Forwarders{DNS: engine.manager.ForwardDNS, Kerberos: engine.manager.ForwardKRB,
 		LDAPStateDirectory: filepath.Join(engine.state, "ldap"), ServeLDAP: engine.manager.ServeLDAP}
 	engine.proxy, err = proxylisteners.Start(engine.ctx, cfg, forwarders, opts.Listeners)
@@ -402,6 +433,10 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 		WinbindEnabled: engine.settings.WinbindEnabled, WinbindBound: engine.bound.Load(), SocketActivated: engine.activated,
 		ShutdownOverrun: engine.overrun.Load(), Listeners: engine.proxy.Snapshot(), Logging: engine.logger.Health(),
 		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing}
+	if engine.automount != nil {
+		automountStatus := engine.automount.Snapshot()
+		result.Automount = &automountStatus
+	}
 	if status.LastError != "" {
 		record, err := logging.EncodeEvent(logging.Event{ID: logging.EventLegacy, Severity: logging.SevWarn, Message: status.LastError})
 		if err != nil {
@@ -520,6 +555,9 @@ func (engine *linuxEngine) Close(ctx context.Context) error {
 			}
 			if engine.manager != nil {
 				closeResource(func() error { return engine.manager.Close(context.Background()) })
+			}
+			if engine.automount != nil {
+				closeResource(func() error { return engine.automount.Close(context.Background()) })
 			}
 			if engine.observer != nil {
 				closeResource(engine.observer)

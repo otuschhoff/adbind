@@ -1,0 +1,332 @@
+//go:build linux
+
+package automount
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+type LivePlanResult struct {
+	DesiredHash                 string   `json:"desired_hash"`
+	AppliedHash                 string   `json:"applied_hash"`
+	SourceHash                  string   `json:"source_hash"`
+	PolicyHash                  string   `json:"policy_hash"`
+	Additions                   []string `json:"additions"`
+	Changes                     []string `json:"changes"`
+	Removals                    []string `json:"removals"`
+	PendingTargets              []string `json:"pending_targets"`
+	RemovalConfirmationRequired bool     `json:"removal_confirmation_required"`
+}
+
+func hostPublisherPaths() publisherPaths {
+	return publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab"}
+}
+
+// openInspectionPublisher deliberately does not acquire/create a lock, create
+// directories, recover a journal, sync files or clean temporary artifacts.
+func openInspectionPublisher(ctx context.Context, paths publisherPaths) (_ *Publisher, err error) {
+	p := &Publisher{paths: paths, credentials: verifyCredentials}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, p.Close())
+		}
+	}()
+	if paths.root == "/" {
+		p.root, err = os.Open("/")
+	} else {
+		p.root, err = inspectionDirectory(paths.root)
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.units, _, err = p.directory(ctx, paths.units, false, false)
+	if err != nil {
+		return nil, err
+	}
+	p.wants, _, err = p.directory(ctx, paths.units+"/"+WantsDirectory, false, false)
+	if err != nil && !errors.Is(err, unix.ENOENT) {
+		return nil, err
+	}
+	p.state, _, err = p.directory(ctx, paths.state, false, true)
+	if errors.Is(err, unix.ENOENT) {
+		p.current = Manifest{Version: 1}
+		return p, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	p.current, err = p.loadManifest(ctx)
+	if err != nil {
+		return nil, err
+	}
+	p.pending, err = p.loadJournal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(p.current.Links) != 0 && p.wants == nil {
+		return nil, ErrOwnership
+	}
+	return p, nil
+}
+
+func LivePlan(ctx context.Context, g *Generation) (LivePlanResult, error) {
+	if os.Geteuid() != 0 {
+		return LivePlanResult{}, errors.New("live automount planning requires root")
+	}
+	return livePlanPaths(ctx, g, openPlanManager, hostPublisherPaths())
+}
+
+func (p *Publisher) inspectDirectories(ctx context.Context) error {
+	for _, item := range []struct {
+		path    string
+		file    *os.File
+		private bool
+	}{{p.paths.state, p.state, true}, {p.paths.units, p.units, false}, {p.paths.units + "/" + WantsDirectory, p.wants, false}} {
+		visible, _, err := p.directory(ctx, item.path, false, item.private)
+		if item.file == nil && errors.Is(err, unix.ENOENT) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var heldStat, visibleStat unix.Stat_t
+		if item.file == nil {
+			return errors.Join(ErrOwnership, visible.Close())
+		}
+		err = unix.Fstat(int(item.file.Fd()), &heldStat)
+		err = errors.Join(err, unix.Fstat(int(visible.Fd()), &visibleStat), visible.Close())
+		if err != nil {
+			return err
+		}
+		if heldStat.Dev != visibleStat.Dev || heldStat.Ino != visibleStat.Ino {
+			return ErrOwnership
+		}
+	}
+	return nil
+}
+
+func livePlanPaths(ctx context.Context, g *Generation, open func(context.Context) (LifecycleManager, error), paths publisherPaths) (result LivePlanResult, err error) {
+	result.Additions, result.Changes, result.Removals, result.PendingTargets = []string{}, []string{}, []string{}, []string{}
+	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
+	defer cancel()
+	if err := validateGeneration(ctx, g); err != nil {
+		return result, err
+	}
+	p, err := openInspectionPublisher(ctx, paths)
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, p.Close()) }()
+	if p.pending != nil {
+		return result, ErrRecoveryRequired
+	}
+	manager, err := open(ctx)
+	if err != nil {
+		return result, err
+	}
+	if manager == nil {
+		return result, errors.New("live planning manager is missing")
+	}
+	defer func() { err = errors.Join(err, manager.Close()) }()
+	next := generationManifest(g, p.current.Serial+1, p.current)
+	diff := changes(p.current, next)
+	p.deps.Systemd = manager
+	p.deps.Guard = PublicationGuardFunc(func(ctx context.Context, c PublicationChanges) error {
+		r := &Reconciler{manager: manager, confirmed: true}
+		err := r.checkPublication(ctx, c)
+		var pending *pendingActiveError
+		if errors.As(err, &pending) {
+			result.PendingTargets = slices.Clone(pending.targets)
+			return nil
+		}
+		return err
+	})
+	if err := p.preflight(ctx, g, p.current, next); err != nil {
+		return result, err
+	}
+	oldFiles := make(map[string][32]byte)
+	for _, f := range p.current.Files {
+		oldFiles[f.Name] = f.Hash
+	}
+	for _, f := range g.Files {
+		if hash, exists := oldFiles[f.Name]; !exists {
+			result.Additions = append(result.Additions, f.Name)
+		} else if hash != f.Hash {
+			result.Changes = append(result.Changes, f.Name)
+		}
+	}
+	result.Removals = append(result.Removals, diff.RemovedUnits...)
+	result.RemovalConfirmationRequired = len(result.Removals) != 0
+	result.DesiredHash, result.AppliedHash = hashText(g.Hash), hashText(p.current.Hash)
+	result.SourceHash, result.PolicyHash = hashText(g.SourceHash), hashText(g.PolicyHash)
+	if err := p.verifyOwned(ctx, p.current); err != nil {
+		return result, err
+	}
+	if err := p.inspectDirectories(ctx); err != nil {
+		return result, err
+	}
+	if p.state != nil {
+		current, err := p.loadManifest(ctx)
+		if err != nil {
+			return result, err
+		}
+		before, _ := digest(p.current)
+		after, _ := digest(current)
+		journal, err := p.loadJournal(ctx)
+		if err != nil {
+			return result, err
+		}
+		if before != after || journal != nil {
+			return result, ErrRecoveryRequired
+		}
+	}
+	slices.Sort(result.Additions)
+	slices.Sort(result.Changes)
+	return result, nil
+}
+
+// Cleanup grants administrative removal authority only after acquiring the
+// same daemon-owned host lock. It never reads AD or credential contents.
+func Cleanup(ctx context.Context) (result ReconcileResult, err error) {
+	if err := CheckRuntimeAuthority(ctx); err != nil {
+		return result, err
+	}
+	return cleanupPaths(ctx, LifecycleDependencies{}, hostPublisherPaths())
+}
+
+func cleanupPaths(ctx context.Context, deps LifecycleDependencies, paths publisherPaths) (result ReconcileResult, err error) {
+	inspection, err := openInspectionPublisher(ctx, paths)
+	if err != nil {
+		return result, err
+	}
+	exists := inspection.state != nil
+	var expected unix.Stat_t
+	if exists {
+		if err := unix.Fstat(int(inspection.state.Fd()), &expected); err != nil {
+			return result, errors.Join(err, inspection.Close())
+		}
+	}
+	if err := inspection.Close(); err != nil {
+		return result, err
+	}
+	if !exists {
+		return ReconcileResult{State: "clean"}, nil
+	}
+	paths.existing = true
+	r, err := openReconcilerPaths(ctx, deps, paths)
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, r.Close()) }()
+	var actual unix.Stat_t
+	if err := unix.Fstat(int(r.publisher.state.Fd()), &actual); err != nil {
+		return result, err
+	}
+	if expected.Dev != actual.Dev || expected.Ino != actual.Ino {
+		return result, ErrOwnership
+	}
+	return r.cleanup(ctx)
+}
+
+func (r *Reconciler) cleanup(ctx context.Context) (result ReconcileResult, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reloads, r.reloadDuration = 0, 0
+	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
+	defer cancel()
+	defer func() {
+		err = r.end(err)
+		result.Reloads, result.ReloadDuration = r.reloads, r.reloadDuration
+		m := r.publication()
+		result.PublishedHash, result.PublishedSourceHash, result.PublishedPolicyHash = m.Hash, m.SourceHash, m.PolicyHash
+		if err != nil {
+			resultError(&result, err)
+		}
+	}()
+	if err = r.begin(ctx); err != nil {
+		return result, err
+	}
+	state, err := r.publisher.State(ctx)
+	if err != nil {
+		return result, err
+	}
+	if state.Pending {
+		r.publisher.mu.Lock()
+		journal := *r.publisher.pending
+		r.publisher.mu.Unlock()
+		names := manifestNames(journal.Old)
+		names = append(names, manifestNames(journal.New)...)
+		slices.Sort(names)
+		names = slices.Compact(names)
+		observed, err := r.observe(ctx, names, false)
+		if err != nil {
+			return result, err
+		}
+		retired := changes(journal.Old, journal.New).RemovedUnits
+		committed := r.publication().Serial == journal.New.Serial
+		for _, u := range observed {
+			if u.JobID != 0 || strings.HasSuffix(u.Name, ".mount") && mountBusy(u) ||
+				strings.HasSuffix(u.Name, ".automount") && u.ActiveState != "active" && u.ActiveState != "inactive" && u.ActiveState != "failed" {
+				return result, ErrPendingActive
+			}
+			_, isRetired := slices.BinarySearch(retired, u.Name)
+			if committed && isRetired && (u.LoadState != "not-found" || mountBusy(u)) {
+				return result, ErrConflict
+			}
+		}
+		if err = r.recover(ctx); err != nil {
+			return result, err
+		}
+		r.recovering, r.quiescent = false, false
+		if _, err = r.publisher.State(ctx); err != nil {
+			return result, err
+		}
+	}
+	old := r.publication()
+	if len(old.Files) == 0 {
+		result.State = "clean"
+		return result, nil
+	}
+	g := &Generation{SourceHash: old.SourceHash, PolicyHash: old.PolicyHash}
+	g.Hash = generationHash(g, false)
+	g.seal = generationHash(g, true)
+	r.confirmed = true
+	plan, err := r.publisher.Plan(ctx, g)
+	if err != nil {
+		return result, err
+	}
+	tx, err := r.publisher.Stage(ctx, plan)
+	if err != nil {
+		if tx != nil {
+			err = r.fail(ctx, err)
+		}
+		return result, err
+	}
+	started := time.Now()
+	defer func() { result.PublicationDuration = time.Since(started) }()
+	if err = r.quiesce(ctx, old, tx.journal.New, tx.Changes(), false); err != nil {
+		return result, r.fail(ctx, err)
+	}
+	r.quiescent = true
+	if err = tx.Apply(ctx); err != nil {
+		return result, r.fail(ctx, err)
+	}
+	if err = r.reload(ctx); err != nil {
+		return result, r.fail(ctx, err)
+	}
+	if err = r.verifyRetired(ctx, tx.Changes().RemovedUnits); err != nil {
+		return result, r.fail(ctx, err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		return result, r.fail(ctx, err)
+	}
+	result.State, result.Publications, result.ChangedUnits = "clean", 1, len(old.Files)
+	return result, nil
+}
