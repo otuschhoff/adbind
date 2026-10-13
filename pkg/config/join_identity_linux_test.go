@@ -23,8 +23,14 @@ func TestLinuxPendingJoinRefusesLegacyPrincipalFallback(t *testing.T) {
 	if err := os.WriteFile(keytabutil.JoinPendingPath(path), marker, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ParseConfigPlan([]byte(fmt.Sprintf("domain: {dns_domain: example.test}\nkerberos: {keytab: %q}\n", path))); err == nil {
-		t.Fatal("incomplete publication reverted to a legacy hostname principal")
+	body := []byte(fmt.Sprintf("domain: {dns_domain: example.test}\nkerberos: {keytab: %q}\n", path))
+	for _, parse := range []func([]byte) (*Config, error){ParseConfigPlan, ParseRuntimeConfigPlan} {
+		if _, err := parse(body); err == nil {
+			t.Fatal("incomplete publication reverted to a legacy hostname principal")
+		}
+	}
+	if _, err := ParseOfflineConfigPlan(body); err != nil {
+		t.Fatal("credential-free planning unexpectedly read pending ownership", err)
 	}
 }
 

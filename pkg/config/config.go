@@ -135,12 +135,12 @@ func LoadConfigPlan(path string) (*Config, error) {
 // ParseConfigPlan validates a bounded snapshot without rereading its pathname.
 // The caller retains ownership of the input bytes.
 func ParseConfigPlan(data []byte) (*Config, error) {
-	return parseConfigPlan(data, true)
+	return parseConfigPlan(data, true, true)
 }
 
 // ParseOfflineConfigPlan never discovers a missing domain or reads credentials.
 func ParseOfflineConfigPlan(data []byte) (*Config, error) {
-	cfg, err := parseConfigPlan(data, false)
+	cfg, err := parseConfigPlan(data, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -150,7 +150,20 @@ func ParseOfflineConfigPlan(data []byte) (*Config, error) {
 	return cfg, nil
 }
 
-func parseConfigPlan(data []byte, discoverDomain bool) (*Config, error) {
+// ParseRuntimeConfigPlan reads the controlled join binding without network
+// discovery. Offline planning must not use it.
+func ParseRuntimeConfigPlan(data []byte) (*Config, error) {
+	cfg, err := parseConfigPlan(data, false, true)
+	if err != nil {
+		return nil, err
+	}
+	if err := cfg.ValidatePlan(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
+func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config, error) {
 	if len(data) == 0 || len(data) > 1<<20 {
 		return nil, errors.New("configuration snapshot must be nonempty and at most 1 MiB")
 	}
@@ -254,7 +267,7 @@ func parseConfigPlan(data []byte, discoverDomain bool) (*Config, error) {
 		if strings.TrimSpace(config.Kerberos.Keytab) == "" && config.Profile() != WindowsProxyProfile {
 			config.Kerberos.Keytab = defaultKerberosKeytabPath
 		}
-		if discoverDomain {
+		if resolveIdentity {
 			if err := config.resolveJoinIdentity(); err != nil {
 				return nil, err
 			}

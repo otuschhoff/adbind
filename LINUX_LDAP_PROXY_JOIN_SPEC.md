@@ -1,6 +1,6 @@
 # Linux LDAP Cache Proxy and Host Join Specification
 
-Status: L01-L03 offline implementation and executable validation complete.
+Status: L01-L10 implementation and offline executable validation complete.
 Live Linux proxy/join parity certification remains gated by L03-L12.
 
 ## 1. Objective and compatibility
@@ -898,3 +898,42 @@ updated nonrecursive dialer (`l10-live-ownership.log`); no AD mutation was
 performed. Linux arm64 controller and Windows amd64 daemon cross-builds passed,
 not native certification. Initial failures in `l10-initial.log` and
 `l10-targeted.log` are retained as investigation evidence, not passing gates.
+
+### L11 executable identity integration and blocked live qualification
+
+Native-root shipped-daemon restart testing exposed an L09 handoff gap: the
+Linux immutable file source used credential-free offline parsing and therefore
+discarded joined-account metadata before keytab selection. Runtime parsing now
+reads the controlled binding/pending fence without network discovery, separately
+from offline planning, and fingerprints the resolved binding. Startup/reload
+cannot revert a selected account to the physical hostname. This tightly coupled
+repair belongs to L11's end-to-end integration; earlier commits are unchanged.
+
+The native-root actual-daemon test verifies selected metadata, protected
+SID/GUID/account/DNS/KVNO checks, cache repeats across two restarts and
+pending-publication startup refusal with real encrypted synthetic KDC/TLS
+peers. Three race/shuffle repeats passed (`l11-native-passed.log`).
+These peers are not AD and do not establish live default/overlong joins.
+Initial handoff/fixture failures are retained in `l11-native-final.log` and
+`l11-native-reviewed.log`, not passing evidence.
+
+The opt-in read-only `TestLinuxLiveJoinedIdentityReadOnly` requires successful
+actual join artifacts, shipped daemon/controller, approved direct user/group
+fixtures and an explicit default/alternative mode. It omits an explicit
+principal, checks actual SID/GUID/account, complete identical cache hits,
+direct member/memberOf, physical-host SPN listing and two starts for both TLS
+and machine-only sealing. It refuses a short-host account override as
+overlong-host qualification. No mutation/service action is hidden in this test.
+
+**L11 remains live-unqualified:** secure local administrative input is still
+missing for authorized join/reset/SPN operations; direct user/group fixtures
+and a real overlong physical host/DNS scope are not yet provided. The current
+production short-name host cannot substitute for the overlong-host gate.
+
+Pinned Go 1.26.9 targeted three-run race/shuffle tests and the complete
+`make check` passed after the integration repair (`l11-targeted.log`,
+`l11-check.log`). The full gate includes resources, builds, short tests, vet,
+both fixed-seed repeated race suites and randomized race/shuffle count 3.
+No actual default/alternative join or new user/group live query was performed;
+the opt-in live qualifier is compiled/tested for prerequisites, not certified
+as a completed live run.

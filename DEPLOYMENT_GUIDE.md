@@ -1069,6 +1069,42 @@ SPN input/library calls. SPN prompts use the same byte-preserving non-echoing
 terminal reader as join. TLS or administrative Bind failure never causes a
 password retry, sealing/plaintext fallback or reflective password diagnostic.
 
+### Actual joined-identity qualification (L11)
+
+After separately approved successful joins, the opt-in
+`TestLinuxLiveJoinedIdentityReadOnly` exercises the actual daemon and
+`adctl spn list`. It does not join/reset AD, change host policy or install a
+service. Run it once on a real short-name host after a default join and once
+on a real overlong-name host after the alternative-name join. An override on
+a short-name host is explicitly refused as overlong-host evidence.
+
+Set these **non-secret** test inputs only for approved fixtures:
+
+- `ADBIND_LIVE_JOINED_IDENTITY=default` or `alternative`.
+- `ADBIND_LIVE_AD_DOMAIN`, absolute `ADBIND_LIVE_KEYTAB` with its actual
+  root-controlled successful-join metadata, absolute `ADBIND_LIVE_DAEMON`
+  and `ADBIND_LIVE_ADCTL`; optional absolute `ADBIND_LIVE_LDAP_CA_FILE`.
+- `ADBIND_LIVE_USER_DN` and `ADBIND_LIVE_GROUP_DN` naming an authorized user
+  and group with an existing direct `member`/`memberOf` relationship.
+
+Run the narrowly selected test with the pinned toolchain and a runtime that
+can read the private keytab and controlled metadata:
+`go test ./cmd/adbind -run '^TestLinuxLiveJoinedIdentityReadOnly$' -count=1 -v`.
+For a root runtime, compile the test executable as the build user, then run
+only that named test under the approved identity; never run a broad test suite
+with production credentials. Never supply passwords in environment variables,
+argv or logs, and do not construct replacement metadata to make a gate pass.
+
+The test omits `kerberos.principal`, checks selected SID/GUID/account through
+verified local StartTLS and the protected upstream, proves complete identical
+cache hits for machine/user/group reads, checks physical-host SPN keys using
+the shipped controller, and repeats after a daemon restart, separately for
+TLS and machine-only sealing. It uses private temporary config/state and
+loopback high ports with winbind/DNS/Kerberos listeners disabled. Retain join
+commands/results, revision/toolchain/OS/runtime/DC versions and redacted test
+output together; this read-only test alone does not establish that the required
+joins, password policies, service lifecycle or platform matrix were qualified.
+
 ## Linux systemd journal logging
 
 ## Quick Start
