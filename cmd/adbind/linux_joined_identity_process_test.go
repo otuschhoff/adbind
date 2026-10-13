@@ -16,10 +16,8 @@ import (
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 )
 
-func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
-	if os.Geteuid() != 0 {
-		t.Skip("root-controlled joined identity requires dedicated native-root qualification")
-	}
+func startNativeJoinedIdentityFixture(t *testing.T, binary string) (*linuxDirectoryFixture, keytabutil.JoinIdentity) {
+	t.Helper()
 	identity := keytabutil.JoinIdentity{Version: 1, Domain: "example.test", Principal: "MACHINE$@EXAMPLE.TEST",
 		ObjectDN: "CN=MACHINE,CN=Computers,DC=example,DC=test", ObjectSID: "S-1-5-21-5-7-6-1000",
 		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "physical-host.example.test", KVNO: 1}
@@ -27,12 +25,6 @@ func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
 		"objectClass": {"computer"}, "objectSid": {string([]byte{1, 5, 0, 0, 0, 0, 0, 5, 21, 0, 0, 0, 5, 0, 0, 0, 7, 0, 0, 0, 6, 0, 0, 0, 232, 3, 0, 0})},
 		"objectGUID":     {string([]byte{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16})},
 		"sAMAccountName": {"MACHINE$"}, "dNSHostName": {identity.FQDN}, "msDS-KeyVersionNumber": {"1"},
-	}
-	binary := os.Getenv("ADBIND_L11_TEST_DAEMON")
-	if binary == "" {
-		binary = buildLinuxDaemon(t)
-	} else if !filepath.IsAbs(binary) {
-		t.Fatal("prebuilt native fixture daemon must have an absolute path")
 	}
 	f := startLinuxDirectoryFixture(t, binary,
 		"{allowed_attributes: [objectClass, sAMAccountName, objectSid, objectGUID]}", "",
@@ -58,6 +50,20 @@ func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
 			}
 			return protectedFixtureResponse(packet, authority)
 		})
+	return f, identity
+}
+
+func TestNativeRootLinuxJoinedIdentityRestart(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root-controlled joined identity requires dedicated native-root qualification")
+	}
+	binary := os.Getenv("ADBIND_L11_TEST_DAEMON")
+	if binary == "" {
+		binary = buildLinuxDaemon(t)
+	} else if !filepath.IsAbs(binary) {
+		t.Fatal("prebuilt native fixture daemon must have an absolute path")
+	}
+	f, identity := startNativeJoinedIdentityFixture(t, binary)
 	f.process.stop(t, syscall.SIGTERM)
 	encoded, err := json.Marshal(identity)
 	if err != nil {

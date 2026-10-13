@@ -51,17 +51,31 @@ func (identity JoinIdentity) Validate() error {
 }
 
 func ReadJoinIdentity(keytabPath string) (*JoinIdentity, error) {
+	return ReadJoinIdentityFile(keytabPath, "")
+}
+
+func ReadJoinIdentityFile(keytabPath, identityPath string) (*JoinIdentity, error) {
 	if keytabPath == "" {
 		return nil, errors.New("join identity requires a keytab path")
 	}
 	if err := CheckJoinPending(keytabPath); err != nil {
 		return nil, err
 	}
-	path, err := filepath.Abs(JoinIdentityPath(keytabPath))
+	explicit := identityPath != ""
+	if explicit && !filepath.IsAbs(identityPath) {
+		return nil, errors.New("explicit join identity path must be absolute")
+	}
+	if !explicit {
+		identityPath = JoinIdentityPath(keytabPath)
+	}
+	path, err := filepath.Abs(identityPath)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		if explicit {
+			return nil, errors.New("explicit root-controlled join identity file is missing")
+		}
 		return nil, nil
 	} else if err != nil {
 		return nil, err

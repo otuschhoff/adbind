@@ -75,6 +75,7 @@ type CacheLimitsConfig struct {
 // When configured, GSSAPI is used instead of simple bind.
 type KerberosConfig struct {
 	JoinIdentity      *keytabutil.JoinIdentity `yaml:"-" json:"-"`
+	JoinIdentityFile  string                   `yaml:"join_identity_file,omitempty" json:"join_identity_file,omitempty"`
 	CredentialBackend string                   `yaml:"credential_backend,omitempty"`
 	Keytab            string                   `yaml:"keytab"`    // Path to MIT krb5 keytab file
 	Principal         string                   `yaml:"principal"` // Client principal name
@@ -461,6 +462,9 @@ func (c *Config) ValidateReload(next *Config) error {
 	if (c.IsProxyProfile() || c.HasLinuxRuntimeOptions()) && c.MachineIdentity() != next.MachineIdentity() {
 		return fmt.Errorf("restart required for machine credential identity changes")
 	}
+	if c.Profile() == LinuxWinbindProfile && joinReloadIdentity(c) != joinReloadIdentity(next) {
+		return fmt.Errorf("restart required for joined machine ownership changes")
+	}
 	previousStatic, nextStatic := *c.Snapshot(), *next.Snapshot()
 	previousStatic.Kerberos, nextStatic.Kerberos = nil, nil
 	previousStatic.ldapTrust, nextStatic.ldapTrust = nil, nil
@@ -471,6 +475,15 @@ func (c *Config) ValidateReload(next *Config) error {
 		return fmt.Errorf("restart required for runtime, listeners, logging, socket, protocol, domain, base DN, discovery, DNS, limits or host-integration changes")
 	}
 	return next.Validate()
+}
+
+func joinReloadIdentity(c *Config) keytabutil.JoinIdentity {
+	if c.Kerberos == nil || c.Kerberos.JoinIdentity == nil {
+		return keytabutil.JoinIdentity{}
+	}
+	identity := *c.Kerberos.JoinIdentity
+	identity.KVNO = 0
+	return identity
 }
 
 // domainToBaseDN converts a DNS domain name to an LDAP base DN.

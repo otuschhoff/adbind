@@ -400,7 +400,7 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 	if keytabPath == "" {
 		keytabPath = defaultKeytabPath
 	}
-	identity, err := keytabutil.ReadJoinIdentity(keytabPath)
+	identity, err := keytabutil.ReadJoinIdentityFile(keytabPath, cfg.Kerberos.JoinIdentityFile)
 	if err != nil {
 		return nil, err
 	}

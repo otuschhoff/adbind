@@ -1,4 +1,4 @@
-# L03 shared Linux runtime example; live parity gates remain unqualified.
+# Shared Linux runtime example; live/native parity gates remain unqualified.
 # Validate with: adbind --config /absolute/path/to/this-file --check-config
 # Provision approved private inputs first; see DEPLOYMENT_GUIDE.md.
 # For deploy/adbind-shared.service, use --state-directory /var/lib/adbind-shared.
@@ -13,8 +13,14 @@ socket_path: /run/adbind-shared/pipe
 
 kerberos:
   credential_backend: keytab
-  keytab: /etc/adbind-shared/machine.keytab
-  # principal defaults to <SHORTNAME>$@<REALM>; use the actual join account.
+  keytab: /var/lib/adbind-credentials/machine.keytab
+  # Private credential directory: runtime-owned 0700; keytab: runtime-owned 0600.
+  join_identity_file: /etc/adbind-shared/machine.identity.json
+  # Matching non-secret metadata: root-owned, in root-controlled ancestry.
+  # Omit join_identity_file only when adjacent metadata has controlled ancestry.
+  # Omit principal after an alternative join; explicit conflicts are refused.
+  # Without metadata, legacy default remains <SHORTNAME>$@<REALM>.
+  # A machine.keytab.join-pending.json recovery fence must be resolved first.
 
 ldap:
   use_tls: true

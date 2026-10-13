@@ -1,0 +1,213 @@
+package releasepkg
+
+import (
+	"bytes"
+	"debug/buildinfo"
+	"debug/elf"
+	"errors"
+	"fmt"
+	"os"
+
+	"github.com/otuschhoff/adbind/pkg/config"
+)
+
+var linuxArtifacts = []string{"adbind", "adctl", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+var linuxDocuments = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md",
+	"LINUX_LDAP_PROXY_JOIN_SPEC.md", "linux-proxy.yaml.example", "deploy/adbind-shared.service"}
+
+const linuxPackageReadme = `adbind Linux release
+
+Read DEPLOYMENT_GUIDE.md and LINUX_LDAP_PROXY_JOIN_SPEC.md before use.
+linux-proxy.yaml.example enables winbind and independently opts into LDAP.
+Normal defaults remain winbind enabled and LDAP disabled. For unprivileged
+foreground operation disable winbind/DNS/Kerberos and use LDAP on a high port
+with a private absolute state directory; no installation is performed.
+
+Provision private machine keys and matching root-controlled join metadata
+separately. Alternative computer names never change the physical DNS hostname.
+The archive contains no keytab, actual configuration, certificates, private
+keys or credentials. Example paths are fixed deployment placeholders only.
+Never copy live credentials into a release staging directory.
+
+deploy/adbind-shared.service is an operator-installed hardened example, not an
+installer. Create/approve its runtime identity and narrowly scoped private file
+access first. It does not join AD or change NSS/PAM, DNS, firewall or trust.
+Read the guide for explicit risk acknowledgments, certificate trust/export,
+reload/rollback boundaries, partial-join recovery and certification prerequisites.
+
+manifest.json records target/version and payload hashes; SHA256SUMS additionally
+covers the manifest. SBOMs are bound to each packaged executable. Validate the
+external release checksum/provenance before executing anything.
+Clean packaging and cross-builds are not live AD/native service certification.
+`
+
+func safeLinuxExample(body []byte) error {
+	if err := safeExampleWithKeytab(body, "/var/lib/adbind-credentials/machine.keytab"); err != nil {
+		return err
+	}
+	cfg, err := config.ParseOfflineConfigPlan(body)
+	if err != nil {
+		return err
+	}
+	_, err = cfg.EffectiveLinuxSettings()
+	return err
+}
+
+func ValidateTarget(target string) error {
+	if target != "windows-amd64" && target != "linux-amd64" && target != "linux-arm64" {
+		return errors.New("package target must be windows-amd64, linux-amd64 or linux-arm64")
+	}
+	return nil
+}
+
+func verifyLinuxExecutable(body []byte, name, version, target string) error {
+	image, err := elf.NewFile(bytes.NewReader(body))
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	defer image.Close()
+	machine := elf.EM_X86_64
+	if target == "linux-arm64" {
+		machine = elf.EM_AARCH64
+	}
+	if image.Class != elf.ELFCLASS64 || image.Machine != machine {
+		return fmt.Errorf("%s does not match %s ELF architecture", name, target)
+	}
+	info, err := buildinfo.Read(bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	settings := make(map[string]string)
+	for _, setting := range info.Settings {
+		settings[setting.Key] = setting.Value
+	}
+	if settings["GOOS"] != "linux" || "linux-"+settings["GOARCH"] != target {
+		return fmt.Errorf("%s has unexpected Go target", name)
+	}
+	if info.Path != "github.com/otuschhoff/adbind/cmd/"+name {
+		return fmt.Errorf("%s does not contain the expected command", name)
+	}
+	symbols, err := image.Symbols()
+	if err != nil {
+		return fmt.Errorf("linked version symbols unavailable: %w", err)
+	}
+	for _, symbol := range symbols {
+		if symbol.Name != "main.version" || int(symbol.Section) >= len(image.Sections) {
+			continue
+		}
+		section := image.Sections[symbol.Section]
+		data, err := section.Data()
+		if err != nil {
+			return err
+		}
+		if symbol.Value < section.Addr {
+			break
+		}
+		offset := symbol.Value - section.Addr
+		if offset > uint64(len(data)) || uint64(len(data))-offset < 16 {
+			break
+		}
+		address := image.ByteOrder.Uint64(data[offset:])
+		length := image.ByteOrder.Uint64(data[offset+8:])
+		if length != uint64(len(version)) {
+			break
+		}
+		for _, section := range image.Sections {
+			if address < section.Addr || address-section.Addr > section.Size {
+				continue
+			}
+			data, err := section.Data()
+			if err != nil {
+				return err
+			}
+			offset := address - section.Addr
+			if offset <= uint64(len(data)) && length <= uint64(len(data))-offset &&
+				string(data[offset:offset+length]) == version {
+				return nil
+			}
+		}
+		break
+	}
+	return errors.New("linked main.version does not match requested release version")
+}
+
+func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
+	files := map[string][]byte{"README.txt": []byte(linuxPackageReadme)}
+	for _, name := range linuxDocuments {
+		body, err := read(source, name, maxOperatorBytes)
+		if err != nil {
+			return nil, err
+		}
+		if name == "linux-proxy.yaml.example" {
+			err = safeLinuxExample(body)
+		} else {
+			err = safeText(body)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", name, err)
+		}
+		files[name] = body
+	}
+	if _, err := source.Lstat("LICENSE"); err == nil {
+		body, err := read(source, "LICENSE", maxOperatorBytes)
+		if err != nil {
+			return nil, err
+		}
+		if err := safeText(body); err != nil {
+			return nil, err
+		}
+		files["LICENSE"] = body
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return files, nil
+}
+
+func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]byte, error) {
+	if err := ValidateVersion(version); err != nil {
+		return nil, err
+	}
+	if err := ValidateTarget(target); err != nil || target == "windows-amd64" {
+		return nil, errors.New("Linux collection requires linux-amd64 or linux-arm64")
+	}
+	files, err := collectArtifacts(artifactDir, linuxArtifacts, version, "", func(body []byte, name, version string) error {
+		return verifyLinuxExecutable(body, name, version, target)
+	})
+	if err != nil {
+		return nil, err
+	}
+	source, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	defer source.Close()
+	operator, err := linuxOperatorFiles(source)
+	if err != nil {
+		return nil, err
+	}
+	for name, body := range operator {
+		files[name] = body
+	}
+	return files, nil
+}
+
+func archiveLinux(files map[string][]byte, version, target string) ([]byte, error) {
+	if err := ValidateTarget(target); err != nil || target == "windows-amd64" {
+		return nil, errors.New("Linux archive requires linux-amd64 or linux-arm64")
+	}
+	expected := append([]string{"README.txt"}, linuxArtifacts...)
+	expected = append(expected, linuxDocuments...)
+	return archivePayload(files, version, target, expected)
+}
+
+func BuildLinux(sourceDir, artifactDir, outputDir, version, target string) (string, error) {
+	files, err := CollectLinux(sourceDir, artifactDir, version, target)
+	if err != nil {
+		return "", err
+	}
+	body, err := archiveLinux(files, version, target)
+	if err != nil {
+		return "", err
+	}
+	return writeArchive(body, outputDir, "adbind-"+version+"-"+target+".zip")
+}
