@@ -16,12 +16,19 @@ var ErrProxyProtocol = errors.New("invalid bounded LDAP protocol")
 
 type boundedLDAPConn struct {
 	net.Conn
-	frame []byte
+	frame          []byte
+	administrative bool
 }
 
 // ProxyFrames bounds and validates decrypted LDAP before the dependency's BER
 // decoder can allocate from peer-supplied lengths or recurse into nested values.
 func ProxyFrames(conn net.Conn) net.Conn { return &boundedLDAPConn{Conn: conn} }
+
+// AdministrativeFrames retains proxy BER bounds but permits only the host
+// provisioning operation's additional Add/Modify result messages.
+func AdministrativeFrames(conn net.Conn) net.Conn {
+	return &boundedLDAPConn{Conn: conn, administrative: true}
+}
 
 func (c *boundedLDAPConn) Read(output []byte) (int, error) {
 	if len(output) == 0 {
@@ -35,7 +42,7 @@ func (c *boundedLDAPConn) Read(output []byte) (int, error) {
 		if err := boundedBER(frame[header:]); err != nil {
 			return 0, fmt.Errorf("%w: %v", ErrProxyProtocol, err)
 		}
-		if err := proxyResponseShape(frame); err != nil {
+		if err := boundedResponseShape(frame, c.administrative); err != nil {
 			return 0, fmt.Errorf("%w: %v", ErrProxyProtocol, err)
 		}
 		c.frame = frame
@@ -46,6 +53,10 @@ func (c *boundedLDAPConn) Read(output []byte) (int, error) {
 }
 
 func proxyResponseShape(frame []byte) error {
+	return boundedResponseShape(frame, false)
+}
+
+func boundedResponseShape(frame []byte, administrative bool) error {
 	packet, err := ber.DecodePacketErr(frame)
 	invalid := errors.New("invalid bounded upstream LDAP response shape")
 	if err != nil || len(packet.Children) < 2 || len(packet.Children) > 3 {
@@ -61,6 +72,10 @@ func proxyResponseShape(frame []byte) error {
 		return ok && p.ClassType == ber.ClassUniversal && p.TagType == ber.TypePrimitive && p.Tag == ber.TagOctetString
 	}
 	switch op.Tag {
+	case ldap.ApplicationAddResponse, ldap.ApplicationModifyResponse:
+		if !administrative || len(op.Children) != 3 || !validLDAPResult(op) {
+			return invalid
+		}
 	case ldap.ApplicationSearchResultEntry:
 		if len(op.Children) != 2 || !octet(op.Children[0]) || op.Children[1].Tag != ber.TagSequence || op.Children[1].ClassType != ber.ClassUniversal || op.Children[1].TagType != ber.TypeConstructed {
 			return invalid
@@ -124,6 +139,24 @@ func proxyResponseShape(frame []byte) error {
 		}
 	}
 	return nil
+}
+
+func validLDAPResult(op *ber.Packet) bool {
+	if len(op.Children) < 3 || op.Children[0].ClassType != ber.ClassUniversal ||
+		op.Children[0].TagType != ber.TypePrimitive || op.Children[0].Tag != ber.TagEnumerated {
+		return false
+	}
+	code, ok := op.Children[0].Value.(int64)
+	if !ok || code < 0 || code > 65535 {
+		return false
+	}
+	for _, value := range op.Children[1:3] {
+		if _, ok := value.Value.(string); !ok || value.ClassType != ber.ClassUniversal ||
+			value.TagType != ber.TypePrimitive || value.Tag != ber.TagOctetString {
+			return false
+		}
+	}
+	return true
 }
 
 func boundedBER(body []byte) error {

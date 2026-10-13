@@ -989,9 +989,85 @@ delegation errors, writable-DC proof, TLS-before-secret enforcement, uniform
 AES/KVNO, keytab/SPN preservation, native root-controlled configuration handoff
 and runtime-owner preservation. A separately authorized real-AD read-only
 ownership check passed on the existing host keytab. It does not establish
-new-account/reset/SPN mutation qualification. L10 durable recovery,
-end-to-end cancellation and fault-injection gates remain necessary before
-release; AD password reset and local publication are not a single transaction.
+new-account/reset/SPN mutation qualification. AD password reset and local
+publication are not a single transaction; the L10 safeguards below address
+local recovery, not AD replication convergence or release certification.
+
+### Linux join/SPN recovery and cancellation (L10)
+
+Join and SPN add/delete require root-controlled real artifact directories and
+root for controlled recovery publication. Root does not substitute for AD
+delegation. Destination parents must already exist and cannot be group/world
+writable, even with a sticky bit. A private controlled directory below a
+trusted sticky ancestor is allowed; a shared `/tmp` destination is not.
+Output names using the
+`.adjoin-` prefix or `.identity.json`, `.join-pending.json` and
+`.adbind-join.lock` suffixes are reserved. Private non-linked lock files next to
+each destination serialize competing joins/SPN updates, including joins using
+different keytabs but the same Kerberos configuration.
+
+Before any account mutation, preflight validates destinations/owners and
+stages recoverable AES keys and Kerberos configuration in an operation-owned
+`.adjoin-recovery-<random-id>` directory beside the keytab. Its mode is 0700;
+all candidates, original backups and `journal.json` are 0600. The journal
+records exact paths, original hashes/modes/UID/GID, selected account/DC, object
+identity, operation stages and confirmed KVNO. Neither administrative nor
+machine passwords are escrowed. Before actual KVNO readback, the staged
+keytab's version is explicitly provisional: `kvno_confirmed: false` and journal
+KVNO 0. Its AES key material is recoverable, but a staged version is not proof
+of the actual AD version and is never published as authoritative.
+
+Every AD write has a durable intent followed by a confirmed stage only after
+its reply. A missing/failed reply is ambiguous, not proof that AD stayed
+unchanged. File data is synced before atomic rename; parent directories are
+synced afterward. Candidate TGT and protected identity must pass before active
+keytab, Kerberos configuration and selected identity publication. Original
+files are retained during publication, external file/owner changes refuse
+overwrite, and SPN changes require exact object/readback confirmation.
+
+Before the first mutation, `<keytab>.join-pending.json` prevents normal daemon
+startup/reload and subsequent join/SPN commands from adopting incomplete
+artifacts, even if ownership metadata is absent. Success removes and syncs
+that marker only after all publications finish, then removes private candidate
+copies/backups. Pre-mutation failures clean unused candidates. Any uncertain
+or confirmed AD mutation retains the private recovery directory and reports
+nonzero `recovery_required`, its last durable stage and exact journal path.
+No old-file restoration is claimed to reverse an AD password change.
+
+If recovery is required:
+
+1. Do not blindly rerun join, delete the pending marker, reset the account,
+   start the daemon or copy old keys back over new keys.
+2. Inspect the **non-secret** `journal.json` as root. `history` distinguishes
+   attempted from confirmed stages; `originals` maps backup names to exact
+   destinations and their previous ownership. Keep `candidate.keytab`,
+   `candidate.krb5.conf`, any `candidate.identity.json`, and `original-*`
+   private. Never print/upload keytab bytes or put passwords in commands/logs.
+3. With separately authorized AD authority, verify the recorded SID/GUID/DN
+   and actual KVNO on the recorded writable DC. If KVNO is unconfirmed, have
+   the recovery operator re-version the retained candidate AES entries to
+   actual authoritative readback; do not assume version 1.
+4. Verify a machine TGT and protected identity with the candidate before
+   completing any remaining publications. Preserve runtime UID/GID and 0600
+   keytab mode; keep non-secret identity root-controlled. Restore originals
+   only when AD identity/credential state positively proves that appropriate.
+5. Remove/sync the pending marker only after confirming coherent verified
+   active artifacts. Retain redacted stage evidence, then remove the exact
+   private operation directory when its credentials are no longer needed.
+
+These are operator recovery steps, not a Linux `--resume` or automatic rollback
+command. The pending marker intentionally fails closed until that recovery is
+completed. Cancellation cannot undo submitted AD writes.
+
+The library applies a two-minute maximum operation budget and honors shorter
+caller deadlines. Administrative TLS/Bind, bounded LDAP searches/writes,
+shared nonrecursive DNS discovery and operation-owned Kerberos verification
+honor cancellation. TGT attempts use the same selected DC and the shared
+context-managed Kerberos transport; retry sleeps cancel and clients/workers
+drain. The controller carries SIGINT/SIGTERM cancellation through join and
+SPN input/library calls. SPN prompts use the same byte-preserving non-echoing
+terminal reader as join. TLS or administrative Bind failure never causes a
+password retry, sealing/plaintext fallback or reflective password diagnostic.
 
 ## Linux systemd journal logging
 

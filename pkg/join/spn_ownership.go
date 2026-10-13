@@ -6,14 +6,48 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"unicode"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
+
+func beginSPNTransaction(ctx context.Context, operation string, resolved *joinedHostConfig) (*joinTransaction, error) {
+	if os.Geteuid() != 0 {
+		return nil, errors.New("SPN mutation requires root for controlled recoverable keytab publication")
+	}
+	path, err := filepath.Abs(resolved.KeytabPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := netutil.ValidateRootControlledParents(path); err != nil {
+		return nil, err
+	}
+	return beginJoinTransaction(ctx, operation, resolved.ComputerAccount+"@"+resolved.Realm, path, "")
+}
+
+func verifySPNDirectoryState(directory computerDirectory, baseDN, account string, expected *ldap.Entry, spn string, present bool) error {
+	actual, err := findExistingComputer(directory, baseDN, account)
+	if err != nil {
+		return err
+	}
+	if err := sameComputerIdentity(expected, actual); err != nil {
+		return err
+	}
+	found := false
+	for _, value := range actual.GetAttributeValues("servicePrincipalName") {
+		found = found || strings.EqualFold(spn, value)
+	}
+	if found != present {
+		return errors.New("protected SPN readback does not confirm the requested change; retain recovery artifacts")
+	}
+	return nil
+}
 
 func validatedSPN(spn, realm string) (string, error) {
 	if strings.IndexFunc(spn, unicode.IsSpace) >= 0 || strings.ContainsAny(spn, "\\\x00") {

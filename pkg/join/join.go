@@ -20,14 +20,11 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
-	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	krbclient "github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -74,19 +71,39 @@ type Result struct {
 }
 
 var (
-	hostnameFunc                 = os.Hostname
-	interfaceAddrsFunc           = net.InterfaceAddrs
-	reverseLookupFunc            = net.LookupAddr
-	randomReader       io.Reader = rand.Reader
+	hostnameFunc             = os.Hostname
+	interfaceAddrsFunc       = net.InterfaceAddrs
+	reverseLookupContextFunc = func(ctx context.Context, address string) ([]string, error) {
+		ensureGlobalDNSResolver("")
+		return dns.GetResolver().LookupAddr(ctx, address)
+	}
+	randomReader io.Reader = rand.Reader
 )
 
+type joinOperationDependencies struct {
+	discover    func(context.Context, string) error
+	conf        func(string) (string, error)
+	tgt         func(context.Context, *resolvedOptions, string, string) error
+	identity    func(context.Context, *resolvedOptions, string, string, string, string) (*ldap.Entry, error)
+	transaction func(context.Context, string, string, string, string) (*joinTransaction, error)
+}
+
 func Run(ctx context.Context, opts Options) (*Result, error) {
+	return runJoinOperation(ctx, opts, joinOperationDependencies{
+		dcrouter.DiscoverDomainContext, krb5.BuildDirectKrb5ConfFromTopology,
+		verifyCandidateTGT, verifyProtectedComputerIdentity, beginJoinTransaction,
+	})
+}
+
+func runJoinOperation(ctx context.Context, opts Options, dependencies joinOperationDependencies) (_ *Result, resultErr error) {
+	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
+	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "starting join")
 
-	resolved, err := resolveOptions(opts)
+	resolved, err := resolveOptionsContext(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +117,22 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err := netutil.ValidateRootControlledParents(identityPath); err != nil {
 		return nil, fmt.Errorf("join ownership path: %w", err)
 	}
+	for _, path := range []string{resolved.KeytabPath, resolved.Krb5ConfPath} {
+		absolute, err := filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		if err := netutil.ValidateRootControlledParents(absolute); err != nil {
+			return nil, err
+		}
+	}
+	tx, err := dependencies.transaction(ctx, "join", resolved.ComputerPrincipal, resolved.KeytabPath, resolved.Krb5ConfPath)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		resultErr = tx.failure(errors.Join(resultErr, tx.finish()))
+	}()
 	binding, err := keytabutil.ReadJoinIdentity(resolved.KeytabPath)
 	if err != nil {
 		return nil, err
@@ -108,7 +141,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
 	ensureGlobalDNSResolver(resolved.Domain)
-	if err := discovery.EnsureDomainDiscovered(resolved.Domain); err != nil {
+	if err := dependencies.discover(ctx, resolved.Domain); err != nil {
 		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
 
@@ -117,21 +150,25 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "using LDAP server url=%s host=%s", ldapURL, ldapHost)
+	tx.record.LDAPServer = ldapURL
 
-	conn, err := connectAdminLDAP(ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword, resolved.TLSCAPath)
+	conn, err := connectAdminLDAPContext(ctx, ldapURL, ldapHost, resolved.BindUser, resolved.AdminPassword, resolved.TLSCAPath)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
+	stopCancel := closeOnCancel(ctx, conn)
+	defer stopCancel()
+	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 	verbosef(opts.Verbose, "LDAP bind successful as %s", resolved.BindUser)
 
-	baseDN, netbiosName, err := discoverDomainMetadata(conn, resolved.Domain)
+	baseDN, netbiosName, err := discoverDomainMetadata(directory, resolved.Domain)
 	if err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "domain metadata baseDN=%s netbios=%s", baseDN, netbiosName)
 
-	existing, err := findExistingComputer(conn, baseDN, resolved.ComputerAccount)
+	existing, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -156,7 +193,7 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			return nil, stageErr
 		}
 		defer os.Remove(currentCandidate)
-		identity, err := verifyProtectedComputerIdentity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
+		identity, err := dependencies.identity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
 		if err != nil {
 			return nil, fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, err)
 		}
@@ -164,63 +201,92 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 			return nil, err
 		}
 		resolved.ownedObject = identity
+		tx.record.ObjectDN = identity.DN
+		tx.record.ObjectSID, tx.record.ObjectGUID, err = computerIdentityValues(identity)
+		if err != nil {
+			return nil, err
+		}
 		resolved.HostSPNs = mergeOwnedSPNs(existing.GetAttributeValues("servicePrincipalName"), resolved.HostSPNs)
 		resolved.KeytabPrincipals = uniqueKeytabPrincipals(append(resolved.KeytabPrincipals, existing.GetAttributeValues("servicePrincipalName")...))
 	}
-	computerDN, err := ensureComputerAccount(conn, baseDN, resolved, netbiosName)
+	// The keys are recoverable before reset; KVNO 1 is an explicitly provisional
+	// staging value, never authoritative readback or an active publication.
+	provisional, err := buildMergedKeytab(resolved, 1)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.stage("candidate.keytab", provisional)
+	clear(provisional)
+	if err != nil {
+		return nil, err
+	}
+	krb5Conf, err := dependencies.conf(resolved.Domain)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.stage("candidate.krb5.conf", []byte(krb5Conf)); err != nil {
+		return nil, err
+	}
+	computerDN, err := ensureComputerAccount(directory, baseDN, resolved, netbiosName)
 	if err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "computer object ready dn=%s", computerDN)
 
-	_, objectGUID, err := computerIdentityValues(resolved.ownedObject)
+	objectSID, objectGUID, err := computerIdentityValues(resolved.ownedObject)
 	if err != nil {
 		return nil, err
 	}
+	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID = computerDN, objectSID, objectGUID
+	if err := tx.save("account_confirmed"); err != nil {
+		return nil, err
+	}
 	target := "<GUID=" + objectGUID + ">"
-	if err := setComputerPassword(conn, target, resolved.ComputerPassword); err != nil {
+	if err := setComputerPassword(directory, target, resolved.ComputerPassword); err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "computer password updated")
 
-	if err := updatePostPasswordAttributes(conn, target); err != nil {
+	if err := updatePostPasswordAttributes(directory, target); err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "post-password attributes updated")
 
-	kvno, err := readComputerKVNO(conn, target)
+	kvno, err := readComputerKVNO(directory, target)
 	if err != nil {
 		return nil, err
 	}
-
 	keytabBytes, err := buildMergedKeytab(resolved, kvno)
 	if err != nil {
 		return nil, err
 	}
-	verbosef(opts.Verbose, "keytab built with kvno=%d", kvno)
-
-	krb5Conf, err := krb5.BuildDirectKrb5ConfFromTopology(resolved.Domain)
-	if err != nil {
+	defer clear(keytabBytes)
+	if err := tx.stage("candidate.keytab", keytabBytes); err != nil {
 		return nil, err
 	}
-	// Samba-style machine TGT verification uses the machine account principal
-	// (COMPUTER$), not host/<name> service principals.
-	verifyPrincipals := []string{resolved.ComputerAccount}
-	if err := verifyMachineTGT(verifyPrincipals, resolved.Realm, keytabBytes, krb5Conf, ldapHost, opts.Verbose); err != nil {
-		return nil, fmt.Errorf("AD password updated, active artifacts not published; machine TGT verification failed: %w", err)
+	tx.record.KVNO, tx.record.KVNOConfirmed = uint32(kvno), true
+	if err := tx.save("kvno_confirmed"); err != nil {
+		return nil, err
+	}
+	verbosef(opts.Verbose, "keytab built with kvno=%d", kvno)
+
+	if err := tx.save("verifying_tgt"); err != nil {
+		return nil, err
+	}
+	candidate := filepath.Join(tx.dir, "candidate.keytab")
+	if err := dependencies.tgt(ctx, resolved, candidate, ldapHost); err != nil {
+		return nil, err
 	}
 	verbosef(opts.Verbose, "machine TGT verification successful")
 
-	candidate, err := stageCandidateKeytab(resolved.KeytabPath, keytabBytes)
-	if err != nil {
+	if err := tx.save("verifying_identity"); err != nil {
 		return nil, err
 	}
-	defer os.Remove(candidate)
-	identity, err := verifyProtectedComputerIdentity(ctx, resolved, ldapURL, ldapHost, candidate, baseDN)
+	identity, err := dependencies.identity(ctx, resolved, ldapURL, ldapHost, candidate, baseDN)
 	if err != nil {
 		return nil, fmt.Errorf("AD password updated, active artifacts not published; protected candidate identity verification failed: %w", err)
 	}
-	adminIdentity, err := findExistingComputer(conn, baseDN, resolved.ComputerAccount)
+	adminIdentity, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -245,13 +311,25 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomically(resolved.KeytabPath, keytabBytes, 0600); err != nil {
+	if err := tx.stage("candidate.identity.json", identityBody); err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomically(resolved.Krb5ConfPath, []byte(krb5Conf), 0644); err != nil {
+	if err := tx.save("candidate_verified"); err != nil {
 		return nil, err
 	}
-	if err := writeFileAtomically(identityPath, identityBody, 0644); err != nil {
+	for _, artifact := range []struct {
+		path, candidate, stage string
+		mode                   os.FileMode
+	}{
+		{resolved.KeytabPath, "candidate.keytab", "keytab", 0600},
+		{resolved.Krb5ConfPath, "candidate.krb5.conf", "krb5_conf", 0644},
+		{identityPath, "candidate.identity.json", "identity", 0644},
+	} {
+		if err := tx.publish(ctx, artifact.path, artifact.candidate, artifact.stage, artifact.mode); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.commit(ctx); err != nil {
 		return nil, err
 	}
 
@@ -297,6 +375,15 @@ type resolvedOptions struct {
 }
 
 func resolveOptions(opts Options) (*resolvedOptions, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), joinOperationBudget)
+	defer cancel()
+	return resolveOptionsContext(ctx, opts)
+}
+
+func resolveOptionsContext(ctx context.Context, opts Options) (*resolvedOptions, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	domain := normalizeDomain(opts.Domain)
 	hostname, err := hostnameFunc()
 	if err != nil {
@@ -323,7 +410,10 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 		domain = detectDomainFromHostname(hostname)
 	}
 	if domain == "" {
-		domain = detectDomainFromReverseDNS()
+		domain = detectDomainFromReverseDNSContext(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if domain == "" {
 		return nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
@@ -441,18 +531,28 @@ func normalizeLDAPURL(raw string) (string, string, error) {
 }
 
 func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
+	return connectAdminLDAPContext(context.Background(), ldapURL, serverHost, bindUser, password, tlsCAPath)
+}
+
+func connectAdminLDAPContext(ctx context.Context, ldapURL string, serverHost string, bindUser string, password string, tlsCAPath string) (*ldap.Conn, error) {
 	tlsConfig, err := buildLDAPTLSConfig(serverHost, tlsCAPath)
 	if err != nil {
 		return nil, err
 	}
-	conn, _, err := ldaptransport.DialProxy(context.Background(), ldapURL, tlsConfig, nil, nil)
+	conn, _, err := ldaptransport.DialAdministrative(ctx, ldapURL, tlsConfig, joinDirectoryDialer{})
 	if err != nil {
 		return nil, fmt.Errorf("connect protected LDAP %s: %w", ldapURL, err)
 	}
 	conn.SetTimeout(5 * time.Second)
+	stopCancel := closeOnCancel(ctx, conn)
+	defer stopCancel()
+	if err := ctx.Err(); err != nil {
+		conn.Close()
+		return nil, err
+	}
 	if err := conn.Bind(bindUser, password); err != nil {
 		conn.Close()
-		return nil, fmt.Errorf("bind %s over protected LDAP: %w", bindUser, err)
+		return nil, errors.Join(ctx.Err(), &administrativeBindFailure{cause: err})
 	}
 	return conn, nil
 }
@@ -465,7 +565,9 @@ func buildLDAPTLSConfig(serverHost string, tlsCAPath string) (*tls.Config, error
 	return trust.TLSConfig(serverHost)
 }
 
-func discoverDomainMetadata(conn *ldap.Conn, fallbackDomain string) (string, string, error) {
+func discoverDomainMetadata(conn interface {
+	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
+}, fallbackDomain string) (string, string, error) {
 	info := domaininfo.NewDomainInfo(exactMetadataSearcher{Searcher: conn}, "")
 	rootDSE, err := info.GetRootDSE([]string{"defaultNamingContext", "configurationNamingContext", "dsServiceName"})
 	if err != nil {
@@ -758,8 +860,11 @@ func readComputerKVNO(conn computerDirectory, computerDN string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("read kvno for %s: %w", computerDN, err)
 	}
-	if len(result.Entries) != 1 || len(result.Referrals) != 0 {
+	if result == nil || len(result.Entries) != 1 || len(result.Referrals) != 0 || result.Entries[0] == nil {
 		return 0, fmt.Errorf("computer account %s disappeared after join", computerDN)
+	}
+	if len(result.Entries[0].GetAttributeValues("msDS-KeyVersionNumber")) != 1 {
+		return 0, errors.New("msDS-KeyVersionNumber requires one authoritative value")
 	}
 	kvnoStr := strings.TrimSpace(result.Entries[0].GetAttributeValue("msDS-KeyVersionNumber"))
 	if kvnoStr == "" {
@@ -846,110 +951,6 @@ func shouldReplaceKeytabPrincipal(entryRealm string, components []string, realm 
 	return false
 }
 
-func verifyMachineTGT(accounts []string, realm string, keytabBytes []byte, krb5Conf string, preferredKDC string, verbose bool) error {
-	kt := keytab.New()
-	if err := kt.Unmarshal(keytabBytes); err != nil {
-		return fmt.Errorf("unmarshal generated keytab: %w", err)
-	}
-	if len(accounts) == 0 {
-		return fmt.Errorf("no principals provided for TGT verification")
-	}
-
-	var failures []string
-	for _, account := range accounts {
-		verbosef(verbose, "verifying machine TGT with principal %s@%s", account, realm)
-		if err := verifyMachineTGTWithRetries(account, realm, kt, krb5Conf, verbose); err == nil {
-			return nil
-		} else {
-			verbosef(verbose, "TGT verification with generated krb5.conf failed for %s@%s: %v", account, realm, err)
-			if strings.TrimSpace(preferredKDC) == "" {
-				failures = append(failures, err.Error())
-				continue
-			}
-
-			// Fallback: pin verification to the same DC used for LDAP join writes.
-			fallbackConf := buildSingleKDCConf(realm, preferredKDC)
-			verbosef(verbose, "retrying TGT verification for %s@%s pinned to preferred KDC %s", account, realm, preferredKDC)
-			if fallbackErr := verifyMachineTGTWithRetries(account, realm, kt, fallbackConf, verbose); fallbackErr == nil {
-				return nil
-			} else {
-				failures = append(failures, fmt.Sprintf("%s@%s via preferred KDC %s: %v", account, realm, preferredKDC, fallbackErr))
-			}
-		}
-	}
-
-	return fmt.Errorf("verify TGT acquisition failed for principals [%s]: %s", strings.Join(accounts, ", "), strings.Join(failures, " | "))
-}
-
-func verifyMachineTGTWithRetries(account string, realm string, kt *keytab.Keytab, krb5Conf string, verbose bool) error {
-	const attempts = 5
-	const retryDelay = 2 * time.Second
-
-	var lastErr error
-	for attempt := 1; attempt <= attempts; attempt++ {
-		conf, err := krbconfig.NewFromString(krb5Conf)
-		if err != nil {
-			return fmt.Errorf("parse generated krb5.conf: %w", err)
-		}
-		client := krbclient.NewWithKeytab(account, realm, kt, conf, krbclient.DisablePAFXFAST(true))
-		err = client.AffirmLogin()
-		client.Destroy()
-		if err == nil {
-			if attempt > 1 {
-				verbosef(verbose, "TGT verification succeeded on retry %d/%d", attempt, attempts)
-			}
-			return nil
-		}
-
-		lastErr = fmt.Errorf("verify TGT acquisition for %s@%s: %w", account, realm, err)
-		if attempt < attempts {
-			verbosef(verbose, "TGT verification attempt %d/%d failed: %v; retrying in %s", attempt, attempts, err, retryDelay)
-			time.Sleep(retryDelay)
-		}
-	}
-
-	return lastErr
-}
-
-func buildSingleKDCConf(realm string, kdc string) string {
-	realm = strings.ToUpper(strings.TrimSpace(realm))
-	kdc = strings.TrimSpace(kdc)
-	domain := strings.ToLower(realm)
-
-	b := &strings.Builder{}
-	b.WriteString("[libdefaults]\n")
-	b.WriteString(" default_realm = ")
-	b.WriteString(realm)
-	b.WriteString("\n")
-	b.WriteString(" dns_lookup_kdc = false\n")
-	b.WriteString(" dns_lookup_realm = false\n")
-	b.WriteString(" rdns = false\n\n")
-	b.WriteString(" default_tkt_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
-	b.WriteString(" default_tgs_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n")
-	b.WriteString(" permitted_enctypes = aes256-cts-hmac-sha1-96 aes128-cts-hmac-sha1-96\n\n")
-	b.WriteString("[realms]\n")
-	b.WriteString(" ")
-	b.WriteString(realm)
-	b.WriteString(" = {\n")
-	b.WriteString("  kdc = ")
-	b.WriteString(kdc)
-	b.WriteString("\n")
-	b.WriteString(" }\n\n")
-	b.WriteString("[domain_realm]\n")
-	b.WriteString(" .")
-	b.WriteString(domain)
-	b.WriteString(" = ")
-	b.WriteString(realm)
-	b.WriteString("\n")
-	b.WriteString(" ")
-	b.WriteString(domain)
-	b.WriteString(" = ")
-	b.WriteString(realm)
-	b.WriteString("\n")
-
-	return b.String()
-}
-
 func detectDomainFromHostname(hostname string) string {
 	hostname = strings.TrimSpace(strings.ToLower(hostname))
 	parts := strings.Split(hostname, ".")
@@ -960,6 +961,12 @@ func detectDomainFromHostname(hostname string) string {
 }
 
 func detectDomainFromReverseDNS() string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return detectDomainFromReverseDNSContext(ctx)
+}
+
+func detectDomainFromReverseDNSContext(ctx context.Context) string {
 	addrs, err := interfaceAddrsFunc()
 	if err != nil {
 		return ""
@@ -969,7 +976,7 @@ func detectDomainFromReverseDNS() string {
 		if !ok || ipNet.IP == nil || ipNet.IP.IsLoopback() || ipNet.IP.To4() == nil {
 			continue
 		}
-		names, err := reverseLookupFunc(ipNet.IP.String())
+		names, err := reverseLookupContextFunc(ctx, ipNet.IP.String())
 		if err != nil || len(names) == 0 {
 			continue
 		}
@@ -1111,13 +1118,16 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) error {
 		tmp.Close()
 		return fmt.Errorf("chmod temp file for %s: %w", path, err)
 	}
+	if err := tmp.Sync(); err != nil {
+		return errors.Join(fmt.Errorf("sync candidate for %s: %w", path, err), tmp.Close())
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp file for %s: %w", path, err)
 	}
 	if err := os.Rename(tmpPath, path); err != nil {
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
-	return nil
+	return syncJoinDirectory(dir)
 }
 
 func ensureGlobalDNSResolver(primaryDomain string) {

@@ -12,7 +12,6 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
-	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -75,7 +74,9 @@ type DeleteSPNResult struct {
 }
 
 func ListSPNs(ctx context.Context, opts ListSPNOptions) (*ListSPNResult, error) {
-	_ = ctx
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	resolved, err := resolveJoinedHostConfig(opts.ConfigPath, opts.KeytabPath)
 	if err != nil {
@@ -88,11 +89,18 @@ func ListSPNs(ctx context.Context, opts ListSPNOptions) (*ListSPNResult, error) 
 	}
 
 	spns := collectMachineSPNPrincipals(kt, resolved.Realm, resolved.ComputerAccount)
+	if err := errors.Join(ctx.Err(), keytabutil.CheckJoinPending(resolved.KeytabPath)); err != nil {
+		return nil, err
+	}
 	return &ListSPNResult{KeytabPath: resolved.KeytabPath, SPNs: spns}, nil
 }
 
-func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, error) {
-	_ = ctx
+func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (_ *DeleteSPNResult, resultErr error) {
+	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	spnValue := strings.TrimSpace(opts.SPN)
 	if spnValue == "" {
@@ -103,6 +111,11 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 	if err != nil {
 		return nil, err
 	}
+	tx, err := beginSPNTransaction(ctx, "spn_delete", resolved)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = tx.failure(errors.Join(resultErr, tx.finish())) }()
 
 	adminUser := strings.TrimSpace(opts.AdminUser)
 	if adminUser == "" {
@@ -116,7 +129,7 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
 	ensureGlobalDNSResolver(resolved.Domain)
-	if err := discovery.EnsureDomainDiscovered(resolved.Domain); err != nil {
+	if err := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); err != nil {
 		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
 
@@ -128,19 +141,23 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 	if err != nil {
 		return nil, err
 	}
+	tx.record.LDAPServer = ldapURL
 
-	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
+	conn, err := connectAdminLDAPContext(ctx, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
+	stopCancel := closeOnCancel(ctx, conn)
+	defer stopCancel()
+	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
-	baseDN, _, err := discoverDomainMetadata(conn, resolved.Domain)
+	baseDN, _, err := discoverDomainMetadata(directory, resolved.Domain)
 	if err != nil {
 		return nil, err
 	}
 
-	computerEntry, err := findExistingComputer(conn, baseDN, resolved.ComputerAccount)
+	computerEntry, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -154,10 +171,10 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseForeignSPNs(conn, baseDN, computerEntry, []string{spnValue}); err != nil {
+	if err := refuseForeignSPNs(directory, baseDN, computerEntry, []string{spnValue}); err != nil {
 		return nil, err
 	}
-	_, guid, err := computerIdentityValues(computerEntry)
+	sid, guid, err := computerIdentityValues(computerEntry)
 	if err != nil {
 		return nil, err
 	}
@@ -169,18 +186,30 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 	if err != nil {
 		return nil, err
 	}
-	removedFromAD, err := deleteSPNFromComputer(conn, "<GUID="+guid+">", spnValue)
-	if err != nil {
-		return nil, err
-	}
-
 	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(encoded)
-	if err := writeFileAtomically(resolved.KeytabPath, encoded, 0600); err != nil {
-		return nil, fmt.Errorf("SPN deleted in AD but keytab publication failed: %w", err)
+	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID, tx.record.SPN = computerEntry.DN, sid, guid, spnValue
+	if err := tx.stage("candidate.keytab", encoded); err != nil {
+		return nil, err
+	}
+	removedFromAD, err := deleteSPNFromComputer(directory, "<GUID="+guid+">", spnValue)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifySPNDirectoryState(directory, baseDN, resolved.ComputerAccount, computerEntry, spnValue, false); err != nil {
+		return nil, err
+	}
+	if err := tx.save("spn_confirmed"); err != nil {
+		return nil, err
+	}
+	if err := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0600); err != nil {
+		return nil, err
+	}
+	if err := tx.commit(ctx); err != nil {
+		return nil, err
 	}
 
 	return &DeleteSPNResult{
@@ -197,8 +226,12 @@ func DeleteSPN(ctx context.Context, opts DeleteSPNOptions) (*DeleteSPNResult, er
 	}, nil
 }
 
-func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
-	_ = ctx
+func AddSPN(ctx context.Context, opts AddSPNOptions) (_ *AddSPNResult, resultErr error) {
+	ctx, cancel := context.WithTimeout(ctx, joinOperationBudget)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	spnValue := strings.TrimSpace(opts.SPN)
 	if spnValue == "" {
@@ -209,6 +242,11 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	tx, err := beginSPNTransaction(ctx, "spn_add", resolved)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { resultErr = tx.failure(errors.Join(resultErr, tx.finish())) }()
 
 	adminUser := strings.TrimSpace(opts.AdminUser)
 	if adminUser == "" {
@@ -222,7 +260,7 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 
 	dcrouter.SetPrimaryDomain(resolved.Domain)
 	ensureGlobalDNSResolver(resolved.Domain)
-	if err := discovery.EnsureDomainDiscovered(resolved.Domain); err != nil {
+	if err := dcrouter.DiscoverDomainContext(ctx, resolved.Domain); err != nil {
 		return nil, fmt.Errorf("discover domain %s: %w", resolved.Domain, err)
 	}
 
@@ -234,19 +272,23 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	tx.record.LDAPServer = ldapURL
 
-	conn, err := connectAdminLDAP(ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
+	conn, err := connectAdminLDAPContext(ctx, ldapURL, ldapHost, bindUser, adminPassword, resolved.TLSCAPath)
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Close()
+	stopCancel := closeOnCancel(ctx, conn)
+	defer stopCancel()
+	directory := operationDirectory{ctx: ctx, conn: conn, tx: tx}
 
-	baseDN, _, err := discoverDomainMetadata(conn, resolved.Domain)
+	baseDN, _, err := discoverDomainMetadata(directory, resolved.Domain)
 	if err != nil {
 		return nil, err
 	}
 
-	computerEntry, err := findExistingComputer(conn, baseDN, resolved.ComputerAccount)
+	computerEntry, err := findExistingComputer(directory, baseDN, resolved.ComputerAccount)
 	if err != nil {
 		return nil, err
 	}
@@ -260,10 +302,10 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := refuseForeignSPNs(conn, baseDN, computerEntry, []string{spnValue}); err != nil {
+	if err := refuseForeignSPNs(directory, baseDN, computerEntry, []string{spnValue}); err != nil {
 		return nil, err
 	}
-	_, guid, err := computerIdentityValues(computerEntry)
+	sid, guid, err := computerIdentityValues(computerEntry)
 	if err != nil {
 		return nil, err
 	}
@@ -275,17 +317,29 @@ func AddSPN(ctx context.Context, opts AddSPNOptions) (*AddSPNResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := addSPNToComputer(conn, "<GUID="+guid+">", spnValue); err != nil {
-		return nil, err
-	}
-
 	encoded, err := netutil.ReadPrivateFile(candidate, 4<<20)
 	if err != nil {
 		return nil, err
 	}
 	defer clear(encoded)
-	if err := writeFileAtomically(resolved.KeytabPath, encoded, 0600); err != nil {
-		return nil, fmt.Errorf("SPN added in AD but keytab publication failed: %w", err)
+	tx.record.ObjectDN, tx.record.ObjectSID, tx.record.ObjectGUID, tx.record.SPN = computerEntry.DN, sid, guid, spnValue
+	if err := tx.stage("candidate.keytab", encoded); err != nil {
+		return nil, err
+	}
+	if err := addSPNToComputer(directory, "<GUID="+guid+">", spnValue); err != nil {
+		return nil, err
+	}
+	if err := verifySPNDirectoryState(directory, baseDN, resolved.ComputerAccount, computerEntry, spnValue, true); err != nil {
+		return nil, err
+	}
+	if err := tx.save("spn_confirmed"); err != nil {
+		return nil, err
+	}
+	if err := tx.publish(ctx, resolved.KeytabPath, "candidate.keytab", "keytab", 0600); err != nil {
+		return nil, err
+	}
+	if err := tx.commit(ctx); err != nil {
+		return nil, err
 	}
 
 	return &AddSPNResult{
@@ -381,7 +435,7 @@ func resolveJoinedHostConfig(configPathInput string, keytabPathOverride string) 
 	}, nil
 }
 
-func addSPNToComputer(conn *ldap.Conn, computerDN string, spn string) error {
+func addSPNToComputer(conn computerDirectory, computerDN string, spn string) error {
 	modReq := ldap.NewModifyRequest(computerDN, nil)
 	modReq.Add("servicePrincipalName", []string{spn})
 	if err := conn.Modify(modReq); err != nil {
@@ -404,7 +458,7 @@ func addSPNToComputer(conn *ldap.Conn, computerDN string, spn string) error {
 	return nil
 }
 
-func deleteSPNFromComputer(conn *ldap.Conn, computerDN string, spn string) (bool, error) {
+func deleteSPNFromComputer(conn computerDirectory, computerDN string, spn string) (bool, error) {
 	modReq := ldap.NewModifyRequest(computerDN, nil)
 	modReq.Delete("servicePrincipalName", []string{spn})
 	if err := conn.Modify(modReq); err != nil {

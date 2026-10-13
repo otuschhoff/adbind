@@ -837,3 +837,64 @@ Evidence is in `l09-check-reviewed.log`; the preceding complete gate is in
 `l09-check.log` is not passing evidence. No implementation findings remain
 within L09's scope; L10 recovery/cancellation and outstanding live/native
 qualification are not claimed complete.
+
+### L10 recovery implementation and qualification boundary
+
+The actual Linux join/SPN operation now preflights and exclusively locks every
+destination, including a shared Kerberos configuration. Private durable
+operation directories retain candidate AES keys before any account write,
+original backups/hashes/owners, exact identity/DC and attempted/confirmed
+stage history. No administrative or machine password is persisted. The
+pre-readback staged keytab version is explicitly provisional, with journal
+KVNO 0 and `kvno_confirmed: false`; actual positive KVNO is required for
+verification/publication. Failure or cancellation after an attempted mutation
+retains recoverable keys and exact paths without claiming rollback.
+
+File data and directory entries are synced around atomic publication. Active
+artifacts cannot overwrite outside-owner/content changes. A root-controlled
+pending marker fences normal daemon config/bootstrap/reload and further
+join/SPN commands, including legacy installations without identity metadata,
+until verified multi-artifact publication is complete. Successful completion
+removes/syncs that marker and disposes private candidate/backups; unused
+pre-mutation artifacts are cleaned. SPN add/delete use the same durable
+ownership and verify exact-object directory readback before local publication.
+
+Join has a two-minute ceiling and honors shorter caller deadlines through
+nonrecursive DNS, administrative TLS/Bind, bounded LDAP work, machine
+verification and cancellable TGT retries. TGT verification reuses the shared
+operation-owned Kerberos service pinned to the write DC rather than raw
+uncancellable dependency networking. Administrative/SPN cancellation closes
+and joins owned LDAP connections; the real controller uses its signal context
+and the shared no-echo terminal reader for SPN credentials.
+
+L10's administrative password-reset wire regression exposed an L09 integration
+defect: the shared bounded proxy response shape rejected Add/Modify results.
+The shared transport now has a verified-TLS administrative mode permitting
+only these additional result shapes, retaining frame/depth/node/result limits
+without widening proxy protocol/write authority. This tightly coupled repair
+is part of L10, not a duplicate/amendment of L09.
+
+Offline fault tests cover before/after password intent/reply, candidate
+verification, every active write and confirmation, pending-marker cleanup,
+unknown KVNO recovery, concurrency, outside-file conflict and cancellation.
+Native root exercises the actual shared join operation through real verified
+TLS administrative Add/Modify wire fixtures, with every mutation/publication
+failure retained privately. Those fixtures substitute Kerberos/AD identity
+verification and do **not** qualify live AD reset or new AES keys.
+Bounded administrative Bind and real KDC-socket cancellation/drain tests,
+normal config pending refusal and controller SPN-context tests are included.
+Live AD mutation, actual default/overlong-host identity, native service/reboot
+and the full platform matrix remain unqualified.
+
+Final re-evaluation rejected group/world-writable direct destination parents,
+including sticky directories; private directories beneath trusted sticky
+ancestors remain supported. Focused join race/shuffle count 3 and the complete
+pinned `make check` passed after this refinement. Native-root complete-workflow
+fault tests also passed three race/shuffle repeats after the refinement.
+Retained non-secret evidence: `l10-parent-final.log`, `l10-check-final.log`,
+`l10-native-reviewed.log`, `l10-native-config.log` and
+`l10-targeted-reviewed.log`. Read-only real-AD ownership passed using the
+updated nonrecursive dialer (`l10-live-ownership.log`); no AD mutation was
+performed. Linux arm64 controller and Windows amd64 daemon cross-builds passed,
+not native certification. Initial failures in `l10-initial.log` and
+`l10-targeted.log` are retained as investigation evidence, not passing gates.
