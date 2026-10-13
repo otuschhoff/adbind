@@ -4,6 +4,12 @@ A Go implementation of a winbind-like service for Active Directory integration o
 
 See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
 
+Proposed opt-in AD automount synchronization is specified in
+[AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md): configurable OU-scoped map
+discovery, strict static-map conversion to systemd mount/automount units,
+root-only publication, and phased implementation/qualification. This is a
+design specification, not an available runtime feature.
+
 Linux LDAP cache proxy parity and host-join qualification are specified
 in [LINUX_LDAP_PROXY_JOIN_SPEC.md](LINUX_LDAP_PROXY_JOIN_SPEC.md), including the
 default `<SHORTNAME>$` computer account and interactive alternatives for
