@@ -37,13 +37,14 @@ type UnitMetadata struct {
 }
 
 // Generation is a pure desired plan, not evidence of ownership or publication.
-// Metadata belongs in the future private manifest, never in unit descriptions.
+// Metadata belongs in the private manifest, never in unit descriptions.
 type Generation struct {
-	Files                                           []UnitFile
-	Links                                           []BootLink
-	Metadata                                        []UnitMetadata
-	Hash, CompilationHash, SnapshotHash, SourceHash [32]byte
-	seal                                            [32]byte
+	Files                                                       []UnitFile
+	Links                                                       []BootLink
+	Metadata                                                    []UnitMetadata
+	Hash, CompilationHash, SnapshotHash, SourceHash, PolicyHash [32]byte
+	credentials                                                 []string
+	seal                                                        [32]byte
 }
 
 func compilationSeal(ctx context.Context, c *Compilation) ([32]byte, error) {
@@ -161,7 +162,8 @@ func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generati
 	if seal != compiled.seal {
 		return nil, errors.New("validated automount compilation was modified")
 	}
-	result := &Generation{CompilationHash: compiled.Hash, SnapshotHash: compiled.SnapshotHash, SourceHash: compiled.SourceHash}
+	result := &Generation{CompilationHash: compiled.Hash, SnapshotHash: compiled.SnapshotHash, SourceHash: compiled.SourceHash, PolicyHash: c.policyHash}
+	credentials := make(map[string]bool)
 	bytes := 0
 	names := make(map[string]bool)
 	for _, m := range compiled.Mounts {
@@ -221,9 +223,16 @@ func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generati
 		}
 		result.Links = append(result.Links, BootLink{UnitDirectory + "/" + WantsDirectory + "/" + autoName, "../" + autoName})
 		result.Metadata = append(result.Metadata, UnitMetadata{m.Where, mountName, autoName, m.Source, m.MasterSource})
+		for _, o := range m.Options {
+			if (o.Name == "credentials" || o.Name == "cred") && !credentials[o.Value] {
+				credentials[o.Value] = true
+				result.credentials = append(result.credentials, o.Value)
+			}
+		}
 	}
 	slices.SortFunc(result.Files, func(a, b UnitFile) int { return strings.Compare(a.Name, b.Name) })
 	slices.SortFunc(result.Links, func(a, b BootLink) int { return strings.Compare(a.Path, b.Path) })
+	slices.Sort(result.credentials)
 	result.Hash = generationHash(result, false)
 	result.seal = generationHash(result, true)
 	if err := ctx.Err(); err != nil {
@@ -233,7 +242,7 @@ func (c *Compiler) Render(ctx context.Context, compiled *Compilation) (*Generati
 }
 
 func validateGeneration(ctx context.Context, g *Generation) error {
-	if g == nil || len(g.Files) > 2*MaxMountPairs || len(g.Metadata) > MaxMountPairs || len(g.Links) > MaxMountPairs {
+	if g == nil || len(g.Files) > 2*MaxMountPairs || len(g.Metadata) > MaxMountPairs || len(g.Links) > MaxMountPairs || len(g.credentials) > MaxMountPairs {
 		return ErrLimit
 	}
 	bytes := 0
@@ -259,6 +268,12 @@ func validateGeneration(ctx context.Context, g *Generation) error {
 			return ErrLimit
 		}
 	}
+	for _, c := range g.credentials {
+		bytes += len(c) + 32
+		if bytes > MaxSnapshotBytes {
+			return ErrLimit
+		}
+	}
 	if g.seal == ([32]byte{}) || generationHash(g, true) != g.seal {
 		return errors.New("rendered automount generation was modified")
 	}
@@ -275,10 +290,12 @@ func generationHash(g *Generation, private bool) [32]byte {
 		writeHash(h, link.Path, link.Target)
 	}
 	if private {
-		writeHash(h, string(g.Hash[:]), string(g.CompilationHash[:]), string(g.SnapshotHash[:]), string(g.SourceHash[:]), strconv.Itoa(len(g.Metadata)))
+		writeHash(h, string(g.Hash[:]), string(g.CompilationHash[:]), string(g.SnapshotHash[:]), string(g.SourceHash[:]), string(g.PolicyHash[:]), strconv.Itoa(len(g.Metadata)))
 		for _, m := range g.Metadata {
 			writeHash(h, m.Where, m.MountUnit, m.AutomountUnit, m.Source.MapDN, m.Source.EntryDN, m.Source.Key, m.MasterSource.MapDN, m.MasterSource.EntryDN, m.MasterSource.Key)
 		}
+		writeHash(h, strconv.Itoa(len(g.credentials)))
+		writeHash(h, g.credentials...)
 	}
 	return [32]byte(h.Sum(nil))
 }

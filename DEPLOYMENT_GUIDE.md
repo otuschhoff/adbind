@@ -1,12 +1,13 @@
 # Deployment Guide
 
-## Automount sync policy, reader, compiler and renderer (AM00-AM03)
+## Automount sync libraries (AM00-AM04)
 
 [AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the planned Linux
 automount sync feature. **AM00 policy/planning, the AM01 directory reader and
-AM02 Sun semantic compiler and AM03 renderer/inspection libraries are implemented**.
-They are not scheduled by the daemon yet; there is no unit publication,
-systemd reload or mount lifecycle integration. Do not modify service privileges or writable
+AM02 Sun semantic compiler, AM03 renderer/inspection and AM04 durable publisher
+libraries are implemented**. They are not scheduled by the daemon yet; there
+is no automatic publication, systemd reload or mount lifecycle integration.
+Do not modify service privileges or writable
 paths to activate it yet.
 
 The commented `automount_sync` block in [config.yaml.example](config.yaml.example)
@@ -75,7 +76,7 @@ filesystems use native double-quote serialization; CIFS comma-valued options
 (including credential filenames) are not supported.
 
 `CollisionChecker` takes an explicit read-only manager boundary and exact
-previously published ownership claims from the future private manifest.
+previously published ownership claims from the private manifest.
 `ReadSystemd` uses only D-Bus property reads and loaded-unit enumeration; it
 does not load or activate absent units. Inspection checks every manager load
 path plus the persistent unit directory, effective fragments/drop-ins, masks,
@@ -89,17 +90,45 @@ with EXTERNAL authentication; its 120-second deadline includes connection
 and authentication. Alternative inspection peers use the injected boundary,
 not environment-based remote-bus selection.
 
-This is preflight inspection, not an atomic publication or lifecycle guarantee.
-AM04 must authenticate/recover the private manifest, check target-directory
-ownership and mount-table/fstab conflicts, recheck ownership and credentials
-under the host lock, and durably publish; AM05 must handle active state and
-manager mutations. Do not treat an AM03 plan as an applied generation. Compiler,
+This is preflight inspection, not a lifecycle guarantee. AM04's `OpenPublisher`
+requires root and an explicit lifecycle/removal guard; there is no permissive
+default. It holds a fixed host lock and uses `/var/lib/adbind/automount-sync`
+(0700; manifest, pending journal and lock 0600). Unit definitions remain 0644
+in `/etc/systemd/system`, with automount-only links in `multi-user.target.wants`.
+The private checksummed manifest includes policy/source identity, bytes and
+device/inode receipts: replacing a file with identical bytes does not preserve
+ownership. Missing/corrupt state, symlinks, hard links, external edits and lost
+directory/lock identities block publication rather than adopt or overwrite.
+
+`Plan` checks target ancestors, mountinfo/fstab, load-path conflicts and
+credentials metadata. `Stage` journals the whole generation and creates private
+destination-filesystem staging; the default bounded native verifier uses only
+isolated inert targets, never host generators or mount jobs. `Apply` rechecks
+the guard, credentials and collisions before reversible atomic installation.
+Mountpoint directories are not created by adbind. Already-owned mounted targets
+hide their local directory: inspection does not descend into the covered root;
+the guard must defer affected changes until inactive. Healthy identical plans
+write nothing; source/policy-only changes update private identity without
+replacing unit inodes.
+
+`Commit` is an explicit acknowledgement that AM05 reload/activation succeeded,
+not a side effect of publishing files. Pending journals remain after rollback
+until `FinishRollback` acknowledges any recovery reload/restored triggers.
+`Recover` rolls forward cleanup only for an already committed manifest;
+otherwise the caller must safely roll back pending or partial publication.
+Recovery conflicts retain evidence and block new generations. `Close` only
+releases the lock/handles and never removes or restores persistent units.
+Manifest and journal limits are 64 MiB and 128 MiB + 4 KiB respectively.
+Native verification is qualified with systemd 257, not a promise of older
+version compatibility or live lifecycle qualification.
+
+AM05 must supply inactive/job/removal checks, trigger quiescence and manager
+mutations. Do not treat a rendered plan or file publication as active mounts. Compiler,
 renderer, collision or publication failures must reset reader removal evidence.
 NFS/CIFS Kerberos support remains an independently provisioned kernel/helper
 requirement; the LDAP machine TGT is not a filesystem credential.
 
-Target-directory safety, live mounts, fstab/autofs conflicts and systemd
-load-path/unit-name collision checks remain later pre-publication gates.
+Live lifecycle reconciliation and scheduled directory reads remain unavailable.
 
 Enabled policy requires an explicit OU DN and 1-64 unique canonical absolute
 mount roots (not `/`). Root paths are limited to 4096 bytes. Schema is explicitly

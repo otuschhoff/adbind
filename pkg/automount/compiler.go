@@ -3,6 +3,7 @@ package automount
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"path"
@@ -47,6 +48,7 @@ type Compiler struct {
 	policy      config.EffectiveAutomountSync
 	protected   []string
 	credentials CredentialsVerifier
+	policyHash  [32]byte
 }
 
 // NewCompiler freezes policy. A nil verifier uses Linux's no-follow metadata
@@ -99,6 +101,14 @@ func NewCompiler(cfg *config.Config, verifier CredentialsVerifier, protectedPath
 		}
 		c.protected[i] = resource
 	}
+	body, err := json.Marshal(struct {
+		Policy    config.EffectiveAutomountSync
+		Protected []string
+	}{c.policy, c.protected})
+	if err != nil {
+		return nil, err
+	}
+	c.policyHash = sha256.Sum256(body)
 	return c, nil
 }
 

@@ -142,6 +142,28 @@ func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned
 		targets = append(targets, m.Where)
 	}
 	slices.Sort(targets)
+	if len(c.retiring) > 2*MaxMountPairs {
+		return ErrLimit
+	}
+	for name := range c.retiring {
+		if _, _, valid := unitTarget(name); !valid {
+			return ErrOwnership
+		}
+		if _, ownedClaim := owned.Files[directory+"/"+name]; !ownedClaim {
+			return ErrOwnership
+		}
+		names[name] = true
+		budget += len(name) + 64
+		for _, d := range dropInDirectories(name) {
+			if !dropins[d] {
+				budget += len(d) + 64
+				dropins[d] = true
+			}
+		}
+		if budget > MaxSnapshotBytes {
+			return ErrLimit
+		}
+	}
 	for _, file := range desired.Files {
 		if err := ctx.Err(); err != nil {
 			return err

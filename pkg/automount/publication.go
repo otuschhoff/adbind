@@ -1,0 +1,89 @@
+package automount
+
+import (
+	"context"
+	"errors"
+)
+
+const StateDirectory = "/var/lib/adbind/automount-sync"
+const MaxManifestBytes = 64 * 1024 * 1024
+const MaxJournalBytes = 2*MaxManifestBytes + 4096
+
+var ErrRecoveryRequired = errors.New("automount publication requires recovery")
+var ErrPublisherBusy = errors.New("automount publication host lock is held")
+var ErrOwnership = errors.New("automount publication ownership was lost")
+
+// PublicationChanges is a bounded immutable copy of the whole affected set.
+// AM05 must check inactive mounts/jobs and confirmed removals, and quiesce old
+// triggers before Apply. The publisher never provides a permissive default.
+type PublicationChanges struct {
+	Targets, RemovedUnits []string
+	Changed               bool
+}
+
+type PublicationGuard interface {
+	CheckPublication(context.Context, PublicationChanges) error
+}
+
+type PublicationGuardFunc func(context.Context, PublicationChanges) error
+
+func (f PublicationGuardFunc) CheckPublication(ctx context.Context, c PublicationChanges) error {
+	return f(ctx, c)
+}
+
+// StagedVerifier must inspect native units without generators, AD, mount
+// helpers or system-manager mutations. Nil selects the native verifier.
+type StagedVerifier func(context.Context, string, []string) error
+
+type PublisherDependencies struct {
+	Systemd ReadOnlySystemd
+	Guard   PublicationGuard
+	Verify  StagedVerifier
+}
+
+type PublicationState struct {
+	Serial                       uint64
+	Hash, PolicyHash, SourceHash [32]byte
+	Pending                      bool
+}
+
+// Manifest is private durable ownership evidence, not a public status payload.
+// Its bytes/provenance must never be logged or stored with public permissions.
+type Manifest struct {
+	Version                                                     int
+	Serial                                                      uint64
+	Hash, CompilationHash, SnapshotHash, SourceHash, PolicyHash [32]byte
+	Files                                                       []UnitFile
+	Links                                                       []BootLink
+	Metadata                                                    []UnitMetadata
+	Credentials                                                 []string
+	Identities                                                  []ArtifactIdentity
+}
+
+type ArtifactIdentity struct {
+	Path          string
+	Device, Inode uint64
+}
+
+type publicationJournal struct {
+	Version  int
+	ID       string
+	Exposed  bool
+	Verified bool
+	Stage    ArtifactIdentity
+	Old, New Manifest
+}
+
+type PublicationPlan struct {
+	Changes   PublicationChanges
+	publisher *Publisher
+	old, next Manifest
+	seal      [32]byte
+}
+
+type PublicationTransaction struct {
+	publisher           *Publisher
+	journal             publicationJournal
+	applied, rolledBack bool
+	noop                bool
+}
