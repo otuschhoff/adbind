@@ -9,6 +9,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
 func (d *Domain) GetUser(username string) (*ldapattr.UserInfo, error) {
@@ -24,14 +25,8 @@ func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr
 		return nil, fmt.Errorf("username is required")
 	}
 
-	if dn := d.idx.GetUserDNBySAM(username); dn != "" {
-		d.watchDN(dn)
-		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
-		if err == nil && found {
-			if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.Username != "" {
-				return normalizeUserInfoCase(user), nil
-			}
-		}
+	if user, found, err := d.cachedUser("sAMAccountName", username); found || err != nil {
+		return user, err
 	}
 
 	user, _, err := withLDAPFailoverTimedContext(ctx, d, "user lookup for "+username, username, func(ctx context.Context, client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
@@ -61,30 +56,8 @@ func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.Gr
 		return nil, fmt.Errorf("group name is required")
 	}
 
-	if gid := d.idx.GetGroupGIDBySAM(name); gid != 0 {
-		if summary, ok := d.idx.GetGroupSummaryByGID(gid); ok {
-			if summary.DN != "" {
-				d.watchDN(summary.DN)
-			}
-			members := summary.Members
-			if len(members) == 0 && summary.MemberCount > 0 {
-				members = make([]string, summary.MemberCount)
-			}
-			return normalizeGroupInfoCase(&ldapattr.GroupInfo{Name: summary.SAM, GID: gid, Members: members, DN: summary.DN}), nil
-		}
-	}
-
-	if dn := d.idx.GetGroupDNBySAM(name); dn != "" {
-		d.watchDN(dn)
-		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
-		if err == nil && found {
-			if grp := recordToGroup(rec); grp != nil && grp.Name != "" {
-				grp = normalizeGroupInfoCase(grp)
-				d.idx.setGroupSAMGID(grp.Name, grp.GID)
-				d.idx.setGroupSummaryByGID(grp.GID, grp.Name, grp.Members, rec.DN)
-				return grp, nil
-			}
-		}
+	if group, found, err := d.cachedGroup("sAMAccountName", name); found || err != nil {
+		return group, err
 	}
 
 	grp, _, err := withLDAPFailoverTimedContext(ctx, d, "group lookup for "+name, name, func(ctx context.Context, client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
@@ -108,7 +81,12 @@ func recordToUser(rec ldapcache.ObjectRecord, homeDirBasePath string) *ldapattr.
 	if entry == nil {
 		return nil
 	}
-	return normalizeUserInfoCase(ldapattr.EntryToUserInfoWithHomeDirBase(entry, homeDirBasePath))
+	user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, homeDirBasePath)
+	if err != nil {
+		logging.Debugf("[DOMAIN] Cached user is not a valid POSIX identity: %v", err)
+		return nil
+	}
+	return normalizeUserInfoCase(user)
 }
 
 func recordToGroup(rec ldapcache.ObjectRecord) *ldapattr.GroupInfo {
@@ -116,7 +94,12 @@ func recordToGroup(rec ldapcache.ObjectRecord) *ldapattr.GroupInfo {
 	if entry == nil {
 		return nil
 	}
-	return normalizeGroupInfoCase(ldapattr.EntryToGroupInfo(entry))
+	group, err := ldapattr.EntryToGroupInfo(entry)
+	if err != nil {
+		logging.Debugf("[DOMAIN] Cached group is not a valid POSIX identity: %v", err)
+		return nil
+	}
+	return normalizeGroupInfoCase(group)
 }
 
 func normalizeUserInfoCase(user *ldapattr.UserInfo) *ldapattr.UserInfo {

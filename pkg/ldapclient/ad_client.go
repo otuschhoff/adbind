@@ -686,14 +686,10 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 		return fmt.Errorf("authentication failed: empty password")
 	}
 	// First get user DN
-	userInfo, err := c.WithContext(ctx).GetUserByName(username)
+	dn, err := c.WithContext(ctx).queryExecutor.UserDNByName(username)
 	if err != nil {
 		return err
 	}
-	if userInfo == nil || strings.TrimSpace(userInfo.DN) == "" {
-		return fmt.Errorf("authentication failed: user %s has no bind DN", username)
-	}
-
 	conn, err := c.openAuthBindConnContext(ctx)
 	if err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
@@ -703,7 +699,7 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	defer stop()
 
 	// Try to bind with user credentials
-	err = conn.Bind(userInfo.DN, password)
+	err = conn.Bind(dn, password)
 	if err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
 	}
@@ -810,11 +806,11 @@ func (c *ADClient) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.
 
 // Helper functions
 
-func (c *ADClient) entryToUserInfo(entry *ldap.Entry) *UserInfo {
+func (c *ADClient) entryToUserInfo(entry *ldap.Entry) (*UserInfo, error) {
 	return ldapattr.EntryToUserInfo(entry)
 }
 
-func (c *ADClient) entryToGroupInfo(entry *ldap.Entry) *GroupInfo {
+func (c *ADClient) entryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
 	return ldapattr.EntryToGroupInfo(entry)
 }
 
@@ -1013,16 +1009,6 @@ func (c *ADClient) extractSID(sidBytes string) string {
 	return ldapattr.ExtractSID(sidBytes)
 }
 
-// ridToUID converts RID to UID (simple algorithm)
-func (c *ADClient) ridToUID(sidBytes string) uint32 {
-	return ldapattr.RIDToUID(sidBytes)
-}
-
-// ridToGID converts RID to GID
-func (c *ADClient) ridToGID(sidBytes string) uint32 {
-	return ldapattr.RIDToGID(sidBytes)
-}
-
 // GetUserGroups returns all groups that a user is a member of.
 // It queries the memberOf attribute and returns GIDs for POSIX-enabled groups only.
 func (c *ADClient) GetUserGroups(username string) ([]uint32, error) {
@@ -1062,13 +1048,13 @@ func (c *ADClient) LookupName(name string) (sid string, accountType int, err err
 }
 
 // SIDToUID converts a Windows SID to a Unix UID.
-// This looks up the user's uidNumber attribute or derives it from the SID RID.
+// Requires an explicit, unique uidNumber attribute.
 func (c *ADClient) SIDToUID(sid string) (uint32, error) {
 	return c.sidMapper.SIDToUID(sid)
 }
 
 // SIDToGID converts a Windows SID to a Unix GID.
-// This looks up the group's gidNumber attribute or derives it from the SID RID.
+// Requires an explicit, unique gidNumber attribute.
 func (c *ADClient) SIDToGID(sid string) (uint32, error) {
 	return c.sidMapper.SIDToGID(sid)
 }

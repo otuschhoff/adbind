@@ -8,7 +8,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
@@ -295,7 +297,7 @@ func (i *index) GetGroupGIDBySAM(sam string) uint32 {
 		dn := ldapcache.FindDN(i.dnsDomain, "samaccountname", sam)
 		record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
 		if found {
-			return parseUint32Value(firstNonEmpty(record.Attributes["gidnumber"]))
+			return recordPOSIXIDHint(record, "gidNumber")
 		}
 		return 0
 	}
@@ -829,7 +831,7 @@ func (i *index) GetUIDByDN(dn string) uint32 {
 	if i.store != nil {
 		record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
 		if found {
-			return parseUint32Value(firstNonEmpty(record.Attributes["uidnumber"]))
+			return recordPOSIXIDHint(record, "uidNumber")
 		}
 		return 0
 	}
@@ -866,7 +868,7 @@ func (i *index) GetGIDByDN(dn string) uint32 {
 	if i.store != nil {
 		record, found, _ := ldapcache.LoadObjectRecordByDN(dn)
 		if found {
-			return parseUint32Value(firstNonEmpty(record.Attributes["gidnumber"]))
+			return recordPOSIXIDHint(record, "gidNumber")
 		}
 		return 0
 	}
@@ -1174,10 +1176,10 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 		return
 	}
 	i.setDNSAM(rec.DN, sam)
-	if uid := parseUint32Value(firstNonEmpty(attrs["uidnumber"])); uid != 0 {
+	if uid := recordPOSIXIDHint(rec, "uidNumber"); uid != 0 {
 		i.setDNUID(rec.DN, uid)
 	}
-	if gid := parseUint32Value(firstNonEmpty(attrs["gidnumber"])); gid != 0 {
+	if gid := recordPOSIXIDHint(rec, "gidNumber"); gid != 0 {
 		i.setDNGID(rec.DN, gid)
 	}
 
@@ -1187,7 +1189,7 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 	if isUser {
 		i.set(idxUserSAMPrefix, sam, rec.DN)
 		i.setUserSID(canonicalSID, rec.DN)
-		if uid := parseUint32Value(firstNonEmpty(attrs["uidnumber"])); uid != 0 {
+		if uid := recordPOSIXIDHint(rec, "uidNumber"); uid != 0 {
 			i.setUserUID(uid, rec.DN)
 		}
 		if isEligibleListUserRecord(rec) {
@@ -1199,7 +1201,7 @@ func (i *index) MaybeIndexRecord(rec ldapcache.ObjectRecord) {
 	if isGroup {
 		i.set(idxGroupSAMPrefix, sam, rec.DN)
 		i.setGroupSID(canonicalSID, rec.DN)
-		if gid := parseUint32Value(firstNonEmpty(attrs["gidnumber"])); gid != 0 {
+		if gid := recordPOSIXIDHint(rec, "gidNumber"); gid != 0 {
 			members := attrs["member"]
 			if memberUIDs := attrs["memberuid"]; len(memberUIDs) > 0 {
 				members = memberUIDs
@@ -1290,16 +1292,13 @@ func looksLikeLDAPDN(value string) bool {
 	return strings.Contains(value, "=") && strings.Contains(value, ",")
 }
 
-func parseUint32Value(raw string) uint32 {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return 0
-	}
-	v, err := strconv.ParseUint(raw, 10, 32)
+func recordPOSIXIDHint(rec ldapcache.ObjectRecord, attribute string) uint32 {
+	id, err := ldapattr.POSIXID(recordToEntry(rec), attribute)
 	if err != nil {
+		logging.Debugf("[DOMAIN] Excluding invalid numeric index hint: %v", err)
 		return 0
 	}
-	return uint32(v)
+	return id
 }
 
 func (i *index) expireHints() {

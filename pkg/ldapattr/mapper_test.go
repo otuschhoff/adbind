@@ -17,9 +17,9 @@ func TestEntryToGroupInfoPrefersMemberDNs(t *testing.T) {
 		{Name: "memberUid", Values: []string{"axel englert", "sahitya illuru"}},
 	}
 
-	grp := EntryToGroupInfo(entry)
-	if grp == nil {
-		t.Fatal("EntryToGroupInfo returned nil")
+	grp, err := EntryToGroupInfo(entry)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	want := []string{"CN=Axel Englert,OU=Users,DC=example,DC=com", "CN=Sahitya Illuru,OU=Users,DC=example,DC=com"}
@@ -52,9 +52,9 @@ func TestEntryToGroupInfoFallsBackToMemberUID(t *testing.T) {
 		{Name: "memberUid", Values: []string{"alice", "bob"}},
 	}
 
-	grp := EntryToGroupInfo(entry)
-	if grp == nil {
-		t.Fatal("EntryToGroupInfo returned nil")
+	grp, err := EntryToGroupInfo(entry)
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	want := []string{"alice", "bob"}

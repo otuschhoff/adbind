@@ -1,5 +1,40 @@
 # Deployment Guide
 
+## POSIX identity provisioning and migration
+
+Unix identity mapping requires explicit AD `uidNumber` and `gidNumber`; there
+is no synthetic RID mapping or automatic allocation. The supported protocol
+range is **1–4294967294**, excluding root ID 0 and the all-ones unset sentinel.
+Use complete unsigned decimal values with one value per attribute. Leading
+decimal zeros are accepted but do not create a different ID. UID values must
+be unique among user identities and GID values among groups in the configured
+domain. Users may share a primary `gidNumber`; this does not make them the
+same user. Full passwd records also need an unambiguous `sAMAccountName`.
+SID conversions require a valid canonical/binary `objectSid`.
+
+Before upgrading, inventory and correct missing, malformed and duplicate
+attributes, including collisions with local Unix accounts/groups. Accounts
+previously receiving the fabricated ID 10000 must receive deliberately
+provisioned IDs. Inventory filesystem ownership and application ACLs and
+plan any ownership migration explicitly; adbind never rewrites them. Refresh
+the directory cache using supported administrative controls and invalidate
+external NSS/application caches after provisioning changes. Persistent cache
+survives restart; restarting alone is not evidence that IDs have updated.
+Verify forward and reverse lookups on the target host.
+The uint32 wire range is not a guarantee that a particular AD schema, OS,
+filesystem or application supports its entire range; honor narrower consumer
+limits and qualify IDs above 65535 before deployment.
+
+Missing mappings are omitted from Unix enumeration; malformed or ambiguous
+eligible mappings fail without a partial successful payload. Supplementary
+membership omits non-POSIX and distribution groups, but rejects invalid or
+duplicate explicit security-group GIDs. AD name-only discovery and credential
+verification do not require Unix eligibility. Fresh cache uniqueness is
+limited to observed domain-scoped records, not unseen or ACL-hidden entries;
+LDAP reverse checks and paged scans are not transactions or forest-wide
+allocation guarantees. Administrators remain responsible for provisioning
+uniqueness. See [the canonical decisions](REFACTORING.md#phase-2--correct-identity-mapping-f1).
+
 ## Automount sync (AM00-AM06)
 
 [REFACTORING.md](REFACTORING.md#as-built-structure-and-decisions) summarizes the

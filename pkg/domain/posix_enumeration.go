@@ -1,0 +1,125 @@
+package domain
+
+import (
+	"errors"
+	"sort"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
+)
+
+func (d *Domain) cachedPOSIXEntries(class string) ([]*ldap.Entry, bool, error) {
+	revision := ldapcache.QueryRevision()
+	var entries []*ldap.Entry
+	seen := make(map[uint32]struct{})
+	seenSIDs := make(map[string]struct{})
+	found := false
+	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+		if !containsFold(rec.Attributes["objectclass"], class) {
+			return nil
+		}
+		found = true
+		entry := recordToEntry(rec)
+		attribute := "uidNumber"
+		if class == "group" {
+			attribute = "gidNumber"
+		}
+		id, err := ldapattr.POSIXID(entry, attribute)
+		if errors.Is(err, ldapattr.ErrMissingMapping) {
+			logging.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, duplicate := seen[id]; duplicate {
+			return &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrAmbiguousMapping}
+		}
+		seen[id] = struct{}{}
+		sid, err := ldapattr.EntrySID(entry)
+		if err != nil && !errors.Is(err, ldapattr.ErrMissingMapping) {
+			return err
+		}
+		if err == nil {
+			if _, duplicate := seenSIDs[sid]; duplicate {
+				return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrAmbiguousMapping}
+			}
+			seenSIDs[sid] = struct{}{}
+		}
+		if class == "user" {
+			if !isEligibleListUserRecord(rec) {
+				return nil
+			}
+			if _, err := ldapattr.POSIXID(entry, "gidNumber"); err != nil {
+				if errors.Is(err, ldapattr.ErrMissingMapping) {
+					logging.Debugf("[DOMAIN] Excluding non-POSIX enumeration entry: %v", err)
+					return nil
+				}
+				return err
+			}
+		}
+		entries = append(entries, entry)
+		return nil
+	})
+	if err != nil {
+		return nil, found, err
+	}
+	if revision != ldapcache.QueryRevision() {
+		return nil, found, &ldapattr.MappingError{Attribute: "enumeration", Kind: ldapattr.ErrInvalidMapping}
+	}
+	return entries, found, nil
+}
+
+// ListPOSIXUsers is distinct from name-only AD enumeration.
+func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
+	if _, _, err := d.ensureListUsersIndexFresh(); err != nil {
+		return nil, err
+	}
+	entries, found, err := d.cachedPOSIXEntries("user")
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return withLDAPFailover(d, "POSIX user enumeration", "", func(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
+			return client.ListUsers()
+		})
+	}
+	users := make([]*ldapattr.UserInfo, 0, len(entries))
+	for _, entry := range entries {
+		user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.cfg.HomeDirBasePath)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, normalizeUserInfoCase(user))
+	}
+	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
+	return users, nil
+}
+
+func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
+	if _, _, err := d.ensureListGroupsIndexFresh(); err != nil {
+		return nil, err
+	}
+	entries, found, err := d.cachedPOSIXEntries("group")
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return withLDAPFailover(d, "POSIX group enumeration", "", func(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {
+			return client.ListGroups()
+		})
+	}
+	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
+	for _, entry := range entries {
+		group, err := ldapattr.EntryToGroupInfo(entry)
+		if err != nil {
+			return nil, err
+		}
+		groups = append(groups, normalizeGroupInfoCase(group))
+	}
+	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	return groups, nil
+}

@@ -53,7 +53,7 @@ func TestIsEligibleListUserWithPOSIXRecord(t *testing.T) {
 			"objectcategory": {"CN=Person,CN=Schema,CN=Configuration,DC=testdomain,DC=local"},
 			"samaccountname": {"alice"},
 			"uidnumber":      {"1001"},
-			"gidnumber":      {"0"},
+			"gidnumber":      {"1002"},
 		},
 	}
 
@@ -82,7 +82,7 @@ func TestIsEligibleListGroupRecord(t *testing.T) {
 		Attributes: map[string][]string{
 			"objectclass":    {"top", "group"},
 			"samaccountname": {"devs"},
-			"gidnumber":      {"0"},
+			"gidnumber":      {"1002"},
 			"grouptype":      {"-2147483646"},
 		},
 	}

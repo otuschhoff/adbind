@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -9,9 +10,9 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
-// CallDurations tracks where request time was spent.
 type CallDurations struct {
 	Cache time.Duration
 	LDAP  time.Duration
@@ -28,86 +29,50 @@ func (d *Domain) ListGroupsTimed() ([]*ldapattr.GroupInfo, CallDurations, error)
 }
 
 func (d *Domain) GetGroupTimed(name string) (*ldapattr.GroupInfo, CallDurations, error) {
-	var dur CallDurations
-
+	start := time.Now()
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return nil, dur, fmt.Errorf("group name is required")
+		return nil, CallDurations{}, fmt.Errorf("group name is required")
 	}
-
-	cacheStart := time.Now()
-	if gid := d.idx.GetGroupGIDBySAM(name); gid != 0 {
-		if summary, ok := d.idx.GetGroupSummaryByGID(gid); ok {
-			if summary.DN != "" {
-				d.watchDN(summary.DN)
-			}
-			members := summary.Members
-			if len(members) == 0 && summary.MemberCount > 0 {
-				members = make([]string, summary.MemberCount)
-			}
-			dur.Cache += time.Since(cacheStart)
-			return &ldapattr.GroupInfo{Name: summary.SAM, GID: gid, Members: members, DN: summary.DN}, dur, nil
-		}
+	group, found, err := d.cachedGroup("sAMAccountName", name)
+	dur := CallDurations{Cache: time.Since(start)}
+	if found || err != nil {
+		return group, dur, err
 	}
-
-	if dn := d.idx.GetGroupDNBySAM(name); dn != "" {
-		d.watchDN(dn)
-		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
-		if err == nil && found {
-			if grp := recordToGroup(rec); grp != nil && grp.Name != "" {
-				d.idx.setGroupSAMGID(grp.Name, grp.GID)
-				d.idx.setGroupSummaryByGID(grp.GID, grp.Name, grp.Members, rec.DN)
-				dur.Cache += time.Since(cacheStart)
-				return grp, dur, nil
-			}
-		}
-	}
-	dur.Cache += time.Since(cacheStart)
-
-	grp, ldapDur, err := withLDAPFailoverTimed(d, "group lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+	group, dur.LDAP, err = withLDAPFailoverTimed(d, "group lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
 		return client.GetGroupByName(name)
 	})
-	dur.LDAP += ldapDur
 	if err != nil {
 		return nil, dur, err
 	}
-	if grp != nil && grp.DN != "" {
-		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
-		d.idx.setGroupSAMGID(grp.Name, grp.GID)
-		d.idx.setGroupSummaryByGID(grp.GID, grp.Name, grp.Members, grp.DN)
-		d.watchDN(grp.DN)
+	group = normalizeGroupInfoCase(group)
+	if group != nil && group.DN != "" {
+		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
+		d.idx.setGroupSAMGID(group.Name, group.GID)
+		d.idx.setGroupSummaryByGID(group.GID, group.Name, group.Members, group.DN)
+		d.watchDN(group.DN)
 	}
-	return grp, dur, nil
+	return group, dur, nil
 }
 
-func (d *Domain) GetUserTimed(username string) (*ldapattr.UserInfo, CallDurations, error) {
-	var dur CallDurations
-
-	username = strings.TrimSpace(username)
-	if username == "" {
-		return nil, dur, fmt.Errorf("username is required")
+func (d *Domain) GetUserTimed(name string) (*ldapattr.UserInfo, CallDurations, error) {
+	start := time.Now()
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, CallDurations{}, fmt.Errorf("username is required")
 	}
-
-	cacheStart := time.Now()
-	if dn := d.idx.GetUserDNBySAM(username); dn != "" {
-		d.watchDN(dn)
-		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
-		if err == nil && found {
-			if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.Username != "" {
-				dur.Cache += time.Since(cacheStart)
-				return user, dur, nil
-			}
-		}
+	user, found, err := d.cachedUser("sAMAccountName", name)
+	dur := CallDurations{Cache: time.Since(start)}
+	if found || err != nil {
+		return user, dur, err
 	}
-	dur.Cache += time.Since(cacheStart)
-
-	user, ldapDur, err := withLDAPFailoverTimed(d, "user lookup for "+username, username, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
-		return client.GetUserByName(username)
+	user, dur.LDAP, err = withLDAPFailoverTimed(d, "user lookup for "+name, name, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+		return client.GetUserByName(name)
 	})
-	dur.LDAP += ldapDur
 	if err != nil {
 		return nil, dur, err
 	}
+	user = normalizeUserInfoCase(user)
 	if user != nil && user.DN != "" {
 		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
 		d.watchDN(user.DN)
@@ -116,54 +81,18 @@ func (d *Domain) GetUserTimed(username string) (*ldapattr.UserInfo, CallDuration
 }
 
 func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDurations, error) {
-	var dur CallDurations
-
-	cacheStart := time.Now()
-	if uid != 0 {
-		if dn := d.idx.GetUserDNByUID(uid); dn != "" {
-			d.watchDN(dn)
-			rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
-			if err == nil && found {
-				if user := recordToUser(rec, d.cfg.HomeDirBasePath); user != nil && user.UID == uid {
-					d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
-					d.idx.setUserUID(user.UID, rec.DN)
-					dur.Cache += time.Since(cacheStart)
-					return user, dur, nil
-				}
-			}
-		}
-
-		var cachedUser *ldapattr.UserInfo
-		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-			if cachedUser != nil {
-				return nil
-			}
-			if !containsFold(rec.Attributes["objectclass"], "user") {
-				return nil
-			}
-			user := recordToUser(rec, d.cfg.HomeDirBasePath)
-			if user == nil || user.UID == 0 {
-				return nil
-			}
-			if user.UID == uid {
-				cachedUser = user
-				d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
-				d.idx.setUserUID(user.UID, rec.DN)
-				d.watchDN(rec.DN)
-			}
-			return nil
-		})
-		if cachedUser != nil {
-			dur.Cache += time.Since(cacheStart)
-			return cachedUser, dur, nil
-		}
+	if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+		return nil, CallDurations{}, err
 	}
-	dur.Cache += time.Since(cacheStart)
-
-	user, ldapDur, err := withLDAPFailoverTimed(d, fmt.Sprintf("user lookup for uid %d", uid), fmt.Sprintf("%d", uid), func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+	start := time.Now()
+	user, found, err := d.cachedUser("uidNumber", strconv.FormatUint(uint64(uid), 10))
+	dur := CallDurations{Cache: time.Since(start)}
+	if found || err != nil {
+		return user, dur, err
+	}
+	user, dur.LDAP, err = withLDAPFailoverTimed(d, fmt.Sprintf("user lookup for uid %d", uid), fmt.Sprint(uid), func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
 		return client.GetUserByUID(uid)
 	})
-	dur.LDAP += ldapDur
 	if err != nil {
 		return nil, dur, err
 	}
@@ -177,186 +106,112 @@ func (d *Domain) GetUserByUIDTimed(uid uint32) (*ldapattr.UserInfo, CallDuration
 }
 
 func (d *Domain) GetGroupByGIDTimed(gid uint32) (*ldapattr.GroupInfo, CallDurations, error) {
-	var dur CallDurations
-
-	cacheStart := time.Now()
-	if gid != 0 {
-		if summary, ok := d.idx.GetGroupSummaryByGID(gid); ok {
-			if summary.DN != "" {
-				d.watchDN(summary.DN)
-			}
-			members := summary.Members
-			if len(members) == 0 && summary.MemberCount > 0 {
-				members = make([]string, summary.MemberCount)
-			}
-			dur.Cache += time.Since(cacheStart)
-			return &ldapattr.GroupInfo{
-				Name:    summary.SAM,
-				GID:     gid,
-				Members: members,
-				DN:      summary.DN,
-			}, dur, nil
-		}
-
-		if dn := d.idx.GetGroupDNByGID(gid); dn != "" {
-			d.watchDN(dn)
-			rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
-			if err == nil && found {
-				if group := recordToGroup(rec); group != nil && group.GID == gid {
-					d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
-					d.idx.setGroupSAMGID(group.Name, group.GID)
-					d.idx.setGroupGID(group.GID, rec.DN)
-					d.idx.setGroupSummaryByGID(group.GID, group.Name, group.Members, rec.DN)
-					dur.Cache += time.Since(cacheStart)
-					return group, dur, nil
-				}
-			}
-		}
-
-		var cachedGroup *ldapattr.GroupInfo
-		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-			if cachedGroup != nil {
-				return nil
-			}
-			if !containsFold(rec.Attributes["objectclass"], "group") {
-				return nil
-			}
-			group := recordToGroup(rec)
-			if group == nil || group.GID == 0 {
-				return nil
-			}
-			if group.GID == gid {
-				cachedGroup = group
-				d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
-				d.idx.setGroupSAMGID(group.Name, group.GID)
-				d.idx.setGroupGID(group.GID, rec.DN)
-				d.idx.setGroupSummaryByGID(group.GID, group.Name, group.Members, rec.DN)
-				d.watchDN(rec.DN)
-			}
-			return nil
-		})
-		if cachedGroup != nil {
-			dur.Cache += time.Since(cacheStart)
-			return cachedGroup, dur, nil
-		}
+	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+		return nil, CallDurations{}, err
 	}
-	dur.Cache += time.Since(cacheStart)
-
-	grp, ldapDur, err := withLDAPFailoverTimed(d, fmt.Sprintf("group lookup for gid %d", gid), fmt.Sprintf("%d", gid), func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
+	start := time.Now()
+	group, found, err := d.cachedGroup("gidNumber", strconv.FormatUint(uint64(gid), 10))
+	dur := CallDurations{Cache: time.Since(start)}
+	if found || err != nil {
+		return group, dur, err
+	}
+	group, dur.LDAP, err = withLDAPFailoverTimed(d, fmt.Sprintf("group lookup for gid %d", gid), fmt.Sprint(gid), func(client *ldapclient.ADClient) (*ldapattr.GroupInfo, error) {
 		return client.GetGroupByGID(gid)
 	})
-	dur.LDAP += ldapDur
 	if err != nil {
 		return nil, dur, err
 	}
-	grp = normalizeGroupInfoCase(grp)
-	if grp != nil && grp.DN != "" {
-		d.idx.set(idxGroupSAMPrefix, grp.Name, grp.DN)
-		d.idx.setGroupSAMGID(grp.Name, grp.GID)
-		d.idx.setGroupGID(grp.GID, grp.DN)
-		d.idx.setGroupSummaryByGID(grp.GID, grp.Name, grp.Members, grp.DN)
-		d.watchDN(grp.DN)
+	group = normalizeGroupInfoCase(group)
+	if group != nil && group.DN != "" {
+		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
+		d.idx.setGroupSAMGID(group.Name, group.GID)
+		d.idx.setGroupGID(group.GID, group.DN)
+		d.idx.setGroupSummaryByGID(group.GID, group.Name, group.Members, group.DN)
+		d.watchDN(group.DN)
 	}
-	return grp, dur, nil
+	return group, dur, nil
 }
 
 func (d *Domain) GetUserGroupsTimed(username string) ([]uint32, CallDurations, error) {
-	var dur CallDurations
-
-	cacheStart := time.Now()
-	userSAM := strings.TrimSpace(username)
-	if userSAM != "" {
-		if gids := d.idx.GetUserGroupsBySAM(userSAM); gids != nil {
-			dur.Cache += time.Since(cacheStart)
-			return gids, dur, nil
-		}
+	start := time.Now()
+	gids, found, err := d.cachedUserGroups(username)
+	dur := CallDurations{Cache: time.Since(start)}
+	if found || err != nil {
+		return gids, dur, err
 	}
-
-	if userSAM != "" {
-		var memberOf []string
-		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-			if len(memberOf) > 0 {
-				return nil
-			}
-			if !containsFold(rec.Attributes["objectclass"], "user") {
-				return nil
-			}
-			sam := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
-			if sam == "" || !strings.EqualFold(sam, userSAM) {
-				return nil
-			}
-			memberOf = append([]string(nil), rec.Attributes["memberof"]...)
-			d.idx.set(idxUserSAMPrefix, sam, rec.DN)
-			d.watchDN(rec.DN)
-			return nil
-		})
-
-		if memberOf != nil {
-			if len(memberOf) == 0 {
-				dur.Cache += time.Since(cacheStart)
-				return []uint32{}, dur, nil
-			}
-
-			gids := make([]uint32, 0, len(memberOf))
-			seenGIDs := make(map[uint32]struct{}, len(memberOf))
-			missingGroup := false
-			for _, groupDN := range memberOf {
-				groupDN = strings.TrimSpace(groupDN)
-				if groupDN == "" {
-					continue
-				}
-
-				rec, found, err := ldapcache.LoadObjectRecordByDN(groupDN)
-				if err != nil || !found {
-					missingGroup = true
-					continue
-				}
-
-				groupTypeRaw := strings.TrimSpace(firstNonEmpty(rec.Attributes["grouptype"]))
-				if !isSecurityEnabledGroupType(groupTypeRaw) {
-					continue
-				}
-
-				gidRaw := strings.TrimSpace(firstNonEmpty(rec.Attributes["gidnumber"]))
-				if gidRaw == "" {
-					continue
-				}
-				gidParsed, parseErr := strconv.ParseUint(gidRaw, 10, 32)
-				if parseErr != nil || gidParsed == 0 {
-					continue
-				}
-				gid := uint32(gidParsed)
-				if _, exists := seenGIDs[gid]; exists {
-					continue
-				}
-				seenGIDs[gid] = struct{}{}
-
-				grp := recordToGroup(rec)
-				if grp == nil {
-					continue
-				}
-				gids = append(gids, gid)
-				if strings.TrimSpace(grp.Name) != "" {
-					d.idx.set(idxGroupSAMPrefix, grp.Name, rec.DN)
-				}
-				d.watchDN(rec.DN)
-			}
-
-			if !missingGroup {
-				d.idx.setUserGroupsBySAM(userSAM, gids)
-				dur.Cache += time.Since(cacheStart)
-				return gids, dur, nil
-			}
-		}
-	}
-	dur.Cache += time.Since(cacheStart)
-
-	gids, ldapDur, err := withLDAPFailoverTimed(d, "user group lookup for "+username, username, func(client *ldapclient.ADClient) ([]uint32, error) {
+	gids, dur.LDAP, err = withLDAPFailoverTimed(d, "user group lookup for "+username, username, func(client *ldapclient.ADClient) ([]uint32, error) {
 		return client.GetUserGroups(username)
 	})
-	dur.LDAP += ldapDur
-	if err == nil && userSAM != "" {
-		d.idx.setUserGroupsBySAM(userSAM, gids)
+	if err == nil {
+		d.idx.setUserGroupsBySAM(username, gids)
 	}
 	return gids, dur, err
+}
+
+func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
+	revision := ldapcache.QueryRevision()
+	users, err := d.cachedIdentityEntries("user", "sAMAccountName", strings.TrimSpace(username))
+	if err != nil || len(users) == 0 {
+		return nil, false, err
+	}
+	user, err := ldapattr.SingleEntry(users, "sAMAccountName")
+	if err != nil {
+		return nil, true, err
+	}
+	memberOf := user.GetEqualFoldAttributeValues("memberOf")
+	if memberOf == nil {
+		return nil, false, nil
+	}
+	gids := make([]uint32, 0, len(memberOf))
+	seen := make(map[uint32]string, len(memberOf))
+	for _, dn := range memberOf {
+		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
+		if err != nil {
+			return nil, true, fmt.Errorf("cached group mapping: %w", err)
+		}
+		if !found {
+			return nil, false, nil
+		}
+		if !strings.EqualFold(ldapcache.DomainForDN(rec.DN), d.dnsDomain) {
+			return nil, true, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+		}
+		if !containsFold(rec.Attributes["objectclass"], "group") {
+			return nil, true, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
+		}
+		if !isSecurityEnabledGroupType(firstNonEmpty(rec.Attributes["grouptype"])) {
+			continue
+		}
+		entry := recordToEntry(rec)
+		gid, err := ldapattr.POSIXID(entry, "gidNumber")
+		if errors.Is(err, ldapattr.ErrMissingMapping) {
+			logging.Debugf("[DOMAIN] Excluding non-POSIX membership: %v", err)
+			continue
+		}
+		if err != nil {
+			return nil, true, err
+		}
+		if other, exists := seen[gid]; exists {
+			if !strings.EqualFold(other, dn) {
+				return nil, true, &ldapattr.MappingError{Attribute: "gidNumber", Kind: ldapattr.ErrAmbiguousMapping}
+			}
+			continue
+		}
+		mapped, found, err := d.cachedMappedEntry("group", "gidNumber", strconv.FormatUint(uint64(gid), 10))
+		if err != nil {
+			return nil, true, err
+		}
+		if !found {
+			return nil, false, nil
+		}
+		if err := ldapattr.SameIdentity(entry, mapped, "gidNumber"); err != nil {
+			return nil, true, err
+		}
+		seen[gid] = dn
+		gids = append(gids, gid)
+		d.watchDN(dn)
+	}
+	if revision != ldapcache.QueryRevision() {
+		return nil, true, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+	}
+	return gids, true, nil
 }
