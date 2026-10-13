@@ -2,10 +2,11 @@
 
 Status: AM00 policy/planning, AM01 schema/snapshot reader, AM02 Sun semantic
 compiler, AM03 unit renderer/read-only collision inspection and AM04 durable
-ownership/publication libraries implemented; AM05-AM07 remain unimplemented.
+ownership/publication and AM05 systemd lifecycle libraries implemented;
+AM06-AM07 remain unimplemented.
 Enabled runtime remains explicitly gated.
 Enabled configuration can be validated offline, but runtime activation is
-explicitly gated until lifecycle and worker integration are implemented.
+explicitly gated until worker integration is implemented.
 No directory reads or publication run automatically yet.
 
 ## 1. Objective and decisions
@@ -932,14 +933,15 @@ restart recovery, secondary EIO
 rollback failures, independent-process lock contention, symlink/staging/lock
 swaps, corrupt and late-edited private state, late drop-ins and byte-identical
 foreign additions. Actual isolated native verification is tested with systemd
-257. Lifecycle jobs, reloads, automatic reads and activation remain AM05-AM06;
+257. Lifecycle jobs/reloads/activation are supplied by AM05 below; automatic
+reads and scheduling remain AM06;
 these tests do not qualify live mounts or a minimum systemd release.
 
 Full automount and affected configuration/domain/controller/daemon/command
 regressions pass, with repeated shuffled races, focused vet, bounded fuzzing of
 private-state/inventory decoding and all compiler/renderer boundaries, Linux
 and Windows command builds/test compilation, and Linux arm64 builds.
-AM04 gates are complete; AM05 lifecycle reconciliation is next.
+AM04 gates are complete; AM05 lifecycle reconciliation is implemented below.
 
 ### AM05 - Systemd reconciliation and lifecycle policy
 
@@ -954,6 +956,70 @@ Gate: fake-manager assertions prove zero reloads/writes on no-op, one reload
 per successful changed batch, activation of automounts only, and no active
 mount stop/remount requests. Exercise access races, reload timeout, bus loss,
 partial starts and recovery failure without false success.
+
+AM05 implementation: root-only `OpenReconciler` owns the fixed AM04 publisher
+and injects its lifecycle/removal guard. `Reconcile` takes an unchanged sealed
+generation, the matching latest reader snapshot and the scheduled/manual flag.
+Removal identifiers are the exact compiled old/new unit diff and pass through
+AM01 `ConfirmRemovals`; only distinct scheduled successful observations can
+confirm. Pending confirmation preserves evidence; all downstream failures
+reset it. Snapshot/source mismatches cannot authorize removal.
+
+The reconciler checks the entire affected mount/job set before staging and
+quiescence. Busy mounts or queued mount/automount jobs defer all changes,
+including independent additions. Staging/verification and durable prepared
+journaling precede any stop request. Only affected exact-owned automount
+triggers are stopped; their origins and inode receipts are checked, final job
+results awaited, and mount/job state rechecked before file publication.
+Access races retain pending/recovery state rather than force unmount.
+
+Successful changed publication requests one reload, verifies retired units
+are unloaded/inactive, verifies desired effective fragments, drop-ins, targets,
+directory modes and timeouts, then activates automounts only and verifies final
+state before manifest commit. Inactive mount What/Type/Options are checked
+exactly; active mount properties may derive from normalized kernel mountinfo
+and are not mistaken for fragment drift. Healthy identical generations perform
+zero durable writes/reloads/start-stop requests. Identity-only changes do not
+reload/restart units. Independently unhealthy inactive triggers can be repaired
+without rewriting; failed mounts are observed health, not repaired by cycling
+their automounts. Desired and published content/source/policy identities,
+observed health, pending targets and recovery-required evidence stay separate.
+
+`OpenLifecycleManager` uses go-systemd over fixed local system-bus connections
+with EXTERNAL authentication. The manager's unique bus owner is pinned;
+owner changes fail operations rather than reuse old job IDs. Checked
+sender-restricted job matches and
+subscription precede job submission; buffered channels plus go-systemd's
+registration lock preserve completions arriving before the method reply.
+`fail` mode cannot replace unrelated queued jobs. Only final `done` succeeds;
+timeouts, failed/skipped jobs, malformed properties and bus loss fail closed.
+Connections and operations have 120-second limits; no shell manager commands,
+mount helper invocation, reexec or mount start/stop/remount requests exist.
+
+On failures/cancellation, a fresh manager connection observes actual jobs and
+mounts before bounded cancellation-detached recovery. Partially started owned
+triggers are stopped only with inactive partners; an accessed/busy new mount
+retains the required files/journal. Rollback restores old inodes, performs any
+required recovery reload and restores old triggers before `FinishRollback`.
+Already committed manifest uncertainty is resolved forward, never blindly
+rolled back. Normal `Close` releases handles without removing units or jobs.
+
+AM05 qualification uses isolated fake-manager/filesystem and actual private
+D-Bus wire tests: healthy/mounted no-ops, identity-only changes, inactive health
+repair, whole-generation busy deferral, scheduled/manual confirmation,
+replacement/removal, early job completions, all unsuccessful job results,
+reload timeout, lost replies/disconnects, partial starts, access races,
+foreign ownership/drift, final-state failures, canceled reconciliation and
+failed/retried restart recovery. Unrelated bus senders cannot forge completion.
+No development-machine manager jobs or mounts are invoked. Shared-engine
+scheduling and commands remain AM06; live platform certification remains AM07.
+
+Full automount/AM04 persistence-fault regressions and affected configuration,
+domain, controller, internal and daemon/command suites pass. Qualification
+includes repeated shuffled lifecycle/read-only wire races, focused vet,
+bounded effective-property fuzzing, Linux/Windows builds and Windows test
+compilation, and Linux arm64 builds. AM05 gates are complete; AM06 shared-engine
+integration, status and administrative commands are next.
 
 ### AM06 - Shared engine, status and administrative commands
 

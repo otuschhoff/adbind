@@ -1,0 +1,618 @@
+//go:build linux
+
+package automount
+
+import (
+	"context"
+	"errors"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+type Reconciler struct {
+	mu                                       sync.Mutex
+	deps                                     LifecycleDependencies
+	publisher                                *Publisher
+	manager                                  LifecycleManager
+	confirmed, quiescent, recovering, closed bool
+	recoveredFailure                         bool
+}
+
+func OpenReconciler(ctx context.Context, deps LifecycleDependencies) (*Reconciler, error) {
+	if os.Geteuid() != 0 {
+		return nil, errors.New("automount reconciliation requires root")
+	}
+	return openReconcilerPaths(ctx, deps, publisherPaths{root: "/", state: StateDirectory, units: UnitDirectory, mountinfo: "/proc/self/mountinfo", fstab: "/etc/fstab"})
+}
+
+func openReconcilerPaths(ctx context.Context, deps LifecycleDependencies, paths publisherPaths) (*Reconciler, error) {
+	if deps.Manager == nil {
+		deps.Manager = OpenLifecycleManager
+	}
+	r := &Reconciler{deps: deps}
+	p, err := openPublisherPaths(ctx, PublisherDependencies{Guard: PublicationGuardFunc(r.checkPublication), Verify: deps.Verify,
+		Systemd: SystemdReadFunc(func(ctx context.Context) (*SystemdView, error) {
+			if r.manager == nil {
+				return nil, ErrRecoveryRequired
+			}
+			return r.manager.Inspect(ctx)
+		})}, paths)
+	if err != nil {
+		return nil, err
+	}
+	r.publisher = p
+	return r, nil
+}
+
+func (r *Reconciler) Close() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil
+	}
+	r.closed = true
+	return r.publisher.Close()
+}
+
+func (r *Reconciler) begin(ctx context.Context) error {
+	if r.closed {
+		return ErrOwnership
+	}
+	m, err := r.deps.Manager(ctx)
+	if err != nil {
+		return &operationError{"open reconciliation manager", err}
+	}
+	if m == nil {
+		return errors.New("lifecycle manager returned no connection")
+	}
+	r.manager = m
+	r.confirmed = false
+	r.quiescent = false
+	r.recovering = false
+	r.recoveredFailure = false
+	return nil
+}
+
+func (r *Reconciler) end(err error) error {
+	pendingConfirmation := errors.Is(err, ErrPendingConfirmation)
+	var closeErr error
+	if r.manager != nil {
+		closeErr = r.manager.Close()
+		err = errors.Join(err, closeErr)
+		r.manager = nil
+	}
+	if err != nil && (!pendingConfirmation || closeErr != nil) && r.deps.Reader != nil {
+		r.deps.Reader.ResetRemovalEvidence()
+	}
+	return err
+}
+
+func manifestNames(m Manifest) []string {
+	names := make([]string, 0, len(m.Files))
+	for _, f := range m.Files {
+		names = append(names, f.Name)
+	}
+	return names
+}
+
+func observeMap(units []UnitObservation, names []string) (map[string]UnitObservation, error) {
+	if len(units) != len(names) {
+		return nil, ErrConflict
+	}
+	allowed := make(map[string]bool, len(names))
+	for _, n := range names {
+		allowed[n] = true
+	}
+	result := make(map[string]UnitObservation, len(units))
+	for _, u := range units {
+		if !allowed[u.Name] {
+			return nil, ErrConflict
+		}
+		if _, duplicate := result[u.Name]; duplicate {
+			return nil, ErrConflict
+		}
+		switch u.ActiveState {
+		case "active", "inactive", "failed", "activating", "deactivating", "reloading", "maintenance":
+		default:
+			return nil, ErrConflict
+		}
+		switch u.LoadState {
+		case "loaded", "not-found", "masked", "error", "bad-setting", "merged", "stub":
+		default:
+			return nil, ErrConflict
+		}
+		if u.LoadState == "loaded" && (u.Where == "" || !canonicalAbsolute(u.Where)) {
+			return nil, ErrConflict
+		}
+		result[u.Name] = u
+	}
+	return result, nil
+}
+
+func mountBusy(u UnitObservation) bool {
+	return u.JobID != 0 || u.ActiveState != "inactive" && u.ActiveState != "failed"
+}
+
+func (r *Reconciler) observe(ctx context.Context, names []string, load bool) (map[string]UnitObservation, error) {
+	units, err := r.manager.Observe(ctx, slices.Clone(names), load)
+	if err != nil {
+		return nil, err
+	}
+	return observeMap(units, names)
+}
+
+func (r *Reconciler) checkPublication(ctx context.Context, c PublicationChanges) error {
+	if r.manager == nil {
+		return ErrRecoveryRequired
+	}
+	if len(c.Targets) > 2*MaxMountPairs || len(c.RemovedUnits) > 2*MaxMountPairs {
+		return ErrLimit
+	}
+	if len(c.RemovedUnits) != 0 && !r.confirmed && !r.recovering {
+		return ErrPendingConfirmation
+	}
+	var names []string
+	for _, target := range c.Targets {
+		mount, auto, err := unitNames(target)
+		if err != nil {
+			return err
+		}
+		names = append(names, mount, auto)
+	}
+	view, err := r.observe(ctx, names, false)
+	if err != nil {
+		return err
+	}
+	var pending []string
+	for _, target := range c.Targets {
+		mount, auto, _ := unitNames(target)
+		m, a := view[mount], view[auto]
+		if mountBusy(m) || a.JobID != 0 || a.ActiveState != "active" && a.ActiveState != "inactive" && a.ActiveState != "failed" ||
+			r.quiescent && a.ActiveState != "inactive" && a.ActiveState != "failed" {
+			pending = append(pending, target)
+		}
+	}
+	if len(pending) != 0 {
+		return &pendingActiveError{pending}
+	}
+	return nil
+}
+
+func (r *Reconciler) publication() Manifest {
+	r.publisher.mu.Lock()
+	defer r.publisher.mu.Unlock()
+	return copyManifest(r.publisher.current)
+}
+
+func resultError(result *ReconcileResult, err error) {
+	var pending *pendingActiveError
+	switch {
+	case errors.As(err, &pending):
+		result.State = "pending_active"
+		result.PendingTargets = slices.Clone(pending.targets)
+	case errors.Is(err, ErrPendingConfirmation):
+		result.State = "pending_confirmation"
+	case errors.Is(err, ErrRecoveryRequired):
+		result.State = "recovery_required"
+	default:
+		result.State = "conflict"
+	}
+}
+
+func (r *Reconciler) Reconcile(ctx context.Context, g *Generation, snapshot *Snapshot, scheduled bool) (result ReconcileResult, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
+	defer cancel()
+	defer func() {
+		err = r.end(err)
+		m := r.publication()
+		result.PublishedHash = m.Hash
+		result.PublishedSourceHash = m.SourceHash
+		result.PublishedPolicyHash = m.PolicyHash
+		r.publisher.mu.Lock()
+		result.RecoveryRequired = r.publisher.pending != nil || !r.recoveredFailure && errors.Is(err, ErrRecoveryRequired)
+		r.publisher.mu.Unlock()
+		if err != nil {
+			resultError(&result, err)
+			if r.recoveredFailure && result.State == "recovery_required" {
+				result.State = "degraded"
+			}
+			err = &operationError{"reconcile automount lifecycle", err}
+		}
+	}()
+	if err = validateGeneration(ctx, g); err != nil {
+		return result, err
+	}
+	result.DesiredHash = g.Hash
+	result.DesiredSourceHash = g.SourceHash
+	result.DesiredPolicyHash = g.PolicyHash
+	if r.deps.Reader != nil && (snapshot == nil || snapshot.Hash != g.SnapshotHash || snapshot.SourceHash != g.SourceHash) {
+		return result, errors.New("reconciliation requires the matching complete reader snapshot")
+	}
+	if err = r.begin(ctx); err != nil {
+		return result, err
+	}
+	if err = r.recover(ctx); err != nil {
+		return result, err
+	}
+	r.recovering = false
+	r.quiescent = false
+	old := r.publication()
+	next := generationManifest(g, old.Serial+1, old)
+	diff := changes(old, next)
+	if r.deps.Reader != nil {
+		r.confirmed, err = r.deps.Reader.ConfirmRemovals(snapshot, diff.RemovedUnits, scheduled)
+		if err != nil {
+			return result, err
+		}
+	} else {
+		r.confirmed = len(diff.RemovedUnits) == 0
+	}
+	if !r.confirmed {
+		return result, ErrPendingConfirmation
+	}
+	plan, err := r.publisher.Plan(ctx, g)
+	if err != nil {
+		return result, err
+	}
+	tx, err := r.publisher.Stage(ctx, plan)
+	if err != nil {
+		if tx != nil {
+			err = r.fail(ctx, err)
+		}
+		return result, err
+	}
+	if diff.Changed {
+		if err = r.quiesce(ctx, tx.journal.Old, tx.journal.New, diff, false); err != nil {
+			return result, r.fail(ctx, err)
+		}
+		r.quiescent = true
+	}
+	if err = tx.Apply(ctx); err != nil {
+		return result, r.fail(ctx, err)
+	}
+	r.quiescent = false
+	if diff.Changed {
+		if err = r.manager.Reload(ctx); err != nil {
+			return result, r.fail(ctx, err)
+		}
+		if err = r.verifyRetired(ctx, diff.RemovedUnits); err != nil {
+			return result, r.fail(ctx, err)
+		}
+	}
+	result.Observed, err = r.activate(ctx, tx.journal.New, diff.Changed)
+	if err != nil {
+		return result, r.fail(ctx, err)
+	}
+	if err = tx.Commit(ctx); err != nil {
+		// Commit may have durably advanced the manifest before a cleanup error.
+		// Recovery, rather than blind rollback, resolves that uncertainty.
+		return result, r.fail(ctx, err)
+	}
+	result.State = "applied"
+	for _, u := range result.Observed {
+		if u.ActiveState == "failed" || strings.HasSuffix(u.Name, ".automount") && u.ActiveState != "active" {
+			result.State = "degraded"
+		}
+	}
+	return result, nil
+}
+
+func (r *Reconciler) Recover(ctx context.Context) (result ReconcileResult, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
+	defer cancel()
+	defer func() {
+		err = r.end(err)
+		m := r.publication()
+		result.PublishedHash = m.Hash
+		result.PublishedSourceHash = m.SourceHash
+		result.PublishedPolicyHash = m.PolicyHash
+		r.publisher.mu.Lock()
+		result.RecoveryRequired = r.publisher.pending != nil || !r.recoveredFailure && errors.Is(err, ErrRecoveryRequired)
+		r.publisher.mu.Unlock()
+		if err != nil {
+			resultError(&result, err)
+			err = &operationError{"recover automount lifecycle", err}
+		}
+	}()
+	if err = r.begin(ctx); err != nil {
+		return result, err
+	}
+	if err = r.recover(ctx); err != nil {
+		return result, err
+	}
+	result.Observed, err = r.activate(ctx, r.publication(), false)
+	if err == nil {
+		result.State = "recovered"
+	}
+	return result, err
+}
+
+func (r *Reconciler) recover(ctx context.Context) error {
+	tx, err := r.publisher.Recover(ctx)
+	if err != nil {
+		return errors.Join(ErrRecoveryRequired, err)
+	}
+	if tx == nil {
+		return nil
+	}
+	r.recovering = true
+	r.quiescent = false
+	diff := changes(tx.journal.Old, tx.journal.New)
+	if err = r.quiesce(ctx, tx.journal.Old, tx.journal.New, diff, true); err != nil {
+		return errors.Join(ErrRecoveryRequired, err)
+	}
+	r.quiescent = true
+	if err = tx.Rollback(ctx); err != nil {
+		return errors.Join(ErrRecoveryRequired, err)
+	}
+	r.quiescent = false
+	if tx.journal.Exposed {
+		if err = r.manager.Reload(ctx); err != nil {
+			return errors.Join(ErrRecoveryRequired, err)
+		}
+		if err = r.verifyRetired(ctx, changes(tx.journal.New, tx.journal.Old).RemovedUnits); err != nil {
+			return errors.Join(ErrRecoveryRequired, err)
+		}
+	}
+	if _, err = r.activate(ctx, tx.journal.Old, tx.journal.Exposed); err != nil {
+		return errors.Join(ErrRecoveryRequired, err)
+	}
+	if err = tx.FinishRollback(ctx); err != nil {
+		return errors.Join(ErrRecoveryRequired, err)
+	}
+	r.recovering = false
+	return nil
+}
+
+func (r *Reconciler) fail(ctx context.Context, primary error) error {
+	recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), LifecycleTimeout)
+	defer cancel()
+	closeErr := r.manager.Close()
+	r.manager = nil
+	// A job may have been accepted despite a lost reply. Reconnect and observe
+	// actual jobs/mounts before deciding that rollback is safe.
+	if err := r.begin(recoveryCtx); err != nil {
+		return errors.Join(primary, closeErr, ErrRecoveryRequired, err)
+	}
+	err := r.recover(recoveryCtx)
+	if err != nil {
+		return errors.Join(primary, closeErr, ErrRecoveryRequired, err)
+	}
+	r.recoveredFailure = true
+	return errors.Join(primary, closeErr)
+}
+
+func checkOrigin(u UnitObservation, f UnitFile, physical string) error {
+	target, _, valid := unitTarget(f.Name)
+	if !valid || u.LoadState != "loaded" || u.FragmentPath != physical+"/"+f.Name || len(u.DropInPaths) != 0 || u.Where != target {
+		return ErrConflict
+	}
+	return nil
+}
+
+func expectedProperties(f UnitFile) (map[string]string, error) {
+	result := make(map[string]string)
+	for _, line := range strings.Split(string(f.Data), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if ok {
+			result[k] = strings.ReplaceAll(v, "%%", "%")
+		}
+	}
+	if result["Where"] == "" {
+		return nil, ErrRecoveryRequired
+	}
+	return result, nil
+}
+
+func effectiveMatches(u UnitObservation, f UnitFile, physical string) error {
+	if err := checkOrigin(u, f, physical); err != nil {
+		return err
+	}
+	p, err := expectedProperties(f)
+	if err != nil {
+		return err
+	}
+	if u.DirectoryMode != 0755 {
+		return ErrConflict
+	}
+	timeout := p["TimeoutIdleSec"]
+	if strings.HasSuffix(f.Name, ".mount") {
+		// Mounted What/Type/Options come from mountinfo and may include kernel
+		// normalization/defaults. Verify configuration while inactive, not
+		// by comparing runtime mount parameters with the fragment text.
+		if !mountBusy(u) && (u.What != p["What"] || u.Type != p["Type"] || u.Options != p["Options"]) {
+			return ErrConflict
+		}
+		timeout = p["TimeoutSec"]
+	}
+	d, err := time.ParseDuration(timeout)
+	if err != nil || d < 0 {
+		return ErrRecoveryRequired
+	}
+	wanted := uint64(d / time.Microsecond)
+	if strings.HasSuffix(f.Name, ".mount") {
+		if wanted == 0 {
+			wanted = ^uint64(0)
+		}
+		if u.TimeoutUSec != wanted {
+			return ErrConflict
+		}
+	} else if u.IdleUSec != wanted {
+		return ErrConflict
+	}
+	return nil
+}
+
+func (r *Reconciler) quiesce(ctx context.Context, old, next Manifest, diff PublicationChanges, recovery bool) error {
+	if err := r.checkPublication(ctx, diff); err != nil {
+		return err
+	}
+	files := make(map[string]UnitFile)
+	for _, f := range old.Files {
+		files[f.Name] = f
+	}
+	if recovery {
+		for _, f := range next.Files {
+			files[f.Name] = f
+		}
+	}
+	physical := r.publisher.physical(r.publisher.paths.units)
+	oldArtifacts, newArtifacts := expectedArtifacts(old, false), expectedArtifacts(next, false)
+	for _, target := range diff.Targets {
+		mount, auto, _ := unitNames(target)
+		if _, exists := files[auto]; !exists {
+			continue
+		}
+		view, err := r.observe(ctx, []string{mount, auto}, false)
+		if err != nil {
+			return err
+		}
+		if mountBusy(view[mount]) || view[auto].JobID != 0 {
+			return &pendingActiveError{[]string{target}}
+		}
+		a := view[auto]
+		if a.LoadState == "not-found" && a.ActiveState == "inactive" {
+			continue
+		}
+		if err := checkOrigin(a, files[auto], physical); err != nil {
+			return err
+		}
+		actual, err := r.publisher.read(ctx, r.publisher.units, auto, 0644, MaxUnitBytes)
+		if err != nil {
+			return err
+		}
+		if !matchesArtifact(actual, oldArtifacts[auto]) && !(recovery && matchesArtifact(actual, newArtifacts[auto])) {
+			return ErrOwnership
+		}
+		if a.ActiveState == "active" {
+			if err := r.checkPublication(ctx, diff); err != nil {
+				return err
+			}
+			if err := r.manager.StopAutomount(ctx, auto); err != nil {
+				return err
+			}
+			after, err := r.observe(ctx, []string{mount, auto}, false)
+			if err != nil {
+				return err
+			}
+			if mountBusy(after[mount]) || after[auto].JobID != 0 || after[auto].ActiveState != "inactive" {
+				return &pendingActiveError{[]string{target}}
+			}
+		} else if a.ActiveState != "inactive" && a.ActiveState != "failed" {
+			return &pendingActiveError{[]string{target}}
+		}
+	}
+	return nil
+}
+
+func (r *Reconciler) activate(ctx context.Context, m Manifest, load bool) ([]UnitHealth, error) {
+	names := manifestNames(m)
+	view, err := r.observe(ctx, names, load)
+	if err != nil {
+		return nil, err
+	}
+	if !load {
+		var missing []string
+		for _, name := range names {
+			if view[name].LoadState == "not-found" {
+				missing = append(missing, name)
+			}
+		}
+		if len(missing) != 0 {
+			loaded, err := r.observe(ctx, missing, true)
+			if err != nil {
+				return nil, err
+			}
+			for name, u := range loaded {
+				view[name] = u
+			}
+		}
+	}
+	physical := r.publisher.physical(r.publisher.paths.units)
+	files := make(map[string]UnitFile, len(m.Files))
+	for _, f := range m.Files {
+		files[f.Name] = f
+		if err := effectiveMatches(view[f.Name], f, physical); err != nil {
+			return nil, err
+		}
+	}
+	for _, meta := range m.Metadata {
+		pair, err := r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
+		if err != nil {
+			return nil, err
+		}
+		mount, auto := pair[meta.MountUnit], pair[meta.AutomountUnit]
+		if err := effectiveMatches(mount, files[meta.MountUnit], physical); err != nil {
+			return nil, err
+		}
+		if err := effectiveMatches(auto, files[meta.AutomountUnit], physical); err != nil {
+			return nil, err
+		}
+		if auto.ActiveState == "active" && auto.JobID == 0 {
+			continue
+		}
+		if auto.JobID != 0 || auto.ActiveState == "activating" || auto.ActiveState == "deactivating" {
+			return nil, &pendingActiveError{[]string{meta.Where}}
+		}
+		// Mount failures are observed health, not a reason to repeatedly repair
+		// triggers. Never start a trigger over an active/queued mount partner.
+		if mountBusy(mount) || mount.ActiveState == "failed" {
+			continue
+		}
+		if err := r.publisher.lease(ctx); err != nil {
+			return nil, err
+		}
+		if err := r.publisher.verifyOwned(ctx, m); err != nil {
+			return nil, err
+		}
+		if err := r.manager.StartAutomount(ctx, meta.AutomountUnit); err != nil {
+			return nil, err
+		}
+		pair, err = r.observe(ctx, []string{meta.MountUnit, meta.AutomountUnit}, false)
+		if err != nil {
+			return nil, err
+		}
+		view[meta.MountUnit], view[meta.AutomountUnit] = pair[meta.MountUnit], pair[meta.AutomountUnit]
+		if view[meta.AutomountUnit].ActiveState != "active" || view[meta.AutomountUnit].JobID != 0 {
+			return nil, ErrJobFailed
+		}
+	}
+	// Verify all origins/properties again, including unrelated unchanged pairs,
+	// after jobs; access may legitimately have activated a mount meanwhile.
+	view, err = r.observe(ctx, names, false)
+	if err != nil {
+		return nil, err
+	}
+	var health []UnitHealth
+	for _, f := range m.Files {
+		u := view[f.Name]
+		if err := effectiveMatches(u, f, physical); err != nil {
+			return nil, err
+		}
+		if load && strings.HasSuffix(f.Name, ".automount") && (u.ActiveState != "active" || u.JobID != 0) {
+			return nil, ErrJobFailed
+		}
+		health = append(health, UnitHealth{u.Name, u.LoadState, u.ActiveState, u.SubState, u.JobID})
+	}
+	return health, nil
+}
+
+func (r *Reconciler) verifyRetired(ctx context.Context, names []string) error {
+	view, err := r.observe(ctx, names, false)
+	if err != nil {
+		return err
+	}
+	for _, u := range view {
+		if u.LoadState != "not-found" || u.FragmentPath != "" || len(u.DropInPaths) != 0 || mountBusy(u) {
+			return ErrConflict
+		}
+	}
+	return nil
+}

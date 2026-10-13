@@ -21,13 +21,19 @@ import (
 )
 
 type inspectionBusFixture struct {
-	mu         sync.Mutex
-	unitPaths  dbus.Variant
-	listed     []systemdListedUnit
-	properties map[string]dbus.Variant
-	where      dbus.Variant
-	deny       bool
-	calls      []string
+	mu          sync.Mutex
+	unitPaths   dbus.Variant
+	listed      []systemdListedUnit
+	properties  map[string]dbus.Variant
+	where       dbus.Variant
+	deny        bool
+	calls       []string
+	bus         *dbus.Conn
+	socket      string
+	jobResult   string
+	emitJobs    bool
+	modes       []string
+	reloadDelay time.Duration
 }
 
 func (f *inspectionBusFixture) ListUnits() ([]systemdListedUnit, *dbus.Error) {
@@ -121,6 +127,7 @@ func privateInspectionBus(t *testing.T) (*dbus.Conn, *inspectionBusFixture) {
 	object := dbus.ObjectPath("/org/freedesktop/systemd1/unit/srv_2dteam_2eautomount")
 	dir := t.TempDir()
 	fixture := &inspectionBusFixture{
+		bus: server, socket: socket, jobResult: "done", emitJobs: true,
 		unitPaths: dbus.MakeVariant([]string{dir}),
 		listed: []systemdListedUnit{{Name: "srv-team.automount", LoadState: "loaded", Path: object, JobPath: "/"},
 			{Name: "unrelated.service", LoadState: "loaded", Path: "/org/freedesktop/systemd1/unit/unrelated_2eservice", JobPath: "/"}},

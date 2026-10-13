@@ -25,7 +25,7 @@ type SystemdReadFunc func(context.Context) (*SystemdView, error)
 
 func (f SystemdReadFunc) Inspect(ctx context.Context) (*SystemdView, error) { return f(ctx) }
 
-// Ownership must come from the future verified private manifest. Headers,
+// Ownership must come from the verified private manifest. Headers,
 // desired bytes and unit names do not establish ownership. Files and links
 // are exact absolute publication paths with their previously published values.
 type Ownership struct {

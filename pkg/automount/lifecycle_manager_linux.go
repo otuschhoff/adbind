@@ -1,0 +1,312 @@
+//go:build linux
+
+package automount
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	systemdbus "github.com/coreos/go-systemd/v22/dbus"
+	"github.com/godbus/dbus/v5"
+)
+
+type nativeLifecycleManager struct {
+	conn   *systemdbus.Conn
+	buses  []*dbus.Conn
+	cancel context.CancelFunc
+	owner  string
+}
+
+func OpenLifecycleManager(ctx context.Context) (LifecycleManager, error) {
+	return openLifecycleBus(ctx, "/run/dbus/system_bus_socket")
+}
+
+func openLifecycleBus(ctx context.Context, socket string) (result LifecycleManager, err error) {
+	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
+	m := &nativeLifecycleManager{cancel: cancel}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, m.Close())
+		}
+	}()
+	m.conn, err = systemdbus.NewConnection(func() (*dbus.Conn, error) {
+		bus, err := connectInspectionBus(ctx, socket)
+		if err == nil {
+			m.buses = append(m.buses, bus)
+		}
+		return bus, err
+	})
+	if err != nil {
+		return nil, &operationError{"connect lifecycle system bus", err}
+	}
+	// go-systemd installs the completion listener before returning. Check its
+	// match explicitly and subscribe on that same signal connection before jobs.
+	signals := m.buses[1]
+	if err := m.buses[0].BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&m.owner); err != nil {
+		return nil, &operationError{"identify systemd manager owner", err}
+	}
+	if len(m.owner) > 255 || !strings.HasPrefix(m.owner, ":") || !strings.Contains(m.owner, ".") {
+		return nil, ErrConflict
+	}
+	for _, b := range m.owner[1:] {
+		if !(b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9' || b == '.' || b == '_' || b == '-') {
+			return nil, ErrConflict
+		}
+	}
+	if err := signals.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.AddMatch", 0,
+		"type='signal',sender='"+m.owner+"',interface='org.freedesktop.systemd1.Manager',member='JobRemoved'").Err; err != nil {
+		return nil, &operationError{"match lifecycle job completion", err}
+	}
+	if err := signals.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.RemoveMatch", 0,
+		"type='signal', interface='org.freedesktop.systemd1.Manager', member='JobRemoved'").Err; err != nil {
+		return nil, &operationError{"restrict lifecycle job sender", err}
+	}
+	if err := signals.Object(systemdBusName, systemdManagerPath).CallWithContext(ctx, systemdManagerInterface+".Subscribe", 0).Err; err != nil {
+		return nil, &operationError{"subscribe lifecycle job completion", err}
+	}
+	return m, nil
+}
+
+func (m *nativeLifecycleManager) Close() error {
+	var err error
+	for _, bus := range m.buses {
+		err = errors.Join(err, bus.Close())
+	}
+	m.cancel()
+	return err
+}
+
+func (m *nativeLifecycleManager) Inspect(ctx context.Context) (*SystemdView, error) {
+	if err := m.checkOwner(ctx); err != nil {
+		return nil, err
+	}
+	view, err := readSystemdFromBus(ctx, m.buses[0])
+	if err != nil {
+		return nil, err
+	}
+	if err := m.checkOwner(ctx); err != nil {
+		return nil, err
+	}
+	return view, nil
+}
+
+func (m *nativeLifecycleManager) checkOwner(ctx context.Context) error {
+	var owner string
+	if err := m.buses[0].BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetNameOwner", 0, systemdBusName).Store(&owner); err != nil {
+		return &operationError{"check systemd manager owner", err}
+	}
+	if owner != m.owner {
+		return errors.New("systemd manager owner changed")
+	}
+	return nil
+}
+
+func (m *nativeLifecycleManager) Reload(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
+	defer cancel()
+	if err := m.checkOwner(ctx); err != nil {
+		return err
+	}
+	if err := m.conn.ReloadContext(ctx); err != nil {
+		return &operationError{"reload systemd manager", err}
+	}
+	return errors.Join(ctx.Err(), m.checkOwner(ctx))
+}
+
+func (m *nativeLifecycleManager) job(ctx context.Context, name string, start bool) error {
+	_, kind, valid := unitTarget(name)
+	if !valid || kind != ".automount" {
+		return ErrPolicy
+	}
+	ctx, cancel := context.WithTimeout(ctx, LifecycleTimeout)
+	defer cancel()
+	if err := m.checkOwner(ctx); err != nil {
+		return err
+	}
+	done := make(chan string, 1)
+	var err error
+	if start {
+		_, err = m.conn.StartUnitContext(ctx, name, "fail", done)
+	} else {
+		_, err = m.conn.StopUnitContext(ctx, name, "fail", done)
+	}
+	if err != nil {
+		return &operationError{"submit systemd automount job", errors.Join(ctx.Err(), err)}
+	}
+	ticker := time.NewTicker(25 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case result := <-done:
+			if result != "done" {
+				return ErrJobFailed
+			}
+			return errors.Join(ctx.Err(), m.checkOwner(ctx))
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+			if !m.conn.Connected() {
+				return errors.New("systemd lifecycle bus disconnected before job completion")
+			}
+			if err := m.checkOwner(ctx); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func (m *nativeLifecycleManager) StartAutomount(ctx context.Context, name string) error {
+	return m.job(ctx, name, true)
+}
+func (m *nativeLifecycleManager) StopAutomount(ctx context.Context, name string) error {
+	return m.job(ctx, name, false)
+}
+
+func (m *nativeLifecycleManager) Observe(ctx context.Context, names []string, load bool) ([]UnitObservation, error) {
+	if err := m.checkOwner(ctx); err != nil {
+		return nil, err
+	}
+	if len(names) > 4*MaxMountPairs {
+		return nil, ErrLimit
+	}
+	wanted := slices.Clone(names)
+	slices.Sort(wanted)
+	if len(slices.Compact(slices.Clone(wanted))) != len(wanted) {
+		return nil, ErrPolicy
+	}
+	for _, name := range wanted {
+		if _, _, ok := unitTarget(name); !ok {
+			return nil, ErrPolicy
+		}
+		if load {
+			var p dbus.ObjectPath
+			if err := m.buses[0].Object(systemdBusName, systemdManagerPath).CallWithContext(ctx, systemdManagerInterface+".LoadUnit", 0, name).Store(&p); err != nil {
+				return nil, &operationError{"load published unit definition", err}
+			}
+			if !p.IsValid() {
+				return nil, ErrConflict
+			}
+		}
+	}
+	list, err := m.conn.ListUnitsContext(ctx)
+	if err != nil {
+		return nil, &operationError{"observe systemd inventory", err}
+	}
+	if len(list) > MaxInspectionUnits {
+		return nil, ErrLimit
+	}
+	present := make(map[string]dbus.ObjectPath, len(list))
+	for _, u := range list {
+		if _, duplicate := present[u.Name]; duplicate {
+			return nil, ErrConflict
+		}
+		if !u.Path.IsValid() {
+			return nil, ErrConflict
+		}
+		present[u.Name] = u.Path
+	}
+	result := make([]UnitObservation, 0, len(wanted))
+	budget := 0
+	for _, name := range wanted {
+		u := UnitObservation{Name: name, LoadState: "not-found", ActiveState: "inactive"}
+		if _, exists := present[name]; !exists {
+			if load {
+				return nil, ErrConflict
+			}
+			result = append(result, u)
+			continue
+		}
+		p, err := m.conn.GetUnitPropertiesContext(ctx, name)
+		if err != nil {
+			return nil, &operationError{"observe effective unit properties", err}
+		}
+		var ok bool
+		u.LoadState, ok = p["LoadState"].(string)
+		if !ok {
+			return nil, ErrConflict
+		}
+		u.ActiveState, ok = p["ActiveState"].(string)
+		if !ok {
+			return nil, ErrConflict
+		}
+		u.SubState, ok = p["SubState"].(string)
+		if !ok {
+			return nil, ErrConflict
+		}
+		u.FragmentPath, ok = p["FragmentPath"].(string)
+		if !ok {
+			return nil, ErrConflict
+		}
+		u.DropInPaths, ok = p["DropInPaths"].([]string)
+		if !ok || len(u.DropInPaths) > MaxInspectionEntries {
+			return nil, ErrLimit
+		}
+		job, ok := p["Job"].([]interface{})
+		if !ok || len(job) != 2 {
+			return nil, ErrConflict
+		}
+		id, idOK := job[0].(uint32)
+		jobPath, pathOK := job[1].(dbus.ObjectPath)
+		if !idOK || !pathOK || !jobPath.IsValid() {
+			return nil, ErrConflict
+		}
+		u.JobID = id
+		if u.LoadState == "loaded" {
+			kind := "Mount"
+			if strings.HasSuffix(name, ".automount") {
+				kind = "Automount"
+			}
+			var properties map[string]dbus.Variant
+			path := present[name]
+			if err := m.buses[0].Object(systemdBusName, path).CallWithContext(ctx, propertiesInterface+".GetAll", 0, "org.freedesktop.systemd1."+kind).Store(&properties); err != nil {
+				return nil, &operationError{"observe effective mount properties", err}
+			}
+			u.Where, ok = properties["Where"].Value().(string)
+			if !ok {
+				return nil, ErrConflict
+			}
+			u.DirectoryMode, ok = properties["DirectoryMode"].Value().(uint32)
+			if !ok {
+				return nil, ErrConflict
+			}
+			if kind == "Mount" {
+				u.What, ok = properties["What"].Value().(string)
+				if !ok {
+					return nil, ErrConflict
+				}
+				u.Type, ok = properties["Type"].Value().(string)
+				if !ok {
+					return nil, ErrConflict
+				}
+				u.Options, ok = properties["Options"].Value().(string)
+				if !ok {
+					return nil, ErrConflict
+				}
+				u.TimeoutUSec, ok = properties["TimeoutUSec"].Value().(uint64)
+				if !ok {
+					return nil, ErrConflict
+				}
+			} else {
+				u.IdleUSec, ok = properties["TimeoutIdleUSec"].Value().(uint64)
+				if !ok {
+					return nil, ErrConflict
+				}
+			}
+		}
+		budget += len(u.Name) + len(u.Where) + len(u.FragmentPath) + len(u.What) + len(u.Type) + len(u.Options) + len(u.LoadState) + len(u.ActiveState) + len(u.SubState) + 128
+		for _, d := range u.DropInPaths {
+			budget += len(d) + 16
+		}
+		if budget > MaxSnapshotBytes {
+			return nil, ErrLimit
+		}
+		result = append(result, u)
+	}
+	if err := m.checkOwner(ctx); err != nil {
+		return nil, err
+	}
+	return result, ctx.Err()
+}

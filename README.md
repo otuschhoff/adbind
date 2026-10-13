@@ -14,7 +14,7 @@ root/systemd requirements, with `runtime_available: false` and an explicit
 implementation gate. AM01 adds all three LDAP schema profiles and a bounded,
 protected machine-session reader with explicit paging, stable double scans and
 scheduled-cycle removal confirmation. Sync itself is not available: enabled
-startup/reload is refused until lifecycle and worker phases are
+startup/reload is refused until the worker/integration phase is
 implemented. AM02 adds a bounded Sun lexer and semantic compiler: snapshot-only
 references, direct/indirect expansion, ordered options, exact key substitution,
 target policy and metadata-only CIFS credential checks. AM03 adds pure,
@@ -23,9 +23,12 @@ collision inspection, qualified with isolated native systemd tools and a
 private D-Bus peer. AM04 adds a root-only durable publisher library: fixed host
 lock, private checksummed manifest/journal, inode-aware ownership, isolated native
 verification and restart rollback of whole unit/boot-link generations.
-No LDAP map reads or publication run automatically yet; no manager reloads or
-start/stop jobs are performed. Lifecycle acknowledgements and scheduling remain
-AM05-AM06 work; enabled runtime is still refused.
+AM05 adds a root-only reconciler library: confirmed scheduled removals,
+whole-generation inactive-only deferral, bounded native D-Bus reload/jobs,
+automount-only quiescence/activation, health observation and safe reconnect/
+rollback recovery. No directory reads, publication or manager jobs run
+automatically yet. Shared-engine scheduling and administrative integration
+remain AM06 work; enabled runtime is still refused.
 Omitted or disabled policy preserves existing runtime selection and planning
 JSON; every automount policy change requires restart.
 
