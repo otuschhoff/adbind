@@ -44,6 +44,10 @@ type linuxProcess struct {
 }
 
 func launchLinuxProcess(t *testing.T, binary string, args []string, activation *os.File, count string) *linuxProcess {
+	return launchLinuxProcessAs(t, binary, args, activation, count, nil)
+}
+
+func launchLinuxProcessAs(t *testing.T, binary string, args []string, activation *os.File, count string, identity *syscall.Credential) *linuxProcess {
 	t.Helper()
 	cmd := exec.Command(binary, args...)
 	env := []string{}
@@ -66,6 +70,9 @@ func launchLinuxProcess(t *testing.T, binary string, args []string, activation *
 		cmd.ExtraFiles = []*os.File{activation}
 	}
 	cmd.Env = env
+	if identity != nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: identity}
+	}
 	path := filepath.Join(privateFixtureDirectory(t), "process.log")
 	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0600)
 	if err != nil {

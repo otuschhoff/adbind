@@ -34,6 +34,44 @@ func TestLinuxPendingJoinRefusesLegacyPrincipalFallback(t *testing.T) {
 	}
 }
 
+func TestLinuxExplicitIdentityPathPlanAndReloadOwnership(t *testing.T) {
+	keyPath := filepath.Join(t.TempDir(), "keytab")
+	if err := os.WriteFile(keyPath, []byte("offline ownership fixture"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	body := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\nkerberos: {keytab: %q, principal: 'ALT$@EXAMPLE.TEST', join_identity_file: '/etc/adbind/identity.json'}\n", keyPath)
+	cfg, err := ParseOfflineConfigPlan([]byte(body))
+	if err != nil {
+		t.Fatal("offline plan read nonexistent controlled identity", err)
+	}
+	settings, err := cfg.EffectiveLinuxSettings()
+	if err != nil || settings.Proxy.JoinIdentityFile != "/etc/adbind/identity.json" {
+		t.Fatal("explicit path did not map to effective plan", err)
+	}
+	for _, changed := range []string{
+		strings.Replace(body, "/etc/adbind/identity.json", "relative.json", 1),
+		"runtime: {profile: windows_proxy}\n" + body,
+	} {
+		if _, err := ParseOfflineConfigPlan([]byte(changed)); err == nil {
+			t.Fatal("invalid/non-Linux identity path accepted")
+		}
+	}
+	if _, err := ParseRuntimeConfigPlan([]byte(body)); err == nil {
+		t.Fatal("explicit missing anchor fell back to hostname/keytab")
+	}
+	cfg.Kerberos.JoinIdentity = &keytabutil.JoinIdentity{Version: 1, Domain: "example.test", Principal: "ALT$@EXAMPLE.TEST",
+		ObjectSID: "S-1-5-21-5-7-6-1000", ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", KVNO: 1}
+	next := cfg.Snapshot()
+	next.Kerberos.JoinIdentity.KVNO++
+	if err := cfg.ValidateReload(next); err != nil {
+		t.Fatal("same-account metadata KVNO rotation was rejected", err)
+	}
+	next.Kerberos.JoinIdentity.ObjectSID = "S-1-5-21-5-7-6-1001"
+	if err := cfg.ValidateReload(next); err == nil || !strings.Contains(err.Error(), "restart") {
+		t.Fatal("same principal different AD ownership was hot-reloaded", err)
+	}
+}
+
 func TestLinuxJoinMetadataRootHandoffAndExplicitConflict(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {

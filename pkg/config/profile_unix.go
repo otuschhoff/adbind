@@ -18,7 +18,7 @@ func (c *Config) resolveJoinIdentity() error {
 	if runtime.GOOS != "linux" || c.Profile() != LinuxWinbindProfile || c.Kerberos == nil {
 		return nil
 	}
-	identity, err := keytabutil.ReadJoinIdentity(c.Kerberos.Keytab)
+	identity, err := keytabutil.ReadJoinIdentityFile(c.Kerberos.Keytab, c.Kerberos.JoinIdentityFile)
 	if err != nil || identity == nil {
 		return err
 	}

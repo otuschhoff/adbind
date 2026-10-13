@@ -937,3 +937,78 @@ both fixed-seed repeated race suites and randomized race/shuffle count 3.
 No actual default/alternative join or new user/group live query was performed;
 the opt-in live qualifier is compiled/tested for prerequisites, not certified
 as a completed live run.
+
+### L12 clean packaging and native file-access evidence
+
+`make release-linux` now emits clean amd64/arm64 ZIPs with actual ELF/Go target,
+command and linked-version checks; canonical binary-hash-bound SBOMs;
+allowlisted bounded regular docs/example/hardened unit; reproducible ZIP
+metadata, 0755 commands, 0644 public files, explicit manifest and checksums.
+It reuses the shared Windows artifact/inventory/archive machinery without
+changing Windows default target or credential-example restrictions. Linux's
+only keytab example exception is its exact fixed deployment placeholder.
+Checkout extras, links, credentials, extra staging entries, wrong command/
+architecture/version and invalid policy examples are refused.
+
+Re-evaluation found a deployment-layout conflict between runtime-owned 0700
+credential directories and root-controlled adjacent identity ancestry. With
+explicit user approval, optional absolute Linux-only
+`kerberos.join_identity_file` supplies a separately controlled non-secret
+anchor for a private service copy. Missing/unsafe/conflicting explicit anchors
+fail closed, default adjacent metadata remains supported, SPN commands consume
+the same binding, and runtime fingerprints include all ownership metadata.
+Changed SID/GUID/DN/FQDN requires restart; same-account KVNO rotation remains
+eligible for positively validated reload. No extra service capability or
+weakened keytab/metadata permission is introduced.
+
+Dedicated native-root tests execute the shipped daemon as UID/GID 65534,
+with runtime-owned 0700 credentials/state and 0600 keys, root-controlled
+external metadata/config/CA, no principal override and high-port listeners.
+Protected synthetic AD/KDC readiness/identity reads pass across two starts;
+missing explicit metadata fails closed. Three race/shuffle repeats passed
+alongside L11's root restart/pending fence (`l12-native-identity.log`).
+No account, production keytab, service or host policy was changed.
+
+#### Redacted certification record and whole-spec release audit
+
+| Evidence class | Result and boundary |
+| --- | --- |
+| Revision/toolchain | Phase commits L01-L11 retained; L12 candidate uses pinned Go 1.26.9; exact final L12 revision is its implementation commit |
+| Native host | Debian GNU/Linux 13.7 amd64 `labd1-al04`; foreground root/UID 65534 temporary instances only |
+| Existing live AD | Authorized read-only `eu.example.com` / `LABD1-AL04$`; actual protected SID/GUID ownership and TLS/sealing machine-cache reads retained in L04/L09/L10 evidence |
+| AD/DC version | Not established by read-only qualification; remains required certification input |
+| L01-L10 implementation | Committed, with full pinned offline gates and documented live/native boundaries; no actual AD mutation yet |
+| L11 implementation | Actual executable metadata restart repair and opt-in default/overlong-host/user/group qualifier committed; mutating joins and real overlong-host/user/group gate blocked |
+| L12 packaging/runtime ownership | Real amd64/arm64 artifact checks and native amd64 unprivileged protected foreground file-access tests; cross-builds are not native arm64 certification |
+| Native arm64 glibc/systemd | Unavailable/unqualified |
+| Native musl or non-systemd target | Unavailable/unqualified |
+| Service/reboot/rollback/outage/soak | No scoped permission/infrastructure for actual service installation, reboot, outage or required resource soak; unqualified |
+| Password/race/cache live fixtures | Controlled user/group/password/locked/disabled fixtures and associated explicit consent still missing |
+| Join/reset/SPN live credentials | Specific production reset/SPN-transfer consent retained; username `ot`; no secure local administrative password session supplied, no mutation performed |
+| Cleanup/secrets | Only synthetic temporary keys/state used for added native tests; retained logs contain no keytab/password bytes; installed production inputs unchanged |
+
+**The complete specification is not certified and release remains blocked.**
+Offline completion claims do not satisfy any still-missing live/native gate.
+Next qualification must retain exact commands/effective policy, actual
+host/DC versions, runtime permissions, readiness, restart/reboot, resource
+baselines/soak measurements and approved cleanup for each required target.
+
+Final L12 re-evaluation also fingerprints controlled ownership metadata in the
+legacy Linux file source, not just the shared optional runtime. Focused shared
+package race/shuffle count 3 and the complete pinned `make check` passed
+(`l12-reviewed-targeted.log`, `l12-check-final.log`). Fresh Linux artifacts built
+successfully (`l12-release-reviewed.log`); actual production artifact target,
+command, linked-version, SBOM, reproducibility and native version/config-plan
+checks passed (`l12-production-amd64-final.log`,
+`l12-production-arm64-final.log`). Windows production packaging and inventory
+regressions passed (`l12-windows-package.log`,
+`l12-windows-package-check.log`); Windows command/package cross-compilation
+passed, not native certification.
+
+Additional native-root race/shuffle count 3 tests prove metadata-only SID
+replacement reports restart-required without publishing/discarding the current
+generation, and runtime-owned/missing explicit metadata is refused
+(`l12-native-identity-final.log`). Required actual AD/new-key joins,
+long-host/user/group, services/reboot/soak and missing native targets remain
+unqualified. An interactive local terminal has now been offered for `ot`;
+this is an input prerequisite, not evidence that any command or mutation ran.

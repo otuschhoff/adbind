@@ -644,7 +644,8 @@ modifies host configuration unless `host_integration` is explicitly enabled.
 Use [adbind-shared.service](deploy/adbind-shared.service) as an optional example,
 not alongside the legacy unit on the same endpoints. It expects an existing
 `adbind` Unix user/group, `/etc/adbind-shared/config.yaml` and an approved
-`/etc/adbind-shared/machine.keytab`. It self-binds `/run/adbind-shared/pipe` for
+`/var/lib/adbind-credentials/machine.keytab`, with matching root-controlled
+`/etc/adbind-shared/machine.identity.json`. It self-binds `/run/adbind-shared/pipe` for
 winbind; NSS/PAM clients must be explicitly configured to use that socket.
 When disabling winbind, remove `socket_path` and other NSS/protocol options.
 Existing socket activation is also supported for exactly one matching Unix
@@ -658,9 +659,16 @@ instance lock. Ancestors must be root/runtime-owned and not group/world writable
 may be root/runtime-owned 0600 or 0640, readable by the runtime identity; public
 CA/certificate files may be 0644. Keytabs and TLS private keys must be owned by
 the actual runtime identity and private, not made world/group readable.
-Symlinked, hardlinked or oversized inputs are rejected. For the unprivileged
-example, provision a separate approved keytab copy instead of loosening the
-system machine keytab. Private state must not be shared between instances.
+Symlinked, hardlinked or oversized inputs are rejected. For the unprivileged example, provision a separate approved keytab copy instead
+of loosening the system machine keytab. Keep its credential directory
+runtime-owned 0700. Set `kerberos.join_identity_file` to the matching non-secret
+identity in **root-controlled** ancestry, outside that writable credential
+directory. An explicit missing/unsafe/conflicting identity fails closed; it
+cannot revert to hostname selection. The root-owned configuration directory
+can be 0755, configuration root:adbind 0640 and metadata root:root 0644; it
+contains no private keys. Without an explicit path, the existing adjacent
+`<keytab>.identity.json` default is retained, requiring controlled ancestry.
+Private state must not be shared between instances.
 
 Default loopback DNS/53 and Kerberos/88 retain UDP+TCP; LDAP is opt-in and
 TCP-only (389 by default, 1389 in the example). The example unit grants only
@@ -1083,7 +1091,8 @@ Set these **non-secret** test inputs only for approved fixtures:
 - `ADBIND_LIVE_JOINED_IDENTITY=default` or `alternative`.
 - `ADBIND_LIVE_AD_DOMAIN`, absolute `ADBIND_LIVE_KEYTAB` with its actual
   root-controlled successful-join metadata, absolute `ADBIND_LIVE_DAEMON`
-  and `ADBIND_LIVE_ADCTL`; optional absolute `ADBIND_LIVE_LDAP_CA_FILE`.
+  and `ADBIND_LIVE_ADCTL`; optional absolute `ADBIND_LIVE_LDAP_CA_FILE` and
+  `ADBIND_LIVE_JOIN_IDENTITY_FILE` for a service's controlled external binding.
 - `ADBIND_LIVE_USER_DN` and `ADBIND_LIVE_GROUP_DN` naming an authorized user
   and group with an existing direct `member`/`memberOf` relationship.
 
@@ -1104,6 +1113,67 @@ loopback high ports with winbind/DNS/Kerberos listeners disabled. Retain join
 commands/results, revision/toolchain/OS/runtime/DC versions and redacted test
 output together; this read-only test alone does not establish that the required
 joins, password policies, service lifecycle or platform matrix were qualified.
+
+### Clean Linux packages and join-to-service handoff (L12)
+
+`RELEASE_VERSION=vX.Y.Z make release-linux` builds amd64 and arm64 ELF commands
+and separate binary-bound CycloneDX SBOMs with the pinned toolchain, then emits
+`dist/adbind-vX.Y.Z-linux-<arch>.zip`. It does not install/start anything.
+The static Go binaries have no libc build dependency; this is not proof of
+native arm64, musl/non-systemd or live AD compatibility.
+
+The packager verifies actual ELF/Go architecture, command identity and linked
+version, requires exactly two commands/two matching SBOMs, and reads only
+allowlisted bounded regular public documents, the Linux example and hardened
+unit. It rejects extra staging files, links, credentials in examples and wrong
+versions/targets. ZIP metadata is reproducible, executable modes are 0755,
+public files 0644, and manifest/checksums cover every payload. Only the fixed
+deployment keytab placeholder is permitted in the Linux example; Windows
+examples retain their stricter empty-credential policy. Verify externally
+trusted archive checksums/provenance before extraction/execution.
+
+Operator handoff, requiring separate installation/host-policy consent:
+
+1. Complete the approved actual host join as root in private controlled
+   destinations. Retain its machine keytab and adjacent successful identity
+   metadata together; resolve any recovery-required state before continuing.
+   A valid alternative account keeps the physical hostname/FQDN/SPNs.
+2. Approve an existing dedicated `adbind` service user/group; provision
+   `/var/lib/adbind-credentials` as adbind:adbind 0700 and a private
+   `machine.keytab` copy as adbind:adbind 0600. Provision the corresponding
+   non-secret identity copy under root-controlled `/etc/adbind-shared` as
+   root:root 0644. Never move root-controlled metadata into a runtime-writable
+   ancestry or make the keytab group/world-readable.
+3. Configure `kerberos.keytab` and `kerberos.join_identity_file` as in the
+   example, without `kerberos.principal`. Check configuration offline first,
+   then start an approved isolated high-port foreground instance to verify
+   actual protected identity/readiness before service promotion. Configure
+   client trust using the explicitly exported public LDAP certificate.
+4. Install the unit only with scoped consent. Its explicit user and
+   `CAP_NET_BIND_SERVICE` cover default low ports; remove capability directives
+   when every enabled port is high. Winbind remains default-on; a proxy-only
+   config must explicitly disable it and remove socket/NSS-specific settings.
+   Auth-race/password-cache opt-ins require the same explicit acknowledged
+   ExecStart flags as foreground operation.
+5. Administer SPNs using the controlled original join keytab
+   (`adctl spn add/list/del --config PATH --keytab ORIGINAL_PATH` as applicable),
+   not a runtime-writable service-copy directory. The config's explicit
+   identity must match that original. Approved service-copy publication is a
+   separate operator action: stop the affected runtime, verify originals and
+   candidates, preserve owners/modes and publish the keytab/metadata together.
+   A new account/SID/GUID requires restart, not same-account reload.
+6. For eligible same-account key/trust replacement, prepare and verify before
+   reload. A failed candidate preserves the active generation with a reload
+   error. Retain protected live success/refusal evidence and restore only a
+   coherent still-valid pair; old local keys do not reverse an AD reset.
+
+The unit does not authorize join/reset, resolver/NSS/PAM/SSH changes, firewall
+changes, CA installation, outages or reboot. Native service start/restart,
+reboot, trust/keytab rollback, outage/recovery and bounded resource soak remain
+separate mandatory qualification gates. Record revision/toolchain,
+distribution/kernel/architecture, runtime UID/GID, AD/DC versions, effective
+policy, commands, duration, readiness and worker/descriptor baselines/results,
+plus exact approved cleanup; never retain credential/keytab contents.
 
 ## Linux systemd journal logging
 

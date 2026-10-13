@@ -174,6 +174,7 @@ type ProxySettings struct {
 	Logging           EffectiveLogging       `json:"logging"`
 	Identity          keytabutil.Selection   `json:"identity"`
 	KeytabPath        string                 `json:"keytab_path"`
+	JoinIdentityFile  string                 `json:"join_identity_file,omitempty"`
 }
 
 type WindowsSettings = ProxySettings
@@ -192,6 +193,14 @@ func (c *Config) Profile() string {
 func (c *Config) validateProfile() error {
 	if c == nil {
 		return fmt.Errorf("configuration is required")
+	}
+	if c.Kerberos != nil && c.Kerberos.JoinIdentityFile != "" {
+		if c.Profile() != LinuxWinbindProfile {
+			return fmt.Errorf("kerberos.join_identity_file is supported only on Linux")
+		}
+		if !filepath.IsAbs(c.Kerberos.JoinIdentityFile) || strings.ContainsAny(c.Kerberos.JoinIdentityFile, "\x00\r\n") {
+			return fmt.Errorf("kerberos.join_identity_file must be an absolute valid path")
+		}
 	}
 	raw := ""
 	if c.Kerberos != nil {
@@ -391,6 +400,7 @@ func (c *Config) EffectiveProxySettings() (ProxySettings, error) {
 			}
 		}
 		settings.KeytabPath = c.Kerberos.Keytab
+		settings.JoinIdentityFile = c.Kerberos.JoinIdentityFile
 		settings.Identity = c.principalSelection
 		settings.Identity.Principal = c.Kerberos.Principal
 		if settings.Identity.Source == "" && c.Kerberos.Principal != "" {

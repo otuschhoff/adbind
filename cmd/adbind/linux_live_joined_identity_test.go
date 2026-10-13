@@ -61,7 +61,8 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 			t.Fatal("qualification requires explicit valid authorized user/group DNs")
 		}
 	}
-	identity, err := keytabutil.ReadJoinIdentity(keyPath)
+	identityFile := os.Getenv("ADBIND_LIVE_JOIN_IDENTITY_FILE")
+	identity, err := keytabutil.ReadJoinIdentityFile(keyPath, identityFile)
 	if err != nil || identity == nil {
 		t.Fatal("actual successful join metadata required; legacy/constructed identity is not L11 evidence", err)
 	}
@@ -97,6 +98,9 @@ func TestLinuxLiveJoinedIdentityReadOnly(t *testing.T) {
 				"ldap_proxy": map[string]any{"machine_protection": protection,
 					"allowed_attributes": []string{"objectClass", "distinguishedName", "objectSid", "objectGUID", "sAMAccountName", "member", "memberOf"}},
 				"service_limits": map[string]any{"shutdown_timeout": "2s", "request_timeout": "5s", "io_timeout": "5s"},
+			}
+			if identityFile != "" {
+				settings["kerberos"] = map[string]any{"keytab": keyPath, "kdc_override": dc, "join_identity_file": identityFile}
 			}
 			body, err := yaml.Marshal(settings)
 			if err != nil {

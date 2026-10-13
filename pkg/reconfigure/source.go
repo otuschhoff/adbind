@@ -59,6 +59,13 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 			return Snapshot{}, err
 		}
 		hash.Write(body)
+		if cfg.Kerberos != nil && cfg.Kerberos.JoinIdentity != nil {
+			binding, err := json.Marshal(cfg.Kerberos.JoinIdentity)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			hash.Write(binding)
+		}
 		for index := range body {
 			body[index] = 0
 		}

@@ -1,4 +1,4 @@
-// Package releasepkg produces bounded, reproducible Windows release archives.
+// Package releasepkg produces bounded, reproducible release archives.
 package releasepkg
 
 import (
@@ -109,6 +109,10 @@ func safeText(body []byte) error {
 }
 
 func safeExample(body []byte) error {
+	return safeExampleWithKeytab(body, "")
+}
+
+func safeExampleWithKeytab(body []byte, approvedKeytab string) error {
 	if err := safeText(body); err != nil {
 		return err
 	}
@@ -124,6 +128,9 @@ func safeExample(body []byte) error {
 		if n.Kind == yaml.MappingNode {
 			for i := 0; i < len(n.Content); i += 2 {
 				key, value := strings.ToLower(n.Content[i].Value), n.Content[i+1]
+				if key == "keytab" && approvedKeytab != "" && value.Kind == yaml.ScalarNode && value.Value == approvedKeytab {
+					continue
+				}
 				if key == "password" || strings.HasSuffix(key, "_password") ||
 					key == "secret" || strings.HasSuffix(key, "_secret") ||
 					key == "token" || strings.HasSuffix(key, "_token") ||
@@ -303,6 +310,21 @@ func Collect(sourceDir, artifactDir, version string) (map[string][]byte, error) 
 		return nil, err
 	}
 	defer source.Close()
+	files, err := collectArtifacts(artifactDir, artifacts, version, ".exe", verifyExecutable)
+	if err != nil {
+		return nil, err
+	}
+	operator, err := operatorFiles(source)
+	if err != nil {
+		return nil, err
+	}
+	for name, body := range operator {
+		files[name] = body
+	}
+	return files, nil
+}
+
+func collectArtifacts(artifactDir string, names []string, version, suffix string, verify func([]byte, string, string) error) (map[string][]byte, error) {
 	staging, err := os.OpenRoot(artifactDir)
 	if err != nil {
 		return nil, err
@@ -312,16 +334,16 @@ func Collect(sourceDir, artifactDir, version string) (map[string][]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	entries, err := dir.ReadDir(len(artifacts) + 1)
+	entries, err := dir.ReadDir(len(names) + 1)
 	dir.Close()
 	if err != nil && !errors.Is(err, io.EOF) {
 		return nil, err
 	}
 	allowed := make(map[string]bool)
-	for _, name := range artifacts {
+	for _, name := range names {
 		allowed[name] = true
 	}
-	if len(entries) != len(artifacts) {
+	if len(entries) != len(names) {
 		return nil, errors.New("artifact directory must contain exactly two executables and their SBOMs")
 	}
 	for _, entry := range entries {
@@ -330,34 +352,28 @@ func Collect(sourceDir, artifactDir, version string) (map[string][]byte, error) 
 		}
 	}
 	files := make(map[string][]byte)
-	for _, name := range artifacts {
+	for _, name := range names {
 		limit := int64(16 << 20)
-		if strings.HasSuffix(name, ".exe") {
+		executable := !strings.HasPrefix(name, "sbom.")
+		if executable {
 			limit = 128 << 20
 		}
 		body, err := read(staging, name, limit)
 		if err != nil {
 			return nil, err
 		}
-		if strings.HasSuffix(name, ".exe") {
-			err = verifyExecutable(body, name, version)
+		if executable {
+			err = verify(body, name, version)
 		} else {
 			body, err = canonicalSBOM(body)
 			if err == nil {
-				executable := strings.TrimSuffix(strings.TrimPrefix(name, "sbom."), ".cdx.json") + ".exe"
-				err = verifyInventory(body, files[executable], executable, version)
+				binary := strings.TrimSuffix(strings.TrimPrefix(name, "sbom."), ".cdx.json") + suffix
+				err = verifyInventory(body, files[binary], binary, version)
 			}
 		}
 		if err != nil {
 			return nil, err
 		}
-		files[name] = body
-	}
-	operator, err := operatorFiles(source)
-	if err != nil {
-		return nil, err
-	}
-	for name, body := range operator {
 		files[name] = body
 	}
 	return files, nil
@@ -397,13 +413,17 @@ func operatorFiles(source *os.Root) (map[string][]byte, error) {
 
 func archive(files map[string][]byte, version string) ([]byte, error) {
 	expected := []string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example", "DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "WINDOWS_DAEMON_SPEC.md", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+	return archivePayload(files, version, "windows-amd64", expected)
+}
+
+func archivePayload(files map[string][]byte, version, target string, expected []string) ([]byte, error) {
 	if _, ok := files["LICENSE"]; ok {
 		expected = append(expected, "LICENSE")
 	}
 	if len(files) != len(expected) {
 		return nil, errors.New("archive does not match explicit manifest")
 	}
-	manifest := Manifest{Version: version, Target: "windows-amd64"}
+	manifest := Manifest{Version: version, Target: target}
 	var sums strings.Builder
 	for _, name := range expected {
 		body, ok := files[name]
@@ -438,6 +458,9 @@ func archive(files map[string][]byte, version string) ([]byte, error) {
 		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
 		header.SetModTime(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC))
 		header.SetMode(0644)
+		if strings.HasPrefix(target, "linux-") && (name == "adbind" || name == "adctl") {
+			header.SetMode(0755)
+		}
 		entry, err := writer.CreateHeader(header)
 		if err != nil {
 			return nil, err
@@ -461,10 +484,13 @@ func Build(sourceDir, artifactDir, outputDir, version string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err = os.MkdirAll(outputDir, 0755); err != nil {
+	return writeArchive(body, outputDir, "adbind-"+version+"-windows-amd64.zip")
+}
+
+func writeArchive(body []byte, outputDir, name string) (string, error) {
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return "", err
 	}
-	name := "adbind-" + version + "-windows-amd64.zip"
 	root, err := os.OpenRoot(outputDir)
 	if err != nil {
 		return "", err
