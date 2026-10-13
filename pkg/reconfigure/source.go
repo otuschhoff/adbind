@@ -37,7 +37,7 @@ func fileSource(path string, override func(*config.Config), topology func() any,
 			if readErr != nil {
 				return Snapshot{}, readErr
 			}
-			cfg, err = config.ParseOfflineConfigPlan(body)
+			cfg, err = config.ParseRuntimeConfigPlan(body)
 			clear(body)
 		} else {
 			cfg, err = config.LoadConfigPlan(path)

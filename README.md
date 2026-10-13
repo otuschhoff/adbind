@@ -21,6 +21,15 @@ and explicit public-certificate export/renewal. Offline executable/cryptographic
 validation is not live LDAP/cache/auth/join parity certification; the live L03
 gate and L04-L12 still require their own evidence.
 
+Linux join/SPN recovery and selected-account handoff are implemented. Normal
+runtime startup/reload consumes root-controlled join metadata, while
+credential-free planning remains offline. See the
+[recovery procedure](DEPLOYMENT_GUIDE.md#linux-joinspn-recovery-and-cancellation-l10)
+and [actual joined-identity qualifier](DEPLOYMENT_GUIDE.md#actual-joined-identity-qualification-l11).
+The qualifier requires real default/overlong-host join artifacts and authorized
+user/group fixtures; synthetic restart tests do not establish live L11
+completion. No join starts a service or changes host integration implicitly.
+
 Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W15 provide configuration planning, principal selection, platform separation, independently supervised DNS/Kerberos/LDAP listeners, protected upstream LDAP with host/enterprise trust and actual GSSAPI sign-and-seal, bounded read/authentication racing, authorization-scoped query caching, opt-in credential caching, bounded logging, Event Log/TCP/TLS syslog, shared lifecycle/control, transactional virtual-account SCM provisioning, service management and local log history. W16 connects normal foreground execution, validated proxy generation replacement, effective runtime policies, native Windows CI and clean versioned amd64 ZIPs. Use [windows.yaml.example](windows.yaml.example), not the Linux example, and follow the [Windows deployment/migration guide](DEPLOYMENT_GUIDE.md#windows-proxy-service-and-foreground-w16). See [logging](LOGGING.md) for queue/storage/reader/shutdown limits. Cross-builds for amd64, arm64 and 386 include provider resources; packaged amd64 builds are still subject to **W17 target-OS release certification**. `adbind.exe --platform-check` remains a platform-only qualifier with unavailable readiness and no proxy/AD/log sinks. [The listener API](pkg/proxylisteners/service.go) preserves independent custom-port recovery; Linux startup remains unchanged.
 
 ### Shared Windows lifecycle and local control (W13)
