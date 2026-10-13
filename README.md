@@ -14,8 +14,11 @@ root/systemd requirements, with `runtime_available: false` and an explicit
 implementation gate. AM01 adds all three LDAP schema profiles and a bounded,
 protected machine-session reader with explicit paging, stable double scans and
 scheduled-cycle removal confirmation. Sync itself is not available: enabled
-startup/reload is refused until the compiler, publisher and worker phases are
-implemented. No LDAP map reads run automatically yet.
+startup/reload is refused until rendering, publication and worker phases are
+implemented. AM02 adds a bounded Sun lexer and semantic compiler: snapshot-only
+references, direct/indirect expansion, ordered options, exact key substitution,
+target policy and metadata-only CIFS credential checks. No LDAP map reads run
+automatically yet, and no units are rendered or published.
 Omitted or disabled policy preserves existing runtime selection and planning
 JSON; every automount policy change requires restart.
 

@@ -1,5 +1,5 @@
-// Package automount reads and validates AD automount configuration. It does not
-// mount filesystems or publish systemd units.
+// Package automount reads, validates and compiles AD automount configuration.
+// It does not mount filesystems or publish systemd units.
 package automount
 
 import (
@@ -51,7 +51,7 @@ type Map struct {
 }
 
 // Snapshot contains only a complete, validated directory view. Map values still
-// require the Sun grammar/semantic validation supplied by AM02.
+// require Sun grammar/semantic validation by Compiler before publication.
 type Snapshot struct {
 	BaseDN     string
 	Schema     string

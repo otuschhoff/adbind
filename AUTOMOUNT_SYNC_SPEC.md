@@ -1,7 +1,7 @@
 # Automount sync design
 
-Status: AM00 policy/planning and AM01 schema/snapshot reader implemented;
-AM02-AM07 remain unimplemented.
+Status: AM00 policy/planning, AM01 schema/snapshot reader and AM02 Sun semantic
+compiler implemented; AM03-AM07 remain unimplemented.
 Enabled configuration can be validated offline, but runtime activation is
 explicitly gated until directory reading, publication and worker integration
 are implemented. No units are generated, and no reader is scheduled yet.
@@ -304,9 +304,14 @@ evaluation. Reject autofs-only options without an explicit translation:
 `strict`, weight selection, `browse`/`nobrowse`, `ghost`, `nobind`, `-D`, etc.
 Reject `x-systemd.*`, `x-mount.*`, `user`/`users`, `auto`/`noauto`, and `nofail`
 rather than assuming fstab-generator behavior inside native unit files.
-Do not accept embedded passwords. CIFS `credentials=` may reference only an
+Do not accept embedded passwords (including alternate-password aliases and
+legacy username/password combinations). CIFS `credentials=` or `cred=` may reference only an
 existing root-controlled 0600 file beneath `/etc/adbind/mount-credentials`;
 adbind neither reads its contents into the model nor creates the file.
+Helper selection, loop-device setup, background NFS retries and permissive
+`sloppy` handling are also unsupported: they introduce unimplemented lifecycle
+or silent-ignore behavior. Ordinary foreground filesystem options remain
+ordered and are not alphabetically sorted or deduplicated.
 Kerberos-secured NFS/CIFS needs separately provisioned kernel/helper support;
 the LDAP machine TGT is not automatically a filesystem credential.
 
@@ -709,7 +714,8 @@ for Windows amd64; native Windows execution is not claimed. Re-evaluation adds
 regressions for cookie-history bounds, untrusted diagnostics, cancellation,
 closed/retired leases, anonymous-session refusal, omitted versus explicit LDAP
 page-size fingerprints, duplicate/manual/publication-invalidated observations
-and full mount-pair removal limits. AM01 gates are complete; AM02 is next.
+and full mount-pair removal limits. AM01 gates are complete; AM02 is implemented
+below.
 
 ### AM02 - Sun parser and semantic compiler
 
@@ -724,6 +730,63 @@ Gate: positive/negative tables for every row/rule in sections 4-5; fuzz lexer,
 DN/reference decoding and option handling for crashes, unbounded allocation
 and injection. Verify all unreferenced objects are validated but not emitted.
 One invalid object blocks the whole generation, not just its own unit.
+
+Implemented in [pkg/automount/parser.go](pkg/automount/parser.go) and
+[pkg/automount/compiler.go](pkg/automount/compiler.go). Tokens retain source
+byte ranges, quote origin and escape flags. Master/mount ASTs retain source
+DNs; option values are typed independently of comma separators so quoted and
+escaped delimiters survive. Exact-key location substitution preserves escaped
+ampersands and literals. Categorized, bounded diagnostics never echo map values
+or passwords.
+
+The compiler freezes configuration, revalidates snapshot structure/content,
+resolves names and LDAP DNs solely in that snapshot, applies master/entry options
+in order, validates filesystem sources and produces owned typed mount intents.
+Complete golden outputs agree for all three schemas. Unused maps are validated
+and reported without generating intents; unused changes do not change the
+mount-intent hash. Missing references, recursive masters, unsupported constructs,
+policy failures and any invalid entry return no partial compilation.
+
+Targets obey strict local-root containment and canonical spelling. Critical
+trees `/etc`, `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64`, `/boot`, `/dev`, `/proc`,
+`/sys`, `/run`, `/root`, `/var/run`, `/var/lib/systemd`, `/var/lib/dbus`,
+`/var/lib/adbind` and `/var/log/adbind` are protected, as are known configured
+credential/trust/log/listener resources. `NewCompiler` also accepts up to 64
+additional protected resources; runtime integration must supply the active
+configuration path and alternate instance-state paths. No target directory is
+created, opened or traversed by compilation. Actual target-ancestor metadata,
+mount/fstab/autofs conflicts and systemd load-path/escaped-name checks remain
+AM03-AM04 pre-publication gates, not claims of this pure semantic phase.
+
+CIFS credential verification is a metadata-only injected boundary with a
+Linux O_PATH/no-follow default. Root ownership, exact 0600 mode, regular-file
+type, one link and root-controlled directory ancestry are required; untriggered
+autofs ancestry is rejected before traversal. Contents are never opened.
+Tests use synthetic metadata and verifiers; production credential-file and live
+mount qualification are not claimed.
+
+Resource gates separately bound parsing and mount-intent data at 32 MiB,
+record values at 64 KiB, tokens at 1024 and options at 128 per record. Expansion
+is limited to 10,000 mount pairs; substitution growth and cancellation are
+checked. The two-unit removal evidence bound now follows the mount-pair bound.
+Callers must still reset AM01 removal evidence after compilation failure.
+
+AM02 qualification: complete cross-schema semantic goldens, positive/negative
+grammar/source/option/reference/path tables, exact mount-pair limits, independent
+AST/expansion byte budgets, cancellation, unused-map rejection and credential
+alias/metadata tests pass. Re-evaluation fixes quoted-comma handling, empty-map
+policy bypasses, CIFS `cred`/alternate-password aliases, protected runtime
+resources, source offsets after quote/escape removal and untranslated autofs
+pseudo/short options. Three fuzz targets cover lexer/options, snapshot/DN
+references and mount semantics; repeated timed campaigns pass with no crashes
+or partial unsafe outputs.
+
+Affected library/daemon/controller regressions and shuffled race runs pass,
+including twice-repeated final automount/configuration races. Focused vet and
+all Linux command builds pass. Windows amd64 command/test cross-compilation
+and Linux arm64 daemon/controller builds pass; native Windows, live AD,
+production credential-file and systemd execution are not claimed. AM02 gates
+are complete. AM03 deterministic unit rendering is the next eligible phase.
 
 ### AM03 - Deterministic unit rendering
 
@@ -834,6 +897,8 @@ and the published compatibility matrix is backed by live target evidence.
   options, locations, substitutions, replicas and multimount semantics.
 - [auto.master(5)](https://man7.org/linux/man-pages/man5/auto.master.5.html):
   master references, direct/indirect keys and source formats.
+- [mount.cifs(8)](https://man7.org/linux/man-pages/man8/mount.cifs.8.html):
+  credential-file aliases, alternate passwords and filesystem authentication.
 - [systemd.mount(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.mount.html):
   native mount options, dependencies and distinction from fstab options.
 - [systemd.automount(5)](https://www.freedesktop.org/software/systemd/man/latest/systemd.automount.html):
