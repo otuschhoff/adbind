@@ -875,6 +875,38 @@ Shared protected three-DC wire/electorate tests retain the multi-DC majority,
 alias-deduplication, deadline, positive-result timing and loser-credit evidence.
 These deterministic fixtures are not live AD lockout qualification.
 
+### Linux optional credential cache qualification (L07)
+
+Directory caching and password caching are separate. Password caching is off
+by default. Explicit `ldap_proxy.auth.password_cache.enabled: true` additionally
+requires `--acknowledge-password-cache-risk`. The shared cache uses an
+identity-bound HMAC verifier under a randomly generated per-owner key and
+constant-time matching; it stores nothing in persistent state.
+
+Default ages are 60 seconds of online freshness, one hour of absolute outage
+acceptance and eight hours of verifier retention. Recoverable password bytes
+are separately erased after at most five minutes. Hits renew none of these
+ages. Retaining a verifier is not permission to authenticate after the absolute
+acceptance deadline. Outage acceptance is stale evidence, not a fresh AD Bind;
+protection/protocol failures and definitive account rejection cannot become
+outage success.
+
+A cached Bind establishes no upstream user session. It can reuse same-identity
+query snapshots, or perform a bounded protected user-only session upgrade
+while eligible recoverable password bytes exist. Admission still applies.
+An expired/unavailable upgrade requires a live rebind or fails explicitly;
+machine privileges are never substituted.
+
+Actual-daemon tests prove live-only seeding, a fresh cached Bind without
+submission/session, same-identity query reuse, one protected upgrade on miss,
+explicit upgrade rejection without machine reads, wrong-password rejection,
+fixed configured freshness, empty caches after same-state restart and
+credential retirement on SIGHUP disable. State is also checked for fixture
+password plaintext. Shared controlled-clock tests verify exact default
+60s/1h/8h/5min boundaries, HMAC key separation/erasure, record charging and
+no credential/verifier persistence. These results are offline qualification,
+not authorization to test live stale passwords or lockout policy.
+
 Linux host join defaults to `<SHORTNAME>$@<REALM>`, without the Windows
 dedicated-account underscore prefix. The short-name base has a 15-character
 limit; the appended `$` is not counted. The specification requires an interactive

@@ -706,3 +706,37 @@ Three targeted native race/shuffle repeats and the complete Go 1.26.9
 Evidence logs are `l06-targeted.log` and `l06-check.log`. No live user password,
 lockout, disabled-account mutation or password racing was performed; those
 qualification scopes and the native matrix remain outstanding.
+
+### L07 credential-cache executable evidence
+
+Actual shipped-daemon regressions opt into password caching with its required
+acknowledgment. A protected live Bind seeds one record; a subsequent fresh
+same-identity cached Bind submits no password and claims no user session.
+Same-identity cached query replay needs no upgrade. A query miss performs
+exactly one bounded protected user-only password/session upgrade and returns
+only user-visible results. An explicit locked-account rejection on upgrade
+invalidates the record, returns its verdict and makes zero machine/upstream
+query attempts.
+
+Wrong passwords cannot become cached success, and failed rebind removes that
+connection's authority. Configured short freshness expiry forces a live Bind
+despite an intervening hit. Restart with the same private state directory
+restores neither credential nor query records and requires a new protected live
+Bind. State files contain no fixture password plaintext, and SIGHUP disable
+publishes a new credential owner with zero records.
+
+Shared controlled-clock suites retain exact default 60s freshness, 1h absolute
+acceptance, 8h verifier retention and 5min recoverable-password expiry. They
+check non-sliding ages, best-effort byte/key erasure, independently random
+identity-bound HMAC keys, constant-time matching, exact record byte thresholds,
+no retained-verifier authentication after acceptance expiry, verifier-only
+rebind requirements and no machine-rights upgrade. Admission, trust/protocol
+vetoes, definitive account rejection and observed/reload/flush invalidation
+remain enforced.
+
+Three targeted native executable race/shuffle repeats and the complete pinned
+Go 1.26.9 `make check` resource/build/short/vet/repeated-race/shuffle suite
+passed. Full gate results are retained in `l07-check.log`; targeted results in
+`l07-targeted.log`.
+Live AD outage/stale-password/lockout qualification and the full native matrix
+remain outstanding. No live user password was submitted.
