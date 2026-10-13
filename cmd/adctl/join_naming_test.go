@@ -86,6 +86,23 @@ func TestLinuxJoinCLINamePromptsAndPasswordBytes(t *testing.T) {
 	}
 }
 
+func TestLinuxJoinCLIFlagsReachSharedOperation(t *testing.T) {
+	cmd, _, passwords, received := joinCommandFixture(t, "physical.example.com", "", true)
+	cmd.SetArgs([]string{"--domain", "example.com", "--user", "admin",
+		"--server", "ldaps://dc.example.com:1636", "--tls-ca", "/etc/adbind/ca.pem",
+		"--ou", `OU=Lab\, Computers,DC=example,DC=com`, "--computer-name", "ALT",
+		"--keytab", "/etc/adbind/machine.keytab", "--krb5-conf", "/etc/adbind/krb5.conf", "--verbose"})
+	if err := cmd.ExecuteContext(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if *passwords != 1 || received.Domain != "example.com" || received.AdminUser != "admin" ||
+		received.LDAPServer != "ldaps://dc.example.com:1636" || received.TLSCAPath != "/etc/adbind/ca.pem" ||
+		received.ComputerOU != `OU=Lab\, Computers,DC=example,DC=com` || received.ComputerName != "alt" ||
+		received.KeytabPath != "/etc/adbind/machine.keytab" || received.Krb5ConfPath != "/etc/adbind/krb5.conf" || !received.Verbose {
+		t.Fatal("controller join flags were dropped or substituted")
+	}
+}
+
 func TestLinuxJoinCLIFailuresNeverRequestSecretsOrMutate(t *testing.T) {
 	for _, test := range []struct {
 		name, host, entries, diagnostic string

@@ -23,6 +23,18 @@ func openTrustedInput(path string) (*os.File, error) {
 	return openRegularInput(path)
 }
 
+func openRootControlledInput(string) (*os.File, error) {
+	return nil, errors.New("Unix root-controlled join metadata is unavailable on Windows")
+}
+
+func openRootPrivateInput(string) (*os.File, error) {
+	return nil, errors.New("Unix root-owned private-file access is unavailable on Windows")
+}
+
+func ValidateRootControlledParents(string) error {
+	return errors.New("Unix root-controlled join metadata is unavailable on Windows")
+}
+
 func ValidateOwnedParents(string) error {
 	return errors.New("Unix directory ownership validation is unavailable on Windows")
 }

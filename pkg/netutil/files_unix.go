@@ -44,6 +44,66 @@ func openTrustedInput(path string) (*os.File, error) {
 	return openOwnedInput(path, 0644)
 }
 
+func openRootControlledInput(path string) (*os.File, error) {
+	if err := ValidateRootControlledParents(path); err != nil {
+		return nil, err
+	}
+	file, err := openTrustedInput(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != 0 {
+		return nil, errors.Join(errors.New("join identity must be owned by root"), file.Close())
+	}
+	return file, nil
+}
+
+func openRootPrivateInput(path string) (*os.File, error) {
+	if os.Geteuid() != 0 {
+		return nil, errors.New("administrative private-file reads require root")
+	}
+	if err := ValidateRootControlledParents(path); err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || stat.Nlink != 1 {
+		return nil, errors.Join(errors.New("administrative keytab must be a private non-linked regular file"), file.Close())
+	}
+	return file, nil
+}
+
+func ValidateRootControlledParents(path string) error {
+	if err := ValidateOwnedParents(path); err != nil {
+		return err
+	}
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+		stat, ok := info.Sys().(*syscall.Stat_t)
+		if !ok || stat.Uid != 0 || info.Mode().Perm()&0022 != 0 && info.Mode()&os.ModeSticky == 0 {
+			return errors.New("join identity directory ancestry must be controlled by root")
+		}
+		if dir == filepath.Dir(dir) {
+			return nil
+		}
+	}
+}
+
 func openOwnedInput(path string, permissions os.FileMode) (*os.File, error) {
 	if err := ValidateOwnedParents(path); err != nil {
 		return nil, err

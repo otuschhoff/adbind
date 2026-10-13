@@ -14,12 +14,20 @@ func ReadPrivateFile(path string, maxBytes int64) ([]byte, error) {
 	return readInput(path, maxBytes, true)
 }
 
+func ReadRootPrivateFile(path string, maxBytes int64) ([]byte, error) {
+	return readOwnedFile(path, maxBytes, openRootPrivateInput)
+}
+
 func ReadControlledFile(path string, maxBytes int64) (body []byte, err error) {
 	return readOwnedFile(path, maxBytes, openControlledInput)
 }
 
 func ReadTrustedFile(path string, maxBytes int64) ([]byte, error) {
 	return readOwnedFile(path, maxBytes, openTrustedInput)
+}
+
+func ReadRootControlledFile(path string, maxBytes int64) ([]byte, error) {
+	return readOwnedFile(path, maxBytes, openRootControlledInput)
 }
 
 func readOwnedFile(path string, maxBytes int64, open func(string) (*os.File, error)) (body []byte, err error) {

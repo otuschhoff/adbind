@@ -5,11 +5,11 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,8 +22,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	krbclient "github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -66,6 +68,9 @@ type Result struct {
 	KeytabPath        string
 	Krb5ConfPath      string
 	KVNO              int
+	ObjectSID         string
+	ObjectGUID        string
+	IdentityPath      string
 }
 
 var (
@@ -82,6 +87,20 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	verbosef(opts.Verbose, "starting join")
 
 	resolved, err := resolveOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	if os.Geteuid() != 0 {
+		return nil, errors.New("host join requires root to publish controlled selected-account ownership metadata")
+	}
+	identityPath, err := filepath.Abs(keytabutil.JoinIdentityPath(resolved.KeytabPath))
+	if err != nil {
+		return nil, err
+	}
+	if err := netutil.ValidateRootControlledParents(identityPath); err != nil {
+		return nil, fmt.Errorf("join ownership path: %w", err)
+	}
+	binding, err := keytabutil.ReadJoinIdentity(resolved.KeytabPath)
 	if err != nil {
 		return nil, err
 	}
@@ -112,23 +131,64 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	}
 	verbosef(opts.Verbose, "domain metadata baseDN=%s netbios=%s", baseDN, netbiosName)
 
+	existing, err := findExistingComputer(conn, baseDN, resolved.ComputerAccount)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		if binding != nil && strings.EqualFold(binding.Principal, resolved.ComputerPrincipal) {
+			sid, guid, err := computerIdentityValues(existing)
+			if err != nil || sid != binding.ObjectSID || !strings.EqualFold(guid, binding.ObjectGUID) {
+				return nil, errors.New("existing account differs from durable join ownership; refuse reset")
+			}
+		}
+		currentKeytab, err := loadExistingKeytab(resolved.KeytabPath)
+		if err != nil {
+			return nil, err
+		}
+		currentBody, err := currentKeytab.Marshal()
+		if err != nil {
+			return nil, err
+		}
+		currentCandidate, stageErr := stageCandidateKeytab(resolved.KeytabPath, currentBody)
+		clear(currentBody)
+		if stageErr != nil {
+			return nil, stageErr
+		}
+		defer os.Remove(currentCandidate)
+		identity, err := verifyProtectedComputerIdentity(ctx, resolved, ldapURL, ldapHost, currentCandidate, baseDN)
+		if err != nil {
+			return nil, fmt.Errorf("refuse reset of existing %s without current machine-key ownership proof: %w", existing.DN, err)
+		}
+		if err := sameComputerIdentity(existing, identity); err != nil {
+			return nil, err
+		}
+		resolved.ownedObject = identity
+		resolved.HostSPNs = mergeOwnedSPNs(existing.GetAttributeValues("servicePrincipalName"), resolved.HostSPNs)
+		resolved.KeytabPrincipals = uniqueKeytabPrincipals(append(resolved.KeytabPrincipals, existing.GetAttributeValues("servicePrincipalName")...))
+	}
 	computerDN, err := ensureComputerAccount(conn, baseDN, resolved, netbiosName)
 	if err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "computer object ready dn=%s", computerDN)
 
-	if err := setComputerPassword(conn, computerDN, resolved.ComputerPassword); err != nil {
+	_, objectGUID, err := computerIdentityValues(resolved.ownedObject)
+	if err != nil {
+		return nil, err
+	}
+	target := "<GUID=" + objectGUID + ">"
+	if err := setComputerPassword(conn, target, resolved.ComputerPassword); err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "computer password updated")
 
-	if err := updatePostPasswordAttributes(conn, computerDN); err != nil {
+	if err := updatePostPasswordAttributes(conn, target); err != nil {
 		return nil, err
 	}
 	verbosef(opts.Verbose, "post-password attributes updated")
 
-	kvno, err := readComputerKVNO(conn, computerDN)
+	kvno, err := readComputerKVNO(conn, target)
 	if err != nil {
 		return nil, err
 	}
@@ -143,21 +203,57 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Samba-style machine TGT verification uses the machine account principal
+	// (COMPUTER$), not host/<name> service principals.
+	verifyPrincipals := []string{resolved.ComputerAccount}
+	if err := verifyMachineTGT(verifyPrincipals, resolved.Realm, keytabBytes, krb5Conf, ldapHost, opts.Verbose); err != nil {
+		return nil, fmt.Errorf("AD password updated, active artifacts not published; machine TGT verification failed: %w", err)
+	}
+	verbosef(opts.Verbose, "machine TGT verification successful")
+
+	candidate, err := stageCandidateKeytab(resolved.KeytabPath, keytabBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(candidate)
+	identity, err := verifyProtectedComputerIdentity(ctx, resolved, ldapURL, ldapHost, candidate, baseDN)
+	if err != nil {
+		return nil, fmt.Errorf("AD password updated, active artifacts not published; protected candidate identity verification failed: %w", err)
+	}
+	adminIdentity, err := findExistingComputer(conn, baseDN, resolved.ComputerAccount)
+	if err != nil {
+		return nil, err
+	}
+	if adminIdentity == nil || !sameDistinguishedName(adminIdentity.DN, computerDN) {
+		return nil, errors.New("computer object changed during join; refuse publication")
+	}
+	if err := sameComputerIdentity(adminIdentity, identity); err != nil {
+		return nil, err
+	}
+	sid, guid, err := computerIdentityValues(identity)
+	if err != nil {
+		return nil, err
+	}
+	joinedBinding := keytabutil.JoinIdentity{
+		Version: 1, Domain: resolved.Domain, Principal: resolved.ComputerPrincipal,
+		ObjectDN: identity.DN, ObjectSID: sid, ObjectGUID: guid, FQDN: resolved.FQDN, KVNO: uint32(kvno),
+	}
+	if err := joinedBinding.Validate(); err != nil {
+		return nil, err
+	}
+	identityBody, err := json.MarshalIndent(joinedBinding, "", "  ")
+	if err != nil {
+		return nil, err
+	}
 	if err := writeFileAtomically(resolved.KeytabPath, keytabBytes, 0600); err != nil {
 		return nil, err
 	}
 	if err := writeFileAtomically(resolved.Krb5ConfPath, []byte(krb5Conf), 0644); err != nil {
 		return nil, err
 	}
-	verbosef(opts.Verbose, "wrote keytab=%s krb5conf=%s", resolved.KeytabPath, resolved.Krb5ConfPath)
-
-	// Samba-style machine TGT verification uses the machine account principal
-	// (COMPUTER$), not host/<name> service principals.
-	verifyPrincipals := []string{resolved.ComputerAccount}
-	if err := verifyMachineTGT(verifyPrincipals, resolved.Realm, keytabBytes, krb5Conf, ldapHost, opts.Verbose); err != nil {
-		return nil, fmt.Errorf("artifacts written (keytab=%s, krb5conf=%s) but machine TGT verification failed: %w", resolved.KeytabPath, resolved.Krb5ConfPath, err)
+	if err := writeFileAtomically(identityPath, identityBody, 0644); err != nil {
+		return nil, err
 	}
-	verbosef(opts.Verbose, "machine TGT verification successful")
 
 	return &Result{
 		Domain:            resolved.Domain,
@@ -173,6 +269,9 @@ func Run(ctx context.Context, opts Options) (*Result, error) {
 		KeytabPath:        resolved.KeytabPath,
 		Krb5ConfPath:      resolved.Krb5ConfPath,
 		KVNO:              kvno,
+		ObjectSID:         sid,
+		ObjectGUID:        guid,
+		IdentityPath:      identityPath,
 	}, nil
 }
 
@@ -194,6 +293,7 @@ type resolvedOptions struct {
 	HostSPNs          []string
 	KeytabPrincipals  []string
 	Verbose           bool
+	ownedObject       *ldap.Entry
 }
 
 func resolveOptions(opts Options) (*resolvedOptions, error) {
@@ -228,6 +328,14 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 	if domain == "" {
 		return nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
 	}
+	if err := validateHostname(domain); err != nil {
+		return nil, fmt.Errorf("AD DNS domain: %w", err)
+	}
+	if opts.LDAPServer != "" {
+		if _, _, err := normalizeLDAPURL(opts.LDAPServer); err != nil {
+			return nil, err
+		}
+	}
 
 	fqdn := computeFQDN(hostname, domain)
 	if err := validateHostname(fqdn); err != nil {
@@ -256,6 +364,9 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 	computerOU := strings.TrimSpace(opts.ComputerOU)
 	if computerOU == "" {
 		computerOU = defaultComputerContainer
+	}
+	if _, err := validatedComputerDN(computerShort, computerOU, domaininfo.DomainToBaseDN(domain)); err != nil {
+		return nil, err
 	}
 
 	keytabPath := strings.TrimSpace(opts.KeytabPath)
@@ -308,9 +419,9 @@ func normalizeLDAPURL(raw string) (string, string, error) {
 	if !strings.Contains(raw, "://") {
 		raw = "ldap://" + raw
 	}
-	parsed, err := url.Parse(raw)
+	parsed, err := ldaptransport.Endpoint(raw)
 	if err != nil {
-		return "", "", fmt.Errorf("parse ldap server %q: %w", raw, err)
+		return "", "", errors.New("LDAP server must be an ldap/ldaps host and optional valid port, without credentials, path, query or fragment")
 	}
 	host := parsed.Hostname()
 	if host == "" {
@@ -334,10 +445,11 @@ func connectAdminLDAP(ldapURL string, serverHost string, bindUser string, passwo
 	if err != nil {
 		return nil, err
 	}
-	conn, _, err := ldaptransport.Dial(context.Background(), ldapURL, tlsConfig, nil, nil)
+	conn, _, err := ldaptransport.DialProxy(context.Background(), ldapURL, tlsConfig, nil, nil)
 	if err != nil {
 		return nil, fmt.Errorf("connect protected LDAP %s: %w", ldapURL, err)
 	}
+	conn.SetTimeout(5 * time.Second)
 	if err := conn.Bind(bindUser, password); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("bind %s over protected LDAP: %w", bindUser, err)
@@ -354,18 +466,36 @@ func buildLDAPTLSConfig(serverHost string, tlsCAPath string) (*tls.Config, error
 }
 
 func discoverDomainMetadata(conn *ldap.Conn, fallbackDomain string) (string, string, error) {
-	info := domaininfo.NewDomainInfo(conn, "")
-	rootDSE, err := info.GetRootDSE([]string{"defaultNamingContext", "configurationNamingContext"})
+	info := domaininfo.NewDomainInfo(exactMetadataSearcher{Searcher: conn}, "")
+	rootDSE, err := info.GetRootDSE([]string{"defaultNamingContext", "configurationNamingContext", "dsServiceName"})
 	if err != nil {
 		return "", "", fmt.Errorf("query rootDSE: %w", err)
 	}
 	baseDN := strings.TrimSpace(rootDSE.GetAttributeValue("defaultNamingContext"))
-	if baseDN == "" {
-		baseDN = domaininfo.DomainToBaseDN(fallbackDomain)
+	base, parseErr := ldap.ParseDN(baseDN)
+	expected, expectedErr := ldap.ParseDN(domaininfo.DomainToBaseDN(fallbackDomain))
+	if parseErr != nil || expectedErr != nil || !base.EqualFold(expected) {
+		return "", "", errors.New("verified LDAP naming context does not match the requested domain")
+	}
+	ntdsDN := rootDSE.GetAttributeValue("dsServiceName")
+	if _, err := ldap.ParseDN(ntdsDN); err != nil || ntdsDN == "" {
+		return "", "", errors.New("verified LDAP rootDSE lacks a valid controller identity")
+	}
+	controller, err := conn.Search(ldap.NewSearchRequest(ntdsDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		2, 5, false, "(objectClass=nTDSDSA)", []string{"msDS-isRODC", "objectGUID"}, nil))
+	if err != nil {
+		return "", "", fmt.Errorf("verify writable join controller: %w", err)
+	}
+	if controller == nil || len(controller.Entries) != 1 || controller.Entries[0] == nil || len(controller.Referrals) != 0 ||
+		len(controller.Entries[0].GetAttributeValues("objectGUID")) != 1 ||
+		len(controller.Entries[0].GetRawAttributeValue("objectGUID")) != 16 ||
+		len(controller.Entries[0].GetAttributeValues("msDS-isRODC")) != 1 ||
+		!strings.EqualFold(controller.Entries[0].GetAttributeValue("msDS-isRODC"), "FALSE") {
+		return "", "", errors.New("join controller is read-only or its writable identity is unproven")
 	}
 	netbiosName, err := info.GetNetBIOSName()
 	if err != nil {
-		netbiosName = strings.ToUpper(strings.Split(fallbackDomain, ".")[0])
+		return "", "", fmt.Errorf("discover NetBIOS domain: %w", err)
 	}
 	if baseDN == "" {
 		return "", "", fmt.Errorf("could not determine base DN for %s", fallbackDomain)
@@ -373,13 +503,32 @@ func discoverDomainMetadata(conn *ldap.Conn, fallbackDomain string) (string, str
 	return baseDN, netbiosName, nil
 }
 
-func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions, netbiosName string) (string, error) {
+func ensureComputerAccount(conn computerDirectory, baseDN string, opts *resolvedOptions, netbiosName string) (string, error) {
 	entry, err := findExistingComputer(conn, baseDN, opts.ComputerAccount)
 	if err != nil {
 		return "", err
 	}
+	computerDN, err := validatedComputerDN(opts.ComputerShort, opts.ComputerOU, baseDN)
+	if err != nil {
+		return "", err
+	}
+	if entry != nil {
+		if opts.ownedObject == nil {
+			return "", errors.New("existing account requires verified machine-key ownership before any modification")
+		}
+		if err := sameComputerIdentity(entry, opts.ownedObject); err != nil {
+			return "", err
+		}
+	}
+	if err := refuseForeignSPNs(conn, baseDN, entry, opts.HostSPNs); err != nil {
+		return "", err
+	}
 	if entry == nil {
-		computerDN := buildComputerDN(opts.ComputerShort, opts.ComputerOU, baseDN)
+		var token [16]byte
+		if _, err := io.ReadFull(randomReader, token[:]); err != nil {
+			return "", fmt.Errorf("generate new-object ownership marker: %w", err)
+		}
+		marker := fmt.Sprintf("adbind-join:%x", token)
 		// Phase 1: Create computer account WITHOUT SPNs (to avoid conflicts during creation)
 		addReq := ldap.NewAddRequest(computerDN, nil)
 		addReq.Attribute("objectClass", []string{"top", "person", "organizationalPerson", "user", "computer"})
@@ -387,6 +536,7 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 		addReq.Attribute("sAMAccountName", []string{opts.ComputerAccount})
 		addReq.Attribute("userPrincipalName", []string{opts.ComputerPrincipal})
 		addReq.Attribute("dNSHostName", []string{opts.FQDN})
+		addReq.Attribute("description", []string{marker})
 		// NOTE: Intentionally NOT setting servicePrincipalName here; will be added in Phase 2 (Modify)
 		addReq.Attribute("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
 		addReq.Attribute("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
@@ -398,27 +548,65 @@ func ensureComputerAccount(conn *ldap.Conn, baseDN string, opts *resolvedOptions
 			return "", fmt.Errorf("create computer account %s: %w", computerDN, err)
 		}
 		verbosef(opts.Verbose, "phase 1 complete: computer account created")
-		entry = &ldap.Entry{DN: computerDN}
+		entry, err = findExistingComputer(conn, baseDN, opts.ComputerAccount)
+		if err != nil {
+			return "", err
+		}
+		if entry == nil || !sameDistinguishedName(entry.DN, computerDN) {
+			return "", errors.New("new computer readback did not uniquely identify the created object")
+		}
+		if len(entry.GetAttributeValues("description")) != 1 || entry.GetAttributeValue("description") != marker {
+			return "", errors.New("new computer readback did not confirm this join's ownership marker")
+		}
+		if _, _, err := computerIdentityValues(entry); err != nil {
+			return "", err
+		}
 	} else {
 		verbosef(opts.Verbose, "using existing computer account: %s", entry.DN)
 	}
 
 	// Phase 2: Add SPNs and finalize attributes (separate operation to avoid creation conflicts)
-	modReq := ldap.NewModifyRequest(entry.DN, nil)
+	_, guid, err := computerIdentityValues(entry)
+	if err != nil {
+		return "", err
+	}
+	modReq := ldap.NewModifyRequest("<GUID="+guid+">", nil)
 	modReq.Replace("userPrincipalName", []string{opts.ComputerPrincipal})
 	modReq.Replace("dNSHostName", []string{opts.FQDN})
-	modReq.Replace("servicePrincipalName", opts.HostSPNs)
-	modReq.Replace("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
+	mergedSPNs := mergeOwnedSPNs(entry.GetAttributeValues("servicePrincipalName"), opts.HostSPNs)
+	var missingSPNs []string
+	for _, spn := range mergedSPNs {
+		present := false
+		for _, existing := range entry.GetAttributeValues("servicePrincipalName") {
+			present = present || strings.EqualFold(existing, spn)
+		}
+		if !present {
+			missingSPNs = append(missingSPNs, spn)
+		}
+	}
+	if len(missingSPNs) != 0 {
+		modReq.Add("servicePrincipalName", missingSPNs)
+	}
+	uac := workstationTrustAccountUAC
+	if value := entry.GetAttributeValue("userAccountControl"); value != "" {
+		current, err := strconv.Atoi(value)
+		if err != nil || current&workstationTrustAccountUAC == 0 {
+			return "", errors.New("existing object is not a valid workstation trust account")
+		}
+		uac |= current
+	}
+	modReq.Replace("userAccountControl", []string{strconv.Itoa(uac)})
 	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 	verbosef(opts.Verbose, "setting SPNs and finalizing attributes (phase 2)")
 	if err := conn.Modify(modReq); err != nil {
 		return "", annotateLDAPObjectWriteError(err, "add SPNs to computer account", entry.DN, opts.HostSPNs, conn, baseDN, opts.Verbose)
 	}
+	opts.ownedObject = entry
 	verbosef(opts.Verbose, "phase 2 complete: SPNs added and attributes finalized")
 	return entry.DN, nil
 }
 
-func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string, conn *ldap.Conn, baseDN string, verbose bool) error {
+func annotateLDAPObjectWriteError(err error, action string, objectDN string, attemptedSPNs []string, conn computerDirectory, baseDN string, verbose bool) error {
 	var ldapErr *ldap.Error
 	if errors.As(err, &ldapErr) {
 		switch ldapErr.ResultCode {
@@ -445,7 +633,7 @@ func annotateLDAPObjectWriteError(err error, action string, objectDN string, att
 	return fmt.Errorf("%s %s: %w", action, objectDN, err)
 }
 
-func findObjectsWithSPNs(conn *ldap.Conn, baseDN string, spns []string, verbose bool) string {
+func findObjectsWithSPNs(conn computerDirectory, baseDN string, spns []string, verbose bool) string {
 	if conn == nil || baseDN == "" || len(spns) == 0 {
 		verbosef(verbose, "SPN lookup skipped: conn=%v, baseDN=%q, spns_count=%d", conn != nil, baseDN, len(spns))
 		return ""
@@ -504,29 +692,38 @@ func verbosef(enabled bool, format string, args ...interface{}) {
 	fmt.Fprintf(os.Stderr, "[adctl join] "+format+"\n", args...)
 }
 
-func findExistingComputer(conn *ldap.Conn, baseDN string, computerAccount string) (*ldap.Entry, error) {
+func findExistingComputer(conn computerDirectory, baseDN string, computerAccount string) (*ldap.Entry, error) {
 	searchReq := ldap.NewSearchRequest(
 		baseDN,
 		ldap.ScopeWholeSubtree,
 		ldap.NeverDerefAliases,
-		0,
-		0,
+		2,
+		5,
 		false,
-		fmt.Sprintf("(&(objectClass=computer)(sAMAccountName=%s))", ldap.EscapeFilter(computerAccount)),
-		[]string{"distinguishedName", "msDS-KeyVersionNumber"},
-		nil,
+		fmt.Sprintf("(sAMAccountName=%s)", ldap.EscapeFilter(computerAccount)),
+		computerIdentityAttributes,
+		domainOnlyControls(),
 	)
 	result, err := conn.Search(searchReq)
 	if err != nil {
 		return nil, fmt.Errorf("search computer account %s: %w", computerAccount, err)
 	}
-	if len(result.Entries) == 0 {
-		return nil, nil
+	if result == nil {
+		return nil, errors.New("computer lookup returned no complete LDAP result")
+	}
+	if len(result.Entries) != 1 || len(result.Referrals) != 0 {
+		if len(result.Entries) == 0 && len(result.Referrals) == 0 {
+			return nil, nil
+		}
+		return nil, errors.New("computer account lookup is ambiguous or referred; refuse modification")
+	}
+	if err := validateComputerObject(result.Entries[0], computerAccount); err != nil {
+		return nil, err
 	}
 	return result.Entries[0], nil
 }
 
-func setComputerPassword(conn *ldap.Conn, computerDN string, password string) error {
+func setComputerPassword(conn computerDirectory, computerDN string, password string) error {
 	modReq := ldap.NewModifyRequest(computerDN, nil)
 	modReq.Replace("unicodePwd", []string{encodeUnicodePassword(password)})
 	if err := conn.Modify(modReq); err != nil {
@@ -535,10 +732,9 @@ func setComputerPassword(conn *ldap.Conn, computerDN string, password string) er
 	return nil
 }
 
-func updatePostPasswordAttributes(conn *ldap.Conn, computerDN string) error {
+func updatePostPasswordAttributes(conn computerDirectory, computerDN string) error {
 	modReq := ldap.NewModifyRequest(computerDN, nil)
 	modReq.Replace("pwdLastSet", []string{"-1"})
-	modReq.Replace("userAccountControl", []string{strconv.Itoa(workstationTrustAccountUAC)})
 	modReq.Replace("msDS-SupportedEncryptionTypes", []string{strconv.Itoa(msDSSupportedEncryptionTypesAES)})
 	if err := conn.Modify(modReq); err != nil {
 		return fmt.Errorf("finalize computer account %s: %w", computerDN, err)
@@ -546,13 +742,13 @@ func updatePostPasswordAttributes(conn *ldap.Conn, computerDN string) error {
 	return nil
 }
 
-func readComputerKVNO(conn *ldap.Conn, computerDN string) (int, error) {
+func readComputerKVNO(conn computerDirectory, computerDN string) (int, error) {
 	searchReq := ldap.NewSearchRequest(
 		computerDN,
 		ldap.ScopeBaseObject,
 		ldap.NeverDerefAliases,
-		0,
-		0,
+		2,
+		5,
 		false,
 		"(objectClass=computer)",
 		[]string{"msDS-KeyVersionNumber"},
@@ -562,24 +758,27 @@ func readComputerKVNO(conn *ldap.Conn, computerDN string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("read kvno for %s: %w", computerDN, err)
 	}
-	if len(result.Entries) == 0 {
+	if len(result.Entries) != 1 || len(result.Referrals) != 0 {
 		return 0, fmt.Errorf("computer account %s disappeared after join", computerDN)
 	}
 	kvnoStr := strings.TrimSpace(result.Entries[0].GetAttributeValue("msDS-KeyVersionNumber"))
 	if kvnoStr == "" {
-		return 1, nil
+		return 0, errors.New("msDS-KeyVersionNumber is missing; refuse assumed KVNO")
 	}
 	kvno, err := strconv.Atoi(kvnoStr)
 	if err != nil {
 		return 0, fmt.Errorf("parse msDS-KeyVersionNumber %q: %w", kvnoStr, err)
 	}
-	if kvno <= 0 {
-		return 1, nil
+	if kvno <= 0 || uint64(kvno) > uint64(^uint32(0)) {
+		return 0, errors.New("msDS-KeyVersionNumber must be a positive 32-bit value")
 	}
 	return kvno, nil
 }
 
 func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
+	if kvno <= 0 || uint64(kvno) > uint64(^uint32(0)) || validateHostname(opts.FQDN) != nil || opts.FQDN == "" {
+		return nil, errors.New("key derivation requires the actual host FQDN and positive 32-bit KVNO")
+	}
 	merged := keytab.New()
 	if existing, err := loadExistingKeytab(opts.KeytabPath); err == nil {
 		filtered := existing.Entries[:0]
@@ -596,7 +795,8 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 
 	for _, principal := range opts.KeytabPrincipals {
 		for _, encType := range []int32{18, 17} {
-			if err := merged.AddEntry(principal, opts.Realm, opts.ComputerPassword, time.Now().UTC(), uint32(kvno), encType); err != nil {
+			salt := strings.ToUpper(opts.Realm) + "host" + strings.ToLower(opts.FQDN)
+			if err := merged.AddEntryWithSalt(principal, opts.Realm, opts.ComputerPassword, salt, "", time.Now().UTC(), uint32(kvno), encType); err != nil {
 				return nil, fmt.Errorf("add keytab entry %s etype %d: %w", principal, encType, err)
 			}
 		}
@@ -610,11 +810,27 @@ func buildMergedKeytab(opts *resolvedOptions, kvno int) ([]byte, error) {
 }
 
 func loadExistingKeytab(path string) (*keytab.Keytab, error) {
-	_, err := os.Stat(path)
+	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
 	}
-	return keytab.Load(path)
+	read := netutil.ReadPrivateFile
+	if os.Geteuid() == 0 {
+		if _, err := os.Lstat(path); err != nil {
+			return nil, err
+		}
+		read = netutil.ReadRootPrivateFile
+	}
+	body, err := read(path, 4<<20)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(body)
+	kt := keytab.New()
+	if err := kt.Unmarshal(body); err != nil {
+		return nil, err
+	}
+	return kt, nil
 }
 
 func shouldReplaceKeytabPrincipal(entryRealm string, components []string, realm string, principals []string) bool {
@@ -677,6 +893,7 @@ func verifyMachineTGTWithRetries(account string, realm string, kt *keytab.Keytab
 		}
 		client := krbclient.NewWithKeytab(account, realm, kt, conf, krbclient.DisablePAFXFAST(true))
 		err = client.AffirmLogin()
+		client.Destroy()
 		if err == nil {
 			if attempt > 1 {
 				verbosef(verbose, "TGT verification succeeded on retry %d/%d", attempt, attempts)
@@ -858,14 +1075,20 @@ func generateMachinePassword(length int) (string, error) {
 		return "", fmt.Errorf("password length must be positive")
 	}
 	raw := make([]byte, length)
-	if _, err := io.ReadFull(randomReader, raw); err != nil {
-		return "", fmt.Errorf("generate machine password: %w", err)
+	defer clear(raw)
+	for index := range raw {
+		for {
+			var sample [1]byte
+			if _, err := io.ReadFull(randomReader, sample[:]); err != nil {
+				return "", fmt.Errorf("generate machine password: %w", err)
+			}
+			if int(sample[0]) < 256-256%len(alphabet) {
+				raw[index] = alphabet[int(sample[0])%len(alphabet)]
+				break
+			}
+		}
 	}
-	out := make([]byte, length)
-	for idx, b := range raw {
-		out[idx] = alphabet[int(b)%len(alphabet)]
-	}
-	return string(out), nil
+	return string(raw), nil
 }
 
 func writeFileAtomically(path string, data []byte, mode os.FileMode) error {
@@ -876,6 +1099,10 @@ func writeFileAtomically(path string, data []byte, mode os.FileMode) error {
 	}
 	tmpPath := tmp.Name()
 	defer os.Remove(tmpPath)
+	if err := preserveArtifactOwner(tmp, path); err != nil {
+		tmp.Close()
+		return fmt.Errorf("preserve artifact owner for %s: %w", path, err)
+	}
 	if _, err := tmp.Write(data); err != nil {
 		tmp.Close()
 		return fmt.Errorf("write temp file for %s: %w", path, err)

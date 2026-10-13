@@ -1,0 +1,267 @@
+package join
+
+import (
+	"context"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+var computerIdentityAttributes = []string{
+	"objectClass", "sAMAccountName", "objectSid", "objectGUID",
+	"dNSHostName", "servicePrincipalName", "userAccountControl", "msDS-KeyVersionNumber",
+	"description",
+}
+
+type computerDirectory interface {
+	Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
+	Add(*ldap.AddRequest) error
+	Modify(*ldap.ModifyRequest) error
+}
+
+type exactMetadataSearcher struct {
+	Searcher interface {
+		Search(*ldap.SearchRequest) (*ldap.SearchResult, error)
+	}
+}
+
+func (searcher exactMetadataSearcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	copy := *request
+	copy.SizeLimit, copy.TimeLimit = 2, 5
+	result, err := searcher.Searcher.Search(&copy)
+	if err != nil {
+		return nil, err
+	}
+	if result == nil || len(result.Entries) != 1 || result.Entries[0] == nil || len(result.Referrals) != 0 {
+		return nil, errors.New("domain metadata must be one complete unambiguous directory entry")
+	}
+	return result, nil
+}
+
+func computerIdentityValues(entry *ldap.Entry) (string, string, error) {
+	if entry == nil || len(entry.GetAttributeValues("objectSid")) != 1 || len(entry.GetAttributeValues("objectGUID")) != 1 {
+		return "", "", errors.New("computer readback requires unique SID and GUID")
+	}
+	sid := ldapattr.ExtractSID(entry.GetAttributeValue("objectSid"))
+	guid := entry.GetRawAttributeValue("objectGUID")
+	if sid == "" || len(guid) != 16 {
+		return "", "", errors.New("computer readback has invalid SID or GUID")
+	}
+	return sid, ldapattr.FormatGUID(guid), nil
+}
+
+func validateComputerObject(entry *ldap.Entry, account string) error {
+	if entry == nil || len(entry.GetAttributeValues("sAMAccountName")) != 1 ||
+		!strings.EqualFold(entry.GetAttributeValue("sAMAccountName"), account) {
+		return errors.New("computer readback does not match the selected account")
+	}
+	computer := false
+	for _, class := range entry.GetAttributeValues("objectClass") {
+		computer = computer || strings.EqualFold(class, "computer")
+	}
+	uac, err := strconv.Atoi(entry.GetAttributeValue("userAccountControl"))
+	if !computer || err != nil || uac&workstationTrustAccountUAC == 0 || uac&(0x2000|0x800|2) != 0 {
+		return errors.New("same-name object is not a workstation computer account; refuse modification")
+	}
+	if _, err := ldap.ParseDN(entry.DN); err != nil || entry.DN == "" {
+		return errors.New("computer readback has an invalid object DN")
+	}
+	_, _, err = computerIdentityValues(entry)
+	return err
+}
+
+func sameComputerIdentity(expected, observed *ldap.Entry) error {
+	sid, guid, err := computerIdentityValues(expected)
+	if err != nil {
+		return err
+	}
+
+	otherSID, otherGUID, err := computerIdentityValues(observed)
+	if err != nil {
+		return err
+	}
+	dn, err := ldap.ParseDN(expected.DN)
+	if err != nil {
+		return err
+	}
+	otherDN, err := ldap.ParseDN(observed.DN)
+	if err != nil || !dn.EqualFold(otherDN) || sid != otherSID || guid != otherGUID ||
+		!strings.EqualFold(expected.GetAttributeValue("sAMAccountName"), observed.GetAttributeValue("sAMAccountName")) {
+		return errors.New("protected machine identity does not match the selected object SID/GUID/DN; refuse reset or publication")
+	}
+	return nil
+}
+
+func sameDistinguishedName(first, second string) bool {
+	a, err := ldap.ParseDN(first)
+	if err != nil || len(a.RDNs) == 0 {
+		return false
+	}
+	b, err := ldap.ParseDN(second)
+	return err == nil && len(b.RDNs) != 0 && a.EqualFold(b)
+}
+
+func uniqueKeytabPrincipals(principals []string) []string {
+	seen := make(map[string]bool, len(principals))
+	var unique []string
+	for _, principal := range principals {
+		if !seen[principal] {
+			unique = append(unique, principal)
+			seen[principal] = true
+		}
+	}
+	return unique
+}
+
+func mergeOwnedSPNs(existing, required []string) []string {
+	seen := make(map[string]bool)
+	var merged []string
+	for _, spn := range append(append([]string(nil), existing...), required...) {
+		if !seen[strings.ToLower(spn)] {
+			seen[strings.ToLower(spn)] = true
+			merged = append(merged, spn)
+		}
+	}
+	return merged
+}
+
+func domainOnlyControls() []ldap.Control {
+	return []ldap.Control{ldap.NewControlString("1.2.840.113556.1.4.1339", true, "")}
+}
+
+func validatedComputerDN(name, container, baseDN string) (string, error) {
+	base, err := ldap.ParseDN(baseDN)
+	if err != nil || len(base.RDNs) == 0 {
+		return "", errors.New("computer container requires a valid domain base DN")
+	}
+	if container == "" {
+		container = defaultComputerContainer
+	}
+	target, err := ldap.ParseDN(container)
+	if err != nil || len(target.RDNs) == 0 {
+		return "", errors.New("computer OU/container is not a valid nonempty DN")
+	}
+	full := false
+	for _, rdn := range target.RDNs {
+		if len(rdn.Attributes) != 1 {
+			return "", errors.New("computer container must use single-valued OU/CN/DC RDNs")
+		}
+		attribute := rdn.Attributes[0]
+		if !strings.EqualFold(attribute.Type, "CN") && !strings.EqualFold(attribute.Type, "OU") && !strings.EqualFold(attribute.Type, "DC") || attribute.Value == "" {
+			return "", errors.New("computer container must use nonempty OU/CN/DC RDNs")
+		}
+		full = full || strings.EqualFold(attribute.Type, "DC")
+	}
+	if !full {
+		container += "," + baseDN
+		target, err = ldap.ParseDN(container)
+		if err != nil {
+			return "", err
+		}
+	}
+	if !base.AncestorOfFold(target) {
+		return "", errors.New("computer container must be inside the verified domain naming context")
+	}
+	valid, err := ValidateComputerName(name)
+	if err != nil {
+		return "", err
+	}
+	return "CN=" + ldap.EscapeDN(strings.ToUpper(valid)) + "," + container, nil
+}
+
+func refuseForeignSPNs(conn computerDirectory, baseDN string, own *ldap.Entry, spns []string) error {
+	if len(spns) > 256 {
+		return errors.New("computer SPN set exceeds the bounded 256-value join limit")
+	}
+	for _, spn := range uniqueSPNsCaseInsensitive(spns) {
+		result, err := conn.Search(ldap.NewSearchRequest(baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+			2, 5, false, "(servicePrincipalName="+ldap.EscapeFilter(spn)+")", []string{"objectGUID"}, domainOnlyControls()))
+		if err != nil {
+			return fmt.Errorf("verify SPN ownership before mutation: %w", err)
+		}
+		if result == nil || len(result.Referrals) != 0 || len(result.Entries) > 1 {
+			return errors.New("SPN ownership is ambiguous or referred; refuse mutation")
+		}
+		for _, entry := range result.Entries {
+			if entry == nil {
+				return errors.New("SPN ownership entry is missing; refuse mutation")
+			}
+			dn, err := ldap.ParseDN(entry.DN)
+			if err != nil || own == nil {
+				return fmt.Errorf("SPN %q belongs to another object; refuse reassignment", spn)
+			}
+			ownDN, err := ldap.ParseDN(own.DN)
+			if err != nil || !dn.EqualFold(ownDN) ||
+				!strings.EqualFold(hex.EncodeToString(entry.GetRawAttributeValue("objectGUID")), hex.EncodeToString(own.GetRawAttributeValue("objectGUID"))) {
+				return fmt.Errorf("SPN %q belongs to another object; refuse reassignment", spn)
+			}
+		}
+	}
+	return nil
+}
+
+func verifyProtectedComputerIdentity(ctx context.Context, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (*ldap.Entry, error) {
+	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
+		Server: ldapURL, DNSDomain: opts.Domain, BaseDN: baseDN, UseTLS: true,
+		TLSCAFile: opts.TLSCAPath, Protection: "tls", ProxySearch: true, Isolated: true,
+		KerberosKeytab: keytabPath, KerberosPrincipal: opts.ComputerPrincipal,
+		KerberosServiceSPN: "ldap/" + ldapHost + "@" + opts.Realm, KerberosKDCOverride: ldapHost,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("authenticate candidate machine over verified TLS: %w", err)
+	}
+	defer client.Close()
+	result, err := client.ProxyReadContext(ctx, ldap.NewSearchRequest(baseDN, ldap.ScopeWholeSubtree,
+		ldap.NeverDerefAliases, 2, 5, false, "(sAMAccountName="+ldap.EscapeFilter(opts.ComputerAccount)+")",
+		computerIdentityAttributes, domainOnlyControls()))
+	if err != nil {
+		return nil, fmt.Errorf("protected machine identity read: %w", err)
+	}
+	if len(result.Entries) != 1 || len(result.Referrals) != 0 {
+		return nil, errors.New("protected machine identity is missing, ambiguous or referred")
+	}
+	entry := result.Entries[0]
+	if err := validateComputerObject(entry, opts.ComputerAccount); err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(strings.TrimSuffix(entry.GetAttributeValue("dNSHostName"), "."), opts.FQDN) {
+		return nil, errors.New("protected computer DNS identity does not match this physical host")
+	}
+	return entry, nil
+}
+
+func stageCandidateKeytab(path string, body []byte) (candidate string, err error) {
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	if err := netutil.ValidateOwnedParents(path); err != nil {
+		return "", err
+	}
+	file, err := os.CreateTemp(filepath.Dir(path), ".adjoin-candidate-*")
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		err = errors.Join(err, file.Close())
+		if err != nil {
+			err = errors.Join(err, os.Remove(file.Name()))
+		}
+	}()
+	if _, err = file.Write(body); err != nil {
+		return "", err
+	}
+	if err = file.Sync(); err != nil {
+		return "", err
+	}
+	return file.Name(), nil
+}

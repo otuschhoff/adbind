@@ -1,0 +1,83 @@
+package keytabutil
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func testJoinIdentity() JoinIdentity {
+	return JoinIdentity{Version: 1, Domain: "example.com", Principal: "ALT$@EXAMPLE.COM",
+		ObjectDN: "CN=ALT,CN=Computers,DC=example,DC=com", ObjectSID: "S-1-5-21-5-7-6-1000",
+		ObjectGUID: "04030201-0605-0807-090a-0b0c0d0e0f10", FQDN: "physical-host.example.com", KVNO: 263}
+}
+
+func TestJoinIdentityValidationAndAbsentLegacy(t *testing.T) {
+	good := testJoinIdentity()
+	if err := good.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{"version", "principal", "realm", "SID", "GUID", "DN", "KVNO", "FQDN"} {
+		value := good
+		switch field {
+		case "version":
+			value.Version = 2
+		case "principal":
+			value.Principal = "host/physical-host.example.com@EXAMPLE.COM"
+		case "realm":
+			value.Principal = "ALT$@OTHER.COM"
+		case "SID":
+			value.ObjectSID = "S-1-5-21-abc"
+		case "GUID":
+			value.ObjectGUID = "not-a-guid"
+		case "DN":
+			value.ObjectDN = "invalid"
+		case "KVNO":
+			value.KVNO = 0
+		case "FQDN":
+			value.FQDN = ""
+		}
+		if err := value.Validate(); err == nil {
+			t.Fatal("invalid ownership metadata accepted", field)
+		}
+	}
+	if identity, err := ReadJoinIdentity(filepath.Join(t.TempDir(), "legacy.keytab")); err != nil || identity != nil {
+		t.Fatal("absent metadata changed legacy identity behavior", err)
+	}
+}
+
+func TestJoinIdentityRootOwnershipAndBoundedDecoding(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "machine.keytab")
+	body, err := json.Marshal(testJoinIdentity())
+	if err != nil || os.WriteFile(JoinIdentityPath(path), body, 0644) != nil {
+		t.Fatal(err)
+	}
+	if os.Geteuid() != 0 {
+		if _, err := ReadJoinIdentity(path); err == nil {
+			t.Fatal("runtime-owned file was accepted as root-controlled ownership")
+		}
+		return
+	}
+	if identity, err := ReadJoinIdentity(path); err != nil || *identity != testJoinIdentity() {
+		t.Fatal("root-controlled binding was not retained", err)
+	}
+	for _, body := range [][]byte{append(body, []byte("{}")...), []byte(`{"unexpected":true}`), make([]byte, (16<<10)+1)} {
+		if err := os.WriteFile(JoinIdentityPath(path), body, 0644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadJoinIdentity(path); err == nil {
+			t.Fatal("malformed/trailing/oversized identity accepted")
+		}
+	}
+	if err := os.Chmod(JoinIdentityPath(path), 0666); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadJoinIdentity(path); err == nil {
+		t.Fatal("writable ownership binding accepted")
+	}
+}

@@ -391,6 +391,7 @@ func newLinuxCommand() *cobra.Command {
 				}
 				ldapConfig.KerberosKeytab = cfg.Kerberos.Keytab
 				ldapConfig.KerberosPrincipal = cfg.Kerberos.Principal
+				ldapConfig.JoinIdentity = cfg.Kerberos.JoinIdentity
 				ldapConfig.KerberosServiceSPN = cfg.Kerberos.ServiceSPN
 				ldapConfig.KerberosKDCOverride = cfg.Kerberos.KDCOverride
 				ldapConfig.KerberosKrbtgtKDCOverride = cfg.Kerberos.KrbtgtKDCOverride

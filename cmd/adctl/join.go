@@ -101,9 +101,9 @@ machine keytab, writes a direct krb5.conf, and verifies TGT acquisition for
 			if result == nil {
 				return errors.New("join returned no verified result")
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Joined %s to %s (%s)\nComputer account: %s\nComputer DN: %s\nLDAP server: %s\nKVNO: %d\nKeytab: %s\nkrb5.conf: %s\n",
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Joined %s to %s (%s)\nComputer account: %s\nComputer DN: %s\nLDAP server: %s\nKVNO: %d\nKeytab: %s\nkrb5.conf: %s\nIdentity: %s\nSID: %s\nGUID: %s\n",
 				result.FQDN, result.Domain, result.NetBIOSName, result.ComputerPrincipal, result.ComputerDN, result.LDAPServer,
-				result.KVNO, result.KeytabPath, result.Krb5ConfPath)
+				result.KVNO, result.KeytabPath, result.Krb5ConfPath, result.IdentityPath, result.ObjectSID, result.ObjectGUID)
 			return err
 		},
 	}

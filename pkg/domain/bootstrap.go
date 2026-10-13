@@ -57,6 +57,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		HomeDirBasePath:           cfg.LDAP.HomeDirBase,
 		KerberosKeytab:            cfg.Kerberos.Keytab,
 		KerberosPrincipal:         cfg.Kerberos.Principal,
+		JoinIdentity:              cfg.Kerberos.JoinIdentity,
 		KerberosServiceSPN:        cfg.Kerberos.ServiceSPN,
 		KerberosKDCOverride:       cfg.Kerberos.KDCOverride,
 		KerberosKrbtgtKDCOverride: cfg.Kerberos.KrbtgtKDCOverride,

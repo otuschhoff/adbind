@@ -80,6 +80,7 @@ func TestBuildMergedKeytabReplacesManagedPrincipals(t *testing.T) {
 
 	opts := &resolvedOptions{
 		Realm:            "EXAMPLE.COM",
+		FQDN:             "host1.example.com",
 		ComputerPassword: "newpass",
 		KeytabPath:       keytabPath,
 		KeytabPrincipals: buildKeytabPrincipals("host1", "host1.example.com"),

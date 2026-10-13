@@ -772,3 +772,68 @@ Linux arm64 and Windows amd64 controller cross-builds passed; these do not
 establish native qualification. No live join/reset/SPN mutation was performed.
 L09-L12 ownership, durable handoff, verified publication, recovery and live/native
 release gates remain outstanding.
+
+### L09 join operations and identity evidence
+
+The real controller maps the preserved join flags to the shared operation.
+Administrative Bind uses the bounded shared verified-TLS transport, with
+password-byte preservation and no TLS-to-sealing fallback. Endpoint parsing
+rejects embedded credentials, unsupported schemes/ports, queries and DN paths.
+Protected domain metadata must match the requested naming context and prove a
+unique writable NTDS controller; RODC/unknown/ambiguous metadata is refused.
+
+Computer lookup is bounded to two results/five seconds and uses the shared
+AD domain-scope control. Same-name non-computers, duplicates, referrals and
+missing/invalid SID/GUID/workstation identity fail before mutation. New objects
+require their operation marker on readback. Owned rejoin authenticates current
+machine keys in an operation-owned protected session and compares actual
+SID/GUID/DN/DNS identity before resetting. GUID-addressed writes prevent
+same-DN replacement adoption. Foreign SPNs are refused; only missing host SPNs
+are added, preserving unrelated values and workstation flags.
+
+Every machine/service alias uses one AD physical-host AES salt, with actual
+positive 32-bit KVNO readback. Tests include KVNO 263 and reject missing,
+zero, negative, malformed and overflowing values. Unrelated keytab entries
+remain intact. Candidate TGT and protected identity verification precede
+active publication, and verification clients are destroyed after each attempt.
+Private staged files preserve existing runtime ownership on publication.
+
+Successful join publishes root-controlled non-secret identity metadata beside
+the keytab. Normal Linux configuration/bootstrap/reload and SPN commands
+consume its selected principal, reject explicit conflicts, and retain legacy
+behavior only when metadata is absent. Protected machine-session construction
+checks SID/GUID/account/DNS/KVNO against that binding and cannot use anonymous
+authority. SPN changes prepare private keytab candidates before mutation,
+refuse unrelated-key collisions and cross-realm/malformed names; listing is
+scoped to keys belonging to the selected machine.
+
+Three targeted pinned race/shuffle runs passed across the join, controller,
+config, domain, LDAP client, keytab and file-security packages. Administrative
+TLS/writable-metadata wire tests also passed three race/shuffle repeats.
+Native root tests passed root-controlled metadata parsing, normal-config
+handoff/conflict/refusal and private runtime-owner preservation. Evidence is
+retained in `l09-targeted-final.log`, `l09-admin-flags.log`,
+`l09-native-artifact-owner.log` `l09-native-metadata.log` and `l09-native-config.log`.
+An initial unrelated 1 ms shutdown-test timing failure was retained in
+`l09-targeted-first.log`; the same-seed repeated run passed without removing or
+relaxing tests.
+
+Authorized existing-keytab TLS ownership qualification passed on native Debian
+13.7 amd64, using the discovered AD controller and actual machine-account
+SID/GUID/FQDN. Evidence is in `l09-live-ownership-final.log`; the initial
+discovery-prerequisite test failure is retained in `l09-live-ownership.log`.
+This was strictly read-only: no account/password/SPN mutation occurred.
+Linux arm64 controller and Windows amd64 daemon cross-builds passed, not
+native qualification. Live new/owned join, reset, newly derived AD AES/TGT,
+SPN mutation and the full native matrix remain unqualified pending secure
+administrative input and completed L10 recovery safeguards.
+
+Final re-evaluation added explicit missing-entry SPN ownership refusal.
+The focused join race/shuffle suite passed three repeats, followed by the
+complete pinned `make check` (resource integrity, builds, short tests, vet,
+both fixed-seed repeated race suites and randomized race/shuffle count 3).
+Evidence is in `l09-check-reviewed.log`; the preceding complete gate is in
+`l09-check-final.log`. An earlier intentionally stopped review run in
+`l09-check.log` is not passing evidence. No implementation findings remain
+within L09's scope; L10 recovery/cancellation and outstanding live/native
+qualification are not claimed complete.
