@@ -33,7 +33,6 @@ const (
 	defaultComputerContainer        = "CN=Computers"
 	defaultKeytabPath               = "/etc/krb5.keytab"
 	defaultKrb5ConfPath             = "/etc/krb5.conf"
-	maxNetBIOSComputerNameLength    = 15
 	workstationTrustAccountUAC      = 0x1000
 	msDSSupportedEncryptionTypesAES = 24
 	generatedMachinePasswordLength  = 32
@@ -77,7 +76,9 @@ var (
 )
 
 func Run(ctx context.Context, opts Options) (*Result, error) {
-	_ = ctx
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	verbosef(opts.Verbose, "starting join")
 
 	resolved, err := resolveOptions(opts)
@@ -201,9 +202,21 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read hostname: %w", err)
 	}
-	hostname = strings.TrimSpace(hostname)
+	hostname = strings.TrimSuffix(hostname, ".")
 	if hostname == "" {
 		return nil, fmt.Errorf("system hostname is empty")
+	}
+	if err := validateHostname(hostname); err != nil {
+		return nil, err
+	}
+	var computerShort string
+	if opts.ComputerName == "" {
+		computerShort, err = HostComputerName(hostname)
+	} else {
+		computerShort, err = ValidateComputerName(opts.ComputerName)
+	}
+	if err != nil {
+		return nil, err
 	}
 
 	if domain == "" {
@@ -216,22 +229,14 @@ func resolveOptions(opts Options) (*resolvedOptions, error) {
 		return nil, fmt.Errorf("could not determine Active Directory domain from host name or reverse DNS")
 	}
 
-	computerShort := normalizeComputerName(opts.ComputerName)
-	if computerShort == "" {
-		computerShort = normalizeComputerName(hostname)
+	fqdn := computeFQDN(hostname, domain)
+	if err := validateHostname(fqdn); err != nil {
+		return nil, fmt.Errorf("host FQDN: %w", err)
 	}
-	if computerShort == "" {
-		return nil, fmt.Errorf("could not determine computer short name")
-	}
-	if len(computerShort) > maxNetBIOSComputerNameLength {
-		return nil, fmt.Errorf("computer name %q exceeds Active Directory NetBIOS limit of %d characters; set --computer-name to a shorter value", computerShort, maxNetBIOSComputerNameLength)
-	}
-
-	fqdn := computeFQDN(hostname, computerShort, domain)
 	realm := strings.ToUpper(domain)
 	computerAccount := strings.ToUpper(computerShort) + "$"
 	computerPrincipal := computerAccount + "@" + realm
-	password := strings.TrimSpace(opts.ComputerPassword)
+	password := opts.ComputerPassword
 	if password == "" {
 		password, err = generateMachinePassword(generatedMachinePasswordLength)
 		if err != nil {
@@ -763,17 +768,6 @@ func normalizeDomain(domain string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(domain)), ".")
 }
 
-func normalizeComputerName(name string) string {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return ""
-	}
-	if idx := strings.Index(name, "."); idx >= 0 {
-		name = name[:idx]
-	}
-	return strings.ToLower(strings.TrimSpace(name))
-}
-
 func normalizeAdminBindUser(user string, domain string) string {
 	user = strings.TrimSpace(user)
 	if user == "" {
@@ -785,19 +779,12 @@ func normalizeAdminBindUser(user string, domain string) string {
 	return user + "@" + domain
 }
 
-func computeFQDN(hostname string, computerShort string, domain string) string {
-	hostname = strings.TrimSpace(strings.ToLower(hostname))
-	if strings.HasSuffix(hostname, "."+domain) {
+func computeFQDN(hostname string, domain string) string {
+	hostname = strings.TrimSuffix(strings.ToLower(hostname), ".")
+	if strings.Contains(hostname, ".") {
 		return hostname
 	}
-	if hostname == domain {
-		return strings.ToLower(computerShort) + "." + domain
-	}
-	parts := strings.Split(hostname, ".")
-	if len(parts) > 1 && strings.Join(parts[1:], ".") == domain {
-		return hostname
-	}
-	return strings.ToLower(computerShort) + "." + domain
+	return hostname + "." + domain
 }
 
 func buildComputerDN(computerShort string, computerOU string, baseDN string) string {
@@ -808,9 +795,9 @@ func buildComputerDN(computerShort string, computerOU string, baseDN string) str
 	return fmt.Sprintf("CN=%s,%s", strings.ToUpper(computerShort), container)
 }
 
-func buildComputerSPNs(computerShort string, fqdn string) []string {
-	shortLower := strings.ToLower(strings.TrimSpace(computerShort))
+func buildComputerSPNs(_ string, fqdn string) []string {
 	fqdnLower := strings.ToLower(strings.TrimSpace(fqdn))
+	shortLower := strings.Split(fqdnLower, ".")[0]
 
 	// Use only AD-safe canonical host SPNs for join writes.
 	// AD treats SPNs case-insensitively, so keep a deduped lowercase set.
@@ -841,11 +828,12 @@ func uniqueSPNsCaseInsensitive(spns []string) []string {
 }
 
 func buildKeytabPrincipals(computerShort string, fqdn string) []string {
-	shortUpper := strings.ToUpper(strings.TrimSpace(computerShort))
-	shortLower := strings.ToLower(strings.TrimSpace(computerShort))
+	accountUpper := strings.ToUpper(strings.TrimSpace(computerShort))
 	fqdnLower := strings.ToLower(strings.TrimSpace(fqdn))
+	shortLower := strings.Split(fqdnLower, ".")[0]
+	shortUpper := strings.ToUpper(shortLower)
 	return []string{
-		shortUpper + "$",
+		accountUpper + "$",
 		"host/" + shortLower,
 		"host/" + fqdnLower,
 		"HOST/" + shortUpper,

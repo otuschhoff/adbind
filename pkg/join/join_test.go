@@ -235,7 +235,7 @@ func TestBuildComputerSPNs_HostOnlyCanonical(t *testing.T) {
 	if len(spns) != 2 {
 		t.Fatalf("expected 2 SPNs, got %d: %#v", len(spns), spns)
 	}
-	if spns[0] != "host/e1d-mailgw1" {
+	if spns[0] != "host/labd1-dmz-mailgw1" {
 		t.Fatalf("unexpected short host SPN: %q", spns[0])
 	}
 	if spns[1] != "host/labd1-dmz-mailgw1.eu.example.com" {
