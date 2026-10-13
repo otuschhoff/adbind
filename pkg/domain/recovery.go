@@ -9,15 +9,23 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+// Bound repair work separately from the enclosing request's total budget.
+const (
+	ldapRecoveryTimeout  = 5 * time.Second
+	ldapAttemptTimeout   = 2 * time.Second
+	ldapRecoveryLimit    = 2
+	maxLDAPDialAddresses = 2
+	ldapReadHedgeDelay   = 100 * time.Millisecond
+)
+
 func (d *Domain) recoverLDAPContext(ctx context.Context) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, ldapRecoveryTimeout)
 	defer cancel()
 	select {
 	case <-d.stopCh:
@@ -32,7 +40,7 @@ func (d *Domain) recoverLDAPContext(ctx context.Context) {
 	}
 	count := 0
 	for _, dc := range d.router.GetAllDCsWithRole(dcrouter.DCRoleLDAP) {
-		if ctx.Err() != nil || count >= 2 {
+		if ctx.Err() != nil || count >= ldapRecoveryLimit {
 			return
 		}
 		d.mu.RLock()
@@ -56,7 +64,7 @@ func (d *Domain) recoverLDAPContext(ctx context.Context) {
 					release()
 					continue
 				}
-				probeCtx, stopProbe := context.WithTimeout(ctx, 2*time.Second)
+				probeCtx, stopProbe := context.WithTimeout(ctx, ldapAttemptTimeout)
 				_, err := client.WithContext(probeCtx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN"}, nil))
 				stopProbe()
 				release()
@@ -235,7 +243,7 @@ func (d *Domain) reconcileLDAPSnapshot(snapshot dcrouter.TopologySnapshot) {
 type directoryDialer struct{ dc AdDC }
 
 func (dialer directoryDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	dial := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
+	dial := net.Dialer{Timeout: ldapAttemptTimeout, Control: netutil.GuardLocalProxyDial}
 	if len(dialer.dc.IPs) == 0 {
 		return dial.DialContext(ctx, network, address)
 	}
@@ -244,7 +252,7 @@ func (dialer directoryDialer) DialContext(ctx context.Context, network, address 
 		return nil, err
 	}
 	for index, ip := range dialer.dc.IPs {
-		if index >= 2 || ctx.Err() != nil {
+		if index >= maxLDAPDialAddresses || ctx.Err() != nil {
 			break
 		}
 		conn, dialErr := dial.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))

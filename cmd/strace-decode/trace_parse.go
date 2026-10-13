@@ -1,0 +1,234 @@
+package main
+
+import (
+	"bufio"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
+
+// parseStrace extracts wbinfo execve args and fd=3 read/write packets.
+func parseStrace(path string) ([]string, []stracePacket, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer file.Close()
+
+	var wbinfoArgs []string
+	var packets []stracePacket
+
+	scanner := bufio.NewScanner(file)
+	lineNum := 0
+	for scanner.Scan() {
+		lineNum++
+		line := scanner.Text()
+
+		if len(wbinfoArgs) == 0 {
+			if args, ok := parseExecveArgs(line); ok {
+				wbinfoArgs = args
+			}
+		}
+
+		op, data, ok, err := parsePacketLine(line)
+		if err != nil {
+			return wbinfoArgs, nil, fmt.Errorf("%s:%d: %w", path, lineNum, err)
+		}
+		if ok {
+			packets = append(packets, stracePacket{op: op, data: data, line: lineNum})
+		}
+	}
+
+	if err := scanner.Err(); err != nil {
+		return wbinfoArgs, nil, err
+	}
+
+	return wbinfoArgs, packets, nil
+}
+
+// parseExecveArgs returns wbinfo argv details from an execve strace line.
+func parseExecveArgs(line string) ([]string, bool) {
+	execIdx := strings.Index(line, "execve(")
+	if execIdx == -1 {
+		return nil, false
+	}
+	open, close, ok := findExecveArgvSpan(line, execIdx)
+	if !ok {
+		return nil, false
+	}
+	segment := line[open+1 : close]
+	args := parseQuotedList(segment)
+	if len(args) == 0 {
+		return nil, false
+	}
+	if args[0] != "wbinfo" && !strings.HasSuffix(args[0], "/wbinfo") {
+		return nil, false
+	}
+	return args, true
+}
+
+func findExecveArgvSpan(line string, execIdx int) (int, int, bool) {
+	start := strings.Index(line[execIdx:], "[")
+	if start == -1 {
+		return 0, 0, false
+	}
+	open := execIdx + start
+	inQuote := false
+	escaped := false
+	for i := open; i < len(line); i++ {
+		ch := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if ch == '\\' {
+			escaped = true
+			continue
+		}
+		if ch == '"' {
+			inQuote = !inQuote
+			continue
+		}
+		if inQuote {
+			continue
+		}
+		if ch == ']' {
+			return open, i, true
+		}
+	}
+	return 0, 0, false
+}
+
+// parseQuotedList splits a quoted, comma-delimited argv list.
+func parseQuotedList(segment string) []string {
+	var out []string
+	for i := 0; i < len(segment); i++ {
+		if segment[i] != '"' {
+			continue
+		}
+		start := i + 1
+		var buf []byte
+		for j := start; j < len(segment); j++ {
+			if segment[j] == '\\' && j+1 < len(segment) {
+				buf = append(buf, segment[j+1])
+				j++
+				continue
+			}
+			if segment[j] == '"' {
+				out = append(out, string(buf))
+				i = j
+				break
+			}
+			buf = append(buf, segment[j])
+		}
+	}
+	return out
+}
+
+// parsePacketLine decodes a single fd=3 read/write strace line.
+func parsePacketLine(line string) (string, []byte, bool, error) {
+	op, start, ok := findPacketStringStart(line)
+	if !ok {
+		return "", nil, false, nil
+	}
+
+	data, end, err := decodeStraceString(line, start)
+	if err != nil {
+		return "", nil, false, err
+	}
+	if end < 0 {
+		return "", nil, false, errors.New("unterminated string")
+	}
+	return op, data, true, nil
+}
+
+func findPacketStringStart(line string) (string, int, bool) {
+	if start, ok := findPacketStringStartForOp(line, "write"); ok {
+		return "write", start, true
+	}
+	if start, ok := findPacketStringStartForOp(line, "read"); ok {
+		return "read", start, true
+	}
+	return "", 0, false
+}
+
+func findPacketStringStartForOp(line, op string) (int, bool) {
+	idx := strings.Index(line, op+"(")
+	if idx == -1 {
+		return 0, false
+	}
+	i := idx + len(op) + 1
+	if i >= len(line) || line[i] < '0' || line[i] > '9' {
+		return 0, false
+	}
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	for i < len(line) && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || line[i] != ',' {
+		return 0, false
+	}
+	i++
+	for i < len(line) && line[i] == ' ' {
+		i++
+	}
+	if i >= len(line) || line[i] != '"' {
+		return 0, false
+	}
+	return i + 1, true
+}
+
+// decodeStraceString unescapes strace C-style strings and octal escapes.
+func decodeStraceString(line string, start int) ([]byte, int, error) {
+	var out []byte
+	for i := start; i < len(line); i++ {
+		switch line[i] {
+		case '"':
+			return out, i, nil
+		case '\\':
+			if i+1 >= len(line) {
+				return nil, -1, errors.New("dangling escape")
+			}
+			next := line[i+1]
+			switch {
+			case next >= '0' && next <= '7':
+				val := 0
+				digits := 0
+				for j := i + 1; j < len(line) && digits < 3; j++ {
+					c := line[j]
+					if c < '0' || c > '7' {
+						break
+					}
+					val = (val << 3) + int(c-'0')
+					digits++
+				}
+				out = append(out, byte(val))
+				i += digits
+			case next == 'n':
+				out = append(out, '\n')
+				i++
+			case next == 'r':
+				out = append(out, '\r')
+				i++
+			case next == 't':
+				out = append(out, '\t')
+				i++
+			case next == '\\':
+				out = append(out, '\\')
+				i++
+			case next == '"':
+				out = append(out, '"')
+				i++
+			default:
+				out = append(out, next)
+				i++
+			}
+		default:
+			out = append(out, line[i])
+		}
+	}
+	return nil, -1, errors.New("unterminated string")
+}

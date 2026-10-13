@@ -19,6 +19,13 @@ import (
 
 var roleCheckSingleflight singleflight.Group
 
+const (
+	discoveryTimeout      = 5 * time.Second
+	roleCheckTimeout      = 2 * time.Second
+	discoverySuccessDelay = 30 * time.Second
+	discoveryFailureDelay = time.Second
+)
+
 func markRoleAfterTCPCheck(router *Router, host string, port uint16, role DCRole, dialFn func(string, uint16) bool) {
 	if router == nil || host == "" || dialFn == nil {
 		return
@@ -89,7 +96,7 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 func discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver dns.Resolver) (string, error) {
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, discoveryTimeout)
 	defer cancel()
 
 	// Query using the provided resolver (which handles caching internally)
@@ -181,7 +188,7 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 		return fallbackKDC, nil
 	}
 
-	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	ctx, cancel := context.WithTimeout(parent, discoveryTimeout)
 	defer cancel()
 
 	// Look up Kerberos KDC via AD DC-scoped SRV records
@@ -239,11 +246,11 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 }
 
 func canDialKerberosTCP(host string, port uint16) bool {
-	return canDialTCP(host, port, 2*time.Second)
+	return canDialTCP(host, port, roleCheckTimeout)
 }
 
 func canDialTCPContext(ctx context.Context, host string, port uint16) bool {
-	dialer := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
+	dialer := net.Dialer{Timeout: roleCheckTimeout, Control: netutil.GuardLocalProxyDial}
 	conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(host, strconv.Itoa(int(port))))
 	if err != nil {
 		return false
@@ -253,7 +260,7 @@ func canDialTCPContext(ctx context.Context, host string, port uint16) bool {
 }
 
 func canDialLDAPTCP(host string, port uint16) bool {
-	return canDialTCP(host, port, 2*time.Second)
+	return canDialTCP(host, port, roleCheckTimeout)
 }
 
 func canDialTCP(host string, port uint16, timeout time.Duration) bool {
@@ -346,9 +353,9 @@ func (r *Router) discover(ctx context.Context, fn func(context.Context) error) e
 		}
 		err := fn(ctx)
 		if ctx.Err() == nil {
-			delay := 30 * time.Second
+			delay := discoverySuccessDelay
 			if err != nil {
-				delay = time.Second
+				delay = discoveryFailureDelay
 			}
 			r.mu.Lock()
 			r.discoveryNext, r.discoveryErr = time.Now().Add(delay), err

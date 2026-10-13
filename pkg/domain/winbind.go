@@ -3,11 +3,8 @@ package domain
 import (
 	"context"
 	"fmt"
-	"os"
-	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
@@ -15,132 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
-	"github.com/otuschhoff/adbind/pkg/logging"
 )
-
-func (d *Domain) GetNetbiosName() (string, error) {
-	d.domainMetaMu.RLock()
-	if cached := strings.TrimSpace(d.cachedNetbiosName); cached != "" {
-		d.domainMetaMu.RUnlock()
-		return cached, nil
-	}
-	d.domainMetaMu.RUnlock()
-
-	var cachedName string
-	_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-		if cachedName != "" {
-			return nil
-		}
-		name := strings.TrimSpace(firstNonEmpty(rec.Attributes["netbiosname"]))
-		if name == "" {
-			return nil
-		}
-		cachedName = name
-		d.watchDN(rec.DN)
-		return nil
-	})
-	if cachedName != "" {
-		d.domainMetaMu.Lock()
-		d.cachedNetbiosName = cachedName
-		d.domainMetaMu.Unlock()
-		return cachedName, nil
-	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	name, err := client.GetNetbiosName()
-	if err != nil {
-		return "", err
-	}
-	name = strings.TrimSpace(name)
-	if name != "" {
-		d.domainMetaMu.Lock()
-		d.cachedNetbiosName = name
-		d.domainMetaMu.Unlock()
-	}
-	return name, nil
-}
-
-func (d *Domain) GetDomainSID() (SID, error) {
-	d.domainMetaMu.RLock()
-	if cached := strings.TrimSpace(string(d.cachedDomainSID)); cached != "" {
-		d.domainMetaMu.RUnlock()
-		return SID(cached), nil
-	}
-	d.domainMetaMu.RUnlock()
-
-	var cachedSID string
-	_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-		if cachedSID != "" {
-			return nil
-		}
-		if !containsFold(rec.Attributes["objectclass"], "domaindns") {
-			return nil
-		}
-		sid := strings.TrimSpace(recordSIDString(rec))
-		if sid == "" {
-			return nil
-		}
-		cachedSID = sid
-		d.watchDN(rec.DN)
-		return nil
-	})
-	if cachedSID != "" {
-		d.domainMetaMu.Lock()
-		d.cachedDomainSID = SID(cachedSID)
-		d.domainMetaMu.Unlock()
-		return SID(cachedSID), nil
-	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	sid, err := client.GetDomainSID()
-	if err != nil {
-		return "", err
-	}
-	sid = strings.TrimSpace(sid)
-	if sid != "" {
-		d.domainMetaMu.Lock()
-		d.cachedDomainSID = SID(sid)
-		d.domainMetaMu.Unlock()
-	}
-	return SID(sid), nil
-}
-
-// CheckMachineAccount confirms that the domain SID and the local computer SID can be resolved.
-// The handler only supplies a fallback hostname label for the rare case where os.Hostname fails.
-func (d *Domain) CheckMachineAccount(hostnameFallback string) (domainSID, computerSID string, err error) {
-	sid, err := d.GetDomainSID()
-	if err != nil || strings.TrimSpace(string(sid)) == "" {
-		return "", "", fmt.Errorf("domain SID unavailable: %w", err)
-	}
-	domainSID = string(sid)
-
-	hostname, hostErr := os.Hostname()
-	if hostErr != nil || strings.TrimSpace(hostname) == "" {
-		hostname = strings.TrimSpace(hostnameFallback)
-	}
-	if hostname == "" {
-		return domainSID, "", fmt.Errorf("computer hostname unavailable: %w", hostErr)
-	}
-	if idx := strings.Index(hostname, "."); idx != -1 {
-		hostname = hostname[:idx]
-	}
-	hostname = strings.ToUpper(hostname)
-
-	computerSID, err = d.GetComputerSID(hostname)
-	if err != nil || strings.TrimSpace(computerSID) == "" {
-		return string(domainSID), "", fmt.Errorf("computer SID unavailable: %w", err)
-	}
-
-	return string(domainSID), computerSID, nil
-}
 
 func (d *Domain) AuthenticateUser(username, password string) error {
 	return d.authenticateLDAPOnce(d.queryContext(), func(ctx context.Context, client *ldapclient.ADClient) error {
@@ -169,11 +41,17 @@ func (d *Domain) authenticateLDAPOnce(ctx context.Context, fn func(context.Conte
 		clients = d.orderedLDAPClients()
 	}
 	for _, candidate := range clients {
+		release, borrowed := d.borrowLDAPClient(candidate)
+		if !borrowed {
+			continue
+		}
 		attempt, ok := d.router.BeginAttempt(candidate.fqdn, dcrouter.DCRoleLDAP)
 		if !ok {
+			release()
 			continue
 		}
 		err := fn(ctx, candidate.client)
+		release()
 		feedback := err
 		d.mu.RLock()
 		current := d.dcClients[candidate.fqdn] == candidate.client
@@ -185,395 +63,6 @@ func (d *Domain) authenticateLDAPOnce(ctx context.Context, fn func(context.Conte
 		return err
 	}
 	return ldap.NewError(ldap.LDAPResultUnavailable, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain))
-}
-
-func (d *Domain) ListUsers() ([]*ldapattr.UserInfo, error) {
-	users, _, _, err := d.listUsersWithDurations()
-	return users, err
-}
-
-func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, time.Duration, error) {
-	refreshCacheDur, refreshLDAPDur, refreshErr := d.ensureListUsersIndexFresh()
-	if refreshErr != nil {
-		return nil, refreshCacheDur, refreshLDAPDur, refreshErr
-	}
-	cacheBase := refreshCacheDur
-	ldapBase := refreshLDAPDur
-
-	sams, err := d.idx.ListEligibleUserSAMs()
-	if err != nil {
-		return nil, cacheBase, ldapBase, err
-	}
-	if len(sams) > 0 {
-		users := make([]*ldapattr.UserInfo, 0, len(sams))
-		for _, sam := range sams {
-			if sam == "" {
-				continue
-			}
-			users = append(users, &ldapattr.UserInfo{Username: sam})
-		}
-		if len(users) > 0 {
-			return users, cacheBase, ldapBase, nil
-		}
-	}
-
-	users := make([]*ldapattr.UserInfo, 0)
-	if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-		if !containsFold(rec.Attributes["objectclass"], "user") {
-			return nil
-		}
-		if !isEligibleListUserRecord(rec) {
-			if sam := firstNonEmpty(rec.Attributes["samaccountname"]); sam != "" {
-				d.idx.clearListUserSAM(sam)
-			}
-			return nil
-		}
-		user := recordToUser(rec, d.cfg.HomeDirBasePath)
-		if user == nil || user.Username == "" {
-			return nil
-		}
-		users = append(users, user)
-		d.idx.set(idxUserSAMPrefix, user.Username, rec.DN)
-		d.idx.setListUserSAM(user.Username, rec.DN)
-		d.watchDN(rec.DN)
-		return nil
-	}); err != nil {
-		return nil, cacheBase, ldapBase, err
-	}
-	if len(users) > 0 {
-		sort.Slice(users, func(i, j int) bool {
-			return users[i].Username < users[j].Username
-		})
-		return users, cacheBase, ldapBase, nil
-	}
-
-	cacheDur := cacheBase
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	ldapStart := time.Now()
-	users, err = d.listEligibleUsersFromLDAP(client)
-	ldapDur := ldapBase + time.Since(ldapStart)
-	if err != nil {
-		return nil, cacheDur, ldapDur, err
-	}
-	verified := make([]*ldapattr.UserInfo, 0, len(users))
-	for _, user := range users {
-		if user == nil {
-			continue
-		}
-		if user.DN != "" {
-			d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
-			d.idx.setListUserSAM(user.Username, user.DN)
-			d.watchDN(user.DN)
-		}
-		verified = append(verified, &ldapattr.UserInfo{Username: user.Username})
-	}
-	sort.Slice(verified, func(i, j int) bool { return verified[i].Username < verified[j].Username })
-	return verified, cacheDur, ldapDur, nil
-}
-
-func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
-	req := &ldap.SearchRequest{
-		BaseDN:       d.baseDN,
-		Scope:        ldap.ScopeWholeSubtree,
-		DerefAliases: ldap.NeverDerefAliases,
-		SizeLimit:    0,
-		TimeLimit:    20,
-		TypesOnly:    false,
-		Filter:       "(&(objectClass=user)(objectCategory=person))",
-		Attributes:   []string{"sAMAccountName", "uidNumber", "gidNumber", "displayName", "cn", "homeDirectory", "unixHomeDirectory", "loginShell", "objectSid", "objectClass", "objectCategory", "whenChanged", "uSNChanged", "uSNCreated"},
-	}
-
-	entries, err := client.SearchWithPaging(req)
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, nil
-	}
-
-	totalEntries := len(entries)
-	eligible := 0
-	seenUsers := make(map[string]struct{}, len(entries))
-	users := make([]*ldapattr.UserInfo, 0, len(entries))
-	for _, entry := range entries {
-		if entry == nil {
-			continue
-		}
-		attrs := entryAttrsToLowerMap(entry)
-		rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
-		if !isEligibleListUserWithPOSIXRecord(rec) {
-			if sam := firstNonEmpty(attrs["samaccountname"]); sam != "" {
-				d.idx.clearListUserSAM(sam)
-			}
-			continue
-		}
-		eligible++
-
-		ldapcache.SaveEntry(d.dnsDomain, entry)
-		d.idx.MaybeIndexRecord(rec)
-
-		sam := strings.ToLower(strings.TrimSpace(firstNonEmpty(attrs["samaccountname"])))
-		if sam == "" {
-			continue
-		}
-		dn := strings.TrimSpace(entry.DN)
-		if dn == "" {
-			continue
-		}
-		if _, seen := seenUsers[sam]; !seen {
-			users = append(users, &ldapattr.UserInfo{Username: sam, DN: dn})
-			seenUsers[sam] = struct{}{}
-		}
-	}
-
-	logging.Debugf("[DOMAIN] LIST_USERS LDAP phase stats total_entries=%d eligible=%d returned=%d",
-		totalEntries, eligible, len(users))
-
-	sort.Slice(users, func(i, j int) bool {
-		return users[i].Username < users[j].Username
-	})
-	return users, nil
-}
-
-func (d *Domain) ListGroups() ([]*ldapattr.GroupInfo, error) {
-	groups, _, _, err := d.listGroupsWithDurations()
-	return groups, err
-}
-
-func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration, time.Duration, error) {
-	refreshCacheDur, refreshLDAPDur, refreshErr := d.ensureListGroupsIndexFresh()
-	if refreshErr != nil {
-		return nil, refreshCacheDur, refreshLDAPDur, refreshErr
-	}
-	cacheBase := refreshCacheDur
-	ldapBase := refreshLDAPDur
-
-	if d.idx.store == nil {
-		sams, err := d.idx.ListEligibleGroupSAMs()
-		if err != nil {
-			return nil, cacheBase, ldapBase, err
-		}
-		if len(sams) > 0 {
-			groups := make([]*ldapattr.GroupInfo, 0, len(sams))
-			for _, sam := range sams {
-				if sam != "" {
-					groups = append(groups, &ldapattr.GroupInfo{Name: sam})
-				}
-			}
-			if len(groups) > 0 {
-				return groups, cacheBase, ldapBase, nil
-			}
-		}
-	}
-
-	summaries, err := d.idx.ListGroupSummaries()
-	if err != nil {
-		return nil, cacheBase, ldapBase, err
-	}
-	if len(summaries) > 0 {
-		groups := make([]*ldapattr.GroupInfo, 0, len(summaries))
-		for _, summary := range summaries {
-			if summary.SAM == "" {
-				continue
-			}
-			members := summary.Members
-			if len(members) == 0 && summary.MemberCount > 0 {
-				members = make([]string, summary.MemberCount)
-			}
-			groups = append(groups, &ldapattr.GroupInfo{
-				Name:    summary.SAM,
-				GID:     summary.GID,
-				Members: append([]string(nil), members...),
-				DN:      summary.DN,
-			})
-			if summary.DN != "" {
-				d.idx.set(idxGroupSAMPrefix, summary.SAM, summary.DN)
-				d.watchDN(summary.DN)
-			}
-		}
-		if len(groups) > 0 {
-			return groups, cacheBase, ldapBase, nil
-		}
-	}
-
-	groups := make([]*ldapattr.GroupInfo, 0)
-	if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-		if !containsFold(rec.Attributes["objectclass"], "group") {
-			return nil
-		}
-		if !isEligibleListGroupRecord(rec) {
-			if sam := firstNonEmpty(rec.Attributes["samaccountname"]); sam != "" {
-				d.idx.clearListGroupSAM(sam)
-			}
-			return nil
-		}
-		group := recordToGroup(rec)
-		if group == nil || group.Name == "" {
-			return nil
-		}
-		groups = append(groups, group)
-		d.idx.set(idxGroupSAMPrefix, group.Name, rec.DN)
-		d.idx.setListGroupSAM(group.Name, rec.DN)
-		d.watchDN(rec.DN)
-		return nil
-	}); err != nil {
-		return nil, cacheBase, ldapBase, err
-	}
-	if len(groups) > 0 {
-		sort.Slice(groups, func(i, j int) bool {
-			return groups[i].Name < groups[j].Name
-		})
-		return groups, cacheBase, ldapBase, nil
-	}
-
-	cacheDur := cacheBase
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	ldapStart := time.Now()
-	groups, err = d.listEligibleGroupsFromLDAP(client)
-	ldapDur := ldapBase + time.Since(ldapStart)
-	if err != nil {
-		return nil, cacheDur, ldapDur, err
-	}
-	verified := make([]*ldapattr.GroupInfo, 0, len(groups))
-	for _, group := range groups {
-		if group == nil {
-			continue
-		}
-		if group.DN != "" {
-			d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
-			d.idx.setListGroupSAM(group.Name, group.DN)
-			d.watchDN(group.DN)
-		}
-		verified = append(verified, &ldapattr.GroupInfo{Name: group.Name})
-	}
-	sort.Slice(verified, func(i, j int) bool { return verified[i].Name < verified[j].Name })
-	return verified, cacheDur, ldapDur, nil
-}
-
-func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, error) {
-	cacheStart := time.Now()
-	refreshedAt := d.idx.GetListUsersRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
-		return time.Since(cacheStart), 0, nil
-	}
-
-	candidates := d.orderedLDAPClients()
-	if len(candidates) == 0 || candidates[0].client == nil {
-		return time.Since(cacheStart), 0, nil
-	}
-
-	candidate := candidates[0]
-	ldapStart := time.Now()
-	if err := d.refreshDC(d.queryContext(), candidate.fqdn, candidate.client); err != nil {
-		return time.Since(cacheStart), time.Since(ldapStart), err
-	}
-
-	fullAt, err := d.lastFullRefreshAt(candidate.fqdn)
-	if err != nil {
-		return time.Since(cacheStart), time.Since(ldapStart), err
-	}
-	err = d.idx.SetListUsersRefreshedAt(fullAt)
-	return time.Since(cacheStart), time.Since(ldapStart), err
-}
-
-func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, error) {
-	cacheStart := time.Now()
-	refreshedAt := d.idx.GetListGroupsRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
-		return time.Since(cacheStart), 0, nil
-	}
-
-	d.listGroupsWarmMu.Lock()
-	defer d.listGroupsWarmMu.Unlock()
-
-	refreshedAt = d.idx.GetListGroupsRefreshedAt()
-	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
-		return time.Since(cacheStart), 0, nil
-	}
-
-	candidates := d.orderedLDAPClients()
-	if len(candidates) == 0 || candidates[0].client == nil {
-		return time.Since(cacheStart), 0, nil
-	}
-
-	candidate := candidates[0]
-	ldapStart := time.Now()
-	if err := d.refreshDC(d.queryContext(), candidate.fqdn, candidate.client); err != nil {
-		return time.Since(cacheStart), time.Since(ldapStart), err
-	}
-
-	fullAt, err := d.lastFullRefreshAt(candidate.fqdn)
-	if err != nil {
-		return time.Since(cacheStart), time.Since(ldapStart), err
-	}
-	err = d.idx.SetListGroupsRefreshedAt(fullAt)
-	if err == nil {
-		d.listGroupsWarmed = true
-	}
-	return time.Since(cacheStart), time.Since(ldapStart), err
-}
-
-func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {
-	req := &ldap.SearchRequest{
-		BaseDN:       d.baseDN,
-		Scope:        ldap.ScopeWholeSubtree,
-		DerefAliases: ldap.NeverDerefAliases,
-		SizeLimit:    0,
-		TimeLimit:    20,
-		TypesOnly:    false,
-		Filter:       "(objectClass=group)",
-		Attributes:   []string{"sAMAccountName", "gidNumber", "groupType", "member", "objectSid", "objectClass", "whenChanged", "uSNChanged", "uSNCreated"},
-	}
-
-	entries, err := client.SearchWithPaging(req)
-	if err != nil {
-		return nil, err
-	}
-	if len(entries) == 0 {
-		return nil, nil
-	}
-
-	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
-	for _, entry := range entries {
-		if entry == nil {
-			continue
-		}
-		attrs := entryAttrsToLowerMap(entry)
-		rec := ldapcache.ObjectRecord{DN: entry.DN, Attributes: attrs}
-		if !isEligibleListGroupRecord(rec) {
-			if sam := firstNonEmpty(attrs["samaccountname"]); sam != "" {
-				d.idx.clearListGroupSAM(sam)
-			}
-			continue
-		}
-
-		ldapcache.SaveEntry(d.dnsDomain, entry)
-		d.idx.MaybeIndexRecord(rec)
-
-		group, err := ldapattr.EntryToGroupInfo(entry)
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(group.Name) == "" {
-			continue
-		}
-		groups = append(groups, &ldapattr.GroupInfo{Name: strings.ToLower(strings.TrimSpace(group.Name)), DN: strings.TrimSpace(group.DN)})
-	}
-
-	sort.Slice(groups, func(i, j int) bool {
-		return groups[i].Name < groups[j].Name
-	})
-	return groups, nil
 }
 
 func (d *Domain) GetUserByUID(uid uint32) (*ldapattr.UserInfo, error) {
@@ -658,7 +147,7 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 
 	if hostUpperNoDollar != "" {
 		var cachedSID string
-		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+		if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedSID != "" {
 				return nil
 			}
@@ -684,7 +173,9 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 			cachedSID = sid
 			d.watchDN(rec.DN)
 			return nil
-		})
+		}); err != nil {
+			return "", fmt.Errorf("cached computer SID: %w", err)
+		}
 		if cachedSID != "" {
 			return cachedSID, nil
 		}
@@ -733,7 +224,7 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 
 		cachedName := ""
 		cachedType := 0
-		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+		if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedName != "" {
 				return nil
 			}
@@ -765,7 +256,9 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 				d.watchDN(rec.DN)
 			}
 			return nil
-		})
+		}); err != nil {
+			return "", 0, fmt.Errorf("cached SID lookup: %w", err)
+		}
 		if cachedName != "" {
 			return cachedName, cachedType, nil
 		}
@@ -806,7 +299,7 @@ func (d *Domain) LookupName(name string) (sid string, accountType int, err error
 	if targetName != "" {
 		cachedSID := ""
 		cachedType := 0
-		_ = d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+		if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 			if cachedSID != "" {
 				return nil
 			}
@@ -837,7 +330,9 @@ func (d *Domain) LookupName(name string) (sid string, accountType int, err error
 				d.watchDN(rec.DN)
 			}
 			return nil
-		})
+		}); err != nil {
+			return "", 0, fmt.Errorf("cached name lookup: %w", err)
+		}
 		if cachedSID != "" {
 			return cachedSID, cachedType, nil
 		}
