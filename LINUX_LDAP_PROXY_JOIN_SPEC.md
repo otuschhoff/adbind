@@ -740,3 +740,35 @@ passed. Full gate results are retained in `l07-check.log`; targeted results in
 `l07-targeted.log`.
 Live AD outage/stale-password/lockout qualification and the full native matrix
 remain outstanding. No live user password was submitted.
+
+### L08 join naming and terminal-input evidence
+
+The shared join library and actual controller command use the same
+1-15-character ASCII account-base validator. Default selection uses the first
+physical hostname label; explicit bases refuse DNS labels, `$`, unsupported
+characters and overlong input. Hostname lookup/syntax failures are explicit.
+The actual FQDN and short/FQDN host SPNs remain independent of an account
+override. Machine account/principal case and the appended `$` are consistent.
+
+Command tests cover the exact alternative-name prompt, 15/16 boundaries,
+invalid/empty reprompts, cancellation, EOF, non-terminal refusal and ordered
+first-valid shortening rules. Rule inputs are bounded to 64 KiB and reject
+malformed, unreadable, symlinked and non-regular files, including nonblocking
+FIFO refusal. Native Linux PTY tests verify password echo suppression,
+whitespace-byte preservation, restoration, no input read-ahead and cancellation
+within 250 ms. Actual compiled-controller tests verify actionable pre-secret
+noninteractive refusal without invoking join.
+
+L08 targeted tests passed three pinned race/shuffle repeats. The full validation
+first exposed a prior cache-test descriptor-baseline race: TCP Dial can finish
+before the daemon accepts the connection. The baseline now follows a completed
+warm request, and every bounded eviction cycle is checked without relaxing the
+descriptor threshold. Five targeted race-enabled repeats passed.
+The final complete pinned Go 1.26.9 resource/build/short/vet/repeated-race/shuffle
+`make check` gate passed.
+Evidence is retained in `l08-targeted.log`, `l08-cache-measurement.log` and
+`l08-check-final.log`; the earlier failing run remains in `l08-check.log`.
+Linux arm64 and Windows amd64 controller cross-builds passed; these do not
+establish native qualification. No live join/reset/SPN mutation was performed.
+L09-L12 ownership, durable handoff, verified publication, recovery and live/native
+release gates remain outstanding.

@@ -173,6 +173,9 @@ func TestLinuxShippedCacheBoundsAndCoalescing(t *testing.T) {
 			peer := &linuxCachePeer{}
 			f := startLinuxDirectoryFixture(t, binary, linuxCachePolicy, limit.config, peer.reply)
 			client := f.dial(t)
+			if _, err := client.Search(cacheExecutableQuery("cn=CacheBoundWarm,dc=example,dc=test", "(objectClass=*)", "cn", "objectClass")); err != nil {
+				t.Fatal(err)
+			}
 			fdPath := filepath.Join("/proc", fmt.Sprint(f.process.cmd.Process.Pid), "fd")
 			baseline, err := os.ReadDir(fdPath)
 			if err != nil {
@@ -188,6 +191,10 @@ func TestLinuxShippedCacheBoundsAndCoalescing(t *testing.T) {
 					if storage.Entries > limit.maxEntries || storage.Bytes > limit.maxBytes {
 						t.Fatal("charged cache allocation exceeded configured cap", storage)
 					}
+				}
+				current, err := os.ReadDir(fdPath)
+				if err != nil || len(current) > len(baseline) {
+					t.Fatal("completed bounded cache cycle accumulated descriptors", round, len(baseline), len(current), err)
 				}
 			}
 			if storage := f.snapshot(t).LDAP.Cache.Storage; storage.Evictions == 0 || storage.Entries == 0 {

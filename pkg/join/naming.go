@@ -1,0 +1,55 @@
+package join
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+const MaxComputerNameLength = 15
+
+var ErrComputerNameTooLong = errors.New("computer name exceeds AD NetBIOS limit")
+
+func ValidateComputerName(name string) (string, error) {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return "", errors.New("computer name cannot be empty; supply a base name without $")
+	}
+	if strings.Contains(name, "$") {
+		return "", errors.New("computer name must be a base name without $; the account suffix is appended automatically")
+	}
+	if len(name) > MaxComputerNameLength {
+		return "", fmt.Errorf("%w of %d characters: %q; supply --computer-name without $ or explicit shortening rules", ErrComputerNameTooLong, MaxComputerNameLength, name)
+	}
+	for _, character := range []byte(name) {
+		if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-' || character == '_') {
+			return "", errors.New("computer name permits only ASCII letters, digits, hyphens and underscores; supply a base name without DNS labels or $")
+		}
+	}
+	return name, nil
+}
+
+func HostComputerName(hostname string) (string, error) {
+	if err := validateHostname(hostname); err != nil {
+		return "", err
+	}
+	return ValidateComputerName(strings.Split(strings.TrimSuffix(hostname, "."), ".")[0])
+}
+
+func validateHostname(hostname string) error {
+	hostname = strings.TrimSuffix(hostname, ".")
+	if hostname == "" || len(hostname) > 253 {
+		return errors.New("local hostname must be a nonempty DNS name of at most 253 characters")
+	}
+	for _, label := range strings.Split(hostname, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return errors.New("local hostname contains an invalid DNS label")
+		}
+		for _, character := range []byte(strings.ToLower(label)) {
+			if !(character >= 'a' && character <= 'z' || character >= '0' && character <= '9' || character == '-') {
+				return errors.New("local hostname contains unsupported DNS characters")
+			}
+		}
+	}
+	return nil
+}

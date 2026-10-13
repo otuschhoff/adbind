@@ -909,14 +909,33 @@ not authorization to test live stale passwords or lockout policy.
 
 Linux host join defaults to `<SHORTNAME>$@<REALM>`, without the Windows
 dedicated-account underscore prefix. The short-name base has a 15-character
-limit; the appended `$` is not counted. The specification requires an interactive
-alternative-name prompt for an overlong hostname, or an explicit
-`--computer-name`/valid opt-in shortening rule for noninteractive use. The chosen
+limit; the appended `$` is not counted. The controller prompts on a terminal
+with `Computer name (max 15 chars, without $): ` for an overlong hostname and
+reprompts on invalid or empty input. Accepted bases contain only ASCII letters,
+digits, hyphens and underscores; overrides must not include DNS labels or `$`.
+Case is normalized, without silent truncation, hashing or an underscore prefix.
+Provide `--computer-name` or an explicitly supplied valid shortening rule for
+noninteractive name selection. Rule files use ordered `match:replacement`
+entries, are bounded regular files, and cannot be symlinks or FIFOs. The first
+matching valid replacement wins; no matching valid rule still requires the
+terminal prompt. Invalid overrides, unreadable/malformed rules, EOF and
+non-terminal input fail explicitly before requesting secrets or mutating AD.
+
+Admin passwords remain terminal-only, non-echoed and byte-preserving; spaces
+are not trimmed. Input honors cancellation and restores terminal state. A
+noninteractive name override does not authorize reading passwords from a pipe
+or command-line argument.
+
+The actual short hostname/FQDN continues to determine host SPNs and DNS
+identity even when a shorter account base is chosen. The chosen
 account must remain consistent across AD, the keytab, daemon startup and SPN
 commands, without changing the actual DNS hostname. See the specification's
 [join contract](LINUX_LDAP_PROXY_JOIN_SPEC.md#6-linux-adctl-join-contract) and
 [release gates](LINUX_LDAP_PROXY_JOIN_SPEC.md#7-acceptance-and-release-gates)
-before treating a Linux proxy deployment as qualified.
+before treating a Linux proxy deployment as qualified. L08 naming/input is
+implemented and covered by native PTY, CLI, shared-library and shipped-binary
+tests; durable selected-account handoff, owned rejoin and verified artifact
+publication belong to subsequent phases and are not yet qualified.
 
 ## Linux systemd journal logging
 
