@@ -824,7 +824,7 @@ func (tx *PublicationTransaction) Apply(ctx context.Context) error {
 	return nil
 }
 
-// Commit is the future AM05 caller's acknowledgement that required reload/
+// Commit is the AM05 caller's acknowledgement that required reload/
 // activation completed. File publication alone must never call it implicitly.
 func (tx *PublicationTransaction) Commit(ctx context.Context) error {
 	p := tx.publisher

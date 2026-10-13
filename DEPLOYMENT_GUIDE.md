@@ -1,12 +1,13 @@
 # Deployment Guide
 
-## Automount sync libraries (AM00-AM04)
+## Automount sync libraries (AM00-AM05)
 
 [AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the planned Linux
 automount sync feature. **AM00 policy/planning, the AM01 directory reader and
-AM02 Sun semantic compiler, AM03 renderer/inspection and AM04 durable publisher
-libraries are implemented**. They are not scheduled by the daemon yet; there
-is no automatic publication, systemd reload or mount lifecycle integration.
+AM02 Sun semantic compiler, AM03 renderer/inspection, AM04 durable publisher
+and AM05 systemd lifecycle reconciler libraries are implemented**. They are not
+scheduled by the daemon yet; there is no automatic directory read, publication
+or manager job.
 Do not modify service privileges or writable
 paths to activate it yet.
 
@@ -122,13 +123,46 @@ Manifest and journal limits are 64 MiB and 128 MiB + 4 KiB respectively.
 Native verification is qualified with systemd 257, not a promise of older
 version compatibility or live lifecycle qualification.
 
-AM05 must supply inactive/job/removal checks, trigger quiescence and manager
-mutations. Do not treat a rendered plan or file publication as active mounts. Compiler,
+AM05's `OpenReconciler` holds the publisher lock and supplies the guard.
+`Reconcile` accepts an unchanged sealed generation and, when a reader is
+configured, its matching latest complete snapshot and scheduled/manual flag.
+Removal diffs use the reader's two separate scheduled observations; pending
+confirmation preserves evidence, while downstream failures reset it.
+Affected active/activating/deactivating mounts or queued mount/automount jobs
+defer the entire candidate, including independent additions. There is no force
+option, mount stop/remount or helper invocation.
+
+Verified staging journals precede old-trigger quiescence. Only affected owned
+automounts are stopped, with final job results and mount/job rechecks before
+publication. A successful changed batch requests one reload, verifies retired
+definitions and effective desired origins/targets/options/timeouts, starts
+automounts only, verifies final state, then acknowledges publication commit.
+Mounted What/Type/Options can reflect normalized kernel mountinfo: those are
+not compared with inactive configuration text. Healthy no-ops perform zero
+durable writes, reloads or start/stop requests. Inactive healthy-mount triggers
+may be repaired without rewriting/reloading; mount failures remain observed
+health instead of inducing repeated trigger repair.
+
+The go-systemd adapter uses fixed local EXTERNAL-authenticated bus connections,
+checked sender-restricted completion matches and subscription before job
+submission, a pinned unique manager owner (restart/job-ID reuse fails closed),
+buffered lossless completion registration, `fail` job mode and
+120-second limits. Only final `done` results succeed. Lost replies/disconnects
+cause a fresh connection and observation before rollback. New/changed triggers
+are quiesced only with inactive mount partners; busy mounts/jobs retain the
+journal and `RecoveryRequired`. Safe rollback reloads/restores the old triggers
+before journal acknowledgement. Cancellation permits bounded detached recovery,
+not forced unmount. Desired/published content/source/policy hashes, observed
+health and pending targets are separate in `ReconcileResult`; private effective
+configuration is never a public health/log payload.
+
+Do not treat a rendered plan or file publication as active mounts. Compiler,
 renderer, collision or publication failures must reset reader removal evidence.
 NFS/CIFS Kerberos support remains an independently provisioned kernel/helper
 requirement; the LDAP machine TGT is not a filesystem credential.
 
-Live lifecycle reconciliation and scheduled directory reads remain unavailable.
+Automatic lifecycle reconciliation, scheduling and administrative commands
+remain AM06 work; live disposable-VM qualification remains AM07.
 
 Enabled policy requires an explicit OU DN and 1-64 unique canonical absolute
 mount roots (not `/`). Root paths are limited to 4096 bytes. Schema is explicitly
