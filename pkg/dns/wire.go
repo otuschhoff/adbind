@@ -56,6 +56,7 @@ type wireCache struct {
 	maxEntries, maxBytes int
 	now                  func() time.Time
 	store                *persist.Store
+	diskReadDisabled     bool
 	flights              netutil.Flights
 }
 
@@ -81,9 +82,14 @@ func (cache *wireCache) removeName(name string) {
 			delete(cache.entries, key)
 		}
 	}
-	cache.mu.Unlock()
+	defer cache.mu.Unlock()
 	if cache.store != nil {
-		_ = cache.store.DeletePrefix(wirePrefix + prefix)
+		err := cache.store.DeletePrefix(wirePrefix + prefix)
+		if err != nil {
+			// Failed invalidation cannot resurrect old disk entries in this cache.
+			cache.diskReadDisabled = true
+			persist.ReportFailure(persist.DNSWire, persist.Delete, err)
+		}
 	}
 }
 
@@ -91,10 +97,25 @@ func (cache *wireCache) get(key string, negativeLimits ...time.Duration) (*dnsme
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	entry, found := cache.entries[key]
-	if !found && cache.store != nil {
-		found, _ = cache.store.GetJSON(wirePrefix+key, &entry)
+	fromDisk := !found && cache.store != nil && !cache.diskReadDisabled
+	if fromDisk {
+		var err error
+		found, err = cache.store.GetJSON(wirePrefix+key, &entry)
+		if err != nil {
+			persist.ReportFailure(persist.DNSWire, persist.Read, err)
+			return nil, false
+		}
 	}
-	if !found || entry.Version != 1 || len(entry.Packet)+len(key) > cache.maxBytes || !cache.now().Before(entry.ExpiresAt) {
+	corruptMiss := func() (*dnsmessage.Message, bool) {
+		if fromDisk {
+			persist.ReportFailure(persist.DNSWire, persist.Read, persist.ErrCorrupt)
+		}
+		return nil, false
+	}
+	if found && (entry.Version != 1 || entry.StoredAt.IsZero() || entry.ExpiresAt.IsZero()) {
+		return corruptMiss()
+	}
+	if !found || len(entry.Packet)+len(key) > cache.maxBytes || !cache.now().Before(entry.ExpiresAt) {
 		if prior, exists := cache.entries[key]; exists {
 			cache.bytes -= len(prior.Packet) + len(key)
 			delete(cache.entries, key)
@@ -103,24 +124,24 @@ func (cache *wireCache) get(key string, negativeLimits ...time.Duration) (*dnsme
 	}
 	var message dnsmessage.Message
 	if err := message.Unpack(entry.Packet); err != nil {
-		return nil, false
+		return corruptMiss()
 	}
 	negativeLimit := time.Duration(^uint32(0)) * time.Second
 	if len(negativeLimits) > 0 {
 		negativeLimit = negativeLimits[0]
 	}
 	if !message.Header.Response || message.Header.Truncated || message.Header.OpCode != 0 || len(message.Questions) != 1 || message.Questions[0].Class != dnsmessage.ClassINET || wireKey(message.Questions[0].Name.String(), message.Questions[0].Type) != key || entry.StoredAt.After(cache.now()) || !entry.ExpiresAt.After(entry.StoredAt) || entry.ExpiresAt.After(entry.StoredAt.Add(wireTTL(&message, negativeLimit))) {
-		return nil, false
+		return corruptMiss()
 	}
 	owner := message.Questions[0].Name.String()
 	for _, answer := range message.Answers {
 		if answer.Header.Class != dnsmessage.ClassINET || !strings.EqualFold(answer.Header.Name.String(), owner) {
-			return nil, false
+			return corruptMiss()
 		}
 		if cname, ok := answer.Body.(*dnsmessage.CNAMEResource); ok {
 			owner = cname.CNAME.String()
 		} else if answer.Header.Type != message.Questions[0].Type {
-			return nil, false
+			return corruptMiss()
 		}
 	}
 	elapsed := uint32(cache.now().Sub(entry.StoredAt) / time.Second)
@@ -171,7 +192,11 @@ func (cache *wireCache) put(key string, message *dnsmessage.Message, ttl time.Du
 	cache.entries[key] = entry
 	cache.bytes += len(packet) + len(key)
 	if cache.store != nil {
-		_ = cache.store.SetJSONBounded(wirePrefix+key, wirePrefix, entry, entry.ExpiresAt, cache.maxEntries, cache.maxBytes)
+		err := cache.store.SetJSONBounded(wirePrefix+key, wirePrefix, entry, entry.ExpiresAt, cache.maxEntries, cache.maxBytes)
+		if err != nil {
+			cache.diskReadDisabled = true
+			persist.ReportFailure(persist.DNSWire, persist.Write, err)
+		}
 	}
 }
 

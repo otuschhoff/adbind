@@ -1,6 +1,7 @@
 package stats
 
 import (
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -11,9 +12,10 @@ import (
 const (
 	dnsSRVPrefix  = "dns:srv:"
 	dnsHostPrefix = "dns:host:"
+	dnsWirePrefix = "dns:wire:v1:"
 	krbTicketPref = "krb5:ticket:v1:"
 	krbTGTPref    = "krb5:tgt:v1:"
-	ldapObjPrefix = "ldap:obj:v1:"
+	ldapObjPrefix = "ldap:obj:v2:"
 )
 
 var (
@@ -94,34 +96,16 @@ func StartPeriodicStatsLoggerWithInterval(interval time.Duration, stop <-chan st
 			krbAvg := float64(krbTotal) / uptimeSec
 			ldapAvg := float64(ldapTotal) / uptimeSec
 
-			dnsEntries := 0
-			krbEntries := 0
-			ldapEntries := 0
+			dnsEntries := persistedEntryCount(store, dnsSRVPrefix, dnsHostPrefix, dnsWirePrefix)
+			krbEntries := persistedEntryCount(store, krbTicketPref, krbTGTPref)
+			ldapEntries := persistedEntryCount(store, ldapObjPrefix)
 			dnsHits := dnsCacheHits.Load()
 			dnsMisses := dnsCacheMisses.Load()
 			krbHits := krbCacheHits.Load()
 			krbMisses := krbCacheMisses.Load()
 			ldapHits := ldapCacheHits.Load()
 			ldapMisses := ldapCacheMisses.Load()
-			if store != nil {
-				if c, err := store.CountPrefix(dnsSRVPrefix); err == nil {
-					dnsEntries += c
-				}
-				if c, err := store.CountPrefix(dnsHostPrefix); err == nil {
-					dnsEntries += c
-				}
-				if c, err := store.CountPrefix(krbTicketPref); err == nil {
-					krbEntries += c
-				}
-				if c, err := store.CountPrefix(krbTGTPref); err == nil {
-					krbEntries += c
-				}
-				if c, err := store.CountPrefix(ldapObjPrefix); err == nil {
-					ldapEntries = c
-				}
-			}
-
-			logger.Infof("[STATS] cache_entries dns=%d krb=%d ldap=%d | cache_hm dns=%d/%d krb=%d/%d ldap=%d/%d | rps_60s dns=%.2f krb=%.2f ldap=%.2f | rps_avg dns=%.2f krb=%.2f ldap=%.2f",
+			logger.Infof("[STATS] cache_entries dns=%s krb=%s ldap=%s | cache_hm dns=%d/%d krb=%d/%d ldap=%d/%d | rps_60s dns=%.2f krb=%.2f ldap=%.2f | rps_avg dns=%.2f krb=%.2f ldap=%.2f",
 				dnsEntries, krbEntries, ldapEntries,
 				dnsHits, dnsMisses, krbHits, krbMisses, ldapHits, ldapMisses,
 				dnsRPS, krbRPS, ldapRPS,
@@ -134,4 +118,20 @@ func StartPeriodicStatsLoggerWithInterval(interval time.Duration, stop <-chan st
 			lastLDAP = ldapTotal
 		}
 	}
+}
+
+func persistedEntryCount(store *persist.Store, prefixes ...string) string {
+	if store == nil {
+		return "disabled"
+	}
+	total := 0
+	for _, prefix := range prefixes {
+		count, err := store.CountPrefix(prefix)
+		if err != nil {
+			persist.ReportFailure(persist.StoreMaintenance, persist.Count, err)
+			return "unknown"
+		}
+		total += count
+	}
+	return strconv.Itoa(total)
 }

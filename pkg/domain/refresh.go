@@ -25,6 +25,7 @@ func (d *Domain) lastFullRefreshAt(host string) (time.Time, error) {
 	var checkpoint refreshCheckpoint
 	found, err := store.GetJSON(checkpointPrefix+d.dnsDomain+":"+strings.ToLower(host)+":"+strings.ToLower(d.baseDN), &checkpoint)
 	if err != nil {
+		persist.ReportFailure(persist.DomainIndex, persist.Read, err)
 		return time.Time{}, err
 	}
 	if !found || checkpoint.Version != 2 || checkpoint.LastFullAt.IsZero() || checkpoint.LastFullAt.After(time.Now()) {
@@ -132,6 +133,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 	var previous refreshCheckpoint
 	found, err := store.GetJSON(key, &previous)
 	if err != nil {
+		persist.ReportFailure(persist.DomainIndex, persist.Read, err)
 		return err
 	}
 	invocation, highest, err := readRefreshIdentity(ctx, search, d.baseDN)
@@ -193,7 +195,11 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 				seen[strings.ToLower(entry.DN)] = true
 				if strings.EqualFold(entry.GetAttributeValue("isDeleted"), "TRUE") {
 					guid := hex.EncodeToString(entry.GetRawAttributeValue("objectGUID"))
-					if dn := ldapcache.FindDN(d.dnsDomain, "objectguid", guid); dn != "" {
+					dn, err := ldapcache.FindDNWithError(d.dnsDomain, "objectguid", guid)
+					if err != nil {
+						return err
+					}
+					if dn != "" {
 						if err := ldapcache.DeleteRecord(dn); err != nil {
 							return err
 						}
@@ -281,6 +287,7 @@ func (d *Domain) refreshWithSearcher(ctx context.Context, host string, search re
 		}
 		checkpoint := refreshCheckpoint{2, host, d.baseDN, invocation, highest, lastFullAt}
 		if err := store.SetJSONBounded(key, checkpointPrefix, checkpoint, time.Now().Add(24*time.Hour), 256, 1<<20); err != nil {
+			persist.ReportFailure(persist.DomainIndex, persist.Write, err)
 			return err
 		}
 		d.lastUSN[host] = highest

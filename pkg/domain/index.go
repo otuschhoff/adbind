@@ -59,6 +59,7 @@ type index struct {
 
 type groupGIDSummary struct {
 	SAM         string
+	GID         uint32
 	Members     []string
 	MemberCount int
 	DN          string
@@ -407,7 +408,7 @@ func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 			return groupGIDSummary{}, false
 		}
 		members := i.normalizeMembersForSummary(group.Members)
-		return groupGIDSummary{group.Name, members, len(members), record.DN}, true
+		return groupGIDSummary{SAM: group.Name, GID: group.GID, Members: members, MemberCount: len(members), DN: record.DN}, true
 	}
 	if gid == 0 {
 		return groupGIDSummary{}, false
@@ -435,7 +436,7 @@ func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 		return groupGIDSummary{}, false
 	}
 
-	s := groupGIDSummary{SAM: sam, Members: i.normalizeMembersForSummary(v.Members), MemberCount: int(v.MemberCount), DN: strings.TrimSpace(v.DN)}
+	s := groupGIDSummary{SAM: sam, GID: gid, Members: i.normalizeMembersForSummary(v.Members), MemberCount: int(v.MemberCount), DN: strings.TrimSpace(v.DN)}
 	if len(s.Members) > 0 {
 		s.MemberCount = len(s.Members)
 	}
@@ -445,12 +446,12 @@ func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 	return cloneGroupGIDSummary(s), true
 }
 
-func (i *index) ListGroupSummaries() []groupGIDSummary {
+func (i *index) ListGroupSummaries() ([]groupGIDSummary, error) {
 	i.expireHints()
 	if i.store != nil {
 		var summaries []groupGIDSummary
-		_ = ldapcache.IterateObjectRecords(func(record ldapcache.ObjectRecord) error {
-			if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !containsFold(record.Attributes["objectclass"], "group") {
+		err := ldapcache.IterateObjectRecordsFromStore(i.store, func(record ldapcache.ObjectRecord) error {
+			if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !isEligibleListGroupRecord(record) {
 				return nil
 			}
 			group := recordToGroup(record)
@@ -458,11 +459,14 @@ func (i *index) ListGroupSummaries() []groupGIDSummary {
 				return nil
 			}
 			members := i.normalizeMembersForSummary(group.Members)
-			summaries = append(summaries, groupGIDSummary{group.Name, members, len(members), record.DN})
+			summaries = append(summaries, groupGIDSummary{SAM: group.Name, GID: group.GID, Members: members, MemberCount: len(members), DN: record.DN})
 			return nil
 		})
+		if err != nil {
+			return nil, err
+		}
 		sort.Slice(summaries, func(left, right int) bool { return summaries[left].SAM < summaries[right].SAM })
-		return summaries
+		return summaries, nil
 	}
 	i.mu.RLock()
 	if len(i.groupGIDHot) > 0 {
@@ -477,50 +481,14 @@ func (i *index) ListGroupSummaries() []groupGIDSummary {
 		sort.Slice(summaries, func(a, b int) bool {
 			return summaries[a].SAM < summaries[b].SAM
 		})
-		return summaries
+		return summaries, nil
 	}
 	i.mu.RUnlock()
 
-	if i.store == nil {
-		return nil
-	}
-
-	prefix := idxGroupGIDHotPrefix + i.dnsDomain + ":"
-	summaries := make([]groupGIDSummary, 0)
-	_ = i.store.IterateJSONPrefix(prefix, func() any { return &groupGIDSummaryValue{} }, func(_ string, value any) error {
-		stored, ok := value.(*groupGIDSummaryValue)
-		if !ok || stored == nil {
-			return nil
-		}
-		sam := strings.ToLower(strings.TrimSpace(stored.SAM))
-		if sam == "" {
-			return nil
-		}
-		summary := groupGIDSummary{
-			SAM:         sam,
-			Members:     i.normalizeMembersForSummary(stored.Members),
-			MemberCount: int(stored.MemberCount),
-			DN:          strings.TrimSpace(stored.DN),
-		}
-		if len(summary.Members) > 0 {
-			summary.MemberCount = len(summary.Members)
-		}
-		summaries = append(summaries, summary)
-		return nil
-	})
-
-	if len(summaries) == 0 {
-		return nil
-	}
-
-	sort.Slice(summaries, func(a, b int) bool {
-		return summaries[a].SAM < summaries[b].SAM
-	})
-
-	return summaries
+	return nil, nil
 }
 
-func (i *index) ListUserSAMs() []string {
+func (i *index) ListUserSAMs() ([]string, error) {
 	i.expireHints()
 	if i.store != nil {
 		return i.freshSAMs(false, false)
@@ -536,42 +504,14 @@ func (i *index) ListUserSAMs() []string {
 		}
 		i.mu.RUnlock()
 		sort.Strings(sams)
-		return sams
+		return sams, nil
 	}
 	i.mu.RUnlock()
 
-	if i.store == nil {
-		return nil
-	}
-
-	prefix := idxUserSAMPrefix + i.dnsDomain + ":"
-	sams := make([]string, 0)
-	_ = i.store.IterateJSONPrefix(prefix, func() any { return &indexValue{} }, func(key string, value any) error {
-		sam := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, prefix)))
-		if sam == "" {
-			return nil
-		}
-		sams = append(sams, sam)
-		if stored, ok := value.(*indexValue); ok && stored != nil {
-			dn := strings.TrimSpace(stored.DN)
-			if dn != "" {
-				i.mu.Lock()
-				i.userSAM[sam] = dn
-				i.mu.Unlock()
-			}
-		}
-		return nil
-	})
-
-	if len(sams) == 0 {
-		return nil
-	}
-
-	sort.Strings(sams)
-	return sams
+	return nil, nil
 }
 
-func (i *index) ListEligibleUserSAMs() []string {
+func (i *index) ListEligibleUserSAMs() ([]string, error) {
 	i.expireHints()
 	if i.store != nil {
 		return i.freshSAMs(false, true)
@@ -587,37 +527,14 @@ func (i *index) ListEligibleUserSAMs() []string {
 		}
 		i.mu.RUnlock()
 		sort.Strings(sams)
-		return sams
+		return sams, nil
 	}
 	i.mu.RUnlock()
 
-	if i.store == nil {
-		return nil
-	}
-
-	prefix := idxListUserSAMPrefix + i.dnsDomain + ":"
-	sams := make([]string, 0)
-	_ = i.store.IterateJSONPrefix(prefix, func() any { return &indexValue{} }, func(key string, _ any) error {
-		sam := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, prefix)))
-		if sam == "" {
-			return nil
-		}
-		sams = append(sams, sam)
-		i.mu.Lock()
-		i.listUserSAM[sam] = struct{}{}
-		i.mu.Unlock()
-		return nil
-	})
-
-	if len(sams) == 0 {
-		return nil
-	}
-
-	sort.Strings(sams)
-	return sams
+	return nil, nil
 }
 
-func (i *index) ListEligibleGroupSAMs() []string {
+func (i *index) ListEligibleGroupSAMs() ([]string, error) {
 	i.expireHints()
 	if i.store != nil {
 		return i.freshSAMs(true, true)
@@ -633,34 +550,11 @@ func (i *index) ListEligibleGroupSAMs() []string {
 		}
 		i.mu.RUnlock()
 		sort.Strings(sams)
-		return sams
+		return sams, nil
 	}
 	i.mu.RUnlock()
 
-	if i.store == nil {
-		return nil
-	}
-
-	prefix := idxListGroupSAMPrefix + i.dnsDomain + ":"
-	sams := make([]string, 0)
-	_ = i.store.IterateJSONPrefix(prefix, func() any { return &indexValue{} }, func(key string, _ any) error {
-		sam := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(key, prefix)))
-		if sam == "" {
-			return nil
-		}
-		sams = append(sams, sam)
-		i.mu.Lock()
-		i.listGroupSAM[sam] = struct{}{}
-		i.mu.Unlock()
-		return nil
-	})
-
-	if len(sams) == 0 {
-		return nil
-	}
-
-	sort.Strings(sams)
-	return sams
+	return nil, nil
 }
 
 func (i *index) setListUserSAM(sam string, dn string) {
@@ -696,7 +590,7 @@ func (i *index) clearListUserSAM(sam string) {
 	if i.store == nil {
 		return
 	}
-	_ = i.store.Delete(i.key(idxListUserSAMPrefix, sam))
+	persist.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListUserSAMPrefix, sam)))
 }
 
 func (i *index) setListGroupSAM(sam string, dn string) {
@@ -732,23 +626,23 @@ func (i *index) clearListGroupSAM(sam string) {
 	if i.store == nil {
 		return
 	}
-	_ = i.store.Delete(i.key(idxListGroupSAMPrefix, sam))
+	persist.ReportFailure(persist.DomainIndex, persist.Delete, i.store.Delete(i.key(idxListGroupSAMPrefix, sam)))
 }
 
 func (i *index) GetListUsersRefreshedAt() time.Time {
 	return i.getMetaTimestamp(idxListUsersMetaKey)
 }
 
-func (i *index) SetListUsersRefreshedAt(ts time.Time) {
-	i.setMetaTimestamp(idxListUsersMetaKey, ts)
+func (i *index) SetListUsersRefreshedAt(ts time.Time) error {
+	return i.setMetaTimestamp(idxListUsersMetaKey, ts)
 }
 
 func (i *index) GetListGroupsRefreshedAt() time.Time {
 	return i.getMetaTimestamp(idxListGroupsMetaKey)
 }
 
-func (i *index) SetListGroupsRefreshedAt(ts time.Time) {
-	i.setMetaTimestamp(idxListGroupsMetaKey, ts)
+func (i *index) SetListGroupsRefreshedAt(ts time.Time) error {
+	return i.setMetaTimestamp(idxListGroupsMetaKey, ts)
 }
 
 func (i *index) getMetaTimestamp(prefix string) time.Time {
@@ -761,27 +655,33 @@ func (i *index) getMetaTimestamp(prefix string) time.Time {
 	}
 
 	var v indexTimestampValue
-	found, _ := i.store.GetJSON(key, &v)
-	if !found || v.Unix <= 0 {
+	found, err := i.store.GetJSON(key, &v)
+	persist.ReportFailure(persist.DomainIndex, persist.Read, err)
+	if !found || err != nil {
+		return time.Time{}
+	}
+	if v.Unix <= 0 || time.Unix(v.Unix, 0).After(time.Now()) {
+		persist.ReportFailure(persist.DomainIndex, persist.Read, persist.ErrCorrupt)
 		return time.Time{}
 	}
 
 	return time.Unix(v.Unix, 0).UTC()
 }
 
-func (i *index) setMetaTimestamp(prefix string, ts time.Time) {
+func (i *index) setMetaTimestamp(prefix string, ts time.Time) error {
 	if i.store == nil {
-		return
+		return nil
 	}
 	key := i.metaKey(prefix)
 	if key == "" {
-		return
+		return nil
 	}
 	if ts.IsZero() {
-		_ = i.store.Delete(key)
-		return
+		err := i.store.Delete(key)
+		persist.ReportFailure(persist.DomainIndex, persist.Delete, err)
+		return err
 	}
-	i.persistHint(key, indexTimestampValue{Unix: ts.UTC().Unix()})
+	return i.persistHint(key, indexTimestampValue{Unix: ts.UTC().Unix()})
 }
 
 func (i *index) GetSAMByDN(dn string) string {
@@ -1067,7 +967,7 @@ func (i *index) setGroupSummaryByGID(gid uint32, sam string, members []string, d
 	memberSAMs := i.normalizeMembersForSummary(members)
 	memberCount := len(memberSAMs)
 
-	s := groupGIDSummary{SAM: sam, Members: memberSAMs, MemberCount: memberCount, DN: dn}
+	s := groupGIDSummary{SAM: sam, GID: gid, Members: memberSAMs, MemberCount: memberCount, DN: dn}
 	i.mu.Lock()
 	i.groupGIDHot[gid] = s
 	i.mu.Unlock()
@@ -1346,16 +1246,18 @@ func (i *index) admitHint(value any) bool {
 	return true
 }
 
-func (i *index) persistHint(key string, value any) {
+func (i *index) persistHint(key string, value any) error {
 	if !strings.HasPrefix(key, idxListUsersMetaKey) && !strings.HasPrefix(key, idxListGroupsMetaKey) {
-		return
+		return nil
 	}
-	_ = i.store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(ldapcache.CurrentPolicy().TTL), 32, 32<<10)
+	err := i.store.SetJSONBounded(key, "domain:idx:", value, time.Now().Add(ldapcache.CurrentPolicy().TTL), 32, 32<<10)
+	persist.ReportFailure(persist.DomainIndex, persist.Write, err)
+	return err
 }
 
-func (i *index) freshSAMs(groups, eligible bool) []string {
+func (i *index) freshSAMs(groups, eligible bool) ([]string, error) {
 	var names []string
-	_ = ldapcache.IterateObjectRecords(func(record ldapcache.ObjectRecord) error {
+	err := ldapcache.IterateObjectRecordsFromStore(i.store, func(record ldapcache.ObjectRecord) error {
 		if ldapcache.DomainForDN(record.DN) != i.dnsDomain {
 			return nil
 		}
@@ -1374,8 +1276,11 @@ func (i *index) freshSAMs(groups, eligible bool) []string {
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
 	sort.Strings(names)
-	return names
+	return names, nil
 }
 
 func (i *index) freshDN(attribute, value, class string) string {

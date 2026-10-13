@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/persist"
 	"net"
 	"net/http"
 	"runtime"
@@ -43,6 +44,7 @@ type Observation struct {
 	Admission    netutil.AdmissionSnapshot `json:"admission"`
 	Process      ProcessSnapshot           `json:"process"`
 	DCs          []DCOperationSnapshot     `json:"dc_operations"`
+	Persistence  persist.HealthSnapshot    `json:"persistence"`
 	Runtime      any                       `json:"runtime,omitempty"`
 }
 
@@ -80,6 +82,7 @@ func ObserverHandler(snapshot func() Observation) http.Handler {
 			}
 			status.Process, status.DCs = process, DCOperations()
 			status.Requests = Requests()
+			status.Persistence = persist.Health()
 			json.NewEncoder(writer).Encode(status)
 		})
 	}

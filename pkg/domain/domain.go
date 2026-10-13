@@ -967,7 +967,11 @@ func (d *Domain) rebuildIndexesFromCache() {
 }
 
 func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) error) error {
-	return ldapcache.IterateObjectRecords(func(record ldapcache.ObjectRecord) error {
+	store := persist.Global()
+	if d.idx != nil && d.idx.store != nil {
+		store = d.idx.store
+	}
+	return ldapcache.IterateObjectRecordsFromStore(store, func(record ldapcache.ObjectRecord) error {
 		if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
 			return nil
 		}

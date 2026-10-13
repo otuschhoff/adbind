@@ -13,9 +13,9 @@ current package structure separates most major owners, and it has strong
 offline tests for protocol behavior, lifecycle boundaries, cache freshness,
 automount ownership, and configuration. The remaining work is not another
 large package-extraction exercise. The identity-mapping gap has been
-implemented with an explicit provisioned-ID policy; the remaining work is to
-surface persistence failures and complete focused coverage and live capacity
-qualification.
+implemented with an explicit provisioned-ID policy, and persistence failures
+are now observable. The remaining work is focused coverage and maintainability
+improvements and authorized live capacity qualification.
 
 **Phase 1 is complete:** the full `GOPROXY=off make check` passes from an
 isolated clean candidate export. Automount retains every fault/boundary test,
@@ -28,9 +28,14 @@ capacity.
 **Phase 2 is complete:** the final clean-export offline gate passed in 13m38s.
 Maintainers selected explicit POSIX attributes and the range 1–4294967294,
 not a replacement RID allocation algorithm. Missing and ambiguous mappings
-now fail instead of inventing IDs. **Next:** Phase 3 makes cache/index
-failures observable, followed by focused coverage and authorized
-platform/capacity qualification. The separate pre-existing D-Bus decoder
+now fail instead of inventing IDs.
+
+**Phase 3 is complete:** the clean-export offline gate passed in 13m41s.
+Cache/index failures have bounded warnings and process-lifetime counters;
+authoritative scans reject corruption and discard partial results, while
+valid memory/live results survive optional durability failure. **Next:**
+Phase 4 addresses focused coverage and maintainability gaps, followed by
+authorized platform/capacity qualification. The separate pre-existing D-Bus decoder
 panic discovered during qualification remains tracked as F7, not an unresolved
 identity-mapping change. Split large files only where a bounded behavior change
 and existing tests justify it.
@@ -51,6 +56,9 @@ are outside that gate.
 | Phase 2 final clean candidate `GOPROXY=off make check` | **Pass**, 13m38s, same complete matrix; first attempt hit the independently reproduced, unchanged D-Bus dependency panic tracked as F7 |
 | Phase 2 identity regressions | Nine affected packages pass repeated fixed/random race runs; numeric fuzzing passes 162,589 executions in 5s |
 | Phase 2 Windows amd64 | All nine affected test packages and maintained commands cross-compile; no native execution |
+| Phase 3 clean candidate `GOPROXY=off make check` | **Pass**, 13m41s, complete unchanged resource/build/test/vet and repeated race/shuffle matrix; random automount count3 passes in 221.8s |
+| Phase 3 targeted qualification | Eight packages pass additional fixed count2 and random count3 race runs; all eight test packages and maintained commands cross-compile for Windows amd64 |
+| Phase 3 owner statement coverage | Like-for-like single-pass baseline to candidate: persist 53.7→69.4%, DNS 47.1→48.9%, LDAP cache 74.3→77.4%, LDAP client 20.3→22.5%, Domain 46.0→48.2%, stats 58.8→62.0% |
 | Consolidated Linux/Windows document collection and archive regressions | Pass; 16 targeted tests, plus full gate |
 | Additional two-CPU automount random race run | Pass; three repetitions in 208.1s, 333 top-level completions |
 | Windows amd64 release-package tests | Cross-compile pass; native Windows execution not performed |
@@ -160,7 +168,7 @@ automount 300 seconds; every seed, repetition, boundary and cancellation
 assertion is preserved. Full clean-export and two-CPU checks pass. The Linux
 CI job has 30 minutes overall; hosted CI execution remains unverified.
 
-### F3 / P2: Persistence failures are silently discarded
+### F3 / P2: Persistence failures are silently discarded — RESOLVED
 
 [`pkg/dns/persistent_cache.go`](pkg/dns/persistent_cache.go) drops errors from
 cache writes, deletes, and hydration. The memory cache can continue serving
@@ -174,6 +182,15 @@ lookups, but expose bounded structured warnings/counters for persistence
 failures. Where a failed index/object scan affects the result, propagate a
 typed error or explicitly mark the result incomplete. Add closed-store,
 corrupt-record, failed-write and failed-iteration tests.
+
+**Resolved in Phase 3:** shared fixed-cardinality warnings/counters distinguish
+durability from complete-result operations. DNS memory and valid live LDAP
+answers survive optional write failures; failed/corrupt authoritative scans
+return errors without partial payloads. Wire mutation failures cannot reload
+old disk answers within that cache instance. Tombstone resolution and refresh
+checkpoints remain strict. Metrics and operator entry counts expose failures
+without raw errors, keys, credentials, or healthy-zero fallbacks. See Phase 3
+for the boundary, implementation decisions, and qualification evidence.
 
 ### F4 / P2: Test coverage is concentrated away from several core owners
 
@@ -357,7 +374,7 @@ are not an AD transaction and do not certify production capacity. Enforce
 provisioning uniqueness and qualify platform/schema/filesystem limits,
 especially for large IDs. See [migration guidance](DEPLOYMENT_GUIDE.md#posix-identity-provisioning-and-migration).
 
-### Phase 3 — Make persistence health observable (F3)
+### Phase 3 — Make persistence health observable (F3) — COMPLETE
 
 1. Identify which DNS cache and LDAP index operations are best-effort and which
    determine completeness. Document that boundary before changing signatures.
@@ -368,6 +385,82 @@ especially for large IDs. See [migration guidance](DEPLOYMENT_GUIDE.md#posix-ide
 4. **Gate:** no persistence/index failure is silently indistinguishable from a
    successful complete result; diagnostics contain no credentials or
    unbounded labels.
+
+**Failure boundary (documented before API changes):**
+
+- DNS SRV/host writes, removals, clears, hydration, and wire-cache disk
+  reads/writes are best-effort durability. Valid memory/live answers remain
+  usable; failures require bounded warnings and process-lifetime counters.
+  Invalid persisted records are not answers. Failed wire invalidation must
+  not allow the removed disk answer to be resurrected.
+- LDAP object/index hints and Domain memory hints are accelerators, not proof
+  of identity or enumeration completeness. Hint misses may fall back, but
+  configured-store failures must be observable. Nil optional storage is
+  distinct from a configured but failed/closed store.
+- Authoritative object scans, cached identity validation, and Domain list
+  scans must propagate errors and discard partial result payloads. JSON
+  corruption must fail iteration rather than silently exclude a record.
+  Expired records remain ordinary misses; malformed record identity/key
+  relationships are corruption, not expiration.
+- A completed live LDAP search is independent of optional cache admission:
+  a cache-write failure must not discard its valid live result. In contrast,
+  background refresh object writes, tombstone resolution/deletion, and
+  durable checkpoints must succeed before refresh completion is recorded.
+  List-refresh timestamp reads may conservatively request another refresh;
+  failed timestamp writes must never establish durable freshness.
+- Diagnostics use a fixed set of component/operation/error categories, never
+  record keys, account/DN/domain/DC/host names, database paths, payloads,
+  credentials, or raw errors. Counters count every failure; warnings are
+  rate-limited. Entry-count failures are explicitly unknown, not healthy zero.
+
+**Implementation and re-evaluation:** `pkg/persist` owns fixed enum-backed
+failure counters and one warning per area/operation per minute. The existing
+JSON observer exports nonzero historical counters, independently of readiness;
+the existing logger carries bounded structured events without a new sink or
+dependency. JSON corruption preserves typed causes without including keys.
+Store iteration still batches 128 rows and releases read transactions before
+callbacks; complete-result callers now discard callback output on error.
+Missing buckets fail explicitly instead of acting like empty successful stores.
+
+Domain list scanners return errors and bind scans to the owner's store lifetime,
+so closing/detaching the global store cannot turn an old owner's failed scan
+into complete empty success. Group inventory carries its verified GID from the
+record scan, rather than depending on an optional singular index hint. Unreachable
+disk-list fallback branches were removed from the changed scanners. Completed
+live lists are no longer filtered through a fallible cache revalidation round-trip.
+Identity eligibility, protocol layouts, TTL/capacity scope, and authentication
+policy remain unchanged.
+
+Re-evaluation additionally addressed failed wire writes/deletes resurrecting old
+disk answers after memory eviction/recovery, corrupt GUID hints being treated as
+successful tombstone misses, malformed record/key/freshness/attribute-expiry
+relationships being silently skipped, future refresh timestamps suppressing
+refresh, and misleading schema-v1/zero cache counts. Background refresh still
+requires durable writes/deletions/checkpoints; timestamp write failures now
+propagate to completion callers.
+
+**Qualification (2026-10-13, Go 1.26.9):** failing regressions first reproduced
+silent corruption, partial successful user/group inventories, discarded valid
+live LDAP results, and missing DNS diagnostics. Final offline clean-export
+`make check` passed in **820.952s**, retaining both historical fixed seeds twice
+and random shuffle three times (automount count3 **221.760s**). Eight affected/
+consumer packages additionally passed fixed count2 and random count3 race runs,
+and Windows amd64 test/command cross-compilation. All six changed owner packages
+improved like-for-like single-pass statement coverage (table above); this is not
+a claim of exhaustive branch coverage. Tests cover closed/missing-bucket stores,
+write/delete/clear/hydration/read/iteration failure, malformed/expired data,
+callback errors, nil optional storage, memory preservation, disk recovery,
+strict checkpoint behavior, diagnostic privacy/cardinality/concurrency/rate
+thresholds, and the actual metrics response. Scoped Go sources were compared
+byte-for-byte with the passing export. No phase-specific finding remains open.
+
+**Limits:** counters record failed operations/validation/callbacks historically,
+not current backend health. Expiry/eviction and legacy-version misses still limit
+cache inventory; these changes do not establish forest-wide completeness.
+Failed disk invalidation is not restart durability. Live AD, native Windows/
+systemd, capacity/soak, and F7 remediation were not performed. F7 did not recur
+in this qualification and remains an independently reproduced open dependency
+defect. See [operator recovery guidance](DEPLOYMENT_GUIDE.md#persistence-diagnostics-and-recovery).
 
 ### Phase 4 — Close critical coverage and maintainability gaps (F4-F5)
 

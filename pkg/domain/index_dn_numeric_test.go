@@ -50,7 +50,10 @@ func TestIndexListUserSAMsFromMemorySorted(t *testing.T) {
 	idx.set(idxUserSAMPrefix, "bob", "CN=bob,DC=testdomain,DC=local")
 	idx.set(idxUserSAMPrefix, "alice", "CN=alice,DC=testdomain,DC=local")
 
-	got := idx.ListUserSAMs()
+	got, err := idx.ListUserSAMs()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 2 {
 		t.Fatalf("ListUserSAMs len = %d, want 2", len(got))
 	}
@@ -72,7 +75,10 @@ func TestIndexListUserSAMsRejectsUnverifiedStoreHints(t *testing.T) {
 	seed.set(idxUserSAMPrefix, "alice", "CN=alice,DC=testdomain,DC=local")
 
 	idx := newIndex("testdomain.local", store)
-	got := idx.ListUserSAMs()
+	got, err := idx.ListUserSAMs()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 0 {
 		t.Fatalf("unverified hints became authoritative: %v", got)
 	}
@@ -93,14 +99,20 @@ func TestIndexMaybeIndexRecordMaintainsEligibleListUsers(t *testing.T) {
 	}
 
 	idx.MaybeIndexRecord(rec)
-	eligible := idx.ListEligibleUserSAMs()
+	eligible, err := idx.ListEligibleUserSAMs()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(eligible) != 1 || eligible[0] != "alice" {
 		t.Fatalf("ListEligibleUserSAMs = %#v, want [\"alice\"]", eligible)
 	}
 
 	rec.Attributes["loginshell"] = []string{""}
 	idx.MaybeIndexRecord(rec)
-	eligible = idx.ListEligibleUserSAMs()
+	eligible, err = idx.ListEligibleUserSAMs()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(eligible) != 1 || eligible[0] != "alice" {
 		t.Fatalf("ListEligibleUserSAMs after empty loginshell update = %#v, want [\"alice\"]", eligible)
 	}

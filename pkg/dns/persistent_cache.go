@@ -20,12 +20,16 @@ func FlushPersistentCaches(store *persist.Store) error {
 		return nil
 	}
 	if err := store.DeletePrefix(wirePrefix); err != nil {
+		persist.ReportFailure(persist.DNSWire, persist.Clear, err)
 		return err
 	}
 	if err := store.DeletePrefix(dnsSRVPrefix); err != nil {
+		persist.ReportFailure(persist.DNSSRV, persist.Clear, err)
 		return err
 	}
-	return store.DeletePrefix(dnsHostPrefix)
+	err := store.DeletePrefix(dnsHostPrefix)
+	persist.ReportFailure(persist.DNSHost, persist.Clear, err)
+	return err
 }
 
 type persistedSRVRecord struct {
@@ -91,7 +95,7 @@ func (c *persistentSRVCache) Set(key string, records []*net.SRV, ttl time.Durati
 			Weight:   rec.Weight,
 		})
 	}
-	_ = c.store.SetJSONWithExpiry(dnsSRVPrefix+key, entry, entry.ExpiresAt)
+	persist.ReportFailure(persist.DNSSRV, persist.Write, c.store.SetJSONWithExpiry(dnsSRVPrefix+key, entry, entry.ExpiresAt))
 }
 
 func (c *persistentSRVCache) SetNegative(key string, ttl time.Duration) {
@@ -101,20 +105,20 @@ func (c *persistentSRVCache) SetNegative(key string, ttl time.Duration) {
 	}
 	now := time.Now()
 	entry := persistedDNSEntry{CreatedAt: now, TTL: ttl, ExpiresAt: now.Add(ttl), Negative: true}
-	_ = c.store.SetJSONWithExpiry(dnsSRVPrefix+key, entry, entry.ExpiresAt)
+	persist.ReportFailure(persist.DNSSRV, persist.Write, c.store.SetJSONWithExpiry(dnsSRVPrefix+key, entry, entry.ExpiresAt))
 }
 
 func (c *persistentSRVCache) Remove(key string) {
 	c.mem.Remove(key)
 	if c.store != nil {
-		_ = c.store.Delete(dnsSRVPrefix + key)
+		persist.ReportFailure(persist.DNSSRV, persist.Delete, c.store.Delete(dnsSRVPrefix+key))
 	}
 }
 
 func (c *persistentSRVCache) Clear() {
 	c.mem.Clear()
 	if c.store != nil {
-		_ = c.store.DeletePrefix(dnsSRVPrefix)
+		persist.ReportFailure(persist.DNSSRV, persist.Clear, c.store.DeletePrefix(dnsSRVPrefix))
 	}
 }
 
@@ -122,10 +126,10 @@ func (c *persistentSRVCache) hydrate() {
 	if c.store == nil {
 		return
 	}
-	_ = c.store.IterateJSONPrefix(dnsSRVPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
+	err := c.store.IterateJSONPrefix(dnsSRVPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
 		entry, ok := value.(*persistedDNSEntry)
-		if !ok || entry == nil {
-			return nil
+		if !ok || entry == nil || !validPersistedDNSEntry(*entry) {
+			return persist.ErrCorrupt
 		}
 		if entry.ExpiresAt.IsZero() || time.Now().After(entry.ExpiresAt) {
 			return nil
@@ -144,7 +148,8 @@ func (c *persistentSRVCache) hydrate() {
 		c.mem.data[cacheKey] = &cacheEntry{records: records, expiry: entry.ExpiresAt, negative: false}
 		return nil
 	})
-	if c.mem.debug {
+	persist.ReportFailure(persist.DNSSRV, persist.Hydrate, err)
+	if err == nil && c.mem.debug {
 		logging.Infof("[DNS-CACHE] Hydrated persistent SRV cache")
 	}
 }
@@ -160,7 +165,7 @@ func (c *persistentHostCache) Set(hostname string, addresses []string, ttl time.
 	}
 	now := time.Now()
 	entry := persistedDNSEntry{CreatedAt: now, TTL: ttl, ExpiresAt: now.Add(ttl), Negative: false, Addresses: append([]string(nil), addresses...)}
-	_ = c.store.SetJSONWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt)
+	persist.ReportFailure(persist.DNSHost, persist.Write, c.store.SetJSONWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt))
 }
 
 func (c *persistentHostCache) SetNegative(hostname string, ttl time.Duration) {
@@ -170,20 +175,20 @@ func (c *persistentHostCache) SetNegative(hostname string, ttl time.Duration) {
 	}
 	now := time.Now()
 	entry := persistedDNSEntry{CreatedAt: now, TTL: ttl, ExpiresAt: now.Add(ttl), Negative: true}
-	_ = c.store.SetJSONWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt)
+	persist.ReportFailure(persist.DNSHost, persist.Write, c.store.SetJSONWithExpiry(dnsHostPrefix+hostname, entry, entry.ExpiresAt))
 }
 
 func (c *persistentHostCache) Remove(hostname string) {
 	c.mem.Remove(hostname)
 	if c.store != nil {
-		_ = c.store.Delete(dnsHostPrefix + hostname)
+		persist.ReportFailure(persist.DNSHost, persist.Delete, c.store.Delete(dnsHostPrefix+hostname))
 	}
 }
 
 func (c *persistentHostCache) Clear() {
 	c.mem.Clear()
 	if c.store != nil {
-		_ = c.store.DeletePrefix(dnsHostPrefix)
+		persist.ReportFailure(persist.DNSHost, persist.Clear, c.store.DeletePrefix(dnsHostPrefix))
 	}
 }
 
@@ -191,10 +196,10 @@ func (c *persistentHostCache) hydrate() {
 	if c.store == nil {
 		return
 	}
-	_ = c.store.IterateJSONPrefix(dnsHostPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
+	err := c.store.IterateJSONPrefix(dnsHostPrefix, func() any { return &persistedDNSEntry{} }, func(key string, value any) error {
 		entry, ok := value.(*persistedDNSEntry)
-		if !ok || entry == nil {
-			return nil
+		if !ok || entry == nil || !validPersistedDNSEntry(*entry) {
+			return persist.ErrCorrupt
 		}
 		if entry.ExpiresAt.IsZero() || time.Now().After(entry.ExpiresAt) {
 			return nil
@@ -209,7 +214,14 @@ func (c *persistentHostCache) hydrate() {
 		c.mem.data[host] = &hostCacheEntry{addresses: append([]string(nil), entry.Addresses...), expiry: entry.ExpiresAt, negative: false}
 		return nil
 	})
-	if c.mem.debug {
+	persist.ReportFailure(persist.DNSHost, persist.Hydrate, err)
+	if err == nil && c.mem.debug {
 		logging.Infof("[DNS-CACHE] Hydrated persistent host cache")
 	}
+
+}
+
+func validPersistedDNSEntry(entry persistedDNSEntry) bool {
+	return !entry.CreatedAt.IsZero() && !entry.CreatedAt.After(time.Now()) &&
+		entry.TTL > 0 && entry.ExpiresAt.Equal(entry.CreatedAt.Add(entry.TTL))
 }

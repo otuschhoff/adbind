@@ -68,7 +68,7 @@ func TestRefreshDeltaDoesNotRenewFullSnapshotAge(t *testing.T) {
 }
 
 func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
-	for _, scenario := range []string{"cancel", "obsolete", "invocation-reset", "write-failure", "rename", "tombstone"} {
+	for _, scenario := range []string{"cancel", "obsolete", "invocation-reset", "write-failure", "rename", "tombstone", "corrupt-tombstone-index"} {
 		t.Run(scenario, func(t *testing.T) {
 			persist.CloseGlobal()
 			directory := t.TempDir()
@@ -90,6 +90,11 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 			oldDN := "CN=old," + domain.baseDN
 			if err := ldapcache.SaveProjectedEntry(host, ldap.NewEntry(oldDN, map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"old"}}), refreshAttributes); err != nil {
 				t.Fatal(err)
+			}
+			if scenario == "corrupt-tombstone-index" {
+				if err := store.SetJSON("ldap:idx:v2:example.test:objectguid:"+hex.EncodeToString([]byte("guid")), 42); err != nil {
+					t.Fatal(err)
+				}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -115,12 +120,15 @@ func TestRefreshFailureBoundariesAndTombstones(t *testing.T) {
 					}
 				}
 				attributes := map[string][]string{"objectClass": {"user"}, "objectGUID": {"guid"}, "sAMAccountName": {"new"}, "uSNChanged": {"2"}}
-				if scenario == "tombstone" {
+				if scenario == "tombstone" || scenario == "corrupt-tombstone-index" {
 					attributes["isDeleted"] = []string{"TRUE"}
 				}
 				return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("CN=new,"+domain.baseDN, attributes)}, Controls: []ldap.Control{ldap.NewControlPaging(500)}}, nil
 			}
 			err = domain.refreshWithSearcher(ctx, host, search, func() bool { return active })
+			if scenario == "corrupt-tombstone-index" && !errors.Is(err, persist.ErrCorrupt) {
+				t.Fatalf("corrupt tombstone index appeared to resolve: %v", err)
+			}
 			if scenario == "write-failure" {
 				persist.CloseGlobal()
 				store, _ = persist.InitializeGlobal(directory)

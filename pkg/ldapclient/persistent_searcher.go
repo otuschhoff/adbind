@@ -66,9 +66,9 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 			}
 			entries = append(entries, entry)
 		}
-		if err := ldapcache.SaveProjectedEntries(s.dc, entries, searchRequest.Attributes); err != nil {
-			return nil, err
-		}
+		// The live result is complete even if optional cache admission fails.
+		// The cache owner reports the failure; refresh workflows remain strict.
+		_ = ldapcache.SaveProjectedEntries(s.dc, entries, searchRequest.Attributes)
 	}
 	return sr, nil
 }

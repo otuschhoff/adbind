@@ -649,6 +649,14 @@ Refresh uses an explicit attribute projection, 500-entry pages, at most 100 page
 
 Authoritative LDAP records/indexes and refresh checkpoints use schema v2; DNS wire packets use a separate v1 namespace. Historical non-expiring LDAP records and fixed-TTL DNS caches are not trusted or silently upgraded. For migration or rollback, stop the daemon, privately back up its persistence directory, move `adbind.db` out of that directory, then restart with reachable bootstrap DNS and AD so the cache rebuilds. Do not restore an old identity-cache snapshot to regain offline authorization. A rebuild removes cached discovery and ticket-display metadata too; cold-cache directory operations are unavailable until the network recovers. Rolling back to pre-R4 code also loses these freshness guarantees and requires an explicit security review.
 
+Persistence errors are visible independently of debug logging: bounded warnings
+and JSON `/metrics` persistence counters use only fixed area, operation, and
+error categories. DNS and valid live LDAP results survive optional cache-write
+failure; failed/corrupt authoritative cache scans return errors, never partial
+complete-looking lists. Wire-cache mutation failure disables that cache
+instance's disk fallback to avoid resurrecting old answers. See
+[persistence diagnostics and recovery](DEPLOYMENT_GUIDE.md#persistence-diagnostics-and-recovery).
+
 ### Kerberos Lifecycle (R5)
 
 Each managed cache defaults to 16 retained/in-flight client slots and a 15-minute TTL, shortened to the authenticated TGT's expiry. Retired borrowed clients still consume slots; when every slot is borrowed, creation fails rather than exceeding capacity. Idle clients are evicted by last use. Each factory briefly owns a keytab login client while transferring its authenticated `CCache` snapshot into a non-renewing client; the temporary login client is always destroyed. Native client creation and operations have five-second budgets. Whole-process sizing, including multiple operation-owned caches, remains R8.
