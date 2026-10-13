@@ -211,6 +211,7 @@ func refuseForeignSPNs(conn computerDirectory, baseDN string, own *ldap.Entry, s
 
 func verifyProtectedComputerIdentity(ctx context.Context, opts *resolvedOptions, ldapURL, ldapHost, keytabPath, baseDN string) (*ldap.Entry, error) {
 	client, err := ldapclient.NewADClientContext(ctx, ldapclient.Config{
+		Dialer: joinDirectoryDialer{},
 		Server: ldapURL, DNSDomain: opts.Domain, BaseDN: baseDN, UseTLS: true,
 		TLSCAFile: opts.TLSCAPath, Protection: "tls", ProxySearch: true, Isolated: true,
 		KerberosKeytab: keytabPath, KerberosPrincipal: opts.ComputerPrincipal,

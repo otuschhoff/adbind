@@ -71,7 +71,15 @@ func DialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 	return dialProxy(ctx, server, trust, dialer, wrap, nil, true, nil)
 }
 
+func DialAdministrative(ctx context.Context, server string, trust *tls.Config, dialer Dialer) (*ldap.Conn, net.Conn, error) {
+	return dialBounded(ctx, server, trust, dialer, nil, nil, true, true, nil)
+}
+
 func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy bool, machine *MachineBind) (*ldap.Conn, net.Conn, error) {
+	return dialBounded(ctx, server, trust, dialer, wrap, bind, proxy, false, machine)
+}
+
+func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer Dialer, wrap func(net.Conn) net.Conn, bind *SealedBind, proxy, administrative bool, machine *MachineBind) (*ldap.Conn, net.Conn, error) {
 	transferred := false
 	if bind != nil {
 		defer func() {
@@ -198,7 +206,11 @@ func dialProxy(ctx context.Context, server string, trust *tls.Config, dialer Dia
 		bounded, owned = sealed, sealed
 	}
 	if proxy {
-		bounded = ProxyFrames(bounded)
+		if administrative {
+			bounded = AdministrativeFrames(bounded)
+		} else {
+			bounded = ProxyFrames(bounded)
+		}
 	}
 	conn := ldap.NewConn(bounded, useTLS)
 	conn.Start()

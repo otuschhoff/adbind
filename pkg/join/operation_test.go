@@ -1,0 +1,203 @@
+//go:build !windows
+
+package join
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/ldaptest"
+)
+
+func TestPasswordWireIntentAndAmbiguousFailureRetainKeys(t *testing.T) {
+	for _, failure := range []string{"none", "before_submission", "reply_error", "after_reply"} {
+		t.Run(failure, func(t *testing.T) {
+			tx, _ := recoveryFixture(t)
+			var submissions atomic.Int32
+			server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+				if packet.Children[1].Tag == ldap.ApplicationBindRequest {
+					return ldaptest.Result(packet, ldap.ApplicationBindResponse, 0)
+				}
+				if packet.Children[1].Tag != ldap.ApplicationModifyRequest {
+					return nil
+				}
+				submissions.Add(1)
+				body, err := os.ReadFile(filepath.Join(tx.dir, "journal.json"))
+				var record recoveryRecord
+				if err != nil || json.Unmarshal(body, &record) != nil || record.Stage != "password_attempted" {
+					t.Error("password submission preceded durable intent")
+				}
+				if info, err := os.Stat(filepath.Join(tx.dir, "candidate.keytab")); err != nil || info.Mode().Perm() != 0600 {
+					t.Error("password reset had no private recoverable keys")
+				}
+				if failure == "reply_error" {
+					return ldaptest.ResultWithDiagnostic(packet, ldap.ApplicationModifyResponse, ldap.LDAPResultUnwillingToPerform, "new fixture secret")
+				}
+				return ldaptest.Result(packet, ldap.ApplicationModifyResponse, 0)
+			})
+			ca := filepath.Join(filepath.Dir(tx.record.Keytab), "ca.pem")
+			if err := os.WriteFile(ca, server.CAPEM, 0600); err != nil {
+				t.Fatal(err)
+			}
+			conn, err := connectAdminLDAPContext(t.Context(), server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			tx.hook = func(event string) error {
+				if failure == "before_submission" && event == "password_attempted" ||
+					failure == "after_reply" && event == "password_confirmed" {
+					return errors.New("injected new fixture secret")
+				}
+				return nil
+			}
+			directory := operationDirectory{ctx: t.Context(), conn: conn, tx: tx}
+			err = setComputerPassword(directory, "<GUID=04030201-0605-0807-090a-0b0c0d0e0f10>", "new fixture secret")
+			if failure == "none" {
+				if err != nil || tx.record.Stage != "password_confirmed" || submissions.Load() != 1 {
+					t.Fatal("confirmed reply lost durable stage", err)
+				}
+			} else {
+				err = tx.failure(err)
+				if err == nil || errors.Is(err, ErrRecoveryRequired) != (failure != "before_submission") ||
+					failure != "before_submission" && strings.Contains(err.Error(), "new fixture secret") {
+					t.Fatal("wire failure had false success, lost keys or leaked a secret", err)
+				}
+				if failure == "before_submission" && submissions.Load() != 0 {
+					t.Fatal("failed durable intent still submitted a password")
+				}
+			}
+			if err := tx.finish(); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestAdminBindCancellationJoinsConnection(t *testing.T) {
+	started := make(chan struct{}, 1)
+	server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+		if packet.Children[1].Tag == ldap.ApplicationBindRequest {
+			started <- struct{}{}
+		}
+		return nil
+	})
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.pem")
+	if err := os.WriteFile(ca, server.CAPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := connectAdminLDAPContext(ctx, server.URL, "127.0.0.1", "admin@example.com", "fixture admin", ca)
+		if conn != nil {
+			conn.Close()
+		}
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("protected Bind did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal("canceled Bind lost command cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled administrative Bind exceeded one-second cleanup gate")
+	}
+}
+
+func TestAdministrativeBindDiagnosticCannotReflectPassword(t *testing.T) {
+	server := ldaptest.Start(t, "127.0.0.1", func(packet *ber.Packet) []byte {
+		return ldaptest.ResultWithDiagnostic(packet, ldap.ApplicationBindResponse, ldap.LDAPResultInvalidCredentials, "fixture admin secret")
+	})
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, server.CAPEM, 0600); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := connectAdminLDAPContext(t.Context(), server.URL, "127.0.0.1", "admin@example.com", "fixture admin secret", ca)
+	if conn != nil {
+		conn.Close()
+	}
+	var result *ldap.Error
+	if err == nil || strings.Contains(err.Error(), "fixture admin secret") || !errors.As(err, &result) || result.ResultCode != ldap.LDAPResultInvalidCredentials {
+		t.Fatal("administrative diagnostic leaked password or lost LDAP result", err)
+	}
+}
+
+func TestCandidateTGTDeadlineCancelsAndDrainsKDC(t *testing.T) {
+	tx, _ := recoveryFixture(t)
+	defer tx.finish()
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	started := make(chan struct{})
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		conn.SetDeadline(time.Now().Add(time.Second))
+		var prefix [4]byte
+		if _, err := io.ReadFull(conn, prefix[:]); err != nil {
+			return
+		}
+		close(started)
+		io.Copy(io.Discard, conn)
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+	defer cancel()
+	begin := time.Now()
+	err = verifyCandidateTGT(ctx, &resolvedOptions{Domain: "example.com", ComputerPrincipal: "HOST1$@EXAMPLE.COM"},
+		filepath.Join(tx.dir, "candidate.keytab"), listener.Addr().String())
+	if !errors.Is(err, context.DeadlineExceeded) || time.Since(begin) > time.Second {
+		t.Fatal("candidate TGT ignored command deadline or leaked a retry", err)
+	}
+	select {
+	case <-started:
+	default:
+		t.Fatal("TGT deadline test never reached its KDC")
+	}
+	select {
+	case <-drained:
+	case <-time.After(time.Second):
+		t.Fatal("candidate TGT left upstream socket/worker alive")
+	}
+}
+
+func TestCanceledJoinAndSPNRefuseBeforeInputOrNetwork(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, call := range []func() error{
+		func() error { _, err := Run(ctx, Options{}); return err },
+		func() error { _, err := AddSPN(ctx, AddSPNOptions{}); return err },
+		func() error { _, err := DeleteSPN(ctx, DeleteSPNOptions{}); return err },
+		func() error { _, err := ListSPNs(ctx, ListSPNOptions{}); return err },
+	} {
+		if err := call(); !errors.Is(err, context.Canceled) {
+			t.Fatal("canceled operation performed configuration/input work", err)
+		}
+	}
+}

@@ -3,7 +3,7 @@
 package main
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -38,11 +38,11 @@ This command requires the host to be already joined.`,
 				return fmt.Errorf("spn cannot be empty")
 			}
 
-			if err := ensureAdminCreds(&opts.AdminUser, &opts.AdminPassword); err != nil {
+			if err := ensureAdminCredsContext(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
 				return err
 			}
 
-			result, err := join.AddSPN(context.Background(), opts)
+			result, err := join.AddSPN(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -78,7 +78,7 @@ func newSPNListCmd() *cobra.Command {
 		Long:  "Lists all SPN-style principals currently present in the joined host keytab.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			result, err := join.ListSPNs(context.Background(), opts)
+			result, err := join.ListSPNs(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -117,11 +117,11 @@ This command requires the host to be already joined.`,
 				return fmt.Errorf("spn cannot be empty")
 			}
 
-			if err := ensureAdminCreds(&opts.AdminUser, &opts.AdminPassword); err != nil {
+			if err := ensureAdminCredsContext(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
 				return err
 			}
 
-			result, err := join.DeleteSPN(context.Background(), opts)
+			result, err := join.DeleteSPN(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
@@ -153,18 +153,34 @@ This command requires the host to be already joined.`,
 	return cmd
 }
 
-func ensureAdminCreds(user *string, password *string) error {
+func ensureAdminCredsContext(cmd *cobra.Command, user *string, password *string) error {
+	if err := cmd.Context().Err(); err != nil {
+		return err
+	}
+	input := joinCommandDependencies{terminal: isJoinTerminal, line: readJoinInputLine, password: readJoinPassword}
 	if strings.TrimSpace(*user) == "" {
-		value, err := promptLine("Admin user: ")
+		value, err := promptJoinValue(cmd, input, "Admin user: ")
 		if err != nil {
 			return err
 		}
 		*user = value
 	}
-	if strings.TrimSpace(*password) == "" {
-		value, err := promptPassword("Admin password: ")
+	if *password == "" {
+		if !input.terminal(cmd.InOrStdin()) {
+			return errors.New("SPN admin password input requires an interactive terminal")
+		}
+		if _, err := fmt.Fprint(cmd.OutOrStdout(), "Admin password: "); err != nil {
+			return err
+		}
+		value, err := input.password(cmd.Context(), cmd.InOrStdin())
+		if _, newlineErr := fmt.Fprintln(cmd.OutOrStdout()); newlineErr != nil {
+			return errors.Join(err, newlineErr)
+		}
 		if err != nil {
 			return err
+		}
+		if value == "" {
+			return errors.New("admin password cannot be empty")
 		}
 		*password = value
 	}

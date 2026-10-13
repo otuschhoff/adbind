@@ -54,6 +54,9 @@ func ReadJoinIdentity(keytabPath string) (*JoinIdentity, error) {
 	if keytabPath == "" {
 		return nil, errors.New("join identity requires a keytab path")
 	}
+	if err := CheckJoinPending(keytabPath); err != nil {
+		return nil, err
+	}
 	path, err := filepath.Abs(JoinIdentityPath(keytabPath))
 	if err != nil {
 		return nil, err

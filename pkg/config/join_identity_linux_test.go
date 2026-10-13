@@ -13,11 +13,27 @@ import (
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 )
 
+func TestLinuxPendingJoinRefusesLegacyPrincipalFallback(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "machine.keytab")
+	marker, err := json.Marshal(keytabutil.JoinPending{Version: 1, RecoveryDirectory: filepath.Join(dir, "private-recovery")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keytabutil.JoinPendingPath(path), marker, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseConfigPlan([]byte(fmt.Sprintf("domain: {dns_domain: example.test}\nkerberos: {keytab: %q}\n", path))); err == nil {
+		t.Fatal("incomplete publication reverted to a legacy hostname principal")
+	}
+}
+
 func TestLinuxJoinMetadataRootHandoffAndExplicitConflict(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
+
 	keytabPath := filepath.Join(dir, "machine.keytab")
 	identity := keytabutil.JoinIdentity{Version: 1, Domain: "example.test", Principal: "ALT$@EXAMPLE.TEST",
 		ObjectDN: "CN=ALT,CN=Computers,DC=example,DC=test", ObjectSID: "S-1-5-21-5-7-6-1000",
