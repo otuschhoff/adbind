@@ -124,7 +124,8 @@ func Open(dir string) (*Store, error) {
 			case <-store.stop:
 				return
 			case <-ticker.C:
-				_, _ = store.PruneExpired(128)
+				_, err := store.PruneExpired(128)
+				ReportFailure(StoreMaintenance, Prune, err)
 			}
 		}
 	}()
@@ -188,7 +189,7 @@ func (s *Store) SetJSON(key string, value any) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
-			return fmt.Errorf("persist bucket missing")
+			return ErrUnavailable
 		}
 		return b.Put([]byte(key), encodeValue(time.Time{}, body))
 	})
@@ -208,7 +209,7 @@ func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
-			return fmt.Errorf("persist bucket missing")
+			return ErrUnavailable
 		}
 		return b.Put([]byte(key), encodeValue(expiry, body))
 	})
@@ -223,7 +224,7 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
-			return fmt.Errorf("persist bucket missing")
+			return ErrUnavailable
 		}
 		v := b.Get([]byte(key))
 		if v == nil {
@@ -244,7 +245,7 @@ func (s *Store) GetJSON(key string, out any) (bool, error) {
 		return false, nil
 	}
 	if err := json.Unmarshal(payload, out); err != nil {
-		return false, fmt.Errorf("failed to unmarshal key %s: %w", key, err)
+		return false, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 	return true, nil
 }
@@ -256,7 +257,7 @@ func (s *Store) Delete(key string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
-			return nil
+			return ErrUnavailable
 		}
 		return b.Delete([]byte(key))
 	})
@@ -270,7 +271,7 @@ func (s *Store) DeletePrefix(prefix string) error {
 	return s.db.Update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
-			return nil
+			return ErrUnavailable
 		}
 		c := b.Cursor()
 		for k, _ := c.Seek(prefixBytes); k != nil && bytes.HasPrefix(k, prefixBytes); k, _ = c.Next() {
@@ -282,6 +283,9 @@ func (s *Store) DeletePrefix(prefix string) error {
 	})
 }
 
+// IterateJSONPrefix returns errors for corruption and failed callbacks.
+// Callbacks run outside read transactions and may precede a later failure;
+// callers promising complete results must discard them when an error is returned.
 func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
 	if s == nil || s.db == nil {
 		return nil
@@ -298,8 +302,7 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 		if err := s.db.View(func(tx *bolt.Tx) error {
 			b := tx.Bucket(bucketKV)
 			if b == nil {
-				exhausted = true
-				return nil
+				return ErrUnavailable
 			}
 			c := b.Cursor()
 			start := prefixBytes
@@ -330,7 +333,7 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 		for _, it := range items {
 			obj := dstFactory()
 			if err := json.Unmarshal(it.body, obj); err != nil {
-				continue
+				return fmt.Errorf("%w: %w", ErrCorrupt, err)
 			}
 			if err := onItem(it.key, obj); err != nil {
 				return err
@@ -351,7 +354,7 @@ func (s *Store) CountPrefix(prefix string) (int, error) {
 	err := s.db.View(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
-			return nil
+			return ErrUnavailable
 		}
 		c := b.Cursor()
 		for k, v := c.Seek(prefixBytes); k != nil && bytes.HasPrefix(k, prefixBytes); k, v = c.Next() {
@@ -370,9 +373,14 @@ type Transaction struct{ tx *bolt.Tx }
 
 func (s *Store) Update(update func(*Transaction) error) error {
 	if s == nil || s.db == nil {
-		return fmt.Errorf("persistence unavailable")
+		return ErrUnavailable
 	}
-	return s.db.Update(func(tx *bolt.Tx) error { return update(&Transaction{tx}) })
+	return s.db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketKV) == nil {
+			return ErrUnavailable
+		}
+		return update(&Transaction{tx})
+	})
 }
 
 func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
@@ -385,7 +393,7 @@ func (tx *Transaction) GetJSON(key string, out any) (bool, error) {
 		return false, nil
 	}
 	if err := json.Unmarshal(body, out); err != nil {
-		return false, err
+		return false, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 	return true, nil
 }
@@ -451,8 +459,14 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
+	if s == nil || s.db == nil {
+		return 0, ErrUnavailable
+	}
 	removed := 0
 	err := s.db.Update(func(tx *bolt.Tx) error {
+		if tx.Bucket(bucketKV) == nil {
+			return ErrUnavailable
+		}
 		cursor := tx.Bucket(bucketKV).Cursor()
 		key, value := cursor.First()
 		if s.pruneAfter != nil {

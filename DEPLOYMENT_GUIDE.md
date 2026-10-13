@@ -992,6 +992,53 @@ These are offline-qualified lifecycle features, not native systemd installation,
 reboot, live AD or LDAP/cache/auth/join parity certification. See L03-L12 gates;
 no service/account/host mutation is authorized by this example.
 
+### Persistence diagnostics and recovery
+
+The JSON `/metrics` response includes `persistence.enabled` (whether the global
+store is configured, **not** whether it is healthy) and `persistence.failures`.
+Each nonzero row has fixed `area`, `operation`, `error_code`, and cumulative
+`failures` fields. Areas are DNS SRV/host/wire, LDAP object/index, Domain index,
+store maintenance, or unknown; errors are `closed`, `corrupt`, `unavailable`,
+or `other`. Counts are process-lifetime totals, including failed admission,
+validation, and scan callbacks; they are not a current readiness probe.
+Compare successive snapshots to detect new failures. Counters neither reset
+on recovery/reload nor automatically change `/readyz`.
+
+Persistence warnings do not require debug mode. They use the existing structured
+logger (`persistence.<area>`, operation outcome, fixed error code) and are limited
+to one warning per area/operation per minute; suppressed warnings still increment
+counters. Neither surface contains record keys, database paths, host/DC/domain/
+account/DN names, credentials, payloads, or raw errors. Periodic entry counts
+include DNS wire records and LDAP schema v2; a failed count is `unknown`, absent
+optional storage is `disabled`, and healthy empty storage is `0`.
+
+DNS durability is best-effort. Valid memory/live answers remain available during
+write/delete/hydration failure, but restart durability is not assured. A wire
+cache's failed write or invalidation disables its disk fallback for that instance;
+memory/live results continue normally. Recreating a cache/restarting is not proof
+that an unsuccessfully invalidated disk entry was removed.
+
+LDAP live-search results do not depend on successful optional cache admission.
+Authoritative cached identity/list scans fail explicitly on store errors, invalid
+JSON, record/key mismatch, or invalid freshness metadata; partial scan results
+are discarded. Expired records/attributes and unsupported legacy versions remain
+ordinary misses, not usable identities. Cache inventory remains TTL/capacity/
+domain scoped, not a complete AD inventory. Refresh writes, tombstone resolution,
+deletion, and checkpoints remain strict: failure cannot advance the checkpoint.
+Failed list-refresh timestamp reads request refresh conservatively, and failed
+timestamp writes do not establish durable freshness.
+
+On new failures, inspect daemon/store ownership, filesystem permissions, disk
+space, and the closed-store lifecycle first. `other` is deliberately nonspecific;
+use the affected operation's returned error in a private diagnostic context,
+not a public metric label. After repairing availability, normal operations can
+succeed again; historical counters remain. For corrupt/stale persistent state,
+stop the daemon, make a private backup, move only `adbind.db` out of the configured
+persistence directory, and restart with reachable bootstrap DNS and AD to rebuild.
+Do not restore old identity snapshots to regain offline authorization. Rebuild
+also removes cached discovery and ticket-display metadata. See the README's
+cache migration section; no privileged or live-AD mutation is authorized here.
+
 ### Linux protected LDAP boundary and TLS identity (L03)
 
 Enabling `listeners.ldap` wires the shared read-only LDAPv3 boundary: simple Bind,

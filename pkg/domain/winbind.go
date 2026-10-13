@@ -200,7 +200,11 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 	cacheBase := refreshCacheDur
 	ldapBase := refreshLDAPDur
 
-	if sams := d.idx.ListEligibleUserSAMs(); len(sams) > 0 {
+	sams, err := d.idx.ListEligibleUserSAMs()
+	if err != nil {
+		return nil, cacheBase, ldapBase, err
+	}
+	if len(sams) > 0 {
 		users := make([]*ldapattr.UserInfo, 0, len(sams))
 		for _, sam := range sams {
 			if sam == "" {
@@ -251,75 +255,25 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	ldapStart := time.Now()
-	users, err := d.listEligibleUsersFromLDAP(client)
+	users, err = d.listEligibleUsersFromLDAP(client)
 	ldapDur := ldapBase + time.Since(ldapStart)
 	if err != nil {
 		return nil, cacheDur, ldapDur, err
 	}
 	verified := make([]*ldapattr.UserInfo, 0, len(users))
 	for _, user := range users {
-		if user == nil || user.DN == "" {
+		if user == nil {
 			continue
 		}
-		rec, found, loadErr := ldapcache.LoadObjectRecordByDN(user.DN)
-		if loadErr != nil || !found || !isEligibleListUserRecord(rec) {
-			d.idx.clearListUserSAM(user.Username)
-			continue
+		if user.DN != "" {
+			d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
+			d.idx.setListUserSAM(user.Username, user.DN)
+			d.watchDN(user.DN)
 		}
-		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
-		d.idx.setListUserSAM(user.Username, user.DN)
-		d.watchDN(user.DN)
 		verified = append(verified, &ldapattr.UserInfo{Username: user.Username})
 	}
-
-	if len(verified) > 0 {
-		sort.Slice(verified, func(i, j int) bool {
-			return verified[i].Username < verified[j].Username
-		})
-		return verified, cacheDur, ldapDur, nil
-	}
-
-	// Fall back to directly returning LDAP-derived user names if the
-	// cache/index revalidation round-trip could not be reconstructed.
-	if len(users) > 0 {
-		fallback := make([]*ldapattr.UserInfo, 0, len(users))
-		seen := make(map[string]struct{}, len(users))
-		for _, user := range users {
-			if user == nil {
-				continue
-			}
-			username := strings.ToLower(strings.TrimSpace(user.Username))
-			if username == "" {
-				continue
-			}
-			if _, ok := seen[username]; ok {
-				continue
-			}
-			fallback = append(fallback, &ldapattr.UserInfo{Username: username})
-			seen[username] = struct{}{}
-		}
-		if len(fallback) > 0 {
-			sort.Slice(fallback, func(i, j int) bool {
-				return fallback[i].Username < fallback[j].Username
-			})
-			return fallback, cacheDur, ldapDur, nil
-		}
-	}
-
-	if sams := d.idx.ListEligibleUserSAMs(); len(sams) > 0 {
-		filtered := make([]*ldapattr.UserInfo, 0, len(sams))
-		for _, sam := range sams {
-			if sam == "" {
-				continue
-			}
-			filtered = append(filtered, &ldapattr.UserInfo{Username: sam})
-		}
-		if len(filtered) > 0 {
-			return filtered, cacheDur, ldapDur, nil
-		}
-	}
-
-	return nil, cacheDur, ldapDur, nil
+	sort.Slice(verified, func(i, j int) bool { return verified[i].Username < verified[j].Username })
+	return verified, cacheDur, ldapDur, nil
 }
 
 func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.UserInfo, error) {
@@ -399,30 +353,29 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 	cacheBase := refreshCacheDur
 	ldapBase := refreshLDAPDur
 
-	if sams := d.idx.ListEligibleGroupSAMs(); len(sams) > 0 {
-		groups := make([]*ldapattr.GroupInfo, 0, len(sams))
-		for _, sam := range sams {
-			if sam == "" {
-				continue
-			}
-			if d.idx.store != nil {
-				dn := d.idx.GetGroupDNBySAM(sam)
-				if record, found, err := ldapcache.LoadObjectRecordByDN(dn); err == nil && found {
-					group := recordToGroup(record)
-					if group != nil {
-						groups = append(groups, group)
-					}
-				}
-			} else {
-				groups = append(groups, &ldapattr.GroupInfo{Name: sam})
-			}
+	if d.idx.store == nil {
+		sams, err := d.idx.ListEligibleGroupSAMs()
+		if err != nil {
+			return nil, cacheBase, ldapBase, err
 		}
-		if len(groups) > 0 {
-			return groups, cacheBase, ldapBase, nil
+		if len(sams) > 0 {
+			groups := make([]*ldapattr.GroupInfo, 0, len(sams))
+			for _, sam := range sams {
+				if sam != "" {
+					groups = append(groups, &ldapattr.GroupInfo{Name: sam})
+				}
+			}
+			if len(groups) > 0 {
+				return groups, cacheBase, ldapBase, nil
+			}
 		}
 	}
 
-	if summaries := d.idx.ListGroupSummaries(); len(summaries) > 0 {
+	summaries, err := d.idx.ListGroupSummaries()
+	if err != nil {
+		return nil, cacheBase, ldapBase, err
+	}
+	if len(summaries) > 0 {
 		groups := make([]*ldapattr.GroupInfo, 0, len(summaries))
 		for _, summary := range summaries {
 			if summary.SAM == "" {
@@ -434,15 +387,13 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 			}
 			groups = append(groups, &ldapattr.GroupInfo{
 				Name:    summary.SAM,
+				GID:     summary.GID,
 				Members: append([]string(nil), members...),
 				DN:      summary.DN,
 			})
 			if summary.DN != "" {
 				d.idx.set(idxGroupSAMPrefix, summary.SAM, summary.DN)
 				d.watchDN(summary.DN)
-			}
-			if gid := d.idx.GetGroupGIDBySAM(summary.SAM); gid != 0 {
-				groups[len(groups)-1].GID = gid
 			}
 		}
 		if len(groups) > 0 {
@@ -488,75 +439,25 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		return nil, cacheDur, ldapBase, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
 	}
 	ldapStart := time.Now()
-	groups, err := d.listEligibleGroupsFromLDAP(client)
+	groups, err = d.listEligibleGroupsFromLDAP(client)
 	ldapDur := ldapBase + time.Since(ldapStart)
 	if err != nil {
 		return nil, cacheDur, ldapDur, err
 	}
 	verified := make([]*ldapattr.GroupInfo, 0, len(groups))
 	for _, group := range groups {
-		if group == nil || group.DN == "" {
+		if group == nil {
 			continue
 		}
-		rec, found, loadErr := ldapcache.LoadObjectRecordByDN(group.DN)
-		if loadErr != nil || !found || !isEligibleListGroupRecord(rec) {
-			d.idx.clearListGroupSAM(group.Name)
-			continue
+		if group.DN != "" {
+			d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
+			d.idx.setListGroupSAM(group.Name, group.DN)
+			d.watchDN(group.DN)
 		}
-		d.idx.set(idxGroupSAMPrefix, group.Name, group.DN)
-		d.idx.setListGroupSAM(group.Name, group.DN)
-		d.watchDN(group.DN)
 		verified = append(verified, &ldapattr.GroupInfo{Name: group.Name})
 	}
-
-	if len(verified) > 0 {
-		sort.Slice(verified, func(i, j int) bool {
-			return verified[i].Name < verified[j].Name
-		})
-		return verified, cacheDur, ldapDur, nil
-	}
-
-	// Fall back to directly returning LDAP-derived group names if the
-	// cache/index revalidation round-trip could not be reconstructed.
-	if len(groups) > 0 {
-		fallback := make([]*ldapattr.GroupInfo, 0, len(groups))
-		seen := make(map[string]struct{}, len(groups))
-		for _, group := range groups {
-			if group == nil {
-				continue
-			}
-			name := strings.ToLower(strings.TrimSpace(group.Name))
-			if name == "" {
-				continue
-			}
-			if _, ok := seen[name]; ok {
-				continue
-			}
-			fallback = append(fallback, &ldapattr.GroupInfo{Name: name})
-			seen[name] = struct{}{}
-		}
-		if len(fallback) > 0 {
-			sort.Slice(fallback, func(i, j int) bool {
-				return fallback[i].Name < fallback[j].Name
-			})
-			return fallback, cacheDur, ldapDur, nil
-		}
-	}
-
-	if sams := d.idx.ListEligibleGroupSAMs(); len(sams) > 0 {
-		filtered := make([]*ldapattr.GroupInfo, 0, len(sams))
-		for _, sam := range sams {
-			if sam == "" {
-				continue
-			}
-			filtered = append(filtered, &ldapattr.GroupInfo{Name: sam})
-		}
-		if len(filtered) > 0 {
-			return filtered, cacheDur, ldapDur, nil
-		}
-	}
-
-	return nil, cacheDur, ldapDur, nil
+	sort.Slice(verified, func(i, j int) bool { return verified[i].Name < verified[j].Name })
+	return verified, cacheDur, ldapDur, nil
 }
 
 func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, error) {
@@ -581,8 +482,8 @@ func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, erro
 	if err != nil {
 		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
-	d.idx.SetListUsersRefreshedAt(fullAt)
-	return time.Since(cacheStart), time.Since(ldapStart), nil
+	err = d.idx.SetListUsersRefreshedAt(fullAt)
+	return time.Since(cacheStart), time.Since(ldapStart), err
 }
 
 func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, error) {
@@ -611,13 +512,15 @@ func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, err
 		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
 
-	d.listGroupsWarmed = true
 	fullAt, err := d.lastFullRefreshAt(candidate.fqdn)
 	if err != nil {
 		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
-	d.idx.SetListGroupsRefreshedAt(fullAt)
-	return time.Since(cacheStart), time.Since(ldapStart), nil
+	err = d.idx.SetListGroupsRefreshedAt(fullAt)
+	if err == nil {
+		d.listGroupsWarmed = true
+	}
+	return time.Since(cacheStart), time.Since(ldapStart), err
 }
 
 func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*ldapattr.GroupInfo, error) {

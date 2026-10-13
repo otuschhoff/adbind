@@ -1,0 +1,133 @@
+package domain
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/persist"
+)
+
+func TestDomainListsRejectPartialCorruptCache(t *testing.T) {
+	for _, list := range []string{"users", "groups"} {
+		t.Run(list, func(t *testing.T) {
+			persist.CloseGlobal()
+			store, err := persist.InitializeGlobal(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { persist.CloseGlobal() })
+			domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := ldap.NewEntry("CN=aaa,"+domain.baseDN, map[string][]string{
+				"objectClass": {"user"}, "sAMAccountName": {"aaa"}, "uidNumber": {"1001"}, "gidNumber": {"1002"},
+			})
+			if list == "groups" {
+				entry = ldap.NewEntry("CN=aaa,"+domain.baseDN, map[string][]string{
+					"objectClass": {"group"}, "sAMAccountName": {"aaa"}, "gidNumber": {"1002"},
+				})
+			}
+			if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.SetJSON("ldap:obj:v2:example.test:cn=zzz,"+domain.baseDN, "corrupt shape"); err != nil {
+				t.Fatal(err)
+			}
+			if list == "users" {
+				if result, err := domain.ListUsers(); result != nil || !errors.Is(err, persist.ErrCorrupt) {
+					t.Fatalf("partial user inventory appeared complete: %+v %v", result, err)
+				}
+			} else {
+				if result, err := domain.ListGroups(); result != nil || !errors.Is(err, persist.ErrCorrupt) {
+					t.Fatalf("partial group inventory appeared complete: %+v %v", result, err)
+				}
+			}
+		})
+	}
+}
+
+func TestFailedIndexTimestampNeverBecomesFresh(t *testing.T) {
+	store, err := persist.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	index := newIndex("example.test", store)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := index.SetListUsersRefreshedAt(time.Now()); err == nil {
+		t.Fatal("failed timestamp write appeared successful")
+	}
+	if !index.GetListUsersRefreshedAt().IsZero() {
+		t.Fatal("failed timestamp write established freshness")
+	}
+}
+
+func TestIndexScanRemainsBoundToClosedOwnerStore(t *testing.T) {
+	store, err := persist.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := newIndex("example.test", store)
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for name, action := range map[string]func() error{
+		"users":           func() error { _, err := index.ListUserSAMs(); return err },
+		"eligible-users":  func() error { _, err := index.ListEligibleUserSAMs(); return err },
+		"eligible-groups": func() error { _, err := index.ListEligibleGroupSAMs(); return err },
+		"group-summaries": func() error { _, err := index.ListGroupSummaries(); return err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := action(); err == nil {
+				t.Fatal("configured closed store became an empty complete scan")
+			}
+		})
+	}
+}
+
+func TestFutureIndexTimestampIsNotACompletedRefresh(t *testing.T) {
+	store, err := persist.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	index := newIndex("example.test", store)
+	if err := store.SetJSON(index.metaKey(idxListUsersMetaKey), indexTimestampValue{Unix: time.Now().Add(time.Hour).Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	if !index.GetListUsersRefreshedAt().IsZero() {
+		t.Fatal("future metadata suppressed a required refresh")
+	}
+}
+
+func TestGroupInventoryDoesNotDependOnOptionalDiskHints(t *testing.T) {
+	persist.CloseGlobal()
+	store, err := persist.InitializeGlobal(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { persist.CloseGlobal() })
+	domain, err := New(Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := ldap.NewEntry("CN=group,"+domain.baseDN, map[string][]string{
+		"objectClass": {"group"}, "sAMAccountName": {"group"}, "gidNumber": {"1002"},
+	})
+	if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DeletePrefix("ldap:idx:v2:"); err != nil {
+		t.Fatal(err)
+	}
+	groups, err := domain.ListGroups()
+	if err != nil || len(groups) != 1 || groups[0].Name != "group" || groups[0].GID != 1002 {
+		t.Fatalf("hint loss truncated authoritative inventory: %+v %v", groups, err)
+	}
+}

@@ -1,6 +1,7 @@
 package ldapcache
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -222,21 +223,22 @@ func TestCorruptRecordFreshnessFailsClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 		actual, found, err := LoadObjectRecordByDN(dn)
-		if err != nil {
+		corrupt := scenario != "legacy"
+		if corrupt && !errors.Is(err, persist.ErrCorrupt) {
+			t.Fatalf("corrupt read did not signal incomplete data: %s %v", scenario, err)
+		}
+		if !corrupt && err != nil {
 			t.Fatal(err)
 		}
-		if scenario != "attribute-expiry" {
-			if found {
-				t.Fatalf("corrupt record accepted: %s", scenario)
-			}
-			count := 0
-			if err := IterateObjectRecords(func(ObjectRecord) error { count++; return nil }); err != nil || count != 0 {
-				t.Fatalf("corrupt iteration: %s count=%d err=%v", scenario, count, err)
-			}
-		} else {
-			if !found || len(actual.Attributes["member"]) != 0 {
-				t.Fatal("invalid attribute freshness accepted")
-			}
+		if found || actual.DN != "" {
+			t.Fatalf("corrupt or unsupported record accepted: %s", scenario)
+		}
+		count := 0
+		err = IterateObjectRecords(func(ObjectRecord) error { count++; return nil })
+		if count != 0 || (corrupt && !errors.Is(err, persist.ErrCorrupt)) || (!corrupt && err != nil) {
+			t.Fatalf("corrupt iteration: %s count=%d err=%v", scenario, count, err)
+		}
+		if scenario == "attribute-expiry" {
 			if err := SaveProjectedEntry("dc.example.test", ldap.NewEntry(dn, map[string][]string{"displayName": {"updated"}}), []string{"displayName"}); err != nil {
 				t.Fatal(err)
 			}
