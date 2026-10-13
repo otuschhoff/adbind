@@ -2,80 +2,34 @@
 
 A Go implementation of a winbind-like service for Active Directory integration on Linux, with phased Windows proxy/service support.
 
-See [REFACTORING.md](REFACTORING.md) for the current resilience assessment, measured quality baseline, and single active implementation roadmap.
+See [REFACTORING.md](REFACTORING.md) for the current architecture, implementation
+decisions, code-review findings, and the single active remediation plan.
+Operational instructions and qualification boundaries are in
+[DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md).
 
-Opt-in AD automount synchronization is specified in
-[AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md): configurable OU-scoped map
-discovery, strict static-map conversion to systemd mount/automount units,
-root-only publication, and phased implementation/qualification. AM00 implements
-strict policy validation, immutable snapshots and credential-free
-`--check-config` planning. Enabled plans include the effective policy and
-root/systemd requirements. AM01 adds all three LDAP schema profiles and a bounded,
-protected machine-session reader with explicit paging, stable double scans and
-scheduled-cycle removal confirmation. AM02 adds a bounded Sun lexer and semantic compiler: snapshot-only
-references, direct/indirect expansion, ordered options, exact key substitution,
-target policy and metadata-only CIFS credential checks. AM03 adds pure,
-deterministic native unit/boot-link rendering and read-only systemd/load-path
-collision inspection, qualified with isolated native systemd tools and a
-private D-Bus peer. AM04 adds a root-only durable publisher library: fixed host
-lock, private checksummed manifest/journal, inode-aware ownership, isolated native
-verification and restart rollback of whole unit/boot-link generations.
-AM05 adds a root-only reconciler library: confirmed scheduled removals,
-whole-generation inactive-only deferral, bounded native D-Bus reload/jobs,
-automount-only quiescence/activation, health observation and safe reconnect/
-rollback recovery. AM06 activates one cancellable worker in the shared Linux
-engine, independent of listener combinations. Explicit root authority, the host
-mount namespace, native systemd verification and the local system manager are
-required; existing service privileges are not elevated. Generation retirement
-cancels obsolete scans and publication is fenced against credential reload.
-Outages preserve units and identity-listener readiness. Status/JSON metrics
-expose bounded aggregate health, identities, counts, retry times and error codes.
-Root `adctl automount plan --config PATH` performs protected live AD reads and
-read-only local inspection; `adctl automount cleanup --config PATH` removes only
-inactive manifest-owned units after the daemon releases its host lock, without
-AD or credential reads. Normal shutdown and disable preserve units.
-See the [deployment guide](DEPLOYMENT_GUIDE.md#automount-sync-am00-am06).
-Live AD, sandbox, reboot and distribution qualification remain AM07 release gates.
-Omitted or disabled policy preserves existing runtime selection and planning
-JSON; every automount policy change requires restart.
+Linux automount synchronization (AM00-AM06) compiles a selected AD subtree to
+owned systemd mount/automount units. Activation is explicitly root-only;
+failed or incomplete snapshots preserve the last working generation, and
+stopping adbind does not remove units. AM07 live deployment, reboot, and
+distribution qualification remains open.
 
-Linux LDAP cache proxy parity and host-join qualification are specified
-in [LINUX_LDAP_PROXY_JOIN_SPEC.md](LINUX_LDAP_PROXY_JOIN_SPEC.md), including the
-default `<SHORTNAME>$` computer account and interactive alternatives for
-overlong names. `adbind --config PATH --check-config` provides credential-free
-planning: winbind defaults enabled, and the LDAP cache proxy defaults disabled
-with independent opt-in. The existing Linux profile is retained; there is no
-separate `linux_proxy` profile. L02 activates the shared native engine for optional
-configuration blocks or an explicit `--state-directory`, with independent
-listeners, protected generation replacement, private instance ownership, bounded
-shutdown and truthful readiness. See [linux-proxy.yaml.example](linux-proxy.yaml.example)
-and the [Linux deployment contract](DEPLOYMENT_GUIDE.md#linux-ldap-cache-proxy-and-host-join-specification).
-Legacy configuration without those blocks or the state flag keeps its existing
-runtime. L03 wires the protected LDAP boundary, isolated proxy-machine sealing
-and explicit public-certificate export/renewal. Offline executable/cryptographic
-validation is not live LDAP/cache/auth/join parity certification; the live L03
-gate and L04-L12 still require their own evidence.
+The Linux LDAP cache proxy is independently opt-in; winbind remains enabled by
+default. Host join, host integration, and credential replacement are explicit
+administrative actions. Offline L01-L10 implementation does not establish live
+L03-L12 qualification. See [linux-proxy.yaml.example](linux-proxy.yaml.example)
+and the [Linux deployment guide](DEPLOYMENT_GUIDE.md).
 
-Linux join/SPN recovery and selected-account handoff are implemented. Normal
-runtime startup/reload consumes root-controlled join metadata, while
-credential-free planning remains offline. See the
-[recovery procedure](DEPLOYMENT_GUIDE.md#linux-joinspn-recovery-and-cancellation-l10)
-and [actual joined-identity qualifier](DEPLOYMENT_GUIDE.md#actual-joined-identity-qualification-l11).
-The qualifier requires real default/overlong-host join artifacts and authorized
-user/group fixtures; synthetic restart tests do not establish live L11
-completion. No join starts a service or changes host integration implicitly.
+Build clean Linux amd64/arm64 ZIPs with `RELEASE_VERSION=vX.Y.Z make
+release-linux`. Packaging does not join AD or change host policy. See the
+[release handoff](DEPLOYMENT_GUIDE.md#clean-linux-packages-and-join-to-service-handoff-l12).
 
-Build clean Linux amd64/arm64 ZIPs with
-`RELEASE_VERSION=vX.Y.Z make release-linux`. Archives contain only the two
-architecture/version-verified commands, binary-bound SBOMs, allowlisted public
-docs/example/unit, manifest and checksums. See the
-[package and private-service handoff](DEPLOYMENT_GUIDE.md#clean-linux-packages-and-join-to-service-handoff-l12).
-The service example separates a runtime-owned 0700/0600 keytab from matching
-root-controlled metadata using `kerberos.join_identity_file`; default adjacent
-metadata remains supported. Packaging does not install/join/change host policy.
-Live AD, service/reboot/soak and the missing native targets remain release gates.
-
-Windows service and proxy support is specified in [WINDOWS_DAEMON_SPEC.md](WINDOWS_DAEMON_SPEC.md). W00-W15 provide configuration planning, principal selection, platform separation, independently supervised DNS/Kerberos/LDAP listeners, protected upstream LDAP with host/enterprise trust and actual GSSAPI sign-and-seal, bounded read/authentication racing, authorization-scoped query caching, opt-in credential caching, bounded logging, Event Log/TCP/TLS syslog, shared lifecycle/control, transactional virtual-account SCM provisioning, service management and local log history. W16 connects normal foreground execution, validated proxy generation replacement, effective runtime policies, native Windows CI and clean versioned amd64 ZIPs. Use [windows.yaml.example](windows.yaml.example), not the Linux example, and follow the [Windows deployment/migration guide](DEPLOYMENT_GUIDE.md#windows-proxy-service-and-foreground-w16). See [logging](LOGGING.md) for queue/storage/reader/shutdown limits. Cross-builds for amd64, arm64 and 386 include provider resources; packaged amd64 builds are still subject to **W17 target-OS release certification**. `adbind.exe --platform-check` remains a platform-only qualifier with unavailable readiness and no proxy/AD/log sinks. [The listener API](pkg/proxylisteners/service.go) preserves independent custom-port recovery; Linux startup remains unchanged.
+Windows foreground and SCM execution share the proxy engine, with independently
+supervised endpoints and transactional service ownership. Use
+[windows.yaml.example](windows.yaml.example), the
+[Windows deployment guide](DEPLOYMENT_GUIDE.md#windows-proxy-service-and-foreground-w16),
+and [logging](LOGGING.md). W17 target-OS release certification remains open.
+`adbind.exe --platform-check` is a platform-only check and does not activate
+proxy or AD services.
 
 ### Shared Windows lifecycle and local control (W13)
 
@@ -86,7 +40,7 @@ readiness separate from process state. Prepared proxy/domain/log owners can use
 Status exposes generation, listener retry schedules, DC role health and sinks
 without raw listener errors. Local named-pipe readers need explicit SID access;
 mutation requires an enabled administrator token. Clients verify a separately
-trusted server PID. See [W13 qualification and remaining gates](WINDOWS_DAEMON_SPEC.md#w13---add-scm-lifecycle-and-a-local-control-channel).
+trusted server PID. See the [consolidated review and qualification gates](REFACTORING.md#f6--p1-offline-checks-do-not-close-release-qualification).
 
 Explicit `--service --platform-check` now supports lifecycle qualification under
 an already installed SCM instance; outside SCM it errors. `--name adbind-test`

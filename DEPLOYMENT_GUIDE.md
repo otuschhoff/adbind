@@ -2,9 +2,10 @@
 
 ## Automount sync (AM00-AM06)
 
-[AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the Linux
-automount sync feature. **AM00 policy/planning, the AM01 directory reader and
-AM02 Sun semantic compiler, AM03 renderer/inspection, AM04 durable publisher
+[REFACTORING.md](REFACTORING.md#as-built-structure-and-decisions) summarizes the
+Linux automount design and implementation boundaries. **AM00 policy/planning,
+the AM01 directory reader, AM02 Sun semantic compiler, AM03 renderer/inspection,
+AM04 durable publisher
 and AM05 systemd lifecycle reconciler, plus AM06 shared-engine scheduling,
 status and administrative commands are implemented**. Enabled synchronization
 requires explicitly provisioned root authority, the host mount namespace,
@@ -840,11 +841,12 @@ Keep compatibility with the existing ownership-manifest/control schema; an
 unsupported schema/version is a blocking error, not a reason to delete roots.
 Do not treat one successful lab install as the W17 OS/reboot/upgrade/soak gate.
 
-## Linux LDAP cache proxy and host join specification
+## Linux LDAP cache proxy and host join
 
-The [Linux LDAP cache proxy and host join specification](LINUX_LDAP_PROXY_JOIN_SPEC.md)
-keeps winbind enabled by default and permits independent optional LDAP cache
-proxy enablement. L01 provides configuration and L02 activates the shared engine:
+The [consolidated implementation notes](REFACTORING.md#as-built-structure-and-decisions)
+describe the Linux LDAP cache proxy and host-join boundaries. Winbind remains
+enabled by default and the LDAP cache proxy is independently optional. L01
+provides configuration and L02 activates the shared engine:
 `winbind.enabled` defaults true and `listeners.ldap.enabled` defaults false.
 There is no separate `linux_proxy` profile. Existing Linux winbind/NSS/PAM
 deployment remains unchanged when the new configuration blocks are omitted.
@@ -1181,9 +1183,8 @@ or command-line argument.
 The actual short hostname/FQDN continues to determine host SPNs and DNS
 identity even when a shorter account base is chosen. The chosen
 account must remain consistent across AD, the keytab, daemon startup and SPN
-commands, without changing the actual DNS hostname. See the specification's
-[join contract](LINUX_LDAP_PROXY_JOIN_SPEC.md#6-linux-adctl-join-contract) and
-[release gates](LINUX_LDAP_PROXY_JOIN_SPEC.md#7-acceptance-and-release-gates)
+commands, without changing the actual DNS hostname. See the
+[consolidated design and remaining gates](REFACTORING.md#f6--p1-offline-checks-do-not-close-release-qualification)
 before treating a Linux proxy deployment as qualified. L08 naming/input is
 implemented and covered by native PTY, CLI, shared-library and shipped-binary
 tests. The additional L09 implementation is described below; live mutating
@@ -1520,7 +1521,6 @@ R6 offline failure and crash fixtures passed; privileged platform activation, cr
 - [ ] Documentation files present:
   - [ ] `LOGGING.md`
   - [ ] `LOGGING_QUICK_REFERENCE.md`
-  - [ ] `IMPLEMENTATION_SUMMARY.md`
 
 ## Testing Logging Features
 
