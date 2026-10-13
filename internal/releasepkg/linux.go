@@ -13,11 +13,12 @@ import (
 
 var linuxArtifacts = []string{"adbind", "adctl", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
 var linuxDocuments = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md",
-	"LINUX_LDAP_PROXY_JOIN_SPEC.md", "linux-proxy.yaml.example", "deploy/adbind-shared.service"}
+	"REFACTORING.md", "linux-proxy.yaml.example", "deploy/adbind-shared.service"}
 
 const linuxPackageReadme = `adbind Linux release
 
-Read DEPLOYMENT_GUIDE.md and LINUX_LDAP_PROXY_JOIN_SPEC.md before use.
+Read DEPLOYMENT_GUIDE.md before use; REFACTORING.md summarizes implementation
+decisions and outstanding qualification.
 linux-proxy.yaml.example enables winbind and independently opts into LDAP.
 Normal defaults remain winbind enabled and LDAP disabled. For unprivileged
 foreground operation disable winbind/DNS/Kerberos and use LDAP on a high port

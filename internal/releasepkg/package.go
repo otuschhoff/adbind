@@ -45,7 +45,7 @@ func ValidateVersion(version string) error {
 
 // Source names are deliberately not caller configurable. Never recursively copy
 // a checkout, dist directory, installed configuration, or developer credentials.
-var documents = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "WINDOWS_DAEMON_SPEC.md"}
+var documents = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md"}
 var artifacts = []string{"adbind.exe", "adctl.exe", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
 
 const maxOperatorBytes = 8 << 20
@@ -58,7 +58,8 @@ do not use it as the Windows service configuration.
 
 Read DEPLOYMENT_GUIDE.md before installing, enabling, or upgrading a service.
 The guide describes configuration, elevation, risk acknowledgments and rollback.
-README.md and WINDOWS_DAEMON_SPEC.md provide detailed policy and security bounds.
+README.md describes runtime policy; REFACTORING.md summarizes implementation
+decisions and outstanding qualification.
 The package supplies no credentials, keytabs, certificates or private keys.
 Provision approved credentials separately; never place them in a release archive.
 
@@ -412,7 +413,7 @@ func operatorFiles(source *os.Root) (map[string][]byte, error) {
 }
 
 func archive(files map[string][]byte, version string) ([]byte, error) {
-	expected := []string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example", "DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "WINDOWS_DAEMON_SPEC.md", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+	expected := []string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example", "DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
 	return archivePayload(files, version, "windows-amd64", expected)
 }
 
