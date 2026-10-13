@@ -1,11 +1,12 @@
 # Automount sync design
 
 Status: AM00 policy/planning, AM01 schema/snapshot reader, AM02 Sun semantic
-compiler and AM03 unit renderer/read-only collision inspection implemented;
-AM04-AM07 remain unimplemented. Enabled runtime remains explicitly gated.
+compiler, AM03 unit renderer/read-only collision inspection and AM04 durable
+ownership/publication libraries implemented; AM05-AM07 remain unimplemented.
+Enabled runtime remains explicitly gated.
 Enabled configuration can be validated offline, but runtime activation is
-explicitly gated until directory reading, publication and worker integration
-are implemented. No units are generated, and no reader is scheduled yet.
+explicitly gated until lifecycle and worker integration are implemented.
+No directory reads or publication run automatically yet.
 
 ## 1. Objective and decisions
 
@@ -438,7 +439,8 @@ deterministic content hash and a sorted file/enablement plan. Volatile AD
 timestamps and observation times must not change rendered bytes.
 
 The manifest records each exact owned path, expected bytes/hash, symlink
-target, generation and publication state. A comment header is not ownership.
+target, device/inode receipts, generation and publication state. A comment header
+is not ownership.
 Do not adopt existing files, including byte-identical unowned files. An
 external edit or ownership mismatch is a conflict; never overwrite it or
 delete by glob/prefix. A missing/corrupt manifest requires explicit recovery,
@@ -856,11 +858,11 @@ affected regressions/races, vet and command/cross-platform builds qualify this
 library phase, not live AD, privileged production publication or reboot.
 
 AM03 is preflight, not ownership authentication, publication or active-state
-reconciliation. AM04 must validate/recover the manifest and host lock, check
-target ancestors and fstab/mount-table conflicts and revalidate credentials/
+reconciliation. AM04 below validates/recovers the manifest and host lock, checks
+target ancestors and fstab/mount-table conflicts and revalidates credentials/
 ownership before durable writes. AM05 supplies lifecycle mutations; AM06
 schedules reads. Every downstream failure must reset reader removal evidence.
-AM03 gates are complete; AM04 durable ownership/publication is next.
+AM03 gates are complete; AM04 durable ownership/publication is implemented below.
 
 ### AM04 - Durable ownership and publication
 
@@ -875,6 +877,69 @@ Gate: fault injection at every journal/write/fsync/rename/delete boundary;
 restart recovery, disk-full behavior, symlink attacks, external edits, corrupt
 manifests, two-instance contention and loss of ownership. All file tests use
 temporary roots; no development-machine system unit directory is modified.
+
+AM04 implementation: `OpenPublisher` requires root, fixed production paths and
+an explicit `PublicationGuard` for AM05 inactive/job/removal policy. The fixed
+0600 host lock is nonblocking and held until `Close`; every operation audits
+its inode and pinned root-controlled state/unit/wants directories. `Close`
+releases handles only. A newly created 0700 state directory receives an empty
+versioned manifest; existing missing/corrupt state is never bootstrapped or
+adopted. Private 0600 manifest/journal documents use bounded strict decoding,
+checksums, exact unit/link data, immutable policy/source identity and sorted
+device/inode receipts. Limits are 64 MiB per manifest and 128 MiB + 4 KiB per
+journal; generated content/private provenance remains bounded to 32 MiB.
+
+`Plan` authenticates owned bytes, modes, link targets and inodes; inspects
+mountinfo/fstab, safe target ancestors and all AM03 collision surfaces; and
+rechecks CIFS credentials metadata without reading credentials. Already-owned
+mounted targets cover their local directory; inspection checks local ancestors
+without entering that covered root or triggering autofs. The mandatory guard
+must defer affected changes until safely inactive; target directories are
+never created by publication.
+
+`Stage` durably records the prepared old/new generation before creating a
+private same-filesystem staging directory. It records the directory's inode,
+stages complete native files and boot links, then verifies through fixed
+`/usr/bin/systemd-analyze` argv, isolated inert target fixtures, disabled
+generators/man lookup, bounded diagnostics and a 120-second deadline.
+Verification completes before durable prospective inode receipts are marked
+verified. An unverified restart cannot publish; it requires rollback.
+
+`Apply` rechecks the guard, credentials and collisions, durably marks exposure,
+then removes retired boot links, installs mount definitions, automount
+definitions and boot links, and retires old automount/mount definitions.
+`RENAME_NOREPLACE` refuses raced additions even with identical bytes;
+`RENAME_EXCHANGE` retains and checks original inodes for exact rollback.
+Replacements/removals retain prior artifacts in private staging, with file and
+directory fsync at persistence boundaries. Drift never licenses deletion.
+Publish failures retain primary and rollback errors; recovery uses a detached
+but 120-second-bounded context. Namespace changes are recoverable, not globally
+atomic against unrelated systemd reloads.
+
+`Commit` is a separate acknowledgement that AM05 reload/activation succeeded;
+only then is the new manifest committed and staging/journal cleaned. Rollback
+restores exact prior inodes and retains the journal until `FinishRollback`
+acknowledges AM05 recovery reload/restored triggers. `Recover` cleans forward
+only when the new manifest is already durably committed; otherwise callers
+roll back pending/partially exposed transactions before retrying. Foreign
+edits or lost evidence retain explicit recovery-required state. Identical
+policy/source/provenance/content performs no durable writes; identity-only changes update
+private state without replacing unit files or boot links.
+
+AM04 qualification covers before/after persistence-boundary ENOSPC injection
+for bootstrap, native verifier fixtures, replacement and remove/add generations,
+restart recovery, secondary EIO
+rollback failures, independent-process lock contention, symlink/staging/lock
+swaps, corrupt and late-edited private state, late drop-ins and byte-identical
+foreign additions. Actual isolated native verification is tested with systemd
+257. Lifecycle jobs, reloads, automatic reads and activation remain AM05-AM06;
+these tests do not qualify live mounts or a minimum systemd release.
+
+Full automount and affected configuration/domain/controller/daemon/command
+regressions pass, with repeated shuffled races, focused vet, bounded fuzzing of
+private-state/inventory decoding and all compiler/renderer boundaries, Linux
+and Windows command builds/test compilation, and Linux arm64 builds.
+AM04 gates are complete; AM05 lifecycle reconciliation is next.
 
 ### AM05 - Systemd reconciliation and lifecycle policy
 

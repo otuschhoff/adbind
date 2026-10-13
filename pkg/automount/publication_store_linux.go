@@ -1,0 +1,513 @@
+//go:build linux
+
+package automount
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+
+	"golang.org/x/sys/unix"
+)
+
+type publisherPaths struct {
+	root, state, units, mountinfo, fstab string
+	uid                                  uint32
+	fault                                func(string) error
+}
+
+type Publisher struct {
+	mu                              sync.Mutex
+	paths                           publisherPaths
+	deps                            PublisherDependencies
+	root, state, units, wants, lock *os.File
+	current                         Manifest
+	pending                         *publicationJournal
+	closed                          bool
+	fault                           func(string) error
+	credentials                     CredentialsVerifier
+}
+
+type diskEntry struct {
+	exists bool
+	data   []byte
+	link   string
+	stat   unix.Stat_t
+}
+
+type manifestDocument struct {
+	Manifest Manifest
+	Checksum [32]byte
+}
+
+type journalDocument struct {
+	Journal  publicationJournal
+	Checksum [32]byte
+}
+
+func digest(value any) ([32]byte, error) {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return sha256.Sum256(body), nil
+}
+
+func (p *Publisher) boundary(ctx context.Context, name string, run func() error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if p.fault != nil {
+		if err := p.fault("before:" + name); err != nil {
+			return err
+		}
+	}
+	if err := run(); err != nil {
+		return err
+	}
+	if p.fault != nil {
+		if err := p.fault("after:" + name); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
+}
+
+func (p *Publisher) sync(ctx context.Context, dir *os.File, label string) error {
+	return p.boundary(ctx, "fsync:"+label, dir.Sync)
+}
+
+func checkPublisherDirectory(fd int, uid uint32, private bool) error {
+	var stat unix.Stat_t
+	var fs unix.Statfs_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if err := unix.Fstatfs(fd, &fs); err != nil {
+		return err
+	}
+	if stat.Uid != uid || stat.Mode&unix.S_IFMT != unix.S_IFDIR || stat.Mode&0022 != 0 ||
+		stat.Mode&07000 != 0 || private && stat.Mode&0777 != 0700 || fs.Type == unix.AUTOFS_SUPER_MAGIC {
+		return fmt.Errorf("%w: directory owner=%d mode=%o filesystem=%x", ErrOwnership, stat.Uid, stat.Mode, fs.Type)
+	}
+	return nil
+}
+
+func (p *Publisher) directory(ctx context.Context, logical string, create, private bool) (result *os.File, created bool, err error) {
+	if !canonicalAbsolute(logical) {
+		return nil, false, ErrPolicy
+	}
+	fd, err := unix.FcntlInt(p.root.Fd(), unix.F_DUPFD_CLOEXEC, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() {
+		if fd >= 0 {
+			err = errors.Join(err, unix.Close(fd))
+		}
+	}()
+	parts := strings.Split(logical[1:], "/")
+	for i, part := range parts {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		if err := checkPublisherDirectory(fd, p.paths.uid, false); err != nil {
+			return nil, false, err
+		}
+		next, openErr := unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if errors.Is(openErr, unix.ENOENT) && create {
+			mode := uint32(0755)
+			if private && i == len(parts)-1 {
+				mode = 0700
+			}
+			if err := p.boundary(ctx, "mkdir:"+logical, func() error { return unix.Mkdirat(fd, part, mode) }); err != nil {
+				return nil, false, err
+			}
+			if i == len(parts)-1 {
+				created = true
+			}
+			readParent, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+			if err != nil {
+				return nil, false, err
+			}
+			parent := os.NewFile(uintptr(readParent), part)
+			err = errors.Join(p.sync(ctx, parent, logical+":parent"), parent.Close())
+			if err != nil {
+				return nil, false, err
+			}
+			next, openErr = unix.Openat(fd, part, unix.O_PATH|unix.O_NOFOLLOW|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		}
+		if openErr != nil {
+			return nil, false, openErr
+		}
+		closeErr := unix.Close(fd)
+		fd = next
+		if closeErr != nil {
+			return nil, false, closeErr
+		}
+	}
+	if err := checkPublisherDirectory(fd, p.paths.uid, private); err != nil {
+		return nil, false, err
+	}
+	readFD, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, false, err
+	}
+	result = os.NewFile(uintptr(readFD), logical)
+	return result, created, nil
+}
+
+type contextReader struct {
+	ctx    context.Context
+	reader io.Reader
+}
+
+func (r contextReader) Read(b []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.reader.Read(b)
+}
+
+func (p *Publisher) read(ctx context.Context, dir *os.File, name string, mode uint32, maximum int) (result diskEntry, err error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if errors.Is(err, unix.ENOENT) {
+		return result, nil
+	}
+	if err != nil {
+		return result, err
+	}
+	defer func() { err = errors.Join(err, unix.Close(fd)) }()
+	if err := unix.Fstat(fd, &result.stat); err != nil {
+		return result, err
+	}
+	if result.stat.Uid != p.paths.uid || result.stat.Nlink != 1 {
+		return result, ErrOwnership
+	}
+	result.exists = true
+	if mode == 0 {
+		if result.stat.Mode&unix.S_IFMT != unix.S_IFLNK {
+			return result, ErrOwnership
+		}
+		buf := make([]byte, 4096)
+		n, err := unix.Readlinkat(fd, "", buf)
+		if err != nil {
+			return result, err
+		}
+		if n == len(buf) {
+			return result, ErrLimit
+		}
+		result.link = string(buf[:n])
+		return result, nil
+	}
+	if result.stat.Mode != unix.S_IFREG|mode || result.stat.Size < 0 || result.stat.Size > int64(maximum) {
+		return result, ErrOwnership
+	}
+	var fs unix.Statfs_t
+	if err := unix.Fstatfs(fd, &fs); err != nil {
+		return result, err
+	}
+	if fs.Type == unix.AUTOFS_SUPER_MAGIC {
+		return result, ErrOwnership
+	}
+	readFD, err := unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return result, err
+	}
+	file := os.NewFile(uintptr(readFD), name)
+	defer func() { err = errors.Join(err, file.Close()) }()
+	result.data, err = io.ReadAll(io.LimitReader(contextReader{ctx, file}, int64(maximum)+1))
+	if err != nil {
+		return result, err
+	}
+	if len(result.data) > maximum {
+		return result, ErrLimit
+	}
+	if int64(len(result.data)) != result.stat.Size {
+		return result, ErrOwnership
+	}
+	return result, nil
+}
+
+func (p *Publisher) exists(dir *os.File, name string) (bool, error) {
+	var stat unix.Stat_t
+	err := unix.Fstatat(int(dir.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW)
+	if errors.Is(err, unix.ENOENT) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (p *Publisher) write(ctx context.Context, dir *os.File, name string, body []byte, mode uint32) (err error) {
+	fd := -1
+	err = p.boundary(ctx, "create:"+name, func() error {
+		var err error
+		fd, err = unix.Openat(int(dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, mode)
+		return err
+	})
+	if fd < 0 {
+		return err
+	}
+	file := os.NewFile(uintptr(fd), name)
+	defer func() { err = errors.Join(err, file.Close()) }()
+	if err != nil {
+		return err
+	}
+	if err = p.boundary(ctx, "chmod:"+name, func() error { return unix.Fchmod(fd, mode) }); err != nil {
+		return err
+	}
+	for len(body) != 0 {
+		n := min(len(body), 32768)
+		err = p.boundary(ctx, "write:"+name, func() error {
+			written, err := file.Write(body[:n])
+			if err == nil && written != n {
+				err = io.ErrShortWrite
+			}
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		body = body[n:]
+	}
+	return p.sync(ctx, file, name)
+}
+
+func (p *Publisher) unlink(ctx context.Context, dir *os.File, name string, directory bool) error {
+	flag := 0
+	if directory {
+		flag = unix.AT_REMOVEDIR
+	}
+	return p.boundary(ctx, "delete:"+name, func() error { return unix.Unlinkat(int(dir.Fd()), name, flag) })
+}
+
+func (p *Publisher) privateWrite(ctx context.Context, name string, value any, maximum int) error {
+	body, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	if len(body) > maximum {
+		return ErrLimit
+	}
+	temp := "." + name + ".next"
+	if err := p.write(ctx, p.state, temp, body, 0600); err != nil {
+		return err
+	}
+	if err := p.boundary(ctx, "rename:"+name, func() error {
+		if p.lock != nil {
+			if err := p.lease(ctx); err != nil {
+				return err
+			}
+		}
+		flag := uint(0)
+		if name == "pending.json" {
+			onDisk, err := p.loadJournal(ctx)
+			if err != nil {
+				return err
+			}
+			if p.pending == nil {
+				if onDisk != nil {
+					return ErrOwnership
+				}
+				flag = unix.RENAME_NOREPLACE
+			} else {
+				if onDisk == nil {
+					return ErrOwnership
+				}
+				a, err := digest(*onDisk)
+				if err != nil {
+					return err
+				}
+				b, err := digest(*p.pending)
+				if err != nil {
+					return err
+				}
+				if a != b {
+					return ErrOwnership
+				}
+			}
+		} else if name == "manifest.json" {
+			exists, err := p.exists(p.state, name)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				if p.current.Version != 0 {
+					return ErrOwnership
+				}
+				flag = unix.RENAME_NOREPLACE
+			} else {
+				current, err := p.loadManifest(ctx)
+				if err != nil {
+					return err
+				}
+				a, err := digest(current)
+				if err != nil {
+					return err
+				}
+				b, err := digest(p.current)
+				if err != nil {
+					return err
+				}
+				if a != b {
+					return ErrOwnership
+				}
+			}
+		} else {
+			return ErrPolicy
+		}
+		return unix.Renameat2(int(p.state.Fd()), temp, int(p.state.Fd()), name, flag)
+	}); err != nil {
+		return err
+	}
+	return p.sync(ctx, p.state, name+":directory")
+}
+
+func strictJSON(body []byte, out any) error {
+	// Token traversal catches duplicate members that DisallowUnknownFields
+	// alone accepts. State decoding is bounded before either pass.
+	type frame struct {
+		object, key bool
+		names       map[string]bool
+	}
+	stack := []frame{}
+	d := json.NewDecoder(bytes.NewReader(body))
+	for {
+		token, err := d.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		if len(stack) > 64 {
+			return ErrLimit
+		}
+		if delim, ok := token.(json.Delim); ok {
+			switch delim {
+			case '{', '[':
+				if len(stack) > 0 && stack[len(stack)-1].object {
+					stack[len(stack)-1].key = true
+				}
+				stack = append(stack, frame{object: delim == '{', key: delim == '{', names: make(map[string]bool)})
+			case '}', ']':
+				if len(stack) == 0 {
+					return ErrRecoveryRequired
+				}
+				stack = stack[:len(stack)-1]
+			}
+			continue
+		}
+		if len(stack) > 0 && stack[len(stack)-1].object {
+			f := &stack[len(stack)-1]
+			if f.key {
+				name, ok := token.(string)
+				if !ok || f.names[name] {
+					return ErrRecoveryRequired
+				}
+				if len(f.names) >= 64 {
+					return ErrLimit
+				}
+				f.names[name] = true
+			}
+			f.key = !f.key
+		}
+	}
+	d = json.NewDecoder(bytes.NewReader(body))
+	d.DisallowUnknownFields()
+	if err := d.Decode(out); err != nil {
+		return err
+	}
+	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+func (p *Publisher) loadManifest(ctx context.Context) (Manifest, error) {
+	entry, err := p.read(ctx, p.state, "manifest.json", 0600, MaxManifestBytes)
+	if err != nil || !entry.exists {
+		return Manifest{}, errors.Join(ErrRecoveryRequired, err)
+	}
+	var doc manifestDocument
+	if err := strictJSON(entry.data, &doc); err != nil {
+		return Manifest{}, errors.Join(ErrRecoveryRequired, &operationError{"decode private manifest", err})
+	}
+	sum, err := digest(doc.Manifest)
+	if err != nil || sum != doc.Checksum {
+		return Manifest{}, ErrRecoveryRequired
+	}
+	if err := validateManifest(ctx, doc.Manifest); err != nil {
+		return Manifest{}, err
+	}
+	return doc.Manifest, nil
+}
+
+func (p *Publisher) loadJournal(ctx context.Context) (*publicationJournal, error) {
+	entry, err := p.read(ctx, p.state, "pending.json", 0600, MaxJournalBytes)
+	if err != nil {
+		return nil, err
+	}
+	if !entry.exists {
+		return nil, nil
+	}
+	var doc journalDocument
+	if err := strictJSON(entry.data, &doc); err != nil {
+		return nil, errors.Join(ErrRecoveryRequired, &operationError{"decode private journal", err})
+	}
+	sum, err := digest(doc.Journal)
+	if err != nil || sum != doc.Checksum || doc.Journal.Version != 1 || !validTransactionID(doc.Journal.ID) {
+		return nil, ErrRecoveryRequired
+	}
+	if err := validateManifest(ctx, doc.Journal.Old); err != nil {
+		return nil, err
+	}
+	if err := validatePendingManifest(ctx, doc.Journal.New, true); err != nil {
+		return nil, err
+	}
+	if doc.Journal.Exposed && !doc.Journal.Verified {
+		return nil, ErrRecoveryRequired
+	}
+	stage := doc.Journal.Stage
+	if stage != (ArtifactIdentity{}) && (stage.Path != UnitDirectory+"/"+stageName(doc.Journal.ID) || stage.Inode == 0 || stage.Device == 0) {
+		return nil, ErrRecoveryRequired
+	}
+	if doc.Journal.Verified && changes(doc.Journal.Old, doc.Journal.New).Changed && stage == (ArtifactIdentity{}) {
+		return nil, ErrRecoveryRequired
+	}
+	if doc.Journal.Verified {
+		if err := validateManifest(ctx, doc.Journal.New); err != nil {
+			return nil, err
+		}
+	}
+	if doc.Journal.New.Serial != doc.Journal.Old.Serial+1 || doc.Journal.Old.Serial == ^uint64(0) {
+		return nil, ErrRecoveryRequired
+	}
+	return &doc.Journal, nil
+}
+
+func validTransactionID(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	data, err := hex.DecodeString(id)
+	return err == nil && len(data) == 16 && strings.ToLower(id) == id
+}
+
+func transactionID() (string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(id[:]), nil
+}
