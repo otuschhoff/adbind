@@ -15,7 +15,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var ErrAutomountSyncRuntimeUnavailable = errors.New("automount sync runtime is not implemented (AM00-AM02 policy/reader/compiler only; AM03-AM06 required)")
+var ErrAutomountSyncRuntimeUnavailable = errors.New("automount sync runtime is not implemented (AM00-AM03 policy/reader/compiler/renderer only; AM04-AM06 required)")
 
 // AutomountDuration accepts Go duration strings and bare YAML zero, never
 // interpreting an integer as nanoseconds.

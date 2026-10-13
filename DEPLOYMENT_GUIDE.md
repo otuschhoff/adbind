@@ -1,12 +1,12 @@
 # Deployment Guide
 
-## Automount sync policy, reader and compiler (AM00-AM02)
+## Automount sync policy, reader, compiler and renderer (AM00-AM03)
 
 [AUTOMOUNT_SYNC_SPEC.md](AUTOMOUNT_SYNC_SPEC.md) defines the planned Linux
 automount sync feature. **AM00 policy/planning, the AM01 directory reader and
-AM02 Sun semantic compiler libraries are implemented**. They are not scheduled
-by the daemon yet; there is no unit rendering/publication, systemd reload or
-mount lifecycle integration. Do not modify service privileges or writable
+AM02 Sun semantic compiler and AM03 renderer/inspection libraries are implemented**.
+They are not scheduled by the daemon yet; there is no unit publication,
+systemd reload or mount lifecycle integration. Do not modify service privileges or writable
 paths to activate it yet.
 
 The commented `automount_sync` block in [config.yaml.example](config.yaml.example)
@@ -59,6 +59,42 @@ single-link regular file beneath `/etc/adbind/mount-credentials`; real
 root-controlled nonsymlink ancestors are required. Linux checks metadata with
 O_PATH and rejects autofs ancestors without triggering them; credential
 contents are never read into the model. Publication must revalidate metadata.
+
+The compiler's `Render` method accepts its unchanged validated output and
+returns sorted persistent file and automount-only boot-link intents, per-file
+and generation hashes, and separate private provenance. Rendering performs no
+filesystem, credential, LDAP or manager access. Native scalar directives keep
+literal internal whitespace, quotes, UTF-8 and backslashes; literal `%` is
+doubled for systemd specifiers. Leading/trailing scalar whitespace and terminal
+backslashes are rejected rather than silently changed. Names must fit systemd's
+255-byte limit including the `.automount` suffix; mount sources must be shorter
+than 4096 bytes. Timeouts must be exactly representable at microsecond precision.
+Mount-option values containing quotes or backslashes, or helper-specific comma
+ambiguities, are rejected. Comma-valued SELinux contexts on supported local
+filesystems use native double-quote serialization; CIFS comma-valued options
+(including credential filenames) are not supported.
+
+`CollisionChecker` takes an explicit read-only manager boundary and exact
+previously published ownership claims from the future private manifest.
+`ReadSystemd` uses only D-Bus property reads and loaded-unit enumeration; it
+does not load or activate absent units. Inspection checks every manager load
+path plus the persistent unit directory, effective fragments/drop-ins, masks,
+exact/prefix/type-wide drop-ins, nested automounts, descendant mount units and
+boot-link conflicts. Identical desired bytes or comment headers never establish
+ownership. Owned files must retain their exact prior bytes and mode and must
+not be symlinks or hard-linked. Unit-directory inspection uses pinned no-follow
+metadata before reading and rejects autofs without traversing it.
+The production adapter connects to the local `/run/dbus/system_bus_socket`
+with EXTERNAL authentication; its 120-second deadline includes connection
+and authentication. Alternative inspection peers use the injected boundary,
+not environment-based remote-bus selection.
+
+This is preflight inspection, not an atomic publication or lifecycle guarantee.
+AM04 must authenticate/recover the private manifest, check target-directory
+ownership and mount-table/fstab conflicts, recheck ownership and credentials
+under the host lock, and durably publish; AM05 must handle active state and
+manager mutations. Do not treat an AM03 plan as an applied generation. Compiler,
+renderer, collision or publication failures must reset reader removal evidence.
 NFS/CIFS Kerberos support remains an independently provisioned kernel/helper
 requirement; the LDAP machine TGT is not a filesystem credential.
 

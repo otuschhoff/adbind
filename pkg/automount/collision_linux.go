@@ -1,0 +1,472 @@
+//go:build linux
+
+package automount
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/coreos/go-systemd/v22/unit"
+	"golang.org/x/sys/unix"
+)
+
+// Decode independently: go-systemd's unescape helper uses signed 8-bit parsing
+// and cannot decode UTF-8 bytes above 127. Round-trip validation rejects aliases.
+func unitTarget(name string) (string, string, bool) {
+	kind := ""
+	for _, suffix := range []string{".automount", ".mount"} {
+		if strings.HasSuffix(name, suffix) {
+			kind = suffix
+			break
+		}
+	}
+	if kind == "" || len(name) > MaxUnitNameBytes {
+		return "", "", false
+	}
+	stem := strings.TrimSuffix(name, kind)
+	var decoded strings.Builder
+	decoded.WriteByte('/')
+	for i := 0; i < len(stem); i++ {
+		switch stem[i] {
+		case '-':
+			decoded.WriteByte('/')
+		case '\\':
+			if i+3 >= len(stem) || stem[i+1] != 'x' {
+				return "", "", false
+			}
+			n, err := strconv.ParseUint(stem[i+2:i+4], 16, 8)
+			if err != nil {
+				return "", "", false
+			}
+			decoded.WriteByte(byte(n))
+			i += 3
+		default:
+			decoded.WriteByte(stem[i])
+		}
+	}
+	target := decoded.String()
+	if stem == "-" {
+		target = "/"
+	}
+	if (target != "/" && !canonicalAbsolute(target)) || unit.UnitNamePathEscape(target) != stem {
+		return "", "", false
+	}
+	return target, kind, true
+}
+
+func overlapsTargets(target string, targets []string) bool {
+	if target == "/" {
+		return len(targets) != 0
+	}
+	i, _ := slices.BinarySearch(targets, target+"/")
+	if i < len(targets) && strings.HasPrefix(targets[i], target+"/") {
+		return true
+	}
+	return hasTargetAncestor(target, targets)
+}
+
+func hasTargetAncestor(target string, targets []string) bool {
+	for parent := target; ; {
+		if _, found := slices.BinarySearch(targets, parent); found {
+			return true
+		}
+		end := strings.LastIndexByte(parent, '/')
+		if end <= 0 {
+			return false
+		}
+		parent = parent[:end]
+	}
+}
+
+func dropInDirectories(name string) []string {
+	_, kind, _ := unitTarget(name)
+	stem := strings.TrimSuffix(name, kind)
+	result := []string{strings.TrimPrefix(kind, ".") + ".d", name + ".d"}
+	for i := 0; i < len(stem); i++ {
+		if stem[i] == '-' {
+			result = append(result, stem[:i+1]+kind+".d")
+		}
+	}
+	return result
+}
+
+func collision(what string) error {
+	return fmt.Errorf("%w: %s", ErrConflict, what)
+}
+
+func (c *CollisionChecker) Check(ctx context.Context, desired *Generation, owned Ownership) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if c == nil || c.Systemd == nil {
+		return errors.New("collision checking requires a read-only systemd boundary")
+	}
+	if err := validateGeneration(ctx, desired); err != nil {
+		return err
+	}
+	directory := c.UnitDirectory
+	if directory == "" {
+		directory = UnitDirectory
+	}
+	if !canonicalAbsolute(directory) {
+		return errors.New("unit inspection directory must be canonical and absolute")
+	}
+	if len(owned.Files) > 2*MaxMountPairs || len(owned.Links) > MaxMountPairs {
+		return ErrLimit
+	}
+	for file, hash := range owned.Files {
+		_, _, valid := unitTarget(path.Base(file))
+		if !canonicalAbsolute(file) || path.Dir(file) != directory || !valid || hash == ([32]byte{}) {
+			return errors.New("invalid private file ownership claim")
+		}
+	}
+	for link, target := range owned.Links {
+		_, kind, valid := unitTarget(path.Base(link))
+		if !canonicalAbsolute(link) || path.Dir(link) != directory+"/"+WantsDirectory || !valid || kind != ".automount" || target != "../"+path.Base(link) {
+			return errors.New("invalid private boot-link ownership claim")
+		}
+	}
+	targets := make([]string, 0, len(desired.Metadata))
+	names := make(map[string]bool, len(desired.Files))
+	dropins := make(map[string]bool)
+	budget := 0
+	for _, m := range desired.Metadata {
+		targets = append(targets, m.Where)
+	}
+	slices.Sort(targets)
+	for _, file := range desired.Files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		names[file.Name] = true
+		budget += len(file.Name) + 64
+		for _, d := range dropInDirectories(file.Name) {
+			if !dropins[d] {
+				budget += len(d) + 64
+				dropins[d] = true
+			}
+		}
+		if budget > MaxSnapshotBytes {
+			return ErrLimit
+		}
+	}
+	view, err := c.Systemd.Inspect(ctx)
+	if err != nil {
+		return &operationError{"inspect systemd manager", err}
+	}
+	if view == nil || len(view.UnitPaths) == 0 {
+		return errors.New("systemd inspection returned no load-path inventory")
+	}
+	if len(view.UnitPaths) > MaxUnitPaths || len(view.Units) > MaxInspectionUnits {
+		return ErrLimit
+	}
+	for _, p := range view.UnitPaths {
+		if !canonicalAbsolute(p) {
+			return errors.New("systemd returned a noncanonical unit load path")
+		}
+		budget += len(p) + 16
+		if budget > MaxSnapshotBytes {
+			return ErrLimit
+		}
+	}
+	seen := make(map[string]bool)
+	for _, u := range view.Units {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		budget += len(u.Name) + len(u.Where) + len(u.LoadState) + len(u.FragmentPath) + 128
+		if len(u.DropInPaths) > MaxInspectionEntries {
+			return ErrLimit
+		}
+		for _, d := range u.DropInPaths {
+			budget += len(d) + 16
+		}
+		if budget > MaxSnapshotBytes {
+			return ErrLimit
+		}
+		target, kind, valid := unitTarget(u.Name)
+		if !valid || seen[u.Name] || u.Where != "" && u.Where != target || u.LoadState == "loaded" && u.Where == "" ||
+			!containsOption(u.LoadState, "loaded", "not-found", "masked", "error", "bad-setting", "stub", "merged") {
+			return errors.New("inconsistent systemd unit inventory")
+		}
+		seen[u.Name] = true
+		if u.LoadState == "not-found" && u.Where == "" && u.FragmentPath == "" && len(u.DropInPaths) == 0 {
+			continue
+		}
+		related := names[u.Name] || kind == ".automount" && overlapsTargets(target, targets) ||
+			kind == ".mount" && hasTargetAncestor(target, targets)
+		if related {
+			expected := directory + "/" + u.Name
+			if !names[u.Name] || u.LoadState != "loaded" || u.FragmentPath != expected || len(u.DropInPaths) != 0 {
+				return collision("effective unit, mask, drop-in or nested automount")
+			}
+			if _, ok := owned.Files[expected]; !ok {
+				return collision("effective unit has no private ownership evidence")
+			}
+		}
+		// Do not traverse load paths covered by a systemd automount.
+		if kind == ".automount" {
+			for _, p := range view.UnitPaths {
+				if target == "/" || within(p, target) {
+					return collision("unit load path traverses an existing automount")
+				}
+			}
+		}
+	}
+	paths := slices.Clone(view.UnitPaths)
+	paths = append(paths, directory)
+	slices.Sort(paths)
+	paths = slices.Compact(paths)
+	verified := make(map[string]bool)
+	entries := 0
+	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !canonicalAbsolute(p) {
+			return errors.New("systemd returned a noncanonical unit load path")
+		}
+		dir, err := inspectionDirectory(p)
+		if err == errMissingInspectionDirectory {
+			continue
+		}
+		if err != nil {
+			return &operationError{"open systemd unit load path", err}
+		}
+		err = inspectDirectory(ctx, dir, p, names, targets, dropins, owned, verified, &entries, &budget)
+		err = errors.Join(err, dir.Close())
+		if err != nil {
+			return &operationError{"inspect systemd unit load path", err}
+		}
+	}
+	for _, u := range view.Units {
+		if names[u.Name] && u.FragmentPath != "" && !verified[u.FragmentPath] {
+			return collision("effective owned fragment is absent from the inspected filesystem")
+		}
+	}
+	wants, err := inspectionDirectory(directory + "/" + WantsDirectory)
+	if err == errMissingInspectionDirectory {
+		return ctx.Err()
+	}
+	if err != nil {
+		return &operationError{"open systemd boot-link directory", err}
+	}
+	err = inspectLinks(ctx, wants, directory, desired.Links, owned)
+	return errors.Join(err, wants.Close(), ctx.Err())
+}
+
+func inspectDirectory(ctx context.Context, dir *os.File, directory string, names map[string]bool, targets []string, dropins map[string]bool, owned Ownership, verified map[string]bool, count, budget *int) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(128)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		for _, entry := range entries {
+			*count++
+			if *count > MaxInspectionEntries {
+				return ErrLimit
+			}
+			name := entry.Name()
+			target, kind, valid := unitTarget(name)
+			if names[name] || valid && (kind == ".automount" && overlapsTargets(target, targets) ||
+				kind == ".mount" && hasTargetAncestor(target, targets)) {
+				file := directory + "/" + name
+				hash, ok := owned.Files[file]
+				if !ok || !names[name] {
+					return collision("unowned unit or ancestor/descendant automount in the load path")
+				}
+				if err := inspectOwnedFile(ctx, dir, name, hash, budget); err != nil {
+					return err
+				}
+				verified[file] = true
+			}
+			if dropins[name] {
+				subdir, err := inspectionChildDirectory(dir, name)
+				if err != nil {
+					return err
+				}
+				err = inspectDropIns(ctx, subdir, count)
+				err = errors.Join(err, subdir.Close())
+				if err != nil {
+					return err
+				}
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+	}
+}
+
+func inspectDropIns(ctx context.Context, dir *os.File, count *int) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entries, err := dir.ReadDir(128)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return err
+		}
+		for _, entry := range entries {
+			*count++
+			if *count > MaxInspectionEntries {
+				return ErrLimit
+			}
+			if strings.HasSuffix(entry.Name(), ".conf") {
+				return collision("unowned exact, prefix or type-wide drop-in")
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+	}
+}
+
+func inspectOwnedFile(ctx context.Context, dir *os.File, name string, expected [32]byte, budget *int) (result error) {
+	fd, err := unix.Openat(int(dir.Fd()), name, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	metadata := os.NewFile(uintptr(fd), name)
+	defer func() { result = errors.Join(result, metadata.Close()) }()
+	info, err := metadata.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode() != 0644 || info.Size() > MaxUnitBytes {
+		return collision("owned unit is not a bounded regular 0644 file")
+	}
+	*budget += int(info.Size())
+	if *budget > MaxSnapshotBytes {
+		return ErrLimit
+	}
+	var stat unix.Stat_t
+	if err := unix.Fstat(fd, &stat); err != nil {
+		return err
+	}
+	if stat.Nlink != 1 {
+		return collision("owned unit has additional hard links")
+	}
+	var filesystem unix.Statfs_t
+	if err := unix.Fstatfs(fd, &filesystem); err != nil {
+		return err
+	}
+	if filesystem.Type == unix.AUTOFS_SUPER_MAGIC {
+		return collision("owned unit resides on autofs")
+	}
+	// Reopen the pinned regular inode, not its mutable load-path name. This
+	// kernel-owned magic link avoids following an attacker-replaced path.
+	readFD, err := unix.Open("/proc/self/fd/"+strconv.Itoa(fd), unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	f := os.NewFile(uintptr(readFD), name)
+	defer func() { result = errors.Join(result, f.Close()) }()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, MaxUnitBytes+1))
+	if err != nil {
+		return err
+	}
+	if n != info.Size() || [32]byte(h.Sum(nil)) != expected {
+		return collision("owned unit bytes changed outside adbind")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func inspectLinks(ctx context.Context, dir *os.File, directory string, links []BootLink, owned Ownership) error {
+	for _, link := range links {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		name := path.Base(link.Path)
+		var stat unix.Stat_t
+		err := unix.Fstatat(int(dir.Fd()), name, &stat, unix.AT_SYMLINK_NOFOLLOW)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		expected, ok := owned.Links[directory+"/"+WantsDirectory+"/"+name]
+		if !ok || stat.Mode&unix.S_IFMT != unix.S_IFLNK {
+			return collision("unowned or non-symlink boot link")
+		}
+		buf := make([]byte, 4096)
+		n, err := unix.Readlinkat(int(dir.Fd()), name, buf)
+		if err != nil {
+			return err
+		}
+		if n == len(buf) || string(buf[:n]) != expected {
+			return collision("owned boot-link target changed")
+		}
+	}
+	return nil
+}
+
+func inspectionChildDirectory(parent *os.File, name string) (*os.File, error) {
+	var stat unix.Statfs_t
+	if err := unix.Fstatfs(int(parent.Fd()), &stat); err != nil {
+		return nil, err
+	}
+	if stat.Type == unix.AUTOFS_SUPER_MAGIC {
+		return nil, collision("inspection would traverse autofs")
+	}
+	fd, err := unix.Openat(int(parent.Fd()), name, unix.O_PATH|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(fd), name)
+	if err := unix.Fstatfs(fd, &stat); err != nil || stat.Type == unix.AUTOFS_SUPER_MAGIC {
+		if err == nil {
+			err = collision("inspection encountered autofs")
+		}
+		return nil, errors.Join(err, f.Close())
+	}
+	readFD, err := unix.Openat(fd, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		if readFD >= 0 {
+			closeErr = errors.Join(closeErr, unix.Close(readFD))
+		}
+		return nil, errors.Join(err, closeErr)
+	}
+	return os.NewFile(uintptr(readFD), name), nil
+}
+
+var errMissingInspectionDirectory = errors.New("optional unit inspection directory is absent")
+
+func inspectionDirectory(value string) (*os.File, error) {
+	root, err := os.Open("/")
+	if err != nil {
+		return nil, err
+	}
+	for _, component := range strings.Split(strings.TrimPrefix(value, "/"), "/") {
+		next, err := inspectionChildDirectory(root, component)
+		closeErr := root.Close()
+		if err != nil || closeErr != nil {
+			if next != nil {
+				closeErr = errors.Join(closeErr, next.Close())
+			}
+			if closeErr == nil && errors.Is(err, os.ErrNotExist) {
+				return nil, errMissingInspectionDirectory
+			}
+			return nil, errors.Join(err, closeErr)
+		}
+		root = next
+	}
+	return root, nil
+}

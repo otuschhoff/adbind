@@ -1,7 +1,8 @@
 # Automount sync design
 
-Status: AM00 policy/planning, AM01 schema/snapshot reader and AM02 Sun semantic
-compiler implemented; AM03-AM07 remain unimplemented.
+Status: AM00 policy/planning, AM01 schema/snapshot reader, AM02 Sun semantic
+compiler and AM03 unit renderer/read-only collision inspection implemented;
+AM04-AM07 remain unimplemented. Enabled runtime remains explicitly gated.
 Enabled configuration can be validated offline, but runtime activation is
 explicitly gated until directory reading, publication and worker integration
 are implemented. No units are generated, and no reader is scheduled yet.
@@ -786,7 +787,7 @@ including twice-repeated final automount/configuration races. Focused vet and
 all Linux command builds pass. Windows amd64 command/test cross-compilation
 and Linux arm64 daemon/controller builds pass; native Windows, live AD,
 production credential-file and systemd execution are not claimed. AM02 gates
-are complete. AM03 deterministic unit rendering is the next eligible phase.
+are complete. AM03 deterministic unit rendering is implemented below.
 
 ### AM03 - Deterministic unit rendering
 
@@ -801,6 +802,65 @@ last-wins options preserved, `%`/backslash/space/UTF-8 cases, direct versus
 indirect filenames and nested-target rejection. In an isolated Linux test,
 compare names with `systemd-escape` and run `systemd-analyze verify`.
 Do not treat a mock parser as evidence of actual systemd compatibility.
+
+AM03 implementation: the frozen compiler's `Render` accepts only its unchanged
+validated compilation (including provenance/source identity). It produces
+sorted 0644 mount/automount file intents, automount-only `multi-user.target.wants`
+links, separate private provenance, per-file hashes and a stable generation
+hash independent of LDAP order, schema and unused-map freshness. Nothing is
+written or activated. A sealed bounded generation prevents callers from
+substituting unvalidated units before collision inspection.
+
+Native scalar directives do not apply shell/C unescaping: literal internal
+backslashes, whitespace, quotes and UTF-8 are preserved, while literal `%`
+is doubled separately. Leading/trailing scalar whitespace, terminal
+backslashes, source lengths of 4096 bytes or more, names over 255 bytes
+including suffix and sub-microsecond timeouts are rejected explicitly.
+Options remain ordered and duplicate/last-wins pairs survive. Double quotes
+and backslashes in typed option values are rejected; comma-valued SELinux
+contexts (`context`, `fscontext`, `defcontext`, `rootcontext`) on supported
+local filesystems are natively quoted. Commas in other values, including CIFS
+credential filenames, are rejected rather than introducing new helper options.
+Expanded intents/private provenance and rendered generations are bounded by
+32 MiB; each unit is bounded by 512 KiB.
+
+Read-only collision checking takes a testable manager view and explicit
+previously published file hashes/link targets from the future authenticated
+private manifest. The Linux D-Bus adapter uses only `Properties.Get/GetAll`
+and `ListUnits`, never `LoadUnit` or manager mutations, and imposes a 120-second
+deadline including dial/authentication. It connects only to the local Unix
+system bus at `/run/dbus/system_bus_socket`, using EXTERNAL authentication,
+not remote/environment-selected buses or cookie authentication. All manager
+load paths plus the persistent directory are checked.
+Unowned exact units, masks, aliases, exact/prefix/type-wide drop-ins and boot
+links conflict; loaded effective `FragmentPath`/`DropInPaths` cannot bypass
+filesystem inspection. Ancestor/descendant automounts and descendant mount
+units conflict; an ordinary parent filesystem does not. Previously owned
+files require exact prior bytes, regular 0644 single-link metadata and no
+symlink traversal. Directory traversal inspects pinned O_PATH metadata before
+opening for reads, rejects autofs, and retains close errors. Inventory is
+bounded to 64 manager paths, 32,768 loaded units, 100,000 filesystem entries
+and a 32-MiB aggregate inspection budget. Missing optional load directories
+are distinct from failed/incomplete inspection.
+
+Qualification covers complete cross-schema unit/link goldens, reordered LDAP,
+unused-map hash stability, exact 10,000-pair output, escaping/name/source/time
+limits, last-wins options, malformed/helper-injecting values, tampered public
+models, cancellation, private metadata bounds, ownership/drift and the
+collision/failure matrix. Isolated native Linux tests compare filenames with
+`systemd-escape` and run `systemd-analyze verify` using only a temporary unit
+load path and inert target fixtures (no host generators, manager or mounts).
+Private `dbus-daemon` wire tests verify real variant/property decoding,
+read-only call selection and fail-closed responses. Rendering fuzz seeds/runs,
+affected regressions/races, vet and command/cross-platform builds qualify this
+library phase, not live AD, privileged production publication or reboot.
+
+AM03 is preflight, not ownership authentication, publication or active-state
+reconciliation. AM04 must validate/recover the manifest and host lock, check
+target ancestors and fstab/mount-table conflicts and revalidate credentials/
+ownership before durable writes. AM05 supplies lifecycle mutations; AM06
+schedules reads. Every downstream failure must reset reader removal evidence.
+AM03 gates are complete; AM04 durable ownership/publication is next.
 
 ### AM04 - Durable ownership and publication
 

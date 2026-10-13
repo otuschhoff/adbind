@@ -1,5 +1,6 @@
-// Package automount reads, validates and compiles AD automount configuration.
-// It does not mount filesystems or publish systemd units.
+// Package automount reads, compiles and renders AD automount configuration and
+// inspects systemd collisions. It does not mount filesystems, publish units or
+// mutate the system manager.
 package automount
 
 import (
