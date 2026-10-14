@@ -172,7 +172,8 @@ type domainState struct {
 	cachedNetbiosName  string
 	cachedDomainSID    SID
 
-	idx *index
+	idx        *index
+	identities identityCandidates
 }
 
 type ldapClientCandidate struct {
@@ -975,11 +976,7 @@ func (d *Domain) rebuildIndexesFromCache() {
 }
 
 func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) error) error {
-	store := persist.Global()
-	if d.idx != nil && d.idx.store != nil {
-		store = d.idx.store
-	}
-	return ldapcache.IterateObjectRecordsFromStoreContext(d.queryContext(), store, func(record ldapcache.ObjectRecord) error {
+	return ldapcache.IterateDomainObjectRecordsContext(d.queryContext(), d.identityStore(), d.dnsDomain, func(record ldapcache.ObjectRecord) error {
 		if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
 			return nil
 		}

@@ -193,23 +193,38 @@ func TestCachedIdentityCancellationAtLastCheckpoint(t *testing.T) {
 		{"posix-users", func(d *Domain) (any, error) { return identityResult(d.ListPOSIXUsers()) }},
 		{"posix-groups", func(d *Domain) (any, error) { return identityResult(d.ListPOSIXGroups()) }},
 	} {
-		t.Run(lookup.name, func(t *testing.T) {
-			const initialChecks = 1 << 30
-			parent, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			ctx := &cancellingIdentityContext{Context: parent, cancel: cancel}
-			ctx.checks.Store(initialChecks)
-			value, err := lookup.run(d.WithContext(ctx))
-			if err != nil || value == nil || reflect.ValueOf(value).IsZero() {
-				t.Fatalf("valid context control failed: %v %v", value, err)
+		for _, cold := range []bool{false, true} {
+			state := "warm"
+			if cold {
+				state = "cold"
 			}
-			total := initialChecks - ctx.checks.Load()
-			ctx.checks.Store(total)
-			value, err = lookup.run(d.WithContext(ctx))
-			if !errors.Is(err, context.Canceled) || (value != nil && !reflect.ValueOf(value).IsZero()) {
-				t.Fatalf("last checkpoint ignored cancellation: value=%v error=%v checks=%d", value, err, total)
-			}
-		})
+			t.Run(lookup.name+"/"+state, func(t *testing.T) {
+				if _, err := lookup.run(d); err != nil {
+					t.Fatal(err)
+				}
+				if cold {
+					ldapcache.InvalidateQueries()
+				}
+				const initialChecks = 1 << 30
+				parent, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ctx := &cancellingIdentityContext{Context: parent, cancel: cancel}
+				ctx.checks.Store(initialChecks)
+				value, err := lookup.run(d.WithContext(ctx))
+				if err != nil || value == nil || reflect.ValueOf(value).IsZero() {
+					t.Fatalf("valid context control failed: %v %v", value, err)
+				}
+				total := initialChecks - ctx.checks.Load()
+				ctx.checks.Store(total)
+				if cold {
+					ldapcache.InvalidateQueries()
+				}
+				value, err = lookup.run(d.WithContext(ctx))
+				if !errors.Is(err, context.Canceled) || (value != nil && !reflect.ValueOf(value).IsZero()) {
+					t.Fatalf("last checkpoint ignored cancellation: value=%v error=%v checks=%d", value, err, total)
+				}
+			})
+		}
 	}
 }
 

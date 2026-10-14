@@ -184,23 +184,25 @@ func CanonicalDNKey(dn *ldap.DN) string {
 	return dnKey(dn)
 }
 
-func dnKey(dn *ldap.DN) string {
-	fold := func(value string) string {
-		return strings.Map(func(value rune) rune {
-			minimum := value
-			for next := unicode.SimpleFold(value); next != value; next = unicode.SimpleFold(next) {
-				if next < minimum {
-					minimum = next
-				}
+// EqualFoldKey preserves strings.EqualFold equivalence, unlike lowercasing.
+func EqualFoldKey(value string) string {
+	return strings.Map(func(value rune) rune {
+		minimum := value
+		for next := unicode.SimpleFold(value); next != value; next = unicode.SimpleFold(next) {
+			if next < minimum {
+				minimum = next
 			}
-			return minimum
-		}, value)
-	}
+		}
+		return minimum
+	}, value)
+}
+
+func dnKey(dn *ldap.DN) string {
 	var key strings.Builder
 	for _, rdn := range dn.RDNs {
 		var attributes []string
 		for _, attr := range rdn.Attributes {
-			name, value := fold(attr.Type), fold(attr.Value)
+			name, value := EqualFoldKey(attr.Type), EqualFoldKey(attr.Value)
 			attributes = append(attributes, fmt.Sprintf("%d:%s%d:%s", len(name), name, len(value), value))
 		}
 		slices.Sort(attributes)

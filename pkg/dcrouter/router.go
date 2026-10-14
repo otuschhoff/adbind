@@ -117,6 +117,9 @@ type Router struct {
 	healthRevision      uint64
 	protectionRevision  uint64
 	healthStopped       bool
+	healthSweepAt       time.Time
+	healthRetired       uint64
+	healthExpired       uint64
 	healthClock         func() time.Time
 	healthJitter        func() float64
 	healthHooks         map[uint64]func(HealthSnapshot)
@@ -483,9 +486,9 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 				removed = append(removed, *entry.dc.clone())
 			}
 			delete(r.entries, host)
-			r.invalidateHealthLocked(host)
 		}
 	}
+	r.retireHealthLocked(removed)
 	r.domainHosts = members
 	r.domainAuthoritative = true
 	for _, record := range ordered {
@@ -833,7 +836,10 @@ func (r *Router) _addDC(host string, ips []string, localSite bool, eventType str
 		addresses := parseIPs(ips)
 		sort.Slice(addresses, func(first, second int) bool { return addresses[first].Less(addresses[second]) })
 		if !slices.Equal(entry.dc.IPs, addresses) {
+			old := *entry.dc.clone()
 			r.invalidateHealthLocked(strings.ToLower(host))
+			entry.dc.IPs = addresses
+			r.retireHealthLocked([]DC{old})
 		}
 		entry.dc.IPs = addresses
 	}

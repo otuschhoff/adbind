@@ -1,0 +1,347 @@
+package domain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/persist"
+	bolterrors "go.etcd.io/bbolt/errors"
+)
+
+func TestIdentityCandidatesPreserveWarmDuplicateChecks(t *testing.T) {
+	for _, attribute := range []string{"sAMAccountName", "uidNumber", "objectSid"} {
+		t.Run(attribute, func(t *testing.T) {
+			alice := posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001")
+			d := identityDomain(t, alice)
+			if user, err := d.GetUser("alice"); err != nil || user == nil {
+				t.Fatalf("warm control: %v %v", user, err)
+			}
+			bob := posixEntry("bob", "user", "1002", "2001", "S-1-5-21-5-7-6-1002")
+			for _, attr := range bob.Attributes {
+				if strings.EqualFold(attr.Name, attribute) {
+					attr.Values = []string{alice.GetAttributeValue(attribute)}
+				}
+			}
+			if err := ldapcache.SaveProjectedEntry("fixture.invalid", bob, []string{"*"}); err != nil {
+				t.Fatal(err)
+			}
+			if user, err := d.GetUser("alice"); user != nil || !errors.Is(err, ldapattr.ErrAmbiguousMapping) {
+				t.Fatalf("warm %s duplicate hidden: %v %v", attribute, user, err)
+			}
+			if err := ldapcache.DeleteRecord(bob.DN); err != nil {
+				t.Fatal(err)
+			}
+			if user, err := d.GetUser("alice"); user == nil || err != nil {
+				t.Fatalf("deletion did not recover: %v %v", user, err)
+			}
+		})
+	}
+}
+
+func TestIdentityCandidatesFenceRawWritesAndClosedStore(t *testing.T) {
+	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
+	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "missing"); entry != nil || found || err != nil {
+		t.Fatalf("negative control: %v %t %v", entry, found, err)
+	}
+	record, found, err := ldapcache.LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
+	if err != nil || !found {
+		t.Fatal(err)
+	}
+	revision := ldapcache.QueryRevision()
+	record.Attributes["samaccountname"] = []string{"missing"}
+	key := "ldap:obj:v2:example.test:" + strings.ToLower(record.DN)
+	if err := d.idx.store.SetJSONWithExpiry(key, record, record.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if ldapcache.QueryRevision() != revision {
+		t.Fatal("raw-write control unexpectedly used query invalidation")
+	}
+	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "missing"); entry == nil || !found || err != nil {
+		t.Fatalf("raw commit concealed by negative cache: %v %t %v", entry, found, err)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- d.idx.store.Update(func(*persist.Transaction) error {
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	<-entered
+	for _, name := range []string{"missing", "absent"} {
+		if entry, _, err := d.cachedMappedEntry("user", "sAMAccountName", name); entry != nil || !errors.Is(err, ldapattr.ErrInvalidMapping) {
+			t.Errorf("in-flight write was not fenced: %v %v", entry, err)
+		}
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := d.idx.store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"missing", "absent"} {
+		if entry, _, err := d.cachedMappedEntry("user", "sAMAccountName", name); entry != nil || !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
+			t.Fatalf("closed store served %q: %v %v", name, entry, err)
+		}
+	}
+}
+
+func TestIdentityCandidatesWarmCapacityIsRevisionBounded(t *testing.T) {
+	d := capacityDomain(t, 1000)
+	for i := 0; i < 8; i++ {
+		if _, err := d.GetUser("user000000"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.GetUserByUID(100000); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.GetGroupByGID(200001); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.GetUserBySID("S-1-5-21-5-7-6-100000"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stats := d.IdentityCapacity()
+	if stats.Builds != 1 || stats.Records != 502 || stats.ScanFallbacks != 0 || stats.AccountedBytes > ldapcache.CurrentPolicy().MaxBytes/4 {
+		t.Fatalf("warm lookups rescanned or exceeded capacity: %+v", stats)
+	}
+}
+
+type pausingCandidateContext struct {
+	context.Context
+	checks           atomic.Int32
+	entered, release chan struct{}
+}
+
+func (c *pausingCandidateContext) Err() error {
+	if c.checks.Add(1) == 4 {
+		close(c.entered)
+		select {
+		case <-c.release:
+		case <-c.Context.Done():
+		}
+	}
+	return c.Context.Err()
+}
+
+func candidateBarrier(ctx context.Context) *pausingCandidateContext {
+	return &pausingCandidateContext{Context: ctx, entered: make(chan struct{}), release: make(chan struct{})}
+}
+
+func TestIdentityCandidatesFenceMutationDuringBuild(t *testing.T) {
+	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
+	ctx := candidateBarrier(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := d.WithContext(ctx).cachedMappedEntry("user", "sAMAccountName", "alice")
+		done <- err
+	}()
+	<-ctx.entered
+	err := ldapcache.SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1001", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"})
+	close(ctx.release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, ldapattr.ErrInvalidMapping) {
+		t.Fatalf("mixed-generation build served: %v", err)
+	}
+	if _, err := d.GetUser("alice"); !errors.Is(err, ldapattr.ErrAmbiguousMapping) {
+		t.Fatalf("committed duplicate hidden: %v", err)
+	}
+}
+
+func TestIdentityCandidatesCoalesceAndCancelWaiters(t *testing.T) {
+	for _, cancelBuilder := range []bool{false, true} {
+		t.Run(map[bool]string{false: "cancel-waiter", true: "cancel-builder"}[cancelBuilder], func(t *testing.T) {
+			d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
+			parent, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			builder := candidateBarrier(parent)
+			built := make(chan error, 1)
+			go func() {
+				_, _, err := d.WithContext(builder).cachedMappedEntry("user", "sAMAccountName", "alice")
+				built <- err
+			}()
+			<-builder.entered
+			parentWait, cancelWait := context.WithCancel(t.Context())
+			defer cancelWait()
+			waiter := &waitingIdentityContext{Context: parentWait, entered: make(chan struct{})}
+			waited := make(chan error, 1)
+			go func() {
+				_, _, err := d.WithContext(waiter).cachedMappedEntry("user", "sAMAccountName", "alice")
+				waited <- err
+			}()
+			<-waiter.entered
+			if cancelBuilder {
+				cancel()
+				if err := <-built; !errors.Is(err, context.Canceled) {
+					t.Fatalf("builder cancellation: %v", err)
+				}
+				if err := <-waited; err != nil {
+					t.Fatalf("valid waiter poisoned: %v", err)
+				}
+			} else {
+				cancelWait()
+				if err := <-waited; !errors.Is(err, context.Canceled) {
+					t.Fatalf("waiter cancellation: %v", err)
+				}
+				close(builder.release)
+				if err := <-built; err != nil {
+					t.Fatal(err)
+				}
+				if got := d.IdentityCapacity().Builds; got != 1 {
+					t.Fatalf("builds=%d", got)
+				}
+			}
+		})
+	}
+}
+
+func TestIdentityCandidatesExpiryAndBoundedFallback(t *testing.T) {
+	d := identityDomain(t, posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"))
+	record, _, err := ldapcache.LoadObjectRecordByDN("CN=alice,DC=example,DC=test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.AttributeExpiry["objectclass"] = time.Now().Add(time.Minute)
+	if err := d.idx.store.SetJSONWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); entry == nil || !found || err != nil {
+		t.Fatalf("expiry control: %v %t %v", entry, found, err)
+	}
+	snapshot := d.identities.snapshot
+	expiry := record.AttributeExpiry["objectclass"]
+	if !snapshot.expires.Equal(expiry) || !snapshot.valid(d.idx.store, expiry.Add(-time.Nanosecond)) || snapshot.valid(d.idx.store, expiry) {
+		t.Fatal("candidate expiry does not enforce the earliest attribute boundary")
+	}
+	record.AttributeExpiry["objectclass"] = time.Now().Add(-time.Second)
+	if err := d.idx.store.SetJSONWithExpiry("ldap:obj:v2:example.test:"+strings.ToLower(record.DN), record, record.ExpiresAt); err != nil {
+		t.Fatal(err)
+	}
+	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "alice"); entry != nil || found || err != nil {
+		t.Fatalf("expired class retained by candidates: %v %t %v", entry, found, err)
+	}
+	if err := ldapcache.SaveProjectedEntry("fixture.invalid", posixEntry("alice", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"), []string{"*"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ldapcache.SaveProjectedEntry("fixture.invalid", posixEntry("bob", "user", "1002", "2001", "S-1-5-21-5-7-6-1002"), []string{"*"}); err != nil {
+		t.Fatal(err)
+	}
+	policy := ldapcache.CurrentPolicy()
+	t.Cleanup(func() {
+		if err := ldapcache.ConfigurePolicy(policy); err != nil {
+			t.Error(err)
+		}
+	})
+	for _, maxEntries := range []int{1, 2} {
+		if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: policy.TTL, MaxEntries: maxEntries, MaxBytes: 4096, MaxRecordBytes: 1024}); err != nil {
+			t.Fatal(err)
+		}
+		if user, err := d.GetUser("alice"); err != nil || user == nil {
+			t.Fatalf("bounded fallback lost valid answer: %v %v", user, err)
+		}
+		stats := d.IdentityCapacity()
+		if stats.AccountedBytes != 0 || stats.Records != 0 || stats.ScanFallbacks == 0 {
+			t.Fatalf("partial or unbounded index: %+v", stats)
+		}
+	}
+}
+
+func TestIdentityCandidatesUnicodeAndDomainIsolation(t *testing.T) {
+	d := identityDomain(t,
+		posixEntry("ſam", "user", "1001", "2001", "S-1-5-21-5-7-6-1001"),
+		posixEntry("ı", "user", "1002", "2001", "S-1-5-21-5-7-6-1002"))
+	if user, err := d.GetUser("SAM"); user == nil || user.UID != 1001 || err != nil {
+		t.Fatalf("EqualFold equivalence lost: %v %v", user, err)
+	}
+	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "I"); entry != nil || found || err != nil {
+		t.Fatalf("non-equivalent Unicode name collision: %v %t %v", entry, found, err)
+	}
+	if err := d.idx.store.SetJSON("ldap:obj:v2:other.test:invalid", "foreign corrupt payload"); err != nil {
+		t.Fatal(err)
+	}
+	if user, err := d.GetUser("SAM"); user == nil || err != nil {
+		t.Fatalf("foreign namespace poisoned lookup: %v %v", user, err)
+	}
+}
+
+func TestIdentityCandidatesConcurrentRefresh(t *testing.T) {
+	d := capacityDomain(t, 1000)
+	var workers sync.WaitGroup
+	stop := make(chan struct{})
+	for i := 0; i < 4; i++ {
+		workers.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "user000000")
+				if errors.Is(err, ldapattr.ErrInvalidMapping) || errors.Is(err, ldapattr.ErrAmbiguousMapping) {
+					continue
+				}
+				if err != nil || !found || entry == nil || entry.GetAttributeValue("sAMAccountName") != "user000000" {
+					t.Errorf("mixed refresh answer: %v %t %v", entry, found, err)
+					return
+				}
+			}
+		})
+	}
+	for i := 0; i < 8; i++ {
+		duplicate := posixEntry("duplicate", "user", "100000", "200000", "S-1-5-21-5-7-6-9000000")
+		if err := ldapcache.SaveProjectedEntry("fixture.invalid", duplicate, []string{"*"}); err != nil {
+			t.Error(err)
+			break
+		}
+		if entry, _, err := d.cachedMappedEntry("user", "sAMAccountName", "user000000"); entry != nil || !errors.Is(err, ldapattr.ErrAmbiguousMapping) {
+			t.Errorf("committed duplicate served under refresh: %v %v", entry, err)
+		}
+		if err := ldapcache.DeleteRecord(duplicate.DN); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	close(stop)
+	workers.Wait()
+	if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "user000000"); entry == nil || !found || err != nil {
+		t.Fatalf("settled refresh did not recover: %v %t %v", entry, found, err)
+	}
+}
+
+func BenchmarkIdentityCandidateRetention(b *testing.B) {
+	for _, count := range []int{1000, 10000, 100000} {
+		if !b.Run(fmt.Sprint(count), func(b *testing.B) {
+			d := capacityDomain(b, count)
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				ldapcache.InvalidateQueries()
+				if entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "user000000"); entry == nil || !found || err != nil {
+					b.Fatalf("capacity fixture: %v %t %v", entry, found, err)
+				}
+			}
+			b.StopTimer()
+			stats := d.IdentityCapacity()
+			if stats.Records != count/2+2 || stats.AccountedBytes > ldapcache.CurrentPolicy().MaxBytes/identityCandidateBudgetShare || stats.ScanFallbacks != 0 {
+				b.Fatalf("candidate capacity not met: %+v", stats)
+			}
+			b.ReportMetric(float64(stats.AccountedBytes), "index-bytes")
+			b.ReportMetric(float64(stats.Records), "indexed-records")
+		}) {
+			b.FailNow()
+		}
+	}
+}
