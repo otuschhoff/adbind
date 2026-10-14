@@ -2,6 +2,7 @@ package ldaputil
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
@@ -18,6 +19,9 @@ func SearchContext(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if request == nil {
+		return nil, ldap.NewError(ldap.LDAPResultProtocolError, errors.New("LDAP search request is required"))
 	}
 	response := conn.SearchAsync(ctx, request, 0)
 	result := &ldap.SearchResult{}
@@ -36,5 +40,15 @@ func SearchContext(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 	if err := response.Err(); err != nil {
 		return nil, err
 	}
+	if err := searchConnectionError(conn); err != nil {
+		return nil, err
+	}
 	return result, nil
+}
+
+func searchConnectionError(conn AsyncSearcher) error {
+	if state, ok := conn.(interface{ IsClosing() bool }); ok && state.IsClosing() {
+		return ldap.NewError(ldap.ErrorNetwork, errors.New("LDAP session closed before complete search selection"))
+	}
+	return nil
 }

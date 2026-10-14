@@ -3,6 +3,7 @@ package sidlookup
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -90,6 +91,11 @@ func (l *Lookup) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 
 // GetUserSIDsBySID returns full SID membership for a user SID using tokenGroups.
 func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
+	canonical, err := ldapattr.CanonicalSID(sid)
+	if err != nil {
+		return nil, err
+	}
+	sid = canonical
 	filter := fmt.Sprintf("(&(objectClass=user)(objectSid=%s))", ldap.EscapeFilter(sid))
 	searchRequest := ldap.NewSearchRequest(
 		l.baseDN,
@@ -105,19 +111,33 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 
 	result, err := l.searcher.Search(searchRequest)
 	if err != nil {
-		return nil, fmt.Errorf("user SID expansion failed: %v", err)
+		return nil, fmt.Errorf("user SID expansion failed: %w", err)
 	}
-	if len(result.Entries) == 0 {
-		return nil, fmt.Errorf("user not found with SID: %s", sid)
+	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	if err != nil {
+		return nil, err
 	}
-
-	entry := result.Entries[0]
+	foundSID, err := ldapattr.EntrySID(entry)
+	if err != nil {
+		return nil, err
+	}
+	if foundSID != sid {
+		return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+	}
 	userDN := strings.TrimSpace(entry.DN)
 	if userDN == "" {
-		userDN = strings.TrimSpace(entry.GetAttributeValue("distinguishedName"))
+		value, err := ldapattr.SingleAttribute(entry, "distinguishedName")
+		if err != nil {
+			return nil, err
+		}
+		userDN = strings.TrimSpace(value)
 	}
 	if userDN == "" {
 		return nil, fmt.Errorf("user SID expansion failed: missing DN for SID: %s", sid)
+	}
+	parsedDN, err := ldap.ParseDN(userDN)
+	if err != nil {
+		return nil, fmt.Errorf("user SID expansion DN: %w", err)
 	}
 
 	tokenRequest := ldap.NewSearchRequest(
@@ -134,13 +154,23 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 
 	tokenResult, err := l.searcher.Search(tokenRequest)
 	if err != nil {
-		return nil, fmt.Errorf("user SID expansion failed: %v", err)
+		return nil, fmt.Errorf("user SID expansion failed: %w", err)
 	}
-	if len(tokenResult.Entries) == 0 {
-		return nil, fmt.Errorf("user SID expansion failed: no tokenGroups entry for SID: %s", sid)
+	entry, err = ldapattr.EntryFromResult(tokenResult, "tokenGroups")
+	if err != nil {
+		return nil, err
 	}
-
-	entry = tokenResult.Entries[0]
+	tokenDN, dnErr := ldap.ParseDN(entry.DN)
+	if dnErr != nil || !parsedDN.EqualFold(tokenDN) {
+		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
+	}
+	objectSID, err := ldapattr.EntrySID(entry)
+	if err != nil {
+		return nil, err
+	}
+	if objectSID != sid {
+		return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+	}
 	sids := make([]string, 0, 32)
 	seen := make(map[string]struct{}, 32)
 	appendSID := func(candidate string) {
@@ -155,50 +185,46 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 		sids = append(sids, candidate)
 	}
 
-	objectSID := strings.TrimSpace(entry.GetAttributeValue("objectSid"))
-	if !strings.HasPrefix(objectSID, "S-") {
-		objectSID = strings.TrimSpace(ldapattr.ExtractSID(objectSID))
-	}
 	appendSID(objectSID)
 
-	for _, raw := range entry.GetRawAttributeValues("tokenGroups") {
-		appendSID(ldapattr.ExtractSID(string(raw)))
-	}
-
-	// Some LDAP servers expose tokenGroups as already-formatted strings.
-	if len(sids) <= 1 {
-		for _, value := range entry.GetAttributeValues("tokenGroups") {
-			tokenSID := strings.TrimSpace(value)
-			if !strings.HasPrefix(tokenSID, "S-") {
-				tokenSID = strings.TrimSpace(ldapattr.ExtractSID(tokenSID))
-			}
-			appendSID(tokenSID)
+	tokens := entry.GetEqualFoldAttributeValues("tokenGroups")
+	if raw := entry.GetEqualFoldRawAttributeValues("tokenGroups"); len(raw) != 0 {
+		tokens = make([]string, len(raw))
+		for i, value := range raw {
+			tokens[i] = string(value)
 		}
 	}
-
-	if len(sids) == 0 {
-		return nil, fmt.Errorf("no SID memberships found for SID: %s", sid)
+	for _, value := range tokens {
+		tokenSID, err := ldapattr.CanonicalSID(value)
+		if err != nil {
+			return nil, fmt.Errorf("tokenGroups: %w", err)
+		}
+		appendSID(tokenSID)
 	}
-
 	return sids, nil
 }
 
 // GetUserAliasSIDsBySID returns only alias SID memberships for a user SID.
 // Alias memberships are domain-local security groups (groupType 0x80000004).
 func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
-	allSIDs, err := l.GetUserSIDsBySID(sid)
+	targetSID, err := ldapattr.CanonicalSID(sid)
+	if err != nil {
+		return nil, err
+	}
+	allSIDs, err := l.GetUserSIDsBySID(targetSID)
 	if err != nil {
 		return nil, err
 	}
 
-	targetSID := strings.TrimSpace(sid)
 	candidates := make([]string, 0, len(allSIDs))
+	allowed := make(map[string]bool, len(allSIDs))
 	for _, candidate := range allSIDs {
 		candidate = strings.TrimSpace(candidate)
 		if candidate == "" || strings.EqualFold(candidate, targetSID) {
 			continue
 		}
 		candidates = append(candidates, candidate)
+		allowed[candidate] = true
 	}
 	if len(candidates) == 0 {
 		return []string{}, nil
@@ -224,7 +250,10 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 
 	result, err := l.searcher.Search(searchRequest)
 	if err != nil {
-		return nil, fmt.Errorf("alias SID expansion failed: %v", err)
+		return nil, fmt.Errorf("alias SID expansion failed: %w", err)
+	}
+	if result == nil {
+		return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
 	}
 
 	const (
@@ -236,14 +265,14 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 	aliases := make([]string, 0, len(result.Entries))
 	for _, entry := range result.Entries {
 		if entry == nil {
-			continue
+			return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
 		}
-		groupTypeRaw := strings.TrimSpace(entry.GetAttributeValue("groupType"))
+		groupTypeRaw := strings.TrimSpace(entry.GetEqualFoldAttributeValue("groupType"))
 		if groupTypeRaw == "" {
 			continue
 		}
-		v, parseErr := strconv.ParseInt(groupTypeRaw, 10, 32)
-		if parseErr != nil {
+		v, parseErr := strconv.ParseInt(groupTypeRaw, 10, 64)
+		if parseErr != nil || v < math.MinInt32 || v > math.MaxUint32 {
 			continue
 		}
 		groupType := uint32(int32(v))
@@ -251,12 +280,12 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 			continue
 		}
 
-		aliasSID := strings.TrimSpace(entry.GetAttributeValue("objectSid"))
-		if !strings.HasPrefix(aliasSID, "S-") {
-			aliasSID = strings.TrimSpace(ldapattr.ExtractSID(aliasSID))
+		aliasSID, err := ldapattr.EntrySID(entry)
+		if err != nil {
+			return nil, err
 		}
-		if aliasSID == "" || strings.EqualFold(aliasSID, targetSID) {
-			continue
+		if !allowed[aliasSID] {
+			return nil, &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
 		}
 		if _, ok := seen[aliasSID]; ok {
 			continue
@@ -271,6 +300,10 @@ func (l *Lookup) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 // LookupSID converts a Windows SID to an account name and type.
 // Returns the account name and type (1=user, 2=group).
 func (l *Lookup) LookupSID(sid string) (name string, accountType int, err error) {
+	sid, err = ldapattr.CanonicalSID(sid)
+	if err != nil {
+		return "", 0, err
+	}
 	filter := fmt.Sprintf("(objectSid=%s)", ldap.EscapeFilter(sid))
 	searchRequest := ldap.NewSearchRequest(
 		l.baseDN,
@@ -286,24 +319,25 @@ func (l *Lookup) LookupSID(sid string) (name string, accountType int, err error)
 
 	result, err := l.searcher.Search(searchRequest)
 	if err != nil {
-		return "", 0, fmt.Errorf("SID lookup failed: %v", err)
+		return "", 0, fmt.Errorf("SID lookup failed: %w", err)
 	}
-
-	if len(result.Entries) == 0 {
-		return "", 0, fmt.Errorf("SID not found: %s", sid)
+	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	if err != nil {
+		return "", 0, err
 	}
-
-	entry := result.Entries[0]
-	name = entry.GetAttributeValue("sAMAccountName")
+	name, err = ldapattr.SingleAttribute(entry, "sAMAccountName")
+	if err != nil {
+		return "", 0, err
+	}
 
 	// Determine type based on objectClass
-	objectClasses := entry.GetAttributeValues("objectClass")
+	objectClasses := entry.GetEqualFoldAttributeValues("objectClass")
 	accountType = 0
 	for _, class := range objectClasses {
-		if class == "user" {
+		if strings.EqualFold(class, "user") {
 			accountType = 1
 			break
-		} else if class == "group" {
+		} else if strings.EqualFold(class, "group") {
 			accountType = 2
 			break
 		}
@@ -330,24 +364,25 @@ func (l *Lookup) LookupName(name string) (sid string, accountType int, err error
 
 	result, err := l.searcher.Search(searchRequest)
 	if err != nil {
-		return "", 0, fmt.Errorf("name lookup failed: %v", err)
+		return "", 0, fmt.Errorf("name lookup failed: %w", err)
 	}
-
-	if len(result.Entries) == 0 {
-		return "", 0, fmt.Errorf("name not found: %s", name)
+	entry, err := ldapattr.EntryFromResult(result, "sAMAccountName")
+	if err != nil {
+		return "", 0, err
 	}
-
-	entry := result.Entries[0]
-	sid = ldapattr.ExtractSID(entry.GetAttributeValue("objectSid"))
+	sid, err = ldapattr.EntrySID(entry)
+	if err != nil {
+		return "", 0, err
+	}
 
 	// Determine type based on objectClass
-	objectClasses := entry.GetAttributeValues("objectClass")
+	objectClasses := entry.GetEqualFoldAttributeValues("objectClass")
 	accountType = 0
 	for _, class := range objectClasses {
-		if class == "user" {
+		if strings.EqualFold(class, "user") {
 			accountType = 1
 			break
-		} else if class == "group" {
+		} else if strings.EqualFold(class, "group") {
 			accountType = 2
 			break
 		}

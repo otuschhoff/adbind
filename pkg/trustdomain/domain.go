@@ -102,22 +102,28 @@ func (td *TrustDomain) ListTrustedDomains() ([]TrustedDomainInfo, error) {
 
 	result, err := td.searcher.Search(searchRequest)
 	if err != nil {
-		return nil, fmt.Errorf("trusted domain search failed: %v", err)
+		return nil, fmt.Errorf("trusted domain search failed: %w", err)
+	}
+	if result == nil {
+		return nil, &ldapattr.MappingError{Attribute: "trustedDomain", Kind: ldapattr.ErrInvalidMapping}
 	}
 
 	entries := make([]TrustedDomainInfo, 0, len(result.Entries))
 	for _, entry := range result.Entries {
-		domain := entry.GetAttributeValue("flatName")
+		if entry == nil {
+			return nil, &ldapattr.MappingError{Attribute: "trustedDomain", Kind: ldapattr.ErrInvalidMapping}
+		}
+		domain := entry.GetEqualFoldAttributeValue("flatName")
 		if domain == "" {
 			continue
 		}
-		dnsDomain := entry.GetAttributeValue("trustPartner")
-		sid := ldapattr.ExtractSID(entry.GetAttributeValue("securityIdentifier"))
+		dnsDomain := entry.GetEqualFoldAttributeValue("trustPartner")
+		sid := ldapattr.ExtractSID(entry.GetEqualFoldAttributeValue("securityIdentifier"))
 
-		trustType := ldapattr.ParseLDAPInt(entry.GetAttributeValue("trustType"))
-		trustAttrs := ldapattr.ParseLDAPInt(entry.GetAttributeValue("trustAttributes"))
-		trustDir := ldapattr.ParseLDAPInt(entry.GetAttributeValue("trustDirection"))
-		trustState := ldapattr.ParseLDAPInt(entry.GetAttributeValue("trustState"))
+		trustType := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustType"))
+		trustAttrs := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustAttributes"))
+		trustDir := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustDirection"))
+		trustState := ldapattr.ParseLDAPInt(entry.GetEqualFoldAttributeValue("trustState"))
 
 		inbound := trustDir&1 != 0
 		outbound := trustDir&2 != 0

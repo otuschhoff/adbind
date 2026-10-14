@@ -51,13 +51,17 @@ func (ds *DomainSID) GetDomainSID() (string, error) {
 
 	result, err := ds.conn.Search(searchRequest)
 	if err != nil {
-		return "", fmt.Errorf("domain SID search failed: %v", err)
+		return "", fmt.Errorf("domain SID search failed: %w", err)
 	}
-	if len(result.Entries) == 0 {
-		return "", fmt.Errorf("domain SID search returned no entries")
+	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	if err != nil {
+		return "", err
 	}
-
-	sid := ldapattr.ExtractSID(result.Entries[0].GetAttributeValue("objectSid"))
+	raw, err := ldapattr.SingleAttribute(entry, "objectSid")
+	if err != nil {
+		return "", err
+	}
+	sid := ldapattr.ExtractSID(raw)
 	if sid == "" {
 		return "", fmt.Errorf("domain SID is empty")
 	}
@@ -93,13 +97,17 @@ func (ds *DomainSID) GetComputerSID(hostname string) (string, error) {
 
 	result, err := ds.conn.Search(searchRequest)
 	if err != nil {
-		return "", fmt.Errorf("computer SID search failed: %v", err)
+		return "", fmt.Errorf("computer SID search failed: %w", err)
 	}
-	if len(result.Entries) == 0 {
-		return "", fmt.Errorf("computer account not found for %s", account)
+	entry, err := ldapattr.EntryFromResult(result, "objectSid")
+	if err != nil {
+		return "", err
 	}
-
-	sid := ldapattr.ExtractSID(result.Entries[0].GetAttributeValue("objectSid"))
+	raw, err := ldapattr.SingleAttribute(entry, "objectSid")
+	if err != nil {
+		return "", err
+	}
+	sid := ldapattr.ExtractSID(raw)
 	if sid == "" {
 		return "", fmt.Errorf("computer SID is empty")
 	}

@@ -1233,12 +1233,23 @@ adbind/
 - Marshals LDAP results into winbind response format
 - Implements all supported operations
 
-**LDAP Client** (`pkg/ldapclient/ad_client.go`):
-- Establishes LDAP connection to Active Directory
-- Executes user/group queries
-- Performs authentication via LDAP bind
-- Maps AD attributes to POSIX attributes
-- Handles SID to UID/GID conversion
+**LDAP Client** ([pkg/ldapclient/](pkg/ldapclient/)):
+- Establishes protected LDAP connections; request-scoped views borrow the
+  shared connection and do not own its cleanup.
+- Delegates strict identity mapping and paging to dedicated query/SID owners.
+  Paging retains caller controls without mutating the caller's request;
+  cancellation and failures discard partial results.
+- Resolves a unique user DN before a separately owned verified-TLS password
+  bind. DN resolution does not require POSIX attributes, password bytes are
+  not normalized, and failed authentication is not replayed.
+- Uses [trusted-session ownership](pkg/ldapclient/trusted_session.go) for
+  one-shot trusted GUID/site reads; every query exit closes that connection,
+  not the joined-domain connection. Child connections retain configured
+  dialers and trust policy.
+- Rejects missing/ambiguous metadata and foreign or malformed SID memberships
+  rather than selecting the first entry or returning incomplete membership.
+  See the [critical-owner contract matrix](REFACTORING.md#phase-9--cover-critical-owners-before-further-extraction-q7)
+  for offline evidence and live boundaries.
 
 **Configuration** (`pkg/config/config.go`):
 - Loads and validates YAML configuration

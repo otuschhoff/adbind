@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/sitedetect"
 )
 
@@ -52,9 +53,9 @@ func (sq *SiteQuery) ListSites() ([]string, error) {
 		return nil, err
 	}
 
-	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
-	if configNC == "" {
-		return nil, fmt.Errorf("configuration naming context is empty")
+	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
+	if err != nil {
+		return nil, err
 	}
 
 	searchBase := "CN=Sites," + configNC
@@ -72,7 +73,15 @@ func (sq *SiteQuery) ListSites() ([]string, error) {
 
 	result, err := sq.conn.Search(searchRequest)
 	if err != nil {
-		return nil, fmt.Errorf("site search failed: %v", err)
+		return nil, fmt.Errorf("site search failed: %w", err)
+	}
+	if result == nil {
+		return nil, &ldapattr.MappingError{Attribute: "site", Kind: ldapattr.ErrInvalidMapping}
+	}
+	for _, entry := range result.Entries {
+		if entry == nil {
+			return nil, &ldapattr.MappingError{Attribute: "site", Kind: ldapattr.ErrInvalidMapping}
+		}
 	}
 
 	sites := sitedetect.ExtractSiteNames(siteInfoFromLDAPEntries(result.Entries))
@@ -86,9 +95,9 @@ func (sq *SiteQuery) ListSiteSubnets() ([]sitedetect.SiteSubnet, error) {
 		return nil, err
 	}
 
-	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
-	if configNC == "" {
-		return nil, fmt.Errorf("configuration naming context is empty")
+	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
+	if err != nil {
+		return nil, err
 	}
 
 	searchBase := "CN=Subnets,CN=Sites," + configNC
@@ -106,7 +115,15 @@ func (sq *SiteQuery) ListSiteSubnets() ([]sitedetect.SiteSubnet, error) {
 
 	result, err := sq.conn.Search(searchRequest)
 	if err != nil {
-		return nil, fmt.Errorf("subnet search failed: %v", err)
+		return nil, fmt.Errorf("subnet search failed: %w", err)
+	}
+	if result == nil {
+		return nil, &ldapattr.MappingError{Attribute: "subnet", Kind: ldapattr.ErrInvalidMapping}
+	}
+	for _, entry := range result.Entries {
+		if entry == nil {
+			return nil, &ldapattr.MappingError{Attribute: "subnet", Kind: ldapattr.ErrInvalidMapping}
+		}
 	}
 
 	subnets := sitedetect.ParseSubnets(subnetEntriesFromLDAP(result.Entries))
@@ -159,8 +176,8 @@ func subnetEntriesFromLDAP(entries []*ldap.Entry) []map[string]string {
 	results := make([]map[string]string, 0, len(entries))
 	for _, entry := range entries {
 		m := map[string]string{
-			"cn":         entry.GetAttributeValue("cn"),
-			"siteObject": entry.GetAttributeValue("siteObject"),
+			"cn":         entry.GetEqualFoldAttributeValue("cn"),
+			"siteObject": entry.GetEqualFoldAttributeValue("siteObject"),
 		}
 		results = append(results, m)
 	}
@@ -171,7 +188,7 @@ func subnetEntriesFromLDAP(entries []*ldap.Entry) []map[string]string {
 func siteInfoFromLDAPEntries(entries []*ldap.Entry) []*sitedetect.SiteInfo {
 	results := make([]*sitedetect.SiteInfo, 0, len(entries))
 	for _, entry := range entries {
-		name := entry.GetAttributeValue("cn")
+		name := entry.GetEqualFoldAttributeValue("cn")
 		if name != "" {
 			results = append(results, &sitedetect.SiteInfo{Name: name})
 		}
