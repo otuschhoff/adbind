@@ -197,13 +197,16 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 }
 
 func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if analyzeCommand(ctx, os.Args[1:]) {
+		return
+	}
 	duration := flag.Duration("duration", 10*time.Second, "Measured component run duration")
 	warmup := flag.Duration("warmup", time.Second, "Excluded latency warmup")
 	workers := flag.Int("workers", 4, "Bounded concurrency (1-64)")
 	entries := flag.Int("entries", 10000, "Fixed synthetic records (1-100000)")
 	flag.Parse()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	if err := run(ctx, settings{Duration: *duration, Warmup: *warmup, Workers: *workers, Entries: *entries}, json.NewEncoder(os.Stdout)); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)

@@ -26,6 +26,114 @@ The measured baseline is source `c9d9588`, with the exact same new benchmark fix
 
 Its component checks require zero unexpected errors, unchanged cardinality, p99 upper bound <=10 ms, and bounded final descriptor/goroutine counts. This does not prove resource slopes over 24 hours, peak RSS/heap budgets, AD recovery duration or complete service SLOs. Use `umask 077` and a private output directory. `--duration=24h` can measure a storage component soak, but the summary deliberately says `full_daemon_soak: false`; it never certifies the required daemon steady-load/churn soak.
 
+## Offline Daemon Evidence Analysis
+
+Phase 5 preparation is authorized **offline only**. No live capture, load
+generator, AD contact, host mutation or release certification is included.
+`go run ./cmd/adbench analyze --input samples.jsonl --limits limits.json`
+reads existing local private artifacts and writes one aggregate JSON report to
+stdout. Use `umask 077` and a private output directory. Both inputs must satisfy
+the repository's private-file checks (on Unix: owned regular files, no
+group/other permissions, symlinks or multiple hard links; Windows uses the
+existing private-file/DACL checks). Native Windows execution remains unqualified.
+The existing storage-component invocation above is unchanged.
+
+Input is JSONL, one `adbind-daemon-sample-v1` wrapper per observation:
+
+```json
+{"schema":"adbind-daemon-sample-v1","instance_id":"opaque-process-instance","elapsed_ns":0,"observation":{"live":true,"ready":true,"generation":1,"retired_generations":0,"preparing":false,"reload_failed":false,"requests":[{"service":"nss","count":100,"errors":0,"timeouts":0,"canceled":0,"total_ns":100000,"latency_buckets":[100,0,0,0,0,0]},{"service":"dns","count":0,"errors":0,"timeouts":0,"canceled":0,"total_ns":0,"latency_buckets":[0,0,0,0,0,0]},{"service":"kerberos","count":0,"errors":0,"timeouts":0,"canceled":0,"total_ns":0,"latency_buckets":[0,0,0,0,0,0]}],"admission":{"connections":0,"workers":0,"reserved_bytes":0,"rejected_connections":0,"rejected_work":0,"queue_depth":0,"stopped":false},"process":{"go_heap_bytes":1000000,"rss_bytes":10000000,"goroutines":10,"file_descriptors":10,"user_cpu_seconds":0,"system_cpu_seconds":0}}}
+```
+
+This is a **synthetic format example, not qualification evidence**. Supply at
+least two samples with strictly increasing nonnegative monotonic `elapsed_ns`.
+The opaque instance identifier must stay unchanged throughout a single process
+capture; it is an assertion by the capture producer, not verified process
+identity. For Windows, replace `file_descriptors` with positive `handles`.
+Observations follow the current `/metrics` JSON contract; optional runtime,
+DC-operation and persistence details are accepted but never echoed in the report.
+A future, separately authorized capture must record failed/missing observations
+rather than inventing healthy zero values. Capture collection is not implemented
+by this command.
+
+Limits are mandatory and versioned. The following values are **illustrative,
+not calibrated production SLOs**; select and record deployment-specific budgets:
+
+```json
+{
+  "schema": "adbind-daemon-limits-v1",
+  "platform": "linux",
+  "min_duration_ns": 86400000000000,
+  "max_sample_gap_ns": 2000000000,
+  "max_rss_bytes": 536870912,
+  "max_heap_bytes": 268435456,
+  "max_rss_growth_bytes": 16777216,
+  "max_heap_growth_bytes": 8388608,
+  "max_cpu_cores": 2,
+  "max_goroutines": 256,
+  "max_file_descriptors": 512,
+  "max_handles": 0,
+  "max_connections": 128,
+  "max_workers": 64,
+  "max_reserved_bytes": 67108864,
+  "max_retired_generations": 1,
+  "max_observed_recovery_upper_ns": 10000000000,
+  "max_rejected_connections": 0,
+  "max_rejected_work": 0,
+  "services": {
+    "nss": {"min_requests": 100000, "max_errors": 0, "max_p99_upper_ns": 10000000},
+    "dns": {"min_requests": 100000, "max_errors": 0, "max_p99_upper_ns": 10000000},
+    "kerberos": {"min_requests": 100000, "max_errors": 0, "max_p99_upper_ns": 100000000}
+  }
+}
+```
+
+Every shown limit field is required, including explicit zero budgets. Linux
+requires positive descriptor and zero handle limits; Windows requires the
+reverse. Select at least one supported service (`nss`, `dns`, `kerberos`), each
+present in every sample. Unselected services receive no latency/error-budget
+qualification. Request minimums and p99 budgets must be positive. Maximum
+budgets are inclusive; duration/request minimums are inclusive.
+
+The analyzer rejects malformed/trailing JSON, duplicate keys, unknown schema
+fields, null/missing measured fields, nonfinite/negative accounting, inconsistent
+histogram shapes/counts, mixed instances, missing series and counter resets.
+Evidence is streamed with a 1 MiB line cap, 100,000-sample cap and 32-level JSON
+nesting limit; limits input is capped at 64 KiB. It retains no sample history.
+An unchanged cadence of one second fits a 24-hour capture within the sample cap.
+
+Reports use `adbind-daemon-analysis-v1` and include input/limits SHA-256 digests,
+the exact explicit limits, sorted fixed finding codes, configured service
+interval results, sampled resource peaks, positive-only endpoint RSS/heap
+growth, interval CPU core usage and readiness observations. CPU is elapsed
+process user+system CPU seconds divided by capture seconds, not machine CPU
+percentage or a sampled CPU peak. Admission/rejection budgets cover **NSS only**;
+a nonzero NSS queue fails because the current listener has no admission queue.
+Request/error/rejection counters and disjoint histogram bins are cumulative:
+the first sample is subtracted, excluding work before capture. Percentiles are
+bucket upper bounds, not exact latencies; `null` means no finite bound (no
+requests or the open-ended >5-second bin), and a null p99 fails its budget.
+Timeouts/cancellations are reported as subsets of handler failures, not
+independent protocol-level error classifications.
+
+Readiness recovery is conservatively bounded from the last ready sample to the
+first recovered sample, including sampling uncertainty. Initial unready state,
+terminal unrecovered state, excessive gaps and over-budget observed intervals
+fail checks. Zero observed recovery episodes does **not** establish failover.
+Readiness is not a fresh DC probe and cannot establish fault/recovery causality.
+Sampled peaks miss inter-sample spikes; endpoint growth is not a leak slope.
+RSS minus Go heap is **not** a bbolt mapping measurement.
+
+Exit zero means only `evidence_checks_pass: true`; failed thresholds emit the
+report and exit nonzero. Invalid/unreadable input emits a diagnostic, exits
+nonzero and emits no report; output failures also propagate. Every report says
+`release_qualified: false` and `full_daemon_soak: false`, even for a 24-hour input
+whose checks pass. Digests identify bytes, not authenticity. Explicit unverified
+gates retain capture provenance, inter-sample events, bbolt mapping, cache/non-NSS
+queue bounds, LDAP latency, native AD/trust/TLS interoperability, AM07/W17,
+authorized fault injection, signed provenance, canary/rollback and the actual
+full-daemon 24-hour workload/soak. Synthetic tests and cross-builds cannot close
+these gates.
+
 ## Security And Release
 
 The original Go 1.26.3 pin had eight reachable known standard-library advisories: GO-2026-6218, 6090, 6089, 5972, 5856, 5039, 5037 and 5026. The published stable Go 1.26.8 patch is now pinned in module/build/CI without raising the 1.26.0 minimum. Azure go-ntlmssp was upgraded to v0.1.1 for imported GO-2026-5543. `make security` pins govulncheck v1.1.4 and its subprocess PATH to the actual selected toolchain, avoiding the host's Go 1.27 development source tree.
