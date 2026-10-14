@@ -172,7 +172,7 @@ func TestMockDNSResolver(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tt.setup()
-			_, err := resolver.LookupSRV(nil, tt.service)
+			_, err := resolver.LookupSRV(t.Context(), tt.service)
 
 			if tt.wantErr && err == nil {
 				t.Error("expected error, got nil")
@@ -200,21 +200,21 @@ func TestMockLDAPUserSearcher(t *testing.T) {
 		{
 			name: "get user by name - found",
 			fn: func() (*ldap.UserInfo, error) {
-				return searcher.GetUserByName(nil, "alice")
+				return searcher.GetUserByName(t.Context(), "alice")
 			},
 			wantUser: true,
 		},
 		{
 			name: "get user by name - not found",
 			fn: func() (*ldap.UserInfo, error) {
-				return searcher.GetUserByName(nil, "bob")
+				return searcher.GetUserByName(t.Context(), "bob")
 			},
 			wantUser: false,
 		},
 		{
 			name: "get user by UID - found",
 			fn: func() (*ldap.UserInfo, error) {
-				return searcher.GetUserByUID(nil, 1001)
+				return searcher.GetUserByUID(t.Context(), 1001)
 			},
 			wantUser: true,
 		},
@@ -264,6 +264,9 @@ func TestMockADClient(t *testing.T) {
 
 	// Test not found
 	user, err = client.GetPwNam("nonexistent")
+	if err != ErrNotFound {
+		t.Errorf("expected not-found error, got %v", err)
+	}
 	if user != nil {
 		t.Errorf("expected nil for nonexistent user, got %v", user)
 	}

@@ -50,6 +50,8 @@ func fixtureKeytab(t *testing.T, path, account string) {
 	}
 }
 
+// This is a TCP-only startup candidate, not an owned listener. Paired
+// transports require nettest.ListenPair and explicit startup verification.
 func availableFixturePort(t *testing.T, host string) int {
 	t.Helper()
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))

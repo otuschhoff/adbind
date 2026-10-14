@@ -251,7 +251,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	}
 	lease, cached, err := cache.acquireEpoch(ctx, cacheKey, epoch, func(work context.Context) (*client.Client, *clientControl, error) {
 		transport := &leasedKDCTransport{ctx: work, override: override, homeRealm: realm}
-		login := client.NewWithKeytab(username, realm, kt, krbconf, client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: transport}))
+		login := client.NewWithKeytab(username, realm, kt, krbconf, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
 		defer login.Destroy()
 		if err := login.AffirmLogin(); err != nil {
 			return nil, nil, err
@@ -260,7 +260,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 		if err != nil {
 			return nil, nil, fmt.Errorf("authenticated Kerberos snapshot unavailable")
 		}
-		value, err := client.NewFromCCache(snapshot, krbconf, client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: transport}))
+		value, err := client.NewFromCCache(snapshot, krbconf, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
 		if err != nil {
 			if value != nil {
 				value.Destroy()

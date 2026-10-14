@@ -265,9 +265,6 @@ func (d *Domain) Start(ctx context.Context, cfg Config) error {
 		return ErrStopped
 	default:
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	interval := cfg.PollInterval
 	if interval <= 0 {
 		interval = defaultDiscoveryInterval

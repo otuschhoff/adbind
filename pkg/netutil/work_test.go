@@ -47,8 +47,24 @@ func TestWorkReportsShutdownTimeout(t *testing.T) {
 		t.Fatal("uncooperative worker hidden")
 	}
 	work.Release(1)
+	select {
+	case <-work.done:
+	case <-time.After(time.Second):
+		t.Fatal("released worker did not complete shutdown")
+	}
 	if err := work.Wait(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkWaitAlreadyComplete(t *testing.T) {
+	work := NewWork(Limits{ShutdownTimeout: time.Nanosecond})
+	work.Stop()
+	<-work.done
+	for range 100 {
+		if err := work.Wait(); err != nil {
+			t.Fatalf("completed work reported a new timeout: %v", err)
+		}
 	}
 }
 

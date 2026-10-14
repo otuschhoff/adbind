@@ -2,10 +2,29 @@ GO := env -u GOROOT GOTOOLCHAIN=go1.26.9 go
 PACKAGES := ./pkg/... ./cmd/... ./internal/...
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
+STATICCHECK := $(TOOLS_DIR)/staticcheck
+STATICCHECK_VERSION := staticcheck 2026.2.2 (0.8.2)
 
-.PHONY: check resources build test vet race shuffle tools security bench release release-windows release-linux
+.PHONY: check quality format tidy lint lint-tools resources build test vet race shuffle tools security bench release release-windows release-linux
 
-check: resources build test vet race shuffle
+check: quality resources build test vet race shuffle
+
+quality: format tidy lint
+
+format:
+	@files="$$(find pkg cmd internal -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
+	if [ -n "$$files" ]; then printf 'Unformatted maintained Go files:\n%s\n' "$$files"; exit 1; fi
+
+tidy:
+	GOPROXY=off $(GO) mod tidy -diff
+
+lint:
+	@test -x "$(STATICCHECK)" || { echo "Missing pinned Staticcheck; run make lint-tools (network installation)."; exit 1; }
+	@version="$$("$(STATICCHECK)" -version)" && test "$$version" = "$(STATICCHECK_VERSION)" || { echo "Wrong Staticcheck version or failed version check; run make lint-tools."; exit 1; }
+	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' $(PACKAGES)
+
+lint-tools:
+	GOBIN="$(TOOLS_DIR)" $(GO) install honnef.co/go/tools/cmd/staticcheck@v0.8.2
 
 resources:
 	$(GO) run ./cmd/eventlog-resource -check
@@ -32,7 +51,7 @@ race:
 shuffle:
 	$(call race_pass,on,3)
 
-tools:
+tools: lint-tools
 	GOBIN="$(TOOLS_DIR)" $(GO) install golang.org/x/vuln/cmd/govulncheck@v1.1.4
 	GOBIN="$(TOOLS_DIR)" $(GO) install golang.org/x/perf/cmd/benchstat@v0.0.0-20260929162123-406019bb8b68
 	GOBIN="$(TOOLS_DIR)" $(GO) install github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.9.0

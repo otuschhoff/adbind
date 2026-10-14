@@ -79,7 +79,7 @@ func TestMemoryCache_Expiry(t *testing.T) {
 	// Wait for expiry
 	time.Sleep(150 * time.Millisecond)
 
-	records, _, isExpired = cache.Get("test")
+	_, _, isExpired = cache.Get("test")
 	if !isExpired {
 		t.Fatal("expected cache to be expired")
 	}
@@ -592,7 +592,7 @@ func TestMemoryCache_NegativeExpiry(t *testing.T) {
 	// Wait for expiry
 	time.Sleep(150 * time.Millisecond)
 
-	_, isNegative, isExpired = cache.Get("_invalid._tcp.dc._msdcs.test.com")
+	_, _, isExpired = cache.Get("_invalid._tcp.dc._msdcs.test.com")
 	if !isExpired {
 		t.Fatal("expected negative cache entry to expire")
 	}
@@ -1006,12 +1006,18 @@ func TestDNSConfigurationLifecycle_5Stages(t *testing.T) {
 
 	// Verify joined domain lookup remains domain-wide
 	preferred, fallback = tm.LookupPlan(joinedDomain)
+	if len(fallback) != 0 {
+		t.Fatalf("Stage 5a: expected 0 fallback servers, got %d", len(fallback))
+	}
 	if len(preferred) != 5 {
 		t.Fatalf("Stage 5a: expected 5 domain servers for joined domain, got %d", len(preferred))
 	}
 
 	// Verify trusted domain lookup now uses discovered DCs
 	preferred, fallback = tm.LookupPlan(trustedDomain)
+	if len(fallback) != 0 {
+		t.Fatalf("Stage 5b: expected 0 fallback servers, got %d", len(fallback))
+	}
 	if len(preferred) != 3 {
 		t.Fatalf("Stage 5b: expected 3 trusted domain servers, got %d", len(preferred))
 	}

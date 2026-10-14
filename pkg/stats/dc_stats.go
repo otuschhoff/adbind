@@ -74,7 +74,8 @@ func normalizeLabel(v, fallback string) string {
 	return v
 }
 
-func recordDCOperation(dc, category, op, method string, dur time.Duration, err error) {
+func recordDCOperation(dc, category, op, _ string, dur time.Duration, err error) {
+	var method string
 	normalizedDC := normalizeDC(dc)
 	switch category {
 	case "tcp":

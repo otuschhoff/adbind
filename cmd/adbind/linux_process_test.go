@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -145,6 +147,7 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 	for _, dns := range []bool{false, true} {
 		for _, kerberos := range []bool{false, true} {
 			t.Run(fmt.Sprintf("dns%t-kerberos%t", dns, kerberos), func(t *testing.T) {
+				t.Parallel()
 				_, path := runtimeFixture(t, false, false)
 				body, err := os.ReadFile(path)
 				if err != nil {
@@ -155,10 +158,9 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 					t.Fatal(err)
 				}
 				rawListeners := make(map[string]any)
-				ports := map[string]int{"dns": availableFixturePort(t, "127.0.0.1"), "kerberos": availableFixturePort(t, "127.0.0.1")}
-				for ports["dns"] == ports["kerberos"] {
-					ports["kerberos"] = availableFixturePort(t, "127.0.0.1")
-				}
+				dnsTCP, dnsUDP := nettest.ListenPair(t)
+				kerberosTCP, kerberosUDP := nettest.ListenPair(t)
+				ports := map[string]int{"dns": dnsTCP.Addr().(*net.TCPAddr).Port, "kerberos": kerberosTCP.Addr().(*net.TCPAddr).Port}
 				for name, enabled := range map[string]bool{"dns": dns, "kerberos": kerberos} {
 					listener := map[string]any{"port": ports[name]}
 					if !enabled {
@@ -177,6 +179,13 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 				}
 				f := &linuxDirectoryFixture{observe: fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1")),
 					http: &http.Client{Timeout: 200 * time.Millisecond}}
+				// The executable cannot inherit proxy descriptors. Hold both namespaces
+				// until startup, then classify any handoff collision without retrying.
+				for _, reservation := range []interface{ Close() error }{dnsTCP, dnsUDP, kerberosTCP, kerberosUDP} {
+					if err := reservation.Close(); err != nil {
+						t.Fatal(err)
+					}
+				}
 				process := launchLinuxProcess(t, binary, []string{"--config", path, "--state-directory", filepath.Join(filepath.Dir(path), "state"),
 					"--observe-addr", f.observe}, nil, "")
 				waitLinux(t, func() bool {
@@ -186,6 +195,9 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 					}
 					for _, endpoint := range status.Listeners.Endpoints {
 						enabled := endpoint.Service == "dns" && dns || endpoint.Service == "kerberos" && kerberos
+						if err := fixtureBindFailure(enabled, endpoint.ErrorCode, endpoint.Error); err != nil {
+							t.Fatalf("daemon listener startup %s/%s: %v", endpoint.Service, endpoint.Transport, err)
+						}
 						if enabled && endpoint.State != "bound" || !enabled && (endpoint.State != "disabled" || endpoint.RetryCount != 0) {
 							return false
 						}
@@ -198,30 +210,55 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 					t.Fatal("shipped daemon did not preserve independent listener policy", status)
 				}
 				process.stop(t, syscall.SIGTERM)
-				for _, endpoint := range status.Listeners.Endpoints {
-					if endpoint.Service == "ldap" {
-						continue
-					}
-					if endpoint.Transport == "tcp" {
-						listener, err := net.Listen("tcp", endpoint.Address.String())
-						if err != nil {
-							t.Fatal("proxy retained TCP socket after shutdown", endpoint, err)
-						}
-						if err := listener.Close(); err != nil {
-							t.Fatal(err)
-						}
-					} else {
-						listener, err := net.ListenPacket("udp", endpoint.Address.String())
-						if err != nil {
-							t.Fatal("proxy retained UDP socket after shutdown", endpoint, err)
-						}
-						if err := listener.Close(); err != nil {
-							t.Fatal(err)
-						}
-					}
+				// Reaping this exact child releases its descriptors. A global
+				// rebind probe may instead encounter another fixture's new owner.
+				if state := process.cmd.ProcessState; state == nil || !state.Exited() || !state.Success() {
+					t.Fatal("daemon retained process/descriptor ownership after shutdown", state)
 				}
 			})
 		}
+	}
+}
+
+func fixtureBindFailure(enabled bool, code uint64, diagnostic string) error {
+	if !enabled || diagnostic == "" {
+		return nil
+	}
+	if code == uint64(syscall.EADDRINUSE) {
+		return fmt.Errorf("paired reservation/startup handoff collision (no test retry): %w", syscall.EADDRINUSE)
+	}
+	return fmt.Errorf("listener startup failed: %s", diagnostic)
+}
+
+func TestLinuxFixtureBindFailureClassification(t *testing.T) {
+	if err := fixtureBindFailure(true, uint64(syscall.EADDRINUSE), "bind failed"); !errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("handoff collision lost cause: %v", err)
+	}
+	if err := fixtureBindFailure(true, uint64(syscall.EACCES), "permission denied"); err == nil || errors.Is(err, syscall.EADDRINUSE) {
+		t.Fatalf("unrelated startup failure hidden/reclassified: %v", err)
+	}
+	if err := fixtureBindFailure(false, uint64(syscall.EADDRINUSE), "disabled"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLinuxFixturePairedPortsUnderPressure(t *testing.T) {
+	for worker := range 16 {
+		t.Run(strconv.Itoa(worker), func(t *testing.T) {
+			t.Parallel()
+			tcp, udp := nettest.ListenPair(t)
+			if tcp.Addr().String() != udp.LocalAddr().String() {
+				t.Fatal("reservation namespaces disagree")
+			}
+			if duplicate, err := net.ListenPacket("udp4", tcp.Addr().String()); err == nil {
+				duplicate.Close()
+				t.Fatal("paired fixture did not retain UDP ownership")
+			}
+			if duplicate, err := net.Listen("tcp4", tcp.Addr().String()); err == nil {
+				duplicate.Close()
+				t.Fatal("paired fixture did not retain TCP ownership")
+			}
+		})
 	}
 }
 

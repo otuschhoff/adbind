@@ -63,14 +63,12 @@ func bindGSSAPIWithSPNCandidates(conn *ldap.Conn, krb5Service *krb5.Service, spn
 }
 
 func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain string) error {
-	targetRealm := strings.ToUpper(targetDomain)
 	krb5Service := krb5.DefaultService()
 
-	resolvedRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
+	targetRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
 	if err != nil {
 		return err
 	}
-	targetRealm = resolvedRealm
 	_ = krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
 
 	spnCandidates := []string{}

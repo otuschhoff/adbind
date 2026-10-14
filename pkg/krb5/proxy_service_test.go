@@ -288,7 +288,7 @@ func TestPinnedKerberosLoginUsesCancellableTransport(t *testing.T) {
 	config.LibDefaults.DefaultRealm = "EXAMPLE.COM"
 	ensureRealmKDCs(config, "EXAMPLE.COM", []string{contextKDCURL}, true)
 	transport := &observedKDCTransport{transport: contextKDCTransport{ctx: ctx, override: listener.Addr().String()}, entered: make(chan struct{})}
-	kerberos := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: transport}))
+	kerberos := client.NewWithPassword("user", "EXAMPLE.COM", "synthetic-secret", config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
 	defer kerberos.Destroy()
 	done := make(chan error, 1)
 	go func() { done <- kerberos.Login() }()

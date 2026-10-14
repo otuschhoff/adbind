@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
-	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 var (
@@ -95,7 +95,7 @@ func (tracker *healthTracker) record(area Area, operation Operation, err error, 
 	}
 	category := 3
 	switch {
-	case errors.Is(err, bolt.ErrDatabaseNotOpen):
+	case errors.Is(err, bolterrors.ErrDatabaseNotOpen):
 		category = 0
 	case errors.Is(err, ErrCorrupt):
 		category = 1

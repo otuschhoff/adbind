@@ -263,7 +263,7 @@ func TestTrustInputAndPolicyAreStrict(t *testing.T) {
 	}
 	config.RootCAs = x509.NewCertPool()
 	another, _ := first.TLSConfig("dc.example.test")
-	if len(another.RootCAs.Subjects()) == 0 {
+	if another.RootCAs.Equal(x509.NewCertPool()) {
 		t.Fatal("mutable TLS config altered generation trust")
 	}
 }

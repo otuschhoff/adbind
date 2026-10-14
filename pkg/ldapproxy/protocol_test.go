@@ -201,7 +201,7 @@ func FuzzBoundedLDAPMessage(f *testing.F) {
 			return
 		}
 		request, err := message(input)
-		if err == nil && (request.id <= 0 || request.id > 0x7fffffff) {
+		if err == nil && request.id <= 0 {
 			t.Fatal("invalid ID accepted")
 		}
 		if err == nil && request.controls {

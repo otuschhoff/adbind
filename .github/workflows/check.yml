@@ -17,10 +17,13 @@ jobs:
         with:
           go-version: '1.26.9'
           cache: true
-      - name: Verify module downloads
-        run: go mod verify
-      - name: Build, test, vet, race, and shuffle
-        run: make check
+      - name: Download and verify prerequisites (network)
+        run: |
+          go mod download
+          go mod verify
+          make lint-tools
+      - name: Format, tidy, lint, build, test, vet, race, and shuffle (offline)
+        run: GOPROXY=off make check
 
       - name: Reachable vulnerability gate
         run: |
@@ -52,11 +55,35 @@ jobs:
           Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
           # Live AD and elevated mutation suites require explicit fixtures.
           Get-ChildItem Env:ADBIND_* | Remove-Item
+          go mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go mod verify
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go run ./cmd/eventlog-resource -check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build ./cmd/...
+          exit $LASTEXITCODE
+      - name: Install pinned Staticcheck (network)
+        run: |
+          Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
+          go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          exit $LASTEXITCODE
+      - name: Native formatter, tidy, and high-signal lint (offline)
+        run: |
+          Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
+          $env:GOPROXY = "off"
+          $gofmt = Join-Path (go env GOROOT) "bin/gofmt.exe"
+          $unformatted = @(Get-ChildItem pkg,cmd,internal -Recurse -File -Filter *.go | ForEach-Object {
+            & $gofmt -l $_.FullName
+            if ($LASTEXITCODE -ne 0) { throw "gofmt failed: $($_.FullName)" }
+          })
+          if ($unformatted.Count -ne 0) { throw "Unformatted maintained files: $($unformatted -join ', ')" }
+          go mod tidy -diff
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $staticcheck = Join-Path (go env GOPATH) "bin/staticcheck.exe"
+          $version = & $staticcheck -version
+          if ($LASTEXITCODE -ne 0 -or $version -ne "staticcheck 2026.2.2 (0.8.2)") { throw "Wrong Staticcheck version or failed version check" }
+          & $staticcheck '-checks=SA*' ./pkg/... ./cmd/... ./internal/...
           exit $LASTEXITCODE
       - name: Build and verify a clean native release package
         run: |

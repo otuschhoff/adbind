@@ -9,6 +9,7 @@ import (
 	"time"
 
 	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 func TestIterationCorruptionCannotAppearComplete(t *testing.T) {
@@ -103,7 +104,7 @@ func TestClosedStoreOperationsReturnErrors(t *testing.T) {
 		"prune": func() error { _, err := store.PruneExpired(1); return err },
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := operation(); !errors.Is(err, bolt.ErrDatabaseNotOpen) {
+			if err := operation(); !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
 				t.Fatalf("closed store returned %v", err)
 			}
 		})
