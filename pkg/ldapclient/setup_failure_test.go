@@ -55,9 +55,9 @@ func TestTrustedSessionPreconditionsAndCancelledWait(t *testing.T) {
 	for _, client := range []*ADClient{
 		{}, {kerberosKeytab: "unused", kerberosPrincipal: "unused"},
 	} {
-		conn, base, err := client.openTrustedDomainSession("trusted.invalid")
-		if conn != nil || base != "" || err == nil {
-			t.Fatalf("incomplete trusted-session configuration accepted: %v %q %v", conn, base, err)
+		session, err := client.openTrustedDomainSession("trusted.invalid")
+		if session != nil || err == nil {
+			t.Fatalf("incomplete trusted-session configuration accepted: %v %v", session, err)
 		}
 	}
 	client := &ADClient{}

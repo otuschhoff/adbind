@@ -2,6 +2,7 @@ package ldapclient
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
@@ -42,6 +43,9 @@ func (s *persistentSearcher) Search(searchRequest *ldap.SearchRequest) (*ldap.Se
 }
 
 func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if searchRequest == nil {
+		return nil, ldap.NewError(ldap.LDAPResultProtocolError, errors.New("LDAP search request is required"))
+	}
 	request := *searchRequest
 	request.Attributes = append([]string(nil), searchRequest.Attributes...)
 	noAttributes := len(request.Attributes) == 1 && request.Attributes[0] == "1.1"

@@ -697,6 +697,9 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 	}
 	conn, err := c.openAuthBindConnContext(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		return fmt.Errorf("authentication failed: %w", err)
 	}
 	defer conn.Close()
@@ -705,6 +708,9 @@ func (c *ADClient) AuthenticateUserContext(ctx context.Context, username, passwo
 
 	// Try to bind with user credentials
 	err = conn.Bind(dn, password)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		return fmt.Errorf("authentication failed: %w", err)
 	}
@@ -746,7 +752,7 @@ func (c *ADClient) openAuthBindConnContext(ctx context.Context) (*authBindConn, 
 	if server == "" {
 		server = "ldap://" + net.JoinHostPort(host, "389")
 	}
-	return dialAuthBindConnContext(ctx, server, trust)
+	return dialAuthBindConnContext(ctx, server, trust, c.dialer)
 }
 
 func ldapTLSConfig(host string) *tls.Config {
@@ -762,10 +768,10 @@ func loadLDAPTLSConfig(host, path string) (*tls.Config, error) {
 }
 
 func dialAuthBindConn(server string, config *tls.Config) (*authBindConn, error) {
-	return dialAuthBindConnContext(context.Background(), server, config)
+	return dialAuthBindConnContext(context.Background(), server, config, nil)
 }
 
-func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Config) (*authBindConn, error) {
+func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Config, dialer ContextDialer) (*authBindConn, error) {
 	if config == nil || config.InsecureSkipVerify || config.ServerName == "" {
 		return nil, fmt.Errorf("password authentication requires TLS certificate and hostname verification")
 	}
@@ -773,7 +779,7 @@ func dialAuthBindConnContext(ctx context.Context, server string, config *tls.Con
 	if config.MinVersion < tls.VersionTLS12 {
 		config.MinVersion = tls.VersionTLS12
 	}
-	conn, raw, err := ldaptransport.Dial(ctx, server, config, nil, nil)
+	conn, raw, err := ldaptransport.Dial(ctx, server, config, dialer, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -830,120 +836,6 @@ func (c *ADClient) GetDomainGUID(dnsDomain string) (string, error) {
 		baseDN = domaininfo.DomainToBaseDN(dnsDomain)
 	}
 	return c.domainInfo.GetDomainGUID(baseDN)
-}
-
-// waitForTrustedLDAPDC blocks until a trusted domain has an LDAP-enabled DC in the router.
-// Trusted domain operations must always target a concrete LDAP-enabled DC, never the bare domain name.
-func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
-	domain := normalizeDomain(dnsDomain)
-	if domain == "" {
-		return dcrouter.DC{}, fmt.Errorf("trusted domain DNS name is empty")
-	}
-
-	router := dcrouter.GetDomainRouter(domain)
-	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
-		return dc, nil
-	}
-
-	ready := make(chan dcrouter.DC, 1)
-	unsubscribe := router.AddOnDcRoleAddLDAP(func(host string, dc *dcrouter.DC) {
-		_ = host
-		if dc == nil || strings.TrimSpace(dc.FQDN) == "" {
-			return
-		}
-		select {
-		case ready <- *dc:
-		default:
-		}
-	})
-	defer unsubscribe()
-
-	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
-		return dc, nil
-	}
-
-	logging.Infof("[TRUSTED-LDAP] Waiting for LDAP-enabled DCs in trusted domain %s", domain)
-	ctx := c.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
-	defer cancel()
-	if dns.IsResolverInitialized() {
-		_, records, err := dns.GetResolver().LookupSRV(ctx, "_ldap._tcp.dc._msdcs."+domain+".")
-		if err == nil && len(records) > 0 {
-			return dcrouter.DC{FQDN: strings.TrimSuffix(records[0].Target, ".")}, nil
-		}
-	}
-
-	select {
-	case dc := <-ready:
-		return dc, nil
-	case <-ctx.Done():
-		return dcrouter.DC{}, ctx.Err()
-	}
-}
-
-func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*ldap.Conn, string, error) {
-	domain := normalizeDomain(dnsDomain)
-	if domain == "" {
-		return nil, "", fmt.Errorf("trusted domain DNS name is empty")
-	}
-	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" {
-		return nil, "", fmt.Errorf("kerberos credentials are required for trusted domain lookup")
-	}
-	if c.dnsDomain == "" {
-		return nil, "", fmt.Errorf("joined domain DNS name is empty")
-	}
-
-	dc, waitErr := c.waitForTrustedLDAPDC(domain)
-	if waitErr != nil {
-		return nil, "", waitErr
-	}
-
-	baseDN := domaininfo.DomainToBaseDN(domain)
-	ctx := c.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	policy := ldaptransport.Policy{}
-	if c.trust != nil {
-		policy = c.trust.Policy()
-	}
-	client, err := NewADClientContext(ctx, Config{Server: "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN, DNSDomain: domain, Domain: c.domain, UseTLS: true, Trust: c.trust, Protection: policy.Protection, TLSCAFile: policy.CAFile, TLSRevocation: policy.Revocation, KerberosKeytab: c.kerberosKeytab, KerberosPrincipal: c.kerberosPrincipal, KerberosServiceSPN: "ldap/" + dc.FQDN + "@" + strings.ToUpper(domain), DebugLDAP: c.debugLDAP})
-	if err != nil {
-		return nil, "", err
-	}
-	return client.conn, baseDN, nil
-}
-
-// GetTrustedDomainGUID connects to a trusted domain via DNS SRV discovery and fetches its domain GUID.
-func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
-	conn, baseDN, err := c.openTrustedDomainSession(dnsDomain)
-	if err != nil {
-		return "", err
-	}
-	defer conn.Close()
-
-	searcher := newPersistentSearcher(conn, "", c.debugLDAP)
-	searcher.ctx = c.ctx
-	domainInfo := domaininfo.NewDomainInfo(searcher, baseDN)
-	return domainInfo.GetDomainGUID(baseDN)
-}
-
-// GetTrustedDomainSites lists the AD sites available in a trusted domain.
-// Sites are domain-scoped, so this queries the trusted domain's own configuration partition.
-func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
-	conn, baseDN, err := c.openTrustedDomainSession(dnsDomain)
-	if err != nil {
-		return nil, err
-	}
-	defer conn.Close()
-
-	searcher := newPersistentSearcher(conn, "", c.debugLDAP)
-	searcher.ctx = c.ctx
-	query := sitequery.NewSiteQuery(searcher, baseDN)
-	return query.ListSites()
 }
 
 // GetForestName retrieves the forest root DNS name via rootDSE.

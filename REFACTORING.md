@@ -1,9 +1,9 @@
 # Consolidated Code Review and Refactoring Plan
 
-Reassessed 2026-10-14 at `0dc199e`; Phases 6-8 subsequently implemented.
+Reassessed 2026-10-14 at `0dc199e`; Phases 6-9 subsequently implemented.
 This is the canonical implementation summary,
 quality assessment and remediation roadmap. Detailed execution narratives
-remain in Git history. Phases 6-8 are **DONE**; Phases 9-11 remain **PENDING**.
+remain in Git history. Phases 6-9 are **DONE**; Phases 10-11 remain **PENDING**.
 
 ## Executive summary
 
@@ -21,22 +21,24 @@ reports restoration/cleanup failures; Unix DNS bootstrap rejects partial reads
 and reports bounded diagnostics. Owner regressions and the complete unchanged
 offline gate pass. Phase 8 adds deterministic shutdown completion, paired
 daemon-port startup verification and pinned formatter/module/SA lint gates.
-The next quality priority is targeted critical-owner coverage, not a wholesale
-redesign; complete Phase 8 clean-export qualification passes.
+Phase 9 adds a public read-contract matrix, direct helper tests and one-shot
+trusted-session ownership, correcting error loss and malformed/closed-session
+false results. The next quality priority is measured capacity, not a wholesale
+redesign; Phase 9 passes the complete unchanged offline gate.
 Aggregate coverage and a green gate are not completeness proofs.
 
 | Dimension | Current assessment | Next improvement |
 |---|---|---|
-| Correctness | POSIX mapping, revision fences, malformed-SRV handling, D-Bus decoding, router synchronization and cached cancellation have regression coverage | Retain identity validation and measure Q8 workloads |
+| Correctness | Identity/revision checks, router synchronization, cancellation and strict metadata/SID membership now have direct controls | Retain identity validation and measure Q8 workloads |
 | Maintainability | Major responsibilities already have owners; residual large LDAP, decoder, router and platform files are not by themselves defects | Test behavior first; extract only cohesive responsibilities |
-| Error handling | Authoritative persistence failures, socket rollback and Unix resolver-input failures preserve causes; cancelled requests do not count as durability failures | Retain explicit failure/ownership contracts |
-| Tests | Reassessment coverage was 60.33%; scoped router/server coverage is 68.0%/59.6%; shutdown and paired-port regressions pass repeated race qualification, but critical owner gaps remain | Q7 failure-oriented tests |
+| Error handling | Persistence/socket/resolver causes are retained; LDAP metadata, membership and owned authentication preserve cancellation and distinguish closed connections from empty results | Retain explicit failure/ownership contracts |
+| Tests | Reassessment coverage was 60.33%; Phase 9 compares old/new tests on identical source and directly covers selected LDAP/helper failure contracts, not every AD behavior | Preserve direct controls and explicit live/platform boundaries |
 | Scalability | Store iteration is paged, but mapped cache hits perform repeated full scans; retired health history is retained | Q8 workload measurements and bounded ownership |
 | Debuggability | Fixed-cardinality persistence diagnostics, service-health generations and stage-only Unix resolver warnings expose failures without dumping resolver contents | Preserve bounded, non-sensitive diagnostics |
 | Go practices | Read-only formatting/tidy and pinned Staticcheck SA checks pass; 34 initial Linux and 30 Windows diagnostics reviewed; native CI checks configured | Preserve scoped triage rather than blanket suppression |
 | Documentation/release | Canonical guides exist; this update removes repeated history and corrects toolchain wording; Linux ZIP delivery is incomplete in CI configuration | Q9 exact artifact/attestation contract |
 
-**Next:** Phase 9 targeted coverage, Phase 10 measured capacity and
+**Next:** Phase 10 measured capacity, followed by
 Phase 11 delivery consistency. Phase 5 live qualification remains separately
 **BLOCKED / UNQUALIFIED**.
 
@@ -52,6 +54,12 @@ regressions and compatibility controls. Phase 7 adds cancellation, rollback
 and resolver-input failure controls without host repair or privileged tests.
 Phase 8 adds quality-gate negative controls and reviews the complete selected
 Staticcheck diagnostic inventory; it is not an all-checks lint certification.
+Phase 9 uses actual loopback TLS/LDAP fixtures and injected searchers, not a
+successful fake Kerberos bind. Its matching-source coverage baseline runs the
+145 parent Test/Fuzz entrypoints against the same production statements as the
+expanded suite. The maintained selection still has 62 packages; the current
+inventory is 722 maintained Go files (361 tests / 361 production), plus four
+excluded root scratch programs.
 
 - Reassessment inventory (`0dc199e`): 706 tracked Go files overall; 702 in
   `pkg/`, `cmd/`, `internal/`, including
@@ -73,6 +81,10 @@ Staticcheck diagnostic inventory; it is not an all-checks lint certification.
 | Phase 8 fixture controls | Final 100 shuffled race repetitions pass: four concurrent actual-daemon enablement cases plus 16-way paired-reservation pressure; daemon owner **164.994s** |
 | Phase 8 cross-builds | Windows amd64 netutil/release tests and all commands compile; Windows SA analysis covers selected shared/native tests, not native execution |
 | Phase 8 complete clean-export `GOPROXY=off make check` | **Pass, 894s**; new quality checks plus unchanged build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **232.505s**, unchanged budgets |
+| Phase 9 matched-source owner coverage | Old versus expanded tests on identical final production statements: LDAP client **24.6% -> 36.7%**, query **83.5% -> 89.0%**, SID lookup **53.6% -> 86.0%**, LDAP utilities **32.5% -> 57.1%**; metadata/SID/trust helpers **0% -> 100%**, site query **0% -> 75.0%** |
+| Phase 9 compatibility/portability | Affected caller suites and maintained vet pass; decoder owner remains **1,184 / 2,872 = 41.2%** with unchanged source/goldens; Windows amd64 owner test binaries and all commands cross-compile, Windows SA selection passes; no native execution claim |
+| Phase 9 repeated races | All eight selected owners pass **100** shuffled race repetitions; LDAP client **676.211s**, command **677s**; scoped synthetic host-CA fixtures preserve real TLS and wrong-CA refusal |
+| Phase 9 complete clean-export `GOPROXY=off make check` | **Pass, 882s**; quality/resources/build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **223.655s**, daemon **111.683s**; unchanged scope and budgets |
 | Parent callback/debug regressions, `-race` | **Fail** on `0dc199e`: DNS callback access, router debug reads and global registry iteration race |
 | Phase 6 focused regressions and controls | **Pass**, nine tests repeated 100 times with race detection and random shuffle in **18.396s**; owner suite/vet pass, coverage **68.0%** |
 | Phase 6 Windows amd64 | Router test binary and all maintained commands cross-compile; no native execution |
@@ -149,6 +161,14 @@ Preserve these decisions rather than adding another broad service layer:
   restore temporary directory ownership before successful publication; failed
   setup stops admission and returns joined rollback errors. Pre-bound
   listeners bypass filesystem/privileged setup.
+- **LDAP ownership:** context-scoped reads borrow the existing connection;
+  separate password and trusted metadata sessions own their cleanup. Trusted
+  reads live in [one cohesive owner](pkg/ldapclient/trusted_session.go), not a
+  generic connector layer. Paging owns its request/control state and preserves
+  non-paging controls. Metadata requires a single entry/value; token expansion
+  verifies the requested SID, returned DN/SID and every membership before
+  selecting output. Closed sessions are operational errors, not empty lookup
+  success. Error wrapping retains cancellation and LDAP result codes.
 - **DNS:** publish the fully constructed singleton under synchronization;
   construction and provider callbacks stay outside the publication lock.
   Initialization is first-config-wins; optional capability probes must tolerate
@@ -185,7 +205,8 @@ are distinct contracts and do not erase previous qualification evidence.
 | Phase 4 follow-up | `0dc199e` | DNS singleton publication race, malformed SRV panic, discovery cancellation and authentication lease regressions |
 | Phase 6 / Q1 | `d1dfff5` | Synchronized router callbacks/debug, owned notification snapshots and safe global debug propagation |
 | Phase 7 / Q2-Q4 | `ef928c5` | Request-aware cached work, bounded truthful socket rollback and explicit Unix resolver-input failures |
-| Phase 8 / Q5-Q6 | This change; complete gate passes | Deterministic completion and paired-port startup controls; pinned read-only format/tidy/SA gates with native CI coverage |
+| Phase 8 / Q5-Q6 | `7573fd9` | Deterministic completion and paired-port startup controls; pinned read-only format/tidy/SA gates with native CI coverage |
+| Phase 9 / Q7 | This change; DONE | Direct critical-owner contract matrix, strict malformed-result/error handling and cohesive trusted-session lifetime; complete unchanged gate passes |
 
 Both historical race seeds remain `1789043125467111301` and
 `1789043125432650147`, each count2; random shuffle remains count3. Automount
@@ -388,22 +409,34 @@ success, format drift/syntax errors, tidy drift, missing/stale tooling,
 failed version-command status and analyzer failures,
 including platform-excluded Go files and read-only behavior.
 
-### Q7 / P2: Critical owner contracts still lack direct failure-path evidence
+### Q7 / P2: Critical owner contracts — closed for the selected scope
 
-The low-covered LDAP client includes zero owner coverage for several search,
-paging and trusted-domain public methods. Extracted `domaininfo` and
-`domainsid` helpers show 0% in this run; they are used by the LDAP facade.
-This does not mean no caller exercises them. Large owners such as
+At reassessment, the low-covered LDAP client had zero owner coverage for
+several search, paging and trusted-domain public methods. Extracted
+`domaininfo` and `domainsid` helpers showed 0% owner coverage despite their
+LDAP facade callers. This did not mean no caller exercised them. Large owners such as
 [LDAP client](pkg/ldapclient/ad_client.go) and
 [packet decoder](cmd/strace-decode/packet_decode.go) still mix substantial
 orchestration or protocol responsibilities.
 
-**Remedy:** map live call sites and reachable failure branches before adding
-tests or deleting apparent legacy helpers. Prioritize authenticated search,
-paging cancellation, trusted-session close/retirement, malformed directory
-results and public socket cleanup. Use fake transports/servers and output
-contracts. Extract cohesive code only after tests establish its behavior.
-Require a branch/contract matrix, not a repository-wide percentage target.
+**Implemented:** the [Phase 9 matrix](#phase-9--cover-critical-owners-before-further-extraction-q7)
+maps production call sites to failure and valid controls. Public read wrappers
+are exercised over actual protected loopback connections; direct helper
+instrumentation no longer hides their coverage behind callers. Parent controls
+reproduced error-cause loss and paging request mutation/cancellation failures.
+Re-evaluation also found closed asynchronous searches yielding empty success,
+password-bind cancellation becoming a transport error, and second-stage site
+queries losing LDAP codes. These are corrected at their owning boundaries.
+
+Trusted metadata orchestration is extracted with query/cleanup controls;
+its one-shot owner closes exactly its own connection. SID expansion
+rejects nil/ambiguous results, changed identities and malformed or foreign
+memberships rather than emitting partial authorization data. Valid binary/text
+SIDs, signed/unsigned group flags, deduplication and existing exclusion rules
+have controls. No unused trust connector placeholder is implemented or deleted.
+All selected owners pass 100 shuffled race repetitions and the complete
+clean-export gate passes; the matrix explicitly retains live/platform
+boundaries rather than claiming exhaustive LDAP or decoder coverage.
 
 ### Q8 / P2: Lookup cost and retired routing state lack capacity qualification
 
@@ -446,7 +479,7 @@ historical benchmark toolchain provenance remains unchanged.
 
 ## New remediation roadmap
 
-Phase 6 is **DONE**; Phases 7-11 remain **PENDING**. Numbering continues the
+Phases 6-9 are **DONE**; Phases 10-11 remain **PENDING**. Numbering continues the
 completed work rather than renaming it. Dependencies are technical
 prerequisites, not permission to bundle unrelated owners into one large patch.
 
@@ -576,11 +609,13 @@ exclusions, automatic gate installation, native Windows test removal or
 changes to historical seeds/counts/budgets. Only the SA bug-finding family is
 enabled; reviewed intentional compatibility directives remain line-local.
 Child-process startup is verified and collision-classified, not represented
-as atomic socket transfer. No further in-scope findings remain after these
-controls and the complete gate. Phase 9 is next; Q7-Q9 and live
-Phase 5 qualification remain open.
+as atomic socket transfer. No further Phase 8 findings remain after these
+controls and the complete gate. Phase 8 alone does not close Q7-Q9 or live
+Phase 5 qualification.
 
 ### Phase 9 — Cover critical owners before further extraction (Q7)
+
+**DONE.** Parent: `7573fd9`.
 
 **Prerequisite:** Phases 6-7 for changed contracts; Phase 8 for baseline gates.
 
@@ -597,6 +632,45 @@ new branches are covered or have a documented platform/live boundary.
 Compare matching-source coverage, preserve goldens and run relevant races,
 vet and native/cross-build checks. File size or percentage alone is not exit
 evidence. Do not implement unused trust placeholders without a separate need.
+
+**Selected contract/call-site matrix:** direct `Domain` metadata/scanner,
+enumeration and winbind operations use the LDAP facade; the facade delegates
+to the helper owners below. `Domain.authenticateLDAPOnce` remains the
+no-password-replay/borrower-retirement owner.
+
+| Contract and live caller | Permanent failure and valid evidence | Boundary |
+|---|---|---|
+| 26 facade reads: raw/paged searches, user/group lookup/listing, metadata, SID/name/numeric mapping and membership; `Domain` query/enumeration/winbind callers | [Read matrix](pkg/ldapclient/read_contracts_test.go): valid payloads, pre-cancel with no wire search, LDAP busy, reuse after scoped failure and closed-session refusal | Anonymous-root override is only a protected read fixture, not positive machine authority |
+| Paged enumeration and `SearchWithPaging` | [Query controls](pkg/ldapquery/paging_test.go): immutable caller request, retained critical controls, owned cookies, concurrent reuse, nil/malformed results/controls, cancellation and second-page failure; [wire controls](pkg/ldapclient/paging_contracts_test.go) reject partial pages and retain shared-session usability | Missing optional response paging control still terminates normally; no new cursor protocol |
+| `AuthenticateUserContext`; Domain/PAM authentication | [Public authentication](pkg/ldapclient/auth_contracts_test.go): exact password and unique DN without POSIX attributes, credential versus busy/trust failures, missing/ambiguous DN, cancellation at lookup/dial/bind, retained dialer, no replay/shared close | Existing [Domain lease controls](pkg/domain/auth_failure_test.go) retain retirement/health behavior |
+| RootDSE, NetBIOS, GUID, forest; Domain metadata/scanner and site queries | [Metadata owner](pkg/domaininfo/info_test.go): request base/scope/attributes/filter escaping, binary GUID shape, override, transport causes, nil/empty/duplicate entries, missing/multi-valued fields and parsed DN conversion | Decoded directory data; not exhaustive third-party BER-decoder certification |
+| Domain/computer SID; Domain metadata and winbind | [SID owner](pkg/domainsid/domainsid_test.go): binary SID result, exact scope/filter, missing configuration/hostname, transport cause and malformed/ambiguous results | Preserve binary directory-SID semantics |
+| Trust listing; Domain/winbind trust enumeration | [Trust owner](pkg/trustdomain/domain_test.go): valid/empty lists, flags/type/state, ignored nameless records and legacy malformed-number defaults; transport/nil-entry failure returns no partial list | Unused connector methods remain explicit refusals, not a second trust implementation |
+| Token/alias/name lookup; Domain winbind expansion | [SID contracts](pkg/sidlookup/contracts_test.go) plus existing membership tests: errors retain causes; unique identities, matching token DN/SID, complete binary/text membership and deduplication; malformed/foreign aliases refuse; both group-flag representations work | Invalid directory identities now fail closed intentionally; no POSIX-policy relaxation |
+| Trusted GUID/sites; Domain metadata scanner | [Owned session controls](pkg/ldapclient/trusted_session_test.go): successful/failed/cancelled reads close only the owned session; second-stage LDAP errors, routed DC, inherited dialer, cancellation/deadline and preconditions | Actual cross-realm GSSAPI establishment and DNS/role-add integration remain consenting-lab boundaries; query ownership is exercised directly, not through fake GSSAPI success |
+| Site/configuration partition used by trusted reads | [Site owner](pkg/sitequery/sitequery_test.go): exact request shape, valid/empty results, missing/ambiguous context, nil entries and first/second-stage error causes | CLDAP/subnet detection algorithms are unchanged |
+| Closed or invalid asynchronous searches | [Utility controls](pkg/ldaputil/context_test.go): real closed `ldap.Conn` refuses normal/bounded searches; nil request never reaches transport | Final connection-state selection is conservative; shared reads never claim a reusable closed session |
+| Public socket cleanup and decoder output | Existing [socket rollback controls](pkg/server/socket_setup_test.go) and decoder suite/goldens retained; affected callers pass | Phase 7 owns socket cleanup; no unrelated decoder extraction |
+
+**Re-evaluation:** direct metadata, domain-SID and trust owners reach **100%**
+statement coverage; selected paging and site/subnet-list methods also reach
+**100%**. This does not imply every LDAP client, site-detection, decoder or
+Kerberos branch is covered. Old/new coverage uses identical denominators,
+not stale profiles mapped onto extracted source. No dependency, wire/golden,
+format/lint configuration or maintained race-budget change is required.
+All eight selected owners pass 100 shuffled race repetitions; the complete
+clean-export gate passes in **882s**, retaining all seeds, counts and budgets.
+Re-evaluation additionally reproduced uppercase attribute names silently
+dropping memberships and ambiguous DN fallback selecting a query target.
+Membership, trust and site projections now honor LDAP's case-insensitive
+attribute names; fallback DN selection requires one value before any follow-up
+search. Valid controls cover both naming cases and retain ordinary exclusions.
+Directory-contract fixtures use scoped synthetic host-CA inputs: a 100-repeat
+run exposed excessive repeated host-store parsing, not a blocked LDAP operation.
+Real TLS verification and the untrusted-CA negative control remain; trust-store
+discovery retains its own owner tests. The original seed passes count3 in
+**22.456s**, and all eight owners pass 100 shuffled races (LDAP client
+**676.211s**) without changing timeouts, counts or production trust policy.
 
 ### Phase 10 — Establish and enforce capacity ownership (Q8)
 

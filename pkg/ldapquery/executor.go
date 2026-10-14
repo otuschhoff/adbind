@@ -109,7 +109,7 @@ func (qe *QueryExecutor) observe(queryType, method string, start time.Time, err 
 
 // SearchWithPaging executes an LDAP search with pagination support.
 // If pageSize <= 0, returns all results without paging.
-func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
+func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (entries []*ldap.Entry, err error) {
 	ctx := qe.ctx
 	if ctx == nil {
 		ctx = context.Background()
@@ -120,46 +120,63 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) ([]
 	start := time.Now()
 	method := "QueryExecutor.SearchWithPaging"
 	queryType := "search.paged"
-	if qe.pageSize <= 0 {
-		sr, err := qe.searcher.Search(searchRequest)
-		qe.observe(queryType, method, start, err)
-		if err != nil {
-			return nil, err
-		}
-		if sr == nil {
-			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
-		}
-		return sr.Entries, nil
+	defer func() { qe.observe(queryType, method, start, err) }()
+	if searchRequest == nil {
+		return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 	}
-
-	entries := make([]*ldap.Entry, 0, qe.pageSize)
-	pagingControl := ldap.NewControlPaging(uint32(qe.pageSize))
-
+	request := *searchRequest
+	var pagingControl *ldap.ControlPaging
+	if qe.pageSize > 0 {
+		entries = make([]*ldap.Entry, 0, qe.pageSize)
+		pagingControl = ldap.NewControlPaging(uint32(qe.pageSize))
+		request.Controls = make([]ldap.Control, 0, len(searchRequest.Controls)+1)
+		for _, control := range searchRequest.Controls {
+			if control == nil {
+				return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
+			}
+			if control.GetControlType() != ldap.ControlTypePaging {
+				request.Controls = append(request.Controls, control)
+			}
+		}
+		request.Controls = append(request.Controls, pagingControl)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		searchRequest.Controls = []ldap.Control{pagingControl}
-		sr, err := qe.searcher.Search(searchRequest)
+		sr, err := qe.searcher.Search(&request)
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if err != nil {
-			qe.observe(queryType, method, start, err)
 			return nil, err
 		}
 		if sr == nil {
 			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 		}
+		for _, entry := range sr.Entries {
+			if entry == nil {
+				return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
+			}
+		}
+		if pagingControl == nil {
+			return sr.Entries, nil
+		}
 		entries = append(entries, sr.Entries...)
 
 		control := ldap.FindControl(sr.Controls, ldap.ControlTypePaging)
-		pagingResult, ok := control.(*ldap.ControlPaging)
-		if !ok || pagingResult == nil || len(pagingResult.Cookie) == 0 {
-			break
+		if control == nil {
+			return entries, nil
 		}
-		pagingControl.SetCookie(pagingResult.Cookie)
+		pagingResult, ok := control.(*ldap.ControlPaging)
+		if !ok || pagingResult == nil {
+			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
+		}
+		if len(pagingResult.Cookie) == 0 {
+			return entries, nil
+		}
+		pagingControl.SetCookie(append([]byte(nil), pagingResult.Cookie...))
 	}
-
-	qe.observe(queryType, method, start, nil)
-	return entries, nil
 }
 
 // GetUserByName retrieves a user by username.

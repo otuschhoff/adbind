@@ -40,13 +40,13 @@ func (d *DomainInfo) GetRootDSE(attributes []string) (*ldap.Entry, error) {
 
 	rootRes, err := d.searcher.Search(rootReq)
 	if err != nil {
-		return nil, fmt.Errorf("rootDSE search failed: %v", err)
+		return nil, fmt.Errorf("rootDSE search failed: %w", err)
 	}
-	if len(rootRes.Entries) == 0 {
-		return nil, fmt.Errorf("rootDSE search returned no entries")
+	entry, err := ldapattr.EntryFromResult(rootRes, "rootDSE")
+	if err != nil {
+		return nil, fmt.Errorf("rootDSE result: %w", err)
 	}
-
-	return rootRes.Entries[0], nil
+	return entry, nil
 }
 
 // GetNetBIOSName retrieves the NetBIOS domain name from Active Directory configuration.
@@ -57,10 +57,13 @@ func (d *DomainInfo) GetNetBIOSName() (string, error) {
 		return "", err
 	}
 
-	defaultNC := rootEntry.GetAttributeValue("defaultNamingContext")
-	configNC := rootEntry.GetAttributeValue("configurationNamingContext")
-	if defaultNC == "" || configNC == "" {
-		return "", fmt.Errorf("missing naming contexts in rootDSE")
+	defaultNC, err := ldapattr.SingleAttribute(rootEntry, "defaultNamingContext")
+	if err != nil {
+		return "", err
+	}
+	configNC, err := ldapattr.SingleAttribute(rootEntry, "configurationNamingContext")
+	if err != nil {
+		return "", err
 	}
 
 	partitionsDN := "CN=Partitions," + configNC
@@ -75,18 +78,13 @@ func (d *DomainInfo) GetNetBIOSName() (string, error) {
 
 	partitionsRes, err := d.searcher.Search(partitionsReq)
 	if err != nil {
-		return "", fmt.Errorf("partitions search failed: %v", err)
+		return "", fmt.Errorf("partitions search failed: %w", err)
 	}
-	if len(partitionsRes.Entries) == 0 {
-		return "", fmt.Errorf("no crossRef found for default naming context")
+	entry, err := ldapattr.EntryFromResult(partitionsRes, "crossRef")
+	if err != nil {
+		return "", err
 	}
-
-	netbios := partitionsRes.Entries[0].GetAttributeValue("nETBIOSName")
-	if netbios == "" {
-		return "", fmt.Errorf("nETBIOSName is empty")
-	}
-
-	return netbios, nil
+	return ldapattr.SingleAttribute(entry, "nETBIOSName")
 }
 
 // GetDomainGUID retrieves the objectGUID for the domain.
@@ -114,16 +112,19 @@ func (d *DomainInfo) GetDomainGUID(baseDNOverride string) (string, error) {
 
 	result, err := d.searcher.Search(searchRequest)
 	if err != nil {
-		return "", fmt.Errorf("domain GUID search failed: %v", err)
+		return "", fmt.Errorf("domain GUID search failed: %w", err)
 	}
-	if len(result.Entries) == 0 {
-		return "", fmt.Errorf("domain GUID search returned no entries")
+	entry, err := ldapattr.EntryFromResult(result, "objectGUID")
+	if err != nil {
+		return "", err
 	}
-
-	guidRaw := result.Entries[0].GetRawAttributeValue("objectGUID")
-	guid := ldapattr.FormatGUID(guidRaw)
+	guidRaw, err := ldapattr.SingleAttribute(entry, "objectGUID")
+	if err != nil {
+		return "", err
+	}
+	guid := ldapattr.FormatGUID([]byte(guidRaw))
 	if guid == "" {
-		return "", fmt.Errorf("domain GUID is empty")
+		return "", &ldapattr.MappingError{Attribute: "objectGUID", Kind: ldapattr.ErrInvalidMapping}
 	}
 
 	return guid, nil
@@ -136,7 +137,10 @@ func (d *DomainInfo) GetForestName() (string, error) {
 		return "", err
 	}
 
-	rootNC := rootEntry.GetAttributeValue("rootDomainNamingContext")
+	rootNC, err := ldapattr.SingleAttribute(rootEntry, "rootDomainNamingContext")
+	if err != nil {
+		return "", err
+	}
 	forest := DNToDomain(rootNC)
 	if forest == "" {
 		return "", fmt.Errorf("root domain naming context is empty")
@@ -150,7 +154,7 @@ func (d *DomainInfo) GetForestName() (string, error) {
 func DomainToBaseDN(domain string) string {
 	parts := strings.Split(domain, ".")
 	for i, part := range parts {
-		parts[i] = "DC=" + part
+		parts[i] = "DC=" + ldap.EscapeDN(part)
 	}
 	return strings.Join(parts, ",")
 }
@@ -159,15 +163,16 @@ func DomainToBaseDN(domain string) string {
 // Extracts DC components and joins them with dots.
 // Example: "DC=example,DC=com" → "example.com"
 func DNToDomain(dn string) string {
-	if dn == "" {
+	parsed, err := ldap.ParseDN(dn)
+	if err != nil {
 		return ""
 	}
-	components := strings.Split(dn, ",")
-	parts := make([]string, 0, len(components))
-	for _, component := range components {
-		component = strings.TrimSpace(component)
-		if strings.HasPrefix(strings.ToLower(component), "dc=") {
-			parts = append(parts, component[3:])
+	parts := make([]string, 0, len(parsed.RDNs))
+	for _, rdn := range parsed.RDNs {
+		for _, attr := range rdn.Attributes {
+			if strings.EqualFold(attr.Type, "DC") {
+				parts = append(parts, attr.Value)
+			}
 		}
 	}
 	return strings.Join(parts, ".")

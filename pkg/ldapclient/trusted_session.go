@@ -1,0 +1,141 @@
+package ldapclient
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/pkg/ldaputil"
+	"github.com/otuschhoff/adbind/pkg/logging"
+	"github.com/otuschhoff/adbind/pkg/sitequery"
+)
+
+// A trustedDomainSession owns one protected connection for one metadata read.
+type trustedDomainSession struct {
+	searcher *persistentSearcher
+	baseDN   string
+}
+
+func (s *trustedDomainSession) domainGUID() (string, error) {
+	defer s.searcher.conn.Close()
+	return domaininfo.NewDomainInfo(s.searcher, s.baseDN).GetDomainGUID("")
+}
+
+func (s *trustedDomainSession) sites() ([]string, error) {
+	defer s.searcher.conn.Close()
+	return sitequery.NewSiteQuery(s.searcher, s.baseDN).ListSites()
+}
+
+// waitForTrustedLDAPDC requires a concrete LDAP-enabled DC, never a bare domain.
+func (c *ADClient) waitForTrustedLDAPDC(dnsDomain string) (dcrouter.DC, error) {
+	domain := normalizeDomain(dnsDomain)
+	if domain == "" {
+		return dcrouter.DC{}, fmt.Errorf("trusted domain DNS name is empty")
+	}
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return dcrouter.DC{}, err
+	}
+	router := dcrouter.GetDomainRouter(domain)
+	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
+		return dc, nil
+	}
+
+	ready := make(chan dcrouter.DC, 1)
+	unsubscribe := router.AddOnDcRoleAddLDAP(func(_ string, dc *dcrouter.DC) {
+		if dc == nil || strings.TrimSpace(dc.FQDN) == "" {
+			return
+		}
+		select {
+		case ready <- *dc:
+		default:
+		}
+	})
+	defer unsubscribe()
+	if dc, ok := router.GetDCWithRole(dcrouter.DCRoleLDAP); ok && strings.TrimSpace(dc.FQDN) != "" {
+		return dc, nil
+	}
+	logging.Infof("[TRUSTED-LDAP] Waiting for LDAP-enabled DCs in trusted domain %s", domain)
+	if dns.IsResolverInitialized() {
+		_, records, err := dns.GetResolver().LookupSRV(ctx, "_ldap._tcp.dc._msdcs."+domain+".")
+		if err == nil && len(records) > 0 {
+			return dcrouter.DC{FQDN: strings.TrimSuffix(records[0].Target, ".")}, nil
+		}
+	}
+	select {
+	case dc := <-ready:
+		if err := ctx.Err(); err != nil {
+			return dcrouter.DC{}, err
+		}
+		return dc, nil
+	case <-ctx.Done():
+		return dcrouter.DC{}, ctx.Err()
+	}
+}
+
+func (c *ADClient) openTrustedDomainSession(dnsDomain string) (*trustedDomainSession, error) {
+	domain := normalizeDomain(dnsDomain)
+	if domain == "" {
+		return nil, fmt.Errorf("trusted domain DNS name is empty")
+	}
+	if c.kerberosKeytab == "" || c.kerberosPrincipal == "" {
+		return nil, fmt.Errorf("kerberos credentials are required for trusted domain lookup")
+	}
+	if c.dnsDomain == "" {
+		return nil, fmt.Errorf("joined domain DNS name is empty")
+	}
+	dc, err := c.waitForTrustedLDAPDC(domain)
+	if err != nil {
+		return nil, err
+	}
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	policy := ldaptransport.Policy{}
+	if c.trust != nil {
+		policy = c.trust.Policy()
+	}
+	baseDN := domaininfo.DomainToBaseDN(domain)
+	client, err := NewADClientContext(ctx, Config{
+		Server: "ldap://" + net.JoinHostPort(dc.FQDN, "389"), BaseDN: baseDN,
+		DNSDomain: domain, Domain: c.domain, UseTLS: true, Trust: c.trust, Dialer: c.dialer,
+		Protection: policy.Protection, TLSCAFile: policy.CAFile, TLSRevocation: policy.Revocation,
+		KerberosKeytab: c.kerberosKeytab, KerberosPrincipal: c.kerberosPrincipal,
+		KerberosServiceSPN: "ldap/" + dc.FQDN + "@" + strings.ToUpper(domain), DebugLDAP: c.debugLDAP,
+	})
+	if err != nil {
+		return nil, err
+	}
+	searcher := newPersistentSearcher(client.conn, client.serverHost, c.debugLDAP)
+	searcher.ctx = ctx
+	return &trustedDomainSession{searcher: searcher, baseDN: baseDN}, nil
+}
+
+// GetTrustedDomainGUID reads a trusted domain through a separately owned session.
+func (c *ADClient) GetTrustedDomainGUID(dnsDomain string) (string, error) {
+	session, err := c.openTrustedDomainSession(dnsDomain)
+	if err != nil {
+		return "", err
+	}
+	return session.domainGUID()
+}
+
+// GetTrustedDomainSites reads the trusted domain's own configuration partition.
+func (c *ADClient) GetTrustedDomainSites(dnsDomain string) ([]string, error) {
+	session, err := c.openTrustedDomainSession(dnsDomain)
+	if err != nil {
+		return nil, err
+	}
+	return session.sites()
+}

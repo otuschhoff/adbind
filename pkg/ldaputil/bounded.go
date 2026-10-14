@@ -12,6 +12,9 @@ import (
 func SearchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	if request == nil {
+		return nil, ldap.NewError(ldap.LDAPResultProtocolError, errors.New("LDAP search request is required"))
+	}
 	response := conn.SearchAsync(ctx, request, 0)
 	defer func() {
 		cancel()
@@ -63,6 +66,9 @@ func SearchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 		return nil, err
 	}
 	if err := response.Err(); err != nil {
+		return nil, err
+	}
+	if err := searchConnectionError(conn); err != nil {
 		return nil, err
 	}
 	return result, nil
