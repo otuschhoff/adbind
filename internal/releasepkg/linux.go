@@ -196,9 +196,7 @@ func archiveLinux(files map[string][]byte, version, target string) ([]byte, erro
 	if err := ValidateTarget(target); err != nil || target == "windows-amd64" {
 		return nil, errors.New("Linux archive requires linux-amd64 or linux-arm64")
 	}
-	expected := append([]string{"README.txt"}, linuxArtifacts...)
-	expected = append(expected, linuxDocuments...)
-	return archivePayload(files, version, target, expected)
+	return archivePayload(files, version, target, archiveNames(target))
 }
 
 func BuildLinux(sourceDir, artifactDir, outputDir, version, target string) (string, error) {
@@ -210,5 +208,5 @@ func BuildLinux(sourceDir, artifactDir, outputDir, version, target string) (stri
 	if err != nil {
 		return "", err
 	}
-	return writeArchive(body, outputDir, "adbind-"+version+"-"+target+".zip")
+	return writeOutput(body, outputDir, "adbind-"+version+"-"+target+".zip")
 }

@@ -1,0 +1,272 @@
+package releasepkg
+
+import (
+	"archive/zip"
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+var deliveryTargets = []string{"windows-amd64", "linux-amd64", "linux-arm64"}
+
+// DeliveryFiles is the exact publication/attestation allowlist. An empty target
+// selects the complete release; target groups retain the legacy raw amd64 files.
+func DeliveryFiles(version, target string) ([]string, error) {
+	if err := ValidateVersion(version); err != nil {
+		return nil, err
+	}
+	var names []string
+	if target == "" || target == "linux-amd64" {
+		names = []string{"adbind", "adctl", "sbom.cdx.json"}
+	}
+	targets := deliveryTargets
+	if target != "" {
+		if err := ValidateTarget(target); err != nil {
+			return nil, err
+		}
+		targets = []string{target}
+	}
+	for _, target := range targets {
+		names = append(names, "adbind-"+version+"-"+target+".zip")
+	}
+	return append(names, "SHA256SUMS"), nil
+}
+
+func inputLimit(name string) int64 {
+	switch {
+	case strings.HasSuffix(name, ".zip"):
+		return 384 << 20
+	case name == "adbind" || name == "adctl" || name == "adbind.exe" || name == "adctl.exe":
+		return 128 << 20
+	case strings.HasPrefix(name, "sbom."):
+		return 16 << 20
+	default:
+		return maxOperatorBytes
+	}
+}
+
+func checkDeliveryFiles(root *os.Root, names []string) error {
+	for _, name := range names {
+		info, err := root.Lstat(name)
+		if err != nil {
+			return fmt.Errorf("delivery %s: %w", name, err)
+		}
+		if !info.Mode().IsRegular() || info.Size() == 0 || info.Size() > inputLimit(name) {
+			return fmt.Errorf("delivery %s must be a bounded nonempty regular file, not a link", name)
+		}
+	}
+	return nil
+}
+
+func validateArchive(body []byte, version, target string, operator map[string][]byte, verify func([]byte, string, string) error) error {
+	reader, err := zip.NewReader(bytes.NewReader(body), int64(len(body)))
+	if err != nil {
+		return err
+	}
+	allowed := map[string]bool{"manifest.json": true, "SHA256SUMS": true}
+	for _, name := range archiveNames(target) {
+		allowed[name] = true
+	}
+	if _, ok := operator["LICENSE"]; ok {
+		allowed["LICENSE"] = true
+	}
+	if len(reader.File) != len(allowed) {
+		return errors.New("archive must contain exactly the required payload and metadata")
+	}
+	payload := make(map[string][]byte, len(allowed))
+	for _, entry := range reader.File {
+		_, duplicate := payload[entry.Name]
+		if !allowed[entry.Name] || duplicate || !entry.Mode().IsRegular() {
+			return fmt.Errorf("unexpected, duplicate or nonregular archive entry %s", entry.Name)
+		}
+		limit := inputLimit(entry.Name)
+		if entry.UncompressedSize64 > uint64(limit) {
+			return fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
+		}
+		file, err := entry.Open()
+		if err != nil {
+			return err
+		}
+		content, readErr := io.ReadAll(io.LimitReader(file, limit+1))
+		closeErr := file.Close()
+		if err := errors.Join(readErr, closeErr); err != nil {
+			return fmt.Errorf("%s: %w", entry.Name, err)
+		}
+		if int64(len(content)) > limit {
+			return fmt.Errorf("archive entry %s exceeds input limit", entry.Name)
+		}
+		payload[entry.Name] = content
+	}
+	for name, want := range operator {
+		if !bytes.Equal(payload[name], want) {
+			return fmt.Errorf("archive operator document %s differs from canonical source", name)
+		}
+	}
+	for _, command := range []string{"adbind", "adctl"} {
+		name := command
+		if target == "windows-amd64" {
+			name += ".exe"
+		}
+		if err := verify(payload[name], name, version); err != nil {
+			return err
+		}
+		inventory := payload["sbom."+command+".cdx.json"]
+		canonical, err := canonicalSBOM(inventory)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(inventory, canonical) {
+			return fmt.Errorf("%s inventory is not canonical", name)
+		}
+		if err := verifyInventory(inventory, payload[name], name, version); err != nil {
+			return fmt.Errorf("%s inventory: %w", name, err)
+		}
+	}
+	delete(payload, "manifest.json")
+	delete(payload, "SHA256SUMS")
+	canonical, err := archivePayload(payload, version, target, archiveNames(target))
+	if err != nil {
+		return err
+	}
+	// Rebuilding checks every digest, manifest field, entry order, permission and
+	// timestamp, rather than accepting a self-consistent but noncanonical ZIP.
+	if !bytes.Equal(body, canonical) {
+		return errors.New("archive checksum, manifest or reproducibility mismatch")
+	}
+	return nil
+}
+
+func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
+	names, err := DeliveryFiles(version, "")
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.OpenRoot(artifactDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	if err := checkDeliveryFiles(root, names[:len(names)-1]); err != nil {
+		return nil, err
+	}
+	source, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return nil, err
+	}
+	defer source.Close()
+	windows, err := operatorFiles(source)
+	if err != nil {
+		return nil, err
+	}
+	linux, err := linuxOperatorFiles(source)
+	if err != nil {
+		return nil, err
+	}
+	var sums strings.Builder
+	rawHashes := make(map[string][sha256.Size]byte)
+	for _, name := range names[:len(names)-1] {
+		body, err := read(root, name, inputLimit(name))
+		if err != nil {
+			return nil, fmt.Errorf("delivery %s: %w", name, err)
+		}
+		switch name {
+		case "adbind", "adctl":
+			err = verifyLinuxExecutable(body, name, version, "linux-amd64")
+			rawHashes[name] = sha256.Sum256(body)
+		case "sbom.cdx.json":
+			err = verifyModuleInventory(body)
+		default:
+			err = fmt.Errorf("unexpected release payload %s", name)
+			for _, target := range deliveryTargets {
+				if name != "adbind-"+version+"-"+target+".zip" {
+					continue
+				}
+				operator := linux
+				verify := func(body []byte, name, version string) error {
+					if err := verifyLinuxExecutable(body, name, version, target); err != nil {
+						return err
+					}
+					if target == "linux-amd64" && sha256.Sum256(body) != rawHashes[name] {
+						return fmt.Errorf("%s differs from the raw Linux amd64 executable", name)
+					}
+					return nil
+				}
+				if target == "windows-amd64" {
+					operator, verify = windows, verifyExecutable
+				}
+				err = validateArchive(body, version, target, operator, verify)
+				break
+			}
+		}
+		if err != nil {
+			return nil, fmt.Errorf("delivery %s: %w", name, err)
+		}
+		fmt.Fprintf(&sums, "%x  %s\n", sha256.Sum256(body), name)
+	}
+	return []byte(sums.String()), nil
+}
+
+func verifyModuleInventory(body []byte) error {
+	if _, err := canonicalSBOM(body); err != nil {
+		return err
+	}
+	var inventory struct {
+		Metadata struct {
+			Component struct {
+				Name string `json:"name"`
+			} `json:"component"`
+		} `json:"metadata"`
+		Components []json.RawMessage `json:"components"`
+	}
+	if err := json.Unmarshal(body, &inventory); err != nil {
+		return err
+	}
+	// Module versions describe the source revision, not -X main.version.
+	if inventory.Metadata.Component.Name != "github.com/otuschhoff/adbind" || len(inventory.Components) == 0 {
+		return errors.New("module inventory must identify adbind and its dependencies")
+	}
+	return nil
+}
+
+// FinalizeDelivery writes checksums only after validating all six payloads.
+func FinalizeDelivery(sourceDir, artifactDir, version string) error {
+	sums, err := deliveryChecksums(sourceDir, artifactDir, version)
+	if err != nil {
+		return err
+	}
+	_, err = writeOutput(sums, artifactDir, "SHA256SUMS")
+	return err
+}
+
+// VerifyDelivery revalidates the payload and exact checksum set without writes.
+func VerifyDelivery(sourceDir, artifactDir, version string) error {
+	names, err := DeliveryFiles(version, "")
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(artifactDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := checkDeliveryFiles(root, names); err != nil {
+		return err
+	}
+	want, err := deliveryChecksums(sourceDir, artifactDir, version)
+	if err != nil {
+		return err
+	}
+	got, err := read(root, "SHA256SUMS", maxOperatorBytes)
+	if err != nil {
+		return fmt.Errorf("delivery SHA256SUMS: %w", err)
+	}
+	if !bytes.Equal(got, want) {
+		return errors.New("delivery SHA256SUMS does not match the exact required payload")
+	}
+	return nil
+}

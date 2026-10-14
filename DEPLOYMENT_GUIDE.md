@@ -1471,6 +1471,18 @@ deployment keytab placeholder is permitted in the Linux example; Windows
 examples retain their stricter empty-credential policy. Verify externally
 trusted archive checksums/provenance before extraction/execution.
 
+For a complete candidate, `make release` also builds the Windows ZIP and legacy
+raw Linux amd64 files and finalizes the exact six-payload external checksum
+manifest. Both Linux ZIPs and the Windows ZIP are direct candidate-CI provenance
+subjects and are uploaded in separate platform groups; the amd64 group retains
+the raw commands/module inventory. See the [complete delivery contract](README.md#complete-candidate-delivery).
+A single platform download intentionally lacks the other groups and must not
+be reported as a complete release. With all outputs and the matching canonical
+checkout, `go run ./cmd/release-package -verify-delivery -version vX.Y.Z`
+checks the complete set without writing files. Repackaging reproducibility
+assumes identical binaries, public source documents and pinned Go toolchain;
+module-inventory invocation timestamps are not claimed reproducible.
+
 Operator handoff, requiring separate installation/host-policy consent:
 
 1. Complete the approved actual host join as root in private controlled

@@ -152,6 +152,16 @@ the blocked live/platform/soak gates.
 
 Normal CI runs the offline and reachable-vulnerability gates. Candidate CI additionally builds inventory/checksums and requests GitHub OIDC build-provenance attestations. Verified immutable revisions pin checkout v4.2.2, setup-go v5.5.0, upload-artifact v4.6.2 and attest-build-provenance v2.4.0. No hosted workflow or OIDC attestation ran locally; signed provenance and release promotion remain unqualified. Attestation proves build identity, not AD capacity/failure correctness.
 
+Phase 11 aligns candidate delivery with the [exact seven-file contract](README.md#complete-candidate-delivery):
+all three platform ZIPs, legacy raw Linux amd64 commands, module inventory and
+external checksums are required. All seven are direct provenance subjects;
+platform uploads select exact paths from the same packager-owned allowlist,
+never globs. Complete-set validation rejects individually missing/nonregular
+files, wrong commands/architectures/versions, unrelated inventories, stale
+operator documents and noncanonical ZIP/checksum bytes before publication.
+Pinned tools are installed before the unchanged offline gate. These are local
+and configured-CI controls, not evidence of a hosted run or signed promotion.
+
 ## Deployment And Rollback
 
 `deploy/adbind.socket` uses the native Samba socket path, root ownership required by native clients and world-connectable socket mode. `deploy/adbind.service` uses a root-owned socket-activated daemon, no new privileges, a restricted capability set, read-only system/home, private tmp/devices, protected kernel/control groups, finite descriptor/task/memory limits and syscall/address-family restrictions. Host integration must stay disabled for this baseline; DNS/Kerberos/SSH policy is administrator-managed. MemoryMax=512M is a deployment guardrail, not measured capacity. Installation paths/config/keytab/CA are under administrator ownership, with private state under `/var/lib/adbind`.

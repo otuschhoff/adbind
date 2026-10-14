@@ -193,15 +193,18 @@ func verifyInventory(body, executable []byte, name, version string) error {
 	}
 	want := fmt.Sprintf("%x", sha256.Sum256(executable))
 	hashOK, nameOK := false, false
+	hashes, names := 0, 0
 	for _, property := range inventory.Metadata.Properties {
 		switch property.Name {
 		case "cdx:gomod:binary:hash:SHA-256":
 			hashOK = property.Value == want
+			hashes++
 		case "cdx:gomod:binary:name":
 			nameOK = property.Value == name
+			names++
 		}
 	}
-	if !hashOK || !nameOK {
+	if !hashOK || !nameOK || hashes != 1 || names != 1 {
 		return errors.New("inventory is not bound to the packaged executable")
 	}
 	return nil
@@ -243,6 +246,9 @@ func verifyExecutable(body []byte, name, version string) error {
 	}
 	if settings["GOOS"] != "windows" || settings["GOARCH"] != "amd64" {
 		return fmt.Errorf("%s has unexpected Go target", name)
+	}
+	if info.Path != "github.com/otuschhoff/adbind/cmd/"+strings.TrimSuffix(name, ".exe") {
+		return fmt.Errorf("%s does not contain the expected command", name)
 	}
 	if err := linkedVersion(image, version); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
@@ -354,12 +360,8 @@ func collectArtifacts(artifactDir string, names []string, version, suffix string
 	}
 	files := make(map[string][]byte)
 	for _, name := range names {
-		limit := int64(16 << 20)
 		executable := !strings.HasPrefix(name, "sbom.")
-		if executable {
-			limit = 128 << 20
-		}
-		body, err := read(staging, name, limit)
+		body, err := read(staging, name, inputLimit(name))
 		if err != nil {
 			return nil, err
 		}
@@ -413,8 +415,15 @@ func operatorFiles(source *os.Root) (map[string][]byte, error) {
 }
 
 func archive(files map[string][]byte, version string) ([]byte, error) {
-	expected := []string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example", "DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
-	return archivePayload(files, version, "windows-amd64", expected)
+	return archivePayload(files, version, "windows-amd64", archiveNames("windows-amd64"))
+}
+
+func archiveNames(target string) []string {
+	if target == "windows-amd64" {
+		return []string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example", "DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+	}
+	expected := append([]string{"README.txt"}, linuxArtifacts...)
+	return append(expected, linuxDocuments...)
 }
 
 func archivePayload(files map[string][]byte, version, target string, expected []string) ([]byte, error) {
@@ -485,10 +494,10 @@ func Build(sourceDir, artifactDir, outputDir, version string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return writeArchive(body, outputDir, "adbind-"+version+"-windows-amd64.zip")
+	return writeOutput(body, outputDir, "adbind-"+version+"-windows-amd64.zip")
 }
 
-func writeArchive(body []byte, outputDir, name string) (string, error) {
+func writeOutput(body []byte, outputDir, name string) (string, error) {
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return "", err
 	}

@@ -794,6 +794,32 @@ budgets because the Linux-only publisher/lifecycle matrix is not selected there.
 
 R8's bounded diagnostics, scoped capacity runner, patched toolchain, release inventory/provenance workflow and hardened deployment units are described in [R8_QUALIFICATION.md](R8_QUALIFICATION.md). R8 remains partial until its authorized lab, full-daemon 24-hour soak and signed canary rollback gates pass. `make tools`, `make security`, `make bench` and `make release` are explicit online-tooling/qualification targets, separate from the offline gate.
 
+### Complete candidate delivery
+
+`RELEASE_VERSION=vX.Y.Z make release` produces seven required publication files:
+raw Linux amd64 `adbind`/`adctl`, the module inventory `sbom.cdx.json`,
+`adbind-vX.Y.Z-{linux-amd64,linux-arm64,windows-amd64}.zip`, and `SHA256SUMS`.
+The packager validates all six payloads before atomically finalizing checksums.
+With the pinned toolchain, use
+`go run ./cmd/release-package -verify-delivery -version vX.Y.Z` to recheck
+the complete `dist` set against this checkout without writes.
+
+Every archive includes canonical operator documents, two command/target/version-
+checked executables and their binary-bound CycloneDX inventories. The legacy
+raw commands exactly match the Linux amd64 archive. The separate module
+inventory describes source/module dependencies, not individual binary bindings;
+its source version is available only when VCS metadata is present.
+Validation checks all payload hashes, exact manifests and reproducible ZIP
+bytes; unlisted staging files are never publication subjects.
+
+Candidate CI uses the same exact allowlist for direct provenance and uploads:
+`adbind-linux-amd64` retains the raw files and adds its ZIP;
+`adbind-linux-arm64` and `adbind-windows-amd64` contain their ZIPs.
+Each group includes the complete checksum manifest. A platform group is a
+subset, not a complete release; verify its selected files against externally
+trusted checksums/provenance before use. Local checks do not issue hosted OIDC
+attestations or qualify live AD, native platforms, soak or promotion.
+
 `go run ./cmd/adbench analyze --input samples.jsonl --limits limits.json` analyzes
 existing private daemon-observation artifacts offline with mandatory explicit
 budgets. See [input, limits and report semantics](R8_QUALIFICATION.md#offline-daemon-evidence-analysis).

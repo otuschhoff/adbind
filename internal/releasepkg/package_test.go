@@ -308,6 +308,15 @@ func TestInventoryBoundToExecutable(t *testing.T) {
 			t.Fatal("unrelated inventory accepted")
 		}
 	}
+	for _, property := range []string{
+		`{"name":"cdx:gomod:binary:hash:SHA-256","value":"wrong"},`,
+		`{"name":"cdx:gomod:binary:name","value":"other.exe"},`,
+	} {
+		duplicate := strings.Replace(string(body), `"properties":[`, `"properties":[`+property, 1)
+		if verifyInventory([]byte(duplicate), executable, "adbind.exe", "v1.2.3") == nil {
+			t.Fatal("ambiguous duplicate inventory binding accepted")
+		}
+	}
 }
 
 func TestRejectUnlistedAssets(t *testing.T) {
@@ -350,6 +359,9 @@ func TestProductionArtifacts(t *testing.T) {
 	}
 	if _, err := archive(files, version); err != nil {
 		t.Fatal(err)
+	}
+	if err := verifyExecutable(files["adbind.exe"], "adctl.exe", version); err == nil || !strings.Contains(err.Error(), "expected command") {
+		t.Fatal("swapped Windows commands did not fail command identity validation", err)
 	}
 	if _, err := Collect(source, dir, "v0.0.0-mismatch"); err == nil {
 		t.Fatal("mismatched embedded versions accepted")
