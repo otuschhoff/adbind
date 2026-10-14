@@ -246,13 +246,13 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		}}
 		if proxyState != "" {
 			if currentDomain != nil {
-				proxyDomain, proxyClient := currentDomain, client
+				proxyDomain := currentDomain
 				if separateProxy {
 					proxyConfig, err := linuxProxyMachineConfig(cfg, ldapConfig)
 					if err != nil {
 						return closeClient, errors.Join(err, currentDomain.Close())
 					}
-					proxyClient, err = ldapclient.NewADClientContext(ctx, proxyConfig)
+					proxyClient, err := ldapclient.NewADClientContext(ctx, proxyConfig)
 					if err != nil {
 						return closeClient, errors.Join(err, currentDomain.Close())
 					}

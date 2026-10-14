@@ -450,7 +450,10 @@ func TestRemovalEvidenceRequiresSeparateScheduledCompleteReads(t *testing.T) {
 	}
 	for _, invalidate := range []func(){
 		r.ResetRemovalEvidence,
-		func() { _, _ = r.Read(nil) },
+		func() {
+			//lint:ignore SA1012 Exercise nil-context refusal and removal-evidence invalidation.
+			_, _ = r.Read(nil)
+		},
 	} {
 		snapshot := read()
 		invalidate()
@@ -495,6 +498,7 @@ func TestReaderConstructorAndBorrowFailures(t *testing.T) {
 		t.Fatal("nil reader accepted")
 	}
 	r := fixtureReader(t, fixtureSession(0), "")
+	//lint:ignore SA1012 Verify that nil context cannot provide directory authority.
 	if snapshot, err := r.Read(nil); snapshot != nil || err == nil {
 		t.Fatal("nil context accepted")
 	}

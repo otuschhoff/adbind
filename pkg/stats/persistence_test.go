@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/persist"
-	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 func TestPersistenceMetricsArePrivateAndCumulative(t *testing.T) {
@@ -19,7 +19,7 @@ func TestPersistenceMetricsArePrivateAndCumulative(t *testing.T) {
 			before = row.Failures
 		}
 	}
-	persist.ReportFailure(persist.LDAPIndex, persist.Read, fmt.Errorf("CN=private-identity: secret-value: %w", bolt.ErrDatabaseNotOpen))
+	persist.ReportFailure(persist.LDAPIndex, persist.Read, fmt.Errorf("CN=private-identity: secret-value: %w", bolterrors.ErrDatabaseNotOpen))
 	recorder := httptest.NewRecorder()
 	ObserverHandler(func() Observation { return Observation{Live: true, Ready: true} }).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if recorder.Code != http.StatusOK || strings.Contains(recorder.Body.String(), "private-identity") || strings.Contains(recorder.Body.String(), "secret-value") {

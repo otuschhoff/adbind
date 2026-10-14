@@ -480,6 +480,7 @@ func (s *Server) acceptLoop(listener net.Listener) error {
 				return nil
 			}
 			var temporary net.Error
+			//lint:ignore SA1019 Preserve legacy temporary Accept errors and bounded retry compatibility.
 			if !errors.As(err, &temporary) || !temporary.Temporary() {
 				return fmt.Errorf("accept winbind connection: %w", err)
 			}

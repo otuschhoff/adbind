@@ -377,8 +377,7 @@ func countValidPackets(packets []stracePacket, filter map[int]bool, waitForFirst
 				continue
 			}
 			if req, err := protocol.ParseRequest(data); err == nil {
-				if merged, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
-					data = merged
+				if _, sidebandUntil := appendRequestSideband(packets, i, data, req); sidebandUntil > consumedUntil {
 					consumedUntil = sidebandUntil
 				}
 				shouldShow = true // Write packets passed packet filter, consider them valid for counting

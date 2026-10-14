@@ -457,7 +457,7 @@ func archivePayload(files map[string][]byte, version, target string, expected []
 	writer := zip.NewWriter(&output)
 	for _, name := range names {
 		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
-		header.SetModTime(time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC))
+		header.Modified = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 		header.SetMode(0644)
 		if strings.HasPrefix(target, "linux-") && (name == "adbind" || name == "adctl") {
 			header.SetMode(0755)

@@ -1,9 +1,9 @@
 # Consolidated Code Review and Refactoring Plan
 
-Reassessed 2026-10-14 at `0dc199e`; Phases 6-7 subsequently implemented.
+Reassessed 2026-10-14 at `0dc199e`; Phases 6-8 subsequently implemented.
 This is the canonical implementation summary,
 quality assessment and remediation roadmap. Detailed execution narratives
-remain in Git history. Phases 6-7 are **DONE**; Phases 8-11 remain **PENDING**.
+remain in Git history. Phases 6-8 are **DONE**; Phases 9-11 remain **PENDING**.
 
 ## Executive summary
 
@@ -19,8 +19,10 @@ owned. Cached identity work observes request cancellation without bypassing
 mapping validation. Self-managed Unix listener setup uses bounded commands and
 reports restoration/cleanup failures; Unix DNS bootstrap rejects partial reads
 and reports bounded diagnostics. Owner regressions and the complete unchanged
-offline gate pass. The next quality priority is deterministic fixtures
-and reproducible formatter/module/lint gates, not a wholesale redesign.
+offline gate pass. Phase 8 adds deterministic shutdown completion, paired
+daemon-port startup verification and pinned formatter/module/SA lint gates.
+The next quality priority is targeted critical-owner coverage, not a wholesale
+redesign; complete Phase 8 clean-export qualification passes.
 Aggregate coverage and a green gate are not completeness proofs.
 
 | Dimension | Current assessment | Next improvement |
@@ -28,14 +30,13 @@ Aggregate coverage and a green gate are not completeness proofs.
 | Correctness | POSIX mapping, revision fences, malformed-SRV handling, D-Bus decoding, router synchronization and cached cancellation have regression coverage | Retain identity validation and measure Q8 workloads |
 | Maintainability | Major responsibilities already have owners; residual large LDAP, decoder, router and platform files are not by themselves defects | Test behavior first; extract only cohesive responsibilities |
 | Error handling | Authoritative persistence failures, socket rollback and Unix resolver-input failures preserve causes; cancelled requests do not count as durability failures | Retain explicit failure/ownership contracts |
-| Tests | Reassessment coverage was 60.33%; router coverage is 68.0% and server coverage is 59.6% in their scoped updates; important gaps and two observed fixture flakes remain | Q5 and Q7 deterministic, failure-oriented tests |
+| Tests | Reassessment coverage was 60.33%; scoped router/server coverage is 68.0%/59.6%; shutdown and paired-port regressions pass repeated race qualification, but critical owner gaps remain | Q7 failure-oriented tests |
 | Scalability | Store iteration is paged, but mapped cache hits perform repeated full scans; retired health history is retained | Q8 workload measurements and bounded ownership |
 | Debuggability | Fixed-cardinality persistence diagnostics, service-health generations and stage-only Unix resolver warnings expose failures without dumping resolver contents | Preserve bounded, non-sensitive diagnostics |
-| Go practices | Formatting and vet pass; tidy metadata drifts; no configured staticcheck/golangci-lint gate | Q6 a pinned, Go-compatible, staged quality gate |
+| Go practices | Read-only formatting/tidy and pinned Staticcheck SA checks pass; 34 initial Linux and 30 Windows diagnostics reviewed; native CI checks configured | Preserve scoped triage rather than blanket suppression |
 | Documentation/release | Canonical guides exist; this update removes repeated history and corrects toolchain wording; Linux ZIP delivery is incomplete in CI configuration | Q9 exact artifact/attestation contract |
 
-**Next:** Phase 8
-deterministic gates, Phase 9 targeted coverage, Phase 10 measured capacity and
+**Next:** Phase 9 targeted coverage, Phase 10 measured capacity and
 Phase 11 delivery consistency. Phase 5 live qualification remains separately
 **BLOCKED / UNQUALIFIED**.
 
@@ -49,11 +50,14 @@ changes were used. Temporary reassessment probes were removed after execution;
 their source and logs remain local artifacts. Phase 6 adds permanent router
 regressions and compatibility controls. Phase 7 adds cancellation, rollback
 and resolver-input failure controls without host repair or privileged tests.
+Phase 8 adds quality-gate negative controls and reviews the complete selected
+Staticcheck diagnostic inventory; it is not an all-checks lint certification.
 
 - Reassessment inventory (`0dc199e`): 706 tracked Go files overall; 702 in
   `pkg/`, `cmd/`, `internal/`, including
   344 test files and 358 production files; approximately 140K maintained Go
-  lines including tests. The maintained Linux selection contains 61 packages.
+  lines including tests. That maintained Linux selection contained 61 packages;
+  Phase 8 adds the Linux-only `internal/qualitygate` test owner, giving 62.
 - Four root scratch programs are intentionally outside the maintained scope.
   Do not substitute `go test ./...` without first resolving that distinction.
 - Selected toolchain: Go 1.26.9; module minimum: Go 1.26.0.
@@ -63,8 +67,12 @@ and resolver-input failure controls without host repair or privileged tests.
 | Reassessment `go test -short -coverprofile=... ./pkg/... ./cmd/... ./internal/...` with pinned toolchain and `GOPROXY=off` | Pass at `0dc199e`; owner-local statement coverage **22,048 / 36,547 = 60.33%**; not a post-Phase-6 aggregate |
 | Fresh maintained `go vet` | Pass; not a staticcheck/golangci-lint result |
 | Maintained `gofmt -l` inventory | Zero offenders |
-| Fresh `go mod tidy -diff` | Nonempty: `gofork` and `pflag` need direct rather than indirect classification; no version/checksum change in that delta |
-| Lint tooling inventory | No existing lint configuration/target or available golangci-lint/staticcheck executable; advanced lint was **not run** |
+| Reassessment `go mod tidy -diff` | Previously nonempty; Phase 8 corrects only `gofork`/`pflag` direct classification, with no version/checksum change |
+| Phase 8 quality gates | Read-only format/tidy and Staticcheck **2026.2.2 / v0.8.2**, complete `SA*` family, pass for Linux and Windows build selections; no claim about optional style/unused checks |
+| Phase 8 negative controls | Eight cases: clean input passes; cross-platform format drift/syntax errors, direct/indirect drift, missing/wrong-version tool, failed version-command status and analyzer failure reject without rewriting inputs; real SA4006/SA4017 defect probe rejects offline |
+| Phase 8 fixture controls | Final 100 shuffled race repetitions pass: four concurrent actual-daemon enablement cases plus 16-way paired-reservation pressure; daemon owner **164.994s** |
+| Phase 8 cross-builds | Windows amd64 netutil/release tests and all commands compile; Windows SA analysis covers selected shared/native tests, not native execution |
+| Phase 8 complete clean-export `GOPROXY=off make check` | **Pass, 894s**; new quality checks plus unchanged build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **232.505s**, unchanged budgets |
 | Parent callback/debug regressions, `-race` | **Fail** on `0dc199e`: DNS callback access, router debug reads and global registry iteration race |
 | Phase 6 focused regressions and controls | **Pass**, nine tests repeated 100 times with race detection and random shuffle in **18.396s**; owner suite/vet pass, coverage **68.0%** |
 | Phase 6 Windows amd64 | Router test binary and all maintained commands cross-compile; no native execution |
@@ -176,7 +184,8 @@ are distinct contracts and do not erase previous qualification evidence.
 | F7 D-Bus defect | `787a178` | godbus v5.2.4 padding-read correction and pure-reader error/compatibility regressions |
 | Phase 4 follow-up | `0dc199e` | DNS singleton publication race, malformed SRV panic, discovery cancellation and authentication lease regressions |
 | Phase 6 / Q1 | `d1dfff5` | Synchronized router callbacks/debug, owned notification snapshots and safe global debug propagation |
-| Phase 7 / Q2-Q4 | This change | Request-aware cached work, bounded truthful socket rollback and explicit Unix resolver-input failures |
+| Phase 7 / Q2-Q4 | `ef928c5` | Request-aware cached work, bounded truthful socket rollback and explicit Unix resolver-input failures |
+| Phase 8 / Q5-Q6 | This change; complete gate passes | Deterministic completion and paired-port startup controls; pinned read-only format/tidy/SA gates with native CI coverage |
 
 Both historical race seeds remain `1789043125467111301` and
 `1789043125432650147`, each count2; random shuffle remains count3. Automount
@@ -315,7 +324,7 @@ exist. Loader injection tests failures and fallback selection without touching
 the host resolver. Singleton publication, first-config-wins and Windows native
 discovery remain unchanged.
 
-### Q5 / P2: Test fixtures have observed timing and port-ownership flakes
+### Q5 / P2: Timing and port fixtures — closed by Phase 8
 
 - [Shutdown test](pkg/netutil/work_test.go): the 1ms second `Wait` assertion can
   race the completion goroutine after the worker is released. The first
@@ -326,27 +335,58 @@ discovery remain unchanged.
   [process fixture](cmd/adbind/linux_process_test.go) later needs TCP and UDP.
   F7's first qualification run observed UDP `EADDRINUSE`.
 
-**Remedy:** explicitly synchronize completion while retaining the intentional
-bounded shutdown-refusal assertion. Reuse
-[paired owned listeners](internal/nettest/listeners.go) where listener
-injection is supported; child-process fixtures need a truthful handoff or
-narrowly classified reservation/startup strategy. Closing a reservation and
-hoping is not ownership. No blanket retries, sleeps or timeout inflation.
+**Implemented:** the shutdown test awaits actual completion before the second
+`Wait`, retaining the intentional 1ms refusal assertion. An additional parent
+regression exposes already-completed Work choosing a new expired timer;
+`Wait` now returns completed work before allocating/selecting a timer.
+No timeout is inflated.
 
-### Q6 / P2: Quality gates do not enforce formatting, module or advanced lint drift
+The actual-daemon DNS/Kerberos matrix holds
+[paired owned reservations](internal/nettest/listeners.go) through configuration
+and releases them immediately before child startup. Tests require observed
+binding; `EADDRINUSE` is an explicit handoff-collision failure, not a retry or
+success. Other startup errors remain failures. The four real-daemon cases and
+16-owner reservation pressure tests run in parallel. This is a narrow,
+verified-startup strategy, not atomic descriptor transfer or ownership of a
+released candidate. TCP-only helper candidates are explicitly documented as
+such. Unrelated host processes can still win the handoff gap; that is reported,
+not hidden by sleeps, timeout inflation or blanket test retries.
+Parallel re-evaluation also exposed post-exit rebinding probes mistaking a
+new global port owner for a daemon leak, including on disabled endpoints.
+Cleanup now checks the exact reaped child's successful exit, which releases
+its descriptors, rather than claiming continued ownership of global ports.
 
-Fresh formatting/vet pass, but `go mod tidy -diff` changes the direct/indirect
+### Q6 / P2: Reproducible quality gates — closed by Phase 8
+
+At reassessment formatting/vet passed, but `go mod tidy -diff` changed the direct/indirect
 classification of `github.com/jcmturner/gofork` and `github.com/spf13/pflag`.
-[Makefile](Makefile) and [check CI](.github/workflows/check.yml) do not enforce
+[Makefile](Makefile) and [check CI](.github/workflows/check.yml) did not enforce
 gofmt/tidy cleanliness or configure golangci-lint/staticcheck.
 Absence of a runner is not evidence that advanced lint is clean.
 
-**Remedy:** correct only the measured module metadata, add deterministic
-format/tidy checks, and select a pinned linter release verified to support
-Go 1.26. Start with high-signal checks and explicit owner triage, not an
-unreviewed bulk autofix or blanket exclusions. Keep network installation
-explicitly separate from the offline gate; report missing prerequisites
-rather than silently skipping lint. Preserve native Windows coverage.
+**Implemented:** correct only the two dependency classifications; no version
+or checksum changes. `make quality` checks all maintained Go formatting,
+whole-module tidy diff and pinned Staticcheck SA diagnostics read-only.
+Missing/wrong-version tools fail; `make lint-tools` explicitly installs
+`honnef.co/go/tools/cmd/staticcheck@v0.8.2` (2026.2.2), verified with Go 1.26.9
+and its upstream Go 1.26 minimum. CI separates network preparation from the
+offline gate and adds equivalent native Windows checks without removing
+existing platform tests.
+
+**Triage, 2026-10-14:** reviewed 34 Linux and 30 overlapping Windows diagnostics.
+Removed ineffective assignments, strengthened unused test assertions and
+replaced deprecated calls with verified equivalent APIs. Kerberos's renamed
+option delegates to the identical setter; persistence error aliases retain
+sentinel identity; ZIP timestamps retain archive/reproducibility tests.
+Metrics still normalize labels rather than accepting caller-controlled method
+cardinality. Three local directives preserve two intentional nil-context
+refusal tests and legacy temporary-Accept compatibility; they are not a blanket
+or temporary baseline. All selected SA diagnostics now pass; optional
+style/simplification/unused checks are deliberately not enabled.
+[Permanent controls](internal/qualitygate/quality_test.go) exercise clean
+success, format drift/syntax errors, tidy drift, missing/stale tooling,
+failed version-command status and analyzer failures,
+including platform-excluded Go files and read-only behavior.
 
 ### Q7 / P2: Critical owner contracts still lack direct failure-path evidence
 
@@ -489,10 +529,12 @@ bbolt lock acquisition. External commands may fail after partial side effects;
 uncertain ownership is retained and restoration failure is reported, not
 claimed repaired. Each rollback/Stop attempt has its own shutdown budget;
 `Stop` caches its cleanup result rather than retrying indefinitely. These are
-offline contracts, not privileged host repair or live qualification. Q5-Q9
-and Phase 5's blocked/unqualified status remain open.
+offline contracts, not privileged host repair or live qualification. Phase 7
+alone does not close Q5-Q9 or Phase 5's blocked/unqualified status.
 
 ### Phase 8 — Make quality gates reproducible (Q5-Q6)
+
+**DONE, 2026-10-14.** Parent: `ef928c5`.
 
 **Prerequisite:** none; stabilization may run before/alongside Phases 6-7.
 
@@ -509,6 +551,34 @@ parallel resource pressure; formatter/module drift intentionally fails its
 check. Missing lint tooling fails visibly; CI runs the chosen checks.
 No blanket lint suppression, flaky-test retry wrapper or weakened race budget.
 Run the unchanged complete gate once after the combined gate changes.
+
+**Validation:** affected owner suites, maintained vet, real Linux SA and
+Windows-build-selection SA checks pass. Eight permanent quality controls pass
+under shuffled race runs; a separate real-analyzer defect probe fails as
+required. Final 100 fixture race repetitions pass, including four concurrent
+actual-daemon cases and 16-way paired-reservation pressure; the daemon owner
+takes **164.994s**. Windows portable regression tests and all commands
+cross-compile. Complete clean-export `GOPROXY=off make check` passes in
+**894s**, including the new quality checks and all existing resources, builds,
+short tests, vet, both fixed race seeds count2 and random races count3.
+Automount random count3 takes **232.505s**, within its unchanged 300s budget.
+The original resource/build/test/vet/race/shuffle recipes are byte-for-byte
+unchanged. Native Windows execution remains a CI boundary, not a local claim.
+
+Re-evaluation caught two candidate issues before the full gate: matching
+version output had concealed a nonzero version-command exit, and global
+post-exit rebind probes confused other owners with child descriptor leaks.
+Both have explicit permanent controls/ownership assertions and were corrected,
+not hidden by rerunning a failed test unchanged.
+
+**Re-evaluation boundaries:** no module version/checksum changes, blanket lint
+exclusions, automatic gate installation, native Windows test removal or
+changes to historical seeds/counts/budgets. Only the SA bug-finding family is
+enabled; reviewed intentional compatibility directives remain line-local.
+Child-process startup is verified and collision-classified, not represented
+as atomic socket transfer. No further in-scope findings remain after these
+controls and the complete gate. Phase 9 is next; Q7-Q9 and live
+Phase 5 qualification remain open.
 
 ### Phase 9 — Cover critical owners before further extraction (Q7)
 

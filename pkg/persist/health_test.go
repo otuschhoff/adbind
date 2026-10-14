@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/logging"
-	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 func TestFailureDiagnosticsBoundedPrivateAndRateLimited(t *testing.T) {
@@ -32,7 +32,7 @@ func TestFailureDiagnosticsBoundedPrivateAndRateLimited(t *testing.T) {
 			t.Fatalf("classification: %+v", event)
 		}
 	}
-	if _, emit := tracker.record(DNSSRV, Write, bolt.ErrDatabaseNotOpen, now.Add(warningInterval-time.Nanosecond)); emit {
+	if _, emit := tracker.record(DNSSRV, Write, bolterrors.ErrDatabaseNotOpen, now.Add(warningInterval-time.Nanosecond)); emit {
 		t.Fatal("category change bypassed warning limit")
 	}
 	if _, emit := tracker.record(DNSSRV, Write, ErrUnavailable, now.Add(warningInterval)); !emit {

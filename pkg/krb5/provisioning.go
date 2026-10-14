@@ -58,7 +58,7 @@ func ValidateProvisioningLDAP(ctx context.Context, account, realm, dc string, da
 	config.LibDefaults.DefaultTktEnctypeIDs = []int32{18}
 	builder.EnsureRealm(config, realm, contextKDCURL)
 	restrictContextKDCs(config)
-	c := client.NewWithKeytab(account, realm, k, config, client.DisablePAFXFAST(true),
+	c := client.NewWithKeytab(account, realm, k, config, client.DisablePAReqEncPARep(true),
 		client.KKDCPClient(&http.Client{Transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}))
 	defer c.Destroy()
 	if err := c.Login(); err != nil {
@@ -188,7 +188,7 @@ func DeriveProvisioningKeytab(ctx context.Context, account, realm, dc string, kv
 	restrictContextKDCs(config)
 	transport := &provisioningTransport{transport: contextKDCTransport{ctx: ctx, override: dc, homeRealm: realm}}
 	c := client.NewWithPassword(account, realm, string(password), config,
-		client.DisablePAFXFAST(true), client.KKDCPClient(&http.Client{Transport: transport}))
+		client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
 	defer c.Destroy()
 	request, err := messages.NewASReqForTGT(realm, config, c.Credentials.CName())
 	if err != nil {

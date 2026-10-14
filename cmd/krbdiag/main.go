@@ -107,7 +107,7 @@ func runLegacyDiscovery(configPath string, debug bool) error {
 	}
 
 	logger := log.New(os.Stderr, "KERBEROS-DIAG: ", log.LstdFlags)
-	krbClient := client.NewWithKeytab(username, principalRealm, kt, krb5conf, client.DisablePAFXFAST(true), client.Logger(logger))
+	krbClient := client.NewWithKeytab(username, principalRealm, kt, krb5conf, client.DisablePAReqEncPARep(true), client.Logger(logger))
 	defer krbClient.Destroy()
 	krb5.NewConfigBuilder().EnsureTGSOptions(krbClient.Config)
 
@@ -279,7 +279,7 @@ func runTGS(configPath string, spn string) error {
 
 	// Create Kerberos client
 	logger := log.New(os.Stderr, "KERBEROS-DIAG: ", log.LstdFlags)
-	krbClient := client.NewWithKeytab(username, principalRealm, kt, krb5conf, client.DisablePAFXFAST(true), client.Logger(logger))
+	krbClient := client.NewWithKeytab(username, principalRealm, kt, krb5conf, client.DisablePAReqEncPARep(true), client.Logger(logger))
 	defer krbClient.Destroy()
 	krb5.NewConfigBuilder().EnsureTGSOptions(krbClient.Config)
 	ticketCache := krb5.NewTicketCache()

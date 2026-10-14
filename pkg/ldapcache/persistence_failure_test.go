@@ -6,7 +6,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/persist"
-	bolt "go.etcd.io/bbolt"
+	bolterrors "go.etcd.io/bbolt/errors"
 )
 
 func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
@@ -43,7 +43,7 @@ func TestClosedLDAPPersistenceCannotLookComplete(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := action(); !errors.Is(err, bolt.ErrDatabaseNotOpen) {
+			if err := action(); !errors.Is(err, bolterrors.ErrDatabaseNotOpen) {
 				t.Fatalf("store failure lost: %v", err)
 			}
 		})

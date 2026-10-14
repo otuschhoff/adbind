@@ -126,6 +126,11 @@ func (work *Work) Stop() {
 
 func (work *Work) Wait() error {
 	work.Stop()
+	select {
+	case <-work.done:
+		return nil
+	default:
+	}
 	timer := time.NewTimer(work.Limits.ShutdownTimeout)
 	defer timer.Stop()
 	select {

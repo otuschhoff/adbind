@@ -750,7 +750,37 @@ Production handler generations use Domain for reads and an explicit single-submi
 
 ### Offline Development Gate
 
-Run `make check` with Go 1.26.9, a C compiler for the race detector, and dependencies already downloaded. It builds all commands and runs tests, vet, both historical failing shuffle seeds twice under `-race`, and three randomly shuffled race passes across `./pkg/... ./cmd/... ./internal/...`. `make build`, `make test`, `make vet`, `make race`, and `make shuffle` run individual gates. Commands clear an inherited `GOROOT` to avoid mixing toolchain versions.
+Use Go 1.26.9 and a C compiler for the race detector. Prepare dependencies and
+the pinned linter explicitly before running offline:
+
+```bash
+env -u GOROOT GOTOOLCHAIN=go1.26.9 go mod download  # network preparation
+make lint-tools                                # pinned network installation
+GOPROXY=off make check                          # no automatic tool installation
+```
+
+`make check` checks formatting, module tidiness and high-signal lint, builds
+all commands, then runs short tests, vet, both historical failing shuffle seeds
+twice under `-race`, and three randomly shuffled race passes across
+`./pkg/... ./cmd/... ./internal/...`. Formatting covers all Go files in those
+three trees, including files excluded by the current platform's build tags;
+tidy checks whole-module metadata. The four root scratch programs remain
+outside the maintained build/test/lint selection.
+
+`make quality` runs `format`, `tidy` and `lint` individually without rewriting
+files. `make build`, `make test`, `make vet`, `make race` and `make shuffle`
+retain the existing individual gates. Commands clear inherited `GOROOT`.
+
+Lint is pinned to [Staticcheck 2026.2.2](https://github.com/dominikh/go-tools/releases/tag/2026.2.2),
+module version `v0.8.2`, verified with Go 1.26.9. It enables the complete `SA*`
+bug-finding family, including tests, not the optional `S*`/`ST*` style or
+`U1000` cleanup families. Missing or wrong-version tooling fails visibly;
+`TOOLS_DIR=/absolute/tool/path` selects the install/check directory.
+Three line-local directives preserve intentional nil-context rejection tests
+and the legacy temporary-Accept retry contract; there is no broad suppression
+or temporary diagnostic baseline. Linux CI installs prerequisites before the
+offline gate; Windows 2022/2025 CI runs equivalent native formatting, tidy and
+SA checks without removing its native build/test/race coverage.
 
 Ordinary tests and all non-automount race packages keep a 120-second
 per-package timeout. The Linux automount fault/boundary suite runs separately
