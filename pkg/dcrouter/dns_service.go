@@ -94,6 +94,16 @@ func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, er
 }
 
 func discoverDCWithResolverContext(parent context.Context, dnsDomain string, resolver dns.Resolver) (string, error) {
+	dnsDomain = strings.TrimSuffix(strings.TrimSpace(dnsDomain), ".")
+	if dnsDomain == "" {
+		return "", fmt.Errorf("domain name required for LDAP discovery")
+	}
+	if err := parent.Err(); err != nil {
+		return "", err
+	}
+	if resolver == nil {
+		return fmt.Sprintf("ldap://%s:389", dnsDomain), nil
+	}
 	// Always use LDAP SRV record for discovery (Microsoft AD standard)
 	service := "_ldap._tcp.dc._msdcs." + dnsDomain
 	ctx, cancel := context.WithTimeout(parent, discoveryTimeout)
@@ -103,18 +113,26 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	dnsStart := time.Now()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverDCWithResolver", time.Since(dnsStart), err)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if err != nil || len(addrs) == 0 {
 		// Fallback: try to connect directly to domain name on port 389
 		return fmt.Sprintf("ldap://%s:389", dnsDomain), err
 	}
 	addrs = uniqueSRVRecords(addrs)
+	if len(addrs) == 0 {
+		return fmt.Sprintf("ldap://%s:389", dnsDomain), fmt.Errorf("no usable LDAP SRV records found for %s", service)
+	}
 
 	// Update domain servers and router from SRV records
 	UpdateDomainDNSServersFromSRV(dnsDomain, addrs)
 
 	// Set as default lookup domain if this is the primary/joined domain
 	if strings.EqualFold(dnsDomain, dns.GetPrimaryDNSDomain()) {
-		resolver.GetServerTierManager().SetDefaultLookupDomain(dnsDomain)
+		if tiers := resolver.GetServerTierManager(); tiers != nil {
+			tiers.SetDefaultLookupDomain(dnsDomain)
+		}
 	}
 
 	router := GetDomainRouter(dnsDomain)
@@ -180,6 +198,9 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 	if dnsDomain == "" {
 		return "", fmt.Errorf("domain name required for KDC discovery")
 	}
+	if err := parent.Err(); err != nil {
+		return "", err
+	}
 
 	fallbackKDC := fmt.Sprintf("%s:88", dnsDomain)
 
@@ -196,6 +217,9 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 	dnsStart := time.Now()
 	_, addrs, err := resolver.LookupSRV(ctx, service)
 	stats.ObserveDCDNSQuery(dnsDomain, service, "dcrouter.DiscoverKDCWithResolver", time.Since(dnsStart), err)
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
 	if err != nil {
 		// Non-recursive fallback on lookup error
 		return fallbackKDC, err
@@ -280,7 +304,7 @@ func canDialTCP(host string, port uint16, timeout time.Duration) bool {
 }
 
 func uniqueSRVRecords(records []*net.SRV) []*net.SRV {
-	if len(records) <= 1 {
+	if len(records) == 0 {
 		return records
 	}
 

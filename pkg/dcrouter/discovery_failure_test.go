@@ -13,15 +13,19 @@ import (
 )
 
 type failedDiscoveryResolver struct {
-	calls   int
-	err     error
-	records []*net.SRV
+	calls       int
+	err         error
+	records     []*net.SRV
+	afterLookup func()
 }
 
 func (r *failedDiscoveryResolver) LookupSRV(ctx context.Context, _ string) (string, []*net.SRV, error) {
 	r.calls++
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
+	}
+	if r.afterLookup != nil {
+		r.afterLookup()
 	}
 	return "", r.records, r.err
 }
@@ -85,7 +89,8 @@ func TestSuccessfulDiscoveryMarksOnlyReachableService(t *testing.T) {
 			defer listener.Close()
 			port := listener.Addr().(*net.TCPAddr).Port
 			domain := "phase4-" + roleName(role) + "-" + strconv.Itoa(port) + ".invalid"
-			resolver := &failedDiscoveryResolver{records: []*net.SRV{{Target: "127.0.0.1.", Port: uint16(port)}}}
+			record := &net.SRV{Target: "127.0.0.1.", Port: uint16(port)}
+			resolver := &failedDiscoveryResolver{records: []*net.SRV{nil, record, record, nil}}
 			lookup := discoverDCWithResolverContext
 			if role == DCRoleKRB {
 				lookup = discoverKDCWithResolverContext
@@ -162,10 +167,56 @@ func TestDiscoveryCancellationDoesNotEstablishRetryCooldown(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled discovery=%v", err)
 	}
+
 	if err := r.discover(t.Context(), func(context.Context) error { calls++; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 2 || r.discoveryErr != nil || r.discoveryNext.IsZero() {
 		t.Fatalf("cancelled generation poisoned retry: calls=%d next=%v err=%v", calls, r.discoveryNext, r.discoveryErr)
+	}
+}
+
+func TestDiscoveryRejectsNilSRVRecords(t *testing.T) {
+	for _, role := range []string{"ldap", "kerberos"} {
+		for _, records := range [][]*net.SRV{{nil}, {nil, nil}} {
+			t.Run(role+"/"+strconv.Itoa(len(records)), func(t *testing.T) {
+				lookup := discoverDCWithResolverContext
+				fallback := "ldap://nil-records.invalid:389"
+				if role == "kerberos" {
+					lookup, fallback = discoverKDCWithResolverContext, ""
+				}
+				value, err := lookup(t.Context(), "nil-records.invalid", &failedDiscoveryResolver{records: records})
+				if value != fallback || err == nil {
+					t.Fatalf("invalid SRV response appeared successful: %q %v", value, err)
+				}
+			})
+		}
+	}
+}
+
+func TestDiscoveryPreconditions(t *testing.T) {
+	for _, role := range []string{"ldap", "kerberos"} {
+		t.Run(role, func(t *testing.T) {
+			lookup := discoverDCWithResolverContext
+			fallback := "ldap://preconditions.invalid:389"
+			if role == "kerberos" {
+				lookup, fallback = discoverKDCWithResolverContext, "preconditions.invalid:88"
+			}
+			if value, err := lookup(t.Context(), "  ", nil); value != "" || err == nil {
+				t.Fatalf("empty domain accepted: %q %v", value, err)
+			}
+			if value, err := lookup(t.Context(), " preconditions.invalid. ", nil); value != fallback || err != nil {
+				t.Fatalf("unavailable resolver fallback: %q %v", value, err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if value, err := lookup(ctx, "preconditions.invalid", nil); value != "" || !errors.Is(err, context.Canceled) {
+				t.Fatalf("unavailable resolver hid cancellation: %q %v", value, err)
+			}
+			resolver := &failedDiscoveryResolver{}
+			if value, err := lookup(ctx, "preconditions.invalid", resolver); value != "" || !errors.Is(err, context.Canceled) || resolver.calls != 0 {
+				t.Fatalf("cancelled discovery performed a lookup: %q %v calls=%d", value, err, resolver.calls)
+			}
+		})
 	}
 }
