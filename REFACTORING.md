@@ -595,6 +595,42 @@ The independent F7 dependency defect remains open.
 4. **Gate:** agreed deployment and capacity targets pass with reproducible
    evidence and rollback; otherwise retain the gate as blocked/unqualified.
 
+**Status: BLOCKED / UNQUALIFIED.** The user explicitly authorized offline
+preparation only, selecting a daemon-evidence analyzer with explicit limits
+and an always-unqualified release status. Historical R6 read-only access is
+not authorization for new Phase 5 operations.
+
+The offline preparation adds `adbench analyze` without changing the existing
+storage-component runner or production metrics. It streams bounded, private,
+versioned observation artifacts; validates required measurements, histogram
+shape, instance/time/counter continuity and explicit platform/service limits;
+and reports interval latencies, sampled peaks, positive-only endpoint growth,
+CPU usage and conservative readiness-recovery bounds. Malformed inputs fail
+without a report; threshold failures produce an explicitly failed report.
+All reports retain `release_qualified: false` and `full_daemon_soak: false`.
+Input and limits digests are reproducibility identifiers, not authenticity.
+See [R8 analyzer contract](R8_QUALIFICATION.md#offline-daemon-evidence-analysis)
+for formats, privacy, resource bounds and unmeasured gates.
+
+This closes only the selected offline-tooling deliverable, **not F6 or Phase 5**.
+No collector, workload generator, network target access, privileged operation,
+service installation or host configuration change is included. Designated
+disposable targets, operation authorization, calibrated workloads/SLOs, native
+interoperability, actual soak/fault evidence and provenance/rollback remain
+prerequisites to executing and closing the live phase.
+
+Offline-tooling validation: the unchanged complete `make check` passed from
+an isolated clean export in **826 seconds**, including both fixed race seeds
+twice and the random seed three times (automount random count3: **216.283s**).
+Ten additional shuffled analyzer race passes and focused vet passed. Thirty
+seconds of parser fuzzing completed **197,892 executions** without a failure.
+Windows amd64 command and test binaries cross-compiled; native execution was
+not performed. Analyzer help, the unchanged storage-component invocation,
+documented JSON examples, exact threshold/framing bounds, malformed input,
+counter/histogram arithmetic, recovery gaps, accounting, output failures and
+aggregate-output privacy were checked. Editor diagnostics and diff checks
+were clean. This is offline verification, not live qualification evidence.
+
 ## Execution contract for an LLM
 
 ```text
