@@ -1,0 +1,969 @@
+# Linux Identity Query Protocol Compatibility
+
+**Status:** proposed, not implemented or certified. Baseline: `c6fbe02`
+(`v0.2.0`), 2026-10-15. This is a forward design, not an extension of the
+completed Phases 1-11 in [REFACTORING.md](REFACTORING.md). No host socket,
+NSS/PAM configuration, service or credential is changed by this document.
+
+## 1. Objective and support contract
+
+Allow applications using ordinary Linux identity client libraries to query
+adbind through their existing local transports, without implementing identity
+rules or keeping an independent directory database in every adapter.
+
+The primary targets are:
+
+- Samba `libnss_winbind`, `libwbclient` and read-only `wbinfo` operations across
+  explicitly identified recent/modern winbind interface/ABI profiles.
+- SSSD `libnss_sss` and the identity-query portion of `libsss_nss_idmap`,
+  including its NSS socket and client fast-cache bypass behavior.
+- An explicit inventory and implementation path for other common local query
+  transports. A socket existing on a host does not make it a winbind or SSSD
+  socket, nor authorize adbind to replace it.
+
+**Do not claim "all Linux queries supported" from two listening sockets.**
+Publish support as a tested tuple:
+
+```text
+distribution/package revision + client library + libc + CPU/ABI/endianness
+  + protocol/interface profile + endpoint + command family + backend schema
+```
+
+Each tuple is `verified`, `implemented-unqualified`, `unsupported`, or
+`not-tested`. "All recent winbind variants" means every profile in the
+maintained source-derived matrix, not every downstream build ever released.
+Unknown profiles fail explicitly. Version numbers are not ordered feature
+levels; an unknown higher version is not treated as the last known version.
+
+### 1.1 Scope levels
+
+| Level | Required coverage | Completion claim |
+|---|---|---|
+| A: host identity | passwd/group by name and numeric ID, supplementary groups, correctly stateful enumeration, public winbind SID/name/ID conversion, version/status discovery; SSSD NSS and idmap identity operations | Identity adapters usable by the listed client packages |
+| B: query extensions | netgroup, service, host/network database queries where the client exposes them; SSSD automount, SSH public keys and read-only sudo rule queries; selected read-only InfoPipe queries | Only enabled families with configured, qualified data providers |
+| C: other local identity transports | NSCD socket-only query compatibility, nslcd NSS query compatibility, systemd userdb Varlink identity records | Separate optional adapters, not aliases for A |
+| Excluded auth/control | PAM authentication/account/session/password changes, Kerberos credentials/ccache/GSS/PAC, Samba machine-account changes, ID allocation, SSSD backend IPC, privileged administration | No new implementation or implied compatibility in this plan |
+
+Level B is read-only but not automatically safe: sudo rules are authorization
+policy, SSH key answers affect login, and automount answers can cause remote
+mounts. Each requires independent schema/policy review and deployment consent.
+The existing winbind PAM path is not evidence of SSSD PAM compatibility.
+Existing DNS/Kerberos/LDAP network proxies remain independent.
+
+## 2. Current implementation and gaps
+
+The current path is:
+
+```text
+one Unix listener -> winbind parser -> wire-specific handlers
+  -> Domain request-context view -> validated identity/cache lookup
+     -> protected LDAP operation/failover -> existing object/index persistence
+```
+
+| Existing owner | Observed behavior | Required change or preserved boundary |
+|---|---|---|
+| [configuration](pkg/config/config.go), [Linux startup](cmd/adbind/main.go) | One `socket_path`, one configured `protocol_version` in 31..33; default `/run/samba/winbindd/pipe` | Preserve old configuration, add explicit typed endpoint profiles; no automatic takeover |
+| [command registry](pkg/protocol/commands.go) | Native tables for 31/32/33; separate compatibility-number table; some native commands deliberately unsupported | Replace broad version labels with verified profile metadata; keep unsupported distinct from decoded |
+| [codec](pkg/protocol/winbind.go) | Little-endian parsing, recognized native request sizes 2128/2136, legacy layouts, fixed 4008-byte response serialization | These are current assumptions, not a universal Samba ABI specification |
+| [dispatch](pkg/handlers/dispatch.go), [request compatibility](pkg/handlers/handler_requests.go) | Command/data heuristics, replay tails and request-specific overlays | Isolate trace-replay behavior from live codecs; never copy captured uninitialized bytes into a new live profile |
+| [user handlers](pkg/handlers/users.go), [group handlers](pkg/handlers/groups.go) | Wire packing and identity policy are mixed; name qualifiers are stripped in some paths | Preserve tested legacy behavior behind its profile; route qualified identities before formatting |
+| [enumeration](pkg/protocol/commands.go) | Registry explicitly describes stateless batches/no connection cursor | Add bounded connection state; no repeat-first-page implementation |
+| [server](pkg/server/socket_server.go), [setup](pkg/server/socket_listener.go) | Bounded winbind connection owner; self-managed setup has historical host/socket handling behavior | Reuse admission/drain principles, not automatic existing-socket repair, for new endpoints |
+| [systemd activation](pkg/server/systemd_socket.go) | Exactly one Unix listener is accepted | Extend to named, validated descriptors without weakening the existing single-listener path |
+| [Domain](pkg/domain/query.go), [identity validation](pkg/domain/identity.go) | Cache-aware lookups, strict explicit POSIX mapping and reverse checks | This remains semantic authority; adapters do not call raw LDAP for shortcuts |
+| [LDAP facade](pkg/ldapclient/ad_client.go) | Protected directory operations owned by Domain/lower-level helpers | Add missing cohesive query helpers here only when needed; do not turn this facade into a protocol switchboard |
+
+There is no SSSD NSS responder, SSSD mmap writer, generic multi-protocol
+endpoint manager or complete global identity router today. "Implemented" below
+always refers to the target design unless explicitly labeled existing.
+
+## 3. Endpoint ownership and deployment
+
+### 3.1 Host socket inventory
+
+These are conventional locations/build choices, not permission to bind them.
+`/var/run` often resolves to `/run`; that alias is not a second independent
+socket. Inspect target package build paths/configuration and socket activation
+units in an authorized deployment plan; do not scan/connect to every private
+socket. A missing socket can mean a responder is disabled or socket-activated.
+
+| Client/service | Typical location or discovery mechanism | Planned handling |
+|---|---|---|
+| Samba public NSS/wbclient | Build-selected directory plus `pipe`; adbind currently defaults to `/run/samba/winbindd/pipe` | Level A winbind endpoint, per-host interface profile |
+| Samba privileged client pipe | Lock-directory `winbindd_privileged/pipe`, discoverable through `PRIV_PIPE_DIR` | Not a second public query endpoint; no new privileged/auth support |
+| SSSD NSS and idmap helpers | Commonly `/var/lib/sss/pipes/nss`, build-selected `PIPE_PATH` | Level A SSSD NSS endpoint; idmap is on this responder, not a new socket |
+| SSSD fast mmap files | Commonly `/var/lib/sss/mc/{passwd,group,initgroups,...}` | Client optimization, not a Unix query socket; no mmap writer in this plan |
+| SSSD autofs, sudo, SSH | Commonly `/var/lib/sss/pipes/{autofs,sudo,ssh}` | Separate Level B responders, payloads and version profiles |
+| SSSD PAM/private PAM, PAC, KCM | Build-specific pipes/private paths; KCM is a Kerberos credential service | Excluded; do not impersonate or expose these to obtain "socket coverage" |
+| SSSD InfoPipe | System D-Bus name `org.freedesktop.sssd.infopipe` | Selected Level B read-only object API, not SSSD NSS framing |
+| glibc NSCD / compatible cache daemons | Commonly `/var/run/nscd/socket` | Level C socket-only adapter; NSCD is a cache in front of NSS, not an `nsswitch.conf` backend named `nscd` |
+| nss-pam-ldapd/nslcd | Commonly `/var/run/nslcd/socket` | Level C native nslcd query adapter; not LDAP BER on a Unix path |
+| systemd userdb | `/run/systemd/userdb/<service>`, including the multiplexer | Level C `io.systemd.UserDatabase` provider, not a replacement for the multiplexer |
+| systemd-resolved/DNS, Avahi, LDAP, D-Bus AccountsService | Their own resolver/network/object interfaces | Inventory as adjacent services; not user/group protocol aliases or part of this identity replacement contract |
+
+Reading `nsswitch.conf` and package metadata may inform a **non-mutating**
+deployment report; it must not cause adbind to listen at all these paths.
+glibc `files`, `compat`/NIS and other NSS providers can coexist. Implementing
+those database/provider services is not implied by accepting their results.
+
+### 3.2 No universal auto-detection socket
+
+Choose the protocol and command/ABI profile from endpoint configuration.
+A version handshake can select only alternatives actually distinguishable by
+the verified client exchange. Do not infer a command table from a username,
+PID, caller tag, request timing or a plausible numeric command.
+
+In particular, a winbind interface query does not necessarily identify the
+client's expected interface version. Different versions may send identical
+first packets and later reuse a command number for different operations.
+Where that ambiguity exists, one public pathname cannot transparently serve
+all such clients. Use one verified host profile at its conventional path;
+test other profiles at isolated paths with clients built/configured for those
+paths. A proxy/socket multiplexer cannot remove missing on-wire information.
+
+ABI/layout selection may use an exact, collision-free fixed request length
+only after the profile matrix proves it unambiguous for that interface.
+Otherwise require a distinct endpoint. Never probe a live host with guessed
+credential-bearing requests to identify it.
+
+### 3.3 Proposed configuration shape
+
+Illustrative schema, **not accepted by current adbind**:
+
+```yaml
+identity_queries:
+  endpoints:
+    - name: winbind-host
+      kind: winbind
+      path: /run/adbind/query/winbind
+      profile: samba-host-qualified-profile
+      mode: "0666"
+    - name: sss-nss
+      kind: sssd-nss
+      path: /run/adbind/query/sss-nss
+      profile: sssd-host-qualified-profile
+      mode: "0666"
+  enumeration:
+    enabled: false
+```
+
+Paths above are private test/deployment alternatives. Stock clients may use
+compiled-in paths and ignore environment overrides, especially in secure
+execution. A successful custom harness on these paths does not prove stock
+`getent` integration. Conventional-path activation requires an isolated host
+or explicit operator migration; do not recommend `LD_PRELOAD` as deployment.
+
+Keep legacy `socket_path`/`protocol_version` semantics when the new section is
+absent. Initially reject simultaneous legacy/new definitions of the same
+listener rather than guessing precedence. New endpoint paths, profiles, limits
+and ownership changes require restart; do not claim hot-reload support.
+
+### 3.4 Listener invariants
+
+1. Disabled by default. No automatic edits to `nsswitch.conf`, PAM stacks,
+   SSSD/Samba configuration, systemd units, resolver state or mmap caches.
+2. Public identity and privileged/auth endpoints are different trust domains.
+   A query-only winbind instance must not hand clients a writable fake
+   privileged pipe. No SSSD PAM/private/backend socket is opened.
+3. Preflight canonical absolute paths, Unix path-length limits, ownership,
+   protected parent directories, symlinks, duplicate paths/inodes and collisions
+   with all configured listeners. Do not chmod/chown another daemon's directory,
+   kill its process or unlink a live or unowned socket.
+4. Prefer operator-provisioned parent directories and named systemd socket
+   activation. Validate descriptor type, address, expected name and peer policy;
+   reject duplicate/unmatched/missing descriptors and close owned descriptors on
+   failure. Preserve the legacy one-descriptor API until callers migrate.
+5. Acquire the existing process/state ownership guard before preparing the
+   listener set. On partial startup, roll back only sockets created by this
+   instance and leave previously active services untouched.
+6. On shutdown, close admission, cancel contexts, interrupt I/O, drain workers
+   and release all cursor/snapshot leases. Unlink only the exact owned socket
+   inode, not a later replacement. Permission failures are errors, not success.
+7. Linux `SO_PEERCRED` is the peer identity where needed. A PID or UID supplied
+   in a packet is data, not authorization. Public queries must expose only the
+   same approved public projection regardless of transport.
+8. Multiple endpoints share a global admission/byte budget in addition to
+   per-endpoint caps; multiplying sockets must not multiply the host's capacity
+   budget accidentally. No unbounded work queue or per-name metric labels.
+
+## 4. Shared internal query contract
+
+### 4.1 Placement and result model
+
+Introduce one narrow transport-neutral query boundary, proposed
+`pkg/identityquery`, only after tests characterize the existing handlers.
+It owns domain selection, public projection, typed outcomes and enumeration
+leases. It delegates data access to existing Domain owners; it is not another
+LDAP connection pool or persistent identity database.
+
+```text
+winbind codec ----\
+SSSD NSS codec ---+-> QueryService(ctx, scope, operation)
+optional codecs -/      -> selected Domain.WithContext(ctx)
+                         -> authoritative objects + validated candidates
+                         -> existing LDAP executor/failover on permitted miss
+```
+
+Use typed methods, not a map of arbitrary string commands. Types should include:
+
+- Qualified name: explicit domain selector plus account name; retain the
+  original qualifier until it is validated against configured domains.
+- Unix ID plus `user`/`group` kind; never conflate UID and GID namespaces.
+- Canonical SID, account type, identity record and complete membership result.
+- Query scope: domain set, generation/policy revision, public projection and
+  request deadline. Peer credentials only participate where policy varies.
+- Outcome categories: `Found`, authoritative `NotFound`, `Unsupported`,
+  `InvalidRequest`, `InvalidMapping`, `Ambiguous`, `Unavailable`, `Busy`,
+  `TooLarge`, `Cancelled`, `Deadline`, and `EnumerationEnd`.
+
+Preserve wrapped causes internally. Do not classify by matching error strings,
+convert timeout/storage failures to absence, or return empty group success
+after a failed expansion. If a wire protocol cannot represent every category,
+encode its proven failure form while retaining the internal diagnostic.
+
+### 4.2 Domain and identity rules
+
+- Route `DOMAIN\name`, qualified DNS-domain forms and UPNs by explicit verified
+  aliases. UPN suffixes need configured/trusted resolution, not a blanket
+  `split("@")`. Unknown qualifiers never fall through to the local domain.
+- Unqualified names follow a documented configured domain policy. Resolve
+  collisions explicitly; do not return the first concurrent result.
+- Numeric ID lookup searches the enabled domain set and requires a unique
+  identity within each class. Same UID and GID is allowed; duplicate UIDs or
+  duplicate GIDs across domains are not silently first-wins. A failed/unavailable
+  domain is not an empty domain: do not certify global uniqueness from only the
+  successful subset. Domain-qualified names still need globally safe emitted
+  numeric IDs for the host's selected namespace.
+- Do not let an adapter mint IDs from a SID RID, assume UID equals RID, allocate
+  IDs, or add an SSSD-style idmap range policy. Current explicit provisioned
+  `uidNumber`/`gidNumber` policy remains **1..4294967294**, excluding root and
+  the all-ones sentinel. Preserve local `files` ownership of root.
+- POSIX lookups require valid POSIX attributes. SID/name metadata queries can
+  legitimately describe a non-POSIX AD object; that does not grant it a UID.
+- Keep canonical object identity separate from client-specific display naming.
+  Domain-qualified formatting, shell/home rules and group member names are
+  explicit profile/policy projections, not persistent cache-key rewrites.
+- Membership must define primary versus supplementary groups, nested/security
+  versus distribution groups, domain-local aliases and cross-domain behavior
+  per operation. `initgroups`, token SIDs and domain-group SIDs are not synonyms.
+  Return complete, unique, validated IDs, never partial success after a failed
+  page or an unresolved mandatory member.
+
+### 4.3 Mapping to existing functions
+
+All calls below are through a request-scoped Domain view. Methods without a
+context parameter inherit `Domain.WithContext(ctx)`.
+
+| Logical operation | Existing implementation to reuse | Adapter inputs/outputs and missing work |
+|---|---|---|
+| User by name | [`GetUserContext`](pkg/domain/query.go), `GetUserTimed` | winbind passwd lookup / SSSD passwd lookup; route qualifiers first, return approved passwd projection |
+| User by UID | [`GetUserByUID`, `GetUserByUIDTimed`](pkg/domain/timing.go) | Checked numeric user ID; cross-domain uniqueness added at boundary |
+| Group by name/GID | [`GetGroupContext`](pkg/domain/query.go), [`GetGroupByGIDTimed`](pkg/domain/timing.go) | Checked group record and complete normalized member names; remove wire-specific ordering from semantic results |
+| Supplementary groups | [`GetUserGroupsTimed`](pkg/domain/timing.go) | Define primary-group inclusion per client, deduplicate, preserve no-user versus user-with-no-supplementary-groups |
+| User/group enumeration | [`ListPOSIXUsers`, `ListPOSIXGroups`](pkg/domain/posix_enumeration.go) | Reuse validated records, but add completeness proof and bounded paging/cursors; name-only lists are not passwd/group enumeration |
+| AD name-only inventories | [`ListUsers`, `ListGroups`](pkg/domain/enumeration.go) | winbind LIST commands; do not pass sparse name-only user objects to passwd encoders |
+| SID/name and account type | [`LookupSID`, `LookupName`](pkg/domain/winbind.go) | Winbind SID/name, SSSD idmap names; remove first-match/error-loss paths before sharing authoritative results |
+| SID to typed Unix ID | [`SIDToUID`, `SIDToGID`](pkg/domain/winbind.go) | Preserve object class and mapping/uniqueness checks; generic SID-to-ID tries typed candidates and handles ambiguity explicitly |
+| Typed Unix ID to SID | [`UIDToSID`, `GIDToSID`](pkg/domain/winbind.go) | Preserve caller's ID kind; unknown-kind SSSD ID requests need collision tests, not "try UID, then GID" |
+| User by SID | [`GetUserBySID`](pkg/domain/winbind.go) | Winbind passwd-by-SID; SSSD original-attribute query is a separate allowlisted projection, not this passwd struct |
+| Token/domain/alias SID sets | [`GetUserSIDsBySID`, `GetUserAliasSIDsBySID`](pkg/domain/winbind.go), existing [SID handlers](pkg/handlers/sid.go) | Separate result types and tests for each native command; never infer authorization from transport availability |
+| Domain/trust/DC metadata | [metadata](pkg/domain/metadata.go), [DC handlers](pkg/handlers/dc.go), [trust helper](pkg/trustdomain/domain.go) | Public winbind discovery; readiness metadata is not a machine-password check or successful NETLOGON exchange |
+| Netgroup/service/host/network | No complete shared typed provider exists | Add optional schema-specific readers; do not manufacture entries from passwd/group records or equate directory hosts with the DNS proxy cache |
+| Automount queries | [protected snapshot reader](pkg/automount/reader.go) supplies relevant schema/data | Read-only map/key provider is new; do not invoke sync/render/publish/systemd activation to answer a query |
+| SSH keys/sudo/InfoPipe | No complete responder/provider exists | Allowlisted read models and policy required; no direct raw attribute dump, login decision, arbitrary D-Bus method execution or mutation |
+| Subordinate ID ranges/certificate-to-name queries | No complete public query contract exists | Optional provisioned range/certificate-mapping readers; no range allocation, certificate authentication or assertion of credential validity |
+
+### 4.4 Cache ownership and freshness
+
+| Layer | Current owner | Target behavior for all query adapters |
+|---|---|---|
+| Persisted LDAP objects/attributes | [`pkg/ldapcache`](pkg/ldapcache/store.go) over [`pkg/persist`](pkg/persist/store.go) | Existing scoped `ldap:obj:v2:` records, record/attribute expiry, corruption reporting and budget enforcement remain authoritative |
+| Derived identity candidates | [`identity_candidates.go`](pkg/domain/identity_candidates.go) | Reuse complete candidate multimaps; store pointer, even mutation epoch, query revision and earliest expiry fence every derived answer |
+| Single-value indexes/summaries | [`Domain index`](pkg/domain/index.go) | Hints only; load/validate authoritative records, including reverse uniqueness, before returning an identity |
+| Existing winbind list payloads | [`handler state`](pkg/handlers/handler.go) | Current 30-second encoded caches are not a generic semantic cache; isolate them or replace with generation/freshness-fenced semantic snapshots before reuse |
+| LDAP proxy search results | [`QueryCache`](pkg/ldapcache/queries.go) | Authorization-scoped memory-only search cache stays separate; never promote a user-bound LDAP result to a public NSS answer |
+| New membership/enumeration/extension snapshots | Query boundary plus Domain/provider owners | Bounded records/bytes/leases; scoped by domain, operation, source/projection and generation; no per-protocol directory copy |
+| SSSD/NSCD client-side cache | External client process/files | Not the server cache; see each transport's opt-out/migration rules. No editing another daemon's files |
+
+Current defaults are 5-minute LDAP record TTL, 10,000 records, 64 MiB total
+object policy and 1 MiB maximum record; candidate accounting has a separate
+one-quarter share of the byte policy and the same entry ceiling. Do not assume
+these independent accounts are an exact RSS limit. Retain the established
+capacity diagnostics and measure added adapter/session memory separately.
+
+A local cache miss is not proof of directory absence. Negative caching may be
+added only for a completed authoritative lookup with known domain coverage;
+cache key, TTL and capacity must be explicit. No negative entry for denied,
+ambiguous, corrupt, oversized, partial, timed-out or unavailable results.
+Invalidate/fence positives and negatives on refresh, delete, policy changes,
+store replacement and generation retirement. A single-flight builder must not
+allow one cancelled waiter to invalidate another request's borrowed data.
+
+Default public identity queries do not serve expired data merely because a
+transport is called "SSSD". SSSD offline password authentication and stale
+offline identity policies are not inherited automatically. Any future stale
+identity mode requires a separate explicit policy and tests.
+
+### 4.5 Enumeration and large results
+
+Create connection/session-scoped `set/get/end` state where the actual client
+protocol requires it. Multiple cursors must not share a global offset. A reset
+releases the old snapshot; end/disconnect/cancellation/shutdown releases it
+exactly once.
+
+The current cache can contain only a partial domain inventory because of
+expiry, eviction or incomplete refresh. Therefore `ListPOSIXUsers` returning
+some records does not establish a complete enumeration. Publish snapshots only
+after a successful inventory-completion watermark for the selected domains and
+all required attributes. Build through a bounded provider/paged scan; never
+hold a bbolt read transaction across client I/O.
+
+Pin immutable snapshot data until the cursor lease ends, with a bound on count,
+bytes and idle/lifetime duration. Choose and test one explicit generation policy:
+retire affected cursors with a retryable failure on semantic generation change;
+never append a new generation to an old cursor. Enumeration disabled is an
+explicit configured capability, not a successful empty directory.
+
+If a complete snapshot exceeds its budget, refuse the start with the profile's
+proven failure form. Do not truncate, repeat a page forever, or claim EOF on
+resource exhaustion. If later measurements justify external bounded snapshots,
+design their ownership separately before adding them.
+
+## 5. Wire protocol profiles
+
+Protocol-specific layouts, commands and source evidence are specified in the
+following subsections. Each codec consumes bounded bytes and returns typed
+operations; it must not acquire an LDAP connection, read configuration from
+globals or mutate shared caches while parsing.
+
+### 5.1 Winbind native struct protocol versus replay
+
+Upstream `winbind_struct_protocol.h` defines a private local struct protocol.
+It is not MS-NRPC, DCE/RPC, SMB or LDAP, and is not the public C ABI of
+`libwbclient` itself. Clients use a fixed request struct plus explicitly sized
+extra data and receive a fixed response struct plus command-specific extra
+data. Request `length` and response `length` must follow their different
+upstream definitions; do not assume both mean "entire stream packet".
+
+Directly inspected upstream release headers establish this initial catalog:
+
+| Header/revision | Interface | Relevance |
+|---|---|---|
+| [4.13.0](https://github.com/samba-team/samba/blob/3fe82c204f0d88cb6db50b7bd1f798b591a918f8/nsswitch/winbind_struct_protocol.h), [4.14.0](https://github.com/samba-team/samba/blob/9b49519cae3e967af9ea48dc5fcfb6c145e31db4/nsswitch/winbind_struct_protocol.h) | 31 | Older enterprise/LTS client lineages; downstream support must be checked separately |
+| [4.15.0](https://github.com/samba-team/samba/blob/fc8342bd26d1c55ca5780b427f675f31147b27f9/nsswitch/winbind_struct_protocol.h), [4.15.13](https://github.com/samba-team/samba/blob/861b4f9fde0128609abcb4eafce6192fbf0a959a/nsswitch/winbind_struct_protocol.h) | 31 | Includes the upstream lineage used by Ubuntu 22.04-era clients |
+| [4.16.10](https://github.com/samba-team/samba/blob/32d0bb892727ccdfc7bc81d93ab255898041c02b/nsswitch/winbind_struct_protocol.h) | 31 | Retained enterprise/legacy baseline |
+| [4.17.0](https://github.com/samba-team/samba/blob/fbec737d9d3d992b54f52defcba62a304efef8f7/nsswitch/winbind_struct_protocol.h) | 32 | Adds trace ID/removes `INIT_CONNECTION` relative to 31 |
+| [4.18.0](https://github.com/samba-team/samba/blob/a597a8767fabfe85ee0bcf869407e770a0c3e184/nsswitch/winbind_struct_protocol.h), [4.19.0](https://github.com/samba-team/samba/blob/b7921852ad6ac048abbbe577b9faced2d694c685/nsswitch/winbind_struct_protocol.h), [4.20.0](https://github.com/samba-team/samba/blob/8fdd82c8b9ccc39f0b5f5d6cc22fa69f67c913a4/nsswitch/winbind_struct_protocol.h), [4.21.0](https://github.com/samba-team/samba/blob/1c7d4b5b388ae2647732ed54834d5547a8c1357a/nsswitch/winbind_struct_protocol.h) | 32 | Inspect downstream builds even where the number is unchanged |
+| [4.22.0](https://github.com/samba-team/samba/blob/7b3228b88eea776d092be2338fc70135f2e128f0/nsswitch/winbind_struct_protocol.h), [4.23.0](https://github.com/samba-team/samba/blob/942092eadf52c46f9bd913525015d53cb1cc8fb1/nsswitch/winbind_struct_protocol.h) | 33 | Removes `SHOW_SEQUENCE` and shifts following enum values |
+| [4.24.0](https://github.com/samba-team/samba/blob/86f97e92d182c19435a8b60221a4ca383da77111/nsswitch/winbind_struct_protocol.h) | 33 | Separately inspected, not inferred from a later header |
+| [4.25.0](https://github.com/samba-team/samba/blob/b439e3ec13425de85e03eb4ac394ad15273decf7/nsswitch/winbind_struct_protocol.h) | 33 | Recent inspected release point; not a promise about future releases |
+
+These exact headers define `WINBINDD_MAX_EXTRA_DATA` as **128 KiB**, not
+adbind's current 1 MiB extra-data constant. Honor the actual profile/client
+limit. The baseline comment "4.17+ =33" is not a valid release mapping:
+4.17.0 has interface 32. Identical interface values do not eliminate build,
+patch, flag or client feature differences. Do not extrapolate this table to
+every point release or a missing release series without inspecting its header.
+
+Fields include command, PID, flags, domain/client metadata, a command union
+and extra-data length. Some versions add metadata or remove enum members.
+The interface query is command zero, returning the server's interface value;
+it is a compatibility check, not proof the server has negotiated a version
+chosen by the client. Client/server reconnect and mismatch behavior must match
+the pinned official client.
+
+Native struct fields use the supported local host ABI/byte order, not network
+order. Upstream explicitly intends 32-bit NSS clients to work with 64-bit
+winbind and uses padding/fixed-width time fields to preserve compatibility.
+Therefore do **not** assume pointer width alone produces a different wire
+layout; prove `sizeof`/offsets with multilib probes. Initially qualify Linux
+little-endian amd64 and arm64 separately and include an i386-client/amd64-server
+job where the target distro supplies multilib NSS. Big-endian or other ABIs
+remain unsupported until their codec fixtures exist.
+
+The current local 2128/2136 request sizes and 4008-byte serialization are
+baseline observations, not substitutes for a source-derived profile. Probes
+must cover union offsets, trailing fields and extra-data offsets, passwd/group
+element sizes, response union/padding and all relevant scalar widths.
+Do not serialize native pointer values or reproduce memory residue.
+
+Protocol facts that affect identity mappings:
+
+| Wire family | Payload semantics | Logical query |
+|---|---|---|
+| `GETPWNAM`, `GETPWUID`, `GETPWSID` | Name, typed numeric UID or SID request; fixed passwd record with name/password placeholder/UID/GID/gecos/home/shell | User lookup with POSIX validation |
+| `GETGRNAM`, `GETGRGID`, `GETGRLST` | Group record includes count and member-list offset into extra data; verify no-member/list variants separately | Group lookup/projection; never copy local simplified `Wingroup` blindly |
+| `GETGROUPS` | Username request and typed GID array reply | Supplementary groups with client-specific primary-group handling |
+| `SETPWENT/GETPWENT/ENDPWENT`, group equivalents | Client session and requested batch/count; passwd/group array plus any member payload | Enumeration lease and bounded page |
+| `LIST_USERS`, `LIST_GROUPS` | Name inventory and explicit entry count where defined | AD name-only inventory, not POSIX enumeration |
+| `LOOKUPSID`, `LOOKUPNAME`, `LOOKUPRIDS`, `LOOKUPSIDS` | SID/domain/name/RID inputs, account types, per-result mapping semantics | Domain-aware metadata and batch lookup |
+| `SIDS_TO_XIDS`, `XIDS_TO_SIDS` | Batch ordered typed mappings, including the profile's unmapped representation | Checked typed ID/SID conversions; no compacting away failed items |
+| `GETUSERSIDS`, `GETUSERDOMGROUPS`, `GETSIDALIASES` | Different token/domain/alias expansion contracts | Distinct membership operations |
+| `INFO`, `DOMAIN_NAME`, `DOMAIN_INFO`, `NETBIOS_NAME`, `LIST_TRUSTDOM` | Server/domain/trust metadata | Public configuration plus validated Domain metadata |
+| `GETDCNAME`, `DSGETDCNAME`, `DC_INFO`, `PING_DC` | Different DC lookup/status contracts | Real corresponding query; cached selected-DC metadata alone is not a successful active DC ping |
+| `SHOW_SEQUENCE`, WINS queries, remaining public queries | Version-dependent read semantics | Explicit provider or unsupported result; never generic `OK` |
+| `PRIV_PIPE_DIR` | Discovery of a distinct privileged pipe | Profile-correct refusal when no privileged service exists |
+| PAM, ccache, machine-password checks/changes, `ALLOCATE_*`, `DUAL_*` | Authentication, mutation or internal daemon IPC | Not implemented by the new query adapters |
+
+Modern native `SID_TO_UID`/`SID_TO_GID`/`UID_TO_SID`/`GID_TO_SID` public commands
+were replaced by batch `SIDS_TO_XIDS`/`XIDS_TO_SIDS` before interfaces 31..33.
+The similarly named methods remain useful internal semantic operations;
+the current compatibility command IDs are not their modern native wire IDs.
+Raw command numbers must be generated/tested per interface, not copied from
+the replay constants or from a neighboring release.
+
+Top-level response results are `ERROR=0`, `PENDING=1`, `OK=2`.
+There is no universal top-level errno. Command-specific payloads may carry
+additional status, unmapped items or counts. Do not write a generic NTSTATUS
+into every failure union. Use the verified client interpretation per command;
+do not emit `PENDING` unless the exact upstream exchange supports it.
+An unmapped element in a batch is not permission to lose its position or call
+an interrupted batch complete.
+
+**Replay isolation:** move captured layout aliases, artificial response lengths,
+nonzero captured padding and fixture-specific member ordering behind an explicit
+replay-only codec/test path. Preserve historical replay evidence, but make live
+profiles deterministic, padding-zeroed and source-derived. No live profile is
+selected by `nss_winbind` caller strings or packet-content heuristics.
+
+### 5.2 SSSD NSS framing and core commands
+
+SSSD NSS is a separate protocol. Its header is **16 bytes**, four host-order
+32-bit unsigned words:
+
+| Offset | Request | Reply |
+|---|---|---|
+| 0 | Complete packet length, including header | Complete packet length |
+| 4 | Command | Corresponding command |
+| 8 | Reserved | Server status/errno |
+| 12 | Reserved | Reserved |
+| 16 onward | Command-specific body | Command-specific body |
+
+The client framing implementation and responder-specific builders, not an
+assumed generic TLV format, define the body. Reserved fields are zero on output;
+reject incompatible input only according to the pinned profile's contract.
+Validate the echoed command and packet length. Native scalar copying means a
+little-endian codec is not automatically portable to a big-endian Linux host.
+
+`SSS_GET_VERSION=0x0001` selects/checks each responder's independent protocol:
+NSS **1**, autofs **1**, sudo **1**, SSH **0** in the verified definitions.
+PAM **3** and PAC **1** are separate excluded protocols. Do not use the NSS
+version for every socket or call this "SSSD version 1" in a capability report.
+At the pinned SSSD source below, a client supplies a 32-bit requested version;
+the common version handler returns a matching supported value or zero.
+The client checks this result. Common command dispatch does not itself make
+this exchange a mandatory authorization/command-capability gate. Match the
+verified client flow rather than inventing downgrade negotiation, assuming the
+version proves peer identity, or declaring every extension available afterward.
+
+The NSS command registry must account for the following active query codes;
+presence in this table is **not** current adbind implementation:
+
+| Codes | NSS operations | Shared semantic mapping |
+|---|---|---|
+| `0x0011`, `0x0012` | `GETPWNAM`, `GETPWUID` | User name/UID |
+| `0x0013`, `0x0014`, `0x0015` | `SETPWENT`, `GETPWENT`, `ENDPWENT` | Passwd enumeration |
+| `0x0019`, `0x001A` | `GETPWNAM_EX`, `GETPWUID_EX` | Same lookup with validated cache-control semantics |
+| `0x0021`, `0x0022` | `GETGRNAM`, `GETGRGID` | Group name/GID |
+| `0x0023`, `0x0024`, `0x0025` | `SETGRENT`, `GETGRENT`, `ENDGRENT` | Group enumeration |
+| `0x0026`, `0x002E` | `INITGR`, `INITGR_EX` | Initgroups, not a group struct |
+| `0x0029`, `0x002A` | `GETGRNAM_EX`, `GETGRGID_EX` | Group lookup with validated cache-control semantics |
+| `0x0051`..`0x0056` | Host name/address and enumeration family | Optional directory host provider |
+| `0x0061`..`0x0063` | Netgroup set/get/end | Optional nested-triple provider |
+| `0x0071`..`0x0075` | Network name/address and enumeration family | Optional network provider |
+| `0x00A1`..`0x00A5` | Service name/port and enumeration family | Optional service/protocol provider |
+| `0x0130` | `GET_SUBID_RANGES` | Optional provisioned subordinate ID ranges |
+
+Core bodies, derived from the actual pinned client/parser functions, not only
+their comments (`u32` below is host-order unsigned 32-bit; `s` is a terminated
+string):
+
+| Exchange | Body layout |
+|---|---|
+| `GETPWNAM`, `GETGRNAM`, `INITGR` request | `name s` / `username s` |
+| `GETPWUID`, `GETGRGID` request | `id u32` (4 bytes, not 8) |
+| Name `_EX` request | `name s`, followed immediately by `flags u32` |
+| ID `_EX` request | `id u32`, `flags u32` (exactly 8 bytes) |
+| Passwd/group query reply prefix | `num_results u32`, `reserved u32`, then records |
+| One passwd record | `uid u32`, `gid u32`, then `name s`, `passwd s`, `gecos s`, `home s`, `shell s` |
+| One group record | `gid u32`, `member_count u32`, then `name s`, `passwd s`, then exactly `member_count` member-name strings |
+| `INITGR` reply | `gid_count u32`, `reserved u32`, then exactly that many `gid u32` values |
+
+**Source-hygiene trap:** the inspected `nss_group.c` request comments describe
+an old GID/count-shaped initgroups request and an incorrect GID byte range.
+Actual `_nss_sss_initgroups_dyn` sends `user_len+1` bytes from `user`; the
+initial group and caller's limit are local client bookkeeping, not those wire
+fields. `_nss_sss_getgrgid_r` sends `sizeof(uint32_t)`. Pin and test function
+bodies; copying a nearby upstream comment would create a broken responder.
+
+The exact active set varies with the pinned release. Header blocks for
+aliases/ethers/protocols/RPC/shadow may be disabled with `#if 0`; their symbolic
+presence is not an implemented feature and does not justify exposing password
+hashes. Resolve platform-specific sockaddr/scalar/string structures from each
+client, not a guessed copy of the winbind representation.
+Identical NSS version 1 values do not prove identical extension availability.
+LQ00 must include still-deployed LTS SSSD 2.6/2.8 package lineages, the
+enterprise/LTS 2.9 line and each selected newer stable line/client package
+separately, with its active enum and entrypoints.
+The matrix must also record removed/deprecated clients, not merely a surviving
+command constant in a shared header.
+
+### 5.3 SSSD SID/idmap extensions and public attributes
+
+These commands share the NSS responder, with independent result type semantics:
+
+| Code(s) | Operations | Query mapping |
+|---|---|---|
+| `0x0111`, `0x011C`, `0x011D` | `GETSIDBYNAME`, `GETSIDBYUSERNAME`, `GETSIDBYGROUPNAME` | Qualified name to SID, preserving requested class |
+| `0x0112`, `0x0118`, `0x0119` | `GETSIDBYID`, `GETSIDBYUID`, `GETSIDBYGID` | Untyped/typed Unix ID to SID; untyped collisions are not first-wins |
+| `0x0113` | `GETNAMEBYSID` | SID to qualified name and identity type |
+| `0x0114` | `GETIDBYSID` | SID to checked Unix ID and type |
+| `0x0115`, `0x011A`, `0x011B` | `GETORIGBYNAME`, `GETORIGBYUSERNAME`, `GETORIGBYGROUPNAME` | New public allowlisted original-attribute projection |
+| `0x0116`, `0x0117` | `GETNAMEBYCERT`, `GETLISTBYCERT` | Optional configured certificate-to-identity mapping, not authentication |
+
+`sss_id_type` distinguishes unspecified, UID, GID and BOTH. A shared numeric
+UID/GID alone does not prove BOTH: require the pinned client's/provider's
+identity-type contract and corresponding authoritative mappings.
+Result strings, attribute pairs and type tags must match the official helper
+library's parser. Preserve ordered input/output association for batch helper
+APIs even if the library issues several requests internally.
+
+Never return raw cached object attributes for `GETORIG*`. Define allowed keys,
+types, multiplicity and normalization, omit secrets and security descriptors,
+and fence the projection by domain/source/policy revision. Treat client cache
+flags and cache-only requests as semantics, not hints to ignore: an adapter
+unable to honor them returns the profile's unsupported/invalid outcome.
+Implement explicit query execution policy only after tracing each flag through
+the actual helper and responder. Client mmap bypass, server-cache-only access,
+fresh directory reads and local invalidation are different operations. A public
+flag cannot authorize foreign-cache mutation, bypass domain/ID validation or
+create unlimited backend refreshes. Rate/admission-limit any supported refresh.
+
+### 5.4 SSSD client fast-cache and side responders
+
+NSS clients can read mmap identity caches without contacting the responder.
+The mmap ABI has its own versions/barriers/record lifetime rules independent
+of NSS protocol version. A socket responder does not need to write this ABI,
+but its tests must prove the official client reaches the socket after an
+eligible miss or an explicit cache bypass.
+
+At the pinned client, `SSS_NSS_USE_MEMCACHE=NO` is the environment opt-out
+(case-insensitive `NO`): the mmap context returns `EPERM` before opening a file,
+and the ordinary NSS call falls through to socket lookup. It is not a wire
+flag or the `NO_CACHE` backend-query extension. On normal calls the client
+tries mmap, and may repeat that check under its lock before querying the socket.
+A hit or caller-buffer `ERANGE` returns from the mmap path; a miss/unusable
+mapping falls through. Tests must count actual socket/backend calls.
+Secure-execution/client builds and already mapped long-running clients need
+their own evidence; an environment bypass in a normal test process is not an
+operator-wide invalidation procedure.
+
+The `_EX` helper flags at this source are `NO_FLAGS=0`, `NO_CACHE=1<<0` and
+`INVALIDATE_CACHE=1<<1`; combining the latter two is invalid. The responder
+uses distinct backend/cache bypass paths, and the helper API documents trusted
+caller restrictions. Some associated helper declarations are build-conditional.
+Before implementing these flags, trace the target package's entrypoints and
+peer-UID enforcement; until then reject privileged flags, rather than equating
+them with the harmless client mmap opt-out. No undocumented cache-only mode is
+added by inventing a spare bit.
+
+No mmap writer is proposed. Do not read or mutate SSSD sysdb files, reuse a
+foreign daemon's mmap directory, emulate its invalidation tool, or certify
+socket correctness from cached `getent` output. Authorized migration must
+handle stale client mappings and existing NSCD caches as separate ownership
+problems; do not assume unlinking a file refreshes every long-running client.
+
+Other SSSD query responders reuse common framing but not NSS payloads:
+sudo `0x00C1/0x00C2`, autofs `0x00D1`..`0x00D4`, SSH `0x00E1/0x00E2`.
+Each needs its own handshake, peer/policy checks, encoder, backend and test
+matrix. InfoPipe is system D-Bus with its own introspectable object interfaces,
+access policy and errors. No generic NSS packet dispatch to PAM/PAC, sudo or
+D-Bus method names is permitted.
+The pinned ordinary NSS request path does not apply the same filesystem/peer
+credential checks as the PAM client's checked path. This is not permission to
+relax server-side path protection; it makes protected socket ancestry essential.
+Do not infer PAM trust or arbitrary stock-path compatibility from a rootless
+NSS fixture using a specially built client.
+
+### 5.5 Other local query protocol profiles
+
+| Adapter | Protocol shape | Non-goals and required client proof |
+|---|---|---|
+| NSCD compatible | Native request header containing version/type/key length; glibc NSCD protocol version 2; database-specific response headers and strings/arrays | No `SCM_RIGHTS` shared-cache descriptors or admin flush/shutdown/stats implementation; verify fallback from shared-memory requests to socket queries and prevent NSS recursion |
+| nslcd | Version 2, network-byte-order typed primitives; version/action request, echoed version/action response, begin-marked records and explicit end marker | Separate from host-order winbind/SSSD. Only NSS query actions; no PAM authentication, password changes, secret shadow data or unbounded stream |
+| systemd userdb | Varlink JSON messages over Unix stream with NUL message boundaries; `io.systemd.UserDatabase` user/group/membership methods | Correct streaming continuation/error semantics and service selection, public JSON record projection, no recursive NSS/multiplexer loop, no privileged password/auth record section |
+
+The [upstream userdb API](https://systemd.io/USER_GROUP_API/) defines
+`GetUserRecord`, `GetGroupRecord` and `GetMemberships`, with a `service` selector,
+streaming enumeration and an `incomplete` record indication. The first
+successful user/group result can win among providers; the API does not resolve
+ID/name collisions for us. Reserve a non-colliding configured namespace and do
+not assume adbind's cross-domain checks detect an independent local provider's
+conflicting answer. Membership aggregation and reverse group membership need
+their own complete-query API; `GetUserGroups` is not sufficient for every
+`GetMemberships` selector. Provider registration must avoid recursion through
+`io.systemd.NameServiceSwitch`/`nss-systemd`.
+
+Freeze each optional profile's exact constants, error/result layouts and IDL in
+LQ07 before implementing it; current level of evidence is an inventory, not
+complete NSCD/nslcd/userdb conformance. Userdb integration must register an
+owned provider name, not bind or replace the system multiplexer socket.
+
+## 6. Error, resource and observability contract
+
+Every adapter must have its own source-derived wire-error mapping table and a
+shared internal outcome table. `NotFound` is not `Unavailable`; invalid mapping
+and ambiguity are not negative-cacheable absence. An unrepresentable value is
+not silently truncated. An unsupported extension returns the client's proven
+unsupported outcome; where an older protocol has no distinct outcome, preserve
+failure without claiming support and document the resulting NSS behavior.
+
+| Outcome | Winbind native | SSSD NSS / helper consequence |
+|---|---|---|
+| Found | `OK`, command-specific exact result | Zero header status and valid command result count/body |
+| Authoritative absence | Profile/command-specific failed or unmapped result | Core singular lookups recognize a successful empty result set as `NSS_STATUS_NOTFOUND`; do not assume every absence is header `ENOENT` |
+| Multiple matches for one identity | Failure; no chosen winner | Singular passwd/group client parser rejects unexpected multiplicity; never emit several records as a successful single lookup |
+| Backend/storage unavailable | `ERROR` with only status fields defined for that command | Nonzero error status mapped through the actual client; not a zero-result success |
+| Unknown/unsupported | Verified command failure, never a fabricated empty identity | Helper API can distinguish `ENOSYS`; verify ordinary NSS library mapping separately |
+| Caller result buffer too small | Official client/NSS buffer handling, not truncated wire record | Client `ERANGE`/`NSS_STATUS_TRYAGAIN`; retry must preserve the record/cursor contract |
+| Server budget/deadline/cancellation | Proven failure/connection termination with internal cause | Proven server failure/termination, not an artificial `ERANGE` loop or `EnumerationEnd` |
+
+The helper API documents domain/type-specific errors such as `ENOENT`,
+`ENETUNREACH`, `ENOSYS`, `EINVAL` and `EIO`; do not assume every entrypoint maps
+these identically to glibc NSS statuses. LQ00 records one expected client-visible
+status/errno for each operation/outcome, then adapter tests assert it.
+
+Use `io.ReadFull`-equivalent framing with fixed headers, overflow-checked total
+sizes, bounded terminators, exact nested counts/offsets and full-write handling.
+Reject trailing/duplicate fields unless upstream explicitly permits them.
+Reject inconsistent lengths before allocation. EOF after a partial header/body
+is a protocol failure, not an empty query. Do not use idle-time sideband sniffing
+for newly implemented native frames.
+
+Initial protocol-frame cap: 1 MiB total request and 1 MiB encoded response,
+matching the existing winbind extra-data scale but accounted as actual total
+allocation. Native fixed headers/structs count toward the request cap.
+This is an outer adbind safety ceiling, **not** a replacement for a smaller
+upstream profile limit (notably winbind's source-defined extra-data limit).
+Enforce the smaller applicable profile/host budget before allocation.
+Commands that need larger replies are not supported by raising a constant
+without large-group/client tests and an approved budget. Refuse oversize with a
+documented protocol outcome; client `ERANGE`/caller-buffer retries must never be
+confused with server frame-budget exhaustion.
+
+Reuse [netutil limits](pkg/netutil/work.go): currently defaults of 128 accepted
+connections, 64 admitted workers, 64 MiB accounted bytes, 5-second I/O/request
+timeouts and 10-second shutdown. Enforce one shared aggregate and bounded
+per-endpoint shares. Cursor default proposal: at most one passwd and one group
+cursor per connection, 30-second idle / 120-second maximum lifetime, within the
+aggregate byte pool. These are proposed safety limits, not measured SLOs;
+source fixtures must establish native client behavior before freezing them.
+Do not wait five seconds for an LDAP request when the client has already
+disconnected; propagate cancellation and release borrowed generations.
+
+Record fixed-cardinality family/profile/operation/outcome counts, cache
+hit/miss/fallback, LDAP work, active cursor/bytes, rejected frames and shutdown
+drains. Separate dispatch wait, cache, backend and encoding latency.
+Malformed-client logs are rate-limited and contain stage/size/profile, not raw
+payloads, names, group lists, credentials or paths controlled by the request.
+Use peer identity only in protected diagnostics when necessary.
+
+Readiness reports which configured adapters have bound and which data providers
+are usable. A version handshake proves codec availability, not AD health.
+Unknown command counters never grow a map keyed by untrusted opcode.
+Disable raw production recording on new public/auth-adjacent endpoints by
+default; sanitized synthetic fixtures are the normal debug artifact.
+
+## 7. Verification and compatibility evidence
+
+An adapter is not complete because hand-crafted Go packets round-trip.
+
+1. Generate ABI/command fixtures using small maintained C probes compiled
+   against pinned upstream/distro headers. Record source revision, downstream
+   patches, compiler flags, libc, architecture, `sizeof`/`offsetof`, enum values,
+   byte order and fixture hashes. Store only intentionally public synthetic
+   data, not captures containing real identities, passwords or memory residue.
+2. Run independent official client libraries against both the reference daemon
+   and adbind with the same synthetic directory fixture. Compare semantic
+   results and protocol-required bytes, not uninitialized padding or incidental
+   group ordering. Never use adbind's encoder to generate its only decoder
+   oracle.
+3. Include glibc NSS `getent passwd/group`, `id`/initgroups, enumeration with tiny
+   caller buffers/retries, read-only `wbinfo`/libwbclient and libsss idmap tests.
+   Test actual stock-library paths on disposable images; custom clients alone
+   do not qualify host integration. A musl build passing Go tests does not
+   establish glibc NSS module support.
+4. Test split/coalesced frames, multiple requests, partial writes/EOF, reconnects,
+   bad versions/opcodes, boundary counts, string termination, integer overflow,
+   32/64-bit ABI and unsupported endian refusal. Fuzz codecs without AD access.
+5. Assert root exclusion, cross-domain collision/qualification, class/UID/GID/SID
+   reverse uniqueness, duplicate object records, expired and missing attributes,
+   partial cache inventory, deletion, refresh races, cancellation and corruption.
+   Group expansion must not silently drop unresolvable mandatory results.
+6. Exercise real client fast-cache paths and socket-only bypass, reference
+   client `NOTFOUND`/`UNAVAIL`/`TRYAGAIN` distinctions and `ERANGE` retry behavior.
+   Never certify an endpoint from a lookup answered entirely by another cache.
+7. Repeat bounded concurrency/race/drain and startup rollback; measure 1K/10K/100K
+   mixed-domain fixtures, warm/cold/negative/ambiguous paths, membership fanout,
+   enumeration, cache churn, endpoint count and client retry amplification.
+   Report successful responses separately from refused/cancelled attempts.
+8. Preserve the complete maintained offline scope, fixed race seeds/counts,
+   timeouts, pinned SA tooling, release output contract and credential exclusion.
+   Gate native/libc/distro tests separately; do not remove them because emulation
+   or a CI image lacks a package. Absence is `not-tested`.
+
+Release notes and diagnostics must list each verified tuple and unsupported
+family. Qualification of this feature does not close F6/Phase 5 live AD,
+Windows/native-platform, full-daemon soak or signed-release gates.
+
+## 8. LLM-executable implementation roadmap
+
+Execute one phase at a time. Before editing, read the listed owners and
+prerequisite evidence. End every phase with production behavior tests, negative
+controls, documentation and a detailed commit; do not mark subsequent phases
+done because abstractions compile. Re-evaluate the exact exit criteria and fix
+in-scope failures before committing. Use `LQ` IDs to avoid renumbering the
+completed refactoring roadmap.
+
+### LQ00: Freeze upstream/client/ABI profiles
+
+**Prerequisite:** none. **Touch:** protocol fixtures/tests and this spec only.
+
+Build the source-derived command/layout/version/socket/error matrix for the
+selected enterprise/LTS and current distro packages. Resolve every upstream
+verification item in section 5; produce the C layout probes and synthetic
+reference-daemon/client fixtures. Separate native compatibility from replay.
+Identify cases impossible to distinguish on one pathname.
+
+Start with actual packages on supported Ubuntu LTS, Debian stable/LTS,
+RHEL-compatible enterprise and SUSE enterprise images, then add a current
+Fedora-style rolling client baseline. Select named distro releases before
+implementation; record installed package revisions rather than deriving them
+from the distro name. Do not omit an older interface merely because its client
+is still shipped in an otherwise supported LTS. Unsupported/EOL distributions
+are classified explicitly, not silently treated as the nearest new profile.
+
+**Exit:** each initial profile has exact request/reply byte layouts, enum values,
+client call sequence and errno/NSS mapping with primary-source provenance;
+unsupported combinations are explicitly rejected. No live AD or host takeover.
+
+### LQ01: Extract the shared semantic query boundary
+
+**Prerequisite:** LQ00. **Touch:** handlers, Domain, strict mapping helpers;
+create the small `identityquery` owner if extraction warrants it.
+
+Characterize existing public queries first, then route existing winbind handlers
+through typed context-aware operations. Preserve legacy replay tests behind
+their explicit mode. Implement qualified-name selection, cross-domain numeric
+uniqueness, complete membership outcomes and typed absence/failure semantics.
+Harden metadata/SID helper paths before making them common authority; do not
+delegate fresh error-loss behavior to adapters.
+Keep the legacy authentication path separate and behavior-tested; this query
+extraction must not accidentally remove existing configured PAM behavior or
+enable it on new query-only endpoints.
+
+**Exit:** old supported commands preserve intended semantics; new direct tests
+cover every logical operation/outcome, mixed-domain collisions, cancellation and
+cache corruption. No SSSD wire code or new listener is required in this phase.
+
+### LQ02: Add explicit multi-endpoint lifecycle
+
+**Prerequisite:** LQ01. **Touch:** config, Linux startup/server, systemd units,
+limits/diagnostics and deployment docs.
+
+Add the new endpoint schema with legacy translation and collision validation.
+Implement owned safe bind/cleanup, peer metadata, named activation, aggregate
+budgets, startup rollback and joined drain. Keep new endpoints disabled.
+Do not reuse the historical takeover/permission-repair path for SSSD/other
+sockets. Add non-mutating effective-plan output.
+
+**Exit:** isolated multi-socket fixtures cover collisions, symlinks, active
+foreign daemon refusal, permission failure, partial startup, descriptor
+mismatch, replaced-inode cleanup, worker admission, shutdown and restart-only
+configuration. Existing one-listener and Windows startup tests still pass.
+
+### LQ03: Implement source-derived native winbind profiles
+
+**Prerequisite:** LQ00-LQ02. **Touch:** winbind codec/registry and adapter tests.
+
+Add explicit interface/ABI codecs and command-to-query mapping. Serve public
+version/info, passwd/group, supplementary groups, SID/name/typed-ID/batch mapping
+and real domain/DC metadata according to their individual contracts.
+Zero padding; isolate replay overrides/tails. Implement unsupported handling
+for every remaining known command and safe failure for unknown commands.
+Do not reinterpret machine-account authentication as metadata success.
+
+Work in bounded commits: LQ03.1 profile registry/framing; LQ03.2 passwd/group/
+initgroups; LQ03.3 SID/name/typed-ID/batch queries; LQ03.4 domain/DC discovery and
+the complete unsupported-command table. Add one profile/ABI at a time to each
+unit's independent-client matrix rather than implementing all layouts at once.
+
+**Exit:** official NSS/libwbclient/`wbinfo` synthetic integration for every listed
+profile; packet fragmentation/fuzz and malformed/ambiguous profile refusal;
+no native credential or mutating command accepted through the public adapter.
+A profile's status lists enumeration separately until LQ05 completes.
+
+### LQ04: Implement SSSD NSS core and idmap queries
+
+**Prerequisite:** LQ00-LQ02; may follow LQ03 to keep serial execution simple.
+**Touch:** new SSSD codec/responder and query-boundary extension tests.
+
+Implement version negotiation, framed requests, passwd/group name/ID lookup,
+initgroups and identity idmap operations in the verified command table.
+Implement allowlisted original-attribute/name parsing only with defined types,
+domain semantics and privacy tests; reject unsupported flags/operations.
+Do not serialize winbind structs into SSSD packets. Test socket-only clients
+with the official fast-cache opt-out and stock clients in an isolated image.
+
+Work units: LQ04.1 framing/version/error handling; LQ04.2 passwd/group/initgroups;
+LQ04.3 typed SID/idmap and public original-attribute projections. Cache-control
+extensions are enabled only after their separate peer-policy tests, not as a
+side effect of registering an `_EX` opcode.
+
+**Exit:** supported libnss_sss/libsss idmap entrypoints agree with the reference
+client/server on success, absence, timeout, denied/unsupported and buffer retry.
+No accidental dependency on SSSD sysdb/backend processes or mmap files.
+
+### LQ05: Complete enumeration, membership and cache coherence
+
+**Prerequisite:** LQ03 and LQ04. **Touch:** shared enumeration/snapshot leases,
+Domain inventory completeness, adapters and cache invalidation.
+
+Implement bounded per-session reset/page/end semantics using complete validated
+snapshots, not sparse AD name lists or whichever objects remain cached.
+Complete native batch SID/ID mappings and membership-specific primary/nested/
+alias rules. Fence derived/negative results by source and generation; no new
+per-protocol object database. Test expired/evicted/partial inventories.
+
+**Exit:** concurrent official-client enumerations and tiny-buffer retries finish
+without repeats/omissions or offset bleed; disabled/too-large/error is not EOF.
+Refresh/delete/domain-collision races cannot produce wrong identities.
+All cursors/bytes drain on reset/disconnect/retirement/timeout/shutdown.
+
+### LQ06: Add optional query-only SSSD/NSS extensions
+
+**Prerequisite:** LQ05. **Touch:** optional schema/provider owners and only the
+specific extension responder being implemented.
+
+Implement netgroup, services and host/network families according to actual
+upstream client availability. Then add independent SSSD automount/SSH/sudo
+read-only adapters and selected InfoPipe queries. Use subcommits per family.
+Each declares source schema, search base, projection, case/nesting rules,
+security boundary, complete snapshot/negative semantics and capacity policy.
+No provider configured means explicitly unsupported, not invented entries.
+
+Execute these as separate bounded work units, not one broad responder rewrite:
+
+| Unit | Deliverable | Required negative controls |
+|---|---|---|
+| LQ06.1 | Netgroup triples/nesting and stateful iteration | Cycles, missing referenced groups, empty versus wildcard fields, duplicate triples, nesting/byte limits |
+| LQ06.2 | NSS services/hosts/networks for client-supported commands | Name/address/family/protocol distinctions, aliases, IPv4/IPv6 lengths, authoritative absence versus resolver outage |
+| LQ06.3 | SSSD automount map/key lookups and iteration | Missing map/key, complete snapshot, invalid mount text, stale generation; zero host mount/unit mutation |
+| LQ06.4 | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
+| LQ06.5 | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |
+| LQ06.6 | Enumerated read-only InfoPipe methods/properties | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |
+| LQ06.7 | SSSD subordinate UID/GID range query | Explicit provisioned ranges, overlap/overflow, wrong domain/type, absence versus source failure; no allocation or host subuid/subgid file mutation |
+| LQ06.8 | SSSD certificate-to-name/list query | Qualified identity matching, exact provider mapping policy, malformed/ambiguous certificate, no-match versus failure; no certificate-authentication success claim |
+| LQ06.9 | Optional winbind WINS/name-service queries | Verified NetBIOS name/type/address semantics and real configured provider; DNS cache success is not a WINS answer |
+
+LQ06.2 may be split further by NSS database. Do not enable a family before its
+upstream client/source profile and actual directory schema are recorded.
+
+**Exit:** a per-family reference-client matrix and denial/outage/corruption/
+large-result tests. Automount lookup does not publish mounts; sudo/SSH do not
+inherit broad machine-credential LDAP read permission as public data policy.
+Families awaiting schema/authorization decisions stay disabled and unqualified;
+Level B cannot be declared complete while any required family remains deferred.
+
+### LQ07: Add other Linux identity transport adapters
+
+**Prerequisite:** LQ05 and a separately frozen source profile for each adapter.
+**Touch:** optional NSCD, nslcd and userdb codecs/listeners, shared query reuse.
+
+Implement socket-only NSCD without its shared-memory/admin API, query-only
+nslcd NSS operations without PAM/shadow secrets, and userdb Varlink user/group/
+membership queries with correct streaming/error semantics. Keep each a
+separate opt-in endpoint. Do not implement a glibc NSS module in Go or assume
+musl loads glibc modules. Expose configured provider coverage honestly.
+
+Execute LQ07.1 NSCD, LQ07.2 nslcd and LQ07.3 userdb independently; each needs its
+own framing, fallback, peer-policy and official-client fixtures. Shared
+identity behavior is reused, not copied into these three adapters.
+
+**Exit:** real respective clients work against disposable socket paths/hosts,
+do not recurse through the host's NSS, and share identical identity decisions.
+Unsupported shared-memory, privileged/admin or extended methods fail according
+to that client's verified fallback behavior. Level C remains partial until all
+selected transport profiles are qualified.
+
+### LQ08: Qualify deployment, capacity and release integration
+
+**Prerequisite:** LQ05 for Level A; LQ06/LQ07 for their respective claims.
+**Touch:** tests, CI, configuration/operator docs and the maintained capability
+matrix; release packaging only if a required operator artifact changes.
+
+Run the unchanged maintained gate plus isolated distro/libc/ABI reference-client
+jobs, warm/cold/refresh/large-group/enumeration measurements and repeated
+multi-endpoint lifecycle tests. Rehearse authorized socket migration/rollback,
+client-cache bypass, service ordering and restart, with the original provider
+recoverable. Package updated operator docs with the existing exact artifact
+validation contract. Record real evidence, not planned CI configuration as pass.
+
+**Exit:** publish supported tuples and limits, reproducible sanitized fixtures,
+global/per-adapter capacity measurements, no silent NSS fallback hiding errors,
+and explicit remaining authentication/live/platform boundaries.
+No blanket "drop-in SSSD/winbind replacement" or production-certification claim.
+
+## 9. Source evidence and remaining qualification work
+
+Source inspection establishes the design inputs, **not** binary conformance or
+a successful host integration. Freeze package revisions/patches again at
+implementation time. Release-header links in section 5.1 use exact commits;
+they deliberately correct the existing local broad Samba version comment.
+Additional Samba framing/path/client-trust definitions can be inspected at the
+[pinned source tree](https://github.com/samba-team/samba/tree/21f8b3398bb8ec50109452ea7c8c1b15f98197cd/nsswitch):
+`winbind_struct_protocol.h`, `winbind_client.h`, `wb_common.c` and the NSS/
+libwbclient call sites. Public versus privileged connection behavior must be
+traced separately for each qualified client build.
+
+SSSD source baseline: commit
+`3dbcfe3458798e056e22b74a63562c288e7de0eb`, inspected 2026-10-15:
+
+- [Command/header definitions](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/sss_client/sss_cli.h):
+  active and disabled commands, responder versions, header size.
+- [Common client framing/version/socket paths](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/sss_client/common.c)
+  and [common responder commands](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/responder/common/responder_cmd.c):
+  length/status words, version exchange and dispatch.
+- [Passwd client](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/sss_client/nss_passwd.c)
+  and [group/initgroups client](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/sss_client/nss_group.c):
+  body decoding, count/absence semantics, buffer retries and socket fallback.
+- [Memory-cache client](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/sss_client/nss_mc_common.c):
+  separate mmap validation/lifetime/bypass behavior.
+- [NSS protocol parsing](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/responder/nss/nss_protocol.c),
+  [NSS command evaluation](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/responder/nss/nss_cmd.c)
+  and [public idmap/helper API](https://github.com/SSSD/sssd/blob/3dbcfe3458798e056e22b74a63562c288e7de0eb/src/sss_client/idmap/sss_nss_idmap.h):
+  typed mapping, original-attribute queries and extension flags.
+
+Additional primary references, with exact implementation profiles to be pinned
+before their optional phases:
+
+- [SSSD IPC overview](https://sssd.io/contrib/ipc.html) and
+  [mmap design](https://sssd.io/contrib/mmap_cache.html); explanatory documents
+  are not substitutes for the pinned client/server implementations.
+- [glibc NSCD client definitions](https://sourceware.org/git/?p=glibc.git;a=blob;f=nscd/nscd-client.h;hb=HEAD):
+  request version/types and per-database reply shapes.
+- [nslcd protocol definitions](https://github.com/arthurdejong/nss-pam-ldapd/blob/master/nslcd.h):
+  version/actions, typed primitives, byte order and end markers.
+- [systemd user/group API](https://systemd.io/USER_GROUP_API/) and
+  [JSON user records](https://systemd.io/USER_RECORD/):
+  provider sockets, namespace collision responsibilities and public projections.
+- [musl compatibility overview](https://www.musl-libc.org/faq.html):
+  libc compatibility is a separate qualification axis, not an inference from
+  statically building adbind.
+
+**Still required before enabling new profiles:** compiled ABI offset probes;
+exact distro socket prefixes/ownership and client entrypoint checks;
+per-release SSSD extension/build availability; cache-flag peer authorization;
+all optional provider schemas/ACLs; NSCD shared-cache fallback; nslcd full
+query layouts; InfoPipe introspection and userdb IDL/error fixtures.
+These are assigned phase exit work, not assumed completed evidence.

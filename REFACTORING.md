@@ -45,6 +45,14 @@ separately authorized live/platform qualification when its prerequisites exist.
 Phase 5 live qualification remains separately
 **BLOCKED / UNQUALIFIED**.
 
+### Separate forward design
+
+[Linux query protocol compatibility](LINUX_QUERY_PROTOCOL_DESIGN.md) specifies
+proposed winbind interface/ABI profiles, SSSD NSS/idmap and optional Linux local
+query transports, their mappings to existing Domain/cache owners, and phases
+LQ00-LQ08. Those phases are **not started**; they do not reopen completed
+Phases 1-11 or claim SSSD/host-integration/live qualification.
+
 ## Review scope and evidence
 
 The reassessment inventories the entire maintained tree and examines selected
