@@ -3,9 +3,14 @@
 A Go implementation of a winbind-like service for Active Directory integration on Linux, with phased Windows proxy/service support.
 
 See [REFACTORING.md](REFACTORING.md) for the current architecture, implementation
-decisions, code-review findings, and the single active remediation plan.
+decisions, code-review findings, and consolidated refactoring roadmap.
 Operational instructions and qualification boundaries are in
 [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md).
+
+The [Linux query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md) proposes
+source-verified winbind/SSSD identity adapters, other Linux query socket
+coverage, shared query/cache mappings and LLM-executable implementation phases.
+It is a forward design, not a claim that SSSD or the additional adapters exist.
 
 Linux automount synchronization (AM00-AM06) compiles a selected AD subtree to
 owned systemd mount/automount units. Activation is explicitly root-only;
