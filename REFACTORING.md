@@ -523,6 +523,10 @@ coverage targets, new service abstractions, or a protocol rewrite.
   An optional DNS capability probe now explicitly defers with a debug
   diagnostic before resolver initialization instead of panicking asynchronously.
   Existing retry, hysteresis, service isolation and topology tests remain.
+  Re-evaluation additionally filters nil SRV entries even for a singleton,
+  validates/normalizes LDAP discovery inputs consistently with KDC discovery,
+  and checks cancellation before lookup and after resolver return. Existing
+  direct-domain/legacy fallback policy and valid SRV preferences are preserved.
 - **Domain:** complete cache scans are required before promoting NetBIOS,
   domain/computer SID, or fallback name/SID results. Corruption discards partial
   payloads and retains typed errors; already verified in-memory metadata and
@@ -570,7 +574,7 @@ new knobs were added.
 | Discovery/tracking | 1min default refresh, 4,096 default watched DNs; existing overrides retained |
 | Router health | 15min staleness; two recovery successes; exponent capped at eight; 250ms initial/30s maximum backoff with +/-20% jitter |
 | Router discovery | 5s query budget, 2s role checks, 30s success/1s failure cooldown |
-| DNS | Existing mutable lookup/fallback defaults remain 2s/20ms; no tier or cancellation policy change |
+| DNS | Existing mutable lookup/fallback defaults remain 2s/20ms; explicit-server tier queries retain a 5s budget, 2s attempts/dials and at most four workers; no tier policy change |
 | Index hints | 16,000 hints/16MiB working-set estimate; 1MiB admission record ceiling, 256-byte overhead estimate; metadata persistence 32 records/32KiB |
 | Socket | 6MiB connection reservation, 1MiB extra response ceiling; optional sideband 5ms/4,096 bytes; stale-socket probe 1s dial/2s I/O |
 | Socket accept retry | New failure policy: 5ms initial delay, doubling to a 1s cap; cancellation interrupts the wait and permanent failures surface |
@@ -608,6 +612,54 @@ values, not deployment tuning settings.
   native Windows execution.
 - Final editor diagnostics and patch whitespace checks pass. Scoped Go sources
   are checked byte-for-byte against the passing candidate export.
+
+#### Phase 4 re-evaluation (2026-10-14)
+
+The requested fresh review retained the existing five owner-local extractions;
+no new architectural layer or file-size threshold was needed. It reproduced
+two additional failure-boundary defects before correcting them:
+
+- DNS singleton publication raced with asynchronous capability checks and
+  discovery invalidation/refresh. Publish only the fully constructed resolver
+  under a read/write lock, and snapshot it through the same lock for every
+  reader. Construction and topology-provider callbacks run outside that lock.
+  A fresh-process regression exercises the actual first initialization,
+  concurrent readers, provider reentrancy, and first-configuration-wins behavior
+  without resetting a process-wide `sync.Once`.
+- A single nil SRV entry bypassed deduplication/filtering and panicked in
+  discovery. Filter all nonempty result sets; malformed nil-only answers fail
+  explicitly. Tests cover singleton/multiple nil entries, mixed valid records,
+  duplicates, ordering and distinct port/priority/weight preferences. Additional
+  resolver-unavailable, blank-domain and pre/post-lookup cancellation tests
+  prevent a fabricated successful endpoint or adoption of a cancelled result.
+  Compatibility controls retain the existing best-effort public fallback and
+  empty-successful LDAP answer behavior.
+
+Authentication regressions additionally verify that credential/transport errors,
+retirement, request cancellation and Domain shutdown release the borrowed
+client and never replay a password against a second DC. Existing outcomes,
+service health and protocol semantics are unchanged. The three DNS worker
+budgets above are now named constants rather than repeated literals.
+
+All seven owners pass additional fixed count2 and random count3 race runs;
+the new failure-path tests also pass ten shuffled race repetitions. Windows
+amd64 test targets and maintained commands cross-compile (the Unix-only server
+has no Windows tests); this is not native execution.
+
+Final unchanged clean-export `GOPROXY=off make check` passed in **843s**:
+resources, maintained builds/tests/vet, both fixed race seeds count2 and random
+count3; automount random count3 passed in **220.004s**. The first attempt hit
+the unchanged `netutil.TestWorkReportsShutdownTimeout` one-millisecond second
+drain assertion; 50 isolated repetitions and the complete rerun passed without
+altering that test or any budget. Both run logs are retained.
+
+Like-for-like owner-local short-test coverage improves DC routing **57.3% to
+59.2%**. LDAP client **25.4%**, server **41.8%**, DNS **48.9%**, daemon **41.5%**
+and decoder **41.2%** remain unchanged; Domain varies **50.9–51.0%** with
+unchanged production source. The fresh-process DNS test supplies separate
+race evidence, not an attributed package-coverage gain. Final source/tests
+match the passing clean export; editor diagnostics and diff checks are clean.
+No further selected Phase 4 finding remains after this re-evaluation.
 
 This closes the selected F4/F5 behavior and ownership gaps, not every uncovered
 branch or every large file. Native platform execution, privileged repair, live

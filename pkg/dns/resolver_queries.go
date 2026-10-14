@@ -12,9 +12,15 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
+const (
+	dnsServerQueryTimeout         = 5 * time.Second
+	dnsServerAttemptTimeout       = 2 * time.Second
+	maxConcurrentDNSServerQueries = 4
+)
+
 // lookupSRVWithServers queries SRV records from explicit servers.
 func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, servers []string) (string, []*net.SRV, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, dnsServerQueryTimeout)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer cancel()
@@ -43,10 +49,7 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 		jobs <- server
 	}
 	close(jobs)
-	count := len(dialServers)
-	if count > 4 {
-		count = 4
-	}
+	count := min(len(dialServers), maxConcurrentDNSServerQueries)
 	for worker := 0; worker < count; worker++ {
 		workers.Add(1)
 		go func() {
@@ -64,12 +67,12 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 				resolver := &net.Resolver{
 					PreferGo: true,
 					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-						d := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
+						d := net.Dialer{Timeout: dnsServerAttemptTimeout, Control: netutil.GuardLocalProxyDial}
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
 				complete, admitted := beginDNSAttempt(service, s)
-				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, dnsServerAttemptTimeout)
 				var cname string
 				var records []*net.SRV
 				var err error
@@ -113,7 +116,7 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 	}
 
 	// Wait for first successful result or timeout
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(dnsServerQueryTimeout)
 	var receivedResults []srvResult
 	for i := 0; i < len(dialServers); i++ {
 		select {
@@ -166,7 +169,7 @@ func (r *resolver) lookupSRVWithServers(ctx context.Context, service string, ser
 
 // lookupHostWithServers queries A/AAAA records from explicit servers.
 func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, servers []string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, dnsServerQueryTimeout)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer cancel()
@@ -194,10 +197,7 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 		jobs <- server
 	}
 	close(jobs)
-	count := len(dialServers)
-	if count > 4 {
-		count = 4
-	}
+	count := min(len(dialServers), maxConcurrentDNSServerQueries)
 	for worker := 0; worker < count; worker++ {
 		workers.Add(1)
 		go func() {
@@ -215,12 +215,12 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 				resolver := &net.Resolver{
 					PreferGo: true,
 					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-						d := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
+						d := net.Dialer{Timeout: dnsServerAttemptTimeout, Control: netutil.GuardLocalProxyDial}
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
 				complete, admitted := beginDNSAttempt(hostname, s)
-				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, dnsServerAttemptTimeout)
 				var addresses []string
 				var err error
 				if admitted {
@@ -262,7 +262,7 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 	}
 
 	// Wait for first successful result or timeout
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(dnsServerQueryTimeout)
 	var receivedResults []hostResult
 	for i := 0; i < len(dialServers); i++ {
 		select {
@@ -315,7 +315,7 @@ func (r *resolver) lookupHostWithServers(ctx context.Context, hostname string, s
 
 // lookupAddrWithServers queries PTR records from explicit servers.
 func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, servers []string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, dnsServerQueryTimeout)
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	defer cancel()
@@ -343,10 +343,7 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 		jobs <- server
 	}
 	close(jobs)
-	count := len(dialServers)
-	if count > 4 {
-		count = 4
-	}
+	count := min(len(dialServers), maxConcurrentDNSServerQueries)
 	for worker := 0; worker < count; worker++ {
 		workers.Add(1)
 		go func() {
@@ -364,12 +361,12 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 				resolver := &net.Resolver{
 					PreferGo: true,
 					Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
-						d := net.Dialer{Timeout: 2 * time.Second, Control: netutil.GuardLocalProxyDial}
+						d := net.Dialer{Timeout: dnsServerAttemptTimeout, Control: netutil.GuardLocalProxyDial}
 						return d.DialContext(ctx, network, endpoint)
 					},
 				}
 				complete, admitted := beginDNSAttempt(ipAddr, s)
-				attemptCtx, cancelAttempt := context.WithTimeout(ctx, 2*time.Second)
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, dnsServerAttemptTimeout)
 				var names []string
 				var err error
 				if admitted {
@@ -411,7 +408,7 @@ func (r *resolver) lookupAddrWithServers(ctx context.Context, ipAddr string, ser
 	}
 
 	// Wait for first successful result or timeout
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(dnsServerQueryTimeout)
 	var receivedResults []addrResult
 	for i := 0; i < len(dialServers); i++ {
 		select {

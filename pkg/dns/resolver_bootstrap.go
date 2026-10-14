@@ -55,14 +55,15 @@ func NewResolverWithOptions(opts ResolverOptions) Resolver {
 // RefreshGlobalResolverDomainServersFromTopology reloads resolver domain-server tiers
 // from the current topology provider state. It is safe to call repeatedly.
 func RefreshGlobalResolverDomainServersFromTopology() {
-	if globalResolver == nil {
+	current := initializedResolver()
+	if current == nil {
 		return
 	}
-	seedTierManagerFromTopology(globalResolver.GetServerTierManager())
+	seedTierManagerFromTopology(current.GetServerTierManager())
 }
 
 func InvalidateDiscoveryRecords(queries, hosts []string) {
-	if current, ok := globalResolver.(*resolver); ok {
+	if current, ok := initializedResolver().(*resolver); ok {
 		current.invalidateDiscoveryRecords(queries, hosts)
 	}
 }
@@ -84,10 +85,11 @@ func (r *resolver) invalidateDiscoveryRecords(queries, hosts []string) {
 }
 
 var (
-	globalResolver Resolver
-	initOnce       sync.Once
-	ipv6DetectOnce sync.Once
-	hasIPv6Cached  bool
+	globalResolver   Resolver
+	globalResolverMu sync.RWMutex
+	initOnce         sync.Once
+	ipv6DetectOnce   sync.Once
+	hasIPv6Cached    bool
 )
 
 // InitializeGlobalResolver sets up the singleton DNS resolver for the entire application.
@@ -99,21 +101,31 @@ func InitializeGlobalResolver(opts ResolverOptions) {
 			SetPrimaryDNSDomain(opts.PrimaryDomain)
 			SetDefaultLookupDomain(opts.PrimaryDomain)
 		}
-		globalResolver = NewResolverWithOptions(opts)
+		current := NewResolverWithOptions(opts)
+		globalResolverMu.Lock()
+		globalResolver = current
+		globalResolverMu.Unlock()
 	})
 }
 
 // GetResolver returns the singleton DNS resolver instance.
 // InitializeGlobalResolver must be called before first use.
 func GetResolver() Resolver {
-	if globalResolver == nil {
+	current := initializedResolver()
+	if current == nil {
 		panic("DNS resolver not initialized: call InitializeGlobalResolver() during startup")
 	}
-	return globalResolver
+	return current
 }
 
 func IsResolverInitialized() bool {
-	return globalResolver != nil
+	return initializedResolver() != nil
+}
+
+func initializedResolver() Resolver {
+	globalResolverMu.RLock()
+	defer globalResolverMu.RUnlock()
+	return globalResolver
 }
 
 // GetServerTierManager returns the ServerTierManager from the resolver.
