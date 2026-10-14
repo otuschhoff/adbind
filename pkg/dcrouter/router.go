@@ -65,7 +65,9 @@ func formatRoleSet(roles DCRole) string {
 	return strings.Join(namedRoles, ",")
 }
 
-// Callback types for DC lifecycle events
+// Lifecycle callbacks receive owned snapshots and may reenter the router.
+// Registration changes do not cancel notifications already snapshotted.
+// Add/role-add callbacks run asynchronously; removal observers run inline.
 type OnDcAdd func(host string, dc *DC)
 type OnDcRemove func(host string, dc *DC)
 type OnDcRoleAddLDAP func(host string, dc *DC)
@@ -80,6 +82,11 @@ type DC struct {
 	FQDN  string
 	IPs   []netip.Addr
 	Roles DCRole
+}
+
+func (dc DC) clone() *DC {
+	dc.IPs = append([]netip.Addr(nil), dc.IPs...)
+	return &dc
 }
 
 type TopologySnapshot struct {
@@ -101,7 +108,7 @@ type Router struct {
 	mu                  sync.RWMutex
 	entries             map[string]*dcEntry
 	order               []string
-	domain              string
+	domain              string // Immutable after publication.
 	localSiteName       string
 	debug               bool
 	nextWatcherID       uint64
@@ -215,11 +222,17 @@ func (r *Router) RoutingIdentity() any {
 // SetDebug enables or disables debug logging for this router.
 func (r *Router) SetDebug(enabled bool) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.debug = enabled
+	r.mu.Unlock()
 	if enabled {
 		logging.Infof("%s Debug logging enabled for router", r.logPrefix())
 	}
+}
+
+func (r *Router) debugLoggingEnabled() bool {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.debug
 }
 
 // Event callback registration methods
@@ -338,9 +351,11 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	}
 
 	// Make a copy for callback firing
-	dcCopy := entry.dc
+	dcCopy := entry.dc.clone()
+	debugEnabled := r.debug
 	primaryOnDcRoleAddLDAP := r.onDcRoleAddLDAP
 	primaryOnDcRoleAddKRB := r.onDcRoleAddKRB
+	primaryOnDcRoleAddDNS := r.onDcRoleAddDNS
 	ldapSubs := make([]OnDcRoleAddLDAP, 0, len(r.onDcRoleAddLDAPSub))
 	for _, cb := range r.onDcRoleAddLDAPSub {
 		if cb != nil {
@@ -355,7 +370,7 @@ func (r *Router) markDCRole(host string, role DCRole) {
 	}
 	r.mu.Unlock()
 
-	if r.debug {
+	if debugEnabled {
 		if roleChanged {
 			logging.Debugf("%s Marked DC %s with role: %s (all roles: %s)", r.logPrefix(), host, formatRoleSet(role), formatRoleSet(dcCopy.Roles))
 		} else {
@@ -373,23 +388,23 @@ func (r *Router) markDCRole(host string, role DCRole) {
 		// Check which new roles were added
 		if (role&DCRoleLDAP) != 0 && (oldRoles&DCRoleLDAP) == 0 {
 			if primaryOnDcRoleAddLDAP != nil {
-				go primaryOnDcRoleAddLDAP(host, &dcCopy)
+				go primaryOnDcRoleAddLDAP(host, dcCopy.clone())
 			}
 			for _, cb := range ldapSubs {
-				go cb(host, &dcCopy)
+				go cb(host, dcCopy.clone())
 			}
 		}
 		if (role&DCRoleKRB) != 0 && (oldRoles&DCRoleKRB) == 0 {
 			if primaryOnDcRoleAddKRB != nil {
-				go primaryOnDcRoleAddKRB(host, &dcCopy)
+				go primaryOnDcRoleAddKRB(host, dcCopy.clone())
 			}
 			for _, cb := range krbSubs {
-				go cb(host, &dcCopy)
+				go cb(host, dcCopy.clone())
 			}
 		}
 		if (role&DCRoleDNS) != 0 && (oldRoles&DCRoleDNS) == 0 {
-			if r.onDcRoleAddDNS != nil {
-				go r.onDcRoleAddDNS(host, &dcCopy)
+			if primaryOnDcRoleAddDNS != nil {
+				go primaryOnDcRoleAddDNS(host, dcCopy.clone())
 			}
 		}
 	}
@@ -465,7 +480,7 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	for host := range priorHosts {
 		if !members[host] {
 			if entry := r.entries[host]; entry != nil {
-				removed = append(removed, entry.dc)
+				removed = append(removed, *entry.dc.clone())
 			}
 			delete(r.entries, host)
 			r.invalidateHealthLocked(host)
@@ -483,6 +498,7 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 		}
 	}
 	onRemove := r.onDcRemove
+	debugEnabled := r.debug
 	r.mu.Unlock()
 	if onRemove != nil {
 		for _, dc := range removed {
@@ -493,7 +509,7 @@ func (r *Router) UpdateDomainSRV(addrs []*net.SRV, resolve func(host string) ([]
 	r.publishTopology()
 	PersistStateToPersistStore()
 
-	if r.debug {
+	if debugEnabled {
 		logging.Infof("%s UpdateDomainSRV: configured %d DCs: %v", r.logPrefix(), len(unique), unique)
 		if len(oldOrder) > 0 && len(oldOrder) != len(unique) {
 			logging.Infof("%s DC set changed: was %d DCs, now %d DCs", r.logPrefix(), len(oldOrder), len(unique))
@@ -582,20 +598,21 @@ func (r *Router) GetLocalSiteDc() (DC, bool) {
 // GetLocalSiteDcWithRole returns one local-site DC with a specific capability.
 // If role is 0, no filtering is applied. Otherwise, the DC must have the specified role.
 func (r *Router) GetLocalSiteDcWithRole(role DCRole) (DC, bool) {
+	debugEnabled := r.debugLoggingEnabled()
 	for _, dc := range r.GetAllLocalSiteDcs() {
 		// If role filter is set, check if DC has the role
 		if role != 0 && !dc.HasRole(role) {
-			if r.debug {
+			if debugEnabled {
 				logging.Debugf("%s GetLocalSiteDcWithRole: DC %s lacks required role %s (has %s)", r.logPrefix(), dc.FQDN, formatRoleSet(role), formatRoleSet(dc.Roles))
 			}
 			continue
 		}
-		if r.debug {
+		if debugEnabled {
 			logging.Debugf("%s GetLocalSiteDcWithRole(%s): selected %s (%v)", r.logPrefix(), formatRoleSet(role), dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
-	if r.debug {
+	if debugEnabled {
 		logging.Debugf("%s GetLocalSiteDcWithRole(%s): no local-site DCs available", r.logPrefix(), formatRoleSet(role))
 	}
 	return DC{}, false
@@ -632,15 +649,16 @@ func (r *Router) GetDC() (DC, bool) {
 // If role is 0, no filtering is applied. Otherwise, the DC must have the specified role.
 // Prefers a local-site DC if it has the role, otherwise returns any available DC with the role.
 func (r *Router) GetDCWithRole(role DCRole) (DC, bool) {
+	debugEnabled := r.debugLoggingEnabled()
 	dcs := r.GetAllDCsWithRole(role)
 	if len(dcs) > 0 {
 		dc := dcs[0]
-		if r.debug {
+		if debugEnabled {
 			logging.Debugf("%s GetDCWithRole(%s): selected fallback (non-local-site) %s (%v)", r.logPrefix(), formatRoleSet(role), dc.FQDN, dc.IPs)
 		}
 		return dc, true
 	}
-	if r.debug {
+	if debugEnabled {
 		logging.Debugf("%s GetDCWithRole(%s): no DCs available", r.logPrefix(), formatRoleSet(role))
 	}
 	return DC{}, false
@@ -709,9 +727,10 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		return
 	}
 
+	debugEnabled := r.debugLoggingEnabled()
 	key := fmt.Sprintf("rolecheck|dns|%s", strings.ToLower(host))
 	result, _, shared := roleCheckSingleflight.Do(key, func() (interface{}, error) {
-		if r.debug {
+		if debugEnabled {
 			logging.Debugf("%s Starting DNS capability test for %s (IPs: %v)", r.logPrefix(), dc.FQDN, dc.IPs)
 		}
 
@@ -732,7 +751,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		defer directCancel()
 		directAddrs, err := directResolver.LookupHost(directCtx, dc.FQDN)
 		if err != nil {
-			if r.debug {
+			if debugEnabled {
 				logging.Debugf("%s DNS capability test failed for %s (direct query to %s): %v", r.logPrefix(), dc.FQDN, dcIP.String(), err)
 			}
 			return false, nil
@@ -744,7 +763,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 		defer singletonCancel()
 		singletonAddrs, err := singletonResolver.LookupHost(singletonCtx, dc.FQDN)
 		if err != nil {
-			if r.debug {
+			if debugEnabled {
 				logging.Debugf("%s DNS capability test failed for %s (singleton query): %v", r.logPrefix(), dc.FQDN, err)
 			}
 			return false, nil
@@ -759,7 +778,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 			}
 		}
 
-		if r.debug {
+		if debugEnabled {
 			logging.Debugf("%s DNS capability test inconclusive for %s - direct results %v != singleton results %v",
 				r.logPrefix(), dc.FQDN, directAddrs, singletonAddrs)
 		}
@@ -768,7 +787,7 @@ func (r *Router) testDNSCapability(host string, dc *DC) {
 	})
 
 	dnsCapable, _ := result.(bool)
-	if r.debug && shared {
+	if debugEnabled && shared {
 		logging.Debugf("%s Reused in-flight DNS role check for %s", r.logPrefix(), host)
 	}
 	if dnsCapable {
@@ -845,7 +864,7 @@ func (r *Router) _fireNewDCCallbacks(host string, dc *DC) {
 
 	// Fire callback
 	if onDcAdd != nil {
-		go onDcAdd(host, dc)
+		go onDcAdd(host, dc.clone())
 	}
 
 	// Test DNS capability
@@ -859,7 +878,7 @@ func (r *Router) upsert(host string, ips []string) {
 	isNewDC := r._addDC(host, ips, false, "domain SRV")
 	var dcCopy DC
 	if isNewDC {
-		dcCopy = r.entries[strings.ToLower(host)].dc
+		dcCopy = *r.entries[strings.ToLower(host)].dc.clone()
 	}
 	r.mu.Unlock()
 
@@ -874,7 +893,7 @@ func (r *Router) upsertLocalSite(host string, ips []string) {
 	isNewDC := r._addDC(host, ips, true, "site SRV")
 	var dcCopy DC
 	if isNewDC {
-		dcCopy = r.entries[strings.ToLower(host)].dc
+		dcCopy = *r.entries[strings.ToLower(host)].dc.clone()
 	}
 	r.mu.Unlock()
 
