@@ -1,6 +1,7 @@
 package ldapcache
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -165,13 +166,21 @@ func IterateObjectRecords(onRecord func(record ObjectRecord) error) error {
 
 // IterateObjectRecordsFromStore binds a scan to its owner's store lifetime.
 func IterateObjectRecordsFromStore(store *persist.Store, onRecord func(record ObjectRecord) error) (err error) {
+	return IterateObjectRecordsFromStoreContext(context.Background(), store, onRecord)
+}
+
+// IterateObjectRecordsFromStoreContext binds a cancellable scan to its owner's store.
+func IterateObjectRecordsFromStoreContext(ctx context.Context, store *persist.Store, onRecord func(record ObjectRecord) error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if store == nil {
 		debugf("iterate skipped reason=no-store")
 		return nil
 	}
 	defer func() { persist.ReportFailure(persist.LDAPObject, persist.Iterate, err) }()
 	debugf("iterate start prefix=%q", ldapObjectPrefix)
-	return store.IterateJSONPrefix(ldapObjectPrefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
+	return store.IterateJSONPrefixContext(ctx, ldapObjectPrefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
 			return persist.ErrCorrupt

@@ -76,9 +76,16 @@ Simulates the 5-stage DNS configuration lifecycle without requiring actual LDAP 
 
 ### Stage 1: Bootstrap Phase
 - **When:** Immediately at startup
-- **DNS Servers:** OS-configured DNS servers (from /etc/resolv.conf or defaults)
+- **DNS Servers:** OS-configured DNS servers (Unix: `/etc/resolv.conf`)
 - **Purpose:** Initial bootstrap phase before discovering domain controllers
 - **Lookup Plan:** No preferred servers, fallback to OS servers
+
+Unix bootstrap input is capped at 1 MiB and retains the scanner's 64 KiB line
+bound. Open/read/size/scan/close failure rejects the entire list and emits one
+stage-only warning, without file contents or raw error details. Valid empty
+input is not a warning. A configured valid bootstrap fallback is used only
+when there are neither usable OS servers nor topology domain servers; no
+fallback is invented. Windows continues to use native adapter discovery.
 
 ### Stage 2: Domain DC Discovery
 - **When:** After `--dc-delay-ms` milliseconds

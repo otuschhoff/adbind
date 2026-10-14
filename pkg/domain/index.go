@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"sort"
 	"strconv"
 	"strings"
@@ -317,10 +318,17 @@ func (i *index) GetGroupSummaryByGID(gid uint32) (groupGIDSummary, bool) {
 }
 
 func (i *index) ListGroupSummaries() ([]groupGIDSummary, error) {
+	return i.listGroupSummariesContext(context.Background())
+}
+
+func (i *index) listGroupSummariesContext(ctx context.Context) ([]groupGIDSummary, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	i.expireHints()
 	if i.store != nil {
 		var summaries []groupGIDSummary
-		err := ldapcache.IterateObjectRecordsFromStore(i.store, func(record ldapcache.ObjectRecord) error {
+		err := ldapcache.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
 			if ldapcache.DomainForDN(record.DN) != i.dnsDomain || !isEligibleListGroupRecord(record) {
 				return nil
 			}
@@ -342,6 +350,10 @@ func (i *index) ListGroupSummaries() ([]groupGIDSummary, error) {
 	if len(i.groupGIDHot) > 0 {
 		summaries := make([]groupGIDSummary, 0, len(i.groupGIDHot))
 		for _, summary := range i.groupGIDHot {
+			if err := ctx.Err(); err != nil {
+				i.mu.RUnlock()
+				return nil, err
+			}
 			if summary.SAM == "" {
 				continue
 			}
@@ -361,7 +373,7 @@ func (i *index) ListGroupSummaries() ([]groupGIDSummary, error) {
 func (i *index) ListUserSAMs() ([]string, error) {
 	i.expireHints()
 	if i.store != nil {
-		return i.freshSAMs(false, false)
+		return i.freshSAMs(context.Background(), false, false)
 	}
 	i.mu.RLock()
 	if len(i.userSAM) > 0 {
@@ -382,14 +394,25 @@ func (i *index) ListUserSAMs() ([]string, error) {
 }
 
 func (i *index) ListEligibleUserSAMs() ([]string, error) {
+	return i.listEligibleUserSAMsContext(context.Background())
+}
+
+func (i *index) listEligibleUserSAMsContext(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	i.expireHints()
 	if i.store != nil {
-		return i.freshSAMs(false, true)
+		return i.freshSAMs(ctx, false, true)
 	}
 	i.mu.RLock()
 	if len(i.listUserSAM) > 0 {
 		sams := make([]string, 0, len(i.listUserSAM))
 		for sam := range i.listUserSAM {
+			if err := ctx.Err(); err != nil {
+				i.mu.RUnlock()
+				return nil, err
+			}
 			if sam == "" {
 				continue
 			}
@@ -405,14 +428,25 @@ func (i *index) ListEligibleUserSAMs() ([]string, error) {
 }
 
 func (i *index) ListEligibleGroupSAMs() ([]string, error) {
+	return i.listEligibleGroupSAMsContext(context.Background())
+}
+
+func (i *index) listEligibleGroupSAMsContext(ctx context.Context) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	i.expireHints()
 	if i.store != nil {
-		return i.freshSAMs(true, true)
+		return i.freshSAMs(ctx, true, true)
 	}
 	i.mu.RLock()
 	if len(i.listGroupSAM) > 0 {
 		sams := make([]string, 0, len(i.listGroupSAM))
 		for sam := range i.listGroupSAM {
+			if err := ctx.Err(); err != nil {
+				i.mu.RUnlock()
+				return nil, err
+			}
 			if sam == "" {
 				continue
 			}
@@ -647,9 +681,9 @@ func (i *index) GetUserGroupsBySAM(sam string) []uint32 {
 	return nil
 }
 
-func (i *index) freshSAMs(groups, eligible bool) ([]string, error) {
+func (i *index) freshSAMs(ctx context.Context, groups, eligible bool) ([]string, error) {
 	var names []string
-	err := ldapcache.IterateObjectRecordsFromStore(i.store, func(record ldapcache.ObjectRecord) error {
+	err := ldapcache.IterateObjectRecordsFromStoreContext(ctx, i.store, func(record ldapcache.ObjectRecord) error {
 		if ldapcache.DomainForDN(record.DN) != i.dnsDomain {
 			return nil
 		}

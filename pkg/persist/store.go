@@ -2,6 +2,7 @@ package persist
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -287,6 +288,14 @@ func (s *Store) DeletePrefix(prefix string) error {
 // Callbacks run outside read transactions and may precede a later failure;
 // callers promising complete results must discard them when an error is returned.
 func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
+	return s.IterateJSONPrefixContext(context.Background(), prefix, dstFactory, onItem)
+}
+
+// IterateJSONPrefixContext checks cancellation between transactions and records.
+func (s *Store) IterateJSONPrefixContext(ctx context.Context, prefix string, dstFactory func() any, onItem func(key string, value any) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if s == nil || s.db == nil {
 		return nil
 	}
@@ -297,6 +306,9 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 	}
 	var after []byte
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		items := make([]kv, 0, 128)
 		exhausted := false
 		if err := s.db.View(func(tx *bolt.Tx) error {
@@ -312,6 +324,9 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 			examined := 0
 			key, value := c.Seek(start)
 			for ; key != nil && bytes.HasPrefix(key, prefixBytes) && examined < 128; key, value = c.Next() {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				k, v := key, value
 				if after != nil && bytes.Equal(k, after) {
 					continue
@@ -331,6 +346,9 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 		}
 
 		for _, it := range items {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			obj := dstFactory()
 			if err := json.Unmarshal(it.body, obj); err != nil {
 				return fmt.Errorf("%w: %w", ErrCorrupt, err)
@@ -338,9 +356,12 @@ func (s *Store) IterateJSONPrefix(prefix string, dstFactory func() any, onItem f
 			if err := onItem(it.key, obj); err != nil {
 				return err
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 		}
 		if exhausted {
-			return nil
+			return ctx.Err()
 		}
 	}
 }

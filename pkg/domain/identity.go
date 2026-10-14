@@ -93,6 +93,9 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (*ldap.Entry,
 	if revision != ldapcache.QueryRevision() {
 		return nil, true, &ldapattr.MappingError{Attribute: idAttribute, Kind: ldapattr.ErrInvalidMapping}
 	}
+	if err := d.queryContext().Err(); err != nil {
+		return nil, true, err
+	}
 	return entry, true, nil
 }
 
@@ -106,6 +109,9 @@ func (d *Domain) cachedUser(attribute, value string) (*ldapattr.UserInfo, bool, 
 		return nil, true, err
 	}
 	d.watchDN(entry.DN)
+	if err := d.queryContext().Err(); err != nil {
+		return nil, true, err
+	}
 	return normalizeUserInfoCase(user), true, nil
 }
 
@@ -119,5 +125,8 @@ func (d *Domain) cachedGroup(attribute, value string) (*ldapattr.GroupInfo, bool
 		return nil, true, err
 	}
 	d.watchDN(entry.DN)
+	if err := d.queryContext().Err(); err != nil {
+		return nil, true, err
+	}
 	return normalizeGroupInfoCase(group), true, nil
 }

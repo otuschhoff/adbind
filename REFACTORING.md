@@ -1,9 +1,9 @@
 # Consolidated Code Review and Refactoring Plan
 
-Reassessed 2026-10-14 at `0dc199e`; Phase 6 subsequently implemented and
-verified against that parent. This is the canonical implementation summary,
+Reassessed 2026-10-14 at `0dc199e`; Phases 6-7 subsequently implemented.
+This is the canonical implementation summary,
 quality assessment and remediation roadmap. Detailed execution narratives
-remain in Git history. Phase 6 is **DONE**; Phases 7-11 remain **PENDING**.
+remain in Git history. Phases 6-7 are **DONE**; Phases 8-11 remain **PENDING**.
 
 ## Executive summary
 
@@ -13,26 +13,28 @@ original review baseline. A wholesale redesign is not justified. However,
 completion of the previous phases did not establish that every owner is
 race-free, cancellable, scalable or release-qualified.
 
-**Phase 6 closes the router synchronization finding:** callback/debug reads
-are synchronized, global debug propagation snapshots the registry, and
-callbacks receive independent owned DC snapshots. Permanent regressions
-reproduce the parent defects and pass on the candidate. The next priority is
-the pre-cancelled cached identity request that returns success, followed by
-self-managed socket startup's unbounded subprocess and incomplete rollback
-paths. Aggregate coverage and a green gate are not completeness proofs.
+**Phases 6-7 address synchronization, cancellation and failure truthfulness.**
+Router callbacks/debug state are synchronized and notification snapshots are
+owned. Cached identity work observes request cancellation without bypassing
+mapping validation. Self-managed Unix listener setup uses bounded commands and
+reports restoration/cleanup failures; Unix DNS bootstrap rejects partial reads
+and reports bounded diagnostics. Owner regressions and the complete unchanged
+offline gate pass. The next quality priority is deterministic fixtures
+and reproducible formatter/module/lint gates, not a wholesale redesign.
+Aggregate coverage and a green gate are not completeness proofs.
 
 | Dimension | Current assessment | Next improvement |
 |---|---|---|
-| Correctness | POSIX mapping, revision fences, malformed-SRV handling, D-Bus decoding and Q1 router synchronization are improved; cache cancellation remains open | Phase 7 / Q2 |
+| Correctness | POSIX mapping, revision fences, malformed-SRV handling, D-Bus decoding, router synchronization and cached cancellation have regression coverage | Retain identity validation and measure Q8 workloads |
 | Maintainability | Major responsibilities already have owners; residual large LDAP, decoder, router and platform files are not by themselves defects | Test behavior first; extract only cohesive responsibilities |
-| Error handling | Authoritative persistence failures are explicit; socket rollback and Unix DNS-bootstrap diagnostics remain inconsistent | Q3-Q4 bounded cleanup and preserved causes |
-| Tests | Reassessment coverage was 60.33%; Phase 6 router owner coverage rises from 59.2% to 68.0%; important owner gaps and two observed fixture flakes remain | Q5 and Q7 deterministic, failure-oriented tests |
+| Error handling | Authoritative persistence failures, socket rollback and Unix resolver-input failures preserve causes; cancelled requests do not count as durability failures | Retain explicit failure/ownership contracts |
+| Tests | Reassessment coverage was 60.33%; router coverage is 68.0% and server coverage is 59.6% in their scoped updates; important gaps and two observed fixture flakes remain | Q5 and Q7 deterministic, failure-oriented tests |
 | Scalability | Store iteration is paged, but mapped cache hits perform repeated full scans; retired health history is retained | Q8 workload measurements and bounded ownership |
-| Debuggability | Fixed-cardinality persistence diagnostics and service-health generations are useful; some bootstrap failures disappear | Observable error/fallback contracts, without sensitive or unbounded labels |
+| Debuggability | Fixed-cardinality persistence diagnostics, service-health generations and stage-only Unix resolver warnings expose failures without dumping resolver contents | Preserve bounded, non-sensitive diagnostics |
 | Go practices | Formatting and vet pass; tidy metadata drifts; no configured staticcheck/golangci-lint gate | Q6 a pinned, Go-compatible, staged quality gate |
 | Documentation/release | Canonical guides exist; this update removes repeated history and corrects toolchain wording; Linux ZIP delivery is incomplete in CI configuration | Q9 exact artifact/attestation contract |
 
-**Next:** Phase 7 cancellation, cleanup and diagnostics; then Phase 8
+**Next:** Phase 8
 deterministic gates, Phase 9 targeted coverage, Phase 10 measured capacity and
 Phase 11 delivery consistency. Phase 5 live qualification remains separately
 **BLOCKED / UNQUALIFIED**.
@@ -45,7 +47,8 @@ It is not an inspection of every function, a security audit, or live
 certification. No credentials, AD targets, privileged repair or host-service
 changes were used. Temporary reassessment probes were removed after execution;
 their source and logs remain local artifacts. Phase 6 adds permanent router
-regressions and compatibility controls.
+regressions and compatibility controls. Phase 7 adds cancellation, rollback
+and resolver-input failure controls without host repair or privileged tests.
 
 - Reassessment inventory (`0dc199e`): 706 tracked Go files overall; 702 in
   `pkg/`, `cmd/`, `internal/`, including
@@ -65,26 +68,30 @@ regressions and compatibility controls.
 | Parent callback/debug regressions, `-race` | **Fail** on `0dc199e`: DNS callback access, router debug reads and global registry iteration race |
 | Phase 6 focused regressions and controls | **Pass**, nine tests repeated 100 times with race detection and random shuffle in **18.396s**; owner suite/vet pass, coverage **68.0%** |
 | Phase 6 Windows amd64 | Router test binary and all maintained commands cross-compile; no native execution |
-| Targeted cancelled cached UID lookup | **Fails** cancellation assertion: a valid user and nil error are returned after cancellation |
+| Phase 7 parent controls at `d1dfff5` | Cached/timed/reverse/enumeration calls return payloads after cancellation; socket cleanup discards an independent removal failure |
+| Phase 7 focused regressions and controls | **Pass**, 100 shuffled race repetitions across domain, persistence, server and DNS; owner suites/vet pass; separate 100-repeat command/restore deadline control passes |
+| Phase 7 Windows amd64 | Domain, LDAP-cache, persistence and DNS test binaries plus all maintained commands cross-compile; no native execution |
+| Phase 7 Linux arm64 | Unix server test binary and all maintained commands cross-compile; no native execution |
+| Phase 7 complete clean-export `GOPROXY=off make check` | **Pass, 888s**; unchanged resources/build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **231.221s** |
 | Synthetic health retirement probe | 2,048 attempted/inactivated hosts leave 2,048 health states with zero active router entries; capacity impact not measured |
 | Phase 6 complete clean-export `GOPROXY=off make check` | **Pass, 902s**: builds, resources, short tests, vet, both fixed race seeds twice and random races three times; automount random count3 **245.326s**, unchanged budgets |
 | First Phase 6 gate attempt | Failed at unchanged Q5 `TestWorkReportsShutdownTimeout`; the same 1ms second-wait failure reproduced in 200 repetitions on the unchanged parent; separate logs retained, no test weakening |
 | Existing hosted CI configuration | Linux gate/advisory checks and native Windows 2022/2025 build/test/race jobs exist; their execution results were not inspected here |
 | Live AD, native platform certification, daemon load/24h soak | Not performed; offline analyzer output remains explicitly unqualified |
 
-Representative reassessment owner coverage, with the scoped Phase 6 update:
+Representative reassessment owner coverage, with scoped Phase 6-7 updates:
 
 | Owner | Statements covered |
 |---|---:|
 | `pkg/ldapclient` | 25.4% |
 | `pkg/dcrouter` | 59.2% baseline; 68.0% Phase 6 |
-| `pkg/domain` | 50.9% |
-| `pkg/dns` | 48.9% |
-| `pkg/server` | 41.8% |
+| `pkg/domain` | 50.9% baseline; 51.3% Phase 7 |
+| `pkg/dns` | 48.9% baseline; 49.6% Phase 7 |
+| `pkg/server` | 41.8% baseline; 59.6% Phase 7 |
 | `cmd/adbind` | 41.5% |
 | `cmd/strace-decode` | 41.2% |
-| `pkg/persist` | 69.4% |
-| `pkg/ldapcache` | 77.4% |
+| `pkg/persist` | 69.4% baseline; 70.2% Phase 7 |
+| `pkg/ldapcache` | 77.4% baseline; 77.3% Phase 7 |
 | `pkg/automount` | 82.6% |
 
 Coverage is a prioritization signal, not correctness proof. Owner-local
@@ -118,6 +125,9 @@ Preserve these decisions rather than adding another broad service layer:
 
 - **Identity:** explicit provisioned POSIX IDs, shared strict parsing and
   scoped forward/reverse checks; indexes are hints, not uniqueness authority.
+  Cached scans propagate request context through LDAP-cache and persistence
+  iteration, including expired/foreign records and final result checkpoints.
+  Cancellation discards partial answers, not uniqueness or revision checks.
   See the retained [Phase 2 policy](#phase-2--correct-identity-mapping-f1).
 - **Persistence:** authoritative scans reject corruption and discard partial
   answers. Valid memory/live results survive optional durability failures;
@@ -127,12 +137,16 @@ Preserve these decisions rather than adding another broad service layer:
   replay authentication against another DC. Per-service health is distinct
   from discovery and from live readiness. Router callbacks are snapshotted
   under lock and invoked outside it with owned payloads; unsubscribe does not
-  cancel already captured events. Existing deadlines and bounded owners are
-  valuable, but Q2-Q3 show that this contract is not universal.
+  cancel already captured events. Self-managed socket setup is transactional:
+  restore temporary directory ownership before successful publication; failed
+  setup stops admission and returns joined rollback errors. Pre-bound
+  listeners bypass filesystem/privileged setup.
 - **DNS:** publish the fully constructed singleton under synchronization;
   construction and provider callbacks stay outside the publication lock.
   Initialization is first-config-wins; optional capability probes must tolerate
-  the resolver not yet being initialized.
+  the resolver not yet being initialized. Unix resolver-file input is capped
+  at 1 MiB with the historical scanner line bound; any input/close failure
+  discards all parsed servers and reports only its finite failure stage.
 - **Automount:** explicitly selected AD subtree; deterministic owned unit
   publication; unsupported semantics fail closed. Incomplete snapshots retain
   working units. Shutdown does not remove units or stop mounts. Never
@@ -161,7 +175,8 @@ are distinct contracts and do not erase previous qualification evidence.
 | Phase 5 offline tooling only | `b9f44b8` | Strict bounded daemon-evidence analyzer; no live qualification claim |
 | F7 D-Bus defect | `787a178` | godbus v5.2.4 padding-read correction and pure-reader error/compatibility regressions |
 | Phase 4 follow-up | `0dc199e` | DNS singleton publication race, malformed SRV panic, discovery cancellation and authentication lease regressions |
-| Phase 6 / Q1 | This change | Synchronized router callbacks/debug, owned notification snapshots and safe global debug propagation |
+| Phase 6 / Q1 | `d1dfff5` | Synchronized router callbacks/debug, owned notification snapshots and safe global debug propagation |
+| Phase 7 / Q2-Q4 | This change | Request-aware cached work, bounded truthful socket rollback and explicit Unix resolver-input failures |
 
 Both historical race seeds remain `1789043125467111301` and
 `1789043125432650147`, each count2; random shuffle remains count3. Automount
@@ -238,52 +253,67 @@ lock inversion. New and restored routers inherit policy before publication.
 Callbacks remain outside router locks; already captured subscriptions remain
 eligible after unsubscribe. No new event scheduling architecture is added.
 
-### Q2 / P1: Cached identity work ignores request cancellation
+### Q2 / P1: Cached identity cancellation — closed in Phase 7
 
-**Reproduced:** `d.WithContext(cancelled).GetUserByUID(1001)` returns the seeded
+**Parent reproduction:** `d.WithContext(cancelled).GetUserByUID(1001)` returns the seeded
 valid cached user and nil error. [Cached identity scans](pkg/domain/identity.go)
-and `Domain.iterateCachedObjects` do not consult the request context.
+and `Domain.iterateCachedObjects` did not consult the request context.
 `ldapcache.IterateObjectRecordsFromStore` traverses persisted object records;
 paging bounds transaction batches, not total request work.
 
-**Remedy:** propagate cancellation through the relevant cached/timed/reverse
-and enumeration surfaces, checking before work and between bounded units.
-Preserve exact `context.Canceled`/`DeadlineExceeded` causes, no partial payload,
-duplicate detection and revision fencing. Test pre-cancelled and mid-scan
-requests with deterministic synchronization; never trade identity validation
-for fast cancellation or optimize the scans without measurement.
+**Implemented:** [contextual iteration](pkg/persist/store.go) checks between
+pages, cursor entries, decoding and callbacks; callbacks stay outside bbolt
+read transactions. LDAP-cache and Domain inventory/mapping scans propagate
+the request, including explicit `GetUserContext`/`GetGroupContext` overrides.
+Group refresh admission is cancellable while another request owns the warm
+gate. Timed/reverse/SID/DN/membership and POSIX enumeration paths discard
+partial payloads and preserve cancellation/deadline causes. The legacy
+best-effort DN-to-name API returns no name on cancellation and emits a debug
+diagnostic; its no-error signature is unchanged. Request cancellation alone
+does not degrade persistence health; joined genuine corruption still does.
+Uniqueness checks, shared primary-GID semantics and revision fences remain.
 
-### Q3 / P1: Self-managed Unix socket setup can outlive shutdown and hide rollback failure
+### Q3 / P1: Self-managed socket cancellation/rollback — closed in Phase 7
 
 **Source-confirmed risk, not a live-host reproduction.**
-[Listener setup](pkg/server/socket_listener.go) holds `setupMu` across
+[Parent listener setup](pkg/server/socket_listener.go) held `setupMu` across
 unbounded `exec.Command("sudo", "-n", "chown", ...)` calls; `Stop` needs the
 same lock. `-n` prevents password prompting, not arbitrary process stalls.
-Ownership-restoration failure logs but can still return successful startup;
-several wrappers use `%v` and cleanup can discard subsequent errors.
+Ownership-restoration failure could log yet return successful startup;
+several wrappers used `%v`. A deterministic cleanup regression reproduced
+discarding a directory-removal error after listener close failed.
 The scope is the self-managed/legacy path, not pre-bound listener startup.
 
-**Remedy:** inject a narrow command/filesystem seam, bound command execution
-and rollback independently, preserve `%w` causes and join independent cleanup
-errors. Do not report successful setup after a required restoration fails.
-Specify failure ownership before changing it; preserve explicit privilege
-boundaries. Validate with nonprivileged fakes, never real sudo or host repair.
+**Implemented:** per-server [command/filesystem operations](pkg/server/socket_operations.go)
+keep tests independent of privilege and host paths. Setup commands and
+existing-socket probes observe Work cancellation and the request deadline.
+`sudo -n` command output is capped at 8 KiB and pipe draining at a one-second
+`WaitDelay`. Restoration/rollback use independent shutdown-bounded contexts,
+not the cancelled setup context. Required restoration failure rejects startup;
+failed setup is terminal for that Server. Cleanup closes/removes owned
+resources, joins independent causes and retains failed ownership state so
+`Stop` can retry setup rollback. Pre-existing directories are never removed.
+Permission fallback uses the existing explicit sudo path: `rm -f` for the
+socket and nonrecursive `rmdir` for an owned empty directory. No sudoers or
+host-policy edits occur; refusal remains an error. Pre-bound startup is unchanged.
 
-### Q4 / P2: Unix OS-DNS bootstrap loses configuration-read failures
+### Q4 / P2: Unix resolver-input diagnostics — closed in Phase 7
 
-**Active source path.** Unix `loadOSDNSServers` delegates to
-[the resolv.conf loader](pkg/dns/resolver_bootstrap.go), which silently returns
-nil on open failure and does not check `scanner.Err()`. An unreadable file or
-overlong/truncated scan is indistinguishable from empty configuration, and
-partial server lists can escape. Windows adapter discovery already reports
+**Parent source path.** Unix `loadOSDNSServers` delegated to
+the resolv.conf loader, which silently returned nil on open failure without
+checking `scanner.Err()`. Unreadable and overlong/truncated input looked like
+empty configuration; partial server lists could escape. Windows adapter discovery already reports
 its native errors.
 
-**Remedy:** use a reader/parser seam with explicit errors and bounded,
-non-sensitive bootstrap diagnostics. Preserve deliberate fallback semantics,
-but distinguish unavailable/invalid input from a valid empty server set.
-Test open/read/scanner failures, valid comments/deduplication and fallback
-selection without modifying the host resolver file. Do not reopen the fixed
-singleton publication design or add another global resolver.
+**Implemented:** [bounded reader/parser](pkg/dns/resolvconf.go) preserves
+open/read/scan/size/close causes, rejects partial results and reports one
+stage-only warning per failed load, without raw errors or file contents.
+Valid empty input is not an error; nameserver order, comments and exact
+deduplication remain unchanged. Usable OS servers win; a configured valid
+fallback is used only when neither usable OS nor topology domain servers
+exist. Loader injection tests failures and fallback selection without touching
+the host resolver. Singleton publication, first-config-wins and Windows native
+discovery remain unchanged.
 
 ### Q5 / P2: Test fixtures have observed timing and port-ownership flakes
 
@@ -414,6 +444,8 @@ live qualification are not closed by this phase.
 
 ### Phase 7 — Make cancellation and cleanup truthful (Q2-Q4)
 
+**DONE.** Parent: `d1dfff5`.
+
 **Prerequisite:** none; implement these owner-local tasks separately.
 
 1. **Domain:** reproduce cancelled cached UID success, then cover cached,
@@ -429,6 +461,36 @@ restore-failure and scanner-failure tests pass. Assert `errors.Is`, no partial
 success, bounded stop and no leaked owned resources. Run affected suites,
 race/vet, relevant cross-builds and the complete maintained gate.
 No host resolver changes or privileged commands are allowed for validation.
+
+**Owner validation:** complete short suites and vet pass for domain,
+LDAP-cache, persistence, server and DNS. Focused failures/controls pass 100
+shuffled race repetitions; the final command/restore deadline fixture also
+passes 100 repetitions with setup and restoration budgets isolated. Windows
+amd64 portable owner tests and all commands cross-compile, as do the Linux
+arm64 Unix server tests and commands. The complete unchanged clean-export
+gate passes in **888s**, including both historical race seeds count2 and
+random count3; automount's final pass takes **231.221s**. No gate scope,
+seed, count, assertion or timeout was weakened.
+
+**Re-evaluation:** deterministic tests cover pre-cancelled/deadline requests,
+mid-scan and last-checkpoint cancellation, expired cursor entries, callbacks
+outside transactions, explicit context overrides and occupied warm admission.
+Fake-only socket tests cover partial directory creation, root/non-root
+failures, stalled setup/restore, Stop cancellation, rollback retry, independent
+causes and nonrecursive cleanup. A private local Unix socket checks probe-read
+cancellation. Resolver tests exercise exact file/line bounds, read plus close
+failures, no partial list, valid empty input and fallback selection.
+All code, tests and build inputs match the passing clean export; updated
+operator/canonical documentation passes packaging and link checks. No further
+Phase 7 findings remain in this review.
+
+**Limits:** context checks do not forcibly interrupt an OS filesystem call or
+bbolt lock acquisition. External commands may fail after partial side effects;
+uncertain ownership is retained and restoration failure is reported, not
+claimed repaired. Each rollback/Stop attempt has its own shutdown budget;
+`Stop` caches its cleanup result rather than retrying indefinitely. These are
+offline contracts, not privileged host repair or live qualification. Q5-Q9
+and Phase 5's blocked/unqualified status remain open.
 
 ### Phase 8 — Make quality gates reproducible (Q5-Q6)
 

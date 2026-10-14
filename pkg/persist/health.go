@@ -1,6 +1,7 @@
 package persist
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"sync/atomic"
@@ -71,7 +72,8 @@ type healthTracker struct {
 var cacheHealth healthTracker
 
 // ReportFailure never attaches keys, payloads, or raw errors to diagnostics.
-// Every failure is counted; at most one warning per area/operation per minute
+// Request cancellation is not a persistence failure. Other failures are counted;
+// at most one warning per area/operation per minute
 // is emitted, irrespective of cache key or error category.
 func ReportFailure(area Area, operation Operation, err error) {
 	if event, emit := cacheHealth.record(area, operation, err, time.Now()); emit {
@@ -82,7 +84,7 @@ func ReportFailure(area Area, operation Operation, err error) {
 }
 
 func (tracker *healthTracker) record(area Area, operation Operation, err error, now time.Time) (logging.Event, bool) {
-	if err == nil {
+	if err == nil || err == context.Canceled || err == context.DeadlineExceeded {
 		return logging.Event{}, false
 	}
 	if area >= areaCount {

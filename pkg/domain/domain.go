@@ -166,7 +166,7 @@ type domainState struct {
 	domainInfoScanOnce sync.Once
 	domainInfoCacheMu  sync.RWMutex
 	domainInfoCache    map[string]*DomainInfo
-	listGroupsWarmMu   sync.Mutex
+	listGroupsWarmGate chan struct{}
 	listGroupsWarmed   bool
 	domainMetaMu       sync.RWMutex
 	cachedNetbiosName  string
@@ -879,6 +879,9 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		d.recoverLDAPContext(ctx)
 		clients = d.orderedLDAPClients()
 	}
+	if err := ctx.Err(); err != nil {
+		return zero, 0, err
+	}
 	if len(clients) == 0 {
 		return zero, 0, fmt.Errorf("%s failed: no LDAP DC connection available for domain %s", opName, d.dnsDomain)
 	}
@@ -931,10 +934,13 @@ func withLDAPFailoverTimedContext[T any](ctx context.Context, d *Domain, opName 
 		delay = -1
 	}
 	result, err := netutil.Hedge(ctx, admit, delay, isRetryableLDAPError, nil)
+	if ctx.Err() != nil {
+		return zero, time.Since(start), errors.Join(err, ctx.Err())
+	}
 	if err == nil {
 		return result.Value.result, time.Since(start), nil
 	}
-	if result.Attempts == 0 {
+	if result.Attempts == 0 && ctx.Err() == nil {
 		err = ldap.NewError(ldap.LDAPResultUnavailable, errors.New("all LDAP candidates are in backoff"))
 	}
 	return zero, time.Since(start), fmt.Errorf("%s failed across %d LDAP DCs for %s: %w", opName, result.Attempts, target, err)
@@ -976,7 +982,7 @@ func (d *Domain) iterateCachedObjects(callback func(ldapcache.ObjectRecord) erro
 	if d.idx != nil && d.idx.store != nil {
 		store = d.idx.store
 	}
-	return ldapcache.IterateObjectRecordsFromStore(store, func(record ldapcache.ObjectRecord) error {
+	return ldapcache.IterateObjectRecordsFromStoreContext(d.queryContext(), store, func(record ldapcache.ObjectRecord) error {
 		if !strings.EqualFold(ldapcache.DomainForDN(record.DN), d.dnsDomain) {
 			return nil
 		}

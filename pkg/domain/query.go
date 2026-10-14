@@ -20,6 +20,7 @@ func (d *Domain) GetUserContext(ctx context.Context, username string) (*ldapattr
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	d = d.WithContext(ctx)
 	username = strings.TrimSpace(username)
 	if username == "" {
 		return nil, fmt.Errorf("username is required")
@@ -51,6 +52,7 @@ func (d *Domain) GetGroupContext(ctx context.Context, name string) (*ldapattr.Gr
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	d = d.WithContext(ctx)
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, fmt.Errorf("group name is required")

@@ -1,9 +1,7 @@
 package dns
 
 import (
-	"bufio"
 	"net"
-	"os"
 	"strings"
 	"sync"
 
@@ -14,6 +12,10 @@ import (
 // This is a convenience factory that creates all necessary components (cache, caches, tier manager)
 // and returns a ready-to-use Resolver interface.
 func NewResolverWithOptions(opts ResolverOptions) Resolver {
+	return newResolverWithOSLoader(opts, loadOSDNSServers)
+}
+
+func newResolverWithOSLoader(opts ResolverOptions, load func() []string) Resolver {
 	// Create caches
 	srvCache := NewMemoryCache(opts.NegativeTTL)
 	hostCache := NewMemoryHostCache(opts.NegativeTTL)
@@ -26,7 +28,7 @@ func NewResolverWithOptions(opts ResolverOptions) Resolver {
 	domainServerCount := seedTierManagerFromTopology(tierManager)
 
 	// Load usable OS DNS servers.
-	osServers := sanitizeBootstrapDNSServers(loadOSDNSServers())
+	osServers := sanitizeBootstrapDNSServers(load())
 	if len(osServers) == 0 && domainServerCount == 0 {
 		fallback := strings.TrimSpace(opts.BootstrapFallbackDNS)
 		if fallback != "" {
@@ -132,36 +134,6 @@ func initializedResolver() Resolver {
 // This allows external code to configure DNS servers after initialization.
 func (r *resolver) GetServerTierManager() ServerTierManager {
 	return r.tiers
-}
-
-// loadOSDNSServersFromResolvConf reads OS resolver configuration from /etc/resolv.conf.
-// This is duplicated from dcrouter to avoid circular dependency.
-func loadOSDNSServersFromResolvConf() []string {
-	file, err := os.Open("/etc/resolv.conf")
-	if err != nil {
-		return nil
-	}
-	defer file.Close()
-
-	servers := []string{}
-	seen := make(map[string]struct{})
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) >= 2 && fields[0] == "nameserver" {
-			addr := fields[1]
-			if _, ok := seen[addr]; ok {
-				continue
-			}
-			seen[addr] = struct{}{}
-			servers = append(servers, addr)
-		}
-	}
-	return servers
 }
 
 func seedTierManagerFromTopology(tm ServerTierManager) int {
