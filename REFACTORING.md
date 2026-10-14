@@ -38,7 +38,7 @@ valid memory/live results survive optional durability failure.
 14m05s after focused failure-path tests and owner-local responsibility
 extraction. **Next:** authorized
 platform/capacity qualification. The separate pre-existing D-Bus decoder
-panic discovered during qualification remains tracked as F7, not an unresolved
+panic discovered during qualification is resolved under F7, not an unresolved
 identity-mapping change. Split large files only where a bounded behavior change
 and existing tests justify it.
 
@@ -244,7 +244,7 @@ measured load/resource limits. Track open gates in the current
 [R8 qualification record](R8_QUALIFICATION.md) and deployment docs; do not
 mark live/platform qualification complete based on offline tests alone.
 
-### F7 / P1: Existing D-Bus decoder can panic on connection closure — OPEN
+### F7 / P1: Existing D-Bus decoder can panic on connection closure — RESOLVED
 
 Phase 2's first full gate reached random automount testing, then panicked
 inside the unchanged `github.com/godbus/dbus/v5` v5.0.4 dependency:
@@ -260,11 +260,42 @@ dependency, without executing identity code or contacting a bus. A separate
 200-repetition stress attempt exceeded its aggregate 120s deadline and is
 not evidence of a hang or another defect.
 
-**Remediation:** separately qualify an approved dependency update or narrow
-upstream padding-read fix, preserving error propagation. Retain a deterministic
-closed-padding regression and the complete race matrix; do not hide the panic
-with broad recovery, sleeps, skips or weaker gate budgets. This pre-existing
-dependency issue is outside Phase 2's identity-mapping scope.
+**Implemented correction:** upgrade only `github.com/godbus/dbus/v5` from
+v5.0.4 to the current stable v5.2.4. It includes upstream
+[godbus/dbus#437](https://github.com/godbus/dbus/pull/437), commit
+`0ea052abeb820894f944095b3c2dc125cef0df85`, first released in v5.2.3.
+The decoder now reads the exact header padding explicitly and returns the
+underlying read error instead of invoking panic-based alignment outside its
+recovery boundary. No application recovery, fork, sleeps, skipped cases or
+weakened gate budgets are introduced. The dependency's Go 1.20 minimum does
+not raise this project's minimum; the selected `golang.org/x/sys` is unchanged.
+
+`pkg/automount/dbus_decoder_test.go` supplies pure-reader regressions, requiring
+no bus or host configuration. The closed-padding test first reproduced the
+v5.0.4 panic. The fixed version preserves the exact closed/EOF/unexpected-EOF,
+wrapped and arbitrary reader errors after every partial-padding prefix, in both
+byte orders. Valid controls cover all eight padding alignments, back-to-back
+message boundaries and every truncation of each fixture. Tests contain no
+panic recovery.
+
+Focused validation passes 100 shuffled decoder race repetitions, 20 shuffled
+private-bus inspection/lifecycle wire repetitions and three complete automount
+race repetitions of the original failing seed (**228.711s**). Windows amd64
+automount tests and maintained commands cross-compile; native execution was not
+performed. The existing advisory gate reports zero reachable and imported
+package vulnerabilities; its pre-existing unused-module advisory remains.
+The first complete gate attempt stopped on an unchanged daemon test's UDP
+`EADDRINUSE` listener collision, not a decoder failure; its log is retained
+separately from the final qualification run.
+
+The final isolated clean-export `GOPROXY=off make check` passed in **822s**:
+resource verification, maintained command builds, short tests, vet, both fixed
+race seeds twice and random races three times, with all original package
+budgets retained. Random automount count3 passed in **222.864s**. Final
+dependency manifests and decoder regression source match that passing export.
+Updated analyzer-example and release-document tests also pass. Existing
+unrelated direct/indirect module-classification diagnostics are unchanged.
+This resolves F7 only; Phase 5 live/platform qualification remains blocked.
 
 ## Phased remediation plan
 
@@ -581,7 +612,8 @@ values, not deployment tuning settings.
 This closes the selected F4/F5 behavior and ownership gaps, not every uncovered
 branch or every large file. Native platform execution, privileged repair, live
 AD interoperability and workload/capacity qualification remain Phase 5 gates.
-The independent F7 dependency defect remains open.
+The independent F7 dependency defect remained open at Phase 4 completion;
+its subsequent correction and qualification are recorded under F7 above.
 
 ### Phase 5 — Complete authorized release qualification (F6)
 
