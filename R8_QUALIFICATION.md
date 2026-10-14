@@ -140,6 +140,14 @@ The original Go 1.26.3 pin had eight reachable known standard-library advisories
 
 Final scoped scanning reports zero reachable and zero imported-package findings. The remaining module advisory GO-2026-5932 concerns unused, unmaintained `golang.org/x/crypto/openpgp`; there is no fixed version and the application does not import/call it. Do not add OpenPGP use. Forked LDAP/Kerberos module paths may lack upstream advisory coverage; a clean registered-path scan is not a security audit or equivalence proof.
 
+F7 maintenance updates `github.com/godbus/dbus/v5` from v5.0.4 to v5.2.4,
+including upstream [godbus/dbus#437](https://github.com/godbus/dbus/pull/437).
+Closed/truncated header-padding reads now return errors rather than crashing
+the daemon. Deterministic decoder regressions and repeated private-bus
+integration tests qualify this dependency correction without broad recovery
+or host-service access; see [F7 evidence](REFACTORING.md). This does not close
+the blocked live/platform/soak gates.
+
 `RELEASE_VERSION=vX.Y.Z make release` builds trimmed/VCS-stamped candidates, generates CycloneDX with cyclonedx-gomod v1.9.0 and creates SHA256SUMS. Versions are read from recipe environment and allowlisted before linking, never interpolated as arbitrary shell text. `dist/` is ignored. Local artifacts were built with `r8-unqualified`, not labeled production-ready.
 
 Normal CI runs the offline and reachable-vulnerability gates. Candidate CI additionally builds inventory/checksums and requests GitHub OIDC build-provenance attestations. Verified immutable revisions pin checkout v4.2.2, setup-go v5.5.0, upload-artifact v4.6.2 and attest-build-provenance v2.4.0. No hosted workflow or OIDC attestation ran locally; signed provenance and release promotion remain unqualified. Attestation proves build identity, not AD capacity/failure correctness.
