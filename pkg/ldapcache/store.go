@@ -122,7 +122,14 @@ func keyForDN(dn string) string {
 // LoadObjectRecordByDN loads a cached/persisted record by DN.
 // Returns (record, found, error).
 func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
-	store := persist.Global()
+	return LoadObjectRecordByDNFromStoreContext(context.Background(), persist.Global(), dn)
+}
+
+// LoadObjectRecordByDNFromStoreContext keeps point reads on the scan owner's store.
+func LoadObjectRecordByDNFromStoreContext(ctx context.Context, store *persist.Store, dn string) (ObjectRecord, bool, error) {
+	if err := ctx.Err(); err != nil {
+		return ObjectRecord{}, false, err
+	}
 	if store == nil {
 		debugf("read miss dn=%q reason=no-store", dn)
 		stats.IncLDAPCacheMiss()
@@ -138,6 +145,9 @@ func LoadObjectRecordByDN(dn string) (ObjectRecord, bool, error) {
 	found, err := store.GetJSON(key, &record)
 	if err != nil {
 		persist.ReportFailure(persist.LDAPObject, persist.Read, err)
+		return ObjectRecord{}, false, err
+	}
+	if err := ctx.Err(); err != nil {
 		return ObjectRecord{}, false, err
 	}
 	if !found {
@@ -171,6 +181,19 @@ func IterateObjectRecordsFromStore(store *persist.Store, onRecord func(record Ob
 
 // IterateObjectRecordsFromStoreContext binds a cancellable scan to its owner's store.
 func IterateObjectRecordsFromStoreContext(ctx context.Context, store *persist.Store, onRecord func(record ObjectRecord) error) (err error) {
+	return iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix, onRecord)
+}
+
+// IterateDomainObjectRecordsContext avoids decoding unrelated domain namespaces.
+func IterateDomainObjectRecordsContext(ctx context.Context, store *persist.Store, domain string, onRecord func(ObjectRecord) error) error {
+	domain = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(domain), "."))
+	if domain == "" {
+		return fmt.Errorf("LDAP cache domain is empty")
+	}
+	return iterateObjectRecordsPrefix(ctx, store, ldapObjectPrefix+domain+":", onRecord)
+}
+
+func iterateObjectRecordsPrefix(ctx context.Context, store *persist.Store, prefix string, onRecord func(ObjectRecord) error) (err error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -179,8 +202,8 @@ func IterateObjectRecordsFromStoreContext(ctx context.Context, store *persist.St
 		return nil
 	}
 	defer func() { persist.ReportFailure(persist.LDAPObject, persist.Iterate, err) }()
-	debugf("iterate start prefix=%q", ldapObjectPrefix)
-	return store.IterateJSONPrefixContext(ctx, ldapObjectPrefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
+	debugf("iterate start prefix=%q", prefix)
+	return store.IterateJSONPrefixContext(ctx, prefix, func() any { return &ObjectRecord{} }, func(key string, value any) error {
 		rec, ok := value.(*ObjectRecord)
 		if !ok || rec == nil {
 			return persist.ErrCorrupt

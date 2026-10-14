@@ -1,0 +1,240 @@
+package domain
+
+import (
+	"context"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/persist"
+)
+
+const (
+	// Map/slice/string headers and spare map capacity; payload is additional.
+	identityCandidateOverhead = 192
+	// Match the existing LDAP secondary-index fraction of the cache byte policy.
+	identityCandidateBudgetShare = 4
+)
+
+type identityKey struct {
+	class, attribute, value string
+}
+
+type identitySnapshot struct {
+	store                   *persist.Store
+	revision, queryRevision uint64
+	expires                 time.Time
+	keys                    map[identityKey][]string
+	records, bytes          int
+	overBudget              bool
+}
+
+type identityCandidates struct {
+	mu       sync.Mutex
+	snapshot *identitySnapshot
+	building chan struct{}
+	builds   uint64
+	hits     uint64
+	fallback uint64
+}
+
+// IdentityCapacityStats contains bounded owner diagnostics, never account labels.
+type IdentityCapacityStats struct {
+	Records, Keys, AccountedBytes int
+	Builds, Hits, ScanFallbacks   uint64
+}
+
+func (d *Domain) IdentityCapacity() IdentityCapacityStats {
+	c := &d.identities
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.snapshot.valid(d.identityStore(), time.Now()) {
+		c.snapshot = nil
+	}
+	stats := IdentityCapacityStats{Builds: c.builds, Hits: c.hits, ScanFallbacks: c.fallback}
+	if s := c.snapshot; s != nil {
+		stats.Records, stats.Keys, stats.AccountedBytes = s.records, len(s.keys), s.bytes
+	}
+	return stats
+}
+
+func (d *Domain) identityStore() *persist.Store {
+	if d.idx != nil && d.idx.store != nil {
+		return d.idx.store
+	}
+	return persist.Global()
+}
+
+func identityChanged() error {
+	return &ldapattr.MappingError{Attribute: "cached identity revision", Kind: ldapattr.ErrInvalidMapping}
+}
+
+func (s *identitySnapshot) valid(store *persist.Store, now time.Time) bool {
+	return s != nil && s.store == store && s.revision%2 == 0 &&
+		s.revision == store.Revision() && s.queryRevision == ldapcache.QueryRevision() &&
+		now.Before(s.expires)
+}
+
+func identityValue(attribute, value string) string {
+	if attribute == "samaccountname" {
+		value = strings.TrimSpace(value)
+	}
+	if attribute == "uidnumber" || attribute == "gidnumber" {
+		id, err := ldapattr.ParsePOSIXID(value, attribute)
+		if err == nil {
+			return strconv.FormatUint(uint64(id), 10)
+		}
+		return ""
+	}
+	return ldapcache.EqualFoldKey(value)
+}
+
+func (d *Domain) buildIdentitySnapshot(ctx context.Context, store *persist.Store) (*identitySnapshot, error) {
+	policy := ldapcache.CurrentPolicy()
+	s := &identitySnapshot{
+		store: store, revision: store.Revision(), queryRevision: ldapcache.QueryRevision(),
+		expires: time.Now().Add(policy.TTL), keys: make(map[identityKey][]string),
+	}
+	if s.revision%2 != 0 {
+		return nil, identityChanged()
+	}
+	err := d.WithContext(ctx).iterateCachedObjects(func(record ldapcache.ObjectRecord) error {
+		s.records++
+		if record.ExpiresAt.Before(s.expires) {
+			s.expires = record.ExpiresAt
+		}
+		for _, expiry := range record.AttributeExpiry {
+			if expiry.Before(s.expires) {
+				s.expires = expiry
+			}
+		}
+		if s.overBudget || s.records > policy.MaxEntries {
+			s.keys, s.bytes, s.overBudget = nil, 0, true
+			return nil
+		}
+		seen := make(map[identityKey]bool)
+		for _, class := range []string{"user", "group"} {
+			if !containsFold(record.Attributes["objectclass"], class) {
+				continue
+			}
+			for _, attribute := range []string{"samaccountname", "uidnumber", "gidnumber", "objectsid"} {
+				for _, raw := range record.Attributes[attribute] {
+					value := identityValue(attribute, raw)
+					if value == "" {
+						continue
+					}
+					key := identityKey{class, attribute, value}
+					if seen[key] {
+						continue
+					}
+					seen[key] = true
+					// Conservative accounting includes map/slice/string ownership.
+					s.bytes += identityCandidateOverhead + len(value) + len(record.DN)
+					if s.bytes > policy.MaxBytes/identityCandidateBudgetShare {
+						s.keys, s.bytes, s.overBudget = nil, 0, true
+						return nil
+					}
+					s.keys[key] = append(s.keys[key], record.DN)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if s.overBudget {
+		s.records = 0
+	}
+	if !s.valid(d.identityStore(), time.Now()) {
+		return nil, identityChanged()
+	}
+	return s, nil
+}
+
+func (d *Domain) identitySnapshot(ctx context.Context) (*identitySnapshot, error) {
+	c := &d.identities
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		store := d.identityStore()
+		c.mu.Lock()
+		if c.snapshot.valid(store, time.Now()) {
+			s := c.snapshot
+			c.hits++
+			if s.overBudget {
+				c.fallback++
+			}
+			c.mu.Unlock()
+			return s, nil
+		}
+		c.snapshot = nil
+		if waiting := c.building; waiting != nil {
+			c.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-waiting:
+				continue
+			}
+		}
+		c.building = make(chan struct{})
+		c.mu.Unlock()
+		s, err := d.buildIdentitySnapshot(ctx, store)
+		c.mu.Lock()
+		c.builds++
+		if err == nil {
+			c.snapshot = s
+			if s.overBudget {
+				c.fallback++
+			}
+		}
+		close(c.building)
+		c.building = nil
+		c.mu.Unlock()
+		return s, err
+	}
+}
+
+func (d *Domain) indexedIdentityEntries(class, attribute, value string) ([]*ldap.Entry, bool, error) {
+	attribute = strings.ToLower(attribute)
+	if class != "user" && class != "group" {
+		return nil, false, nil
+	}
+	switch attribute {
+	case "samaccountname", "uidnumber", "gidnumber", "objectsid":
+	default:
+		return nil, false, nil
+	}
+	s, err := d.identitySnapshot(d.queryContext())
+	if err != nil {
+		return nil, true, err
+	}
+	if s.overBudget {
+		return nil, false, nil
+	}
+	var entries []*ldap.Entry
+	for _, dn := range s.keys[identityKey{class, attribute, identityValue(attribute, value)}] {
+		record, found, err := ldapcache.LoadObjectRecordByDNFromStoreContext(d.queryContext(), s.store, dn)
+		if err != nil {
+			return nil, true, err
+		}
+		if found && containsFold(record.Attributes["objectclass"], class) {
+			for _, raw := range record.Attributes[attribute] {
+				if identityValue(attribute, raw) == identityValue(attribute, value) {
+					entries = append(entries, recordToEntry(record))
+					break
+				}
+			}
+		}
+	}
+	if !s.valid(d.identityStore(), time.Now()) {
+		return nil, true, identityChanged()
+	}
+	return entries, true, d.queryContext().Err()
+}

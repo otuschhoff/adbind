@@ -11,9 +11,12 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
-// Cached numeric indexes are hints: check all fresh, domain-scoped identities
-// before answering so an overwritten index cannot conceal a duplicate ID.
+// Complete revision-fenced candidates accelerate the authoritative checks.
+// Single-value persisted hints never establish identity uniqueness.
 func (d *Domain) cachedIdentityEntries(class, attribute, value string) ([]*ldap.Entry, error) {
+	if entries, indexed, err := d.indexedIdentityEntries(class, attribute, value); indexed {
+		return entries, err
+	}
 	var entries []*ldap.Entry
 	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
 		if !containsFold(rec.Attributes["objectclass"], class) {
@@ -41,8 +44,21 @@ func (d *Domain) cachedIdentityEntries(class, attribute, value string) ([]*ldap.
 	return entries, nil
 }
 
-func (d *Domain) cachedMappedEntry(class, attribute, value string) (*ldap.Entry, bool, error) {
+func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.Entry, found bool, err error) {
 	revision := ldapcache.QueryRevision()
+	store := d.identityStore()
+	storeRevision := store.Revision()
+	if storeRevision%2 != 0 {
+		return nil, true, identityChanged()
+	}
+	defer func() {
+		if err == nil && (revision != ldapcache.QueryRevision() || store != d.identityStore() || storeRevision != store.Revision()) {
+			entry, found, err = nil, true, identityChanged()
+		}
+		if err == nil && d.queryContext().Err() != nil {
+			entry, found, err = nil, true, d.queryContext().Err()
+		}
+	}()
 	entries, err := d.cachedIdentityEntries(class, attribute, value)
 	if err != nil {
 		return nil, false, err
@@ -50,7 +66,7 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (*ldap.Entry,
 	if len(entries) == 0 {
 		return nil, false, nil
 	}
-	entry, err := ldapattr.SingleEntry(entries, attribute)
+	entry, err = ldapattr.SingleEntry(entries, attribute)
 	if err != nil {
 		return nil, true, err
 	}

@@ -1,9 +1,9 @@
 # Consolidated Code Review and Refactoring Plan
 
-Reassessed 2026-10-14 at `0dc199e`; Phases 6-9 subsequently implemented.
+Reassessed 2026-10-14 at `0dc199e`; Phases 6-10 subsequently implemented.
 This is the canonical implementation summary,
 quality assessment and remediation roadmap. Detailed execution narratives
-remain in Git history. Phases 6-9 are **DONE**; Phases 10-11 remain **PENDING**.
+remain in Git history. Phases 6-10 are **DONE**; Phase 11 remains **PENDING**.
 
 ## Executive summary
 
@@ -24,7 +24,8 @@ daemon-port startup verification and pinned formatter/module/SA lint gates.
 Phase 9 adds a public read-contract matrix, direct helper tests and one-shot
 trusted-session ownership, correcting error loss and malformed/closed-session
 false results. The next quality priority is measured capacity, not a wholesale
-redesign; Phase 9 passes the complete unchanged offline gate.
+redesign. Phase 10 adds measured candidate acceleration and explicit routing
+health retirement; the complete unchanged offline gate passes.
 Aggregate coverage and a green gate are not completeness proofs.
 
 | Dimension | Current assessment | Next improvement |
@@ -33,13 +34,13 @@ Aggregate coverage and a green gate are not completeness proofs.
 | Maintainability | Major responsibilities already have owners; residual large LDAP, decoder, router and platform files are not by themselves defects | Test behavior first; extract only cohesive responsibilities |
 | Error handling | Persistence/socket/resolver causes are retained; LDAP metadata, membership and owned authentication preserve cancellation and distinguish closed connections from empty results | Retain explicit failure/ownership contracts |
 | Tests | Reassessment coverage was 60.33%; Phase 9 compares old/new tests on identical source and directly covers selected LDAP/helper failure contracts, not every AD behavior | Preserve direct controls and explicit live/platform boundaries |
-| Scalability | Store iteration is paged, but mapped cache hits perform repeated full scans; retired health history is retained | Q8 workload measurements and bounded ownership |
+| Scalability | Phase 10 replaces repeated warm identity scans with bounded validated candidates and retires unowned routing health; cold rebuild and continuous-write costs remain explicit | Preserve measured capacity assumptions; no daemon/production SLO claim |
 | Debuggability | Fixed-cardinality persistence diagnostics, service-health generations and stage-only Unix resolver warnings expose failures without dumping resolver contents | Preserve bounded, non-sensitive diagnostics |
 | Go practices | Read-only formatting/tidy and pinned Staticcheck SA checks pass; 34 initial Linux and 30 Windows diagnostics reviewed; native CI checks configured | Preserve scoped triage rather than blanket suppression |
 | Documentation/release | Canonical guides exist; this update removes repeated history and corrects toolchain wording; Linux ZIP delivery is incomplete in CI configuration | Q9 exact artifact/attestation contract |
 
-**Next:** Phase 10 measured capacity, followed by
-Phase 11 delivery consistency. Phase 5 live qualification remains separately
+**Next:** Phase 11 delivery consistency.
+Phase 5 live qualification remains separately
 **BLOCKED / UNQUALIFIED**.
 
 ## Review scope and evidence
@@ -58,7 +59,7 @@ Phase 9 uses actual loopback TLS/LDAP fixtures and injected searchers, not a
 successful fake Kerberos bind. Its matching-source coverage baseline runs the
 145 parent Test/Fuzz entrypoints against the same production statements as the
 expanded suite. The maintained selection still has 62 packages; the current
-inventory is 722 maintained Go files (361 tests / 361 production), plus four
+inventory is 729 maintained Go files (367 tests / 362 production), plus four
 excluded root scratch programs.
 
 - Reassessment inventory (`0dc199e`): 706 tracked Go files overall; 702 in
@@ -85,6 +86,10 @@ excluded root scratch programs.
 | Phase 9 compatibility/portability | Affected caller suites and maintained vet pass; decoder owner remains **1,184 / 2,872 = 41.2%** with unchanged source/goldens; Windows amd64 owner test binaries and all commands cross-compile, Windows SA selection passes; no native execution claim |
 | Phase 9 repeated races | All eight selected owners pass **100** shuffled race repetitions; LDAP client **676.211s**, command **677s**; scoped synthetic host-CA fixtures preserve real TLS and wrong-CA refusal |
 | Phase 9 complete clean-export `GOPROXY=off make check` | **Pass, 882s**; quality/resources/build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **223.655s**, daemon **111.683s**; unchanged scope and budgets |
+| Phase 10 measurements | Repeated parent/candidate 1K/10K/100K mixed-domain workloads, cold/warm name/UID/GID/SID/negative/ambiguous paths, sustained refresh, cancellation, CPU/heap profiles and root-filesystem I/O counters; see Phase 10 for limits |
+| Phase 10 owner race controls | **100** shuffled repetitions pass across Domain, router, persistence and LDAP-cache controls; Domain **172.106s**, command **180s** |
+| Phase 10 compatibility/portability | Changed-owner suites, Linux quality and Windows SA checks pass; Windows amd64 owner tests/all commands cross-build; no native execution claim or dependency/wire/golden/gate change |
+| Phase 10 complete clean-export `GOPROXY=off make check` | **Pass, 899s**; quality/resources/build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **230.809s**, daemon **110.475s**; unchanged scope and budgets |
 | Parent callback/debug regressions, `-race` | **Fail** on `0dc199e`: DNS callback access, router debug reads and global registry iteration race |
 | Phase 6 focused regressions and controls | **Pass**, nine tests repeated 100 times with race detection and random shuffle in **18.396s**; owner suite/vet pass, coverage **68.0%** |
 | Phase 6 Windows amd64 | Router test binary and all maintained commands cross-compile; no native execution |
@@ -93,7 +98,7 @@ excluded root scratch programs.
 | Phase 7 Windows amd64 | Domain, LDAP-cache, persistence and DNS test binaries plus all maintained commands cross-compile; no native execution |
 | Phase 7 Linux arm64 | Unix server test binary and all maintained commands cross-compile; no native execution |
 | Phase 7 complete clean-export `GOPROXY=off make check` | **Pass, 888s**; unchanged resources/build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **231.221s** |
-| Synthetic health retirement probe | 2,048 attempted/inactivated hosts leave 2,048 health states with zero active router entries; capacity impact not measured |
+| Historical health retirement probe | At reassessment, 2,048 attempted/inactivated hosts retained 2,048 states with no routes; Phase 10 repeats the fixture and retains **zero** states |
 | Phase 6 complete clean-export `GOPROXY=off make check` | **Pass, 902s**: builds, resources, short tests, vet, both fixed race seeds twice and random races three times; automount random count3 **245.326s**, unchanged budgets |
 | First Phase 6 gate attempt | Failed at unchanged Q5 `TestWorkReportsShutdownTimeout`; the same 1ms second-wait failure reproduced in 200 repetitions on the unchanged parent; separate logs retained, no test weakening |
 | Existing hosted CI configuration | Linux gate/advisory checks and native Windows 2022/2025 build/test/race jobs exist; their execution results were not inspected here |
@@ -145,14 +150,20 @@ Preserve these decisions rather than adding another broad service layer:
 
 - **Identity:** explicit provisioned POSIX IDs, shared strict parsing and
   scoped forward/reverse checks; indexes are hints, not uniqueness authority.
-  Cached scans propagate request context through LDAP-cache and persistence
-  iteration, including expired/foreign records and final result checkpoints.
+  Domain-prefix scans avoid decoding unrelated domains. A complete candidate
+  multimap accelerates name/UID/GID/SID matching only within unchanged store
+  and query generations and before the earliest record/attribute expiry.
+  Hits reread authoritative objects and retain all duplicate/reverse checks.
+  Cached work propagates request context through scans, builder waits, point
+  reads and final result checkpoints; negative results are fenced too.
   Cancellation discards partial answers, not uniqueness or revision checks.
   See the retained [Phase 2 policy](#phase-2--correct-identity-mapping-f1).
 - **Persistence:** authoritative scans reject corruption and discard partial
   answers. Valid memory/live results survive optional durability failures;
   fixed-cardinality warnings/counters expose degradation. Failed refreshes do
-  not advance authoritative checkpoints.
+  not advance authoritative checkpoints. Store epochs are odd throughout
+  writes/close and advance after commit or rollback; equal even epochs bracket
+  derived reads. No-op expiry maintenance does not advance epochs; pruning does.
 - **Lifecycle:** use generation-fenced replacement and client leases; do not
   replay authentication against another DC. Per-service health is distinct
   from discovery and from live readiness. Router callbacks are snapshotted
@@ -160,7 +171,11 @@ Preserve these decisions rather than adding another broad service layer:
   cancel already captured events. Self-managed socket setup is transactional:
   restore temporary directory ownership before successful publication; failed
   setup stops admission and returns joined rollback errors. Pre-bound
-  listeners bypass filesystem/privileged setup.
+  listeners bypass filesystem/privileged setup. Health retirement deletes
+  obsolete generations and orphan aliases, retaining shared-address evidence
+  while a current route owns its role. Active hostname history survives
+  pre-role discovery; readiness still requires the advertised role. Unrouted
+  bootstrap history is swept lazily, not merged into current-route readiness.
 - **LDAP ownership:** context-scoped reads borrow the existing connection;
   separate password and trusted metadata sessions own their cleanup. Trusted
   reads live in [one cohesive owner](pkg/ldapclient/trusted_session.go), not a
@@ -206,7 +221,8 @@ are distinct contracts and do not erase previous qualification evidence.
 | Phase 6 / Q1 | `d1dfff5` | Synchronized router callbacks/debug, owned notification snapshots and safe global debug propagation |
 | Phase 7 / Q2-Q4 | `ef928c5` | Request-aware cached work, bounded truthful socket rollback and explicit Unix resolver-input failures |
 | Phase 8 / Q5-Q6 | `7573fd9` | Deterministic completion and paired-port startup controls; pinned read-only format/tidy/SA gates with native CI coverage |
-| Phase 9 / Q7 | This change; DONE | Direct critical-owner contract matrix, strict malformed-result/error handling and cohesive trusted-session lifetime; complete unchanged gate passes |
+| Phase 9 / Q7 | `8d55cce` | Direct critical-owner contract matrix, strict malformed-result/error handling and cohesive trusted-session lifetime; complete unchanged gate passes |
+| Phase 10 / Q8 | This change; DONE | Measured revision-fenced candidate acceleration, bounded metadata and explicit retired/alias/bootstrap health ownership; complete unchanged gate passes |
 
 Both historical race seeds remain `1789043125467111301` and
 `1789043125432650147`, each count2; random shuffle remains count3. Automount
@@ -438,27 +454,30 @@ All selected owners pass 100 shuffled race repetitions and the complete
 clean-export gate passes; the matrix explicitly retains live/platform
 boundaries rather than claiming exhaustive LDAP or decoder coverage.
 
-### Q8 / P2: Lookup cost and retired routing state lack capacity qualification
+### Q8 / P2: Lookup cost and retired routing state — closed for the measured scope
 
-**Source-confirmed cost, not an established SLO failure:** a mapped cache hit
-can perform up to three full object scans for attribute, numeric-ID and SID
-consistency. Domain filtering occurs after the shared persisted-object scan.
-There are no Domain lookup benchmarks; existing store benchmarks do not
-measure this workload. These scans intentionally protect correctness.
+**Measured baseline, not an established SLO failure:** mapped cache hits
+performed three full object scans for attribute, numeric-ID and SID
+consistency. At 100K mixed-domain objects, a warm name mapping took about
+6.05s and allocated 989 MB. These scans intentionally protected correctness.
 
-**Reproduced retention:** [health invalidation](pkg/dcrouter/health.go) resets
-but retains states after route removal; a synthetic 2,048-host attempt and
-invalidation sequence leaves 2,048 health records and zero active entries.
-This is a retention observation, not proof of production memory exhaustion.
+**Reproduced retention:** original [health invalidation](pkg/dcrouter/health.go)
+reset but retained states after route removal; a synthetic 2,048-host sequence
+retained 2,048 records with zero active entries. Phase 10 retains zero.
+This was not proof of production memory exhaustion.
 Historical `ServiceHealth` and current-route `RouteHealth` have different
 semantics; do not casually merge them.
 
-**Remedy:** measure lookup/cardinality, mixed-domain, concurrency, cancellation,
-refresh and topology-churn costs. Then implement only evidence-backed,
-revision-fenced lookup acceleration and explicit retired-state ownership.
-Pruning must reject stale completions, handle aliases/shared addresses and
-preserve current-route readiness. Add bounded counters/benchmarks rather than
-per-account labels or an arbitrary guessed cache size.
+**Implemented:** [Phase 10](#phase-10--establish-and-enforce-capacity-ownership-q8)
+adds repeatable workload/provenance measurements, bounded complete candidate
+sets with authoritative point/reverse checks, and explicit endpoint retirement.
+Late outcomes cannot resurrect removed generations; shared address/role owners
+and active readiness retain controls. Fixed-cardinality diagnostics replace
+unbounded history, not identity validation. Continuous-write refusals and
+remaining cold/refresh costs are documented rather than labeled successful
+throughput or hidden behind invented production SLOs.
+The final owner controls and complete clean-export gate pass; this closes
+the capacity-measurement/ownership contract, not live load qualification.
 
 ### Q9 / P2: Release CI omits generated Linux archives from delivery and provenance
 
@@ -479,7 +498,7 @@ historical benchmark toolchain provenance remains unchanged.
 
 ## New remediation roadmap
 
-Phases 6-9 are **DONE**; Phases 10-11 remain **PENDING**. Numbering continues the
+Phases 6-10 are **DONE**; Phase 11 remains **PENDING**. Numbering continues the
 completed work rather than renaming it. Dependencies are technical
 prerequisites, not permission to bundle unrelated owners into one large patch.
 
@@ -674,6 +693,8 @@ discovery retains its own owner tests. The original seed passes count3 in
 
 ### Phase 10 — Establish and enforce capacity ownership (Q8)
 
+**DONE.** Parent: `8d55cce`.
+
 **Prerequisite:** Phase 7 cancellation; Phase 9 tests for any refactored owner.
 
 1. Benchmark Domain name/UID/GID/SID, negative and ambiguous lookups at 1K,
@@ -693,6 +714,120 @@ retention invariants; no stale/ambiguous answer under concurrent mutation.
 Choose performance thresholds from measurements and documented workload
 requirements, not invented production SLOs. Component success still does not
 qualify a daemon soak or deployment.
+
+**Implementation decisions:**
+
+- [Candidate ownership](pkg/domain/identity_candidates.go) is private to the
+  shared Domain state, not copied into request views. One cancellable builder
+  publishes complete domain-scoped name/ID/SID-to-DN sets, preserving all
+  duplicates and Unicode `EqualFold` equivalence. Candidates never replace
+  authoritative object loads or numeric/SID reverse validation.
+- Store identity, equal even mutation epochs, query revision and the earliest
+  record/attribute expiry fence both positive and negative answers. Failed
+  scans, writes, cancellation and closed storage never publish a partial set.
+  All store write transactions conservatively invalidate candidates, including
+  unrelated namespaces/hints; no write-isolation or availability guarantee
+  under continuous mutation is claimed. No-op expiry maintenance is excluded.
+- Per-Domain candidate metadata is limited to the existing LDAP policy's
+  entry ceiling and one quarter of its byte budget, matching the existing
+  secondary-index fraction: **16 MiB** at defaults. Payload plus conservative
+  per-link map/slice/string overhead is accounted, not an exact RSS cap.
+  Over-budget sets are discarded; full authoritative scans remain available,
+  with `IdentityCapacity()` counters. Temporary decoder pages, concurrent
+  readers and runtime/GC overhead are additional workload costs.
+- [Router retirement](pkg/dcrouter/health.go) immediately removes obsolete
+  hostname generations and unowned address/role evidence. Shared IPs survive
+  while another current owner retains the role. A removed/re-added endpoint
+  receives a new generation; old completions cannot recreate its health.
+  Active hostname history remains owned even before role discovery.
+- Bootstrap/unrouted history is eligible after the existing **15-minute**
+  stale interval; health operations sweep at that interval. On an active
+  router, unrouted observations persist for at most two intervals; idle routers prune on
+  the next due health operation, with no background timer or invented host
+  count. Capacity therefore depends on current endpoints plus the unrouted
+  attempt rate over that window. `HealthCapacity()` exposes records,
+  unrouted observations and retirement/expiry counters. Historical service
+  health is not current-route readiness.
+
+**Repeatable measurements:** [capacity harness](pkg/domain/capacity_test.go),
+[retained candidate checks](pkg/domain/identity_candidates_test.go) and
+[2,048-endpoint churn](pkg/dcrouter/capacity_test.go). Go **1.26.9**, Linux
+amd64 **6.12.111+deb13**, QEMU virtual CPU, **16** visible CPUs/GOMAXPROCS.
+The synthetic cache uses two domains, users/groups and explicit name
+collisions; each domain owns half the stated objects, plus two collision
+records. Benchmark-only policy is 1h / 512 MiB / N+4 records, restored after
+each fixture; **100K is not the default 10K global entry ceiling**.
+Timings isolate the Domain cached-mapping stage, including authoritative and
+reverse checks; they are not whole-RPC or live-fallback latency. Public
+name/UID/GID/SID controls verify stable lookups share one candidate build.
+
+| Workload | Parent -> Phase 10, mean of two runs |
+|---|---|
+| 1K warm / cold name | **62.19 ms -> 0.140 ms** / **66.41 ms -> 17.15 ms** |
+| 10K warm / cold name | **731.17 ms -> 0.146 ms** / **724.00 ms -> 147.07 ms** |
+| 100K warm / cold name | **6.047 s -> 0.093 ms** / **5.890 s -> 1.247 s** |
+| 100K warm UID/GID/SID | **5.49-5.72 s -> 0.088-0.093 ms**, preserving reverse checks |
+| 100K warm negative / ambiguous | **1.796 s -> 2.02 us** / **1.767 s -> 0.084 ms** |
+| 100K warm / cold name allocation | **989.42 MB -> 16,160 B** / **989.40 MB -> 211.97 MB** per lookup |
+| Candidate accounted retention at 1K / 10K / 100K | **472,626 / 4,709,376 / 47,076,876 B**, indexing **502 / 5,002 / 50,002** records; all budget assertions pass |
+| Cancellation, three sustained runs | **394-419 ns, 80 B / 2 allocs -> 157-163 ns, 16 B / 1 alloc** |
+| 2,048-host churn, three runs | **29.3-31.4 ms / 2,048 retained -> 2.9-4.4 ms / zero retained** |
+
+Latency cases use count2 / benchtime3x, reporting throughput, allocation and
+nearest-rank p50/p95 from three samples per run. At 100K the candidate warm-name
+p95 is **0.116-0.129 ms**; these small shared-VM samples are not production-tail
+or statistical-significance claims. Cold means invalidated candidate state,
+not a cold OS page cache. CPU/heap profiles cover the same measured lookup
+loops and fixture shapes: whole-run user+system CPU **1,005.25s -> 163.06s**,
+peak RSS **362,532 -> 351,124 KiB**, including fixture/setup/refresh costs.
+
+The logical 100K DB is **151,678,976 B**. Main fixtures use `/tmp` tmpfs;
+an additional root-filesystem 100K warm-name count2/3x comparison records
+**374,624 -> 374,592** output blocks and **zero** input blocks, with cached
+reads and fixture writes. Root-filesystem name lookup remains **6.50-6.59s ->
+0.095-0.098 ms**. OS counters are not physical-device IOPS/cold-storage SLOs;
+no shared caches were dropped or host storage reconfigured.
+
+Reproduce with the pinned toolchain and `GOPROXY=off`:
+For the baseline, copy only the Domain/router capacity harness files into a
+clean `8d55cce` checkout; do not copy the production changes. Candidate
+retention controls run only against the current owner.
+
+```sh
+unset GOROOT
+export GOTOOLCHAIN=go1.26.9 GOPROXY=off
+go test ./pkg/domain -run '^$' -bench '^BenchmarkIdentityCapacity$' -benchtime=3x -count=2 -timeout=30m
+go test ./pkg/domain -run '^$' -bench '^BenchmarkIdentityRefresh$' -benchtime=1s -count=2 -timeout=10m
+go test ./pkg/domain -run '^$' -bench '^BenchmarkIdentityCancellation$' -benchtime=1s -count=3
+go test ./pkg/domain -run '^$' -bench '^BenchmarkIdentityCandidateRetention$' -benchtime=1x
+go test ./pkg/dcrouter -run '^$' -bench '^BenchmarkHealthChurn$' -benchtime=3x -count=3 -benchmem
+```
+
+**Refresh limit, not success-shaped throughput:** sustained parallel runs
+ensure actual concurrent writes at every size. At 1K the candidate validates
+**1,009-1,630** reads among roughly 1.4 million attempts; most are fenced.
+At 10K/100K both implementations validate **zero** reads under this
+continuous-write fixture. Writer throughput itself falls to about **7-8
+refreshes/s** at 100K because existing refresh budget enforcement still scans
+storage. A completed cold build requires a stable generation; more configured
+capacity does not establish an available production workload. Budgets enforce
+bounded metadata, and tests enforce one build per stable generation, exact
+expiry and no stale/ambiguous answers, not invented SLOs.
+
+**Re-evaluation:** [identity controls](pkg/domain/identity_candidates_test.go)
+cover warm name/ID/SID duplicates, raw and in-flight writes, negative results,
+closed storage, coalescing, cancelled builders/waiters, earliest expiry,
+entry/byte limits, Unicode equivalence, foreign-domain corruption isolation
+and concurrent duplicate insertion/removal. Existing last-checkpoint controls
+now calibrate cold and warm paths separately. [Store controls](pkg/persist/revision_test.go)
+cover every mutation/rollback/close and distinguish no-op maintenance from
+actual pruning. [Retirement controls](pkg/dcrouter/retirement_test.go) cover
+public SRV removal, shared/role-specific aliases, address replacement,
+re-addition, stale outcomes and bootstrap expiry without inventing readiness.
+Final controls pass 100 shuffled race repetitions; complete clean-export
+qualification passes in **899s**. No dependency, LDAP facade, wire/golden or
+maintained budget changes. Native Windows, production storage/load SLOs and
+the separately authorized Phase 5 live qualification remain explicit boundaries.
 
 ### Phase 11 — Align delivery and maintained evidence (Q9)
 

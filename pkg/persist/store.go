@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -32,6 +33,8 @@ type Store struct {
 	closeOnce  sync.Once
 	closeErr   error
 	pruneAfter []byte
+	writeMu    sync.Mutex
+	revision   atomic.Uint64
 }
 
 var (
@@ -140,9 +143,34 @@ func (s *Store) Close() error {
 	s.closeOnce.Do(func() {
 		close(s.stop)
 		s.wg.Wait()
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		s.revision.Add(1)
+		defer s.revision.Add(1)
 		s.closeErr = s.db.Close()
 	})
 	return s.closeErr
+}
+
+// Revision fences derived readers. Odd revisions mean a write is in progress;
+// equal even revisions bracket a read with no intervening write or close.
+func (s *Store) Revision() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.revision.Load()
+}
+
+func (s *Store) update(fn func(*bolt.Tx) error) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	return s.updateLocked(fn)
+}
+
+func (s *Store) updateLocked(fn func(*bolt.Tx) error) error {
+	s.revision.Add(1)
+	defer s.revision.Add(1)
+	return s.db.Update(fn)
 }
 
 func (s *Store) Dir() string {
@@ -187,7 +215,7 @@ func (s *Store) SetJSON(key string, value any) error {
 	if err != nil {
 		return fmt.Errorf("failed to marshal value for key %s: %w", key, err)
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
 			return ErrUnavailable
@@ -207,7 +235,7 @@ func (s *Store) SetJSONWithExpiry(key string, value any, expiry time.Time) error
 	if isExpired(expiry) {
 		return s.Delete(key)
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
 			return ErrUnavailable
@@ -255,7 +283,7 @@ func (s *Store) Delete(key string) error {
 	if s == nil || s.db == nil {
 		return nil
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
 			return ErrUnavailable
@@ -269,7 +297,7 @@ func (s *Store) DeletePrefix(prefix string) error {
 		return nil
 	}
 	prefixBytes := []byte(prefix)
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.update(func(tx *bolt.Tx) error {
 		b := tx.Bucket(bucketKV)
 		if b == nil {
 			return ErrUnavailable
@@ -396,7 +424,7 @@ func (s *Store) Update(update func(*Transaction) error) error {
 	if s == nil || s.db == nil {
 		return ErrUnavailable
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	return s.update(func(tx *bolt.Tx) error {
 		if tx.Bucket(bucketKV) == nil {
 			return ErrUnavailable
 		}
@@ -484,7 +512,10 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 		return 0, ErrUnavailable
 	}
 	removed := 0
-	err := s.db.Update(func(tx *bolt.Tx) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	var expired [][]byte
+	err := s.db.View(func(tx *bolt.Tx) error {
 		if tx.Bucket(bucketKV) == nil {
 			return ErrUnavailable
 		}
@@ -500,15 +531,28 @@ func (s *Store) PruneExpired(limit int) (int, error) {
 			s.pruneAfter = append(s.pruneAfter[:0], key...)
 			expiry, _ := decodeValue(value)
 			if isExpired(expiry) {
-				if err := cursor.Delete(); err != nil {
-					return err
-				}
-				removed++
+				expired = append(expired, bytes.Clone(key))
 			}
 			key, value = cursor.Next()
 		}
 		if key == nil {
 			s.pruneAfter = nil
+		}
+		return nil
+	})
+	if err != nil || len(expired) == 0 {
+		return 0, err
+	}
+	err = s.updateLocked(func(tx *bolt.Tx) error {
+		bucket := tx.Bucket(bucketKV)
+		if bucket == nil {
+			return ErrUnavailable
+		}
+		for _, key := range expired {
+			if err := bucket.Delete(key); err != nil {
+				return err
+			}
+			removed++
 		}
 		return nil
 	})

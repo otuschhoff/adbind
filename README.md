@@ -1233,6 +1233,25 @@ adbind/
 - Marshals LDAP results into winbind response format
 - Implements all supported operations
 
+**Domain cache and routing capacity** ([pkg/domain/](pkg/domain/)):
+- Uses bounded, domain-scoped candidate sets to accelerate cached identity
+  lookups, while rereading authoritative records and retaining duplicate,
+  numeric-ID and SID reverse checks. Complete candidate sets are valid only
+  for an unchanged store/query generation and before their earliest expiry.
+- Request views share one coalesced candidate builder; cancellation and
+  concurrent mutation discard answers, including negative results.
+- Candidate metadata is accounted against one quarter of the existing LDAP byte
+  policy per Domain (16 MiB with defaults), plus fixed owner/decoder overhead.
+  Over-budget candidates are discarded; authoritative scans remain available.
+  `IdentityCapacity()` reports accounted bytes, builds, hits and scan fallbacks.
+- Router removal/address replacement retires unowned endpoint health while
+  preserving shared addresses. Unrouted bootstrap history expires lazily on
+  health activity; `HealthCapacity()` exposes retained/pruned counts.
+  Historical service health is still distinct from current-route readiness.
+- See the [capacity measurements and operating assumptions](REFACTORING.md#phase-10--establish-and-enforce-capacity-ownership-q8).
+  Stable-generation microbenchmarks do not establish availability under
+  continuous mutation or qualify a daemon soak or deployment.
+
 **LDAP Client** ([pkg/ldapclient/](pkg/ldapclient/)):
 - Establishes protected LDAP connections; request-scoped views borrow the
   shared connection and do not own its cleanup.

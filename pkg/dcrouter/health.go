@@ -73,6 +73,7 @@ func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.pruneHealthLocked()
 	if r.healthStopped {
 		return Attempt{}, false
 	}
@@ -103,6 +104,7 @@ func (r *Router) BeginAttempt(host string, role DCRole) (Attempt, bool) {
 
 func (r *Router) FinishAttempt(attempt Attempt, err error) {
 	r.mu.Lock()
+	r.pruneHealthLocked()
 	state := r.health[healthKey{attempt.Host, attempt.Role}]
 	if r.healthStopped || state == nil || state.Generation != attempt.Generation {
 		r.mu.Unlock()
@@ -192,8 +194,9 @@ func (r *Router) ProtectionRevision() uint64 {
 }
 
 func (r *Router) Health(host string, role DCRole) HealthSnapshot {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneHealthLocked()
 	if state := r.health[healthKey{strings.TrimSuffix(strings.ToLower(host), "."), role}]; state != nil {
 		return state.HealthSnapshot
 	}
@@ -201,8 +204,9 @@ func (r *Router) Health(host string, role DCRole) HealthSnapshot {
 }
 
 func (r *Router) ServiceHealth(role DCRole) HealthSnapshot {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneHealthLocked()
 	var states []*endpointHealth
 	for _, state := range r.health {
 		if state.Role == role {
@@ -215,8 +219,9 @@ func (r *Router) ServiceHealth(role DCRole) HealthSnapshot {
 // RouteHealth excludes bootstrap/retired endpoints from current route health
 // and coalesces hostname/IP observations using the most recent applied outcome.
 func (r *Router) RouteHealth(role DCRole) HealthSnapshot {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneHealthLocked()
 	var states []*endpointHealth
 	for host, entry := range r.entries {
 		if !entry.dc.HasRole(role) {
@@ -286,13 +291,80 @@ func (r *Router) OnHealth(callback func(HealthSnapshot)) func() {
 }
 
 func (r *Router) invalidateHealthLocked(host string) {
-	for key, state := range r.health {
+	for key := range r.health {
 		if key.host != host {
 			continue
 		}
 		r.healthRevision++
 		r.healthGeneration++
-		state.HealthSnapshot = HealthSnapshot{Host: host, Role: key.role, Status: HealthUnknown, Generation: r.healthGeneration, Revision: r.healthRevision, At: r.nowLocked()}
-		state.failures, state.successes, state.probing = 0, 0, false
+		r.healthRetired++
+		delete(r.health, key)
 	}
+}
+
+func (r *Router) healthOwnersLocked() map[string]DCRole {
+	owners := make(map[string]DCRole, len(r.entries))
+	for host, entry := range r.entries {
+		owners[host] = ^DCRole(0)
+		for _, address := range entry.dc.IPs {
+			owners[address.String()] |= entry.dc.Roles
+		}
+	}
+	return owners
+}
+
+// A shared address retains evidence while any current route owns its role.
+func (r *Router) retireHealthLocked(retired []DC) {
+	if len(retired) == 0 || len(r.health) == 0 {
+		return
+	}
+	owners := r.healthOwnersLocked()
+	candidates := make(map[string]bool)
+	for _, dc := range retired {
+		candidates[strings.ToLower(dc.FQDN)] = true
+		for _, address := range dc.IPs {
+			candidates[address.String()] = true
+		}
+	}
+	for key := range r.health {
+		if candidates[key.host] && owners[key.host]&key.role == 0 {
+			r.healthRevision++
+			r.healthGeneration++
+			r.healthRetired++
+			delete(r.health, key)
+		}
+	}
+}
+
+// Bootstrap observations have no topology owner. On health activity, sweep at
+// the existing stale-health interval; idle routers need no background timer.
+func (r *Router) pruneHealthLocked() {
+	now := r.nowLocked()
+	if now.Before(r.healthSweepAt) {
+		return
+	}
+	r.healthSweepAt = now.Add(healthStaleAfter)
+	owners := r.healthOwnersLocked()
+	for key, state := range r.health {
+		if owners[key.host]&key.role == 0 && !now.Before(state.At.Add(healthStaleAfter)) {
+			r.healthRevision++
+			r.healthGeneration++
+			r.healthExpired++
+			delete(r.health, key)
+		}
+	}
+}
+
+// HealthCapacity reports current ownership and process-lifetime pruning counts.
+func (r *Router) HealthCapacity() (records, unrouted int, retired, expired uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.pruneHealthLocked()
+	owners := r.healthOwnersLocked()
+	for key := range r.health {
+		if owners[key.host]&key.role == 0 {
+			unrouted++
+		}
+	}
+	return len(r.health), unrouted, r.healthRetired, r.healthExpired
 }
