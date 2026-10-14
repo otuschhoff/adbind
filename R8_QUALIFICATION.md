@@ -136,7 +136,7 @@ these gates.
 
 ## Security And Release
 
-The original Go 1.26.3 pin had eight reachable known standard-library advisories: GO-2026-6218, 6090, 6089, 5972, 5856, 5039, 5037 and 5026. The published stable Go 1.26.8 patch is now pinned in module/build/CI without raising the 1.26.0 minimum. Azure go-ntlmssp was upgraded to v0.1.1 for imported GO-2026-5543. `make security` pins govulncheck v1.1.4 and its subprocess PATH to the actual selected toolchain, avoiding the host's Go 1.27 development source tree.
+The original Go 1.26.3 pin had eight reachable known standard-library advisories: GO-2026-6218, 6090, 6089, 5972, 5856, 5039, 5037 and 5026. That remediation selected Go 1.26.8; the current module/build/CI pin is Go 1.26.9, without raising the 1.26.0 minimum. The benchmark measurements above retain their original Go 1.26.8 provenance. Azure go-ntlmssp was upgraded to v0.1.1 for imported GO-2026-5543. `make security` pins govulncheck v1.1.4 and its subprocess PATH to the actual selected toolchain, avoiding the host's Go 1.27 development source tree.
 
 Final scoped scanning reports zero reachable and zero imported-package findings. The remaining module advisory GO-2026-5932 concerns unused, unmaintained `golang.org/x/crypto/openpgp`; there is no fixed version and the application does not import/call it. Do not add OpenPGP use. Forked LDAP/Kerberos module paths may lack upstream advisory coverage; a clean registered-path scan is not a security audit or equivalence proof.
 

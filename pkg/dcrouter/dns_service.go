@@ -37,7 +37,7 @@ func markRoleAfterTCPCheck(router *Router, host string, port uint16, role DCRole
 	})
 
 	reachable, _ := result.(bool)
-	if router.debug && shared {
+	if router.debugLoggingEnabled() && shared {
 		logging.Debugf("%s Reused in-flight %s role check for %s:%d", router.logPrefix(), roleName(role), host, port)
 	}
 

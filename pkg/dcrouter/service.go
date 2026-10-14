@@ -41,6 +41,7 @@ func (dnsProvider) BeginDNSAttempt(query, server string) (func(error), bool) {
 
 var (
 	routerMu      sync.RWMutex
+	debugUpdateMu sync.Mutex // Serialize propagation after releasing routerMu.
 	routers       = make(map[string]*Router)
 	debugEnabled  bool
 	primaryDomain string
@@ -147,21 +148,27 @@ func GetDomainRouter(dnsDomain string) *Router {
 	}
 	router := NewRouter()
 	router.domain = key
-	routers[key] = router
 	enableDebug := debugEnabled
+	router.debug = enableDebug
+	routers[key] = router
 	routerMu.Unlock()
 
 	if enableDebug {
-		router.SetDebug(true)
+		logging.Infof("%s Debug logging enabled for router", router.logPrefix())
 	}
 	return router
 }
 
 // SetDCRouterDebug enables or disables debug logging for all DC routers.
 func SetDCRouterDebug(enabled bool) {
+	debugUpdateMu.Lock()
+	defer debugUpdateMu.Unlock()
 	routerMu.Lock()
 	debugEnabled = enabled
-	routes := routers
+	routes := make([]*Router, 0, len(routers))
+	for _, router := range routers {
+		routes = append(routes, router)
+	}
 	routerMu.Unlock()
 
 	// Enable debug on any existing routers

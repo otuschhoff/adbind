@@ -108,6 +108,7 @@ func RestoreStateFromPersist() error {
 
 		routerMu.Lock()
 		for domain, r := range restored {
+			r.debug = debugEnabled
 			routers[domain] = r
 		}
 		routerMu.Unlock()
