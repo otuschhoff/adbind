@@ -1,9 +1,9 @@
 # Consolidated Code Review and Refactoring Plan
 
-Reassessed 2026-10-14 at `0dc199e`; Phases 6-10 subsequently implemented.
+Reassessed 2026-10-14 at `0dc199e`; Phases 6-11 subsequently implemented.
 This is the canonical implementation summary,
 quality assessment and remediation roadmap. Detailed execution narratives
-remain in Git history. Phases 6-10 are **DONE**; Phase 11 remains **PENDING**.
+remain in Git history. Phases 6-11 are **DONE**.
 
 ## Executive summary
 
@@ -23,9 +23,10 @@ offline gate pass. Phase 8 adds deterministic shutdown completion, paired
 daemon-port startup verification and pinned formatter/module/SA lint gates.
 Phase 9 adds a public read-contract matrix, direct helper tests and one-shot
 trusted-session ownership, correcting error loss and malformed/closed-session
-false results. The next quality priority is measured capacity, not a wholesale
-redesign. Phase 10 adds measured candidate acceleration and explicit routing
-health retirement; the complete unchanged offline gate passes.
+false results. Phase 10 adds measured candidate acceleration and explicit routing
+health retirement. Phase 11 aligns complete release output, direct provenance
+and per-platform uploads under one validated artifact contract, with bounded
+documentation/toolchain controls. The complete unchanged offline gate passes.
 Aggregate coverage and a green gate are not completeness proofs.
 
 | Dimension | Current assessment | Next improvement |
@@ -37,9 +38,10 @@ Aggregate coverage and a green gate are not completeness proofs.
 | Scalability | Phase 10 replaces repeated warm identity scans with bounded validated candidates and retires unowned routing health; cold rebuild and continuous-write costs remain explicit | Preserve measured capacity assumptions; no daemon/production SLO claim |
 | Debuggability | Fixed-cardinality persistence diagnostics, service-health generations and stage-only Unix resolver warnings expose failures without dumping resolver contents | Preserve bounded, non-sensitive diagnostics |
 | Go practices | Read-only formatting/tidy and pinned Staticcheck SA checks pass; 34 initial Linux and 30 Windows diagnostics reviewed; native CI checks configured | Preserve scoped triage rather than blanket suppression |
-| Documentation/release | Canonical guides exist; this update removes repeated history and corrects toolchain wording; Linux ZIP delivery is incomplete in CI configuration | Q9 exact artifact/attestation contract |
+| Documentation/release | Canonical guides, bounded link/toolchain controls and exact validated release/upload/provenance sets agree; Linux ZIP delivery is wired | Preserve the contract; hosted signed delivery and live qualification remain unverified |
 
-**Next:** Phase 11 delivery consistency.
+**Next:** preserve the completed offline remediation gates; schedule the
+separately authorized live/platform qualification when its prerequisites exist.
 Phase 5 live qualification remains separately
 **BLOCKED / UNQUALIFIED**.
 
@@ -59,7 +61,7 @@ Phase 9 uses actual loopback TLS/LDAP fixtures and injected searchers, not a
 successful fake Kerberos bind. Its matching-source coverage baseline runs the
 145 parent Test/Fuzz entrypoints against the same production statements as the
 expanded suite. The maintained selection still has 62 packages; the current
-inventory is 729 maintained Go files (367 tests / 362 production), plus four
+inventory is 734 maintained Go files (371 tests / 363 production), plus four
 excluded root scratch programs.
 
 - Reassessment inventory (`0dc199e`): 706 tracked Go files overall; 702 in
@@ -90,6 +92,9 @@ excluded root scratch programs.
 | Phase 10 owner race controls | **100** shuffled repetitions pass across Domain, router, persistence and LDAP-cache controls; Domain **172.106s**, command **180s** |
 | Phase 10 compatibility/portability | Changed-owner suites, Linux quality and Windows SA checks pass; Windows amd64 owner tests/all commands cross-build; no native execution claim or dependency/wire/golden/gate change |
 | Phase 10 complete clean-export `GOPROXY=off make check` | **Pass, 899s**; quality/resources/build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **230.809s**, daemon **110.475s**; unchanged scope and budgets |
+| Phase 11 release contract | Actual Linux amd64/arm64 and Windows amd64 candidates validate; all seven individually missing outputs refuse publication, all archive payloads/documents have negative controls, binary inventories and raw/archived amd64 hashes are linked; no hosted/native-platform execution claim |
+| Phase 11 repeated controls/portability | Final release owners pass **100** shuffled race repetitions; releasepkg **220.956s**. Windows owner tests cross-build, complete Windows SA and Linux owner vet pass |
+| Phase 11 complete clean-export `GOPROXY=off make check` | **Pass, 890s**; quality/resources/build/test/vet, both fixed seeds count2 and random races count3; automount random count3 **232.481s**, daemon **109.271s**; unchanged scope and budgets |
 | Parent callback/debug regressions, `-race` | **Fail** on `0dc199e`: DNS callback access, router debug reads and global registry iteration race |
 | Phase 6 focused regressions and controls | **Pass**, nine tests repeated 100 times with race detection and random shuffle in **18.396s**; owner suite/vet pass, coverage **68.0%** |
 | Phase 6 Windows amd64 | Router test binary and all maintained commands cross-compile; no native execution |
@@ -222,7 +227,8 @@ are distinct contracts and do not erase previous qualification evidence.
 | Phase 7 / Q2-Q4 | `ef928c5` | Request-aware cached work, bounded truthful socket rollback and explicit Unix resolver-input failures |
 | Phase 8 / Q5-Q6 | `7573fd9` | Deterministic completion and paired-port startup controls; pinned read-only format/tidy/SA gates with native CI coverage |
 | Phase 9 / Q7 | `8d55cce` | Direct critical-owner contract matrix, strict malformed-result/error handling and cohesive trusted-session lifetime; complete unchanged gate passes |
-| Phase 10 / Q8 | This change; DONE | Measured revision-fenced candidate acceleration, bounded metadata and explicit retired/alias/bootstrap health ownership; complete unchanged gate passes |
+| Phase 10 / Q8 | `772b625`; DONE | Measured revision-fenced candidate acceleration, bounded metadata and explicit retired/alias/bootstrap health ownership; complete unchanged gate passes |
+| Phase 11 / Q9 | This change; DONE | Exact complete artifact, checksum, inventory, canonical-document and provenance/upload contracts; bounded link/toolchain controls; unchanged complete gate passes, hosted/live delivery unqualified |
 
 Both historical race seeds remain `1789043125467111301` and
 `1789043125432650147`, each count2; random shuffle remains count3. Automount
@@ -479,26 +485,33 @@ throughput or hidden behind invented production SLOs.
 The final owner controls and complete clean-export gate pass; this closes
 the capacity-measurement/ownership contract, not live load qualification.
 
-### Q9 / P2: Release CI omits generated Linux archives from delivery and provenance
+### Q9 / P2: Complete delivery and direct provenance (Phase 11)
 
-[Makefile](Makefile) builds Linux amd64/arm64 ZIPs and lists them in
-`SHA256SUMS`. [Release workflow](.github/workflows/release.yml) uploads raw
-Linux amd64 binaries and Windows ZIPs, but neither uploads nor directly
-attests the Linux ZIPs. Attesting the checksum file is not the same as
-attesting each archive. This is a configuration mismatch; no hosted release
-run was inspected.
+The previous workflow omitted both generated Linux ZIPs from upload/direct
+attestation; attesting checksums was not direct archive provenance.
+[Delivery ownership](internal/releasepkg/delivery.go) now defines the seven
+required outputs and per-platform subsets once. [Release workflow](.github/workflows/release.yml)
+validates the complete set before selecting exact upload/attestation paths.
+The legacy amd64 files remain available and its ZIP is added; arm64 receives
+its own group. Each subset carries the complete external checksum manifest.
+Pinned tools now precede the unchanged offline gate rather than being installed
+after a clean runner already needed Staticcheck.
 
-**Remedy:** define the exact required per-platform deliverables once, wire
-archive upload and provenance, and fail on any missing required artifact.
-`if-no-files-found: error` does not prove every file in a multi-path set
-exists. Test all expected archives, checksums, SBOMs and document manifests,
-retaining reproducibility and credential exclusion.
-This update fixes stale current-toolchain wording in the qualification guide;
-historical benchmark toolchain provenance remains unchanged.
+Finalization/reverification require canonical documents, exact checksum and
+manifest shapes, reproducible archives, correct command/target/linked versions
+and unambiguous binary-bound inventories. Raw amd64 commands match their
+archive, so its binary inventories also describe those exact bytes. The module
+inventory remains explicitly a source/module view, with a source version only
+when VCS metadata is available. Publication excludes
+staging directories/unlisted files. The actual publication shell passes locally
+and refuses every individually missing output before emitting any publication
+paths; path-selection command failures also fail the step. Repeated owner
+controls and the complete unchanged gate pass. No hosted release/OIDC execution
+or promotion is claimed.
 
 ## New remediation roadmap
 
-Phases 6-10 are **DONE**; Phase 11 remains **PENDING**. Numbering continues the
+Phases 6-11 are **DONE**. Numbering continues the
 completed work rather than renaming it. Dependencies are technical
 prerequisites, not permission to bundle unrelated owners into one large patch.
 
@@ -833,6 +846,9 @@ the separately authorized Phase 5 live qualification remain explicit boundaries.
 
 **Prerequisite:** none for artifact correction; use Phase 8 checks where useful.
 
+**Status:** **DONE** for local output and configured delivery contracts;
+hosted provenance/promotion and F6 remain unqualified.
+
 1. Reconcile Linux amd64/arm64 and Windows ZIP output, upload and provenance
    subjects with the documented release contract.
 2. Add negative checks for each individually missing artifact, checksum/SBOM
@@ -841,10 +857,31 @@ the separately authorized Phase 5 live qualification remain explicit boundaries.
    existing tests support them. Keep historical measurements clearly labeled;
    archive detailed run narratives in Git, not new planning documents.
 
-**Exit:** exact required output shapes are tested locally; hosted workflow
-evidence is recorded only when actually run. No partial artifact set is
-reported as a complete release. Keep F6/Phase 5 explicitly unqualified until
-its separate authorized live gates pass.
+The [packaging owner](internal/releasepkg/delivery.go) supplies exact whole-release
+and per-platform path lists to the CLI/workflow. Finalization validates before
+atomically writing checksums; read-only reverification checks all seven files.
+Archives retain existing allowlists and deterministic metadata, are rebuilt for
+byte equality, and require canonical source documents and command/version/target-
+bound inventories. Windows now rejects swapped command identities; duplicate
+inventory binding properties are refused. Both raw Linux commands are built
+explicitly for static amd64 and match their archived, inventory-bound bytes.
+
+Owner controls cover each missing/nonregular/empty/oversized required output,
+each missing archive payload, stale canonical public files, corrupt/duplicate
+manifests/checksums, wrong versions/targets, unrelated/ambiguous inventories,
+noncanonical ZIP metadata and retained error causes. Real release fixtures and
+the actual publication shell additionally check exact action output shapes,
+all seven missing-file failures and a valid-but-different raw executable.
+No-op ZIP rewrites remain byte-identical; invalid manifest fields/duplicate
+entries are refused even when the manifest's checksum is recomputed.
+Bounded canonical-plan links/stable anchors and maintained toolchain pins have
+negative controls; historical measurements/toolchain provenance are unchanged.
+
+**Exit met locally:** exact output shapes, reproducibility and the unchanged
+complete gate pass. A platform download is explicitly a subset, never a complete
+release. No hosted run, OIDC attestation, native Windows/arm64 execution or
+promotion is inferred. F6/Phase 5 stays **BLOCKED / UNQUALIFIED** until its
+separate authorized live gates pass.
 
 ## Execution contract for an LLM
 

@@ -66,11 +66,11 @@ bench:
 release: SHELL := /bin/bash
 release:
 	mkdir -p dist
-	version="$${RELEASE_VERSION:-dev}" && $(GO) run ./cmd/release-package -validate-version -version "$$version" && $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/adbind ./cmd/adbind && $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/adctl ./cmd/adctl
+	version="$${RELEASE_VERSION:-dev}" && $(GO) run ./cmd/release-package -validate-version -version "$$version" && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/adbind ./cmd/adbind && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 $(GO) build -trimpath -buildvcs=true -ldflags "-X main.version=$$version" -o dist/adctl ./cmd/adctl
 	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/cyclonedx-gomod" mod -json -output dist/sbom.cdx.json
 	$(MAKE) release-windows
 	$(MAKE) release-linux
-	version="$${RELEASE_VERSION:-dev}" && cd dist && sha256sum adbind adctl sbom.cdx.json "adbind-$$version-windows-amd64.zip" "adbind-$$version-linux-amd64.zip" "adbind-$$version-linux-arm64.zip" > SHA256SUMS
+	version="$${RELEASE_VERSION:-dev}" && $(GO) run ./cmd/release-package -finalize-delivery -version "$$version"
 
 release-linux: SHELL := /bin/bash
 release-linux:

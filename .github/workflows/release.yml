@@ -28,39 +28,53 @@ jobs:
         with:
           go-version: '1.26.9'
           cache: true
-      - name: Verify dependencies and offline gates
-        run: go mod verify && make check
-      - name: Install pinned analysis tools
-        run: make tools
+      - name: Download and verify prerequisites (network)
+        run: |
+          go mod download
+          go mod verify
+          make tools
+      - name: Offline quality gates
+        run: GOPROXY=off make check
       - name: Reachable vulnerability gate
         run: make security
       - name: Build and generate CycloneDX inventory
         env:
           RELEASE_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
         run: make release
+      - name: Verify complete delivery and select exact publication paths
+        id: delivery
+        env:
+          RELEASE_VERSION: ${{ github.event_name == 'push' && github.ref_name || inputs.version }}
+        run: |
+          go run ./cmd/release-package -verify-delivery -version "$RELEASE_VERSION"
+          {
+            echo 'all<<ADBIND_RELEASE_PATHS'
+            go run ./cmd/release-package -delivery-files -version "$RELEASE_VERSION"
+            echo 'ADBIND_RELEASE_PATHS'
+            for target in linux-amd64 linux-arm64 windows-amd64; do
+              echo "$target<<ADBIND_RELEASE_PATHS"
+              go run ./cmd/release-package -delivery-files -target "$target" -version "$RELEASE_VERSION"
+              echo 'ADBIND_RELEASE_PATHS'
+            done
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
         with:
-          subject-path: |
-            dist/adbind
-            dist/adctl
-            dist/sbom.cdx.json
-            dist/SHA256SUMS
-            dist/*-windows-amd64.zip
+          subject-path: ${{ steps.delivery.outputs.all }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: adbind-linux-amd64
-          path: |
-            dist/adbind
-            dist/adctl
-            dist/sbom.cdx.json
-            dist/SHA256SUMS
+          path: ${{ steps.delivery.outputs.linux-amd64 }}
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: adbind-linux-arm64
+          path: ${{ steps.delivery.outputs.linux-arm64 }}
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: adbind-windows-amd64
-          path: |
-            dist/*-windows-amd64.zip
-            dist/SHA256SUMS
+          path: ${{ steps.delivery.outputs.windows-amd64 }}
           if-no-files-found: error
           retention-days: 14
