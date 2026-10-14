@@ -165,6 +165,9 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	gids := make([]uint32, 0, len(memberOf))
 	seen := make(map[uint32]string, len(memberOf))
 	for _, dn := range memberOf {
+		if err := d.queryContext().Err(); err != nil {
+			return nil, true, err
+		}
 		rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 		if err != nil {
 			return nil, true, fmt.Errorf("cached group mapping: %w", err)
@@ -212,6 +215,9 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	}
 	if revision != ldapcache.QueryRevision() {
 		return nil, true, &ldapattr.MappingError{Attribute: "memberOf", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if err := d.queryContext().Err(); err != nil {
+		return nil, true, err
 	}
 	return gids, true, nil
 }

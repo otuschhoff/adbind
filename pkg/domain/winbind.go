@@ -141,6 +141,9 @@ func (d *Domain) GetUserAliasSIDsBySID(sid string) ([]string, error) {
 }
 
 func (d *Domain) GetComputerSID(hostname string) (string, error) {
+	if err := d.queryContext().Err(); err != nil {
+		return "", err
+	}
 	host := strings.TrimSpace(hostname)
 	hostUpper := strings.ToUpper(host)
 	hostUpperNoDollar := strings.TrimSuffix(hostUpper, "$")
@@ -190,6 +193,9 @@ func (d *Domain) GetComputerSID(hostname string) (string, error) {
 }
 
 func (d *Domain) LookupSID(sid string) (name string, accountType int, err error) {
+	if err := d.queryContext().Err(); err != nil {
+		return "", 0, err
+	}
 	targetSID := strings.TrimSpace(sid)
 	if targetSID != "" {
 		if dn := d.idx.GetUserDNBySID(targetSID); dn != "" {
@@ -201,6 +207,9 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 					cachedName := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
 					if cachedName != "" {
 						d.idx.set(idxUserSAMPrefix, cachedName, rec.DN)
+						if err := d.queryContext().Err(); err != nil {
+							return "", 0, err
+						}
 						return cachedName, 1, nil
 					}
 				}
@@ -216,6 +225,9 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 					cachedName := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
 					if cachedName != "" {
 						d.idx.set(idxGroupSAMPrefix, cachedName, rec.DN)
+						if err := d.queryContext().Err(); err != nil {
+							return "", 0, err
+						}
 						return cachedName, 2, nil
 					}
 				}
@@ -273,6 +285,9 @@ func (d *Domain) LookupSID(sid string) (name string, accountType int, err error)
 }
 
 func (d *Domain) LookupName(name string) (sid string, accountType int, err error) {
+	if err := d.queryContext().Err(); err != nil {
+		return "", 0, err
+	}
 	targetName := strings.TrimSpace(name)
 	if targetName != "" {
 		if dn := d.idx.GetUserDNBySAM(targetName); dn != "" {
@@ -280,6 +295,9 @@ func (d *Domain) LookupName(name string) (sid string, accountType int, err error
 			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
 			if recErr == nil && found {
 				if sid := strings.TrimSpace(recordSIDString(rec)); sid != "" {
+					if err := d.queryContext().Err(); err != nil {
+						return "", 0, err
+					}
 					return sid, 1, nil
 				}
 			}
@@ -290,6 +308,9 @@ func (d *Domain) LookupName(name string) (sid string, accountType int, err error
 			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
 			if recErr == nil && found {
 				if sid := strings.TrimSpace(recordSIDString(rec)); sid != "" {
+					if err := d.queryContext().Err(); err != nil {
+						return "", 0, err
+					}
 					return sid, 2, nil
 				}
 			}

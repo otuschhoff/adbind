@@ -8,6 +8,7 @@ import (
 	gldap "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/sidmapper"
 )
 
@@ -19,7 +20,18 @@ const (
 
 // GetSAMAccountNameByDN resolves a DN to lowercase sAMAccountName.
 // It uses dn->sam index first, then cached LDAP object records, and finally LDAP lookup.
-func (d *Domain) GetSAMAccountNameByDN(dn string) string {
+// This best-effort API returns no name when its request is cancelled.
+func (d *Domain) GetSAMAccountNameByDN(dn string) (name string) {
+	ctx := d.queryContext()
+	defer func() {
+		if err := ctx.Err(); err != nil {
+			logging.Debugf("[DOMAIN] DN name resolution cancelled: %v", err)
+			name = ""
+		}
+	}()
+	if ctx.Err() != nil {
+		return ""
+	}
 	dn = strings.TrimSpace(dn)
 	if dn == "" {
 		return ""
@@ -41,6 +53,9 @@ func (d *Domain) GetSAMAccountNameByDN(dn string) string {
 		}
 	}
 
+	if ctx.Err() != nil {
+		return ""
+	}
 	client, release := d.pickClient()
 	defer release()
 	if client == nil || client.LDAPConn() == nil {
@@ -83,6 +98,9 @@ func (d *Domain) GetGIDByDN(dn string) (uint32, error) {
 }
 
 func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
+	if err := d.queryContext().Err(); err != nil {
+		return 0, err
+	}
 	dn = strings.TrimSpace(dn)
 	parsed, parseErr := gldap.ParseDN(dn)
 	if parseErr != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
@@ -91,6 +109,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	rec, found, err := ldapcache.LoadObjectRecordByDN(dn)
 	if err != nil {
 		return 0, fmt.Errorf("cached DN mapping: %w", err)
+	}
+	if err := d.queryContext().Err(); err != nil {
+		return 0, err
 	}
 	if found {
 		entry := recordToEntry(rec)
@@ -135,6 +156,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 	if err != nil {
 		return 0, fmt.Errorf("DN mapping search: %w", err)
 	}
+	if err := d.queryContext().Err(); err != nil {
+		return 0, err
+	}
 	entry, err := ldapattr.EntryFromResult(sr, attribute)
 	if err != nil {
 		return 0, err
@@ -156,6 +180,9 @@ func (d *Domain) posixIDByDN(dn, attribute string) (uint32, error) {
 		return 0, &ldapattr.MappingError{Attribute: "objectClass", Kind: ldapattr.ErrInvalidMapping}
 	}
 	if err := sidmapper.NewMapper(client, d.baseDN).ValidateID(entry, class, attribute); err != nil {
+		return 0, err
+	}
+	if err := d.queryContext().Err(); err != nil {
 		return 0, err
 	}
 	return ldapattr.POSIXID(entry, attribute)

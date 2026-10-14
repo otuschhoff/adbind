@@ -89,6 +89,9 @@ func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 	}
 	users := make([]*ldapattr.UserInfo, 0, len(entries))
 	for _, entry := range entries {
+		if err := d.queryContext().Err(); err != nil {
+			return nil, err
+		}
 		user, err := ldapattr.EntryToUserInfoWithHomeDirBase(entry, d.cfg.HomeDirBasePath)
 		if err != nil {
 			return nil, err
@@ -96,6 +99,9 @@ func (d *Domain) ListPOSIXUsers() ([]*ldapattr.UserInfo, error) {
 		users = append(users, normalizeUserInfoCase(user))
 	}
 	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
+	if err := d.queryContext().Err(); err != nil {
+		return nil, err
+	}
 	return users, nil
 }
 
@@ -114,6 +120,9 @@ func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	}
 	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
 	for _, entry := range entries {
+		if err := d.queryContext().Err(); err != nil {
+			return nil, err
+		}
 		group, err := ldapattr.EntryToGroupInfo(entry)
 		if err != nil {
 			return nil, err
@@ -121,5 +130,8 @@ func (d *Domain) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 		groups = append(groups, normalizeGroupInfoCase(group))
 	}
 	sort.Slice(groups, func(i, j int) bool { return groups[i].Name < groups[j].Name })
+	if err := d.queryContext().Err(); err != nil {
+		return nil, err
+	}
 	return groups, nil
 }

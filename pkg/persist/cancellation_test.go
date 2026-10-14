@@ -1,0 +1,120 @@
+package persist
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestContextIterationStopsAtRecordAndPageBoundaries(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	for index := range 257 {
+		if err := store.SetJSON(fmt.Sprintf("scan:%03d", index), index); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, count := range []int{0, 1, 128, 129, 257} {
+		ctx, cancel := context.WithCancel(t.Context())
+		if count == 0 {
+			cancel()
+		}
+		calls := 0
+		err := store.IterateJSONPrefixContext(ctx, "scan:", func() any { return new(int) }, func(string, any) error {
+			calls++
+			if calls == count {
+				cancel()
+			}
+			return store.SetJSON("outside-scan", calls)
+		})
+		cancel()
+		if !errors.Is(err, context.Canceled) || calls != count {
+			t.Fatalf("cancel at %d: callbacks=%d error=%v", count, calls, err)
+		}
+	}
+	var nilStore *Store
+	ctx, cancel := context.WithDeadline(t.Context(), time.Unix(1, 0))
+	defer cancel()
+	if err := nilStore.IterateJSONPrefixContext(ctx, "", func() any { return new(int) }, func(string, any) error { return nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("nil-store path hid deadline: %v", err)
+	}
+}
+
+type cancellingStoreContext struct {
+	context.Context
+	checks atomic.Int64
+	cancel context.CancelFunc
+}
+
+func (ctx *cancellingStoreContext) Err() error {
+	if ctx.checks.Add(-1) == 0 {
+		ctx.cancel()
+	}
+	return ctx.Context.Err()
+}
+
+func TestContextIterationStopsWithinExpiredPage(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Update(func(tx *Transaction) error {
+		for index := range 257 {
+			if err := tx.tx.Bucket(bucketKV).Put([]byte(fmt.Sprintf("expired:%03d", index)), encodeValue(time.Unix(1, 0), []byte("1"))); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parent, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ctx := &cancellingStoreContext{Context: parent, cancel: cancel}
+	ctx.checks.Store(4)
+	err = store.IterateJSONPrefixContext(ctx, "expired:", func() any { return new(int) }, func(string, any) error { t.Fatal("expired record reached callback"); return nil })
+	if !errors.Is(err, context.Canceled) || ctx.checks.Load() != 0 {
+		t.Fatalf("expired cursor scan ignored cancellation: %v checks=%d", err, ctx.checks.Load())
+	}
+}
+
+func TestContextIterationPreservesCallbackDeadline(t *testing.T) {
+	store, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.SetJSON("deadline:1", 1); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	err = store.IterateJSONPrefixContext(ctx, "deadline:", func() any { return new(int) }, func(string, any) error {
+		deadline, stop := context.WithTimeout(ctx, time.Millisecond)
+		defer stop()
+		<-deadline.Done()
+		return deadline.Err()
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("callback deadline lost: %v", err)
+	}
+}
+
+func TestCancellationDoesNotConcealPersistenceFailures(t *testing.T) {
+	var tracker healthTracker
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if _, emit := tracker.record(LDAPObject, Iterate, cause, time.Now()); emit || len(tracker.snapshot()) != 0 {
+			t.Fatal("request cancellation reported as durability failure")
+		}
+	}
+	if _, emit := tracker.record(LDAPObject, Iterate, errors.Join(context.Canceled, ErrCorrupt), time.Now()); !emit {
+		t.Fatal("a real corruption joined with cancellation was hidden")
+	}
+}

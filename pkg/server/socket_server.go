@@ -35,6 +35,8 @@ type Server struct {
 	stopOnce    sync.Once
 	stopErr     error
 	setupMu     sync.Mutex
+	ops         *socketOperations
+	restoreDir  string
 }
 
 func (s *Server) Admission() netutil.AdmissionSnapshot { return s.work.Admission() }
@@ -51,6 +53,7 @@ func NewServerWithLimits(socketPath string, handler RequestHandler, limits netut
 		socketPath: socketPath,
 		handler:    handler,
 		work:       netutil.NewWork(limits),
+		ops:        defaultSocketOperations(),
 	}, nil
 }
 
@@ -65,6 +68,7 @@ func NewServerWithListenerAndLimits(socketPath string, handler RequestHandler, l
 		listener:   listener,
 		handler:    handler,
 		work:       netutil.NewWork(limits),
+		ops:        defaultSocketOperations(),
 	}, nil
 }
 

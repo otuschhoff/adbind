@@ -28,19 +28,25 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 	cacheBase := refreshCacheDur
 	ldapBase := refreshLDAPDur
 
-	sams, err := d.idx.ListEligibleUserSAMs()
+	sams, err := d.idx.listEligibleUserSAMsContext(d.queryContext())
 	if err != nil {
 		return nil, cacheBase, ldapBase, err
 	}
 	if len(sams) > 0 {
 		users := make([]*ldapattr.UserInfo, 0, len(sams))
 		for _, sam := range sams {
+			if err := d.queryContext().Err(); err != nil {
+				return nil, cacheBase, ldapBase, err
+			}
 			if sam == "" {
 				continue
 			}
 			users = append(users, &ldapattr.UserInfo{Username: sam})
 		}
 		if len(users) > 0 {
+			if err := d.queryContext().Err(); err != nil {
+				return nil, cacheBase, ldapBase, err
+			}
 			return users, cacheBase, ldapBase, nil
 		}
 	}
@@ -72,6 +78,9 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 		sort.Slice(users, func(i, j int) bool {
 			return users[i].Username < users[j].Username
 		})
+		if err := d.queryContext().Err(); err != nil {
+			return nil, cacheBase, ldapBase, err
+		}
 		return users, cacheBase, ldapBase, nil
 	}
 
@@ -90,6 +99,9 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 	}
 	verified := make([]*ldapattr.UserInfo, 0, len(users))
 	for _, user := range users {
+		if err := d.queryContext().Err(); err != nil {
+			return nil, cacheDur, ldapDur, err
+		}
 		if user == nil {
 			continue
 		}
@@ -101,6 +113,9 @@ func (d *Domain) listUsersWithDurations() ([]*ldapattr.UserInfo, time.Duration, 
 		verified = append(verified, &ldapattr.UserInfo{Username: user.Username})
 	}
 	sort.Slice(verified, func(i, j int) bool { return verified[i].Username < verified[j].Username })
+	if err := d.queryContext().Err(); err != nil {
+		return nil, cacheDur, ldapDur, err
+	}
 	return verified, cacheDur, ldapDur, nil
 }
 
@@ -129,6 +144,9 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 	seenUsers := make(map[string]struct{}, len(entries))
 	users := make([]*ldapattr.UserInfo, 0, len(entries))
 	for _, entry := range entries {
+		if err := d.queryContext().Err(); err != nil {
+			return nil, err
+		}
 		if entry == nil {
 			continue
 		}
@@ -165,6 +183,9 @@ func (d *Domain) listEligibleUsersFromLDAP(client *ldapclient.ADClient) ([]*ldap
 	sort.Slice(users, func(i, j int) bool {
 		return users[i].Username < users[j].Username
 	})
+	if err := d.queryContext().Err(); err != nil {
+		return nil, err
+	}
 	return users, nil
 }
 
@@ -182,30 +203,39 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 	ldapBase := refreshLDAPDur
 
 	if d.idx.store == nil {
-		sams, err := d.idx.ListEligibleGroupSAMs()
+		sams, err := d.idx.listEligibleGroupSAMsContext(d.queryContext())
 		if err != nil {
 			return nil, cacheBase, ldapBase, err
 		}
 		if len(sams) > 0 {
 			groups := make([]*ldapattr.GroupInfo, 0, len(sams))
 			for _, sam := range sams {
+				if err := d.queryContext().Err(); err != nil {
+					return nil, cacheBase, ldapBase, err
+				}
 				if sam != "" {
 					groups = append(groups, &ldapattr.GroupInfo{Name: sam})
 				}
 			}
 			if len(groups) > 0 {
+				if err := d.queryContext().Err(); err != nil {
+					return nil, cacheBase, ldapBase, err
+				}
 				return groups, cacheBase, ldapBase, nil
 			}
 		}
 	}
 
-	summaries, err := d.idx.ListGroupSummaries()
+	summaries, err := d.idx.listGroupSummariesContext(d.queryContext())
 	if err != nil {
 		return nil, cacheBase, ldapBase, err
 	}
 	if len(summaries) > 0 {
 		groups := make([]*ldapattr.GroupInfo, 0, len(summaries))
 		for _, summary := range summaries {
+			if err := d.queryContext().Err(); err != nil {
+				return nil, cacheBase, ldapBase, err
+			}
 			if summary.SAM == "" {
 				continue
 			}
@@ -225,6 +255,9 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 			}
 		}
 		if len(groups) > 0 {
+			if err := d.queryContext().Err(); err != nil {
+				return nil, cacheBase, ldapBase, err
+			}
 			return groups, cacheBase, ldapBase, nil
 		}
 	}
@@ -256,6 +289,9 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		sort.Slice(groups, func(i, j int) bool {
 			return groups[i].Name < groups[j].Name
 		})
+		if err := d.queryContext().Err(); err != nil {
+			return nil, cacheBase, ldapBase, err
+		}
 		return groups, cacheBase, ldapBase, nil
 	}
 
@@ -274,6 +310,9 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 	}
 	verified := make([]*ldapattr.GroupInfo, 0, len(groups))
 	for _, group := range groups {
+		if err := d.queryContext().Err(); err != nil {
+			return nil, cacheDur, ldapDur, err
+		}
 		if group == nil {
 			continue
 		}
@@ -285,10 +324,16 @@ func (d *Domain) listGroupsWithDurations() ([]*ldapattr.GroupInfo, time.Duration
 		verified = append(verified, &ldapattr.GroupInfo{Name: group.Name})
 	}
 	sort.Slice(verified, func(i, j int) bool { return verified[i].Name < verified[j].Name })
+	if err := d.queryContext().Err(); err != nil {
+		return nil, cacheDur, ldapDur, err
+	}
 	return verified, cacheDur, ldapDur, nil
 }
 
 func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, error) {
+	if err := d.queryContext().Err(); err != nil {
+		return 0, 0, err
+	}
 	cacheStart := time.Now()
 	refreshedAt := d.idx.GetListUsersRefreshedAt()
 	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
@@ -310,19 +355,39 @@ func (d *Domain) ensureListUsersIndexFresh() (time.Duration, time.Duration, erro
 	if err != nil {
 		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
+	if err := d.queryContext().Err(); err != nil {
+		return time.Since(cacheStart), time.Since(ldapStart), err
+	}
 	err = d.idx.SetListUsersRefreshedAt(fullAt)
 	return time.Since(cacheStart), time.Since(ldapStart), err
 }
 
 func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, error) {
+	ctx := d.queryContext()
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
 	cacheStart := time.Now()
 	refreshedAt := d.idx.GetListGroupsRefreshedAt()
 	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
 		return time.Since(cacheStart), 0, nil
 	}
 
-	d.listGroupsWarmMu.Lock()
-	defer d.listGroupsWarmMu.Unlock()
+	d.mu.Lock()
+	if d.listGroupsWarmGate == nil {
+		d.listGroupsWarmGate = make(chan struct{}, 1)
+	}
+	gate := d.listGroupsWarmGate
+	d.mu.Unlock()
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	case <-ctx.Done():
+		return time.Since(cacheStart), 0, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return time.Since(cacheStart), 0, err
+	}
 
 	refreshedAt = d.idx.GetListGroupsRefreshedAt()
 	if !refreshedAt.IsZero() && time.Since(refreshedAt) < ldapcache.CurrentPolicy().TTL {
@@ -342,6 +407,9 @@ func (d *Domain) ensureListGroupsIndexFresh() (time.Duration, time.Duration, err
 
 	fullAt, err := d.lastFullRefreshAt(candidate.fqdn)
 	if err != nil {
+		return time.Since(cacheStart), time.Since(ldapStart), err
+	}
+	if err := ctx.Err(); err != nil {
 		return time.Since(cacheStart), time.Since(ldapStart), err
 	}
 	err = d.idx.SetListGroupsRefreshedAt(fullAt)
@@ -373,6 +441,9 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 
 	groups := make([]*ldapattr.GroupInfo, 0, len(entries))
 	for _, entry := range entries {
+		if err := d.queryContext().Err(); err != nil {
+			return nil, err
+		}
 		if entry == nil {
 			continue
 		}
@@ -401,5 +472,8 @@ func (d *Domain) listEligibleGroupsFromLDAP(client *ldapclient.ADClient) ([]*lda
 	sort.Slice(groups, func(i, j int) bool {
 		return groups[i].Name < groups[j].Name
 	})
+	if err := d.queryContext().Err(); err != nil {
+		return nil, err
+	}
 	return groups, nil
 }
