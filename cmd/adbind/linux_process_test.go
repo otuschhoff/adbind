@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -263,14 +262,7 @@ func TestLinuxFixturePairedPortsUnderPressure(t *testing.T) {
 }
 
 func TestLinuxShippedDaemonLifecycle(t *testing.T) {
-	root := privateFixtureDirectory(t)
-	binary := filepath.Join(root, "adbind")
-	buildCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	build := exec.CommandContext(buildCtx, "go", "build", "-o", binary, ".")
-	if body, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build actual Linux entry point: %v\n%s", err, body)
-	}
+	binary := buildLinuxDaemon(t)
 	for _, pair := range [][2]bool{{true, false}, {true, true}, {false, true}, {false, false}} {
 		t.Run(fmt.Sprintf("foreground-wb%t-ldap%t", pair[0], pair[1]), func(t *testing.T) {
 			cfg, path := runtimeFixture(t, pair[0], pair[1])
