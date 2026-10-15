@@ -41,6 +41,7 @@ type EffectiveQueryEndpoint struct {
 	QueryEndpointConfig
 	Legacy         bool   `json:"legacy"`
 	CodecAvailable bool   `json:"codec_available"`
+	Enumeration    bool   `json:"enumeration"`
 	RuntimeGate    string `json:"runtime_gate,omitempty"`
 }
 
@@ -56,14 +57,11 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: QueryEndpointConfig{
 			Name: LegacyQueryEndpoint, Enabled: true, Kind: "winbind", Path: c.SocketPath,
 			Profile: LegacyQueryProfile, Mode: "0666", Limits: global,
-		}, Legacy: true, CodecAvailable: true})
+		}, Legacy: true, CodecAvailable: true, Enumeration: true})
 	}
 	if c.IdentityQueries != nil {
 		if len(c.IdentityQueries.Endpoints) > MaxQueryEndpoints {
 			return nil, fmt.Errorf("identity_queries supports at most %d explicit endpoints", MaxQueryEndpoints)
-		}
-		if c.IdentityQueries.Enumeration.Enabled {
-			return nil, fmt.Errorf("identity_queries.enumeration requires LQ05; keep it disabled")
 		}
 		for _, endpoint := range c.IdentityQueries.Endpoints {
 			if endpoint.Name == LegacyQueryEndpoint || endpoint.Profile == LegacyQueryProfile {
@@ -100,7 +98,15 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 				return nil, fmt.Errorf("identity_queries endpoint %q limits: %w", endpoint.Name, err)
 			}
 			endpoint.Limits = limits
-			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available, RuntimeGate: gate})
+			reservation := netutil.FramedQueryConnectionBytes
+			if c.IdentityQueries.Enumeration.Enabled {
+				reservation = netutil.FramedQueryEnumerationConnectionBytes
+			}
+			if endpoint.Enabled && limits.MaxBytes < reservation {
+				return nil, fmt.Errorf("identity_queries endpoint %q max_bytes must reserve at least %d bytes for its connection working set", endpoint.Name, reservation)
+			}
+			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available,
+				Enumeration: c.IdentityQueries.Enumeration.Enabled, RuntimeGate: gate})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}

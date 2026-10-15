@@ -36,6 +36,22 @@ type queryBackend struct {
 	durations *domain.CallDurations
 }
 
+func (b queryBackend) NativeUserSIDs(sid string, domainOnly bool) ([]string, error) {
+	return b.domainObj.NativeUserSIDs(sid, domainOnly)
+}
+
+func (b queryBackend) NativeGroupMemberSIDs(sid string) ([]string, error) {
+	return b.domainObj.NativeGroupMemberSIDs(sid)
+}
+
+func (b queryBackend) NativeAliasSIDs(domainSID string, members []string) ([]string, error) {
+	return b.domainObj.NativeAliasSIDs(domainSID, members)
+}
+
+func (b queryBackend) NativeSIDNameType(sid string) (uint32, error) {
+	return b.domainObj.NativeSIDNameType(sid)
+}
+
 func (b queryBackend) GetDomainProperties() (identityquery.DomainProperties, error) {
 	return b.domainObj.GetQueryDomainProperties()
 }
@@ -105,6 +121,14 @@ func (b queryBackend) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	return b.domainObj.ListPOSIXGroups()
 }
 
+func (b queryBackend) CompletePOSIXUsers() ([]*ldapattr.UserInfo, error) {
+	return b.domainObj.CompletePOSIXUsers()
+}
+
+func (b queryBackend) CompletePOSIXGroups() ([]*ldapattr.GroupInfo, error) {
+	return b.domainObj.CompletePOSIXGroups()
+}
+
 func (h *Handler) initializeQueryBoundary() error {
 	h.queries = nil
 	if h.domainObj == nil {
@@ -156,6 +180,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 	}
 	return identityquery.New([]identityquery.Scope{{
 		DNSName: owner.DNSDomain(), Aliases: aliases, ComputerName: computerName, Primary: true,
+		Checkpoint: owner.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)
 			durations, _ := ctx.Value(queryDurationsKey{}).(*domain.CallDurations)

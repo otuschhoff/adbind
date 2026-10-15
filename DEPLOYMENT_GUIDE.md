@@ -899,13 +899,13 @@ Linux engine, including explicitly disabled/default-valued blocks. An explicit
 `--state-directory` also selects it for legacy YAML.
 `--check-config` does not verify keytab usability, TLS trust or AD readiness.
 
-### Identity query endpoints (LQ02-LQ04)
+### Identity query endpoints (LQ02-LQ05)
 
 The [query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md#73-implemented-lq02-lifecycle-boundary)
 has an owned multi-endpoint lifecycle and source-derived native winbind and
 SSSD NSS/idmap queries. New endpoints are opt-in and qualified synthetically only on Linux amd64
 for the exact eight IDs in the [frozen catalog](pkg/protocol/testdata/query_profiles/catalog.json).
-New declarations default disabled; enumeration remains disabled until LQ05:
+New declarations and their enumeration default disabled:
 
 ```yaml
 identity_queries:
@@ -930,6 +930,26 @@ identity_queries:
 ```
 
 Both profiles select an exact frozen client tuple, not just an upstream version.
+Set `identity_queries.enumeration.enabled: true` to opt into bounded passwd/group
+enumeration on the new endpoints. This is restart-only and does not change the
+legacy codec. Each connection has independent passwd/group positions. Starts use
+complete authoritative paged directory searches, not resident cache entries or
+name indexes; directory unavailability, partial results and oversized inventories
+are errors, never EOF. Snapshots are limited to 4,096 records and 512 KiB each,
+including encoded-record accounting, and expire after 30 seconds absolute.
+Reset/end/disconnect/shutdown release them; source changes or generation
+retirement invalidate them and require reset. Stock clients retain complete
+reply records across caller-buffer `ERANGE` retries.
+Enumeration failure is deliberately not encoded as normal EOF: native winbind
+closes the failed session without its EOF-shaped ERROR response; SSSD sends
+header `EAGAIN` with no records, then closes the session. This preserves an
+incomplete-enumeration result even in frozen SSSD default-plugin builds that
+normalize other errno or socket failures to `NOTFOUND`. Disabled, denied,
+unavailable, timed-out and over-budget enumeration follow this rule. Server
+accounting retains the typed failure; successful exhaustion is not an error
+counter increment. Reset on a new connection before restarting an interrupted
+walk; no cursor or partial result survives the failed session.
+
 No SSSD PAM/private/backend socket
 or fake privileged winbind pipe is supported. `--check-config` reports effective
 endpoints under `settings.identity_queries`, including codec gates and inherited
@@ -977,7 +997,7 @@ used. Extended `_timeout` POSIX calls accept **flags=0 only** for root and
 non-root peers admitted by the socket; `NO_CACHE`, `INVALIDATE_CACHE`, their
 combination and unknown flags cannot borrow a provider or mutate any cache.
 
-Absence is a successful zero-count packet, not header `ENOENT`. Server errors
+Absence is a successful zero-count packet, not header `ENOENT`. Point-query errors
 remain explicit errno headers, but frozen upstream libraries normalize some
 errors: every frozen idmap helper maps unavailable/denied/timeout headers to
 `ENOENT`, preserving `EAGAIN`; Rocky/Fedora NSS builds additionally map
@@ -991,9 +1011,19 @@ primary GID. These measured upstream behaviors are not changed server bytes.
 Native public queries include passwd/group/initgroups, SID/name/typed-ID/batches
 and real domain/DC metadata. Discovery supports observed LDAP/DS and DNS-name
 facts, not forced rediscovery, GC/KDC/time/writable requirements, active DC
-NETLOGON ping, arbitrary SID-set aliases, authentication or allocation. Missing
+NETLOGON ping, authentication or allocation. Missing
 facts, unavailable GUID/site selectors and unsupported commands return explicit
 failure, never successful empty data or fabricated machine-account health.
+Native token queries include the user, Windows primary group and nested groups;
+Unix initgroups also preserves the explicit POSIX primary GID. Native and SSSD
+group records flatten nested users and include primary-only users, using bounded
+authoritative membership searches rather than assuming a cached `member` list
+is complete. Partial/ranged, unresolved or over-budget membership fails explicitly.
+`GETSIDALIASES` proves domain-local security-group membership for an arbitrary
+SID set in the selected AD domain, including foreign principals represented by
+FSPs. Host SAM/BUILTIN alias authorities remain unavailable; user token membership
+is never substituted for an alias-set proof. These changes do not alter legacy
+membership/replay behavior.
 The frozen stock libraries omit the translated-SID domain-count output, and
 some `wbinfo --lookup-sids` builds have unsafe upstream rendering bugs; see
 [independent client qualification and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#74-lq03-native-profile-implementation).
@@ -1020,12 +1050,19 @@ SSSD and host-service integration remain separate future qualification.
 All query endpoints share `service_limits` connection/worker/byte caps;
 per-endpoint `limits` inherit omitted values and cannot exceed aggregate caps or
 timeouts. There is no application work queue. The existing codec reserves 6 MiB
-per admitted connection; each native/SSSD adapter reserves 2 MiB. Aggregate and
+per admitted connection; each native/SSSD adapter reserves 2 MiB, or 4 MiB with
+enumeration enabled to cover both snapshots and bounded inventory/encoding
+scratch. Aggregate and
 per-endpoint byte budgets must fit the selected working set.
+Configuration planning rejects an enabled native/SSSD endpoint whose effective byte cap
+cannot admit its 2 MiB/4 MiB reservation, including inherited aggregate caps;
+`settings.identity_queries[].enumeration` reports the effective policy.
 Independent DNS/Kerberos/LDAP proxy budgets are not merged by this change.
 The observer adds bounded per-endpoint status/admission and shared query totals;
 bound/activated state is not provider readiness. Native/SSSD profile/capabilities
-and `enumeration: false` are reported separately; query-only listeners do not set
+and the effective enumeration policy are reported separately. The observer's
+`enumeration` object reports active leases and accounted snapshot bytes without
+account labels; query-only listeners do not set
 the legacy `winbind_bound` flag. Local native version/info/ping and SSSD version can succeed before a
 protected generation is ready while identity reads explicitly fail unavailable.
 Kernel peer credentials are

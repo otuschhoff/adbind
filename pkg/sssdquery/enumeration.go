@@ -1,0 +1,69 @@
+package sssdquery
+
+import (
+	"context"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+)
+
+func isEnumeration(command string) bool {
+	return strings.HasSuffix(command, "PWENT") || strings.HasSuffix(command, "GRENT")
+}
+
+func (r *Responder) enumerate(ctx context.Context, query lookup, session *identityquery.EnumerationSession) ([]byte, error) {
+	if !r.enumeration {
+		return nil, queryError(identityquery.Unsupported, "SSSD enumeration is disabled")
+	}
+	if session == nil {
+		return nil, queryError(identityquery.Unsupported, "enumeration requires a connection session")
+	}
+	users := strings.HasSuffix(query.command, "PWENT")
+	if strings.HasPrefix(query.command, "END") {
+		session.End(users)
+		return nil, nil
+	}
+	if strings.HasPrefix(query.command, "GET") && query.id == 0 {
+		return nil, queryError(identityquery.InvalidRequest, "zero enumeration page size")
+	}
+	var body []byte
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		if service == nil {
+			return queryError(identityquery.Unavailable, "identity query service is not ready")
+		}
+		var recordEncoder identityquery.EnumerationEncoder
+		if users {
+			recordEncoder.User = func(ctx context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+				var e encoder
+				appendUser(&e, user)
+				return identityquery.EnumerationRecord{Data: e.body}, e.err
+			}
+		} else {
+			recordEncoder.Group = func(ctx context.Context, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
+				var e encoder
+				err := appendGroup(ctx, service, &e, group)
+				return identityquery.EnumerationRecord{Data: e.body}, err
+			}
+		}
+		if strings.HasPrefix(query.command, "SET") {
+			return session.Reset(ctx, service, recordEncoder)
+		}
+		records, err := session.Next(ctx, service, recordEncoder, query.id, maxBodySize-8)
+		if err != nil {
+			return err
+		}
+		var e encoder
+		e.word(uint32(len(records)))
+		e.word(0)
+		for _, record := range records {
+			e.append(record.Data)
+		}
+		body = e.body
+		return e.err
+	})
+	if err != nil && identityquery.CodeOf(err) != identityquery.EnumerationEnd {
+		session.Fail(users)
+	}
+	return body, err
+}

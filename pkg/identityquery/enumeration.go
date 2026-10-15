@@ -1,0 +1,310 @@
+package identityquery
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"sort"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+)
+
+var enumerationLeases, enumerationBytes atomic.Int64
+
+type EnumerationStats struct {
+	Leases int64 `json:"leases"`
+	Bytes  int64 `json:"bytes"`
+}
+
+func EnumerationUsage() EnumerationStats {
+	return EnumerationStats{enumerationLeases.Load(), enumerationBytes.Load()}
+}
+
+const (
+	EnumerationMaxRecords     = 4096
+	EnumerationMaxBytes       = 512 << 10
+	EnumerationTTL            = 30 * time.Second
+	enumerationRecordOverhead = 64
+)
+
+// CompleteInventory must certify a complete authoritative search, not a scan
+// of currently resident cache objects or a name-only summary index.
+type CompleteInventory interface {
+	CompletePOSIXUsers() ([]*ldapattr.UserInfo, error)
+	CompletePOSIXGroups() ([]*ldapattr.GroupInfo, error)
+}
+
+type EnumerationRecord struct {
+	Data, Extra []byte
+}
+
+type EnumerationEncoder struct {
+	User  func(context.Context, *ldapattr.UserInfo) (EnumerationRecord, error)
+	Group func(context.Context, *ldapattr.GroupInfo) (EnumerationRecord, error)
+}
+
+// Enumeration owns a bounded immutable projection, never a backend or a
+// generation borrow. Every page revalidates its owner and source checkpoint.
+type Enumeration struct {
+	mu            sync.Mutex
+	owner         context.Context
+	records       []EnumerationRecord
+	offset, bytes int
+	checks        []func(context.Context) error
+	expires       time.Time
+	closed        bool
+	timer         *time.Timer
+	stop          func() bool
+}
+
+func (s *Service) Enumerate(ctx context.Context, encoder EnumerationEncoder) (*Enumeration, error) {
+	if s == nil || s.lifetime == nil || len(s.scopes) == 0 {
+		return nil, failure(Unavailable, errors.New("enumeration owner is not initialized"))
+	}
+	if err := s.lifetime.Err(); err != nil {
+		return nil, failure(Busy, errors.New("enumeration owner is retired"))
+	}
+	if (encoder.User == nil) == (encoder.Group == nil) {
+		return nil, failure(InvalidRequest, errors.New("exactly one enumeration encoder is required"))
+	}
+	var records []EnumerationRecord
+	var checks []func(context.Context) error
+	size := 0
+	err := s.Atomic(ctx, func(ctx context.Context) error {
+		records, checks, size = nil, nil, 0
+		for _, scope := range s.scopes {
+			if scope.Checkpoint == nil {
+				return failure(Unsupported, errors.New("enumeration source has no durable checkpoint"))
+			}
+			check, err := scope.Checkpoint(ctx)
+			if err != nil {
+				return err
+			}
+			if check == nil {
+				return failure(Unavailable, errors.New("enumeration checkpoint is unavailable"))
+			}
+			checks = append(checks, check)
+		}
+		add := func(record EnumerationRecord, err error) error {
+			if err != nil {
+				return err
+			}
+			n := len(record.Data) + len(record.Extra) + enumerationRecordOverhead
+			if n > EnumerationMaxBytes-size || len(records) >= EnumerationMaxRecords {
+				return failure(TooLarge, errors.New("enumeration exceeds snapshot budget"))
+			}
+			size += n
+			record.Data, record.Extra = bytes.Clone(record.Data), bytes.Clone(record.Extra)
+			records = append(records, record)
+			return nil
+		}
+		if encoder.User != nil {
+			users, err := s.users(ctx, true, true)
+			if err != nil {
+				return err
+			}
+			sort.Slice(users, func(i, j int) bool { return users[i].UID < users[j].UID })
+			for _, user := range users {
+				if err := add(encoder.User(ctx, user)); err != nil {
+					return err
+				}
+			}
+		} else {
+			groups, err := s.groups(ctx, true, true)
+			if err != nil {
+				return err
+			}
+			sort.Slice(groups, func(i, j int) bool { return groups[i].GID < groups[j].GID })
+			for _, group := range groups {
+				if err := add(encoder.Group(ctx, group)); err != nil {
+					return err
+				}
+			}
+		}
+		for _, check := range checks {
+			if err := check(ctx); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		if CodeOf(err) == NotFound || CodeOf(err) == EnumerationEnd {
+			return nil, failure(Unavailable, errors.New("complete inventory source did not certify coverage"))
+		}
+		return nil, err
+	}
+	if s.lifetime.Err() != nil {
+		return nil, failure(Busy, errors.New("enumeration generation retired during snapshot"))
+	}
+	e := &Enumeration{owner: s.lifetime, records: records, bytes: size, checks: checks, expires: time.Now().Add(EnumerationTTL)}
+	enumerationLeases.Add(1)
+	enumerationBytes.Add(int64(size))
+	e.mu.Lock()
+	e.timer = time.AfterFunc(EnumerationTTL, e.Close)
+	e.stop = context.AfterFunc(s.lifetime, e.Close)
+	e.mu.Unlock()
+	return e, nil
+}
+
+func (e *Enumeration) Close() {
+	if e == nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.close()
+}
+
+func (e *Enumeration) close() {
+	if e.closed {
+		return
+	}
+	enumerationLeases.Add(-1)
+	enumerationBytes.Add(-int64(e.bytes))
+	e.closed = true
+	e.records, e.checks, e.owner = nil, nil, nil
+	e.bytes, e.offset = 0, 0
+	if e.timer != nil {
+		e.timer.Stop()
+	}
+	if e.stop != nil {
+		e.stop()
+	}
+}
+
+func (e *Enumeration) AccountedBytes() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.bytes
+}
+
+// Page advances only on a complete valid page. EOF is distinct from invalid,
+// expired, retired or oversized enumeration.
+func (e *Enumeration) Page(ctx context.Context, owner *Service, count uint32, maxBytes int) ([]EnumerationRecord, error) {
+	if ctx == nil {
+		return nil, failure(InvalidRequest, errors.New("enumeration context is required"))
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		e.close()
+		return nil, classified(err)
+	}
+	if count == 0 || maxBytes <= 0 {
+		return nil, failure(InvalidRequest, errors.New("enumeration page budget must be positive"))
+	}
+	if e.closed || owner == nil || owner.lifetime != e.owner || !time.Now().Before(e.expires) || e.owner.Err() != nil {
+		e.close()
+		return nil, failure(Busy, errors.New("enumeration expired or generation retired; reset required"))
+	}
+	for _, check := range e.checks {
+		if err := check(ctx); err != nil {
+			e.close()
+			return nil, classified(err)
+		}
+	}
+	if e.offset == len(e.records) {
+		return nil, failure(EnumerationEnd, errors.New("enumeration exhausted"))
+	}
+	end, size := e.offset, 0
+	for end < len(e.records) && uint32(end-e.offset) < count {
+		record := e.records[end]
+		n := len(record.Data) + len(record.Extra)
+		if n > maxBytes-size {
+			break
+		}
+		size += n
+		end++
+	}
+	if end == e.offset {
+		e.close()
+		return nil, failure(TooLarge, errors.New("enumeration record exceeds packet budget"))
+	}
+	result := make([]EnumerationRecord, end-e.offset)
+	for i, record := range e.records[e.offset:end] {
+		result[i] = EnumerationRecord{Data: bytes.Clone(record.Data), Extra: bytes.Clone(record.Extra)}
+	}
+	for _, check := range e.checks {
+		if err := check(ctx); err != nil {
+			e.close()
+			return nil, classified(err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		e.close()
+		return nil, classified(err)
+	}
+	if e.owner.Err() != nil {
+		e.close()
+		return nil, failure(Busy, errors.New("enumeration generation retired"))
+	}
+	e.offset = end
+	return result, nil
+}
+
+type enumerationCursor struct {
+	lease  *Enumeration
+	failed bool
+}
+
+// EnumerationSession is owned by one serial connection worker. Passwd and
+// group positions are independent, including implicit initial enumeration.
+type EnumerationSession struct{ users, groups enumerationCursor }
+
+func (s *EnumerationSession) cursor(users bool) *enumerationCursor {
+	if users {
+		return &s.users
+	}
+	return &s.groups
+}
+
+func (s *EnumerationSession) End(users bool) {
+	cursor := s.cursor(users)
+	cursor.lease.Close()
+	*cursor = enumerationCursor{}
+}
+
+func (s *EnumerationSession) Fail(users bool) {
+	cursor := s.cursor(users)
+	cursor.lease.Close()
+	*cursor = enumerationCursor{failed: true}
+}
+
+func (s *EnumerationSession) Close() { s.End(true); s.End(false) }
+
+func (s *EnumerationSession) Reset(ctx context.Context, owner *Service, encoder EnumerationEncoder) error {
+	cursor := s.cursor(encoder.User != nil)
+	cursor.lease.Close()
+	*cursor = enumerationCursor{failed: true}
+	lease, err := owner.Enumerate(ctx, encoder)
+	if err != nil {
+		return err
+	}
+	*cursor = enumerationCursor{lease: lease}
+	return nil
+}
+
+func (s *EnumerationSession) Next(ctx context.Context, owner *Service, encoder EnumerationEncoder, count uint32, maxBytes int) ([]EnumerationRecord, error) {
+	if count == 0 {
+		return nil, failure(InvalidRequest, errors.New("zero enumeration page size"))
+	}
+	cursor := s.cursor(encoder.User != nil)
+	if cursor.failed {
+		return nil, failure(Busy, errors.New("enumeration reset required"))
+	}
+	if cursor.lease == nil {
+		if err := s.Reset(ctx, owner, encoder); err != nil {
+			return nil, err
+		}
+	}
+	records, err := cursor.lease.Page(ctx, owner, count, maxBytes)
+	if err != nil && CodeOf(err) != EnumerationEnd {
+		cursor.lease.Close()
+		cursor.failed = true
+	}
+	return records, err
+}

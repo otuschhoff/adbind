@@ -1,0 +1,74 @@
+package netutil
+
+import (
+	"context"
+	"net"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestQueryConnectionDetectsFullCloseButPreservesHalfClose(t *testing.T) {
+	for _, half := range []bool{false, true} {
+		t.Run(map[bool]string{false: "full", true: "half"}[half], func(t *testing.T) {
+			address := &net.UnixAddr{Name: filepath.Join(t.TempDir(), "pipe"), Net: "unix"}
+			listener, err := net.ListenUnix("unix", address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			client, err := net.DialUnix("unix", nil, address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			server, err := listener.AcceptUnix()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer server.Close()
+			ctx, stop, err := QueryConnectionContext(t.Context(), server)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := stop(); err != nil {
+					t.Error(err)
+				}
+			}()
+			if half {
+				if err := client.CloseWrite(); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("half close discarded pending response")
+				case <-time.After(2 * disconnectPollMilliseconds * time.Millisecond):
+				}
+				written := make(chan error, 1)
+				go func() { _, err := server.Write([]byte{42}); written <- err }()
+				if err := client.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				var reply [1]byte
+				if _, err := client.Read(reply[:]); err != nil || reply[0] != 42 {
+					t.Fatal(reply, err)
+				}
+				if err := <-written; err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := client.Close(); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-ctx.Done():
+				if context.Cause(ctx) != net.ErrClosed {
+					t.Fatal(context.Cause(ctx))
+				}
+			case <-time.After(time.Second):
+				t.Fatal("full peer close did not cancel directory work")
+			}
+		})
+	}
+}

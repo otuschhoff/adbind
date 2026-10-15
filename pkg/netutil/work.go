@@ -8,6 +8,13 @@ import (
 	"time"
 )
 
+// Framed query admission covers native winbind/SSSD frames and projection
+// scratch; enumeration additionally reserves both bounded cursor slots.
+const (
+	FramedQueryConnectionBytes            int64 = 2 << 20
+	FramedQueryEnumerationConnectionBytes int64 = 4 << 20
+)
+
 type Limits struct {
 	MaxConnections  int           `yaml:"max_connections"`
 	MaxWorkers      int           `yaml:"max_workers"`

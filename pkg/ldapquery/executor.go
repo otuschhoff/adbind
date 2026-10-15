@@ -48,16 +48,33 @@ func (qe *QueryExecutor) WithContext(ctx context.Context) *QueryExecutor {
 
 // QueryExecutor handles LDAP searches with pagination and result processing.
 type QueryExecutor struct {
-	searcher  Searcher
-	pageSize  int
-	baseDN    string
-	converter EntryConverter
-	dcName    string
-	ctx       context.Context
+	searcher             Searcher
+	pageSize             int
+	baseDN               string
+	converter            EntryConverter
+	dcName               string
+	ctx                  context.Context
+	maxEntries, maxBytes int
+}
+
+// WithInventoryBounds limits complete enumeration before accumulating pages.
+func (qe *QueryExecutor) WithInventoryBounds(entries, bytes int) *QueryExecutor {
+	copy := *qe
+	copy.maxEntries, copy.maxBytes = entries, bytes
+	if entries > 0 && copy.pageSize > entries {
+		copy.pageSize = entries
+	}
+	return &copy
 }
 
 type dcNameProvider interface {
 	DCName() string
+}
+
+func (qe *QueryExecutor) WithSearcher(searcher Searcher) *QueryExecutor {
+	copy := *qe
+	copy.searcher = searcher
+	return &copy
 }
 
 // EntryConverter defines how LDAP entries are converted to application types.
@@ -125,6 +142,7 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (en
 		return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 	}
 	request := *searchRequest
+	totalBytes := 0
 	var pagingControl *ldap.ControlPaging
 	if qe.pageSize > 0 {
 		entries = make([]*ldap.Entry, 0, qe.pageSize)
@@ -154,10 +172,35 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (en
 		if sr == nil {
 			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 		}
+		if len(sr.Referrals) != 0 {
+			return nil, fmt.Errorf("complete LDAP search returned unresolved referrals")
+		}
 		for _, entry := range sr.Entries {
 			if entry == nil {
 				return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 			}
+			if qe.maxEntries > 0 {
+				size := len(entry.DN) + 128
+				for _, attr := range entry.Attributes {
+					if attr == nil {
+						return nil, fmt.Errorf("complete LDAP search returned nil attribute")
+					}
+					size += len(attr.Name) + 96
+					for _, value := range attr.Values {
+						size += len(value) + 32
+					}
+					for _, value := range attr.ByteValues {
+						size += len(value) + 32
+					}
+				}
+				if size > qe.maxBytes-totalBytes {
+					return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("complete inventory exceeds byte budget"))
+				}
+				totalBytes += size
+			}
+		}
+		if qe.maxEntries > 0 && len(sr.Entries) > qe.maxEntries-len(entries) {
+			return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("complete inventory exceeds record budget"))
 		}
 		if pagingControl == nil {
 			return sr.Entries, nil

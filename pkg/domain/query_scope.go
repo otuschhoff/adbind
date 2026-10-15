@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -14,24 +15,37 @@ import (
 // QueryFence detects store replacement, writes and cache-policy changes across
 // a composed read. It never holds a persistence transaction during client I/O.
 func (d *Domain) QueryFence() func() error {
-	store := d.identityStore()
-	revision, policy := store.Revision(), ldapcache.QueryRevision()
-	snapshot, snapshotErr := d.identitySnapshot(d.queryContext())
+	check, err := d.QueryCheckpoint(d.queryContext())
 	return func() error {
-		if err := d.queryContext().Err(); err != nil {
+		if err != nil {
 			return err
 		}
-		if store != d.identityStore() || revision%2 != 0 || revision != store.Revision() || policy != ldapcache.QueryRevision() {
+		return check(d.queryContext())
+	}
+}
+
+// QueryCheckpoint outlives a single request without retaining its context.
+func (d *Domain) QueryCheckpoint(ctx context.Context) (func(context.Context) error, error) {
+	owner := d.domainState
+	store := d.identityStore()
+	revision, policy := store.Revision(), ldapcache.QueryRevision()
+	snapshot, err := d.identitySnapshot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	expires := snapshot.expires
+	return func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if store != owner.identityStore() || revision%2 != 0 || revision != store.Revision() || policy != ldapcache.QueryRevision() {
 			return fmt.Errorf("%w: %w", ldapattr.ErrIdentityChanged, ldapattr.ErrInvalidMapping)
 		}
-		if snapshotErr != nil {
-			return snapshotErr
-		}
-		if !snapshot.valid(store, time.Now()) {
+		if !time.Now().Before(expires) {
 			return identityChanged()
 		}
 		return nil
-	}
+	}, nil
 }
 
 // ResolveMemberName is the strict public-query alternative to the best-effort

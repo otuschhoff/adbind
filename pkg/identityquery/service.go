@@ -44,11 +44,14 @@ type Scope struct {
 	ComputerName string
 	Primary      bool
 	Open         func(context.Context) (Backend, func() error)
+	Checkpoint   func(context.Context) (func(context.Context) error, error)
 }
 
 type Service struct {
-	scopes  []Scope
-	aliases map[string]int
+	scopes   []Scope
+	aliases  map[string]int
+	lifetime context.Context
+	retire   context.CancelFunc
 }
 
 func New(scopes []Scope) (*Service, error) {
@@ -79,7 +82,15 @@ func New(scopes []Scope) (*Service, error) {
 			s.aliases[key] = i
 		}
 	}
+	s.lifetime, s.retire = context.WithCancel(context.Background())
 	return s, nil
+}
+
+// Retire releases enumeration leases without retaining a generation borrow.
+func (s *Service) Retire() {
+	if s.retire != nil {
+		s.retire()
+	}
 }
 
 func (s *Service) parseName(name string) (string, []int, error) {
@@ -196,6 +207,9 @@ func execute[T any](ctx context.Context, s *Service, query func(session) (T, err
 			return zero, classified(ctx.Err())
 		}
 		if err != nil && CodeOf(err) != NotFound {
+			if errors.Is(err, ldapattr.ErrIdentityChanged) && attempt == 0 {
+				continue
+			}
 			return zero, classified(err)
 		}
 		queryErr := err

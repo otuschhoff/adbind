@@ -13,10 +13,11 @@ import (
 )
 
 type persistentSearcher struct {
-	conn      *ldap.Conn
-	dc        string
-	debugLDAP bool
-	ctx       context.Context
+	conn          *ldap.Conn
+	dc            string
+	debugLDAP     bool
+	ctx           context.Context
+	noCacheWrites bool
 }
 
 func (s *persistentSearcher) DCName() string {
@@ -62,7 +63,7 @@ func (s *persistentSearcher) SearchContext(ctx context.Context, searchRequest *l
 	if err != nil {
 		return nil, err
 	}
-	if persist.Global() != nil && !noAttributes {
+	if persist.Global() != nil && !noAttributes && !s.noCacheWrites {
 		var entries []*ldap.Entry
 		for _, entry := range sr.Entries {
 			if entry == nil || entry.DN == "" {

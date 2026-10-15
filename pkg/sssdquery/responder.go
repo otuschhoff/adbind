@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	ConnectionBytes int64 = 2 << 20
-	maxBodySize           = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
-	maxNameSize           = 1024
+	ConnectionBytes            int64 = netutil.FramedQueryConnectionBytes
+	EnumerationConnectionBytes int64 = netutil.FramedQueryEnumerationConnectionBytes
+	maxBodySize                      = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+	maxNameSize                      = 1024
 )
 
 // Linux errno values belong to the frozen wire ABI, not the build host.
@@ -39,9 +40,28 @@ const (
 )
 
 type Responder struct {
-	profile protocol.SSSDProfile
-	borrow  identityquery.Borrow
-	limits  netutil.Limits
+	profile     protocol.SSSDProfile
+	borrow      identityquery.Borrow
+	limits      netutil.Limits
+	enumeration bool
+}
+
+func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
+	r, err := New(profileID, borrow, limits)
+	if err == nil {
+		r.enumeration = enabled
+		if enabled && r.limits.MaxBytes < EnumerationConnectionBytes {
+			return nil, errors.New("SSSD enumeration byte budget is smaller than its connection reservation")
+		}
+	}
+	return r, err
+}
+
+func (r *Responder) ConnectionReservation() int64 {
+	if r.enumeration {
+		return EnumerationConnectionBytes
+	}
+	return ConnectionBytes
 }
 
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
@@ -62,12 +82,19 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
 }
 
-func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
+func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	if ctx == nil || conn == nil {
 		return errors.New("SSSD NSS requires a lifecycle and connection")
 	}
+	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
+	if err != nil {
+		return err
+	}
+	defer func() { serveErr = errors.Join(serveErr, stopMonitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
+	var enumeration identityquery.EnumerationSession
+	defer enumeration.Close()
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
 			if ctx.Err() != nil {
@@ -84,10 +111,16 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
 		}
 		start := time.Now()
 		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
-		reply, queryErr := r.Respond(requestCtx, request)
+		reply, queryErr := r.respond(requestCtx, request, &enumeration)
+		command, _ := r.profile.Command(request.Command)
+		enumerationFailed := isEnumeration(command) && queryErr != nil && identityquery.CodeOf(queryErr) != identityquery.EnumerationEnd
 		request.Clear()
 		cancel()
-		stats.ObserveRequest("nss", time.Since(start), queryErr, queryErr != nil)
+		observedErr := queryErr
+		if identityquery.CodeOf(queryErr) == identityquery.EnumerationEnd {
+			observedErr = nil
+		}
+		stats.ObserveRequest("nss", time.Since(start), observedErr, observedErr != nil)
 		if reply == nil {
 			return queryErr
 		}
@@ -103,6 +136,12 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
 			}
 			return fmt.Errorf("SSSD NSS response: %w", err)
 		}
+		if enumerationFailed {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return queryErr
+		}
 	}
 }
 
@@ -112,7 +151,7 @@ func queryError(code identityquery.Code, text string) error {
 
 func statusFor(err error) uint32 {
 	switch identityquery.CodeOf(err) {
-	case identityquery.Found, identityquery.NotFound:
+	case identityquery.Found, identityquery.NotFound, identityquery.EnumerationEnd:
 		return 0
 	case identityquery.InvalidRequest:
 		return errInvalid
@@ -134,21 +173,41 @@ func statusFor(err error) uint32 {
 }
 
 func (r *Responder) Respond(ctx context.Context, request *protocol.SSSDRequest) ([]byte, error) {
+	return r.respond(ctx, request, nil)
+}
+
+func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, enumeration *identityquery.EnumerationSession) ([]byte, error) {
 	if request == nil {
 		return nil, queryError(identityquery.InvalidRequest, "missing SSSD request")
 	}
-	body, err := r.handle(ctx, request)
-	if identityquery.CodeOf(err) == identityquery.NotFound {
+	body, err := r.handle(ctx, request, enumeration)
+	if identityquery.CodeOf(err) == identityquery.NotFound || identityquery.CodeOf(err) == identityquery.EnumerationEnd {
 		// Stock NSS and idmap distinguish absence by a successful zero-count
 		// body. A header ENOENT instead means NSS_STATUS_UNAVAIL.
 		body = make([]byte, 8)
 	} else if err != nil {
 		body = nil
 	}
-	response, encodeErr := protocol.MarshalSSSDResponse(request.Command, statusFor(err), body)
+	enumerationRequest := false
+	if enumeration != nil {
+		command, _ := r.profile.Command(request.Command)
+		enumerationRequest = isEnumeration(command)
+	}
+	status := statusFor(err)
+	if enumerationRequest && err != nil && identityquery.CodeOf(err) != identityquery.EnumerationEnd {
+		// Default-plugin NSS builds normalize other errors, even socket
+		// closure, to EOF. EAGAIN preserves incomplete-enumeration failure
+		// on every frozen client; server accounting retains the typed error.
+		status, body = errAgain, nil
+	}
+	response, encodeErr := protocol.MarshalSSSDResponse(request.Command, status, body)
 	if encodeErr != nil {
 		err = &identityquery.Error{Code: identityquery.TooLarge, Cause: encodeErr}
-		response, encodeErr = protocol.MarshalSSSDResponse(request.Command, statusFor(err), nil)
+		status = statusFor(err)
+		if enumerationRequest {
+			status = errAgain
+		}
+		response, encodeErr = protocol.MarshalSSSDResponse(request.Command, status, nil)
 	}
 	return response, errors.Join(err, encodeErr)
 }
@@ -177,11 +236,15 @@ func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 	}
 	result := lookup{command: command}
 	switch command {
-	case "GET_VERSION", "GETPWUID", "GETGRGID", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID":
+	case "GET_VERSION", "GETPWUID", "GETGRGID", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID", "GETPWENT", "GETGRENT":
 		if len(body) != 4 {
 			return lookup{}, queryError(identityquery.InvalidRequest, "SSSD numeric request must contain one uint32")
 		}
 		result.id = binary.LittleEndian.Uint32(body)
+	case "SETPWENT", "ENDPWENT", "SETGRENT", "ENDGRENT":
+		if len(body) != 0 {
+			return lookup{}, queryError(identityquery.InvalidRequest, "unexpected enumeration control data")
+		}
 	case "GETPWNAM", "GETGRNAM", "INITGR", "GETSIDBYNAME", "GETNAMEBYSID",
 		"GETIDBYSID", "GETORIGBYNAME", "GETORIGBYUSERNAME", "GETORIGBYGROUPNAME",
 		"GETSIDBYUSERNAME", "GETSIDBYGROUPNAME":
@@ -191,12 +254,12 @@ func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 		}
 		result.name = string(body[:len(body)-1])
 	default:
-		return lookup{}, queryError(identityquery.Unsupported, "SSSD enumeration, optional and non-NSS responders are not enabled")
+		return lookup{}, queryError(identityquery.Unsupported, "SSSD optional and non-NSS responders are not enabled")
 	}
 	return result, nil
 }
 
-func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) ([]byte, error) {
+func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, enumeration *identityquery.EnumerationSession) ([]byte, error) {
 	if ctx == nil {
 		return nil, queryError(identityquery.InvalidRequest, "missing SSSD request context")
 	}
@@ -216,6 +279,9 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) (
 			binary.LittleEndian.PutUint32(body, protocol.SSSDNSSVersion)
 		}
 		return body, nil
+	}
+	if strings.HasSuffix(query.command, "PWENT") || strings.HasSuffix(query.command, "GRENT") {
+		return r.enumerate(ctx, query, enumeration)
 	}
 	var body []byte
 	err = r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {

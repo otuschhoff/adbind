@@ -10,15 +10,17 @@ Operational instructions and qualification boundaries are in
 The [Linux query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md) proposes
 source-verified winbind/SSSD identity adapters, other Linux query socket
 coverage, shared query/cache mappings and LLM-executable implementation phases.
-LQ01-LQ04 implement shared semantics, owned multi-endpoint lifecycle and opt-in
+LQ01-LQ05 implement shared semantics, owned multi-endpoint lifecycle and opt-in
 native winbind identity/domain/DC and SSSD NSS/idmap queries for eight exact
 frozen client/ABI tuples on Linux amd64, including 32-bit NSS/libwbclient callers.
 The mixed SSSD tuple uses 32-bit NSS and the frozen 64-bit idmap helper.
-Query-only operation does not construct a legacy authentication handler.
+Bounded, source-fenced passwd/group enumeration has a separate default-false
+opt-in and per-connection cursors. Query-only operation does not construct a
+legacy authentication handler.
 This synthetic qualification does not establish live AD/host integration;
-enumeration (LQ05), other native server ABIs and authentication/private/mutating
+other native server ABIs and authentication/private/mutating
 commands are not enabled by the new adapters. See the
-[endpoint deployment contract](DEPLOYMENT_GUIDE.md#identity-query-endpoints-lq02-lq04).
+[endpoint deployment contract](DEPLOYMENT_GUIDE.md#identity-query-endpoints-lq02-lq05).
 
 Linux automount synchronization (AM00-AM06) compiles a selected AD subtree to
 owned systemd mount/automount units. Activation is explicitly root-only;
@@ -681,7 +683,7 @@ DNS A/AAAA/SRV/PTR answers retain wire TTLs, CNAME chains, response status and a
 
 The optional `cache_limits` block in [config.yaml.example](config.yaml.example) defaults to 4,096 DNS entries/16 MiB, 10,000 LDAP records/64 MiB, 1 MiB per LDAP record, a 300-second LDAP TTL and 4,096 watched DNs per domain. Zero/omitted fields select defaults; invalid or incompatible limits are rejected. Restart to apply changes. LDAP indexes have separate limits of six entries per record and one-quarter of the record byte budget. Non-authoritative domain hints are bounded to 16,000 entries/16 MiB; only bounded, expiring enumeration timestamps are persisted. These are logical payload limits, not RSS or database-file-size guarantees; bbolt can retain free pages. Whole-process capacity qualification remains R8.
 
-LDAP objects and identity indexes are updated transactionally and scoped by domain. Explicit projections clear requested-but-absent attributes; unrelated updates do not renew membership freshness. Expired records/attributes and index-only membership hints cannot authorize access. There is no stale-identity fallback during an outage: fresh cached identity data remains usable only until its TTL, then lookups require a working directory. Cached enumeration is best-effort over currently fresh records, not proof of a complete directory inventory; expiry/eviction can omit entries. Password authentication always contacts AD and is never satisfied from cached identity data.
+LDAP objects and identity indexes are updated transactionally and scoped by domain. Explicit projections clear requested-but-absent attributes; unrelated updates do not renew membership freshness. Expired records/attributes and index-only membership hints cannot authorize access. There is no stale-identity fallback during an outage: fresh cached identity data remains usable only until its TTL, then lookups require a working directory. Legacy cached enumeration is best-effort over currently fresh records, not proof of a complete directory inventory; expiry/eviction can omit entries. New native/SSSD session enumeration instead requires a complete bounded authoritative search and invalidates snapshots on source/generation changes. Password authentication always contacts AD and is never satisfied from cached identity data.
 
 Refresh uses an explicit attribute projection, 500-entry pages, at most 100 pages and a 5-second flight budget. Checkpoints belong to one DC, naming context and invocation ID; they advance only after all pages and durable writes succeed. Cancellation, client replacement, repeated/missing paging cookies, identity reset and write failure leave the checkpoint unchanged. Invocation changes, USN regression or aged checkpoints trigger a full resync. Tombstones/GUID renames remove old identity indexes. Complete resync removes absent records conservatively; replication lag can therefore cause a cache miss rather than preserve a potentially revoked identity. Large directories exceeding the page/time budget fail without advancing, and require separately qualified sizing.
 

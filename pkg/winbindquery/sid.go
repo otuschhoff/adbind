@@ -99,6 +99,30 @@ func (r *Responder) sid(ctx context.Context, service *identityquery.Service, com
 			return nil, nil, err
 		}
 		return nativeLookupSID(info.NetbiosName, name, kind)
+	case "GETSIDALIASES":
+		domainSID, err := requestSID(request)
+		if err != nil {
+			return nil, nil, err
+		}
+		var members []string
+		if len(request.Extra) != 0 {
+			members, err = nativeLines(request.Extra)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
+		info, err := service.DomainBySID(ctx, domainSID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := checkDomain(ctx, service, request.Domain, info.DNSName); err != nil {
+			return nil, nil, err
+		}
+		sids, err := service.NativeAliasSIDs(ctx, domainSID, members)
+		if err != nil {
+			return nil, nil, err
+		}
+		return nativeSIDSetResponse(sids)
 	case "GETUSERSIDS", "GETUSERDOMGROUPS":
 		sid, err := requestSID(request)
 		if err != nil {
@@ -113,26 +137,26 @@ func (r *Responder) sid(ctx context.Context, service *identityquery.Service, com
 				return nil, nil, err
 			}
 		}
-		kind := identityquery.TokenSIDs
-		if command == "GETUSERDOMGROUPS" {
-			kind = identityquery.DomainGroupSIDs
-		}
-		sids, err := service.SIDs(ctx, sid, kind)
+		sids, err := service.NativeUserSIDs(ctx, sid, command == "GETUSERDOMGROUPS")
 		if err != nil {
 			return nil, nil, err
 		}
-		var builder strings.Builder
-		for _, sid := range sids {
-			if err := appendNativeLine(&builder, sid); err != nil {
-				return nil, nil, err
-			}
-		}
-		data := make([]byte, 4)
-		binary.LittleEndian.PutUint32(data, uint32(len(sids)))
-		return data, append([]byte(builder.String()), 0), nil
+		return nativeSIDSetResponse(sids)
 	default:
 		return nativeSIDBatch(ctx, service, command, request)
 	}
+}
+
+func nativeSIDSetResponse(sids []string) ([]byte, []byte, error) {
+	var builder strings.Builder
+	for _, sid := range sids {
+		if err := appendNativeLine(&builder, sid); err != nil {
+			return nil, nil, err
+		}
+	}
+	data := make([]byte, 4)
+	binary.LittleEndian.PutUint32(data, uint32(len(sids)))
+	return data, append([]byte(builder.String()), 0), nil
 }
 
 func resolveNativeSID(ctx context.Context, service *identityquery.Service, sid string) (string, uint32, identityquery.DomainInfo, error) {
@@ -148,7 +172,11 @@ func resolveNativeSID(ctx context.Context, service *identityquery.Service, sid s
 		return "", 0, identityquery.DomainInfo{}, err
 	}
 	info, err = service.DomainInfo(ctx, account.Domain)
-	return account.Name, uint32(account.Kind), info, err
+	if err != nil {
+		return "", 0, identityquery.DomainInfo{}, err
+	}
+	kind, err := service.NativeSIDNameType(ctx, account.SID)
+	return account.Name, kind, info, err
 }
 
 func nativeLookupSID(domain, account string, kind uint32) ([]byte, []byte, error) {
@@ -202,7 +230,11 @@ func lookupName(ctx context.Context, service *identityquery.Service, request *pr
 		if err != nil {
 			return nil, nil, err
 		}
-		sid, kind = account.SID, uint32(account.Kind)
+		sid = account.SID
+		kind, err = service.NativeSIDNameType(ctx, account.SID)
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	data := make([]byte, fstringSize+4)
 	if err := putString(data[:fstringSize], sid); err != nil {
@@ -225,11 +257,11 @@ func nativeSIDBatch(ctx context.Context, service *identityquery.Service, command
 	if command == "LOOKUPSIDS" || command == "LOOKUPRIDS" {
 		return lookupBatch(ctx, service, command, request, lines)
 	}
-	var builder strings.Builder
-	for _, token := range lines {
-		result := ""
-		switch command {
-		case "XIDS_TO_SIDS":
+	var results []string
+	switch command {
+	case "XIDS_TO_SIDS":
+		ids := make([]identityquery.UnixID, len(lines))
+		for i, token := range lines {
 			if len(token) < 2 || token[0] != 'U' && token[0] != 'G' {
 				return nil, nil, queryError(identityquery.InvalidRequest, "invalid typed native Unix ID")
 			}
@@ -241,48 +273,48 @@ func nativeSIDBatch(ctx context.Context, service *identityquery.Service, command
 			if token[0] == 'G' {
 				kind = identityquery.Group
 			}
-			result, err = service.UnixIDToSID(ctx, identityquery.UnixID{Value: value, Kind: kind})
-			if identityquery.CodeOf(err) == identityquery.NotFound {
-				result, err = "-", nil
+			ids[i] = identityquery.UnixID{Value: value, Kind: kind}
+		}
+		results, err = service.UnixIDsToSIDs(ctx, ids)
+		if err != nil {
+			return nil, nil, err
+		}
+	case "SIDS_TO_XIDS":
+		ids, err := service.SIDsToUnixIDs(ctx, lines)
+		if err != nil {
+			return nil, nil, err
+		}
+		results = make([]string, len(ids))
+		for i, id := range ids {
+			if id.Kind == 0 {
+				continue
 			}
-			if err != nil {
-				return nil, nil, err
+			prefix := "U"
+			if id.Kind == identityquery.Group {
+				prefix = "G"
 			}
-			if result != "-" && request.Domain != "" {
-				account, err := service.LookupSID(ctx, result)
-				if err != nil {
-					return nil, nil, err
-				}
-				if err := checkDomain(ctx, service, request.Domain, account.Domain); err != nil {
-					return nil, nil, err
-				}
-			}
-		case "SIDS_TO_XIDS":
-			sid, err := ldapattr.CanonicalSID(token)
-			if err != nil {
-				return nil, nil, &identityquery.Error{Code: identityquery.InvalidRequest, Cause: err}
+			results[i] = prefix + strconv.FormatUint(uint64(id.Value), 10)
+		}
+	default:
+		return nil, nil, queryError(identityquery.Unsupported, "unsupported native SID batch")
+	}
+	var builder strings.Builder
+	for i, result := range results {
+		if result != "" && request.Domain != "" {
+			sid := lines[i]
+			if command == "XIDS_TO_SIDS" {
+				sid = result
 			}
 			account, err := service.LookupSID(ctx, sid)
-			if identityquery.CodeOf(err) == identityquery.NotFound {
-				break
-			}
 			if err != nil {
 				return nil, nil, err
 			}
 			if err := checkDomain(ctx, service, request.Domain, account.Domain); err != nil {
 				return nil, nil, err
 			}
-			id, err := service.SIDToUnixID(ctx, sid, account.Kind)
-			if err != nil {
-				return nil, nil, err
-			}
-			prefix := "U"
-			if id.Kind == identityquery.Group {
-				prefix = "G"
-			}
-			result = prefix + strconv.FormatUint(uint64(id.Value), 10)
-		default:
-			return nil, nil, queryError(identityquery.Unsupported, "unsupported native SID batch")
+		}
+		if command == "XIDS_TO_SIDS" && result == "" {
+			result = "-"
 		}
 		if err := appendNativeLine(&builder, result); err != nil {
 			return nil, nil, err
