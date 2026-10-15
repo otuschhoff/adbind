@@ -2,6 +2,8 @@ package winbindquery
 
 import (
 	"context"
+	"encoding/binary"
+	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -39,6 +41,86 @@ func (r *Responder) metadata(ctx context.Context, service *identityquery.Service
 			}
 		}
 		return data, nil, nil
+	case "GETDCNAME":
+		info, err := service.Controller(ctx, request.Domain)
+		if err != nil {
+			return nil, nil, err
+		}
+		data := make([]byte, fstringSize)
+		return data, nil, putString(data, info.Hostname)
+	case "DSGETDCNAME":
+		return nativeController(ctx, service, request)
 	}
 	return nil, nil, queryError(identityquery.Unsupported, "unsupported native metadata query")
+}
+
+const (
+	dsDirectoryRequired = 0x10
+	dsIPRequired        = 0x200
+	dsIsFlatName        = 0x10000
+	dsIsDNSName         = 0x20000
+	dsReturnDNSName     = 0x40000000
+	dsObservedFlags     = 0xe0000018 // LDAP/DS and DNS controller/domain/forest names.
+)
+
+func nativeDCFlags(request *protocol.NativeWinbindRequest) (uint32, error) {
+	flags := binary.LittleEndian.Uint32(request.Data[3*fstringSize:])
+	if request.Flags != 0 {
+		if flags != 0 && flags != request.Flags {
+			return 0, queryError(identityquery.InvalidRequest, "conflicting DC request flag locations")
+		}
+		flags = request.Flags
+	}
+	if flags & ^uint32(dsDirectoryRequired|dsIPRequired|dsIsFlatName|dsIsDNSName|dsReturnDNSName) != 0 ||
+		flags&(dsIsFlatName|dsIsDNSName) == dsIsFlatName|dsIsDNSName {
+		return 0, queryError(identityquery.Unsupported, "requested DC discovery semantics are unavailable")
+	}
+	return flags, nil
+}
+
+func nativeController(ctx context.Context, service *identityquery.Service, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
+	flags, err := nativeDCFlags(request)
+	if err != nil {
+		return nil, nil, err
+	}
+	fields := make([]string, 3)
+	for i := range fields {
+		fields[i], err = protocol.NativeWinbindString(request.Data[i*fstringSize : (i+1)*fstringSize])
+		if err != nil {
+			return nil, nil, &identityquery.Error{Code: identityquery.InvalidRequest, Cause: err}
+		}
+	}
+	selector := fields[0]
+	info, err := service.Controller(ctx, selector)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := checkDomain(ctx, service, request.Domain, info.Domain); err != nil {
+		return nil, nil, err
+	}
+	domain, err := service.DomainInfo(ctx, info.Domain)
+	if err != nil {
+		return nil, nil, err
+	}
+	if flags&dsIsFlatName != 0 && !strings.EqualFold(selector, domain.NetbiosName) ||
+		flags&dsIsDNSName != 0 && !strings.EqualFold(selector, info.Domain) ||
+		fields[1] != "" && !strings.EqualFold(fields[1], info.DomainGUID) ||
+		fields[2] != "" && !strings.EqualFold(fields[2], info.ServerSite) {
+		return nil, nil, queryError(identityquery.Unsupported, "requested DC domain/GUID/site is not available")
+	}
+	data := make([]byte, 7*fstringSize+8)
+	for _, field := range []struct {
+		offset int
+		value  string
+	}{
+		{0, `\\` + info.Hostname}, {256, `\\` + info.Address.String()},
+		{516, info.DomainGUID}, {772, info.Domain}, {1028, info.Forest}, {1288, info.ServerSite},
+	} {
+		if err := putString(data[field.offset:field.offset+fstringSize], field.value); err != nil {
+			return nil, nil, err
+		}
+	}
+	binary.LittleEndian.PutUint32(data[512:], 1) // DS_INET_ADDRESS, also for IPv6.
+	binary.LittleEndian.PutUint32(data[1284:], dsObservedFlags)
+	return data, nil, nil
 }

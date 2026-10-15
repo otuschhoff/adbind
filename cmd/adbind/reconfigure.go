@@ -19,6 +19,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/handlers"
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
@@ -118,8 +119,9 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if err != nil {
 				return reconfigure.Candidate{}, err
 			}
-			separateProxy = cfg.WinbindEnabled() && proxyConfig.Protection == "gss_seal"
-			if !cfg.WinbindEnabled() {
+			identityReads := cfg.WinbindEnabled() || cfg.NativeWinbindEnabled()
+			separateProxy = identityReads && proxyConfig.Protection == "gss_seal"
+			if !identityReads {
 				ldapConfig = proxyConfig
 				generationOptions.ProxyMachine = true
 			}
@@ -227,7 +229,17 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		if handler != nil {
 			handler.SetLogCallDuration(logDuration)
 		}
-		candidate := reconfigure.Candidate{Handler: handler, ForwardDNS: func(ctx context.Context, packet []byte) ([]byte, error) {
+		var queries *identityquery.Service
+		if cfg.NativeWinbindEnabled() {
+			queries, err = handlers.NewDomainIdentityQueries(currentDomain, cfg)
+			if err != nil {
+				if currentDomain != nil {
+					err = errors.Join(err, currentDomain.Close())
+				}
+				return closeClient, err
+			}
+		}
+		candidate := reconfigure.Candidate{Handler: handler, Queries: queries, ForwardDNS: func(ctx context.Context, packet []byte) ([]byte, error) {
 			return dns.QueryWithResolver(ctx, privateDNS, packet)
 		}, ForwardKRB: forwardKRB, Close: func() error {
 			if handler != nil {
@@ -270,6 +282,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 					return closeClient, errors.Join(err, proxyDomain.Close(), currentDomain.Close())
 				}
 				candidate.Handler = handler
+				candidate.Queries = queries
 				if cfg.AutomountSyncEnabled() {
 					candidate.MachineRead = automount.DomainSessions(proxyDomain)
 				}

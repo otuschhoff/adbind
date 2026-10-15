@@ -1,0 +1,62 @@
+package winbindquery
+
+import "github.com/otuschhoff/adbind/pkg/protocol"
+
+type CommandPolicy struct {
+	Number    uint32
+	Name      string
+	Supported bool
+	Reason    string
+}
+
+func commandPolicy(name string) (bool, string) {
+	switch name {
+	case "INTERFACE_VERSION", "INFO", "PING",
+		"GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS",
+		"LOOKUPNAME", "LOOKUPSID", "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS",
+		"GETUSERSIDS", "GETUSERDOMGROUPS", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO",
+		"GETDCNAME", "DSGETDCNAME":
+		return true, "read-only public query; requested facts and flags must be available"
+	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
+		return false, "LQ05 enumeration is not implemented"
+	case "GETSIDALIASES":
+		return false, "arbitrary SID-set alias membership provider is unavailable"
+	case "PING_DC", "DC_INFO":
+		return false, "matching active DC status/inventory provider is unavailable"
+	default:
+		return false, "no implemented public read-only contract; authentication, private/internal and mutating dispatch is forbidden"
+	}
+}
+
+// CommandPolicies enumerates every source enum, independently of legacy
+// CommandInfo.Supported and replay command aliases.
+func CommandPolicies(profileID string) ([]CommandPolicy, error) {
+	profile, err := protocol.NativeWinbindProfileByID(profileID)
+	if err != nil {
+		return nil, err
+	}
+	commands, err := protocol.NativeCommands(profile.InterfaceVersion())
+	if err != nil {
+		return nil, err
+	}
+	result := make([]CommandPolicy, 0, len(commands))
+	for _, command := range commands {
+		supported, reason := commandPolicy(command.Name)
+		result = append(result, CommandPolicy{Number: command.Wire, Name: command.Name, Supported: supported, Reason: reason})
+	}
+	return result, nil
+}
+
+func Capabilities(profileID string) ([]string, error) {
+	policies, err := CommandPolicies(profileID)
+	if err != nil {
+		return nil, err
+	}
+	var result []string
+	for _, policy := range policies {
+		if policy.Supported {
+			result = append(result, policy.Name)
+		}
+	}
+	return result, nil
+}

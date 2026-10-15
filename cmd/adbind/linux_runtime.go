@@ -32,6 +32,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/adbind/pkg/stats"
+	"github.com/otuschhoff/adbind/pkg/winbindquery"
 )
 
 const (
@@ -326,27 +327,41 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if err := engine.winbind.SetRecordSocketDir(opts.RecordSocketDirectory); err != nil {
 			return nil, err
 		}
-		var endpoints []server.QueryEndpoint
-		for _, endpoint := range settings.IdentityQueries {
-			if !endpoint.Enabled {
-				continue
+	}
+	var endpoints []server.QueryEndpoint
+	for _, endpoint := range settings.IdentityQueries {
+		if !endpoint.Enabled {
+			continue
+		}
+		var adapter server.QueryAdapter
+		var capabilities []string
+		if endpoint.Legacy {
+			adapter = engine.winbind.QueryAdapter()
+		} else {
+			responder, err := winbindquery.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			if err != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
 			}
-			if !endpoint.Legacy {
-				return nil, fmt.Errorf("identity query endpoint %s has no registered codec", endpoint.Name)
-			}
-			mode, err := strconv.ParseUint(endpoint.Mode, 8, 12)
+			adapter = server.QueryAdapter{ConnectionBytes: winbindquery.ConnectionBytes, Serve: responder.Serve}
+			capabilities, err = winbindquery.Capabilities(endpoint.Profile)
 			if err != nil {
 				return nil, err
 			}
-			activationName := endpoint.ActivationName
-			if endpoint.Legacy && engine.activations[endpoint.Name] != nil {
-				activationName = endpoint.Name
-			}
-			endpoints = append(endpoints, server.QueryEndpoint{Name: endpoint.Name, Kind: endpoint.Kind,
-				Profile: endpoint.Profile, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
-				ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
-				Adapter: engine.winbind.QueryAdapter()})
 		}
+		mode, err := strconv.ParseUint(endpoint.Mode, 8, 12)
+		if err != nil {
+			return nil, err
+		}
+		activationName := endpoint.ActivationName
+		if endpoint.Legacy && engine.activations[endpoint.Name] != nil {
+			activationName = endpoint.Name
+		}
+		endpoints = append(endpoints, server.QueryEndpoint{Name: endpoint.Name, Kind: endpoint.Kind,
+			Profile: endpoint.Profile, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
+			ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
+			Enumeration: endpoint.Legacy, Capabilities: capabilities, Adapter: adapter})
+	}
+	if len(endpoints) > 0 {
 		activated := engine.activations
 		engine.activations = nil
 		engine.queries, err = server.PrepareQueryEndpoints(endpoints, cfg.ServiceLimits, activated)
@@ -491,7 +506,7 @@ func (engine *linuxEngine) infrastructureReadiness() (bool, bool) {
 func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 	status := engine.manager.Status()
 	result := linuxRuntimeSnapshot{StateDirectory: engine.state, Readiness: "unavailable", Policy: engine.settings,
-		WinbindEnabled: engine.settings.WinbindEnabled, WinbindBound: engine.bound.Load(), SocketActivated: engine.activated,
+		WinbindEnabled: engine.settings.WinbindEnabled, WinbindBound: engine.settings.WinbindEnabled && engine.bound.Load(), SocketActivated: engine.activated,
 		ShutdownOverrun: engine.overrun.Load(), Listeners: engine.proxy.Snapshot(), Logging: engine.logger.Health(),
 		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing}
 	if engine.queries != nil {
@@ -525,9 +540,9 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 	}
 	enabled, bound := 0, 0
 	roles := make(map[dcrouter.DCRole]bool)
-	if result.WinbindEnabled {
+	for _, endpoint := range result.IdentityQueries {
 		enabled++
-		if result.WinbindBound {
+		if endpoint.Bound {
 			bound++
 		}
 		roles[dcrouter.DCRoleLDAP] = false
@@ -561,7 +576,7 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 		}
 	}
 	healthy, local := bound == enabled, false
-	if roles[dcrouter.DCRoleLDAP] || result.WinbindEnabled || engine.settings.Proxy.LDAP.Enabled {
+	if len(result.IdentityQueries) > 0 || engine.settings.Proxy.LDAP.Enabled {
 		healthy = healthy && result.DirectoryReady
 	}
 	for _, ready := range roles {

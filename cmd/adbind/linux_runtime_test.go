@@ -36,17 +36,21 @@ func privateFixtureDirectory(t *testing.T) string {
 	return root
 }
 
-func fixtureKeytab(t *testing.T, path, account string) {
-	t.Helper()
+var runtimeMachineKeytab = sync.OnceValues(func() ([]byte, error) {
 	kt := keytab.New()
-	if err := kt.AddEntry(account, "EXAMPLE.TEST", "synthetic-offline-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
-		t.Fatal(err)
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic-offline-fixture-only", time.Unix(1, 0), 1, 18); err != nil {
+		return nil, err
 	}
-	body, err := kt.Marshal()
+	return kt.Marshal()
+})
+
+func fixtureKeytab(t *testing.T, path string) {
+	t.Helper()
+	// Reuse immutable synthetic key derivation, not the independently owned files.
+	body, err := runtimeMachineKeytab()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer clear(body)
 	if err := os.WriteFile(path, body, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +75,7 @@ func runtimeFixture(t *testing.T, winbind, ldapEnabled bool) (*config.Config, st
 	t.Helper()
 	root := privateFixtureDirectory(t)
 	path, key := filepath.Join(root, "config.yaml"), filepath.Join(root, "machine.keytab")
-	fixtureKeytab(t, key, "MACHINE$")
+	fixtureKeytab(t, key)
 	socket := ""
 	if winbind {
 		socket = fmt.Sprintf("socket_path: '%s'\n", filepath.Join(root, "pipe"))

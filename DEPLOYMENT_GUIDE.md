@@ -899,15 +899,24 @@ Linux engine, including explicitly disabled/default-valued blocks. An explicit
 `--state-directory` also selects it for legacy YAML.
 `--check-config` does not verify keytab usability, TLS trust or AD readiness.
 
-### Identity query endpoint planning (LQ02)
+### Identity query endpoints (LQ02-LQ03)
 
 The [query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md#73-implemented-lq02-lifecycle-boundary)
-now has a shared multi-endpoint lifecycle, not new wire compatibility. Keep all
-explicit endpoints disabled until LQ03 (native winbind) / LQ04 (SSSD NSS):
+has an owned multi-endpoint lifecycle and source-derived native winbind queries.
+Native endpoints are opt-in and qualified synthetically only on Linux amd64
+for the exact eight IDs in the [frozen catalog](pkg/protocol/testdata/query_profiles/catalog.json).
+SSSD endpoints remain disabled until LQ04; enumeration remains disabled until
+LQ05:
 
 ```yaml
 identity_queries:
   endpoints:
+    - name: native-winbind
+      enabled: false # Explicitly enable only the exact installed client tuple.
+      kind: winbind
+      path: /run/adbind-shared/query/native-winbind
+      profile: debian12-amd64
+      mode: "0666"
     - name: sss-nss
       enabled: false
       kind: sssd-nss
@@ -921,10 +930,10 @@ identity_queries:
     enabled: false
 ```
 
-The profile above is a planning placeholder. No SSSD PAM/private/backend socket
+The SSSD profile above is a planning placeholder. No SSSD PAM/private/backend socket
 or fake privileged winbind pipe is supported. `--check-config` reports effective
 endpoints under `settings.identity_queries`, including codec gates and inherited
-limits. An enabled staged endpoint makes `runtime_available` false; actual
+limits. An enabled unavailable profile makes `runtime_available` false; actual
 startup fails before creating runtime state, rather than using the wrong parser.
 Planning never binds, repairs directories, consumes activation descriptors or
 reads credentials. Invalid policy is an error, not a partial successful plan.
@@ -937,6 +946,29 @@ declarations. At most sixteen explicit endpoints are accepted. All endpoint
 topology, profiles, permissions, ownership, activation and limits are
 restart-only, including changes to disabled declarations.
 
+Native queries require the provisioned protected machine/Domain generation;
+the policy-only plan does not verify keytab usability or directory readiness.
+For native-only operation, set `winbind.enabled: false` and explicitly enable
+the native endpoint; omit legacy `socket_path`, `protocol_version` and
+`domain.local_sid`. NSS fallback home-directory and NetBIOS domain metadata
+settings still apply to native queries. Profiles are exact IDs, not automatic
+interface/packet-length detection. Other server architectures remain gated even
+if the binary cross-compiles. Clients normally use compiled conventional socket
+paths: this example's isolated path does not redirect host NSS or libwbclient.
+Provision and select client/socket namespaces explicitly; do not replace an
+active Samba socket, install new host socket units or migrate host NSS/PAM as
+part of enabling a codec.
+
+Native public queries include passwd/group/initgroups, SID/name/typed-ID/batches
+and real domain/DC metadata. Discovery supports observed LDAP/DS and DNS-name
+facts, not forced rediscovery, GC/KDC/time/writable requirements, active DC
+NETLOGON ping, arbitrary SID-set aliases, authentication or allocation. Missing
+facts, unavailable GUID/site selectors and unsupported commands return explicit
+failure, never successful empty data or fabricated machine-account health.
+The frozen stock libraries omit the translated-SID domain-count output, and
+some `wbinfo --lookup-sids` builds have unsafe upstream rendering bugs; see
+[independent client qualification and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#74-lq03-native-profile-implementation).
+
 New sockets require pre-provisioned real root/runtime-owned, non-writable
 directory ancestry (trusted sticky temporary ancestors are permitted). They do
 not create parents, change directory ownership/permissions, remove stale sockets
@@ -947,22 +979,27 @@ assignable by the service identity; permission failures abort and roll back.
 These socket-ownership fields are distinct from provisioned account UID/GID
 mapping. Self-binding finalizes permissions before listening.
 
-When future codec phases enable a named endpoint, `activation_name` requires a
+For an enabled named endpoint, `activation_name` requires a
 matching systemd `FileDescriptorName=` and Unix stream address; omitted activation
 names use owned self-binding. Missing, duplicate, unmatched, non-listening or
 wrong-type/address descriptors fail startup. Unit-owned sockets are closed, never
 unlinked or chmod/chowned. The shipped legacy socket unit names its descriptor
 `winbind-legacy`; absent-section legacy startup retains the original one-FD API.
 With an explicit `identity_queries` section, activation uses strict names.
-Do not install new socket units or migrate conventional Samba/SSSD paths yet.
+SSSD and host-service integration remain separate future qualification.
 
 All query endpoints share `service_limits` connection/worker/byte caps;
 per-endpoint `limits` inherit omitted values and cannot exceed aggregate caps or
 timeouts. There is no application work queue. The existing codec reserves 6 MiB
-per admitted connection, so its aggregate byte budget must fit that working set.
+per admitted connection; the native adapter reserves 2 MiB. Aggregate and
+per-endpoint byte budgets must fit the selected working set.
 Independent DNS/Kerberos/LDAP proxy budgets are not merged by this change.
 The observer adds bounded per-endpoint status/admission and shared query totals;
-bound/activated state is not provider readiness. Kernel peer credentials are
+bound/activated state is not provider readiness. Native profile/capabilities and
+`enumeration: false` are reported separately; native-only listeners do not set
+the legacy `winbind_bound` flag. Local version/info/ping can succeed before a
+protected generation is ready while identity reads explicitly fail unavailable.
+Kernel peer credentials are
 context metadata, not packet identity or raw diagnostic output. Raw recording
 remains off by default, and no staged codec is activated by debug/record flags.
 Shutdown cancels contexts, interrupts I/O and joins workers; a drain timeout is

@@ -255,7 +255,7 @@ func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config
 	}
 
 	// Default and normalize fallback home directory base path
-	if config.WinbindEnabled() {
+	if config.WinbindEnabled() || config.NativeWinbindEnabled() {
 		config.LDAP.HomeDirBase = normalizeHomeDirBasePath(config.LDAP.HomeDirBase)
 	}
 
@@ -357,7 +357,7 @@ func (c *Config) validate(checkFiles bool) error {
 		if err != nil {
 			return err
 		}
-		if checkFiles && (c.IsProxyProfile() || c.LinuxLDAPProxyEnabled() || c.AutomountSyncEnabled()) && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
+		if checkFiles && (c.IsProxyProfile() || c.LinuxLDAPProxyEnabled() || c.AutomountSyncEnabled() || c.NativeWinbindEnabled()) && (c.Kerberos == nil || strings.TrimSpace(c.Kerberos.Keytab) == "") {
 			return fmt.Errorf("%s runtime validation requires a provisioned keytab path", c.Profile())
 		}
 	}

@@ -1,8 +1,10 @@
 # Linux Identity Query Protocol Compatibility
 
 **Status:** LQ00 profiles frozen; LQ01 shared semantics and LQ02 endpoint
-lifecycle implemented. LQ03 is in progress: registry/framing is implemented,
-but native runtime adapters are not yet enabled or certified. LQ04-LQ08 remain proposed.
+lifecycle implemented. LQ03 native winbind queries and production runtime wiring
+are implemented and synthetically qualified for the eight frozen tuples on a
+Linux amd64 server. New endpoints remain opt-in. LQ04-LQ08 remain proposed;
+this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
 See [LQ00 evidence](#71-frozen-lq00-evidence) and
 [LQ01 decisions](#72-implemented-lq01-boundary) and
@@ -60,14 +62,14 @@ Existing DNS/Kerberos/LDAP network proxies remain independent.
 The current path is:
 
 ```text
-shared endpoint owner (only legacy codec enabled) -> winbind parser/packing
+shared endpoint owner -> isolated native profile / legacy parser and packing
   -> identityquery -> Domain request-context view -> validated identity/cache lookup
      -> protected LDAP operation/failover -> existing object/index persistence
 ```
 
 | Existing owner | Observed behavior | Required change or preserved boundary |
 |---|---|---|
-| [configuration](pkg/config/config.go), [endpoint plans](pkg/config/identity_queries.go), [Linux startup](cmd/adbind/main.go) | Existing `socket_path` / `protocol_version` preserved; explicit new profiles planned disabled with availability gates | LQ02 lifecycle is implemented; LQ03/LQ04 must supply codecs before enabling profiles |
+| [configuration](pkg/config/config.go), [endpoint plans](pkg/config/identity_queries.go), [Linux startup](cmd/adbind/main.go) | Legacy settings preserved; exact native winbind profiles available opt-in on Linux amd64; SSSD gated | LQ02/LQ03 implemented; no guessed profile or automatic host socket takeover |
 | [command registry](pkg/protocol/commands.go) | Native tables for 31/32/33; separate compatibility-number table; some native commands deliberately unsupported | Replace broad version labels with verified profile metadata; keep unsupported distinct from decoded |
 | [codec](pkg/protocol/winbind.go) | Little-endian parsing, recognized native request sizes 2128/2136, legacy layouts, fixed 4008-byte response serialization | These are current assumptions, not a universal Samba ABI specification |
 | [dispatch](pkg/handlers/dispatch.go), [request compatibility](pkg/handlers/handler_requests.go) | Command/data heuristics, replay tails and request-specific overlays | Isolate trace-replay behavior from live codecs; never copy captured uninitialized bytes into a new live profile |
@@ -813,7 +815,7 @@ Windows/native-platform, full-daemon soak or signed-release gates.
 ### 7.1 Frozen LQ00 evidence
 
 **LQ00 DONE for the following initial profiles; LQ01/LQ02 implemented below;
-LQ03 registry/framing implemented below; LQ04-LQ08 not started.**
+LQ03 native adapters implemented below; LQ04-LQ08 not started.**
 The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
 machine-readable source/client/ABI/socket/error matrix. Its status explicitly
 means **query fixtures, not runtime support**. Each linked artifact records exact
@@ -1127,7 +1129,7 @@ configuration was installed or changed on the host. Phase 5/F6 remains
 
 ### 7.4 LQ03 native profile implementation
 
-**LQ03.1-LQ03.3 DONE; LQ03 overall IN PROGRESS.** The
+**LQ03.1-LQ03.4 DONE (offline/synthetic qualification).** The
 [immutable registry and framing codec](pkg/protocol/native_winbind.go) selects
 only the eight exact LQ00 tuple IDs, never a guessed interface or packet-length
 fallback. Interface 31 uses its measured 2128-byte request; 32/33 use 2136 bytes,
@@ -1208,11 +1210,61 @@ server bytes, qualifies this operation. Other listed CLI operations remain
 qualified. A 30-second SID-batch fuzz run passes over 492,000 executions;
 affected-owner tests/vet and both maintained race seeds at count=2 pass.
 
-This proves framing and synthetic POSIX/SID/batch queries, not DC support,
-authentication, enumeration, native-only production startup or host integration.
-New endpoint runtime gates remain closed until the remaining LQ03 units are
-implemented and qualified. No host service path or NSS/PAM/resolver
-configuration was changed.
+The [strict Domain metadata provider](pkg/domain/query_metadata.go) reads
+protected request-scoped LDAP rootDSE and the exact owned domain base object.
+AD capability, domain class and `nTMixedDomain` prove domain flags; malformed,
+missing, duplicate, unauthorized and wrong-owner facts fail explicitly.
+Controller metadata joins the authenticated server's DNS name, real domain GUID,
+forest root and optional server-site DN to an address in the owned LDAP discovery
+snapshot. It does not use the legacy handler's cached/fabricated flags.
+
+| Native command group | Semantic owner / contract |
+|---|---|
+| `DOMAIN_NAME`, `NETBIOS_NAME`, `DOMAIN_INFO` | Real domain NetBIOS name, explicit machine identity, owned SID/DNS name and provider-backed native/AD/primary flags |
+| `GETDCNAME` | Actual observed LDAP controller name |
+| `DSGETDCNAME` | Owned controller UNC/address, domain GUID/DNS/forest and observed server site; absent client site stays absent |
+| `DSGETDCNAME` flags | Both stock header and extended-union locations supported; directory/IP requirements, DNS/flat input selectors and DNS return names only; conflicting locations/selectors, unavailable GUID/site and other requirements fail |
+| Enumeration commands, including `GETGRLST` | Explicit unsupported until LQ05; never successful empty enumeration |
+| `GETSIDALIASES`, `PING_DC`, `DC_INFO` | Explicit unsupported: user token groups are not arbitrary alias lookup, and selected-controller metadata is not active NETLOGON health/inventory |
+| Every other source enum / unknown number | Explicit empty native ERROR before borrowing a provider; no auth, credentials, machine-account checks/changes, private/internal forwarding, allocation or replay aliases |
+
+The [complete command policy](pkg/winbindquery/policy.go) enumerates every frozen
+source command independently of legacy support flags, supplies observer
+capabilities, and is exhaustively tested for refusal-before-provider behavior.
+Discovery reports only LDAP/DS and DNS-name capability bits, not unproven
+GC/KDC/time/writable/closest-site facts or successful forced rediscovery.
+Official C callers for all eight tuples verify basic/extended request flag
+locations, every returned fact/GUID/flag, and unavailable-site, forced-rediscovery,
+allocation and enumeration failures. Protected LDAP fixtures cover positive
+native/mixed mode, denied/malformed/ambiguous/wrong-owner reads and cancellation.
+
+Exact registered IDs now pass the Linux amd64 codec gate; unknown IDs, other
+server platforms and SSSD remain unavailable. Disabled declarations still bind
+nothing. [Linux startup](cmd/adbind/linux_runtime.go) serves native-only and mixed
+sets through the existing owned lifecycle, named activation, peer contexts and
+aggregate/per-endpoint admission; native working-set reservation is 2 MiB per
+connection. Pending generations answer local version/info/ping but return
+explicit unavailable identity reads. Ready native generations must supply the
+read-only service, with protected identity ownership retained separately from a
+GSS-sealed proxy owner. No credential-capable legacy handler is constructed for
+native-only startup. NSS home/domain metadata settings work independently of
+the legacy socket/protocol settings. Observer readiness counts all enabled query
+endpoints, does not label native-only sockets as legacy-bound, and lists native
+enumeration as false independently of capabilities.
+
+Final re-evaluation passes `make check`: maintained format/tidy/Staticcheck,
+resources/build/tests/vet, both full race seeds at count=2 and random race
+shuffle at count=3, without increasing the 120s/300s budgets. Runtime fixtures
+reuse immutable synthetic key derivation while retaining independently owned
+keytab files; this removes repeated cryptographic setup from those budgets.
+Metadata fuzzing passes over 594,000 executions in 30 seconds across all eight
+profiles. Windows amd64 and Linux arm64 cross-builds are compilation checks
+only, not additional native protocol qualification.
+
+This qualifies source-derived synthetic framing, POSIX/SID/batch/domain/DC
+queries and runtime lifecycle, not authentication, enumeration, live AD,
+host NSS/PAM integration or a native server ABI beyond Linux amd64. No host
+service path or NSS/PAM/resolver configuration was changed.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -1290,6 +1342,8 @@ mismatch, replaced-inode cleanup, worker admission, shutdown and restart-only
 configuration. Existing one-listener and Windows startup tests still pass.
 
 ### LQ03: Implement source-derived native winbind profiles
+
+**Status: DONE; see [implemented contracts and qualification limits](#74-lq03-native-profile-implementation).**
 
 **Prerequisite:** LQ00-LQ02. **Touch:** winbind codec/registry and adapter tests.
 

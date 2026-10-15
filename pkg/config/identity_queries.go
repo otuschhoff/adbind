@@ -3,9 +3,11 @@ package config
 import (
 	"fmt"
 	"regexp"
+	"runtime"
 	"strconv"
 
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
 const LegacyQueryEndpoint = "winbind-legacy"
@@ -67,9 +69,17 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			if endpoint.Name == LegacyQueryEndpoint || endpoint.Profile == LegacyQueryProfile {
 				return nil, fmt.Errorf("identity_queries: legacy endpoint/profile is reserved for socket_path/protocol_version")
 			}
-			gate := "LQ03 native winbind codec is not implemented"
+			gate := ""
+			available := false
 			switch endpoint.Kind {
 			case "winbind":
+				if _, err := protocol.NativeWinbindProfileByID(endpoint.Profile); err != nil {
+					gate = "unknown native winbind profile; select an exact frozen tuple ID"
+				} else if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+					gate = "native winbind server is qualified only on Linux amd64"
+				} else {
+					available = true
+				}
 			case "sssd-nss":
 				gate = "LQ04 SSSD NSS codec is not implemented"
 			default:
@@ -84,7 +94,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 				return nil, fmt.Errorf("identity_queries endpoint %q limits: %w", endpoint.Name, err)
 			}
 			endpoint.Limits = limits
-			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, RuntimeGate: gate})
+			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available, RuntimeGate: gate})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -118,6 +128,18 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		}
 	}
 	return result, nil
+}
+
+func (c *Config) NativeWinbindEnabled() bool {
+	if c == nil || c.Profile() != LinuxWinbindProfile || c.IdentityQueries == nil {
+		return false
+	}
+	for _, endpoint := range c.IdentityQueries.Endpoints {
+		if endpoint.Enabled && endpoint.Kind == "winbind" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Config) cloneIdentityQueries() {

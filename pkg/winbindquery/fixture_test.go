@@ -3,6 +3,7 @@ package winbindquery
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 )
 
 const fixtureSID = "S-1-5-21-749-139-949"
+const fixtureGUID = "12345678-1234-5678-9abc-123456789abc"
 
 type fixtureBackend struct {
 	ctx      context.Context
@@ -178,6 +180,10 @@ func (b *fixtureBackend) GetDomainProperties() (identityquery.DomainProperties, 
 	return identityquery.DomainProperties{NativeMode: true, ActiveDirectory: true}, b.check()
 }
 func (b *fixtureBackend) GetDomainSID() (string, error) { return fixtureSID, b.check() }
+func (b *fixtureBackend) GetQueryController() (identityquery.ControllerInfo, error) {
+	return identityquery.ControllerInfo{Hostname: "dc.example.test", Domain: "example.test", Forest: "example.test",
+		DomainGUID: fixtureGUID, Address: netip.MustParseAddr("192.0.2.10"), ServerSite: "Fixture-Site"}, b.check()
+}
 func (b *fixtureBackend) GetComputerSID(string) (string, error) {
 	return fixtureSID + "-3000", b.check()
 }
@@ -198,4 +204,14 @@ func fixtureBorrow(service *identityquery.Service) identityquery.Borrow {
 	return func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 		return read(ctx, service)
 	}
+}
+
+func nativeBorrowCounter(responder *Responder) *atomic.Int64 {
+	borrow := responder.borrow
+	calls := new(atomic.Int64)
+	responder.borrow = func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
+		calls.Add(1)
+		return borrow(ctx, read)
+	}
+	return calls
 }
