@@ -118,12 +118,12 @@ func TestNativePOSIXQueriesEveryFrozenProfile(t *testing.T) {
 			request = fixtureRequest(t, p, "GETPWNAM", "foreign\\alice", 0)
 			request.Domain = "EXAMPLE"
 			failureReply(t, responder, request, identityquery.InvalidRequest)
-			before := backend.calls.Load()
+			before := backend.Calls.Load()
 			for _, command := range []string{"PAM_AUTH", "PAM_AUTH_CRAP", "ALLOCATE_UID", "CHECK_MACHACC", "CHANGE_MACHACC", "SETPWENT", "GETPWENT", "GETGRENT", "PRIV_PIPE_DIR", "DUAL_NDRCMD", "CCACHE_SAVE"} {
 				failureReply(t, responder, fixtureRequest(t, p, command, "never-dispatch", 0), identityquery.Unsupported)
 			}
 			failureReply(t, responder, &protocol.NativeWinbindRequest{Command: math.MaxUint32, Data: make([]byte, protocol.NativeWinbindRequestData)}, identityquery.Unsupported)
-			if before != backend.calls.Load() {
+			if before != backend.Calls.Load() {
 				t.Fatal("unsupported/native credential command reached semantic backend")
 			}
 		})
@@ -133,14 +133,14 @@ func TestNativePOSIXQueriesEveryFrozenProfile(t *testing.T) {
 func TestNativePOSIXRepresentationLimits(t *testing.T) {
 	responder, backend := mustResponder(t, "debian12-amd64")
 	p := responder.profile
-	backend.users[0].Gecos = strings.Repeat("g", 255)
+	backend.Users[0].Gecos = strings.Repeat("g", 255)
 	successReply(t, responder, fixtureRequest(t, p, "GETPWNAM", "alice", 0))
-	backend.users[0].Gecos += "g"
+	backend.Users[0].Gecos += "g"
 	failureReply(t, responder, fixtureRequest(t, p, "GETPWNAM", "alice", 0), identityquery.InvalidMapping)
-	backend.users[0].Gecos = "Alice"
+	backend.Users[0].Gecos = "Alice"
 	for _, delta := range []int{0, 1} {
-		backend.users[0].Username = strings.Repeat("a", protocol.NativeWinbindMaxExtra-9+delta)
-		backend.groups[0].Members = []string{backend.users[0].Username}
+		backend.Users[0].Username = strings.Repeat("a", protocol.NativeWinbindMaxExtra-9+delta)
+		backend.Groups[0].Members = []string{backend.Users[0].Username}
 		request := fixtureRequest(t, p, "GETGRGID", "", 21001)
 		if delta == 0 {
 			reply := successReply(t, responder, request)
@@ -252,7 +252,7 @@ func TestNativeServeNegotiationPrecedesAnyProviderWork(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if (binary.LittleEndian.Uint32(reply[4:]) == 2) != negotiate || (backend.calls.Load() > 0) != negotiate {
+		if (binary.LittleEndian.Uint32(reply[4:]) == 2) != negotiate || (backend.Calls.Load() > 0) != negotiate {
 			t.Fatal("native provider work occurred before negotiation or valid request failed")
 		}
 		if err := <-written; err != nil {

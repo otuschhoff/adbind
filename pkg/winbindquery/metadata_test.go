@@ -108,6 +108,6 @@ func TestNativeControllerRefusesMalformedFlagsFieldsAndProviderFailure(t *testin
 	request.Extra = []byte("unexpected\x00")
 	failureReply(t, responder, request, identityquery.InvalidRequest)
 	request.Extra = nil
-	backend.fail = queryError(identityquery.Unavailable, "synthetic metadata provider failure")
+	backend.Fail = queryError(identityquery.Unavailable, "synthetic metadata provider failure")
 	failureReply(t, responder, request, identityquery.Unavailable)
 }
