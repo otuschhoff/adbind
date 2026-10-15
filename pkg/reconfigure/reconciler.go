@@ -10,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/automount"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -33,6 +34,7 @@ type Source func(context.Context) (Snapshot, error)
 
 type Candidate struct {
 	Handler     server.RequestHandler
+	Queries     *identityquery.Service
 	ForwardDNS  func(context.Context, []byte) ([]byte, error)
 	ForwardKRB  func(context.Context, []byte, string) ([]byte, string, string, error)
 	Commit      func(context.Context) error

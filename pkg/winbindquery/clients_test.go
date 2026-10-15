@@ -1,0 +1,271 @@
+//go:build linux
+
+package winbindquery
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/server"
+)
+
+type clientBinary struct {
+	Path     string `json:"path"`
+	SHA256   string `json:"sha256"`
+	ELFClass int    `json:"elf_class"`
+	HostPath string `json:"host_path"`
+}
+
+type clientInventory struct {
+	Tuples []struct {
+		ID       string                  `json:"id"`
+		ImageID  string                  `json:"image_id"`
+		Probes   map[string]clientBinary `json:"probes"`
+		Binaries map[string]clientBinary `json:"binaries"`
+	} `json:"tuples"`
+}
+
+func TestStockNativeQueryMatrix(t *testing.T) {
+	path := os.Getenv("ADBIND_NATIVE_CLIENT_INVENTORY")
+	if path == "" {
+		t.Skip("requires restored, hash-pinned isolated stock clients")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory clientInventory
+	if err := json.Unmarshal(data, &inventory); err != nil {
+		t.Fatal(err)
+	}
+	if len(inventory.Tuples) != len(protocol.NativeWinbindProfiles()) {
+		t.Fatal("official-client inventory does not cover every frozen native profile")
+	}
+	binary := filepath.Join(t.TempDir(), "native-query.test")
+	build := exec.CommandContext(t.Context(), "go", "test", "-c", "-o", binary, ".")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build native query fixture: %v: %s", err, output)
+	}
+	for _, profile := range protocol.NativeWinbindProfiles() {
+		t.Run(profile.ID(), func(t *testing.T) {
+			found := -1
+			for index, tuple := range inventory.Tuples {
+				if tuple.ID == profile.ID() {
+					if found >= 0 {
+						t.Fatal("duplicate stock-client profile")
+					}
+					found = index
+				}
+			}
+			if found < 0 {
+				t.Fatal("missing stock-client profile")
+			}
+			tuple := inventory.Tuples[found]
+			digest, err := hex.DecodeString(strings.TrimPrefix(tuple.ImageID, "sha256:"))
+			if err != nil || len(digest) != 32 || !strings.HasPrefix(tuple.ImageID, "sha256:") {
+				t.Fatal("mutable stock-client image reference")
+			}
+			probe := tuple.Probes["nss-client"]
+			content, err := os.ReadFile(probe.HostPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(content)
+			if hex.EncodeToString(sum[:]) != probe.SHA256 || !filepath.IsAbs(probe.HostPath) {
+				t.Fatal("stock NSS harness differs from compiler receipt")
+			}
+			frozen, err := filepath.Abs(filepath.Join("../protocol/testdata/query_profiles", profile.ID()+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
+			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
+				"--env", "ADBIND_NATIVE_QUERY_CONTAINER="+profile.ID(),
+				"--mount", "type=bind,src="+binary+",dst=/candidate,readonly",
+				"--mount", "type=bind,src="+filepath.Dir(probe.HostPath)+",dst=/lq03,readonly",
+				"--mount", "type=bind,src="+path+",dst=/inventory.json,readonly",
+				"--mount", "type=bind,src="+frozen+",dst=/frozen.json,readonly",
+				tuple.ImageID, "/candidate", "-test.run", "^TestStockNativeQueryContainer$", "-test.v", "-test.timeout=25s")
+			output, err := command.CombinedOutput()
+			t.Logf("immutable profile=%s image=%s\n%s", profile.ID(), tuple.ImageID, output)
+			if err != nil {
+				t.Fatalf("official native query client failed: %v", err)
+			}
+		})
+	}
+}
+
+func verifyClient(t *testing.T, id string) {
+	t.Helper()
+	if _, err := os.Stat("/.dockerenv"); err != nil {
+		t.Fatal("stock query fixture must never bind host service paths")
+	}
+	data, err := os.ReadFile("/inventory.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var inventory clientInventory
+	if err := json.Unmarshal(data, &inventory); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile("/frozen.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frozen struct {
+		Binaries map[string]clientBinary `json:"binaries"`
+	}
+	if err := json.Unmarshal(data, &frozen); err != nil {
+		t.Fatal(err)
+	}
+	for _, tuple := range inventory.Tuples {
+		if tuple.ID != id {
+			continue
+		}
+		for _, name := range []string{"wbinfo", "libwbclient", "nss_winbind", "libc"} {
+			binary, exists := tuple.Binaries[name]
+			if !exists {
+				t.Fatalf("missing official binary receipt: %s", name)
+			}
+			content, err := os.ReadFile(binary.Path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sum := sha256.Sum256(content)
+			if hex.EncodeToString(sum[:]) != binary.SHA256 || len(content) < 5 ||
+				string(content[:4]) != "\x7fELF" || int(content[4]) != binary.ELFClass {
+				t.Fatalf("unqualified stock binary %s", name)
+			}
+			if old, exists := frozen.Binaries[name]; exists &&
+				(old.SHA256 != binary.SHA256 || old.ELFClass != binary.ELFClass || old.Path != binary.Path) {
+				t.Fatalf("stock binary differs from frozen tuple: %s", name)
+			}
+		}
+		return
+	}
+	t.Fatal("unrecognized official-client profile")
+}
+
+func TestStockNativeQueryContainer(t *testing.T) {
+	id := os.Getenv("ADBIND_NATIVE_QUERY_CONTAINER")
+	if id == "" {
+		t.Skip("isolated stock-client container helper")
+	}
+	verifyClient(t, id)
+	service, _ := newFixture(t)
+	borrow := func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
+		if peer, ok := server.QueryPeerFromContext(ctx); !ok || peer.PID <= 0 {
+			t.Error("official native query lost kernel peer context")
+		}
+		return read(ctx, service)
+	}
+	responder, err := New(id, borrow, netutil.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/run/samba/winbindd/pipe"
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
+		Name: "native", Kind: "winbind", Profile: id, Path: path, Mode: 0666,
+		Adapter: server.QueryAdapter{ConnectionBytes: ConnectionBytes, Serve: func(ctx context.Context, conn net.Conn) error {
+			err := responder.Serve(ctx, conn)
+			if err != nil {
+				t.Logf("synthetic native transport failure: %v", err)
+			}
+			return err
+		}},
+	}}, netutil.Limits{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- endpoints.Run(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	type result struct {
+		Status, Errno, FirstStatus, FirstErrno int
+		Name                                   string
+		UID, GID                               uint32
+		Groups                                 []uint32
+		Members                                []string
+	}
+	for _, test := range []struct {
+		op, key, size string
+	}{
+		{"pwnam", "EXAMPLE\\alice", "65536"}, {"pwnam", "EXAMPLE\\alice", "1"},
+		{"pwuid", "20001", "65536"}, {"pwnam", "absent", "65536"},
+		{"grnam", "EXAMPLE\\extra", "65536"}, {"grnam", "EXAMPLE\\extra", "1"},
+		{"grgid", "21002", "65536"}, {"grnam", "absent", "65536"},
+		{"initgroups", "EXAMPLE\\alice", "65536"},
+	} {
+		output, err := exec.CommandContext(ctx, "/lq03/nss-client", "winbind", test.op, test.key, test.size).CombinedOutput()
+		var value struct {
+			result
+			FirstStatus int `json:"first_status"`
+			FirstErrno  int `json:"first_errno"`
+		}
+		if err != nil || json.Unmarshal(output, &value) != nil {
+			t.Fatalf("official NSS %s %s: %v: %s", test.op, test.key, err, output)
+		}
+		t.Logf("official NSS %s %s buffer=%s: %s", test.op, test.key, test.size, output)
+		if test.key == "absent" {
+			if value.Status != 0 {
+				t.Fatal("official NSS absence mapping is not NOTFOUND")
+			}
+			continue
+		}
+		if value.Status != 1 || value.Errno != 0 {
+			t.Fatal("official NSS rejected native success")
+		}
+		if test.size == "1" && (value.FirstStatus != -2 || value.FirstErrno != 34) {
+			t.Fatal("stock NSS buffer retry was not ERANGE/TRYAGAIN")
+		}
+		switch test.op {
+		case "pwnam", "pwuid":
+			if value.Name != "EXAMPLE\\alice" || value.UID != 20001 || value.GID != 21001 {
+				t.Fatal("official NSS misread native passwd")
+			}
+		case "grnam", "grgid":
+			if value.Name != "EXAMPLE\\extra" || value.GID != 21002 ||
+				!reflect.DeepEqual(value.Members, []string{"EXAMPLE\\alice", "EXAMPLE\\bob"}) {
+				t.Fatal("official NSS misread native group/members")
+			}
+		case "initgroups":
+			if !reflect.DeepEqual(value.Groups, []uint32{21001, 21002}) {
+				t.Fatal("official NSS misread native supplementary groups")
+			}
+		}
+	}
+	for _, args := range [][]string{
+		{"--ping"}, {"--user-info", "EXAMPLE\\alice"}, {"--group-info", "EXAMPLE\\extra"},
+		{"--user-groups", "EXAMPLE\\alice"},
+	} {
+		output, err := exec.CommandContext(ctx, "/usr/bin/wbinfo", args...).CombinedOutput()
+		t.Logf("official wbinfo/libwbclient %v: %s", args, output)
+		if err != nil {
+			t.Fatalf("official libwbclient rejected query: %v", err)
+		}
+	}
+}

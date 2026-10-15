@@ -1,0 +1,35 @@
+package reconfigure
+
+import (
+	"context"
+	"errors"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+)
+
+func (manager *Manager) WithIdentityQueries(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
+	if read == nil {
+		return &identityquery.Error{Code: identityquery.InvalidRequest, Cause: errors.New("identity query callback is required")}
+	}
+	entry, release, err := manager.acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if entry.candidate.Queries == nil {
+		return &identityquery.Error{Code: identityquery.Unavailable, Cause: errors.New("protected identity query generation is not ready")}
+	}
+	request, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(entry.context, cancel)
+	defer func() { stop(); cancel() }()
+	if err := entry.context.Err(); err != nil {
+		return err
+	}
+	if err := request.Err(); err != nil {
+		return err
+	}
+	if err := read(request, entry.candidate.Queries); err != nil {
+		return err
+	}
+	return errors.Join(request.Err(), entry.context.Err())
+}

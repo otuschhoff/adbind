@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -100,18 +101,32 @@ func (h *Handler) initializeQueryBoundary() error {
 		h.queries = nil
 		return nil
 	}
-	owner := h.domainObj
-	if h.dnsDomain != "" && !strings.EqualFold(strings.TrimSuffix(h.dnsDomain, "."), owner.DNSDomain()) {
-		return fmt.Errorf("handler query scope does not match its Domain owner")
+	var err error
+	h.queries, err = newDomainIdentityQueries(h.domainObj, h.domain, h.dnsDomain, h.config)
+	return err
+}
+
+// NewDomainIdentityQueries exposes the same read-only boundary without
+// constructing or exposing a credential-capable legacy request handler.
+func NewDomainIdentityQueries(owner *domain.Domain, cfg *config.Config) (*identityquery.Service, error) {
+	if owner == nil || cfg == nil {
+		return nil, fmt.Errorf("identity queries require a Domain owner and configuration")
+	}
+	return newDomainIdentityQueries(owner, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg)
+}
+
+func newDomainIdentityQueries(owner *domain.Domain, name, dnsName string, cfg *config.Config) (*identityquery.Service, error) {
+	if dnsName != "" && !strings.EqualFold(strings.TrimSuffix(dnsName, "."), owner.DNSDomain()) {
+		return nil, fmt.Errorf("handler query scope does not match its Domain owner")
 	}
 	var aliases []string
-	if h.domain != "" && (h.config == nil || !h.config.Domain.NameAuto) {
-		aliases = append(aliases, h.domain)
+	if name != "" && (cfg == nil || !cfg.Domain.NameAuto) {
+		aliases = append(aliases, name)
 	}
-	if h.config != nil && h.config.Domain.NetbiosName != "" {
-		aliases = append(aliases, h.config.Domain.NetbiosName)
+	if cfg != nil && cfg.Domain.NetbiosName != "" {
+		aliases = append(aliases, cfg.Domain.NetbiosName)
 	}
-	queries, err := identityquery.New([]identityquery.Scope{{
+	return identityquery.New([]identityquery.Scope{{
 		DNSName: owner.DNSDomain(), Aliases: aliases,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)
@@ -119,11 +134,6 @@ func (h *Handler) initializeQueryBoundary() error {
 			return queryBackend{domainBackend{view}, durations}, view.QueryFence()
 		},
 	}})
-	if err != nil {
-		return err
-	}
-	h.queries = queries
-	return nil
 }
 
 func (h *Handler) readContext() context.Context {

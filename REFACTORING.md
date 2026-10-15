@@ -65,10 +65,12 @@ rollback/drain, non-mutating effective plans and restart-only configuration.
 New endpoints remain disabled and enabling an unimplemented codec fails closed;
 the existing socket is translated without new compatibility claims. See
 [lifecycle decisions and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#73-implemented-lq02-lifecycle-boundary).
-**LQ03 is IN PROGRESS:** LQ03.1 adds immutable native profiles, bounded framing,
-zeroed responses and stock-client framing/error checks for all eight frozen
-tuples (including 32-bit NSS). Native endpoint runtime gates remain closed;
-successful POSIX/SID/DC queries and their runtime integration are not yet qualified.
+**LQ03 is IN PROGRESS:** LQ03.1/LQ03.2 add immutable native profiles, bounded
+framing, zeroed responses, generation-pinned atomic semantic reads and native
+passwd/group/initgroups queries. Official stock-client framing and POSIX success,
+absence and buffer-retry checks pass for all eight frozen tuples (including
+32-bit NSS). Native endpoint runtime gates remain closed; SID/batch/DC queries
+and production runtime integration are not yet qualified.
 See [native profile progress](LINUX_QUERY_PROTOCOL_DESIGN.md#74-lq03-native-profile-implementation).
 **LQ04-LQ08 are not started.** Lifecycle fixtures and semantic extraction are not
 new endpoint/codec compatibility support; untested vendor/ABI tuples remain excluded. This does not

@@ -1,0 +1,348 @@
+// Package winbindquery implements public, source-profiled winbind identity
+// queries without the legacy replay codec or authentication dispatch.
+package winbindquery
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/stats"
+)
+
+// ConnectionBytes reserves the bounded frames plus typed projection/encoding
+// scratch before the lifecycle owner starts a connection worker.
+const ConnectionBytes int64 = 2 << 20
+
+const (
+	fstringSize = 256
+	fromNSS     = 0x20000
+)
+
+type Responder struct {
+	profile protocol.NativeWinbindProfile
+	borrow  identityquery.Borrow
+	limits  netutil.Limits
+}
+
+func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
+	profile, err := protocol.NativeWinbindProfileByID(profileID)
+	if err != nil {
+		return nil, err
+	}
+	if borrow == nil {
+		return nil, errors.New("native winbind requires a read-only generation provider")
+	}
+	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
+	if err != nil {
+		return nil, err
+	}
+	if limits.MaxBytes < ConnectionBytes {
+		return nil, errors.New("native winbind byte budget is smaller than its connection reservation")
+	}
+	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
+}
+
+func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
+	if ctx == nil || conn == nil {
+		return errors.New("native winbind requires a lifecycle and connection")
+	}
+	stop := netutil.CloseOnCancel(ctx, conn)
+	defer stop()
+	negotiated := false
+	for {
+		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+			return err
+		}
+		request, err := r.profile.ReadRequest(conn)
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, io.EOF) {
+				return nil
+			}
+			return fmt.Errorf("native winbind framing: %w", err)
+		}
+		start := time.Now()
+		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
+		var reply []byte
+		var queryErr error
+		if !negotiated && request.Command != 0 {
+			reply, err = protocol.MarshalNativeWinbindResponse(false, nil, nil)
+			queryErr = errors.Join(err, queryError(identityquery.InvalidRequest, "interface negotiation is required"))
+		} else {
+			reply, queryErr = r.Respond(requestCtx, request)
+		}
+		negotiated = negotiated || request.Command == 0 && queryErr == nil
+		request.Clear()
+		cancel()
+		stats.ObserveRequest("nss", time.Since(start), queryErr, queryErr != nil)
+		if reply == nil {
+			return queryErr
+		}
+		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+			return err
+		}
+		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+			return fmt.Errorf("native winbind response: %w", err)
+		}
+		if !negotiated {
+			return queryErr
+		}
+	}
+}
+
+func queryError(code identityquery.Code, message string) error {
+	return &identityquery.Error{Code: code, Cause: errors.New(message)}
+}
+
+func (r *Responder) Respond(ctx context.Context, request *protocol.NativeWinbindRequest) ([]byte, error) {
+	data, extra, err := r.handle(ctx, request)
+	if err == nil {
+		var encodeErr error
+		var response []byte
+		response, encodeErr = protocol.MarshalNativeWinbindResponse(true, data, extra)
+		if encodeErr == nil {
+			return response, nil
+		}
+		err = &identityquery.Error{Code: identityquery.TooLarge, Cause: encodeErr}
+	}
+	response, encodeErr := protocol.MarshalNativeWinbindResponse(false, nil, nil)
+	return response, errors.Join(err, encodeErr)
+}
+
+func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
+	if ctx == nil || request == nil || len(request.Data) != protocol.NativeWinbindRequestData {
+		return nil, nil, queryError(identityquery.InvalidRequest, "invalid native winbind request")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	command, known := r.profile.Command(request.Command)
+	if !known {
+		return nil, nil, queryError(identityquery.Unsupported, "unknown native command")
+	}
+	allowedFlags := uint32(fromNSS)
+	if command == "INTERFACE_VERSION" {
+		// Stock clients mark their recursive socket-version bootstrap this way;
+		// it grants neither private-pipe access nor internal dispatch.
+		allowedFlags |= 0x800
+	}
+	if request.WBFlags & ^allowedFlags != 0 || request.Flags != 0 {
+		return nil, nil, queryError(identityquery.Unsupported, "unsupported public request flags")
+	}
+	switch command {
+	case "INTERFACE_VERSION":
+		if len(request.Extra) != 0 {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected version request data")
+		}
+		data := make([]byte, 4)
+		binary.LittleEndian.PutUint32(data, uint32(r.profile.InterfaceVersion()))
+		return data, nil, nil
+	case "INFO":
+		if len(request.Extra) != 0 {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected info request data")
+		}
+		data := make([]byte, 1+fstringSize)
+		data[0] = '\\'
+		return data, nil, putString(data[1:], "adbind")
+	case "PING":
+		if len(request.Extra) != 0 {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected ping request data")
+		}
+		return nil, nil, nil
+	case "GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS":
+		if len(request.Extra) != 0 {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected lookup extra data")
+		}
+	default:
+		return nil, nil, queryError(identityquery.Unsupported, "command is not a public native identity query")
+	}
+	var data, extra []byte
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		if service == nil {
+			return queryError(identityquery.Unavailable, "identity query service is not ready")
+		}
+		return service.Atomic(ctx, func(ctx context.Context) error {
+			var err error
+			data, extra, err = r.posix(ctx, service, command, request)
+			return err
+		})
+	})
+	return data, extra, err
+}
+
+func putString(field []byte, value string) error {
+	if len(value) >= len(field) || !utf8.ValidString(value) || strings.ContainsAny(value, "\x00\r\n") {
+		return queryError(identityquery.InvalidMapping, "identity field cannot be represented as a native string")
+	}
+	copy(field, value)
+	return nil
+}
+
+func requestName(service *identityquery.Service, request *protocol.NativeWinbindRequest) (string, error) {
+	name, err := protocol.NativeWinbindString(request.Data[:fstringSize])
+	if err != nil {
+		return "", &identityquery.Error{Code: identityquery.InvalidRequest, Cause: err}
+	}
+	if request.Domain != "" {
+		return service.QualifiedName(request.Domain, name)
+	}
+	return name, nil
+}
+
+func nativeName(ctx context.Context, service *identityquery.Service, domain, account string) (string, error) {
+	netbios, err := service.NetbiosName(ctx, domain)
+	if err != nil {
+		return "", err
+	}
+	return netbios + "\\" + account, nil
+}
+
+func (r *Responder) posix(ctx context.Context, service *identityquery.Service, command string, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
+	switch command {
+	case "GETPWNAM", "GETPWUID", "GETPWSID":
+		var user *ldapattr.UserInfo
+		var err error
+		if command == "GETPWUID" {
+			user, err = service.UserByUID(ctx, binary.LittleEndian.Uint32(request.Data))
+		} else {
+			var name string
+			if command == "GETPWSID" {
+				name, err = protocol.NativeWinbindString(request.Data[:fstringSize])
+			} else {
+				name, err = requestName(service, request)
+			}
+			if err == nil {
+				if command == "GETPWSID" {
+					user, err = service.UserBySID(ctx, name)
+				} else {
+					user, err = service.UserByName(ctx, name)
+				}
+			}
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := checkDomain(ctx, service, request.Domain, user.Domain); err != nil {
+			return nil, nil, err
+		}
+		name, err := nativeName(ctx, service, user.Domain, user.Username)
+		if err != nil {
+			return nil, nil, err
+		}
+		data := make([]byte, 1288)
+		for _, field := range []struct {
+			offset int
+			text   string
+		}{{0, name}, {256, "*"}, {520, user.Gecos}, {776, user.HomeDirectory}, {1032, user.Shell}} {
+			if err := putString(data[field.offset:field.offset+fstringSize], field.text); err != nil {
+				return nil, nil, err
+			}
+		}
+		binary.LittleEndian.PutUint32(data[512:], user.UID)
+		binary.LittleEndian.PutUint32(data[516:], user.GID)
+		return data, nil, nil
+	case "GETGRNAM", "GETGRGID":
+		var group *ldapattr.GroupInfo
+		var err error
+		if command == "GETGRGID" {
+			group, err = service.GroupByGID(ctx, binary.LittleEndian.Uint32(request.Data))
+		} else {
+			var name string
+			name, err = requestName(service, request)
+			if err == nil {
+				group, err = service.GroupByName(ctx, name)
+			}
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := checkDomain(ctx, service, request.Domain, group.Domain); err != nil {
+			return nil, nil, err
+		}
+		name, err := nativeName(ctx, service, group.Domain, group.Name)
+		if err != nil {
+			return nil, nil, err
+		}
+		data := make([]byte, 524)
+		if err := putString(data[:256], name); err != nil {
+			return nil, nil, err
+		}
+		if err := putString(data[256:512], "*"); err != nil {
+			return nil, nil, err
+		}
+		binary.LittleEndian.PutUint32(data[512:], group.GID)
+		var members strings.Builder
+		for i, member := range group.Members {
+			user, err := service.UserByName(ctx, member)
+			if err != nil {
+				return nil, nil, err
+			}
+			qualified, err := nativeName(ctx, service, user.Domain, user.Username)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !utf8.ValidString(qualified) || strings.ContainsAny(qualified, ",\x00\r\n") {
+				return nil, nil, queryError(identityquery.InvalidMapping, "invalid native group member")
+			}
+			separator := 0
+			if i > 0 {
+				separator = 1
+			}
+			if len(qualified) > protocol.NativeWinbindMaxExtra-members.Len()-separator-1 {
+				return nil, nil, queryError(identityquery.TooLarge, "native group member payload exceeds profile limit")
+			}
+			if i > 0 {
+				members.WriteByte(',')
+			}
+			members.WriteString(qualified)
+		}
+		binary.LittleEndian.PutUint32(data[516:], uint32(len(group.Members)))
+		return data, append([]byte(members.String()), 0), nil
+	case "GETGROUPS":
+		name, err := requestName(service, request)
+		if err != nil {
+			return nil, nil, err
+		}
+		membership, err := service.Groups(ctx, name)
+		if err != nil {
+			return nil, nil, err
+		}
+		count := 1 + len(membership.Supplementary)
+		if count > protocol.NativeWinbindMaxExtra/4 {
+			return nil, nil, queryError(identityquery.TooLarge, "native membership exceeds profile limit")
+		}
+		data, extra := make([]byte, 4), make([]byte, 4*count)
+		binary.LittleEndian.PutUint32(data, uint32(count))
+		binary.LittleEndian.PutUint32(extra, membership.Primary)
+		for i, gid := range membership.Supplementary {
+			binary.LittleEndian.PutUint32(extra[4*(i+1):], gid)
+		}
+		return data, extra, nil
+	}
+	return nil, nil, queryError(identityquery.Unsupported, "unsupported native POSIX query")
+}
+
+func checkDomain(ctx context.Context, service *identityquery.Service, selector, actual string) error {
+	if selector == "" {
+		return nil
+	}
+	info, err := service.DomainInfo(ctx, selector)
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(info.DNSName, actual) {
+		return queryError(identityquery.InvalidRequest, "native request domain does not own result")
+	}
+	return nil
+}

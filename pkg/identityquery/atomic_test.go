@@ -1,0 +1,88 @@
+package identityquery
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+)
+
+func TestAtomicProjectionSharesFenceAndRetriesWholeRead(t *testing.T) {
+	backend := fixtureBackend()
+	service := serviceFor(t, backend)
+	var changed atomic.Bool
+	backend.onRead = func() {
+		if changed.CompareAndSwap(false, true) {
+			backend.revision.Add(1)
+		}
+	}
+	opens, attempts := 0, 0
+	open := service.scopes[0].Open
+	service.scopes[0].Open = func(ctx context.Context) (Backend, func() error) {
+		opens++
+		return open(ctx)
+	}
+	var escaped context.Context
+	err := service.Atomic(t.Context(), func(ctx context.Context) error {
+		attempts++
+		escaped = ctx
+		if _, err := service.UserByName(ctx, "alice"); err != nil {
+			return err
+		}
+		if _, err := service.GroupByGID(ctx, 2002); err != nil {
+			return err
+		}
+		_, err := service.NetbiosName(ctx, "")
+		return err
+	})
+	if err != nil || attempts != 2 || opens != 2 {
+		t.Fatalf("atomic projection did not retry once with one view per attempt: attempts=%d opens=%d err=%v", attempts, opens, err)
+	}
+	if _, err := service.UserByName(escaped, "alice"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("escaped atomic context remained usable: %v", err)
+	}
+}
+
+func TestAtomicProjectionRefusesPersistentChangeAndCancellation(t *testing.T) {
+	backend := fixtureBackend()
+	service := serviceFor(t, backend)
+	backend.onRead = func() { backend.revision.Add(1) }
+	err := service.Atomic(t.Context(), func(ctx context.Context) error {
+		_, err := service.UserByName(ctx, "alice")
+		return err
+	})
+	if CodeOf(err) != Busy || !errors.Is(err, ldapattr.ErrIdentityChanged) {
+		t.Fatalf("unstable atomic projection succeeded: %v", err)
+	}
+	backend.onRead = nil
+	ctx, cancel := context.WithCancel(t.Context())
+	err = service.Atomic(ctx, func(ctx context.Context) error {
+		cancel()
+		_, err := service.UserByName(ctx, "alice")
+		return err
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled nested read succeeded: %v", err)
+	}
+	if err := service.Atomic(t.Context(), nil); CodeOf(err) != InvalidRequest {
+		t.Fatalf("nil callback accepted: %v", err)
+	}
+}
+
+func TestAtomicProjectionDoesNotBorrowAnotherServiceView(t *testing.T) {
+	left, right := serviceFor(t, fixtureBackend()), serviceFor(t, fixtureBackend())
+	var rightOpens atomic.Int32
+	open := right.scopes[0].Open
+	right.scopes[0].Open = func(ctx context.Context) (Backend, func() error) {
+		rightOpens.Add(1)
+		return open(ctx)
+	}
+	if err := left.Atomic(t.Context(), func(ctx context.Context) error {
+		_, err := right.UserByName(ctx, "alice")
+		return err
+	}); err != nil || rightOpens.Load() != 1 {
+		t.Fatalf("unrelated service inherited another query view: %v", err)
+	}
+}

@@ -1127,7 +1127,7 @@ configuration was installed or changed on the host. Phase 5/F6 remains
 
 ### 7.4 LQ03 native profile implementation
 
-**LQ03.1 DONE; LQ03 overall IN PROGRESS.** The
+**LQ03.1/LQ03.2 DONE; LQ03 overall IN PROGRESS.** The
 [immutable registry and framing codec](pkg/protocol/native_winbind.go) selects
 only the eight exact LQ00 tuple IDs, never a guessed interface or packet-length
 fallback. Interface 31 uses its measured 2128-byte request; 32/33 use 2136 bytes,
@@ -1154,10 +1154,40 @@ go test -count=1 -timeout=120s ./pkg/protocol
 The inventory supplies immutable image IDs, binary receipts and read-only NSS
 probe paths; its restoration is not an automatic dependency install.
 
-This proves framing, not successful POSIX/SID/DC queries, authentication,
-enumeration, native-only runtime startup or host integration. New endpoint
-runtime gates remain closed until the remaining LQ03 units are implemented and
-qualified. No host service path or NSS/PAM/resolver configuration was changed.
+The [native responder](pkg/winbindquery/responder.go) additionally implements
+public version/info/ping, name/UID/SID passwd lookup, name/GID group lookup and
+primary-plus-deduplicated supplementary groups. Native fixed strings are checked
+instead of truncated; group members use the measured comma-separated extra
+payload, and GIDs use native 32-bit little-endian elements. Exact fixed-string
+and 128 KiB membership-payload boundaries are tested. Unsupported commands and
+flags cannot enter the semantic provider. Only the stock client's
+`WBFLAG_RECURSE` **version bootstrap** is allowed; it does not enable internal
+commands or private sockets. Version negotiation must precede provider work.
+
+Read-only [generation borrowing](pkg/reconfigure/identity_queries.go) pins the
+owner through query projection encoding, cancels on retirement, and refuses an
+unavailable provider. [Atomic projections](pkg/identityquery/service.go) share
+one existing backend/freshness fence across nested semantic reads and retry the
+whole projection once, rather than mixing passwd/member/metadata revisions.
+The [Domain factory](pkg/handlers/query.go) exposes that same semantic boundary
+without constructing a credential-capable legacy handler. No protocol-specific
+directory cache is added.
+
+The [POSIX stock-client matrix](pkg/winbindquery/clients_test.go) passes all
+eight frozen tuples, one profile at a time: official NSS passwd/group name/ID
+lookups, missing identities, one-byte-buffer ERANGE retries, canonical names,
+members and initgroups; official `wbinfo`/libwbclient ping, user/group records
+and groups. Its fixture uses the LQ02 owned endpoint lifecycle and checks kernel
+peer metadata through the actual native provider context. Run with the same
+inventory variable and `go test -count=1 -timeout=120s ./pkg/winbindquery
+-run '^TestStockNativeQueryMatrix$' -v`. Full affected-owner normal/vet checks
+and both race/shuffle seeds at count=2 pass.
+
+This proves framing and synthetic POSIX queries, not SID/batch/DC support,
+authentication, enumeration, native-only production startup or host integration.
+New endpoint runtime gates remain closed until the remaining LQ03 units are
+implemented and qualified. No host service path or NSS/PAM/resolver
+configuration was changed.
 
 ## 8. LLM-executable implementation roadmap
 

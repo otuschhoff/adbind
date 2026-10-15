@@ -127,10 +127,44 @@ type session struct {
 	fences   []func() error
 }
 
+type atomicReadKey struct{}
+type atomicRead struct {
+	owner *Service
+	view  session
+}
+
+// Atomic assembles a read-only projection under one freshness fence. The
+// callback may be retried once and must not publish results or retain its
+// context. Nested queries reuse the same backend views.
+func (s *Service) Atomic(ctx context.Context, read func(context.Context) error) error {
+	if read == nil {
+		return failure(InvalidRequest, errors.New("atomic query callback is required"))
+	}
+	_, err := execute(ctx, s, func(view session) (struct{}, error) {
+		request, cancel := context.WithCancel(context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view}))
+		defer cancel()
+		return struct{}{}, read(request)
+	})
+	return err
+}
+
 func execute[T any](ctx context.Context, s *Service, query func(session) (T, error)) (T, error) {
 	var zero T
 	if ctx == nil {
 		return zero, failure(InvalidRequest, errors.New("query context is required"))
+	}
+	if err := ctx.Err(); err != nil {
+		return zero, classified(err)
+	}
+	if read, ok := ctx.Value(atomicReadKey{}).(atomicRead); ok && read.owner == s {
+		value, err := query(read.view)
+		if ctx.Err() != nil {
+			return zero, classified(ctx.Err())
+		}
+		if err != nil {
+			return zero, classified(err)
+		}
+		return value, nil
 	}
 	// A read-through may populate its own cache. Retry once under the new fence,
 	// but never return a cross-domain result assembled across changing revisions.
