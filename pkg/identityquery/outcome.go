@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -24,6 +25,7 @@ const (
 	TooLarge       Code = "too_large"
 	Cancelled      Code = "cancelled"
 	Deadline       Code = "deadline"
+	Denied         Code = "denied"
 	EnumerationEnd Code = "enumeration_end"
 )
 
@@ -60,6 +62,8 @@ func CodeOf(err error) Code {
 		return InvalidMapping
 	case ldap.IsErrorWithCode(err, ldap.LDAPResultBusy):
 		return Busy
+	case errors.Is(err, fs.ErrPermission), ldap.IsErrorWithCode(err, ldap.LDAPResultInsufficientAccessRights):
+		return Denied
 	case ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded), ldap.IsErrorWithCode(err, ldap.LDAPResultAdminLimitExceeded):
 		return TooLarge
 	default:

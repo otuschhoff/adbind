@@ -1,0 +1,27 @@
+package sssdquery
+
+import "github.com/otuschhoff/adbind/pkg/protocol"
+
+func Capabilities(profileID string) ([]string, error) {
+	profile, err := protocol.SSSDProfileByID(profileID)
+	if err != nil {
+		return nil, err
+	}
+	var result []string
+	for raw := uint32(0); raw <= 0x130; raw++ {
+		command, known := profile.Command(raw)
+		if !known {
+			continue
+		}
+		switch command {
+		case "GET_VERSION", "GETPWNAM", "GETPWUID", "GETGRNAM", "GETGRGID", "INITGR",
+			"GETSIDBYNAME", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID",
+			"GETNAMEBYSID", "GETIDBYSID", "GETORIGBYNAME",
+			"GETORIGBYUSERNAME", "GETORIGBYGROUPNAME", "GETSIDBYUSERNAME", "GETSIDBYGROUPNAME":
+			result = append(result, command)
+		case "GETPWNAM_EX", "GETPWUID_EX", "GETGRNAM_EX", "GETGRGID_EX", "INITGR_EX":
+			result = append(result, command+"(flags=0)")
+		}
+	}
+	return result, nil
+}
