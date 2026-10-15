@@ -37,7 +37,7 @@ func newFixture(t *testing.T) (*identityquery.Service, *fixtureBackend) {
 		},
 	}
 	service, err := identityquery.New([]identityquery.Scope{{
-		DNSName: "example.test", Aliases: []string{"EXAMPLE"},
+		DNSName: "example.test", Aliases: []string{"EXAMPLE"}, ComputerName: "LQHOST", Primary: true,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := *backend
 			view.ctx = ctx
@@ -174,7 +174,10 @@ func (b *fixtureBackend) ResolveMemberName(string) (string, error) {
 	return "", &identityquery.Error{Code: identityquery.Unsupported, Cause: errors.New("fixture has no DN member lookup")}
 }
 func (b *fixtureBackend) GetNetbiosName() (string, error) { return "EXAMPLE", b.check() }
-func (b *fixtureBackend) GetDomainSID() (string, error)   { return fixtureSID, b.check() }
+func (b *fixtureBackend) GetDomainProperties() (identityquery.DomainProperties, error) {
+	return identityquery.DomainProperties{NativeMode: true, ActiveDirectory: true}, b.check()
+}
+func (b *fixtureBackend) GetDomainSID() (string, error) { return fixtureSID, b.check() }
 func (b *fixtureBackend) GetComputerSID(string) (string, error) {
 	return fixtureSID + "-3000", b.check()
 }

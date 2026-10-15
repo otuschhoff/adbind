@@ -3,11 +3,13 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
@@ -102,7 +104,7 @@ func (h *Handler) initializeQueryBoundary() error {
 		return nil
 	}
 	var err error
-	h.queries, err = newDomainIdentityQueries(h.domainObj, h.domain, h.dnsDomain, h.config)
+	h.queries, err = newDomainIdentityQueries(h.domainObj, h.domain, h.dnsDomain, "", h.config)
 	return err
 }
 
@@ -112,10 +114,28 @@ func NewDomainIdentityQueries(owner *domain.Domain, cfg *config.Config) (*identi
 	if owner == nil || cfg == nil {
 		return nil, fmt.Errorf("identity queries require a Domain owner and configuration")
 	}
-	return newDomainIdentityQueries(owner, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg)
+	var computerName string
+	if cfg.Kerberos != nil && cfg.Kerberos.JoinIdentity != nil {
+		identity := cfg.Kerberos.JoinIdentity
+		if err := identity.Validate(); err != nil {
+			return nil, err
+		}
+		parts, err := keytabutil.ParsePrincipal(identity.Principal, strings.ToUpper(identity.Domain))
+		if err != nil {
+			return nil, err
+		}
+		computerName = strings.TrimSuffix(parts[0], "$")
+	} else {
+		host, err := os.Hostname()
+		if err != nil {
+			return nil, fmt.Errorf("read native query computer identity: %w", err)
+		}
+		computerName, _, _ = strings.Cut(host, ".")
+	}
+	return newDomainIdentityQueries(owner, cfg.Domain.Name, cfg.Domain.DNSDomain, strings.ToUpper(computerName), cfg)
 }
 
-func newDomainIdentityQueries(owner *domain.Domain, name, dnsName string, cfg *config.Config) (*identityquery.Service, error) {
+func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName string, cfg *config.Config) (*identityquery.Service, error) {
 	if dnsName != "" && !strings.EqualFold(strings.TrimSuffix(dnsName, "."), owner.DNSDomain()) {
 		return nil, fmt.Errorf("handler query scope does not match its Domain owner")
 	}
@@ -127,7 +147,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName string, cfg *c
 		aliases = append(aliases, cfg.Domain.NetbiosName)
 	}
 	return identityquery.New([]identityquery.Scope{{
-		DNSName: owner.DNSDomain(), Aliases: aliases,
+		DNSName: owner.DNSDomain(), Aliases: aliases, ComputerName: computerName, Primary: true,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)
 			durations, _ := ctx.Value(queryDurationsKey{}).(*domain.CallDurations)

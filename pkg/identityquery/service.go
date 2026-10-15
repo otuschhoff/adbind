@@ -39,9 +39,11 @@ type Backend interface {
 
 // Open binds both reads and the freshness fence to the supplied context.
 type Scope struct {
-	DNSName string
-	Aliases []string
-	Open    func(context.Context) (Backend, func() error)
+	DNSName      string
+	Aliases      []string
+	ComputerName string
+	Primary      bool
+	Open         func(context.Context) (Backend, func() error)
 }
 
 type Service struct {
@@ -54,7 +56,12 @@ func New(scopes []Scope) (*Service, error) {
 		return nil, failure(InvalidRequest, errors.New("at least one query domain is required"))
 	}
 	s := &Service{aliases: make(map[string]int), scopes: make([]Scope, len(scopes))}
+	primary := false
 	for i, scope := range scopes {
+		if scope.Primary && primary {
+			return nil, failure(Ambiguous, errors.New("multiple primary query domains"))
+		}
+		primary = primary || scope.Primary
 		scope.DNSName = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(scope.DNSName), "."))
 		if scope.DNSName == "" || strings.ContainsAny(scope.DNSName, "\\/@\x00\r\n") || scope.Open == nil {
 			return nil, failure(InvalidRequest, errors.New("invalid query domain"))

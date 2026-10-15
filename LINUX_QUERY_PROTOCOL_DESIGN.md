@@ -1127,7 +1127,7 @@ configuration was installed or changed on the host. Phase 5/F6 remains
 
 ### 7.4 LQ03 native profile implementation
 
-**LQ03.1/LQ03.2 DONE; LQ03 overall IN PROGRESS.** The
+**LQ03.1-LQ03.3 DONE; LQ03 overall IN PROGRESS.** The
 [immutable registry and framing codec](pkg/protocol/native_winbind.go) selects
 only the eight exact LQ00 tuple IDs, never a guessed interface or packet-length
 fallback. Interface 31 uses its measured 2128-byte request; 32/33 use 2136 bytes,
@@ -1183,7 +1183,32 @@ inventory variable and `go test -count=1 -timeout=120s ./pkg/winbindquery
 -run '^TestStockNativeQueryMatrix$' -v`. Full affected-owner normal/vet checks
 and both race/shuffle seeds at count=2 pass.
 
-This proves framing and synthetic POSIX queries, not SID/batch/DC support,
+The [SID adapter](pkg/winbindquery/sid.go) implements typed name/SID and
+UID/GID mappings, ordered ID/SID and RID/name batches, translated SID/domain
+tables, and distinct token/domain-group SID sets. Batches retain duplicates and
+unmapped positions, with source-defined `-` versus empty-line representations;
+they are bounded to 4096 items and 128 KiB. Ambiguity, provider failures, unknown
+foreign domains and stale generations discard the entire encoded result.
+`GETSIDALIASES` is not approximated by a user-token lookup.
+Explicit computer identity and optional domain-property facts support stock
+client metadata bootstrap; missing property providers fail unsupported rather
+than inventing native-mode/AD flags.
+
+The same eight-tuple matrix now verifies exact official CLI output and compiles
+an [independent C caller](pkg/winbindquery/testdata/wbc_native_client.c) against
+each exact public header and stock libwbclient, including a real `-m32` caller.
+It checks account types, unmapped positions, duplicate ordering, domain/name
+arrays and SID values. All frozen libraries omit the `wbcLookupSids`
+domain-count output; the caller explicitly verifies this upstream defect while
+checking the returned domain table. Consequently `wbinfo --lookup-sids` is not
+a usable oracle: older clients display `<none>`, newer ones use an uninitialized
+count, and pinned 4.23+ source additionally writes a SID through a freed pointer.
+The unmodified official library API, not an unsafe CLI workaround or changed
+server bytes, qualifies this operation. Other listed CLI operations remain
+qualified. A 30-second SID-batch fuzz run passes over 492,000 executions;
+affected-owner tests/vet and both maintained race seeds at count=2 pass.
+
+This proves framing and synthetic POSIX/SID/batch queries, not DC support,
 authentication, enumeration, native-only production startup or host integration.
 New endpoint runtime gates remain closed until the remaining LQ03 units are
 implemented and qualified. No host service path or NSS/PAM/resolver
