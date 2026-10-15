@@ -1,0 +1,2806 @@
+{
+  "architecture": "x86_64",
+  "base_image": {
+    "image": "opensuse/leap",
+    "layers": [
+      {
+        "digest": "sha256:48e6054cfc6cb78f933854ebcabac13a0b2bea15822956ba74f03d6bde784f13",
+        "mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip",
+        "size": 42445393,
+        "x-osdp-filename": "sha256:48e6054cfc6cb78f933854ebcabac13a0b2bea15822956ba74f03d6bde784f13"
+      }
+    ],
+    "manifest": "sha256:0ca61694582b062a49b5f79154bff363ebe7ce28d5542fb6c5f63306f222695f",
+    "tag": "16.0"
+  },
+  "binaries": {
+    "idmap_helper": {
+      "elf_class": 2,
+      "path": "/usr/lib64/libsss_nss_idmap.so.0",
+      "sha256": "f3441fa24f5b9a970811b4d1a18dbe35acc0070cc850b5dd56cdc905eca58e01"
+    },
+    "libc": {
+      "elf_class": 2,
+      "path": "/usr/lib64/libc.so.6",
+      "sha256": "9fb8b0e9e0a49e937df58a73291374cde2eae4d26f29f79a49fd4c0839d4be77"
+    },
+    "nss_sss": {
+      "elf_class": 2,
+      "path": "/usr/lib64/libnss_sss.so.2",
+      "sha256": "427972ade86b06bf746b4a199bb4d0c976335b576926e71d38a4d90ab793e267"
+    },
+    "nss_winbind": {
+      "elf_class": 2,
+      "path": "/usr/lib64/libnss_winbind.so.2",
+      "sha256": "a84133c19526d882ce30a431cd6335d7a5cd4ed6ca604b2ee89b6bb8f5453380"
+    },
+    "sssd": {
+      "elf_class": 2,
+      "path": "/usr/sbin/sssd",
+      "sha256": "496ccb4d1ae18cae653da03136e35156e28c0e0f4dabceef949428b4e8d76e35"
+    },
+    "wbinfo": {
+      "elf_class": 2,
+      "path": "/usr/bin/wbinfo",
+      "sha256": "55e7b04c5fa5d08fb902bcea12811a2b3791c46d82ac13a249a73556e360f717"
+    },
+    "winbindd": {
+      "elf_class": 2,
+      "path": "/usr/sbin/winbindd",
+      "sha256": "4404a998a739e0ae2bd5ffb10e8033d6aa5288106b10c12cd6016d9ae9a8bcc9"
+    }
+  },
+  "calls": [
+    {
+      "arguments": [
+        "wbinfo",
+        "--ping"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 32
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        }
+      ],
+      "name": "wbinfo-ping",
+      "result": "Ping to winbindd succeeded"
+    },
+    {
+      "arguments": [
+        "wbinfo",
+        "--name-to-sid",
+        "LQHOST\\lqfixture"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 42
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 34
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 35
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 22
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        }
+      ],
+      "name": "wbinfo-name-sid",
+      "result": "S-1-5-21-749-139-949-1000 SID_USER (1)"
+    },
+    {
+      "arguments": [
+        "wbinfo",
+        "--sid-to-name",
+        "S-1-5-21-749-139-949-1000"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 21
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 42
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 34
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 35
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "wbinfo-sid-name",
+      "result": "LQHOST\\lqfixture 1"
+    },
+    {
+      "arguments": [
+        "getent",
+        "-s",
+        "sss",
+        "passwd",
+        "lqfixture"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001100000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        }
+      ],
+      "name": "getent-passwd",
+      "result": "lqfixture:*:20001:20001:Fixture:/home/lqfixture:/bin/sh"
+    },
+    {
+      "arguments": [
+        "getent",
+        "-s",
+        "sss",
+        "group",
+        "lqextra"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "180000002100000000000000000000006c71657874726100",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "frame": "340000002100000000000000000000000100000000000000224e0000010000006c716578747261002a006c716669787475726500",
+          "length": 52,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        }
+      ],
+      "name": "getent-group",
+      "result": "lqextra:*:20002:lqfixture"
+    },
+    {
+      "arguments": [
+        "/usr/bin/python3",
+        "/lq00/idmap_client.py"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001101000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 273
+        },
+        {
+          "direction": "read",
+          "frame": "10000000110100001600000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 22,
+          "word1": 273
+        }
+      ],
+      "name": "idmap-name-sid",
+      "result": {
+        "errno": 2
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwnam",
+        "lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001100000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        }
+      ],
+      "name": "sss-pwnam-lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwnam",
+        "lqfixture",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001100000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001100000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        }
+      ],
+      "name": "sss-pwnam-lqfixture-1",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwnam",
+        "lq_absent",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c715f616273656e7400",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "180000001100000000000000000000000000000000000000",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        }
+      ],
+      "name": "sss-pwnam-lq_absent-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwuid",
+        "20001",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "14000000120000000000000000000000214e0000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 18
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001200000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 18
+        }
+      ],
+      "name": "sss-pwuid-20001-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grnam",
+        "lqextra",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "180000002100000000000000000000006c71657874726100",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "frame": "340000002100000000000000000000000100000000000000224e0000010000006c716578747261002a006c716669787475726500",
+          "length": 52,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        }
+      ],
+      "name": "sss-grnam-lqextra-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "gid": 20002,
+        "members": [
+          "lqfixture"
+        ],
+        "name": "lqextra",
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grnam",
+        "lqextra",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "180000002100000000000000000000006c71657874726100",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "frame": "340000002100000000000000000000000100000000000000224e0000010000006c716578747261002a006c716669787475726500",
+          "length": 52,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        }
+      ],
+      "name": "sss-grnam-lqextra-1",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gid": 20002,
+        "members": [
+          "lqfixture"
+        ],
+        "name": "lqextra",
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grnam",
+        "lq_absent",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000002100000000000000000000006c715f616273656e7400",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "frame": "180000002100000000000000000000000000000000000000",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        }
+      ],
+      "name": "sss-grnam-lq_absent-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grgid",
+        "20002",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "14000000220000000000000000000000224e0000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 34
+        },
+        {
+          "direction": "read",
+          "frame": "340000002200000000000000000000000100000000000000224e0000010000006c716578747261002a006c716669787475726500",
+          "length": 52,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 34
+        }
+      ],
+      "name": "sss-grgid-20002-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "gid": 20002,
+        "members": [
+          "lqfixture"
+        ],
+        "name": "lqextra",
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "initgroups",
+        "lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000002600000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 38
+        },
+        {
+          "direction": "read",
+          "frame": "1c0000002600000000000000000000000100000000000000224e0000",
+          "length": 28,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 38
+        }
+      ],
+      "name": "sss-initgroups-lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "groups": [
+          20002
+        ],
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwent",
+        "-",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "10000000130000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 19
+        },
+        {
+          "direction": "read",
+          "frame": "10000000130000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 19
+        },
+        {
+          "direction": "write",
+          "frame": "1400000014000000000000000000000000010000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 20
+        },
+        {
+          "direction": "read",
+          "frame": "710000001400000000000000000000000200000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800feff0000feff00006e6f626f6479002a004e6f626f6479002f002f62696e2f66616c736500",
+          "length": 113,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 20
+        },
+        {
+          "direction": "write",
+          "frame": "10000000150000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 21
+        },
+        {
+          "direction": "read",
+          "frame": "10000000150000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 21
+        }
+      ],
+      "name": "sss-pwent---1",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grent",
+        "-",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "10000000230000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 35
+        },
+        {
+          "direction": "read",
+          "frame": "10000000230000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 35
+        },
+        {
+          "direction": "write",
+          "frame": "1400000024000000000000000000000000010000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 36
+        },
+        {
+          "direction": "read",
+          "frame": "5a0000002400000000000000000000000300000000000000224e0000010000006c716578747261002a006c716669787475726500feff0000000000006e6f67726f7570002a00214e0000000000006c7166697874757265002a00",
+          "length": 90,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 36
+        },
+        {
+          "direction": "write",
+          "frame": "10000000250000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 37
+        },
+        {
+          "direction": "read",
+          "frame": "10000000250000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 37
+        }
+      ],
+      "name": "sss-grent---1",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gid": 20002,
+        "members": [
+          "lqfixture"
+        ],
+        "name": "lqextra",
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwnam",
+        "LQHOST\\lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-pwnam-LQHOST\\lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwnam",
+        "LQHOST\\lqfixture",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-pwnam-LQHOST\\lqfixture-1",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwnam",
+        "lq_absent",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-pwnam-lq_absent-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwuid",
+        "20001",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-pwuid-20001-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grnam",
+        "LQHOST\\lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 4
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-grnam-LQHOST\\lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grnam",
+        "LQHOST\\lqfixture",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 4
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-grnam-LQHOST\\lqfixture-1",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grnam",
+        "lq_absent",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 4
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-grnam-lq_absent-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grgid",
+        "20002",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 5
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-grgid-20002-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "initgroups",
+        "LQHOST\\lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 6
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-initgroups-LQHOST\\lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwent",
+        "-",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 7
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 9
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 8
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        }
+      ],
+      "name": "winbind-pwent---1",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grent",
+        "-",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 10
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 12
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 11
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/var/run/samba/winbindd/pipe",
+          "word1": 2
+        }
+      ],
+      "name": "winbind-grent---1",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    }
+  ],
+  "client_abi": "amd64",
+  "client_controls": [
+    {
+      "buffer": 65536,
+      "case": "notfound",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "errno-2",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 2,
+        "first_errno": 2,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "errno-5",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 5,
+        "first_errno": 5,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "errno-11",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 11,
+        "first_errno": 11,
+        "first_status": -2,
+        "status": -2
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "bad-command",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 74,
+        "first_errno": 74,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "multiple-results",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 74,
+        "first_errno": 74,
+        "first_status": -2,
+        "status": -2
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "short-record",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 74,
+        "first_errno": 74,
+        "first_status": -2,
+        "status": -2
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "bad-version",
+      "commands": [
+        1
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 14,
+        "first_errno": 14,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "unavailable",
+      "commands": [],
+      "module": "sss",
+      "result": {
+        "errno": 2,
+        "first_errno": 2,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "notfound",
+      "commands": [
+        0,
+        1
+      ],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "bad-version",
+      "commands": [
+        0
+      ],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 1,
+      "case": "passwd",
+      "commands": [
+        0,
+        1,
+        1
+      ],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "LQHOST\\lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "buffer": 1,
+      "case": "group",
+      "commands": [
+        0,
+        4,
+        4
+      ],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gid": 20002,
+        "members": [
+          "LQHOST\\lqfixture"
+        ],
+        "name": "LQHOST\\lqextra",
+        "status": 1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "unavailable",
+      "commands": [],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": -1,
+        "status": -1
+      }
+    }
+  ],
+  "compiler": "gcc (SUSE Linux) 15.3.0",
+  "harness_sha256": {
+    "client_errors.py": "51e7bfc34829ef84032d819315c22c9246c315f452e081136d7b2f4e3faca5e6",
+    "collect.py": "0469cf194c63e7a188cb5f26cd101f00d28bb86aa0c1885438b9cf7ea0f47762",
+    "idmap_client.py": "0aa37ece78f8a246236a42d959c20b88b4edc9df1931715882a1fa7179210014",
+    "nss_client.c": "1543bbef077a25e0de887442dd790a32f4679e96a7a3396444647d7eec279ba2",
+    "probe.py": "a8184af83996041ad6bace9965014771ed00e5c35b4d08b2feaacfaaa5920151",
+    "reference.py": "1cd3c8e279655ad142a594409a04a418934a4a3eabe826ac20fcf00c1bfad932",
+    "sssd_layout.c": "8f03c325e55785137d82ae2689570c745ae94c3f8aa9493f9cf031c71c976411",
+    "sssd_probe_config.h": "bfcf4281b43406e0d5e581bc0cffd083f1bed848163d1e04b9c5b8536324d09a",
+    "winbind_layout.c": "de5d6623d8aebe7d226200fc75f7b1ad52bce65925bd227da949f636806ab244"
+  },
+  "harness_uid": 1000,
+  "image_id": "sha256:8e60d25e2812e815fbbb1580c4e215fc560301c4949ca3d55f1e635ba72a59e6",
+  "layout": {
+    "commands": {
+      "ALLOCATE_GID": 28,
+      "ALLOCATE_UID": 27,
+      "CCACHE_NTLMAUTH": 55,
+      "CCACHE_SAVE": 56,
+      "CHANGE_MACHACC": 30,
+      "CHECK_MACHACC": 29,
+      "DC_INFO": 38,
+      "DOMAIN_INFO": 35,
+      "DOMAIN_NAME": 34,
+      "DSGETDCNAME": 37,
+      "DUAL_GETSIDALIASES": 53,
+      "DUAL_GID2SID": 51,
+      "DUAL_NDRCMD": 54,
+      "DUAL_SID2GID": 48,
+      "DUAL_SID2UID": 47,
+      "DUAL_SIDS2XIDS": 49,
+      "DUAL_UID2SID": 50,
+      "DUAL_USERINFO": 52,
+      "ENDGRENT": 11,
+      "ENDPWENT": 8,
+      "GETDCNAME": 36,
+      "GETGRENT": 12,
+      "GETGRGID": 5,
+      "GETGRLST": 41,
+      "GETGRNAM": 4,
+      "GETGROUPS": 6,
+      "GETPWENT": 9,
+      "GETPWNAM": 1,
+      "GETPWSID": 3,
+      "GETPWUID": 2,
+      "GETSIDALIASES": 46,
+      "GETUSERDOMGROUPS": 45,
+      "GETUSERSIDS": 44,
+      "INFO": 33,
+      "INTERFACE_VERSION": 0,
+      "LIST_GROUPS": 19,
+      "LIST_TRUSTDOM": 20,
+      "LIST_USERS": 18,
+      "LOOKUPNAME": 22,
+      "LOOKUPRIDS": 23,
+      "LOOKUPSID": 21,
+      "LOOKUPSIDS": 24,
+      "NETBIOS_NAME": 42,
+      "NUM_CMDS": 57,
+      "PAM_AUTH": 13,
+      "PAM_AUTH_CRAP": 14,
+      "PAM_CHAUTHTOK": 15,
+      "PAM_CHNG_PSWD_AUTH_CRAP": 17,
+      "PAM_LOGOFF": 16,
+      "PING": 32,
+      "PING_DC": 31,
+      "PRIV_PIPE_DIR": 43,
+      "SETGRENT": 10,
+      "SETPWENT": 7,
+      "SIDS_TO_XIDS": 25,
+      "WINS_BYIP": 39,
+      "WINS_BYNAME": 40,
+      "XIDS_TO_SIDS": 26
+    },
+    "compiler": "gcc (SUSE Linux) 15.3.0",
+    "endian": "little",
+    "flags": [
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-fuse-ld=bfd"
+    ],
+    "header_sha256": "9d4c6ade2cc86d982c66474f4a1db070a8de76d09f7d077033097b26b46a345d",
+    "interface": 33,
+    "max_extra": 131072,
+    "offsets": {
+      "WINBINDD_GR.gr_gid": 512,
+      "WINBINDD_GR.gr_mem_ofs": 520,
+      "WINBINDD_GR.gr_name": 0,
+      "WINBINDD_GR.gr_passwd": 256,
+      "WINBINDD_GR.num_gr_mem": 516,
+      "WINBINDD_PW.pw_dir": 776,
+      "WINBINDD_PW.pw_gecos": 520,
+      "WINBINDD_PW.pw_gid": 516,
+      "WINBINDD_PW.pw_name": 0,
+      "WINBINDD_PW.pw_passwd": 256,
+      "WINBINDD_PW.pw_shell": 1032,
+      "WINBINDD_PW.pw_uid": 512,
+      "struct winbindd_request.client_name": 280,
+      "struct winbindd_request.cmd": 4,
+      "struct winbindd_request.data": 320,
+      "struct winbindd_request.data.dsgetdcname.domain_guid": 576,
+      "struct winbindd_request.data.dsgetdcname.domain_name": 320,
+      "struct winbindd_request.data.dsgetdcname.flags": 1088,
+      "struct winbindd_request.data.dsgetdcname.site_name": 832,
+      "struct winbindd_request.data.gid": 320,
+      "struct winbindd_request.data.groupname": 320,
+      "struct winbindd_request.data.list_all_domains": 320,
+      "struct winbindd_request.data.name.dom_name": 320,
+      "struct winbindd_request.data.name.name": 576,
+      "struct winbindd_request.data.num_entries": 320,
+      "struct winbindd_request.data.sid": 320,
+      "struct winbindd_request.data.uid": 320,
+      "struct winbindd_request.data.username": 320,
+      "struct winbindd_request.domain_name": 24,
+      "struct winbindd_request.extra_data": 2120,
+      "struct winbindd_request.extra_len": 2128,
+      "struct winbindd_request.flags": 20,
+      "struct winbindd_request.length": 0,
+      "struct winbindd_request.null_term": 2132,
+      "struct winbindd_request.original_cmd": 8,
+      "struct winbindd_request.pid": 12,
+      "struct winbindd_request.traceid": 312,
+      "struct winbindd_request.wb_flags": 16,
+      "struct winbindd_response.data": 8,
+      "struct winbindd_response.data.domain_info.active_directory": 777,
+      "struct winbindd_response.data.domain_info.alt_name": 264,
+      "struct winbindd_response.data.domain_info.name": 8,
+      "struct winbindd_response.data.domain_info.native_mode": 776,
+      "struct winbindd_response.data.domain_info.primary": 778,
+      "struct winbindd_response.data.domain_info.sid": 520,
+      "struct winbindd_response.data.dsgetdcname.client_site_name": 1552,
+      "struct winbindd_response.data.dsgetdcname.dc_address": 264,
+      "struct winbindd_response.data.dsgetdcname.dc_address_type": 520,
+      "struct winbindd_response.data.dsgetdcname.dc_flags": 1292,
+      "struct winbindd_response.data.dsgetdcname.dc_site_name": 1296,
+      "struct winbindd_response.data.dsgetdcname.dc_unc": 8,
+      "struct winbindd_response.data.dsgetdcname.domain_guid": 524,
+      "struct winbindd_response.data.dsgetdcname.domain_name": 780,
+      "struct winbindd_response.data.dsgetdcname.forest_name": 1036,
+      "struct winbindd_response.data.info.samba_version": 9,
+      "struct winbindd_response.data.info.winbind_separator": 8,
+      "struct winbindd_response.data.name.dom_name": 8,
+      "struct winbindd_response.data.name.name": 264,
+      "struct winbindd_response.data.name.type": 520,
+      "struct winbindd_response.data.sid.sid": 8,
+      "struct winbindd_response.data.sid.type": 264,
+      "struct winbindd_response.extra_data": 4000,
+      "struct winbindd_response.length": 0,
+      "struct winbindd_response.result": 4
+    },
+    "request_flags": {
+      "WBFLAG_BIG_NTLMV2_BLOB": 65536,
+      "WBFLAG_FROM_NSS": 131072,
+      "WBFLAG_IS_PRIVILEGED": 1024,
+      "WBFLAG_PAM_AFS_TOKEN": 256,
+      "WBFLAG_PAM_AUTH_PAC": 64,
+      "WBFLAG_PAM_CACHED_LOGIN": 16384,
+      "WBFLAG_PAM_CONTACT_TRUSTDOM": 16,
+      "WBFLAG_PAM_FALLBACK_AFTER_KRB5": 8192,
+      "WBFLAG_PAM_GET_PWD_POLICY": 32768,
+      "WBFLAG_PAM_INFO3_NDR": 1,
+      "WBFLAG_PAM_INFO3_TEXT": 2,
+      "WBFLAG_PAM_KRB5": 4096,
+      "WBFLAG_PAM_LMKEY": 8,
+      "WBFLAG_PAM_NT_STATUS_SQUASH": 512,
+      "WBFLAG_PAM_UNIX_NAME": 128,
+      "WBFLAG_PAM_USER_SESSION_KEY": 4,
+      "WBFLAG_QUERY_ONLY": 32,
+      "WBFLAG_RECURSE": 2048
+    },
+    "results": {
+      "ERROR": 0,
+      "OK": 2,
+      "PENDING": 1
+    },
+    "sizes": {
+      "SMB_TIME_T": 8,
+      "WINBINDD_GR": 524,
+      "WINBINDD_PW": 1288,
+      "enum winbindd_cmd": 4,
+      "gid_t": 4,
+      "pid_t": 4,
+      "struct winbindd_request": 2136,
+      "struct winbindd_response": 4008,
+      "uid_t": 4,
+      "void *": 8
+    },
+    "version_request": "580800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "libc": "glibc 2.40",
+  "network": "none",
+  "package_archive_scope": "downloaded dependency closure; binary hashes identify exercised files, not dpkg/rpm database state",
+  "package_archives": [
+    {
+      "architecture": "noarch",
+      "file": "dbus-1-common-1.14.10-160000.2.2.noarch.rpm",
+      "package": "dbus-1-common",
+      "sha256": "9fc07c17ce7035a6a6285d1797904684341fe834e2b9684eafe632db9b699aed",
+      "source_package": "dbus-1-1.14.10-160000.2.2.src.rpm",
+      "version": "0:1.14.10-160000.2.2"
+    },
+    {
+      "architecture": "noarch",
+      "file": "libldap-data-2.6.13+157-160000.1.1.noarch.rpm",
+      "package": "libldap-data",
+      "sha256": "aa9a2e864f4188f0eea7bfc6d1b86a361413ffa81628eca7374626b91e4a831f",
+      "source_package": "openldap2_6-2.6.13+157-160000.1.1.src.rpm",
+      "version": "0:2.6.13+157-160000.1.1"
+    },
+    {
+      "architecture": "noarch",
+      "file": "libnl-config-3.11.0-160000.2.2.noarch.rpm",
+      "package": "libnl-config",
+      "sha256": "6a17e4364546ed5b3ae675a33ad2097ae3beb36e59dd1a2838e75d0887637358",
+      "source_package": "libnl3-3.11.0-160000.2.2.src.rpm",
+      "version": "0:3.11.0-160000.2.2"
+    },
+    {
+      "architecture": "noarch",
+      "file": "pkgconf-m4-2.2.0-160000.2.2.noarch.rpm",
+      "package": "pkgconf-m4",
+      "sha256": "e4e4eb5dbf88021bb8b89b767b6aedcf950c40df11014eaadd2cd27d160f041d",
+      "source_package": "pkgconf-2.2.0-160000.2.2.src.rpm",
+      "version": "0:2.2.0-160000.2.2"
+    },
+    {
+      "architecture": "noarch",
+      "file": "system-user-lp-20170617-160000.2.2.noarch.rpm",
+      "package": "system-user-lp",
+      "sha256": "6421e79684d3b4c416c7e391e7d76769eed67729668281ea5d06a089d1a0c054",
+      "source_package": "system-users-20170617-160000.2.2.src.rpm",
+      "version": "0:20170617-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "binutils-2.45-160000.3.1.x86_64.rpm",
+      "package": "binutils",
+      "sha256": "bcaf364f9922a90e534e7e20468c4b0afb0da9c03c69241e6b50e82cc451ac4c",
+      "source_package": "binutils-2.45-160000.3.1.src.rpm",
+      "version": "0:2.45-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "cpio-2.15-160000.3.1.x86_64.rpm",
+      "package": "cpio",
+      "sha256": "023172f9ea5f8dbda1e6a384cf7ae64301c0785db5747a2e530f956816c1d98b",
+      "source_package": "cpio-2.15-160000.3.1.src.rpm",
+      "version": "0:2.15-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "cpp-15-160000.2.2.x86_64.rpm",
+      "package": "cpp",
+      "sha256": "3fdcd70c3a5d0f9a51393b86dc4ad87727f32f9efa2ec0470451c3f6b3838af5",
+      "source_package": "gcc-15-160000.2.2.src.rpm",
+      "version": "0:15-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "cpp15-15.3.0+git11272-160000.2.1.x86_64.rpm",
+      "package": "cpp15",
+      "sha256": "3eaf285e197144dd7831eded9af02fc9fe0f333d9efb7582ba842285f090761d",
+      "source_package": "gcc15-15.3.0+git11272-160000.2.1.src.rpm",
+      "version": "0:15.3.0+git11272-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "cups-config-2.4.19-160000.2.1.x86_64.rpm",
+      "package": "cups-config",
+      "sha256": "555187dfcc9d5323863ee85a8cd45eb2a120278232fec7eb57b1c9f99023d3fc",
+      "source_package": "cups-2.4.19-160000.2.1.src.rpm",
+      "version": "0:2.4.19-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "cyrus-sasl-2.1.28-160000.3.1.x86_64.rpm",
+      "package": "cyrus-sasl",
+      "sha256": "e136e77e7c9da4d9c87b6a5471ba9a1cd81401379dd121f7c24e876dfa7db94d",
+      "source_package": "cyrus-sasl-2.1.28-160000.3.1.src.rpm",
+      "version": "0:2.1.28-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "cyrus-sasl-gssapi-2.1.28-160000.3.1.x86_64.rpm",
+      "package": "cyrus-sasl-gssapi",
+      "sha256": "19d870bf508ac5323143392be20292d0ab2b5cc0f1ddac210a0e257ae0d31bee",
+      "source_package": "cyrus-sasl-2.1.28-160000.3.1.src.rpm",
+      "version": "0:2.1.28-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "gcc-15-160000.2.2.x86_64.rpm",
+      "package": "gcc",
+      "sha256": "beb290c69c07fcdcccf9eaf403561a08badd8727b4e88a3c449d2afd9d63aba0",
+      "source_package": "gcc-15-160000.2.2.src.rpm",
+      "version": "0:15-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "gcc15-15.3.0+git11272-160000.2.1.x86_64.rpm",
+      "package": "gcc15",
+      "sha256": "66a8829a4538046a4598d37954b63d25170cb2d069365debbeeb5b4a8348ecb2",
+      "source_package": "gcc15-15.3.0+git11272-160000.2.1.src.rpm",
+      "version": "0:15.3.0+git11272-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "glibc-devel-2.40-160000.7.1.x86_64.rpm",
+      "package": "glibc-devel",
+      "sha256": "ca956f067b9bda22663bd3b26da51d8d6264707b915bd4ab480334f47846e497",
+      "source_package": "glibc-2.40-160000.7.1.src.rpm",
+      "version": "0:2.40-160000.7.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "krb5-1.21.3-160000.4.1.x86_64.rpm",
+      "package": "krb5",
+      "sha256": "969034ee943190ad25fb9686103f78ae4dc6893da77fe77218526941a7ced02b",
+      "source_package": "krb5-1.21.3-160000.4.1.src.rpm",
+      "version": "0:1.21.3-160000.4.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libarchive13-3.8.1-160000.4.1.x86_64.rpm",
+      "package": "libarchive13",
+      "sha256": "0af3c41f0967c404442beb120461580c6bb730be8cceb154dea5ee4c025bfc0a",
+      "source_package": "libarchive-3.8.1-160000.4.1.src.rpm",
+      "version": "0:3.8.1-160000.4.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libasan8-16.2.0+git9497-160000.2.1.x86_64.rpm",
+      "package": "libasan8",
+      "sha256": "2acf7197a49cd778cd8a3646dab0c4ac0fc38c646d24472709ccea31695b5351",
+      "source_package": "gcc16-16.2.0+git9497-160000.2.1.src.rpm",
+      "version": "0:16.2.0+git9497-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libatomic1-16.2.0+git9497-160000.2.1.x86_64.rpm",
+      "package": "libatomic1",
+      "sha256": "bf1f6e896a81edca8f3ec152ef84f257022766ff4044af714942964359d72641",
+      "source_package": "gcc16-16.2.0+git9497-160000.2.1.src.rpm",
+      "version": "0:16.2.0+git9497-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libavahi-client3-0.8-160000.6.1.x86_64.rpm",
+      "package": "libavahi-client3",
+      "sha256": "6e269e822f94b91321630572a545acb11823b33c0e52dc143b4bd61e7fd56c3f",
+      "source_package": "avahi-0.8-160000.6.1.src.rpm",
+      "version": "0:0.8-160000.6.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libavahi-common3-0.8-160000.6.1.x86_64.rpm",
+      "package": "libavahi-common3",
+      "sha256": "bb4ff7873cc035bfb5945d9eba95b3f71cf14b6264aa22d7a27608801775c798",
+      "source_package": "avahi-0.8-160000.6.1.src.rpm",
+      "version": "0:0.8-160000.6.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libbasicobjects0-0.1.1-160000.2.2.x86_64.rpm",
+      "package": "libbasicobjects0",
+      "sha256": "bcc7bc183ca9c6b967d6618ba0f26e3d3e41067e127c71abe248b537dfd36a6b",
+      "source_package": "ding-libs-0.6.2-160000.2.2.src.rpm",
+      "version": "0:0.1.1-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libcares2-1.34.8-160000.1.1.x86_64.rpm",
+      "package": "libcares2",
+      "sha256": "830fe15ba67a2b62807b9acaeabd9f0d9cd63967e74d12064d2028df1c6f5a19",
+      "source_package": "c-ares-1.34.8-160000.1.1.src.rpm",
+      "version": "0:1.34.8-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libcollection4-0.7.0-160000.2.2.x86_64.rpm",
+      "package": "libcollection4",
+      "sha256": "9603dcfa6abb269ddb3eae768ca42c697427fce359d1590a75a1929335ff4490",
+      "source_package": "ding-libs-0.6.2-160000.2.2.src.rpm",
+      "version": "0:0.7.0-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libcom_err2-1.47.0-160000.3.2.x86_64.rpm",
+      "package": "libcom_err2",
+      "sha256": "01754eb830d9a08779d7a2e07aba94ccabbe87920417d0a9fe9ffe0888f8a41a",
+      "source_package": "e2fsprogs-1.47.0-160000.3.2.src.rpm",
+      "version": "0:1.47.0-160000.3.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libctf-nobfd0-2.45-160000.3.1.x86_64.rpm",
+      "package": "libctf-nobfd0",
+      "sha256": "9ad6fd61009020b58bdd119d44eab9214b0221d4549ea8aaac574f8b1e93e206",
+      "source_package": "binutils-2.45-160000.3.1.src.rpm",
+      "version": "0:2.45-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libctf0-2.45-160000.3.1.x86_64.rpm",
+      "package": "libctf0",
+      "sha256": "c7f90bec4ffe7972097c26249b72f3cd122820b233bae2de07ab8df90140e075",
+      "source_package": "binutils-2.45-160000.3.1.src.rpm",
+      "version": "0:2.45-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libcups2-2.4.19-160000.2.1.x86_64.rpm",
+      "package": "libcups2",
+      "sha256": "26b09afa8f7879bdec76d86eab8ce7af3809c9f5bc095200d380f47ba8141159",
+      "source_package": "cups-2.4.19-160000.2.1.src.rpm",
+      "version": "0:2.4.19-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libdbus-1-3-1.14.10-160000.2.2.x86_64.rpm",
+      "package": "libdbus-1-3",
+      "sha256": "80fc3cd186db8f11d5fb56a97bb197aa239106e9cad973936fbdab6fff2d5f0f",
+      "source_package": "dbus-1-1.14.10-160000.2.2.src.rpm",
+      "version": "0:1.14.10-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libdhash1-0.5.0-160000.2.2.x86_64.rpm",
+      "package": "libdhash1",
+      "sha256": "c480452e15ec57351cf581711cc5cb6450bb108c3afa44d3698d5f06e0a01af8",
+      "source_package": "ding-libs-0.6.2-160000.2.2.src.rpm",
+      "version": "0:0.5.0-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libdw1-0.192-160000.3.1.x86_64.rpm",
+      "package": "libdw1",
+      "sha256": "70b0a812042b4460220ae4f15e2404b86ee3a05720b38b1a89b2d53c11b7890a",
+      "source_package": "elfutils-0.192-160000.3.1.src.rpm",
+      "version": "0:0.192-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libelf1-0.192-160000.3.1.x86_64.rpm",
+      "package": "libelf1",
+      "sha256": "53d92c12e2038b52382d2621ed09d8536d404e5b61f4e5bea5b6e352be945342",
+      "source_package": "elfutils-0.192-160000.3.1.src.rpm",
+      "version": "0:0.192-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libexpat1-2.8.4-160000.1.1.x86_64.rpm",
+      "package": "libexpat1",
+      "sha256": "eb60662665ee84f0f22eb8209bcf7364a3acc2d5da475ef43f47a3671a6105d6",
+      "source_package": "expat-2.8.4-160000.1.1.src.rpm",
+      "version": "0:2.8.4-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libgdbm6-1.24-160000.2.2.x86_64.rpm",
+      "package": "libgdbm6",
+      "sha256": "c19082ecb3a11c103bbf96d525d413b78791689503ca74fd62e4259fce6cec02",
+      "source_package": "gdbm-1.24-160000.2.2.src.rpm",
+      "version": "0:1.24-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libgnutls30-3.8.10-160000.5.1.x86_64.rpm",
+      "package": "libgnutls30",
+      "sha256": "adfdab599cba5d0b8cc6bb3b00d416d97399cafe481b05eb23a8c1d435d46baf",
+      "source_package": "gnutls-3.8.10-160000.5.1.src.rpm",
+      "version": "0:3.8.10-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libgomp1-16.2.0+git9497-160000.2.1.x86_64.rpm",
+      "package": "libgomp1",
+      "sha256": "c23b3fe9c63e6be2035443799a0e18ad29b88908a201371a895752e4baad2ac3",
+      "source_package": "gcc16-16.2.0+git9497-160000.2.1.src.rpm",
+      "version": "0:16.2.0+git9497-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libhogweed6-3.10.1-160000.2.2.x86_64.rpm",
+      "package": "libhogweed6",
+      "sha256": "8b9fd552d5f5fee5c82928286e3719b66622ee2ac1595371a243adca36c0e9e1",
+      "source_package": "libnettle-3.10.1-160000.2.2.src.rpm",
+      "version": "0:3.10.1-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libhwasan0-16.2.0+git9497-160000.2.1.x86_64.rpm",
+      "package": "libhwasan0",
+      "sha256": "e54d5bae578eb723f26899ae64efc3a4de0e501d04662f0d9927be54f07e32eb",
+      "source_package": "gcc16-16.2.0+git9497-160000.2.1.src.rpm",
+      "version": "0:16.2.0+git9497-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libini_config5-1.3.1-160000.2.2.x86_64.rpm",
+      "package": "libini_config5",
+      "sha256": "f395b8c05b67a04d2779eb1d74453039f34346b714f760c81a5af08751ea7707",
+      "source_package": "ding-libs-0.6.2-160000.2.2.src.rpm",
+      "version": "0:1.3.1-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libisl23-0.26-160000.2.2.x86_64.rpm",
+      "package": "libisl23",
+      "sha256": "ebf06b084c666bd3974b37e41a69a0fdc6a615b016aece4075f840c48bd45b29",
+      "source_package": "isl-0.26-160000.2.2.src.rpm",
+      "version": "0:0.26-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libitm1-16.2.0+git9497-160000.2.1.x86_64.rpm",
+      "package": "libitm1",
+      "sha256": "0f3b33d5f382b0a93935488b03026f772f066b4a82966ffef27ab2b77c0f7e27",
+      "source_package": "gcc16-16.2.0+git9497-160000.2.1.src.rpm",
+      "version": "0:16.2.0+git9497-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libjansson4-2.14-160000.2.2.x86_64.rpm",
+      "package": "libjansson4",
+      "sha256": "72791d9c638061ac2f202d3b9ac5f18dffc37fcc45c0c6c1c4f00ba345fa60d2",
+      "source_package": "libjansson-2.14-160000.2.2.src.rpm",
+      "version": "0:2.14-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libkeyutils1-1.6.3-160000.3.2.x86_64.rpm",
+      "package": "libkeyutils1",
+      "sha256": "073566185e01eb81264f934eef5d9fd2ca4bcf5221609f212087b4f1255fa4bb",
+      "source_package": "keyutils-1.6.3-160000.3.2.src.rpm",
+      "version": "0:1.6.3-160000.3.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libldap-2-2.6.13+157-160000.1.1.x86_64.rpm",
+      "package": "libldap-2",
+      "sha256": "450e2194b7b03504b8beef97c975cc1058e29bcba51aa07a6067ca2e9beb23c0",
+      "source_package": "openldap2_6-2.6.13+157-160000.1.1.src.rpm",
+      "version": "0:2.6.13+157-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libldb2-4.22.11+git.560.f0322ab554-160000.1.1.x86_64.rpm",
+      "package": "libldb2",
+      "sha256": "86dd942bc26d2d24ff02a095340c98dd0d8bf454965569fa9a0f09394c25eb6a",
+      "source_package": "samba-4.22.11+git.560.f0322ab554-160000.1.1.src.rpm",
+      "version": "0:4.22.11+git.560.f0322ab554-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libleancrypto1-1.7.2-160000.2.1.x86_64.rpm",
+      "package": "libleancrypto1",
+      "sha256": "8697d7e6d2b306cb7dcf5e5208ef21e5ad337821206fb124b13487e6e79987ca",
+      "source_package": "leancrypto-1.7.2-160000.2.1.src.rpm",
+      "version": "0:1.7.2-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "liblmdb-0_9_30-0.9.30-160000.3.2.x86_64.rpm",
+      "package": "liblmdb-0_9_30",
+      "sha256": "c1b98cfd63824b3fd167f393eb3178675cbcc4c02f038b203aded55893c76430",
+      "source_package": "lmdb-0.9.30-160000.3.2.src.rpm",
+      "version": "0:0.9.30-160000.3.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "liblsan0-16.2.0+git9497-160000.2.1.x86_64.rpm",
+      "package": "liblsan0",
+      "sha256": "e630441158e82e78257d0802d568d8615c9cc861bda348be51fc70c80106c8da",
+      "source_package": "gcc16-16.2.0+git9497-160000.2.1.src.rpm",
+      "version": "0:16.2.0+git9497-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "liblz4-1-1.10.0-160000.3.1.x86_64.rpm",
+      "package": "liblz4-1",
+      "sha256": "1f42977cf1544e26327fc781b320785e14783e3aa6eb00b148f47628fac7fa78",
+      "source_package": "lz4-1.10.0-160000.3.1.src.rpm",
+      "version": "0:1.10.0-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libmpc3-1.3.1-160000.3.2.x86_64.rpm",
+      "package": "libmpc3",
+      "sha256": "b51ec16be752130d815cc6e41324ff67544ded6ce6d50394842f92e97161cb5a",
+      "source_package": "mpc-1.3.1-160000.3.2.src.rpm",
+      "version": "0:1.3.1-160000.3.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libmpdec4-4.0.1-160000.2.2.x86_64.rpm",
+      "package": "libmpdec4",
+      "sha256": "a2d514cf902671c75384a9590128961f3e345d01a34d74ab8d78692ac8a46e49",
+      "source_package": "mpdecimal-4.0.1-160000.2.2.src.rpm",
+      "version": "0:4.0.1-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libnettle8-3.10.1-160000.2.2.x86_64.rpm",
+      "package": "libnettle8",
+      "sha256": "62185d63d5da21e395e044e1eb877ff56d2c3172c66ad4ccd215e09bf9a82f2d",
+      "source_package": "libnettle-3.10.1-160000.2.2.src.rpm",
+      "version": "0:3.10.1-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libnl3-200-3.11.0-160000.2.2.x86_64.rpm",
+      "package": "libnl3-200",
+      "sha256": "ee94b7663afb6459aad5a1b8999edfac29cbf0dd7ff1dc3c6524196983f08229",
+      "source_package": "libnl3-3.11.0-160000.2.2.src.rpm",
+      "version": "0:3.11.0-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libpath_utils1-0.2.1-160000.2.2.x86_64.rpm",
+      "package": "libpath_utils1",
+      "sha256": "72e428abbb5def3a0372996cba1c1f0863c6bfb701c1cb8617d6abd4ea4b1e0f",
+      "source_package": "ding-libs-0.6.2-160000.2.2.src.rpm",
+      "version": "0:0.2.1-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libpkgconf5-2.2.0-160000.2.2.x86_64.rpm",
+      "package": "libpkgconf5",
+      "sha256": "afe9b6f6e17e3eca2d4bd72e962c647d800e077bdb2b8a44261d82bbc7963820",
+      "source_package": "pkgconf-2.2.0-160000.2.2.src.rpm",
+      "version": "0:2.2.0-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libpython3_13-1_0-3.13.14-160000.2.1.x86_64.rpm",
+      "package": "libpython3_13-1_0",
+      "sha256": "c33b2d11f7b15bdf5b286220cd213b06ec7aca4030cc80625e88fd64f6151f99",
+      "source_package": "python313-core-3.13.14-160000.2.1.src.rpm",
+      "version": "0:3.13.14-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libref_array1-0.1.5-160000.2.2.x86_64.rpm",
+      "package": "libref_array1",
+      "sha256": "dfa9254669328dfda7d286fb2c398fd29466a8cd330e31fca6cd01ad6a5a797e",
+      "source_package": "ding-libs-0.6.2-160000.2.2.src.rpm",
+      "version": "0:0.1.5-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libsasl2-3-2.1.28-160000.3.1.x86_64.rpm",
+      "package": "libsasl2-3",
+      "sha256": "14a9f29c31ce3168f53e900f3f18a5801fbf74a1fbf1520bb96692c98485d97c",
+      "source_package": "cyrus-sasl-2.1.28-160000.3.1.src.rpm",
+      "version": "0:2.1.28-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libsframe2-2.45-160000.3.1.x86_64.rpm",
+      "package": "libsframe2",
+      "sha256": "2381e0cf07ca6f2f36495271ea3848649bee1097a08427bd1dc07d69cbd05ce9",
+      "source_package": "binutils-2.45-160000.3.1.src.rpm",
+      "version": "0:2.45-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libsss_certmap0-2.10.2-160000.5.1.x86_64.rpm",
+      "package": "libsss_certmap0",
+      "sha256": "bd4639218c6d536dcdf3913b10d9f667fb3af7668a68b0582599223139a80919",
+      "source_package": "sssd-2.10.2-160000.5.1.src.rpm",
+      "version": "0:2.10.2-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libsss_idmap0-2.10.2-160000.5.1.x86_64.rpm",
+      "package": "libsss_idmap0",
+      "sha256": "51ff6e8d9da09f4871996d54b572f520bd69f7797fe3eeb8933e2572815f5b1c",
+      "source_package": "sssd-2.10.2-160000.5.1.src.rpm",
+      "version": "0:2.10.2-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libsss_nss_idmap0-2.10.2-160000.5.1.x86_64.rpm",
+      "package": "libsss_nss_idmap0",
+      "sha256": "8aad012cd49cca370c5db3904ee66fb154e36e262bb2bc08a1b48a944c861ca7",
+      "source_package": "sssd-2.10.2-160000.5.1.src.rpm",
+      "version": "0:2.10.2-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libtalloc2-2.4.3-160000.2.2.x86_64.rpm",
+      "package": "libtalloc2",
+      "sha256": "b0f8b473258af9949cbd997098b58cd631775ebe4924280aae5e6d20c03b94de",
+      "source_package": "talloc-2.4.3-160000.2.2.src.rpm",
+      "version": "0:2.4.3-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libtdb1-1.4.13-160000.2.2.x86_64.rpm",
+      "package": "libtdb1",
+      "sha256": "212511384c11b8c73a4c5bf0662cb469a8d0ee9f33aaf85b08a992d829709c3f",
+      "source_package": "tdb-1.4.13-160000.2.2.src.rpm",
+      "version": "0:1.4.13-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libtevent0-0.16.2-160000.2.2.x86_64.rpm",
+      "package": "libtevent0",
+      "sha256": "5ba7532b48c6b12da256f198b6af0eefac0ba37717f002c9f344bdf79472a7a4",
+      "source_package": "tevent-0.16.2-160000.2.2.src.rpm",
+      "version": "0:0.16.2-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libtsan2-16.2.0+git9497-160000.2.1.x86_64.rpm",
+      "package": "libtsan2",
+      "sha256": "7843922477b2307f008850e9adb0ec61b47bba24fafdaf458f790af164754c58",
+      "source_package": "gcc16-16.2.0+git9497-160000.2.1.src.rpm",
+      "version": "0:16.2.0+git9497-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libubsan1-16.2.0+git9497-160000.2.1.x86_64.rpm",
+      "package": "libubsan1",
+      "sha256": "8c8bd692a62c0cdd59858497b09b8531ba996fa515e02e87b452c7c1a6c2b9a9",
+      "source_package": "gcc16-16.2.0+git9497-160000.2.1.src.rpm",
+      "version": "0:16.2.0+git9497-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libverto1-0.3.2-160000.2.2.x86_64.rpm",
+      "package": "libverto1",
+      "sha256": "6460933ba138606a484e5b30f4bb6e0721f1c72c3f6ecbbd9b0584ec52b416e1",
+      "source_package": "libverto-0.3.2-160000.2.2.src.rpm",
+      "version": "0:0.3.2-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "libxcrypt-devel-4.4.38-160000.3.2.x86_64.rpm",
+      "package": "libxcrypt-devel",
+      "sha256": "6521a8354413897584c3a2554c2b62240da5752de28cac09d19dd0312a540afd",
+      "source_package": "libxcrypt-4.4.38-160000.3.2.src.rpm",
+      "version": "0:4.4.38-160000.3.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "linux-glibc-devel-6.12-160000.3.1.x86_64.rpm",
+      "package": "linux-glibc-devel",
+      "sha256": "8246e6b1294ebdaa939d4029d4f4ef15904132610e352de35ffb2e416f51ee5b",
+      "source_package": "linux-glibc-devel-6.12-160000.3.1.src.rpm",
+      "version": "0:6.12-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "pam-config-2.13+git.20250715-160000.2.2.x86_64.rpm",
+      "package": "pam-config",
+      "sha256": "110ea12f40fcd5db19e74563dc966cdadb18f1438536a3f3042a8a40dada332a",
+      "source_package": "pam-config-2.13+git.20250715-160000.2.2.src.rpm",
+      "version": "0:2.13+git.20250715-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "pam-extra-1.7.1-160000.5.1.x86_64.rpm",
+      "package": "pam-extra",
+      "sha256": "428772267e3a9d81bc91b0f910e42118a5b17339fdd144bab11af40234cba562",
+      "source_package": "pam-full-src-1.7.1-160000.5.1.src.rpm",
+      "version": "0:1.7.1-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "perl-base-5.42.0-160000.3.1.x86_64.rpm",
+      "package": "perl-base",
+      "sha256": "7a99769854ab37a8199b728dcff25c9a9f6cb60e57f0203618acf7674680a53a",
+      "source_package": "perl-5.42.0-160000.3.1.src.rpm",
+      "version": "0:5.42.0-160000.3.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "pkgconf-2.2.0-160000.2.2.x86_64.rpm",
+      "package": "pkgconf",
+      "sha256": "7ddfa063f9db39ffca253e4b6ba6ea0e23bc7ed8ac4fc6de2d21297d41622c6f",
+      "source_package": "pkgconf-2.2.0-160000.2.2.src.rpm",
+      "version": "0:2.2.0-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "pkgconf-pkg-config-2.2.0-160000.2.2.x86_64.rpm",
+      "package": "pkgconf-pkg-config",
+      "sha256": "c09590f054cb6daf3603cfec11b3304c1ed89ef2e8085d2dc1d414ae14af1f64",
+      "source_package": "pkgconf-2.2.0-160000.2.2.src.rpm",
+      "version": "0:2.2.0-160000.2.2"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "python3-base-3.13.14-160000.1.1.x86_64.rpm",
+      "package": "python3-base",
+      "sha256": "5a0ccfbbb37b379ac18edbee48c121f27c24668cafe30e5d20d754d614316659",
+      "source_package": "python3-3.13.14-160000.1.1.src.rpm",
+      "version": "0:3.13.14-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "python313-base-3.13.14-160000.2.1.x86_64.rpm",
+      "package": "python313-base",
+      "sha256": "8d9e74eb01fc58f720b92eb3755d54e481cfc69115d5b5da9d72aeee0d7d4882",
+      "source_package": "python313-core-3.13.14-160000.2.1.src.rpm",
+      "version": "0:3.13.14-160000.2.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "samba-ad-dc-libs-4.22.11+git.560.f0322ab554-160000.1.1.x86_64.rpm",
+      "package": "samba-ad-dc-libs",
+      "sha256": "e06a2be3700253303864709c95e1beae5862f94c335f46c26747e339079ec233",
+      "source_package": "samba-4.22.11+git.560.f0322ab554-160000.1.1.src.rpm",
+      "version": "0:4.22.11+git.560.f0322ab554-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "samba-client-4.22.11+git.560.f0322ab554-160000.1.1.x86_64.rpm",
+      "package": "samba-client",
+      "sha256": "7daf622c231c1ab71d15d6a7efdd918e7fc68aad891e5cb38222305222ef3211",
+      "source_package": "samba-4.22.11+git.560.f0322ab554-160000.1.1.src.rpm",
+      "version": "0:4.22.11+git.560.f0322ab554-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "samba-client-libs-4.22.11+git.560.f0322ab554-160000.1.1.x86_64.rpm",
+      "package": "samba-client-libs",
+      "sha256": "f3248edb6ddbee10108ac3e894a5fc9c54f408775727a4f7e3fb56746c77e0a3",
+      "source_package": "samba-4.22.11+git.560.f0322ab554-160000.1.1.src.rpm",
+      "version": "0:4.22.11+git.560.f0322ab554-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "samba-dcerpc-4.22.11+git.560.f0322ab554-160000.1.1.x86_64.rpm",
+      "package": "samba-dcerpc",
+      "sha256": "5dd042a8fc6ade0668a597f3122a86d099a05b535792333fc12e5ee31eccbd90",
+      "source_package": "samba-4.22.11+git.560.f0322ab554-160000.1.1.src.rpm",
+      "version": "0:4.22.11+git.560.f0322ab554-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "samba-libs-4.22.11+git.560.f0322ab554-160000.1.1.x86_64.rpm",
+      "package": "samba-libs",
+      "sha256": "084d43b35a9be8a63b39b76e05764cfad408afcea6bb6e2f4582f587fab0b78b",
+      "source_package": "samba-4.22.11+git.560.f0322ab554-160000.1.1.src.rpm",
+      "version": "0:4.22.11+git.560.f0322ab554-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "samba-winbind-4.22.11+git.560.f0322ab554-160000.1.1.x86_64.rpm",
+      "package": "samba-winbind",
+      "sha256": "84bb9c7574c43e1dc737556b6e8d73acb2b5c5792a8b6dc5279ed191a83684b5",
+      "source_package": "samba-4.22.11+git.560.f0322ab554-160000.1.1.src.rpm",
+      "version": "0:4.22.11+git.560.f0322ab554-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "samba-winbind-libs-4.22.11+git.560.f0322ab554-160000.1.1.x86_64.rpm",
+      "package": "samba-winbind-libs",
+      "sha256": "893d685318533237dc9ef0b11f9e31b9bcf43e275a93222410770bbf2602283d",
+      "source_package": "samba-4.22.11+git.560.f0322ab554-160000.1.1.src.rpm",
+      "version": "0:4.22.11+git.560.f0322ab554-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "sssd-2.10.2-160000.5.1.x86_64.rpm",
+      "package": "sssd",
+      "sha256": "f922e58dc68d03519a0fe136031dcc3f705e9e9a6cba127f1107b0515307c720",
+      "source_package": "sssd-2.10.2-160000.5.1.src.rpm",
+      "version": "0:2.10.2-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "sssd-krb5-common-2.10.2-160000.5.1.x86_64.rpm",
+      "package": "sssd-krb5-common",
+      "sha256": "7188cc4eb56162040fe2d95f4ef7f2feb4883ba3bc6de14d2965320e8cb6ef8c",
+      "source_package": "sssd-2.10.2-160000.5.1.src.rpm",
+      "version": "0:2.10.2-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "sssd-ldap-2.10.2-160000.5.1.x86_64.rpm",
+      "package": "sssd-ldap",
+      "sha256": "aafaeebaf21384b1e271ddbd0602948a17e7c5b0854dcabbce190b35890926f5",
+      "source_package": "sssd-2.10.2-160000.5.1.src.rpm",
+      "version": "0:2.10.2-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "sssd-proxy-2.10.2-160000.5.1.x86_64.rpm",
+      "package": "sssd-proxy",
+      "sha256": "8692555e85b76c41572ac61ea6d1bb30b3a4f5faa7d415c968c35c940ca708e1",
+      "source_package": "sssd-2.10.2-160000.5.1.src.rpm",
+      "version": "0:2.10.2-160000.5.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "strace-7.1-160000.1.1.x86_64.rpm",
+      "package": "strace",
+      "sha256": "4b49b55aabee3afe02d55f386322f5a64ffa66acb4b8a3fbd6d1e57fa8aedfe9",
+      "source_package": "strace-7.1-160000.1.1.src.rpm",
+      "version": "0:7.1-160000.1.1"
+    },
+    {
+      "architecture": "x86_64",
+      "file": "update-alternatives-1.22.21-160000.3.1.x86_64.rpm",
+      "package": "update-alternatives",
+      "sha256": "9f0b435d865873d3cc64fcdb303afac7ace6fcd1097556d5d055a52fb19c3b90",
+      "source_package": "update-alternatives-1.22.21-160000.3.1.src.rpm",
+      "version": "0:1.22.21-160000.3.1"
+    }
+  ],
+  "provider": "synthetic local SAM + SSSD proxy/files; no AD",
+  "samba": "Version 4.22.11-git.560.f0322ab554160000.1.1SUSE-oS16.0-x86_64",
+  "sssd": "2.10.2",
+  "sssd_layout": {
+    "commands": {
+      "ENDGRENT": 37,
+      "ENDHOSTENT": 86,
+      "ENDNETENT": 117,
+      "ENDNETGRENT": 99,
+      "ENDPWENT": 21,
+      "ENDSERVENT": 165,
+      "GETGRENT": 36,
+      "GETGRGID": 34,
+      "GETGRGID_EX": 42,
+      "GETGRNAM": 33,
+      "GETGRNAM_EX": 41,
+      "GETHOSTBYADDR": 83,
+      "GETHOSTBYNAME": 81,
+      "GETHOSTBYNAME2": 82,
+      "GETHOSTENT": 85,
+      "GETIDBYSID": 276,
+      "GETLISTBYCERT": 279,
+      "GETNAMEBYCERT": 278,
+      "GETNAMEBYSID": 275,
+      "GETNETBYADDR": 114,
+      "GETNETBYNAME": 113,
+      "GETNETENT": 116,
+      "GETNETGRENT": 98,
+      "GETORIGBYGROUPNAME": 283,
+      "GETORIGBYNAME": 277,
+      "GETORIGBYUSERNAME": 282,
+      "GETPWENT": 20,
+      "GETPWNAM": 17,
+      "GETPWNAM_EX": 25,
+      "GETPWUID": 18,
+      "GETPWUID_EX": 26,
+      "GETSERVBYNAME": 161,
+      "GETSERVBYPORT": 162,
+      "GETSERVENT": 164,
+      "GETSIDBYGID": 281,
+      "GETSIDBYGROUPNAME": 285,
+      "GETSIDBYID": 274,
+      "GETSIDBYNAME": 273,
+      "GETSIDBYUID": 280,
+      "GETSIDBYUSERNAME": 284,
+      "GET_SUBID_RANGES": 304,
+      "GET_VERSION": 1,
+      "INITGR": 38,
+      "INITGR_EX": 46,
+      "SETGRENT": 35,
+      "SETHOSTENT": 84,
+      "SETNETENT": 115,
+      "SETNETGRENT": 97,
+      "SETPWENT": 19,
+      "SETSERVENT": 163
+    },
+    "compiler": "gcc (SUSE Linux) 15.3.0",
+    "config_scope": "constants-only; not a client/daemon build configuration",
+    "endian": "little",
+    "flags": [
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-fuse-ld=bfd"
+    ],
+    "header_sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb",
+    "header_size": 16,
+    "nss_version": 1,
+    "support_header_sha256": "27d1f69a53b5b94ed7a76fade2d8687a5aa111dca012d98dc3b69ab62cf92da8"
+  }
+}

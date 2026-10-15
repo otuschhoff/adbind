@@ -1,7 +1,8 @@
 # Linux Identity Query Protocol Compatibility
 
-**Status:** proposed, not implemented or certified. Baseline: `c6fbe02`
-(`v0.2.0`), 2026-10-15. This is a forward design, not an extension of the
+**Status:** LQ00 initial query profiles frozen; runtime adapters remain proposed,
+not implemented or certified. Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
+See [LQ00 evidence](#71-frozen-lq00-evidence). This is a forward design, not an extension of the
 completed Phases 1-11 in [REFACTORING.md](REFACTORING.md). No host socket,
 NSS/PAM configuration, service or credential is changed by this document.
 
@@ -378,14 +379,39 @@ winbind and uses padding/fixed-width time fields to preserve compatibility.
 Therefore do **not** assume pointer width alone produces a different wire
 layout; prove `sizeof`/offsets with multilib probes. Initially qualify Linux
 little-endian amd64 and arm64 separately and include an i386-client/amd64-server
-job where the target distro supplies multilib NSS. Big-endian or other ABIs
-remain unsupported until their codec fixtures exist.
+job where the target distro supplies multilib NSS. LQ00 freezes amd64 and one
+actual i386/amd64 tuple; arm64 is explicitly not tested, not inferred from
+amd64. Big-endian or other ABIs remain unsupported until their fixtures exist.
 
 The current local 2128/2136 request sizes and 4008-byte serialization are
 baseline observations, not substitutes for a source-derived profile. Probes
 must cover union offsets, trailing fields and extra-data offsets, passwd/group
 element sizes, response union/padding and all relevant scalar widths.
 Do not serialize native pointer values or reproduce memory residue.
+
+The [compiled probes](pkg/protocol/testdata/query_profiles/winbind_layout.c)
+freeze requests of 2128 bytes (31) / 2136 bytes (32/33), with data at 312/320,
+extra pointers at 2112/2120 and extra lengths at 2120/2128. Request `length`
+is the fixed struct size; `extra_len` describes the separately transmitted tail.
+Response `length` includes its 4008-byte fixed struct and tail; response data
+starts at 8 and its pointer at 4000. Passwd elements are 1288 bytes; group
+elements are **524**, including `gr_mem_ofs` at 520. UID/GID/PID/enums are
+4 bytes, `SMB_TIME_T` is 8. Tested i386 retains the interface-32 wire sizes
+despite 4-byte pointers. The artifacts contain the remaining probed offsets,
+active command enums and flags, not a guessed architecture-wide layout.
+
+The intentionally zeroed interface-query packets for 32 and 33 are identical.
+Their common first packet cannot select different enum tables on one pathname;
+use an explicit endpoint profile. Real clients supply incidental process fields
+which are not a profile discriminator. The [Go controls](pkg/protocol/query_profiles_test.go)
+assert this ambiguity and keep replay constants separate.
+
+In the pinned `wb_common.c`, both public and privileged paths check directory
+and socket type and root ownership using `lstat` (with a uid-wrapper exception).
+There is no universal peer-credential check in that path.
+`SELFTEST_WINBINDD_SOCKET_DIR` is conditional on nss-wrapper, not a supported
+stock-client socket override. Fixtures therefore use the stock paths only
+inside disposable containers.
 
 Protocol facts that affect identity mappings:
 
@@ -484,10 +510,15 @@ string):
 | `GETPWUID`, `GETGRGID` request | `id u32` (4 bytes, not 8) |
 | Name `_EX` request | `name s`, followed immediately by `flags u32` |
 | ID `_EX` request | `id u32`, `flags u32` (exactly 8 bytes) |
+| `GETPWENT`, `GETGRENT` request | Requested maximum record count `u32`; set/end bodies are empty |
 | Passwd/group query reply prefix | `num_results u32`, `reserved u32`, then records |
 | One passwd record | `uid u32`, `gid u32`, then `name s`, `passwd s`, `gecos s`, `home s`, `shell s` |
 | One group record | `gid u32`, `member_count u32`, then `name s`, `passwd s`, then exactly `member_count` member-name strings |
 | `INITGR` reply | `gid_count u32`, `reserved u32`, then exactly that many `gid u32` values |
+
+Enumeration replies use the same passwd/group record packers and count/reserved
+prefix, not a distinct invented element structure. Each string above is
+NUL-terminated, with no individual length prefix.
 
 **Source-hygiene trap:** the inspected `nss_group.c` request comments describe
 an old GID/count-shaped initgroups request and an incorrect GID byte range.
@@ -528,6 +559,14 @@ Result strings, attribute pairs and type tags must match the official helper
 library's parser. Preserve ordered input/output association for batch helper
 APIs even if the library issues several requests internally.
 
+Single idmap replies start with `count u32`, `reserved u32`, `id_type u32`,
+then the command's terminated string or numeric `u32`. `GETORIG*` has count 1
+and the same prefix, followed by alternating key/value NUL strings to the end;
+there is **no attribute-pair count**. `GETLISTBYCERT` instead starts with
+count/reserved and repeats type/name pairs. Do not apply the single-result
+prefix to every list. These positive provider-dependent shapes are
+source-derived, not AD-qualified by the proxy/files fixture.
+
 Never return raw cached object attributes for `GETORIG*`. Define allowed keys,
 types, multiplicity and normalization, omit secrets and security descriptors,
 and fence the projection by domain/source/policy revision. Treat client cache
@@ -560,12 +599,16 @@ operator-wide invalidation procedure.
 
 The `_EX` helper flags at this source are `NO_FLAGS=0`, `NO_CACHE=1<<0` and
 `INVALIDATE_CACHE=1<<1`; combining the latter two is invalid. The responder
-uses distinct backend/cache bypass paths, and the helper API documents trusted
-caller restrictions. Some associated helper declarations are build-conditional.
-Before implementing these flags, trace the target package's entrypoints and
-peer-UID enforcement; until then reject privileged flags, rather than equating
-them with the harmless client mmap opt-out. No undocumented cache-only mode is
-added by inventing a spare bit.
+uses distinct backend/cache bypass paths. Some helper declarations are
+build-conditional. The old `nss_trusted_users` header comment is not evidence
+of an implemented confdb option: it is absent from the researched pins.
+NSS `eval_flags` does not check `cctx->priv`. That field means a private
+listening socket in 2.6-2.9, but peer effective UID 0 in 2.10+; neither proves
+an NSS cache-flag ACL. Public NSS socket creation uses umask 0111 (mode 0666),
+with a build-selected pipe directory. New adapters intentionally reject cache
+mutation/refresh flags until explicit policy and client qualification exist;
+this is an adbind boundary, not an inherited upstream restriction.
+No undocumented cache-only mode is added by inventing a spare bit.
 
 No mmap writer is proposed. Do not read or mutate SSSD sysdb files, reuse a
 foreign daemon's mmap directory, emulate its invalidation tool, or certify
@@ -632,6 +675,35 @@ The helper API documents domain/type-specific errors such as `ENOENT`,
 `ENETUNREACH`, `ENOSYS`, `EINVAL` and `EIO`; do not assume every entrypoint maps
 these identically to glibc NSS statuses. LQ00 records one expected client-visible
 status/errno for each operation/outcome, then adapter tests assert it.
+
+For the initial corpus, native `ERROR` yields NSS `NOTFOUND`/errno 0; transport
+failure or interface mismatch yields `UNAVAIL`/errnop 0. The latter zero is not
+a successful lookup. SSSD's successful zero-result reply yields `NOTFOUND`/0.
+Ubuntu/Debian/Leap NSS clients map header `ENOENT` to `UNAVAIL`/2, `EIO` to
+`UNAVAIL`/5 and `EAGAIN` to `TRYAGAIN`/11. Wrong echoed commands yield
+`UNAVAIL`/`EBADMSG` (74), bad versions `UNAVAIL`/`EFAULT` (14), and bad
+single-result counts/short records `TRYAGAIN`/`EBADMSG`. Missing sockets yield
+`UNAVAIL`/2. Native positive-record oracle calls prove tiny-buffer
+`TRYAGAIN`/`ERANGE` (34), then same-process success.
+
+**Downstream exception:** Rocky 9 and Fedora 44 enable upstream
+`--enable-sss-default-nss-plugin` (`NONSTANDARD_SSS_NSS_BEHAVIOUR`), collapsing
+the above NSS `UNAVAIL` branches into `NOTFOUND`/0. `TRYAGAIN` and the idmap
+helper's own errno are not transformed. Do not collapse internal unavailable
+outcomes merely because these clients do. This is measured binary behavior,
+not a universal SSSD rule. Immutable build-spec provenance:
+
+- Fedora `2.13.1-2.fc44`, Koji build 3033018:
+  [spec at b2dadd5](https://src.fedoraproject.org/rpms/sssd/raw/b2dadd5d343d4b1b3c71562fe5641e74caea45ba/f/sssd.spec),
+  flag at line 513, SHA-256
+  `f7e6299ad316228c04a42435a46091f24a0851809cdd1e47b4241fb4cf89ccbe`.
+- Rocky `2.9.8-4.el9_8.1`, import tag `imports/r9/sssd-2.9.8-4.el9_8.1`:
+  [spec at 656a0ef](https://git.rockylinux.org/staging/rpms/sssd/-/blob/656a0ef127b68cf3669f01ad96bbc8295fd0558f/SPECS/sssd.spec),
+  flag at line 525, SHA-256
+  `73a260febc59dececf8cecb83fdbfb7b5c9006f5cd6b7c14372042d2645b7d69`.
+
+The remaining distributions' flag absence is not inferred from an uninspected
+build spec; their recorded stock binary outcomes are the evidence.
 
 Use `io.ReadFull`-equivalent framing with fixed headers, overflow-checked total
 sizes, bounded terminators, exact nested counts/offsets and full-write handling.
@@ -716,6 +788,147 @@ Release notes and diagnostics must list each verified tuple and unsupported
 family. Qualification of this feature does not close F6/Phase 5 live AD,
 Windows/native-platform, full-daemon soak or signed-release gates.
 
+### 7.1 Frozen LQ00 evidence
+
+**LQ00 DONE for the following initial profiles; LQ01-LQ08 not started.**
+The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
+machine-readable source/client/ABI/socket/error matrix. Its status explicitly
+means **query fixtures, not runtime support**. Each linked artifact records exact
+source commits/header hashes, active enums/flags, C sizes/offsets, compiler/libc,
+actual module paths/ELF classes/hashes, public base-image manifest/layer digests,
+downloaded package/source-package revisions/archive hashes, official client call
+sequences and client outcomes. Table versions include downstream revisions;
+RPM epoch 0 is omitted here, not in receipts.
+
+| Frozen artifact / distribution | Samba package | SSSD package | Interface / glibc |
+|---|---|---|---|
+| [Ubuntu 22.04 LTS amd64](pkg/protocol/testdata/query_profiles/ubuntu2204-amd64.json) | `2:4.15.13+dfsg-0ubuntu1.13` | `2.6.3-1ubuntu3.9` | 31 / 2.35 |
+| [Ubuntu 24.04 LTS amd64](pkg/protocol/testdata/query_profiles/ubuntu2404-amd64.json) | `2:4.19.5+dfsg-4ubuntu9.8` | `2.9.4-1.1ubuntu6.8` | 32 / 2.39 |
+| [Debian 12 LTS amd64](pkg/protocol/testdata/query_profiles/debian12-amd64.json) | `2:4.17.12+dfsg-0+deb12u4` | `2.8.2-4+deb12u1` | 32 / 2.36 |
+| [Debian 13 stable amd64](pkg/protocol/testdata/query_profiles/debian13-amd64.json) | `2:4.22.11+dfsg-0+deb13u1` | `2.10.1-2+b1` | 33 / 2.41 |
+| [Rocky Linux 9 amd64](pkg/protocol/testdata/query_profiles/rocky9-amd64.json) | `4.23.5-12.el9_8` | `2.9.8-4.el9_8.1` | 33 / 2.34 |
+| [openSUSE Leap 16.0 amd64](pkg/protocol/testdata/query_profiles/leap16-amd64.json) | `4.22.11+git.560.f0322ab554-160000.1.1` | `2.10.2-160000.5.1` | 33 / 2.40 |
+| [Fedora 44 amd64](pkg/protocol/testdata/query_profiles/fedora44-amd64.json) | `2:4.24.7-1.fc44` | `2.13.1-2.fc44` | 33 / 2.43 |
+| [Debian 12 i386 client / amd64 server](pkg/protocol/testdata/query_profiles/debian12-i386.json) | Same Debian 12 revision, actual i386 NSS libraries | Same Debian 12 revision, actual i386 NSS libraries | 32 / 2.36 |
+
+All selected stock SSSD clients use `/var/lib/sss/pipes/nss`; winbind uses
+`/var/run/samba/winbindd/pipe` on Ubuntu 22.04/Leap, `/run/samba/winbindd/pipe`
+elsewhere. The container's `/var/run` aliases `/run`. Server ABI is amd64,
+little-endian/glibc throughout. New typed SSSD `GETORIGBYUSERNAME/GROUPNAME`
+appears in the selected 2.8+ profiles; typed `GETSIDBYUSERNAME/GROUPNAME` in
+2.9+. Disabled enum blocks never become capabilities. Every exercised core NSS
+entrypoint and `sss_nss_getsidbyname` remains present in these selected builds;
+build-conditional timeout helpers are not inferred from a header declaration.
+Retired native `INIT_CONNECTION` (after 31) and `SHOW_SEQUENCE` (after 32)
+are recorded by the per-profile enum probes, not aliased to surviving commands.
+
+**Measured:** 8 tuples x 28 independent reference client calls = **224** calls,
+plus 8 x 14 isolated client controls = **112** controls. Real Samba standalone
+SAM answers synthetic SID/name and discovery queries; real SSSD proxy/files
+answers passwd/group/numeric/initgroups queries and first-entry enumeration
+with same-process small-buffer retries. Calls use stock `wbinfo`, stock NSS
+modules loaded by the [C client](pkg/protocol/testdata/query_profiles/nss_client.c),
+stock `getent` for responder readiness, and the official idmap library through
+the [helper probe](pkg/protocol/testdata/query_profiles/idmap_client.py).
+Full synthetic SSSD wire frames are retained; native captures retain only
+length/command/result/path metadata, never PIDs, pointers or memory residue.
+Native canonical version frames come from the zeroed C probe.
+
+**Evidence boundaries:** local SAM returns NOTFOUND for these POSIX NSS
+queries. Positive native passwd/group decoding and ERANGE retry are separately
+proven by a source-layout oracle, not claimed as positive daemon evidence.
+Proxy/files has no SID: the real idmap helper's absence/errno and call sequence
+are measured; positive SID/original-attribute provider responses remain
+source-derived. The i386 tuple qualifies actual 32-bit NSS calls, not its
+64-bit Python/idmap helper. Enumeration fixtures cover first-entry/retry flow,
+not LQ05's complete bounded cursors. Pinned upstream headers plus exact
+downstream binaries do not claim every downstream patch was rebuilt.
+Package receipts describe the downloaded/extracted dependency closure, not a
+fully installed dpkg/rpm database or a vendor-certified OS image.
+
+SUSE-derived evidence is Leap, **not licensed SLES certification**; Rocky is
+not distinct RHEL-vendor qualification. The catalog explicitly rejects those
+unavailable vendor tuples, arm64, big-endian, musl NSS, unlisted package/ABI
+tuples, unselected Ubuntu ESM/EOL Debian, and optional Level B/C families.
+Their absence is not a nearest-profile fallback. No live AD was used and no
+host NSS/PAM configuration, identity socket or identity service was modified.
+
+#### Reproduce and extend
+
+Offline owner controls require neither Docker nor a C toolchain.
+Scoped [line-ending rules](pkg/protocol/testdata/query_profiles/.gitattributes)
+keep the hash-bound JSON/C/Python inputs byte-stable on Windows checkouts too:
+
+```sh
+go test -count=1 -run '^TestFrozenQuery' ./pkg/protocol
+```
+
+Fixture-tool tests additionally compile a synthetic header using the local C
+compiler; they do not run daemons:
+
+```sh
+python3 -m unittest discover -s pkg/protocol/testdata/query_profiles -p '*_test.py' -v
+```
+
+For new reference evidence, explicitly provision a disposable local image with
+the recorded stock daemons/libraries, Python 3, GCC/binutils, libc development
+headers and strace (plus actual multilib development/NSS packages for i386).
+Use exact public package archives/base manifests recorded in the artifact,
+verify hashes, and retain new image-bound package receipts. Fixture image IDs
+are local import identities, **not publicly pullable image names**. Public
+image/package preparation is not performed by the collector; no host package
+installation or maintainer scripts are required.
+
+Download and hash-check the catalog's exact original upstream headers:
+Samba `nsswitch/winbind_struct_protocol.h`; SSSD `src/sss_client/sss_cli.h`
+and `src/shared/safealign.h` at their corresponding recorded commits.
+The support-header SHA-256 across all selected SSSD commits is
+`27d1f69a53b5b94ed7a76fade2d8687a5aa111dca012d98dc3b69ab62cf92da8`.
+The [probe](pkg/protocol/testdata/query_profiles/probe.py) preprocesses active
+enums and compiles original headers, rejecting hash drift. For 2.13's generated
+`config.h` include, the supplied empty header is explicitly constants-only:
+it is not a reconstruction of downstream client build flags.
+
+Run the [collector](pkg/protocol/testdata/query_profiles/collect.py) with
+explicit paths/digests and a new dedicated evidence directory:
+
+```sh
+python3 pkg/protocol/testdata/query_profiles/collect.py \
+  --image "$IMAGE_SHA256" --client-abi amd64 \
+  --header "$WINBIND_HEADER" --header-sha256 "$WINBIND_HEADER_SHA256" \
+  --sssd-header "$SSSD_HEADER" --sssd-header-sha256 "$SSSD_HEADER_SHA256" \
+  --sssd-support-header "$SAFEALIGN_HEADER" --sssd-support-sha256 "$SAFEALIGN_SHA256" \
+  --output "$NEW_EVIDENCE_DIRECTORY"
+```
+
+`--sudo` is opt-in and requires separate explicit authorization. Containers use
+`--rm --network none`, read-only harness/header mounts and empty tmpfs state,
+with only a dedicated evidence output writable on the host. The guarded
+[reference runner](pkg/protocol/testdata/query_profiles/reference.py) refuses
+host execution. It never runs adbind. The separate
+[client oracle](pkg/protocol/testdata/query_profiles/client_errors.py) labels
+malformed/error/source-layout controls separately from daemon replies.
+Transport tests cover split/coalesced/short IO, i386 socketcall names,
+descriptor reuse, MSG_PEEK, invalid lengths and truncated streams.
+
+Freeze a report using [freeze.py](pkg/protocol/testdata/query_profiles/freeze.py):
+
+```sh
+python3 pkg/protocol/testdata/query_profiles/freeze.py \
+  --evidence "$NEW_EVIDENCE_DIRECTORY/collected.json" \
+  --provenance "$IMAGE_PACKAGE_PROVENANCE_JSON" --output "$NEW_SNAPSHOT_JSON"
+```
+
+Provenance contains the matching `image_id`, `package_archives` (file, package,
+version, architecture, source_package, SHA-256), `package_archive_scope` and
+`base_image` manifest/layer receipts. An existing artifact can supply these
+fields only when rerunning its **identical immutable image**. The freezer
+rejects image/harness drift and incomplete counts, writes a new file exclusively,
+and prints its SHA-256; all eight stored artifacts have byte-identical
+round-trip tests. Deliberately review/import the snapshot and update its catalog
+hash/source/profile metadata, then run the offline controls. Do not rewrite
+recorded harness hashes to make unexecuted tools appear qualified.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -726,6 +939,9 @@ in-scope failures before committing. Use `LQ` IDs to avoid renumbering the
 completed refactoring roadmap.
 
 ### LQ00: Freeze upstream/client/ABI profiles
+
+**Status: DONE for the initial frozen tuples in [section 7.1](#71-frozen-lq00-evidence).**
+Unsupported/vendor/optional tuples remain explicitly unqualified.
 
 **Prerequisite:** none. **Touch:** protocol fixtures/tests and this spec only.
 
