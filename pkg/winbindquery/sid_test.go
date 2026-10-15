@@ -86,12 +86,12 @@ func TestNativeSIDBatchRefusesMalformedPartialAndForeignResults(t *testing.T) {
 	request.Extra = []byte(strings.Repeat("U29999\n", maxBatchItems+1) + "\x00")
 	failureReply(t, responder, request, identityquery.TooLarge)
 	request.Extra = []byte("U20001\nU20002\n\x00")
-	backend.users[1].SID = fixtureSID + "-1000"
+	backend.Users[1].SID = fixtureSID + "-1000"
 	failureReply(t, responder, request, identityquery.Ambiguous)
-	backend.users[1].SID = fixtureSID + "-1001"
+	backend.Users[1].SID = fixtureSID + "-1001"
 	request.Domain = "foreign.test"
 	failureReply(t, responder, request, identityquery.InvalidRequest)
-	backend.fail = errors.New("synthetic provider unavailable")
+	backend.Fail = errors.New("synthetic provider unavailable")
 	request.Domain = ""
 	failureReply(t, responder, request, identityquery.Unavailable)
 }
@@ -100,7 +100,7 @@ func TestNativeSIDBatchAtomicFenceDiscardsEncodedResults(t *testing.T) {
 	service, backend := newFixture(t)
 	responder, err := New("debian12-amd64", func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 		err := read(ctx, service)
-		backend.revision.Add(1)
+		backend.Revision.Add(1)
 		return errors.Join(err, ldapattr.ErrIdentityChanged)
 	}, netutil.Limits{})
 	if err != nil {
