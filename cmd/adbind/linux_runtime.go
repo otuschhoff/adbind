@@ -31,6 +31,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/sssdquery"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/winbindquery"
 )
@@ -337,6 +338,16 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		var capabilities []string
 		if endpoint.Legacy {
 			adapter = engine.winbind.QueryAdapter()
+		} else if endpoint.Kind == "sssd-nss" {
+			responder, err := sssdquery.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			if err != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			}
+			adapter = server.QueryAdapter{ConnectionBytes: sssdquery.ConnectionBytes, Serve: responder.Serve}
+			capabilities, err = sssdquery.Capabilities(endpoint.Profile)
+			if err != nil {
+				return nil, err
+			}
 		} else {
 			responder, err := winbindquery.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
 			if err != nil {

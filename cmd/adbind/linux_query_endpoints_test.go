@@ -55,7 +55,7 @@ func TestLinuxNativeOnlyMixedAndPendingEndpoints(t *testing.T) {
 			})
 			if mode == "missing-provider" {
 				waitLinux(t, func() bool {
-					return strings.Contains(engine.manager.Status().LastError, "no read-only native identity query provider")
+					return strings.Contains(engine.manager.Status().LastError, "no read-only identity query provider")
 				}, "ready generation native-provider validation")
 			} else if ready {
 				waitLinux(t, func() bool { return engine.Snapshot().Readiness == "ready" }, "native endpoint readiness")
@@ -169,7 +169,7 @@ func TestLinuxQueryPlanIsNonMutatingAndReportsCodecGate(t *testing.T) {
 				plan.Settings.IdentityQueries[1].Enabled != enabled || plan.Settings.IdentityQueries[1].CodecAvailable {
 				t.Fatal("plan confused lifecycle and codec availability", output.String())
 			}
-			if enabled && !strings.Contains(plan.RuntimeGate, "LQ04") {
+			if enabled && !strings.Contains(plan.RuntimeGate, "exact frozen") {
 				t.Fatal("missing runtime gate", plan)
 			}
 			for _, absent := range []string{filepath.Dir(socket), key} {

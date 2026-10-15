@@ -238,8 +238,8 @@ func (c *Config) validateProfile() error {
 		if !c.WinbindEnabled() && (c.SocketPath != "" || c.ProtocolVersion != 0 || c.Domain.LocalSID != "") {
 			return fmt.Errorf("legacy winbind socket/protocol/local SID settings require winbind.enabled: true")
 		}
-		if !c.WinbindEnabled() && !c.NativeWinbindEnabled() && (c.LDAP.HomeDirBase != "" || c.Domain.NetbiosName != "") {
-			return fmt.Errorf("NSS home/domain settings require an enabled legacy or native winbind endpoint")
+		if !c.WinbindEnabled() && !c.ReadOnlyQueriesEnabled() && (c.LDAP.HomeDirBase != "" || c.Domain.NetbiosName != "") {
+			return fmt.Errorf("NSS home/domain settings require an enabled legacy or read-only identity query endpoint")
 		}
 	case WindowsProxyProfile:
 		if c.IdentityQueries != nil {

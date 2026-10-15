@@ -81,7 +81,13 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 					available = true
 				}
 			case "sssd-nss":
-				gate = "LQ04 SSSD NSS codec is not implemented"
+				if _, err := protocol.SSSDProfileByID(endpoint.Profile); err != nil {
+					gate = "unknown SSSD NSS profile; select an exact frozen tuple ID"
+				} else if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+					gate = "SSSD NSS server is qualified only on Linux amd64"
+				} else {
+					available = true
+				}
 			default:
 				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind or sssd-nss (no authentication/private sockets)", endpoint.Name)
 			}
@@ -131,11 +137,23 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 }
 
 func (c *Config) NativeWinbindEnabled() bool {
+	return c.queryKindEnabled("winbind")
+}
+
+func (c *Config) SSSDNSSEnabled() bool {
+	return c.queryKindEnabled("sssd-nss")
+}
+
+func (c *Config) ReadOnlyQueriesEnabled() bool {
+	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled()
+}
+
+func (c *Config) queryKindEnabled(kind string) bool {
 	if c == nil || c.Profile() != LinuxWinbindProfile || c.IdentityQueries == nil {
 		return false
 	}
 	for _, endpoint := range c.IdentityQueries.Endpoints {
-		if endpoint.Enabled && endpoint.Kind == "winbind" {
+		if endpoint.Enabled && endpoint.Kind == kind {
 			return true
 		}
 	}
