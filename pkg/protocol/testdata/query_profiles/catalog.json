@@ -1,0 +1,197 @@
+{
+  "schema": 1,
+  "measured": "2026-10-15",
+  "status": "frozen-query-fixtures-not-runtime-support",
+  "profiles": [
+    {
+      "id": "ubuntu2204-amd64",
+      "distro": "Ubuntu 22.04 LTS",
+      "client_abi": "amd64",
+      "server_abi": "amd64",
+      "artifact": "ubuntu2204-amd64.json",
+      "sha256": "47701b02b9f4f2def0b032f5af1b77e6d2c53b7100262c0d9bb9603ba282680e",
+      "nss_error_mode": "errno-preserving",
+      "winbind_source": {
+        "version": "4.15.13",
+        "commit": "861b4f9fde0128609abcb4eafce6192fbf0a959a",
+        "header_sha256": "0152effd06389a5d4bf62d9f0d2f013af782cd6b71edf3c3050bc04e2c3afb04"
+      },
+      "sssd_source": {
+        "version": "2.6.3",
+        "commit": "2de0758795605ad2c71b445ea993ea7b80fd322b",
+        "header_sha256": "5814dc00573f7ea724407a964a3190e1269dd888bfff7b2765782ee595175ecf"
+      }
+    },
+    {
+      "id": "ubuntu2404-amd64",
+      "distro": "Ubuntu 24.04 LTS",
+      "client_abi": "amd64",
+      "server_abi": "amd64",
+      "artifact": "ubuntu2404-amd64.json",
+      "sha256": "fb8c981022825bf6bb806a77566131032e655b69625151ad635647383290345a",
+      "nss_error_mode": "errno-preserving",
+      "winbind_source": {
+        "version": "4.19.5",
+        "commit": "7bef2f7f1c89bd635e318a2f860fdb7254ba1083",
+        "header_sha256": "253c50d4b24dd7728a8affb649005af929a996167c11f5c409368c1b4a8e8541"
+      },
+      "sssd_source": {
+        "version": "2.9.4",
+        "commit": "02d3f214ba5e95e228427594bfef4366fb38a635",
+        "header_sha256": "f9f96b0314e5510132a3a7f6460dc99013aa75f543c97c70492ec5ed8effd2d2"
+      }
+    },
+    {
+      "id": "debian12-amd64",
+      "distro": "Debian 12 LTS",
+      "client_abi": "amd64",
+      "server_abi": "amd64",
+      "artifact": "debian12-amd64.json",
+      "sha256": "b3b131d557c62c75d3593ce7fa334dae91a911369ccbee0944b8b8c29673c2a4",
+      "nss_error_mode": "errno-preserving",
+      "winbind_source": {
+        "version": "4.17.12",
+        "commit": "7ec207cd4146919e4ee88e5522647c169baf6922",
+        "header_sha256": "253c50d4b24dd7728a8affb649005af929a996167c11f5c409368c1b4a8e8541"
+      },
+      "sssd_source": {
+        "version": "2.8.2",
+        "commit": "796b6daee338bc600e5757d4804a17687106a7e1",
+        "header_sha256": "8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e"
+      }
+    },
+    {
+      "id": "debian13-amd64",
+      "distro": "Debian 13 stable",
+      "client_abi": "amd64",
+      "server_abi": "amd64",
+      "artifact": "debian13-amd64.json",
+      "sha256": "9a74d5767a8cfaee257f093e47df92b02a711496ea80626b3f0ff7c2a8631778",
+      "nss_error_mode": "errno-preserving",
+      "winbind_source": {
+        "version": "4.22.11",
+        "commit": "2750ed68433690b5f72c54ae54226e89ee1b9d74",
+        "header_sha256": "9d4c6ade2cc86d982c66474f4a1db070a8de76d09f7d077033097b26b46a345d"
+      },
+      "sssd_source": {
+        "version": "2.10.1",
+        "commit": "7de1c5f4df612d6ee9572905f6d4cb365bc38609",
+        "header_sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"
+      }
+    },
+    {
+      "id": "rocky9-amd64",
+      "distro": "Rocky Linux 9",
+      "client_abi": "amd64",
+      "server_abi": "amd64",
+      "artifact": "rocky9-amd64.json",
+      "sha256": "54ccf256ee7eb1731c9c832db16e8255e1a82f1b2bbe829d2ab483b2bd0e6dd9",
+      "nss_error_mode": "default-nss-plugin",
+      "winbind_source": {
+        "version": "4.23.5",
+        "commit": "028df22e46c41daada4707e0bde90607e9e06958",
+        "header_sha256": "138b29c1e20ef0e7b167cdd50c0955aec06b6a42238c6b574c5e5f2f46f0b44d"
+      },
+      "sssd_source": {
+        "version": "2.9.8",
+        "commit": "ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20",
+        "header_sha256": "11f5ab26a56890d5637721ddf0f6b49c0890cbc10b55f0a77ac3a4403f2ad430"
+      }
+    },
+    {
+      "id": "leap16-amd64",
+      "distro": "openSUSE Leap 16.0",
+      "client_abi": "amd64",
+      "server_abi": "amd64",
+      "artifact": "leap16-amd64.json",
+      "sha256": "b7e0ac2e921e6838b1701fd657c69ef3badc4543b826b186251e89a9132da2ae",
+      "nss_error_mode": "errno-preserving",
+      "winbind_source": {
+        "version": "4.22.11",
+        "commit": "2750ed68433690b5f72c54ae54226e89ee1b9d74",
+        "header_sha256": "9d4c6ade2cc86d982c66474f4a1db070a8de76d09f7d077033097b26b46a345d"
+      },
+      "sssd_source": {
+        "version": "2.10.2",
+        "commit": "9a5c416c98c4dfe30a3960555f85d45874d03275",
+        "header_sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"
+      }
+    },
+    {
+      "id": "fedora44-amd64",
+      "distro": "Fedora 44",
+      "client_abi": "amd64",
+      "server_abi": "amd64",
+      "artifact": "fedora44-amd64.json",
+      "sha256": "2f6cafc0e827949155d95d10c42d4b3f1a49a38235429bf27984397484bd37c0",
+      "nss_error_mode": "default-nss-plugin",
+      "winbind_source": {
+        "version": "4.24.7",
+        "commit": "1aab718aaf61b38106b361797c7c40b1f70d013b",
+        "header_sha256": "138b29c1e20ef0e7b167cdd50c0955aec06b6a42238c6b574c5e5f2f46f0b44d"
+      },
+      "sssd_source": {
+        "version": "2.13.1",
+        "commit": "7116806484d141b0f6cb051883041b059b6ab29c",
+        "header_sha256": "ea9574f581c6696790dc562700b2fcc93a3d2d56959455c02e578c29a06077ba"
+      }
+    },
+    {
+      "id": "debian12-i386",
+      "distro": "Debian 12 LTS",
+      "client_abi": "i386",
+      "server_abi": "amd64",
+      "artifact": "debian12-i386.json",
+      "sha256": "eba83c52584058c61646a8086ad5999a38dc2b4d2888f9089a9dbd6d434317ad",
+      "nss_error_mode": "errno-preserving",
+      "winbind_source": {
+        "version": "4.17.12",
+        "commit": "7ec207cd4146919e4ee88e5522647c169baf6922",
+        "header_sha256": "253c50d4b24dd7728a8affb649005af929a996167c11f5c409368c1b4a8e8541"
+      },
+      "sssd_source": {
+        "version": "2.8.2",
+        "commit": "796b6daee338bc600e5757d4804a17687106a7e1",
+        "header_sha256": "8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e"
+      }
+    }
+  ],
+  "rejected": [
+    {
+      "id": "linux-big-endian",
+      "reason": "No source ABI/client wire fixtures; never infer from native interface value"
+    },
+    {
+      "id": "linux-arm64",
+      "reason": "Not tested on arm64 hardware/emulation in LQ00; separate native profile required"
+    },
+    {
+      "id": "linux-musl-nss",
+      "reason": "glibc NSS plugin ABI is not a musl support contract"
+    },
+    {
+      "id": "sles15-sp7",
+      "reason": "No supplied licensed SLES package image; Leap evidence does not certify SLES"
+    },
+    {
+      "id": "rhel9-vendor",
+      "reason": "Rocky-compatible evidence does not certify distinct RHEL vendor packages"
+    },
+    {
+      "id": "ubuntu20-esm",
+      "reason": "Not selected; ESM package revisions require independent supplied fixtures"
+    },
+    {
+      "id": "debian11-public-lts",
+      "reason": "Public LTS ended; do not alias EOL packages to a current profile"
+    },
+    {
+      "id": "unlisted-package-or-abi",
+      "reason": "Reject qualification unless an exact profile is frozen"
+    },
+    {
+      "id": "optional-level-b-c",
+      "reason": "Not initial Level A profiles; exact responder/schema/IDL work remains LQ07"
+    }
+  ]
+}

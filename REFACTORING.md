@@ -50,8 +50,13 @@ Phase 5 live qualification remains separately
 [Linux query protocol compatibility](LINUX_QUERY_PROTOCOL_DESIGN.md) specifies
 proposed winbind interface/ABI profiles, SSSD NSS/idmap and optional Linux local
 query transports, their mappings to existing Domain/cache owners, and phases
-LQ00-LQ08. Those phases are **not started**; they do not reopen completed
-Phases 1-11 or claim SSSD/host-integration/live qualification.
+LQ00-LQ08. **LQ00 is DONE for eight frozen initial query-profile tuples**:
+seven distro releases plus Debian i386-client/amd64-server evidence, with
+source C probes, 224 reference-client calls and 112 isolated client controls.
+See its [evidence and limitations](LINUX_QUERY_PROTOCOL_DESIGN.md#71-frozen-lq00-evidence).
+**LQ01-LQ08 are not started.** Fixtures are not new runtime support; untested
+vendor/ABI tuples remain excluded. This does not reopen completed Phases 1-11
+or claim SSSD/host-integration/live qualification.
 
 ## Review scope and evidence
 

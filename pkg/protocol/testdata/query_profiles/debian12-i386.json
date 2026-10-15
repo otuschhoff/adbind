@@ -1,0 +1,5438 @@
+{
+  "architecture": "x86_64",
+  "base_image": {
+    "image": "library/debian",
+    "layers": [
+      {
+        "digest": "sha256:8cb71386cfcfc55b27b559f73c6d5c0cdcb93b83be8281314116e271cc42cea6",
+        "mediaType": "application/vnd.oci.image.layer.v1.tar+gzip",
+        "size": 48518022
+      }
+    ],
+    "manifest": "sha256:bc49dc1918ee1a47a93e65b5e4676e8680fb754b133197b92ca52bfe6731d5f0",
+    "tag": "12"
+  },
+  "binaries": {
+    "idmap_helper": {
+      "elf_class": 2,
+      "path": "/usr/lib/x86_64-linux-gnu/libsss_nss_idmap.so.0",
+      "sha256": "e11bf8b8865607a612f23368a3b874523d7c8647ab43b4a0daf73789e2603b79"
+    },
+    "libc": {
+      "elf_class": 1,
+      "path": "/usr/lib/i386-linux-gnu/libc.so.6",
+      "sha256": "ef7792b351dba25b48ad223224966db839b132efd7755d26f422ba2eb0f1a6a1"
+    },
+    "nss_sss": {
+      "elf_class": 1,
+      "path": "/usr/lib/i386-linux-gnu/libnss_sss.so.2",
+      "sha256": "c51dc6a010b09d4c05f7dbed475f2179a9fcaf8d3bae430e6268a5a00f43c58c"
+    },
+    "nss_winbind": {
+      "elf_class": 1,
+      "path": "/usr/lib/i386-linux-gnu/libnss_winbind.so.2",
+      "sha256": "fa11ae3d6104780a622ed7384ef6b42974ed4dfda1c981ee7d3e112833edb18c"
+    },
+    "sssd": {
+      "elf_class": 2,
+      "path": "/usr/sbin/sssd",
+      "sha256": "4606929d0db5bc0ab4429ec882a739fac850188f86173e7210f758229da14469"
+    },
+    "wbinfo": {
+      "elf_class": 2,
+      "path": "/usr/bin/wbinfo",
+      "sha256": "263631dd3c09ead449fde6be4ce064498db9a4f37ca6b1fe830454d68b0bf63f"
+    },
+    "winbindd": {
+      "elf_class": 2,
+      "path": "/usr/sbin/winbindd",
+      "sha256": "7d8b10a90d3879751d2ecb320b4a71c1cfd90dc88133f6738698cf59988b8134"
+    }
+  },
+  "calls": [
+    {
+      "arguments": [
+        "wbinfo",
+        "--ping"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 32
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        }
+      ],
+      "name": "wbinfo-ping",
+      "result": "Ping to winbindd succeeded"
+    },
+    {
+      "arguments": [
+        "wbinfo",
+        "--name-to-sid",
+        "LQHOST\\lqfixture"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 43
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 34
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 35
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 22
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        }
+      ],
+      "name": "wbinfo-name-sid",
+      "result": "S-1-5-21-749-139-949-1000 SID_USER (1)"
+    },
+    {
+      "arguments": [
+        "wbinfo",
+        "--sid-to-name",
+        "S-1-5-21-749-139-949-1000"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 21
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 43
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 34
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 35
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "wbinfo-sid-name",
+      "result": "LQHOST\\lqfixture 1"
+    },
+    {
+      "arguments": [
+        "getent",
+        "-s",
+        "sss",
+        "passwd",
+        "lqfixture"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001100000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        }
+      ],
+      "name": "getent-passwd",
+      "result": "lqfixture:*:20001:20001:Fixture:/home/lqfixture:/bin/sh"
+    },
+    {
+      "arguments": [
+        "getent",
+        "-s",
+        "sss",
+        "group",
+        "lqextra"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "180000002100000000000000000000006c71657874726100",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "frame": "340000002100000000000000000000000100000000000000224e0000010000006c716578747261002a006c716669787475726500",
+          "length": 52,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        }
+      ],
+      "name": "getent-group",
+      "result": "lqextra:*:20002:lqfixture"
+    },
+    {
+      "arguments": [
+        "/usr/bin/python3",
+        "/lq00/idmap_client.py"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001101000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 273
+        },
+        {
+          "direction": "read",
+          "frame": "10000000110100001600000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 22,
+          "word1": 273
+        }
+      ],
+      "name": "idmap-name-sid",
+      "result": {
+        "errno": 2
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwnam",
+        "lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001100000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        }
+      ],
+      "name": "sss-pwnam-lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwnam",
+        "lqfixture",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001100000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001100000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        }
+      ],
+      "name": "sss-pwnam-lqfixture-1",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwnam",
+        "lq_absent",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000001100000000000000000000006c715f616273656e7400",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        },
+        {
+          "direction": "read",
+          "frame": "180000001100000000000000000000000000000000000000",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 17
+        }
+      ],
+      "name": "sss-pwnam-lq_absent-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwuid",
+        "20001",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "14000000120000000000000000000000214e0000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 18
+        },
+        {
+          "direction": "read",
+          "frame": "4c0000001200000000000000000000000100000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800",
+          "length": 76,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 18
+        }
+      ],
+      "name": "sss-pwuid-20001-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grnam",
+        "lqextra",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "180000002100000000000000000000006c71657874726100",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "frame": "340000002100000000000000000000000100000000000000224e0000010000006c716578747261002a006c716669787475726500",
+          "length": 52,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        }
+      ],
+      "name": "sss-grnam-lqextra-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "gid": 20002,
+        "members": [
+          "lqfixture"
+        ],
+        "name": "lqextra",
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grnam",
+        "lqextra",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "180000002100000000000000000000006c71657874726100",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "frame": "340000002100000000000000000000000100000000000000224e0000010000006c716578747261002a006c716669787475726500",
+          "length": 52,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        }
+      ],
+      "name": "sss-grnam-lqextra-1",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gid": 20002,
+        "members": [
+          "lqfixture"
+        ],
+        "name": "lqextra",
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grnam",
+        "lq_absent",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000002100000000000000000000006c715f616273656e7400",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        },
+        {
+          "direction": "read",
+          "frame": "180000002100000000000000000000000000000000000000",
+          "length": 24,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 33
+        }
+      ],
+      "name": "sss-grnam-lq_absent-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grgid",
+        "20002",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "14000000220000000000000000000000224e0000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 34
+        },
+        {
+          "direction": "read",
+          "frame": "340000002200000000000000000000000100000000000000224e0000010000006c716578747261002a006c716669787475726500",
+          "length": 52,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 34
+        }
+      ],
+      "name": "sss-grgid-20002-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "gid": 20002,
+        "members": [
+          "lqfixture"
+        ],
+        "name": "lqextra",
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "initgroups",
+        "lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "1a0000002600000000000000000000006c716669787475726500",
+          "length": 26,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 38
+        },
+        {
+          "direction": "read",
+          "frame": "200000002600000000000000000000000100000000000000224e000000000000",
+          "length": 32,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 38
+        }
+      ],
+      "name": "sss-initgroups-lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 1,
+        "groups": [
+          20002
+        ],
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "pwent",
+        "-",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "10000000130000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 19
+        },
+        {
+          "direction": "read",
+          "frame": "10000000130000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 19
+        },
+        {
+          "direction": "write",
+          "frame": "1400000014000000000000000000000000010000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 20
+        },
+        {
+          "direction": "read",
+          "frame": "710000001400000000000000000000000200000000000000214e0000214e00006c7166697874757265002a0046697874757265002f686f6d652f6c7166697874757265002f62696e2f736800feff0000feff00006e6f626f6479002a004e6f626f6479002f002f62696e2f66616c736500",
+          "length": 113,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 20
+        },
+        {
+          "direction": "write",
+          "frame": "10000000150000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 21
+        },
+        {
+          "direction": "read",
+          "frame": "10000000150000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 21
+        }
+      ],
+      "name": "sss-pwent---1",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "sss",
+        "grent",
+        "-",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "frame": "1400000001000000000000000000000001000000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 1
+        },
+        {
+          "direction": "write",
+          "frame": "10000000230000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 35
+        },
+        {
+          "direction": "read",
+          "frame": "10000000230000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 35
+        },
+        {
+          "direction": "write",
+          "frame": "1400000024000000000000000000000000010000",
+          "length": 20,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 36
+        },
+        {
+          "direction": "read",
+          "frame": "5a0000002400000000000000000000000300000000000000224e0000010000006c716578747261002a006c716669787475726500feff0000000000006e6f67726f7570002a00214e0000000000006c7166697874757265002a00",
+          "length": 90,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 36
+        },
+        {
+          "direction": "write",
+          "frame": "10000000250000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 37
+        },
+        {
+          "direction": "read",
+          "frame": "10000000250000000000000000000000",
+          "length": 16,
+          "socket": "/var/lib/sss/pipes/nss",
+          "status": 0,
+          "word1": 37
+        }
+      ],
+      "name": "sss-grent---1",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gid": 20002,
+        "members": [
+          "lqfixture"
+        ],
+        "name": "lqextra",
+        "status": 1
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwnam",
+        "LQHOST\\lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-pwnam-LQHOST\\lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwnam",
+        "LQHOST\\lqfixture",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-pwnam-LQHOST\\lqfixture-1",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwnam",
+        "lq_absent",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 1
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-pwnam-lq_absent-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwuid",
+        "20001",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-pwuid-20001-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grnam",
+        "LQHOST\\lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 4
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-grnam-LQHOST\\lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grnam",
+        "LQHOST\\lqfixture",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 4
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-grnam-LQHOST\\lqfixture-1",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grnam",
+        "lq_absent",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 4
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-grnam-lq_absent-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grgid",
+        "20002",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 5
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-grgid-20002-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "initgroups",
+        "LQHOST\\lqfixture",
+        "65536"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 6
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        }
+      ],
+      "name": "winbind-initgroups-LQHOST\\lqfixture-65536",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "pwent",
+        "-",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 7
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 9
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 8
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        }
+      ],
+      "name": "winbind-pwent---1",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "arguments": [
+        "/tmp/nss_client",
+        "winbind",
+        "grent",
+        "-",
+        "1"
+      ],
+      "exchanges": [
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 10
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 12
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 0
+        },
+        {
+          "direction": "write",
+          "length": 2136,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 11
+        },
+        {
+          "direction": "read",
+          "length": 4008,
+          "socket": "/run/samba/winbindd/pipe",
+          "word1": 2
+        }
+      ],
+      "name": "winbind-grent---1",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    }
+  ],
+  "client_abi": "i386",
+  "client_controls": [
+    {
+      "buffer": 65536,
+      "case": "notfound",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "errno-2",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 2,
+        "first_errno": 2,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "errno-5",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 5,
+        "first_errno": 5,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "errno-11",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 11,
+        "first_errno": 11,
+        "first_status": -2,
+        "status": -2
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "bad-command",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 74,
+        "first_errno": 74,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "multiple-results",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 74,
+        "first_errno": 74,
+        "first_status": -2,
+        "status": -2
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "short-record",
+      "commands": [
+        1,
+        17
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 74,
+        "first_errno": 74,
+        "first_status": -2,
+        "status": -2
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "bad-version",
+      "commands": [
+        1
+      ],
+      "module": "sss",
+      "result": {
+        "errno": 14,
+        "first_errno": 14,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "unavailable",
+      "commands": [],
+      "module": "sss",
+      "result": {
+        "errno": 2,
+        "first_errno": 2,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "notfound",
+      "commands": [
+        0,
+        1
+      ],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": 0,
+        "status": 0
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "bad-version",
+      "commands": [
+        0
+      ],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": -1,
+        "status": -1
+      }
+    },
+    {
+      "buffer": 1,
+      "case": "passwd",
+      "commands": [
+        0,
+        1,
+        1
+      ],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gecos": "Fixture",
+        "gid": 20001,
+        "home": "/home/lqfixture",
+        "name": "LQHOST\\lqfixture",
+        "shell": "/bin/sh",
+        "status": 1,
+        "uid": 20001
+      }
+    },
+    {
+      "buffer": 1,
+      "case": "group",
+      "commands": [
+        0,
+        4,
+        4
+      ],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 34,
+        "first_status": -2,
+        "gid": 20002,
+        "members": [
+          "LQHOST\\lqfixture"
+        ],
+        "name": "LQHOST\\lqextra",
+        "status": 1
+      }
+    },
+    {
+      "buffer": 65536,
+      "case": "unavailable",
+      "commands": [],
+      "module": "winbind",
+      "result": {
+        "errno": 0,
+        "first_errno": 0,
+        "first_status": -1,
+        "status": -1
+      }
+    }
+  ],
+  "compiler": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+  "harness_sha256": {
+    "client_errors.py": "51e7bfc34829ef84032d819315c22c9246c315f452e081136d7b2f4e3faca5e6",
+    "collect.py": "0469cf194c63e7a188cb5f26cd101f00d28bb86aa0c1885438b9cf7ea0f47762",
+    "idmap_client.py": "0aa37ece78f8a246236a42d959c20b88b4edc9df1931715882a1fa7179210014",
+    "nss_client.c": "1543bbef077a25e0de887442dd790a32f4679e96a7a3396444647d7eec279ba2",
+    "probe.py": "a8184af83996041ad6bace9965014771ed00e5c35b4d08b2feaacfaaa5920151",
+    "reference.py": "1cd3c8e279655ad142a594409a04a418934a4a3eabe826ac20fcf00c1bfad932",
+    "sssd_layout.c": "8f03c325e55785137d82ae2689570c745ae94c3f8aa9493f9cf031c71c976411",
+    "sssd_probe_config.h": "bfcf4281b43406e0d5e581bc0cffd083f1bed848163d1e04b9c5b8536324d09a",
+    "winbind_layout.c": "de5d6623d8aebe7d226200fc75f7b1ad52bce65925bd227da949f636806ab244"
+  },
+  "harness_uid": 1000,
+  "image_id": "sha256:d05edf1f4533b69308924c79c455a7f7748a7f24bbe4edcad9e4ba0464ef51d0",
+  "layout": {
+    "commands": {
+      "ALLOCATE_GID": 28,
+      "ALLOCATE_UID": 27,
+      "CCACHE_NTLMAUTH": 56,
+      "CCACHE_SAVE": 57,
+      "CHANGE_MACHACC": 30,
+      "CHECK_MACHACC": 29,
+      "DC_INFO": 38,
+      "DOMAIN_INFO": 35,
+      "DOMAIN_NAME": 34,
+      "DSGETDCNAME": 37,
+      "DUAL_GETSIDALIASES": 54,
+      "DUAL_GID2SID": 52,
+      "DUAL_NDRCMD": 55,
+      "DUAL_SID2GID": 49,
+      "DUAL_SID2UID": 48,
+      "DUAL_SIDS2XIDS": 50,
+      "DUAL_UID2SID": 51,
+      "DUAL_USERINFO": 53,
+      "ENDGRENT": 11,
+      "ENDPWENT": 8,
+      "GETDCNAME": 36,
+      "GETGRENT": 12,
+      "GETGRGID": 5,
+      "GETGRLST": 42,
+      "GETGRNAM": 4,
+      "GETGROUPS": 6,
+      "GETPWENT": 9,
+      "GETPWNAM": 1,
+      "GETPWSID": 3,
+      "GETPWUID": 2,
+      "GETSIDALIASES": 47,
+      "GETUSERDOMGROUPS": 46,
+      "GETUSERSIDS": 45,
+      "INFO": 33,
+      "INTERFACE_VERSION": 0,
+      "LIST_GROUPS": 19,
+      "LIST_TRUSTDOM": 20,
+      "LIST_USERS": 18,
+      "LOOKUPNAME": 22,
+      "LOOKUPRIDS": 23,
+      "LOOKUPSID": 21,
+      "LOOKUPSIDS": 24,
+      "NETBIOS_NAME": 43,
+      "NUM_CMDS": 58,
+      "PAM_AUTH": 13,
+      "PAM_AUTH_CRAP": 14,
+      "PAM_CHAUTHTOK": 15,
+      "PAM_CHNG_PSWD_AUTH_CRAP": 17,
+      "PAM_LOGOFF": 16,
+      "PING": 32,
+      "PING_DC": 31,
+      "PRIV_PIPE_DIR": 44,
+      "SETGRENT": 10,
+      "SETPWENT": 7,
+      "SHOW_SEQUENCE": 39,
+      "SIDS_TO_XIDS": 25,
+      "WINS_BYIP": 40,
+      "WINS_BYNAME": 41,
+      "XIDS_TO_SIDS": 26
+    },
+    "compiler": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "endian": "little",
+    "flags": [
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-fuse-ld=bfd",
+      "-m32"
+    ],
+    "header_sha256": "253c50d4b24dd7728a8affb649005af929a996167c11f5c409368c1b4a8e8541",
+    "interface": 32,
+    "max_extra": 131072,
+    "offsets": {
+      "WINBINDD_GR.gr_gid": 512,
+      "WINBINDD_GR.gr_mem_ofs": 520,
+      "WINBINDD_GR.gr_name": 0,
+      "WINBINDD_GR.gr_passwd": 256,
+      "WINBINDD_GR.num_gr_mem": 516,
+      "WINBINDD_PW.pw_dir": 776,
+      "WINBINDD_PW.pw_gecos": 520,
+      "WINBINDD_PW.pw_gid": 516,
+      "WINBINDD_PW.pw_name": 0,
+      "WINBINDD_PW.pw_passwd": 256,
+      "WINBINDD_PW.pw_shell": 1032,
+      "WINBINDD_PW.pw_uid": 512,
+      "struct winbindd_request.client_name": 280,
+      "struct winbindd_request.cmd": 4,
+      "struct winbindd_request.data": 320,
+      "struct winbindd_request.data.dsgetdcname.domain_guid": 576,
+      "struct winbindd_request.data.dsgetdcname.domain_name": 320,
+      "struct winbindd_request.data.dsgetdcname.flags": 1088,
+      "struct winbindd_request.data.dsgetdcname.site_name": 832,
+      "struct winbindd_request.data.gid": 320,
+      "struct winbindd_request.data.groupname": 320,
+      "struct winbindd_request.data.list_all_domains": 320,
+      "struct winbindd_request.data.name.dom_name": 320,
+      "struct winbindd_request.data.name.name": 576,
+      "struct winbindd_request.data.num_entries": 320,
+      "struct winbindd_request.data.sid": 320,
+      "struct winbindd_request.data.uid": 320,
+      "struct winbindd_request.data.username": 320,
+      "struct winbindd_request.domain_name": 24,
+      "struct winbindd_request.extra_data": 2120,
+      "struct winbindd_request.extra_len": 2128,
+      "struct winbindd_request.flags": 20,
+      "struct winbindd_request.length": 0,
+      "struct winbindd_request.null_term": 2132,
+      "struct winbindd_request.original_cmd": 8,
+      "struct winbindd_request.pid": 12,
+      "struct winbindd_request.traceid": 312,
+      "struct winbindd_request.wb_flags": 16,
+      "struct winbindd_response.data": 8,
+      "struct winbindd_response.data.domain_info.active_directory": 777,
+      "struct winbindd_response.data.domain_info.alt_name": 264,
+      "struct winbindd_response.data.domain_info.name": 8,
+      "struct winbindd_response.data.domain_info.native_mode": 776,
+      "struct winbindd_response.data.domain_info.primary": 778,
+      "struct winbindd_response.data.domain_info.sid": 520,
+      "struct winbindd_response.data.dsgetdcname.client_site_name": 1552,
+      "struct winbindd_response.data.dsgetdcname.dc_address": 264,
+      "struct winbindd_response.data.dsgetdcname.dc_address_type": 520,
+      "struct winbindd_response.data.dsgetdcname.dc_flags": 1292,
+      "struct winbindd_response.data.dsgetdcname.dc_site_name": 1296,
+      "struct winbindd_response.data.dsgetdcname.dc_unc": 8,
+      "struct winbindd_response.data.dsgetdcname.domain_guid": 524,
+      "struct winbindd_response.data.dsgetdcname.domain_name": 780,
+      "struct winbindd_response.data.dsgetdcname.forest_name": 1036,
+      "struct winbindd_response.data.info.samba_version": 9,
+      "struct winbindd_response.data.info.winbind_separator": 8,
+      "struct winbindd_response.data.name.dom_name": 8,
+      "struct winbindd_response.data.name.name": 264,
+      "struct winbindd_response.data.name.type": 520,
+      "struct winbindd_response.data.sid.sid": 8,
+      "struct winbindd_response.data.sid.type": 264,
+      "struct winbindd_response.extra_data": 4000,
+      "struct winbindd_response.length": 0,
+      "struct winbindd_response.result": 4
+    },
+    "request_flags": {
+      "WBFLAG_BIG_NTLMV2_BLOB": 65536,
+      "WBFLAG_FROM_NSS": 131072,
+      "WBFLAG_IS_PRIVILEGED": 1024,
+      "WBFLAG_PAM_AFS_TOKEN": 256,
+      "WBFLAG_PAM_AUTH_PAC": 64,
+      "WBFLAG_PAM_CACHED_LOGIN": 16384,
+      "WBFLAG_PAM_CONTACT_TRUSTDOM": 16,
+      "WBFLAG_PAM_FALLBACK_AFTER_KRB5": 8192,
+      "WBFLAG_PAM_GET_PWD_POLICY": 32768,
+      "WBFLAG_PAM_INFO3_NDR": 1,
+      "WBFLAG_PAM_INFO3_TEXT": 2,
+      "WBFLAG_PAM_KRB5": 4096,
+      "WBFLAG_PAM_LMKEY": 8,
+      "WBFLAG_PAM_NT_STATUS_SQUASH": 512,
+      "WBFLAG_PAM_UNIX_NAME": 128,
+      "WBFLAG_PAM_USER_SESSION_KEY": 4,
+      "WBFLAG_QUERY_ONLY": 32,
+      "WBFLAG_RECURSE": 2048
+    },
+    "results": {
+      "ERROR": 0,
+      "OK": 2,
+      "PENDING": 1
+    },
+    "sizes": {
+      "SMB_TIME_T": 8,
+      "WINBINDD_GR": 524,
+      "WINBINDD_PW": 1288,
+      "enum winbindd_cmd": 4,
+      "gid_t": 4,
+      "pid_t": 4,
+      "struct winbindd_request": 2136,
+      "struct winbindd_response": 4008,
+      "uid_t": 4,
+      "void *": 4
+    },
+    "version_request": "580800000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "libc": "glibc 2.36",
+  "network": "none",
+  "package_archive_scope": "downloaded dependency closure; binary hashes identify exercised files, not dpkg/rpm database state",
+  "package_archives": [
+    {
+      "architecture": "amd64",
+      "file": "attr_1%3a2.5.1-4_amd64.deb",
+      "package": "attr",
+      "sha256": "90d163ed49c60e0abe494377e40b5fb781925d66d3b924eca2539414cec11461",
+      "source_package": "attr",
+      "version": "1:2.5.1-4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "bind9-dnsutils_1%3a9.18.49-1~deb12u2_amd64.deb",
+      "package": "bind9-dnsutils",
+      "sha256": "56f1131a8c85d38ff397d086c28d471f730b66e6207bba1161e56bd3e25f2a1d",
+      "source_package": "bind9",
+      "version": "1:9.18.49-1~deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "file": "bind9-dnsutils_1%3a9.18.49-1~deb12u2_i386.deb",
+      "package": "bind9-dnsutils",
+      "sha256": "29436059be37fda310405e855884d9dfae3e23a1bf5644f6b2c49b53a644a438",
+      "source_package": "bind9",
+      "version": "1:9.18.49-1~deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "bind9-host_1%3a9.18.49-1~deb12u2_amd64.deb",
+      "package": "bind9-host",
+      "sha256": "7a6839e1bdd84de320fdae3b7b606078bf3fb546a3de711acac712bc6e3e7c36",
+      "source_package": "bind9",
+      "version": "1:9.18.49-1~deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "file": "bind9-host_1%3a9.18.49-1~deb12u2_i386.deb",
+      "package": "bind9-host",
+      "sha256": "7c43b980934b5c401e4ba9abd9a2ec888c3e7ce7759d7f964306e09750921ab0",
+      "source_package": "bind9",
+      "version": "1:9.18.49-1~deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "bind9-libs_1%3a9.18.49-1~deb12u2_amd64.deb",
+      "package": "bind9-libs",
+      "sha256": "8a96afb36b079ddcabf68f2c3409ad7f42b2ac2a9dd5a48a7838a8a1248f97be",
+      "source_package": "bind9",
+      "version": "1:9.18.49-1~deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "file": "bind9-libs_1%3a9.18.49-1~deb12u2_i386.deb",
+      "package": "bind9-libs",
+      "sha256": "bad9748e3cdacd61e24f353e4880758cf5cabc4dac1314d7b1e4422f07d4bebd",
+      "source_package": "bind9",
+      "version": "1:9.18.49-1~deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "binutils-common_2.40-2_amd64.deb",
+      "package": "binutils-common",
+      "sha256": "ab314134f43a0891a48f69a9bc33d825da748fa5e0ba2bebb7a5c491b026f1a0",
+      "source_package": "binutils",
+      "version": "2.40-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "binutils-x86-64-linux-gnu_2.40-2_amd64.deb",
+      "package": "binutils-x86-64-linux-gnu",
+      "sha256": "2d7ea8a570d768224d7f2424abbe6f373d2154865a1fa7f56c80d43ecf492521",
+      "source_package": "binutils",
+      "version": "2.40-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "binutils_2.40-2_amd64.deb",
+      "package": "binutils",
+      "sha256": "83c3e20b53e1fbd84d764c3ba27d26a0376e361ae5d7fb37120196934dd87424",
+      "source_package": "binutils",
+      "version": "2.40-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "bsd-mailx_8.1.2-0.20220412cvs-1_amd64.deb",
+      "package": "bsd-mailx",
+      "sha256": "c7e69517fefd7b086d6e8f7a7c4cc24318fe48e42f1da5ee13210a716eb912af",
+      "source_package": "bsd-mailx",
+      "version": "8.1.2-0.20220412cvs-1"
+    },
+    {
+      "architecture": "all",
+      "file": "ca-certificates_20250419~deb12u1_all.deb",
+      "package": "ca-certificates",
+      "sha256": "62b08a77d985d4253894b1f69aebda5925034ca4e294add364167fad8cb64a44",
+      "source_package": "ca-certificates",
+      "version": "20250419~deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "cpp-12_12.2.0-14+deb12u1_amd64.deb",
+      "package": "cpp-12",
+      "sha256": "fedbb98e877adde83c983c6071537ea25ac52b277ac6e4637d85025949ca1454",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "cpp_4%3a12.2.0-3_amd64.deb",
+      "package": "cpp",
+      "sha256": "a63db920f7aa1857a57beab185423deffb6111fa09437a99bbb4ef724fb7ba78",
+      "source_package": "gcc-defaults (1.203)",
+      "version": "4:12.2.0-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "cracklib-runtime_2.9.6-5+b1_amd64.deb",
+      "package": "cracklib-runtime",
+      "sha256": "4bd0155302ac3885c4b30085eac3ffd9a81fe5a90f45b5fefee4f83cca9c0f57",
+      "source_package": "cracklib2 (2.9.6-5)",
+      "version": "2.9.6-5+b1"
+    },
+    {
+      "architecture": "all",
+      "file": "cron-daemon-common_3.0pl1-162_all.deb",
+      "package": "cron-daemon-common",
+      "sha256": "0976761a354ce802a2cc6ac02d7585d93ad5fda231c27572d8529a6a62272c7f",
+      "source_package": "cron",
+      "version": "3.0pl1-162"
+    },
+    {
+      "architecture": "amd64",
+      "file": "cron_3.0pl1-162_amd64.deb",
+      "package": "cron",
+      "sha256": "c1e12d9c993460e6396107668aa7ba79f8633decebb53aa6c38049584448be3f",
+      "source_package": "cron",
+      "version": "3.0pl1-162"
+    },
+    {
+      "architecture": "amd64",
+      "file": "dbus-bin_1.14.10-1~deb12u1_amd64.deb",
+      "package": "dbus-bin",
+      "sha256": "7273d6f5ddcafa6bc81e319997f60e9b511a92c4414c1d4ecb05cba9e755da57",
+      "source_package": "dbus",
+      "version": "1.14.10-1~deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "dbus-daemon_1.14.10-1~deb12u1_amd64.deb",
+      "package": "dbus-daemon",
+      "sha256": "d35e43de83f7df870196d292a60a56d320c47ce503bc586b30e47a192090302e",
+      "source_package": "dbus",
+      "version": "1.14.10-1~deb12u1"
+    },
+    {
+      "architecture": "all",
+      "file": "dbus-session-bus-common_1.14.10-1~deb12u1_all.deb",
+      "package": "dbus-session-bus-common",
+      "sha256": "b19cb8e3581d6b09ff3f46fee23de2813811353228c666c9d1ad885598062e43",
+      "source_package": "dbus",
+      "version": "1.14.10-1~deb12u1"
+    },
+    {
+      "architecture": "all",
+      "file": "dbus-system-bus-common_1.14.10-1~deb12u1_all.deb",
+      "package": "dbus-system-bus-common",
+      "sha256": "2111d3d0c98ac68ee973274058447e6fab1c359fec1d4bb195f5fcc5833a19e2",
+      "source_package": "dbus",
+      "version": "1.14.10-1~deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "dbus_1.14.10-1~deb12u1_amd64.deb",
+      "package": "dbus",
+      "sha256": "35932ffdc1ae80348e93c1263c504e62cae8a2a1476f1541ef63a9cc0a271ef9",
+      "source_package": "dbus",
+      "version": "1.14.10-1~deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "dirmngr_2.2.40-1.1+deb12u2_amd64.deb",
+      "package": "dirmngr",
+      "sha256": "eabfd0d1c36729953794ad1f44536dda982b17d1177de6bd88f3e2d5b8b5de6d",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "exim4-base_4.96-15+deb12u10_amd64.deb",
+      "package": "exim4-base",
+      "sha256": "4b60c8f218c5a217e69b25c761c78a568e7263efe59963a8671da15e6a1dbb9d",
+      "source_package": "exim4",
+      "version": "4.96-15+deb12u10"
+    },
+    {
+      "architecture": "all",
+      "file": "exim4-config_4.96-15+deb12u10_all.deb",
+      "package": "exim4-config",
+      "sha256": "59dc9973e8d8947ec678456cf8f05ab1ec068ea0590a3a18504fdfbf68312038",
+      "source_package": "exim4",
+      "version": "4.96-15+deb12u10"
+    },
+    {
+      "architecture": "amd64",
+      "file": "exim4-daemon-light_4.96-15+deb12u10_amd64.deb",
+      "package": "exim4-daemon-light",
+      "sha256": "436a7f5b7d45355b43e4e3a406850a6219b73d26819961dac09879d2234a8dcd",
+      "source_package": "exim4",
+      "version": "4.96-15+deb12u10"
+    },
+    {
+      "architecture": "amd64",
+      "file": "file_1%3a5.44-3_amd64.deb",
+      "package": "file",
+      "sha256": "2c57221bf8cc0ff5d2295ececb9215cc1b9ff9040dacb152c385bba3087ab1df",
+      "source_package": "file",
+      "version": "1:5.44-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "fontconfig-config_2.14.1-4_amd64.deb",
+      "package": "fontconfig-config",
+      "sha256": "281c66e46b95f045a0282a6c7a03b33de0e9a08d016897a759aaf4a04adfddbe",
+      "source_package": "fontconfig",
+      "version": "2.14.1-4"
+    },
+    {
+      "architecture": "all",
+      "file": "fonts-dejavu-core_2.37-6_all.deb",
+      "package": "fonts-dejavu-core",
+      "sha256": "8892669e51aab4dc56682c8e39d8ddb7d70fad83c369344e1e240bf3ca22bb76",
+      "source_package": "fonts-dejavu",
+      "version": "2.37-6"
+    },
+    {
+      "architecture": "i386",
+      "file": "gcc-12-base_12.2.0-14+deb12u1_i386.deb",
+      "package": "gcc-12-base",
+      "sha256": "611c6f95b952c021a9cb3e02d8c10d0bdbf20c318be567a95fb79d8a44521844",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gcc-12-multilib_12.2.0-14+deb12u1_amd64.deb",
+      "package": "gcc-12-multilib",
+      "sha256": "a8ca3eebaa05b6c82413599a46dc1320afb0646cf024fe291beb02a6d7755932",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gcc-12_12.2.0-14+deb12u1_amd64.deb",
+      "package": "gcc-12",
+      "sha256": "b46f33cc2ec245e435e043807038cecf4b201ef004800e9dfc1455240360e49d",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gcc-multilib_4%3a12.2.0-3_amd64.deb",
+      "package": "gcc-multilib",
+      "sha256": "0ff6ba1836413ca21e4a6a7865e2a16bfd014446c0abd514b2361c8418b562e9",
+      "source_package": "gcc-defaults (1.203)",
+      "version": "4:12.2.0-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gcc_4%3a12.2.0-3_amd64.deb",
+      "package": "gcc",
+      "sha256": "bb63b0fb2797e2a3a294dab8a02614930c557ec1f4ea96637c244b8b5f87e630",
+      "source_package": "gcc-defaults (1.203)",
+      "version": "4:12.2.0-3"
+    },
+    {
+      "architecture": "all",
+      "file": "gnupg-l10n_2.2.40-1.1+deb12u2_all.deb",
+      "package": "gnupg-l10n",
+      "sha256": "c985452d06cc7b3b1044cd1eb3f2acac773836d34cafb35b5a4bebae02c1caa0",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gnupg-utils_2.2.40-1.1+deb12u2_amd64.deb",
+      "package": "gnupg-utils",
+      "sha256": "2debe27465da15044af798a57c7c2c4e4832c1ed3f7dfefe1f233ffbce3a7a0f",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "all",
+      "file": "gnupg_2.2.40-1.1+deb12u2_all.deb",
+      "package": "gnupg",
+      "sha256": "d3f860cf16da5d61875a324859045fd1f4a888ed0ddef55d7e9f977dd729a76e",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gpg-agent_2.2.40-1.1+deb12u2_amd64.deb",
+      "package": "gpg-agent",
+      "sha256": "3f6b29302a0c0478358efb7e6d7b98e5a246db4287659494975423e482328caa",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gpg-wks-client_2.2.40-1.1+deb12u2_amd64.deb",
+      "package": "gpg-wks-client",
+      "sha256": "29f98a5680a5c59d8f7ef6d188c95c6d8f5d07be8cfd64d85a9d9ce7ee032f35",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gpg-wks-server_2.2.40-1.1+deb12u2_amd64.deb",
+      "package": "gpg-wks-server",
+      "sha256": "1876b0086c2cdb2847121d25c487886f262a22c0e8c04df3875d73b4fe765590",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gpg_2.2.40-1.1+deb12u2_amd64.deb",
+      "package": "gpg",
+      "sha256": "5bb24757dc7206f42f419cc1309a4496d1e8ef2b1b539e095ad1c173ef6aa65d",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gpgconf_2.2.40-1.1+deb12u2_amd64.deb",
+      "package": "gpgconf",
+      "sha256": "ce17a8b76468d3f4d6448efdeb5dab8a2613a9e0eb2c37f0987418a0d3ebd5a0",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "gpgsm_2.2.40-1.1+deb12u2_amd64.deb",
+      "package": "gpgsm",
+      "sha256": "de6c4f4b26a0534a417f7bc0f9b70ae4dc865d9e1fd83aeb698a24bffea37f8c",
+      "source_package": "gnupg2",
+      "version": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "ibverbs-providers_44.0-2_amd64.deb",
+      "package": "ibverbs-providers",
+      "sha256": "3c9907fd96a4ae7effb5faa178bd3648344a521f6bcca2c23c9f2dd214cf1192",
+      "source_package": "rdma-core",
+      "version": "44.0-2"
+    },
+    {
+      "architecture": "all",
+      "file": "krb5-locales_1.20.1-2+deb12u5_all.deb",
+      "package": "krb5-locales",
+      "sha256": "7a904247cda4006e25a6a1bdcf10bc3f0fa10f5c7df69dd199c1e2fdf99327fa",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "ldap-utils_2.5.13+dfsg-5_amd64.deb",
+      "package": "ldap-utils",
+      "sha256": "aa6908c7c17f4b5f4a9d30ccff79f5af817501579867d2104b6c339aafbc54ec",
+      "source_package": "openldap",
+      "version": "2.5.13+dfsg-5"
+    },
+    {
+      "architecture": "i386",
+      "file": "ldap-utils_2.5.13+dfsg-5_i386.deb",
+      "package": "ldap-utils",
+      "sha256": "2e2293e9d0e0671449b43fbf861102b48afcac031610404f7b0d11bb196b56eb",
+      "source_package": "openldap",
+      "version": "2.5.13+dfsg-5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32asan8_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32asan8",
+      "sha256": "71cf5e5c95f8773b5e1b2254a7c5397c6c0693625efd5c8172368405fd868aba",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32atomic1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32atomic1",
+      "sha256": "7de7b79a4ae8891a0c0dc2a116d27be878bbb7e3048c1ded5134f8e2c3eda57b",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32gcc-12-dev_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32gcc-12-dev",
+      "sha256": "d0676d8c516226ce533d1ef721a13ecd9a57a97f58264bdb6c843a546d5c9f33",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32gcc-s1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32gcc-s1",
+      "sha256": "444f5cfe376116b029bcdb768290b8f7b934970f17c4a3ec85a46073413b2588",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32gomp1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32gomp1",
+      "sha256": "58fd80ec5ab2f0bac0dbf6d720926c5663f1bf13fb0da3da92da712c7c9c6ee9",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32itm1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32itm1",
+      "sha256": "40d39d3832aa052517a986926d2de51341cc213985eb7a8a5fcd8f85ff9843e1",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32quadmath0_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32quadmath0",
+      "sha256": "bbb234ed2085e43f9504f3dc214b523423691348c49104b91da8cd5cc71f9e64",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32stdc++6_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32stdc++6",
+      "sha256": "166e95ede55760377aeff52aece71d18bd1fc319df1642d6746c5b55ad89dfaa",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "lib32ubsan1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "lib32ubsan1",
+      "sha256": "4164b3c6e2108e9ce1bed0dbbdbf73fef9dbab21815d4fdd1a5d275720c44ded",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libabsl20220623_20220623.1-1+deb12u2_amd64.deb",
+      "package": "libabsl20220623",
+      "sha256": "3fb1a98ff3a1b7b27cd3b2544e033af3bc3419d82f33bbe3f3d5faa07b400eb5",
+      "source_package": "abseil",
+      "version": "20220623.1-1+deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libacl1_2.3.1-3_i386.deb",
+      "package": "libacl1",
+      "sha256": "82d8cb6778124d48b33c2a06e729fc5cdac972e4f72e57855e002787c9296e54",
+      "source_package": "acl",
+      "version": "2.3.1-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libaom3_3.6.0-1+deb12u3_amd64.deb",
+      "package": "libaom3",
+      "sha256": "0d306f250a365d5309f0f616c5327ebe7cb80cc48332dd3a7fe18c036056f874",
+      "source_package": "aom",
+      "version": "3.6.0-1+deb12u3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libapparmor1_3.0.8-3_amd64.deb",
+      "package": "libapparmor1",
+      "sha256": "4b79f49eafc2017374da9ec206b5495433eadd2b1ea078c3895c99e72825e9d3",
+      "source_package": "apparmor",
+      "version": "3.0.8-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libasan8_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libasan8",
+      "sha256": "e7ac5d797d7d438a130674a8e463530f06aa02ecf919ca054d75eaa2f7849ec7",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libassuan0_2.5.5-5_amd64.deb",
+      "package": "libassuan0",
+      "sha256": "5912430927da16ccc831459679207fdbb9dfc5a206f2bab8d6f36d5a1ab53e25",
+      "source_package": "libassuan",
+      "version": "2.5.5-5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libatomic1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libatomic1",
+      "sha256": "fbd4e154a6b444229ea002cc209df099209c0adc09102e5fd21239a3d2b55e2d",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libaudit1_1%3a3.0.9-1_i386.deb",
+      "package": "libaudit1",
+      "sha256": "2616ac36b3f589332d3ca8b4fafcbdd52b3475f9037d33cbcfebece785b7d6ac",
+      "source_package": "audit",
+      "version": "1:3.0.9-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libavahi-client3_0.8-10+deb12u1_amd64.deb",
+      "package": "libavahi-client3",
+      "sha256": "a99d635f07a49cfbd24de151155c4f815a5adf867855e7ba13ecc3b25ffa52b9",
+      "source_package": "avahi",
+      "version": "0.8-10+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libavahi-client3_0.8-10+deb12u1_i386.deb",
+      "package": "libavahi-client3",
+      "sha256": "122a81fdce4bde95c13a5ffbcf6dedd41a23a637239bb445542abe7b1c32625b",
+      "source_package": "avahi",
+      "version": "0.8-10+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libavahi-common-data_0.8-10+deb12u1_amd64.deb",
+      "package": "libavahi-common-data",
+      "sha256": "b21e33c3797c834e9a9ce0f1085e6d3f721db496d550505ab2f364d52097fe6f",
+      "source_package": "avahi",
+      "version": "0.8-10+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libavahi-common-data_0.8-10+deb12u1_i386.deb",
+      "package": "libavahi-common-data",
+      "sha256": "398c24169d27c1d2d0f32515d3b28f23ddf08c83efb6c28bc46d49ad645c2732",
+      "source_package": "avahi",
+      "version": "0.8-10+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libavahi-common3_0.8-10+deb12u1_amd64.deb",
+      "package": "libavahi-common3",
+      "sha256": "0c12791afe1be09d8362161244d7a51e82a67a55f3909f4c29ee3dd424c3a5f1",
+      "source_package": "avahi",
+      "version": "0.8-10+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libavahi-common3_0.8-10+deb12u1_i386.deb",
+      "package": "libavahi-common3",
+      "sha256": "f529239c32fd24574df89f5f71ddf07f0a354e67e7631b3f6d329f6307915995",
+      "source_package": "avahi",
+      "version": "0.8-10+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libavif15_0.11.1-1+deb12u1_amd64.deb",
+      "package": "libavif15",
+      "sha256": "c79d57f0f62d67d2353765592fb4f519119392befa53d27a34c9d0348cd580a3",
+      "source_package": "libavif",
+      "version": "0.11.1-1+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libbasicobjects0_0.6.2-1_amd64.deb",
+      "package": "libbasicobjects0",
+      "sha256": "7a4b737b09858926b3f4d2150da0578f267f30f0a023710fd0f0b0c8d2cf4713",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libbasicobjects0_0.6.2-1_i386.deb",
+      "package": "libbasicobjects0",
+      "sha256": "fc323b3f52077cbe41291d482ce95c92f51b6af3077e2ec889ddbac9a948f282",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libbinutils_2.40-2_amd64.deb",
+      "package": "libbinutils",
+      "sha256": "fcf55b99e5f8a78f3c8ce9b6957f1024f394cf20c196b100d308a57e43547710",
+      "source_package": "binutils",
+      "version": "2.40-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libboost-iostreams1.74.0_1.74.0+ds1-21_amd64.deb",
+      "package": "libboost-iostreams1.74.0",
+      "sha256": "231d7e7a14f0ea88942f926f13f1bb3f49404201dee2229cb16d664f96902d86",
+      "source_package": "boost1.74",
+      "version": "1.74.0+ds1-21"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libboost-thread1.74.0_1.74.0+ds1-21_amd64.deb",
+      "package": "libboost-thread1.74.0",
+      "sha256": "6fc1f2997cdb0ea76d786a10591ea00559ef663055675f574e406ff2b3bd8912",
+      "source_package": "boost1.74",
+      "version": "1.74.0+ds1-21"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libbrotli1_1.0.9-2+b6_amd64.deb",
+      "package": "libbrotli1",
+      "sha256": "563b4caec1aa5e876bd3355b36e7a38e1484baf5a293b48d1e8bd22db786e4d7",
+      "source_package": "brotli (1.0.9-2)",
+      "version": "1.0.9-2+b6"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libbsd0_0.11.7-2_amd64.deb",
+      "package": "libbsd0",
+      "sha256": "bb31cc8b40f962a85b2cec970f7f79cc704a1ae4bad24257a822055404b2c60b",
+      "source_package": "libbsd",
+      "version": "0.11.7-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libbsd0_0.11.7-2_i386.deb",
+      "package": "libbsd0",
+      "sha256": "527d1696a70421227c3de01a82a3eceaeb9f78a927eac0d8a1b41924199bf48b",
+      "source_package": "libbsd",
+      "version": "0.11.7-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libbz2-1.0_1.0.8-5+b1_i386.deb",
+      "package": "libbz2-1.0",
+      "sha256": "275c8f3e8d82f0c58f286e7ec0ca3001380895906be1f1f5b4d929f4469a54a2",
+      "source_package": "bzip2 (1.0.8-5)",
+      "version": "1.0.8-5+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libc-ares2_1.18.1-3_amd64.deb",
+      "package": "libc-ares2",
+      "sha256": "087fd5c2ac883202e1786ab45617cdab7f77bc7f060d58cca177ddf6b6c3fa73",
+      "source_package": "c-ares",
+      "version": "1.18.1-3"
+    },
+    {
+      "architecture": "i386",
+      "file": "libc-ares2_1.18.1-3_i386.deb",
+      "package": "libc-ares2",
+      "sha256": "69cc75d36df1c49c259deebfb3c1d6efda1cf0248dfd2347eee56666ab77682f",
+      "source_package": "c-ares",
+      "version": "1.18.1-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libc-dev-bin_2.36-9+deb12u14_amd64.deb",
+      "package": "libc-dev-bin",
+      "sha256": "f61d923b703401023bec2ac3d9d1c9ad7341930fbe11736f7f5ef64b489d03c4",
+      "source_package": "glibc",
+      "version": "2.36-9+deb12u14"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libc-devtools_2.36-9+deb12u14_amd64.deb",
+      "package": "libc-devtools",
+      "sha256": "3c073eb3a30e9ef8f3673f6a554e66c9f556cacabbcca7ac785659ac4d210549",
+      "source_package": "glibc",
+      "version": "2.36-9+deb12u14"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libc6-dev-i386_2.36-9+deb12u14_amd64.deb",
+      "package": "libc6-dev-i386",
+      "sha256": "4850a442d15f4683daa529ab773a429cafcec749782ea6d56ef0d35290380180",
+      "source_package": "glibc",
+      "version": "2.36-9+deb12u14"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libc6-dev-x32_2.36-9+deb12u14_amd64.deb",
+      "package": "libc6-dev-x32",
+      "sha256": "042894bfdd06e00d6391a31a43734b66dc84347ecbccddac7c3d29d428cf23d0",
+      "source_package": "glibc",
+      "version": "2.36-9+deb12u14"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libc6-dev_2.36-9+deb12u14_amd64.deb",
+      "package": "libc6-dev",
+      "sha256": "0218fc2befcd784c1b0c6292c0a137ce89fad054efaa579ad083bee0f2c01aae",
+      "source_package": "glibc",
+      "version": "2.36-9+deb12u14"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libc6-i386_2.36-9+deb12u14_amd64.deb",
+      "package": "libc6-i386",
+      "sha256": "2af9a760c2b3dce0a432d78076ca98d3ba8f8070cadb3e5898aa0368ba1fceef",
+      "source_package": "glibc",
+      "version": "2.36-9+deb12u14"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libc6-x32_2.36-9+deb12u14_amd64.deb",
+      "package": "libc6-x32",
+      "sha256": "81e46e6ec3ca971bad24ef7049838de1ae695b1c4c942995a909594af75a048f",
+      "source_package": "glibc",
+      "version": "2.36-9+deb12u14"
+    },
+    {
+      "architecture": "i386",
+      "file": "libc6_2.36-9+deb12u14_i386.deb",
+      "package": "libc6",
+      "sha256": "76b12e06be66ec3fc2c1791d7d8cf34c2b828ed210e3913feeeb8edc9688f820",
+      "source_package": "glibc",
+      "version": "2.36-9+deb12u14"
+    },
+    {
+      "architecture": "i386",
+      "file": "libcap-ng0_0.8.3-1+b3_i386.deb",
+      "package": "libcap-ng0",
+      "sha256": "19213eb53138a1c848db34bb8fb0baa8eafcf80bbf90b9141894329b2f1333f2",
+      "source_package": "libcap-ng (0.8.3-1)",
+      "version": "0.8.3-1+b3"
+    },
+    {
+      "architecture": "i386",
+      "file": "libcap2_1%3a2.66-4+deb12u3+b1_i386.deb",
+      "package": "libcap2",
+      "sha256": "ec2df8503ee282fa5ca129cb0272bb2b0c05b9969aa8568bca567ab62bca15ad",
+      "source_package": "libcap2 (1:2.66-4+deb12u3)",
+      "version": "1:2.66-4+deb12u3+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libcc1-0_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libcc1-0",
+      "sha256": "4ee6009633003f47de98333ea7f7d8835ec563ae2ac4f30251dbfee04d75d46b",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libcephfs2_16.2.15+ds-0+deb12u2_amd64.deb",
+      "package": "libcephfs2",
+      "sha256": "f6891d5bb64c7aabea4534ac84242ffabeba5c6876d16180fd12fdb5e9487392",
+      "source_package": "ceph",
+      "version": "16.2.15+ds-0+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libcollection4_0.6.2-1_amd64.deb",
+      "package": "libcollection4",
+      "sha256": "309774f587b94434a5b20fb82c06532148c49defe034911f9dd0e720bc4376b9",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libcollection4_0.6.2-1_i386.deb",
+      "package": "libcollection4",
+      "sha256": "217963137f91dddfa074a12783bf0b3da064e97480e1d6366d7786943775fc12",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libcom-err2_1.47.0-2+b2_i386.deb",
+      "package": "libcom-err2",
+      "sha256": "ccdcdc4211cd85ba9b70f8618c9ba42867254086f0d5c8ef7e257272b1db46a3",
+      "source_package": "e2fsprogs (1.47.0-2)",
+      "version": "1.47.0-2+b2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libcrack2_2.9.6-5+b1_amd64.deb",
+      "package": "libcrack2",
+      "sha256": "fad1056f65c460138f4ec7900384ff0a758971def847bdc749e9823a58783707",
+      "source_package": "cracklib2 (2.9.6-5)",
+      "version": "2.9.6-5+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libcrack2_2.9.6-5+b1_i386.deb",
+      "package": "libcrack2",
+      "sha256": "8227eb6c6b2f162b4276b49a9a53a398bfe5a803a998d76a84c62d7a4d0d3807",
+      "source_package": "cracklib2 (2.9.6-5)",
+      "version": "2.9.6-5+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libcrypt-dev_1%3a4.4.33-2_amd64.deb",
+      "package": "libcrypt-dev",
+      "sha256": "81ccd29130f75a9e3adabc80e61921abff42f76761e1f792fa2d1bb69af7f52f",
+      "source_package": "libxcrypt",
+      "version": "1:4.4.33-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libcrypt1_1%3a4.4.33-2_i386.deb",
+      "package": "libcrypt1",
+      "sha256": "bbed3f2db1b1e800c7356212b4ede73ebb28f73b87857931dece725601aa67ad",
+      "source_package": "libxcrypt",
+      "version": "1:4.4.33-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libctf-nobfd0_2.40-2_amd64.deb",
+      "package": "libctf-nobfd0",
+      "sha256": "ef1dfcf22de41ea90ebd3d505447ccccd999e96b85aa777a1d7d981dc3b347aa",
+      "source_package": "binutils",
+      "version": "2.40-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libctf0_2.40-2_amd64.deb",
+      "package": "libctf0",
+      "sha256": "3fb7b6f326be3fae4a87a3d33b9269bd06c1e4346a24bd737f265067e3b7427f",
+      "source_package": "binutils",
+      "version": "2.40-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libcups2_2.4.2-3+deb12u9_amd64.deb",
+      "package": "libcups2",
+      "sha256": "8dbfd3b7cd81166a2d79bb7e3898b0203fec05c7e927f60e207122a1e36b95c8",
+      "source_package": "cups",
+      "version": "2.4.2-3+deb12u9"
+    },
+    {
+      "architecture": "i386",
+      "file": "libcups2_2.4.2-3+deb12u9_i386.deb",
+      "package": "libcups2",
+      "sha256": "593ef58636bd802b173c90be16e2ad20b4831a69cda31483aa64ee4c975d0826",
+      "source_package": "cups",
+      "version": "2.4.2-3+deb12u9"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libdav1d6_1.0.0-2+deb12u1_amd64.deb",
+      "package": "libdav1d6",
+      "sha256": "197f08108242177aeae4c04aac11825c39b7d18598191ab769f910687ccb387f",
+      "source_package": "dav1d",
+      "version": "1.0.0-2+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libdb5.3_5.3.28+dfsg2-1_i386.deb",
+      "package": "libdb5.3",
+      "sha256": "8ddad41cb683c591e4d5444560bdeb628ceec3d605c66a2a17b8bcceb1cf38b7",
+      "source_package": "db5.3",
+      "version": "5.3.28+dfsg2-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libdbus-1-3_1.14.10-1~deb12u1_amd64.deb",
+      "package": "libdbus-1-3",
+      "sha256": "18ee0ce5fab9f7b671e87da1e9fa18660e36e04a3402f24bdb8635e0ba1d35f6",
+      "source_package": "dbus",
+      "version": "1.14.10-1~deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libdbus-1-3_1.14.10-1~deb12u1_i386.deb",
+      "package": "libdbus-1-3",
+      "sha256": "aaed4e79c1efdf58ee6b43d179a9cf07cd44fc5826eecfb5fcb37c96d5be6ad5",
+      "source_package": "dbus",
+      "version": "1.14.10-1~deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libde265-0_1.0.11-1+deb12u3_amd64.deb",
+      "package": "libde265-0",
+      "sha256": "72c3edb400c3494974181e9ca75a11d859c715c9685c38fb251783c7c8841afe",
+      "source_package": "libde265",
+      "version": "1.0.11-1+deb12u3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libdeflate0_1.14-1_amd64.deb",
+      "package": "libdeflate0",
+      "sha256": "3d4b39f94317b64a860db8a7a8b581b555124cd461fe07ec0d347edbdb9f6683",
+      "source_package": "libdeflate",
+      "version": "1.14-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libdhash1_0.6.2-1_amd64.deb",
+      "package": "libdhash1",
+      "sha256": "631cddc120082af4c4e168084bbf8210675c104b18ab6d8feddc02113ad1f6b9",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libdhash1_0.6.2-1_i386.deb",
+      "package": "libdhash1",
+      "sha256": "1505cb51263c84b7802080ddc2852432f25f30b5760febcf65d1dd06fa56c6c9",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libedit2_3.1-20221030-2_amd64.deb",
+      "package": "libedit2",
+      "sha256": "1cf14abf2716d3279db12d0657a5737cf70074a1e71d3bdf73206625e3c89ce6",
+      "source_package": "libedit",
+      "version": "3.1-20221030-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libedit2_3.1-20221030-2_i386.deb",
+      "package": "libedit2",
+      "sha256": "e8b738e18c73a6661601452f9689babbee2f524491a15154cbda606b7857b6f8",
+      "source_package": "libedit",
+      "version": "3.1-20221030-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libevent-2.1-7_2.1.12-stable-8+deb12u1_amd64.deb",
+      "package": "libevent-2.1-7",
+      "sha256": "95a025ae2548aed9dbb0f0a0215b0483b7fa43db1d4f1f318f013f2ea84987c3",
+      "source_package": "libevent",
+      "version": "2.1.12-stable-8+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libexpat1_2.5.0-1+deb12u4_amd64.deb",
+      "package": "libexpat1",
+      "sha256": "ed010cc41577d75ab01cccc6afa93496d9a99f1e16bd469caf58e1b81fddae80",
+      "source_package": "expat",
+      "version": "2.5.0-1+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libexpat1_2.5.0-1+deb12u4_i386.deb",
+      "package": "libexpat1",
+      "sha256": "3e91954b72929bd8598e7a0db37daf0c9c743f798c440c0b1b3cfc0aa8f1ea5a",
+      "source_package": "expat",
+      "version": "2.5.0-1+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libffi8_3.4.4-1_i386.deb",
+      "package": "libffi8",
+      "sha256": "21b4d7de1cea73aa8d594106e473c1c6b6f33fd11cb66af5db35f9317f5f9a60",
+      "source_package": "libffi",
+      "version": "3.4.4-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libfmt9_9.1.0+ds1-2_amd64.deb",
+      "package": "libfmt9",
+      "sha256": "c3d405b6eabb1a521b60a57509826707f0e6f92b41cdfaae06bf1d7c37da2166",
+      "source_package": "fmtlib",
+      "version": "9.1.0+ds1-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libfontconfig1_2.14.1-4_amd64.deb",
+      "package": "libfontconfig1",
+      "sha256": "16ee38d374e064f534116dc442b086ef26f9831f1c0af7e5fb4fe4512e700649",
+      "source_package": "fontconfig",
+      "version": "2.14.1-4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libfreetype6_2.12.1+dfsg-5+deb12u4_amd64.deb",
+      "package": "libfreetype6",
+      "sha256": "8043e479f73f29992d652e3f9dfe8b17f9780c7ea6330afe379ec5f9f188ac44",
+      "source_package": "freetype",
+      "version": "2.12.1+dfsg-5+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libfstrm0_0.6.1-1_amd64.deb",
+      "package": "libfstrm0",
+      "sha256": "ea7226a3d435b98d79696952c69b06bd0bf503b4c7a7e3f77f971ce1d0f8a799",
+      "source_package": "fstrm",
+      "version": "0.6.1-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libfstrm0_0.6.1-1_i386.deb",
+      "package": "libfstrm0",
+      "sha256": "ab0031e55d4ea099a59da2cda583e1bed4519f2a32e9d32d128d97889db0ebda",
+      "source_package": "fstrm",
+      "version": "0.6.1-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgav1-1_0.18.0-1+b1_amd64.deb",
+      "package": "libgav1-1",
+      "sha256": "4cf64c4e1168f3c7e858bb4a71f2c5bea9a36dd448cdcc2154a551ac146e293b",
+      "source_package": "libgav1 (0.18.0-1)",
+      "version": "0.18.0-1+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgcc-12-dev_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libgcc-12-dev",
+      "sha256": "d720259380a84f2ffc6fe516eff5cbe9c8a005138e8d6a5748747ba4b3404a82",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libgcc-s1_12.2.0-14+deb12u1_i386.deb",
+      "package": "libgcc-s1",
+      "sha256": "56b95a550b342418f6c4765d5c9b08df2c7167134767e44f1f1bc82ced363ece",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libgcrypt20_1.10.1-3+deb12u1_i386.deb",
+      "package": "libgcrypt20",
+      "sha256": "737d4f16368232608bfa2320fc6a12420062ca43d0b7fce0158d8f49ccd3bc46",
+      "source_package": "libgcrypt20",
+      "version": "1.10.1-3+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgd3_2.3.3-9+deb12u1_amd64.deb",
+      "package": "libgd3",
+      "sha256": "5f0eb24030d8b0ac89cee47925d11264bfd3de593ae17950a7265148fa576b27",
+      "source_package": "libgd2",
+      "version": "2.3.3-9+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgfapi0_10.3-5_amd64.deb",
+      "package": "libgfapi0",
+      "sha256": "fa2695f5d3810c59236cc5c4aa8971009803101b9ac33876c05003dad941cee2",
+      "source_package": "glusterfs",
+      "version": "10.3-5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgfrpc0_10.3-5_amd64.deb",
+      "package": "libgfrpc0",
+      "sha256": "91ee8563e38f22a6c4ad57d92971e9bf884d6f93602e6cc99c37ec6c3c41ca8c",
+      "source_package": "glusterfs",
+      "version": "10.3-5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgfxdr0_10.3-5_amd64.deb",
+      "package": "libgfxdr0",
+      "sha256": "39f9e78fe0e94bd127d45013b9bdf7df7af98b2a8b3581fd286f10d657184fff",
+      "source_package": "glusterfs",
+      "version": "10.3-5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libglusterfs0_10.3-5_amd64.deb",
+      "package": "libglusterfs0",
+      "sha256": "eca3e24b0e04e262a1240faca637ed642a7ebb952131dc5ef562739b451e2b2d",
+      "source_package": "glusterfs",
+      "version": "10.3-5"
+    },
+    {
+      "architecture": "i386",
+      "file": "libgmp10_2%3a6.2.1+dfsg1-1.1_i386.deb",
+      "package": "libgmp10",
+      "sha256": "996d31008cebdda7acb16431b70b8c2021fd0da544ec643597b172b6a7707e48",
+      "source_package": "gmp",
+      "version": "2:6.2.1+dfsg1-1.1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgnutls-dane0_3.7.9-2+deb12u7_amd64.deb",
+      "package": "libgnutls-dane0",
+      "sha256": "7191f983ebb9ff847a599e76a2edc0bd2bd404e5a086d04d1c09b271a422c08b",
+      "source_package": "gnutls28",
+      "version": "3.7.9-2+deb12u7"
+    },
+    {
+      "architecture": "i386",
+      "file": "libgnutls30_3.7.9-2+deb12u7_i386.deb",
+      "package": "libgnutls30",
+      "sha256": "0018a71515bd08ecb10e88450098414a3d64f264d0986f12e952f0797f4825c2",
+      "source_package": "gnutls28",
+      "version": "3.7.9-2+deb12u7"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgomp1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libgomp1",
+      "sha256": "48fec46bda7f5b1638b9e959889bfbc20491247d402d120bb152687eb48143d7",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "all",
+      "file": "libgpg-error-l10n_1.46-1_all.deb",
+      "package": "libgpg-error-l10n",
+      "sha256": "8f049e9d6cf7eed3903161b13d3cc10ef1aa4bf145309b73803a8ff4fa53baa4",
+      "source_package": "libgpg-error",
+      "version": "1.46-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libgpg-error0_1.46-1_i386.deb",
+      "package": "libgpg-error0",
+      "sha256": "9e4109555b4971a2466bdda6fdc3ca90d47a1d0c4b8d7f11ad5720d0e0028392",
+      "source_package": "libgpg-error",
+      "version": "1.46-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgpgme11_1.18.0-3+b1_amd64.deb",
+      "package": "libgpgme11",
+      "sha256": "dc075584050dc5c8ac27563fc222e8c1ea71128a019a6d129d5823e47ac1e55e",
+      "source_package": "gpgme1.0 (1.18.0-3)",
+      "version": "1.18.0-3+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgpm2_1.20.7-10+b1_amd64.deb",
+      "package": "libgpm2",
+      "sha256": "2ac1236547360284e9e154ad11a14564db65175bd4da393ec652ac1b2dc43571",
+      "source_package": "gpm (1.20.7-10)",
+      "version": "1.20.7-10+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libgpm2_1.20.7-10+b1_i386.deb",
+      "package": "libgpm2",
+      "sha256": "2c664eef1a9404326c3485e5815ceaaea9bc7d6cd3ae2b24cf9affa028a6bf9c",
+      "source_package": "gpm (1.20.7-10)",
+      "version": "1.20.7-10+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgprofng0_2.40-2_amd64.deb",
+      "package": "libgprofng0",
+      "sha256": "a3c4092d84f19d13caf90f3c96eec53db8819f0e3a5247434944d71ed75fa53d",
+      "source_package": "binutils",
+      "version": "2.40-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libgssapi-krb5-2_1.20.1-2+deb12u5_amd64.deb",
+      "package": "libgssapi-krb5-2",
+      "sha256": "d8b87aea91b956b416c01a28c44ff6228315ae3b73de40acddac3dc5043607d2",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "i386",
+      "file": "libgssapi-krb5-2_1.20.1-2+deb12u5_i386.deb",
+      "package": "libgssapi-krb5-2",
+      "sha256": "40da2c7c127d6b3c17ae8990270e7e5b3fd25e78562e12d5806512f9cf200f52",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libheif1_1.15.1-1+deb12u1_amd64.deb",
+      "package": "libheif1",
+      "sha256": "13a0a3a6e22ddf5eb891b7c7873ace79f13f2c96473576e5f7da2ae3228a2113",
+      "source_package": "libheif",
+      "version": "1.15.1-1+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libhogweed6_3.8.1-2_i386.deb",
+      "package": "libhogweed6",
+      "sha256": "d54aad2cf3e5104c80a2ed03511f7502558607df5d535f77e441e13bb26e01a8",
+      "source_package": "nettle",
+      "version": "3.8.1-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libibverbs1_44.0-2_amd64.deb",
+      "package": "libibverbs1",
+      "sha256": "35054815259fee46173240254246d03b673a5cd5c528aaac96fd15ac428a8d59",
+      "source_package": "rdma-core",
+      "version": "44.0-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libicu72_72.1-3+deb12u1_amd64.deb",
+      "package": "libicu72",
+      "sha256": "f7f6f99c6d7b025914df2447fc93e11d22c44c0c8bdd8b6f36691c9e7ddcef88",
+      "source_package": "icu",
+      "version": "72.1-3+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libicu72_72.1-3+deb12u1_i386.deb",
+      "package": "libicu72",
+      "sha256": "4c64bdd09608dfa525f41f5988f371c32a88eab33da425c83a6d41d5b4c95501",
+      "source_package": "icu",
+      "version": "72.1-3+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libidn12_1.41-1_amd64.deb",
+      "package": "libidn12",
+      "sha256": "42b89a25fadc6ba31cbb70d6e60fbda0adf1494025f8a434209fe9929e2d7df8",
+      "source_package": "libidn",
+      "version": "1.41-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libidn2-0_2.3.3-1+b1_i386.deb",
+      "package": "libidn2-0",
+      "sha256": "49167c0ddd749810a5242b60c7e280860f4fbcb7b4ee9ee456f44d97cd5baef5",
+      "source_package": "libidn2 (2.3.3-1)",
+      "version": "2.3.3-1+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libini-config5_0.6.2-1_amd64.deb",
+      "package": "libini-config5",
+      "sha256": "b4362a18fc7e39a591b7a82f770ebaf37047cb16f452c01084b6f097b74289c6",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libini-config5_0.6.2-1_i386.deb",
+      "package": "libini-config5",
+      "sha256": "bf7c4ae569b0b157b73f178388a9edb03b2e125b81cca1ee48bd0625322605e9",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libipa-hbac0_2.8.2-4+deb12u1_amd64.deb",
+      "package": "libipa-hbac0",
+      "sha256": "17754046a501f0d27f44305bc7bd3a04aa91413ea0bd69247a4a50c2899b0e0e",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libipa-hbac0_2.8.2-4+deb12u1_i386.deb",
+      "package": "libipa-hbac0",
+      "sha256": "d7019e509ff2541dbc865d685d8ca41cd07ce01163890d68b54b4561850cc236",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libisl23_0.25-1.1_amd64.deb",
+      "package": "libisl23",
+      "sha256": "ebff0b2f8b220c74224197523019366e97ee4770d464bebc48e4865114e4da0e",
+      "source_package": "isl",
+      "version": "0.25-1.1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libitm1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libitm1",
+      "sha256": "0ed5b35dfd1346cccbf065408ec789db6c44c1d0a16ae84533411dea09632979",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libjansson4_2.14-2_amd64.deb",
+      "package": "libjansson4",
+      "sha256": "3fc9742f9f1a37bcb9931df6074b4d1483419ef832ad5349f47323e75fc27864",
+      "source_package": "jansson",
+      "version": "2.14-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libjansson4_2.14-2_i386.deb",
+      "package": "libjansson4",
+      "sha256": "0b7bfa164f9fade858393944ce93a9b9ddd1dad51bbb87068735440e211c0991",
+      "source_package": "jansson",
+      "version": "2.14-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libjbig0_2.1-6.1_amd64.deb",
+      "package": "libjbig0",
+      "sha256": "6b07c77b700a615642888a82ba92a7e7c429d04b9c8669c62b2263f15c4c4059",
+      "source_package": "jbigkit",
+      "version": "2.1-6.1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libjemalloc2_5.3.0-1_amd64.deb",
+      "package": "libjemalloc2",
+      "sha256": "a4117c23c5c8acf6c9678a6cb086f000b79476369da7efe8a78a70826956ad3d",
+      "source_package": "jemalloc",
+      "version": "5.3.0-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libjemalloc2_5.3.0-1_i386.deb",
+      "package": "libjemalloc2",
+      "sha256": "fdef43ac9f80cd488b7eb91a4c910d37ddb8ba8a6b4c1ff64bf820ed5c9265f7",
+      "source_package": "jemalloc",
+      "version": "5.3.0-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libjpeg62-turbo_1%3a2.1.5-2_amd64.deb",
+      "package": "libjpeg62-turbo",
+      "sha256": "95ec30140789a342add8f8371ed018924de51b539056522b66f207b25cba9cad",
+      "source_package": "libjpeg-turbo",
+      "version": "1:2.1.5-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libjson-c5_0.16-2_amd64.deb",
+      "package": "libjson-c5",
+      "sha256": "d0e1ed8637d1c26b9720f6057d6355f18378bba5cc2553e459d1632783c00d70",
+      "source_package": "json-c",
+      "version": "0.16-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libjson-c5_0.16-2_i386.deb",
+      "package": "libjson-c5",
+      "sha256": "c01aae78f9e4863aeeebbf77700f439dc86096eeb06f0bf472979d1c1a9fed8f",
+      "source_package": "json-c",
+      "version": "0.16-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libk5crypto3_1.20.1-2+deb12u5_amd64.deb",
+      "package": "libk5crypto3",
+      "sha256": "7b6e47d15c5c9cdcd456137533d8308aeba608a54cec73b28bd59bfc4b54cf06",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "i386",
+      "file": "libk5crypto3_1.20.1-2+deb12u5_i386.deb",
+      "package": "libk5crypto3",
+      "sha256": "2badc281ffa1dc716a701413e01c48ee2b17c73d1e194ee2228b11e6200f4278",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libkeyutils1_1.6.3-2_amd64.deb",
+      "package": "libkeyutils1",
+      "sha256": "cfac89e6a7a54ff3c6a4f843310e25efeddaa771baeae470bd98bd588c373563",
+      "source_package": "keyutils",
+      "version": "1.6.3-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libkeyutils1_1.6.3-2_i386.deb",
+      "package": "libkeyutils1",
+      "sha256": "124ebf5b8307e2182afaaa166f057144ccc7132e2391164bd86d6c493efc94ef",
+      "source_package": "keyutils",
+      "version": "1.6.3-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libkrb5-3_1.20.1-2+deb12u5_amd64.deb",
+      "package": "libkrb5-3",
+      "sha256": "c90801be09701af221b54dd502a59cb378b7284ff31e480738baca317d2f7653",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "i386",
+      "file": "libkrb5-3_1.20.1-2+deb12u5_i386.deb",
+      "package": "libkrb5-3",
+      "sha256": "1f70267f4e6a623efc785dcd24427692afb499951c058d24db95540003b99468",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libkrb5support0_1.20.1-2+deb12u5_amd64.deb",
+      "package": "libkrb5support0",
+      "sha256": "8b9c05f2d8d461a10d657b118f572af5bf8fd6c8f93dcef81e852c5ab0f428ab",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "i386",
+      "file": "libkrb5support0_1.20.1-2+deb12u5_i386.deb",
+      "package": "libkrb5support0",
+      "sha256": "8d51bd1c6fa9d3546b28b5c2215eb92cd5fe2085179c37347622b7c5f580ef98",
+      "source_package": "krb5",
+      "version": "1.20.1-2+deb12u5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libksba8_1.6.3-2_amd64.deb",
+      "package": "libksba8",
+      "sha256": "b52ffe8f80020a0df90d5fc188561010042ee8a67aae6de463d141a5fc09e1bc",
+      "source_package": "libksba",
+      "version": "1.6.3-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libldap-2.5-0_2.5.13+dfsg-5_amd64.deb",
+      "package": "libldap-2.5-0",
+      "sha256": "4b6c30f6554149c594628d945edc6003f0eea8d0cc1341638c0e71375db147ed",
+      "source_package": "openldap",
+      "version": "2.5.13+dfsg-5"
+    },
+    {
+      "architecture": "i386",
+      "file": "libldap-2.5-0_2.5.13+dfsg-5_i386.deb",
+      "package": "libldap-2.5-0",
+      "sha256": "d295b402f242bb0e11524e02d7bdf98d77da3970f409f2c4924ced3a41bcbca9",
+      "source_package": "openldap",
+      "version": "2.5.13+dfsg-5"
+    },
+    {
+      "architecture": "all",
+      "file": "libldap-common_2.5.13+dfsg-5_all.deb",
+      "package": "libldap-common",
+      "sha256": "72a6c113801a0f307f3a9ab9fe7a7f9559d9164af990494ed2c50617a0e20452",
+      "source_package": "openldap",
+      "version": "2.5.13+dfsg-5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libldb2_2%3a2.6.2+samba4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "libldb2",
+      "sha256": "ec487490cca9a37566987c7ecaed2e99bd9468a4e543fc9d3d8c41173d8c2ef1",
+      "source_package": "samba (2:4.17.12+dfsg-0+deb12u4)",
+      "version": "2:2.6.2+samba4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libldb2_2%3a2.6.2+samba4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "libldb2",
+      "sha256": "3dc101c46017b960db7e5b44bfca2f8d8d67f019ea51d97371f6ad040ff6a6c3",
+      "source_package": "samba (2:4.17.12+dfsg-0+deb12u4)",
+      "version": "2:2.6.2+samba4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "liblerc4_4.0.0+ds-2_amd64.deb",
+      "package": "liblerc4",
+      "sha256": "771f5c47ca69f24ca61e4be0c98c5912b182ce442f921697d17a472f3ded5c9c",
+      "source_package": "lerc",
+      "version": "4.0.0+ds-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "liblmdb0_0.9.24-1_amd64.deb",
+      "package": "liblmdb0",
+      "sha256": "126d5d9d645dbe4e60c63c55160f3db31372bc7f6351d8b4480a51b40c551ff6",
+      "source_package": "lmdb",
+      "version": "0.9.24-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "liblmdb0_0.9.24-1_i386.deb",
+      "package": "liblmdb0",
+      "sha256": "1f2bb80732a0dee958d3d43933786891a4b4ecb0327df6d8820b65ca22659ee9",
+      "source_package": "lmdb",
+      "version": "0.9.24-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "liblockfile-bin_1.17-1+b1_amd64.deb",
+      "package": "liblockfile-bin",
+      "sha256": "40202fd6679ca16537c64f633a36c2a793ff527c54ddcc1402a0fc1316eecbcb",
+      "source_package": "liblockfile (1.17-1)",
+      "version": "1.17-1+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "liblockfile1_1.17-1+b1_amd64.deb",
+      "package": "liblockfile1",
+      "sha256": "7d4af556203ca3b151cb851466840a43536447d440872503c0a0efaf25e9e620",
+      "source_package": "liblockfile (1.17-1)",
+      "version": "1.17-1+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "liblsan0_12.2.0-14+deb12u1_amd64.deb",
+      "package": "liblsan0",
+      "sha256": "d234ab339c0ba31a4fb44e2334cf5a8d15b87f2c2f9e74fadfaa877f92dcf22a",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "liblz4-1_1.9.4-1_i386.deb",
+      "package": "liblz4-1",
+      "sha256": "6ca34fa9139be02a118dd22b969f34018fc4628b02acd1d21c4621d16057ac6a",
+      "source_package": "lz4",
+      "version": "1.9.4-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "liblzma5_5.4.1-1+deb12u2_i386.deb",
+      "package": "liblzma5",
+      "sha256": "833ccfd933fa965977c8d1a1b9a92660a231bab5c691628e4aba3c551f640730",
+      "source_package": "xz-utils",
+      "version": "5.4.1-1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libmagic-mgc_1%3a5.44-3_amd64.deb",
+      "package": "libmagic-mgc",
+      "sha256": "bad01673ba5dfb9b5db4f3ae6a71f18d492cb6801eab45ad3c7d483c0a1f6ad2",
+      "source_package": "file",
+      "version": "1:5.44-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libmagic1_1%3a5.44-3_amd64.deb",
+      "package": "libmagic1",
+      "sha256": "a241c2adc7438a7e217f32544028489981768a349d3e48673392703255c7b88e",
+      "source_package": "file",
+      "version": "1:5.44-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libmaxminddb0_1.7.1-1_amd64.deb",
+      "package": "libmaxminddb0",
+      "sha256": "78f4bf04567160dc2f8704a0a766bbda9241b5cf8b3d557c9442c51dac803707",
+      "source_package": "libmaxminddb",
+      "version": "1.7.1-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libmaxminddb0_1.7.1-1_i386.deb",
+      "package": "libmaxminddb0",
+      "sha256": "9f4b22dc32c8011336c03d94deef78631ca0d5a189c9641f18289631d0c3acdf",
+      "source_package": "libmaxminddb",
+      "version": "1.7.1-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libmd0_1.0.4-2_i386.deb",
+      "package": "libmd0",
+      "sha256": "5416c6fcbfb73c21d1e7bf1aeeb3d7efc1d6cf7274c2332ec9d5648d04e5d0ca",
+      "source_package": "libmd",
+      "version": "1.0.4-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libmpc3_1.3.1-1_amd64.deb",
+      "package": "libmpc3",
+      "sha256": "d7f79544790e44f9b0c8cb9034a18c58d37f8702a15f32539050718679e52f80",
+      "source_package": "mpclib3",
+      "version": "1.3.1-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libmpfr6_4.2.0-1_amd64.deb",
+      "package": "libmpfr6",
+      "sha256": "37b7a2b4e78890b6a074777f27b96c84f58e81558ba08410c2b6c0ca4a4ad77b",
+      "source_package": "mpfr4",
+      "version": "4.2.0-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libncurses6_6.4-4_amd64.deb",
+      "package": "libncurses6",
+      "sha256": "72300f09f02669c06c99b641ea795d52300ec7eb65eaccddf7bc3b72934f0ef5",
+      "source_package": "ncurses",
+      "version": "6.4-4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libncurses6_6.4-4_i386.deb",
+      "package": "libncurses6",
+      "sha256": "6e10d1c6e653f0f70ebd7703715988c755195715a70d6965832650acb75355ee",
+      "source_package": "ncurses",
+      "version": "6.4-4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libncursesw6_6.4-4_amd64.deb",
+      "package": "libncursesw6",
+      "sha256": "98fa7a53dc565a38b65fb70422ad08001bf5361d8fbc74255280c329996a6bec",
+      "source_package": "ncurses",
+      "version": "6.4-4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libncursesw6_6.4-4_i386.deb",
+      "package": "libncursesw6",
+      "sha256": "9e453156a8a8374f64402ce7e4d4e15c65bf7186534530b39210ff68936aa020",
+      "source_package": "ncurses",
+      "version": "6.4-4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libnettle8_3.8.1-2_i386.deb",
+      "package": "libnettle8",
+      "sha256": "3e928be29ce533c1e2d9e1bdf520a2925688b01b329533e71551ebfab7f6a402",
+      "source_package": "nettle",
+      "version": "3.8.1-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnfsidmap1_1%3a2.6.2-4+deb12u1_amd64.deb",
+      "package": "libnfsidmap1",
+      "sha256": "ac06d355b1effb7786313eacc762963457354caad6bce60d2053a90581c21e3b",
+      "source_package": "nfs-utils",
+      "version": "1:2.6.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libnfsidmap1_1%3a2.6.2-4+deb12u1_i386.deb",
+      "package": "libnfsidmap1",
+      "sha256": "d5e2413975f35f33a8a9a5cc21b067b123746e58bbfcb18d7769a6b5505781a5",
+      "source_package": "nfs-utils",
+      "version": "1:2.6.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnghttp2-14_1.52.0-1+deb12u3_amd64.deb",
+      "package": "libnghttp2-14",
+      "sha256": "5a5736cee57e51c1baed869979e6ecdbc6495e939e33203d6cfe3b6e5a149e3f",
+      "source_package": "nghttp2",
+      "version": "1.52.0-1+deb12u3"
+    },
+    {
+      "architecture": "i386",
+      "file": "libnghttp2-14_1.52.0-1+deb12u3_i386.deb",
+      "package": "libnghttp2-14",
+      "sha256": "916e76b818492a46e51a632d1d7e5aafacb53fe441acb9f48b2ec399d854cbff",
+      "source_package": "nghttp2",
+      "version": "1.52.0-1+deb12u3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnl-3-200_3.7.0-0.2+b1_amd64.deb",
+      "package": "libnl-3-200",
+      "sha256": "d1fc3e9eb8e79b4c96b0a64c3d8c9e068ae2f665cab71bd19f417ffd0453a890",
+      "source_package": "libnl3 (3.7.0-0.2)",
+      "version": "3.7.0-0.2+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libnl-3-200_3.7.0-0.2+b1_i386.deb",
+      "package": "libnl-3-200",
+      "sha256": "fcb79cc793634d7f00bf7ee9621d60aa00a69baad81be0301981abc97344208a",
+      "source_package": "libnl3 (3.7.0-0.2)",
+      "version": "3.7.0-0.2+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnl-route-3-200_3.7.0-0.2+b1_amd64.deb",
+      "package": "libnl-route-3-200",
+      "sha256": "0fdcc425ae2982788c085c76a7cb0eda3e3db99d41bd1ce56082ee18e9f1e21f",
+      "source_package": "libnl3 (3.7.0-0.2)",
+      "version": "3.7.0-0.2+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libnl-route-3-200_3.7.0-0.2+b1_i386.deb",
+      "package": "libnl-route-3-200",
+      "sha256": "1ff683994b2f931150d1cb61c365ae29b0878ea873afd2d30fd18d4965fe23fd",
+      "source_package": "libnl3 (3.7.0-0.2)",
+      "version": "3.7.0-0.2+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnpth0_1.6-3_amd64.deb",
+      "package": "libnpth0",
+      "sha256": "43c90d45f7cf5584108964b919d6c728680d81af5fa70c8fb367d661cef54e8c",
+      "source_package": "npth",
+      "version": "1.6-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnsl-dev_1.3.0-2_amd64.deb",
+      "package": "libnsl-dev",
+      "sha256": "bb81a188c119cd7fdebae723cbc95887b6c549b2fe4fb7e268a9c8846444da99",
+      "source_package": "libnsl",
+      "version": "1.3.0-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnsl2_1.3.0-2_amd64.deb",
+      "package": "libnsl2",
+      "sha256": "c0d83437fdb016cb289436f49f28a36be44b3e8f1f2498c7e3a095f709c0d6f8",
+      "source_package": "libnsl",
+      "version": "1.3.0-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libnsl2_1.3.0-2_i386.deb",
+      "package": "libnsl2",
+      "sha256": "0e4debdf911886156bd41ee47104f35af73a29a2fabbd732412b19edf5de4825",
+      "source_package": "libnsl",
+      "version": "1.3.0-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnss-sss_2.8.2-4+deb12u1_amd64.deb",
+      "package": "libnss-sss",
+      "sha256": "b18feecb81ac873f15716943ef41c83756cb8e913f2872ceab3321e6d0407c06",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libnss-sss_2.8.2-4+deb12u1_i386.deb",
+      "package": "libnss-sss",
+      "sha256": "768ea75dff2192ceade7cc3228f4c6b491339d75eef5ed55e57aadd8791fd58b",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnss-winbind_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "libnss-winbind",
+      "sha256": "0b47b1581b5c64b6b91f4c0afeebc22e8db41cd18c606e92a4b45abbb7f90817",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libnss-winbind_2%3a4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "libnss-winbind",
+      "sha256": "55cf6d9cd4f8c309a275ad494a28e365b5d7c4b05dc8878215234dee11c84325",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libnuma1_2.0.16-1_amd64.deb",
+      "package": "libnuma1",
+      "sha256": "639e1ab6bd66ead40db8a22c332d7199679fa22db261cac34444eb8eb4c17dda",
+      "source_package": "numactl",
+      "version": "2.0.16-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libp11-kit0_0.24.1-2_i386.deb",
+      "package": "libp11-kit0",
+      "sha256": "f8e5a6f2201eb0317e6149ec95fc08e5c6879fe1247e729e0635dfd9c9f063b3",
+      "source_package": "p11-kit",
+      "version": "0.24.1-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpam-pwquality_1.4.5-1+b1_amd64.deb",
+      "package": "libpam-pwquality",
+      "sha256": "1af9459d90da346d40b030cf773c17c4fd7bd3ebe903d2bfaf494e7ec73b875c",
+      "source_package": "libpwquality (1.4.5-1)",
+      "version": "1.4.5-1+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpam-pwquality_1.4.5-1+b1_i386.deb",
+      "package": "libpam-pwquality",
+      "sha256": "47a2e3b7d46daa7aa2547c4801c804e4438c0f94eac921d4ff47c1b09649e915",
+      "source_package": "libpwquality (1.4.5-1)",
+      "version": "1.4.5-1+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpam-sss_2.8.2-4+deb12u1_amd64.deb",
+      "package": "libpam-sss",
+      "sha256": "518c12193c7af3d77fb448ee41775ca5b1d1c32677a40cb7bbe98dc5af5db5c6",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpam-sss_2.8.2-4+deb12u1_i386.deb",
+      "package": "libpam-sss",
+      "sha256": "92614bae8df3e3832b8924f6fd939ad5bd762f82fb2429a01187e6ebe8e3ed02",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpam0g_1.5.2-6+deb12u2_i386.deb",
+      "package": "libpam0g",
+      "sha256": "cc8cbc1ff71392e9e65f464d3fea43d8c8b3e18d0b37b7adc8531c42b128eb39",
+      "source_package": "pam",
+      "version": "1.5.2-6+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpath-utils1_0.6.2-1_amd64.deb",
+      "package": "libpath-utils1",
+      "sha256": "cd7f46d584e2fe2c019065f4cd7b6089c8f3a64f0d9efe444f38936621d2119c",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpath-utils1_0.6.2-1_i386.deb",
+      "package": "libpath-utils1",
+      "sha256": "2e29af582b0b255cd880aa88ce0da1569fe703ce65d84f76852ecc2ecbf8d521",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpcre2-8-0_10.42-1+deb12u2_i386.deb",
+      "package": "libpcre2-8-0",
+      "sha256": "ced5373613eb41c47d0a2a2eacf353db329e99c4755a07a2df73b59f2c08cacd",
+      "source_package": "pcre2",
+      "version": "10.42-1+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpng16-16_1.6.39-2+deb12u6_amd64.deb",
+      "package": "libpng16-16",
+      "sha256": "940b91d40d51c825de7f7aa133aecff1ffa25a91f12cb6aa6926c9ad55cd640c",
+      "source_package": "libpng1.6",
+      "version": "1.6.39-2+deb12u6"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpopt0_1.19+dfsg-1_amd64.deb",
+      "package": "libpopt0",
+      "sha256": "6f94b488255acd996254f775c77ff3956557c61f860a3c9caeaf65457554194f",
+      "source_package": "popt",
+      "version": "1.19+dfsg-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpopt0_1.19+dfsg-1_i386.deb",
+      "package": "libpopt0",
+      "sha256": "207f14dcc558910d26912fea0942973933532696f10a1bf50cd35b3ebdc15eb0",
+      "source_package": "popt",
+      "version": "1.19+dfsg-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libproc2-0_2%3a4.0.2-3_amd64.deb",
+      "package": "libproc2-0",
+      "sha256": "e82ba5d01929eafb8b9954606a3c38b0332a987c2b3432388b4ee7365e54deae",
+      "source_package": "procps",
+      "version": "2:4.0.2-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libprotobuf-c1_1.4.1-1+b1_amd64.deb",
+      "package": "libprotobuf-c1",
+      "sha256": "e99b3091938bfbd55b24e95587b868ba735e38e4adbcb9942c6993f2de3ba1bf",
+      "source_package": "protobuf-c (1.4.1-1)",
+      "version": "1.4.1-1+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libprotobuf-c1_1.4.1-1+b1_i386.deb",
+      "package": "libprotobuf-c1",
+      "sha256": "77522c9dff9f8b07671643da282cf00cf3ce2e62bbde65530b6c609ebf11ccf5",
+      "source_package": "protobuf-c (1.4.1-1)",
+      "version": "1.4.1-1+b1"
+    },
+    {
+      "architecture": "all",
+      "file": "libpwquality-common_1.4.5-1_all.deb",
+      "package": "libpwquality-common",
+      "sha256": "a71dd11eba461a52f74e180ca0cbffeedec06dea1eebece005cff136474f5849",
+      "source_package": "libpwquality",
+      "version": "1.4.5-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpwquality1_1.4.5-1+b1_amd64.deb",
+      "package": "libpwquality1",
+      "sha256": "0472b8af228b9f313caeb80876f3dd966c905daaee6d5352ffc4b7491314b011",
+      "source_package": "libpwquality (1.4.5-1)",
+      "version": "1.4.5-1+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpwquality1_1.4.5-1+b1_i386.deb",
+      "package": "libpwquality1",
+      "sha256": "08b7efc1a92959881910d14df3092d450ff8c73823c147897b01e0ec9b011b99",
+      "source_package": "libpwquality (1.4.5-1)",
+      "version": "1.4.5-1+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpython3-stdlib_3.11.2-1+b1_amd64.deb",
+      "package": "libpython3-stdlib",
+      "sha256": "4e58891d5c951a1e360ed9eaa814413cb5e84deadce3f08e801ac680434c786e",
+      "source_package": "python3-defaults (3.11.2-1)",
+      "version": "3.11.2-1+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpython3-stdlib_3.11.2-1+b1_i386.deb",
+      "package": "libpython3-stdlib",
+      "sha256": "a17c3bfbbf6a647907be2a0e4eeb91957c7ab382a8db8580870a9bc7e32ecf4a",
+      "source_package": "python3-defaults (3.11.2-1)",
+      "version": "3.11.2-1+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpython3.11-minimal_3.11.2-6+deb12u9_amd64.deb",
+      "package": "libpython3.11-minimal",
+      "sha256": "69f41cfa3f4ba17284e538f843069d7529c53c207d2ae17a5b02785944870e33",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpython3.11-minimal_3.11.2-6+deb12u9_i386.deb",
+      "package": "libpython3.11-minimal",
+      "sha256": "9b99d8cb83606886b540c578da55217522796526aea815eff4a1bdb1c5f31c9c",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpython3.11-stdlib_3.11.2-6+deb12u9_amd64.deb",
+      "package": "libpython3.11-stdlib",
+      "sha256": "10f13e000ee757f5f2d2d3569f9e30546214a0c850acd78695feae373bfa3e53",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpython3.11-stdlib_3.11.2-6+deb12u9_i386.deb",
+      "package": "libpython3.11-stdlib",
+      "sha256": "02a955bbf319a22b3041738088ebfe6f674d07791419126570757e31cbaec233",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libpython3.11_3.11.2-6+deb12u9_amd64.deb",
+      "package": "libpython3.11",
+      "sha256": "5737023cb469c012203bc6f4e6f522459d7561be499a69139df278785ec62129",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "i386",
+      "file": "libpython3.11_3.11.2-6+deb12u9_i386.deb",
+      "package": "libpython3.11",
+      "sha256": "bf6fcaa6c0d1f12dc50a1f2b3ba302f635c15ba8e7366cf77e19068f82bc15f9",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libquadmath0_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libquadmath0",
+      "sha256": "3f0c9a4c730da2fdab001cae596625438598fd2996d29d888feeb4c1cdc9011f",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "librados2_16.2.15+ds-0+deb12u2_amd64.deb",
+      "package": "librados2",
+      "sha256": "6f4fcfd10f9f6ce86d1ba637adea28f88d5887d1d4a579d4a22f87c1da70d38a",
+      "source_package": "ceph",
+      "version": "16.2.15+ds-0+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "librav1e0_0.5.1-6_amd64.deb",
+      "package": "librav1e0",
+      "sha256": "c266adb3545b0b8ff6450dbd09f85f19361bf5bc9290ddf2e869f040cb9725b7",
+      "source_package": "rust-rav1e",
+      "version": "0.5.1-6"
+    },
+    {
+      "architecture": "amd64",
+      "file": "librdmacm1_44.0-2_amd64.deb",
+      "package": "librdmacm1",
+      "sha256": "16b18625834371d023b81477823074ea0d34c478d58dbef3f01107984f47d034",
+      "source_package": "rdma-core",
+      "version": "44.0-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libreadline8_8.2-1.3_amd64.deb",
+      "package": "libreadline8",
+      "sha256": "e02ebbd3701cf468dbf98d6d917fbe0325e881f07fe8b316150c8d2a64486e66",
+      "source_package": "readline",
+      "version": "8.2-1.3"
+    },
+    {
+      "architecture": "i386",
+      "file": "libreadline8_8.2-1.3_i386.deb",
+      "package": "libreadline8",
+      "sha256": "2350f3fb02ac8f3ccc827146bfdfd2390fce544c351d679f25adbe17906b49e2",
+      "source_package": "readline",
+      "version": "8.2-1.3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libref-array1_0.6.2-1_amd64.deb",
+      "package": "libref-array1",
+      "sha256": "4d26378f380e5640fb3b4a455d2149368f43b2dcf5c3259cd5bb39180ef1d8cf",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libref-array1_0.6.2-1_i386.deb",
+      "package": "libref-array1",
+      "sha256": "42761d3adb46c7a55061cdd5e03a3da2b11403b6569d4370d878760180ced4d8",
+      "source_package": "ding-libs",
+      "version": "0.6.2-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsasl2-2_2.1.28+dfsg-10_amd64.deb",
+      "package": "libsasl2-2",
+      "sha256": "11ee190ad39f8d7af441d2c8347388b9449434c73acc67b4b372445ac4152efa",
+      "source_package": "cyrus-sasl2",
+      "version": "2.1.28+dfsg-10"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsasl2-2_2.1.28+dfsg-10_i386.deb",
+      "package": "libsasl2-2",
+      "sha256": "25ed878313d29fd1466494f81a9240182a272623bf5d1777c59ecd28108359dd",
+      "source_package": "cyrus-sasl2",
+      "version": "2.1.28+dfsg-10"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsasl2-modules-db_2.1.28+dfsg-10_amd64.deb",
+      "package": "libsasl2-modules-db",
+      "sha256": "3ac4fd6cbe3b3b06e68d24b931bf3eb9385b42f15604a37ed25310e948ca0ee6",
+      "source_package": "cyrus-sasl2",
+      "version": "2.1.28+dfsg-10"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsasl2-modules-db_2.1.28+dfsg-10_i386.deb",
+      "package": "libsasl2-modules-db",
+      "sha256": "64fc05a296e61b44356aaaa741115cc15951ffdd4fad0a76a8bfac41d78c17e0",
+      "source_package": "cyrus-sasl2",
+      "version": "2.1.28+dfsg-10"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsasl2-modules-gssapi-mit_2.1.28+dfsg-10_amd64.deb",
+      "package": "libsasl2-modules-gssapi-mit",
+      "sha256": "6ef877f212d3c823e56533f2cd31be9f5e104332b09c592e4278998ccd1d6c8b",
+      "source_package": "cyrus-sasl2",
+      "version": "2.1.28+dfsg-10"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsasl2-modules-gssapi-mit_2.1.28+dfsg-10_i386.deb",
+      "package": "libsasl2-modules-gssapi-mit",
+      "sha256": "ec6bec004971b1313a65ef3110a3668065bc5edee88f5db68f05aa9c9d03a27f",
+      "source_package": "cyrus-sasl2",
+      "version": "2.1.28+dfsg-10"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsasl2-modules_2.1.28+dfsg-10_amd64.deb",
+      "package": "libsasl2-modules",
+      "sha256": "b1966bea9832686a0fd5ddba9787dce5816ebe02218a4a8f7472a1628d73451b",
+      "source_package": "cyrus-sasl2",
+      "version": "2.1.28+dfsg-10"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsasl2-modules_2.1.28+dfsg-10_i386.deb",
+      "package": "libsasl2-modules",
+      "sha256": "91b9ad77d55cff98905be6d2bf0e63713816c1e82c915e34fca7116f0ede4884",
+      "source_package": "cyrus-sasl2",
+      "version": "2.1.28+dfsg-10"
+    },
+    {
+      "architecture": "i386",
+      "file": "libselinux1_3.4-1+b6_i386.deb",
+      "package": "libselinux1",
+      "sha256": "1af838cdb8342802e3fdbf334f75c42d3027246bcec72f2c2ca26a996014f143",
+      "source_package": "libselinux (3.4-1)",
+      "version": "3.4-1+b6"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsemanage2_3.4-1+b5_i386.deb",
+      "package": "libsemanage2",
+      "sha256": "0bf118ca87302b71947dde0938be1ceb8b63ff190ef2ad06bcdc76762b43cc1f",
+      "source_package": "libsemanage (3.4-1)",
+      "version": "3.4-1+b5"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsepol2_3.4-2.1_i386.deb",
+      "package": "libsepol2",
+      "sha256": "2e9364773271152a668dc2598ab08278332f69855ca643286d1e30ef89909307",
+      "source_package": "libsepol",
+      "version": "3.4-2.1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsmbclient_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "libsmbclient",
+      "sha256": "7e5a46293011f39a075ad2280188fc26d00024c6078f67095581767e08c51fb4",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsmbclient_2%3a4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "libsmbclient",
+      "sha256": "1a68e94e4c2955210e2889dc205b49a1203b7739e228100c7eb6d6fce48e8095",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsqlite3-0_3.40.1-2+deb12u2_amd64.deb",
+      "package": "libsqlite3-0",
+      "sha256": "a8d78b40e9b4e422224aeebfe0e4dfc243f6acf3532490b0c05480d4283d41e2",
+      "source_package": "sqlite3",
+      "version": "3.40.1-2+deb12u2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsqlite3-0_3.40.1-2+deb12u2_i386.deb",
+      "package": "libsqlite3-0",
+      "sha256": "8b96faa7a4a16a24576dd034a10e0cb46258e96449e96fd577e52afd9c79b92c",
+      "source_package": "sqlite3",
+      "version": "3.40.1-2+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libssl3_3.0.22-1~deb12u1_amd64.deb",
+      "package": "libssl3",
+      "sha256": "f0a8aa8429209e556c278a9936bbd5f7d2cdb9f7e4e23b1e43ed399217ba80c1",
+      "source_package": "openssl",
+      "version": "3.0.22-1~deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libssl3_3.0.22-1~deb12u1_i386.deb",
+      "package": "libssl3",
+      "sha256": "de199ad1423e0f72522a0b23f6979dc025a84b2653c15bbebfd4333d0e49bfec",
+      "source_package": "openssl",
+      "version": "3.0.22-1~deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsss-certmap0_2.8.2-4+deb12u1_amd64.deb",
+      "package": "libsss-certmap0",
+      "sha256": "0b315da48e2304921737b52b083b2c1d1cde628885fdebd8ec4f5e8c32dd5c3d",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsss-certmap0_2.8.2-4+deb12u1_i386.deb",
+      "package": "libsss-certmap0",
+      "sha256": "325ad80a952d7c8c162496cfc562f29297ff953fc924a43e606e1721fd44dfb5",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsss-idmap0_2.8.2-4+deb12u1_amd64.deb",
+      "package": "libsss-idmap0",
+      "sha256": "3383491151eb2fbaa562203b70e417010696bc3fb03a23f55d963a5026c3fd8a",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsss-idmap0_2.8.2-4+deb12u1_i386.deb",
+      "package": "libsss-idmap0",
+      "sha256": "dfa0aff5cb1e36b7bca2665767fcf863d540fd49cb3133b007a329c852428023",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsss-nss-idmap0_2.8.2-4+deb12u1_amd64.deb",
+      "package": "libsss-nss-idmap0",
+      "sha256": "b46e804225030e2c56f0bca453c1393e5df03152747eda312a239e97c7ea9c7f",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsss-nss-idmap0_2.8.2-4+deb12u1_i386.deb",
+      "package": "libsss-nss-idmap0",
+      "sha256": "40395c3af1272a8b08d258d419ad151e3be9be8000441253c104afa0f8dd8904",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libstdc++6_12.2.0-14+deb12u1_i386.deb",
+      "package": "libstdc++6",
+      "sha256": "a262f9ad4e4b4adcb6a2663051e36e6c117159b048ae7ce8d4af215e90de3e5e",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libsvtav1enc1_1.4.1+dfsg-1_amd64.deb",
+      "package": "libsvtav1enc1",
+      "sha256": "e0f6e357f327e80f26438dcda9c9304c43e2f3343359c6a5075d0b10ddfdb05d",
+      "source_package": "svt-av1",
+      "version": "1.4.1+dfsg-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libsystemd0_252.39-1~deb12u2_i386.deb",
+      "package": "libsystemd0",
+      "sha256": "0b28141a9c39a6be717b1e561d61cf8301a740182f480a246d4664e3aec52a41",
+      "source_package": "systemd",
+      "version": "252.39-1~deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libtalloc2_2.4.0-f2_amd64.deb",
+      "package": "libtalloc2",
+      "sha256": "2cbba68ca13003a0da794f5bcc44d95d0a191514fdd2d2764858b37215f0867c",
+      "source_package": "talloc",
+      "version": "2.4.0-f2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libtalloc2_2.4.0-f2_i386.deb",
+      "package": "libtalloc2",
+      "sha256": "d42cb429932a7ba8e492a657aeb12c1d3555e78f12951b5da1e8f7c6feb8bb2d",
+      "source_package": "talloc",
+      "version": "2.4.0-f2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libtasn1-6_4.19.0-2+deb12u1_i386.deb",
+      "package": "libtasn1-6",
+      "sha256": "b21b8068b333245ddeaafd2903f55f7b986217e80e060670f21af23b19cf8a04",
+      "source_package": "libtasn1-6",
+      "version": "4.19.0-2+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libtdb1_1.4.8-2_amd64.deb",
+      "package": "libtdb1",
+      "sha256": "8732969f56ad8f3bdc4e789602682f7c067f9ccd03dfd622118df817c52437d0",
+      "source_package": "tdb",
+      "version": "1.4.8-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "libtdb1_1.4.8-2_i386.deb",
+      "package": "libtdb1",
+      "sha256": "f474f11854bb3cedf97b82c302834e897872a83892f6fedcef41f4ce6535fabc",
+      "source_package": "tdb",
+      "version": "1.4.8-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libtevent0_0.14.1-1_amd64.deb",
+      "package": "libtevent0",
+      "sha256": "1a58161bbcabe2c4a3e02a783fd3952cee862523e165de73fa39a16ac433e824",
+      "source_package": "tevent",
+      "version": "0.14.1-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libtevent0_0.14.1-1_i386.deb",
+      "package": "libtevent0",
+      "sha256": "4ff9a0daa91671678dbb24bc1b8261659f727d5d0ec69f10468538286bac715a",
+      "source_package": "tevent",
+      "version": "0.14.1-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libtiff6_4.5.0-6+deb12u4_amd64.deb",
+      "package": "libtiff6",
+      "sha256": "255cd1d9f204355c366638ee21756234a8d43c03a3de18a5af6cdd94765b5053",
+      "source_package": "tiff",
+      "version": "4.5.0-6+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libtinfo6_6.4-4_i386.deb",
+      "package": "libtinfo6",
+      "sha256": "d6de1d8daeadda8ba57f86d42273919fba9e57f699036b7c51062d91778f4a16",
+      "source_package": "ncurses",
+      "version": "6.4-4"
+    },
+    {
+      "architecture": "all",
+      "file": "libtirpc-common_1.3.3+ds-1_all.deb",
+      "package": "libtirpc-common",
+      "sha256": "3e3ef129b4bf61513144236e15e1b4ec57fa5ae3dc8a72137abdbefb7a63af85",
+      "source_package": "libtirpc",
+      "version": "1.3.3+ds-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libtirpc-dev_1.3.3+ds-1_amd64.deb",
+      "package": "libtirpc-dev",
+      "sha256": "03326473eed54ffa27efae19aa5d6aeb402930968f869f318445513093691d55",
+      "source_package": "libtirpc",
+      "version": "1.3.3+ds-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libtirpc3_1.3.3+ds-1_amd64.deb",
+      "package": "libtirpc3",
+      "sha256": "2a46d5a5e9486da11ffeff5740931740d6deae4f92cd6098df060dc5dff1e1c7",
+      "source_package": "libtirpc",
+      "version": "1.3.3+ds-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libtirpc3_1.3.3+ds-1_i386.deb",
+      "package": "libtirpc3",
+      "sha256": "42d387e48a464c2ee90c34598f3159c44f48b6e885c7bd3f57e65c607619887a",
+      "source_package": "libtirpc",
+      "version": "1.3.3+ds-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libtsan2_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libtsan2",
+      "sha256": "06906663d644a75a1a836382ecd80b61461129c06f02935ce408b25809f6c958",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libubsan1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libubsan1",
+      "sha256": "744f52adf00ffd45d44806b1c7e802a36bd27e479c9bc8457128fde357faa530",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libunbound8_1.17.1-2+deb12u4_amd64.deb",
+      "package": "libunbound8",
+      "sha256": "6d600bab908e5aec4beb4d948ffa95b3cb7470f55a79557b328524d17b853374",
+      "source_package": "unbound",
+      "version": "1.17.1-2+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libunistring2_1.0-2_i386.deb",
+      "package": "libunistring2",
+      "sha256": "04aed8ddaa8f92fcdb378bd92eb23a78bda0f3e3be59501329b1968362492781",
+      "source_package": "libunistring",
+      "version": "1.0-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libunwind8_1.6.2-3_amd64.deb",
+      "package": "libunwind8",
+      "sha256": "7b297868682836e4c87be349f17e4a56bc287586e3576503e84a5cb5485ce925",
+      "source_package": "libunwind",
+      "version": "1.6.2-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "liburing2_2.3-3_amd64.deb",
+      "package": "liburing2",
+      "sha256": "c23077e3640e6cb4b819c134b3f41d5cf21b3edac099654b1b4142c3069a39a3",
+      "source_package": "liburing",
+      "version": "2.3-3"
+    },
+    {
+      "architecture": "i386",
+      "file": "libuuid1_2.38.1-5+deb12u3_i386.deb",
+      "package": "libuuid1",
+      "sha256": "eb665b48c1a021ee029ce72400623eba45cac853e832f908d72fb48fa428a228",
+      "source_package": "util-linux",
+      "version": "2.38.1-5+deb12u3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libuv1_1.44.2-1+deb12u1_amd64.deb",
+      "package": "libuv1",
+      "sha256": "204f0e13354b44e6d19317887a53dab6f26696e8d95838db970b81f2a393f7fd",
+      "source_package": "libuv1",
+      "version": "1.44.2-1+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libuv1_1.44.2-1+deb12u1_i386.deb",
+      "package": "libuv1",
+      "sha256": "c7b228b4a971ac13830d0b3cf792412329ecd571d55639556e0ad91625f40122",
+      "source_package": "libuv1",
+      "version": "1.44.2-1+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libwbclient0_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "libwbclient0",
+      "sha256": "5d3cd7c22cfab552afcd0cfc514890a4ac1498507693b1262f3de8af47ab3bc4",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "libwbclient0_2%3a4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "libwbclient0",
+      "sha256": "d4b3f3604a87e42746fa5298ad6c2ace958bc89168acdb1c9852324f73ba4ce0",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libwebp7_1.2.4-0.2+deb12u1_amd64.deb",
+      "package": "libwebp7",
+      "sha256": "7259b7ce46444694ce536360ad53acb68eb3b47a7ff81d7b1b8a3939b2ac9918",
+      "source_package": "libwebp",
+      "version": "1.2.4-0.2+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx11-6_2%3a1.8.4-2+deb12u2_amd64.deb",
+      "package": "libx11-6",
+      "sha256": "d88c973e79fd9b65838d77624142952757e47a6eb1a58602acf0911cf35989f4",
+      "source_package": "libx11",
+      "version": "2:1.8.4-2+deb12u2"
+    },
+    {
+      "architecture": "all",
+      "file": "libx11-data_2%3a1.8.4-2+deb12u2_all.deb",
+      "package": "libx11-data",
+      "sha256": "987a848aeb1c358e4186368871b0526f10bb14c6b53214ab3bf8b69abb830191",
+      "source_package": "libx11",
+      "version": "2:1.8.4-2+deb12u2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx265-199_3.5-2+b1_amd64.deb",
+      "package": "libx265-199",
+      "sha256": "9cd87d1b0c56f34f51bcbe8bdb55ebb45dd08ce6c0c6ff2dc77378bac3f64cc0",
+      "source_package": "x265 (3.5-2)",
+      "version": "3.5-2+b1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32asan8_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32asan8",
+      "sha256": "ab331e4dcb6e86c6b3480ce3061ce48c56940eec2569a29e90f14fea09fb2639",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32atomic1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32atomic1",
+      "sha256": "a34b1f6a7ecee695e4855786e72d30ae02639464ac6d0dc814c9ee2f0b50fe46",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32gcc-12-dev_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32gcc-12-dev",
+      "sha256": "2c94438e612ec21d174ce28382322c740b0eec6ed42e4c3179a4a5ed341fe168",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32gcc-s1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32gcc-s1",
+      "sha256": "029b032bffcd914c4060ba69eae9af5f3b95df4d7c9dd0a1b94616fa383433ea",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32gomp1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32gomp1",
+      "sha256": "527ad2755cb1e2bd181d0b5f994f58d1f29e9ae41743af46edf4bb02d96de4c7",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32itm1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32itm1",
+      "sha256": "367375114ff30be6ff2ed9475bae57b19dbdfedee54ceca41527afae1618953a",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32quadmath0_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32quadmath0",
+      "sha256": "2d2b982a0024a42ca6c0a14cb6b40ee20ded04ea9b22791e15a2c1b18320cb29",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32stdc++6_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32stdc++6",
+      "sha256": "7d15dfc3ce8d8bf04fa92b5de2a2fb8845ed0db06308b1c115190af98ae57628",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libx32ubsan1_12.2.0-14+deb12u1_amd64.deb",
+      "package": "libx32ubsan1",
+      "sha256": "b3994ff85c127b75176e7a5a3326a63ef099cb150823748687ac100a7583754f",
+      "source_package": "gcc-12",
+      "version": "12.2.0-14+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libxau6_1%3a1.0.9-1_amd64.deb",
+      "package": "libxau6",
+      "sha256": "679db1c4579ec7c61079adeaae8528adeb2e4bf5465baa6c56233b995d714750",
+      "source_package": "libxau",
+      "version": "1:1.0.9-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libxcb1_1.15-1_amd64.deb",
+      "package": "libxcb1",
+      "sha256": "fdc61332a3892168f3cc9cfa1fe9cf11a91dc3e0acacbc47cbc50ebaa234cc71",
+      "source_package": "libxcb",
+      "version": "1.15-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libxdmcp6_1%3a1.1.2-3_amd64.deb",
+      "package": "libxdmcp6",
+      "sha256": "ecb8536f5fb34543b55bb9dc5f5b14c9dbb4150a7bddb3f2287b7cab6e9d25ef",
+      "source_package": "libxdmcp",
+      "version": "1:1.1.2-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libxml2_2.9.14+dfsg-1.3~deb12u6_amd64.deb",
+      "package": "libxml2",
+      "sha256": "4460e39dda10a815881374217cde08474747cfa018358cd8612c14b390eff53b",
+      "source_package": "libxml2",
+      "version": "2.9.14+dfsg-1.3~deb12u6"
+    },
+    {
+      "architecture": "i386",
+      "file": "libxml2_2.9.14+dfsg-1.3~deb12u6_i386.deb",
+      "package": "libxml2",
+      "sha256": "56e525a42ebec9e88ebcbf352c72d98dc0536557dc3459fce97f3e28d8ec89df",
+      "source_package": "libxml2",
+      "version": "2.9.14+dfsg-1.3~deb12u6"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libxpm4_1%3a3.5.12-1.1+deb12u1_amd64.deb",
+      "package": "libxpm4",
+      "sha256": "505400598dcda712380f2e4a73b09b015a3fedf78bd874f6429622c448e249f9",
+      "source_package": "libxpm",
+      "version": "1:3.5.12-1.1+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libyaml-0-2_0.2.5-1_amd64.deb",
+      "package": "libyaml-0-2",
+      "sha256": "207b539919a47c85bcf738677f0ccf5bbac9844f2d3f158696f518be4c4ba6c4",
+      "source_package": "libyaml",
+      "version": "0.2.5-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "libyuv0_0.0~git20230123.b2528b0-1_amd64.deb",
+      "package": "libyuv0",
+      "sha256": "48225793c486310600459d08a417dca0c28cbaf184047c09c82aff19107aa6f2",
+      "source_package": "libyuv",
+      "version": "0.0~git20230123.b2528b0-1"
+    },
+    {
+      "architecture": "i386",
+      "file": "libzstd1_1.5.4+dfsg2-5_i386.deb",
+      "package": "libzstd1",
+      "sha256": "b9009648837c1fa095ca3b79eec3e6358df3946dd0a70c0f66ec3558695af8d5",
+      "source_package": "libzstd",
+      "version": "1.5.4+dfsg2-5"
+    },
+    {
+      "architecture": "amd64",
+      "file": "linux-libc-dev_6.1.187-1_amd64.deb",
+      "package": "linux-libc-dev",
+      "sha256": "ebcd139c31438e19f161bcf277a38708402ddd0e3acbe208cbbb27bff1c52bb9",
+      "source_package": "linux",
+      "version": "6.1.187-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "logrotate_3.21.0-1_amd64.deb",
+      "package": "logrotate",
+      "sha256": "4e6acd31f55af85b2f12bd61a636c84e19fc1d0f419540b71bbe8aba6985aa32",
+      "source_package": "logrotate",
+      "version": "3.21.0-1"
+    },
+    {
+      "architecture": "all",
+      "file": "manpages-dev_6.03-2_all.deb",
+      "package": "manpages-dev",
+      "sha256": "96f55cb5e26231d5567c89b692bced63825a14a2d5bd18fdf16ea2ed44eb9838",
+      "source_package": "manpages",
+      "version": "6.03-2"
+    },
+    {
+      "architecture": "all",
+      "file": "manpages_6.03-2_all.deb",
+      "package": "manpages",
+      "sha256": "efa1ba4cd19ad7baeae959c9209a7eb74be2ebb858bcabb412597bfc9f588c91",
+      "source_package": "manpages",
+      "version": "6.03-2"
+    },
+    {
+      "architecture": "all",
+      "file": "media-types_10.0.0_all.deb",
+      "package": "media-types",
+      "sha256": "aaa46dcb3b39948ae2e0fdb72cfcb2f48c0b59f19785a3da8045c05eb19955dd",
+      "source_package": "media-types",
+      "version": "10.0.0"
+    },
+    {
+      "architecture": "all",
+      "file": "netbase_6.4_all.deb",
+      "package": "netbase",
+      "sha256": "29b23c48c0fe6f878e56c5ddc9f65d1c05d729360f3690a593a8c795031cd867",
+      "source_package": "netbase",
+      "version": "6.4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "openssl_3.0.22-1~deb12u1_amd64.deb",
+      "package": "openssl",
+      "sha256": "6f43fb5e9f3ceb0e36c91d0a148282a8eaf174b441c17d3665b6ba049b33d2c2",
+      "source_package": "openssl",
+      "version": "3.0.22-1~deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "pinentry-curses_1.2.1-1_amd64.deb",
+      "package": "pinentry-curses",
+      "sha256": "27b3d102545f597df9e6dc5c7f6590a648de09b57debd6b05ad3d1189de428d5",
+      "source_package": "pinentry",
+      "version": "1.2.1-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "procps_2%3a4.0.2-3_amd64.deb",
+      "package": "procps",
+      "sha256": "d9d0e75779cb79af869181f17b93c5c263a2b89cac6a0193c436160a4483ddc1",
+      "source_package": "procps",
+      "version": "2:4.0.2-3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "psmisc_23.6-1_amd64.deb",
+      "package": "psmisc",
+      "sha256": "9d02f654bdf280a6622a9b1371f7a1fa44546702d11991e438558bc259df7b69",
+      "source_package": "psmisc",
+      "version": "23.6-1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-anyio_3.6.2-1_all.deb",
+      "package": "python3-anyio",
+      "sha256": "4dce2997013f806ee5243578e560323b05494a3c571e3ea7aeba0d97afe79734",
+      "source_package": "python-anyio",
+      "version": "3.6.2-1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-certifi_2022.9.24-1_all.deb",
+      "package": "python3-certifi",
+      "sha256": "121abb6d0af69b57ce7202be38b2db9150e5d627bbaab6c17fe10650d2ced4fc",
+      "source_package": "python-certifi",
+      "version": "2022.9.24-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-cffi-backend_1.15.1-5+b1_amd64.deb",
+      "package": "python3-cffi-backend",
+      "sha256": "185bd768cc37fb96ac4a2fd6f8c0c31df3e7513d472d9b60015149761955955f",
+      "source_package": "python-cffi (1.15.1-5)",
+      "version": "1.15.1-5+b1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-chardet_5.1.0+dfsg-2_all.deb",
+      "package": "python3-chardet",
+      "sha256": "271227b4ca709db673d8bff58b64f4a590ab17b50a9616d49aacc459bbd05f85",
+      "source_package": "chardet",
+      "version": "5.1.0+dfsg-2"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-charset-normalizer_3.0.1-2_all.deb",
+      "package": "python3-charset-normalizer",
+      "sha256": "f547a25ac5349111ef4ea0c54654cf72fed48193eaf1c658f9309aff3715cd38",
+      "source_package": "python-charset-normalizer",
+      "version": "3.0.1-2"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-click_8.1.3-2_all.deb",
+      "package": "python3-click",
+      "sha256": "c3af7e231d711f7fdb9a2fac4954061fe423ea517279bc30bf95a0920738279b",
+      "source_package": "python-click",
+      "version": "8.1.3-2"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-colorama_0.4.6-2_all.deb",
+      "package": "python3-colorama",
+      "sha256": "4607fbbd4ccac762781d7e73a90858d587a2bcbad2881794b208a24e8630f381",
+      "source_package": "python-colorama",
+      "version": "0.4.6-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-cryptography_38.0.4-3+deb12u1_amd64.deb",
+      "package": "python3-cryptography",
+      "sha256": "c1a53527b03b36910cbb864b71c09091bd2bc3d824b73b8bc3135bfeb6ca3292",
+      "source_package": "python-cryptography",
+      "version": "38.0.4-3+deb12u1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-dnspython_2.3.0-1_all.deb",
+      "package": "python3-dnspython",
+      "sha256": "4fde262ff0407f45fc1444210499f7b50c4aeca30af0354678294f2307e3a96b",
+      "source_package": "dnspython",
+      "version": "2.3.0-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-gpg_1.18.0-3+b1_amd64.deb",
+      "package": "python3-gpg",
+      "sha256": "585f794ed43bcb5168641f61863e900fc1916bf47ba3f766748b9bbdea806fcf",
+      "source_package": "gpgme1.0 (1.18.0-3)",
+      "version": "1.18.0-3+b1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-h11_0.14.0-1.1~deb12u1_all.deb",
+      "package": "python3-h11",
+      "sha256": "012dd72786502a88b44c66a9c6e4ad3b4fdc26ec045193f565aac60295a3ca95",
+      "source_package": "python-h11",
+      "version": "0.14.0-1.1~deb12u1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-h2_4.1.0-4_all.deb",
+      "package": "python3-h2",
+      "sha256": "d4c89049ed09701fecc3dae3e089235787aa777596b509a734437736655a57ff",
+      "source_package": "python-h2",
+      "version": "4.1.0-4"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-hpack_4.0.0-2_all.deb",
+      "package": "python3-hpack",
+      "sha256": "8327a0b09ca5ef0b2b060f82148b63c151665e787432dce9db1ada74336aaa3f",
+      "source_package": "python-hpack",
+      "version": "4.0.0-2"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-httpcore_0.16.3-1_all.deb",
+      "package": "python3-httpcore",
+      "sha256": "0a07fd432bceac293e5f9787d6b6164ed003438d1887b69936db6efa29be5880",
+      "source_package": "httpcore",
+      "version": "0.16.3-1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-httpx_0.23.3-1_all.deb",
+      "package": "python3-httpx",
+      "sha256": "0df52e319bc11e77d2b9ff6b40824f4af4169ca0ec613ee541f65893222d6645",
+      "source_package": "httpx",
+      "version": "0.23.3-1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-hyperframe_6.0.0-1_all.deb",
+      "package": "python3-hyperframe",
+      "sha256": "6bdbf980b0583b8ae2abd5dae576dec920e98dfba45502ea132f7c2a3586da9b",
+      "source_package": "python-hyperframe",
+      "version": "6.0.0-1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-idna_3.3-1+deb12u1_all.deb",
+      "package": "python3-idna",
+      "sha256": "0bf81fb1906d3aa607482d09aa3bcbab5c263242b1fd1d93be39658fa783af1a",
+      "source_package": "python-idna",
+      "version": "3.3-1+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-ldb_2%3a2.6.2+samba4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "python3-ldb",
+      "sha256": "07ad8ae1fd8d504fe1e6fc70d00af3a5675b8e9a685cd6654e533c1c3b1e8b85",
+      "source_package": "samba (2:4.17.12+dfsg-0+deb12u4)",
+      "version": "2:2.6.2+samba4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3-ldb_2%3a2.6.2+samba4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "python3-ldb",
+      "sha256": "48066333cb618385b46d668a7da110d7b58fcae6a49f54920120130000cdcdf3",
+      "source_package": "samba (2:4.17.12+dfsg-0+deb12u4)",
+      "version": "2:2.6.2+samba4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-markdown-it_2.1.0-5_all.deb",
+      "package": "python3-markdown-it",
+      "sha256": "a2c9e79a96d824551639df11c7b942241f3b5adf3ccda07eaa0f77f4a83b3dc1",
+      "source_package": "markdown-it-py",
+      "version": "2.1.0-5"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-markdown_3.4.1-2+deb12u1_all.deb",
+      "package": "python3-markdown",
+      "sha256": "7f98e975cf0cc5d6b63d1ea76f1e1f2c88df91d873eac58eef8bc89a25a25d93",
+      "source_package": "python-markdown",
+      "version": "3.4.1-2+deb12u1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-mdurl_0.1.2-1_all.deb",
+      "package": "python3-mdurl",
+      "sha256": "2fc5e8527b2f322ef55b2c91a0c512cd5481998fc94c507dffcf5c2f66930ea1",
+      "source_package": "mdurl",
+      "version": "0.1.2-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-minimal_3.11.2-1+b1_amd64.deb",
+      "package": "python3-minimal",
+      "sha256": "30f9618670e686d781afbfc713eb0830c29d2819e9cb2a0488800dad6bb99faa",
+      "source_package": "python3-defaults (3.11.2-1)",
+      "version": "3.11.2-1+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3-minimal_3.11.2-1+b1_i386.deb",
+      "package": "python3-minimal",
+      "sha256": "361ffd7aa8e0fc5ee37b8b656e79127cb15b0320c85da171d949e62076f5f3e3",
+      "source_package": "python3-defaults (3.11.2-1)",
+      "version": "3.11.2-1+b1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-pkg-resources_66.1.1-1+deb12u2_all.deb",
+      "package": "python3-pkg-resources",
+      "sha256": "25dfb378939ccdf27e7382adf44c168f86e22f9f1a8e6e3a2ec526431ed5e30f",
+      "source_package": "setuptools",
+      "version": "66.1.1-1+deb12u2"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-pygments_2.14.0+dfsg-1_all.deb",
+      "package": "python3-pygments",
+      "sha256": "405734a57b8d2722d10413c511d9b63ee78bbbdab8b2b689d7295260bc9618a2",
+      "source_package": "pygments",
+      "version": "2.14.0+dfsg-1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-requests-toolbelt_0.10.1-1_all.deb",
+      "package": "python3-requests-toolbelt",
+      "sha256": "ba25c946af7715d21b50e5d10d5c409c2cf0d0f8bda3f312367c4d02bf5e7b76",
+      "source_package": "python-requests-toolbelt",
+      "version": "0.10.1-1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-requests_2.28.1+dfsg-1_all.deb",
+      "package": "python3-requests",
+      "sha256": "c75b5c05d8d4a813bd83c3d432ffe65a2ca13e771bc91d4b9787690097598603",
+      "source_package": "requests",
+      "version": "2.28.1+dfsg-1"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-rfc3986_1.5.0-2_all.deb",
+      "package": "python3-rfc3986",
+      "sha256": "45f369de2e8f55b8b28a4a4a2e0f7283a98218a9319cb3cc3114865513b6e7ef",
+      "source_package": "python-rfc3986",
+      "version": "1.5.0-2"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-rich_13.3.1-1_all.deb",
+      "package": "python3-rich",
+      "sha256": "4922761342dd42eb989dcc148e7a251401caf0266796f9fb0907be262d4a4083",
+      "source_package": "rich",
+      "version": "13.3.1-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-samba_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "python3-samba",
+      "sha256": "e805b357acaaf713d0c8eae2461f088805c7fad0c829cfe3613982e01944f0cb",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3-samba_2%3a4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "python3-samba",
+      "sha256": "00447b21dede56909342634851452809750c2175567fe042929670aa1e01b70a",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-six_1.16.0-4_all.deb",
+      "package": "python3-six",
+      "sha256": "fd189e9cecbcf17a1fc20aec30055c8afa9c1eec00cd6e7ab385087a2ab3b0d3",
+      "source_package": "six",
+      "version": "1.16.0-4"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-sniffio_1.2.0-1_all.deb",
+      "package": "python3-sniffio",
+      "sha256": "d676bccd211f3e521154a12fb9a8fd588624633bf529039e5f27027f40e75cde",
+      "source_package": "python-sniffio",
+      "version": "1.2.0-1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-sss_2.8.2-4+deb12u1_amd64.deb",
+      "package": "python3-sss",
+      "sha256": "2350d3e01899f4d8da4c4cdad1266447ebadd1f7e94f710f6b65cd339c2b9475",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3-sss_2.8.2-4+deb12u1_i386.deb",
+      "package": "python3-sss",
+      "sha256": "cf1bfbd1dc86a757d564d7a492263819dd31032215d24aaa9508f8c508a7aba8",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-talloc_2.4.0-f2_amd64.deb",
+      "package": "python3-talloc",
+      "sha256": "e1f75fc73eab7b5217c9b4f5392217c54a823649a497031a194dc03cc795c673",
+      "source_package": "talloc",
+      "version": "2.4.0-f2"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3-talloc_2.4.0-f2_i386.deb",
+      "package": "python3-talloc",
+      "sha256": "5b67fc6ba649cf876989cc96098742a8509abbd8b9b696b0b89b5e24e7ea8115",
+      "source_package": "talloc",
+      "version": "2.4.0-f2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-tdb_1.4.8-2_amd64.deb",
+      "package": "python3-tdb",
+      "sha256": "009724d48d01650f7787105d52bfc696a2680526f0da369fd655938a88a2f0b5",
+      "source_package": "tdb",
+      "version": "1.4.8-2"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3-tdb_1.4.8-2_i386.deb",
+      "package": "python3-tdb",
+      "sha256": "c62eb7939547a8dc0359f5236b48592d018042df8d14e1637618fb214202e68f",
+      "source_package": "tdb",
+      "version": "1.4.8-2"
+    },
+    {
+      "architecture": "all",
+      "file": "python3-urllib3_1.26.12-1+deb12u4_all.deb",
+      "package": "python3-urllib3",
+      "sha256": "9dd6fef10317e437f2195cb5ea8b38d8e39e02106c5fda7b16d58b4bb9a85886",
+      "source_package": "python-urllib3",
+      "version": "1.26.12-1+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3-yaml_6.0-3+b2_amd64.deb",
+      "package": "python3-yaml",
+      "sha256": "8d0db0b3099298fe039b94e4c52a6987798a90d23b80de3ac13c3cb75cf622a2",
+      "source_package": "pyyaml (6.0-3)",
+      "version": "6.0-3+b2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3.11-minimal_3.11.2-6+deb12u9_amd64.deb",
+      "package": "python3.11-minimal",
+      "sha256": "b5f855ab922dfcd5d1a3223b2118c3dae13ffc7751b0cd5dc24740386323a33a",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3.11-minimal_3.11.2-6+deb12u9_i386.deb",
+      "package": "python3.11-minimal",
+      "sha256": "a447cb560dfea8d1e53df3ebe719af12e9baa9837cbe375fbea0969824957109",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3.11_3.11.2-6+deb12u9_amd64.deb",
+      "package": "python3.11",
+      "sha256": "4facf334e0e0830a87013852f8c3a1cfee11ad702f72f240adf9ad5b9a334e7c",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3.11_3.11.2-6+deb12u9_i386.deb",
+      "package": "python3.11",
+      "sha256": "d3eeec0d2ef9f790152991c0e21d27c342af69f58b75e7f7e77127087c58c99f",
+      "source_package": "python3.11",
+      "version": "3.11.2-6+deb12u9"
+    },
+    {
+      "architecture": "amd64",
+      "file": "python3_3.11.2-1+b1_amd64.deb",
+      "package": "python3",
+      "sha256": "33f6dafbd1a6902d9063172ec7dbd4b2225e12009e0d7ec5c933a72c2f5f3b74",
+      "source_package": "python3-defaults (3.11.2-1)",
+      "version": "3.11.2-1+b1"
+    },
+    {
+      "architecture": "i386",
+      "file": "python3_3.11.2-1+b1_i386.deb",
+      "package": "python3",
+      "sha256": "3b169470e3eca375f7d7352072d6346afa50886ade494e458570e51d89f30572",
+      "source_package": "python3-defaults (3.11.2-1)",
+      "version": "3.11.2-1+b1"
+    },
+    {
+      "architecture": "all",
+      "file": "readline-common_8.2-1.3_all.deb",
+      "package": "readline-common",
+      "sha256": "69317523fe56429aa361545416ad339d138c1500e5a604856a80dd9074b4e35c",
+      "source_package": "readline",
+      "version": "8.2-1.3"
+    },
+    {
+      "architecture": "amd64",
+      "file": "rpcsvc-proto_1.4.3-1_amd64.deb",
+      "package": "rpcsvc-proto",
+      "sha256": "32ac0692694f8a34cc90c895f4fc739680fb2ef0e2d4870a68833682bf1c81a3",
+      "source_package": "rpcsvc-proto",
+      "version": "1.4.3-1"
+    },
+    {
+      "architecture": "all",
+      "file": "samba-ad-provision_2%3a4.17.12+dfsg-0+deb12u4_all.deb",
+      "package": "samba-ad-provision",
+      "sha256": "e9e8005f19d3fde03f41a5c5f13b21bc7568a26265b55c40d51a838f0011283d",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "samba-common-bin_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "samba-common-bin",
+      "sha256": "f918c6221fd51f5390c6cdf3f9c28aa75ae00f5abb2f30c3e73d5f94ef1b0a67",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "samba-common-bin_2%3a4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "samba-common-bin",
+      "sha256": "eae0629dba114a8b820edd8c05d612ec6f2a2e26bf8bd2a86e36ab0067bb5843",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "all",
+      "file": "samba-common_2%3a4.17.12+dfsg-0+deb12u4_all.deb",
+      "package": "samba-common",
+      "sha256": "4c0c1a540b0bc8b69af47c7e98d5a6788d624d36b75ae8e98ae1bbc79131128b",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "samba-dsdb-modules_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "samba-dsdb-modules",
+      "sha256": "9900d876a00ea81bae7490f125d5a4636beca11d87e9d6f623dd689cc290db23",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "samba-libs_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "samba-libs",
+      "sha256": "14fd0679d14ea88f8e136a674ff83ae3c9922c27009fe52ff5ac7de43ebd684b",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "samba-libs_2%3a4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "samba-libs",
+      "sha256": "bb2daecf0080084be6bab962387d602619f3c142be7826afc5bff3498397ce4e",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "samba-vfs-modules_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "samba-vfs-modules",
+      "sha256": "584588aa53ff1780cfd601b63410c6633ac2217a0af74e7ac74d68d6dbfb7141",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "amd64",
+      "file": "samba_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "samba",
+      "sha256": "33c273c420513f345b25b464427301dee360c5672591c5b41c277e0746c5b747",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "all",
+      "file": "sensible-utils_0.0.17+nmu1_all.deb",
+      "package": "sensible-utils",
+      "sha256": "e0e66f783996ec4670ed5041c446160ec671c723d4be47d3bc27af93c2958a76",
+      "source_package": "sensible-utils",
+      "version": "0.0.17+nmu1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd-ad-common_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd-ad-common",
+      "sha256": "e541b4210784c60b7a7ca96508dc8119800f90f9a9956847abf77f1441afac9b",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd-ad-common_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd-ad-common",
+      "sha256": "c326f982d8c146c857a6b1a44f071e8897281cc85a84b4e37b347e124b8b2d79",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd-ad_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd-ad",
+      "sha256": "eebd162151c998a1a7aba17628fcce44131f39211520bd1684e7fcfef5881d5d",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd-ad_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd-ad",
+      "sha256": "1e1260985bd033f6c366b4e67b22b277214b687a114ba33a2043b65c230a0565",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd-common_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd-common",
+      "sha256": "f768f17de992b36d52142cd06e718fac864f44897ffc11d02efb8b01fd756d87",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd-common_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd-common",
+      "sha256": "8adc23a63fd263cfdb6b7c565b5a417a38b0aa92b90175b30bedea950fee2ff4",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd-ipa_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd-ipa",
+      "sha256": "c5b2c1c508f71f1c99aa2f2413eb62e95dc76514f621e1a5ea1d291f3c932bda",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd-ipa_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd-ipa",
+      "sha256": "4c43d57026e32a59927c1614aee1e8239363399fa645fe961384b290d626746d",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd-krb5-common_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd-krb5-common",
+      "sha256": "a92adb3e000ab9a7abf847bfcbd148ee2b1ed8c4542f462b9e32ce3ba9834240",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd-krb5-common_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd-krb5-common",
+      "sha256": "213d2ab07170a6096f34204d7bc4f85ef0aa00d3b06a7814ccfc39fb1ab3c922",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd-krb5_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd-krb5",
+      "sha256": "3de472b12d9a0710bc99ba4f5d39fd010958b3242a499dd90d29162651185449",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd-krb5_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd-krb5",
+      "sha256": "a3d7bf9084667ef7da9433c5169edb37d8ca077cb3ccc982f7506715b02212f1",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd-ldap_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd-ldap",
+      "sha256": "0142c56f02967c74dc67eafd5951d4de30156ab72e021e6a73db655cb9a24876",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd-ldap_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd-ldap",
+      "sha256": "2f9d807b7823d820d854e4b8e52cdf5d0af35bf25be538e69659137806820226",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd-proxy_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd-proxy",
+      "sha256": "590c54f352cee9f6683d4f63853691cf1d899550cc21abddd32deefada203233",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd-proxy_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd-proxy",
+      "sha256": "cf2d38e4dd5ec09df72b420bb5223267ff50e104bc947b9c037fbe9aae8cbd1b",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "sssd_2.8.2-4+deb12u1_amd64.deb",
+      "package": "sssd",
+      "sha256": "d8ba68942a5e02b7921a0de23afe79ccf026e09a3b7edc1d2ac4e2ff85760d08",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "i386",
+      "file": "sssd_2.8.2-4+deb12u1_i386.deb",
+      "package": "sssd",
+      "sha256": "5da45ac15cd2151c9625e9b035025181d9604c888b1815d5b1b1c0f10a4edf67",
+      "source_package": "sssd",
+      "version": "2.8.2-4+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "strace_6.1-0.1_amd64.deb",
+      "package": "strace",
+      "sha256": "1942d086a6244a1a9643489d3b0aa604ac44b88991d6c69217a63a193671bd4f",
+      "source_package": "strace",
+      "version": "6.1-0.1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "tdb-tools_1.4.8-2_amd64.deb",
+      "package": "tdb-tools",
+      "sha256": "43713271401cb882056b4cfd7d21e0cc58defa3799c0b7dfba3b9e8b9161da7f",
+      "source_package": "tdb",
+      "version": "1.4.8-2"
+    },
+    {
+      "architecture": "all",
+      "file": "ucf_3.0043+nmu1+deb12u1_all.deb",
+      "package": "ucf",
+      "sha256": "928f2d5d327ef0f8d1b9c03a506134f56564cd2acf3e9f041df3dbdc68b00525",
+      "source_package": "ucf",
+      "version": "3.0043+nmu1+deb12u1"
+    },
+    {
+      "architecture": "amd64",
+      "file": "uuid-runtime_2.38.1-5+deb12u3_amd64.deb",
+      "package": "uuid-runtime",
+      "sha256": "23ca0bb9bd4793fae15fc001e1f0daa765b83f3cb80e331602c1592cb9d80d1b",
+      "source_package": "util-linux",
+      "version": "2.38.1-5+deb12u3"
+    },
+    {
+      "architecture": "all",
+      "file": "wamerican_2020.12.07-2_all.deb",
+      "package": "wamerican",
+      "sha256": "c8f8e2b2ad0d37bfdd41f0e40f1e4c8e5f907467d768a1d3698b164e9617f0b4",
+      "source_package": "scowl",
+      "version": "2020.12.07-2"
+    },
+    {
+      "architecture": "amd64",
+      "file": "winbind_2%3a4.17.12+dfsg-0+deb12u4_amd64.deb",
+      "package": "winbind",
+      "sha256": "0a20f1c507aec80ca2d1e803b8becbfdade1a7ecfe6011404437f8cfa440183c",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "winbind_2%3a4.17.12+dfsg-0+deb12u4_i386.deb",
+      "package": "winbind",
+      "sha256": "bbf5864ce8eb0fd9a8eb25b48fccdbb5544c62318b112a3fdf7ec9cacd206b4a",
+      "source_package": "samba",
+      "version": "2:4.17.12+dfsg-0+deb12u4"
+    },
+    {
+      "architecture": "i386",
+      "file": "zlib1g_1%3a1.2.13.dfsg-1_i386.deb",
+      "package": "zlib1g",
+      "sha256": "3ca84a1245347652b7e1f8694db222851f7f1e7060515b21e1439b0cf84f96e1",
+      "source_package": "zlib",
+      "version": "1:1.2.13.dfsg-1"
+    }
+  ],
+  "provider": "synthetic local SAM + SSSD proxy/files; no AD",
+  "samba": "Version 4.17.12-Debian",
+  "sssd": "2.8.2",
+  "sssd_layout": {
+    "commands": {
+      "ENDGRENT": 37,
+      "ENDHOSTENT": 86,
+      "ENDNETENT": 117,
+      "ENDNETGRENT": 99,
+      "ENDPWENT": 21,
+      "ENDSERVENT": 165,
+      "GETGRENT": 36,
+      "GETGRGID": 34,
+      "GETGRGID_EX": 42,
+      "GETGRNAM": 33,
+      "GETGRNAM_EX": 41,
+      "GETHOSTBYADDR": 83,
+      "GETHOSTBYNAME": 81,
+      "GETHOSTBYNAME2": 82,
+      "GETHOSTENT": 85,
+      "GETIDBYSID": 276,
+      "GETLISTBYCERT": 279,
+      "GETNAMEBYCERT": 278,
+      "GETNAMEBYSID": 275,
+      "GETNETBYADDR": 114,
+      "GETNETBYNAME": 113,
+      "GETNETENT": 116,
+      "GETNETGRENT": 98,
+      "GETORIGBYGROUPNAME": 283,
+      "GETORIGBYNAME": 277,
+      "GETORIGBYUSERNAME": 282,
+      "GETPWENT": 20,
+      "GETPWNAM": 17,
+      "GETPWNAM_EX": 25,
+      "GETPWUID": 18,
+      "GETPWUID_EX": 26,
+      "GETSERVBYNAME": 161,
+      "GETSERVBYPORT": 162,
+      "GETSERVENT": 164,
+      "GETSIDBYGID": 281,
+      "GETSIDBYID": 274,
+      "GETSIDBYNAME": 273,
+      "GETSIDBYUID": 280,
+      "GET_SUBID_RANGES": 304,
+      "GET_VERSION": 1,
+      "INITGR": 38,
+      "INITGR_EX": 46,
+      "SETGRENT": 35,
+      "SETHOSTENT": 84,
+      "SETNETENT": 115,
+      "SETNETGRENT": 97,
+      "SETPWENT": 19,
+      "SETSERVENT": 163
+    },
+    "compiler": "gcc (Debian 12.2.0-14+deb12u1) 12.2.0",
+    "config_scope": "constants-only; not a client/daemon build configuration",
+    "endian": "little",
+    "flags": [
+      "-std=c11",
+      "-Wall",
+      "-Wextra",
+      "-Werror",
+      "-fuse-ld=bfd",
+      "-m32"
+    ],
+    "header_sha256": "8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e",
+    "header_size": 16,
+    "nss_version": 1,
+    "support_header_sha256": "27d1f69a53b5b94ed7a76fade2d8687a5aa111dca012d98dc3b69ab62cf92da8"
+  }
+}
