@@ -362,6 +362,7 @@ func TestSSSDConstructorPolicyAndExactEncodingLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	//lint:ignore SA1012 Verify explicit missing-context refusal at the public boundary.
 	if reply, err := responder.Respond(nil, &protocol.SSSDRequest{Command: 1, Body: word(1)}); err == nil || len(reply) != 16 {
 		t.Fatal("missing request context accepted")
 	}

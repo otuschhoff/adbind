@@ -77,7 +77,7 @@ func TestQueryEndpointPolicyLegacyTranslationAndDisabledDefaults(t *testing.T) {
 		t.Fatal(endpoints, err)
 	}
 	staged := endpoints[1]
-	if staged.Enabled || staged.Legacy || staged.CodecAvailable || !strings.Contains(staged.RuntimeGate, "LQ04") ||
+	if staged.Enabled || staged.Legacy || staged.CodecAvailable || !strings.Contains(staged.RuntimeGate, "exact frozen") ||
 		staged.Limits.MaxWorkers != 2 || staged.Limits.IOTimeout != time.Second || staged.Limits.MaxBytes != cfg.ServiceLimits.WithDefaults().MaxBytes {
 		t.Fatal("staged endpoint has unsafe defaults", staged)
 	}

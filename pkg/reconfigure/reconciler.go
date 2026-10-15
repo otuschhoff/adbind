@@ -269,8 +269,8 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 	if manager.linux && snapshot.Config.AutomountSyncEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.MachineRead == nil {
 		return errors.New("factory returned no protected automount machine session provider")
 	}
-	if manager.linux && snapshot.Config.NativeWinbindEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.Queries == nil {
-		return errors.New("factory returned no read-only native identity query provider")
+	if manager.linux && snapshot.Config.ReadOnlyQueriesEnabled() && candidate.Ready != nil && candidate.Ready() && candidate.Queries == nil {
+		return errors.New("factory returned no read-only identity query provider")
 	}
 	if !manager.proxy && candidate.Handler == nil {
 		return errors.New("factory returned no request handler")

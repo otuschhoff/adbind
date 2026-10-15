@@ -1,9 +1,9 @@
 # Linux Identity Query Protocol Compatibility
 
 **Status:** LQ00 profiles frozen; LQ01 shared semantics and LQ02 endpoint
-lifecycle implemented. LQ03 native winbind queries and production runtime wiring
-are implemented and synthetically qualified for the eight frozen tuples on a
-Linux amd64 server. New endpoints remain opt-in. LQ04-LQ08 remain proposed;
+lifecycle implemented. LQ03 native winbind and LQ04 SSSD NSS/idmap queries and
+production runtime wiring are implemented and synthetically qualified for the
+eight frozen tuples on a Linux amd64 server. New endpoints remain opt-in. LQ05-LQ08 remain proposed;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
 See [LQ00 evidence](#71-frozen-lq00-evidence) and
@@ -137,9 +137,10 @@ credential-bearing requests to identify it.
 
 ### 3.3 Endpoint configuration
 
-LQ02 accepts and validates this declarative schema. **New endpoints remain
-disabled; native winbind and SSSD codecs are not implemented yet.** Profile IDs
-below are illustrative, not registered compatibility claims:
+LQ02 accepts and validates this declarative schema. **New endpoints default
+disabled; LQ03/LQ04 implement the exact frozen native winbind and SSSD NSS/idmap
+profiles on Linux amd64.** Profile IDs below are illustrative; select a
+registered frozen tuple as described in the implementation/deployment sections:
 
 ```yaml
 identity_queries:
@@ -815,7 +816,7 @@ Windows/native-platform, full-daemon soak or signed-release gates.
 ### 7.1 Frozen LQ00 evidence
 
 **LQ00 DONE for the following initial profiles; LQ01/LQ02 implemented below;
-LQ03 native adapters implemented below; LQ04-LQ08 not started.**
+LQ03 native and LQ04 SSSD NSS/idmap adapters implemented below; LQ05-LQ08 not started.**
 The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
 machine-readable source/client/ABI/socket/error matrix. Its status explicitly
 means **query fixtures, not runtime support**. Each linked artifact records exact
@@ -1083,7 +1084,8 @@ disabled and unqualified.**
   The translated codec retains its established 6 MiB per-connection reservation;
   generic adapter fixtures reserve their own explicit bounded working set.
   This aggregates query sockets, not the independent DNS/Kerberos/LDAP proxy
-  budgets. It does not yet implement LQ03/LQ04 frame/profile ceilings.
+  budgets. The LQ03/LQ04 adapters separately enforce their frame/profile
+  ceilings and reserve 2 MiB per connection.
 - Every accepted connection obtains Linux `SO_PEERCRED`; contexts carry the
   kernel PID/UID/GID, never packet identity. Credentials are not logged.
   Diagnostics expose configured endpoint/kind/profile, bound versus activated
@@ -1239,7 +1241,7 @@ allocation and enumeration failures. Protected LDAP fixtures cover positive
 native/mixed mode, denied/malformed/ambiguous/wrong-owner reads and cancellation.
 
 Exact registered IDs now pass the Linux amd64 codec gate; unknown IDs, other
-server platforms and SSSD remain unavailable. Disabled declarations still bind
+server platforms remain unavailable. SSSD has its separate LQ04 gate below. Disabled declarations still bind
 nothing. [Linux startup](cmd/adbind/linux_runtime.go) serves native-only and mixed
 sets through the existing owned lifecycle, named activation, peer contexts and
 aggregate/per-endpoint admission; native working-set reservation is 2 MiB per
@@ -1265,6 +1267,118 @@ This qualifies source-derived synthetic framing, POSIX/SID/batch/domain/DC
 queries and runtime lifecycle, not authentication, enumeration, live AD,
 host NSS/PAM integration or a native server ABI beyond Linux amd64. No host
 service path or NSS/PAM/resolver configuration was changed.
+
+### 7.5 LQ04 SSSD NSS/idmap implementation
+
+**LQ04 DONE (offline/synthetic qualification).**
+
+The [separate SSSD codec](pkg/protocol/sssd_nss.go) registers all eight exact
+frozen SSSD/client tuples, including source-dependent typed original/name
+commands. Tests compare every active opcode, version, byte order and 16-byte
+header with LQ00. Length includes the header; all four words and numeric
+payloads use the frozen little-endian ABI. Requests require zero reserved
+fields, bounded complete packets (128 KiB including header) and strict
+terminated UTF-8 names. Fragmented/coalesced frames are supported, invalid
+lengths/reserved fields close the connection, and request bodies are cleared.
+Reply command echoes the request, status is a Linux errno, reserved words are
+zero and errors contain no data. NSS version 1 is returned only for a matching
+requested version; otherwise zero is returned. Unlike native winbind, the
+actual source does not make negotiation a mandatory authorization gate.
+
+The [responder](pkg/sssdquery/) uses the existing owned lifecycle, kernel peers,
+request deadlines, 2 MiB connection reservation, finite NSS metrics and
+generation-pinned `Service.Atomic` projections. It creates no protocol-specific
+directory cache. SSSD-only, native-only and mixed legacy/native/SSSD operation
+share the read-only generation factory and protected identity owner, including
+its separation from a GSS-sealed LDAP proxy owner. Ready query generations
+require a semantic provider; pending generations can negotiate versions but
+identity reads fail unavailable, never successful absence. Capability and
+enumeration status remain distinct; enumeration stays false.
+
+| SSSD command family | Shared semantics and wire projection |
+|---|---|
+| `GETPWNAM`, `GETPWUID` | `UserByName`/`UserByUID`; count/reserved, UID/GID, five terminated passwd strings |
+| `GETGRNAM`, `GETGRGID` | `GroupByName`/`GroupByGID`; count/reserved, GID/member count and exact canonical member strings |
+| `INITGR` | `Groups`; count/reserved and primary plus deduplicated supplementary GIDs |
+| POSIX `_EX` variants | Same read-only projection for flags zero; every refresh/invalidation/unknown flag refused before borrowing, for root and non-root alike |
+| `GETSIDBYNAME`, typed username/group variants where present | `LookupName`/`LookupNameKind`; filter object class before cross-domain ambiguity checks |
+| `GETSIDBYUID`, `GETSIDBYGID`, `GETSIDBYID` | Typed inverse-validated mappings; untyped lookup checks both classes and refuses collisions, including equal numeric IDs |
+| `GETNAMEBYSID`, `GETIDBYSID` | `LookupSID`/typed `SIDToUnixID`; qualified canonical names or typed numeric ID |
+| `GETORIGBYNAME`, typed original variants where present | `OriginalIdentity`; the two-key public projection below, not arbitrary LDAP/sysdb attributes |
+| Enumeration, certificates, subid, hosts/networks/services/netgroups and unknown commands | Explicit unsupported before provider borrowing; no cross-responder/authentication/private dispatch |
+
+Returned names, including group members and SID-to-name results, are
+`account@selected.dns.domain`. Inputs use the shared strict unqualified,
+DNS-qualified or explicitly configured NetBIOS-qualified selection rules.
+The fixed public original allowlist is exactly:
+
+| Key | Type/multiplicity | Source/validation |
+|---|---|---|
+| `originalDN` | One nonempty UTF-8 LDAP DN string | Existing typed POSIX identity record; parsed and checked against the exact selected DNS domain (including child-domain exclusion), never a client-provided or guessed DN |
+| `objectSIDString` | One canonical SID string | Same record, equal to the reverse-validated account SID |
+
+The projection requires an eligible typed POSIX record and shares its
+source/policy/generation fence. Group metadata does not resolve or disclose
+members just to return original DN/SID. There is no pair count on the wire:
+count/reserved/type precede alternating terminated key/value strings to packet
+end. Raw cached attributes, credentials, security descriptors, token data and
+unrequested passwd fields cannot enter this structurally closed projection.
+No `BOTH` type is inferred; the current shared provider proves only UID/GID.
+
+The [official-client harness](pkg/sssdquery/clients_test.go) verifies restored
+binary hashes/ELF classes and exact public header receipts in all eight
+immutable `--rm --network none` images. Its independently authored
+[public-header C caller](pkg/sssdquery/testdata/sss_native_client.c) invokes
+normal/timeout SID and original APIs, every available typed name API and
+extended passwd/group/grouplist calls. Extended declarations require the
+upstream `IPA_389DS_PLUGIN_HELPER_CALLS` build define; functions are named
+`_timeout`, not `_ex`. The mixed Debian tuple genuinely runs 32-bit NSS but
+links its frozen **64-bit idmap** library; it is not 32-bit idmap qualification.
+All clients use `SSS_NSS_USE_MEMCACHE=NO`; actual provider counters prove socket
+use. No AD, sysdb/backend process, mmap cache or host service change is involved.
+
+Qualification verifies exact passwd/group/name/SID/ID/type/original values,
+absence and ERANGE retry, root/non-root public reads, no provider borrowing for
+cache-control flags, and actual deadline/denied/unavailable/busy responses.
+Source-grounded upstream normalization is tested, not hidden:
+
+- Absence is status zero plus count/reserved zero. Header `ENOENT` is an
+  unavailable error to ordinary NSS, not the absence representation.
+- Every frozen idmap helper discards the header errno on unavailable and
+  returns `ENOENT`; retry preserves `EAGAIN`.
+- The frozen Rocky/Fedora default-plugin builds normalize unavailable to NSS
+  `NOTFOUND`/errno 0; extended POSIX helpers then report `EIO`. Other frozen NSS
+  builds preserve the error errno. Independent LQ00 errno controls select this
+  expected behavior, not a guessed source-version cutoff.
+- The extended grouplist helper prepends its caller GID without deduplicating
+  server GIDs; the ordinary NSS helper filters the caller's primary GID.
+
+Run the reproducible matrix after independently restoring the exact client
+inventory (image IDs, binary/probe/header paths, hashes and ELF receipts):
+
+```sh
+ADBIND_SSSD_CLIENT_INVENTORY=/absolute/owned/inventory.json \
+  go test -count=1 -timeout=120s ./pkg/sssdquery \
+  -run '^TestStockSSSDQueryMatrix$' -v
+```
+
+Without this explicit inventory, ordinary tests skip stock-client restoration
+but retain all offline registry, framing, projection, refusal, privacy,
+ownership, collision, cancellation and runtime tests. All eight stock tuples
+pass separately. Framing and projection fuzz targets each pass 30 seconds with
+two workers (over 557,000 and 463,000 executions respectively).
+The complete maintained `make check` passes, including static analysis,
+resource/build checks, normal tests and fixed/random shuffled race gates with
+unchanged counts and timeouts. Offline adapter statement coverage is 87.8%.
+Re-evaluation reproduced a CLI race-gate timeout at seed
+`1792063373116556592`: repeated identical daemon relinks consumed the package
+budget. A single immutable build per test process now supplies independently
+owned executable files; that exact seed/count-three run passes in 89.179 seconds.
+All lifecycle fault cases remain enabled. Windows amd64 and Linux arm64
+cross-builds establish compilation only, not protocol qualification.
+This is synthetic Linux amd64 query qualification, not live AD/host NSS/PAM,
+other server ABIs, trusted-domain discovery, enumeration, authentication,
+cache mutation or arbitrary SSSD configuration support. LQ05-LQ08 remain open.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -1365,6 +1479,8 @@ no native credential or mutating command accepted through the public adapter.
 A profile's status lists enumeration separately until LQ05 completes.
 
 ### LQ04: Implement SSSD NSS core and idmap queries
+
+**Status: DONE; see [implemented contracts and qualification limits](#75-lq04-sssd-nssidmap-implementation).**
 
 **Prerequisite:** LQ00-LQ02; may follow LQ03 to keep serial execution simple.
 **Touch:** new SSSD codec/responder and query-boundary extension tests.

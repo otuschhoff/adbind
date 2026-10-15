@@ -78,9 +78,22 @@ capabilities; enumeration remains disabled. The native design records upstream
 translated-SID CLI/count defects and the independent library oracle. This does
 not qualify live AD, host integration or other native server platforms.
 See [native profile progress](LINUX_QUERY_PROTOCOL_DESIGN.md#74-lq03-native-profile-implementation).
-**LQ04-LQ08 are not started.** Lifecycle fixtures and semantic extraction are not
-new endpoint/codec compatibility support; untested vendor/ABI tuples remain excluded. This does not
-reopen completed Phases 1-11 or claim SSSD/host-integration/live qualification.
+**LQ04 is DONE (offline/synthetic):** the separate bounded SSSD codec implements
+NSS passwd/group/initgroups and typed SID/name/ID queries for all eight frozen
+tuples. Original attributes are a source-fenced, exact-domain-validated DN/SID
+allowlist, not raw cached LDAP data. Only zero-flag extended reads are enabled;
+cache-control operations are refused before borrowing for every peer.
+SSSD-only and mixed endpoints share protected identity ownership, admission,
+readiness and drain. All eight stock NSS/idmap matrices and the eight-profile
+native regression matrix pass; upstream errno normalization and grouplist
+quirks are documented rather than concealed. Full maintained `make check`
+passes without weakening race counts or timeouts; adapter offline statement
+coverage is 87.8%. Repeated daemon relinks were removed with independently
+owned executable copies, resolving a measured race-gate timeout.
+See [SSSD contracts and qualification limits](LINUX_QUERY_PROTOCOL_DESIGN.md#75-lq04-sssd-nssidmap-implementation).
+**LQ05-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
+This does not reopen completed Phases 1-11 or qualify live AD, host integration,
+enumeration, cache mutation or other server platforms.
 
 ## Review scope and evidence
 

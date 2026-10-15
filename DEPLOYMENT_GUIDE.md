@@ -899,14 +899,13 @@ Linux engine, including explicitly disabled/default-valued blocks. An explicit
 `--state-directory` also selects it for legacy YAML.
 `--check-config` does not verify keytab usability, TLS trust or AD readiness.
 
-### Identity query endpoints (LQ02-LQ03)
+### Identity query endpoints (LQ02-LQ04)
 
 The [query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md#73-implemented-lq02-lifecycle-boundary)
-has an owned multi-endpoint lifecycle and source-derived native winbind queries.
-Native endpoints are opt-in and qualified synthetically only on Linux amd64
+has an owned multi-endpoint lifecycle and source-derived native winbind and
+SSSD NSS/idmap queries. New endpoints are opt-in and qualified synthetically only on Linux amd64
 for the exact eight IDs in the [frozen catalog](pkg/protocol/testdata/query_profiles/catalog.json).
-SSSD endpoints remain disabled until LQ04; enumeration remains disabled until
-LQ05:
+New declarations default disabled; enumeration remains disabled until LQ05:
 
 ```yaml
 identity_queries:
@@ -921,7 +920,7 @@ identity_queries:
       enabled: false
       kind: sssd-nss
       path: /run/adbind-shared/query/sss-nss
-      profile: operator-selected-frozen-profile
+      profile: debian12-amd64
       mode: "0666"
       limits:
         max_connections: 16
@@ -930,7 +929,8 @@ identity_queries:
     enabled: false
 ```
 
-The SSSD profile above is a planning placeholder. No SSSD PAM/private/backend socket
+Both profiles select an exact frozen client tuple, not just an upstream version.
+No SSSD PAM/private/backend socket
 or fake privileged winbind pipe is supported. `--check-config` reports effective
 endpoints under `settings.identity_queries`, including codec gates and inherited
 limits. An enabled unavailable profile makes `runtime_available` false; actual
@@ -946,18 +946,47 @@ declarations. At most sixteen explicit endpoints are accepted. All endpoint
 topology, profiles, permissions, ownership, activation and limits are
 restart-only, including changes to disabled declarations.
 
-Native queries require the provisioned protected machine/Domain generation;
+Native and SSSD queries require the provisioned protected machine/Domain generation;
 the policy-only plan does not verify keytab usability or directory readiness.
-For native-only operation, set `winbind.enabled: false` and explicitly enable
-the native endpoint; omit legacy `socket_path`, `protocol_version` and
+For query-only operation, set `winbind.enabled: false` and explicitly enable
+the desired endpoint(s); omit legacy `socket_path`, `protocol_version` and
 `domain.local_sid`. NSS fallback home-directory and NetBIOS domain metadata
-settings still apply to native queries. Profiles are exact IDs, not automatic
+settings still apply to read-only queries. Profiles are exact IDs, not automatic
 interface/packet-length detection. Other server architectures remain gated even
 if the binary cross-compiles. Clients normally use compiled conventional socket
 paths: this example's isolated path does not redirect host NSS or libwbclient.
 Provision and select client/socket namespaces explicitly; do not replace an
 active Samba socket, install new host socket units or migrate host NSS/PAM as
 part of enabling a codec.
+
+SSSD NSS supports passwd/group name and numeric lookup, initgroups, typed
+SID/name/UID/GID mappings and the release's public original-attribute calls.
+Canonical returned names and members are `account@selected.dns.domain`;
+input accepts the shared DNS/explicit NetBIOS qualifiers. Original attributes
+are **only** single-valued UTF-8 `originalDN` and canonical `objectSIDString`,
+validated against the selected account/domain and the same generation fence.
+This is not a raw LDAP attribute dump or arbitrary SSSD configuration emulation.
+Numeric UID/GID overlap is ambiguous for untyped mapping, never invented `BOTH`.
+
+Stock SSSD clients use the build-selected NSS pipe (all frozen tuples use
+`/var/lib/sss/pipes/nss`); the isolated sample path above does not redirect them.
+Set `SSS_NSS_USE_MEMCACHE=NO` in each client process for socket-only queries.
+This client-side opt-out is not a wire flag, directory refresh or server-cache
+bypass. No sysdb/backend daemon, mmap writer or foreign-cache invalidation is
+used. Extended `_timeout` POSIX calls accept **flags=0 only** for root and
+non-root peers admitted by the socket; `NO_CACHE`, `INVALIDATE_CACHE`, their
+combination and unknown flags cannot borrow a provider or mutate any cache.
+
+Absence is a successful zero-count packet, not header `ENOENT`. Server errors
+remain explicit errno headers, but frozen upstream libraries normalize some
+errors: every frozen idmap helper maps unavailable/denied/timeout headers to
+`ENOENT`, preserving `EAGAIN`; Rocky/Fedora NSS builds additionally map
+unavailable headers to NSS `NOTFOUND`/errno 0, and their extended POSIX helpers
+report `EIO`. Other NSS builds preserve errno. Do not diagnose directory absence
+from those lossy library results alone; correlate endpoint readiness and server
+failure counters. The extended grouplist helper also prepends its caller GID
+without deduplicating the server membership; callers may see a duplicate
+primary GID. These measured upstream behaviors are not changed server bytes.
 
 Native public queries include passwd/group/initgroups, SID/name/typed-ID/batches
 and real domain/DC metadata. Discovery supports observed LDAP/DS and DNS-name
@@ -991,13 +1020,13 @@ SSSD and host-service integration remain separate future qualification.
 All query endpoints share `service_limits` connection/worker/byte caps;
 per-endpoint `limits` inherit omitted values and cannot exceed aggregate caps or
 timeouts. There is no application work queue. The existing codec reserves 6 MiB
-per admitted connection; the native adapter reserves 2 MiB. Aggregate and
+per admitted connection; each native/SSSD adapter reserves 2 MiB. Aggregate and
 per-endpoint byte budgets must fit the selected working set.
 Independent DNS/Kerberos/LDAP proxy budgets are not merged by this change.
 The observer adds bounded per-endpoint status/admission and shared query totals;
-bound/activated state is not provider readiness. Native profile/capabilities and
-`enumeration: false` are reported separately; native-only listeners do not set
-the legacy `winbind_bound` flag. Local version/info/ping can succeed before a
+bound/activated state is not provider readiness. Native/SSSD profile/capabilities
+and `enumeration: false` are reported separately; query-only listeners do not set
+the legacy `winbind_bound` flag. Local native version/info/ping and SSSD version can succeed before a
 protected generation is ready while identity reads explicitly fail unavailable.
 Kernel peer credentials are
 context metadata, not packet identity or raw diagnostic output. Raw recording

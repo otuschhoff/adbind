@@ -119,7 +119,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			if err != nil {
 				return reconfigure.Candidate{}, err
 			}
-			identityReads := cfg.WinbindEnabled() || cfg.NativeWinbindEnabled()
+			identityReads := cfg.WinbindEnabled() || cfg.ReadOnlyQueriesEnabled()
 			separateProxy = identityReads && proxyConfig.Protection == "gss_seal"
 			if !identityReads {
 				ldapConfig = proxyConfig
@@ -230,7 +230,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			handler.SetLogCallDuration(logDuration)
 		}
 		var queries *identityquery.Service
-		if cfg.NativeWinbindEnabled() {
+		if cfg.ReadOnlyQueriesEnabled() {
 			queries, err = handlers.NewDomainIdentityQueries(currentDomain, cfg)
 			if err != nil {
 				if currentDomain != nil {
