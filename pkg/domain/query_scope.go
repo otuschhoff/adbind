@@ -1,0 +1,88 @@
+package domain
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapclient"
+)
+
+// QueryFence detects store replacement, writes and cache-policy changes across
+// a composed read. It never holds a persistence transaction during client I/O.
+func (d *Domain) QueryFence() func() error {
+	store := d.identityStore()
+	revision, policy := store.Revision(), ldapcache.QueryRevision()
+	snapshot, snapshotErr := d.identitySnapshot(d.queryContext())
+	return func() error {
+		if err := d.queryContext().Err(); err != nil {
+			return err
+		}
+		if store != d.identityStore() || revision%2 != 0 || revision != store.Revision() || policy != ldapcache.QueryRevision() {
+			return fmt.Errorf("%w: %w", ldapattr.ErrIdentityChanged, ldapattr.ErrInvalidMapping)
+		}
+		if snapshotErr != nil {
+			return snapshotErr
+		}
+		if !snapshot.valid(store, time.Now()) {
+			return identityChanged()
+		}
+		return nil
+	}
+}
+
+// ResolveMemberName is the strict public-query alternative to the best-effort
+// DN hint API. Nested groups and unresolved/foreign members are not dropped.
+func (d *Domain) ResolveMemberName(dn string) (string, error) {
+	if err := d.queryContext().Err(); err != nil {
+		return "", err
+	}
+	parsed, err := ldap.ParseDN(dn)
+	if err != nil || len(parsed.RDNs) == 0 || !strings.EqualFold(ldapcache.DomainForDN(dn), d.dnsDomain) {
+		return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
+	}
+	validate := func(entry *ldap.Entry) (string, error) {
+		if err := d.queryContext().Err(); err != nil {
+			return "", err
+		}
+		if entry == nil {
+			return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
+		}
+		actual, err := ldap.ParseDN(entry.DN)
+		if err != nil || !actual.EqualFold(parsed) ||
+			!containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "user") ||
+			containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
+			return "", &ldapattr.MappingError{Attribute: "member", Kind: ldapattr.ErrInvalidMapping}
+		}
+		name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(name) == "" {
+			return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		}
+		return strings.ToLower(name), nil
+	}
+	record, found, err := ldapcache.LoadObjectRecordByDN(dn)
+	if err != nil {
+		return "", fmt.Errorf("member record: %w", err)
+	}
+	if found {
+		return validate(recordToEntry(record))
+	}
+	return withLDAPFailover(d, "member name lookup", "", func(client *ldapclient.ADClient) (string, error) {
+		result, err := client.Search(ldap.NewSearchRequest(dn, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+			0, 0, false, "(objectClass=*)", []string{"objectClass", "sAMAccountName"}, nil))
+		if err != nil {
+			return "", err
+		}
+		entry, err := ldapattr.EntryFromResult(result, "member")
+		if err != nil {
+			return "", err
+		}
+		return validate(entry)
+	})
+}

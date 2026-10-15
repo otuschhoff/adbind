@@ -1,0 +1,115 @@
+package handlers
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/domain"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/persist"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
+
+func productionQueryHandler(t *testing.T) *Handler {
+	t.Helper()
+	if err := persist.CloseGlobal(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := persist.InitializeGlobal(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { persist.CloseGlobal() })
+	entries := []*ldap.Entry{
+		ldap.NewEntry("CN=alice,DC=example,DC=test", map[string][]string{
+			"objectClass": {"user"}, "sAMAccountName": {"alice"}, "uidNumber": {"1001"}, "gidNumber": {"2001"},
+			"objectSid": {"S-1-5-21-5-7-6-1001"}, "memberOf": {"CN=extra,DC=example,DC=test"},
+		}),
+		ldap.NewEntry("CN=primary,DC=example,DC=test", map[string][]string{
+			"objectClass": {"group"}, "sAMAccountName": {"primary"}, "gidNumber": {"2001"},
+			"objectSid": {"S-1-5-21-5-7-6-2001"}, "groupType": {"-2147483646"},
+		}),
+		ldap.NewEntry("CN=extra,DC=example,DC=test", map[string][]string{
+			"objectClass": {"group"}, "sAMAccountName": {"extra"}, "gidNumber": {"2002"},
+			"objectSid": {"S-1-5-21-5-7-6-2002"}, "groupType": {"-2147483646"}, "member": {"CN=alice,DC=example,DC=test"},
+		}),
+	}
+	for _, entry := range entries {
+		if err := ldapcache.SaveProjectedEntry("dc.example.test", entry, []string{"*"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d, err := domain.New(domain.Config{DNSDomain: "example.test", KerberosKeytab: "unused", KerberosPrincipal: "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := NewDomainHandler(d, &authSpy{}, "EXAMPLE", "example.test", 33, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func TestProductionQueryRoutingPreservesQualifiersAndMemberships(t *testing.T) {
+	h := productionQueryHandler(t)
+	for _, name := range []string{"EXAMPLE\\alice", "alice@example.test"} {
+		user, _, _, err := h.getUserByNameTimed(name)
+		if err != nil || user.Username != "alice" {
+			t.Fatalf("production qualified lookup: %+v %v", user, err)
+		}
+	}
+	for _, name := range []string{"FOREIGN\\alice", "alice@foreign.test"} {
+		if user, _, _, err := h.getUserByNameTimed(name); user != nil || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+			t.Fatalf("foreign qualifier stripped: %+v %v", user, err)
+		}
+	}
+	request := &protocol.WinbinddRequest{Length: 2136, CommandData: make([]byte, 512)}
+	copy(request.CommandData, "FOREIGN")
+	copy(request.CommandData[256:], "alice")
+	if resp, err := h.handleLookupName(request); resp.Result != protocol.WINBINDD_ERROR || identityquery.CodeOf(err) != identityquery.InvalidRequest {
+		t.Fatalf("LOOKUPNAME separate domain ignored: %+v %v", resp, err)
+	}
+	request = &protocol.WinbinddRequest{GID: 2002}
+	resp, err := h.handleGetGrGid(request)
+	if err != nil || string(resp.ExtraData) != "alice\x00" || !bytes.Equal(resp.Data[3992:4000], make([]byte, 8)) {
+		t.Fatalf("production group kept raw DNs/replay residue: %+v %v", resp, err)
+	}
+	gids, _, _, err := h.getUserGroupsTimed("EXAMPLE\\alice")
+	if err != nil || len(gids) != 1 || gids[0] != 2002 {
+		t.Fatalf("production complete membership: %v %v", gids, err)
+	}
+	if _, err := h.getUserGroups("missing"); identityquery.CodeOf(err) == identityquery.Found {
+		t.Fatal("unknown user became empty success")
+	}
+}
+
+func TestProductionQueryFailuresCannotBecomeReplayAbsenceOrPartialSIDSuccess(t *testing.T) {
+	h := productionQueryHandler(t)
+	cause := errors.New("underlying storage not found")
+	var err error = &identityquery.Error{Code: identityquery.Unavailable, Cause: cause}
+	if isNotFoundLookupError(err) {
+		t.Fatal("typed failure classified by its message")
+	}
+	sids, err := h.collectUserSIDList("alice", "S-1-5-21-5-7-6-1001", true)
+	if sids != nil || identityquery.CodeOf(err) != identityquery.Unavailable {
+		t.Fatalf("token failure became POSIX-derived partial success: %v %v", sids, err)
+	}
+	if err := persist.Global().SetJSON("ldap:obj:v2:example.test:cn=alice,dc=example,dc=test", "corrupt"); err != nil {
+		t.Fatal(err)
+	}
+	if user, _, _, err := h.getUserByNameTimed("alice"); user != nil || !errors.Is(err, persist.ErrCorrupt) {
+		t.Fatalf("corruption became absence: %+v %v", user, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if resp, err := h.HandleRequestContext(ctx, &protocol.WinbinddRequest{}); resp != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled handler returned result: %+v %v", resp, err)
+	}
+	//lint:ignore SA1012 Verify explicit nil-context refusal.
+	if _, err := h.HandleRequestContext(nil, &protocol.WinbinddRequest{}); err == nil {
+		t.Fatal("nil context accepted")
+	}
+}

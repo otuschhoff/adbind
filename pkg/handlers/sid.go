@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -15,6 +17,13 @@ import (
 // handleGetUserSids returns the SIDs for a user (user SID + group SIDs).
 // This is similar to handleGetGroups but returns SIDs instead of GIDs.
 func (h *Handler) handleGetUserSids(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if h.queries != nil {
+		kind := identityquery.TokenSIDs
+		if info, err := protocol.ResolveCommand(h.EffectiveProtocolVersion(), req); err == nil && info.Name == "GETUSERDOMGROUPS" {
+			kind = identityquery.DomainGroupSIDs
+		}
+		return h.handleQuerySIDSet(req, kind)
+	}
 	username, userSID, userInfo, err := h.resolveUserSIDExpansionTarget(req)
 	if err != nil {
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR}, err
@@ -55,6 +64,9 @@ func domainGroupSIDList(userSID string, candidates []string) []string {
 }
 
 func (h *Handler) handleGetSidAliases(req *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if h.queries != nil {
+		return h.handleQuerySIDSet(req, identityquery.AliasSIDs)
+	}
 	username, userSID, userInfo, err := h.resolveUserSIDExpansionTarget(req)
 	if err != nil {
 		logging.Infof("SID aliases request could not resolve target: %v", err)
@@ -142,9 +154,9 @@ func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (
 			return "", "", nil, fmt.Errorf("no user identity in SID expansion request")
 		}
 
-		if idx := strings.Index(username, "\\"); idx != -1 {
+		if idx := strings.Index(username, "\\"); h.queries == nil && idx != -1 {
 			username = username[idx+1:]
-		} else if idx := strings.Index(username, "@"); idx != -1 {
+		} else if idx := strings.Index(username, "@"); h.queries == nil && idx != -1 {
 			username = username[:idx]
 		}
 
@@ -177,6 +189,12 @@ func (h *Handler) resolveUserSIDExpansionTarget(req *protocol.WinbinddRequest) (
 }
 
 func (h *Handler) collectUserSIDList(username, userSID string, includeUser bool) ([]string, error) {
+	if h.queries != nil {
+		if includeUser {
+			return h.getUserSIDsBySID(userSID)
+		}
+		return h.getUserAliasSIDsBySID(userSID)
+	}
 	if !includeUser {
 		if aliasSIDs, aliasErr := h.getUserAliasSIDsBySID(userSID); aliasErr == nil && len(aliasSIDs) > 0 {
 			return aliasSIDs, nil
@@ -380,11 +398,29 @@ func (h *Handler) handleLookupName(req *protocol.WinbinddRequest) (*protocol.Win
 	if len(req.CommandData) >= 512 {
 		name = protocol.ExtractString(req.CommandData[256:512])
 	}
+	if h.queries != nil {
+		domainName := protocol.ExtractString(req.Domain[:])
+		if len(req.CommandData) >= 512 {
+			domainName = protocol.ExtractString(req.CommandData[:256])
+		} else if protocol.ExtractString(req.AgentExtra[40:]) != "" {
+			agentDomain := protocol.ExtractString(req.Agent[40:])
+			if !isKnownWinbindClientTag(agentDomain) {
+				domainName = agentDomain
+			}
+		}
+		if domainName != "" {
+			qualified, err := h.queries.QualifiedName(domainName, name)
+			if err != nil {
+				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+			}
+			name = qualified
+		}
+	}
 
 	// Strip domain prefix if present
-	if idx := strings.Index(name, "\\"); idx != -1 {
+	if idx := strings.Index(name, "\\"); h.queries == nil && idx != -1 {
 		name = name[idx+1:]
-	} else if idx := strings.Index(name, "@"); idx != -1 {
+	} else if idx := strings.Index(name, "@"); h.queries == nil && idx != -1 {
 		name = name[:idx]
 	}
 
@@ -468,6 +504,27 @@ func (h *Handler) handleSidToUid(req *protocol.WinbinddRequest) (*protocol.Winbi
 // handleSidToXIDCompat emits cmd25 SID2XID responses as newline-delimited
 // XID tokens in extra_data, preferring user identity and falling back to group.
 func (h *Handler) handleSidToXIDCompat(sid string) (*protocol.WinbinddResponse, error) {
+	if h.queries != nil {
+		account, err := h.queries.LookupSID(h.readContext(), sid)
+		if err != nil {
+			if identityquery.CodeOf(err) == identityquery.NotFound {
+				return &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 2, ExtraData: []byte("\n\x00")}, nil
+			}
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		}
+		id, err := h.queries.SIDToUnixID(h.readContext(), account.SID, account.Kind)
+		if err != nil {
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		}
+		prefix := "U"
+		if id.Kind == identityquery.Group {
+			prefix = "G"
+		}
+		return &protocol.WinbinddResponse{
+			Result: protocol.WINBINDD_OK, StructVersion: 2,
+			ExtraData: fmt.Appendf(nil, "%s%d\n\x00", prefix, id.Value),
+		}, nil
+	}
 	resp := &protocol.WinbinddResponse{
 		Result:        protocol.WINBINDD_OK,
 		StructVersion: 2,
@@ -615,6 +672,17 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 		// Some callers may pass token strings in the fixed data area.
 		xids = parseXIDTokens(req.Data[:])
 	}
+	if h.queries != nil {
+		payload := req.ExtraData
+		if len(payload) == 0 {
+			payload = req.Data[:]
+		}
+		var err error
+		xids, err = parseQueryXIDTokens(payload)
+		if err != nil {
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		}
+	}
 	if len(xids) == 0 {
 		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, fmt.Errorf("xids_to_sids request contained no valid XID tokens")
 	}
@@ -625,6 +693,9 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 		case 'U':
 			sid, err := h.uidToSID(xid.id)
 			if err != nil {
+				if h.queries != nil && !isNotFoundLookupError(err) {
+					return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+				}
 				logging.Infof("XIDS_TO_SIDS uid conversion failed for %d: %v", xid.id, err)
 				sids = append(sids, "-")
 				continue
@@ -633,6 +704,9 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 		case 'G':
 			sid, err := h.gidToSID(xid.id)
 			if err != nil {
+				if h.queries != nil && !isNotFoundLookupError(err) {
+					return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+				}
 				logging.Infof("XIDS_TO_SIDS gid conversion failed for %d: %v", xid.id, err)
 				sids = append(sids, "-")
 				continue
@@ -641,6 +715,17 @@ func (h *Handler) handleXIDsToSIDs(req *protocol.WinbinddRequest) (*protocol.Win
 		case 'B':
 			uidSID, uidErr := h.uidToSID(xid.id)
 			gidSID, gidErr := h.gidToSID(xid.id)
+			if h.queries != nil {
+				for _, err := range []error{uidErr, gidErr} {
+					if err != nil && !isNotFoundLookupError(err) {
+						return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+					}
+				}
+				if uidErr == nil && gidErr == nil && uidSID != gidSID {
+					return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2},
+						&identityquery.Error{Code: identityquery.Ambiguous, Cause: ldapattr.ErrAmbiguousMapping}
+				}
+			}
 			if uidErr != nil && gidErr != nil {
 				logging.Infof("XIDS_TO_SIDS both conversion failed for %d: uidErr=%v gidErr=%v", xid.id, uidErr, gidErr)
 				sids = append(sids, "-")
@@ -817,6 +902,8 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 	if domainSID == "" {
 		if sid, err := h.getDomainSID(); err == nil {
 			domainSID = strings.TrimSpace(sid)
+		} else if h.queries != nil {
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
 		}
 	}
 	if domainSID == "" {
@@ -828,6 +915,9 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 	for _, rid := range ridList {
 		targetSID := fmt.Sprintf("%s-%d", domainSID, rid)
 		name, accountType, err := h.lookupSID(targetSID)
+		if h.queries != nil && err != nil && !isNotFoundLookupError(err) {
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		}
 		if err != nil || strings.TrimSpace(name) == "" {
 			continue
 		}
@@ -838,6 +928,10 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 		resolved++
 	}
 	if resolved == 0 {
+		if h.queries != nil {
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2},
+				&identityquery.Error{Code: identityquery.NotFound, Cause: ldapattr.ErrIdentityNotFound}
+		}
 		logging.Infof("LOOKUPRIDS cmd23 found no accounts for domain SID %s", domainSID)
 		return getLookupRIDsNotFoundResponse(), nil
 	}
@@ -847,7 +941,9 @@ func (h *Handler) handleLookupRIDsCompat(req *protocol.WinbinddRequest, ridList 
 	if domainName := h.lookupRIDsDomainName(); domainName != "" {
 		protocol.SetString(resp.Data[:], domainName)
 	}
-	copy(resp.Data[3992:4000], lookupRIDsCompatDataTail[:])
+	if h.queries == nil {
+		copy(resp.Data[3992:4000], lookupRIDsCompatDataTail[:])
+	}
 	resp.ExtraData = extra.Bytes()
 
 	logging.Infof("LOOKUPRIDS cmd23 resolved %d entries for domain SID %s", resolved, domainSID)

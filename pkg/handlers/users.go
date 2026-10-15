@@ -19,16 +19,16 @@ func (h *Handler) handleGetPwNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	var userInfo *ldapclient.UserInfo
 	var err error
 
-	username := extractTargetNameFromRequest(req)
+	username := h.targetNameFromRequest(req)
 
 	// Strip domain prefix if present (DOMAIN\user or user@domain)
-	if idx := strings.Index(username, "\\"); idx != -1 {
+	if idx := strings.Index(username, "\\"); h.queries == nil && idx != -1 {
 		username = username[idx+1:]
-	} else if idx := strings.Index(username, "@"); idx != -1 {
+	} else if idx := strings.Index(username, "@"); h.queries == nil && idx != -1 {
 		username = username[:idx]
 	}
 
-	if strings.TrimSpace(username) == "" {
+	if h.queries == nil && strings.TrimSpace(username) == "" {
 		logging.Infof("GETPWNAM request resolved to empty username; returning not-found response shape")
 		return getPasswdNotFoundResponse(), nil
 	}
@@ -212,6 +212,9 @@ func (h *Handler) handleGetPwEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 }
 
 func (h *Handler) enumerateUsers() ([]*ldapclient.UserInfo, error) {
+	if h.queries != nil {
+		return h.queries.POSIXUsers(h.readContext())
+	}
 	if h.domainObj != nil {
 		users, err := h.domainObj.ListPOSIXUsers()
 		return filterExcludedUsers(users), err

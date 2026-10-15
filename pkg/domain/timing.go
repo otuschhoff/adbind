@@ -158,6 +158,9 @@ func (d *Domain) cachedUserGroups(username string) ([]uint32, bool, error) {
 	if err != nil {
 		return nil, true, err
 	}
+	if err := ldapattr.RejectRangedAttributes(user, "memberOf"); err != nil {
+		return nil, true, err
+	}
 	memberOf := user.GetEqualFoldAttributeValues("memberOf")
 	if memberOf == nil {
 		return nil, false, nil

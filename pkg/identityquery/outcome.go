@@ -1,0 +1,77 @@
+// Package identityquery owns transport-neutral public identity queries.
+package identityquery
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+)
+
+type Code string
+
+const (
+	Found          Code = "found"
+	NotFound       Code = "not_found"
+	Unsupported    Code = "unsupported"
+	InvalidRequest Code = "invalid_request"
+	InvalidMapping Code = "invalid_mapping"
+	Ambiguous      Code = "ambiguous"
+	Unavailable    Code = "unavailable"
+	Busy           Code = "busy"
+	TooLarge       Code = "too_large"
+	Cancelled      Code = "cancelled"
+	Deadline       Code = "deadline"
+	EnumerationEnd Code = "enumeration_end"
+)
+
+type Error struct {
+	Code  Code
+	Cause error
+}
+
+func (e *Error) Error() string { return fmt.Sprintf("identity query %s: %v", e.Code, e.Cause) }
+func (e *Error) Unwrap() error { return e.Cause }
+
+func CodeOf(err error) Code {
+	if err == nil {
+		return Found
+	}
+	switch {
+	case errors.Is(err, context.Canceled):
+		return Cancelled
+	case errors.Is(err, context.DeadlineExceeded):
+		return Deadline
+	case errors.Is(err, ldapattr.ErrIdentityChanged):
+		return Busy
+	}
+	var failure *Error
+	if errors.As(err, &failure) {
+		return failure.Code
+	}
+	switch {
+	case errors.Is(err, ldapattr.ErrIdentityNotFound), ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject):
+		return NotFound
+	case errors.Is(err, ldapattr.ErrAmbiguousMapping):
+		return Ambiguous
+	case errors.Is(err, ldapattr.ErrInvalidMapping), errors.Is(err, ldapattr.ErrMissingMapping):
+		return InvalidMapping
+	case ldap.IsErrorWithCode(err, ldap.LDAPResultBusy):
+		return Busy
+	case ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded), ldap.IsErrorWithCode(err, ldap.LDAPResultAdminLimitExceeded):
+		return TooLarge
+	default:
+		return Unavailable
+	}
+}
+
+func failure(code Code, cause error) error { return &Error{Code: code, Cause: cause} }
+
+func classified(err error) error {
+	if err == nil {
+		return nil
+	}
+	return failure(CodeOf(err), err)
+}

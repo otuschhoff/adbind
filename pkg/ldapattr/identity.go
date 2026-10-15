@@ -36,6 +36,7 @@ var (
 	ErrInvalidMapping   = errors.New("invalid identity mapping")
 	ErrAmbiguousMapping = errors.New("ambiguous identity mapping")
 	ErrIdentityNotFound = errors.New("identity not found")
+	ErrIdentityChanged  = errors.New("identity changed during query")
 )
 
 // MappingError reports the field and failure category without directory values.
@@ -46,6 +47,22 @@ type MappingError struct {
 
 func (e *MappingError) Error() string { return fmt.Sprintf("%s: %s", e.Attribute, e.Kind) }
 func (e *MappingError) Unwrap() error { return e.Kind }
+
+// RejectRangedAttributes refuses incomplete values until a range reader owns them.
+func RejectRangedAttributes(entry *ldap.Entry, attributes ...string) error {
+	if entry == nil {
+		return &MappingError{Attribute: "membership", Kind: ErrInvalidMapping}
+	}
+	for _, attribute := range attributes {
+		prefix := strings.ToLower(attribute) + ";range="
+		for _, candidate := range entry.Attributes {
+			if candidate != nil && strings.HasPrefix(strings.ToLower(candidate.Name), prefix) {
+				return &MappingError{Attribute: attribute, Kind: ErrInvalidMapping}
+			}
+		}
+	}
+	return nil
+}
 
 func ValidatePOSIXID(id uint32, attribute string) error {
 	if id == 0 || id > MaxPOSIXID {

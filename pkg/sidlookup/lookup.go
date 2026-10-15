@@ -187,6 +187,9 @@ func (l *Lookup) GetUserSIDsBySID(sid string) ([]string, error) {
 
 	appendSID(objectSID)
 
+	if err := ldapattr.RejectRangedAttributes(entry, "tokenGroups"); err != nil {
+		return nil, err
+	}
 	tokens := entry.GetEqualFoldAttributeValues("tokenGroups")
 	if raw := entry.GetEqualFoldRawAttributeValues("tokenGroups"); len(raw) != 0 {
 		tokens = make([]string, len(raw))
@@ -417,6 +420,9 @@ func (l *Lookup) GetUserGroups(username string) ([]uint32, error) {
 		return nil, err
 	}
 
+	if err := ldapattr.RejectRangedAttributes(user, "memberOf"); err != nil {
+		return nil, err
+	}
 	memberOfDNs := user.GetEqualFoldAttributeValues("memberOf")
 	if len(memberOfDNs) == 0 {
 		// User is not a member of any groups
