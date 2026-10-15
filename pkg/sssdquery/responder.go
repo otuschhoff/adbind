@@ -44,24 +44,38 @@ type Responder struct {
 	borrow      identityquery.Borrow
 	limits      netutil.Limits
 	enumeration bool
+	netgroups   bool
+}
+
+type Options struct {
+	Enumeration bool
+	Netgroups   bool
 }
 
 func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
+	return NewWithOptions(profileID, borrow, limits, Options{Enumeration: enabled})
+}
+
+func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	r, err := New(profileID, borrow, limits)
 	if err == nil {
-		r.enumeration = enabled
-		if enabled && r.limits.MaxBytes < EnumerationConnectionBytes {
-			return nil, errors.New("SSSD enumeration byte budget is smaller than its connection reservation")
+		r.enumeration, r.netgroups = options.Enumeration, options.Netgroups
+		if r.limits.MaxBytes < r.ConnectionReservation() {
+			return nil, errors.New("SSSD snapshot byte budget is smaller than its connection reservation")
 		}
 	}
 	return r, err
 }
 
 func (r *Responder) ConnectionReservation() int64 {
+	reservation := ConnectionBytes
 	if r.enumeration {
-		return EnumerationConnectionBytes
+		reservation = EnumerationConnectionBytes
 	}
-	return ConnectionBytes
+	if r.netgroups {
+		reservation += netutil.FramedQueryNetgroupWorkingBytes
+	}
+	return reservation
 }
 
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
@@ -113,7 +127,7 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
 		reply, queryErr := r.respond(requestCtx, request, &enumeration)
 		command, _ := r.profile.Command(request.Command)
-		enumerationFailed := isEnumeration(command) && queryErr != nil && identityquery.CodeOf(queryErr) != identityquery.EnumerationEnd
+		enumerationFailed := snapshotFailed(command, queryErr)
 		request.Clear()
 		cancel()
 		observedErr := queryErr
@@ -188,13 +202,10 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	} else if err != nil {
 		body = nil
 	}
-	enumerationRequest := false
-	if enumeration != nil {
-		command, _ := r.profile.Command(request.Command)
-		enumerationRequest = isEnumeration(command)
-	}
+	command, _ := r.profile.Command(request.Command)
+	snapshotRequest := command == "SETNETGRENT" || enumeration != nil && isEnumeration(command)
 	status := statusFor(err)
-	if enumerationRequest && err != nil && identityquery.CodeOf(err) != identityquery.EnumerationEnd {
+	if snapshotRequest && snapshotFailed(command, err) {
 		// Default-plugin NSS builds normalize other errors, even socket
 		// closure, to EOF. EAGAIN preserves incomplete-enumeration failure
 		// on every frozen client; server accounting retains the typed error.
@@ -204,7 +215,7 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	if encodeErr != nil {
 		err = &identityquery.Error{Code: identityquery.TooLarge, Cause: encodeErr}
 		status = statusFor(err)
-		if enumerationRequest {
+		if snapshotRequest {
 			status = errAgain
 		}
 		response, encodeErr = protocol.MarshalSSSDResponse(request.Command, status, nil)
@@ -222,6 +233,9 @@ func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 	command, known := r.profile.Command(request.Command)
 	if !known {
 		return lookup{}, queryError(identityquery.Unsupported, "unknown SSSD profile command")
+	}
+	if command == "SETNETGRENT" && !r.netgroups {
+		return lookup{}, queryError(identityquery.Unsupported, "SSSD netgroup provider is disabled")
 	}
 	body := request.Body
 	if strings.HasSuffix(command, "_EX") {
@@ -247,7 +261,7 @@ func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 		}
 	case "GETPWNAM", "GETGRNAM", "INITGR", "GETSIDBYNAME", "GETNAMEBYSID",
 		"GETIDBYSID", "GETORIGBYNAME", "GETORIGBYUSERNAME", "GETORIGBYGROUPNAME",
-		"GETSIDBYUSERNAME", "GETSIDBYGROUPNAME":
+		"GETSIDBYUSERNAME", "GETSIDBYGROUPNAME", "SETNETGRENT":
 		if len(body) < 2 || len(body) > maxNameSize+1 || body[len(body)-1] != 0 ||
 			bytes.IndexByte(body[:len(body)-1], 0) >= 0 || !utf8.Valid(body[:len(body)-1]) {
 			return lookup{}, queryError(identityquery.InvalidRequest, "SSSD name must be one bounded terminated UTF-8 string")
@@ -280,7 +294,10 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 		}
 		return body, nil
 	}
-	if strings.HasSuffix(query.command, "PWENT") || strings.HasSuffix(query.command, "GRENT") {
+	if query.command == "SETNETGRENT" {
+		return r.netgroup(ctx, query.name)
+	}
+	if isEnumeration(query.command) {
 		return r.enumerate(ctx, query, enumeration)
 	}
 	var body []byte

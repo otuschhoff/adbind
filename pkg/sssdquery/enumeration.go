@@ -9,7 +9,22 @@ import (
 )
 
 func isEnumeration(command string) bool {
-	return strings.HasSuffix(command, "PWENT") || strings.HasSuffix(command, "GRENT")
+	switch command {
+	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT":
+		return true
+	default:
+		return false
+	}
+}
+
+func snapshotFailed(command string, err error) bool {
+	if err == nil {
+		return false
+	}
+	if command == "SETNETGRENT" {
+		return identityquery.CodeOf(err) != identityquery.NotFound
+	}
+	return isEnumeration(command) && identityquery.CodeOf(err) != identityquery.EnumerationEnd
 }
 
 func (r *Responder) enumerate(ctx context.Context, query lookup, session *identityquery.EnumerationSession) ([]byte, error) {

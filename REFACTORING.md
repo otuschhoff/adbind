@@ -117,9 +117,19 @@ pass. See [LQ05 decisions and exact evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#76-
 per-family SSH/sudo/InfoPipe UID allowlists deny access by default, including
 root. Strict configuration, immutable policies, restart-only changes, effective
 planning and a kernel-peer Unix listener gate with separate denial counters are
-implemented. This does not enable a directory provider or extension responder;
-InfoPipe D-Bus authorization and all nine LQ06 protocol/provider work units
-remain open. See [policy boundary and remaining scope](LINUX_QUERY_PROTOCOL_DESIGN.md#77-lq06-caller-authorization-prerequisite).
+implemented. These allowlists do not themselves enable providers/responders.
+See [policy boundary](LINUX_QUERY_PROTOCOL_DESIGN.md#77-lq06-caller-authorization-prerequisite).
+**LQ06.1 netgroups is DONE (offline/synthetic):** separately opt-in RFC2307-on-AD
+schema/base, protected schema proof and complete stable censuses feed shared
+qualified-name routing and bounded validated nesting. Stock NSS consumes one
+whole snapshot locally; empty groups, absence and source failures remain
+distinct. No wire paging or identity-cache-derived triples are invented.
+All eight stock NSS clients, including i386, pass independent exact-set,
+NULL/literal, tiny-buffer, concurrent/reset and failure controls. Re-evaluation
+fixed schema-as-empty mistakes, combined snapshot budget under-accounting,
+parent/child-domain authority leakage and an oracle's insertion-order assumption.
+See [netgroup decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#78-lq061-netgroup-implementation).
+**LQ06.2-LQ06.9 remain open; Level B is incomplete.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

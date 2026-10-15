@@ -7,6 +7,10 @@ func Capabilities(profileID string) ([]string, error) {
 }
 
 func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
+	return OptionsCapabilities(profileID, Options{Enumeration: enumeration})
+}
+
+func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
 		return nil, err
@@ -24,7 +28,11 @@ func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
 			"GETORIGBYUSERNAME", "GETORIGBYGROUPNAME", "GETSIDBYUSERNAME", "GETSIDBYGROUPNAME":
 			result = append(result, command)
 		case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT":
-			if enumeration {
+			if options.Enumeration {
+				result = append(result, command)
+			}
+		case "SETNETGRENT":
+			if options.Netgroups {
 				result = append(result, command)
 			}
 		case "GETPWNAM_EX", "GETPWUID_EX", "GETGRNAM_EX", "GETGRGID_EX", "INITGR_EX":

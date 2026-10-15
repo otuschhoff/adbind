@@ -98,7 +98,11 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+			netgroupSource, err := filepath.Abs("testdata/sss_netgroup_client.c")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
 				"--env", "ADBIND_SSSD_QUERY_CONTAINER="+profile.ID(),
@@ -110,7 +114,8 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 				"--mount", "type=bind,src="+frozen+",dst=/frozen.json,readonly",
 				"--mount", "type=bind,src="+source+",dst=/sss-client.c,readonly",
 				"--mount", "type=bind,src="+enumSource+",dst=/enum-client.c,readonly",
-				tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSDQueryContainer$", "-test.v", "-test.timeout=50s")
+				"--mount", "type=bind,src="+netgroupSource+",dst=/netgroup-client.c,readonly",
+				tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSD(Query|Netgroup)Container$", "-test.v", "-test.timeout=80s")
 			output, err := command.CombinedOutput()
 			t.Logf("immutable profile=%s image=%s\n%s", profile.ID(), tuple.ImageID, output)
 			if err != nil {

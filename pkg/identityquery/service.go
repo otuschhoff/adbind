@@ -9,6 +9,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/netgroup"
 )
 
 // Backend is a request-scoped read owner. Authentication is deliberately absent.
@@ -45,6 +46,7 @@ type Scope struct {
 	Primary      bool
 	Open         func(context.Context) (Backend, func() error)
 	Checkpoint   func(context.Context) (func(context.Context) error, error)
+	Netgroups    func(context.Context, string) ([]netgroup.Triple, error)
 }
 
 type Service struct {

@@ -4,7 +4,8 @@
 owned endpoint lifecycle, native winbind and SSSD NSS/idmap queries, bounded
 enumeration, membership and cache coherence. The eight frozen client tuples
 are synthetically qualified on a Linux amd64 server. New endpoints and
-enumeration remain separately opt-in. LQ06-LQ08 remain proposed;
+enumeration remain separately opt-in. LQ06.1 adds separately opt-in RFC2307
+netgroups; the other LQ06 families and LQ07-LQ08 remain open;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
 See [LQ00 evidence](#71-frozen-lq00-evidence) and
@@ -297,7 +298,8 @@ context parameter inherit `Domain.WithContext(ctx)`.
 | User by SID | [`GetUserBySID`](pkg/domain/winbind.go) | Winbind passwd-by-SID; SSSD original-attribute query is a separate allowlisted projection, not this passwd struct |
 | Token/domain/alias SID sets | [Native token/alias proof](pkg/domain/native_membership.go), [native group projection](pkg/domain/native_group_membership.go); legacy [SID handlers](pkg/handlers/sid.go) remain separate | Separate result types and tests for each native command; never infer authorization from transport availability |
 | Domain/trust/DC metadata | [metadata](pkg/domain/metadata.go), [DC handlers](pkg/handlers/dc.go), [trust helper](pkg/trustdomain/domain.go) | Public winbind discovery; readiness metadata is not a machine-password check or successful NETLOGON exchange |
-| Netgroup/service/host/network | No complete shared typed provider exists | Add optional schema-specific readers; do not manufacture entries from passwd/group records or equate directory hosts with the DNS proxy cache |
+| Netgroup | [Bounded RFC2307 reader](pkg/netgroup/), [shared domain routing](pkg/identityquery/netgroup.go) | Explicit schema/base opt-in; protected coherent census, validated nesting and whole client-local snapshots; no identity-cache-derived triples |
+| Service/host/network | No complete shared typed provider exists | Add optional schema-specific readers; do not manufacture entries from passwd/group records or equate directory hosts with the DNS proxy cache |
 | Automount queries | [protected snapshot reader](pkg/automount/reader.go) supplies relevant schema/data | Read-only map/key provider is new; do not invoke sync/render/publish/systemd activation to answer a query |
 | SSH keys/sudo/InfoPipe | No complete responder/provider exists | Allowlisted read models and policy required; no direct raw attribute dump, login decision, arbitrary D-Bus method execution or mutation |
 | Subordinate ID ranges/certificate-to-name queries | No complete public query contract exists | Optional provisioned range/certificate-mapping readers; no range allocation, certificate authentication or assertion of credential validity |
@@ -523,7 +525,7 @@ presence in this table is **not** current adbind implementation:
 | `0x0026`, `0x002E` | `INITGR`, `INITGR_EX` | Initgroups, not a group struct |
 | `0x0029`, `0x002A` | `GETGRNAM_EX`, `GETGRGID_EX` | Group lookup with validated cache-control semantics |
 | `0x0051`..`0x0056` | Host name/address and enumeration family | Optional directory host provider |
-| `0x0061`..`0x0063` | Netgroup set/get/end | Optional nested-triple provider |
+| `0x0061`..`0x0063` | Netgroup set/get/end symbols | LQ06.1 implements only the active `SETNETGRENT` request; frozen getters/end operate on client-local data, not wire get/end commands |
 | `0x0071`..`0x0075` | Network name/address and enumeration family | Optional network provider |
 | `0x00A1`..`0x00A5` | Service name/port and enumeration family | Optional service/protocol provider |
 | `0x0130` | `GET_SUBID_RANGES` | Optional provisioned subordinate ID ranges |
@@ -820,7 +822,7 @@ Windows/native-platform, full-daemon soak or signed-release gates.
 
 **LQ00 DONE for the following initial profiles; LQ01/LQ02 implemented below;
 LQ03 native, LQ04 SSSD NSS/idmap and LQ05 enumeration/membership/coherence implemented below;
-LQ06-LQ08 not started.**
+LQ06 authorization/netgroups implemented below; remaining LQ06 families and LQ07-LQ08 open.**
 The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
 machine-readable source/client/ABI/socket/error matrix. Its status explicitly
 means **query fixtures, not runtime support**. Each linked artifact records exact
@@ -1312,7 +1314,8 @@ bounded explicit opt-in.
 | `GETSIDBYUID`, `GETSIDBYGID`, `GETSIDBYID` | Typed inverse-validated mappings; untyped lookup checks both classes and refuses collisions, including equal numeric IDs |
 | `GETNAMEBYSID`, `GETIDBYSID` | `LookupSID`/typed `SIDToUnixID`; qualified canonical names or typed numeric ID |
 | `GETORIGBYNAME`, typed original variants where present | `OriginalIdentity`; the two-key public projection below, not arbitrary LDAP/sysdb attributes |
-| Enumeration, certificates, subid, hosts/networks/services/netgroups and unknown commands | Explicit unsupported before provider borrowing; no cross-responder/authentication/private dispatch |
+| Enumeration and netgroups | Default unsupported; LQ05/LQ06.1 add independent explicit opt-ins below |
+| Certificates, subid, hosts/networks/services and unknown commands | Explicit unsupported before provider borrowing; no cross-responder/authentication/private dispatch |
 
 Returned names, including group members and SID-to-name results, are
 `account@selected.dns.domain`. Inputs use the shared strict unqualified,
@@ -1557,7 +1560,7 @@ responders. Optional public NSS databases still require explicit qualified
 provider opt-in; machine LDAP readability alone is not such an opt-in.
 
 This prerequisite is implemented, **not full LQ06 or Level B completion**.
-All nine protocol/provider work units below remain open. Targeted policy,
+The family work units are tracked independently below. Targeted policy,
 configuration and real Unix listener tests cover empty/missing lists, explicit
 root/non-root permission, family isolation, bounds, trusted peers, denial before
 adapter entry, resource drain, policy copying and restart behavior. Existing
@@ -1568,6 +1571,88 @@ randomized count-three races (final CLI 95.022 seconds; automount 228.896 second
 within its unchanged 300-second budget). Targeted count-two races and Windows
 amd64/Linux arm64 daemon cross-builds also pass. Cross-builds do not extend the
 qualified Linux amd64 query-server support boundary.
+
+### 7.8 LQ06.1 netgroup implementation
+
+**LQ06.1 is implemented and offline/synthetically qualified for the eight frozen
+SSSD NSS clients on Linux amd64.** It is not full LQ06/Level B completion,
+live-directory qualification or an authentication/authorization decision.
+
+**Source and projection.** `identity_queries.netgroups` defaults disabled.
+Enabling requires the explicit `rfc2307` schema and a bounded LDAP `base_dn`
+within the exact configured AD DNS naming context. Both base and returned
+entries are checked: a child-domain DN suffix is not parent-domain authority.
+The protected machine session reads RootDSE
+and certifies the RFC2307 `nisNetgroup`, `nisNetgroupTriple` and
+`memberNisNetgroup` schema names/OIDs before searching data. An unknown or
+inaccessible schema cannot certify an empty inventory. This is a provisioned
+RFC2307-on-AD profile, not guessed `msSFU30` mappings or general OpenLDAP support.
+This bounded [RFC2307 profile](https://www.rfc-editor.org/rfc/rfc2307.html) requires unique
+ASCII `cn` names, optional triple/member arrays, and readable AD `objectGUID`/
+`uSNChanged` metadata. Ranged, duplicate, malformed, foreign-DN or missing
+required attributes are failures. Full read visibility of the configured
+subtree/attributes must be provisioned; LDAP does not prove invisibility-based
+ACL omissions are absent data. No raw LDAP dump or private attributes are exposed.
+
+**Coherence and capacity.** The reader pins one positively authenticated machine
+session, checks its identity/controller/generation, and requires two identical
+consecutive complete paged scans within at most four scans. Hashes include
+canonical source identities, GUIDs, USNs and projected values. Missing bases,
+referrals, missing/invalid paging receipts, repeated/stalled/oversized cookies,
+source retirement and instability fail closed. Bounds are 4,096 definitions,
+4,096 unique output triples, 32 nesting levels, 1,024 bytes/name or triple field,
+512 KiB of accounted inventory and 128 entries/page. Each LDAP page is also
+bounded before result accumulation. The final whole response must fit the
+128 KiB SSSD packet limit; it is never truncated or paged invisibly.
+The source has no protocol-specific object or negative cache and performs no
+identity-cache writes. A netgroup-enabled connection reserves 4 MiB; combining
+it with passwd/group enumeration reserves 6 MiB so live cursor leases and
+census scratch cannot share the same reservation. These are accounted work
+limits, not exact RSS guarantees.
+
+**Names and nesting.** Shared DNS/explicit NetBIOS qualifiers select a domain;
+an unqualified collision is ambiguous, and an unconfigured requested domain
+cannot certify absence or uniqueness. Netgroup names/references are
+case-insensitive with case-colliding definitions rejected. Triple host/user/
+domain fields are literal case-preserving IA5 text, never canonicalized as
+POSIX account identities. Empty fields remain wildcards; `-` and `*` remain
+literal fields. Cycles, missing references and capacity overruns reject the
+complete result. Nested closures are flattened, exact triples deduplicated and
+ordered lexicographically; NSS set membership does not depend on this order.
+
+**Wire and lifetime.** The [source receipts](pkg/protocol/testdata/query_profiles/sssd_netgroup_sources.json)
+freeze 35 client/parser/ABI files across seven commits/all eight profiles.
+The active request is `SETNETGRENT` (`0x61`) with a terminated group name.
+The reply is count/reserved followed by type-1 triples, each containing three
+terminated strings. The count includes the upstream group-found marker:
+empty-but-existing is count 1 with no records; absence is count 0.
+The official getters consume the complete client-local snapshot and preserve
+position across `ERANGE`; end/reset frees/replaces that local buffer. No
+server-side cursor, generation borrow or backend survives publication.
+`GETNETGRENT`/`ENDNETGRENT` symbols are not invented wire APIs. After publication,
+client-local iteration cannot be revoked or re-fenced by the server; resetting
+starts a new authoritative read. Failure returns header `EAGAIN` without data
+and closes the failed session, preserving `TRYAGAIN` rather than false
+NOTFOUND/EOF on every frozen build. Typed server outcomes remain available.
+
+**Evidence.** The independent stock-client C oracle checks exact unordered
+triple sets, NULL versus literal fields, tiny-buffer retries without advance,
+reset, independent concurrent snapshots, root/non-root callers, empty/missing
+groups and disabled/denied/outage/corruption/large-result controls. Model, shared
+semantic, configuration, runtime and protected machine-LDAP tests cover graph,
+source, resource and retirement failures, including zero identity-cache writes
+and released machine-session leases. Re-evaluation fixed missing schema proof,
+combined-cursor budget under-accounting, parent/child-domain authority leakage
+and an oracle's insertion-order assumption. Remaining families below are still
+explicitly unsupported.
+
+Final qualification passes the unchanged full `make check`, including both
+fixed-seed count-two race passes and the random count-three pass, all eight
+SSSD/core-and-netgroup client tuples, and all eight native winbind regression
+tuples. Triple-parser fuzzing completed 705,668 executions in 30 seconds.
+Windows amd64 and Linux arm64 daemon cross-builds pass; these are compile checks,
+not runtime/platform qualification. Live AD and host NSS integration remain
+unqualified.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -1714,8 +1799,9 @@ All cursors/bytes drain on reset/disconnect/retirement/timeout/shutdown.
 specific extension responder being implemented.
 
 **Status:** caller authorization prerequisite implemented in
-[section 7.7](#77-lq06-caller-authorization-prerequisite); the nine work units
-and full phase exit remain open.
+[section 7.7](#77-lq06-caller-authorization-prerequisite); netgroups implemented
+in [section 7.8](#78-lq061-netgroup-implementation). LQ06.2-LQ06.9 and full phase
+exit remain open.
 
 Implement netgroup, services and host/network families according to actual
 upstream client availability. Then add independent SSSD automount/SSH/sudo
@@ -1728,7 +1814,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 
 | Unit | Deliverable | Required negative controls |
 |---|---|---|
-| LQ06.1 | Netgroup triples/nesting and stateful iteration | Cycles, missing referenced groups, empty versus wildcard fields, duplicate triples, nesting/byte limits |
+| LQ06.1 **DONE (offline/synthetic)** | Netgroup triples/nesting and actual client-local stateful iteration | Cycles, missing referenced groups, empty versus wildcard fields, duplicate triples, nesting/byte limits |
 | LQ06.2 | NSS services/hosts/networks for client-supported commands | Name/address/family/protocol distinctions, aliases, IPv4/IPv6 lengths, authoritative absence versus resolver outage |
 | LQ06.3 | SSSD automount map/key lookups and iteration | Missing map/key, complete snapshot, invalid mount text, stale generation; zero host mount/unit mutation |
 | LQ06.4 | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
