@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -22,12 +24,32 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
+var linuxDaemonBuild struct {
+	sync.Once
+	body []byte
+	err  error
+}
+
 func buildLinuxDaemon(t *testing.T) string {
 	t.Helper()
+	// Cache immutable compiled bytes, never a writable executable or its owner.
+	linuxDaemonBuild.Do(func() {
+		binary := filepath.Join(privateFixtureDirectory(t), "adbind")
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+		build := exec.CommandContext(ctx, "go", "build", "-o", binary, ".")
+		if output, err := build.CombinedOutput(); err != nil {
+			linuxDaemonBuild.err = fmt.Errorf("build shipped Linux daemon: %w\n%s", err, output)
+			return
+		}
+		linuxDaemonBuild.body, linuxDaemonBuild.err = os.ReadFile(binary)
+	})
+	if linuxDaemonBuild.err != nil || len(linuxDaemonBuild.body) == 0 {
+		t.Fatalf("build shipped Linux daemon: empty=%t error=%v", len(linuxDaemonBuild.body) == 0, linuxDaemonBuild.err)
+	}
 	binary := filepath.Join(privateFixtureDirectory(t), "adbind")
-	build := exec.CommandContext(t.Context(), "go", "build", "-o", binary, ".")
-	if body, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build shipped Linux daemon: %v\n%s", err, body)
+	if err := os.WriteFile(binary, linuxDaemonBuild.body, 0755); err != nil {
+		t.Fatal(err)
 	}
 	return binary
 }

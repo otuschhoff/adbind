@@ -1,0 +1,39 @@
+//go:build linux
+
+package main
+
+import (
+	"os"
+	"testing"
+)
+
+func TestLinuxDaemonBuildCopiesRemainIndependentlyOwned(t *testing.T) {
+	first, second := buildLinuxDaemon(t), buildLinuxDaemon(t)
+	before, err := os.Stat(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := os.Stat(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.SameFile(before, other) || first == second || before.Size() != other.Size() || before.Size() == 0 ||
+		before.Mode().Perm() != 0755 || other.Mode().Perm() != 0755 {
+		t.Fatal("daemon fixtures share an inode, contents or invalid mode")
+	}
+	if err := os.WriteFile(first, []byte("modified-only-this-test-copy"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	third := buildLinuxDaemon(t)
+	after, err := os.Stat(third)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := os.Stat(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Size() != before.Size() || unchanged.Size() != before.Size() || os.SameFile(after, other) {
+		t.Fatal("mutating a fixture changed the immutable build or another owner")
+	}
+}
