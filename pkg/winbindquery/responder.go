@@ -164,6 +164,14 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 		if len(request.Extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected lookup extra data")
 		}
+	case "LOOKUPSID", "LOOKUPNAME", "GETUSERSIDS", "GETUSERDOMGROUPS", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO":
+		if len(request.Extra) != 0 {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected SID lookup extra data")
+		}
+	case "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS":
+		if len(request.Extra) > protocol.NativeWinbindMaxExtra {
+			return nil, nil, queryError(identityquery.TooLarge, "SID batch exceeds profile limit")
+		}
 	default:
 		return nil, nil, queryError(identityquery.Unsupported, "command is not a public native identity query")
 	}
@@ -174,7 +182,14 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 		}
 		return service.Atomic(ctx, func(ctx context.Context) error {
 			var err error
-			data, extra, err = r.posix(ctx, service, command, request)
+			switch command {
+			case "GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS":
+				data, extra, err = r.posix(ctx, service, command, request)
+			case "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO":
+				data, extra, err = r.metadata(ctx, service, command, request)
+			default:
+				data, extra, err = r.sid(ctx, service, command, request)
+			}
 			return err
 		})
 	})

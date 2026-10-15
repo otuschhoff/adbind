@@ -1,0 +1,98 @@
+#include <stdint.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/types.h>
+#include <wbclient.h>
+
+#define DOMAIN_SID "S-1-5-21-749-139-949"
+
+static void require(int condition, const char *operation)
+{
+    if (!condition) {
+        fprintf(stderr, "official libwbclient mismatch: %s\n", operation);
+        exit(1);
+    }
+}
+
+static void expect_sid(const struct wbcDomainSid *sid, const char *expected)
+{
+    char *text = NULL;
+    require(wbcSidToString(sid, &text) == WBC_ERR_SUCCESS, "SID formatting");
+    require(strcmp(text, expected) == 0, "SID value");
+    wbcFreeMemory(text);
+}
+
+int main(void)
+{
+    struct wbcDomainSid user = {0}, group = {0}, missing = {0}, domain = {0};
+    require(wbcStringToSid(DOMAIN_SID "-1000", &user) == WBC_ERR_SUCCESS, "parse user SID");
+    require(wbcStringToSid(DOMAIN_SID "-2001", &group) == WBC_ERR_SUCCESS, "parse group SID");
+    require(wbcStringToSid(DOMAIN_SID "-9999", &missing) == WBC_ERR_SUCCESS, "parse absent SID");
+    require(wbcStringToSid(DOMAIN_SID, &domain) == WBC_ERR_SUCCESS, "parse domain SID");
+    struct wbcDomainSid result = {0};
+    enum wbcSidType type = WBC_SID_NAME_USE_NONE;
+    require(wbcLookupName("EXAMPLE", "alice", &result, &type) == WBC_ERR_SUCCESS, "name lookup");
+    require(type == WBC_SID_NAME_USER, "name account type");
+    expect_sid(&result, DOMAIN_SID "-1000");
+    char *domain_name = NULL, *account = NULL;
+    require(wbcLookupSid(&user, &domain_name, &account, &type) == WBC_ERR_SUCCESS, "SID lookup");
+    require(strcmp(domain_name, "EXAMPLE") == 0 && strcmp(account, "alice") == 0 &&
+            type == WBC_SID_NAME_USER, "SID domain/name/type");
+    wbcFreeMemory(domain_name);
+    wbcFreeMemory(account);
+    struct wbcUnixId ids[4] = {
+        {.type = WBC_ID_TYPE_UID, .id.uid = 20001},
+        {.type = WBC_ID_TYPE_GID, .id.gid = 21002},
+        {.type = WBC_ID_TYPE_UID, .id.uid = 29999},
+        {.type = WBC_ID_TYPE_UID, .id.uid = 20001}
+    };
+    struct wbcDomainSid mapped[4] = {{0}};
+    require(wbcUnixIdsToSids(ids, 4, mapped) == WBC_ERR_SUCCESS, "ordered typed ID batch");
+    expect_sid(&mapped[0], DOMAIN_SID "-1000");
+    expect_sid(&mapped[1], DOMAIN_SID "-2001");
+    require(mapped[2].sid_rev_num == 0 && mapped[2].num_auths == 0, "unmapped ID position");
+    expect_sid(&mapped[3], DOMAIN_SID "-1000");
+    struct wbcDomainSid inputs[3] = {user, missing, group};
+    struct wbcUnixId translated[3] = {{0}};
+    require(wbcSidsToUnixIds(inputs, 3, translated) == WBC_ERR_SUCCESS, "ordered SID batch");
+    require(translated[0].type == WBC_ID_TYPE_UID && translated[0].id.uid == 20001 &&
+            translated[1].type == WBC_ID_TYPE_NOT_SPECIFIED &&
+            translated[2].type == WBC_ID_TYPE_GID && translated[2].id.gid == 21002,
+            "SID batch types/values/unmapped position");
+    uint32_t rids[3] = {1000, 9999, 2001};
+    const char *rid_domain = NULL;
+    const char **rid_names = NULL;
+    enum wbcSidType *rid_types = NULL;
+    require(wbcLookupRids(&domain, 3, rids, &rid_domain, &rid_names, &rid_types) ==
+            WBC_ERR_SUCCESS, "RID batch");
+    require(strcmp(rid_domain, "EXAMPLE") == 0 &&
+            strcmp(rid_names[0], "alice") == 0 && rid_types[0] == WBC_SID_NAME_USER &&
+            strcmp(rid_names[1], "") == 0 && rid_types[1] == WBC_SID_NAME_UNKNOWN &&
+            strcmp(rid_names[2], "extra") == 0 && rid_types[2] == WBC_SID_NAME_DOM_GRP,
+            "RID batch domain/names/types/order");
+    wbcFreeMemory((void *)rid_domain);
+    wbcFreeMemory((void *)rid_names);
+    wbcFreeMemory(rid_types);
+    struct wbcDomainInfo *domains = NULL;
+    struct wbcTranslatedName *names = NULL;
+    int num_domains = -1;
+    require(wbcLookupSids(inputs, 3, &domains, &num_domains, &names) == WBC_ERR_SUCCESS,
+            "translated SID/name batch");
+    /* All frozen libraries omit the count output; wbinfo consequently cannot qualify this API. */
+    require(num_domains == -1, "frozen libwbclient leaves domain count output untouched");
+    require(domains != NULL &&
+            domains[0].short_name != NULL && strcmp(domains[0].short_name, "EXAMPLE") == 0 &&
+            names[0].domain_index == 0 && names[0].type == WBC_SID_NAME_USER &&
+            strcmp(names[0].name, "alice") == 0 &&
+            names[1].domain_index == 0 && names[1].type == WBC_SID_NAME_UNKNOWN &&
+            strcmp(names[1].name, "") == 0 &&
+            names[2].domain_index == 0 && names[2].type == WBC_SID_NAME_DOM_GRP &&
+            strcmp(names[2].name, "extra") == 0, "translated SID domain/name/type/order");
+    wbcFreeMemory(domains);
+    wbcFreeMemory(names);
+    printf("official libwbclient query ABI: pointer=%zu uid=%zu gid=%zu\n",
+           sizeof(void *), sizeof(uid_t), sizeof(gid_t));
+    return 0;
+}

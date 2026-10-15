@@ -92,6 +92,10 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			source, err := filepath.Abs("testdata/wbc_native_client.c")
+			if err != nil {
+				t.Fatal(err)
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
@@ -100,6 +104,7 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 				"--mount", "type=bind,src="+filepath.Dir(probe.HostPath)+",dst=/lq03,readonly",
 				"--mount", "type=bind,src="+path+",dst=/inventory.json,readonly",
 				"--mount", "type=bind,src="+frozen+",dst=/frozen.json,readonly",
+				"--mount", "type=bind,src="+source+",dst=/wbc-client.c,readonly",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockNativeQueryContainer$", "-test.v", "-test.timeout=25s")
 			output, err := command.CombinedOutput()
 			t.Logf("immutable profile=%s image=%s\n%s", profile.ID(), tuple.ImageID, output)
@@ -110,7 +115,7 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 	}
 }
 
-func verifyClient(t *testing.T, id string) {
+func verifyClient(t *testing.T, id string) clientBinary {
 	t.Helper()
 	if _, err := os.Stat("/.dockerenv"); err != nil {
 		t.Fatal("stock query fixture must never bind host service paths")
@@ -156,9 +161,22 @@ func verifyClient(t *testing.T, id string) {
 				t.Fatalf("stock binary differs from frozen tuple: %s", name)
 			}
 		}
-		return
+		header, exists := tuple.Probes["wbclient-header"]
+		if !exists {
+			t.Fatal("stock public ABI header was not provisioned")
+		}
+		content, err := os.ReadFile(header.Path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(content)
+		if hex.EncodeToString(sum[:]) != header.SHA256 {
+			t.Fatal("stock public ABI header differs from frozen source receipt")
+		}
+		return tuple.Binaries["libwbclient"]
 	}
 	t.Fatal("unrecognized official-client profile")
+	return clientBinary{}
 }
 
 func TestStockNativeQueryContainer(t *testing.T) {
@@ -166,7 +184,7 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	if id == "" {
 		t.Skip("isolated stock-client container helper")
 	}
-	verifyClient(t, id)
+	client := verifyClient(t, id)
 	service, _ := newFixture(t)
 	borrow := func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 		if peer, ok := server.QueryPeerFromContext(ctx); !ok || peer.PID <= 0 {
@@ -207,6 +225,7 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	type result struct {
 		Status, Errno, FirstStatus, FirstErrno int
 		Name                                   string
+		Gecos, Home, Shell                     string
 		UID, GID                               uint32
 		Groups                                 []uint32
 		Members                                []string
@@ -244,7 +263,8 @@ func TestStockNativeQueryContainer(t *testing.T) {
 		}
 		switch test.op {
 		case "pwnam", "pwuid":
-			if value.Name != "EXAMPLE\\alice" || value.UID != 20001 || value.GID != 21001 {
+			if value.Name != "EXAMPLE\\alice" || value.UID != 20001 || value.GID != 21001 ||
+				value.Gecos != "Alice Example" || value.Home != "/home/alice" || value.Shell != "/bin/bash" {
 				t.Fatal("official NSS misread native passwd")
 			}
 		case "grnam", "grgid":
@@ -261,11 +281,90 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	for _, args := range [][]string{
 		{"--ping"}, {"--user-info", "EXAMPLE\\alice"}, {"--group-info", "EXAMPLE\\extra"},
 		{"--user-groups", "EXAMPLE\\alice"},
+		{"--name-to-sid", "EXAMPLE\\alice"}, {"--sid-to-name", fixtureSID + "-1000"},
+		{"--uid-to-sid", "20001"}, {"--gid-to-sid", "21002"},
+		{"--sid-to-uid", fixtureSID + "-1000"}, {"--sid-to-gid", fixtureSID + "-2001"},
+		{"--sids-to-unix-ids", fixtureSID + "-1000," + fixtureSID + "-9999," + fixtureSID + "-2001"},
+		{"--unix-ids-to-sids", "u20001,g21002,u29999,u20001"},
+		{"--lookup-rids", "1000,9999,2001"},
+		{"--user-sids", fixtureSID + "-1000"}, {"--user-domgroups", fixtureSID + "-1000"},
 	} {
 		output, err := exec.CommandContext(ctx, "/usr/bin/wbinfo", args...).CombinedOutput()
 		t.Logf("official wbinfo/libwbclient %v: %s", args, output)
 		if err != nil {
 			t.Fatalf("official libwbclient rejected query: %v", err)
 		}
+		assertOfficialOutput(t, args[0], strings.TrimSpace(string(output)))
+	}
+	if err := os.Mkdir("/work", 0700); err != nil {
+		t.Fatal(err)
+	}
+	// LOOKUPSIDS uses the official C API: frozen wbinfo reads an unassigned
+	// domain-count output, and 4.23+ additionally writes through a freed SID buffer.
+	compileArgs := []string{"-Wall", "-Wextra", "-Werror", "-std=c11", "-fuse-ld=bfd",
+		"-I/lq03/include", "/wbc-client.c", client.Path, "-o", "/work/wbc-client"}
+	if client.ELFClass == 1 {
+		compileArgs = append([]string{"-m32"}, compileArgs...)
+	}
+	compile := exec.CommandContext(ctx, "/usr/bin/gcc", compileArgs...)
+	compile.Env = append(os.Environ(), "TMPDIR=/work")
+	if output, err := compile.CombinedOutput(); err != nil {
+		t.Fatalf("compile real libwbclient caller: %v: %s", err, output)
+	}
+	binary, err := os.ReadFile("/work/wbc-client")
+	if err != nil || len(binary) < 5 || int(binary[4]) != client.ELFClass {
+		t.Fatalf("libwbclient caller has wrong qualified ABI: %v", err)
+	}
+	output, err := exec.CommandContext(ctx, "/work/wbc-client").CombinedOutput()
+	t.Logf("direct official libwbclient C caller: %s", output)
+	if err != nil {
+		t.Fatalf("direct official libwbclient C queries failed: %v", err)
+	}
+}
+
+func assertOfficialOutput(t *testing.T, operation, output string) {
+	t.Helper()
+	var want string
+	switch operation {
+	case "--ping":
+		want = "Ping to winbindd succeeded"
+	case "--user-info":
+		want = "EXAMPLE\\alice:*:20001:21001:Alice Example:/home/alice:/bin/bash"
+	case "--group-info":
+		want = "EXAMPLE\\extra:*:21002:EXAMPLE\\alice,EXAMPLE\\bob"
+	case "--user-groups":
+		want = "21001\n21002"
+	case "--name-to-sid":
+		want = fixtureSID + "-1000 SID_USER (1)"
+	case "--sid-to-name":
+		want = "EXAMPLE\\alice 1"
+	case "--uid-to-sid":
+		want = fixtureSID + "-1000"
+	case "--gid-to-sid":
+		want = fixtureSID + "-2001"
+	case "--sid-to-uid":
+		want = "20001"
+	case "--sid-to-gid":
+		want = "21002"
+	case "--sids-to-unix-ids":
+		want = fixtureSID + "-1000 -> uid 20001\n" + fixtureSID + "-9999 -> unmapped\n" + fixtureSID + "-2001 -> gid 21002"
+	case "--unix-ids-to-sids":
+		want = fixtureSID + "-1000\n" + fixtureSID + "-2001\nNOT MAPPED\n" + fixtureSID + "-1000"
+	case "--lookup-rids":
+		want = "Domain: EXAMPLE\n1000: alice (SID_USER)\n9999:  (SID_UNKNOWN)\n2001: extra (SID_DOM_GROUP)"
+		lines := strings.Split(output, "\n")
+		for index := range lines {
+			lines[index] = strings.TrimSpace(lines[index])
+		}
+		output = strings.Join(lines, "\n")
+	case "--user-sids":
+		want = fixtureSID + "-1000\n" + fixtureSID + "-2000\n" + fixtureSID + "-2001"
+	case "--user-domgroups":
+		want = fixtureSID + "-2000\n" + fixtureSID + "-2001"
+	default:
+		t.Fatalf("official output assertion missing for %s", operation)
+	}
+	if output != want {
+		t.Fatalf("official %s decoded incorrect shape/order/type:\n got: %q\nwant: %q", operation, output, want)
 	}
 }

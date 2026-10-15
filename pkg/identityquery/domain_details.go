@@ -1,0 +1,43 @@
+package identityquery
+
+import (
+	"context"
+	"errors"
+)
+
+type DomainProperties struct {
+	NativeMode      bool
+	ActiveDirectory bool
+}
+
+type DomainDetails struct {
+	DomainInfo
+	DomainProperties
+	Primary bool
+}
+
+type domainPropertiesBackend interface {
+	GetDomainProperties() (DomainProperties, error)
+}
+
+func (s *Service) DomainDetails(ctx context.Context, selector string) (DomainDetails, error) {
+	return execute(ctx, s, func(view session) (DomainDetails, error) {
+		index, err := s.selectDomain(selector)
+		if err != nil {
+			return DomainDetails{}, err
+		}
+		info, err := s.domainInfo(view, index)
+		if err != nil {
+			return DomainDetails{}, err
+		}
+		provider, ok := view.backends[index].(domainPropertiesBackend)
+		if !ok {
+			return DomainDetails{}, failure(Unsupported, errors.New("domain properties provider is unavailable"))
+		}
+		properties, err := provider.GetDomainProperties()
+		if err != nil {
+			return DomainDetails{}, err
+		}
+		return DomainDetails{DomainInfo: info, DomainProperties: properties, Primary: s.scopes[index].Primary}, nil
+	})
+}
