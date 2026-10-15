@@ -280,6 +280,7 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"--ping"}, {"--user-info", "EXAMPLE\\alice"}, {"--group-info", "EXAMPLE\\extra"},
+		{"--getdcname", "EXAMPLE"},
 		{"--user-groups", "EXAMPLE\\alice"},
 		{"--name-to-sid", "EXAMPLE\\alice"}, {"--sid-to-name", fixtureSID + "-1000"},
 		{"--uid-to-sid", "20001"}, {"--gid-to-sid", "21002"},
@@ -326,6 +327,8 @@ func assertOfficialOutput(t *testing.T, operation, output string) {
 	t.Helper()
 	var want string
 	switch operation {
+	case "--getdcname":
+		want = "dc.example.test"
 	case "--ping":
 		want = "Ping to winbindd succeeded"
 	case "--user-info":

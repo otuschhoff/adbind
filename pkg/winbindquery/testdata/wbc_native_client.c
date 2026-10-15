@@ -92,6 +92,43 @@ int main(void)
             strcmp(names[2].name, "extra") == 0, "translated SID domain/name/type/order");
     wbcFreeMemory(domains);
     wbcFreeMemory(names);
+    struct wbcDomainInfo *domain_info = NULL;
+    require(wbcDomainInfo("EXAMPLE", &domain_info) == WBC_ERR_SUCCESS, "domain properties");
+    require(strcmp(domain_info->short_name, "EXAMPLE") == 0 &&
+            strcmp(domain_info->dns_name, "example.test") == 0 &&
+            domain_info->domain_flags == (WBC_DOMINFO_DOMAIN_NATIVE | WBC_DOMINFO_DOMAIN_AD |
+                                         WBC_DOMINFO_DOMAIN_PRIMARY), "explicit domain flags");
+    expect_sid(&domain_info->sid, DOMAIN_SID);
+    wbcFreeMemory(domain_info);
+    struct wbcDomainControllerInfo *basic = NULL;
+    require(wbcLookupDomainController("example.test", 0x10, &basic) == WBC_ERR_SUCCESS,
+            "basic controller request header flags");
+    require(strcmp(basic->dc_name, "\\\\dc.example.test") == 0, "basic controller name");
+    wbcFreeMemory(basic);
+    struct wbcDomainControllerInfoEx *dc = NULL;
+    require(wbcLookupDomainControllerEx("example.test", NULL, "Fixture-Site", 0x10, &dc) ==
+            WBC_ERR_SUCCESS, "extended controller request union flags");
+    require(strcmp(dc->dc_unc, "\\\\dc.example.test") == 0 &&
+            strcmp(dc->dc_address, "\\\\192.0.2.10") == 0 && dc->dc_address_type == 1 &&
+            strcmp(dc->domain_name, "example.test") == 0 &&
+            strcmp(dc->forest_name, "example.test") == 0 &&
+            strcmp(dc->dc_site_name, "Fixture-Site") == 0 &&
+            dc->client_site_name == NULL && dc->dc_flags == 0xe0000018,
+            "controller facts without fabricated site or capabilities");
+    char *guid_text = NULL;
+    require(dc->domain_guid != NULL && wbcGuidToString(dc->domain_guid, &guid_text) == WBC_ERR_SUCCESS,
+            "controller domain GUID decoding");
+    require(strcmp(guid_text, "12345678-1234-5678-9abc-123456789abc") == 0, "controller domain GUID");
+    wbcFreeMemory(guid_text);
+    wbcFreeMemory(dc);
+    dc = NULL;
+    require(wbcLookupDomainControllerEx("example.test", NULL, NULL, 1, &dc) != WBC_ERR_SUCCESS &&
+            dc == NULL, "unsupported forced rediscovery must not succeed");
+    require(wbcLookupDomainControllerEx("example.test", NULL, "Unavailable-Site", 0x10, &dc) !=
+            WBC_ERR_SUCCESS && dc == NULL, "unavailable site must not succeed");
+    uid_t allocated = 0;
+    require(wbcAllocateUid(&allocated) != WBC_ERR_SUCCESS, "public mutation refused");
+    require(wbcSetpwent() != WBC_ERR_SUCCESS, "unimplemented enumeration refused");
     printf("official libwbclient query ABI: pointer=%zu uid=%zu gid=%zu\n",
            sizeof(void *), sizeof(uid_t), sizeof(gid_t));
     return 0;

@@ -36,6 +36,14 @@ type queryBackend struct {
 	durations *domain.CallDurations
 }
 
+func (b queryBackend) GetDomainProperties() (identityquery.DomainProperties, error) {
+	return b.domainObj.GetQueryDomainProperties()
+}
+
+func (b queryBackend) GetQueryController() (identityquery.ControllerInfo, error) {
+	return b.domainObj.GetQueryController()
+}
+
 func (b queryBackend) record(durations domain.CallDurations) {
 	if b.durations != nil {
 		b.durations.Cache += durations.Cache

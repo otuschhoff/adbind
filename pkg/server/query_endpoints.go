@@ -29,6 +29,8 @@ type QueryEndpoint struct {
 	UID, GID                  *int
 	ActivationName            string
 	Legacy                    bool
+	Enumeration               bool
+	Capabilities              []string
 	Limits                    netutil.Limits
 	Adapter                   QueryAdapter
 }
@@ -37,6 +39,8 @@ type QueryEndpointStatus struct {
 	Name         string                    `json:"name"`
 	Kind         string                    `json:"kind"`
 	Profile      string                    `json:"profile"`
+	Enumeration  bool                      `json:"enumeration"`
+	Capabilities []string                  `json:"capabilities,omitempty"`
 	Bound        bool                      `json:"bound"`
 	Activated    bool                      `json:"activated"`
 	PeerFailures uint64                    `json:"peer_failures"`
@@ -110,6 +114,7 @@ func PrepareQueryEndpoints(endpoints []QueryEndpoint, limits netutil.Limits, act
 			return nil, fmt.Errorf("query endpoint %s has no adapter or insufficient working-set budget", endpoint.Name)
 		}
 		endpoint.Limits = effective
+		endpoint.Capabilities = append([]string(nil), endpoint.Capabilities...)
 		if endpoint.ActivationName != "" {
 			if activationNames[endpoint.ActivationName] || activated[endpoint.ActivationName] == nil {
 				return nil, fmt.Errorf("query endpoint %s has duplicate or missing activation descriptor", endpoint.Name)
@@ -205,7 +210,9 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 	result := make([]QueryEndpointStatus, 0, len(set.listeners))
 	for _, item := range set.listeners {
 		result = append(result, QueryEndpointStatus{Name: item.endpoint.Name, Kind: item.endpoint.Kind,
-			Profile: item.endpoint.Profile, Bound: item.bound.Load(), Activated: item.endpoint.ActivationName != "",
+			Profile: item.endpoint.Profile, Enumeration: item.endpoint.Enumeration,
+			Capabilities: append([]string(nil), item.endpoint.Capabilities...),
+			Bound:        item.bound.Load(), Activated: item.endpoint.ActivationName != "",
 			PeerFailures: item.peerFailures.Load(), ServeErrors: item.serveErrors.Load(), Admission: item.work.Admission()})
 	}
 	return result

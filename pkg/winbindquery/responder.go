@@ -131,13 +131,16 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 	if !known {
 		return nil, nil, queryError(identityquery.Unsupported, "unknown native command")
 	}
+	if supported, reason := commandPolicy(command); !supported {
+		return nil, nil, queryError(identityquery.Unsupported, reason)
+	}
 	allowedFlags := uint32(fromNSS)
 	if command == "INTERFACE_VERSION" {
 		// Stock clients mark their recursive socket-version bootstrap this way;
 		// it grants neither private-pipe access nor internal dispatch.
 		allowedFlags |= 0x800
 	}
-	if request.WBFlags & ^allowedFlags != 0 || request.Flags != 0 {
+	if request.WBFlags & ^allowedFlags != 0 || request.Flags != 0 && command != "DSGETDCNAME" {
 		return nil, nil, queryError(identityquery.Unsupported, "unsupported public request flags")
 	}
 	switch command {
@@ -164,9 +167,14 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 		if len(request.Extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected lookup extra data")
 		}
-	case "LOOKUPSID", "LOOKUPNAME", "GETUSERSIDS", "GETUSERDOMGROUPS", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO":
+	case "LOOKUPSID", "LOOKUPNAME", "GETUSERSIDS", "GETUSERDOMGROUPS", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO", "GETDCNAME", "DSGETDCNAME":
 		if len(request.Extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected SID lookup extra data")
+		}
+		if command == "DSGETDCNAME" {
+			if _, err := nativeDCFlags(request); err != nil {
+				return nil, nil, err
+			}
 		}
 	case "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS":
 		if len(request.Extra) > protocol.NativeWinbindMaxExtra {
@@ -185,7 +193,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 			switch command {
 			case "GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS":
 				data, extra, err = r.posix(ctx, service, command, request)
-			case "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO":
+			case "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO", "GETDCNAME", "DSGETDCNAME":
 				data, extra, err = r.metadata(ctx, service, command, request)
 			default:
 				data, extra, err = r.sid(ctx, service, command, request)

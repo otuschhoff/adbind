@@ -36,3 +36,29 @@ func FuzzNativeSIDBatch(f *testing.F) {
 		}
 	})
 }
+
+func FuzzNativeControllerMetadata(f *testing.F) {
+	data := make([]byte, protocol.NativeWinbindRequestData)
+	copy(data, "example.test")
+	binary.LittleEndian.PutUint32(data[768:], dsDirectoryRequired)
+	f.Add(uint8(0), uint32(0), data)
+	f.Add(uint8(7), uint32(dsDirectoryRequired), []byte("example.test"))
+	f.Add(uint8(3), uint32(1), []byte{0xff})
+	f.Fuzz(func(t *testing.T, index uint8, flags uint32, data []byte) {
+		profiles := protocol.NativeWinbindProfiles()
+		profile := profiles[int(index)%len(profiles)]
+		responder, _ := mustResponder(t, profile.ID())
+		request := fixtureRequest(t, profile, "DSGETDCNAME", "", 0)
+		copy(request.Data, data)
+		request.Flags = flags
+		response, err := responder.Respond(t.Context(), request)
+		if len(response) != protocol.NativeWinbindResponseSize ||
+			binary.LittleEndian.Uint32(response) != uint32(len(response)) ||
+			!bytes.Equal(response[4000:], make([]byte, 8)) {
+			t.Fatal("native metadata escaped fixed response/pointer bounds")
+		}
+		if err != nil && !bytes.Equal(response[4:], make([]byte, protocol.NativeWinbindResponseSize-4)) {
+			t.Fatal("failed native metadata exposed partial facts")
+		}
+	})
+}

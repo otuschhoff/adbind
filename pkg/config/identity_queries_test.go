@@ -6,10 +6,44 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
 )
+
+func TestNativeQueryPolicyRequiresExactQualifiedTuple(t *testing.T) {
+	for _, profile := range protocol.NativeWinbindProfiles() {
+		body := fmt.Sprintf("domain: {dns_domain: example.test, netbios_name: EXAMPLE}\nwinbind: {enabled: false}\n"+
+			"ldap: {home_dir_base_path: /native-home}\n"+
+			"identity_queries:\n  endpoints:\n    - {name: native, enabled: true, kind: winbind, path: /run/adbind/native, profile: %s}\n", profile.ID())
+		cfg, err := ParseOfflineConfigPlan([]byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		endpoints, err := cfg.EffectiveQueryEndpoints()
+		if err != nil || len(endpoints) != 1 || !cfg.NativeWinbindEnabled() || cfg.WinbindEnabled() || cfg.LDAP.HomeDirBase != "/native-home" ||
+			endpoints[0].CodecAvailable != (runtime.GOARCH == "amd64") {
+			t.Fatal("exact frozen native tuple not selected honestly", endpoints, err)
+		}
+		missingOwner := cfg.Snapshot()
+		missingOwner.Kerberos = nil
+		if err := missingOwner.Validate(); err == nil || !strings.Contains(err.Error(), "provisioned keytab") {
+			t.Fatal("native runtime accepted an absent machine generation owner", err)
+		}
+		cfg.IdentityQueries.Endpoints[0].Profile = "interface-32-auto"
+		endpoints, err = cfg.EffectiveQueryEndpoints()
+		if err != nil || endpoints[0].CodecAvailable || !strings.Contains(endpoints[0].RuntimeGate, "exact frozen") {
+			t.Fatal("guessed profile became supported", endpoints, err)
+		}
+		cfg.IdentityQueries.Endpoints[0].Enabled = false
+		if cfg.NativeWinbindEnabled() {
+			t.Fatal("disabled native plan requires an identity owner")
+		}
+	}
+}
 
 func queryPolicy(fields string) string {
 	return "domain: {dns_domain: example.test}\nidentity_queries:\n  endpoints:\n    - name: sss-nss\n      kind: sssd-nss\n      path: /run/adbind/query/sss-nss\n      profile: sssd-test-profile\n" + fields

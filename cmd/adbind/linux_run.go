@@ -111,7 +111,8 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 		defer cancel()
 		err = errors.Join(err, engine.Close(drain))
 	}()
-	engine.logger.Infof("Linux effective policy: winbind=%t ldap=%t; state=%s", settings.WinbindEnabled, settings.Proxy.LDAP.Enabled, engine.state)
+	engine.logger.Infof("Linux effective policy: winbind=%t native_winbind=%t ldap=%t; state=%s",
+		settings.WinbindEnabled, cfg.NativeWinbindEnabled(), settings.Proxy.LDAP.Enabled, engine.state)
 	for {
 		select {
 		case <-runCtx.Done():
@@ -120,7 +121,7 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 			select {
 			case socketErr := <-engine.socketDone:
 				if socketErr != nil {
-					return fmt.Errorf("winbind listener terminated: %w", socketErr)
+					return fmt.Errorf("identity query listener terminated: %w", socketErr)
 				}
 			default:
 			}

@@ -235,9 +235,11 @@ func (c *Config) validateProfile() error {
 		if c.LDAP.Protection != "" && c.LDAP.Protection != "tls" {
 			return fmt.Errorf("linux_winbind currently supports only ldap.protection: tls")
 		}
-		if !c.WinbindEnabled() && (c.SocketPath != "" || c.ProtocolVersion != 0 ||
-			c.LDAP.HomeDirBase != "" || c.Domain.LocalSID != "" || c.Domain.NetbiosName != "") {
-			return fmt.Errorf("winbind socket/protocol and NSS home/domain settings require winbind.enabled: true")
+		if !c.WinbindEnabled() && (c.SocketPath != "" || c.ProtocolVersion != 0 || c.Domain.LocalSID != "") {
+			return fmt.Errorf("legacy winbind socket/protocol/local SID settings require winbind.enabled: true")
+		}
+		if !c.WinbindEnabled() && !c.NativeWinbindEnabled() && (c.LDAP.HomeDirBase != "" || c.Domain.NetbiosName != "") {
+			return fmt.Errorf("NSS home/domain settings require an enabled legacy or native winbind endpoint")
 		}
 	case WindowsProxyProfile:
 		if c.IdentityQueries != nil {

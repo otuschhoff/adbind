@@ -5,9 +5,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -16,8 +18,134 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
+
+type nativeRuntimeBackend struct{ identityquery.Backend }
+
+func (nativeRuntimeBackend) GetNetbiosName() (string, error) { return "EXAMPLE", nil }
+
+func TestLinuxNativeOnlyMixedAndPendingEndpoints(t *testing.T) {
+	for _, mode := range []string{"native-only", "mixed", "pending", "missing-provider"} {
+		t.Run(mode, func(t *testing.T) {
+			legacy, ready := mode == "mixed", mode != "pending"
+			cfg, path := runtimeFixture(t, legacy, false)
+			socket := filepath.Join(filepath.Dir(path), "native")
+			cfg.IdentityQueries = &config.IdentityQueriesConfig{Endpoints: []config.QueryEndpointConfig{{
+				Name: "native", Enabled: true, Kind: "winbind", Path: socket, Profile: "debian12-amd64",
+			}}}
+			service, err := identityquery.New([]identityquery.Scope{{DNSName: "example.test", Aliases: []string{"EXAMPLE"},
+				Open: func(context.Context) (identityquery.Backend, func() error) {
+					return nativeRuntimeBackend{}, func() error { return nil }
+				}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			source := &linuxFixtureSource{cfg: cfg.Snapshot(), version: 1}
+			engine := fixtureEngine(t, cfg, source.read, func(engine *linuxEngine) reconfigure.Prepare {
+				return func(_ context.Context, candidate *config.Config) (reconfigure.Candidate, error) {
+					result, err := fixtureGeneration(engine, candidate, ready)
+					if ready && mode != "missing-provider" {
+						result.Queries = service
+					}
+					return result, err
+				}
+			})
+			if mode == "missing-provider" {
+				waitLinux(t, func() bool {
+					return strings.Contains(engine.manager.Status().LastError, "no read-only native identity query provider")
+				}, "ready generation native-provider validation")
+			} else if ready {
+				waitLinux(t, func() bool { return engine.Snapshot().Readiness == "ready" }, "native endpoint readiness")
+			}
+			status := engine.Snapshot()
+			if status.WinbindEnabled != legacy || status.WinbindBound != legacy ||
+				len(status.IdentityQueries) != 1+btoi(legacy) {
+				t.Fatal("native-only endpoint misreported as legacy or omitted", status)
+			}
+			found := false
+			for _, endpoint := range status.IdentityQueries {
+				if endpoint.Name == "native" {
+					found = endpoint.Bound && !endpoint.Enumeration && len(endpoint.Capabilities) > 0 &&
+						endpoint.Profile == "debian12-amd64"
+				}
+			}
+			if !found {
+				t.Fatal("native capabilities/profile/enumeration status is not truthful", status.IdentityQueries)
+			}
+			conn, err := net.DialTimeout("unix", socket, time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			profile, err := protocol.NativeWinbindProfileByID("debian12-amd64")
+			if err != nil {
+				t.Fatal(err)
+			}
+			exchange := func(name string) []byte {
+				t.Helper()
+				commands, err := protocol.NativeCommands(profile.InterfaceVersion())
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, command := range commands {
+					if command.Name != name {
+						continue
+					}
+					request := make([]byte, profile.RequestSize())
+					binary.LittleEndian.PutUint32(request, uint32(len(request)))
+					binary.LittleEndian.PutUint32(request[4:], command.Wire)
+					if written, err := conn.Write(request); err != nil || written != len(request) {
+						t.Fatal("native request write failed", written, err)
+					}
+					reply := make([]byte, protocol.NativeWinbindResponseSize)
+					if _, err := io.ReadFull(conn, reply); err != nil {
+						t.Fatal(err)
+					}
+					return reply
+				}
+				t.Fatal("fixture command missing", name)
+				return nil
+			}
+			reply := exchange("INTERFACE_VERSION")
+			if binary.LittleEndian.Uint32(reply[4:]) != 2 || binary.LittleEndian.Uint32(reply[8:]) != 32 {
+				t.Fatal("native version unavailable without directory")
+			}
+			reply = exchange("DOMAIN_NAME")
+			if ready && mode != "missing-provider" {
+				name, err := protocol.NativeWinbindString(reply[8:264])
+				if binary.LittleEndian.Uint32(reply[4:]) != 2 || err != nil || name != "EXAMPLE" {
+					t.Fatal("native runtime did not borrow the published query service", name, err)
+				}
+			} else if binary.LittleEndian.Uint32(reply[4:]) != 0 || status.DirectoryReady {
+				t.Fatal("unavailable provider became success/readiness")
+			}
+			if binary.LittleEndian.Uint32(exchange("CHECK_MACHACC")[4:]) != 0 {
+				t.Fatal("machine-account authentication became metadata success")
+			}
+			closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			if err := engine.Close(closeCtx); err != nil {
+				t.Fatal(err)
+			}
+			if admission := engine.observation().Admission; admission.Workers != 0 || admission.ReservedBytes != 0 {
+				t.Fatal("native endpoint did not drain", admission)
+			}
+		})
+	}
+}
+
+func btoi(value bool) int {
+	if value {
+		return 1
+	}
+	return 0
+}
 
 func TestLinuxQueryPlanIsNonMutatingAndReportsCodecGate(t *testing.T) {
 	for _, enabled := range []bool{false, true} {

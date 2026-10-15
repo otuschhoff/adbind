@@ -62,17 +62,21 @@ behavior. See [implementation decisions and limits](LINUX_QUERY_PROTOCOL_DESIGN.
 **LQ02 is DONE:** explicit endpoint plans, safe owned multi-socket lifecycle,
 kernel peer contexts, named activation, aggregate/per-endpoint budgets,
 rollback/drain, non-mutating effective plans and restart-only configuration.
-New endpoints remain disabled and enabling an unimplemented codec fails closed;
+New endpoints default disabled and enabling an unimplemented codec fails closed;
 the existing socket is translated without new compatibility claims. See
 [lifecycle decisions and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#73-implemented-lq02-lifecycle-boundary).
-**LQ03 is IN PROGRESS:** LQ03.1-LQ03.3 add immutable native profiles, bounded
+**LQ03 is DONE (offline/synthetic):** LQ03.1-LQ03.4 add immutable native profiles, bounded
 framing, zeroed responses, generation-pinned atomic semantic reads and native
 passwd/group/initgroups and ordered SID/name/typed-ID/batch queries. Official
 stock-client framing, exact POSIX/SID values, absence and buffer-retry checks
 pass for all eight frozen tuples, including real 32-bit NSS and libwbclient C
-callers. The native design records upstream translated-SID CLI/count defects
-and the independent library oracle. Native endpoint runtime gates remain closed;
-DC queries and production runtime integration are not yet qualified.
+callers. Protected LDAP supplies truthful domain/controller facts; unproven
+discovery flags and every unsupported credential/private/mutating command fail
+explicitly. Exact profiles are opt-in on Linux amd64, with native-only/mixed
+startup, read-only generation ownership, admission/drain and truthful observer
+capabilities; enumeration remains disabled. The native design records upstream
+translated-SID CLI/count defects and the independent library oracle. This does
+not qualify live AD, host integration or other native server platforms.
 See [native profile progress](LINUX_QUERY_PROTOCOL_DESIGN.md#74-lq03-native-profile-implementation).
 **LQ04-LQ08 are not started.** Lifecycle fixtures and semantic extraction are not
 new endpoint/codec compatibility support; untested vendor/ABI tuples remain excluded. This does not

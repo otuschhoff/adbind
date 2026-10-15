@@ -10,9 +10,14 @@ Operational instructions and qualification boundaries are in
 The [Linux query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md) proposes
 source-verified winbind/SSSD identity adapters, other Linux query socket
 coverage, shared query/cache mappings and LLM-executable implementation phases.
-It is a forward design, not a claim that SSSD or the additional adapters exist.
-LQ01 shared semantics and LQ02 safe multi-endpoint lifecycle are implemented;
-new profile endpoints remain disabled pending their codec phases.
+LQ01-LQ03 implement shared semantics, owned multi-endpoint lifecycle and opt-in
+native winbind identity/domain/DC queries for eight exact frozen client/ABI
+tuples on Linux amd64, including 32-bit NSS/libwbclient callers. Native-only
+operation does not construct a legacy authentication handler. This synthetic
+qualification does not establish live AD/host integration; SSSD (LQ04),
+enumeration (LQ05), other native server ABIs and authentication/private/mutating
+commands are not enabled by the new adapters. See the
+[endpoint deployment contract](DEPLOYMENT_GUIDE.md#identity-query-endpoints-lq02-lq03).
 
 Linux automount synchronization (AM00-AM06) compiles a selected AD subtree to
 owned systemd mount/automount units. Activation is explicitly root-only;
