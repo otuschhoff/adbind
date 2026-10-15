@@ -350,7 +350,7 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer firstSocket.Close()
-	endpoints := []server.QueryEndpoint{{Name: config.LegacyQueryEndpoint, Path: path, Mode: 0666, Legacy: true,
+	endpoints := []server.QueryEndpoint{{Name: config.LegacyQueryEndpoint, Kind: "winbind", Path: path, Mode: 0666, Legacy: true,
 		Adapter: server.QueryAdapter{ConnectionBytes: 1, Serve: func(context.Context, net.Conn) error { return nil }}}}
 	if duplicate, err := server.PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
 		duplicate.Stop()

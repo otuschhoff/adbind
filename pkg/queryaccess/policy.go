@@ -1,0 +1,97 @@
+// Package queryaccess owns local caller authorization, not directory authority
+// or protocol/provider enablement.
+package queryaccess
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
+)
+
+type Family string
+
+const (
+	Winbind  Family = "winbind"
+	NSS      Family = "sssd-nss"
+	SSH      Family = "ssh"
+	Sudo     Family = "sudo"
+	InfoPipe Family = "infopipe"
+
+	MaxAllowedUIDs        = 64
+	MaxUID         uint32 = 1<<32 - 2 // Linux reserves (uid_t)-1 as an invalid UID.
+)
+
+// Policy is immutable after construction. Its zero value denies every caller,
+// including root. It must only be checked against transport-verified identities.
+type Policy struct {
+	family Family
+	uids   []uint32
+}
+
+func NewPolicy(family Family, allowedUIDs []uint32) (Policy, error) {
+	switch family {
+	case Winbind, NSS:
+		if len(allowedUIDs) != 0 {
+			return Policy{}, fmt.Errorf("%s is public; sensitive-family allowlists cannot restrict or authorize it", family)
+		}
+	case SSH, Sudo, InfoPipe:
+	default:
+		return Policy{}, fmt.Errorf("unknown query access family %q", family)
+	}
+	if len(allowedUIDs) > MaxAllowedUIDs {
+		return Policy{}, fmt.Errorf("%s allows at most %d caller UIDs", family, MaxAllowedUIDs)
+	}
+	uids := slices.Clone(allowedUIDs)
+	slices.Sort(uids)
+	for index, uid := range uids {
+		if uid > MaxUID {
+			return Policy{}, fmt.Errorf("%s caller UID must not be the invalid UID sentinel", family)
+		}
+		if index > 0 && uids[index-1] == uid {
+			return Policy{}, fmt.Errorf("%s contains duplicate caller UIDs", family)
+		}
+	}
+	return Policy{family: family, uids: uids}, nil
+}
+
+func (p Policy) Family() Family { return p.family }
+
+func (p Policy) AuthorizeUID(uid uint32) error {
+	if uid <= MaxUID {
+		switch p.family {
+		case Winbind, NSS:
+			return nil
+		case SSH, Sudo, InfoPipe:
+			if _, ok := slices.BinarySearch(p.uids, uid); ok {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("query caller access denied for family %q: %w", p.family, fs.ErrPermission)
+}
+
+// ForEndpoint binds a policy to the responder kind, preventing one family's
+// allowlist from being used by another. InfoPipe instead verifies D-Bus senders.
+func (p Policy) ForEndpoint(kind string) (Policy, error) {
+	var family Family
+	switch kind {
+	case "winbind":
+		family = Winbind
+	case "sssd-nss":
+		family = NSS
+	case "sssd-ssh":
+		family = SSH
+	case "sssd-sudo":
+		family = Sudo
+	default:
+		return Policy{}, errors.New("query endpoint has no defined caller access boundary")
+	}
+	if p.family == "" {
+		return NewPolicy(family, nil)
+	}
+	if p.family != family {
+		return Policy{}, errors.New("query endpoint kind and caller access family differ")
+	}
+	return p, nil
+}

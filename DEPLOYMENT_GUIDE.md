@@ -966,6 +966,46 @@ declarations. At most sixteen explicit endpoints are accepted. All endpoint
 topology, profiles, permissions, ownership, activation and limits are
 restart-only, including changes to disabled declarations.
 
+#### Sensitive extension caller policy (LQ06 prerequisite)
+
+SSH public-key, sudo rule and selected InfoPipe queries use independent explicit
+local UID allowlists:
+
+```yaml
+identity_queries:
+  access:
+    ssh:
+      allowed_uids: [1001] # Example dedicated SSH helper UID; select your own.
+    sudo:
+      allowed_uids: [0] # Root is allowed only when explicitly listed.
+    infopipe:
+      allowed_uids: []
+```
+
+Omitting a family, omitting its list or supplying `[]` denies every caller,
+including root. Socket ownership, filesystem access, machine LDAP read
+credentials and another family's allowlist grant no implicit query permission.
+Each list accepts at most 64 distinct integer UIDs, from 0 through 4294967294;
+names, wildcards, negative/sentinel UIDs, duplicates, nulls and quoted numeric
+strings are rejected. Changes require a restart. Policy-only output reports
+these lists under `settings.query_access`; it does not read credentials or
+contact a directory.
+
+**This is an authorization prerequisite, not an implemented extension service.**
+These declarations neither enable an endpoint nor select a directory schema,
+search base or provider. SSH/sudo/InfoPipe responders and their reference-client
+matrices remain pending; their endpoint kinds are still rejected by runtime
+configuration. The Unix listener gate uses kernel peer credentials before
+calling an adapter, counts access denials separately and never trusts an
+invoking-user UID supplied inside a request. Future InfoPipe integration must
+resolve the authenticated D-Bus sender through the bus and apply its own family
+policy; the Unix gate is not a D-Bus authorization implementation.
+
+Existing public native winbind and SSSD NSS identity queries remain public to
+callers admitted by the socket. Optional ordinary NSS databases will require
+their own explicitly configured, qualified providers before becoming available;
+these allowlists do not enable them or make LDAP data generally public.
+
 Native and SSSD queries require the provisioned protected machine/Domain generation;
 the policy-only plan does not verify keytab usability or directory readiness.
 For query-only operation, set `winbind.enabled: false` and explicitly enable

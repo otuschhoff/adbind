@@ -25,7 +25,7 @@ func queryFixture(t *testing.T, count int, serve func(context.Context, net.Conn)
 	result := make([]QueryEndpoint, count)
 	for index := range result {
 		name := string(rune('a' + index))
-		result[index] = QueryEndpoint{Name: name, Kind: "test", Profile: "fixture-only",
+		result[index] = QueryEndpoint{Name: name, Kind: "sssd-nss", Profile: "fixture-only",
 			Path: filepath.Join(root, name), Mode: 0600, Adapter: QueryAdapter{ConnectionBytes: 128, Serve: serve}}
 	}
 	return result

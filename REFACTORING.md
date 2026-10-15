@@ -113,7 +113,14 @@ Explicit negative oracles prevent disabled/provider/too-large failures becoming
 EOF. Real protected LDAP/cache controls, targeted repeated races, unchanged
 full `make check`, 30-second native/SSSD fuzzing and Windows/arm64 cross-builds
 pass. See [LQ05 decisions and exact evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#76-lq05-enumeration-and-coherence-implementation).
-**LQ06-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
+**LQ06 has begun with its approved caller-authorization prerequisite:** explicit
+per-family SSH/sudo/InfoPipe UID allowlists deny access by default, including
+root. Strict configuration, immutable policies, restart-only changes, effective
+planning and a kernel-peer Unix listener gate with separate denial counters are
+implemented. This does not enable a directory provider or extension responder;
+InfoPipe D-Bus authorization and all nine LQ06 protocol/provider work units
+remain open. See [policy boundary and remaining scope](LINUX_QUERY_PROTOCOL_DESIGN.md#77-lq06-caller-authorization-prerequisite).
+**LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is
 explicitly unavailable, not a fabricated empty result.

@@ -19,6 +19,7 @@ var queryProfile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
 
 type IdentityQueriesConfig struct {
 	Endpoints   []QueryEndpointConfig `yaml:"endpoints" json:"endpoints"`
+	Access      QueryAccessConfig     `yaml:"access" json:"access"`
 	Enumeration struct {
 		Enabled bool `yaml:"enabled" json:"enabled"`
 	} `yaml:"enumeration" json:"enumeration"`
@@ -50,6 +51,9 @@ type EffectiveQueryEndpoint struct {
 func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 	if c.Profile() != LinuxWinbindProfile {
 		return nil, fmt.Errorf("identity query endpoints require linux_winbind")
+	}
+	if _, err := c.EffectiveQueryAccess(); err != nil {
+		return nil, err
 	}
 	result := make([]EffectiveQueryEndpoint, 0)
 	global := c.ServiceLimits.WithDefaults()
@@ -171,6 +175,7 @@ func (c *Config) cloneIdentityQueries() {
 		return
 	}
 	copy := *c.IdentityQueries
+	copy.Access = copy.Access.clone()
 	copy.Endpoints = append([]QueryEndpointConfig(nil), copy.Endpoints...)
 	for index := range copy.Endpoints {
 		copy.Endpoints[index].UID = cloneValue(copy.Endpoints[index].UID)

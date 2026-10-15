@@ -1525,6 +1525,50 @@ deletion, eviction, raw writes, attribute expiry and store replacement reject
 stale snapshots. No live AD, host service, credential or NSS/PAM setting was
 changed. These results close LQ05, not LQ06-LQ08 or release/live qualification.
 
+### 7.7 LQ06 caller authorization prerequisite
+
+The approved policy separates local caller permission from directory authority
+and provider enablement. `identity_queries.access.{ssh,sudo,infopipe}.allowed_uids`
+contains independent explicit UID lists. Missing/empty lists deny everyone,
+including root; there is no implicit machine-credential, socket-owner, group,
+request-payload or cross-family authorization. Each list has a maximum of 64
+distinct UIDs, accepts 0 through 4294967294 and rejects Linux's invalid UID
+sentinel. Strict YAML shape/type checks, immutable policy copies, detached
+configuration snapshots, restart-only changes and effective policy output are
+implemented.
+
+[Caller policies](pkg/queryaccess/policy.go) are transport-neutral and immutable;
+their zero value denies access. The [Unix endpoint owner](pkg/server/query_endpoints.go)
+binds each policy to the responder kind, reads kernel peer credentials, and
+rejects unauthorized connections before entering an adapter or provider.
+Access-denial counters are separate from missing-peer and adapter failures;
+logs do not expose caller IDs or request contents. Known public native winbind
+and SSSD NSS identity responders retain public access under their existing
+socket admission policy. Unknown kinds and cross-family policy assignments fail
+before listener creation.
+
+The policy can be staged without any endpoint. It does not select schemas,
+providers, projection allowlists or methods and cannot enable a query family.
+In particular, InfoPipe still requires authenticated D-Bus sender resolution,
+bus policy, per-method/property projection and real-client denial controls;
+sharing the UID policy does not qualify that transport. SSH/sudo protocol error
+and client fallback behavior must likewise be qualified before enabling their
+responders. Optional public NSS databases still require explicit qualified
+provider opt-in; machine LDAP readability alone is not such an opt-in.
+
+This prerequisite is implemented, **not full LQ06 or Level B completion**.
+All nine protocol/provider work units below remain open. Targeted policy,
+configuration and real Unix listener tests cover empty/missing lists, explicit
+root/non-root permission, family isolation, bounds, trusted peers, denial before
+adapter entry, resource drain, policy copying and restart behavior. Existing
+eight-profile native and eight-profile SSSD reference-client matrices continue
+to pass; these prove identity-query compatibility, not extension qualification.
+The unchanged full `make check` passes, including fixed-seed count-two and
+randomized count-three races (final CLI 95.022 seconds; automount 228.896 seconds
+within its unchanged 300-second budget). Targeted count-two races and Windows
+amd64/Linux arm64 daemon cross-builds also pass. Cross-builds do not extend the
+qualified Linux amd64 query-server support boundary.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -1668,6 +1712,10 @@ All cursors/bytes drain on reset/disconnect/retirement/timeout/shutdown.
 
 **Prerequisite:** LQ05. **Touch:** optional schema/provider owners and only the
 specific extension responder being implemented.
+
+**Status:** caller authorization prerequisite implemented in
+[section 7.7](#77-lq06-caller-authorization-prerequisite); the nine work units
+and full phase exit remain open.
 
 Implement netgroup, services and host/network families according to actual
 upstream client availability. Then add independent SSSD automount/SSH/sudo

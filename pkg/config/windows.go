@@ -684,6 +684,22 @@ func validatePlanYAML(body []byte, c *Config) error {
 		if path == "identity_queries.endpoints" && node.Kind != yaml.SequenceNode {
 			return fmt.Errorf("identity_queries.endpoints must be a YAML sequence")
 		}
+		if path == "identity_queries.access" || path == "identity_queries.access.ssh" ||
+			path == "identity_queries.access.sudo" || path == "identity_queries.access.infopipe" {
+			if node.Kind != yaml.MappingNode {
+				return fmt.Errorf("%s must be a YAML mapping", path)
+			}
+		}
+		if strings.HasPrefix(path, "identity_queries.access.") && strings.HasSuffix(path, ".allowed_uids") {
+			if node.Kind != yaml.SequenceNode {
+				return fmt.Errorf("%s must be a YAML sequence", path)
+			}
+			for _, uid := range node.Content {
+				if uid.Kind != yaml.ScalarNode || uid.Tag != "!!int" {
+					return fmt.Errorf("%s requires integer UIDs", path)
+				}
+			}
+		}
 		if path == "identity_queries.endpoints[].mode" && (node.Kind != yaml.ScalarNode || node.Tag != "!!str") {
 			return fmt.Errorf("identity_queries endpoint mode requires a quoted octal string")
 		}
@@ -718,7 +734,8 @@ func validatePlanYAML(body []byte, c *Config) error {
 		}
 		if node.Kind == yaml.SequenceNode {
 			itemPath := path
-			if path == "identity_queries.endpoints" {
+			if path == "identity_queries.endpoints" ||
+				strings.HasPrefix(path, "identity_queries.access.") && strings.HasSuffix(path, ".allowed_uids") {
 				itemPath += "[]"
 			}
 			for _, item := range node.Content {
