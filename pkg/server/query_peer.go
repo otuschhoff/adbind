@@ -2,7 +2,13 @@
 
 package server
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"io/fs"
+
+	"github.com/otuschhoff/adbind/pkg/queryaccess"
+)
 
 type QueryPeer struct {
 	PID int32
@@ -14,6 +20,18 @@ type queryPeerKey struct{}
 
 // QueryPeerFromContext returns kernel credentials, never packet PID/UID fields.
 func QueryPeerFromContext(ctx context.Context) (QueryPeer, bool) {
+	if ctx == nil {
+		return QueryPeer{}, false
+	}
 	peer, ok := ctx.Value(queryPeerKey{}).(QueryPeer)
 	return peer, ok
+}
+
+// AuthorizeQueryPeer never accepts caller identities from request packets.
+func AuthorizeQueryPeer(ctx context.Context, policy queryaccess.Policy) error {
+	peer, ok := QueryPeerFromContext(ctx)
+	if !ok || peer.PID <= 0 {
+		return fmt.Errorf("query caller has no verified kernel identity: %w", fs.ErrPermission)
+	}
+	return policy.AuthorizeUID(peer.UID)
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/queryaccess"
 )
 
 // QueryAdapter owns framing and request deadlines, not listeners or admission.
@@ -33,29 +34,32 @@ type QueryEndpoint struct {
 	Capabilities              []string
 	Limits                    netutil.Limits
 	Adapter                   QueryAdapter
+	Access                    queryaccess.Policy
 }
 
 type QueryEndpointStatus struct {
-	Name         string                    `json:"name"`
-	Kind         string                    `json:"kind"`
-	Profile      string                    `json:"profile"`
-	Enumeration  bool                      `json:"enumeration"`
-	Capabilities []string                  `json:"capabilities,omitempty"`
-	Bound        bool                      `json:"bound"`
-	Activated    bool                      `json:"activated"`
-	PeerFailures uint64                    `json:"peer_failures"`
-	ServeErrors  uint64                    `json:"serve_errors"`
-	Admission    netutil.AdmissionSnapshot `json:"admission"`
+	Name          string                    `json:"name"`
+	Kind          string                    `json:"kind"`
+	Profile       string                    `json:"profile"`
+	Enumeration   bool                      `json:"enumeration"`
+	Capabilities  []string                  `json:"capabilities,omitempty"`
+	Bound         bool                      `json:"bound"`
+	Activated     bool                      `json:"activated"`
+	PeerFailures  uint64                    `json:"peer_failures"`
+	AccessDenials uint64                    `json:"access_denials"`
+	ServeErrors   uint64                    `json:"serve_errors"`
+	Admission     netutil.AdmissionSnapshot `json:"admission"`
 }
 
 type queryListener struct {
-	endpoint     QueryEndpoint
-	listener     net.Listener
-	owned        os.FileInfo
-	work         *netutil.Work
-	bound        atomic.Bool
-	peerFailures atomic.Uint64
-	serveErrors  atomic.Uint64
+	endpoint      QueryEndpoint
+	listener      net.Listener
+	owned         os.FileInfo
+	work          *netutil.Work
+	bound         atomic.Bool
+	peerFailures  atomic.Uint64
+	accessDenials atomic.Uint64
+	serveErrors   atomic.Uint64
 }
 
 type QueryEndpoints struct {
@@ -95,6 +99,11 @@ func PrepareQueryEndpoints(endpoints []QueryEndpoint, limits netutil.Limits, act
 	}
 	names, paths, activationNames := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, endpoint := range endpoints {
+		access, err := endpoint.Access.ForEndpoint(endpoint.Kind)
+		if err != nil {
+			return nil, fmt.Errorf("query endpoint %s access: %w", endpoint.Name, err)
+		}
+		endpoint.Access = access
 		if endpoint.Name == "" || names[endpoint.Name] || paths[endpoint.Path] {
 			return nil, errors.New("query endpoint name/path collision")
 		}
@@ -213,7 +222,8 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 			Profile: item.endpoint.Profile, Enumeration: item.endpoint.Enumeration,
 			Capabilities: append([]string(nil), item.endpoint.Capabilities...),
 			Bound:        item.bound.Load(), Activated: item.endpoint.ActivationName != "",
-			PeerFailures: item.peerFailures.Load(), ServeErrors: item.serveErrors.Load(), Admission: item.work.Admission()})
+			PeerFailures: item.peerFailures.Load(), AccessDenials: item.accessDenials.Load(),
+			ServeErrors: item.serveErrors.Load(), Admission: item.work.Admission()})
 	}
 	return result
 }
@@ -298,6 +308,11 @@ func (set *QueryEndpoints) accept(item *queryListener) error {
 				return
 			}
 			ctx := context.WithValue(set.work.Context, queryPeerKey{}, peer)
+			if err := AuthorizeQueryPeer(ctx, item.endpoint.Access); err != nil {
+				item.accessDenials.Add(1)
+				logging.Infof("Query endpoint %s: caller access denied", item.endpoint.Name)
+				return
+			}
 			if err := item.endpoint.Adapter.Serve(ctx, conn); err != nil {
 				item.serveErrors.Add(1)
 				logging.Infof("Query endpoint %s: adapter failed", item.endpoint.Name)
