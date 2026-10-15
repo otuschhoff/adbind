@@ -22,6 +22,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/hostconfig"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/listeners"
@@ -66,24 +67,25 @@ type linuxRuntimeOptions struct {
 }
 
 type linuxRuntimeSnapshot struct {
-	StateDirectory  string                       `json:"state_directory"`
-	Readiness       string                       `json:"readiness"`
-	DirectoryReady  bool                         `json:"directory_ready"`
-	WinbindEnabled  bool                         `json:"winbind_enabled"`
-	WinbindBound    bool                         `json:"winbind_bound"`
-	SocketActivated bool                         `json:"socket_activated"`
-	ShutdownOverrun bool                         `json:"shutdown_overrun"`
-	Policy          config.LinuxSettings         `json:"policy"`
-	Listeners       listeners.Health             `json:"listeners"`
-	DCs             []dcrouter.HealthSnapshot    `json:"dcs"`
-	Logging         logging.LoggingHealth        `json:"logging"`
-	LDAP            *ldapproxy.Metrics           `json:"ldap,omitempty"`
-	Generation      uint64                       `json:"generation"`
-	Retired         int                          `json:"retired_generations"`
-	Preparing       bool                         `json:"preparing"`
-	ReloadError     string                       `json:"reload_error,omitempty"`
-	Automount       *automount.WorkerStatus      `json:"automount,omitempty"`
-	IdentityQueries []server.QueryEndpointStatus `json:"identity_queries"`
+	StateDirectory  string                         `json:"state_directory"`
+	Readiness       string                         `json:"readiness"`
+	DirectoryReady  bool                           `json:"directory_ready"`
+	WinbindEnabled  bool                           `json:"winbind_enabled"`
+	WinbindBound    bool                           `json:"winbind_bound"`
+	SocketActivated bool                           `json:"socket_activated"`
+	ShutdownOverrun bool                           `json:"shutdown_overrun"`
+	Policy          config.LinuxSettings           `json:"policy"`
+	Listeners       listeners.Health               `json:"listeners"`
+	DCs             []dcrouter.HealthSnapshot      `json:"dcs"`
+	Logging         logging.LoggingHealth          `json:"logging"`
+	LDAP            *ldapproxy.Metrics             `json:"ldap,omitempty"`
+	Generation      uint64                         `json:"generation"`
+	Retired         int                            `json:"retired_generations"`
+	Preparing       bool                           `json:"preparing"`
+	ReloadError     string                         `json:"reload_error,omitempty"`
+	Automount       *automount.WorkerStatus        `json:"automount,omitempty"`
+	IdentityQueries []server.QueryEndpointStatus   `json:"identity_queries"`
+	Enumeration     identityquery.EnumerationStats `json:"enumeration"`
 }
 
 type linuxEngine struct {
@@ -336,25 +338,26 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		}
 		var adapter server.QueryAdapter
 		var capabilities []string
+		enumeration := endpoint.Enumeration
 		if endpoint.Legacy {
 			adapter = engine.winbind.QueryAdapter()
 		} else if endpoint.Kind == "sssd-nss" {
-			responder, err := sssdquery.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			responder, err := sssdquery.NewWithEnumeration(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, enumeration)
 			if err != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
 			}
-			adapter = server.QueryAdapter{ConnectionBytes: sssdquery.ConnectionBytes, Serve: responder.Serve}
-			capabilities, err = sssdquery.Capabilities(endpoint.Profile)
+			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
+			capabilities, err = sssdquery.EnabledCapabilities(endpoint.Profile, enumeration)
 			if err != nil {
 				return nil, err
 			}
 		} else {
-			responder, err := winbindquery.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			responder, err := winbindquery.NewWithEnumeration(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, enumeration)
 			if err != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
 			}
-			adapter = server.QueryAdapter{ConnectionBytes: winbindquery.ConnectionBytes, Serve: responder.Serve}
-			capabilities, err = winbindquery.Capabilities(endpoint.Profile)
+			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
+			capabilities, err = winbindquery.EnabledCapabilities(endpoint.Profile, enumeration)
 			if err != nil {
 				return nil, err
 			}
@@ -370,7 +373,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		endpoints = append(endpoints, server.QueryEndpoint{Name: endpoint.Name, Kind: endpoint.Kind,
 			Profile: endpoint.Profile, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
 			ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
-			Enumeration: endpoint.Legacy, Capabilities: capabilities, Adapter: adapter})
+			Enumeration: enumeration, Capabilities: capabilities, Adapter: adapter})
 	}
 	if len(endpoints) > 0 {
 		activated := engine.activations
@@ -522,6 +525,7 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing}
 	if engine.queries != nil {
 		result.IdentityQueries = engine.queries.Snapshot()
+		result.Enumeration = identityquery.EnumerationUsage()
 	}
 	if engine.automount != nil {
 		automountStatus := engine.automount.Snapshot()

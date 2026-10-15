@@ -63,8 +63,8 @@ func (d *Domain) IdentityCapacity() IdentityCapacityStats {
 	return stats
 }
 
-func (d *Domain) identityStore() *persist.Store {
-	if d.idx != nil && d.idx.store != nil {
+func (d *domainState) identityStore() *persist.Store {
+	if d != nil && d.idx != nil && d.idx.store != nil {
 		return d.idx.store
 	}
 	return persist.Global()

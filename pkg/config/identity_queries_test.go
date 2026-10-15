@@ -14,6 +14,41 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
+func TestQueryEndpointPlanAdmissionReservationThresholds(t *testing.T) {
+	for _, kind := range []string{"winbind", "sssd-nss"} {
+		for _, enumeration := range []bool{false, true} {
+			reservation := 2 << 20
+			if enumeration {
+				reservation = 4 << 20
+			}
+			for _, inherited := range []bool{false, true} {
+				for _, budget := range []int{reservation - 1, reservation} {
+					t.Run(fmt.Sprintf("%s/enum-%t/inherited-%t/bytes-%d", kind, enumeration, inherited, budget), func(t *testing.T) {
+						global, limits := 8<<20, fmt.Sprintf(", limits: {max_bytes: %d}", budget)
+						if inherited {
+							global, limits = budget, ""
+						}
+						body := fmt.Sprintf("domain: {dns_domain: example.test}\nwinbind: {enabled: false}\n"+
+							"service_limits: {max_bytes: %d}\nidentity_queries:\n  enumeration: {enabled: %t}\n"+
+							"  endpoints:\n    - {name: query, enabled: true, kind: %s, path: /run/adbind/query, profile: debian12-amd64%s}\n",
+							global, enumeration, kind, limits)
+						cfg, err := ParseOfflineConfigPlan([]byte(body))
+						if (err != nil) != (budget < reservation) {
+							t.Fatal("plan disagrees with required adapter working-set reservation", err)
+						}
+						if err == nil {
+							endpoints, err := cfg.EffectiveQueryEndpoints()
+							if err != nil || len(endpoints) != 1 || endpoints[0].Enumeration != enumeration {
+								t.Fatal("effective plan lost enumeration policy", endpoints, err)
+							}
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
 func TestNativeQueryPolicyRequiresExactQualifiedTuple(t *testing.T) {
 	for _, profile := range protocol.NativeWinbindProfiles() {
 		body := fmt.Sprintf("domain: {dns_domain: example.test, netbios_name: EXAMPLE}\nwinbind: {enabled: false}\n"+
@@ -118,7 +153,6 @@ func TestQueryEndpointPolicyRejectsAmbiguousOrUnsafeDefinitions(t *testing.T) {
 		"duration-over-global": base + "      limits: {request_timeout: 6s}\n",
 		"invalid-activation":   base + "      activation_name: a:b\n",
 		"reserved-activation":  base + "      activation_name: " + LegacyQueryEndpoint + "\n",
-		"enumeration":          base + "  enumeration: {enabled: true}\n",
 		"null":                 "domain: {dns_domain: example.test}\nidentity_queries: null\n",
 		"empty-list-as-map":    "domain: {dns_domain: example.test}\nidentity_queries: {endpoints: {}}\n",
 		"quoted-enabled":       base + "      enabled: 'false'\n",

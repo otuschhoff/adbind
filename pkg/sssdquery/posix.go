@@ -23,48 +23,25 @@ func posix(ctx context.Context, service *identityquery.Service, query lookup) ([
 		}
 		e.word(1)
 		e.word(0)
-		e.word(user.UID)
-		e.word(user.GID)
-		e.text(qualified(user.Username, user.Domain))
-		e.text("*")
-		e.text(user.Gecos)
-		e.text(user.HomeDirectory)
-		e.text(user.Shell)
+		appendUser(&e, user)
 	case "GETGRNAM", "GETGRGID":
 		var group *ldapattr.GroupInfo
 		var err error
 		if query.command == "GETGRGID" {
-			group, err = service.GroupByGID(ctx, query.id)
+			group, err = service.NativeGroupByGID(ctx, query.id)
 		} else {
-			group, err = service.GroupByName(ctx, query.name)
+			group, err = service.NativeGroupByName(ctx, query.name)
 		}
 		if err != nil {
 			return nil, err
 		}
 		e.word(1)
 		e.word(0)
-		e.word(group.GID)
-		if len(group.Members) > (maxBodySize-16)/2 {
-			return nil, queryError(identityquery.TooLarge, "SSSD group member count exceeds packet limit")
-		}
-		e.word(uint32(len(group.Members)))
-		e.text(qualified(group.Name, group.Domain))
-		e.text("*")
-		if e.err != nil {
-			return nil, e.err
-		}
-		for _, member := range group.Members {
-			user, err := service.UserByName(ctx, member)
-			if err != nil {
-				return nil, err
-			}
-			e.text(qualified(user.Username, user.Domain))
-			if e.err != nil {
-				break
-			}
+		if err := appendGroup(ctx, service, &e, group); err != nil {
+			return nil, err
 		}
 	case "INITGR":
-		membership, err := service.Groups(ctx, query.name)
+		membership, err := service.NativeGroups(ctx, query.name)
 		if err != nil {
 			return nil, err
 		}
@@ -81,4 +58,38 @@ func posix(ctx context.Context, service *identityquery.Service, query lookup) ([
 		return nil, queryError(identityquery.Unsupported, "unsupported SSSD POSIX query")
 	}
 	return e.body, e.err
+}
+
+func appendUser(e *encoder, user *ldapattr.UserInfo) {
+	e.word(user.UID)
+	e.word(user.GID)
+	e.text(qualified(user.Username, user.Domain))
+	e.text("*")
+	e.text(user.Gecos)
+	e.text(user.HomeDirectory)
+	e.text(user.Shell)
+}
+
+func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder, group *ldapattr.GroupInfo) error {
+	e.word(group.GID)
+	if len(group.Members) > (maxBodySize-16)/2 {
+		return queryError(identityquery.TooLarge, "SSSD group member count exceeds packet limit")
+	}
+	e.word(uint32(len(group.Members)))
+	e.text(qualified(group.Name, group.Domain))
+	e.text("*")
+	if e.err != nil {
+		return e.err
+	}
+	for _, member := range group.Members {
+		user, err := service.UserByName(ctx, member)
+		if err != nil {
+			return err
+		}
+		e.text(qualified(user.Username, user.Domain))
+		if e.err != nil {
+			return e.err
+		}
+	}
+	return nil
 }

@@ -7,15 +7,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -96,6 +99,14 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			enumSource, err := filepath.Abs("../../internal/querytest/testdata/nss_enumeration_client.c")
+			if err != nil {
+				t.Fatal(err)
+			}
+			sidSource, err := filepath.Abs("testdata/wbc_sid_batch_membership.c")
+			if err != nil {
+				t.Fatal(err)
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
@@ -105,6 +116,8 @@ func TestStockNativeQueryMatrix(t *testing.T) {
 				"--mount", "type=bind,src="+path+",dst=/inventory.json,readonly",
 				"--mount", "type=bind,src="+frozen+",dst=/frozen.json,readonly",
 				"--mount", "type=bind,src="+source+",dst=/wbc-client.c,readonly",
+				"--mount", "type=bind,src="+enumSource+",dst=/enum-client.c,readonly",
+				"--mount", "type=bind,src="+sidSource+",dst=/wbc-sid-batch-membership.c,readonly",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockNativeQueryContainer$", "-test.v", "-test.timeout=25s")
 			output, err := command.CombinedOutput()
 			t.Logf("immutable profile=%s image=%s\n%s", profile.ID(), tuple.ImageID, output)
@@ -185,25 +198,32 @@ func TestStockNativeQueryContainer(t *testing.T) {
 		t.Skip("isolated stock-client container helper")
 	}
 	client := verifyClient(t, id)
-	service, _ := newFixture(t)
+	service, backend := newFixture(t)
+	querytest.ExpandEnumeration(backend)
+	var failure atomic.Pointer[identityquery.Error]
 	borrow := func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 		if peer, ok := server.QueryPeerFromContext(ctx); !ok || peer.PID <= 0 {
 			t.Error("official native query lost kernel peer context")
 		}
+		if err := failure.Load(); err != nil {
+			return err
+		}
 		return read(ctx, service)
 	}
-	responder, err := New(id, borrow, netutil.Limits{})
+	responder, err := NewWithEnumeration(id, borrow, netutil.Limits{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var current atomic.Pointer[Responder]
+	current.Store(responder)
 	path := "/run/samba/winbindd/pipe"
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		t.Fatal(err)
 	}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{
 		Name: "native", Kind: "winbind", Profile: id, Path: path, Mode: 0666,
-		Adapter: server.QueryAdapter{ConnectionBytes: ConnectionBytes, Serve: func(ctx context.Context, conn net.Conn) error {
-			err := responder.Serve(ctx, conn)
+		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error {
+			err := current.Load().Serve(ctx, conn)
 			if err != nil {
 				t.Logf("synthetic native transport failure: %v", err)
 			}
@@ -321,6 +341,55 @@ func TestStockNativeQueryContainer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("direct official libwbclient C queries failed: %v", err)
 	}
+	sidArgs := []string{"-Wall", "-Wextra", "-Werror", "-std=c11", "-fuse-ld=bfd",
+		"-I/lq03/include", "/wbc-sid-batch-membership.c", client.Path, "-o", "/work/wbc-sid-batch-membership"}
+	if client.ELFClass == 1 {
+		sidArgs = append([]string{"-m32"}, sidArgs...)
+	}
+	if output, err := exec.CommandContext(ctx, "/usr/bin/gcc", sidArgs...).CombinedOutput(); err != nil {
+		t.Fatalf("compile SID/membership oracle: %v: %s", err, output)
+	}
+	if output, err := exec.CommandContext(ctx, "/work/wbc-sid-batch-membership").CombinedOutput(); err != nil {
+		t.Fatalf("official SID/membership queries: %v: %s", err, output)
+	} else {
+		t.Logf("official SID/membership queries: %s", output)
+	}
+	enumArgs := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "/enum-client.c", "-ldl", "-o", "/work/enum-client"}
+	if client.ELFClass == 1 {
+		enumArgs = append([]string{"-m32"}, enumArgs...)
+	}
+	if output, err := exec.CommandContext(ctx, "/usr/bin/gcc", enumArgs...).CombinedOutput(); err != nil {
+		t.Fatalf("compile NSS enumeration oracle: %v: %s", err, output)
+	}
+	t.Run("concurrent-enumerations", func(t *testing.T) {
+		for range 3 {
+			t.Run("client", func(t *testing.T) {
+				t.Parallel()
+				output, err := exec.CommandContext(ctx, "/work/enum-client", "winbind").CombinedOutput()
+				if err != nil {
+					t.Fatalf("official complete enumeration: %v: %s", err, output)
+				}
+				t.Logf("official complete enumeration: %s", output)
+			})
+		}
+	})
+	for _, code := range []identityquery.Code{identityquery.Unavailable, identityquery.Denied, identityquery.Busy, identityquery.TooLarge, identityquery.Deadline} {
+		failure.Store(&identityquery.Error{Code: code, Cause: errors.New("synthetic enumeration failure")})
+		output, err := exec.CommandContext(ctx, "/work/enum-client", "winbind", "failure").CombinedOutput()
+		if err != nil {
+			t.Fatalf("enumeration %s became EOF: %v: %s", code, err, output)
+		}
+		t.Logf("official enumeration %s: %s", code, output)
+	}
+	failure.Store(nil)
+	disabled, err := New(id, borrow, netutil.Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.Store(disabled)
+	if output, err := exec.CommandContext(ctx, "/work/enum-client", "winbind", "failure").CombinedOutput(); err != nil {
+		t.Fatalf("disabled enumeration became EOF: %v: %s", err, output)
+	}
 }
 
 func assertOfficialOutput(t *testing.T, operation, output string) {
@@ -363,7 +432,7 @@ func assertOfficialOutput(t *testing.T, operation, output string) {
 	case "--user-sids":
 		want = fixtureSID + "-1000\n" + fixtureSID + "-2000\n" + fixtureSID + "-2001"
 	case "--user-domgroups":
-		want = fixtureSID + "-2000\n" + fixtureSID + "-2001"
+		want = fixtureSID + "-1000\n" + fixtureSID + "-2000\n" + fixtureSID + "-2001"
 	default:
 		t.Fatalf("official output assertion missing for %s", operation)
 	}

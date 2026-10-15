@@ -2,6 +2,7 @@ package identityquery
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
@@ -25,6 +26,8 @@ type UnixID struct {
 	Value uint32
 	Kind  Kind
 }
+
+const nativeMembershipLimit = 4096
 
 func validAccount(name, sid string, kind int) error {
 	if !validName(name) {
@@ -66,6 +69,31 @@ func (s *Service) LookupSID(ctx context.Context, sid string) (Account, error) {
 	return execute(ctx, s, func(view session) (Account, error) {
 		result, _, err := s.accountSID(view, sid)
 		return result, err
+	})
+}
+
+// NativeSIDNameType keeps the native SID_NAME_ALIAS distinction out of Kind,
+// whose Group value is shared by POSIX groups and aliases.
+func (s *Service) NativeSIDNameType(ctx context.Context, sid string) (uint32, error) {
+	return execute(ctx, s, func(view session) (uint32, error) {
+		account, owner, err := s.accountSID(view, sid)
+		if err != nil {
+			return 0, err
+		}
+		provider, ok := view.backends[owner].(interface {
+			NativeSIDNameType(string) (uint32, error)
+		})
+		if !ok {
+			return uint32(account.Kind), nil
+		}
+		kind, err := provider.NativeSIDNameType(account.SID)
+		if err != nil {
+			return 0, required(err)
+		}
+		if account.Kind == User && kind != 1 || account.Kind == Group && kind != 2 && kind != 4 {
+			return 0, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		}
+		return kind, nil
 	})
 }
 
@@ -239,6 +267,302 @@ func (s *Service) SIDToUnixID(ctx context.Context, sid string, kind Kind) (UnixI
 			return UnixID{}, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
 		}
 		return id, nil
+	})
+}
+
+// UnixIDsToSIDs preserves input positions (including duplicates). An empty SID
+// denotes authoritative absence, never a provider or mapping-validation error.
+func (s *Service) UnixIDsToSIDs(ctx context.Context, ids []UnixID) ([]string, error) {
+	return execute(ctx, s, func(view session) ([]string, error) {
+		for _, id := range ids {
+			if err := validID(id); err != nil {
+				return nil, err
+			}
+		}
+		ctx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
+		result := make([]string, len(ids))
+		for i, id := range ids {
+			sid, err := s.UnixIDToSID(ctx, id)
+			if CodeOf(err) == NotFound {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			result[i] = sid
+		}
+		return result, nil
+	})
+}
+
+// SIDsToUnixIDs uses a zero Kind for an unmapped position. All positive and
+// negative rows share the same source views and final generation fence.
+func (s *Service) SIDsToUnixIDs(ctx context.Context, sids []string) ([]UnixID, error) {
+	return execute(ctx, s, func(view session) ([]UnixID, error) {
+		canonical := make([]string, len(sids))
+		for i, sid := range sids {
+			var err error
+			canonical[i], err = ldapattr.CanonicalSID(sid)
+			if err != nil {
+				return nil, failure(InvalidRequest, err)
+			}
+		}
+		ctx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
+		result := make([]UnixID, len(sids))
+		for i, sid := range canonical {
+			account, _, err := s.accountSID(view, sid)
+			if CodeOf(err) == NotFound {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			result[i], err = s.SIDToUnixID(ctx, sid, account.Kind)
+			if missingUnixMapping(err, account.Kind) {
+				result[i] = UnixID{}
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		return result, nil
+	})
+}
+
+func missingUnixMapping(err error, kind Kind) bool {
+	attribute := "uidNumber"
+	if kind == Group {
+		attribute = "gidNumber"
+	}
+	var mapping *ldapattr.MappingError
+	return errors.Is(err, ldapattr.ErrMissingMapping) && errors.As(err, &mapping) &&
+		strings.EqualFold(mapping.Attribute, attribute)
+}
+
+// NativeUserSIDs implements wb_gettoken's domain_groups_only distinction.
+// Unlike the legacy DomainGroupSIDs projection, the native domain token retains
+// the user, primary group and foreign nested groups; it disables local alias
+// expansion rather than filtering by SID prefix.
+func (s *Service) NativeUserSIDs(ctx context.Context, sid string, domainGroupsOnly bool) ([]string, error) {
+	return execute(ctx, s, func(view session) ([]string, error) {
+		account, owner, err := s.accountSID(view, sid)
+		if err != nil {
+			return nil, err
+		}
+		if account.Kind != User {
+			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		}
+		var candidates []string
+		if backend, ok := view.backends[owner].(interface {
+			NativeUserSIDs(string, bool) ([]string, error)
+		}); ok {
+			candidates, err = backend.NativeUserSIDs(account.SID, domainGroupsOnly)
+		} else {
+			candidates, err = view.backends[owner].GetUserSIDsBySID(account.SID)
+		}
+		if err != nil {
+			return nil, required(err)
+		}
+		if len(candidates) > nativeMembershipLimit {
+			return nil, failure(TooLarge, errors.New("native token exceeds membership limit"))
+		}
+		result := []string{account.SID}
+		seen := map[string]bool{account.SID: true}
+		for _, candidate := range candidates {
+			canonical, err := ldapattr.CanonicalSID(candidate)
+			if err != nil {
+				return nil, err
+			}
+			if !seen[canonical] {
+				if len(result) == nativeMembershipLimit {
+					return nil, failure(TooLarge, errors.New("native token exceeds membership limit"))
+				}
+				result = append(result, canonical)
+				seen[canonical] = true
+			}
+		}
+		return result, nil
+	})
+}
+
+// NativeGroups projects the computed nested token onto POSIX group mappings.
+// The POSIX primary GID and the Windows primaryGroupID are independent facts.
+// Only an explicitly absent gidNumber may exclude a security group.
+func (s *Service) NativeGroups(ctx context.Context, name string) (*Membership, error) {
+	return execute(ctx, s, func(view session) (*Membership, error) {
+		user, owner, err := s.userName(view, name)
+		if err != nil {
+			return nil, err
+		}
+		ctx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
+		sids, err := s.NativeUserSIDs(ctx, user.SID, false)
+		if err != nil {
+			return nil, err
+		}
+		if _, _, err := s.groupID(view, user.GID); err != nil {
+			return nil, required(err)
+		}
+		result := &Membership{User: *user, Primary: user.GID}
+		result.User.Domain = s.scopes[owner].DNSName
+		seen := map[uint32]bool{user.GID: true}
+		for _, sid := range sids {
+			if sid == user.SID {
+				continue
+			}
+			id, err := s.SIDToUnixID(ctx, sid, Group)
+			if missingUnixMapping(err, Group) {
+				continue
+			}
+			if err != nil {
+				return nil, required(err)
+			}
+			if !seen[id.Value] {
+				seen[id.Value] = true
+				result.Supplementary = append(result.Supplementary, id.Value)
+			}
+		}
+		return result, nil
+	})
+}
+
+func (s *Service) nativeGroupMembers(view session, group *ldapattr.GroupInfo, owner int) (*ldapattr.GroupInfo, error) {
+	provider, ok := view.backends[owner].(interface {
+		NativeGroupMemberSIDs(string) ([]string, error)
+	})
+	if !ok {
+		return s.groupMembers(view, group, owner)
+	}
+	sid, err := ldapattr.CanonicalSID(group.SID)
+	if err != nil {
+		return nil, err
+	}
+	members, err := provider.NativeGroupMemberSIDs(sid)
+	if err != nil {
+		return nil, required(err)
+	}
+	if len(members) > nativeMembershipLimit {
+		return nil, failure(TooLarge, errors.New("native group exceeds membership limit"))
+	}
+	copy := *group
+	copy.Domain, copy.Members = s.scopes[owner].DNSName, nil
+	seen := make(map[string]bool)
+	for _, sid := range members {
+		canonical, err := ldapattr.CanonicalSID(sid)
+		if err != nil {
+			return nil, err
+		}
+		account, memberOwner, err := s.accountSID(view, canonical)
+		if err != nil {
+			return nil, required(err)
+		}
+		if account.Kind != User {
+			return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		}
+		user, actualOwner, err := s.userName(view, account.Name+"@"+account.Domain)
+		if err != nil {
+			return nil, required(err)
+		}
+		if actualOwner != memberOwner || user.SID != canonical {
+			return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+		}
+		name := user.Username
+		if len(s.scopes) > 1 {
+			name += "@" + s.scopes[memberOwner].DNSName
+		}
+		if !seen[strings.ToLower(name)] {
+			seen[strings.ToLower(name)] = true
+			copy.Members = append(copy.Members, name)
+		}
+	}
+	return &copy, nil
+}
+
+// NativeGroupByName flattens nested directory membership for NSS records while
+// retaining the legacy GroupByName projection for existing handlers.
+func (s *Service) NativeGroupByName(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
+	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+		group, owner, err := s.groupName(view, name)
+		if err != nil {
+			return nil, err
+		}
+		return s.nativeGroupMembers(view, group, owner)
+	})
+}
+
+func (s *Service) NativeGroupByGID(ctx context.Context, gid uint32) (*ldapattr.GroupInfo, error) {
+	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+		if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+			return nil, failure(InvalidRequest, err)
+		}
+		group, owner, err := s.groupID(view, gid)
+		if err != nil {
+			return nil, err
+		}
+		reverse, err := view.backends[owner].GetGroupByName(group.Name)
+		if err != nil {
+			return nil, required(err)
+		}
+		if err := validGroup(reverse); err != nil {
+			return nil, err
+		}
+		if err := sameGroup(group, reverse, owner, owner); err != nil {
+			return nil, err
+		}
+		return s.nativeGroupMembers(view, group, owner)
+	})
+}
+
+// NativeAliasSIDs is SAMR-style direct alias membership of an arbitrary SID
+// set, not a user-token expansion. A provider must prove the complete result.
+func (s *Service) NativeAliasSIDs(ctx context.Context, domainSID string, members []string) ([]string, error) {
+	return execute(ctx, s, func(view session) ([]string, error) {
+		if len(members) > nativeMembershipLimit {
+			return nil, failure(TooLarge, errors.New("native alias input exceeds membership limit"))
+		}
+		canonical := make([]string, len(members))
+		for i, member := range members {
+			var err error
+			canonical[i], err = ldapattr.CanonicalSID(member)
+			if err != nil {
+				return nil, failure(InvalidRequest, err)
+			}
+		}
+		ctx := context.WithValue(ctx, atomicReadKey{}, atomicRead{s, view})
+		info, err := s.DomainBySID(ctx, domainSID)
+		if err != nil {
+			return nil, err
+		}
+		owner := s.aliases[strings.ToLower(info.DNSName)]
+		provider, ok := view.backends[owner].(interface {
+			NativeAliasSIDs(string, []string) ([]string, error)
+		})
+		if !ok {
+			return nil, failure(Unsupported, errors.New("arbitrary SID-set alias membership provider is unavailable"))
+		}
+		candidates, err := provider.NativeAliasSIDs(info.SID, canonical)
+		if err != nil {
+			return nil, err
+		}
+		if len(candidates) > nativeMembershipLimit {
+			return nil, failure(TooLarge, errors.New("native aliases exceed membership limit"))
+		}
+		var result []string
+		seen := make(map[string]bool)
+		for _, candidate := range candidates {
+			sid, err := ldapattr.CanonicalSID(candidate)
+			if err != nil {
+				return nil, err
+			}
+			if sid[:strings.LastIndexByte(sid, '-')] != info.SID {
+				return nil, failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+			}
+			if !seen[sid] {
+				seen[sid] = true
+				result = append(result, sid)
+			}
+		}
+		return result, nil
 	})
 }
 

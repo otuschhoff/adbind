@@ -94,6 +94,10 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			enumSource, err := filepath.Abs("../../internal/querytest/testdata/nss_enumeration_client.c")
+			if err != nil {
+				t.Fatal(err)
+			}
 			ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, "sudo", "-n", "docker", "run", "--rm", "--network", "none",
@@ -105,6 +109,7 @@ func TestStockSSSDQueryMatrix(t *testing.T) {
 				"--mount", "type=bind,src="+path+",dst=/inventory.json,readonly",
 				"--mount", "type=bind,src="+frozen+",dst=/frozen.json,readonly",
 				"--mount", "type=bind,src="+source+",dst=/sss-client.c,readonly",
+				"--mount", "type=bind,src="+enumSource+",dst=/enum-client.c,readonly",
 				tuple.ImageID, "/candidate", "-test.run", "^TestStockSSSDQueryContainer$", "-test.v", "-test.timeout=50s")
 			output, err := command.CombinedOutput()
 			t.Logf("immutable profile=%s image=%s\n%s", profile.ID(), tuple.ImageID, output)
@@ -202,9 +207,10 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	}
 	verifyDigest(t, "/headers/sss_nss_idmap.h", tuple.PublicHeader.SHA256, 0)
 	service, backend := querytest.New(t)
+	querytest.ExpandEnumeration(backend)
 	var failure atomic.Pointer[fixtureFailure]
 	var borrows, rootPeers, userPeers atomic.Int64
-	responder, err := New(id, func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
+	responder, err := NewWithEnumeration(id, func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 		borrows.Add(1)
 		peer, ok := server.QueryPeerFromContext(ctx)
 		if !ok || peer.PID <= 0 {
@@ -223,10 +229,12 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 			return failed.err
 		}
 		return read(ctx, service)
-	}, netutil.Limits{RequestTimeout: 250 * time.Millisecond})
+	}, netutil.Limits{RequestTimeout: 250 * time.Millisecond}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
+	var current atomic.Pointer[Responder]
+	current.Store(responder)
 	path := "/var/lib/sss/pipes/nss"
 	for _, dir := range []string{"/var/lib/sss", "/var/lib/sss/pipes", "/work"} {
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -237,7 +245,7 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		}
 	}
 	endpoints, err := server.PrepareQueryEndpoints([]server.QueryEndpoint{{Name: "sss", Kind: "sssd-nss", Profile: id, Path: path, Mode: 0666,
-		Adapter: server.QueryAdapter{ConnectionBytes: ConnectionBytes, Serve: func(ctx context.Context, conn net.Conn) error { return responder.Serve(ctx, conn) }}}},
+		Adapter: server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: func(ctx context.Context, conn net.Conn) error { return current.Load().Serve(ctx, conn) }}}},
 		netutil.Limits{}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -353,24 +361,27 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 	if rootPeers.Load() == 0 || userPeers.Load() == 0 {
 		t.Fatal("root/non-root public query policies unproved")
 	}
-	for _, operation := range []string{"pwent", "grent"} {
-		before := borrows.Load()
-		proc := exec.CommandContext(ctx, "/lq03/nss-client", "sss", operation, "-", "65536")
-		proc.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=NO")
-		output, err := proc.CombinedOutput()
-		var exit *exec.ExitError
-		want := -1
-		if normalizesUnavailable {
-			want = 0
-		}
-		expected := "setent returned -1"
-		if want == 0 {
-			expected = "setent returned 0"
-		}
-		if !errors.As(err, &exit) || exit.ExitCode() != 2 || strings.TrimSpace(string(output)) != expected || borrows.Load() != before {
-			t.Fatal("enumeration was enabled or borrowed a provider", string(output))
-		}
+	enumArgs := []string{"-std=c11", "-Wall", "-Wextra", "-Werror", "-fuse-ld=bfd", "/enum-client.c", "-ldl", "-o", "/work/enum-client"}
+	if tuple.Binaries["nss_sss"].ELFClass == 1 {
+		enumArgs = append([]string{"-m32"}, enumArgs...)
 	}
+	if output, err := exec.CommandContext(ctx, "/usr/bin/gcc", enumArgs...).CombinedOutput(); err != nil {
+		t.Fatalf("compile NSS enumeration oracle: %v: %s", err, output)
+	}
+	t.Run("concurrent-enumerations", func(t *testing.T) {
+		for range 3 {
+			t.Run("client", func(t *testing.T) {
+				t.Parallel()
+				proc := exec.CommandContext(ctx, "/work/enum-client", "sss")
+				proc.Env = append(os.Environ(), "SSS_NSS_USE_MEMCACHE=NO")
+				output, err := proc.CombinedOutput()
+				if err != nil {
+					t.Fatalf("official complete enumeration: %v: %s", err, output)
+				}
+				t.Logf("official complete enumeration: %s", output)
+			})
+		}
+	})
 	for _, test := range []struct {
 		name        string
 		fail        fixtureFailure
@@ -382,6 +393,7 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		{"timeout", fixtureFailure{timeout: true}, 110, 2},
 	} {
 		failure.Store(&test.fail)
+		run(0, "/work/enum-client", "sss", "failure")
 		output := run(0, "/work/sss-client", "errors")
 		var value struct{ Posix, IDMap int }
 		if err := json.Unmarshal(output, &value); err != nil {
@@ -414,5 +426,18 @@ func TestStockSSSDQueryContainer(t *testing.T) {
 		if nss.Status != wantStatus || nss.Errno != wantErrno {
 			t.Fatalf("NSS failure mapping %s: %s", test.name, output)
 		}
+	}
+	failure.Store(&fixtureFailure{err: queryError(identityquery.TooLarge, "enumeration source exceeds budget")})
+	run(0, "/work/enum-client", "sss", "failure")
+	failure.Store(nil)
+	disabled, err := New(id, responder.borrow, responder.limits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	current.Store(disabled)
+	before := borrows.Load()
+	run(0, "/work/enum-client", "sss", "failure")
+	if borrows.Load() != before {
+		t.Fatal("disabled enumeration borrowed a provider")
 	}
 }

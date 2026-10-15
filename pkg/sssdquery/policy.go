@@ -3,6 +3,10 @@ package sssdquery
 import "github.com/otuschhoff/adbind/pkg/protocol"
 
 func Capabilities(profileID string) ([]string, error) {
+	return EnabledCapabilities(profileID, false)
+}
+
+func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
 	profile, err := protocol.SSSDProfileByID(profileID)
 	if err != nil {
 		return nil, err
@@ -19,6 +23,10 @@ func Capabilities(profileID string) ([]string, error) {
 			"GETNAMEBYSID", "GETIDBYSID", "GETORIGBYNAME",
 			"GETORIGBYUSERNAME", "GETORIGBYGROUPNAME", "GETSIDBYUSERNAME", "GETSIDBYGROUPNAME":
 			result = append(result, command)
+		case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT":
+			if enumeration {
+				result = append(result, command)
+			}
 		case "GETPWNAM_EX", "GETPWUID_EX", "GETGRNAM_EX", "GETGRGID_EX", "INITGR_EX":
 			result = append(result, command+"(flags=0)")
 		}

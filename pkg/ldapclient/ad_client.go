@@ -807,6 +807,22 @@ func (c *ADClient) ListGroups() ([]*GroupInfo, error) {
 	return c.queryExecutor.ListGroups()
 }
 
+func (c *ADClient) CompletePOSIXUsers(maxRecords, maxBytes int) ([]*UserInfo, error) {
+	return c.completeInventoryExecutor(maxRecords, maxBytes).ListUsers()
+}
+
+func (c *ADClient) CompletePOSIXGroups(maxRecords, maxBytes int) ([]*GroupInfo, error) {
+	return c.completeInventoryExecutor(maxRecords, maxBytes).ListGroups()
+}
+
+func (c *ADClient) completeInventoryExecutor(maxRecords, maxBytes int) *ldapquery.QueryExecutor {
+	searcher := newPersistentSearcher(c.conn, c.serverHost, c.debugLDAP)
+	// A census must not invalidate its own source checkpoint on every page.
+	// Point reads still populate and validate the existing identity cache.
+	searcher.noCacheWrites = true
+	return c.queryExecutor.WithSearcher(searcher).WithContext(c.ctx).WithInventoryBounds(maxRecords, maxBytes)
+}
+
 func (c *ADClient) searchWithPaging(searchRequest *ldap.SearchRequest) ([]*ldap.Entry, error) {
 	return c.queryExecutor.SearchWithPaging(searchRequest)
 }

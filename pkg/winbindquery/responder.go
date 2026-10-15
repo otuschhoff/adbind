@@ -23,7 +23,8 @@ import (
 
 // ConnectionBytes reserves the bounded frames plus typed projection/encoding
 // scratch before the lifecycle owner starts a connection worker.
-const ConnectionBytes int64 = 2 << 20
+const ConnectionBytes int64 = netutil.FramedQueryConnectionBytes
+const EnumerationConnectionBytes int64 = netutil.FramedQueryEnumerationConnectionBytes
 
 const (
 	fstringSize = 256
@@ -31,9 +32,28 @@ const (
 )
 
 type Responder struct {
-	profile protocol.NativeWinbindProfile
-	borrow  identityquery.Borrow
-	limits  netutil.Limits
+	profile     protocol.NativeWinbindProfile
+	borrow      identityquery.Borrow
+	limits      netutil.Limits
+	enumeration bool
+}
+
+func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
+	r, err := New(profileID, borrow, limits)
+	if err == nil {
+		r.enumeration = enabled
+		if enabled && r.limits.MaxBytes < EnumerationConnectionBytes {
+			return nil, errors.New("native enumeration byte budget is smaller than its connection reservation")
+		}
+	}
+	return r, err
+}
+
+func (r *Responder) ConnectionReservation() int64 {
+	if r.enumeration {
+		return EnumerationConnectionBytes
+	}
+	return ConnectionBytes
 }
 
 func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
@@ -54,15 +74,25 @@ func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (
 	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
 }
 
-func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
+func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
 	if ctx == nil || conn == nil {
 		return errors.New("native winbind requires a lifecycle and connection")
 	}
+	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
+	if err != nil {
+		return err
+	}
+	defer func() { serveErr = errors.Join(serveErr, stopMonitor()) }()
 	stop := netutil.CloseOnCancel(ctx, conn)
 	defer stop()
+	var enumeration identityquery.EnumerationSession
+	defer enumeration.Close()
 	negotiated := false
 	for {
 		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			return err
 		}
 		request, err := r.profile.ReadRequest(conn)
@@ -80,19 +110,32 @@ func (r *Responder) Serve(ctx context.Context, conn net.Conn) error {
 			reply, err = protocol.MarshalNativeWinbindResponse(false, nil, nil)
 			queryErr = errors.Join(err, queryError(identityquery.InvalidRequest, "interface negotiation is required"))
 		} else {
-			reply, queryErr = r.Respond(requestCtx, request)
+			reply, queryErr = r.respond(requestCtx, request, &enumeration)
 		}
 		negotiated = negotiated || request.Command == 0 && queryErr == nil
 		request.Clear()
 		cancel()
-		stats.ObserveRequest("nss", time.Since(start), queryErr, queryErr != nil)
+		observedErr := queryErr
+		if identityquery.CodeOf(queryErr) == identityquery.EnumerationEnd {
+			observedErr = nil
+		}
+		stats.ObserveRequest("nss", time.Since(start), observedErr, observedErr != nil)
 		if reply == nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			return queryErr
 		}
 		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			return err
 		}
 		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
 			return fmt.Errorf("native winbind response: %w", err)
 		}
 		if !negotiated {
@@ -106,7 +149,11 @@ func queryError(code identityquery.Code, message string) error {
 }
 
 func (r *Responder) Respond(ctx context.Context, request *protocol.NativeWinbindRequest) ([]byte, error) {
-	data, extra, err := r.handle(ctx, request)
+	return r.respond(ctx, request, nil)
+}
+
+func (r *Responder) respond(ctx context.Context, request *protocol.NativeWinbindRequest, enumeration *identityquery.EnumerationSession) ([]byte, error) {
+	data, extra, err := r.handle(ctx, request, enumeration)
 	if err == nil {
 		var encodeErr error
 		var response []byte
@@ -116,11 +163,20 @@ func (r *Responder) Respond(ctx context.Context, request *protocol.NativeWinbind
 		}
 		err = &identityquery.Error{Code: identityquery.TooLarge, Cause: encodeErr}
 	}
+	if enumeration != nil && request != nil && identityquery.CodeOf(err) != identityquery.EnumerationEnd {
+		command, _ := r.profile.Command(request.Command)
+		switch command {
+		case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
+			// Stock NSS treats every native ERROR as EOF. Close the session
+			// instead so provider/policy failures remain transport failures.
+			return nil, err
+		}
+	}
 	response, encodeErr := protocol.MarshalNativeWinbindResponse(false, nil, nil)
 	return response, errors.Join(err, encodeErr)
 }
 
-func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindRequest) ([]byte, []byte, error) {
+func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindRequest, enumeration *identityquery.EnumerationSession) ([]byte, []byte, error) {
 	if ctx == nil || request == nil || len(request.Data) != protocol.NativeWinbindRequestData {
 		return nil, nil, queryError(identityquery.InvalidRequest, "invalid native winbind request")
 	}
@@ -144,6 +200,11 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 		return nil, nil, queryError(identityquery.Unsupported, "unsupported public request flags")
 	}
 	switch command {
+	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
+		if len(request.Extra) != 0 || request.Domain != "" {
+			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected enumeration selector or extra data")
+		}
+		return r.enumerate(ctx, command, request, enumeration)
 	case "INTERFACE_VERSION":
 		if len(request.Extra) != 0 {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected version request data")
@@ -176,7 +237,7 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 				return nil, nil, err
 			}
 		}
-	case "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS":
+	case "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS", "GETSIDALIASES":
 		if len(request.Extra) > protocol.NativeWinbindMaxExtra {
 			return nil, nil, queryError(identityquery.TooLarge, "SID batch exceeds profile limit")
 		}
@@ -259,32 +320,18 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		if err := checkDomain(ctx, service, request.Domain, user.Domain); err != nil {
 			return nil, nil, err
 		}
-		name, err := nativeName(ctx, service, user.Domain, user.Username)
-		if err != nil {
-			return nil, nil, err
-		}
-		data := make([]byte, 1288)
-		for _, field := range []struct {
-			offset int
-			text   string
-		}{{0, name}, {256, "*"}, {520, user.Gecos}, {776, user.HomeDirectory}, {1032, user.Shell}} {
-			if err := putString(data[field.offset:field.offset+fstringSize], field.text); err != nil {
-				return nil, nil, err
-			}
-		}
-		binary.LittleEndian.PutUint32(data[512:], user.UID)
-		binary.LittleEndian.PutUint32(data[516:], user.GID)
-		return data, nil, nil
+		record, err := nativeUserRecord(ctx, service, user)
+		return record.Data, record.Extra, err
 	case "GETGRNAM", "GETGRGID":
 		var group *ldapattr.GroupInfo
 		var err error
 		if command == "GETGRGID" {
-			group, err = service.GroupByGID(ctx, binary.LittleEndian.Uint32(request.Data))
+			group, err = service.NativeGroupByGID(ctx, binary.LittleEndian.Uint32(request.Data))
 		} else {
 			var name string
 			name, err = requestName(service, request)
 			if err == nil {
-				group, err = service.GroupByName(ctx, name)
+				group, err = service.NativeGroupByName(ctx, name)
 			}
 		}
 		if err != nil {
@@ -293,51 +340,14 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		if err := checkDomain(ctx, service, request.Domain, group.Domain); err != nil {
 			return nil, nil, err
 		}
-		name, err := nativeName(ctx, service, group.Domain, group.Name)
-		if err != nil {
-			return nil, nil, err
-		}
-		data := make([]byte, 524)
-		if err := putString(data[:256], name); err != nil {
-			return nil, nil, err
-		}
-		if err := putString(data[256:512], "*"); err != nil {
-			return nil, nil, err
-		}
-		binary.LittleEndian.PutUint32(data[512:], group.GID)
-		var members strings.Builder
-		for i, member := range group.Members {
-			user, err := service.UserByName(ctx, member)
-			if err != nil {
-				return nil, nil, err
-			}
-			qualified, err := nativeName(ctx, service, user.Domain, user.Username)
-			if err != nil {
-				return nil, nil, err
-			}
-			if !utf8.ValidString(qualified) || strings.ContainsAny(qualified, ",\x00\r\n") {
-				return nil, nil, queryError(identityquery.InvalidMapping, "invalid native group member")
-			}
-			separator := 0
-			if i > 0 {
-				separator = 1
-			}
-			if len(qualified) > protocol.NativeWinbindMaxExtra-members.Len()-separator-1 {
-				return nil, nil, queryError(identityquery.TooLarge, "native group member payload exceeds profile limit")
-			}
-			if i > 0 {
-				members.WriteByte(',')
-			}
-			members.WriteString(qualified)
-		}
-		binary.LittleEndian.PutUint32(data[516:], uint32(len(group.Members)))
-		return data, append([]byte(members.String()), 0), nil
+		record, err := nativeGroupRecord(ctx, service, group)
+		return record.Data, record.Extra, err
 	case "GETGROUPS":
 		name, err := requestName(service, request)
 		if err != nil {
 			return nil, nil, err
 		}
-		membership, err := service.Groups(ctx, name)
+		membership, err := service.NativeGroups(ctx, name)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -354,6 +364,69 @@ func (r *Responder) posix(ctx context.Context, service *identityquery.Service, c
 		return data, extra, nil
 	}
 	return nil, nil, queryError(identityquery.Unsupported, "unsupported native POSIX query")
+}
+
+func nativeUserRecord(ctx context.Context, service *identityquery.Service, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+	name, err := nativeName(ctx, service, user.Domain, user.Username)
+	if err != nil {
+		return identityquery.EnumerationRecord{}, err
+	}
+	data := make([]byte, 1288)
+	for _, field := range []struct {
+		offset int
+		text   string
+	}{
+		{0, name}, {256, "*"}, {520, user.Gecos}, {776, user.HomeDirectory}, {1032, user.Shell},
+	} {
+		if err := putString(data[field.offset:field.offset+fstringSize], field.text); err != nil {
+			return identityquery.EnumerationRecord{}, err
+		}
+	}
+	binary.LittleEndian.PutUint32(data[512:], user.UID)
+	binary.LittleEndian.PutUint32(data[516:], user.GID)
+	return identityquery.EnumerationRecord{Data: data}, nil
+}
+
+func nativeGroupRecord(ctx context.Context, service *identityquery.Service, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
+	name, err := nativeName(ctx, service, group.Domain, group.Name)
+	if err != nil {
+		return identityquery.EnumerationRecord{}, err
+	}
+	data := make([]byte, 524)
+	if err := putString(data[:256], name); err != nil {
+		return identityquery.EnumerationRecord{}, err
+	}
+	if err := putString(data[256:512], "*"); err != nil {
+		return identityquery.EnumerationRecord{}, err
+	}
+	binary.LittleEndian.PutUint32(data[512:], group.GID)
+	var members strings.Builder
+	for i, member := range group.Members {
+		user, err := service.UserByName(ctx, member)
+		if err != nil {
+			return identityquery.EnumerationRecord{}, err
+		}
+		qualified, err := nativeName(ctx, service, user.Domain, user.Username)
+		if err != nil {
+			return identityquery.EnumerationRecord{}, err
+		}
+		if !utf8.ValidString(qualified) || strings.ContainsAny(qualified, ",\x00\r\n") {
+			return identityquery.EnumerationRecord{}, queryError(identityquery.InvalidMapping, "invalid native group member")
+		}
+		separator := 0
+		if i > 0 {
+			separator = 1
+		}
+		if len(qualified) > protocol.NativeWinbindMaxExtra-members.Len()-separator-1 {
+			return identityquery.EnumerationRecord{}, queryError(identityquery.TooLarge, "native group member payload exceeds profile limit")
+		}
+		if i > 0 {
+			members.WriteByte(',')
+		}
+		members.WriteString(qualified)
+	}
+	binary.LittleEndian.PutUint32(data[516:], uint32(len(group.Members)))
+	return identityquery.EnumerationRecord{Data: data, Extra: append([]byte(members.String()), 0)}, nil
 }
 
 func checkDomain(ctx context.Context, service *identityquery.Service, selector, actual string) error {

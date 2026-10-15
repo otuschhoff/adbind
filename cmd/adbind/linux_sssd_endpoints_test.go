@@ -14,19 +14,22 @@ import (
 
 	"github.com/otuschhoff/adbind/internal/querytest"
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
 
 func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
-	for _, mode := range []string{"sssd-only", "all-three", "pending", "missing-provider"} {
+	for _, mode := range []string{"sssd-only", "all-three", "sssd-enumeration", "all-three-enumeration", "pending", "missing-provider"} {
 		t.Run(mode, func(t *testing.T) {
-			legacy, ready := mode == "all-three", mode != "pending"
+			legacy, ready := strings.HasPrefix(mode, "all-three"), mode != "pending"
+			enumeration := strings.HasSuffix(mode, "enumeration")
 			cfg, path := runtimeFixture(t, legacy, false)
 			socket := filepath.Join(filepath.Dir(path), "sss")
 			cfg.IdentityQueries = &config.IdentityQueriesConfig{Endpoints: []config.QueryEndpointConfig{{
 				Name: "sss", Enabled: true, Kind: "sssd-nss", Path: socket, Profile: "debian12-amd64",
 			}}}
+			cfg.IdentityQueries.Enumeration.Enabled = enumeration
 			if legacy {
 				cfg.IdentityQueries.Endpoints = append(cfg.IdentityQueries.Endpoints, config.QueryEndpointConfig{
 					Name: "native", Enabled: true, Kind: "winbind", Path: filepath.Join(filepath.Dir(path), "native"), Profile: "ubuntu2204-amd64",
@@ -57,7 +60,7 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 			found := false
 			for _, endpoint := range status.IdentityQueries {
 				if endpoint.Name == "sss" {
-					found = endpoint.Bound && !endpoint.Enumeration && endpoint.Kind == "sssd-nss" && len(endpoint.Capabilities) > 0
+					found = endpoint.Bound && endpoint.Enumeration == enumeration && endpoint.Kind == "sssd-nss" && len(endpoint.Capabilities) > 0
 				}
 			}
 			if !found {
@@ -106,6 +109,25 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 			} else if len(reply) != 16 || binary.LittleEndian.Uint32(reply[8:]) == 0 || status.DirectoryReady {
 				t.Fatal("unavailable SSSD provider became absence/success/readiness")
 			}
+			set := exchange(0x13, nil)
+			if enumeration {
+				if binary.LittleEndian.Uint32(set[8:]) != 0 {
+					t.Fatal("enabled enumeration failed", set)
+				}
+				usage := engine.Snapshot().Enumeration
+				if usage.Leases != 1 || usage.Bytes <= 0 {
+					t.Fatal("enumeration was not accounted", usage)
+				}
+				page := exchange(0x14, []byte{1, 0, 0, 0})
+				if binary.LittleEndian.Uint32(page[8:]) != 0 || binary.LittleEndian.Uint32(page[16:]) != 1 {
+					t.Fatal("enumeration page", page)
+				}
+				if used := engine.observation().Admission; used.ReservedBytes < 4<<20 {
+					t.Fatal("enumeration scratch was not reserved", used)
+				}
+			} else if binary.LittleEndian.Uint32(set[8:]) != 11 {
+				t.Fatal("disabled enumeration became success/EOF", set)
+			}
 			closeCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 			defer cancel()
 			if err := engine.Close(closeCtx); err != nil {
@@ -113,6 +135,9 @@ func TestLinuxSSSDOnlyMixedAndPendingEndpoints(t *testing.T) {
 			}
 			if admission := engine.observation().Admission; admission.Workers != 0 || admission.ReservedBytes != 0 {
 				t.Fatal("SSSD endpoint did not drain admission", admission)
+			}
+			if usage := identityquery.EnumerationUsage(); usage.Leases != 0 || usage.Bytes != 0 {
+				t.Fatal("shutdown leaked enumeration", usage)
 			}
 		})
 	}

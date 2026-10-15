@@ -1,9 +1,10 @@
 # Linux Identity Query Protocol Compatibility
 
-**Status:** LQ00 profiles frozen; LQ01 shared semantics and LQ02 endpoint
-lifecycle implemented. LQ03 native winbind and LQ04 SSSD NSS/idmap queries and
-production runtime wiring are implemented and synthetically qualified for the
-eight frozen tuples on a Linux amd64 server. New endpoints remain opt-in. LQ05-LQ08 remain proposed;
+**Status:** LQ00-LQ05 are implemented: frozen profiles, shared identity semantics,
+owned endpoint lifecycle, native winbind and SSSD NSS/idmap queries, bounded
+enumeration, membership and cache coherence. The eight frozen client tuples
+are synthetically qualified on a Linux amd64 server. New endpoints and
+enumeration remain separately opt-in. LQ06-LQ08 remain proposed;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
 See [LQ00 evidence](#71-frozen-lq00-evidence) and
@@ -80,8 +81,9 @@ shared endpoint owner -> isolated native profile / legacy parser and packing
 | [Domain](pkg/domain/query.go), [identity validation](pkg/domain/identity.go) | Cache-aware lookups, strict explicit POSIX mapping and reverse checks | This remains semantic authority; adapters do not call raw LDAP for shortcuts |
 | [LDAP facade](pkg/ldapclient/ad_client.go) | Protected directory operations owned by Domain/lower-level helpers | Add missing cohesive query helpers here only when needed; do not turn this facade into a protocol switchboard |
 
-There is no SSSD NSS responder or mmap writer, and no enabled native-profile
-adapter yet. The shared lifecycle and typed identity router are implemented;
+The native and SSSD NSS responders are now implemented opt-in; there is no mmap
+writer. The table retains the original baseline owners for navigation.
+The shared lifecycle and typed identity router are implemented;
 automatic multi-domain production configuration remains future work.
 "Implemented" below refers to the target design unless explicitly labeled
 existing or covered by a completed phase.
@@ -182,7 +184,8 @@ Each explicit endpoint defaults to `enabled: false`, mode `"0666"`, and inherite
 `limits` may reduce, but not exceed, aggregate caps/timeouts. At most sixteen
 explicit endpoints are accepted, in addition to the translated legacy listener.
 Only `winbind` and `sssd-nss` kinds are accepted, never authentication/private
-families. `enumeration.enabled: true` is rejected until LQ05.
+families. `enumeration.enabled` is a separate, default-false, restart-only opt-in
+for the bounded LQ05 cursors on new endpoints; legacy behavior is unchanged.
 
 ### 3.4 Listener invariants
 
@@ -292,7 +295,7 @@ context parameter inherit `Domain.WithContext(ctx)`.
 | SID to typed Unix ID | [`SIDToUID`, `SIDToGID`](pkg/domain/winbind.go) | Preserve object class and mapping/uniqueness checks; generic SID-to-ID tries typed candidates and handles ambiguity explicitly |
 | Typed Unix ID to SID | [`UIDToSID`, `GIDToSID`](pkg/domain/winbind.go) | Preserve caller's ID kind; unknown-kind SSSD ID requests need collision tests, not "try UID, then GID" |
 | User by SID | [`GetUserBySID`](pkg/domain/winbind.go) | Winbind passwd-by-SID; SSSD original-attribute query is a separate allowlisted projection, not this passwd struct |
-| Token/domain/alias SID sets | [`GetUserSIDsBySID`, `GetUserAliasSIDsBySID`](pkg/domain/winbind.go), existing [SID handlers](pkg/handlers/sid.go) | Separate result types and tests for each native command; never infer authorization from transport availability |
+| Token/domain/alias SID sets | [Native token/alias proof](pkg/domain/native_membership.go), [native group projection](pkg/domain/native_group_membership.go); legacy [SID handlers](pkg/handlers/sid.go) remain separate | Separate result types and tests for each native command; never infer authorization from transport availability |
 | Domain/trust/DC metadata | [metadata](pkg/domain/metadata.go), [DC handlers](pkg/handlers/dc.go), [trust helper](pkg/trustdomain/domain.go) | Public winbind discovery; readiness metadata is not a machine-password check or successful NETLOGON exchange |
 | Netgroup/service/host/network | No complete shared typed provider exists | Add optional schema-specific readers; do not manufacture entries from passwd/group records or equate directory hosts with the DNS proxy cache |
 | Automount queries | [protected snapshot reader](pkg/automount/reader.go) supplies relevant schema/data | Read-only map/key provider is new; do not invoke sync/render/publish/systemd activation to answer a query |
@@ -816,7 +819,8 @@ Windows/native-platform, full-daemon soak or signed-release gates.
 ### 7.1 Frozen LQ00 evidence
 
 **LQ00 DONE for the following initial profiles; LQ01/LQ02 implemented below;
-LQ03 native and LQ04 SSSD NSS/idmap adapters implemented below; LQ05-LQ08 not started.**
+LQ03 native, LQ04 SSSD NSS/idmap and LQ05 enumeration/membership/coherence implemented below;
+LQ06-LQ08 not started.**
 The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
 machine-readable source/client/ABI/socket/error matrix. Its status explicitly
 means **query fixtures, not runtime support**. Each linked artifact records exact
@@ -1226,8 +1230,9 @@ snapshot. It does not use the legacy handler's cached/fabricated flags.
 | `GETDCNAME` | Actual observed LDAP controller name |
 | `DSGETDCNAME` | Owned controller UNC/address, domain GUID/DNS/forest and observed server site; absent client site stays absent |
 | `DSGETDCNAME` flags | Both stock header and extended-union locations supported; directory/IP requirements, DNS/flat input selectors and DNS return names only; conflicting locations/selectors, unavailable GUID/site and other requirements fail |
-| Enumeration commands, including `GETGRLST` | Explicit unsupported until LQ05; never successful empty enumeration |
-| `GETSIDALIASES`, `PING_DC`, `DC_INFO` | Explicit unsupported: user token groups are not arbitrary alias lookup, and selected-controller metadata is not active NETLOGON health/inventory |
+| Enumeration commands, including `GETGRLST` | LQ05 bounded session cursors, separately enabled; disabled is explicit unsupported, never EOF |
+| `GETSIDALIASES` | LQ05 bounded arbitrary SID-set proof for selected AD-domain-local security groups; host SAM/BUILTIN authority remains unavailable |
+| `PING_DC`, `DC_INFO` | Explicit unsupported: selected-controller metadata is not active NETLOGON health/inventory |
 | Every other source enum / unknown number | Explicit empty native ERROR before borrowing a provider; no auth, credentials, machine-account checks/changes, private/internal forwarding, allocation or replay aliases |
 
 The [complete command policy](pkg/winbindquery/policy.go) enumerates every frozen
@@ -1252,7 +1257,8 @@ GSS-sealed proxy owner. No credential-capable legacy handler is constructed for
 native-only startup. NSS home/domain metadata settings work independently of
 the legacy socket/protocol settings. Observer readiness counts all enabled query
 endpoints, does not label native-only sockets as legacy-bound, and lists native
-enumeration as false independently of capabilities.
+the configured enumeration policy independently of capabilities (default false;
+LQ05 adds the explicit opt-in).
 
 Final re-evaluation passes `make check`: maintained format/tidy/Staticcheck,
 resources/build/tests/vet, both full race seeds at count=2 and random race
@@ -1293,7 +1299,8 @@ share the read-only generation factory and protected identity owner, including
 its separation from a GSS-sealed LDAP proxy owner. Ready query generations
 require a semantic provider; pending generations can negotiate versions but
 identity reads fail unavailable, never successful absence. Capability and
-enumeration status remain distinct; enumeration stays false.
+enumeration status remain distinct; enumeration defaults false and LQ05 adds the
+bounded explicit opt-in.
 
 | SSSD command family | Shared semantics and wire projection |
 |---|---|
@@ -1376,9 +1383,147 @@ budget. A single immutable build per test process now supplies independently
 owned executable files; that exact seed/count-three run passes in 89.179 seconds.
 All lifecycle fault cases remain enabled. Windows amd64 and Linux arm64
 cross-builds establish compilation only, not protocol qualification.
-This is synthetic Linux amd64 query qualification, not live AD/host NSS/PAM,
-other server ABIs, trusted-domain discovery, enumeration, authentication,
-cache mutation or arbitrary SSSD configuration support. LQ05-LQ08 remain open.
+This LQ04 evidence is synthetic Linux amd64 query qualification, not live
+AD/host NSS/PAM, other server ABIs, trusted-domain discovery, authentication,
+cache mutation or arbitrary SSSD configuration support. LQ05 adds enumeration
+and membership qualification below; LQ06-LQ08 remain open.
+
+### 7.6 LQ05 enumeration and coherence implementation
+
+**Status: DONE (offline/synthetic) for all eight frozen client tuples on Linux
+amd64.** The phase does not qualify live AD, host NSS/PAM integration, other
+server ABIs or host SAM/BUILTIN alias authority.
+
+The [shared snapshot owner](pkg/identityquery/enumeration.go) gives each serial
+connection one passwd and one group cursor. Reset releases the previous lease;
+get can initialize the first lease implicitly; end/disconnect/shutdown release
+both data and timers. Exhaustion is a distinct `EnumerationEnd`, not absence,
+unsupported, unavailable, expired or too-large. A failed/invalidated cursor
+requires reset rather than restarting at the first entry. Source checks cover
+positive rows and empty inventories equally.
+
+The new [complete Domain inventory](pkg/domain/complete_enumeration.go) uses the
+existing protected LDAP owner for authoritative paged searches with explicit
+record/byte bounds. It deliberately does not promote resident cache scans,
+list-index timestamps or name-only inventories to complete coverage. Search
+errors, missing bases, unresolved referrals, malformed mappings and over-budget
+results cannot publish a partial snapshot or successful EOF. Existing legacy
+stateless inventory methods retain their compatibility behavior.
+The census suppresses projection-cache writes: ordinary read-through persistence
+invalidates query revisions even for equal projections and would otherwise
+invalidate every retry itself. Numeric inverse/metadata reads still use the
+existing validated cache owner. Wire encoders consume the validated census DTOs,
+not a second point lookup that could replace authoritative fields with older
+cached fields.
+
+Shared validation checks exact DN ownership, canonical SID/name/class agreement,
+numeric inverse mappings and cross-scope uniqueness before publishing anything.
+Rows sort by globally unique class-specific numeric ID. Encoding happens inside
+one retryable source-fenced atomic read; no backend/request context escapes.
+Leases retain only immutable bounded rows, detached source checkpoints and an
+opaque generation cancellation identity, not a generation borrow or another
+directory database. Durable checkpoints copy only revision/expiry metadata and
+the context-free storage owner; they do not pin obsolete candidate-index maps
+or a request view. Compiler capture evidence confirms those constant-size
+captures, preventing cache refreshes from multiplying retained index memory
+per idle connection. Every page checks the current owner and source again.
+Observed writes/deletes, cache-policy changes, expiry, eviction/store replacement
+and generation retirement invalidate old results instead of mixing generations.
+This is a fence against observed local source changes, not a remote AD
+transaction or unsolicited-change notification; unobserved remote changes remain
+subject to the bounded lease and existing directory/cache freshness policies.
+
+Both adapters implement their own source-defined wire representation:
+
+| Adapter | Reset/page/end representation |
+|---|---|
+| Native winbind | `SETPWENT`/`GETPWENT`/`ENDPWENT`, group equivalents and `GETGRLST`; requested entry count, bounded extra data, whole fixed passwd/group structs; group member offsets relative to the member area after **all** group structs |
+| SSSD NSS | Empty set/end requests, one uint32 requested page count; count/reserved prefix followed by complete ordinary passwd/group records; exhaustion is a zero-count successful body |
+
+No page truncates a record. Native EOF uses the source's empty ERROR response;
+SSSD EOF uses count zero. Neither wire format lets the responder conceal provider
+failure as complete EOF. Re-evaluation with official negative clients proved
+that native ERROR is indistinguishable from EOF and SSSD default-plugin builds
+normalize other provider errno **and socket closure** to EOF. Therefore failed
+native enumeration closes its transport without an ERROR packet; failed SSSD
+enumeration sends header `EAGAIN` with no body, then closes. Both cursor slots
+are released and the next walk needs a new session/reset. The typed server error
+remains unchanged for accounting; only the enumeration wire projection differs.
+Normal EOF does not increment request failure totals. Point-query errno behavior
+documented in LQ04 is unchanged.
+Official NSS clients hold the fetched record/page during tiny-buffer retries,
+so the responder advances once per fetched page, not once per buffer attempt.
+
+Enumeration remains a separate default-false, restart-only configuration opt-in.
+Capabilities and endpoint status reflect that effective policy; disabled
+enumeration refuses before borrowing. Each snapshot is bounded to 4,096 records
+and 512 KiB including record overhead, with a conservative **30-second absolute**
+lifetime rather than the earlier proposed 120-second maximum. There is no
+unbounded external spill, cursor sharing, refresh-on-page or policy knob that
+silently raises these bounds. Native/SSSD connection admission reserves 4 MiB
+with enumeration enabled (2 MiB otherwise), covering both cursor slots and
+inventory/encoding scratch within existing endpoint/aggregate byte limits.
+Policy-only planning and both adapter constructors share those reservation
+constants; exact and one-byte-below thresholds are tested for explicit and
+inherited budgets. Invalid enabled native/SSSD plans fail before runtime state is created,
+and effective endpoint plans report the enumeration policy explicitly.
+The observer reports finite active-lease and accounted-byte gauges. Timers and
+generation retirement release idle snapshots without another client packet.
+
+The [independent stock-NSS caller](internal/querytest/testdata/nss_enumeration_client.c)
+interleaves both families over 262 records each, retries every record with a
+one-byte buffer, exhausts and resets twice, and runs in three concurrent
+processes per frozen tuple. This crosses both real client/server page boundaries
+and validates exact IDs, names, memberships and offsets rather than checking
+only the first entry. No host NSS/PAM, conventional socket or service is changed.
+The same frozen clients prove disabled/denied/unavailable/busy/timeout/too-large
+enumeration cannot become successful EOF. The libwbclient oracle independently
+checks ordered typed batches, unmapped positions and token/alias projections.
+Its zero-alias assertion checks count, not a null allocation: the pinned stock
+library may return an allocated zero-length output which callers must free.
+
+Native batches preserve ordering, duplicates, typed UID/GID distinctions and
+unmapped positions under one source fence. Malformed, ambiguous or stale results
+cannot leak a partial batch. Native token/domain-token commands include the
+user SID, Windows primary group and nested groups, following the pinned Samba
+`wb_gettoken.c`/`winbindd_getuserdomgroups.c` behavior; domain-token does **not**
+mean filtering out the user or foreign memberships. The explicit POSIX primary
+GID is separately retained for Unix initgroups. Legacy projections are unchanged.
+
+Both new adapters' ordinary and enumerated group records use the same bounded
+nested-user projection, including primary-only users at every traversed group
+(`winbindd_ads.c`'s primary-members rule), not just explicit `member` values.
+Foreign nested DNs, unresolved/ranged records and exceeded traversal/result
+bounds fail closed. `GETSIDALIASES` is a distinct authoritative arbitrary-SID-set
+operation for domain-local security groups in the selected AD domain, including
+FSP membership; a user's token is not an alias proof. The semantic account kind
+remains Group, while native SID name type distinguishes domain groups from
+Alias (4). Host SAM/BUILTIN authority is unavailable, never an invented empty
+successful result. Synthetic provider fixtures isolate wire behavior; real
+LDAP/cache controls separately exercise production membership and source fences.
+
+Re-evaluation closed four material integration findings: self-invalidating
+censuses, client error-as-EOF normalization, retained candidate-index/request
+state in durable checkpoints, and effective plans accepting byte caps too small
+to start their adapters. Cancellation controls additionally prevent expected
+peer/lifecycle cancellation from becoming a false adapter-failure report.
+The unchanged maintained `make check` passes with the full fixed/random repeated
+race gates. Targeted shuffled races pass twice; 30-second/two-worker fuzz runs
+pass 325,899 native SID-batch and 447,318 SSSD projection executions.
+Offline package statement coverage is 87.2% for shared identity queries, 78.6%
+for native winbind and 88.3% for SSSD; stock-client tests are separately opt-in,
+not silently counted as offline coverage. Windows amd64 and Linux arm64
+cross-builds pass as compilation checks only.
+
+Each of the sixteen adapter/tuple combinations passes three concurrent
+processes, two complete passwd/group walks per process and 1,048 tiny-buffer
+retries per process: 50,304 exact record observations and 50,304 retries overall,
+in addition to native libwbclient enumeration and SID/batch/membership controls.
+Real protected LDAP/cache controls prove native membership and cold point-fill
+stabilization, including positive and negative alias results; local source
+deletion, eviction, raw writes, attribute expiry and store replacement reject
+stale snapshots. No live AD, host service, credential or NSS/PAM setting was
+changed. These results close LQ05, not LQ06-LQ08 or release/live qualification.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -1502,6 +1647,8 @@ client/server on success, absence, timeout, denied/unsupported and buffer retry.
 No accidental dependency on SSSD sysdb/backend processes or mmap files.
 
 ### LQ05: Complete enumeration, membership and cache coherence
+
+**Status: DONE (offline/synthetic); see [implemented contracts, re-evaluation and qualification limits](#76-lq05-enumeration-and-coherence-implementation).**
 
 **Prerequisite:** LQ03 and LQ04. **Touch:** shared enumeration/snapshot leases,
 Domain inventory completeness, adapters and cache invalidation.

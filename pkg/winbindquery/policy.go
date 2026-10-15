@@ -14,13 +14,11 @@ func commandPolicy(name string) (bool, string) {
 	case "INTERFACE_VERSION", "INFO", "PING",
 		"GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS",
 		"LOOKUPNAME", "LOOKUPSID", "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS",
-		"GETUSERSIDS", "GETUSERDOMGROUPS", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO",
+		"GETUSERSIDS", "GETUSERDOMGROUPS", "GETSIDALIASES", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO",
 		"GETDCNAME", "DSGETDCNAME":
 		return true, "read-only public query; requested facts and flags must be available"
 	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
-		return false, "LQ05 enumeration is not implemented"
-	case "GETSIDALIASES":
-		return false, "arbitrary SID-set alias membership provider is unavailable"
+		return true, "bounded source-fenced per-connection enumeration"
 	case "PING_DC", "DC_INFO":
 		return false, "matching active DC status/inventory provider is unavailable"
 	default:
@@ -48,12 +46,22 @@ func CommandPolicies(profileID string) ([]CommandPolicy, error) {
 }
 
 func Capabilities(profileID string) ([]string, error) {
+	return EnabledCapabilities(profileID, false)
+}
+
+func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
 	policies, err := CommandPolicies(profileID)
 	if err != nil {
 		return nil, err
 	}
 	var result []string
 	for _, policy := range policies {
+		switch policy.Name {
+		case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
+			if !enumeration {
+				continue
+			}
+		}
 		if policy.Supported {
 			result = append(result, policy.Name)
 		}

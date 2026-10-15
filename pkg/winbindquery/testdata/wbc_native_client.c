@@ -128,7 +128,16 @@ int main(void)
             WBC_ERR_SUCCESS && dc == NULL, "unavailable site must not succeed");
     uid_t allocated = 0;
     require(wbcAllocateUid(&allocated) != WBC_ERR_SUCCESS, "public mutation refused");
-    require(wbcSetpwent() != WBC_ERR_SUCCESS, "unimplemented enumeration refused");
+    require(wbcSetpwent() == WBC_ERR_SUCCESS, "enumeration reset");
+    for (unsigned i = 0; i < 262; i++) {
+        struct passwd *pw = NULL;
+        require(wbcGetpwent(&pw) == WBC_ERR_SUCCESS && pw != NULL, "libwbclient passwd enumeration");
+        require(pw->pw_uid == (i < 2 ? 20001+i : 30000+i-2), "libwbclient passwd cursor");
+        wbcFreeMemory(pw);
+    }
+    struct passwd *end = NULL;
+    require(wbcGetpwent(&end) != WBC_ERR_SUCCESS && end == NULL, "libwbclient passwd EOF");
+    require(wbcEndpwent() == WBC_ERR_SUCCESS, "enumeration end");
     printf("official libwbclient query ABI: pointer=%zu uid=%zu gid=%zu\n",
            sizeof(void *), sizeof(uid_t), sizeof(gid_t));
     return 0;

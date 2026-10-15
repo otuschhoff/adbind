@@ -1,0 +1,185 @@
+package domain
+
+import (
+	"context"
+	"strconv"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/domaininfo"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+)
+
+const (
+	maxNativeMembershipSIDs = 4096
+	nativeMembershipSeconds = 20
+)
+
+// NativeUserSIDs reads a computed AD token, not memberOf (which omits the
+// primary group and nested memberships). Expanded mode additionally proves
+// aliases in this AD domain; no host-local SAM/builtin memberships are invented.
+// The legacy SID handler retains its separate provider and projection.
+func (d *Domain) NativeUserSIDs(sid string, domainGroupsOnly bool) ([]string, error) {
+	if err := d.queryContext().Err(); err != nil {
+		return nil, err
+	}
+	canonical, err := ldapattr.CanonicalSID(sid)
+	if err != nil {
+		return nil, err
+	}
+	session, err := d.BorrowMachineReadSession()
+	if err != nil {
+		return nil, err
+	}
+	defer session.Close()
+	search := func(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		return session.Search(d.queryContext(), request)
+	}
+	result, err := readNativeUserMembership(d.queryContext(), domaininfo.DomainToBaseDN(d.dnsDomain), canonical, domainGroupsOnly, search)
+	if !session.Current() {
+		return nil, identityChanged()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func readNativeUserMembership(ctx context.Context, base, sid string, domainOnly bool, search nativeMembershipSearch) ([]string, error) {
+	token, err := readNativeUserToken(ctx, base, sid, search)
+	if err != nil || domainOnly {
+		return token, err
+	}
+	aliases, err := readNativeAliases(ctx, base, sid[:strings.LastIndexByte(sid, '-')], token, search)
+	if err != nil {
+		return nil, err
+	}
+	seen := make(map[string]bool, len(token))
+	for _, sid := range token {
+		seen[sid] = true
+	}
+	for _, alias := range aliases {
+		if !seen[alias] {
+			if len(token) == maxNativeMembershipSIDs {
+				return nil, membershipTooLarge()
+			}
+			seen[alias] = true
+			token = append(token, alias)
+		}
+	}
+	return token, ctx.Err()
+}
+
+func readNativeUserToken(ctx context.Context, base, sid string, search func(*ldap.SearchRequest) (*ldap.SearchResult, error)) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	result, err := search(ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+		2, nativeMembershipSeconds, false, "(&(objectClass=user)(!(objectClass=computer))(objectSid="+ldap.EscapeFilter(sid)+"))",
+		[]string{"objectSid", "objectClass"}, nil))
+	if err != nil {
+		return nil, err
+	}
+	user, err := ldapattr.EntryFromResult(result, "objectSid")
+	if err != nil {
+		return nil, err
+	}
+	if err := nativeTokenIdentity(user, sid, base); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	result, err = search(ldap.NewSearchRequest(user.DN, ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		2, nativeMembershipSeconds, false, "(objectClass=*)",
+		[]string{"objectSid", "objectClass", "primaryGroupID", "tokenGroups"}, nil))
+	if err != nil {
+		return nil, err
+	}
+	token, err := ldapattr.EntryFromResult(result, "tokenGroups")
+	if err != nil {
+		return nil, err
+	}
+	if err := nativeTokenIdentity(token, sid, base); err != nil {
+		return nil, err
+	}
+	expected, _ := ldap.ParseDN(user.DN)
+	actual, _ := ldap.ParseDN(token.DN)
+	if !expected.EqualFold(actual) {
+		return nil, &ldapattr.MappingError{Attribute: "distinguishedName", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if err := ldapattr.RejectRangedAttributes(token, "tokenGroups", "primaryGroupID"); err != nil {
+		return nil, err
+	}
+	primary, err := ldapattr.SingleAttribute(token, "primaryGroupID")
+	if err != nil {
+		return nil, err
+	}
+	for _, ch := range primary {
+		if ch < '0' || ch > '9' {
+			return nil, &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+		}
+	}
+	rid, err := strconv.ParseUint(primary, 10, 32)
+	if err != nil || rid == 0 {
+		return nil, &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+	}
+	primarySID, err := ldapattr.CanonicalSID(sid[:strings.LastIndexByte(sid, '-')+1] + strconv.FormatUint(rid, 10))
+	if err != nil || primarySID == sid {
+		return nil, &ldapattr.MappingError{Attribute: "primaryGroupID", Kind: ldapattr.ErrInvalidMapping}
+	}
+	// A missing computed attribute can indicate unavailable GC expansion. It is
+	// not proof that the user has no supplementary memberships.
+	attribute, err := membershipAttribute(token, "tokenGroups")
+	if err != nil {
+		return nil, err
+	}
+	if attribute == nil {
+		return nil, &ldapattr.MappingError{Attribute: "tokenGroups", Kind: ldapattr.ErrMissingMapping}
+	}
+	values := attribute.Values
+	if raw := attribute.ByteValues; len(raw) != 0 {
+		values = make([]string, len(raw))
+		for i, value := range raw {
+			values[i] = string(value)
+		}
+	}
+	if len(values) > maxNativeMembershipSIDs-2 {
+		return nil, &identityquery.Error{Code: identityquery.TooLarge, Cause: ldapattr.ErrInvalidMapping}
+	}
+	sids := []string{sid, primarySID}
+	seen := map[string]bool{sid: true, primarySID: true}
+	for _, value := range values {
+		canonical, err := ldapattr.CanonicalSID(value)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[canonical] {
+			seen[canonical] = true
+			sids = append(sids, canonical)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return sids, nil
+}
+
+func nativeTokenIdentity(entry *ldap.Entry, sid, base string) error {
+	if _, err := membershipAttribute(entry, "objectClass"); err != nil {
+		return err
+	}
+	actualSID, err := ldapattr.EntrySID(entry)
+	if err != nil {
+		return err
+	}
+	dn, dnErr := ldap.ParseDN(entry.DN)
+	owner, ownerErr := ldap.ParseDN(base)
+	if actualSID != sid || dnErr != nil || ownerErr != nil || !owner.AncestorOfFold(dn) ||
+		!containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "user") ||
+		containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "computer") {
+		return &ldapattr.MappingError{Attribute: "objectSid", Kind: ldapattr.ErrInvalidMapping}
+	}
+	return nil
+}

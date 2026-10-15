@@ -329,6 +329,9 @@ func (manager *Manager) Reload(ctx context.Context, source Source, force bool) (
 		if previous.candidate.Retire != nil {
 			previous.candidate.Retire()
 		}
+		if previous.candidate.Queries != nil {
+			previous.candidate.Queries.Retire()
+		}
 		previous.retired = true
 		manager.retired[previous] = true
 		if previous.refs == 0 {
@@ -491,6 +494,9 @@ func (manager *Manager) Close(ctx context.Context) error {
 		entry.cancel()
 		if entry.candidate.Retire != nil {
 			entry.candidate.Retire()
+		}
+		if entry.candidate.Queries != nil {
+			entry.candidate.Queries.Retire()
 		}
 		entry.retired = true
 		manager.retired[entry] = true

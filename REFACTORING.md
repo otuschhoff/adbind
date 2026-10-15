@@ -91,9 +91,32 @@ passes without weakening race counts or timeouts; adapter offline statement
 coverage is 87.8%. Repeated daemon relinks were removed with independently
 owned executable copies, resolving a measured race-gate timeout.
 See [SSSD contracts and qualification limits](LINUX_QUERY_PROTOCOL_DESIGN.md#75-lq04-sssd-nssidmap-implementation).
-**LQ05-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
+**LQ05 is DONE (offline/synthetic):** new native/SSSD endpoints support separately
+opt-in, complete bounded per-session passwd/group enumeration. Protected paged
+LDAP censuses, exact identity/inverse checks and detached generation/source/
+expiry fences prevent sparse cached inventories, partial results or stale
+pages from becoming successful snapshots. Each lease is limited to 4,096
+records/512 KiB/30 seconds; reset, failure, disconnect, expiry, retirement and
+shutdown release owned data. Effective planning, capabilities, usage gauges and
+4 MiB enumeration admission are wired together. Native ordered typed batches,
+Windows-primary/nested tokens, nested/primary-only group members and selected
+AD-domain-local arbitrary SID-set aliases share the semantic owner; legacy
+membership/replay behavior remains unchanged.
+
+Repeated re-evaluation fixed census self-invalidation, authoritative fields
+being replaced by cached DTOs, client error-as-EOF normalization, checkpoint
+retention of obsolete candidate indexes/request state, insufficient planning
+budgets and false cancellation failure reports. All eight native and eight SSSD
+stock-client matrices pass, including 32-bit clients, three concurrent processes
+per tuple, two 262-record walks/family and 1,048 tiny-buffer retries/process.
+Explicit negative oracles prevent disabled/provider/too-large failures becoming
+EOF. Real protected LDAP/cache controls, targeted repeated races, unchanged
+full `make check`, 30-second native/SSSD fuzzing and Windows/arm64 cross-builds
+pass. See [LQ05 decisions and exact evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#76-lq05-enumeration-and-coherence-implementation).
+**LQ06-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
-enumeration, cache mutation or other server platforms.
+cache mutation or other server platforms; host SAM/BUILTIN alias authority is
+explicitly unavailable, not a fabricated empty result.
 
 ## Review scope and evidence
 

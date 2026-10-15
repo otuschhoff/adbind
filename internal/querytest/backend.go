@@ -4,6 +4,7 @@ package querytest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"slices"
 	"strings"
@@ -41,6 +42,18 @@ func New(t testing.TB) (*identityquery.Service, *Backend) {
 	}
 	service, err := identityquery.New([]identityquery.Scope{{
 		DNSName: "example.test", Aliases: []string{"EXAMPLE"}, ComputerName: "LQHOST", Primary: true,
+		Checkpoint: func(ctx context.Context) (func(context.Context) error, error) {
+			revision := backend.Revision.Load()
+			return func(ctx context.Context) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if revision != backend.Revision.Load() {
+					return ldapattr.ErrIdentityChanged
+				}
+				return nil
+			}, ctx.Err()
+		},
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := *backend
 			view.Context = ctx
@@ -145,6 +158,19 @@ func (b *Backend) GetUserSIDsBySID(string) ([]string, error) {
 func (b *Backend) GetUserAliasSIDsBySID(string) ([]string, error) {
 	return []string{SID + "-2001"}, b.check()
 }
+
+func (b *Backend) NativeAliasSIDs(domainSID string, members []string) ([]string, error) {
+	if err := b.check(); err != nil {
+		return nil, err
+	}
+	if domainSID != SID {
+		return nil, &identityquery.Error{Code: identityquery.Unsupported, Cause: errors.New("fixture does not own alias authority")}
+	}
+	if slices.Contains(members, SID+"-1000") {
+		return []string{SID + "-2001"}, nil
+	}
+	return nil, nil
+}
 func (b *Backend) UIDToSID(id uint32) (string, error) {
 	user, err := b.GetUserByUID(id)
 	if err != nil {
@@ -201,8 +227,23 @@ func (b *Backend) ListPOSIXGroups() ([]*ldapattr.GroupInfo, error) {
 	return b.ListGroups()
 }
 
+func (b *Backend) CompletePOSIXUsers() ([]*ldapattr.UserInfo, error)   { return b.ListUsers() }
+func (b *Backend) CompletePOSIXGroups() ([]*ldapattr.GroupInfo, error) { return b.ListGroups() }
+
 func Borrow(service *identityquery.Service) identityquery.Borrow {
 	return func(ctx context.Context, read func(context.Context, *identityquery.Service) error) error {
 		return read(ctx, service)
+	}
+}
+
+// ExpandEnumeration crosses both stock clients' page boundaries without
+// changing the original records used by point-lookup qualification.
+func ExpandEnumeration(b *Backend) {
+	for i := range 260 {
+		user, group := fmt.Sprintf("user%03d", i), fmt.Sprintf("group%03d", i)
+		b.Users = append(b.Users, &ldapattr.UserInfo{Username: user, UID: 30000 + uint32(i), GID: 21001,
+			SID: fmt.Sprintf("%s-%d", SID, 4000+i), DN: "CN=" + user + ",DC=example,DC=test", HomeDirectory: "/home/" + user, Shell: "/bin/sh"})
+		b.Groups = append(b.Groups, &ldapattr.GroupInfo{Name: group, GID: 31000 + uint32(i),
+			SID: fmt.Sprintf("%s-%d", SID, 5000+i), DN: "CN=" + group + ",DC=example,DC=test"})
 	}
 }

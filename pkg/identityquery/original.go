@@ -52,13 +52,8 @@ func (s *Service) OriginalIdentity(ctx context.Context, name string, kind Kind) 
 		if err != nil || canonical != account.SID {
 			return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
 		}
-		parsed, err := ldap.ParseDN(dn)
-		if err != nil || len(parsed.RDNs) == 0 || !utf8.ValidString(dn) || strings.ContainsAny(dn, "\x00\r\n") {
-			return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
-		}
-		base, err := ldap.ParseDN("DC=" + strings.ReplaceAll(account.Domain, ".", ",DC="))
-		if err != nil || !base.AncestorOfFold(parsed) || !strings.EqualFold(ldapcache.DomainForDN(dn), account.Domain) {
-			return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+		if err := validOwnedDN(dn, account.Domain); err != nil {
+			return err
 		}
 		result = OriginalIdentity{Account: account, DN: dn}
 		return nil
@@ -67,4 +62,16 @@ func (s *Service) OriginalIdentity(ctx context.Context, name string, kind Kind) 
 		return OriginalIdentity{}, err
 	}
 	return result, nil
+}
+
+func validOwnedDN(dn, domain string) error {
+	parsed, err := ldap.ParseDN(dn)
+	if err != nil || len(parsed.RDNs) == 0 || !utf8.ValidString(dn) || strings.ContainsAny(dn, "\x00\r\n") {
+		return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+	}
+	base, err := ldap.ParseDN("DC=" + strings.ReplaceAll(domain, ".", ",DC="))
+	if err != nil || !base.AncestorOfFold(parsed) || !strings.EqualFold(ldapcache.DomainForDN(dn), domain) {
+		return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+	}
+	return nil
 }

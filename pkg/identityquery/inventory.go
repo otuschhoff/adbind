@@ -2,19 +2,37 @@ package identityquery
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 )
 
+func (s *Service) validInventoryIdentity(ctx context.Context, domain, name, sid, dn string, kind Kind) error {
+	if err := validOwnedDN(dn, domain); err != nil {
+		return err
+	}
+	if sid == "" {
+		return nil
+	}
+	account, err := s.LookupSID(ctx, sid)
+	if err != nil {
+		return required(err)
+	}
+	if account.Kind != kind || !strings.EqualFold(account.Domain, domain) || !strings.EqualFold(account.Name, name) {
+		return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+	}
+	return nil
+}
+
 // Inventories preserve the existing stateless batch API. They do not establish
 // complete directory coverage or implement set/get/end cursor leases.
 func (s *Service) POSIXUsers(ctx context.Context) ([]*ldapattr.UserInfo, error) {
-	return s.users(ctx, true)
+	return s.users(ctx, true, false)
 }
 
 func (s *Service) UserNames(ctx context.Context) ([]string, error) {
-	users, err := s.users(ctx, false)
+	users, err := s.users(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -25,20 +43,29 @@ func (s *Service) UserNames(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-func (s *Service) users(ctx context.Context, posix bool) ([]*ldapattr.UserInfo, error) {
+func (s *Service) users(ctx context.Context, posix, complete bool) ([]*ldapattr.UserInfo, error) {
 	return execute(ctx, s, func(view session) ([]*ldapattr.UserInfo, error) {
 		var result []*ldapattr.UserInfo
 		seen := make(map[uint32]bool)
 		for i, backend := range view.backends {
 			var users []*ldapattr.UserInfo
 			var err error
-			if posix {
+			if complete {
+				inventory, ok := backend.(CompleteInventory)
+				if !ok {
+					return nil, failure(Unsupported, errors.New("complete user inventory is unavailable"))
+				}
+				users, err = inventory.CompletePOSIXUsers()
+			} else if posix {
 				users, err = backend.ListPOSIXUsers()
 			} else {
 				users, err = backend.ListUsers()
 			}
 			if err != nil {
 				return nil, err
+			}
+			if complete && len(users) > EnumerationMaxRecords-len(result) {
+				return nil, failure(TooLarge, errors.New("user inventory exceeds record budget"))
 			}
 			names := make(map[string]bool)
 			for _, user := range users {
@@ -69,6 +96,11 @@ func (s *Service) users(ctx context.Context, posix bool) ([]*ldapattr.UserInfo, 
 					if err := sameUser(user, reverse, i, owner); err != nil {
 						return nil, err
 					}
+					if complete {
+						if err := s.validInventoryIdentity(ctx, s.scopes[i].DNSName, user.Username, user.SID, user.DN, User); err != nil {
+							return nil, err
+						}
+					}
 					if len(s.scopes) > 1 {
 						if _, _, err := s.groupID(view, user.GID); err != nil {
 							return nil, required(err)
@@ -77,10 +109,13 @@ func (s *Service) users(ctx context.Context, posix bool) ([]*ldapattr.UserInfo, 
 					*copy = *user
 				}
 				copy.Domain = s.scopes[i].DNSName
-				if len(s.scopes) > 1 {
+				if len(s.scopes) > 1 && !complete {
 					copy.Username += "@" + s.scopes[i].DNSName
 				}
 				result = append(result, copy)
+				if complete && len(result) > EnumerationMaxRecords {
+					return nil, failure(TooLarge, errors.New("user inventory exceeds record budget"))
+				}
 			}
 		}
 		return result, nil
@@ -88,11 +123,11 @@ func (s *Service) users(ctx context.Context, posix bool) ([]*ldapattr.UserInfo, 
 }
 
 func (s *Service) POSIXGroups(ctx context.Context) ([]*ldapattr.GroupInfo, error) {
-	return s.groups(ctx, true)
+	return s.groups(ctx, true, false)
 }
 
 func (s *Service) GroupNames(ctx context.Context) ([]string, error) {
-	groups, err := s.groups(ctx, false)
+	groups, err := s.groups(ctx, false, false)
 	if err != nil {
 		return nil, err
 	}
@@ -103,20 +138,29 @@ func (s *Service) GroupNames(ctx context.Context) ([]string, error) {
 	return names, nil
 }
 
-func (s *Service) groups(ctx context.Context, posix bool) ([]*ldapattr.GroupInfo, error) {
+func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr.GroupInfo, error) {
 	return execute(ctx, s, func(view session) ([]*ldapattr.GroupInfo, error) {
 		var result []*ldapattr.GroupInfo
 		seen := make(map[uint32]bool)
 		for i, backend := range view.backends {
 			var groups []*ldapattr.GroupInfo
 			var err error
-			if posix {
+			if complete {
+				inventory, ok := backend.(CompleteInventory)
+				if !ok {
+					return nil, failure(Unsupported, errors.New("complete group inventory is unavailable"))
+				}
+				groups, err = inventory.CompletePOSIXGroups()
+			} else if posix {
 				groups, err = backend.ListPOSIXGroups()
 			} else {
 				groups, err = backend.ListGroups()
 			}
 			if err != nil {
 				return nil, err
+			}
+			if complete && len(groups) > EnumerationMaxRecords-len(result) {
+				return nil, failure(TooLarge, errors.New("group inventory exceeds record budget"))
 			}
 			names := make(map[string]bool)
 			for _, group := range groups {
@@ -130,6 +174,7 @@ func (s *Service) groups(ctx context.Context, posix bool) ([]*ldapattr.GroupInfo
 				if names[key] {
 					return nil, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
 				}
+
 				names[key] = true
 				copy := &ldapattr.GroupInfo{Name: group.Name}
 				if posix {
@@ -147,16 +192,28 @@ func (s *Service) groups(ctx context.Context, posix bool) ([]*ldapattr.GroupInfo
 					if err := sameGroup(group, reverse, i, owner); err != nil {
 						return nil, err
 					}
-					copy, err = s.groupMembers(view, group, i)
+					if complete {
+						if err := s.validInventoryIdentity(ctx, s.scopes[i].DNSName, group.Name, group.SID, group.DN, Group); err != nil {
+							return nil, err
+						}
+					}
+					if complete {
+						copy, err = s.nativeGroupMembers(view, group, i)
+					} else {
+						copy, err = s.groupMembers(view, group, i)
+					}
 					if err != nil {
 						return nil, err
 					}
 					copy.Domain = s.scopes[i].DNSName
 				}
-				if len(s.scopes) > 1 {
+				if len(s.scopes) > 1 && !complete {
 					copy.Name += "@" + s.scopes[i].DNSName
 				}
 				result = append(result, copy)
+				if complete && len(result) > EnumerationMaxRecords {
+					return nil, failure(TooLarge, errors.New("group inventory exceeds record budget"))
+				}
 			}
 		}
 		return result, nil
