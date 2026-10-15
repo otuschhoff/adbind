@@ -6,6 +6,7 @@ enumeration, membership and cache coherence. The eight frozen client tuples
 are synthetically qualified on a Linux amd64 server. New endpoints and
 enumeration remain separately opt-in. LQ06.1 adds RFC2307 netgroups;
 LQ06.2 adds independently opt-in directory services, hosts and networks.
+LQ06.3 adds a separately opt-in, query-only SSSD autofs endpoint.
 Remaining LQ06 families and LQ07-LQ08 remain open;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
@@ -185,7 +186,7 @@ Each explicit endpoint defaults to `enabled: false`, mode `"0666"`, and inherite
 `activation_name` requires a matching named descriptor instead of self-binding.
 `limits` may reduce, but not exceed, aggregate caps/timeouts. At most sixteen
 explicit endpoints are accepted, in addition to the translated legacy listener.
-Only `winbind` and `sssd-nss` kinds are accepted, never authentication/private
+Only `winbind`, `sssd-nss` and `sssd-autofs` kinds are accepted, never authentication/private
 families. `enumeration.enabled` is a separate, default-false, restart-only opt-in
 for the bounded LQ05 cursors on new endpoints; legacy behavior is unchanged.
 
@@ -1776,6 +1777,134 @@ Windows amd64 and Linux arm64 cross-builds pass; these establish compilation
 only, not additional protocol/platform qualification. Live AD, host integration
 and LQ06.3-LQ06.9 remain open.
 
+### 7.10 LQ06.3 read-only SSSD automount queries
+
+**LQ06.3 DONE (offline/synthetic qualification).**
+This is the separate `/var/lib/sss/pipes/autofs` protocol, not NSS commands on
+the NSS socket. Endpoint kind `sssd-autofs` requires an explicit enabled
+`identity_queries.automount` provider, schema (`rfc2307bis`, `nis` or `sun`),
+exact-domain OU `base_dn` and `master_map`. It uses the same frozen eight
+SSSD profile IDs; Linux amd64 is the qualified server ABI. No host socket
+takeover, NSS/PAM edit or autofs service activation is performed.
+
+**Source and semantic ownership.** [QueryReader](pkg/automount/query.go) reuses
+the protected machine reader, strict paging and complete stable hierarchy
+decoder already used by automount synchronization. A separate policy/factory
+does not enable `automount_sync`, its worker, compiler, systemd controller,
+removal decisions, unit publication or credential-file access. Queries never
+call those paths. The shared reader admits one active census per provider;
+overlapping reads return typed busy/EAGAIN rather than creating unbounded
+parallel directory scans. All selected maps and entries must be in the exact configured
+DNS naming context, including returned entries; child-domain suffix ancestry
+is not authority. Schema names describe provisioned AD hierarchies, not generic
+OpenLDAP compatibility or schema installation. The selected master map must
+exist even when the requested map is empty or absent. Orphan/nested/mixed
+schema records, duplicate GUIDs/DNs/keys, missing metadata, referrals, incomplete
+paging and unstable scans fail closed. Full source/attribute ACL visibility
+is an operator prerequisite; LDAP cannot prove silently hidden data absent.
+
+The read-only [map model](pkg/automountmap/model.go) detaches and canonically
+orders maps and entries. Map names/keys are case-sensitive; DNS/explicit
+NetBIOS qualifiers route map names through the shared domain selector.
+Unconfigured scopes cannot certify absence/uniqueness; cross-domain duplicate
+map names are ambiguous. Repeated `/-` master entries remain distinct during
+enumeration; an exact lookup of a repeated key fails ambiguity, not first-pick.
+Key lookup is exact: wildcard fallback, substitutions, includes, direct/indirect
+interpretation and mount semantics belong to autofs, not the query adapter.
+Raw values preserve their original text after bounded encoding/control,
+nonempty and quote/escape validation. This is not a mount authorization decision
+or the synchronization compiler's narrower filesystem/options policy. The reused
+source decoder retains its existing ASCII information-value rule and RFC2307bis
+ASCII map/key rule; other source map/key profiles accept valid UTF-8.
+
+**Wire and indexed leases.** [Independent source receipts](pkg/protocol/testdata/query_profiles/sssd_autofs_sources.json)
+pin 42 files across seven upstream commits plus eight actual stock libraries.
+The common 16-byte bounded little-endian framing negotiates version 1. Only
+GET_VERSION and these autofs commands are exposed:
+
+| Command | Request | Successful response |
+|---|---|---|
+| `0xD1` SETAUTOMNTENT | map name plus NUL | uint32 found (1), uint32 reserved (0); existing empty map is found |
+| `0xD2` GETAUTOMNTENT | uint32 name byte length excluding NUL, name/NUL, uint32 client index, uint32 positive requested count | uint32 count followed by complete records: inclusive uint32 record length, uint32 key length including NUL, key/NUL, uint32 value length including NUL, value/NUL |
+| `0xD3` GETAUTOMNTBYNAME | length excluding NUL and terminated map name, then the same length/string form for key | inclusive uint32 result length, uint32 value length including NUL, value/NUL |
+| `0xD4` ENDAUTOMNTENT | empty | empty |
+
+Lengths, terminators, UTF-8, trailing bytes and counts are strictly checked.
+Authoritative absence/EOF is success with the upstream eight-byte zero body,
+not an errno header. The stock getter requests 512 entries, buffers locally,
+and owns its index. The adapter honors explicit indexes and retries rather than
+inventing an advancing server cursor. Packet-bounded batches stop only at whole
+records. Indexes at or beyond the complete set return stable EOF.
+
+Each connection owns at most eight named 30-second detached leases, with 512 KiB
+combined accounted lease storage, existing shared lease/byte gauges and no
+retained generation/client borrow. SET resets the named lease, GET can create
+one implicitly at index zero, and END releases all named leases; disconnect, failure,
+retirement, expiry and shutdown release their owned data. Source checkpoints
+pin protected controller/identity/topology and RootDSE `highestCommittedUSN`
+before/after censuses and each remote page. A directory write conservatively
+requires reset, while unrelated identity-cache writes do not. Published
+client-local buffers cannot be revoked. Exact lookups read a fresh complete
+source view and do not reset another context's iterator.
+An index above zero without its named lease fails EAGAIN and requires SET/reset.
+In particular, reconnecting after disconnect/timeout or END must not combine
+an old client cursor with a newly read directory census. The upstream server's
+shared map cache is not emulated by silently resuming across lost leases.
+
+Unlike default-plugin NSS, stock autofs preserves errno. Return data-less
+EINVAL (22), EIO (5) for unavailable/corrupt/ambiguous sources, EAGAIN (11) for
+busy/stale generations, EACCES (13), EMSGSIZE (90), ETIMEDOUT (110), ECANCELED
+(125) or ENOTSUP (95), then close a failed session. Never emit EHOSTDOWN:
+legacy `_sss_auto_protocol_version(0)` maps it to ENOENT. Independent stock
+errno controls caught an initial overbroad NSS-style EAGAIN mapping; preserving
+the actual autofs errors fixed that finding.
+
+**Runtime, budgets and observability.** Autofs has its own public query-access
+family and socket mode/ownership policy, not an SSH/sudo/InfoPipe allowlist or
+NSS-family authorization alias. Operators explicitly authorize publication by
+choosing the enabled source and endpoint; use socket permissions for local
+restrictions and never place secrets in public mount records. Configuration and
+source policy changes require restart. Nonsecret planning/status, exact
+capabilities, protected-machine eligibility and admission agree. A connection
+reserves 16 MiB for bounded source/decode/response scratch and detached leases;
+NSS/identity option reservations do not attach to this separate socket.
+Limits are 4,096 source/projected objects (maps plus entries), 2 MiB accounted
+raw census, 512 KiB bounded LDAP page reply/public projection/combined leases,
+128 objects/page, 255-byte map names, 4,096-byte keys, 64 KiB values and 128 KiB
+final packets. Accounted reservations are not exact RSS measurements.
+Autofs has a finite request-metrics label with latency/error/timeout/cancellation
+counters; source operations use existing protected LDAP/DC metrics and listener
+serve/admission counters. Ordinary absence/EOF is not a request failure.
+
+**Re-evaluation and evidence.** Real TLS/GSS-sealed source tests cover complete
+multi-page snapshots, independent query policy and no identity-cache writes.
+Actual daemon sockets verify capabilities/status and no synchronization worker.
+Negative tests cover authority, source/metadata/paging/text errors, exact object,
+byte/map-slot/admission limits, detached indexed retries, interleaving/reset,
+expiry, disconnect, source/generation retirement and cleanup. Re-evaluation
+also repaired missing autofs peer-policy registration, raw census versus DTO
+budget confusion, omitted finite-label metrics, cancellation precedence and
+typed-nil machine-borrow error conversion.
+Indexed continuation without a surviving lease is explicitly rejected, rather
+than mixing old client indexes with fresh snapshots after reconnect or END.
+
+The independent matrix passes all eight genuine stock autofs libraries,
+including ELF32 Debian: 48 healthy runs, 80 independent errno controls,
+greater-than-512-entry walks, concurrent processes and contexts, missing/empty
+maps/keys, failures, bounds and stale/existing-context controls. An additional
+32 root/unprivileged stock runs verify lost-continuation failure after reconnect
+or cross-context END, no new source read and successful fresh SET recovery. All eight
+existing SSSD and eight native query tuples pass regressions. Two-worker
+raw-value fuzzing passes 274,409 executions in 30 seconds. Live AD provisioning,
+host autofs integration and additional server ABIs remain unqualified.
+
+The final unchanged full `make check` passes formatting, offline module/static/
+resource/build checks, maintained tests/vet, both fixed-seed count-two races and
+random count-three races, without weaker counts or timeouts. Cross-owner offline
+statement coverage is 96.3% for the map model, 88.3% for autofs and 86.2% for
+shared identity queries. Final Windows amd64/Linux arm64 cross-builds pass
+compilation checks only; they do not broaden runtime/protocol qualification.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -1924,7 +2053,9 @@ specific extension responder being implemented.
 [section 7.7](#77-lq06-caller-authorization-prerequisite); netgroups implemented
 in [section 7.8](#78-lq061-netgroup-implementation); NSS databases implemented in
 [section 7.9](#79-lq062-services-hosts-and-networks). LQ06.1 and LQ06.2 are DONE
-offline/synthetically; LQ06.3-LQ06.9 and full phase exit remain open.
+offline/synthetically; LQ06.3 is also DONE offline/synthetically
+(see [section 7.10](#710-lq063-read-only-sssd-automount-queries)).
+LQ06.4-LQ06.9 and full phase exit remain open.
 
 Implement netgroup, services and host/network families according to actual
 upstream client availability. Then add independent SSSD automount/SSH/sudo
@@ -1939,7 +2070,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 |---|---|---|
 | LQ06.1 **DONE (offline/synthetic)** | Netgroup triples/nesting and actual client-local stateful iteration | Cycles, missing referenced groups, empty versus wildcard fields, duplicate triples, nesting/byte limits |
 | LQ06.2 **DONE (offline/synthetic)** | NSS services/hosts/networks for client-supported commands | Name/address/family/protocol distinctions, aliases, IPv4/IPv6 lengths, authoritative absence versus resolver outage |
-| LQ06.3 | SSSD automount map/key lookups and iteration | Missing map/key, complete snapshot, invalid mount text, stale generation; zero host mount/unit mutation |
+| LQ06.3 **DONE (offline/synthetic)** | SSSD automount map/key lookups and iteration | Missing map/key, complete snapshot, invalid mount text, stale generation; zero host mount/unit mutation |
 | LQ06.4 | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
 | LQ06.5 | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |
 | LQ06.6 | Enumerated read-only InfoPipe methods/properties | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |

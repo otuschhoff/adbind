@@ -45,6 +45,8 @@ type Reader struct {
 	active     atomic.Bool
 	sequence   atomic.Uint64
 	removals   removalEvidence
+	maxObjects int
+	maxBytes   int
 }
 
 // NewReader freezes the source policy. Reuse it across scheduled cycles, but
@@ -71,7 +73,8 @@ func NewReader(cfg *config.Config, borrow BorrowSession) (*Reader, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Reader{policy: policy, sourceHash: sha256.Sum256(body), pageSize: uint32(policy.PageSize), borrow: borrow}, nil
+	return &Reader{policy: policy, sourceHash: sha256.Sum256(body), pageSize: uint32(policy.PageSize), borrow: borrow,
+		maxObjects: MaxObjects, maxBytes: MaxSnapshotBytes}, nil
 }
 
 // Read never returns a partial snapshot. A connection loss ends this cycle;
@@ -182,6 +185,9 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 	if err != nil {
 		return nil, err
 	}
+	if budget > r.maxBytes {
+		return nil, ErrLimit
+	}
 	base, parseErr := ldap.ParseDN(r.policy.BaseDN)
 	semantic, classErr := ou.semanticClass()
 	if parseErr != nil || classErr != nil || semantic != "" || !ou.hasClass("organizationalunit") || !ou.dn.EqualFold(base) {
@@ -193,10 +199,10 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 	var entries []*ldap.Entry
 	var cookie []byte
 	cookies := make(map[[32]byte]bool)
-	for page := 0; page <= MaxObjects; page++ {
+	for page := 0; page <= r.maxObjects; page++ {
 		control := ldap.NewControlPaging(r.pageSize)
 		control.Cookie = bytes.Clone(cookie)
-		request := ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, MaxObjects+1, 0, false,
+		request := ldap.NewSearchRequest(r.policy.BaseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, r.maxObjects+1, 0, false,
 			snapshotFilter, append([]string(nil), snapshotAttributes...), []ldap.Control{control})
 		result, err := search(request)
 		if err != nil {
@@ -209,12 +215,15 @@ func (r *Reader) scan(ctx context.Context, session Session, current func() bool)
 		if !ok || paging == nil || len(paging.Cookie) > 4096 || len(result.Entries) > int(r.pageSize) {
 			return nil, ErrPaging
 		}
-		if len(entries)+len(result.Entries) > MaxObjects {
+		if len(entries)+len(result.Entries) > r.maxObjects {
 			return nil, ErrLimit
 		}
 		for _, entry := range result.Entries {
 			if _, err := record(entry, &budget); err != nil {
 				return nil, err
+			}
+			if budget > r.maxBytes {
+				return nil, ErrLimit
 			}
 		}
 		entries = append(entries, result.Entries...)

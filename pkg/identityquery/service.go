@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
@@ -52,6 +53,7 @@ type Scope struct {
 	Hosts              func(context.Context) ([]nssdb.Host, error)
 	Networks           func(context.Context) ([]nssdb.Network, error)
 	DatabaseCheckpoint func(context.Context) (func(context.Context) error, error)
+	Automount          func(context.Context) ([]automountmap.Map, error)
 }
 
 type Service struct {

@@ -14,10 +14,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldappolicy"
@@ -393,8 +392,7 @@ func writeHash(h hash.Hash, fields ...string) {
 }
 
 func text(value string, limit int, tabs bool) bool {
-	return value != "" && len(value) <= limit && utf8.ValidString(value) && strings.TrimSpace(value) != "" &&
-		!strings.ContainsFunc(value, func(char rune) bool { return unicode.IsControl(char) && !(tabs && char == '\t') })
+	return automountmap.ValidText(value, limit, tabs)
 }
 
 func ascii(value string) bool {

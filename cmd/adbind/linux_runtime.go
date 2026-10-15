@@ -32,6 +32,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
+	"github.com/otuschhoff/adbind/pkg/sssdautofs"
 	"github.com/otuschhoff/adbind/pkg/sssdquery"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/winbindquery"
@@ -341,6 +342,16 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		enumeration := endpoint.Enumeration
 		if endpoint.Legacy {
 			adapter = engine.winbind.QueryAdapter()
+		} else if endpoint.Kind == "sssd-autofs" {
+			responder, err := sssdautofs.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			if err != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			}
+			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
+			capabilities, err = sssdautofs.Capabilities(endpoint.Profile)
+			if err != nil {
+				return nil, err
+			}
 		} else if endpoint.Kind == "sssd-nss" {
 			options := sssdquery.Options{Enumeration: enumeration, Netgroups: endpoint.Netgroups,
 				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks}
@@ -375,7 +386,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		endpoints = append(endpoints, server.QueryEndpoint{Name: endpoint.Name, Kind: endpoint.Kind,
 			Profile: endpoint.Profile, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
 			ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
-			Enumeration: enumeration, Netgroups: endpoint.Netgroups, Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks,
+			Enumeration: enumeration, Netgroups: endpoint.Netgroups, Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, Automount: endpoint.Automount,
 			Capabilities: capabilities, Adapter: adapter})
 	}
 	if len(endpoints) > 0 {
