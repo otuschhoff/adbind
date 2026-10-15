@@ -442,33 +442,41 @@ func (s *Service) groupMembers(view session, group *ldapattr.GroupInfo, owner in
 	return &copy, nil
 }
 
+func (s *Service) groupName(view session, name string) (*ldapattr.GroupInfo, int, error) {
+	account, indexes, err := s.parseName(name)
+	if err != nil {
+		return nil, -1, err
+	}
+	if strings.EqualFold(account, "root") {
+		return nil, -1, failure(NotFound, ldapattr.ErrIdentityNotFound)
+	}
+	group, owner, err := one(indexes, func(i int) (*ldapattr.GroupInfo, error) {
+		group, err := view.backends[i].GetGroupByName(account)
+		if err == nil {
+			err = validGroup(group)
+			if err == nil && !strings.EqualFold(group.Name, account) {
+				err = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+			}
+		}
+		return group, err
+	})
+	if err != nil {
+		return nil, -1, err
+	}
+	reverse, other, err := s.groupID(view, group.GID)
+	if err != nil {
+		return nil, -1, required(err)
+	}
+	if err := sameGroup(group, reverse, owner, other); err != nil {
+		return nil, -1, err
+	}
+	return group, owner, nil
+}
+
 func (s *Service) GroupByName(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
 	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
-		account, indexes, err := s.parseName(name)
+		group, owner, err := s.groupName(view, name)
 		if err != nil {
-			return nil, err
-		}
-		if strings.EqualFold(account, "root") {
-			return nil, failure(NotFound, ldapattr.ErrIdentityNotFound)
-		}
-		group, owner, err := one(indexes, func(i int) (*ldapattr.GroupInfo, error) {
-			group, err := view.backends[i].GetGroupByName(account)
-			if err == nil {
-				err = validGroup(group)
-				if err == nil && !strings.EqualFold(group.Name, account) {
-					err = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
-				}
-			}
-			return group, err
-		})
-		if err != nil {
-			return nil, err
-		}
-		reverse, other, err := s.groupID(view, group.GID)
-		if err != nil {
-			return nil, required(err)
-		}
-		if err := sameGroup(group, reverse, owner, other); err != nil {
 			return nil, err
 		}
 		return s.groupMembers(view, group, owner)

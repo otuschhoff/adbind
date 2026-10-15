@@ -70,6 +70,19 @@ func (s *Service) LookupSID(ctx context.Context, sid string) (Account, error) {
 }
 
 func (s *Service) LookupName(ctx context.Context, name string) (Account, error) {
+	return s.lookupNameKind(ctx, name, 0)
+}
+
+// LookupNameKind filters candidates before ambiguity resolution. An account of
+// the other class is not evidence of a typed name collision.
+func (s *Service) LookupNameKind(ctx context.Context, name string, kind Kind) (Account, error) {
+	if kind != User && kind != Group {
+		return Account{}, failure(InvalidRequest, ldapattr.ErrInvalidMapping)
+	}
+	return s.lookupNameKind(ctx, name, kind)
+}
+
+func (s *Service) lookupNameKind(ctx context.Context, name string, expected Kind) (Account, error) {
 	return execute(ctx, s, func(view session) (Account, error) {
 		account, indexes, err := s.parseName(name)
 		if err != nil {
@@ -79,6 +92,9 @@ func (s *Service) LookupName(ctx context.Context, name string) (Account, error) 
 			sid, kind, err := view.backends[i].LookupName(account)
 			if err == nil {
 				err = validAccount(account, sid, kind)
+			}
+			if err == nil && expected != 0 && Kind(kind) != expected {
+				err = failure(NotFound, ldapattr.ErrIdentityNotFound)
 			}
 			return Account{Name: account, SID: sid, Kind: Kind(kind), Domain: s.scopes[i].DNSName}, err
 		})
