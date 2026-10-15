@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,7 +71,7 @@ func (d *Domain) identityStore() *persist.Store {
 }
 
 func identityChanged() error {
-	return &ldapattr.MappingError{Attribute: "cached identity revision", Kind: ldapattr.ErrInvalidMapping}
+	return &ldapattr.MappingError{Attribute: "cached identity revision", Kind: errors.Join(ldapattr.ErrIdentityChanged, ldapattr.ErrInvalidMapping)}
 }
 
 func (s *identitySnapshot) valid(store *persist.Store, now time.Time) bool {

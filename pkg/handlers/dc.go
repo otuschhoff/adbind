@@ -117,6 +117,8 @@ func (h *Handler) handleDomainName(req *protocol.WinbinddRequest) (*protocol.Win
 	}
 	if name, err := h.getNetbiosName(); err == nil && name != "" {
 		netbiosName = name
+	} else if h.queries != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
 	}
 	if netbiosName == "" {
 		nameAuto := false
@@ -173,7 +175,17 @@ func (h *Handler) handleDomainInfo(req *protocol.WinbinddRequest) (*protocol.Win
 	netbiosName := h.domain
 	dnsDomainUpper := strings.ToUpper(h.dnsDomain)
 	domainSID := ""
-	if h.domainObj != nil {
+	if h.queries != nil {
+		selector := protocol.ExtractString(req.Domain[:])
+		if len(req.CommandData) >= 256 {
+			selector = protocol.ExtractString(req.CommandData[:256])
+		}
+		metadata, err := h.queries.DomainInfo(h.readContext(), selector)
+		if err != nil {
+			return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, err
+		}
+		netbiosName, dnsDomainUpper, domainSID = metadata.NetbiosName, strings.ToUpper(metadata.DNSName), metadata.SID
+	} else if h.domainObj != nil {
 		summary := h.domainObj.ResolveWinbindDomainSummary(h.domain)
 		if summary.NetbiosName != "" {
 			netbiosName = summary.NetbiosName

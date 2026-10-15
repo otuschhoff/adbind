@@ -216,11 +216,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		}
 		var handler *handlers.Handler
 		if proxyState == "" || cfg.WinbindEnabled() {
-			if currentDomain == nil && proxyState != "" {
-				handler = handlers.NewHandler(client, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
-			} else {
-				handler, err = handlers.NewDomainHandler(currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
-			}
+			handler, err = handlers.NewDomainHandler(currentDomain, currentDomain, cfg.Domain.Name, cfg.Domain.DNSDomain, cfg.ProtocolVersion, cfg)
 		}
 		if err != nil {
 			if currentDomain != nil {

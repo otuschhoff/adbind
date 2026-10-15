@@ -1,8 +1,10 @@
 # Linux Identity Query Protocol Compatibility
 
-**Status:** LQ00 initial query profiles frozen; runtime adapters remain proposed,
-not implemented or certified. Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
-See [LQ00 evidence](#71-frozen-lq00-evidence). This is a forward design, not an extension of the
+**Status:** LQ00 profiles frozen; LQ01 shared semantics implemented.
+LQ02-LQ08 runtime endpoint/codec work remains proposed, not certified.
+Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
+See [LQ00 evidence](#71-frozen-lq00-evidence) and
+[LQ01 decisions](#72-implemented-lq01-boundary). This is a forward design, not an extension of the
 completed Phases 1-11 in [REFACTORING.md](REFACTORING.md). No host socket,
 NSS/PAM configuration, service or credential is changed by this document.
 
@@ -790,7 +792,8 @@ Windows/native-platform, full-daemon soak or signed-release gates.
 
 ### 7.1 Frozen LQ00 evidence
 
-**LQ00 DONE for the following initial profiles; LQ01-LQ08 not started.**
+**LQ00 DONE for the following initial profiles; LQ01 implemented below;
+LQ02-LQ08 not started.**
 The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
 machine-readable source/client/ABI/socket/error matrix. Its status explicitly
 means **query fixtures, not runtime support**. Each linked artifact records exact
@@ -929,6 +932,96 @@ round-trip tests. Deliberately review/import the snapshot and update its catalog
 hash/source/profile metadata, then run the offline controls. Do not rewrite
 recorded harness hashes to make unexecuted tools appear qualified.
 
+### 7.2 Implemented LQ01 boundary
+
+**LQ01 DONE.** [`pkg/identityquery`](pkg/identityquery/) owns context-aware typed
+passwd/group, membership, SID/name, typed Unix-ID/SID, metadata and existing
+stateless inventory operations. Its backend interface contains no authentication,
+transport or mutation methods. Name inventories return strings; POSIX inventories
+return validated records, never sparse name-only passwd objects.
+
+- **Integration:** [`NewDomainHandler`](pkg/handlers/handler.go) and the
+  [generation factory](cmd/adbind/reconfigure.go) require Domain read ownership
+  and a separate authentication owner. `NewHandler`/`NewHandlerWithLDAP` remain
+  explicit legacy/replay factories; attaching a Domain does not silently change
+  their mode. Existing configured PAM authentication remains a separate,
+  single-attempt credential path. No query-only authentication endpoint is added.
+- **Selection:** production currently registers only its primary Domain and
+  explicitly configured NetBIOS alias. The reusable service accepts multiple
+  selected scopes; it does not discover trust domains or guess UPN suffixes.
+  An auto-derived `domain.name` DNS label is not a NetBIOS alias: configure
+  `domain.name` explicitly or use `domain.netbios_name`; otherwise use the DNS
+  qualifier/unqualified form. Verified dynamic alias/configuration discovery is
+  not inferred from a client-supplied string.
+  Unqualified names search every selected scope and reject collisions. DNS/alias,
+  UPN and separate LOOKUPNAME domain fields are validated before account lookup;
+  conflicting/unknown qualifiers never become local unqualified names.
+- **Mappings:** IDs retain user/group kind and the existing non-root 32-bit
+  provisioned range. Selected scopes must agree on global class-specific numeric
+  uniqueness, including emitted primary GIDs in multi-scope passwd results.
+  Required inverse lookups, SID identity and account class are checked; an
+  unavailable scope cannot certify uniqueness. SID/name metadata does not require
+  POSIX eligibility, and no RID-derived IDs are synthesized.
+  Canonical user/group records retain the selected DNS owner in `Domain`, even
+  without a DN, so future codecs can format names without guessing ownership.
+- **Membership:** known-user results separate primary GID from deduplicated
+  supplementary GIDs; the existing GETGROUPS projection emits the supplementary
+  set. Direct group members must resolve to validated users in selected domains.
+  Unknown, corrupt, non-POSIX, nested-group, computer or unselected-domain members
+  fail the whole group rather than disappearing. Token, same-domain group and
+  domain-local alias SID sets remain distinct provider operations/projections;
+  failures never fall back to primary-GID guesses or empty successful aliases.
+  Unassembled ranged `member`/`memberOf`/`tokenGroups` replies are refused.
+  Successful identity-validated empty token replies retain existing semantics;
+  range assembly and provider coverage proofs belong to LQ05.
+- **Freshness:** [`Domain.QueryFence`](pkg/domain/query_scope.go) reuses the
+  bounded identity-candidate snapshot and checks store ownership, even mutation
+  revision, query policy and earliest record/attribute expiry across composed
+  reads. A successful/authoritative-absent result invalidated by cache population
+  is retried once, then fails closed as `Busy`. Unrelated writes/expiry can
+  conservatively invalidate a query; no new throughput or latency SLO is claimed.
+  Metadata ignores single-value hints and stale in-memory shortcuts, detects
+  duplicate candidates, and uses protected context-aware LDAP failover on misses.
+- **Errors and replay:** typed outcomes preserve wrapped causes and cancellation;
+  production does not classify absence by message text. Membership and touched
+  SID/RID/XID adapters cannot turn storage/provider errors into shortened success.
+  Captured group/SID/RID pointer trailers and unfenced encoded list caches remain
+  replay-only. Existing core/name-inventory Cache/LDAP timing uses Domain timings.
+
+**Evidence:** the direct operation/outcome matrix, mixed-domain collision and
+ownership controls are in [service tests](pkg/identityquery/service_test.go) and
+[outcome tests](pkg/identityquery/outcome_test.go). Real persisted-cache controls
+cover duplicate/corrupt/closed/stale metadata, strict member resolution,
+revision changes and attribute expiry in [Domain query tests](pkg/domain/query_scope_test.go),
+[metadata tests](pkg/domain/query_metadata_test.go) and
+[expiry tests](pkg/domain/query_expiry_test.go). Production-handler controls cover
+native v31/v32/v33 qualified passwd requests, separate-domain LOOKUPNAME,
+complete members, inventories, metadata and SID/RID/XID failure/replay isolation
+in [handler query tests](pkg/handlers/query_test.go),
+[native regressions](pkg/handlers/query_regression_test.go) and
+[metadata/batch controls](pkg/handlers/query_metadata_test.go).
+Existing replay and authentication tests remain unchanged.
+
+**Validation:** maintained `make test`, `make quality`, `make vet` and
+`make build` pass. The six query/LDAP owners pass race/shuffle with both
+established fixed seeds twice and a random seed three times, retaining the
+120-second package budget; startup-owner race tests also pass both fixed seeds
+twice. Direct `identityquery` statement coverage is 88.7%, not a whole-project
+coverage claim. All seven affected owners' Windows test binaries and the daemon
+cross-compile; this is not native Windows execution. One earlier concurrent
+full-suite run hit the protected-LDAP executable's GSS-observation assertion;
+five isolated repetitions and the final complete serial run pass, without
+changing its expectations or budgets. That observation does not establish a
+fixture-intermittency fix or live GSS qualification.
+
+**Limits:** no new listener, SSSD codec, automatic multi-domain configuration,
+complete-directory enumeration proof, cursor lease, transitive POSIX membership,
+live AD or host-integration qualification. Stateless batches remain the old
+inventory surface, not a claim of exhaustive enumeration. LQ02 owns endpoint
+lifecycle, LQ03 owns complete native codec/profile isolation, and LQ05 owns
+bounded complete enumeration/nesting/coherence. Phase 5/F6 remains
+**BLOCKED / UNQUALIFIED**.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -964,6 +1057,9 @@ client call sequence and errno/NSS mapping with primary-source provenance;
 unsupported combinations are explicitly rejected. No live AD or host takeover.
 
 ### LQ01: Extract the shared semantic query boundary
+
+**Status: DONE; structure, policy and evidence in
+[section 7.2](#72-implemented-lq01-boundary).**
 
 **Prerequisite:** LQ00. **Touch:** handlers, Domain, strict mapping helpers;
 create the small `identityquery` owner if extraction warrants it.

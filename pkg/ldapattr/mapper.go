@@ -22,6 +22,8 @@ type UserInfo struct {
 	Shell         string
 	DN            string
 	SID           string
+	// Domain identifies the semantic query owner, not an inferred DN suffix.
+	Domain string `json:",omitempty"`
 }
 
 // GroupInfo represents POSIX group information from Active Directory.
@@ -31,6 +33,7 @@ type GroupInfo struct {
 	Members []string
 	DN      string
 	SID     string
+	Domain  string `json:",omitempty"`
 }
 
 // EntryToUserInfo converts an LDAP entry to UserInfo.
@@ -121,6 +124,9 @@ func normalizeHomeDirBasePath(path string) string {
 // EntryToGroupInfo converts an LDAP entry to GroupInfo.
 // Maps group attributes and members list from LDAP entry.
 func EntryToGroupInfo(entry *ldap.Entry) (*GroupInfo, error) {
+	if err := RejectRangedAttributes(entry, "member", "memberUid", "msSFU30MemberUid"); err != nil {
+		return nil, err
+	}
 	gid, err := POSIXID(entry, "gidNumber")
 	if err != nil {
 		return nil, err

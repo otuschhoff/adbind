@@ -1,0 +1,504 @@
+package identityquery
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+)
+
+// Backend is a request-scoped read owner. Authentication is deliberately absent.
+type Backend interface {
+	GetUserByName(string) (*ldapattr.UserInfo, error)
+	GetUserByUID(uint32) (*ldapattr.UserInfo, error)
+	GetGroupByName(string) (*ldapattr.GroupInfo, error)
+	GetGroupByGID(uint32) (*ldapattr.GroupInfo, error)
+	GetUserGroups(string) ([]uint32, error)
+	GetUserBySID(string) (*ldapattr.UserInfo, error)
+	LookupName(string) (string, int, error)
+	LookupSID(string) (string, int, error)
+	GetUserSIDsBySID(string) ([]string, error)
+	GetUserAliasSIDsBySID(string) ([]string, error)
+	SIDToUID(string) (uint32, error)
+	SIDToGID(string) (uint32, error)
+	UIDToSID(uint32) (string, error)
+	GIDToSID(uint32) (string, error)
+	ResolveMemberName(string) (string, error)
+	GetNetbiosName() (string, error)
+	GetDomainSID() (string, error)
+	GetComputerSID(string) (string, error)
+	ListUsers() ([]*ldapattr.UserInfo, error)
+	ListGroups() ([]*ldapattr.GroupInfo, error)
+	ListPOSIXUsers() ([]*ldapattr.UserInfo, error)
+	ListPOSIXGroups() ([]*ldapattr.GroupInfo, error)
+}
+
+// Open binds both reads and the freshness fence to the supplied context.
+type Scope struct {
+	DNSName string
+	Aliases []string
+	Open    func(context.Context) (Backend, func() error)
+}
+
+type Service struct {
+	scopes  []Scope
+	aliases map[string]int
+}
+
+func New(scopes []Scope) (*Service, error) {
+	if len(scopes) == 0 {
+		return nil, failure(InvalidRequest, errors.New("at least one query domain is required"))
+	}
+	s := &Service{aliases: make(map[string]int), scopes: make([]Scope, len(scopes))}
+	for i, scope := range scopes {
+		scope.DNSName = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(scope.DNSName), "."))
+		if scope.DNSName == "" || strings.ContainsAny(scope.DNSName, "\\/@\x00\r\n") || scope.Open == nil {
+			return nil, failure(InvalidRequest, errors.New("invalid query domain"))
+		}
+		scope.Aliases = slices.Clone(scope.Aliases)
+		s.scopes[i] = scope
+		for _, alias := range append([]string{scope.DNSName}, scope.Aliases...) {
+			key := strings.ToLower(strings.TrimSpace(alias))
+			if key == "" || strings.ContainsAny(key, "\\/@\x00\r\n") {
+				return nil, failure(InvalidRequest, errors.New("invalid query domain alias"))
+			}
+			if previous, ok := s.aliases[key]; ok && previous != i {
+				return nil, failure(Ambiguous, errors.New("query domain alias collision"))
+			}
+			s.aliases[key] = i
+		}
+	}
+	return s, nil
+}
+
+func (s *Service) parseName(name string) (string, []int, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || strings.ContainsAny(name, "\x00\r\n/,") {
+		return "", nil, failure(InvalidRequest, errors.New("invalid account name"))
+	}
+	qualifier, account := "", name
+	if strings.Contains(name, "\\") {
+		qualifier, account, _ = strings.Cut(name, "\\")
+	} else if strings.Contains(name, "@") {
+		account, qualifier, _ = strings.Cut(name, "@")
+	}
+	if account == "" || strings.TrimSpace(account) != account || strings.ContainsAny(account, "\\@") || strings.ContainsAny(qualifier, "\\@") {
+		return "", nil, failure(InvalidRequest, errors.New("invalid qualified account name"))
+	}
+
+	if qualifier != "" {
+		index, ok := s.aliases[strings.ToLower(qualifier)]
+		if !ok {
+			return "", nil, failure(InvalidRequest, errors.New("unknown query domain qualifier"))
+		}
+		return account, []int{index}, nil
+	}
+	if account != name {
+		return "", nil, failure(InvalidRequest, errors.New("empty query domain qualifier"))
+	}
+	indexes := make([]int, len(s.scopes))
+	for i := range indexes {
+		indexes[i] = i
+	}
+	return account, indexes, nil
+}
+
+func (s *Service) QualifiedName(selector, name string) (string, error) {
+	domain, err := s.selectDomain(selector)
+	if err != nil {
+		return "", err
+	}
+	account, indexes, err := s.parseName(name)
+	if err != nil {
+		return "", err
+	}
+	if strings.ContainsAny(name, "\\@") && (len(indexes) != 1 || indexes[0] != domain) {
+		return "", failure(InvalidRequest, errors.New("conflicting account domain selectors"))
+	}
+	return account + "@" + s.scopes[domain].DNSName, nil
+}
+
+type session struct {
+	backends []Backend
+	fences   []func() error
+}
+
+func execute[T any](ctx context.Context, s *Service, query func(session) (T, error)) (T, error) {
+	var zero T
+	if ctx == nil {
+		return zero, failure(InvalidRequest, errors.New("query context is required"))
+	}
+	// A read-through may populate its own cache. Retry once under the new fence,
+	// but never return a cross-domain result assembled across changing revisions.
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return zero, classified(err)
+		}
+		view := session{}
+		for _, scope := range s.scopes {
+			backend, fence := scope.Open(ctx)
+			if err := ctx.Err(); err != nil {
+				return zero, classified(err)
+			}
+			if backend == nil || fence == nil {
+				return zero, failure(Unavailable, errors.New("query owner is unavailable"))
+			}
+			view.backends = append(view.backends, backend)
+			view.fences = append(view.fences, fence)
+		}
+		value, err := query(view)
+		if ctx.Err() != nil {
+			return zero, classified(ctx.Err())
+		}
+		if err != nil && CodeOf(err) != NotFound {
+			return zero, classified(err)
+		}
+		queryErr := err
+		var fenceErr error
+		for _, fence := range view.fences {
+			if check := fence(); check != nil {
+				fenceErr = check
+				break
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return zero, classified(err)
+		}
+		if fenceErr == nil {
+			if queryErr != nil {
+				return zero, classified(queryErr)
+			}
+			return value, nil
+		}
+		if !errors.Is(fenceErr, ldapattr.ErrIdentityChanged) || attempt == 1 {
+			return zero, classified(fenceErr)
+		}
+	}
+	panic("unreachable query retry")
+}
+
+func one[T any](indexes []int, query func(int) (T, error)) (T, int, error) {
+	var result T
+	found := -1
+	for _, i := range indexes {
+		value, err := query(i)
+		if CodeOf(err) == NotFound {
+			continue
+		}
+		if err != nil {
+			var zero T
+			return zero, -1, err
+		}
+		if found != -1 {
+			var zero T
+			return zero, -1, failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+		}
+		result, found = value, i
+	}
+	if found == -1 {
+		return result, -1, failure(NotFound, ldapattr.ErrIdentityNotFound)
+	}
+	return result, found, nil
+}
+
+func (s *Service) all() []int {
+	indexes := make([]int, len(s.scopes))
+	for i := range indexes {
+		indexes[i] = i
+	}
+	return indexes
+}
+
+func validName(name string) bool {
+	return name != "" && strings.TrimSpace(name) == name && !strings.ContainsAny(name, "\\/@,\x00\r\n")
+}
+
+func validUser(user *ldapattr.UserInfo) error {
+	if user == nil || !validName(user.Username) ||
+		strings.ContainsAny(user.Gecos+user.HomeDirectory+user.Shell, "\x00\r\n") {
+		return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+	}
+	if strings.EqualFold(user.Username, "root") {
+		return failure(NotFound, ldapattr.ErrIdentityNotFound)
+	}
+	if err := ldapattr.ValidatePOSIXID(user.UID, "uidNumber"); err != nil {
+		return err
+	}
+	return ldapattr.ValidatePOSIXID(user.GID, "gidNumber")
+}
+
+func validGroup(group *ldapattr.GroupInfo) error {
+	if group == nil || !validName(group.Name) {
+		return failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+	}
+	if strings.EqualFold(group.Name, "root") {
+		return failure(NotFound, ldapattr.ErrIdentityNotFound)
+	}
+	return ldapattr.ValidatePOSIXID(group.GID, "gidNumber")
+}
+
+func (s *Service) userID(view session, uid uint32) (*ldapattr.UserInfo, int, error) {
+	return one(s.all(), func(i int) (*ldapattr.UserInfo, error) {
+		user, err := view.backends[i].GetUserByUID(uid)
+		if err == nil {
+			err = validUser(user)
+			if err == nil && user.UID != uid {
+				err = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+			}
+		}
+		return user, err
+	})
+}
+
+func (s *Service) groupID(view session, gid uint32) (*ldapattr.GroupInfo, int, error) {
+	return one(s.all(), func(i int) (*ldapattr.GroupInfo, error) {
+		group, err := view.backends[i].GetGroupByGID(gid)
+		if err == nil {
+			err = validGroup(group)
+			if err == nil && group.GID != gid {
+				err = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+			}
+		}
+		return group, err
+	})
+}
+
+func sameUser(a, b *ldapattr.UserInfo, owner, reverse int) error {
+	if owner != reverse || !strings.EqualFold(a.Username, b.Username) || a.UID != b.UID ||
+		a.GID != b.GID || a.SID != b.SID || !strings.EqualFold(a.DN, b.DN) {
+		return failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+	}
+	return nil
+}
+
+func sameGroup(a, b *ldapattr.GroupInfo, owner, reverse int) error {
+	if owner != reverse || !strings.EqualFold(a.Name, b.Name) || a.GID != b.GID || a.SID != b.SID ||
+		!strings.EqualFold(a.DN, b.DN) {
+		return failure(Ambiguous, ldapattr.ErrAmbiguousMapping)
+	}
+	return nil
+}
+
+func (s *Service) userName(view session, name string) (*ldapattr.UserInfo, int, error) {
+	account, indexes, err := s.parseName(name)
+	if err != nil {
+		return nil, -1, err
+	}
+	if strings.EqualFold(account, "root") {
+		return nil, -1, failure(NotFound, ldapattr.ErrIdentityNotFound)
+	}
+	user, owner, err := one(indexes, func(i int) (*ldapattr.UserInfo, error) {
+		user, err := view.backends[i].GetUserByName(account)
+		if err == nil {
+			err = validUser(user)
+			if err == nil && !strings.EqualFold(user.Username, account) {
+				err = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+			}
+		}
+		return user, err
+	})
+	if err != nil {
+		return nil, -1, err
+	}
+	reverse, other, err := s.userID(view, user.UID)
+	err = required(err)
+	if err == nil {
+		err = sameUser(user, reverse, owner, other)
+	}
+	if err == nil && len(s.scopes) > 1 {
+		_, _, err = s.groupID(view, user.GID)
+		err = required(err)
+	}
+	return user, owner, err
+}
+
+func (s *Service) UserByName(ctx context.Context, name string) (*ldapattr.UserInfo, error) {
+	return execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
+		user, owner, err := s.userName(view, name)
+		if err != nil {
+			return nil, err
+		}
+		copy := *user
+		copy.Domain = s.scopes[owner].DNSName
+		return &copy, nil
+	})
+}
+
+func (s *Service) UserByUID(ctx context.Context, uid uint32) (*ldapattr.UserInfo, error) {
+	return execute(ctx, s, func(view session) (*ldapattr.UserInfo, error) {
+		if err := ldapattr.ValidatePOSIXID(uid, "uidNumber"); err != nil {
+			return nil, failure(InvalidRequest, err)
+		}
+		user, owner, err := s.userID(view, uid)
+		if err != nil {
+			return nil, err
+		}
+		reverse, err := view.backends[owner].GetUserByName(user.Username)
+		if err != nil {
+			return nil, required(err)
+		}
+		if err := validUser(reverse); err != nil {
+			return nil, required(err)
+		}
+		if err := sameUser(user, reverse, owner, owner); err != nil {
+			return nil, err
+		}
+		if len(s.scopes) > 1 {
+			if _, _, err := s.groupID(view, user.GID); err != nil {
+				return nil, required(err)
+			}
+		}
+		copy := *user
+		copy.Domain = s.scopes[owner].DNSName
+		return &copy, nil
+	})
+}
+
+func (s *Service) groupMembers(view session, group *ldapattr.GroupInfo, owner int) (*ldapattr.GroupInfo, error) {
+	copy := *group
+	copy.Domain = s.scopes[owner].DNSName
+	copy.Members = nil
+	seen := make(map[string]bool)
+	for _, member := range group.Members {
+		if strings.Contains(member, "=") {
+			var resolved string
+			found := false
+			for i, scope := range s.scopes {
+				// The owner validates DN syntax, ancestry and object class.
+				if strings.EqualFold(ldapcache.DomainForDN(member), scope.DNSName) {
+					var err error
+					resolved, err = view.backends[i].ResolveMemberName(member)
+					if err != nil {
+						return nil, required(err)
+					}
+					member = resolved + "@" + scope.DNSName
+					found = true
+					break
+				}
+			}
+			if !found {
+				return nil, failure(InvalidMapping, errors.New("member belongs to an unselected domain"))
+			}
+		}
+		user, owner, err := s.userName(view, member)
+		if err != nil {
+			return nil, required(fmt.Errorf("group member resolution: %w", err))
+		}
+		name := user.Username
+		if len(s.scopes) > 1 {
+			name += "@" + s.scopes[owner].DNSName
+		}
+		key := strings.ToLower(name)
+		if !seen[key] {
+			seen[key] = true
+			copy.Members = append(copy.Members, name)
+		}
+	}
+	return &copy, nil
+}
+
+func (s *Service) GroupByName(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
+	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+		account, indexes, err := s.parseName(name)
+		if err != nil {
+			return nil, err
+		}
+		if strings.EqualFold(account, "root") {
+			return nil, failure(NotFound, ldapattr.ErrIdentityNotFound)
+		}
+		group, owner, err := one(indexes, func(i int) (*ldapattr.GroupInfo, error) {
+			group, err := view.backends[i].GetGroupByName(account)
+			if err == nil {
+				err = validGroup(group)
+				if err == nil && !strings.EqualFold(group.Name, account) {
+					err = failure(InvalidMapping, ldapattr.ErrInvalidMapping)
+				}
+			}
+			return group, err
+		})
+		if err != nil {
+			return nil, err
+		}
+		reverse, other, err := s.groupID(view, group.GID)
+		if err != nil {
+			return nil, required(err)
+		}
+		if err := sameGroup(group, reverse, owner, other); err != nil {
+			return nil, err
+		}
+		return s.groupMembers(view, group, owner)
+	})
+}
+
+func (s *Service) GroupByGID(ctx context.Context, gid uint32) (*ldapattr.GroupInfo, error) {
+	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+		if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+			return nil, failure(InvalidRequest, err)
+		}
+		group, owner, err := s.groupID(view, gid)
+		if err != nil {
+			return nil, err
+		}
+		reverse, err := view.backends[owner].GetGroupByName(group.Name)
+		if err != nil {
+			return nil, required(err)
+		}
+		if err := validGroup(reverse); err != nil {
+			return nil, required(err)
+		}
+		if err := sameGroup(group, reverse, owner, owner); err != nil {
+			return nil, err
+		}
+		return s.groupMembers(view, group, owner)
+	})
+}
+
+type Membership struct {
+	User          ldapattr.UserInfo
+	Primary       uint32
+	Supplementary []uint32
+}
+
+func (s *Service) Groups(ctx context.Context, name string) (*Membership, error) {
+	return execute(ctx, s, func(view session) (*Membership, error) {
+		user, owner, err := s.userName(view, name)
+		if err != nil {
+			return nil, err
+		}
+		gids, err := view.backends[owner].GetUserGroups(user.Username)
+		if err != nil {
+			return nil, required(err)
+		}
+		result := &Membership{User: *user, Primary: user.GID}
+		result.User.Domain = s.scopes[owner].DNSName
+		seen := make(map[uint32]bool)
+		for _, gid := range append([]uint32{user.GID}, gids...) {
+			if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+				return nil, err
+			}
+			if seen[gid] {
+				continue
+			}
+			seen[gid] = true
+			if _, _, err := s.groupID(view, gid); err != nil {
+				return nil, required(fmt.Errorf("membership GID resolution: %w", err))
+			}
+
+			if gid != user.GID {
+				result.Supplementary = append(result.Supplementary, gid)
+			}
+		}
+		return result, nil
+	})
+}
+
+func required(err error) error {
+	if CodeOf(err) == NotFound {
+		return failure(InvalidMapping, err)
+	}
+	return err
+}

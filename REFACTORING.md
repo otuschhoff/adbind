@@ -54,9 +54,14 @@ LQ00-LQ08. **LQ00 is DONE for eight frozen initial query-profile tuples**:
 seven distro releases plus Debian i386-client/amd64-server evidence, with
 source C probes, 224 reference-client calls and 112 isolated client controls.
 See its [evidence and limitations](LINUX_QUERY_PROTOCOL_DESIGN.md#71-frozen-lq00-evidence).
-**LQ01-LQ08 are not started.** Fixtures are not new runtime support; untested
-vendor/ABI tuples remain excluded. This does not reopen completed Phases 1-11
-or claim SSSD/host-integration/live qualification.
+**LQ01 is DONE:** existing production winbind identity reads now use a typed,
+context-aware shared query owner with explicit domain selection, global numeric
+uniqueness, complete mandatory membership outcomes and hardened metadata/SID
+reads. Authentication remains separate; replay factories preserve captured
+behavior. See [implementation decisions and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#72-implemented-lq01-boundary).
+**LQ02-LQ08 are not started.** Fixtures and semantic extraction are not new
+endpoint/codec support; untested vendor/ABI tuples remain excluded. This does not
+reopen completed Phases 1-11 or claim SSSD/host-integration/live qualification.
 
 ## Review scope and evidence
 

@@ -80,9 +80,7 @@ func (d *Domain) GetUserGroups(username string) ([]uint32, error) {
 	return gids, err
 }
 
-func isSecurityEnabledGroupType(groupTypeRaw string) bool {
-	return ldapattr.IsSecurityEnabledGroupType(groupTypeRaw)
-}
+func isSecurityEnabledGroupType(raw string) bool { return ldapattr.IsSecurityEnabledGroupType(raw) }
 
 func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	canonical, err := ldapattr.CanonicalSID(sid)
@@ -92,294 +90,198 @@ func (d *Domain) GetUserBySID(sid string) (*ldapattr.UserInfo, error) {
 	if user, found, err := d.cachedUser("objectSid", canonical); found || err != nil {
 		return user, err
 	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return nil, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	user, err := client.GetUserBySID(canonical)
-	if err != nil {
-		return nil, err
-	}
-	if user != nil && user.DN != "" {
-		d.idx.set(idxUserSAMPrefix, user.Username, user.DN)
-		d.idx.setUserSID(user.SID, user.DN)
-		d.watchDN(user.DN)
-	}
-	return user, nil
+	return withLDAPFailover(d, "user SID lookup", canonical, func(client *ldapclient.ADClient) (*ldapattr.UserInfo, error) {
+		return client.GetUserBySID(canonical)
+	})
 }
 
 func (d *Domain) GetUserSIDsBySID(sid string) ([]string, error) {
-	targetSID := strings.TrimSpace(sid)
-	if targetSID == "" {
-		return nil, fmt.Errorf("user SID is required")
-	}
-
-	sids, err := withLDAPFailover(d, "user SID expansion for "+targetSID, targetSID, func(client *ldapclient.ADClient) ([]string, error) {
-		return client.GetUserSIDsBySID(targetSID)
-	})
+	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
 		return nil, err
 	}
-	return sids, nil
+	return withLDAPFailover(d, "user SID expansion", canonical, func(client *ldapclient.ADClient) ([]string, error) {
+		return client.GetUserSIDsBySID(canonical)
+	})
 }
 
 func (d *Domain) GetUserAliasSIDsBySID(sid string) ([]string, error) {
-	targetSID := strings.TrimSpace(sid)
-	if targetSID == "" {
-		return nil, fmt.Errorf("user SID is required")
-	}
-
-	sids, err := withLDAPFailover(d, "user alias SID expansion for "+targetSID, targetSID, func(client *ldapclient.ADClient) ([]string, error) {
-		return client.GetUserAliasSIDsBySID(targetSID)
-	})
+	canonical, err := ldapattr.CanonicalSID(sid)
 	if err != nil {
 		return nil, err
 	}
-	return sids, nil
+	return withLDAPFailover(d, "user alias SID expansion", canonical, func(client *ldapclient.ADClient) ([]string, error) {
+		return client.GetUserAliasSIDsBySID(canonical)
+	})
 }
 
 func (d *Domain) GetComputerSID(hostname string) (string, error) {
 	if err := d.queryContext().Err(); err != nil {
 		return "", err
 	}
-	host := strings.TrimSpace(hostname)
-	hostUpper := strings.ToUpper(host)
-	hostUpperNoDollar := strings.TrimSuffix(hostUpper, "$")
-
-	if hostUpperNoDollar != "" {
-		var cachedSID string
-		if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-			if cachedSID != "" {
-				return nil
-			}
-			if !containsFold(rec.Attributes["objectclass"], "computer") {
-				return nil
-			}
-
-			sam := strings.ToUpper(strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"])))
-			dnsHost := strings.ToUpper(strings.TrimSpace(firstNonEmpty(rec.Attributes["dnshostname"])))
-			if sam == "" && dnsHost == "" {
-				return nil
-			}
-
-			samNoDollar := strings.TrimSuffix(sam, "$")
-			if sam != hostUpperNoDollar+"$" && samNoDollar != hostUpperNoDollar && dnsHost != hostUpper {
-				return nil
-			}
-
-			sid := strings.TrimSpace(recordSIDString(rec))
-			if sid == "" {
-				return nil
-			}
-			cachedSID = sid
-			d.watchDN(rec.DN)
+	host := strings.TrimSuffix(strings.TrimSpace(hostname), "$")
+	if host == "" {
+		return "", &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+	}
+	check := d.QueryFence()
+	var entries []*ldap.Entry
+	err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
+		if !containsFold(rec.Attributes["objectclass"], "computer") {
 			return nil
-		}); err != nil {
-			return "", fmt.Errorf("cached computer SID: %w", err)
 		}
-		if cachedSID != "" {
-			return cachedSID, nil
+		matched := false
+		for _, sam := range rec.Attributes["samaccountname"] {
+			matched = matched || strings.EqualFold(strings.TrimSuffix(strings.TrimSpace(sam), "$"), host)
 		}
+		for _, dns := range rec.Attributes["dnshostname"] {
+			matched = matched || strings.EqualFold(strings.TrimSpace(dns), host)
+		}
+		if !matched {
+			return nil
+		}
+		for _, attribute := range []string{"samaccountname", "dnshostname"} {
+			if len(rec.Attributes[attribute]) > 1 {
+				return &ldapattr.MappingError{Attribute: attribute, Kind: ldapattr.ErrAmbiguousMapping}
+			}
+		}
+		entries = append(entries, recordToEntry(rec))
+		return nil
+	})
+	if err != nil {
+		return "", fmt.Errorf("cached computer SID: %w", err)
 	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	if len(entries) != 0 {
+		entry, err := ldapattr.SingleEntry(entries, "sAMAccountName")
+		if err != nil {
+			return "", err
+		}
+		sid, err := ldapattr.EntrySID(entry)
+		if err != nil {
+			return "", err
+		}
+		if err := check(); err != nil {
+			return "", err
+		}
+		return sid, nil
 	}
-	return client.GetComputerSID(hostname)
+	return withLDAPFailover(d, "computer SID lookup", host, func(client *ldapclient.ADClient) (string, error) {
+		return client.GetComputerSID(hostname)
+	})
 }
 
-func (d *Domain) LookupSID(sid string) (name string, accountType int, err error) {
+// Metadata identity does not require POSIX attributes, but does require a
+// unique name/SID pair across both account classes. Hints are not authority.
+func (d *Domain) cachedAccount(attribute, value string) (*ldap.Entry, bool, error) {
+	check := d.QueryFence()
+	lookup := func(attr, target string) ([]*ldap.Entry, error) {
+		var entries []*ldap.Entry
+		for _, class := range []string{"user", "group"} {
+			found, err := d.cachedIdentityEntries(class, attr, target)
+			if err != nil {
+				return nil, err
+			}
+			entries = append(entries, found...)
+		}
+		return entries, nil
+	}
+	entries, err := lookup(attribute, value)
+	if err != nil || len(entries) == 0 {
+		return nil, false, err
+	}
+	entry, err := ldapattr.SingleEntry(entries, attribute)
+	if err != nil {
+		return nil, true, err
+	}
+	name, err := ldapattr.SingleAttribute(entry, "sAMAccountName")
+	if err != nil || strings.TrimSpace(name) == "" {
+		if err == nil {
+			err = &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
+		}
+		return nil, true, err
+	}
+	sid, err := ldapattr.EntrySID(entry)
+	if err != nil {
+		return nil, true, err
+	}
+	reverseAttribute, reverseValue := "objectSid", sid
+	if attribute == "objectSid" {
+		reverseAttribute, reverseValue = "sAMAccountName", name
+	}
+	reverseEntries, err := lookup(reverseAttribute, reverseValue)
+	if err != nil {
+		return nil, true, err
+	}
+	reverse, err := ldapattr.SingleEntry(reverseEntries, reverseAttribute)
+	if err == nil {
+		err = ldapattr.SameIdentity(entry, reverse, reverseAttribute)
+	}
+	if err != nil {
+		return nil, true, err
+	}
+	if err := check(); err != nil {
+		return nil, true, err
+	}
+	return entry, true, nil
+}
+
+type accountResult struct {
+	value string
+	kind  int
+}
+
+func accountKind(entry *ldap.Entry) int {
+	if containsFold(entry.GetEqualFoldAttributeValues("objectClass"), "group") {
+		return 2
+	}
+	return 1
+}
+
+func (d *Domain) LookupSID(sid string) (string, int, error) {
 	if err := d.queryContext().Err(); err != nil {
 		return "", 0, err
 	}
-	targetSID := strings.TrimSpace(sid)
-	if targetSID != "" {
-		if dn := d.idx.GetUserDNBySID(targetSID); dn != "" {
-			d.watchDN(dn)
-			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
-			if recErr == nil && found {
-				recSID := recordSIDString(rec)
-				if recSID != "" && strings.EqualFold(recSID, targetSID) {
-					cachedName := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
-					if cachedName != "" {
-						d.idx.set(idxUserSAMPrefix, cachedName, rec.DN)
-						if err := d.queryContext().Err(); err != nil {
-							return "", 0, err
-						}
-						return cachedName, 1, nil
-					}
-				}
-			}
-		}
-
-		if dn := d.idx.GetGroupDNBySID(targetSID); dn != "" {
-			d.watchDN(dn)
-			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
-			if recErr == nil && found {
-				recSID := recordSIDString(rec)
-				if recSID != "" && strings.EqualFold(recSID, targetSID) {
-					cachedName := strings.TrimSpace(firstNonEmpty(rec.Attributes["samaccountname"]))
-					if cachedName != "" {
-						d.idx.set(idxGroupSAMPrefix, cachedName, rec.DN)
-						if err := d.queryContext().Err(); err != nil {
-							return "", 0, err
-						}
-						return cachedName, 2, nil
-					}
-				}
-			}
-		}
-
-		cachedName := ""
-		cachedType := 0
-		if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-			if cachedName != "" {
-				return nil
-			}
-			recSID := recordSIDString(rec)
-			if recSID == "" || !strings.EqualFold(recSID, targetSID) {
-				return nil
-			}
-
-			attrs := rec.Attributes
-			if attrs == nil {
-				return nil
-			}
-			cachedName = strings.TrimSpace(firstNonEmpty(attrs["samaccountname"]))
-			if cachedName == "" {
-				return nil
-			}
-
-			isUser := containsFold(attrs["objectclass"], "user")
-			isGroup := containsFold(attrs["objectclass"], "group")
-			if isUser {
-				cachedType = 1
-				d.idx.set(idxUserSAMPrefix, cachedName, rec.DN)
-				d.idx.setUserSID(recSID, rec.DN)
-				d.watchDN(rec.DN)
-			} else if isGroup {
-				cachedType = 2
-				d.idx.set(idxGroupSAMPrefix, cachedName, rec.DN)
-				d.idx.setGroupSID(recSID, rec.DN)
-				d.watchDN(rec.DN)
-			}
-			return nil
-		}); err != nil {
-			return "", 0, fmt.Errorf("cached SID lookup: %w", err)
-		}
-		if cachedName != "" {
-			return cachedName, cachedType, nil
-		}
+	canonical, err := ldapattr.CanonicalSID(sid)
+	if err != nil {
+		return "", 0, err
 	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return "", 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
+	if entry, found, err := d.cachedAccount("objectSid", canonical); err != nil {
+		return "", 0, err
+	} else if found {
+		return strings.TrimSpace(entry.GetEqualFoldAttributeValue("sAMAccountName")), accountKind(entry), nil
 	}
-	return client.LookupSID(sid)
+	result, err := withLDAPFailover(d, "SID metadata lookup", canonical, func(client *ldapclient.ADClient) (accountResult, error) {
+		name, kind, err := client.LookupSID(canonical)
+		return accountResult{name, kind}, err
+	})
+	return result.value, result.kind, err
 }
 
-func (d *Domain) LookupName(name string) (sid string, accountType int, err error) {
+func (d *Domain) LookupName(name string) (string, int, error) {
 	if err := d.queryContext().Err(); err != nil {
 		return "", 0, err
 	}
-	targetName := strings.TrimSpace(name)
-	if targetName != "" {
-		if dn := d.idx.GetUserDNBySAM(targetName); dn != "" {
-			d.watchDN(dn)
-			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
-			if recErr == nil && found {
-				if sid := strings.TrimSpace(recordSIDString(rec)); sid != "" {
-					if err := d.queryContext().Err(); err != nil {
-						return "", 0, err
-					}
-					return sid, 1, nil
-				}
-			}
-		}
-
-		if dn := d.idx.GetGroupDNBySAM(targetName); dn != "" {
-			d.watchDN(dn)
-			rec, found, recErr := ldapcache.LoadObjectRecordByDN(dn)
-			if recErr == nil && found {
-				if sid := strings.TrimSpace(recordSIDString(rec)); sid != "" {
-					if err := d.queryContext().Err(); err != nil {
-						return "", 0, err
-					}
-					return sid, 2, nil
-				}
-			}
-		}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", 0, &ldapattr.MappingError{Attribute: "sAMAccountName", Kind: ldapattr.ErrInvalidMapping}
 	}
-
-	if targetName != "" {
-		cachedSID := ""
-		cachedType := 0
-		if err := d.iterateCachedObjects(func(rec ldapcache.ObjectRecord) error {
-			if cachedSID != "" {
-				return nil
-			}
-			attrs := rec.Attributes
-			if attrs == nil {
-				return nil
-			}
-			sam := strings.TrimSpace(firstNonEmpty(attrs["samaccountname"]))
-			if sam == "" || !strings.EqualFold(sam, targetName) {
-				return nil
-			}
-
-			recSID := recordSIDString(rec)
-			if recSID == "" {
-				return nil
-			}
-			cachedSID = recSID
-
-			isUser := containsFold(attrs["objectclass"], "user")
-			isGroup := containsFold(attrs["objectclass"], "group")
-			if isUser {
-				cachedType = 1
-				d.idx.set(idxUserSAMPrefix, sam, rec.DN)
-				d.watchDN(rec.DN)
-			} else if isGroup {
-				cachedType = 2
-				d.idx.set(idxGroupSAMPrefix, sam, rec.DN)
-				d.watchDN(rec.DN)
-			}
-			return nil
-		}); err != nil {
-			return "", 0, fmt.Errorf("cached name lookup: %w", err)
-		}
-		if cachedSID != "" {
-			return cachedSID, cachedType, nil
-		}
+	if entry, found, err := d.cachedAccount("sAMAccountName", name); err != nil {
+		return "", 0, err
+	} else if found {
+		sid, err := ldapattr.EntrySID(entry)
+		return sid, accountKind(entry), err
 	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return "", 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	return client.LookupName(name)
+	result, err := withLDAPFailover(d, "name metadata lookup", name, func(client *ldapclient.ADClient) (accountResult, error) {
+		sid, kind, err := client.LookupName(name)
+		return accountResult{sid, kind}, err
+	})
+	return result.value, result.kind, err
 }
 
 func recordSIDString(rec ldapcache.ObjectRecord) string {
-	if rec.Attributes == nil {
-		return ""
-	}
 	raw := strings.TrimSpace(firstNonEmpty(rec.Attributes["objectsid"]))
-	if raw == "" {
-		return ""
+	if sid, err := ldapattr.CanonicalSID(raw); err == nil && strings.HasPrefix(raw, "S-") {
+		return sid
 	}
-	if strings.HasPrefix(strings.ToUpper(raw), "S-") {
-		return raw
-	}
-	// Cached records are JSON-encoded. Binary objectSid bytes can be mangled when
-	// persisted as strings, so only trust canonical textual SIDs from cache.
 	return ""
 }
 
@@ -395,13 +297,9 @@ func (d *Domain) SIDToUID(sid string) (uint32, error) {
 	if found {
 		return ldapattr.POSIXID(entry, "uidNumber")
 	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	return client.SIDToUID(canonical)
+	return withLDAPFailover(d, "SID UID lookup", canonical, func(client *ldapclient.ADClient) (uint32, error) {
+		return client.SIDToUID(canonical)
+	})
 }
 
 func (d *Domain) SIDToGID(sid string) (uint32, error) {
@@ -416,13 +314,9 @@ func (d *Domain) SIDToGID(sid string) (uint32, error) {
 	if found {
 		return ldapattr.POSIXID(entry, "gidNumber")
 	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return 0, fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	return client.SIDToGID(canonical)
+	return withLDAPFailover(d, "SID GID lookup", canonical, func(client *ldapclient.ADClient) (uint32, error) {
+		return client.SIDToGID(canonical)
+	})
 }
 
 func (d *Domain) UIDToSID(uid uint32) (string, error) {
@@ -436,13 +330,9 @@ func (d *Domain) UIDToSID(uid uint32) (string, error) {
 	if found {
 		return ldapattr.EntrySID(entry)
 	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	return client.UIDToSID(uid)
+	return withLDAPFailover(d, "UID SID lookup", fmt.Sprint(uid), func(client *ldapclient.ADClient) (string, error) {
+		return client.UIDToSID(uid)
+	})
 }
 
 func (d *Domain) GIDToSID(gid uint32) (string, error) {
@@ -456,11 +346,7 @@ func (d *Domain) GIDToSID(gid uint32) (string, error) {
 	if found {
 		return ldapattr.EntrySID(entry)
 	}
-
-	client, release := d.pickClient()
-	defer release()
-	if client == nil {
-		return "", fmt.Errorf("no LDAP DC connection available for domain %s", d.dnsDomain)
-	}
-	return client.GIDToSID(gid)
+	return withLDAPFailover(d, "GID SID lookup", fmt.Sprint(gid), func(client *ldapclient.ADClient) (string, error) {
+		return client.GIDToSID(gid)
+	})
 }

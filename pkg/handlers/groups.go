@@ -20,14 +20,14 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 	var groupInfo *ldapclient.GroupInfo
 	var err error
 
-	groupname := extractTargetNameFromRequest(req)
+	groupname := h.targetNameFromRequest(req)
 
 	// Strip domain prefix if present
-	if idx := strings.Index(groupname, "\\"); idx != -1 {
+	if idx := strings.Index(groupname, "\\"); h.queries == nil && idx != -1 {
 		groupname = groupname[idx+1:]
 	}
 
-	if strings.TrimSpace(groupname) == "" {
+	if h.queries == nil && strings.TrimSpace(groupname) == "" {
 		logging.Infof("GETGRNAM request resolved to empty group name; returning not-found response shape")
 		return getGroupNotFoundResponse(), nil
 	}
@@ -47,15 +47,17 @@ func (h *Handler) handleGetGrNam(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	groupInfo = h.refreshGroupMembersIfNeeded(groupInfo, &cacheDur, &ldapDur)
+	if h.queries == nil {
+		groupInfo = h.refreshGroupMembersIfNeeded(groupInfo, &cacheDur, &ldapDur)
+	}
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 
-	group := protocol.Wingroup{
-		GRGID:    groupInfo.GID,
-		NumGrMem: uint32(len(groupInfo.Members)),
-	}
 	memberStart := time.Now()
-	normalizedMembers := h.normalizeGroupMembers(groupInfo.Members)
+	normalizedMembers := groupInfo.Members
+	if h.queries == nil {
+		normalizedMembers = h.normalizeGroupMembers(groupInfo.Members)
+	}
+	group := protocol.Wingroup{GRGID: groupInfo.GID, NumGrMem: uint32(len(groupInfo.Members))}
 	memberDur := time.Since(memberStart)
 
 	protocol.SetString(group.GRName[:], groupInfo.Name)
@@ -114,15 +116,20 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 		}, err
 	}
 
-	groupInfo = h.refreshGroupMembersIfNeeded(groupInfo, &cacheDur, &ldapDur)
+	if h.queries == nil {
+		groupInfo = h.refreshGroupMembersIfNeeded(groupInfo, &cacheDur, &ldapDur)
+	}
 	h.setCurrentCallDurations(req, cacheDur, ldapDur)
 
 	group := protocol.Wingroup{
 		GRGID:    groupInfo.GID,
 		NumGrMem: uint32(len(groupInfo.Members)),
 	}
-	normalizedMembers := h.normalizeGroupMembers(groupInfo.Members)
-	normalizedMembers = applyGetGrGidTraceCompatOrdering(groupInfo.Name, normalizedMembers)
+	normalizedMembers := groupInfo.Members
+	if h.queries == nil {
+		normalizedMembers = h.normalizeGroupMembers(groupInfo.Members)
+		normalizedMembers = applyGetGrGidTraceCompatOrdering(groupInfo.Name, normalizedMembers)
+	}
 
 	protocol.SetString(group.GRName[:], groupInfo.Name)
 	protocol.SetString(group.GRPasswd[:], "x")
@@ -141,7 +148,9 @@ func (h *Handler) handleGetGrGid(req *protocol.WinbinddRequest) (*protocol.Winbi
 
 	serialized := buf.Bytes()
 	copy(resp.Data[:], serialized)
-	copy(resp.Data[3992:4000], getGrGidCompatDataTail[:])
+	if h.queries == nil {
+		copy(resp.Data[3992:4000], getGrGidCompatDataTail[:])
+	}
 
 	logging.Infof("Group found: %s (GID: %d, members: %d)%s", groupInfo.Name, groupInfo.GID, len(groupInfo.Members), h.durationSuffix(time.Since(start), cacheDur, ldapDur))
 
@@ -239,7 +248,10 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	// For GETGROUPS, username is typically stored at Agent[40:] while Agent[0:]
 	// may carry the caller implementation tag (for example "nss_winbind").
 	username, callerTag := extractGetGroupsUsername(req)
-	if username == "" {
+	if h.queries != nil {
+		username = h.targetNameFromRequest(req)
+	}
+	if h.queries == nil && username == "" {
 		resp := &protocol.WinbinddResponse{Result: protocol.WINBINDD_OK, StructVersion: 0}
 		binary.LittleEndian.PutUint32(resp.Data[0:4], 0)
 		if callerTag != "" {
@@ -251,9 +263,9 @@ func (h *Handler) handleGetGroups(req *protocol.WinbinddRequest) (*protocol.Winb
 	}
 
 	// Strip domain prefix if present
-	if idx := strings.Index(username, "\\"); idx != -1 {
+	if idx := strings.Index(username, "\\"); h.queries == nil && idx != -1 {
 		username = username[idx+1:]
-	} else if idx := strings.Index(username, "@"); idx != -1 {
+	} else if idx := strings.Index(username, "@"); h.queries == nil && idx != -1 {
 		username = username[:idx]
 	}
 
@@ -317,6 +329,9 @@ func (h *Handler) handleGetGrEnt(req *protocol.WinbinddRequest) (*protocol.Winbi
 }
 
 func (h *Handler) enumerateGroups() ([]*ldapclient.GroupInfo, error) {
+	if h.queries != nil {
+		return h.queries.POSIXGroups(h.readContext())
+	}
 	if h.domainObj != nil {
 		groups, err := h.domainObj.ListPOSIXGroups()
 		return filterExcludedGroups(groups), err

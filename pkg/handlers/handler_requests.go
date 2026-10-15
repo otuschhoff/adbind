@@ -1,6 +1,10 @@
 package handlers
 
 import (
+	"errors"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"strings"
 )
@@ -36,6 +40,9 @@ var (
 )
 
 func (h *Handler) HandleRequest(request *protocol.WinbinddRequest) (*protocol.WinbinddResponse, error) {
+	if h.queryErr != nil {
+		return &protocol.WinbinddResponse{Result: protocol.WINBINDD_ERROR, StructVersion: 2}, h.queryErr
+	}
 	return h.handleResolvedRequest(request)
 }
 
@@ -95,6 +102,13 @@ func isNotFoundLookupError(err error) bool {
 	if err == nil {
 		return false
 	}
+	var queryErr *identityquery.Error
+	if errors.As(err, &queryErr) {
+		return identityquery.CodeOf(err) == identityquery.NotFound
+	}
+	if errors.Is(err, ldapattr.ErrIdentityNotFound) || ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+		return true
+	}
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "not found") ||
 		strings.Contains(msg, "no such object") ||
@@ -117,15 +131,34 @@ func extractGetGroupsUsername(req *protocol.WinbinddRequest) (username string, c
 }
 
 func extractTargetNameFromRequest(req *protocol.WinbinddRequest) string {
+	return extractTargetName(req, normalizeTargetName)
+}
+
+func (h *Handler) targetNameFromRequest(req *protocol.WinbinddRequest) string {
+	if h.queries == nil {
+		return extractTargetNameFromRequest(req)
+	}
+	if req != nil && len(req.CommandData) >= 256 {
+		return strings.TrimSpace(protocol.ExtractString(req.CommandData[:256]))
+	}
+	return extractTargetName(req, func(name string) string {
+		if isKnownWinbindClientTag(name) {
+			return ""
+		}
+		return name
+	})
+}
+
+func extractTargetName(req *protocol.WinbinddRequest, normalize func(string) string) string {
 	if req == nil {
 		return ""
 	}
 	if len(req.CommandData) >= 256 {
-		return normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.CommandData[:256])))
+		return normalize(strings.TrimSpace(protocol.ExtractString(req.CommandData[:256])))
 	}
 
-	agent40 := normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.Agent[40:])))
-	agent32 := normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.Agent[32:])))
+	agent40 := normalize(strings.TrimSpace(protocol.ExtractString(req.Agent[40:])))
+	agent32 := normalize(strings.TrimSpace(protocol.ExtractString(req.Agent[32:])))
 
 	// Some proto31/nss_winbind layouts carry the string at Agent[32:].
 	// In that case Agent[40:] can look like a valid but truncated suffix.
@@ -136,8 +169,8 @@ func extractTargetNameFromRequest(req *protocol.WinbinddRequest) string {
 	for _, target := range []string{
 		agent40,
 		agent32,
-		normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.AgentExtra[40:]))),
-		normalizeTargetName(strings.TrimSpace(protocol.ExtractString(req.Data[:]))),
+		normalize(strings.TrimSpace(protocol.ExtractString(req.AgentExtra[40:]))),
+		normalize(strings.TrimSpace(protocol.ExtractString(req.Data[:]))),
 	} {
 		if target != "" {
 			return target
