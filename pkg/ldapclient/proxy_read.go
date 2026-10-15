@@ -30,7 +30,14 @@ func (c *ADClient) ProxyReadContext(ctx context.Context, request *ldap.SearchReq
 // MachineReadContext retains per-frame protocol bounds while allowing complete
 // pages for the independently bounded automount snapshot reader.
 func (c *ADClient) MachineReadContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return c.machineReadContext(ctx, request, 32<<20, "machine.search", "ADClient.MachineReadContext")
+	return c.BoundedMachineReadContext(ctx, request, 32<<20)
+}
+
+func (c *ADClient) BoundedMachineReadContext(ctx context.Context, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
+	if maxBytes < 1 || maxBytes > 32<<20 {
+		return nil, errors.New("machine read byte bound must be between 1 and 33554432")
+	}
+	return c.machineReadContext(ctx, request, maxBytes, "machine.search", "ADClient.MachineReadContext")
 }
 
 func (c *ADClient) machineReadContext(ctx context.Context, request *ldap.SearchRequest, maxBytes int, queryType, method string) (*ldap.SearchResult, error) {

@@ -1002,9 +1002,61 @@ resolve the authenticated D-Bus sender through the bus and apply its own family
 policy; the Unix gate is not a D-Bus authorization implementation.
 
 Existing public native winbind and SSSD NSS identity queries remain public to
-callers admitted by the socket. Optional ordinary NSS databases will require
-their own explicitly configured, qualified providers before becoming available;
-these allowlists do not enable them or make LDAP data generally public.
+callers admitted by the socket. Optional ordinary NSS databases require their
+own explicitly configured, qualified providers; these allowlists do not enable
+them or make LDAP data generally public. Netgroups have the separate opt-in below.
+
+#### RFC2307 netgroups (LQ06.1)
+
+```yaml
+identity_queries:
+  netgroups:
+    enabled: false
+    schema: rfc2307
+    base_dn: OU=Netgroups,DC=example,DC=test
+```
+
+Enable this provider only with an independently enabled, exact-profile
+`sssd-nss` endpoint. It exposes public netgroup queries to callers admitted by
+that NSS socket; it does not use the SSH/sudo/InfoPipe allowlists or enable
+passwd/group enumeration. Provider/schema/base changes require a restart.
+Planning/status report the source policy, per-endpoint `netgroups` flag and
+`SETNETGRENT` capability. A netgroup-only endpoint needs at least 4 MiB of
+admission bytes; enabling passwd/group enumeration as well needs at least
+6 MiB. Explicit and inherited limits below the required reservation fail
+planning/startup.
+
+This is a provisioned **RFC2307-on-AD** source, not an automatic mapping of AD
+SFU attributes. Provision `nisNetgroup` with unique ASCII `cn` and optional
+`nisNetgroupTriple`/`memberNisNetgroup` values under the selected base. The
+machine account needs complete read visibility of that subtree and those
+attributes, AD GUID/USN metadata and the RootDSE/schema definitions. The reader
+verifies the standard RFC2307 schema OIDs before allowing even an empty answer.
+LDAP ACL invisibility is not an absence proof; do not select a partially visible
+subtree or user-bound source.
+
+Reads use one protected machine session and consecutive complete stable scans,
+not resident identity-cache hints. Nesting is flattened and exact duplicate
+triples removed; names/references match case-insensitively, while triple fields
+retain their case and literal text. Empty fields are wildcards, not the literal
+`-` or `*`. Cycles, missing references, malformed/ranged attributes, incomplete
+paging, source changes and oversized answers fail rather than return partial
+memberships or false absence. Limits are 4,096 definitions/output triples,
+32 nesting levels, 1,024 bytes per name/field and 512 KiB accounted inventory;
+the whole encoded answer must also fit one 128 KiB SSSD packet.
+
+The official client requests the whole snapshot with `SETNETGRENT`; getter,
+tiny-buffer retry and end/reset state is client-local. There is no server page
+to resume after a source failure. An empty existing group differs from an absent
+group. A failed start returns `EAGAIN` and closes the session so frozen clients
+report `TRYAGAIN`, not normal empty/EOF. After a successful start, subsequent
+source changes cannot revoke the snapshot already held by the client; reset
+starts a fresh read. No mounts, host NSS/PAM configuration, credential records
+or per-protocol persistent caches are written.
+
+All eight frozen NSS clients, including i386, are qualified synthetically against
+the Linux amd64 server. This does not qualify a live AD schema/deployment or
+complete the other LQ06 extension families.
 
 Native and SSSD queries require the provisioned protected machine/Domain generation;
 the policy-only plan does not verify keytab usability or directory readiness.

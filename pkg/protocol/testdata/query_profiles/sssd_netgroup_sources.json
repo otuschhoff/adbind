@@ -1,0 +1,112 @@
+{
+  "schema": 1,
+  "measured": "2026-10-15",
+  "purpose": "LQ06.1 independent upstream netgroup client, parser, private NSS ABI and transport evidence; additive receipt, not a replacement for frozen profile artifacts",
+  "repository": "https://github.com/SSSD/sssd",
+  "source_url_template": "https://raw.githubusercontent.com/SSSD/sssd/{commit}/{path}",
+  "hash_algorithm": "sha256",
+  "contract": {
+    "client": "src/sss_client/nss_netgroup.c is byte-identical at all seven catalog commits",
+    "set": "_nss_sss_setnetgrent sends SSS_NSS_SETNETGRENT (0x61), one NUL-terminated group name, and stores the entire returned snapshot in the caller's __netgrent",
+    "get": "_nss_sss_getnetgrent_r only parses caller-local data; it sends no SSS_NSS_GETNETGRENT (0x62) command",
+    "end": "_nss_sss_endnetgrent only frees and clears caller-local data; it sends no SSS_NSS_ENDNETGRENT (0x63) command",
+    "reply": "Native-endian uint32 count and reserved zero, then repeated native-endian uint32 type=1 followed by host NUL user NUL domain NUL. Upstream also parses type=2 group references; the candidate provides flattened triples only.",
+    "count": "Upstream encoder counts group existence plus entries: missing=0, existing empty=1, N triples=N+1. Client checks nonzero for existence and uses byte position, not count, for local iteration.",
+    "empty_fields": "Empty host/user/domain strings become NULL in the official client. Literal '-' and '*' remain literal strings.",
+    "retry": "An insufficient caller buffer returns NSS_STATUS_TRYAGAIN with ERANGE without advancing idx.position; success advances only after parsing the entire entry.",
+    "eof": "A depleted local snapshot returns NSS_STATUS_RETURN (2), not NSS_STATUS_NOTFOUND (0).",
+    "failure": "common.c maps server EAGAIN to NSS_STATUS_TRYAGAIN. Other server errors become UNAVAIL, which NONSTANDARD_SSS_NSS_BEHAVIOUR builds normalize to NOTFOUND with errno zero. Qualification requires TRYAGAIN or UNAVAIL, never NOTFOUND, SUCCESS or normal EOF.",
+    "measured_failure": "All eight immutable stock profiles, including real i386 and uid 0/65534, returned NSS_STATUS_TRYAGAIN (-2) and errno EAGAIN (11) for denied, outage, busy, deadline, corrupt and oversize failures. Malformed returned triples, oversized returned fields and disabled provider were also non-success/non-NOTFOUND.",
+    "abi": "src/sss_client/nss_compat.h is byte-identical at all seven commits. Oracle uses the private ABI directly through dlsym, not libc NSS dispatch.",
+    "amd64": {"pointer_bytes": 8, "netgrent_size": 88, "data_offset": 32, "index_offset": 48},
+    "i386": {"pointer_bytes": 4, "netgrent_size": 44, "data_offset": 16, "index_offset": 24},
+    "oracle": "pkg/sssdquery/testdata/sss_netgroup_client.c",
+    "matrix": "TestStockSSSDQueryMatrix verifies original frozen NSS library hashes and builds the oracle in each immutable network-none container; real i386 uses -m32 and -fuse-ld=bfd. TestStockSSSDNetgroupContainer exercises root, uid65534, concurrent processes and two independent caller-local snapshots."
+  },
+  "sources": [
+    {
+      "commit": "2de0758795605ad2c71b445ea993ea7b80fd322b",
+      "version": "2.6.3",
+      "profiles": ["ubuntu2204-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_netgroup.c", "sha256": "7d1279f00c400b91ec28c83767faa450f88795f550f3ae1ebc0234c14fea6ffa"},
+        {"path": "src/sss_client/nss_compat.h", "sha256": "77d27a4c87c5acd9545613595e099387772ea2f44e4a9232aa966986c30011a7"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "5814dc00573f7ea724407a964a3190e1269dd888bfff7b2765782ee595175ecf"},
+        {"path": "src/responder/nss/nss_protocol_netgr.c", "sha256": "6aebf2ab4ad47085cd1fb6765b570189deeca3e3bc1181f1354477b0a1a2b56e"},
+        {"path": "src/sss_client/common.c", "sha256": "60a7250a710d15fb8f8247e5ebd6ce26fac74d760ce821ca8a7c71a577a822fe"}
+      ]
+    },
+    {
+      "commit": "02d3f214ba5e95e228427594bfef4366fb38a635",
+      "version": "2.9.4",
+      "profiles": ["ubuntu2404-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_netgroup.c", "sha256": "7d1279f00c400b91ec28c83767faa450f88795f550f3ae1ebc0234c14fea6ffa"},
+        {"path": "src/sss_client/nss_compat.h", "sha256": "77d27a4c87c5acd9545613595e099387772ea2f44e4a9232aa966986c30011a7"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "f9f96b0314e5510132a3a7f6460dc99013aa75f543c97c70492ec5ed8effd2d2"},
+        {"path": "src/responder/nss/nss_protocol_netgr.c", "sha256": "f16d7c35efc1c39f9774d728b07e646794f32be305cb01f273c6f55be97132a2"},
+        {"path": "src/sss_client/common.c", "sha256": "fd76e75f09a68965d94a307f4a958f268ee1151a8bd8af71c9df4ed646feafc8"}
+      ]
+    },
+    {
+      "commit": "796b6daee338bc600e5757d4804a17687106a7e1",
+      "version": "2.8.2",
+      "profiles": ["debian12-amd64", "debian12-i386"],
+      "files": [
+        {"path": "src/sss_client/nss_netgroup.c", "sha256": "7d1279f00c400b91ec28c83767faa450f88795f550f3ae1ebc0234c14fea6ffa"},
+        {"path": "src/sss_client/nss_compat.h", "sha256": "77d27a4c87c5acd9545613595e099387772ea2f44e4a9232aa966986c30011a7"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e"},
+        {"path": "src/responder/nss/nss_protocol_netgr.c", "sha256": "f16d7c35efc1c39f9774d728b07e646794f32be305cb01f273c6f55be97132a2"},
+        {"path": "src/sss_client/common.c", "sha256": "9f4b5c24f0a214829d293b26d1b52c86b465a3c3cc942a6523865009adf406f5"}
+      ]
+    },
+    {
+      "commit": "7de1c5f4df612d6ee9572905f6d4cb365bc38609",
+      "version": "2.10.1",
+      "profiles": ["debian13-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_netgroup.c", "sha256": "7d1279f00c400b91ec28c83767faa450f88795f550f3ae1ebc0234c14fea6ffa"},
+        {"path": "src/sss_client/nss_compat.h", "sha256": "77d27a4c87c5acd9545613595e099387772ea2f44e4a9232aa966986c30011a7"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"},
+        {"path": "src/responder/nss/nss_protocol_netgr.c", "sha256": "f16d7c35efc1c39f9774d728b07e646794f32be305cb01f273c6f55be97132a2"},
+        {"path": "src/sss_client/common.c", "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"}
+      ]
+    },
+    {
+      "commit": "ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20",
+      "version": "2.9.8",
+      "profiles": ["rocky9-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_netgroup.c", "sha256": "7d1279f00c400b91ec28c83767faa450f88795f550f3ae1ebc0234c14fea6ffa"},
+        {"path": "src/sss_client/nss_compat.h", "sha256": "77d27a4c87c5acd9545613595e099387772ea2f44e4a9232aa966986c30011a7"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "11f5ab26a56890d5637721ddf0f6b49c0890cbc10b55f0a77ac3a4403f2ad430"},
+        {"path": "src/responder/nss/nss_protocol_netgr.c", "sha256": "f16d7c35efc1c39f9774d728b07e646794f32be305cb01f273c6f55be97132a2"},
+        {"path": "src/sss_client/common.c", "sha256": "1fb046a00cb1d88758a4c555af0955a49111b1d3f0d045c7dd5ec5c958b6a462"}
+      ]
+    },
+    {
+      "commit": "9a5c416c98c4dfe30a3960555f85d45874d03275",
+      "version": "2.10.2",
+      "profiles": ["leap16-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_netgroup.c", "sha256": "7d1279f00c400b91ec28c83767faa450f88795f550f3ae1ebc0234c14fea6ffa"},
+        {"path": "src/sss_client/nss_compat.h", "sha256": "77d27a4c87c5acd9545613595e099387772ea2f44e4a9232aa966986c30011a7"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"},
+        {"path": "src/responder/nss/nss_protocol_netgr.c", "sha256": "f16d7c35efc1c39f9774d728b07e646794f32be305cb01f273c6f55be97132a2"},
+        {"path": "src/sss_client/common.c", "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"}
+      ]
+    },
+    {
+      "commit": "7116806484d141b0f6cb051883041b059b6ab29c",
+      "version": "2.13.1",
+      "profiles": ["fedora44-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_netgroup.c", "sha256": "7d1279f00c400b91ec28c83767faa450f88795f550f3ae1ebc0234c14fea6ffa"},
+        {"path": "src/sss_client/nss_compat.h", "sha256": "77d27a4c87c5acd9545613595e099387772ea2f44e4a9232aa966986c30011a7"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "ea9574f581c6696790dc562700b2fcc93a3d2d56959455c02e578c29a06077ba"},
+        {"path": "src/responder/nss/nss_protocol_netgr.c", "sha256": "f16d7c35efc1c39f9774d728b07e646794f32be305cb01f273c6f55be97132a2"},
+        {"path": "src/sss_client/common.c", "sha256": "eee730199f20431eb0e659e1b9b1e572473346b410fe2ff90f19839e9421dfa9"}
+      ]
+    }
+  ]
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/netgroup"
 )
 
 type queryDurationsKey struct{}
@@ -178,8 +179,26 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 	if cfg != nil && cfg.Domain.NetbiosName != "" {
 		aliases = append(aliases, cfg.Domain.NetbiosName)
 	}
+	var netgroups func(context.Context, string) ([]netgroup.Triple, error)
+	if cfg != nil {
+		policy, err := cfg.EffectiveQueryNetgroups()
+		if err != nil {
+			return nil, err
+		}
+		if policy.Enabled {
+			netgroups = func(ctx context.Context, name string) ([]netgroup.Triple, error) {
+				session, err := owner.WithContext(ctx).BorrowMachineReadSession()
+				if err != nil {
+					return nil, err
+				}
+				defer session.Close()
+				return netgroup.Read(ctx, session, policy.BaseDN, name)
+			}
+		}
+	}
 	return identityquery.New([]identityquery.Scope{{
 		DNSName: owner.DNSDomain(), Aliases: aliases, ComputerName: computerName, Primary: true,
+		Netgroups:  netgroups,
 		Checkpoint: owner.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)

@@ -74,10 +74,10 @@ func (s *ProxyReadSession) Close() {
 }
 
 func (s *ProxyReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return s.search(ctx, request, false)
+	return s.search(ctx, request, false, 0)
 }
 
-func (s *ProxyReadSession) search(ctx context.Context, request *ldap.SearchRequest, machine bool) (*ldap.SearchResult, error) {
+func (s *ProxyReadSession) search(ctx context.Context, request *ldap.SearchRequest, machine bool, maxBytes int) (*ldap.SearchResult, error) {
 	if !s.Current() {
 		return nil, ldap.NewError(ldap.LDAPResultUnavailable, ErrProxyEligibility)
 	}
@@ -93,7 +93,9 @@ func (s *ProxyReadSession) search(ctx context.Context, request *ldap.SearchReque
 	defer cancel()
 	read := s.candidate.client.ProxyReadContext
 	if machine {
-		read = s.candidate.client.MachineReadContext
+		read = func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+			return s.candidate.client.BoundedMachineReadContext(ctx, request, maxBytes)
+		}
 	}
 	result, err := read(attemptCtx, request)
 	feedback := proxyReadFeedback(ctx, s.sameGeneration(), err)
@@ -120,7 +122,11 @@ func (d *Domain) BorrowProxyReadSessions() ([]*ProxyReadSession, error) {
 type MachineReadSession struct{ *ProxyReadSession }
 
 func (s *MachineReadSession) Search(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return s.ProxyReadSession.search(ctx, request, true)
+	return s.ProxyReadSession.search(ctx, request, true, 32<<20)
+}
+
+func (s *MachineReadSession) SearchBounded(ctx context.Context, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
+	return s.ProxyReadSession.search(ctx, request, true, maxBytes)
 }
 
 // BorrowMachineReadSession pins one shared protected connection. It never

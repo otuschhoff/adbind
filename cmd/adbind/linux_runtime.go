@@ -342,12 +342,13 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		if endpoint.Legacy {
 			adapter = engine.winbind.QueryAdapter()
 		} else if endpoint.Kind == "sssd-nss" {
-			responder, err := sssdquery.NewWithEnumeration(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, enumeration)
+			options := sssdquery.Options{Enumeration: enumeration, Netgroups: endpoint.Netgroups}
+			responder, err := sssdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
 			if err != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = sssdquery.EnabledCapabilities(endpoint.Profile, enumeration)
+			capabilities, err = sssdquery.OptionsCapabilities(endpoint.Profile, options)
 			if err != nil {
 				return nil, err
 			}
@@ -373,7 +374,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		endpoints = append(endpoints, server.QueryEndpoint{Name: endpoint.Name, Kind: endpoint.Kind,
 			Profile: endpoint.Profile, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
 			ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
-			Enumeration: enumeration, Capabilities: capabilities, Adapter: adapter})
+			Enumeration: enumeration, Netgroups: endpoint.Netgroups, Capabilities: capabilities, Adapter: adapter})
 	}
 	if len(endpoints) > 0 {
 		activated := engine.activations

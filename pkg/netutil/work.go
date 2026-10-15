@@ -13,6 +13,8 @@ import (
 const (
 	FramedQueryConnectionBytes            int64 = 2 << 20
 	FramedQueryEnumerationConnectionBytes int64 = 4 << 20
+	// Netgroup census/projection scratch is additional to live identity cursors.
+	FramedQueryNetgroupWorkingBytes int64 = 2 << 20
 )
 
 type Limits struct {

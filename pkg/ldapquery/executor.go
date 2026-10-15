@@ -2,6 +2,7 @@ package ldapquery
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -55,6 +56,15 @@ type QueryExecutor struct {
 	dcName               string
 	ctx                  context.Context
 	maxEntries, maxBytes int
+	strictPaging         bool
+}
+
+// WithStrictPaging requires a terminal server paging receipt and rejects
+// stalled/repeated cookies. It is opt-in for schema-specific complete reads.
+func (qe *QueryExecutor) WithStrictPaging() *QueryExecutor {
+	copy := *qe
+	copy.strictPaging = true
+	return &copy
 }
 
 // WithInventoryBounds limits complete enumeration before accumulating pages.
@@ -141,8 +151,12 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (en
 	if searchRequest == nil {
 		return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 	}
+	if qe.strictPaging && (qe.pageSize <= 0 || qe.maxEntries <= 0 || qe.maxBytes <= 0) {
+		return nil, fmt.Errorf("strict complete paging requires positive page, record and byte bounds")
+	}
 	request := *searchRequest
 	totalBytes := 0
+	cookies := make(map[[32]byte]bool)
 	var pagingControl *ldap.ControlPaging
 	if qe.pageSize > 0 {
 		entries = make([]*ldap.Entry, 0, qe.pageSize)
@@ -207,16 +221,33 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (en
 		}
 		entries = append(entries, sr.Entries...)
 
+		if qe.strictPaging && (len(sr.Controls) != 1 || sr.Controls[0] == nil ||
+			sr.Controls[0].GetControlType() != ldap.ControlTypePaging || len(sr.Entries) > qe.pageSize) {
+			return nil, fmt.Errorf("complete LDAP search has invalid paging receipt or page size")
+		}
 		control := ldap.FindControl(sr.Controls, ldap.ControlTypePaging)
 		if control == nil {
+			if qe.strictPaging {
+				return nil, fmt.Errorf("complete LDAP search omitted paging receipt")
+			}
 			return entries, nil
 		}
 		pagingResult, ok := control.(*ldap.ControlPaging)
 		if !ok || pagingResult == nil {
 			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 		}
+		if qe.strictPaging && len(pagingResult.Cookie) > 4096 {
+			return nil, fmt.Errorf("complete LDAP search has an oversized paging cookie")
+		}
 		if len(pagingResult.Cookie) == 0 {
 			return entries, nil
+		}
+		if qe.strictPaging {
+			hash := sha256.Sum256(pagingResult.Cookie)
+			if len(sr.Entries) == 0 || cookies[hash] {
+				return nil, fmt.Errorf("complete LDAP search returned invalid or repeated paging progress")
+			}
+			cookies[hash] = true
 		}
 		pagingControl.SetCookie(append([]byte(nil), pagingResult.Cookie...))
 	}
