@@ -21,6 +21,9 @@ type IdentityQueriesConfig struct {
 	Endpoints   []QueryEndpointConfig `yaml:"endpoints" json:"endpoints"`
 	Access      QueryAccessConfig     `yaml:"access" json:"access"`
 	Netgroups   QueryNetgroupsConfig  `yaml:"netgroups" json:"netgroups"`
+	Services    QueryDatabaseConfig   `yaml:"services" json:"services"`
+	Hosts       QueryDatabaseConfig   `yaml:"hosts" json:"hosts"`
+	Networks    QueryDatabaseConfig   `yaml:"networks" json:"networks"`
 	Enumeration struct {
 		Enabled bool `yaml:"enabled" json:"enabled"`
 	} `yaml:"enumeration" json:"enumeration"`
@@ -45,6 +48,9 @@ type EffectiveQueryEndpoint struct {
 	CodecAvailable bool   `json:"codec_available"`
 	Enumeration    bool   `json:"enumeration"`
 	Netgroups      bool   `json:"netgroups"`
+	Services       bool   `json:"services"`
+	Hosts          bool   `json:"hosts"`
+	Networks       bool   `json:"networks"`
 	RuntimeGate    string `json:"runtime_gate,omitempty"`
 }
 
@@ -58,6 +64,10 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		return nil, err
 	}
 	netgroups, err := c.EffectiveQueryNetgroups()
+	if err != nil {
+		return nil, err
+	}
+	databases, err := c.EffectiveQueryDatabases()
 	if err != nil {
 		return nil, err
 	}
@@ -110,17 +120,26 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			endpoint.Limits = limits
 			reservation := netutil.FramedQueryConnectionBytes
 			netgroupEndpoint := endpoint.Kind == "sssd-nss" && netgroups.Enabled
+			services := endpoint.Kind == "sssd-nss" && databases.Services.Enabled
+			hosts := endpoint.Kind == "sssd-nss" && databases.Hosts.Enabled
+			networks := endpoint.Kind == "sssd-nss" && databases.Networks.Enabled
 			if c.IdentityQueries.Enumeration.Enabled {
 				reservation = netutil.FramedQueryEnumerationConnectionBytes
 			}
 			if netgroupEndpoint {
 				reservation += netutil.FramedQueryNetgroupWorkingBytes
 			}
+			for _, enabled := range []bool{services, hosts, networks} {
+				if enabled {
+					reservation += netutil.FramedQueryDatabaseWorkingBytes
+				}
+			}
 			if endpoint.Enabled && limits.MaxBytes < reservation {
 				return nil, fmt.Errorf("identity_queries endpoint %q max_bytes must reserve at least %d bytes for its connection working set", endpoint.Name, reservation)
 			}
 			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available,
-				Enumeration: c.IdentityQueries.Enumeration.Enabled, Netgroups: netgroupEndpoint, RuntimeGate: gate})
+				Enumeration: c.IdentityQueries.Enumeration.Enabled, Netgroups: netgroupEndpoint,
+				Services: services, Hosts: hosts, Networks: networks, RuntimeGate: gate})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}

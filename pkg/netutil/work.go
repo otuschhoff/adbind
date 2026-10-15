@@ -15,6 +15,8 @@ const (
 	FramedQueryEnumerationConnectionBytes int64 = 4 << 20
 	// Netgroup census/projection scratch is additional to live identity cursors.
 	FramedQueryNetgroupWorkingBytes int64 = 2 << 20
+	// Each directory database owns census scratch and an independent cursor.
+	FramedQueryDatabaseWorkingBytes int64 = 2 << 20
 )
 
 type Limits struct {

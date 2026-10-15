@@ -19,7 +19,9 @@ opt-in and per-connection cursors. Query-only operation does not construct a
 legacy authentication handler.
 LQ06.1 adds separately opt-in RFC2307 netgroups on a provisioned AD schema/base,
 with protected coherent inventories, bounded nesting and whole client-local
-snapshots. Other optional query families remain unsupported. Sensitive-family
+snapshots. LQ06.2 adds independently opt-in directory services, hosts and IPv4
+networks with explicit RFC2307-AD schema/base, shared protected censuses and
+source-fenced enumeration. Other optional query families remain unsupported. Sensitive-family
 UID allowlists are a separate authorization prerequisite, not provider enablement.
 This synthetic qualification does not establish live AD/host integration;
 other native server ABIs and authentication/private/mutating

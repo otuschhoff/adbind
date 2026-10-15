@@ -100,7 +100,7 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 		generationOptions := options
 		ldapConfig := template
 		ldapConfig.Dialer = nil
-		ldapConfig.ProxySearch = cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryNetgroupsEnabled()
+		ldapConfig.ProxySearch = cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryDirectoryReadsEnabled()
 		ldapConfig.KerberosKeytab, ldapConfig.KerberosPrincipal, ldapConfig.KerberosServiceSPN, ldapConfig.KerberosKDCOverride, ldapConfig.KerberosKrbtgtKDCOverride = "", "", "", "", ""
 		ldapConfig.JoinIdentity = nil
 		ldapConfig.Server, ldapConfig.BindDN, ldapConfig.BindPassword = cfg.LDAP.Server, cfg.LDAP.BindDN, cfg.LDAP.BindPassword
