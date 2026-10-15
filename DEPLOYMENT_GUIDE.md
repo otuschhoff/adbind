@@ -894,10 +894,80 @@ adbind --config /absolute/path/to/linux-proxy.yaml --check-config
 ```
 
 The single JSON report distinguishes effective policy from runtime availability.
-New `winbind`, `listeners`, `ldap_proxy` and `logging` blocks select the shared
+New `winbind`, `identity_queries`, `listeners`, `ldap_proxy` and `logging` blocks select the shared
 Linux engine, including explicitly disabled/default-valued blocks. An explicit
 `--state-directory` also selects it for legacy YAML.
 `--check-config` does not verify keytab usability, TLS trust or AD readiness.
+
+### Identity query endpoint planning (LQ02)
+
+The [query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md#73-implemented-lq02-lifecycle-boundary)
+now has a shared multi-endpoint lifecycle, not new wire compatibility. Keep all
+explicit endpoints disabled until LQ03 (native winbind) / LQ04 (SSSD NSS):
+
+```yaml
+identity_queries:
+  endpoints:
+    - name: sss-nss
+      enabled: false
+      kind: sssd-nss
+      path: /run/adbind-shared/query/sss-nss
+      profile: operator-selected-frozen-profile
+      mode: "0666"
+      limits:
+        max_connections: 16
+        max_workers: 8
+  enumeration:
+    enabled: false
+```
+
+The profile above is a planning placeholder. No SSSD PAM/private/backend socket
+or fake privileged winbind pipe is supported. `--check-config` reports effective
+endpoints under `settings.identity_queries`, including codec gates and inherited
+limits. An enabled staged endpoint makes `runtime_available` false; actual
+startup fails before creating runtime state, rather than using the wrong parser.
+Planning never binds, repairs directories, consumes activation descriptors or
+reads credentials. Invalid policy is an error, not a partial successful plan.
+
+`winbind.enabled` still independently defaults true. Its `socket_path` and
+`protocol_version` translate to one `winbind-legacy` / `adbind-existing` endpoint;
+the profile is reserved, not assignable to explicit new endpoints. Duplicate
+names/paths, including collisions with legacy, are rejected even for disabled
+declarations. At most sixteen explicit endpoints are accepted. All endpoint
+topology, profiles, permissions, ownership, activation and limits are
+restart-only, including changes to disabled declarations.
+
+New sockets require pre-provisioned real root/runtime-owned, non-writable
+directory ancestry (trusted sticky temporary ancestors are permitted). They do
+not create parents, change directory ownership/permissions, remove stale sockets
+or evict other daemons. Paths must be canonical absolute Unix paths, at most 107
+bytes. Quoted modes default to `"0666"` and may restrict read/write access without
+execute/special bits. Optional numeric `uid`/`gid` (0..2147483647) must be
+assignable by the service identity; permission failures abort and roll back.
+These socket-ownership fields are distinct from provisioned account UID/GID
+mapping. Self-binding finalizes permissions before listening.
+
+When future codec phases enable a named endpoint, `activation_name` requires a
+matching systemd `FileDescriptorName=` and Unix stream address; omitted activation
+names use owned self-binding. Missing, duplicate, unmatched, non-listening or
+wrong-type/address descriptors fail startup. Unit-owned sockets are closed, never
+unlinked or chmod/chowned. The shipped legacy socket unit names its descriptor
+`winbind-legacy`; absent-section legacy startup retains the original one-FD API.
+With an explicit `identity_queries` section, activation uses strict names.
+Do not install new socket units or migrate conventional Samba/SSSD paths yet.
+
+All query endpoints share `service_limits` connection/worker/byte caps;
+per-endpoint `limits` inherit omitted values and cannot exceed aggregate caps or
+timeouts. There is no application work queue. The existing codec reserves 6 MiB
+per admitted connection, so its aggregate byte budget must fit that working set.
+Independent DNS/Kerberos/LDAP proxy budgets are not merged by this change.
+The observer adds bounded per-endpoint status/admission and shared query totals;
+bound/activated state is not provider readiness. Kernel peer credentials are
+context metadata, not packet identity or raw diagnostic output. Raw recording
+remains off by default, and no staged codec is activated by debug/record flags.
+Shutdown cancels contexts, interrupts I/O and joins workers; a drain timeout is
+an error. Owned cleanup verifies the original inode and leaves replacements
+untouched with an explicit diagnostic.
 
 ### Shared runtime ownership and operation (L02)
 

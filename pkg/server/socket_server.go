@@ -113,15 +113,29 @@ func (s *Server) Start() error {
 }
 
 // handleConnection handles a single client connection
+const winbindConnectionBytes = 6 << 20
+
+// QueryAdapter reuses the existing codec without its historical socket setup.
+// It is only for the translated legacy endpoint, not a native/SSSD profile.
+func (s *Server) QueryAdapter() QueryAdapter {
+	return QueryAdapter{ConnectionBytes: winbindConnectionBytes, Serve: func(ctx context.Context, conn net.Conn) error {
+		s.serveConnection(ctx, conn)
+		return nil
+	}}
+}
+
 func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
 	// Reserve the bounded request, response and decode working set per connection.
-	const connectionBytes = 6 << 20
-	const maxResponseExtraBytes = 1 << 20
-	if !s.work.Acquire(connectionBytes) {
+	if !s.work.Acquire(winbindConnectionBytes) {
 		return
 	}
-	defer s.work.Release(connectionBytes)
+	defer s.work.Release(winbindConnectionBytes)
+	s.serveConnection(s.work.Context, conn)
+}
+
+func (s *Server) serveConnection(parent context.Context, conn net.Conn) {
+	const maxResponseExtraBytes = 1 << 20
 	reader := bufio.NewReader(conn)
 
 	var recorder *socketConversationRecorder
@@ -225,7 +239,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		}
 
 		// Handle request
-		ctx, cancel := context.WithTimeout(s.work.Context, s.work.Limits.RequestTimeout)
+		ctx, cancel := context.WithTimeout(parent, s.work.Limits.RequestTimeout)
 		resp, err := handleRequestContext(ctx, s.handler, req)
 		cancel()
 		if err != nil {

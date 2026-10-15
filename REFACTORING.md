@@ -59,8 +59,14 @@ context-aware shared query owner with explicit domain selection, global numeric
 uniqueness, complete mandatory membership outcomes and hardened metadata/SID
 reads. Authentication remains separate; replay factories preserve captured
 behavior. See [implementation decisions and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#72-implemented-lq01-boundary).
-**LQ02-LQ08 are not started.** Fixtures and semantic extraction are not new
-endpoint/codec support; untested vendor/ABI tuples remain excluded. This does not
+**LQ02 is DONE:** explicit endpoint plans, safe owned multi-socket lifecycle,
+kernel peer contexts, named activation, aggregate/per-endpoint budgets,
+rollback/drain, non-mutating effective plans and restart-only configuration.
+New endpoints remain disabled and enabling an unimplemented codec fails closed;
+the existing socket is translated without new compatibility claims. See
+[lifecycle decisions and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#73-implemented-lq02-lifecycle-boundary).
+**LQ03-LQ08 are not started.** Lifecycle fixtures and semantic extraction are not
+new endpoint/codec compatibility support; untested vendor/ABI tuples remain excluded. This does not
 reopen completed Phases 1-11 or claim SSSD/host-integration/live qualification.
 
 ## Review scope and evidence

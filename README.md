@@ -11,6 +11,8 @@ The [Linux query protocol design](LINUX_QUERY_PROTOCOL_DESIGN.md) proposes
 source-verified winbind/SSSD identity adapters, other Linux query socket
 coverage, shared query/cache mappings and LLM-executable implementation phases.
 It is a forward design, not a claim that SSSD or the additional adapters exist.
+LQ01 shared semantics and LQ02 safe multi-endpoint lifecycle are implemented;
+new profile endpoints remain disabled pending their codec phases.
 
 Linux automount synchronization (AM00-AM06) compiles a selected AD subtree to
 owned systemd mount/automount units. Activation is explicitly root-only;

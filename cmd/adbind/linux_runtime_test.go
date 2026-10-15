@@ -20,8 +20,10 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
+	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -339,13 +341,15 @@ func TestLinuxRuntimePrivateAndDuplicateOwnership(t *testing.T) {
 		t.Fatal("redirected state accepted")
 	}
 	path := filepath.Join(root, "pipe")
-	firstSocket, _, err := linuxWinbindListener(path, nil)
+	firstSocket, err := net.Listen("unix", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer firstSocket.Close()
-	if duplicate, _, err := linuxWinbindListener(path, nil); err == nil {
-		duplicate.Close()
+	endpoints := []server.QueryEndpoint{{Name: config.LegacyQueryEndpoint, Path: path, Mode: 0666, Legacy: true,
+		Adapter: server.QueryAdapter{ConnectionBytes: 1, Serve: func(context.Context, net.Conn) error { return nil }}}}
+	if duplicate, err := server.PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
+		duplicate.Stop()
 		t.Fatal("existing socket ownership displaced")
 	}
 }

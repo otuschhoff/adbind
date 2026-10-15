@@ -38,8 +38,18 @@ func checkLinuxProxyConfig(path string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
+	available, gate := true, ""
+	for _, endpoint := range settings.IdentityQueries {
+		if endpoint.Enabled && !endpoint.CodecAvailable {
+			available = false
+			if gate != "" {
+				gate += "; "
+			}
+			gate += endpoint.Name + ": " + endpoint.RuntimeGate
+		}
+	}
 	return json.NewEncoder(output).Encode(linuxProxyPlan{
-		SchemaVersion: 1, Status: "policy-validated", RuntimeAvailable: true, RuntimeGate: "",
+		SchemaVersion: 1, Status: "policy-validated", RuntimeAvailable: available, RuntimeGate: gate,
 		Settings: settings, ServiceLimits: cfg.ServiceLimits.WithDefaults(), CacheLimits: cfg.CacheLimits,
 	})
 }

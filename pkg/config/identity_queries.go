@@ -1,0 +1,134 @@
+package config
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+const LegacyQueryEndpoint = "winbind-legacy"
+const LegacyQueryProfile = "adbind-existing"
+const MaxQueryEndpoints = 16
+
+var queryName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
+var queryProfile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
+
+type IdentityQueriesConfig struct {
+	Endpoints   []QueryEndpointConfig `yaml:"endpoints" json:"endpoints"`
+	Enumeration struct {
+		Enabled bool `yaml:"enabled" json:"enabled"`
+	} `yaml:"enumeration" json:"enumeration"`
+}
+
+type QueryEndpointConfig struct {
+	Name           string         `yaml:"name" json:"name"`
+	Enabled        bool           `yaml:"enabled" json:"enabled"`
+	Kind           string         `yaml:"kind" json:"kind"`
+	Path           string         `yaml:"path" json:"path"`
+	Profile        string         `yaml:"profile" json:"profile"`
+	Mode           string         `yaml:"mode" json:"mode"`
+	UID            *int           `yaml:"uid,omitempty" json:"uid,omitempty"`
+	GID            *int           `yaml:"gid,omitempty" json:"gid,omitempty"`
+	ActivationName string         `yaml:"activation_name,omitempty" json:"activation_name,omitempty"`
+	Limits         netutil.Limits `yaml:"limits" json:"limits"`
+}
+
+type EffectiveQueryEndpoint struct {
+	QueryEndpointConfig
+	Legacy         bool   `json:"legacy"`
+	CodecAvailable bool   `json:"codec_available"`
+	RuntimeGate    string `json:"runtime_gate,omitempty"`
+}
+
+// EffectiveQueryEndpoints performs policy-only validation, without touching the
+// filesystem, activation descriptors, credentials or host configuration.
+func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
+	if c.Profile() != LinuxWinbindProfile {
+		return nil, fmt.Errorf("identity query endpoints require linux_winbind")
+	}
+	result := make([]EffectiveQueryEndpoint, 0)
+	global := c.ServiceLimits.WithDefaults()
+	if c.WinbindEnabled() {
+		result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: QueryEndpointConfig{
+			Name: LegacyQueryEndpoint, Enabled: true, Kind: "winbind", Path: c.SocketPath,
+			Profile: LegacyQueryProfile, Mode: "0666", Limits: global,
+		}, Legacy: true, CodecAvailable: true})
+	}
+	if c.IdentityQueries != nil {
+		if len(c.IdentityQueries.Endpoints) > MaxQueryEndpoints {
+			return nil, fmt.Errorf("identity_queries supports at most %d explicit endpoints", MaxQueryEndpoints)
+		}
+		if c.IdentityQueries.Enumeration.Enabled {
+			return nil, fmt.Errorf("identity_queries.enumeration requires LQ05; keep it disabled")
+		}
+		for _, endpoint := range c.IdentityQueries.Endpoints {
+			if endpoint.Name == LegacyQueryEndpoint || endpoint.Profile == LegacyQueryProfile {
+				return nil, fmt.Errorf("identity_queries: legacy endpoint/profile is reserved for socket_path/protocol_version")
+			}
+			gate := "LQ03 native winbind codec is not implemented"
+			switch endpoint.Kind {
+			case "winbind":
+			case "sssd-nss":
+				gate = "LQ04 SSSD NSS codec is not implemented"
+			default:
+				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind or sssd-nss (no authentication/private sockets)", endpoint.Name)
+			}
+			endpoint.UID, endpoint.GID = cloneValue(endpoint.UID), cloneValue(endpoint.GID)
+			if endpoint.Mode == "" {
+				endpoint.Mode = "0666"
+			}
+			limits, err := netutil.ChildLimits(global, endpoint.Limits)
+			if err != nil {
+				return nil, fmt.Errorf("identity_queries endpoint %q limits: %w", endpoint.Name, err)
+			}
+			endpoint.Limits = limits
+			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, RuntimeGate: gate})
+		}
+	}
+	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, endpoint := range result {
+		if !queryName.MatchString(endpoint.Name) || !queryProfile.MatchString(endpoint.Profile) {
+			return nil, fmt.Errorf("identity_queries requires bounded ASCII endpoint names and explicit profile IDs")
+		}
+		if err := netutil.ValidateUnixSocketPath(endpoint.Path); err != nil {
+			return nil, fmt.Errorf("identity_queries endpoint %q: %w", endpoint.Name, err)
+		}
+		mode, err := strconv.ParseUint(endpoint.Mode, 8, 12)
+		if err != nil || len(endpoint.Mode) != 4 || endpoint.Mode[0] != '0' ||
+			mode&^0666 != 0 || mode&0600 != 0600 {
+			return nil, fmt.Errorf("identity_queries endpoint %q mode must be a quoted octal read/write mode (0600 through 0666, no execute/special bits)", endpoint.Name)
+		}
+		for _, id := range []*int{endpoint.UID, endpoint.GID} {
+			if id != nil && (*id < 0 || int64(*id) > 1<<31-1) {
+				return nil, fmt.Errorf("identity_queries endpoint %q uid/gid must be between 0 and 2147483647", endpoint.Name)
+			}
+		}
+		if names[endpoint.Name] || paths[endpoint.Path] {
+			return nil, fmt.Errorf("identity_queries has duplicate name/path or a collision with the legacy listener: %q", endpoint.Name)
+		}
+		names[endpoint.Name], paths[endpoint.Path] = true, true
+		if endpoint.ActivationName != "" {
+			if !queryName.MatchString(endpoint.ActivationName) || activation[endpoint.ActivationName] ||
+				endpoint.ActivationName == LegacyQueryEndpoint {
+				return nil, fmt.Errorf("identity_queries endpoint %q activation_name must be unique and non-reserved", endpoint.Name)
+			}
+			activation[endpoint.ActivationName] = true
+		}
+	}
+	return result, nil
+}
+
+func (c *Config) cloneIdentityQueries() {
+	if c.IdentityQueries == nil {
+		return
+	}
+	copy := *c.IdentityQueries
+	copy.Endpoints = append([]QueryEndpointConfig(nil), copy.Endpoints...)
+	for index := range copy.Endpoints {
+		copy.Endpoints[index].UID = cloneValue(copy.Endpoints[index].UID)
+		copy.Endpoints[index].GID = cloneValue(copy.Endpoints[index].GID)
+	}
+	c.IdentityQueries = &copy
+}
