@@ -1,0 +1,235 @@
+// Package nssdb owns bounded directory-backed NSS database projections.
+package nssdb
+
+import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/directoryquery"
+)
+
+const (
+	MaxRecords   = directoryquery.MaxRecords
+	MaxBytes     = directoryquery.MaxBytes
+	MaxNameBytes = 1024
+)
+
+var (
+	ErrTooLarge = errors.New("NSS database exceeds capacity")
+	ErrInvalid  = errors.New("invalid NSS database projection")
+)
+
+type Service struct {
+	Name     string
+	Aliases  []string
+	Port     uint16
+	Protocol string
+}
+
+type Host struct {
+	Name      string
+	Aliases   []string
+	Addresses []netip.Addr
+}
+
+type Network struct {
+	Name    string
+	Aliases []string
+	Address netip.Addr
+}
+
+func ValidName(name string) bool {
+	if name == "" || len(name) > MaxNameBytes {
+		return false
+	}
+	for _, c := range []byte(name) {
+		if c <= ' ' || c >= 127 || strings.ContainsRune(",()\\/@", rune(c)) {
+			return false
+		}
+	}
+	return true
+}
+
+func names(name string, aliases []string) ([]string, int, error) {
+	if len(aliases) > MaxBytes/32 {
+		return nil, 0, ErrTooLarge
+	}
+	if !ValidName(name) {
+		return nil, 0, ErrInvalid
+	}
+	result := slices.Clone(aliases)
+	seen := map[string]bool{strings.ToLower(name): true}
+	size := len(name) + 128
+	for _, alias := range result {
+		key := strings.ToLower(alias)
+		if !ValidName(alias) || seen[key] {
+			return nil, 0, ErrInvalid
+		}
+		seen[key] = true
+		size += len(alias) + 32
+		if size > MaxBytes {
+			return nil, 0, ErrTooLarge
+		}
+	}
+	slices.Sort(result)
+	return result, size, nil
+}
+
+// ValidateServices also rejects conflicting alias and port/protocol inverses.
+func ValidateServices(records []Service) ([]Service, error) {
+	if len(records) > MaxRecords {
+		return nil, ErrTooLarge
+	}
+	result := make([]Service, len(records))
+	keys := map[string]bool{}
+	size := 0
+	for i, record := range records {
+		aliases, n, err := names(record.Name, record.Aliases)
+		if err != nil {
+			return nil, err
+		}
+		if !ValidName(record.Protocol) {
+			return nil, ErrInvalid
+		}
+		record.Aliases = aliases
+		record.Protocol = strings.ToLower(record.Protocol)
+		size += n + len(record.Protocol)
+		if size > MaxBytes {
+			return nil, ErrTooLarge
+		}
+		for _, name := range append([]string{record.Name}, aliases...) {
+			key := "name:" + strings.ToLower(name) + "/" + record.Protocol
+			if keys[key] {
+				return nil, fmt.Errorf("%w: service name/protocol collision", ErrInvalid)
+			}
+			keys[key] = true
+		}
+		key := fmt.Sprintf("port:%d/%s", record.Port, record.Protocol)
+		if keys[key] {
+			return nil, fmt.Errorf("%w: service port/protocol collision", ErrInvalid)
+		}
+		keys[key] = true
+		result[i] = record
+	}
+	slices.SortFunc(result, func(a, b Service) int {
+		if n := strings.Compare(a.Name, b.Name); n != 0 {
+			return n
+		}
+		return strings.Compare(a.Protocol, b.Protocol)
+	})
+	return result, nil
+}
+
+func ValidateHosts(records []Host) ([]Host, error) {
+	if len(records) > MaxRecords {
+		return nil, ErrTooLarge
+	}
+	result := make([]Host, len(records))
+	keys := map[string]bool{}
+	addresses := map[netip.Addr]bool{}
+	size := 0
+	for i, record := range records {
+		aliases, n, err := names(record.Name, record.Aliases)
+		if err != nil {
+			return nil, err
+		}
+		if len(record.Addresses) == 0 {
+			return nil, ErrInvalid
+		}
+		if len(record.Addresses) > MaxBytes/64 {
+			return nil, ErrTooLarge
+		}
+		record.Aliases = aliases
+		record.Addresses = slices.Clone(record.Addresses)
+		for _, name := range append([]string{record.Name}, aliases...) {
+			key := strings.ToLower(name)
+			if keys[key] {
+				return nil, fmt.Errorf("%w: host name collision", ErrInvalid)
+			}
+			keys[key] = true
+		}
+		for _, address := range record.Addresses {
+			if !address.IsValid() || address.Zone() != "" || addresses[address] {
+				return nil, fmt.Errorf("%w: host address collision or invalid address", ErrInvalid)
+			}
+			addresses[address] = true
+			n += 64
+		}
+		size += n
+		if size > MaxBytes {
+			return nil, ErrTooLarge
+		}
+		slices.SortFunc(record.Addresses, func(a, b netip.Addr) int { return a.Compare(b) })
+		result[i] = record
+	}
+	slices.SortFunc(result, func(a, b Host) int { return strings.Compare(a.Name, b.Name) })
+	return result, nil
+}
+
+func ValidateNetworks(records []Network) ([]Network, error) {
+	if len(records) > MaxRecords {
+		return nil, ErrTooLarge
+	}
+	result := make([]Network, len(records))
+	keys := map[string]bool{}
+	addresses := map[netip.Addr]bool{}
+	size := 0
+	for i, record := range records {
+		aliases, n, err := names(record.Name, record.Aliases)
+		if err != nil {
+			return nil, err
+		}
+		if !record.Address.Is4() || addresses[record.Address] {
+			return nil, ErrInvalid
+		}
+		addresses[record.Address] = true
+		record.Aliases = aliases
+		for _, name := range append([]string{record.Name}, aliases...) {
+			key := strings.ToLower(name)
+			if keys[key] {
+				return nil, fmt.Errorf("%w: network name collision", ErrInvalid)
+			}
+			keys[key] = true
+		}
+		size += n + 64
+		if size > MaxBytes {
+			return nil, ErrTooLarge
+		}
+		result[i] = record
+	}
+	slices.SortFunc(result, func(a, b Network) int { return strings.Compare(a.Name, b.Name) })
+	return result, nil
+}
+
+// ParseNetwork follows inet_network's decimal byte components, not CIDR or
+// host-address expansion: "127" denotes n_net 127, not 127.0.0.0.
+func ParseNetwork(value string) (netip.Addr, error) {
+	if len(value) == 0 || len(value) > len("255.255.255.255") {
+		return netip.Addr{}, ErrInvalid
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) > 4 {
+		return netip.Addr{}, ErrInvalid
+	}
+	var result [4]byte
+	for i, part := range parts {
+		if part == "" || len(part) > 1 && part[0] == '0' {
+			return netip.Addr{}, ErrInvalid
+		}
+		for _, c := range part {
+			if c < '0' || c > '9' {
+				return netip.Addr{}, ErrInvalid
+			}
+		}
+		n, err := strconv.ParseUint(part, 10, 8)
+		if err != nil {
+			return netip.Addr{}, ErrInvalid
+		}
+		result[4-len(parts)+i] = byte(n)
+	}
+	return netip.AddrFrom4(result), nil
+}

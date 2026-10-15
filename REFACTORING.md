@@ -129,7 +129,27 @@ NULL/literal, tiny-buffer, concurrent/reset and failure controls. Re-evaluation
 fixed schema-as-empty mistakes, combined snapshot budget under-accounting,
 parent/child-domain authority leakage and an oracle's insertion-order assumption.
 See [netgroup decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#78-lq061-netgroup-implementation).
-**LQ06.2-LQ06.9 remain open; Level B is incomplete.**
+**LQ06.2 services/hosts/networks is DONE (offline/synthetic):** three independent
+opt-ins use explicit RFC2307-on-AD schema/base policies, protected complete
+censuses and typed shared routing, not DNS or identity-cache substitutes.
+Netgroups share the extracted bounded census owner. Actual SSSD lookups and
+SET/GET/END cursors preserve aliases, protocol/port and address-family semantics;
+separate controller/identity/topology/committed-USN checkpoints fence detached
+30-second leases without retaining client borrows or following POSIX cache writes.
+Configuration, restart-only policies, capabilities, runtime status and additive
+resource admission agree.
+
+Re-evaluation repaired provider setup depending on netgroup execution, premature
+qualifier rejection, missing metadata guards and AD auxiliary-host selection;
+explicit populated `ipHostNumber`, not instance class membership, publishes hosts.
+Stock-client oracles cover IPv6-only host lookup and advancing NO_DATA during
+IPv4-only host enumeration rather than inventing server-side suppression.
+All eight SSSD and eight native regression tuples, sealed machine-LDAP and
+daemon socket tests, repeated targeted races and the final unchanged full
+`make check` pass. Network-number fuzzing passes 881,670 executions in 30 seconds;
+Windows amd64 and Linux arm64 cross-builds pass compilation checks.
+See [database decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#79-lq062-services-hosts-and-networks).
+**LQ06.3-LQ06.9 remain open; Level B is incomplete.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

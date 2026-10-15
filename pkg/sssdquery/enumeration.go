@@ -24,6 +24,9 @@ func snapshotFailed(command string, err error) bool {
 	if command == "SETNETGRENT" {
 		return identityquery.CodeOf(err) != identityquery.NotFound
 	}
+	if _, known := databaseKind(command); known {
+		return identityquery.CodeOf(err) != identityquery.NotFound && identityquery.CodeOf(err) != identityquery.EnumerationEnd
+	}
 	return isEnumeration(command) && identityquery.CodeOf(err) != identityquery.EnumerationEnd
 }
 

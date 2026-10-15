@@ -26,6 +26,7 @@ type LinuxSettings struct {
 	IdentityQueries []EffectiveQueryEndpoint `json:"identity_queries"`
 	QueryAccess     QueryAccessConfig        `json:"query_access"`
 	Netgroups       QueryNetgroupsConfig     `json:"netgroups"`
+	Databases       QueryDatabasesConfig     `json:"databases"`
 }
 
 type LinuxLDAPSettings struct {
@@ -85,6 +86,10 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if err != nil {
 		return LinuxSettings{}, err
 	}
+	databases, err := c.EffectiveQueryDatabases()
+	if err != nil {
+		return LinuxSettings{}, err
+	}
 	if c.LDAP.Server != "" {
 		if _, err := ldaptransport.Endpoint(c.LDAP.Server); err != nil {
 			return LinuxSettings{}, fmt.Errorf("ldap.server: %w", err)
@@ -101,7 +106,7 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 		}
 	}
 	result := LinuxSettings{WinbindEnabled: c.WinbindEnabled(), SocketPath: c.SocketPath,
-		IdentityQueries: queries, QueryAccess: access, Netgroups: netgroups,
+		IdentityQueries: queries, QueryAccess: access, Netgroups: netgroups, Databases: databases,
 		ProtocolVersion: c.ProtocolVersion, Proxy: settings, Domain: c.Domain, DNSCache: c.DNSCache,
 		LDAP: LinuxLDAPSettings{Server: c.LDAP.Server, BaseDN: c.LDAP.BaseDN, HomeDirBase: c.LDAP.HomeDirBase,
 			UseTLS: c.LDAP.UseTLS, Protection: defaultString(c.LDAP.Protection, "tls"),

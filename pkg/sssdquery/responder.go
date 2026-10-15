@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -40,16 +41,18 @@ const (
 )
 
 type Responder struct {
-	profile     protocol.SSSDProfile
-	borrow      identityquery.Borrow
-	limits      netutil.Limits
-	enumeration bool
-	netgroups   bool
+	profile                   protocol.SSSDProfile
+	borrow                    identityquery.Borrow
+	limits                    netutil.Limits
+	enumeration               bool
+	netgroups                 bool
+	services, hosts, networks bool
 }
 
 type Options struct {
-	Enumeration bool
-	Netgroups   bool
+	Enumeration               bool
+	Netgroups                 bool
+	Services, Hosts, Networks bool
 }
 
 func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
@@ -60,6 +63,7 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 	r, err := New(profileID, borrow, limits)
 	if err == nil {
 		r.enumeration, r.netgroups = options.Enumeration, options.Netgroups
+		r.services, r.hosts, r.networks = options.Services, options.Hosts, options.Networks
 		if r.limits.MaxBytes < r.ConnectionReservation() {
 			return nil, errors.New("SSSD snapshot byte budget is smaller than its connection reservation")
 		}
@@ -74,6 +78,11 @@ func (r *Responder) ConnectionReservation() int64 {
 	}
 	if r.netgroups {
 		reservation += netutil.FramedQueryNetgroupWorkingBytes
+	}
+	for _, enabled := range []bool{r.services, r.hosts, r.networks} {
+		if enabled {
+			reservation += netutil.FramedQueryDatabaseWorkingBytes
+		}
 	}
 	return reservation
 }
@@ -203,7 +212,8 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 		body = nil
 	}
 	command, _ := r.profile.Command(request.Command)
-	snapshotRequest := command == "SETNETGRENT" || enumeration != nil && isEnumeration(command)
+	_, databaseRequest := databaseKind(command)
+	snapshotRequest := command == "SETNETGRENT" || databaseRequest || enumeration != nil && isEnumeration(command)
 	status := statusFor(err)
 	if snapshotRequest && snapshotFailed(command, err) {
 		// Default-plugin NSS builds normalize other errors, even socket
@@ -224,15 +234,20 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 }
 
 type lookup struct {
-	command string
-	name    string
-	id      uint32
+	command  string
+	name     string
+	id       uint32
+	protocol string
+	address  netip.Addr
 }
 
 func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 	command, known := r.profile.Command(request.Command)
 	if !known {
 		return lookup{}, queryError(identityquery.Unsupported, "unknown SSSD profile command")
+	}
+	if _, known := databaseKind(command); known {
+		return r.parseDatabase(command, request.Body)
 	}
 	if command == "SETNETGRENT" && !r.netgroups {
 		return lookup{}, queryError(identityquery.Unsupported, "SSSD netgroup provider is disabled")
@@ -296,6 +311,9 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 	}
 	if query.command == "SETNETGRENT" {
 		return r.netgroup(ctx, query.name)
+	}
+	if _, known := databaseKind(query.command); known {
+		return r.database(ctx, query, enumeration)
 	}
 	if isEnumeration(query.command) {
 		return r.enumerate(ctx, query, enumeration)

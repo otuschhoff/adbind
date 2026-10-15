@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "measured": "2026-10-15",
+  "purpose": "LQ06.2 independent upstream NSS services, hosts and networks parser, encoder, command dispatch and transport evidence; additive to the frozen profile catalog",
+  "repository": "https://github.com/SSSD/sssd",
+  "source_url_template": "https://raw.githubusercontent.com/SSSD/sssd/{commit}/{path}",
+  "hash_algorithm": "sha256",
+  "contract": {
+    "byte_order": "All uint32 fields are native-endian. Binary IP addresses and uint16 service ports are network-order.",
+    "services": {
+      "name": "0xa1: name NUL protocol NUL. A NULL protocol is an empty wire string, not a protocol wildcard response.",
+      "port": "0xa2: network-order uint16 port, uint16 zero, uint32 zero, protocol NUL.",
+      "reply": "uint32 count, uint32 reserved zero; per record uint32 htons(port), uint32 alias count, name NUL protocol NUL aliases NUL.",
+      "protocol": "Name and port lookup parsers require count exactly one; count above one returns TRYAGAIN/EBADMSG, not first-result success. Explicit protocol discriminates same-name/same-port tcp and udp records. Upstream chooses the first stored protocol when unspecified. Candidate NULL protocol selection is deterministic tcp before udp, encoded as one matching record.",
+      "enumeration": "0xa3 SET and 0xa5 END have empty bodies. 0xa4 GET has native uint32 requested count. Stock callers request at most 256, buffer batches locally, retry ERANGE without advancing and return NOTFOUND at count-zero EOF."
+    },
+    "hosts": {
+      "name": "Both _nss_sss_gethostbyname_r and _nss_sss_gethostbyname2_r send 0x52 and name NUL, with no address-family field. The legacy API locally selects IPv4. Command 0x51 exists in the server dispatch/header but is not emitted by these clients.",
+      "address": "0x53: native uint32 family, native uint32 address length, raw network-order bytes; supported AF_INET length 4 and AF_INET6 length 16.",
+      "reply": "uint32 count, uint32 reserved zero; per record uint32 alias count, uint32 address count, name NUL aliases NUL textual addresses NUL.",
+      "family": "Official parser filters addresses locally to requested family, yielding binary h_addr_list entries and h_length 4 or 16. Existing name without requested family returns TRYAGAIN with h_errno NO_DATA. Unsupported name/address family is rejected locally with UNAVAIL/EAFNOSUPPORT.",
+      "enumeration": "0x54 SET and 0x56 END empty bodies; 0x55 GET native uint32 requested count. Active wire enumeration, not netgroup-style local-only getter/end. Stock enumeration parses IPv4 only; ERANGE does not advance local buffered cursor. With a sufficiently sized buffer, an IPv6-only record advances the cursor BEFORE returning TRYAGAIN with h_errno NO_DATA; the next call proceeds to the next record, not the same record. The upstream responder encoder forwards all stored addresses without AF_INET/GETHOSTENT filtering. Mixed-census qualification includes IPv4, dual-stack and IPv6-only hosts: both IPv4-capable records succeed, the IPv6-only record produces one advancing NO_DATA, and enumeration terminates. IPv6-only name/alias and reverse lookups still succeed through AF_INET6.",
+      "enumeration_parser_sha256": "cee233784a6b02f6f185cc820629e5867a4f407bd59ea6397e3d189bddfbceb9",
+      "enumeration_parser_hash_scope": "At all seven pinned commits, sed -n '/internal_gethostent_r(struct/,/^enum nss_status/p' src/sss_client/nss_hosts.c produces the same SHA256. The full source hashes remain pinned below."
+    },
+    "networks": {
+      "name": "0x71: name NUL.",
+      "address": "0x72: native uint32 family, native uint32 length=4, raw network-order IPv4 bytes. Public getnetbyaddr argument and netent.n_net are host-order uint32.",
+      "reply": "uint32 count, uint32 reserved zero; per record uint32 alias count, name NUL textual IPv4 address NUL aliases NUL.",
+      "family": "Only IPv4 is supported by stock NSS. AF_UNSPEC reverse lookup is converted to AF_INET locally. IPv6 is rejected locally with UNAVAIL/EAFNOSUPPORT without a request.",
+      "enumeration": "0x73 SET and 0x75 END empty bodies; 0x74 GET native uint32 requested count. Active wire enumeration with local buffered batch/ERANGE cursor preservation."
+    },
+    "count": "Lookup count is exactly one on success and zero for authoritative absence. Enumeration counts actual records in the returned batch; zero means normal EOF. Reserved reply field is zero.",
+    "failure": "common.c maps EAGAIN to TRYAGAIN. Some frozen builds normalize UNAVAIL to NOTFOUND with errno zero; explicit backend/disabled/corrupt/oversize failures must therefore use a stock-observable failure, never false absence or normal EOF.",
+    "profile_differences": [
+      "2.6.3 uses process-global enumeration buffers; later sources conditionally use compiler TLS. Concurrent qualification uses independent processes, not an unsupported independent-cursor promise for threads.",
+      "2.9.8, 2.10.1, 2.10.2 and 2.13.1 reject zero service ports locally with NOTFOUND/EINVAL; 2.6.3, 2.8.2 and 2.9.4 do not have that guard.",
+      "2.13.1 also rejects empty service, host and network names locally; valid request/reply layouts and active command sets are unchanged.",
+      "debian12-i386 shares the 2.8.2 source pin but is tested with an actual ELF32 caller and NSS module; native uint32 and uint16 wire fields remain the same."
+    ],
+    "oracle": "pkg/sssdquery/testdata/sss_database_client.c",
+    "matrix": "TestStockSSSDQueryMatrix verifies original frozen NSS library hashes, builds the independent C oracle inside each immutable network-none container, and runs TestStockSSSDDatabaseContainer. i386 uses -m32 and -fuse-ld=bfd."
+  },
+  "sources": [
+    {
+      "commit": "2de0758795605ad2c71b445ea993ea7b80fd322b",
+      "version": "2.6.3",
+      "profiles": ["ubuntu2204-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_services.c", "sha256": "d8b74fed249c3de446d0efdba0880ab877e7b39a3922cb93d35b96c2be174678"},
+        {"path": "src/sss_client/nss_hosts.c", "sha256": "2481e4219a0fb61200410b7fb286b1266949ffae635516c91b19d215a557c8f8"},
+        {"path": "src/sss_client/nss_ipnetworks.c", "sha256": "71f41980d8df4cb10b977f888cc5629697cd805f65a6eadeae09bb1ddc20404d"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "5814dc00573f7ea724407a964a3190e1269dd888bfff7b2765782ee595175ecf"},
+        {"path": "src/sss_client/common.c", "sha256": "60a7250a710d15fb8f8247e5ebd6ce26fac74d760ce821ca8a7c71a577a822fe"},
+        {"path": "src/responder/nss/nss_protocol_svcent.c", "sha256": "bf4cfddf4df7aaf2620d38f8fc5518a21a6d18897e06be7cb74742218f3cd834"},
+        {"path": "src/responder/nss/nss_protocol_hostent.c", "sha256": "00a3268e4ccb1788794482f536b395dd8067ea2b3b6489f49f5b0f33f432839b"},
+        {"path": "src/responder/nss/nss_protocol_netent.c", "sha256": "373323b310e46132a0251b78bffb63823fd392108a07887647494396a646c2d2"},
+        {"path": "src/responder/nss/nss_cmd.c", "sha256": "49e84053836de626f6b283da050612fd0e69a31fa35703328f0d6226a8205eb0"}
+      ]
+    },
+    {
+      "commit": "02d3f214ba5e95e228427594bfef4366fb38a635",
+      "version": "2.9.4",
+      "profiles": ["ubuntu2404-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_services.c", "sha256": "8fa2bb238b885a5cf310e35d8b660537282854d9e2a84dad11558e2f9b2d4750"},
+        {"path": "src/sss_client/nss_hosts.c", "sha256": "3053c1d8ccf6395e8dd39d450299f6a137ca5cfe0dd88bba57adbce99885cb5b"},
+        {"path": "src/sss_client/nss_ipnetworks.c", "sha256": "6faa90d34c35c730a214971d30a6d0b254dd7acb80ee42dfa8a2ebe5ba89ccc0"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "f9f96b0314e5510132a3a7f6460dc99013aa75f543c97c70492ec5ed8effd2d2"},
+        {"path": "src/sss_client/common.c", "sha256": "fd76e75f09a68965d94a307f4a958f268ee1151a8bd8af71c9df4ed646feafc8"},
+        {"path": "src/responder/nss/nss_protocol_svcent.c", "sha256": "30a3f8d799a462a57b27bb6004caff9e9a9b27f5b18eabfa683c8ab0e0f7c91a"},
+        {"path": "src/responder/nss/nss_protocol_hostent.c", "sha256": "8cea46815a663e4538d334d2c380dce0e5c4d1784e25bd0a3c65c5262447b6e6"},
+        {"path": "src/responder/nss/nss_protocol_netent.c", "sha256": "7f9a566d9fb29019875d21e8a14eae302f7da6728496a1499b659570fb602874"},
+        {"path": "src/responder/nss/nss_cmd.c", "sha256": "314566f7c876eb9efce18093f3f939631e62ba05cc2ea0e984e59b8e6197021e"}
+      ]
+    },
+    {
+      "commit": "796b6daee338bc600e5757d4804a17687106a7e1",
+      "version": "2.8.2",
+      "profiles": ["debian12-amd64", "debian12-i386"],
+      "files": [
+        {"path": "src/sss_client/nss_services.c", "sha256": "8fa2bb238b885a5cf310e35d8b660537282854d9e2a84dad11558e2f9b2d4750"},
+        {"path": "src/sss_client/nss_hosts.c", "sha256": "3053c1d8ccf6395e8dd39d450299f6a137ca5cfe0dd88bba57adbce99885cb5b"},
+        {"path": "src/sss_client/nss_ipnetworks.c", "sha256": "6faa90d34c35c730a214971d30a6d0b254dd7acb80ee42dfa8a2ebe5ba89ccc0"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e"},
+        {"path": "src/sss_client/common.c", "sha256": "9f4b5c24f0a214829d293b26d1b52c86b465a3c3cc942a6523865009adf406f5"},
+        {"path": "src/responder/nss/nss_protocol_svcent.c", "sha256": "30a3f8d799a462a57b27bb6004caff9e9a9b27f5b18eabfa683c8ab0e0f7c91a"},
+        {"path": "src/responder/nss/nss_protocol_hostent.c", "sha256": "8cea46815a663e4538d334d2c380dce0e5c4d1784e25bd0a3c65c5262447b6e6"},
+        {"path": "src/responder/nss/nss_protocol_netent.c", "sha256": "7f9a566d9fb29019875d21e8a14eae302f7da6728496a1499b659570fb602874"},
+        {"path": "src/responder/nss/nss_cmd.c", "sha256": "c044725b35076e448c473f7a8cdeed77aba1bfaac9394c863edeb7eb9a62a648"}
+      ]
+    },
+    {
+      "commit": "7de1c5f4df612d6ee9572905f6d4cb365bc38609",
+      "version": "2.10.1",
+      "profiles": ["debian13-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_services.c", "sha256": "d020ccc924f7616bcd69633cc92b643cfe44af2c9156992e946eb77c6d6561cb"},
+        {"path": "src/sss_client/nss_hosts.c", "sha256": "3053c1d8ccf6395e8dd39d450299f6a137ca5cfe0dd88bba57adbce99885cb5b"},
+        {"path": "src/sss_client/nss_ipnetworks.c", "sha256": "6faa90d34c35c730a214971d30a6d0b254dd7acb80ee42dfa8a2ebe5ba89ccc0"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"},
+        {"path": "src/sss_client/common.c", "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"},
+        {"path": "src/responder/nss/nss_protocol_svcent.c", "sha256": "30a3f8d799a462a57b27bb6004caff9e9a9b27f5b18eabfa683c8ab0e0f7c91a"},
+        {"path": "src/responder/nss/nss_protocol_hostent.c", "sha256": "8cea46815a663e4538d334d2c380dce0e5c4d1784e25bd0a3c65c5262447b6e6"},
+        {"path": "src/responder/nss/nss_protocol_netent.c", "sha256": "7f9a566d9fb29019875d21e8a14eae302f7da6728496a1499b659570fb602874"},
+        {"path": "src/responder/nss/nss_cmd.c", "sha256": "314566f7c876eb9efce18093f3f939631e62ba05cc2ea0e984e59b8e6197021e"}
+      ]
+    },
+    {
+      "commit": "ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20",
+      "version": "2.9.8",
+      "profiles": ["rocky9-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_services.c", "sha256": "d020ccc924f7616bcd69633cc92b643cfe44af2c9156992e946eb77c6d6561cb"},
+        {"path": "src/sss_client/nss_hosts.c", "sha256": "3053c1d8ccf6395e8dd39d450299f6a137ca5cfe0dd88bba57adbce99885cb5b"},
+        {"path": "src/sss_client/nss_ipnetworks.c", "sha256": "46bbd2fea79234855c0a8326f7b2bfe28d5126c742b4e159d5d95f54018910ec"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "11f5ab26a56890d5637721ddf0f6b49c0890cbc10b55f0a77ac3a4403f2ad430"},
+        {"path": "src/sss_client/common.c", "sha256": "1fb046a00cb1d88758a4c555af0955a49111b1d3f0d045c7dd5ec5c958b6a462"},
+        {"path": "src/responder/nss/nss_protocol_svcent.c", "sha256": "30a3f8d799a462a57b27bb6004caff9e9a9b27f5b18eabfa683c8ab0e0f7c91a"},
+        {"path": "src/responder/nss/nss_protocol_hostent.c", "sha256": "8cea46815a663e4538d334d2c380dce0e5c4d1784e25bd0a3c65c5262447b6e6"},
+        {"path": "src/responder/nss/nss_protocol_netent.c", "sha256": "7f9a566d9fb29019875d21e8a14eae302f7da6728496a1499b659570fb602874"},
+        {"path": "src/responder/nss/nss_cmd.c", "sha256": "314566f7c876eb9efce18093f3f939631e62ba05cc2ea0e984e59b8e6197021e"}
+      ]
+    },
+    {
+      "commit": "9a5c416c98c4dfe30a3960555f85d45874d03275",
+      "version": "2.10.2",
+      "profiles": ["leap16-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_services.c", "sha256": "d020ccc924f7616bcd69633cc92b643cfe44af2c9156992e946eb77c6d6561cb"},
+        {"path": "src/sss_client/nss_hosts.c", "sha256": "3053c1d8ccf6395e8dd39d450299f6a137ca5cfe0dd88bba57adbce99885cb5b"},
+        {"path": "src/sss_client/nss_ipnetworks.c", "sha256": "6faa90d34c35c730a214971d30a6d0b254dd7acb80ee42dfa8a2ebe5ba89ccc0"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"},
+        {"path": "src/sss_client/common.c", "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"},
+        {"path": "src/responder/nss/nss_protocol_svcent.c", "sha256": "30a3f8d799a462a57b27bb6004caff9e9a9b27f5b18eabfa683c8ab0e0f7c91a"},
+        {"path": "src/responder/nss/nss_protocol_hostent.c", "sha256": "8cea46815a663e4538d334d2c380dce0e5c4d1784e25bd0a3c65c5262447b6e6"},
+        {"path": "src/responder/nss/nss_protocol_netent.c", "sha256": "7f9a566d9fb29019875d21e8a14eae302f7da6728496a1499b659570fb602874"},
+        {"path": "src/responder/nss/nss_cmd.c", "sha256": "314566f7c876eb9efce18093f3f939631e62ba05cc2ea0e984e59b8e6197021e"}
+      ]
+    },
+    {
+      "commit": "7116806484d141b0f6cb051883041b059b6ab29c",
+      "version": "2.13.1",
+      "profiles": ["fedora44-amd64"],
+      "files": [
+        {"path": "src/sss_client/nss_services.c", "sha256": "717b558f7a4d94f195ec9ffa377812c0900f8cd7cf47fa38e3a97b07982f8db2"},
+        {"path": "src/sss_client/nss_hosts.c", "sha256": "c2feaf10b20c53cc7996ee8fda112be38723df7878ea1f09f47475e210eb5faa"},
+        {"path": "src/sss_client/nss_ipnetworks.c", "sha256": "b63be0754972b4146bdebc0635c4c5339b8ce449254c3ff8b2b1054ac26a967a"},
+        {"path": "src/sss_client/sss_cli.h", "sha256": "ea9574f581c6696790dc562700b2fcc93a3d2d56959455c02e578c29a06077ba"},
+        {"path": "src/sss_client/common.c", "sha256": "eee730199f20431eb0e659e1b9b1e572473346b410fe2ff90f19839e9421dfa9"},
+        {"path": "src/responder/nss/nss_protocol_svcent.c", "sha256": "30a3f8d799a462a57b27bb6004caff9e9a9b27f5b18eabfa683c8ab0e0f7c91a"},
+        {"path": "src/responder/nss/nss_protocol_hostent.c", "sha256": "8cea46815a663e4538d334d2c380dce0e5c4d1784e25bd0a3c65c5262447b6e6"},
+        {"path": "src/responder/nss/nss_protocol_netent.c", "sha256": "7f9a566d9fb29019875d21e8a14eae302f7da6728496a1499b659570fb602874"},
+        {"path": "src/responder/nss/nss_cmd.c", "sha256": "314566f7c876eb9efce18093f3f939631e62ba05cc2ea0e984e59b8e6197021e"}
+      ]
+    }
+  ]
+}

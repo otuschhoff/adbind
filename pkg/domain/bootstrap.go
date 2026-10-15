@@ -62,7 +62,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 		KerberosKDCOverride:       cfg.Kerberos.KDCOverride,
 		KerberosKrbtgtKDCOverride: cfg.Kerberos.KrbtgtKDCOverride,
 		LDAPPageSize:              cfg.LDAP.PageSize,
-		LDAPProxyReads:            cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryNetgroupsEnabled(),
+		LDAPProxyReads:            cfg.LinuxLDAPProxyEnabled() || cfg.AutomountSyncEnabled() || cfg.QueryDirectoryReadsEnabled(),
 		LDAPBaseDN:                cfg.LDAP.BaseDN,
 		LDAPServer:                cfg.LDAP.Server,
 		UseTLS:                    cfg.LDAP.UseTLS,

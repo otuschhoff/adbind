@@ -253,7 +253,10 @@ type enumerationCursor struct {
 
 // EnumerationSession is owned by one serial connection worker. Passwd and
 // group positions are independent, including implicit initial enumeration.
-type EnumerationSession struct{ users, groups enumerationCursor }
+type EnumerationSession struct {
+	users, groups enumerationCursor
+	databases     [3]enumerationCursor
+}
 
 func (s *EnumerationSession) cursor(users bool) *enumerationCursor {
 	if users {
@@ -274,7 +277,67 @@ func (s *EnumerationSession) Fail(users bool) {
 	*cursor = enumerationCursor{failed: true}
 }
 
-func (s *EnumerationSession) Close() { s.End(true); s.End(false) }
+func (s *EnumerationSession) Close() {
+	s.End(true)
+	s.End(false)
+	for kind := ServicesDatabase; kind <= NetworksDatabase; kind++ {
+		cursor := &s.databases[kind]
+		cursor.lease.Close()
+		*cursor = enumerationCursor{}
+	}
+}
+
+func (s *EnumerationSession) EndDatabase(kind DatabaseKind) error {
+	if kind > NetworksDatabase {
+		return failure(InvalidRequest, errors.New("unknown database cursor"))
+	}
+	cursor := &s.databases[kind]
+	cursor.lease.Close()
+	*cursor = enumerationCursor{}
+	return nil
+}
+
+func (s *EnumerationSession) FailDatabase(kind DatabaseKind) error {
+	if kind > NetworksDatabase {
+		return failure(InvalidRequest, errors.New("unknown database cursor"))
+	}
+	cursor := &s.databases[kind]
+	cursor.lease.Close()
+	*cursor = enumerationCursor{failed: true}
+	return nil
+}
+
+func (s *EnumerationSession) ResetDatabase(ctx context.Context, owner *Service, kind DatabaseKind, encoder DatabaseEncoder) error {
+	if err := s.FailDatabase(kind); err != nil {
+		return err
+	}
+	lease, err := owner.EnumerateDatabase(ctx, kind, encoder)
+	if err != nil {
+		return err
+	}
+	s.databases[kind] = enumerationCursor{lease: lease}
+	return nil
+}
+
+func (s *EnumerationSession) NextDatabase(ctx context.Context, owner *Service, kind DatabaseKind, encoder DatabaseEncoder, count uint32, maxBytes int) ([]EnumerationRecord, error) {
+	if kind > NetworksDatabase || count == 0 {
+		return nil, failure(InvalidRequest, errors.New("invalid database page request"))
+	}
+	cursor := &s.databases[kind]
+	if cursor.failed {
+		return nil, failure(Busy, errors.New("database enumeration reset required"))
+	}
+	if cursor.lease == nil {
+		if err := s.ResetDatabase(ctx, owner, kind, encoder); err != nil {
+			return nil, err
+		}
+	}
+	records, err := cursor.lease.Page(ctx, owner, count, maxBytes)
+	if err != nil && CodeOf(err) != EnumerationEnd {
+		err = errors.Join(err, s.FailDatabase(kind))
+	}
+	return records, err
+}
 
 func (s *EnumerationSession) Reset(ctx context.Context, owner *Service, encoder EnumerationEncoder) error {
 	cursor := s.cursor(encoder.User != nil)

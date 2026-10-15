@@ -8,24 +8,23 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 )
 
 const (
-	MaxDefinitions = 4096
+	MaxDefinitions = directoryquery.MaxRecords
 	MaxTriples     = 4096
-	MaxBytes       = 512 << 10
+	MaxBytes       = directoryquery.MaxBytes
 	MaxDepth       = 32
 	MaxNameBytes   = 1024
-	PageSize       = 128
+	PageSize       = directoryquery.PageSize
 )
 
 var (
 	ErrNotFound = errors.New("netgroup is authoritatively absent")
 	ErrTooLarge = errors.New("netgroup exceeds its capacity policy")
-	ErrUnstable = errors.New("netgroup directory changed during consecutive scans")
+	ErrUnstable = directoryquery.ErrUnstable
 )
 
 type Triple struct {
@@ -85,23 +84,7 @@ func ParseTriple(value string) (Triple, error) {
 }
 
 func ValidateBase(baseDN, domain string) error {
-	base, err := ldap.ParseDN(baseDN)
-	if err != nil || len(base.RDNs) == 0 || len(baseDN) > 4096 || strings.ContainsAny(baseDN, "\x00\r\n") {
-		return errors.New("netgroup base_dn must be an explicit bounded LDAP DN")
-	}
-	var parts []string
-	for _, label := range strings.Split(strings.TrimSuffix(strings.TrimSpace(domain), "."), ".") {
-		if label == "" {
-			return errors.New("netgroup provider requires a DNS domain")
-		}
-		parts = append(parts, "DC="+ldap.EscapeDN(label))
-	}
-	root, err := ldap.ParseDN(strings.Join(parts, ","))
-	if err != nil || !root.EqualFold(base) && !root.AncestorOfFold(base) ||
-		!strings.EqualFold(ldapcache.DomainForDN(baseDN), strings.TrimSuffix(strings.TrimSpace(domain), ".")) {
-		return errors.New("netgroup base_dn must belong to the configured AD domain")
-	}
-	return nil
+	return directoryquery.ValidateBase(baseDN, domain)
 }
 
 // Resolve validates the complete graph, then flattens the requested closure.

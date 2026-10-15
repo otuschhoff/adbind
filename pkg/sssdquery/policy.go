@@ -22,6 +22,18 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 			continue
 		}
 		switch command {
+		case "GETSERVBYNAME", "GETSERVBYPORT", "SETSERVENT", "GETSERVENT", "ENDSERVENT":
+			if options.Services {
+				result = append(result, command)
+			}
+		case "GETHOSTBYNAME2", "GETHOSTBYADDR", "SETHOSTENT", "GETHOSTENT", "ENDHOSTENT":
+			if options.Hosts {
+				result = append(result, command)
+			}
+		case "GETNETBYNAME", "GETNETBYADDR", "SETNETENT", "GETNETENT", "ENDNETENT":
+			if options.Networks {
+				result = append(result, command)
+			}
 		case "GET_VERSION", "GETPWNAM", "GETPWUID", "GETGRNAM", "GETGRGID", "INITGR",
 			"GETSIDBYNAME", "GETSIDBYID", "GETSIDBYUID", "GETSIDBYGID",
 			"GETNAMEBYSID", "GETIDBYSID", "GETORIGBYNAME",

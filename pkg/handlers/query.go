@@ -7,11 +7,13 @@ import (
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/keytabutil"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
+	"github.com/otuschhoff/adbind/pkg/nssdb"
 )
 
 type queryDurationsKey struct{}
@@ -180,6 +182,9 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 		aliases = append(aliases, cfg.Domain.NetbiosName)
 	}
 	var netgroups func(context.Context, string) ([]netgroup.Triple, error)
+	var services func(context.Context) ([]nssdb.Service, error)
+	var hosts func(context.Context) ([]nssdb.Host, error)
+	var networks func(context.Context) ([]nssdb.Network, error)
 	if cfg != nil {
 		policy, err := cfg.EffectiveQueryNetgroups()
 		if err != nil {
@@ -195,10 +200,18 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 				return netgroup.Read(ctx, session, policy.BaseDN, name)
 			}
 		}
+		databases, err := cfg.EffectiveQueryDatabases()
+		if err != nil {
+			return nil, err
+		}
+		services = directoryProvider(owner, databases.Services, nssdb.ReadServices)
+		hosts = directoryProvider(owner, databases.Hosts, nssdb.ReadHosts)
+		networks = directoryProvider(owner, databases.Networks, nssdb.ReadNetworks)
 	}
 	return identityquery.New([]identityquery.Scope{{
 		DNSName: owner.DNSDomain(), Aliases: aliases, ComputerName: computerName, Primary: true,
-		Netgroups:  netgroups,
+		Netgroups: netgroups,
+		Services:  services, Hosts: hosts, Networks: networks, DatabaseCheckpoint: owner.QueryDirectoryCheckpoint,
 		Checkpoint: owner.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)
@@ -206,6 +219,20 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 			return queryBackend{domainBackend{view}, durations}, view.QueryFence()
 		},
 	}})
+}
+
+func directoryProvider[T any](owner *domain.Domain, policy config.QueryDatabaseConfig, read func(context.Context, directoryquery.Session, string) ([]T, error)) func(context.Context) ([]T, error) {
+	if !policy.Enabled {
+		return nil
+	}
+	return func(ctx context.Context) ([]T, error) {
+		session, err := owner.WithContext(ctx).BorrowMachineReadSession()
+		if err != nil {
+			return nil, err
+		}
+		defer session.Close()
+		return read(ctx, session, policy.BaseDN)
+	}
 }
 
 func (h *Handler) readContext() context.Context {

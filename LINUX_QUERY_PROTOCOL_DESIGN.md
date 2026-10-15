@@ -4,8 +4,9 @@
 owned endpoint lifecycle, native winbind and SSSD NSS/idmap queries, bounded
 enumeration, membership and cache coherence. The eight frozen client tuples
 are synthetically qualified on a Linux amd64 server. New endpoints and
-enumeration remain separately opt-in. LQ06.1 adds separately opt-in RFC2307
-netgroups; the other LQ06 families and LQ07-LQ08 remain open;
+enumeration remain separately opt-in. LQ06.1 adds RFC2307 netgroups;
+LQ06.2 adds independently opt-in directory services, hosts and networks.
+Remaining LQ06 families and LQ07-LQ08 remain open;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
 See [LQ00 evidence](#71-frozen-lq00-evidence) and
@@ -299,7 +300,7 @@ context parameter inherit `Domain.WithContext(ctx)`.
 | Token/domain/alias SID sets | [Native token/alias proof](pkg/domain/native_membership.go), [native group projection](pkg/domain/native_group_membership.go); legacy [SID handlers](pkg/handlers/sid.go) remain separate | Separate result types and tests for each native command; never infer authorization from transport availability |
 | Domain/trust/DC metadata | [metadata](pkg/domain/metadata.go), [DC handlers](pkg/handlers/dc.go), [trust helper](pkg/trustdomain/domain.go) | Public winbind discovery; readiness metadata is not a machine-password check or successful NETLOGON exchange |
 | Netgroup | [Bounded RFC2307 reader](pkg/netgroup/), [shared domain routing](pkg/identityquery/netgroup.go) | Explicit schema/base opt-in; protected coherent census, validated nesting and whole client-local snapshots; no identity-cache-derived triples |
-| Service/host/network | No complete shared typed provider exists | Add optional schema-specific readers; do not manufacture entries from passwd/group records or equate directory hosts with the DNS proxy cache |
+| Service/host/network | [Typed RFC2307-AD providers](pkg/nssdb/), [shared routing and leases](pkg/identityquery/databases.go) | Independent explicit schema/base opt-ins; shared [protected census](pkg/directoryquery/), no passwd/group-derived entries or DNS-cache substitution |
 | Automount queries | [protected snapshot reader](pkg/automount/reader.go) supplies relevant schema/data | Read-only map/key provider is new; do not invoke sync/render/publish/systemd activation to answer a query |
 | SSH keys/sudo/InfoPipe | No complete responder/provider exists | Allowlisted read models and policy required; no direct raw attribute dump, login decision, arbitrary D-Bus method execution or mutation |
 | Subordinate ID ranges/certificate-to-name queries | No complete public query contract exists | Optional provisioned range/certificate-mapping readers; no range allocation, certificate authentication or assertion of credential validity |
@@ -524,10 +525,10 @@ presence in this table is **not** current adbind implementation:
 | `0x0023`, `0x0024`, `0x0025` | `SETGRENT`, `GETGRENT`, `ENDGRENT` | Group enumeration |
 | `0x0026`, `0x002E` | `INITGR`, `INITGR_EX` | Initgroups, not a group struct |
 | `0x0029`, `0x002A` | `GETGRNAM_EX`, `GETGRGID_EX` | Group lookup with validated cache-control semantics |
-| `0x0051`..`0x0056` | Host name/address and enumeration family | Optional directory host provider |
+| `0x0051`..`0x0056` | Host symbols; active name2/address and set/get/end | LQ06.2 directory hosts; frozen name/name2 entry points both send `0x52`, not the unused `0x51` |
 | `0x0061`..`0x0063` | Netgroup set/get/end symbols | LQ06.1 implements only the active `SETNETGRENT` request; frozen getters/end operate on client-local data, not wire get/end commands |
-| `0x0071`..`0x0075` | Network name/address and enumeration family | Optional network provider |
-| `0x00A1`..`0x00A5` | Service name/port and enumeration family | Optional service/protocol provider |
+| `0x0071`..`0x0075` | Network name/address and enumeration family | LQ06.2 explicit IPv4 network provider |
+| `0x00A1`..`0x00A5` | Service name/port and enumeration family | LQ06.2 explicit service/protocol provider |
 | `0x0130` | `GET_SUBID_RANGES` | Optional provisioned subordinate ID ranges |
 
 Core bodies, derived from the actual pinned client/parser functions, not only
@@ -822,7 +823,7 @@ Windows/native-platform, full-daemon soak or signed-release gates.
 
 **LQ00 DONE for the following initial profiles; LQ01/LQ02 implemented below;
 LQ03 native, LQ04 SSSD NSS/idmap and LQ05 enumeration/membership/coherence implemented below;
-LQ06 authorization/netgroups implemented below; remaining LQ06 families and LQ07-LQ08 open.**
+LQ06 authorization, netgroups and NSS databases implemented below; remaining LQ06 families and LQ07-LQ08 open.**
 The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
 machine-readable source/client/ABI/socket/error matrix. Its status explicitly
 means **query fixtures, not runtime support**. Each linked artifact records exact
@@ -1314,7 +1315,7 @@ bounded explicit opt-in.
 | `GETSIDBYUID`, `GETSIDBYGID`, `GETSIDBYID` | Typed inverse-validated mappings; untyped lookup checks both classes and refuses collisions, including equal numeric IDs |
 | `GETNAMEBYSID`, `GETIDBYSID` | `LookupSID`/typed `SIDToUnixID`; qualified canonical names or typed numeric ID |
 | `GETORIGBYNAME`, typed original variants where present | `OriginalIdentity`; the two-key public projection below, not arbitrary LDAP/sysdb attributes |
-| Enumeration and netgroups | Default unsupported; LQ05/LQ06.1 add independent explicit opt-ins below |
+| Enumeration and optional NSS databases | Default unsupported; LQ05/LQ06.1/LQ06.2 add independent explicit opt-ins below |
 | Certificates, subid, hosts/networks/services and unknown commands | Explicit unsupported before provider borrowing; no cross-responder/authentication/private dispatch |
 
 Returned names, including group members and SID-to-name results, are
@@ -1654,6 +1655,127 @@ Windows amd64 and Linux arm64 daemon cross-builds pass; these are compile checks
 not runtime/platform qualification. Live AD and host NSS integration remain
 unqualified.
 
+### 7.9 LQ06.2 services, hosts and networks
+
+**LQ06.2 DONE (offline/synthetic qualification).** This unit covers all three
+databases, not only services. Other LQ06
+families remain unsupported; live AD and host NSS integration are unqualified.
+
+**Provider contract.** Each of `identity_queries.services`, `.hosts` and
+`.networks` defaults disabled and requires explicit `schema: rfc2307-ad` and
+`base_dn`. The selected base and returned entries must belong to the exact
+configured DNS naming context, excluding child-domain authority. The profile
+uses the published AD [ipService](https://learn.microsoft.com/en-us/windows/win32/adschema/c-ipservice),
+[ipHost](https://learn.microsoft.com/en-us/windows/win32/adschema/c-iphost) and
+[ipNetwork](https://learn.microsoft.com/en-us/windows/win32/adschema/c-ipnetwork)
+classes and standard RFC2307 field OIDs. AD's `cn` is single-valued; aliases
+come explicitly from the multi-valued
+[msSFU30Aliases](https://learn.microsoft.com/en-us/windows/win32/adschema/a-mssfu30aliases)
+attribute, OID `1.2.840.113556.1.6.18.1.323`, not guessed extra `cn` values or
+`dNSHostName`/DNS-cache entries. The classes/attributes must be provisioned,
+readable and schema-certified before even an empty answer. This is not generic
+OpenLDAP or automatic computer-account/DNS discovery.
+
+AD `ipHost` is an auxiliary class, including
+[statically linked auxiliary classes](https://learn.microsoft.com/en-us/windows/win32/ad/statically-linked-auxiliary-classes).
+Hosts are therefore explicitly published by populated `ipHostNumber` within
+the chosen base, not by requiring `ipHost` in each instance's `objectClass`.
+Structural computer/device objects with those explicit fields are supported;
+ordinary computer accounts without published addresses are not inferred hosts.
+
+Services project one record per `ipServiceProtocol`, with a strict 16-bit decimal
+`ipServicePort`. Hosts project every literal IPv4/IPv6 `ipHostNumber`; zone IDs,
+CIDR strings and missing addresses fail. Networks project IPv4 decimal
+`ipNetworkNumber` only. Abbreviated network byte components follow `inet_network`
+numeric semantics: `127` denotes `n_net == 127`, not host-address expansion to
+127.0.0.0. Hex/octal, leading-zero, CIDR, IPv6 network and mask/route inference are
+excluded. Canonical names/aliases and protocols compare case-insensitively;
+returned names retain source case and protocols are lower-case. Duplicate aliases,
+name/protocol or port/protocol inverses, and conflicting host/network addresses
+fail closed. Complete public DTOs are detached, revalidated and canonically
+ordered at the shared service boundary. Qualified names select a DNS/explicit
+NetBIOS scope; unconfigured scopes cannot establish unqualified absence or
+uniqueness. Cross-domain collisions are ambiguous, not merged or first-picked.
+
+**Common read owner.** Netgroups and the three new databases reuse
+`directoryquery` for protected machine-session ownership, RootDSE/schema OID
+proof, base coverage, exact-domain/GUID/USN checks and strict bounded paging.
+Two equal consecutive complete scans within four attempts certify each census.
+Source failures, ACL invisibility, referrals, missing schema, malformed/ranged
+attributes and instability are not absence. Operators must provision full
+subtree/attribute visibility; LDAP cannot prove silently hidden ACL data absent.
+Limits are 4,096 records, 512 KiB accounted inventory, 4,096-byte DNs, 1,024-byte names/aliases,
+128 entries/page and the 128 KiB final packet cap. No POSIX cache reads/writes,
+DNS resolution, protocol-specific object cache or persistent negative cache is
+introduced. Source errors include the class and use existing DC LDAP metrics.
+
+**Actual wire.** [Frozen receipts](pkg/protocol/testdata/query_profiles/sssd_database_sources.json)
+pin 63 parser/client/ABI files across seven commits/all eight profiles.
+Services send name-NUL/protocol-NUL, or a network-order uint16 port padded to
+eight bytes followed by protocol-NUL. Replies hold native count/reserved, then
+a native word carrying the network-order uint16 port, alias count and terminated
+name/protocol/alias strings. A NULL protocol selects exactly one deterministic
+canonical-name/protocol-ordered match; a multi-record lookup is rejected by the
+stock parser. Both host name entry points send `GETHOSTBYNAME2`; reverse requests
+carry native family/length plus exactly 4 or 16 address bytes. Host replies hold
+alias/address counts and textual addresses; the client selects the family.
+Networks use name or family/length/four-byte IPv4 number, with alias count,
+canonical name, textual number and aliases in the reply. AF_UNSPEC becomes IPv4
+in the stock network client; IPv6 network requests are refused locally.
+
+All three use real wire SET/GET/END enumeration, independent of the passwd/group
+enumeration opt-in. GET requests a native uint32 count; replies contain complete
+records, never truncated fields. Each family has its own detached, 30-second
+lease and cursor, reset/end/failure/disconnect/expiry/retirement cleanup, shared
+lease/byte gauges and generation fencing. A separate protected source checkpoint
+pins controller/identity/topology and RootDSE `highestCommittedUSN` before/after
+the census and each page. Any DC-wide USN change conservatively requires reset;
+no client lease/backend is retained and unrelated identity-cache writes do not
+invalidate these snapshots. Existing empty databases/EOF return success with
+zero count. Failures return data-less EAGAIN and close the failed connection,
+preserving TRYAGAIN rather than false absence/EOF.
+
+The host enumeration entry point is IPv4-only. A valid IPv6-only record advances
+the stock cursor and reports TRYAGAIN/NO_DATA, while ERANGE does not advance;
+subsequent calls continue to later entries and stable EOF. IPv6 name/reverse
+lookups work independently. Server-side suppression of those records would not
+match the upstream responder. Older frozen clients also keep some enumeration
+buffers process-global rather than thread-local; qualification covers independent
+processes, not invented per-thread cursor guarantees.
+
+**Runtime and capacity.** Independent source flags wire configuration, protected
+machine-read eligibility, shared providers, SSSD capabilities, endpoint status
+and restart-only policy. Public NSS socket policy applies, not sensitive-family
+UID allowlists. Native endpoints remain unchanged. Each enabled database adds
+2 MiB to the baseline 2 MiB reservation; all three need 8 MiB. Identity
+enumeration adds another 2 MiB and netgroups another 2 MiB (12 MiB for all options).
+These are accounted admission limits, not exact RSS claims.
+
+**Re-evaluation and evidence.** Independent production handler tests caught
+database installation accidentally depending on netgroup execution. Exact wire
+tests caught qualifier rejection before shared routing; these were fixed.
+Separate checkpoints avoid coupling database cursors to POSIX cache freshness.
+Metadata tests cover nil scope and missing-versus-invalid mappings.
+Re-evaluation also corrected the AD auxiliary-host selector and bounded network
+token/DN parsing and protocol expansion before allocation. The stock C
+oracle verifies aliases, port/protocol and address-family distinctions, NULL
+protocol, IPv6-only lookup/enumeration behavior, exact multi-batch sets, repeated
+ERANGE, reset, concurrent processes, absence/EOF and explicit failure controls
+on all eight clients, including i386. Real sealed machine-LDAP and actual daemon
+socket tests verify source/checkpoint ownership and runtime integration.
+
+The final unchanged full `make check` passes formatting, offline module checks,
+static analysis, resource/build checks, maintained tests/vet, both fixed-seed
+count-two races and random count-three races without reducing timeouts or counts.
+All eight frozen SSSD client tuples pass core, netgroup and database oracles;
+all eight native tuples pass regression qualification, including real i386
+clients. A 30-second two-worker network-number fuzz run passes 881,670 executions.
+Cross-owner statement coverage is 91.3% for `nssdb`, 89.3% for `directoryquery`,
+91.2% for netgroups, 87.6% for shared identity queries and 86.6% for SSSD queries.
+Windows amd64 and Linux arm64 cross-builds pass; these establish compilation
+only, not additional protocol/platform qualification. Live AD, host integration
+and LQ06.3-LQ06.9 remain open.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -1800,8 +1922,9 @@ specific extension responder being implemented.
 
 **Status:** caller authorization prerequisite implemented in
 [section 7.7](#77-lq06-caller-authorization-prerequisite); netgroups implemented
-in [section 7.8](#78-lq061-netgroup-implementation). LQ06.2-LQ06.9 and full phase
-exit remain open.
+in [section 7.8](#78-lq061-netgroup-implementation); NSS databases implemented in
+[section 7.9](#79-lq062-services-hosts-and-networks). LQ06.1 and LQ06.2 are DONE
+offline/synthetically; LQ06.3-LQ06.9 and full phase exit remain open.
 
 Implement netgroup, services and host/network families according to actual
 upstream client availability. Then add independent SSSD automount/SSH/sudo
@@ -1815,7 +1938,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 | Unit | Deliverable | Required negative controls |
 |---|---|---|
 | LQ06.1 **DONE (offline/synthetic)** | Netgroup triples/nesting and actual client-local stateful iteration | Cycles, missing referenced groups, empty versus wildcard fields, duplicate triples, nesting/byte limits |
-| LQ06.2 | NSS services/hosts/networks for client-supported commands | Name/address/family/protocol distinctions, aliases, IPv4/IPv6 lengths, authoritative absence versus resolver outage |
+| LQ06.2 **DONE (offline/synthetic)** | NSS services/hosts/networks for client-supported commands | Name/address/family/protocol distinctions, aliases, IPv4/IPv6 lengths, authoritative absence versus resolver outage |
 | LQ06.3 | SSSD automount map/key lookups and iteration | Missing map/key, complete snapshot, invalid mount text, stale generation; zero host mount/unit mutation |
 | LQ06.4 | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
 | LQ06.5 | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |

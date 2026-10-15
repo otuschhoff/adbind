@@ -10,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
+	"github.com/otuschhoff/adbind/pkg/nssdb"
 )
 
 // Backend is a request-scoped read owner. Authentication is deliberately absent.
@@ -40,13 +41,17 @@ type Backend interface {
 
 // Open binds both reads and the freshness fence to the supplied context.
 type Scope struct {
-	DNSName      string
-	Aliases      []string
-	ComputerName string
-	Primary      bool
-	Open         func(context.Context) (Backend, func() error)
-	Checkpoint   func(context.Context) (func(context.Context) error, error)
-	Netgroups    func(context.Context, string) ([]netgroup.Triple, error)
+	DNSName            string
+	Aliases            []string
+	ComputerName       string
+	Primary            bool
+	Open               func(context.Context) (Backend, func() error)
+	Checkpoint         func(context.Context) (func(context.Context) error, error)
+	Netgroups          func(context.Context, string) ([]netgroup.Triple, error)
+	Services           func(context.Context) ([]nssdb.Service, error)
+	Hosts              func(context.Context) ([]nssdb.Host, error)
+	Networks           func(context.Context) ([]nssdb.Network, error)
+	DatabaseCheckpoint func(context.Context) (func(context.Context) error, error)
 }
 
 type Service struct {

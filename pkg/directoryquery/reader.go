@@ -1,0 +1,335 @@
+// Package directoryquery implements bounded, schema-certified machine reads.
+package directoryquery
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/ldapquery"
+)
+
+const (
+	MaxRecords = 4096
+	MaxBytes   = 512 << 10
+	PageSize   = 128
+	MaxScans   = 4
+	MaxDNBytes = 4096
+)
+
+var (
+	ErrSchema   = errors.New("configured directory query schema could not be certified")
+	ErrUnstable = errors.New("directory query source changed during consecutive scans")
+)
+
+type Session interface {
+	DC() string
+	Identity() string
+	IsMachine() bool
+	Current() bool
+	SearchBounded(context.Context, *ldap.SearchRequest, int) (*ldap.SearchResult, error)
+}
+
+type Profile struct {
+	Class      string
+	ClassOID   string
+	Attributes map[string]string
+	// AD statically linked auxiliary classes need not appear on instances.
+	PublishedAttribute string
+}
+
+type searcher struct {
+	ctx     context.Context
+	session Session
+}
+
+func (s searcher) DCName() string { return s.session.DC() }
+
+func (s searcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	return s.SearchContext(s.ctx, request)
+}
+
+func (s searcher) SearchContext(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !s.session.Current() {
+		return nil, errors.New("protected directory query session retired")
+	}
+	return s.session.SearchBounded(ctx, request, MaxBytes)
+}
+
+func ValidateBase(baseDN, domain string) error {
+	if len(baseDN) > MaxDNBytes || strings.ContainsAny(baseDN, "\x00\r\n") {
+		return errors.New("directory query base_dn must be an explicit bounded LDAP DN")
+	}
+	base, err := ldap.ParseDN(baseDN)
+	if err != nil || len(base.RDNs) == 0 {
+		return errors.New("directory query base_dn must be an explicit bounded LDAP DN")
+	}
+	domain = strings.TrimSuffix(strings.TrimSpace(domain), ".")
+	var parts []string
+	for _, label := range strings.Split(domain, ".") {
+		if label == "" {
+			return errors.New("directory query provider requires a DNS domain")
+		}
+		parts = append(parts, "DC="+ldap.EscapeDN(label))
+	}
+	root, err := ldap.ParseDN(strings.Join(parts, ","))
+	if err != nil || !root.EqualFold(base) && !root.AncestorOfFold(base) || !strings.EqualFold(ldapcache.DomainForDN(baseDN), domain) {
+		return errors.New("directory query base_dn must belong to the configured AD domain")
+	}
+	return nil
+}
+
+func VerifySchema(ctx context.Context, session Session, profile Profile) error {
+	if ctx == nil || session == nil || profile.Class == "" || profile.ClassOID == "" {
+		return ErrSchema
+	}
+	search := searcher{ctx, session}
+	root, err := search.Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases,
+		1, 0, false, "(objectClass=*)", []string{"schemaNamingContext"}, nil))
+	if err != nil {
+		return err
+	}
+	if root == nil || len(root.Entries) != 1 || root.Entries[0] == nil || root.Entries[0].DN != "" || len(root.Referrals) != 0 {
+		return ErrSchema
+	}
+	context, err := ldapattr.SingleAttribute(root.Entries[0], "schemaNamingContext")
+	if err != nil || len(context) > MaxDNBytes || strings.ContainsAny(context, "\x00\r\n") {
+		return ErrSchema
+	}
+	base, err := ldap.ParseDN(context)
+	if err != nil || len(base.RDNs) == 0 {
+		return ErrSchema
+	}
+	filter := "(|(&(objectClass=classSchema)(lDAPDisplayName=" + ldap.EscapeFilter(profile.Class) + "))"
+	for name := range profile.Attributes {
+		filter += "(&(objectClass=attributeSchema)(lDAPDisplayName=" + ldap.EscapeFilter(name) + "))"
+	}
+	filter += ")"
+	result, err := search.Search(ldap.NewSearchRequest(context, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
+		len(profile.Attributes)+1, 0, false, filter, []string{"objectClass", "lDAPDisplayName", "governsID", "attributeID"}, nil))
+	if err != nil {
+		return err
+	}
+	if result == nil || len(result.Entries) != len(profile.Attributes)+1 || len(result.Referrals) != 0 {
+		return ErrSchema
+	}
+	expected := map[string]string{strings.ToLower(profile.Class): profile.ClassOID}
+	for name, oid := range profile.Attributes {
+		expected[strings.ToLower(name)] = oid
+	}
+	seen := map[string]bool{}
+	for _, entry := range result.Entries {
+		if entry == nil || len(entry.DN) > MaxDNBytes {
+			return ErrSchema
+		}
+		attributes := map[string]bool{}
+		for _, attribute := range entry.Attributes {
+			if attribute == nil {
+				return ErrSchema
+			}
+			key := strings.ToLower(attribute.Name)
+			if attributes[key] || !slices.Contains([]string{"objectclass", "ldapdisplayname", "governsid", "attributeid"}, key) {
+				return ErrSchema
+			}
+			attributes[key] = true
+		}
+		actual, err := ldap.ParseDN(entry.DN)
+		if err != nil || !base.AncestorOfFold(actual) {
+			return ErrSchema
+		}
+		name, err := ldapattr.SingleAttribute(entry, "lDAPDisplayName")
+		key := strings.ToLower(name)
+		oid, known := expected[key]
+		if err != nil || !known || seen[key] {
+			return ErrSchema
+		}
+		class, attribute := "attributeSchema", "attributeID"
+		if strings.EqualFold(name, profile.Class) {
+			class, attribute = "classSchema", "governsID"
+		}
+		if !slices.ContainsFunc(entry.GetEqualFoldAttributeValues("objectClass"), func(value string) bool { return strings.EqualFold(value, class) }) {
+			return ErrSchema
+		}
+		if value, err := ldapattr.SingleAttribute(entry, attribute); err != nil || value != oid {
+			return ErrSchema
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+type Identity struct{ DN, GUID, USN string }
+
+func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity, error) {
+	invalid := func() (Identity, error) {
+		return Identity{}, &ldapattr.MappingError{Attribute: "directory query source", Kind: ldapattr.ErrInvalidMapping}
+	}
+	if entry == nil || base == nil || len(base.RDNs) == 0 || len(entry.DN) > MaxDNBytes {
+		return invalid()
+	}
+	dn, err := ldap.ParseDN(entry.DN)
+	if err != nil || !base.EqualFold(dn) && !base.AncestorOfFold(dn) || ldapcache.DomainForDN(entry.DN) != ldapcache.DomainForDN(base.String()) {
+		return invalid()
+	}
+	allowed := map[string]bool{"objectclass": true, "objectguid": true, "usnchanged": true, "cn": true}
+	for name := range profile.Attributes {
+		allowed[strings.ToLower(name)] = true
+	}
+	seen := map[string]bool{}
+	for _, attribute := range entry.Attributes {
+		if attribute == nil {
+			return invalid()
+		}
+		key := strings.ToLower(attribute.Name)
+		if !allowed[key] || seen[key] {
+			return invalid()
+		}
+		seen[key] = true
+	}
+	classes := entry.GetEqualFoldAttributeValues("objectClass")
+	if profile.PublishedAttribute != "" {
+		if len(classes) == 0 || len(entry.GetEqualFoldAttributeValues(profile.PublishedAttribute)) == 0 {
+			return invalid()
+		}
+	} else if !slices.ContainsFunc(classes, func(value string) bool { return strings.EqualFold(value, profile.Class) }) {
+		return invalid()
+	}
+	guid := entry.GetEqualFoldRawAttributeValues("objectGUID")
+	if len(guid) != 1 || len(guid[0]) != 16 || bytes.Equal(guid[0], make([]byte, 16)) {
+		return invalid()
+	}
+	usn, err := ldapattr.SingleAttribute(entry, "uSNChanged")
+	if err != nil {
+		return Identity{}, err
+	}
+	if number, err := strconv.ParseUint(usn, 10, 64); err != nil || number == 0 {
+		return invalid()
+	}
+	return Identity{strings.ToLower(dn.String()), hex.EncodeToString(guid[0]), usn}, nil
+}
+
+type record[T any] struct {
+	Identity
+	Value T
+}
+
+// Read certifies two equal complete inventories on one protected session.
+// The projector must detach and canonically order its public fields.
+func Read[T any](ctx context.Context, session Session, baseDN string, profile Profile, project func(*ldap.Entry) (T, error)) (result []T, err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%s complete directory census: %w", profile.Class, err)
+		}
+	}()
+	if ctx == nil || session == nil || project == nil {
+		return nil, errors.New("directory query requires context, session and projection")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	dc, identity := session.DC(), session.Identity()
+	current := func() bool {
+		return ctx.Err() == nil && session.IsMachine() && session.Current() && dc != "" && identity != "" && session.DC() == dc && session.Identity() == identity
+	}
+	if !current() {
+		return nil, errors.New("protected directory query session unavailable")
+	}
+	if len(baseDN) > MaxDNBytes {
+		return nil, errors.New("directory query base_dn exceeds byte bound")
+	}
+	base, err := ldap.ParseDN(baseDN)
+	if err != nil || len(base.RDNs) == 0 {
+		return nil, errors.New("invalid directory query base_dn")
+	}
+	if err := VerifySchema(ctx, session, profile); err != nil {
+		return nil, err
+	}
+	search := searcher{ctx, session}
+	probe, err := search.Search(ldap.NewSearchRequest(baseDN, ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false,
+		"(objectClass=*)", []string{"objectClass"}, nil))
+	if err != nil {
+		return nil, err
+	}
+	if probe == nil || len(probe.Entries) != 1 || probe.Entries[0] == nil || len(probe.Referrals) != 0 || len(probe.Entries[0].DN) > MaxDNBytes {
+		return nil, errors.New("directory query base coverage unavailable")
+	}
+	probeDN, err := ldap.ParseDN(probe.Entries[0].DN)
+	if err != nil || !base.EqualFold(probeDN) || len(probe.Entries[0].GetEqualFoldAttributeValues("objectClass")) == 0 {
+		return nil, errors.New("directory query base coverage invalid")
+	}
+	attributes := []string{"objectClass", "objectGUID", "uSNChanged", "cn"}
+	for name := range profile.Attributes {
+		attributes = append(attributes, name)
+	}
+	slices.Sort(attributes)
+	executor := ldapquery.NewQueryExecutor(search, baseDN, PageSize).WithContext(ctx).WithInventoryBounds(MaxRecords, MaxBytes).WithStrictPaging()
+	filter := "(objectClass=" + ldap.EscapeFilter(profile.Class) + ")"
+	if profile.PublishedAttribute != "" {
+		filter = "(" + ldap.EscapeFilter(profile.PublishedAttribute) + "=*)"
+	}
+	var previous [32]byte
+	for scan := 0; scan < MaxScans; scan++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if !current() {
+			return nil, errors.New("directory query source changed before scan")
+		}
+		entries, err := executor.SearchWithPaging(ldap.NewSearchRequest(baseDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false,
+			filter, attributes, nil))
+		if err != nil {
+			return nil, err
+		}
+		records := make([]record[T], 0, len(entries))
+		dns, guids := map[string]bool{}, map[string]bool{}
+		for _, entry := range entries {
+			id, err := ValidateEntry(entry, base, profile)
+			if err != nil {
+				return nil, err
+			}
+			if dns[id.DN] || guids[id.GUID] {
+				return nil, fmt.Errorf("duplicate directory query source identity")
+			}
+			dns[id.DN], guids[id.GUID] = true, true
+			value, err := project(entry)
+			if err != nil {
+				return nil, err
+			}
+			records = append(records, record[T]{id, value})
+		}
+		slices.SortFunc(records, func(a, b record[T]) int { return strings.Compare(a.DN, b.DN) })
+		body, err := json.Marshal(records)
+		if err != nil {
+			return nil, err
+		}
+		hash := sha256.Sum256(body)
+		if scan > 0 && previous == hash {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if !current() {
+				return nil, errors.New("directory query source retired during scan")
+			}
+			result := make([]T, len(records))
+			for i := range records {
+				result[i] = records[i].Value
+			}
+			return result, nil
+		}
+		previous = hash
+	}
+	return nil, ErrUnstable
+}

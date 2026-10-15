@@ -684,10 +684,13 @@ func validatePlanYAML(body []byte, c *Config) error {
 		if path == "identity_queries.endpoints" && node.Kind != yaml.SequenceNode {
 			return fmt.Errorf("identity_queries.endpoints must be a YAML sequence")
 		}
-		if path == "identity_queries.netgroups" && node.Kind != yaml.MappingNode {
+		databasePolicy := path == "identity_queries.services" || path == "identity_queries.hosts" || path == "identity_queries.networks"
+		databaseField := strings.HasPrefix(path, "identity_queries.services.") || strings.HasPrefix(path, "identity_queries.hosts.") || strings.HasPrefix(path, "identity_queries.networks.")
+		if (path == "identity_queries.netgroups" || databasePolicy) && node.Kind != yaml.MappingNode {
 			return fmt.Errorf("%s must be a YAML mapping", path)
 		}
-		if path == "identity_queries.netgroups.schema" || path == "identity_queries.netgroups.base_dn" {
+		if path == "identity_queries.netgroups.schema" || path == "identity_queries.netgroups.base_dn" ||
+			databaseField && (strings.HasSuffix(path, ".schema") || strings.HasSuffix(path, ".base_dn")) {
 			if node.Kind != yaml.ScalarNode || node.Tag != "!!str" {
 				return fmt.Errorf("%s requires a string value", path)
 			}

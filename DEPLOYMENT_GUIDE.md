@@ -1058,6 +1058,74 @@ All eight frozen NSS clients, including i386, are qualified synthetically agains
 the Linux amd64 server. This does not qualify a live AD schema/deployment or
 complete the other LQ06 extension families.
 
+#### Directory services, hosts and networks (LQ06.2)
+
+```yaml
+identity_queries:
+  services:
+    enabled: false
+    schema: rfc2307-ad
+    base_dn: OU=Services,DC=example,DC=test
+  hosts:
+    enabled: false
+    schema: rfc2307-ad
+    base_dn: OU=Hosts,DC=example,DC=test
+  networks:
+    enabled: false
+    schema: rfc2307-ad
+    base_dn: OU=Networks,DC=example,DC=test
+```
+
+Each database is independently opt-in on an exact-profile `sssd-nss` endpoint.
+Enabling it includes that database's own SET/GET/END enumeration; it does not
+enable passwd/group enumeration or another database. Source/schema/base changes
+require restart. Planning/status show the non-secret source policies and each
+endpoint's effective flags/capabilities. These are public NSS projections under
+the socket's policy, not SSH/sudo/InfoPipe allowlist-controlled data.
+
+The explicitly provisioned AD profile uses `ipService` with `cn`,
+`ipServicePort` and `ipServiceProtocol`; `ipHost` with `cn` and literal
+`ipHostNumber`; and `ipNetwork` with `cn` and IPv4 `ipNetworkNumber`.
+AD's `ipHost` is auxiliary: publish hosts by populating `ipHostNumber` in the
+selected subtree, including structural computer/device instances; absence of
+`ipHost` from an instance's `objectClass` does not hide its published addresses.
+Aliases come from the published AD `msSFU30Aliases` attribute, not multiple
+`cn` values (AD's `cn` is single-valued). Give the protected machine account
+complete read visibility of each exact-domain subtree, projected fields,
+GUID/USN metadata, RootDSE `schemaNamingContext`/`highestCommittedUSN` and schema
+definitions. Unknown/unreadable schemas cannot establish empty databases.
+Do not select partially ACL-visible sources or assume arbitrary computer
+accounts/DNS entries satisfy this profile.
+
+Name/alias/protocol comparisons are case-insensitive. Service protocol omission
+selects one deterministic canonical-name/protocol-ordered record. Port/protocol,
+name/alias and reverse-address conflicts fail rather than first-pick ambiguous
+sources. Host addresses may be IPv4 or IPv6, without zone IDs/CIDR. Networks
+are IPv4 NSS network numbers, not prefixes/routes: decimal `127` means numeric
+network 127, not expansion to 127.0.0.0; hex/octal/leading-zero and IPv6 network
+values are rejected. Host enumeration is IPv4-only in stock NSS: an IPv6-only
+record advances and yields TRYAGAIN/NO_DATA; later calls continue. IPv6 name and
+reverse lookups work. See [exact protocol decisions](LINUX_QUERY_PROTOCOL_DESIGN.md#79-lq062-services-hosts-and-networks).
+
+Each lookup/reset reads two complete stable protected censuses within four
+attempts, bounded to 4,096 records/512 KiB, with 1,024-byte names/aliases and
+128-entry pages. Responses must fit the 128 KiB packet cap. Each database
+cursor expires after 30 seconds and owns no backend/generation borrow. Pages
+recheck protected controller/identity/topology and DC-wide committed USN:
+even an unrelated directory write conservatively requires reset. Source outage,
+retirement, corruption, expiry and capacity failures return data-less EAGAIN/
+TRYAGAIN and close the session, never successful absence/EOF. Reset/end,
+disconnect and shutdown release all cursor data. A record too large for a packet
+fails as a whole. Client-local buffered results already published cannot be revoked.
+
+Each enabled database adds 2 MiB to the baseline 2 MiB connection reservation:
+one database needs 4 MiB, all three 8 MiB, plus 2 MiB for identity enumeration
+and 2 MiB for netgroups if enabled (12 MiB total). Explicit/inherited budgets
+below the effective reservation fail before startup. No DNS-cache substitution,
+identity-cache population, mounts, host NSS/PAM changes or persistent protocol
+cache writes occur. Frozen stock-client/synthetic qualification does not
+certify live AD provisioning, production host integration or other server ABIs.
+
 Native and SSSD queries require the provisioned protected machine/Domain generation;
 the policy-only plan does not verify keytab usability or directory readiness.
 For query-only operation, set `winbind.enabled: false` and explicitly enable

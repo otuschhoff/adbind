@@ -1,0 +1,124 @@
+package nssdb
+
+import (
+	"context"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/directoryquery"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+)
+
+const aliasAttribute = "msSFU30Aliases"
+const aliasOID = "1.2.840.113556.1.6.18.1.323"
+
+func profile(class, oid string, attributes map[string]string) directoryquery.Profile {
+	attributes[aliasAttribute] = aliasOID
+	return directoryquery.Profile{Class: class, ClassOID: oid, Attributes: attributes}
+}
+
+var serviceProfile = profile("ipService", "1.3.6.1.1.1.2.3", map[string]string{
+	"ipServicePort": "1.3.6.1.1.1.1.15", "ipServiceProtocol": "1.3.6.1.1.1.1.16",
+})
+var hostProfile = directoryquery.Profile{
+	Class: "ipHost", ClassOID: "1.3.6.1.1.1.2.6", PublishedAttribute: "ipHostNumber",
+	Attributes: map[string]string{"ipHostNumber": "1.3.6.1.1.1.1.19", aliasAttribute: aliasOID},
+}
+var networkProfile = profile("ipNetwork", "1.3.6.1.1.1.2.7", map[string]string{"ipNetworkNumber": "1.3.6.1.1.1.1.20"})
+
+func entryNames(entry *ldap.Entry) (string, []string, error) {
+	name, err := ldapattr.SingleAttribute(entry, "cn")
+	if err != nil {
+		return "", nil, err
+	}
+	aliases, _, err := names(name, entry.GetEqualFoldAttributeValues(aliasAttribute))
+	return name, aliases, err
+}
+
+func ReadServices(ctx context.Context, session directoryquery.Session, base string) ([]Service, error) {
+	groups, err := directoryquery.Read(ctx, session, base, serviceProfile, func(entry *ldap.Entry) ([]Service, error) {
+		name, aliases, err := entryNames(entry)
+		if err != nil {
+			return nil, err
+		}
+		text, err := ldapattr.SingleAttribute(entry, "ipServicePort")
+		if err != nil {
+			return nil, err
+		}
+		port, err := strconv.ParseUint(text, 10, 16)
+		if err != nil || text != strconv.FormatUint(port, 10) {
+			return nil, ErrInvalid
+		}
+		protocols := entry.GetEqualFoldAttributeValues("ipServiceProtocol")
+		if len(protocols) == 0 {
+			return nil, ErrInvalid
+		}
+		if len(protocols) > MaxRecords {
+			return nil, ErrTooLarge
+		}
+		result := make([]Service, 0, len(protocols))
+		for _, protocol := range protocols {
+			result = append(result, Service{Name: name, Aliases: aliases, Port: uint16(port), Protocol: protocol})
+		}
+		return ValidateServices(result)
+	})
+	if err != nil {
+		return nil, err
+	}
+	var result []Service
+	for _, group := range groups {
+		if len(group) > MaxRecords-len(result) {
+			return nil, ErrTooLarge
+		}
+		result = append(result, group...)
+	}
+	return ValidateServices(result)
+}
+
+func ReadHosts(ctx context.Context, session directoryquery.Session, base string) ([]Host, error) {
+	records, err := directoryquery.Read(ctx, session, base, hostProfile, func(entry *ldap.Entry) (Host, error) {
+		name, aliases, err := entryNames(entry)
+		if err != nil {
+			return Host{}, err
+		}
+		record := Host{Name: name, Aliases: aliases}
+		for _, value := range entry.GetEqualFoldAttributeValues("ipHostNumber") {
+			address, err := netip.ParseAddr(value)
+			if err != nil || address.Zone() != "" {
+				return Host{}, ErrInvalid
+			}
+			record.Addresses = append(record.Addresses, address)
+		}
+		slices.SortFunc(record.Addresses, func(a, b netip.Addr) int { return a.Compare(b) })
+		return record, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ValidateHosts(records)
+}
+
+func ReadNetworks(ctx context.Context, session directoryquery.Session, base string) ([]Network, error) {
+	records, err := directoryquery.Read(ctx, session, base, networkProfile, func(entry *ldap.Entry) (Network, error) {
+		name, aliases, err := entryNames(entry)
+		if err != nil {
+			return Network{}, err
+		}
+		text, err := ldapattr.SingleAttribute(entry, "ipNetworkNumber")
+		if err != nil {
+			return Network{}, err
+		}
+		address, err := ParseNetwork(strings.TrimSpace(text))
+		if err != nil || strings.TrimSpace(text) != text {
+			return Network{}, ErrInvalid
+		}
+		return Network{Name: name, Aliases: aliases, Address: address}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return ValidateNetworks(records)
+}

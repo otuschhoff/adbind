@@ -32,6 +32,7 @@ type QueryEndpoint struct {
 	Legacy                    bool
 	Enumeration               bool
 	Netgroups                 bool
+	Services, Hosts, Networks bool
 	Capabilities              []string
 	Limits                    netutil.Limits
 	Adapter                   QueryAdapter
@@ -44,6 +45,9 @@ type QueryEndpointStatus struct {
 	Profile       string                    `json:"profile"`
 	Enumeration   bool                      `json:"enumeration"`
 	Netgroups     bool                      `json:"netgroups"`
+	Services      bool                      `json:"services"`
+	Hosts         bool                      `json:"hosts"`
+	Networks      bool                      `json:"networks"`
 	Capabilities  []string                  `json:"capabilities,omitempty"`
 	Bound         bool                      `json:"bound"`
 	Activated     bool                      `json:"activated"`
@@ -222,6 +226,7 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 	for _, item := range set.listeners {
 		result = append(result, QueryEndpointStatus{Name: item.endpoint.Name, Kind: item.endpoint.Kind,
 			Profile: item.endpoint.Profile, Enumeration: item.endpoint.Enumeration, Netgroups: item.endpoint.Netgroups,
+			Services: item.endpoint.Services, Hosts: item.endpoint.Hosts, Networks: item.endpoint.Networks,
 			Capabilities: append([]string(nil), item.endpoint.Capabilities...),
 			Bound:        item.bound.Load(), Activated: item.endpoint.ActivationName != "",
 			PeerFailures: item.peerFailures.Load(), AccessDenials: item.accessDenials.Load(),
