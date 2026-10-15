@@ -1,7 +1,8 @@
 # Linux Identity Query Protocol Compatibility
 
 **Status:** LQ00 profiles frozen; LQ01 shared semantics and LQ02 endpoint
-lifecycle implemented. LQ03-LQ08 codec/adapter work remains proposed, not certified.
+lifecycle implemented. LQ03 is in progress: registry/framing is implemented,
+but native runtime adapters are not yet enabled or certified. LQ04-LQ08 remain proposed.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
 See [LQ00 evidence](#71-frozen-lq00-evidence) and
 [LQ01 decisions](#72-implemented-lq01-boundary) and
@@ -812,7 +813,7 @@ Windows/native-platform, full-daemon soak or signed-release gates.
 ### 7.1 Frozen LQ00 evidence
 
 **LQ00 DONE for the following initial profiles; LQ01/LQ02 implemented below;
-LQ03-LQ08 not started.**
+LQ03 registry/framing implemented below; LQ04-LQ08 not started.**
 The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
 machine-readable source/client/ABI/socket/error matrix. Its status explicitly
 means **query fixtures, not runtime support**. Each linked artifact records exact
@@ -1123,6 +1124,40 @@ enumeration/cursor leases, conventional host socket migration and live/platform
 qualification remain LQ03 onward. No NSS/PAM/SSSD/systemd/resolver/cache
 configuration was installed or changed on the host. Phase 5/F6 remains
 **BLOCKED / UNQUALIFIED**.
+
+### 7.4 LQ03 native profile implementation
+
+**LQ03.1 DONE; LQ03 overall IN PROGRESS.** The
+[immutable registry and framing codec](pkg/protocol/native_winbind.go) selects
+only the eight exact LQ00 tuple IDs, never a guessed interface or packet-length
+fallback. Interface 31 uses its measured 2128-byte request; 32/33 use 2136 bytes,
+including the frozen i386-client/amd64-server tuple. Request length excludes
+extra data; response length includes it. Native extras are bounded at 128 KiB.
+Framing tolerates fragmented/coalesced streams, ignores native pointer values,
+rejects malformed lengths/strings/terminators, and clears packet buffers.
+Every response starts zeroed, including the pointer union and unused padding;
+legacy replay overrides, command aliases and tails are not used.
+
+The [codec tests](pkg/protocol/native_winbind_test.go) compare every profile and
+enum against the independently frozen C measurements, exercise exact limits and
+malformed/truncated frames, and provide a framing fuzz target. Both maintained
+race/shuffle seeds pass with count=2; a 30-second, two-worker fuzz run passes.
+The [opt-in stock-client matrix](pkg/protocol/native_winbind_client_test.go)
+passes separately for all eight tuples: official `wbinfo` negotiates the exact
+interface and successfully pings; official NSS decodes an explicit unsuccessful
+lookup, including the actual 32-bit NSS module in the mixed-ABI tuple.
+The runner checks ELF classes and binary hashes against LQ00 plus immutable
+restoration receipts and uses disposable `--rm --network none` containers.
+Run with `ADBIND_NATIVE_CLIENT_INVENTORY=/absolute/owned/inventory.json
+go test -count=1 -timeout=120s ./pkg/protocol
+-run '^TestNativeWinbindStockFramingMatrix$' -v` after restoring those clients.
+The inventory supplies immutable image IDs, binary receipts and read-only NSS
+probe paths; its restoration is not an automatic dependency install.
+
+This proves framing, not successful POSIX/SID/DC queries, authentication,
+enumeration, native-only runtime startup or host integration. New endpoint
+runtime gates remain closed until the remaining LQ03 units are implemented and
+qualified. No host service path or NSS/PAM/resolver configuration was changed.
 
 ## 8. LLM-executable implementation roadmap
 
