@@ -24,6 +24,7 @@ type IdentityQueriesConfig struct {
 	Services    QueryDatabaseConfig   `yaml:"services" json:"services"`
 	Hosts       QueryDatabaseConfig   `yaml:"hosts" json:"hosts"`
 	Networks    QueryDatabaseConfig   `yaml:"networks" json:"networks"`
+	Automount   QueryAutomountConfig  `yaml:"automount" json:"automount"`
 	Enumeration struct {
 		Enabled bool `yaml:"enabled" json:"enabled"`
 	} `yaml:"enumeration" json:"enumeration"`
@@ -51,6 +52,7 @@ type EffectiveQueryEndpoint struct {
 	Services       bool   `json:"services"`
 	Hosts          bool   `json:"hosts"`
 	Networks       bool   `json:"networks"`
+	Automount      bool   `json:"automount,omitempty"`
 	RuntimeGate    string `json:"runtime_gate,omitempty"`
 }
 
@@ -68,6 +70,10 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		return nil, err
 	}
 	databases, err := c.EffectiveQueryDatabases()
+	if err != nil {
+		return nil, err
+	}
+	automount, err := c.EffectiveQueryAutomount()
 	if err != nil {
 		return nil, err
 	}
@@ -98,7 +104,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 				} else {
 					available = true
 				}
-			case "sssd-nss":
+			case "sssd-nss", "sssd-autofs":
 				if _, err := protocol.SSSDProfileByID(endpoint.Profile); err != nil {
 					gate = "unknown SSSD NSS profile; select an exact frozen tuple ID"
 				} else if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
@@ -107,7 +113,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 					available = true
 				}
 			default:
-				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind or sssd-nss (no authentication/private sockets)", endpoint.Name)
+				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind, sssd-nss or sssd-autofs (no authentication/private sockets)", endpoint.Name)
 			}
 			endpoint.UID, endpoint.GID = cloneValue(endpoint.UID), cloneValue(endpoint.GID)
 			if endpoint.Mode == "" {
@@ -123,8 +129,16 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			services := endpoint.Kind == "sssd-nss" && databases.Services.Enabled
 			hosts := endpoint.Kind == "sssd-nss" && databases.Hosts.Enabled
 			networks := endpoint.Kind == "sssd-nss" && databases.Networks.Enabled
-			if c.IdentityQueries.Enumeration.Enabled {
+			automountEndpoint := endpoint.Kind == "sssd-autofs" && automount.Enabled
+			if endpoint.Enabled && endpoint.Kind == "sssd-autofs" && !automount.Enabled {
+				return nil, fmt.Errorf("identity_queries endpoint %q requires enabled automount provider", endpoint.Name)
+			}
+			enumeration := c.IdentityQueries.Enumeration.Enabled && endpoint.Kind != "sssd-autofs"
+			if enumeration {
 				reservation = netutil.FramedQueryEnumerationConnectionBytes
+			}
+			if endpoint.Kind == "sssd-autofs" {
+				reservation = netutil.FramedQueryAutofsConnectionBytes
 			}
 			if netgroupEndpoint {
 				reservation += netutil.FramedQueryNetgroupWorkingBytes
@@ -138,8 +152,8 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 				return nil, fmt.Errorf("identity_queries endpoint %q max_bytes must reserve at least %d bytes for its connection working set", endpoint.Name, reservation)
 			}
 			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available,
-				Enumeration: c.IdentityQueries.Enumeration.Enabled, Netgroups: netgroupEndpoint,
-				Services: services, Hosts: hosts, Networks: networks, RuntimeGate: gate})
+				Enumeration: enumeration, Netgroups: netgroupEndpoint,
+				Services: services, Hosts: hosts, Networks: networks, Automount: automountEndpoint, RuntimeGate: gate})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -184,7 +198,7 @@ func (c *Config) SSSDNSSEnabled() bool {
 }
 
 func (c *Config) ReadOnlyQueriesEnabled() bool {
-	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled()
+	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.SSSDAutofsEnabled()
 }
 
 func (c *Config) queryKindEnabled(kind string) bool {

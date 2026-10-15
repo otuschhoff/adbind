@@ -1,0 +1,344 @@
+{
+  "schema": 1,
+  "measured": "2026-10-15",
+  "purpose": "LQ06.3 independent pinned autofs client, responder encoder, dispatch and transport evidence; additive to the immutable profile catalog",
+  "repository": "https://github.com/SSSD/sssd",
+  "source_url_template": "https://raw.githubusercontent.com/SSSD/sssd/{commit}/{path}",
+  "hash_algorithm": "sha256",
+  "contract": {
+    "socket": "/var/lib/sss/pipes/autofs",
+    "protocol_version": 1,
+    "commands": {
+      "GET_VERSION": 1,
+      "SETAUTOMNTENT": 209,
+      "GETAUTOMNTENT": 210,
+      "GETAUTOMNTBYNAME": 211,
+      "ENDAUTOMNTENT": 212
+    },
+    "byte_order": "native; frozen clients are little endian",
+    "set_request": "mapname plus NUL",
+    "set_reply": "u32 count (1 for an existing map), u32 reserved zero; zero count means ENOENT",
+    "enumeration_request": "u32 mapname length excluding NUL, mapname plus NUL, u32 cursor, u32 maximum count (stock client requests 512)",
+    "enumeration_reply": "u32 count followed by records: u32 record size including itself, u32 key size including NUL, key, u32 information size including NUL, information",
+    "lookup_request": "u32 mapname length excluding NUL, mapname plus NUL, u32 key length excluding NUL, key plus NUL",
+    "lookup_reply": "u32 total size including itself, u32 information size including NUL, information; zero total size means ENOENT",
+    "absence_reply": "status zero with two zero u32 words from shared sss_cmd_empty_packet; SET, GET and BYNAME clients only inspect the leading zero",
+    "end_request": "empty; successful END reply has no body; stock frees context without clearing caller pointer",
+    "errors": "Native client errno preserved. _sss_auto_protocol_version(0) deliberately maps EHOSTDOWN to ENOENT; version(1) preserves EHOSTDOWN. All pinned transports translate SSSD ERR_OFFLINE to EHOSTDOWN; that wrapper moves from common.c into sss_autofs.c in 2.10+.",
+    "client_cache": "Each context has its own map name and cursor, but the buffered entries are shared between contexts: process-global in the baseline releases, conditionally thread-local under HAVE_PTHREAD_EXT in pinned 2.9.8 and 2.13.1. SET and END clear this shared buffer, GET can implicitly select a map. Do not infer server calls from individual buffered entries. Interleaving different map contexts is supported by re-fetching at each context cursor; simultaneous same-map contexts in one thread cannot have independent stock cache cursors and are not claimed.",
+    "source_comparison": "autofssrv_cmd.c is byte-identical at all seven pinned commits. The 2.6.3, 2.8.2 and 2.9.4 client sources are byte-identical. Other client differences are conditional thread-local buffering, config.h inclusion and relocation of the transport wrapper; request and reply layouts remain identical.",
+    "policy": "Map and key case are significant; wildcard/include strings are returned verbatim; interpretation belongs to the caller.",
+    "candidate_indexed_lease_policy": "Adbind hardening, not a claim about upstream responder behavior: GET cursor > 0 requires an existing named connection lease. Reconnect or END (which has no map identifier and releases every named lease) requires explicit SET/reset before continuation; lost continuation returns EAGAIN without a source read. Initial GET cursor 0 remains implicit. Stock qualification drains all 512 buffered entries before reconnect and uses END to clear the client cache, then verifies EAGAIN and SET recovery."
+  },
+  "client_errno_controls": {
+    "method": "Independent original C caller dlopens each pinned distribution module; an independent framed socket oracle checks GET_VERSION(version=1) and SET(auto.bulk NUL), then injects the specified native status. No candidate responder/parser/encoder is used for these baseline controls.",
+    "profiles_passed": [
+      "ubuntu2204-amd64",
+      "ubuntu2404-amd64",
+      "debian12-amd64",
+      "debian13-amd64",
+      "rocky9-amd64",
+      "leap16-amd64",
+      "fedora44-amd64",
+      "debian12-i386"
+    ],
+    "protocol_1_preserves": [5, 13, 11, 75, 90, 95, 110, 112],
+    "protocol_0": {"wire_errno": 112, "client_errno": 2},
+    "absence_distinction": "Candidate outage qualification uses protocol mode 1 and must not return ENOENT; legacy EHOSTDOWN normalization is a measured client policy, not evidence of source absence.",
+    "i386": "The independent C caller is compiled with -m32 and dlopens the pinned ELF32 module; an inherited ELF64 module is rejected rather than counted as 32-bit coverage."
+  },
+  "shared_source_files": [
+    {
+      "path": "src/responder/common/responder_cmd.c",
+      "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398",
+      "purpose": "Byte-identical shared empty-packet and error encoder at every pinned commit; absence replies are count=0, reserved=0, status=0.",
+      "commits": [
+        "2de0758795605ad2c71b445ea993ea7b80fd322b",
+        "02d3f214ba5e95e228427594bfef4366fb38a635",
+        "796b6daee338bc600e5757d4804a17687106a7e1",
+        "7de1c5f4df612d6ee9572905f6d4cb365bc38609",
+        "ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20",
+        "9a5c416c98c4dfe30a3960555f85d45874d03275",
+        "7116806484d141b0f6cb051883041b059b6ab29c"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "commit": "2de0758795605ad2c71b445ea993ea7b80fd322b",
+      "version": "2.6.3",
+      "profiles": [
+        "ubuntu2204-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/autofs/sss_autofs.c",
+          "sha256": "50400dcb0e9e1dd479ac3727a7a8e69dd1673e0ce924175666514c08edf33e3a"
+        },
+        {
+          "path": "src/sss_client/autofs/sss_autofs_private.h",
+          "sha256": "38d56953d97805ef19b3bc787c5e09c5e0e229c950995f19d5309739ee06faa7"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "5814dc00573f7ea724407a964a3190e1269dd888bfff7b2765782ee595175ecf"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "60a7250a710d15fb8f8247e5ebd6ce26fac74d760ce821ca8a7c71a577a822fe"
+        },
+        {
+          "path": "src/responder/autofs/autofssrv_cmd.c",
+          "sha256": "fec7a6a5c077652a5a585e367df145c938b81220a69cb44bf183a7fd3a1cc8a5"
+        }
+      ]
+    },
+    {
+      "commit": "02d3f214ba5e95e228427594bfef4366fb38a635",
+      "version": "2.9.4",
+      "profiles": [
+        "ubuntu2404-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/autofs/sss_autofs.c",
+          "sha256": "50400dcb0e9e1dd479ac3727a7a8e69dd1673e0ce924175666514c08edf33e3a"
+        },
+        {
+          "path": "src/sss_client/autofs/sss_autofs_private.h",
+          "sha256": "38d56953d97805ef19b3bc787c5e09c5e0e229c950995f19d5309739ee06faa7"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "f9f96b0314e5510132a3a7f6460dc99013aa75f543c97c70492ec5ed8effd2d2"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fd76e75f09a68965d94a307f4a958f268ee1151a8bd8af71c9df4ed646feafc8"
+        },
+        {
+          "path": "src/responder/autofs/autofssrv_cmd.c",
+          "sha256": "fec7a6a5c077652a5a585e367df145c938b81220a69cb44bf183a7fd3a1cc8a5"
+        }
+      ]
+    },
+    {
+      "commit": "796b6daee338bc600e5757d4804a17687106a7e1",
+      "version": "2.8.2",
+      "profiles": [
+        "debian12-amd64",
+        "debian12-i386"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/autofs/sss_autofs.c",
+          "sha256": "50400dcb0e9e1dd479ac3727a7a8e69dd1673e0ce924175666514c08edf33e3a"
+        },
+        {
+          "path": "src/sss_client/autofs/sss_autofs_private.h",
+          "sha256": "38d56953d97805ef19b3bc787c5e09c5e0e229c950995f19d5309739ee06faa7"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "9f4b5c24f0a214829d293b26d1b52c86b465a3c3cc942a6523865009adf406f5"
+        },
+        {
+          "path": "src/responder/autofs/autofssrv_cmd.c",
+          "sha256": "fec7a6a5c077652a5a585e367df145c938b81220a69cb44bf183a7fd3a1cc8a5"
+        }
+      ]
+    },
+    {
+      "commit": "7de1c5f4df612d6ee9572905f6d4cb365bc38609",
+      "version": "2.10.1",
+      "profiles": [
+        "debian13-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/autofs/sss_autofs.c",
+          "sha256": "f50d6851184297c6f48ce67f7bfdd9627aa323a7ef24efa424da1aab48c5d8c0"
+        },
+        {
+          "path": "src/sss_client/autofs/sss_autofs_private.h",
+          "sha256": "38d56953d97805ef19b3bc787c5e09c5e0e229c950995f19d5309739ee06faa7"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"
+        },
+        {
+          "path": "src/responder/autofs/autofssrv_cmd.c",
+          "sha256": "fec7a6a5c077652a5a585e367df145c938b81220a69cb44bf183a7fd3a1cc8a5"
+        }
+      ]
+    },
+    {
+      "commit": "ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20",
+      "version": "2.9.8",
+      "profiles": [
+        "rocky9-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/autofs/sss_autofs.c",
+          "sha256": "6b64f0e985b04fd707e56c246d5b13a00d18998a369e63ce0c8e2019222f2f4d"
+        },
+        {
+          "path": "src/sss_client/autofs/sss_autofs_private.h",
+          "sha256": "f253fcd93988c9eeaabb68e833106121f97e42c4cda17ba7f8a5a80767ae7033"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "11f5ab26a56890d5637721ddf0f6b49c0890cbc10b55f0a77ac3a4403f2ad430"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "1fb046a00cb1d88758a4c555af0955a49111b1d3f0d045c7dd5ec5c958b6a462"
+        },
+        {
+          "path": "src/responder/autofs/autofssrv_cmd.c",
+          "sha256": "fec7a6a5c077652a5a585e367df145c938b81220a69cb44bf183a7fd3a1cc8a5"
+        }
+      ]
+    },
+    {
+      "commit": "9a5c416c98c4dfe30a3960555f85d45874d03275",
+      "version": "2.10.2",
+      "profiles": [
+        "leap16-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/autofs/sss_autofs.c",
+          "sha256": "f50d6851184297c6f48ce67f7bfdd9627aa323a7ef24efa424da1aab48c5d8c0"
+        },
+        {
+          "path": "src/sss_client/autofs/sss_autofs_private.h",
+          "sha256": "38d56953d97805ef19b3bc787c5e09c5e0e229c950995f19d5309739ee06faa7"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"
+        },
+        {
+          "path": "src/responder/autofs/autofssrv_cmd.c",
+          "sha256": "fec7a6a5c077652a5a585e367df145c938b81220a69cb44bf183a7fd3a1cc8a5"
+        }
+      ]
+    },
+    {
+      "commit": "7116806484d141b0f6cb051883041b059b6ab29c",
+      "version": "2.13.1",
+      "profiles": [
+        "fedora44-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/autofs/sss_autofs.c",
+          "sha256": "8b850a80d878618d263150d843446846218a153f1b74799ad3a076736ff97759"
+        },
+        {
+          "path": "src/sss_client/autofs/sss_autofs_private.h",
+          "sha256": "f253fcd93988c9eeaabb68e833106121f97e42c4cda17ba7f8a5a80767ae7033"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "ea9574f581c6696790dc562700b2fcc93a3d2d56959455c02e578c29a06077ba"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "eee730199f20431eb0e659e1b9b1e572473346b410fe2ff90f19839e9421dfa9"
+        },
+        {
+          "path": "src/responder/autofs/autofssrv_cmd.c",
+          "sha256": "fec7a6a5c077652a5a585e367df145c938b81220a69cb44bf183a7fd3a1cc8a5"
+        }
+      ]
+    }
+  ],
+  "stock_clients": [
+    {
+      "profile": "ubuntu2204-amd64",
+      "image_id": "sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b",
+      "path": "/usr/lib/x86_64-linux-gnu/sssd/modules/libsss_autofs.so",
+      "sha256": "41cfbf2dea4f6a079077c2a9b64d53c982b0da102fb27c5da3dcc4d6e2dd5559",
+      "elf_class": 2,
+      "provenance": "unmodified module copied from original immutable image"
+    },
+    {
+      "profile": "ubuntu2404-amd64",
+      "image_id": "sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533",
+      "path": "/usr/lib/x86_64-linux-gnu/sssd/modules/libsss_autofs.so",
+      "sha256": "29b0d64009f467e79dc6ca612db94e0a11fb253704c62d10ed16e40a982d2eca",
+      "elf_class": 2,
+      "provenance": "unmodified module copied from original immutable image"
+    },
+    {
+      "profile": "debian12-amd64",
+      "image_id": "sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746",
+      "path": "/usr/lib/x86_64-linux-gnu/sssd/modules/libsss_autofs.so",
+      "sha256": "3182202320e7c007b9d8635e8b1ab711150bb4e03509fbdae70fbedb91a390b1",
+      "elf_class": 2,
+      "provenance": "unmodified module copied from original immutable image"
+    },
+    {
+      "profile": "debian13-amd64",
+      "image_id": "sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09",
+      "path": "/usr/lib/x86_64-linux-gnu/sssd/modules/libsss_autofs.so",
+      "sha256": "905ecff459ea7413cd19eeff410341bc3baa8dee37534d6523752cbcd1d465ca",
+      "elf_class": 2,
+      "provenance": "unmodified module copied from original immutable image"
+    },
+    {
+      "profile": "rocky9-amd64",
+      "image_id": "sha256:baff40c4c4ec025128984353982aa04a35179431979c3f62ea75128fd31d0f57",
+      "path": "/usr/lib64/sssd/modules/libsss_autofs.so",
+      "sha256": "c9a27c1643699a9b90eca8f3fb357eb8f4ba5a6f6aa730d1f0a546e161d10cf3",
+      "elf_class": 2,
+      "provenance": "unmodified module extracted from additional matching-version distribution libsss_autofs RPM; mounted read-only into original immutable image",
+      "package_sha256": "f0f443fc2e3aaf95b762f0dda020c286464f1189e4f7d9d14f5edc571bef4d0b",
+      "package_url": "https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/Packages/l/libsss_autofs-2.9.8-4.el9_8.1.x86_64.rpm"
+    },
+    {
+      "profile": "leap16-amd64",
+      "image_id": "sha256:64ddf0686792fa6f82c2b4fac883b5f84367d4746a3e9f68bb34672b53f86f24",
+      "path": "/usr/lib64/sssd/modules/libsss_autofs.so",
+      "sha256": "7577f14e3ce6806a4fc5d10f70cee29714971cc526577fab876ec28fedf8bcdc",
+      "elf_class": 2,
+      "provenance": "unmodified module extracted from original frozen sssd RPM; mounted read-only into original immutable image"
+    },
+    {
+      "profile": "fedora44-amd64",
+      "image_id": "sha256:fca445270c7aca2175c913c06981230e90d47a7076ab825b67570bd342d3492b",
+      "path": "/usr/lib64/sssd/modules/libsss_autofs.so",
+      "sha256": "a7b6598bc12ab867f85921292f9905dffb8d9c82108f6ba5f0804faff6364a85",
+      "elf_class": 2,
+      "provenance": "unmodified module extracted from additional matching-version distribution libsss_autofs RPM; mounted read-only into original immutable image",
+      "package_sha256": "e29fbbda63a6fce72dd2875e6affbcfce1118d2460ceb44960f66867c99535a9",
+      "package_url": "https://dl.fedoraproject.org/pub/fedora/linux/updates/44/Everything/x86_64/Packages/l/libsss_autofs-2.13.1-2.fc44.x86_64.rpm"
+    },
+    {
+      "profile": "debian12-i386",
+      "image_id": "sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369",
+      "path": "/usr/lib/i386-linux-gnu/sssd/modules/libsss_autofs.so",
+      "sha256": "c3663421b47e32622b0d01cf5209b817dc56ff74eb3eb63844849eb884ab9279",
+      "elf_class": 1,
+      "provenance": "unmodified ELF32 module extracted from original frozen i386 sssd-common archive; inherited image's x86_64-linux-gnu module is ELF64 and must not qualify the i386 profile",
+      "package_sha256": "8adc23a63fd263cfdb6b7c565b5a417a38b0aa92b90175b30bedea950fee2ff4",
+      "package_url": "https://deb.debian.org/debian/pool/main/s/sssd/sssd-common_2.8.2-4+deb12u1_i386.deb"
+    }
+  ]
+}

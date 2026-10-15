@@ -2,10 +2,13 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
+	"github.com/otuschhoff/adbind/pkg/automount"
+	"github.com/otuschhoff/adbind/pkg/automountmap"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/directoryquery"
 	"github.com/otuschhoff/adbind/pkg/domain"
@@ -185,6 +188,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 	var services func(context.Context) ([]nssdb.Service, error)
 	var hosts func(context.Context) ([]nssdb.Host, error)
 	var networks func(context.Context) ([]nssdb.Network, error)
+	var automaps func(context.Context) ([]automountmap.Map, error)
 	if cfg != nil {
 		policy, err := cfg.EffectiveQueryNetgroups()
 		if err != nil {
@@ -207,11 +211,40 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 		services = directoryProvider(owner, databases.Services, nssdb.ReadServices)
 		hosts = directoryProvider(owner, databases.Hosts, nssdb.ReadHosts)
 		networks = directoryProvider(owner, databases.Networks, nssdb.ReadNetworks)
+		automountPolicy, err := cfg.EffectiveQueryAutomount()
+		if err != nil {
+			return nil, err
+		}
+		if automountPolicy.Enabled {
+			reader, err := automount.NewQueryReader(cfg, func(ctx context.Context) (automount.QuerySession, error) {
+				session, err := owner.WithContext(ctx).BorrowMachineReadSession()
+				if err != nil {
+					return nil, err
+				}
+				return session, nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			automaps = func(ctx context.Context) ([]automountmap.Map, error) {
+				maps, err := reader.Read(ctx)
+				switch {
+				case errors.Is(err, automount.ErrLimit):
+					return nil, &identityquery.Error{Code: identityquery.TooLarge, Cause: err}
+				case errors.Is(err, automount.ErrBusy), errors.Is(err, automount.ErrUnstable):
+					return nil, &identityquery.Error{Code: identityquery.Busy, Cause: err}
+				case errors.Is(err, automount.ErrSchema), errors.Is(err, automount.ErrScope):
+					return nil, &identityquery.Error{Code: identityquery.InvalidMapping, Cause: err}
+				default:
+					return maps, err
+				}
+			}
+		}
 	}
 	return identityquery.New([]identityquery.Scope{{
 		DNSName: owner.DNSDomain(), Aliases: aliases, ComputerName: computerName, Primary: true,
 		Netgroups: netgroups,
-		Services:  services, Hosts: hosts, Networks: networks, DatabaseCheckpoint: owner.QueryDirectoryCheckpoint,
+		Services:  services, Hosts: hosts, Networks: networks, Automount: automaps, DatabaseCheckpoint: owner.QueryDirectoryCheckpoint,
 		Checkpoint: owner.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)

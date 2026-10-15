@@ -42,6 +42,9 @@ func (c *Config) EffectiveQueryDatabases() (QueryDatabasesConfig, error) {
 }
 
 func (c *Config) QueryDirectoryReadsEnabled() bool {
+	if c != nil && c.SSSDAutofsEnabled() && c.IdentityQueries != nil && c.IdentityQueries.Automount.Enabled {
+		return true
+	}
 	if c.QueryNetgroupsEnabled() {
 		return true
 	}

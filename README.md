@@ -21,7 +21,10 @@ LQ06.1 adds separately opt-in RFC2307 netgroups on a provisioned AD schema/base,
 with protected coherent inventories, bounded nesting and whole client-local
 snapshots. LQ06.2 adds independently opt-in directory services, hosts and IPv4
 networks with explicit RFC2307-AD schema/base, shared protected censuses and
-source-fenced enumeration. Other optional query families remain unsupported. Sensitive-family
+source-fenced enumeration. LQ06.3 adds a separate opt-in SSSD autofs socket for
+map/key lookups and indexed iteration over complete protected snapshots, without
+enabling mount synchronization or host publication. Other optional query families
+remain unsupported. Sensitive-family
 UID allowlists are a separate authorization prerequisite, not provider enablement.
 This synthetic qualification does not establish live AD/host integration;
 other native server ABIs and authentication/private/mutating

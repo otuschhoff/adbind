@@ -1126,6 +1126,78 @@ identity-cache population, mounts, host NSS/PAM changes or persistent protocol
 cache writes occur. Frozen stock-client/synthetic qualification does not
 certify live AD provisioning, production host integration or other server ABIs.
 
+#### Read-only SSSD automount socket (LQ06.3)
+
+```yaml
+identity_queries:
+  automount:
+    enabled: true
+    schema: nis
+    base_dn: OU=PublicMaps,DC=example,DC=test
+    master_map: auto.master
+  endpoints:
+    - name: autofs
+      enabled: true
+      kind: sssd-autofs
+      profile: debian12-amd64
+      path: /run/adbind/autofs
+      mode: "0666"
+      limits:
+        max_bytes: 16777216
+```
+
+This separate endpoint speaks the real SSSD autofs version-1 protocol. It does
+not enable `automount_sync`, host mount/unit publication, systemd control,
+credential-file reads, autofs service activation or NSS/PAM edits. No NSS or
+authentication command is accepted on it. The enabled provider requires explicit
+schema, exact-domain OU and master map; source/endpoint changes require restart.
+Supported provisioned AD hierarchy profiles are `nis`, `rfc2307bis` and `sun`,
+using the existing protected snapshot decoder. No schema is installed.
+The master map must exist to certify source coverage; an existing empty map,
+missing map/key and unavailable source remain distinct.
+
+Select a dedicated, fully machine-readable public subtree. All maps/entries,
+projected attributes, GUID/USN metadata and RootDSE `highestCommittedUSN` must
+be visible. Hidden ACL data cannot be proven absent. Child domains are not
+included by DN ancestry. Map/key comparisons are case-sensitive; map names
+can select configured DNS/NetBIOS domains, and cross-domain duplicate map names
+are ambiguous. Values preserve bounded raw Sun text after encoding/control and
+quote/escape checks, not the synchronization compiler's mount policy. The
+source decoder requires ASCII information values and RFC2307bis ASCII map/keys.
+Wildcards, includes, substitutions and mounting are client-owned. Repeated
+`/-` master records enumerate distinctly; exact duplicate-key lookup is ambiguous.
+Never publish embedded secrets or assume read-only answers cannot affect mounts
+performed by an authorized downstream autofs consumer.
+
+Autofs uses its own public caller-policy family: socket mode/ownership can
+restrict callers, but SSH/sudo/InfoPipe allowlists do not authorize or constrain
+this endpoint. Plan/status expose the independent source policy, effective flag
+and only the five implemented capabilities. Request latency/error/timeout/
+cancellation metrics use the finite `autofs` label.
+
+The connection reservation is 16 MiB, independent of NSS-family options.
+Limits are 4,096 maps-plus-entries, 2 MiB accounted raw census, 512 KiB bounded
+LDAP page replies/public projection/combined leases, 128 objects per LDAP page,
+255-byte map names, 4,096-byte keys, 64 KiB values and 128 KiB final packets.
+Eight named 30-second detached leases are allowed per connection, without
+retained machine-client borrows. SET resets a named lease, GET honors the
+client's explicit index and can start implicitly at index zero, and END releases all leases.
+Disconnected/failed/expired/retired sessions release owned data. Pages check
+controller/identity/topology and committed-USN fences; even an unrelated AD
+write conservatively requires reset. Client-local buffered entries cannot be
+revoked. A nonzero index without its surviving named lease
+returns EAGAIN and requires SET/reset, including after reconnect or END;
+old client indexes cannot silently resume against a fresh census. Failures
+preserve autofs errno and close the failed session, never returning successful
+absence/EOF. EHOSTDOWN is deliberately avoided because older autofs
+clients translate it to ENOENT. See [exact wire, errors and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#710-lq063-read-only-sssd-automount-queries).
+
+Stock `libsss_autofs.so` normally connects to `/var/lib/sss/pipes/autofs`;
+the isolated example path does not redirect it. Provision the selected namespace
+and protected socket ancestors explicitly, never replace a running daemon's
+socket. Frozen eight-client/synthetic tests, including real i386, do not qualify
+live AD schema/ACL provisioning or production host autofs integration.
+
 Native and SSSD queries require the provisioned protected machine/Domain generation;
 the policy-only plan does not verify keytab usability or directory readiness.
 For query-only operation, set `winbind.enabled: false` and explicitly enable

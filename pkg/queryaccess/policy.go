@@ -14,6 +14,7 @@ type Family string
 const (
 	Winbind  Family = "winbind"
 	NSS      Family = "sssd-nss"
+	Autofs   Family = "sssd-autofs"
 	SSH      Family = "ssh"
 	Sudo     Family = "sudo"
 	InfoPipe Family = "infopipe"
@@ -31,7 +32,7 @@ type Policy struct {
 
 func NewPolicy(family Family, allowedUIDs []uint32) (Policy, error) {
 	switch family {
-	case Winbind, NSS:
+	case Winbind, NSS, Autofs:
 		if len(allowedUIDs) != 0 {
 			return Policy{}, fmt.Errorf("%s is public; sensitive-family allowlists cannot restrict or authorize it", family)
 		}
@@ -60,7 +61,7 @@ func (p Policy) Family() Family { return p.family }
 func (p Policy) AuthorizeUID(uid uint32) error {
 	if uid <= MaxUID {
 		switch p.family {
-		case Winbind, NSS:
+		case Winbind, NSS, Autofs:
 			return nil
 		case SSH, Sudo, InfoPipe:
 			if _, ok := slices.BinarySearch(p.uids, uid); ok {
@@ -80,6 +81,8 @@ func (p Policy) ForEndpoint(kind string) (Policy, error) {
 		family = Winbind
 	case "sssd-nss":
 		family = NSS
+	case "sssd-autofs":
+		family = Autofs
 	case "sssd-ssh":
 		family = SSH
 	case "sssd-sudo":

@@ -1,0 +1,335 @@
+// Package sssdautofs implements the separate read-only SSSD autofs socket.
+package sssdautofs
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/automountmap"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/stats"
+)
+
+const (
+	setMap  = 0xd1
+	getMap  = 0xd2
+	getKey  = 0xd3
+	endMap  = 0xd4
+	maxMaps = 8
+	maxBody = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+)
+
+type Responder struct {
+	profile protocol.SSSDProfile
+	borrow  identityquery.Borrow
+	limits  netutil.Limits
+}
+
+func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
+	profile, err := protocol.SSSDProfileByID(profileID)
+	if err != nil {
+		return nil, err
+	}
+	if borrow == nil {
+		return nil, errors.New("SSSD autofs requires a read-only query generation")
+	}
+	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
+	if err != nil {
+		return nil, err
+	}
+	if limits.MaxBytes < netutil.FramedQueryAutofsConnectionBytes {
+		return nil, errors.New("SSSD autofs byte budget is smaller than its connection reservation")
+	}
+	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
+}
+
+func (r *Responder) ConnectionReservation() int64 { return netutil.FramedQueryAutofsConnectionBytes }
+
+func Capabilities(profileID string) ([]string, error) {
+	if _, err := protocol.SSSDProfileByID(profileID); err != nil {
+		return nil, err
+	}
+	return []string{"GET_VERSION", "SETAUTOMNTENT", "GETAUTOMNTENT", "GETAUTOMNTBYNAME", "ENDAUTOMNTENT"}, nil
+}
+
+type session struct {
+	maps map[string]*identityquery.Enumeration
+}
+
+func (s *session) close() {
+	for _, lease := range s.maps {
+		lease.Close()
+	}
+	s.maps = nil
+}
+
+func problem(code identityquery.Code, message string) error {
+	return &identityquery.Error{Code: code, Cause: errors.New(message)}
+}
+
+func word(n uint32) []byte {
+	data := make([]byte, 4)
+	binary.LittleEndian.PutUint32(data, n)
+	return data
+}
+
+func name(data []byte, max int) (string, error) {
+	if len(data) < 2 || len(data) > max+1 || data[len(data)-1] != 0 ||
+		bytes.IndexByte(data[:len(data)-1], 0) != -1 || !automountmap.ValidText(string(data[:len(data)-1]), max, false) {
+		return "", problem(identityquery.InvalidRequest, "autofs requires one bounded terminated text value")
+	}
+	return string(data[:len(data)-1]), nil
+}
+
+func sizedName(data []byte, max int) (string, []byte, error) {
+	if len(data) < 4 {
+		return "", nil, problem(identityquery.InvalidRequest, "missing autofs string length")
+	}
+	size := binary.LittleEndian.Uint32(data)
+	if uint64(size)+5 > uint64(len(data)) {
+		return "", nil, problem(identityquery.InvalidRequest, "autofs string length exceeds request")
+	}
+	value, err := name(data[4:5+int(size)], max)
+	return value, data[5+int(size):], err
+}
+
+func encodeEntry(entry automountmap.Entry) ([]byte, error) {
+	size := 12 + len(entry.Key) + 1 + len(entry.Information) + 1
+	if size > maxBody-4 {
+		return nil, problem(identityquery.TooLarge, "autofs record exceeds packet budget")
+	}
+	body := make([]byte, 0, size)
+	body = append(body, word(uint32(size))...)
+	body = append(body, word(uint32(len(entry.Key)+1))...)
+	body = append(body, entry.Key...)
+	body = append(body, 0)
+	body = append(body, word(uint32(len(entry.Information)+1))...)
+	body = append(body, entry.Information...)
+	return append(body, 0), nil
+}
+
+func (s *session) lease(ctx context.Context, service *identityquery.Service, mapname string, reset bool) (*identityquery.Enumeration, error) {
+	if s.maps == nil {
+		s.maps = make(map[string]*identityquery.Enumeration)
+	}
+	if previous := s.maps[mapname]; previous != nil {
+		if !reset {
+			return previous, nil
+		}
+		previous.Close()
+		delete(s.maps, mapname)
+	}
+	if len(s.maps) >= maxMaps {
+		return nil, problem(identityquery.TooLarge, "autofs connection map limit exceeded")
+	}
+	lease, err := service.EnumerateAutomount(ctx, mapname, encodeEntry)
+	if err != nil {
+		return nil, err
+	}
+	size := lease.AccountedBytes()
+	for _, previous := range s.maps {
+		size += previous.AccountedBytes()
+	}
+	if size > identityquery.EnumerationMaxBytes {
+		lease.Close()
+		return nil, problem(identityquery.TooLarge, "autofs connection snapshot budget exceeded")
+	}
+	s.maps[mapname] = lease
+	return lease, nil
+}
+
+func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, state *session) ([]byte, error) {
+	if request == nil || ctx == nil || state == nil {
+		return nil, problem(identityquery.InvalidRequest, "autofs request requires context and session")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(request.Body) > maxBody {
+		return nil, problem(identityquery.TooLarge, "autofs request exceeds packet budget")
+	}
+	if request.Command == 1 {
+		if len(request.Body) != 4 {
+			return nil, problem(identityquery.InvalidRequest, "autofs version must be one uint32")
+		}
+		if binary.LittleEndian.Uint32(request.Body) != 1 {
+			return word(0), nil
+		}
+		return word(1), nil
+	}
+	if request.Command == endMap {
+		if len(request.Body) != 0 {
+			return nil, problem(identityquery.InvalidRequest, "autofs END must have no body")
+		}
+		state.close()
+		return nil, nil
+	}
+	var mapname, key string
+	var index, count uint32
+	var err error
+	switch request.Command {
+	case setMap:
+		mapname, err = name(request.Body, automountmap.MaxName)
+	case getMap, getKey:
+		var rest []byte
+		mapname, rest, err = sizedName(request.Body, automountmap.MaxName)
+		if err == nil && request.Command == getMap {
+			if len(rest) != 8 || binary.LittleEndian.Uint32(rest[4:]) == 0 {
+				err = problem(identityquery.InvalidRequest, "autofs GET requires index and positive count")
+			} else {
+				index, count = binary.LittleEndian.Uint32(rest), binary.LittleEndian.Uint32(rest[4:])
+			}
+		} else if err == nil {
+			key, rest, err = sizedName(rest, automountmap.MaxKey)
+			if err == nil && len(rest) != 0 {
+				err = problem(identityquery.InvalidRequest, "unexpected autofs lookup tail")
+			}
+		}
+	default:
+		return nil, problem(identityquery.Unsupported, "command is not available on the autofs endpoint")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(mapname) != mapname {
+		return nil, problem(identityquery.InvalidRequest, "autofs map name has surrounding whitespace")
+	}
+	var body []byte
+	err = r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		if service == nil {
+			return problem(identityquery.Unavailable, "autofs query generation is unavailable")
+		}
+		if request.Command == getKey {
+			value, err := service.AutomountByName(ctx, mapname, key)
+			if err != nil {
+				return err
+			}
+			body = append(word(uint32(8+len(value)+1)), word(uint32(len(value)+1))...)
+			body = append(body, value...)
+			body = append(body, 0)
+			return nil
+		}
+		if request.Command == getMap && index != 0 && state.maps[mapname] == nil {
+			return problem(identityquery.Busy, "autofs indexed continuation lost its snapshot; SET/reset required")
+		}
+		lease, err := state.lease(ctx, service, mapname, request.Command == setMap)
+		if err != nil {
+			return err
+		}
+		if request.Command == setMap {
+			body = append(word(1), word(0)...)
+			return nil
+		}
+		records, err := lease.PageAt(ctx, service, index, count, maxBody-4)
+		if err != nil {
+			return err
+		}
+		body = word(uint32(len(records)))
+		for _, record := range records {
+			body = append(body, record.Data...)
+		}
+		return nil
+	})
+	return body, err
+}
+
+func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, state *session) ([]byte, error) {
+	if request == nil {
+		return nil, problem(identityquery.InvalidRequest, "missing autofs request")
+	}
+	body, err := r.handle(ctx, request, state)
+	status := uint32(0)
+	switch identityquery.CodeOf(err) {
+	case identityquery.Found:
+	case identityquery.NotFound, identityquery.EnumerationEnd:
+		body = make([]byte, 8)
+	case identityquery.InvalidRequest:
+		status, body = 22, nil
+	case identityquery.Unsupported:
+		status, body = 95, nil
+	case identityquery.Busy:
+		status, body = 11, nil
+	case identityquery.Denied:
+		status, body = 13, nil
+	case identityquery.TooLarge:
+		status, body = 90, nil
+	case identityquery.Deadline:
+		status, body = 110, nil
+	case identityquery.Cancelled:
+		status, body = 125, nil
+	default:
+		// Legacy autofs translates EHOSTDOWN into ENOENT. EIO preserves
+		// unavailable/invalid/incomplete source failures on every client.
+		status, body = 5, nil
+	}
+	reply, encodeErr := protocol.MarshalSSSDResponse(request.Command, status, body)
+	if encodeErr != nil {
+		var fallbackErr error
+		reply, fallbackErr = protocol.MarshalSSSDResponse(request.Command, 90, nil)
+		encodeErr = errors.Join(encodeErr, fallbackErr)
+	}
+	return reply, errors.Join(err, encodeErr)
+}
+
+func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
+	if ctx == nil || conn == nil {
+		return errors.New("SSSD autofs requires lifecycle and connection")
+	}
+	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
+	if err != nil {
+		return err
+	}
+	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
+	stop := netutil.CloseOnCancel(ctx, conn)
+	defer stop()
+	state := &session{}
+	defer state.close()
+	for {
+		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+				return nil
+			}
+			return err
+		}
+		request, err := r.profile.ReadRequest(conn)
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+				return nil
+			}
+			return fmt.Errorf("SSSD autofs framing: %w", err)
+		}
+		start := time.Now()
+		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
+		reply, queryErr := r.respond(requestCtx, request, state)
+		cancel()
+		request.Clear()
+		code := identityquery.CodeOf(queryErr)
+		failed := queryErr != nil && code != identityquery.NotFound && code != identityquery.EnumerationEnd
+		observed := queryErr
+		if code == identityquery.NotFound || code == identityquery.EnumerationEnd {
+			observed = nil
+		}
+		stats.ObserveRequest("autofs", time.Since(start), observed, failed)
+		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+			return err
+		}
+		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("SSSD autofs response: %w", err)
+		}
+		if failed {
+			return queryErr
+		}
+	}
+}

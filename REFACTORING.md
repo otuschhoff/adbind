@@ -149,7 +149,28 @@ daemon socket tests, repeated targeted races and the final unchanged full
 `make check` pass. Network-number fuzzing passes 881,670 executions in 30 seconds;
 Windows amd64 and Linux arm64 cross-builds pass compilation checks.
 See [database decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#79-lq062-services-hosts-and-networks).
-**LQ06.3-LQ06.9 remain open; Level B is incomplete.**
+**LQ06.3 automount queries is DONE (offline/synthetic):** a separate opt-in
+`sssd-autofs` endpoint supports actual map/key
+requests and client-indexed iteration. Independent schema/base/master-map
+policy reuses complete protected snapshots without enabling synchronization,
+mounts, systemd/unit publication or credential-file access. Case-sensitive,
+detached raw map projections preserve client-owned wildcard/include semantics.
+Bounded named leases use protected source/generation checkpoints and share
+cleanup/usage accounting; lost nonzero continuations require reset instead of
+combining old client indexes with a new directory view.
+
+Re-evaluation corrected NSS-style errno flattening using independent stock
+autofs error controls, missing peer-policy registration, source-versus-projection
+budgeting, silently dropped request metrics, cancellation precedence and
+typed-nil source-borrow error conversion. Actual daemon sockets, TLS/GSS-sealed
+LDAP, source/DTO corruption and ownership/capacity controls, repeated races,
+eight stock autofs clients (including ELF32 Debian), all eight SSSD and eight
+native regression tuples, and the final unchanged full `make check` pass.
+An additional 32 root/unprivileged stock runs prove lost-continuation rejection,
+no new source read and fresh SET recovery. Raw-text fuzzing passes 274,409 executions in 30 seconds;
+Windows amd64/Linux arm64 cross-builds pass compilation checks.
+See [automount query decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#710-lq063-read-only-sssd-automount-queries).
+**LQ06.4-LQ06.9 remain open; Level B is incomplete.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

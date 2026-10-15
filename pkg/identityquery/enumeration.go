@@ -185,6 +185,15 @@ func (e *Enumeration) AccountedBytes() int {
 // Page advances only on a complete valid page. EOF is distinct from invalid,
 // expired, retired or oversized enumeration.
 func (e *Enumeration) Page(ctx context.Context, owner *Service, count uint32, maxBytes int) ([]EnumerationRecord, error) {
+	return e.page(ctx, owner, nil, count, maxBytes)
+}
+
+// PageAt serves the client's explicit index without inventing a server cursor.
+func (e *Enumeration) PageAt(ctx context.Context, owner *Service, index uint32, count uint32, maxBytes int) ([]EnumerationRecord, error) {
+	return e.page(ctx, owner, &index, count, maxBytes)
+}
+
+func (e *Enumeration) page(ctx context.Context, owner *Service, index *uint32, count uint32, maxBytes int) ([]EnumerationRecord, error) {
 	if ctx == nil {
 		return nil, failure(InvalidRequest, errors.New("enumeration context is required"))
 	}
@@ -207,11 +216,19 @@ func (e *Enumeration) Page(ctx context.Context, owner *Service, count uint32, ma
 			return nil, classified(err)
 		}
 	}
-	if e.offset == len(e.records) {
+	start := e.offset
+	if index != nil {
+		if uint64(*index) >= uint64(len(e.records)) {
+			start = len(e.records)
+		} else {
+			start = int(*index)
+		}
+	}
+	if start == len(e.records) {
 		return nil, failure(EnumerationEnd, errors.New("enumeration exhausted"))
 	}
-	end, size := e.offset, 0
-	for end < len(e.records) && uint32(end-e.offset) < count {
+	end, size := start, 0
+	for end < len(e.records) && uint32(end-start) < count {
 		record := e.records[end]
 		n := len(record.Data) + len(record.Extra)
 		if n > maxBytes-size {
@@ -220,12 +237,12 @@ func (e *Enumeration) Page(ctx context.Context, owner *Service, count uint32, ma
 		size += n
 		end++
 	}
-	if end == e.offset {
+	if end == start {
 		e.close()
 		return nil, failure(TooLarge, errors.New("enumeration record exceeds packet budget"))
 	}
-	result := make([]EnumerationRecord, end-e.offset)
-	for i, record := range e.records[e.offset:end] {
+	result := make([]EnumerationRecord, end-start)
+	for i, record := range e.records[start:end] {
 		result[i] = EnumerationRecord{Data: bytes.Clone(record.Data), Extra: bytes.Clone(record.Extra)}
 	}
 	for _, check := range e.checks {
@@ -242,7 +259,9 @@ func (e *Enumeration) Page(ctx context.Context, owner *Service, count uint32, ma
 		e.close()
 		return nil, failure(Busy, errors.New("enumeration generation retired"))
 	}
-	e.offset = end
+	if index == nil {
+		e.offset = end
+	}
 	return result, nil
 }
 

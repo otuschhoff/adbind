@@ -33,6 +33,7 @@ type QueryEndpoint struct {
 	Enumeration               bool
 	Netgroups                 bool
 	Services, Hosts, Networks bool
+	Automount                 bool
 	Capabilities              []string
 	Limits                    netutil.Limits
 	Adapter                   QueryAdapter
@@ -48,6 +49,7 @@ type QueryEndpointStatus struct {
 	Services      bool                      `json:"services"`
 	Hosts         bool                      `json:"hosts"`
 	Networks      bool                      `json:"networks"`
+	Automount     bool                      `json:"automount"`
 	Capabilities  []string                  `json:"capabilities,omitempty"`
 	Bound         bool                      `json:"bound"`
 	Activated     bool                      `json:"activated"`
@@ -226,7 +228,7 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 	for _, item := range set.listeners {
 		result = append(result, QueryEndpointStatus{Name: item.endpoint.Name, Kind: item.endpoint.Kind,
 			Profile: item.endpoint.Profile, Enumeration: item.endpoint.Enumeration, Netgroups: item.endpoint.Netgroups,
-			Services: item.endpoint.Services, Hosts: item.endpoint.Hosts, Networks: item.endpoint.Networks,
+			Services: item.endpoint.Services, Hosts: item.endpoint.Hosts, Networks: item.endpoint.Networks, Automount: item.endpoint.Automount,
 			Capabilities: append([]string(nil), item.endpoint.Capabilities...),
 			Bound:        item.bound.Load(), Activated: item.endpoint.ActivationName != "",
 			PeerFailures: item.peerFailures.Load(), AccessDenials: item.accessDenials.Load(),
