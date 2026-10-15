@@ -470,6 +470,23 @@ func (s *Server) removeSocketPath(ctx context.Context, path string, directory bo
 }
 
 func (s *Server) acceptLoop(listener net.Listener) error {
+	for {
+		conn, err := acceptWithRetry(s.work.Context, listener)
+		if err != nil {
+			if isListenerClosedErr(err) || errors.Is(err, s.work.Context.Err()) {
+				return nil
+			}
+			return fmt.Errorf("accept winbind connection: %w", err)
+		}
+		if !s.work.Add(conn) {
+			conn.Close()
+			continue
+		}
+		go func() { defer s.work.Remove(conn); s.handleConnection(conn) }()
+	}
+}
+
+func acceptWithRetry(ctx context.Context, listener net.Listener) (net.Conn, error) {
 	const initialRetryDelay = 5 * time.Millisecond
 	const maximumRetryDelay = time.Second
 	var retryDelay time.Duration
@@ -477,12 +494,12 @@ func (s *Server) acceptLoop(listener net.Listener) error {
 		conn, err := listener.Accept()
 		if err != nil {
 			if isListenerClosedErr(err) {
-				return nil
+				return nil, err
 			}
 			var temporary net.Error
 			//lint:ignore SA1019 Preserve legacy temporary Accept errors and bounded retry compatibility.
 			if !errors.As(err, &temporary) || !temporary.Temporary() {
-				return fmt.Errorf("accept winbind connection: %w", err)
+				return nil, err
 			}
 			if retryDelay == 0 {
 				retryDelay = initialRetryDelay
@@ -495,19 +512,14 @@ func (s *Server) acceptLoop(listener net.Listener) error {
 			logging.Infof("Temporary accept error; retrying in %s: %v", retryDelay, err)
 			timer := time.NewTimer(retryDelay)
 			select {
-			case <-s.work.Context.Done():
+			case <-ctx.Done():
 				timer.Stop()
-				return nil
+				return nil, ctx.Err()
 			case <-timer.C:
 			}
 			continue
 		}
-		retryDelay = 0
-		if !s.work.Add(conn) {
-			conn.Close()
-			continue
-		}
-		go func() { defer s.work.Remove(conn); s.handleConnection(conn) }()
+		return conn, nil
 	}
 }
 

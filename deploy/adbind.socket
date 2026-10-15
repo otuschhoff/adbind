@@ -9,6 +9,7 @@ SocketMode=0666
 DirectoryMode=0755
 RemoveOnStop=yes
 Service=adbind.service
+FileDescriptorName=winbind-legacy
 
 [Install]
 WantedBy=sockets.target

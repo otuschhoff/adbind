@@ -1,10 +1,11 @@
 # Linux Identity Query Protocol Compatibility
 
-**Status:** LQ00 profiles frozen; LQ01 shared semantics implemented.
-LQ02-LQ08 runtime endpoint/codec work remains proposed, not certified.
+**Status:** LQ00 profiles frozen; LQ01 shared semantics and LQ02 endpoint
+lifecycle implemented. LQ03-LQ08 codec/adapter work remains proposed, not certified.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
 See [LQ00 evidence](#71-frozen-lq00-evidence) and
-[LQ01 decisions](#72-implemented-lq01-boundary). This is a forward design, not an extension of the
+[LQ01 decisions](#72-implemented-lq01-boundary) and
+[LQ02 lifecycle](#73-implemented-lq02-lifecycle-boundary). This is a forward design, not an extension of the
 completed Phases 1-11 in [REFACTORING.md](REFACTORING.md). No host socket,
 NSS/PAM configuration, service or credential is changed by this document.
 
@@ -58,27 +59,29 @@ Existing DNS/Kerberos/LDAP network proxies remain independent.
 The current path is:
 
 ```text
-one Unix listener -> winbind parser -> wire-specific handlers
-  -> Domain request-context view -> validated identity/cache lookup
+shared endpoint owner (only legacy codec enabled) -> winbind parser/packing
+  -> identityquery -> Domain request-context view -> validated identity/cache lookup
      -> protected LDAP operation/failover -> existing object/index persistence
 ```
 
 | Existing owner | Observed behavior | Required change or preserved boundary |
 |---|---|---|
-| [configuration](pkg/config/config.go), [Linux startup](cmd/adbind/main.go) | One `socket_path`, one configured `protocol_version` in 31..33; default `/run/samba/winbindd/pipe` | Preserve old configuration, add explicit typed endpoint profiles; no automatic takeover |
+| [configuration](pkg/config/config.go), [endpoint plans](pkg/config/identity_queries.go), [Linux startup](cmd/adbind/main.go) | Existing `socket_path` / `protocol_version` preserved; explicit new profiles planned disabled with availability gates | LQ02 lifecycle is implemented; LQ03/LQ04 must supply codecs before enabling profiles |
 | [command registry](pkg/protocol/commands.go) | Native tables for 31/32/33; separate compatibility-number table; some native commands deliberately unsupported | Replace broad version labels with verified profile metadata; keep unsupported distinct from decoded |
 | [codec](pkg/protocol/winbind.go) | Little-endian parsing, recognized native request sizes 2128/2136, legacy layouts, fixed 4008-byte response serialization | These are current assumptions, not a universal Samba ABI specification |
 | [dispatch](pkg/handlers/dispatch.go), [request compatibility](pkg/handlers/handler_requests.go) | Command/data heuristics, replay tails and request-specific overlays | Isolate trace-replay behavior from live codecs; never copy captured uninitialized bytes into a new live profile |
-| [user handlers](pkg/handlers/users.go), [group handlers](pkg/handlers/groups.go) | Wire packing and identity policy are mixed; name qualifiers are stripped in some paths | Preserve tested legacy behavior behind its profile; route qualified identities before formatting |
+| [user handlers](pkg/handlers/users.go), [group handlers](pkg/handlers/groups.go) | Production reads use typed shared identity semantics; explicit replay retains captured behavior | Preserve semantic authority while adding profile-specific packing |
 | [enumeration](pkg/protocol/commands.go) | Registry explicitly describes stateless batches/no connection cursor | Add bounded connection state; no repeat-first-page implementation |
-| [server](pkg/server/socket_server.go), [setup](pkg/server/socket_listener.go) | Bounded winbind connection owner; self-managed setup has historical host/socket handling behavior | Reuse admission/drain principles, not automatic existing-socket repair, for new endpoints |
-| [systemd activation](pkg/server/systemd_socket.go) | Exactly one Unix listener is accepted | Extend to named, validated descriptors without weakening the existing single-listener path |
+| [server](pkg/server/socket_server.go), [endpoint lifecycle](pkg/server/query_endpoints.go) | Shared Linux runtime uses safe owned listener sets and aggregate/per-endpoint budgets; older standalone setup remains separate | New codecs must use this owner, not historical automatic socket repair |
+| [systemd activation](pkg/server/systemd_query.go) | Named descriptor-set validation plus preserved single-descriptor API | Ownership guard precedes listener conversion; no unit-owned path cleanup |
 | [Domain](pkg/domain/query.go), [identity validation](pkg/domain/identity.go) | Cache-aware lookups, strict explicit POSIX mapping and reverse checks | This remains semantic authority; adapters do not call raw LDAP for shortcuts |
 | [LDAP facade](pkg/ldapclient/ad_client.go) | Protected directory operations owned by Domain/lower-level helpers | Add missing cohesive query helpers here only when needed; do not turn this facade into a protocol switchboard |
 
-There is no SSSD NSS responder, SSSD mmap writer, generic multi-protocol
-endpoint manager or complete global identity router today. "Implemented" below
-always refers to the target design unless explicitly labeled existing.
+There is no SSSD NSS responder or mmap writer, and no enabled native-profile
+adapter yet. The shared lifecycle and typed identity router are implemented;
+automatic multi-domain production configuration remains future work.
+"Implemented" below refers to the target design unless explicitly labeled
+existing or covered by a completed phase.
 
 ## 3. Endpoint ownership and deployment
 
@@ -129,19 +132,23 @@ only after the profile matrix proves it unambiguous for that interface.
 Otherwise require a distinct endpoint. Never probe a live host with guessed
 credential-bearing requests to identify it.
 
-### 3.3 Proposed configuration shape
+### 3.3 Endpoint configuration
 
-Illustrative schema, **not accepted by current adbind**:
+LQ02 accepts and validates this declarative schema. **New endpoints remain
+disabled; native winbind and SSSD codecs are not implemented yet.** Profile IDs
+below are illustrative, not registered compatibility claims:
 
 ```yaml
 identity_queries:
   endpoints:
     - name: winbind-host
+      enabled: false
       kind: winbind
       path: /run/adbind/query/winbind
       profile: samba-host-qualified-profile
       mode: "0666"
     - name: sss-nss
+      enabled: false
       kind: sssd-nss
       path: /run/adbind/query/sss-nss
       profile: sssd-host-qualified-profile
@@ -160,6 +167,18 @@ Keep legacy `socket_path`/`protocol_version` semantics when the new section is
 absent. Initially reject simultaneous legacy/new definitions of the same
 listener rather than guessing precedence. New endpoint paths, profiles, limits
 and ownership changes require restart; do not claim hot-reload support.
+The legacy listener remains separately enabled by `winbind.enabled` (default
+true), including when this section is present. To replace rather than supplement
+it in a future codec phase, explicitly disable winbind and remove legacy socket
+and protocol settings. Do not reinterpret the existing codec as a new profile.
+
+Each explicit endpoint defaults to `enabled: false`, mode `"0666"`, and inherited
+`service_limits`. Optional numeric `uid`/`gid` select socket ownership;
+`activation_name` requires a matching named descriptor instead of self-binding.
+`limits` may reduce, but not exceed, aggregate caps/timeouts. At most sixteen
+explicit endpoints are accepted, in addition to the translated legacy listener.
+Only `winbind` and `sssd-nss` kinds are accepted, never authentication/private
+families. `enumeration.enabled: true` is rejected until LQ05.
 
 ### 3.4 Listener invariants
 
@@ -792,8 +811,8 @@ Windows/native-platform, full-daemon soak or signed-release gates.
 
 ### 7.1 Frozen LQ00 evidence
 
-**LQ00 DONE for the following initial profiles; LQ01 implemented below;
-LQ02-LQ08 not started.**
+**LQ00 DONE for the following initial profiles; LQ01/LQ02 implemented below;
+LQ03-LQ08 not started.**
 The [catalog](pkg/protocol/testdata/query_profiles/catalog.json) is the canonical
 machine-readable source/client/ABI/socket/error matrix. Its status explicitly
 means **query fixtures, not runtime support**. Each linked artifact records exact
@@ -1022,6 +1041,89 @@ lifecycle, LQ03 owns complete native codec/profile isolation, and LQ05 owns
 bounded complete enumeration/nesting/coherence. Phase 5/F6 remains
 **BLOCKED / UNQUALIFIED**.
 
+### 7.3 Implemented LQ02 lifecycle boundary
+
+**Status: DONE for isolated endpoint lifecycle; new codecs/endpoints remain
+disabled and unqualified.**
+
+- `config.EffectiveQueryEndpoints` translates the existing socket into one
+  `winbind-legacy` / `adbind-existing` plan, without changing legacy protocol
+  selection. Explicit declarations select the shared Linux engine, even when
+  disabled. Validation rejects duplicate names/paths, legacy collisions,
+  non-canonical/NUL/oversized Unix paths, unsupported kinds, invalid ownership,
+  unsafe modes, excessive limits and unbounded endpoint/profile identifiers.
+  Snapshots copy slices and owner pointers; source fingerprints include the
+  policy and every endpoint change is restart-only.
+- `--check-config` adds effective endpoints, inherited per-endpoint limits and
+  codec availability to its non-secret JSON. It does not inspect paths,
+  activation descriptors, credential files or providers. Enabled staged profiles
+  report `runtime_available: false`; startup refuses them before runtime side
+  effects. This is not a fallback to the legacy parser or a black-hole listener.
+- `server.QueryEndpoints` owns the entire prepared listener set. It preflights
+  all paths, refuses existing files/live/stale sockets and inode aliases, and
+  requires operator-provisioned trusted parents for new endpoints. Only the
+  translated legacy path retains parent creation and inherited activation-mode
+  compatibility. New self-bound sockets are bound, assigned ownership/mode and
+  validated **before listen**, avoiding a permissive startup admission window.
+  No historical sudo/chown-directory/foreign-process/stale-removal helper is used.
+  The superseded shared-runtime single-socket helper was removed; ownership
+  assertions now exercise this listener-set owner directly.
+- The state lock precedes listener preparation. A partial bind/permission failure
+  closes descriptors and rolls back only newly owned exact socket inodes.
+  Shutdown closes admission/listeners/connections, cancels request contexts and
+  joins accept loops and workers. Replaced paths are left untouched with an
+  explicit error. A drain overrun reports failure and retains real outstanding
+  reservation counts instead of pretending workers released their leases.
+- All query sockets share one connection/worker/byte owner, with additional
+  per-endpoint caps and no application work queue. Reservations happen before
+  launching connection workers and are released exactly once on every path.
+  The translated codec retains its established 6 MiB per-connection reservation;
+  generic adapter fixtures reserve their own explicit bounded working set.
+  This aggregates query sockets, not the independent DNS/Kerberos/LDAP proxy
+  budgets. It does not yet implement LQ03/LQ04 frame/profile ceilings.
+- Every accepted connection obtains Linux `SO_PEERCRED`; contexts carry the
+  kernel PID/UID/GID, never packet identity. Credentials are not logged.
+  Diagnostics expose configured endpoint/kind/profile, bound versus activated
+  state, peer/adapter failures and aggregate/per-endpoint admission. Provider
+  usability remains the separate runtime directory-readiness signal.
+- Named activation checks names, required/missing/unmatched/duplicate
+  descriptors, stream/listening state and Unix address, closes consumed originals
+  and converted listeners on failure, and never unlinks unit-owned paths.
+  The old one-descriptor API and absent-section runtime behavior remain
+  compatible; the shipped socket unit now names its descriptor `winbind-legacy`.
+  Inherited FD presence is captured before acquiring the state guard, so its
+  newly opened lock FD cannot be mistaken for a missing inherited descriptor;
+  listener conversion still occurs only after ownership is acquired.
+
+**Evidence:** temporary multi-socket fixtures cover canonical/path/inode
+collisions, symlinks, live foreign and stale-socket refusal, an actual
+unprivileged permission failure after a successful first bind, partial rollback,
+named descriptor mismatches and closure, inherited ownership, replacement-safe
+cleanup, exact worker/byte/connection ceilings and per-endpoint independence,
+kernel peers, interrupted I/O, joined drain, overruns, permanent/temporary accept
+failures, deep snapshots, source fingerprints and restart-only changes.
+Shared-engine tests verify the legacy socket uses the aggregate owner and
+disabled declarations do not bind; policy/codec gates are non-mutating.
+
+**Validation:** the complete maintained `make test` suite, `make quality`
+(format/offline tidy/pinned SA lint), `make vet`, `make build` and resource
+consistency gate pass. Config, netutil, server, reconfigure and daemon startup
+pass both established fixed race/shuffle seeds at count=2, retaining the 120s
+package budget. The four lower-level owners and new runtime tests also pass
+random shuffle/race count=3; the final server fault matrix is repeated at random
+count=3 after the last peer/nil-descriptor fixtures. Windows amd64 and Linux
+arm64 affected test owners and daemon cross-compile (the Windows server package
+has no platform tests). This is not native Windows/arm64 execution. The real
+permission-failure fixture runs unprivileged, rather than being skipped or
+replaced with a success-shaped mock. No dependency manifests or budgets changed.
+
+**Limits:** multi-socket adapters in these fixtures are synthetic framing, not
+winbind/SSSD compatibility evidence. Native profiles, SSSD wire handling,
+enumeration/cursor leases, conventional host socket migration and live/platform
+qualification remain LQ03 onward. No NSS/PAM/SSSD/systemd/resolver/cache
+configuration was installed or changed on the host. Phase 5/F6 remains
+**BLOCKED / UNQUALIFIED**.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -1079,6 +1181,9 @@ cover every logical operation/outcome, mixed-domain collisions, cancellation and
 cache corruption. No SSSD wire code or new listener is required in this phase.
 
 ### LQ02: Add explicit multi-endpoint lifecycle
+
+**Status: DONE for the lifecycle boundary in [section 7.3](#73-implemented-lq02-lifecycle-boundary).**
+New profile endpoints stay disabled until their codec phase.
 
 **Prerequisite:** LQ01. **Touch:** config, Linux startup/server, systemd units,
 limits/diagnostics and deployment docs.

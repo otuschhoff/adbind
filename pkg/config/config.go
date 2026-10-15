@@ -28,12 +28,13 @@ const defaultKerberosKeytabPath = "/etc/krb5.keytab"
 type Config struct {
 	ldapTrust             *ldaptransport.Trust
 	ldapPageSizeDefaulted bool
-	Runtime               RuntimeConfig        `yaml:"runtime"`
-	Winbind               *WinbindConfig       `yaml:"winbind,omitempty"`
-	Listeners             *ListenersConfig     `yaml:"listeners,omitempty"`
-	LDAPProxy             *LDAPProxyConfig     `yaml:"ldap_proxy,omitempty"`
-	Logging               *LoggingConfig       `yaml:"logging,omitempty"`
-	AutomountSync         *AutomountSyncConfig `yaml:"automount_sync,omitempty" json:"automount_sync,omitempty"`
+	Runtime               RuntimeConfig          `yaml:"runtime"`
+	Winbind               *WinbindConfig         `yaml:"winbind,omitempty"`
+	IdentityQueries       *IdentityQueriesConfig `yaml:"identity_queries,omitempty" json:"identity_queries,omitempty"`
+	Listeners             *ListenersConfig       `yaml:"listeners,omitempty"`
+	LDAPProxy             *LDAPProxyConfig       `yaml:"ldap_proxy,omitempty"`
+	Logging               *LoggingConfig         `yaml:"logging,omitempty"`
+	AutomountSync         *AutomountSyncConfig   `yaml:"automount_sync,omitempty" json:"automount_sync,omitempty"`
 	principalSelection    keytabutil.Selection
 	SocketPath            string            `yaml:"socket_path"`
 	ServiceLimits         netutil.Limits    `yaml:"service_limits"`
@@ -448,6 +449,7 @@ func (c *Config) Snapshot() *Config {
 		copy.Kerberos = &kerberos
 	}
 	copy.Winbind = cloneValue(c.Winbind)
+	copy.cloneIdentityQueries()
 	if copy.Winbind != nil {
 		copy.Winbind.Enabled = cloneValue(c.Winbind.Enabled)
 	}

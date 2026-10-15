@@ -1,0 +1,387 @@
+//go:build linux
+
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+func queryFixture(t *testing.T, count int, serve func(context.Context, net.Conn) error) []QueryEndpoint {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	result := make([]QueryEndpoint, count)
+	for index := range result {
+		name := string(rune('a' + index))
+		result[index] = QueryEndpoint{Name: name, Kind: "test", Profile: "fixture-only",
+			Path: filepath.Join(root, name), Mode: 0600, Adapter: QueryAdapter{ConnectionBytes: 128, Serve: serve}}
+	}
+	return result
+}
+
+func waitQuery(t *testing.T, condition func() bool) {
+	t.Helper()
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for !condition() {
+		select {
+		case <-timer.C:
+			t.Fatal("query lifecycle condition did not become true")
+		case <-tick.C:
+		}
+	}
+}
+
+func runQueryFixture(t *testing.T, endpoints []QueryEndpoint, limits netutil.Limits) (*QueryEndpoints, <-chan error) {
+	t.Helper()
+	set, err := PrepareQueryEndpoints(endpoints, limits, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- set.Run(t.Context()) }()
+	t.Cleanup(func() {
+		if err := set.Stop(); err != nil {
+			t.Error(err)
+		}
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Error("query accept loops did not join")
+		}
+	})
+	return set, done
+}
+
+func queryDial(t *testing.T, path string) net.Conn {
+	t.Helper()
+	conn, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+func TestQueryEndpointsMultipleSocketsAndKernelPeer(t *testing.T) {
+	peers := make(chan QueryPeer, 2)
+	endpoints := queryFixture(t, 2, func(ctx context.Context, conn net.Conn) error {
+		body := make([]byte, len("claimed-root"))
+		if _, err := io.ReadFull(conn, body); err != nil {
+			return err
+		}
+		peer, ok := QueryPeerFromContext(ctx)
+		if !ok {
+			return errors.New("missing kernel peer")
+		}
+		peers <- peer
+		_, err := conn.Write(body)
+		return err
+	})
+	set, _ := runQueryFixture(t, endpoints, netutil.Limits{})
+	for _, endpoint := range endpoints {
+		conn := queryDial(t, endpoint.Path)
+		if err := conn.SetDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(conn, "claimed-root"); err != nil {
+			t.Fatal(err)
+		}
+		body := make([]byte, len("claimed-root"))
+		if _, err := io.ReadFull(conn, body); err != nil || string(body) != "claimed-root" {
+			t.Fatal("wrong fixture frame", string(body), err)
+		}
+		peer := <-peers
+		if peer.PID != int32(os.Getpid()) || peer.UID != uint32(os.Geteuid()) || peer.GID != uint32(os.Getegid()) {
+			t.Fatal("claimed identity replaced kernel credentials", peer)
+		}
+		info, err := os.Lstat(endpoint.Path)
+		if err != nil || info.Mode().Perm() != 0600 {
+			t.Fatal("socket permissions not applied", info, err)
+		}
+	}
+	waitQuery(t, func() bool { return set.Admission().Connections == 0 })
+	for _, status := range set.Snapshot() {
+		if !status.Bound || status.Activated || status.PeerFailures != 0 || status.ServeErrors != 0 {
+			t.Fatal("incorrect endpoint diagnostics", status)
+		}
+	}
+}
+
+func TestQueryEndpointPreflightRefusesUnsafePaths(t *testing.T) {
+	for _, name := range []string{"duplicate-path", "duplicate-name", "symlink", "symlink-parent", "foreign-active", "stale", "regular", "missing-parent", "writable-parent", "no-adapter", "small-budget"} {
+		t.Run(name, func(t *testing.T) {
+			endpoints := queryFixture(t, 2, func(context.Context, net.Conn) error { return nil })
+			var foreign *net.UnixListener
+			switch name {
+			case "duplicate-path":
+				endpoints[1].Path = endpoints[0].Path
+			case "duplicate-name":
+				endpoints[1].Name = endpoints[0].Name
+			case "symlink":
+				if err := os.Symlink("missing", endpoints[1].Path); err != nil {
+					t.Fatal(err)
+				}
+			case "symlink-parent":
+				link := filepath.Join(filepath.Dir(endpoints[0].Path), "linked")
+				if err := os.Symlink(t.TempDir(), link); err != nil {
+					t.Fatal(err)
+				}
+				endpoints[1].Path = filepath.Join(link, "query")
+			case "foreign-active", "stale":
+				var err error
+				foreign, err = net.ListenUnix("unix", &net.UnixAddr{Name: endpoints[1].Path, Net: "unix"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				foreign.SetUnlinkOnClose(false)
+				t.Cleanup(func() { foreign.Close() })
+				if name == "stale" {
+					foreign.Close()
+				}
+			case "regular":
+				if err := os.WriteFile(endpoints[1].Path, []byte("foreign"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "missing-parent":
+				endpoints[1].Path = filepath.Join(filepath.Dir(endpoints[1].Path), "absent", "query")
+			case "writable-parent":
+				parent := filepath.Join(filepath.Dir(endpoints[1].Path), "writable")
+				if err := os.Mkdir(parent, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(parent, 0777); err != nil {
+					t.Fatal(err)
+				}
+				endpoints[1].Path = filepath.Join(parent, "query")
+			case "no-adapter":
+				endpoints[1].Adapter = QueryAdapter{}
+			case "small-budget":
+				endpoints[1].Limits.MaxBytes = 127
+			}
+			before, _ := os.Lstat(endpoints[1].Path)
+			if set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil {
+				set.Stop()
+				t.Fatal("unsafe endpoint plan was accepted")
+			}
+			if _, err := os.Lstat(endpoints[0].Path); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("preflight created a partial socket", err)
+			}
+			if before != nil {
+				after, err := os.Lstat(endpoints[1].Path)
+				if err != nil || !os.SameFile(before, after) || before.Mode() != after.Mode() {
+					t.Fatal("foreign path changed", err)
+				}
+			}
+			if name == "foreign-active" {
+				conn := queryDial(t, endpoints[1].Path)
+				conn.Close()
+			}
+		})
+	}
+}
+
+func TestQueryEndpointPermissionFailureRollsBackOwnedSocket(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses directory write permission; run unprivileged")
+	}
+	endpoints := queryFixture(t, 2, func(context.Context, net.Conn) error { return nil })
+	parent := filepath.Join(filepath.Dir(endpoints[1].Path), "readonly")
+	if err := os.Mkdir(parent, 0500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(parent, 0700) })
+	endpoints[1].Path = filepath.Join(parent, "query")
+	before, err := os.Stat(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil); err == nil || !errors.Is(err, os.ErrPermission) {
+		if set != nil {
+			set.Stop()
+		}
+		t.Fatal("permission failure was hidden", err)
+	}
+	for _, endpoint := range endpoints {
+		if _, err := os.Lstat(endpoint.Path); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("partial startup left an owned socket", endpoint.Name, err)
+		}
+	}
+	after, err := os.Stat(parent)
+	if err != nil || before.Mode() != after.Mode() {
+		t.Fatal("permission repair modified the parent", err)
+	}
+}
+
+func TestQueryEndpointCleanupPreservesReplacement(t *testing.T) {
+	endpoints := queryFixture(t, 1, func(context.Context, net.Conn) error { return nil })
+	set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { set.Stop() })
+	if err := os.Rename(endpoints[0].Path, endpoints[0].Path+".owned"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(endpoints[0].Path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := set.Stop(); err == nil || !strings.Contains(err.Error(), "inode replaced") {
+		t.Fatal("replaced-inode diagnostic missing", err)
+	}
+	body, err := os.ReadFile(endpoints[0].Path)
+	if err != nil || string(body) != "replacement" {
+		t.Fatal("replacement was removed/modified", string(body), err)
+	}
+}
+
+func TestQueryEndpointsAggregateAndPerEndpointAdmission(t *testing.T) {
+	for _, resource := range []string{"workers", "bytes", "connections", "endpoint"} {
+		t.Run(resource, func(t *testing.T) {
+			started := make(chan struct{}, 3)
+			endpoints := queryFixture(t, 2, func(ctx context.Context, conn net.Conn) error {
+				started <- struct{}{}
+				<-ctx.Done()
+				return nil
+			})
+			limits := netutil.Limits{MaxConnections: 4, MaxWorkers: 4, MaxBytes: 512}
+			switch resource {
+			case "workers":
+				limits.MaxWorkers = 1
+			case "bytes":
+				limits.MaxBytes = 128
+			case "connections":
+				limits.MaxConnections = 1
+			case "endpoint":
+				endpoints[0].Limits.MaxWorkers = 1
+			}
+			set, _ := runQueryFixture(t, endpoints, limits)
+			queryDial(t, endpoints[0].Path)
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("first worker was not admitted")
+			}
+			target := endpoints[1].Path
+			if resource == "endpoint" {
+				target = endpoints[0].Path
+			}
+			rejected := queryDial(t, target)
+			if err := rejected.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := rejected.Read(make([]byte, 1)); err != io.EOF {
+				t.Fatal("excess work was queued instead of closed", err)
+			}
+			waitQuery(t, func() bool {
+				admission := set.Admission()
+				return admission.Connections == 1 && admission.Workers == 1 && admission.ReservedBytes == 128
+			})
+			if resource == "endpoint" {
+				if set.Snapshot()[0].Admission.RejectedWork != 1 {
+					t.Fatal("endpoint admission did not record rejection")
+				}
+				queryDial(t, endpoints[1].Path)
+				select {
+				case <-started:
+				case <-time.After(5 * time.Second):
+					t.Fatal("one endpoint's cap blocked another endpoint")
+				}
+			} else if set.Admission().RejectedWork+set.Admission().RejectedConnections != 1 {
+				t.Fatal("aggregate rejection missing", set.Admission())
+			}
+			if err := set.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			status := set.Admission()
+			if status.Connections != 0 || status.Workers != 0 || status.ReservedBytes != 0 || !status.Stopped || status.QueueDepth != 0 {
+				t.Fatal("shutdown did not join/release all work", status)
+			}
+			for _, endpoint := range endpoints {
+				if _, err := os.Lstat(endpoint.Path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatal("shutdown left owned socket", err)
+				}
+			}
+		})
+	}
+}
+
+func TestQueryEndpointActivationValidationAndOwnership(t *testing.T) {
+	for _, variant := range []string{"valid", "unmatched", "missing", "address", "mode", "inode-alias"} {
+		t.Run(variant, func(t *testing.T) {
+			endpoints := queryFixture(t, 1, func(context.Context, net.Conn) error { return nil })
+			endpoints[0].ActivationName = "first"
+			listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: endpoints[0].Path, Net: "unix"})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			listener.SetUnlinkOnClose(false)
+			t.Cleanup(func() { listener.Close() })
+			if err := os.Chmod(endpoints[0].Path, 0600); err != nil {
+				t.Fatal(err)
+			}
+			originalPath := endpoints[0].Path
+			activated := map[string]net.Listener{"first": listener}
+			switch variant {
+			case "unmatched":
+				activated = map[string]net.Listener{"other": listener}
+			case "missing":
+				endpoints[0].ActivationName = "absent"
+			case "address":
+				endpoints[0].Path += "-wrong"
+				if err := os.Link(originalPath, endpoints[0].Path); err != nil {
+					t.Fatal(err)
+				}
+			case "mode":
+				endpoints[0].Mode = 0666
+			case "inode-alias":
+				second := endpoints[0]
+				second.Name, second.Path, second.ActivationName = "second", originalPath+"-alias", "second"
+				if err := os.Link(originalPath, second.Path); err != nil {
+					t.Fatal(err)
+				}
+				activated["second"] = listener
+				endpoints = append(endpoints, second)
+			}
+			set, err := PrepareQueryEndpoints(endpoints, netutil.Limits{}, activated)
+			if variant == "valid" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !set.Snapshot()[0].Activated {
+					t.Fatal("activation not reported")
+				}
+				if err := set.Stop(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err == nil {
+				set.Stop()
+				t.Fatal("invalid activation accepted")
+			}
+			if _, err := os.Lstat(originalPath); err != nil {
+				t.Fatal("closed activation unlinked externally owned inode", err)
+			}
+			if _, err := listener.Accept(); !errors.Is(err, net.ErrClosed) {
+				t.Fatal("activation descriptor leaked", err)
+			}
+		})
+	}
+}

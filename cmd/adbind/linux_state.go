@@ -5,7 +5,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -57,39 +56,4 @@ func lockLinuxInstance(path string) (*os.File, error) {
 		return nil, errors.Join(fmt.Errorf("instance is already owned or cannot be locked: %w", err), file.Close())
 	}
 	return file, nil
-}
-
-func linuxWinbindListener(path string, activatedListener net.Listener) (net.Listener, bool, error) {
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, false, errors.New("winbind socket requires a clean absolute path")
-	}
-	if activatedListener != nil {
-		listener := activatedListener
-		if listener.Addr().Network() != "unix" || listener.Addr().String() != path {
-			return nil, false, errors.Join(errors.New("activated winbind socket does not match socket_path"), listener.Close())
-		}
-		return listener, true, nil
-	}
-	if err := netutil.ValidateOwnedParents(path); err != nil {
-		return nil, false, err
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
-		return nil, false, err
-	}
-	if err := netutil.ValidateOwnedParents(path); err != nil {
-		return nil, false, err
-	}
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-		return nil, false, errors.Join(errors.New("winbind socket path already exists; refuse duplicate or stale ownership"), err)
-	}
-	owned, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
-	if err != nil {
-		return nil, false, err
-	}
-	// Access matches the systemd socket contract; the parent remains owned and
-	// non-writable by clients. No sudo, chown or stale-socket deletion is used.
-	if err := os.Chmod(path, 0666); err != nil {
-		return nil, false, errors.Join(err, owned.Close())
-	}
-	return owned, false, nil
 }

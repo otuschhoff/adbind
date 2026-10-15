@@ -13,10 +13,16 @@ import (
 // SystemdListener returns a listener created from systemd socket activation.
 // It returns (listener, true, nil) when activated, otherwise (nil, false, nil).
 func SystemdListener() (net.Listener, bool, error) {
+	return SystemdListenerWithGuard(nil)
+}
+
+// SystemdListenerWithGuard captures inherited descriptors before the guard can
+// allocate new FDs, but does not prepare a listener until ownership is acquired.
+func SystemdListenerWithGuard(guard func() error) (net.Listener, bool, error) {
 	listenPid := os.Getenv("LISTEN_PID")
 	listenFds := os.Getenv("LISTEN_FDS")
 	if listenPid == "" && listenFds == "" {
-		return nil, false, nil
+		return nil, false, acquireActivationGuard(guard)
 	}
 
 	pid, err := strconv.Atoi(listenPid)
@@ -24,7 +30,7 @@ func SystemdListener() (net.Listener, bool, error) {
 		return nil, false, errors.New("invalid systemd LISTEN_PID")
 	}
 	if pid != os.Getpid() {
-		return nil, false, nil
+		return nil, false, acquireActivationGuard(guard)
 	}
 
 	fds, err := strconv.Atoi(listenFds)
@@ -35,6 +41,12 @@ func SystemdListener() (net.Listener, bool, error) {
 	file := os.NewFile(uintptr(3), "systemd-socket")
 	if file == nil {
 		return nil, false, fmt.Errorf("failed to open systemd socket fd")
+	}
+	if _, err := file.Stat(); err != nil {
+		return nil, false, errors.Join(err, file.Close())
+	}
+	if err := acquireActivationGuard(guard); err != nil {
+		return nil, false, errors.Join(err, file.Close())
 	}
 	listener, err := net.FileListener(file)
 	closeErr := file.Close()

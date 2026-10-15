@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -63,53 +64,55 @@ type linuxRuntimeOptions struct {
 }
 
 type linuxRuntimeSnapshot struct {
-	StateDirectory  string                    `json:"state_directory"`
-	Readiness       string                    `json:"readiness"`
-	DirectoryReady  bool                      `json:"directory_ready"`
-	WinbindEnabled  bool                      `json:"winbind_enabled"`
-	WinbindBound    bool                      `json:"winbind_bound"`
-	SocketActivated bool                      `json:"socket_activated"`
-	ShutdownOverrun bool                      `json:"shutdown_overrun"`
-	Policy          config.LinuxSettings      `json:"policy"`
-	Listeners       listeners.Health          `json:"listeners"`
-	DCs             []dcrouter.HealthSnapshot `json:"dcs"`
-	Logging         logging.LoggingHealth     `json:"logging"`
-	LDAP            *ldapproxy.Metrics        `json:"ldap,omitempty"`
-	Generation      uint64                    `json:"generation"`
-	Retired         int                       `json:"retired_generations"`
-	Preparing       bool                      `json:"preparing"`
-	ReloadError     string                    `json:"reload_error,omitempty"`
-	Automount       *automount.WorkerStatus   `json:"automount,omitempty"`
+	StateDirectory  string                       `json:"state_directory"`
+	Readiness       string                       `json:"readiness"`
+	DirectoryReady  bool                         `json:"directory_ready"`
+	WinbindEnabled  bool                         `json:"winbind_enabled"`
+	WinbindBound    bool                         `json:"winbind_bound"`
+	SocketActivated bool                         `json:"socket_activated"`
+	ShutdownOverrun bool                         `json:"shutdown_overrun"`
+	Policy          config.LinuxSettings         `json:"policy"`
+	Listeners       listeners.Health             `json:"listeners"`
+	DCs             []dcrouter.HealthSnapshot    `json:"dcs"`
+	Logging         logging.LoggingHealth        `json:"logging"`
+	LDAP            *ldapproxy.Metrics           `json:"ldap,omitempty"`
+	Generation      uint64                       `json:"generation"`
+	Retired         int                          `json:"retired_generations"`
+	Preparing       bool                         `json:"preparing"`
+	ReloadError     string                       `json:"reload_error,omitempty"`
+	Automount       *automount.WorkerStatus      `json:"automount,omitempty"`
+	IdentityQueries []server.QueryEndpointStatus `json:"identity_queries"`
 }
 
 type linuxEngine struct {
-	cfg        *config.Config
-	settings   config.LinuxSettings
-	state      string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	lock       *os.File
-	logger     *logging.Logger
-	restore    func() error
-	store      *persist.Store
-	host       *hostconfig.Manager
-	manager    *reconfigure.Manager
-	proxy      *proxylisteners.Service
-	winbind    *server.Server
-	activated  bool
-	activation net.Listener
-	bound      atomic.Bool
-	overrun    atomic.Bool
-	watchDone  chan struct{}
-	watching   bool
-	observer   func() error
-	profiler   *http.Server
-	socketDone chan error
-	closeOnce  sync.Once
-	closed     chan struct{}
-	closeErr   error
-	background []<-chan struct{}
-	automount  *automount.Worker
+	cfg         *config.Config
+	settings    config.LinuxSettings
+	state       string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	lock        *os.File
+	logger      *logging.Logger
+	restore     func() error
+	store       *persist.Store
+	host        *hostconfig.Manager
+	manager     *reconfigure.Manager
+	proxy       *proxylisteners.Service
+	winbind     *server.Server
+	queries     *server.QueryEndpoints
+	activated   bool
+	activations map[string]net.Listener
+	bound       atomic.Bool
+	overrun     atomic.Bool
+	watchDone   chan struct{}
+	watching    bool
+	observer    func() error
+	profiler    *http.Server
+	socketDone  chan error
+	closeOnce   sync.Once
+	closed      chan struct{}
+	closeErr    error
+	background  []<-chan struct{}
+	automount   *automount.Worker
 }
 
 func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntimeOptions) (_ *linuxEngine, err error) {
@@ -137,6 +140,11 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	if err != nil {
 		return nil, err
 	}
+	for _, endpoint := range settings.IdentityQueries {
+		if endpoint.Enabled && !endpoint.CodecAvailable {
+			return nil, fmt.Errorf("identity query endpoint %s unavailable: %s; keep new endpoints disabled", endpoint.Name, endpoint.RuntimeGate)
+		}
+	}
 	if err := validateLinuxHostListeners(cfg, settings); err != nil {
 		return nil, err
 	}
@@ -150,17 +158,38 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			err = errors.Join(err, engine.Close(drain))
 		}
 	}()
-	engine.activation, engine.activated, err = server.SystemdListener()
-	if err != nil {
-		return nil, err
+	acquireGuard := func() error {
+		var lockErr error
+		engine.lock, lockErr = lockLinuxInstance(engine.state)
+		return lockErr
 	}
-	if engine.activated && (!settings.WinbindEnabled || engine.activation.Addr().String() != settings.SocketPath) {
-		return nil, errors.New("activated winbind socket is disabled or does not match socket_path")
+	engine.activations = make(map[string]net.Listener)
+	if cfg.IdentityQueries == nil {
+		listener, activated, activationErr := server.SystemdListenerWithGuard(acquireGuard)
+		if activationErr != nil {
+			return nil, activationErr
+		}
+		if activated {
+			engine.activations[config.LegacyQueryEndpoint] = listener
+			if !settings.WinbindEnabled || listener.Addr().String() != settings.SocketPath {
+				return nil, errors.New("activated winbind socket is disabled or does not match socket_path")
+			}
+		}
+	} else {
+		expected := make(map[string]server.QueryActivation)
+		for _, endpoint := range settings.IdentityQueries {
+			if endpoint.Enabled && endpoint.Legacy {
+				expected[endpoint.Name] = server.QueryActivation{Path: endpoint.Path}
+			} else if endpoint.Enabled && endpoint.ActivationName != "" {
+				expected[endpoint.ActivationName] = server.QueryActivation{Path: endpoint.Path, Required: true}
+			}
+		}
+		engine.activations, err = server.SystemdQueryListenersWithGuard(expected, false, acquireGuard)
+		if err != nil {
+			return nil, err
+		}
 	}
-	engine.lock, err = lockLinuxInstance(engine.state)
-	if err != nil {
-		return nil, err
-	}
+	engine.activated = len(engine.activations) != 0
 	engine.logger, err = settings.Proxy.Logging.NewLogger(opts.Logger)
 	if err != nil {
 		return nil, err
@@ -288,19 +317,40 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	}
 	initial = false
 	if settings.WinbindEnabled {
-		listener, activated, err := linuxWinbindListener(settings.SocketPath, engine.activation)
+		engine.winbind, err = server.NewServerWithLimits(settings.SocketPath, engine.manager, cfg.ServiceLimits)
 		if err != nil {
 			return nil, err
 		}
-		engine.activated = activated
-		engine.winbind, err = server.NewServerWithListenerAndLimits(settings.SocketPath, engine.manager, listener, cfg.ServiceLimits)
-		if err != nil {
-			return nil, errors.Join(err, listener.Close())
-		}
-		engine.activation = nil
 		engine.winbind.SetDebugSocketSetup(opts.DebugSocket)
 		engine.winbind.SetDebugSocketRequests(opts.DebugRequests)
 		if err := engine.winbind.SetRecordSocketDir(opts.RecordSocketDirectory); err != nil {
+			return nil, err
+		}
+		var endpoints []server.QueryEndpoint
+		for _, endpoint := range settings.IdentityQueries {
+			if !endpoint.Enabled {
+				continue
+			}
+			if !endpoint.Legacy {
+				return nil, fmt.Errorf("identity query endpoint %s has no registered codec", endpoint.Name)
+			}
+			mode, err := strconv.ParseUint(endpoint.Mode, 8, 12)
+			if err != nil {
+				return nil, err
+			}
+			activationName := endpoint.ActivationName
+			if endpoint.Legacy && engine.activations[endpoint.Name] != nil {
+				activationName = endpoint.Name
+			}
+			endpoints = append(endpoints, server.QueryEndpoint{Name: endpoint.Name, Kind: endpoint.Kind,
+				Profile: endpoint.Profile, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
+				ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
+				Adapter: engine.winbind.QueryAdapter()})
+		}
+		activated := engine.activations
+		engine.activations = nil
+		engine.queries, err = server.PrepareQueryEndpoints(endpoints, cfg.ServiceLimits, activated)
+		if err != nil {
 			return nil, err
 		}
 		engine.bound.Store(true)
@@ -308,7 +358,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		engine.background = append(engine.background, done)
 		go func() {
 			defer close(done)
-			err := engine.winbind.Start()
+			err := engine.queries.Run(engine.ctx)
 			engine.bound.Store(false)
 			engine.socketDone <- err
 			engine.cancel()
@@ -444,6 +494,9 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 		WinbindEnabled: engine.settings.WinbindEnabled, WinbindBound: engine.bound.Load(), SocketActivated: engine.activated,
 		ShutdownOverrun: engine.overrun.Load(), Listeners: engine.proxy.Snapshot(), Logging: engine.logger.Health(),
 		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing}
+	if engine.queries != nil {
+		result.IdentityQueries = engine.queries.Snapshot()
+	}
 	if engine.automount != nil {
 		automountStatus := engine.automount.Snapshot()
 		result.Automount = &automountStatus
@@ -529,8 +582,8 @@ func (engine *linuxEngine) observation() stats.Observation {
 	result := stats.Observation{Live: engine.ctx.Err() == nil, Ready: status.Readiness == "ready",
 		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing,
 		ReloadFailed: status.ReloadError != "", Runtime: status}
-	if engine.winbind != nil {
-		result.Admission = engine.winbind.Admission()
+	if engine.queries != nil {
+		result.Admission = engine.queries.Admission()
 	}
 	return result
 }
@@ -558,8 +611,11 @@ func (engine *linuxEngine) Close(ctx context.Context) error {
 			if engine.proxy != nil {
 				closeResource(engine.proxy.Close)
 			}
-			if engine.activation != nil {
-				closeResource(engine.activation.Close)
+			for _, listener := range engine.activations {
+				closeResource(listener.Close)
+			}
+			if engine.queries != nil {
+				closeResource(engine.queries.Stop)
 			}
 			if engine.winbind != nil {
 				closeResource(engine.winbind.Stop)

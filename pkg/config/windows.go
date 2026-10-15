@@ -240,6 +240,9 @@ func (c *Config) validateProfile() error {
 			return fmt.Errorf("winbind socket/protocol and NSS home/domain settings require winbind.enabled: true")
 		}
 	case WindowsProxyProfile:
+		if c.IdentityQueries != nil {
+			return fmt.Errorf("identity_queries is unsupported in windows_proxy")
+		}
 		if c.Winbind != nil {
 			return fmt.Errorf("winbind configuration is unsupported in windows_proxy")
 		}
@@ -673,6 +676,15 @@ func validatePlanYAML(body []byte, c *Config) error {
 	}
 	var visit func(*yaml.Node, string) error
 	visit = func(node *yaml.Node, path string) error {
+		if path == "identity_queries" && node.Kind != yaml.MappingNode {
+			return fmt.Errorf("identity_queries must be a YAML mapping")
+		}
+		if path == "identity_queries.endpoints" && node.Kind != yaml.SequenceNode {
+			return fmt.Errorf("identity_queries.endpoints must be a YAML sequence")
+		}
+		if path == "identity_queries.endpoints[].mode" && (node.Kind != yaml.ScalarNode || node.Tag != "!!str") {
+			return fmt.Errorf("identity_queries endpoint mode requires a quoted octal string")
+		}
 		if path == "automount_sync" && node.Kind != yaml.MappingNode {
 			return fmt.Errorf("automount_sync must be a YAML mapping")
 		}
@@ -703,8 +715,12 @@ func validatePlanYAML(body []byte, c *Config) error {
 			}
 		}
 		if node.Kind == yaml.SequenceNode {
+			itemPath := path
+			if path == "identity_queries.endpoints" {
+				itemPath += "[]"
+			}
 			for _, item := range node.Content {
-				if err := visit(item, path); err != nil {
+				if err := visit(item, itemPath); err != nil {
 					return err
 				}
 			}
@@ -740,7 +756,7 @@ func validatePlanYAML(body []byte, c *Config) error {
 				}
 			}
 		}
-		if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() || slices.Contains([]string{"runtime", "winbind", "listeners", "ldap_proxy", "logging", "automount_sync"}, key.Value) {
+		if c.IsProxyProfile() || c.HasLinuxRuntimeOptions() || slices.Contains([]string{"runtime", "winbind", "identity_queries", "listeners", "ldap_proxy", "logging", "automount_sync"}, key.Value) {
 			if err := visit(value, key.Value); err != nil {
 				return err
 			}

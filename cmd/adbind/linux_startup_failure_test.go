@@ -99,7 +99,7 @@ func TestLinuxPartialStartupRollsBackOwnedResources(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				listener, _, err := linuxWinbindListener(settings.SocketPath, nil)
+				listener, err := net.Listen("unix", settings.SocketPath)
 				if err != nil {
 					t.Fatalf("failed startup retained winbind socket: %v", err)
 				}
