@@ -170,7 +170,36 @@ An additional 32 root/unprivileged stock runs prove lost-continuation rejection,
 no new source read and fresh SET recovery. Raw-text fuzzing passes 274,409 executions in 30 seconds;
 Windows amd64/Linux arm64 cross-builds pass compilation checks.
 See [automount query decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#710-lq063-read-only-sssd-automount-queries).
-**LQ06.4-LQ06.9 remain open; Level B is incomplete.**
+**LQ06.4 SSH public-key queries is DONE (offline/synthetic):** separate
+`sssd-ssh` version-0 user/host commands use independent explicitly provisioned
+LPK-on-AD providers. Mandatory kernel-peer SSH UID allowlisting denies all
+unlisted UIDs, including root, before parsing/source work. Protected complete
+censuses, exact naming-context/schema/metadata checks, detached crypto-validated
+public blobs and source/generation fences precede answers or absence.
+User/computer inheritance is separated; host aliases must already be published.
+Private/malformed/options-bearing/partial keys fail, never lose restrictions.
+Queries do not modify POSIX/DNS caches, credentials or host files, derive keys
+from certificates, or decide login/account eligibility.
+
+Actual daemon sockets and TLS/GSS-sealed multi-page machine reads, negative
+source/DTO/crypto/domain/type/provider controls, exact resource limits and
+genuine stock authorizedkeys/host tools qualify all eight tuples, including
+ELF32 Debian. Real legacy proxies can mask wire errors as successful empty
+output; this is documented, not promoted to a host-authorization guarantee.
+Source receipts pin seven upstream commits plus stock executables/libraries;
+obsolete modern proxy stubs are excluded from query evidence. Existing NSS,
+native and autofs tuples remain regression-tested.
+The stock matrix performs 296 queries, including maximum-key projections and
+simultaneous user/host processes, and passes with nested race instrumentation.
+Wire/public-key fuzzing passes 830,941 executions in two 30-second runs.
+Cross-owner coverage is 94.7% public model/source, 86.7% SSH and 86.9% shared
+queries. Re-evaluation tightened pre-schema machine protection, exact combined
+projection bounds, Unicode fold consistency and pre-source alias validation.
+The final unchanged full `make check` passes, including both fixed-seed
+count-two race passes and random count-three races; Windows amd64/Linux arm64
+cross-builds pass compilation checks, not additional runtime qualification.
+See [SSH decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#711-lq064-sssd-ssh-public-key-queries).
+**LQ06.5-LQ06.9 remain open; Level B is incomplete.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

@@ -1,0 +1,1490 @@
+{
+  "schema": 1,
+  "measured": "2026-10-16",
+  "purpose": "LQ06.4 independent pinned SSH client/responder/transport receipts and genuine distribution executable qualification",
+  "repository": "https://github.com/SSSD/sssd",
+  "source_url_template": "https://raw.githubusercontent.com/SSSD/sssd/{commit}/{path}",
+  "stock_client_qualification": {
+    "test": "TestStockSSSDSSHMatrix",
+    "measured": "2026-10-16",
+    "result": "all-eight-passed",
+    "portable_wire_matrix": "TestSSSDSSHIndependentWireMatrix: all eight passed; race detector passed",
+    "static_analysis": "Existing pinned Staticcheck SA rules passed without suppressions",
+    "profiles_passed": [
+      "ubuntu2204-amd64",
+      "ubuntu2404-amd64",
+      "debian12-amd64",
+      "debian13-amd64",
+      "rocky9-amd64",
+      "leap16-amd64",
+      "fedora44-amd64",
+      "debian12-i386"
+    ],
+    "real_tool_queries_per_profile": 37,
+    "real_tool_queries_total": 296,
+    "source_reads_per_profile": 23,
+    "maximum_success_keys": 64,
+    "concurrent_stock_queries": "One real authorizedkeys process and one real host-query process per profile simultaneously reach their distinct source callbacks; both are held at a provider barrier until both arrive. Byte-exact independent stdout and observed command/domain/alias fields exclude cross-talk.",
+    "container_race_validation": "All eight strengthened matrices also passed with ADBIND_SSSD_SSH_RACE=1 and outer go test -race; this explicitly builds the in-container candidate test executable with -race and CGO_ENABLED=1, rather than instrumenting only the host launcher.",
+    "native_errno_verified_by_real_client_diagnostics": [5, 13, 11, 90, 95],
+    "algorithms": ["ssh-ed25519", "ecdsa-sha2-nistp256"],
+    "controls": "Raw multi-algorithm public blobs; domain flag/default/explicit aliases/UPN/backslash; keyless known account versus absent; failed and malformed unselected source records; private/options/text-as-raw rejection; successful maximum of 64 distinct Ed25519 public blobs derived from independent seeds through real user and host tools; actual 65-key oversized source; barrier-proven simultaneous real user/host processes; independent user/host capability disabling; same-name distinct user/host keys; genuine host IP alias canonicalization. Every stock query independently observed at the socket before production parsing, with byte-exact stdout checks.",
+    "isolation": "sudo -n docker run --rm --network none --read-only; only test executable/receipt and optional frozen ELF32 recovery tree mounted read-only; container-only /work and /var/lib/sss tmpfs. No host NSS/PAM/resolver/cache/mount changes.",
+    "limits": "Synthetic public-key source validates client/protocol interoperability, not live AD behavior, authentication, private/certificate key extraction or UID authorization. Separate portable wire controls additionally detect source-compatibility differences not exercised by stock tools."
+  },
+  "contract": {
+    "socket": "/var/lib/sss/pipes/ssh",
+    "version": 0,
+    "commands": {
+      "GET_VERSION": 1,
+      "GET_USER_PUBKEYS": 225,
+      "GET_HOST_PUBKEYS": 226
+    },
+    "flags": {
+      "ALIAS": 1,
+      "DOMAIN": 2,
+      "MASK": 3
+    },
+    "byte_order": "native; all frozen callers little endian",
+    "request": "u32 flags; u32 name length including NUL; name; optional ALIAS u32 length including NUL + alias; optional DOMAIN u32 length including NUL + domain (zero length means default)",
+    "stock_request": "Stock sss_ssh_get_ent always sets DOMAIN, including zero-length default; host proxy also sends original host as ALIAS after canonicalization.",
+    "reply": "u32 key count,u32 reserved zero; each key: u32 flags zero,u32 name length including NUL,name,u32 key byte length,raw SSH public blob",
+    "empty": "Known keyless record succeeds with count=0,reserved=0. Candidate certified absent object returns ENOENT; source outage must not become absence. Upstream user-cache ENOENT additionally checks local getpwnam: a local non-SSSD user becomes ERR_NON_SSSD_USER, normalized to success/empty by authorizedkeys. Candidate deliberately does not perform host NSS fallback.",
+    "errors": "ssh_protocol_done sends native error via sss_cmd_send_error; stock sss_ssh_get_ent preserves req_errno. authorizedkeys collapses all errors to EXIT_FAILURE. Legacy knownhostsproxy -k deliberately returns EXIT_SUCCESS/empty for lookup errors; never infer existence or errno from that exit status. Candidate unsupported NSS/PAM commands return EOPNOTSUPP95 as endpoint capability policy; upstream generic dispatch instead returns EINVAL22 for an unknown command. This is distinct from malformed SSH request EINVAL22.",
+    "boundary": "Public openssh-lpk-ad sshPublicKey source only; raw blobs independently verified. No auth, certificate-derived key, private attribute or DNS-derived alias claim. Container direct Serve fixture does NOT test UID authorization; shared endpoint owner supplies that boundary.",
+    "alias_policy": "Adbind host hardening: explicit verified same-record alias only; unlike upstream provider alias processing, no mutation or DNS inference. Upstream shared request parser accepts ALIAS on user requests but ssh_protocol_parse_user discards it (_alias=NULL). Candidate intentionally rejects user ALIAS with EINVAL22 as an endpoint-shape policy; this is stricter than upstream, but stock authorizedkeys never sets ALIAS. Independent controls document this deliberate difference and prevent host substitution.",
+    "i386": "Inherited image tools are ELF64 and explicitly rejected for ELF32 qualification; original unmodified ELF32 tools restored read-only from frozen sssd-common_2.8.2-4+deb12u1_i386.deb. Existing i386 image libraries satisfy their full dependency closure; no missing dependencies were observed and none were installed. No host service configuration or mounts changed.",
+    "i386_package_sha256": "8adc23a63fd263cfdb6b7c565b5a417a38b0aa92b90175b30bedea950fee2ff4",
+    "host_tools": "Stock sss_ssh_knownhosts is qualified where packaged (Debian 13, Leap 16, Fedora 44); older profiles use genuine sss_ssh_knownhostsproxy -k. All three frozen modern distribution images package obsolete failure-only legacy proxy stubs, not counted as query coverage. Debian 13/Leap package stubs differ from their baseline upstream tag's still-functional legacy source; original executable hashes, not the baseline tag alone, determine which stock tool actually queries. Replacement knownhosts normalizes ENOENT to successful empty output; pinned Leap/Fedora also normalize ECONNREFUSED. Other injected errno remain failed lookups, unlike the legacy proxy.",
+    "source_comparison": "The raw key reply encoder is byte-identical at all seven commits. Client layout is unchanged; 2.10+ moves sss_ssh_make_request from common.c to the SSH client. Later responder parser removes the configured default-domain parameter but leaves DOMAIN-zero as unspecified scope. All seven util/sss_ssh.h sources define ALIAS=1, DOMAIN=2 and MASK=3.",
+    "qualification": "TestStockSSSDSSHMatrix runs read-only, network-none containers with container-only tmpfs sockets; checks original executable ABI/hash and every linked-library hash before executing stock clients. An independent observing connection validates actual stock request fields. Debug diagnostics verify preserved errno 5,13,11,90,95 in both real user and host clients; independent Go framing checks candidate replies without production codec constants. Direct Serve fixture makes no caller authorization claim."
+  },
+  "sources": [
+    {
+      "commit": "2de0758795605ad2c71b445ea993ea7b80fd322b",
+      "version": "2.6.3",
+      "profiles": [
+        "ubuntu2204-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.c",
+          "sha256": "464ebb91bc860ebdafd627e790968011a5b0017ecb1b66aa3067f2b3b43a015b"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.h",
+          "sha256": "51c508adb7bb78e00c533ebf0b1dea6b738defd9b257a57e5f786de40f123e72"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_authorizedkeys.c",
+          "sha256": "4310a3c5913649be9e835bdc2552bf5749447fd90d43432afc842d398f2edf96"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhostsproxy.c",
+          "sha256": "3e1ab1c3eafbc2c5776cdac0a890b43c569e584579993c49fa2f415948eff3ac"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "5814dc00573f7ea724407a964a3190e1269dd888bfff7b2765782ee595175ecf"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "60a7250a710d15fb8f8247e5ebd6ce26fac74d760ce821ca8a7c71a577a822fe"
+        },
+        {
+          "path": "src/responder/ssh/ssh_cmd.c",
+          "sha256": "137f02f34de349cafeb1fa5238e1ff53512cabcaff340c509cf9691705f596b7"
+        },
+        {
+          "path": "src/responder/ssh/ssh_protocol.c",
+          "sha256": "4626b1fa4bc96b6cf3ec8aeb96c033c9b2583fd40214626b8a5b908d15da0a88"
+        },
+        {
+          "path": "src/responder/ssh/ssh_reply.c",
+          "sha256": "da870637a87120ce8f7b8c0d673b242c36590897a3015567071cf7b5ac54fb9a"
+        },
+        {
+          "path": "src/responder/ssh/ssh_private.h",
+          "sha256": "2bd59b0d039d10d3d41eb4bda400ddd8d0767716700713d091e4931da0cee590"
+        },
+        {
+          "path": "src/util/sss_ssh.c",
+          "sha256": "fecb1af819bfc4bc28453b0ebb0cae1431cc34b489837679c5d8cbeef7a0d207"
+        },
+        {
+          "path": "src/util/sss_ssh.h",
+          "sha256": "d776a630213ac93086cb2a481e417d7ba06bc3590b3715ce561697815b87b74c"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398"
+        }
+      ]
+    },
+    {
+      "commit": "02d3f214ba5e95e228427594bfef4366fb38a635",
+      "version": "2.9.4",
+      "profiles": [
+        "ubuntu2404-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.c",
+          "sha256": "464ebb91bc860ebdafd627e790968011a5b0017ecb1b66aa3067f2b3b43a015b"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.h",
+          "sha256": "51c508adb7bb78e00c533ebf0b1dea6b738defd9b257a57e5f786de40f123e72"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_authorizedkeys.c",
+          "sha256": "4310a3c5913649be9e835bdc2552bf5749447fd90d43432afc842d398f2edf96"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhostsproxy.c",
+          "sha256": "3e1ab1c3eafbc2c5776cdac0a890b43c569e584579993c49fa2f415948eff3ac"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "f9f96b0314e5510132a3a7f6460dc99013aa75f543c97c70492ec5ed8effd2d2"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fd76e75f09a68965d94a307f4a958f268ee1151a8bd8af71c9df4ed646feafc8"
+        },
+        {
+          "path": "src/responder/ssh/ssh_cmd.c",
+          "sha256": "137f02f34de349cafeb1fa5238e1ff53512cabcaff340c509cf9691705f596b7"
+        },
+        {
+          "path": "src/responder/ssh/ssh_protocol.c",
+          "sha256": "4626b1fa4bc96b6cf3ec8aeb96c033c9b2583fd40214626b8a5b908d15da0a88"
+        },
+        {
+          "path": "src/responder/ssh/ssh_reply.c",
+          "sha256": "da870637a87120ce8f7b8c0d673b242c36590897a3015567071cf7b5ac54fb9a"
+        },
+        {
+          "path": "src/responder/ssh/ssh_private.h",
+          "sha256": "2bd59b0d039d10d3d41eb4bda400ddd8d0767716700713d091e4931da0cee590"
+        },
+        {
+          "path": "src/util/sss_ssh.c",
+          "sha256": "fecb1af819bfc4bc28453b0ebb0cae1431cc34b489837679c5d8cbeef7a0d207"
+        },
+        {
+          "path": "src/util/sss_ssh.h",
+          "sha256": "d776a630213ac93086cb2a481e417d7ba06bc3590b3715ce561697815b87b74c"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398"
+        }
+      ]
+    },
+    {
+      "commit": "796b6daee338bc600e5757d4804a17687106a7e1",
+      "version": "2.8.2",
+      "profiles": [
+        "debian12-amd64",
+        "debian12-i386"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.c",
+          "sha256": "464ebb91bc860ebdafd627e790968011a5b0017ecb1b66aa3067f2b3b43a015b"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.h",
+          "sha256": "51c508adb7bb78e00c533ebf0b1dea6b738defd9b257a57e5f786de40f123e72"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_authorizedkeys.c",
+          "sha256": "4310a3c5913649be9e835bdc2552bf5749447fd90d43432afc842d398f2edf96"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhostsproxy.c",
+          "sha256": "3e1ab1c3eafbc2c5776cdac0a890b43c569e584579993c49fa2f415948eff3ac"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "9f4b5c24f0a214829d293b26d1b52c86b465a3c3cc942a6523865009adf406f5"
+        },
+        {
+          "path": "src/responder/ssh/ssh_cmd.c",
+          "sha256": "137f02f34de349cafeb1fa5238e1ff53512cabcaff340c509cf9691705f596b7"
+        },
+        {
+          "path": "src/responder/ssh/ssh_protocol.c",
+          "sha256": "4626b1fa4bc96b6cf3ec8aeb96c033c9b2583fd40214626b8a5b908d15da0a88"
+        },
+        {
+          "path": "src/responder/ssh/ssh_reply.c",
+          "sha256": "da870637a87120ce8f7b8c0d673b242c36590897a3015567071cf7b5ac54fb9a"
+        },
+        {
+          "path": "src/responder/ssh/ssh_private.h",
+          "sha256": "2bd59b0d039d10d3d41eb4bda400ddd8d0767716700713d091e4931da0cee590"
+        },
+        {
+          "path": "src/util/sss_ssh.c",
+          "sha256": "fecb1af819bfc4bc28453b0ebb0cae1431cc34b489837679c5d8cbeef7a0d207"
+        },
+        {
+          "path": "src/util/sss_ssh.h",
+          "sha256": "d776a630213ac93086cb2a481e417d7ba06bc3590b3715ce561697815b87b74c"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398"
+        }
+      ]
+    },
+    {
+      "commit": "7de1c5f4df612d6ee9572905f6d4cb365bc38609",
+      "version": "2.10.1",
+      "profiles": [
+        "debian13-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.c",
+          "sha256": "b8693de265dcb46963968dbdd6f0fcc31a7762d70fbfa88ec410f846464fa79e"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.h",
+          "sha256": "51c508adb7bb78e00c533ebf0b1dea6b738defd9b257a57e5f786de40f123e72"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_authorizedkeys.c",
+          "sha256": "cd083c6b90a215e306079bd2ffbfaac80afcfac3723b3aacc7d002ef8ed100ff"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhostsproxy.c",
+          "sha256": "2c7356b67e8021dfc29fe4e72991a2eea39685a79ea678a4dfc55c9a47ffc04d"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"
+        },
+        {
+          "path": "src/responder/ssh/ssh_cmd.c",
+          "sha256": "5330ef37c60525c33212fe7088b0e88308145afd020de8679d6b61d659413b90"
+        },
+        {
+          "path": "src/responder/ssh/ssh_protocol.c",
+          "sha256": "f0f6b63734c675fbef89047709bc72b19b5612edd2c2b2225206818e586bb454"
+        },
+        {
+          "path": "src/responder/ssh/ssh_reply.c",
+          "sha256": "da870637a87120ce8f7b8c0d673b242c36590897a3015567071cf7b5ac54fb9a"
+        },
+        {
+          "path": "src/responder/ssh/ssh_private.h",
+          "sha256": "a9cf55a1420e7f800d2f5bcc6dbb08162cf4ec1c9bcd631c5662403762c6d4c5"
+        },
+        {
+          "path": "src/util/sss_ssh.c",
+          "sha256": "14c63872c6290169a3a819857613f0c1cb1a3c3b984e1f80d1dc0da398003dd5"
+        },
+        {
+          "path": "src/util/sss_ssh.h",
+          "sha256": "8125aa8b3f5b78dc81c48491230d54b3d37fbccca4ef4e3a4480aaa63ef4da04"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhosts.c",
+          "sha256": "1f18ee1999df80b64f2b73809e51c8b1bac83f6a80bb629bde3c2fe86be6a239"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398"
+        }
+      ]
+    },
+    {
+      "commit": "ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20",
+      "version": "2.9.8",
+      "profiles": [
+        "rocky9-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.c",
+          "sha256": "464ebb91bc860ebdafd627e790968011a5b0017ecb1b66aa3067f2b3b43a015b"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.h",
+          "sha256": "51c508adb7bb78e00c533ebf0b1dea6b738defd9b257a57e5f786de40f123e72"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_authorizedkeys.c",
+          "sha256": "4310a3c5913649be9e835bdc2552bf5749447fd90d43432afc842d398f2edf96"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhostsproxy.c",
+          "sha256": "3e1ab1c3eafbc2c5776cdac0a890b43c569e584579993c49fa2f415948eff3ac"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "11f5ab26a56890d5637721ddf0f6b49c0890cbc10b55f0a77ac3a4403f2ad430"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "1fb046a00cb1d88758a4c555af0955a49111b1d3f0d045c7dd5ec5c958b6a462"
+        },
+        {
+          "path": "src/responder/ssh/ssh_cmd.c",
+          "sha256": "257825a4ed2cf1bf221bb0df85cff8de99760599a66bde576cb8244b3ca4e292"
+        },
+        {
+          "path": "src/responder/ssh/ssh_protocol.c",
+          "sha256": "f0f6b63734c675fbef89047709bc72b19b5612edd2c2b2225206818e586bb454"
+        },
+        {
+          "path": "src/responder/ssh/ssh_reply.c",
+          "sha256": "da870637a87120ce8f7b8c0d673b242c36590897a3015567071cf7b5ac54fb9a"
+        },
+        {
+          "path": "src/responder/ssh/ssh_private.h",
+          "sha256": "a1522e59974f1001efd6b15780c44db5bddd74f58ad4e431b9167111cfd56c08"
+        },
+        {
+          "path": "src/util/sss_ssh.c",
+          "sha256": "6f661d38e27876ed30ef7cdf5d98ce60634024a81ca9c0ec9a1ace294e5dbf9a"
+        },
+        {
+          "path": "src/util/sss_ssh.h",
+          "sha256": "d776a630213ac93086cb2a481e417d7ba06bc3590b3715ce561697815b87b74c"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398"
+        }
+      ]
+    },
+    {
+      "commit": "9a5c416c98c4dfe30a3960555f85d45874d03275",
+      "version": "2.10.2",
+      "profiles": [
+        "leap16-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.c",
+          "sha256": "b8693de265dcb46963968dbdd6f0fcc31a7762d70fbfa88ec410f846464fa79e"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.h",
+          "sha256": "51c508adb7bb78e00c533ebf0b1dea6b738defd9b257a57e5f786de40f123e72"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_authorizedkeys.c",
+          "sha256": "cd083c6b90a215e306079bd2ffbfaac80afcfac3723b3aacc7d002ef8ed100ff"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhostsproxy.c",
+          "sha256": "2c7356b67e8021dfc29fe4e72991a2eea39685a79ea678a4dfc55c9a47ffc04d"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"
+        },
+        {
+          "path": "src/responder/ssh/ssh_cmd.c",
+          "sha256": "5330ef37c60525c33212fe7088b0e88308145afd020de8679d6b61d659413b90"
+        },
+        {
+          "path": "src/responder/ssh/ssh_protocol.c",
+          "sha256": "f0f6b63734c675fbef89047709bc72b19b5612edd2c2b2225206818e586bb454"
+        },
+        {
+          "path": "src/responder/ssh/ssh_reply.c",
+          "sha256": "da870637a87120ce8f7b8c0d673b242c36590897a3015567071cf7b5ac54fb9a"
+        },
+        {
+          "path": "src/responder/ssh/ssh_private.h",
+          "sha256": "a9cf55a1420e7f800d2f5bcc6dbb08162cf4ec1c9bcd631c5662403762c6d4c5"
+        },
+        {
+          "path": "src/util/sss_ssh.c",
+          "sha256": "14c63872c6290169a3a819857613f0c1cb1a3c3b984e1f80d1dc0da398003dd5"
+        },
+        {
+          "path": "src/util/sss_ssh.h",
+          "sha256": "8125aa8b3f5b78dc81c48491230d54b3d37fbccca4ef4e3a4480aaa63ef4da04"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhosts.c",
+          "sha256": "17c71a6d17dad4c5f81ecb40da671957e1434268a45ca338a80b930d55211895"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398"
+        }
+      ]
+    },
+    {
+      "commit": "7116806484d141b0f6cb051883041b059b6ab29c",
+      "version": "2.13.1",
+      "profiles": [
+        "fedora44-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.c",
+          "sha256": "b8693de265dcb46963968dbdd6f0fcc31a7762d70fbfa88ec410f846464fa79e"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_client.h",
+          "sha256": "51c508adb7bb78e00c533ebf0b1dea6b738defd9b257a57e5f786de40f123e72"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_authorizedkeys.c",
+          "sha256": "cd083c6b90a215e306079bd2ffbfaac80afcfac3723b3aacc7d002ef8ed100ff"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhostsproxy.c",
+          "sha256": "c923550f102c8a47c4dd9f41fdb313fd36252058788f9d2ec6be9aedda570a3d"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "ea9574f581c6696790dc562700b2fcc93a3d2d56959455c02e578c29a06077ba"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "eee730199f20431eb0e659e1b9b1e572473346b410fe2ff90f19839e9421dfa9"
+        },
+        {
+          "path": "src/responder/ssh/ssh_cmd.c",
+          "sha256": "0606a71aa89b190ed9c74a23b5a08ce5a91a471f6f50133b5ae546a9f8c6ac29"
+        },
+        {
+          "path": "src/responder/ssh/ssh_protocol.c",
+          "sha256": "f0f6b63734c675fbef89047709bc72b19b5612edd2c2b2225206818e586bb454"
+        },
+        {
+          "path": "src/responder/ssh/ssh_reply.c",
+          "sha256": "da870637a87120ce8f7b8c0d673b242c36590897a3015567071cf7b5ac54fb9a"
+        },
+        {
+          "path": "src/responder/ssh/ssh_private.h",
+          "sha256": "c628e75e0129bc15d77342bb3678f53ada6a880107011704a56d34415984a7cb"
+        },
+        {
+          "path": "src/util/sss_ssh.c",
+          "sha256": "14c63872c6290169a3a819857613f0c1cb1a3c3b984e1f80d1dc0da398003dd5"
+        },
+        {
+          "path": "src/util/sss_ssh.h",
+          "sha256": "8125aa8b3f5b78dc81c48491230d54b3d37fbccca4ef4e3a4480aaa63ef4da04"
+        },
+        {
+          "path": "src/sss_client/ssh/sss_ssh_knownhosts.c",
+          "sha256": "286f901764ae32f76d0816a06bdf471ea337f05f5314169b8192fff2c5d7c288"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398"
+        }
+      ]
+    }
+  ],
+  "stock_clients": [
+    {
+      "profile": "ubuntu2204-amd64",
+      "image_id": "sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b",
+      "elf_class": 2,
+      "executables": [
+        {
+          "path": "/usr/bin/sss_ssh_authorizedkeys",
+          "sha256": "ab9fa84aedf9459a7e47451e35de82b0ca4a8ba5e995ee9201b2ddd39a20e781"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhostsproxy",
+          "sha256": "9e32c343bc5dcade89c9356ba6350944749ff7864851b4c4a7540bad08fc60db"
+        }
+      ],
+      "libraries": [
+        {
+          "path": "/lib/x86_64-linux-gnu/libbasicobjects.so.0",
+          "sha256": "b9cfc157e3bc42b7ce244c08553e89fa6812e288955bd7b9d140c3adafa7337c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "b2cf6c33b74d2f22543b7a469a75b538911e690f769d0b238843a49465b83793"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcap.so.2",
+          "sha256": "00e8d9ef4e9c081a3c8d8164cfd06165937c9bcb6d4f9b47c6dcfa53d9e52046"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcollection.so.4",
+          "sha256": "ecbed252e9e6f2f42affd168bb281d2b98d3dde85b2dfca3a463a66400aea1ca"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcrypto.so.3",
+          "sha256": "7be3a37c9d754ec214b30db1d00ce329d22ccebd5654dd7c3f92010a7b1ccf07"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdhash.so.1",
+          "sha256": "2c6314775014e8ba3802a42006f6327eb81e7f64767dc9f50071947241fe8a89"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgcrypt.so.20",
+          "sha256": "82f7902f4cffbb89540c09cdb3045d8026548ae4c811d003f25e7b74a6de9d9c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgpg-error.so.0",
+          "sha256": "ed682e103b671d628ef11f19f8a5b772b8d2501ba26e4b80c055331a4c4d8dfc"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libini_config.so.5",
+          "sha256": "238908931695a58914a961709bebdccd607df60c7cad38445132336a02ad70fb"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libldb.so.2",
+          "sha256": "54d1ccb26fec193da0bebd8fd2c594bef59c4ae187f3fda645b5158a9344737e"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblz4.so.1",
+          "sha256": "65f47a3dc2cec5f938379b7b625f0621657bf1254551895d22462c6a204cbad8"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
+          "sha256": "7fa51c1500cb9fcc4c7d69b7fe0a6d7203cfe6af64373f6c411c5445ef1b402c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpath_utils.so.1",
+          "sha256": "b7c1e3e022ce52f7b712309111736f2e6ace0058e097ddfe46be235ef67ade86"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+          "sha256": "f887eed7d0df7073f3d8bdc9e60d35082453b10165cf45359b5019e33ba2b9ec"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpopt.so.0",
+          "sha256": "2eb708fd91b8bcfcfc38807fe6015abb4e37e5e11605a524b2dbd1abe10d07ec"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libref_array.so.1",
+          "sha256": "cc9123d1b773732e189a713d2203c52d00ef7d39dec1f250f60bfd799a0ca0c9"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libselinux.so.1",
+          "sha256": "624eb1e6a7510e0983e9caa1bbf3e1966acb64fd6d3ad4db94528addbe1e7224"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libsystemd.so.0",
+          "sha256": "07e1466948401c25c5026c4eb616bd8c8aef4be410dd6b4a2489f321b7cb360d"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libtalloc.so.2",
+          "sha256": "1b1abb0ebd8699ae55fac430a7242f3e997fac1198b2bd004f3534affc415674"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libtevent.so.0",
+          "sha256": "1a2c21cd8347195b5778c8c341cb8bc6ad54d1a06a931dd2aba34327be7046ed"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libunistring.so.2",
+          "sha256": "9c28d59500f186fc28bf7e77e9b1a71129f66731c52ac1e974b9acd1a760911a"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+          "sha256": "5df4f4df42d76270bb6981fabc7c1fdccd8ad28a23d84d67f73203fb3f537667"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_cert.so",
+          "sha256": "2ef1a049539efafc19f9cf6e62fa37014c427ba8168aa8388a60f63bb7f38db9"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_crypt.so",
+          "sha256": "ee91d6e025cb37f9af4836392fbc97ac971ff604fc00eb37ca1c113e2ef5bb21"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_debug.so",
+          "sha256": "464567701c46114a0d5e8bc22acdc1f085b130db4cdd4884973777c4ec81929f"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_util.so",
+          "sha256": "7e8ad0f0ead7f767a8cc273156be68c1d4f4e204c7a7f264d35b27e0592cf39c"
+        }
+      ]
+    },
+    {
+      "profile": "ubuntu2404-amd64",
+      "image_id": "sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533",
+      "elf_class": 2,
+      "executables": [
+        {
+          "path": "/usr/bin/sss_ssh_authorizedkeys",
+          "sha256": "b8e80afb78038754a3d824c507bc9ef8ae3c944a109e03eda1484260106c9a02"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhostsproxy",
+          "sha256": "cac55c488cbea10a62553d0554976de702e610eb01662bfb755be1c3a6a3d9fe"
+        }
+      ],
+      "libraries": [
+        {
+          "path": "/lib/x86_64-linux-gnu/libbasicobjects.so.0",
+          "sha256": "84ebe6b05941a0041abb14c7017a98863eb92c7dc16b658e1c0ca6c4dd222ade"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "3a15d66867d83762c7f2f1e37359cb8f6c5743edb369c65285cb0b1c4f7498bf"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcap.so.2",
+          "sha256": "6ac6abc86ac891c6e13486470e26f1d939f47fda9e6b5d5508a7f5ec881adc84"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcollection.so.4",
+          "sha256": "569565091de33e1ca7b15910151925695ad9e193eee246b0aa81e1d0366a0ec0"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcrypto.so.3",
+          "sha256": "6866ed711dab8927e1bf82bf1cd30e828bdfc34f3cc1e83b1c9eb01ce6c37d9a"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdhash.so.1",
+          "sha256": "988e7eb661090603061c4d50e44f2422a462cbb490306de88a194e8270ddb1e3"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgcrypt.so.20",
+          "sha256": "6ad6d7007ee1ad8319eb18ba9a512cf09dda49396a303774c68b47477020bad4"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgpg-error.so.0",
+          "sha256": "6cb18a007bfcb623029f4528a36b46578fea7dc34c2b505b8e6e0d99e6348cd1"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libini_config.so.5",
+          "sha256": "5de7885c20bb8ca4ec588e1d5e9116da662596f43bd2458539e4c89a35c47c73"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libldb.so.2",
+          "sha256": "b5cf6837ecc74694d5270616fd2b81a9d276c03f2ad1ceed18a63b11f9f04f87"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblz4.so.1",
+          "sha256": "40bffd0a098387368b16b992abd5f7cf43c0fa2f05cabe5a6d483719554adfda"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
+          "sha256": "696e868dd0700a19a6d65fc01608ec2d70d3cb91f65710e89180cd2e688f30cb"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpath_utils.so.1",
+          "sha256": "2d89b7f57c43b3af4e56f74b1d8986cba6fa7306d65961c531597b15e339463c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+          "sha256": "e00576d71d81d3ba0cfa4903c835a44a8723aac96f72f79ff75200b4cff9071b"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpopt.so.0",
+          "sha256": "4081d1d73ba5bc1d033cfea56023f609fcc976001769ff34af41a3889605a311"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libref_array.so.1",
+          "sha256": "80c70733792da128f0d3fad529e115809c1a8ecd6a6b0279bf45b2093cf6fc38"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libselinux.so.1",
+          "sha256": "0ec0843463f90e227b0e138e1f379774f50b5514bd7f5dbd4c8a87aca0aa6670"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libsystemd.so.0",
+          "sha256": "bdf59c828b547bcdbe7b3576c0810d9d9d2e982d8b61b365812542da6a4c4a99"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libtalloc.so.2",
+          "sha256": "5e4fb8691231a2431f5126f79c884bdc0678ef08b2c3d5f9c5017365589dbf4b"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libtevent.so.0",
+          "sha256": "ab0685a2cb4ef53938a776abb9f471051585bd2bd20280febe84ca3097373d48"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libunistring.so.5",
+          "sha256": "7bcf825cd449892db5105ad2aed91dcf94a27b796426600c765720c584c54dd1"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+          "sha256": "0a2128bc10841fb29e76d08d945864dfb0b6a66da5df6df5d8299197439e54bb"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_cert.so",
+          "sha256": "66696674dffceb86b8a2669e56da7289f9bbd905301131ab1473e3e63af23e7a"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_crypt.so",
+          "sha256": "d3d44e4f2f47ea524169419d695c7f8d6430786962c692bfc0c4769a3e70ba5f"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_debug.so",
+          "sha256": "c58a978cb2d1ab42a188ac7dc20b494df033b7e4ccf395b196c35bf2ff762368"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_util.so",
+          "sha256": "f8dd9f44588ce99116520fc997beb6ce412bbea89caaa2abb1084d50971bddde"
+        }
+      ]
+    },
+    {
+      "profile": "debian12-amd64",
+      "image_id": "sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746",
+      "elf_class": 2,
+      "executables": [
+        {
+          "path": "/usr/bin/sss_ssh_authorizedkeys",
+          "sha256": "508b64085720621a3b36b602e45345e5e01c5361607a1c57daaccb6aeedc6a68"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhostsproxy",
+          "sha256": "ddee7af7f6673544b8eaca5bc3a4625230365d813963f0fb38d84e6365284bd8"
+        }
+      ],
+      "libraries": [
+        {
+          "path": "/lib/x86_64-linux-gnu/libbasicobjects.so.0",
+          "sha256": "46f96057dae434f5b71634d7bc7fff5ea24b22aa6af9120f68ab3bfffc2df426"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcap.so.2",
+          "sha256": "206b61879ef80e797677e3b4c21f7b76ef9e963c4c4fd4e1311eb44fdde13165"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcollection.so.4",
+          "sha256": "376e46b6d0fa44b5b9fa1062c8dbbcd7b1d9acf679c0f76787bf40247af269d4"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcrypto.so.3",
+          "sha256": "76dd3d93e5ee48950a92a58d59b94de8143847f91a80d9682c938767b991577d"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdhash.so.1",
+          "sha256": "de1c02c7d6fccc9b7e7bf681496ba010a2ed2470e71deec3bbfe502d262739e5"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgcrypt.so.20",
+          "sha256": "14d0ad938ee07d31ad774567059ac3bb1139e692c6ad21a1450785e880eeb1e8"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgpg-error.so.0",
+          "sha256": "f93b4f9a2d482d553f743d1fe6ac6b219f88f20d59b528d46a61610c5d0ac10e"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libini_config.so.5",
+          "sha256": "c0c2c329ac0ae9b0905b8f7552d1f1b7fa56aa35c80df0a483f3d5445b55edc3"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libldb.so.2",
+          "sha256": "b68e0f2955727585518be18d730ea4fd111254463ff53c3868d4efa44a949a12"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblz4.so.1",
+          "sha256": "0f0ce52208a22570370eb2e96d250b3c088cb024f15cb7c48565e749eeab7cd5"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
+          "sha256": "5de60ec1bf90cd3d699188eb9ebb333c22b531394e0b030b55048edbd729ed17"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpath_utils.so.1",
+          "sha256": "ecfcdba2cd41ce7930c830baec166fd8a0820cdcc417b053eebd8ce2add08956"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+          "sha256": "092bc945140e65c691c7c717d71083111f46813f31a76dd848bf82e91450778b"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpopt.so.0",
+          "sha256": "532959dab80154db4a0d1184a44b73f2a4304966c3559057527b848363f53649"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libref_array.so.1",
+          "sha256": "62198e045e6535794f481bcddb6a5d43649d35fef3e1a5982220b55e44c77695"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libselinux.so.1",
+          "sha256": "0207e4908ea384e186c75925b0e56996a3eccecd48c99252aeb757d0d3451c93"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libsystemd.so.0",
+          "sha256": "3880319ae776b622ad3c89201984065905d10271f78ef3a4db2ee0604a61256b"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libtalloc.so.2",
+          "sha256": "69a4f037181f68df3bbe8f04c7da0db76d2b78d7f3bb880bae0197505d4122d8"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libtevent.so.0",
+          "sha256": "21e4a67a111ed918f5d41149d9ed21a58a68a9e72a109c8626cc32c09c0fd910"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libunistring.so.2",
+          "sha256": "bc5951aa3d6eaba20ff9688efa3420dc95785aae3709ec48ff6df46d6f409ee5"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+          "sha256": "37412b7ac11063c25a375bdff6f4fdb340362f926cd9c3a55962e8a9c9bc702e"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_cert.so",
+          "sha256": "d796a28b78da0312bb876496dda7aa919e067179b23748468f62ba8ca3f1bfbf"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_crypt.so",
+          "sha256": "b3cc030a9f22ec3cecfbe6c12954ed37b2fbf862d741f4999c563ea353ec74d8"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_debug.so",
+          "sha256": "934a9ed55eea10fdc258f1ed92105c0dd82ab6166ff6a32892f9245aae199239"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_util.so",
+          "sha256": "b2f4ddf4dc4a1ebee505d0ff02f18ec00315ec50739d9733cc694143e5c8b0cf"
+        }
+      ]
+    },
+    {
+      "profile": "debian13-amd64",
+      "image_id": "sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09",
+      "elf_class": 2,
+      "executables": [
+        {
+          "path": "/usr/bin/sss_ssh_authorizedkeys",
+          "sha256": "b9c1fddf2ab50205de92862ddaf18a3f525879afd3c0a5765128558b6b091358"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhostsproxy",
+          "sha256": "4fb6239609f62afcb4fa802bc9c73a5289e2a6dd5579846835e95d670baf2c73"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhosts",
+          "sha256": "cd97e4a4cb54e39c3b6ffd7d805d9cc29595e376795b40afcf83f3cce4b0f84b"
+        }
+      ],
+      "libraries": [
+        {
+          "path": "/lib/x86_64-linux-gnu/libbasicobjects.so.0",
+          "sha256": "2a02fa709f4ace00e8bd01034f669032e686c410cc5ae1f791b8aa1980760b0b"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcap.so.2",
+          "sha256": "41217b0af128444f66dee8adda52b2ceaf19da00e5b0b155e2b87b857671286b"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcollection.so.4",
+          "sha256": "8439625d3306e6b355db0a6511b54be55c09554ad69a9e6f4837e7b126dc7133"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcrypto.so.3",
+          "sha256": "8ae56f0a9481280a68c19f59809cd242a07a91ad7142944d21a878221992244b"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdhash.so.1",
+          "sha256": "33d832d3c35a238642d19b6672a8d4bbc1e6735187e1b7648dc6e29922ad7dee"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libini_config.so.5",
+          "sha256": "e12d7c737cb7e98b7f00bbe1bedc901ac5b57540815cf9e804e4b4392b833648"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libldb.so.2",
+          "sha256": "724214dbe3ca0691bbb3bcdca82ca2af00c0ce353c57ef27d42bae01ef1e7c42"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libm.so.6",
+          "sha256": "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpath_utils.so.1",
+          "sha256": "574e28fce8b4a67472318de7181a68fe50e0a2e06567b1c2dc111ecdf6198ca4"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+          "sha256": "92e9b4167f9bbc237ca8f5526d82ee99ec9f8dbd0270ef1dd0ab24e2217f48e3"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpopt.so.0",
+          "sha256": "f17e0e11908c7ce3a54c7e24ef99b8a571e410c78c3ac1d3abdca94d11152e41"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libref_array.so.1",
+          "sha256": "64f3c7003e70c84662946f8adf040b8eb78da58c7c8b81b6815fec87d1db8539"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libselinux.so.1",
+          "sha256": "5cb5293b4e7590463b94f7b23152d54807a6a2ccaf8cac9e343908c6692c086c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libsystemd.so.0",
+          "sha256": "c59f9015342de9c2dcb2decccb3d83218849fe3e4388c723a6528254fd7606f0"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libtalloc.so.2",
+          "sha256": "c95bf4b804379a751906a41c666bf0aae17dae7c763eeea31fdc5296ad035b75"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libtevent.so.0",
+          "sha256": "a790bb985440a466fd23a8d60585058ead7824dd5a4c9676aee9091a77cb7cbd"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libunistring.so.5",
+          "sha256": "9c200ec975ff24c0a259d4f6cf0d0fc1736d0c86da30fff3d499ad3d9a368b65"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libz.so.1",
+          "sha256": "85590dd58edf5445e18bc7193e5ebc01ac5841f1ae187e97705a662e90c6421e"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+          "sha256": "27f07c9a49c2c956bcfb64cd4712976586a66facbf15fc7f09bc37413b5f2b21"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_cert.so",
+          "sha256": "916d15faa92c9d2d799571fb89763f0746426ce169a22498192758b7acfc4ccf"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_crypt.so",
+          "sha256": "d12f6d4127cb2f07a6cec51ea19d8bdc6daa75d51c10211ac741cc060e7f06db"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_debug.so",
+          "sha256": "a2233e7ab245dddef4a8a3f24b9460d86f82499b7aeb4d8d0c713d3d6d34e264"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/sssd/libsss_util.so",
+          "sha256": "2884e4426accb084c237a8d93f8086babd175d36c56c4f60199f6fea9057f2e1"
+        }
+      ]
+    },
+    {
+      "profile": "rocky9-amd64",
+      "image_id": "sha256:baff40c4c4ec025128984353982aa04a35179431979c3f62ea75128fd31d0f57",
+      "elf_class": 2,
+      "executables": [
+        {
+          "path": "/usr/bin/sss_ssh_authorizedkeys",
+          "sha256": "6d790e68033dd2bc01a0a1fe4f687523f9c85db47e0c9ae1b610193cc600cfa1"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhostsproxy",
+          "sha256": "ea15caedca6b73fa03845abb4c035044d8b177e7960d77a4c2c44d0fcb8df04f"
+        }
+      ],
+      "libraries": [
+        {
+          "path": "/lib64/libbasicobjects.so.0",
+          "sha256": "bbfc072fafe33f0f19e6a394420da200985bb324b65c1dad73578f4a3ea3c461"
+        },
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "f190731cda4b6bf1007344cb09208211dd18c3c1c6d6c5ffa82cc467d015b9dd"
+        },
+        {
+          "path": "/lib64/libcap.so.2",
+          "sha256": "6500f43eb752d95bd6cbcef501d0152ea678b8635b3b50914ab68c0d37d8b339"
+        },
+        {
+          "path": "/lib64/libcollection.so.4",
+          "sha256": "ecb4cc3d7d1cf21d2c2a5080ff2e79f3238a46710f425c8217588bc7f959cde1"
+        },
+        {
+          "path": "/lib64/libcrypto.so.3",
+          "sha256": "c37e28d8705c4e7b6ff12d3fe461beb34847279228fb7e38390085d1c7ca2a3e"
+        },
+        {
+          "path": "/lib64/libdbus-1.so.3",
+          "sha256": "41e6f0d66ab44e48d336835a2b8c05690369fbc338e912e30dd22629bb2cb31d"
+        },
+        {
+          "path": "/lib64/libdhash.so.1",
+          "sha256": "1c3692ade6a0bf2f0fd2cddf207ef1fdaf0a9d2a3c49caa6ac3bfea9fb66884c"
+        },
+        {
+          "path": "/lib64/libgcc_s.so.1",
+          "sha256": "6e7aa8810311b391a45e97dfaedef85d85b9790ce43da903fd740e2c5862c3f6"
+        },
+        {
+          "path": "/lib64/libgcrypt.so.20",
+          "sha256": "71cb0848c6e1657be41a555904ca49b47942af3ad09ddb82878cd0517c6fd811"
+        },
+        {
+          "path": "/lib64/libgpg-error.so.0",
+          "sha256": "0e0a864071f82676b422b124016912aa96124cb9674352a97e1a7d63762ffe89"
+        },
+        {
+          "path": "/lib64/libini_config.so.5",
+          "sha256": "4f30812d3ab70de5131af76e74430a97794163d566fb9c6f08c5e15f73429592"
+        },
+        {
+          "path": "/lib64/libldb.so.2",
+          "sha256": "1f1a8bdb33a9dc0124668f6675b8c7ca62be8ea94ee18addde0da3f9f46a5e75"
+        },
+        {
+          "path": "/lib64/liblz4.so.1",
+          "sha256": "a13caaec90c9a2af038ea7fc62841d6bcf8e4e6bd4eb6d17873e2455ef80bb00"
+        },
+        {
+          "path": "/lib64/liblzma.so.5",
+          "sha256": "16125c779c2442c5bc32a3aeded7e6a5e70c9112864eebb5bb061651222a2dda"
+        },
+        {
+          "path": "/lib64/libpath_utils.so.1",
+          "sha256": "da76c415e383d25895ea7ceb094e5c1077648dd8fcf3908eb55300575e517745"
+        },
+        {
+          "path": "/lib64/libpcre2-8.so.0",
+          "sha256": "24067aee6fc9937bf0159e192dbf1dbe2b63a3a6c544353b85fe8207272b8466"
+        },
+        {
+          "path": "/lib64/libpopt.so.0",
+          "sha256": "06c9b8793ffff9f1734958ee11f96cac6f842e30835cb4486760e6a9f249cc7c"
+        },
+        {
+          "path": "/lib64/libref_array.so.1",
+          "sha256": "710b036a86276589c20ed5b478cb7a5ce48c0fec1e57c331565919b83af8d285"
+        },
+        {
+          "path": "/lib64/libselinux.so.1",
+          "sha256": "4712736bdf078e46eeac9fa59fc47dd9bc62541d67e91cba982ef50d9cea20a0"
+        },
+        {
+          "path": "/lib64/libsystemd.so.0",
+          "sha256": "6375155eaaf16e8514816f55394ecc55a73583b370a86abbd2315a0e4aba20ae"
+        },
+        {
+          "path": "/lib64/libtalloc.so.2",
+          "sha256": "a8fec9c935e398e59a53fa8e5cc9bf472b8c5afe242b2cf07caac883a89c0270"
+        },
+        {
+          "path": "/lib64/libtdb.so.1",
+          "sha256": "28b52fe8a9b35c2bbeb08e73d799d0336f25ecc12d206bc04f9c552b7e2fbeda"
+        },
+        {
+          "path": "/lib64/libtevent.so.0",
+          "sha256": "e559c4e278c25661de2679dfdc7ecc83890aa89358f38d49c4ac808ca49e74f6"
+        },
+        {
+          "path": "/lib64/libunistring.so.2",
+          "sha256": "b999c835b07d69547dd9d06c3d0304c4e15499c4aea31c0f2f11b5a80db9736c"
+        },
+        {
+          "path": "/lib64/libz.so.1",
+          "sha256": "a3a41e5539e19c5617404a657cdff4cad75774c3c683c1c2e7557e2001088425"
+        },
+        {
+          "path": "/lib64/libzstd.so.1",
+          "sha256": "aab2a48bb671c0a89afcaa029112e9219faa38f1281c219101f6adaf4da854b1"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_cert.so",
+          "sha256": "89ec331c16f787785ba87db27f9885b528ade043d478d735c4627ec1aee9475c"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_child.so",
+          "sha256": "9bb9e4020b5090bf6b72848fee4a61a30bd631965753032ed192538f2fb9344e"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_crypt.so",
+          "sha256": "dabe8a37b0d3cc00587188dd11a97d230448f4f60fcf68e134e8393d3a007caa"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_debug.so",
+          "sha256": "2f5570d2d2b73ece8cb8cceb74404818394937149111fc873137bebc4e3c4551"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_util.so",
+          "sha256": "21910fb5a407c76470646003560cb141e4165cbc04ded200f840c0386a905810"
+        }
+      ]
+    },
+    {
+      "profile": "leap16-amd64",
+      "image_id": "sha256:64ddf0686792fa6f82c2b4fac883b5f84367d4746a3e9f68bb34672b53f86f24",
+      "elf_class": 2,
+      "executables": [
+        {
+          "path": "/usr/bin/sss_ssh_authorizedkeys",
+          "sha256": "18ccc0703963b497ee5d10fa6108ea50e7359185471982638f44474249aaf835"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhostsproxy",
+          "sha256": "0b7002149ca8655eab5d7190f50dba5830ad06825db05c26c2af8cdb5accacb7"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhosts",
+          "sha256": "54e9b7bea808abf8e89b3b28510dcdf151e482ea6c4000fef404112ff1f5e2dd"
+        }
+      ],
+      "libraries": [
+        {
+          "path": "/lib64/libbasicobjects.so.0",
+          "sha256": "12d17445c669217bffd5fabe7f135dd314bd9a0b7a83518e73eed1ee53dfc052"
+        },
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "9fb8b0e9e0a49e937df58a73291374cde2eae4d26f29f79a49fd4c0839d4be77"
+        },
+        {
+          "path": "/lib64/libcap.so.2",
+          "sha256": "58b78c70c6842e030022e0a5524247ab479561b4f75e6c07a375aff9346c27f8"
+        },
+        {
+          "path": "/lib64/libcollection.so.4",
+          "sha256": "6448c762689b3cceb27e6372fe372a015a2a6af2ae0c2cedd1011f29a8a8a2a3"
+        },
+        {
+          "path": "/lib64/libcrypto.so.3",
+          "sha256": "165e021be6d375b182c0e45234c8f9d6b1f71f41139729a592fc54b43e27a00f"
+        },
+        {
+          "path": "/lib64/libdhash.so.1",
+          "sha256": "b8f9649c1fbaafebdec2f80459045ed0d0efa0085f6f75e28769beb94a518ef8"
+        },
+        {
+          "path": "/lib64/libini_config.so.5",
+          "sha256": "9cac7cf4fa42c16bd4dc86aa1862f6b7a9e6add6e57f3d8273943e50fffaa4c8"
+        },
+        {
+          "path": "/lib64/libjitterentropy.so.3",
+          "sha256": "0ad804512f64a637bb6694d94d2c62bf9b2ccee491e43b4bff452ba5f0b9d7e2"
+        },
+        {
+          "path": "/lib64/libldb.so.2",
+          "sha256": "6f9821bb799e5cf17965d644a36943feb41f9746833c5d934d8e457317b4ce1e"
+        },
+        {
+          "path": "/lib64/libm.so.6",
+          "sha256": "3a24da09e3a4821801cc7926fbfb9916812526f52725b1b0023677e8db18e2f9"
+        },
+        {
+          "path": "/lib64/libpath_utils.so.1",
+          "sha256": "216e2b6a20c2088adbe674f486f9c193d78b4f75a581cf48803d5d5d7a7bad9c"
+        },
+        {
+          "path": "/lib64/libpcre2-8.so.0",
+          "sha256": "4d55c276a7a9570ef19a45a11e3f396bdc8d326fbf0f73eff89f8a474868fdd4"
+        },
+        {
+          "path": "/lib64/libpopt.so.0",
+          "sha256": "d57451e84cf30489dcc1051a8d36af4f94be2bedc2f5f7f68dcde36802c847ea"
+        },
+        {
+          "path": "/lib64/libref_array.so.1",
+          "sha256": "2f9e93da87d9c688c5b21b02a548075b5035545e2d1661149af455ef0336f5d7"
+        },
+        {
+          "path": "/lib64/libselinux.so.1",
+          "sha256": "d52f2eb533d3b363403fd1e39885ec166530d135d95bd10844a5310addb52ba3"
+        },
+        {
+          "path": "/lib64/libsystemd.so.0",
+          "sha256": "901459a10036947647c480366d0191d40925eacd7c80983ee39ee271d6a41fb2"
+        },
+        {
+          "path": "/lib64/libtalloc.so.2",
+          "sha256": "33af034205340b1f186aacf8c206f9d5826c9338ab6334b150e216b3fd9f1475"
+        },
+        {
+          "path": "/lib64/libtevent.so.0",
+          "sha256": "d0c1f5871e67523aaa20a7431fecc3fbcc0b1a2f61b9d51c7d5e403de1c48166"
+        },
+        {
+          "path": "/lib64/libunistring.so.5",
+          "sha256": "067499a2100a2a855b6a519763f17d576016ff05b42be2fbc53fb2418e3bdef9"
+        },
+        {
+          "path": "/lib64/libz.so.1",
+          "sha256": "776d3eb4f7981c4354b784514100e8e9c1d2ba966b4c2e0af29036902b60c8fc"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_cert.so",
+          "sha256": "8151ccb91e708359099e0255c03ad8ca6fdc96cf70c2c0c9f1a47511a7394a20"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_crypt.so",
+          "sha256": "5fa87bd068607750266878149f535837731d5087e6486c156bc78be7b10446db"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_debug.so",
+          "sha256": "9468051fe4592632450e9192c1da80c42029445964d34cb7bb1b711b0ee60eb5"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_util.so",
+          "sha256": "68b642fe91214aedf6c10175b53c24ea484ffe9ef88f35508a1117488ca8e434"
+        }
+      ]
+    },
+    {
+      "profile": "fedora44-amd64",
+      "image_id": "sha256:fca445270c7aca2175c913c06981230e90d47a7076ab825b67570bd342d3492b",
+      "elf_class": 2,
+      "executables": [
+        {
+          "path": "/usr/bin/sss_ssh_authorizedkeys",
+          "sha256": "1bf12ffdc98e1bd86f7f07cd313e9ae40233549707f2f7c4efc4ae57a7a1f82d"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhostsproxy",
+          "sha256": "89923b9705ca19afa9c85aedf7833f7c5e87d2404f54ef446b3bc02aa9848406"
+        },
+        {
+          "path": "/usr/bin/sss_ssh_knownhosts",
+          "sha256": "cc7d3f0ce87d573f2aa8badcc98dd3f737e4df38d63b6431e4910569e3394437"
+        }
+      ],
+      "libraries": [
+        {
+          "path": "/lib64/libbasicobjects.so.0",
+          "sha256": "6e08c566641c39ddf816a83febb36fde914adde36cad13d3749e3bb54436c43f"
+        },
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "a5c5ad9d59d3c69eda93aa8f82930ba06cc4e893a113e66c85ad6e96243d53c8"
+        },
+        {
+          "path": "/lib64/libcap.so.2",
+          "sha256": "045455580153db0de1d2fcafafdcecf2d438844078f3fb6e25d938343d034baf"
+        },
+        {
+          "path": "/lib64/libcollection.so.4",
+          "sha256": "82151f93fff95ba63e6089105a17d2e736c8911f6ed5dbe1f8dc2146b21d8da8"
+        },
+        {
+          "path": "/lib64/libcrypto.so.3",
+          "sha256": "8b4af1fb23639531382ef5e5acebc9e9d76ce2fad71ef6caf1e2f47593145e8a"
+        },
+        {
+          "path": "/lib64/libdbus-1.so.3",
+          "sha256": "5c6ed93ed3e31e36a45e4e52725355b5e31248bb075d495bea29aa090e5f995f"
+        },
+        {
+          "path": "/lib64/libdhash.so.1",
+          "sha256": "25372acd5316095de469b5153e660ad23b49d99a4c64bd1cd8e175a0deeaef44"
+        },
+        {
+          "path": "/lib64/libgcc_s.so.1",
+          "sha256": "c71a62b5ef442ab8cf4470874dee6f2383d73a744f0006b6d287412f131c2e09"
+        },
+        {
+          "path": "/lib64/libini_config.so.5",
+          "sha256": "77c19cb04d88cb9a2077b1c219b01b98ecfe7c2cb4f2ce9189754e07b87117ba"
+        },
+        {
+          "path": "/lib64/libldb.so.2",
+          "sha256": "0ece4f94d825a5b6f2a2bccaa4c9008f6347a3f9365f8085786c4fecd525bd64"
+        },
+        {
+          "path": "/lib64/libm.so.6",
+          "sha256": "16a03ce6d24c8a46742206d4a9c1d35bb6577ae2384f153dc6ef4a4b62b5357f"
+        },
+        {
+          "path": "/lib64/libpath_utils.so.1",
+          "sha256": "1ffcf64945900ac7c5d553d7ed762414033d5ed70a470f29f2187d574478713b"
+        },
+        {
+          "path": "/lib64/libpcre2-8.so.0",
+          "sha256": "473aeb0704abc871886650c553b43bb300395d73fe4088620329459b5ddbf4be"
+        },
+        {
+          "path": "/lib64/libpopt.so.0",
+          "sha256": "b093dc2746ea4e2094975c76d6dde2c4237adcf78bf02cde1b520645e40bbb99"
+        },
+        {
+          "path": "/lib64/libref_array.so.1",
+          "sha256": "9239d13cfe4052ef9e5fa412ca9ca5d7b244453e3fc1ebfae903196b4d8e61d9"
+        },
+        {
+          "path": "/lib64/libselinux.so.1",
+          "sha256": "197b6e2cfc6a41a022c85a4fe8c57bf1ff1bd91a497af16b65c93d66d7de9efe"
+        },
+        {
+          "path": "/lib64/libsystemd.so.0",
+          "sha256": "6ee3ffb51492864794dcf2ceba697bbda741b6c1b6a345dcb3a8c8adbb47c5dc"
+        },
+        {
+          "path": "/lib64/libtalloc.so.2",
+          "sha256": "d9d21b6b57585be47ed38b7ae5d07802d3066e9535888b7552808b64b76b6950"
+        },
+        {
+          "path": "/lib64/libtdb.so.1",
+          "sha256": "a729c252939319e9d7a810a34e9a35afc6f0abd1cae0af9cb7d14e18accc38d9"
+        },
+        {
+          "path": "/lib64/libtevent.so.0",
+          "sha256": "ae98b5f8e38158bc680647f927bd39c41cd3af80b3f97dfade84b38bd944c814"
+        },
+        {
+          "path": "/lib64/libunistring.so.5",
+          "sha256": "5de0c08a98e1bffa31f9e4dc22870a20f903248078602a194398cd7206e2d831"
+        },
+        {
+          "path": "/lib64/libz.so.1",
+          "sha256": "bbde8faec092a7c67b8bd76bbba4a826e61b05c171b97004ce6b308c5a090351"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_cert.so",
+          "sha256": "6c3846547981ba6f91e27a6921f93e5c6a0610c38a0723012ffacc11fbac443d"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_crypt.so",
+          "sha256": "cdd1dec197cddfccb8c6450e766b533976d76872d2979706c72937a8360135a4"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_debug.so",
+          "sha256": "cde8093d33c5fcb3270f258a25c6bbe1d1f53aa9f66f39686c3ed203bc5b52ab"
+        },
+        {
+          "path": "/usr/lib64/sssd/libsss_util.so",
+          "sha256": "651e7c8b3fb5bb06e1e9f3740f61d6f1da6503621f1c4755cdb212fcf59bc6f6"
+        }
+      ]
+    },
+    {
+      "profile": "debian12-i386",
+      "image_id": "sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369",
+      "elf_class": 1,
+      "executables": [
+        {
+          "path": "/restored/usr/bin/sss_ssh_authorizedkeys",
+          "sha256": "267cd943b051c30f6abf2d85b1c83a93a63120745e1902b12296c45d1ba2478e"
+        },
+        {
+          "path": "/restored/usr/bin/sss_ssh_knownhostsproxy",
+          "sha256": "1a25db33aef7c71072f28537b6585e039be6e25c5bbfc47607c2ae0f9c0347bf"
+        }
+      ],
+      "libraries": [
+        {
+          "path": "/lib/i386-linux-gnu/libbasicobjects.so.0",
+          "sha256": "f57a0ca7a16e51b78602eb088313662d4c37193df40da9bfd8acbb27e46c544b"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libc.so.6",
+          "sha256": "ef7792b351dba25b48ad223224966db839b132efd7755d26f422ba2eb0f1a6a1"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libcap.so.2",
+          "sha256": "72968a5df81651efc928a955ded23d8aa325b71078dae0ef3a08182305c16d5e"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libcollection.so.4",
+          "sha256": "6b0e37b57b88e5d00616c28bbebf59d74a47da55e839078d16ec26345110eb57"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libcrypto.so.3",
+          "sha256": "c980cdca709c9060fcb98b7b83ba3ae538f1f10edc0f98d2aa75b184a9d9a791"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libdhash.so.1",
+          "sha256": "16755570d975dbc1642c5569736f59d9abedb3082c6dcf5c1667a085d971d5f9"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libgcrypt.so.20",
+          "sha256": "730c2ea02034049b349a2fe658b26648663b5aad00210d204250d2ba11368f32"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libgpg-error.so.0",
+          "sha256": "4ca91a9507522a0a57d2cabc8235fd09e491092f647f664086ae0c39c4c2b1fa"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libini_config.so.5",
+          "sha256": "856a2790d74da025d1b6daee1f6e962ae86eede508f96275f95707bd0e314961"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libldb.so.2",
+          "sha256": "119b610875c58802ef1e681203789db006ad34bd0aed3b353c56047bdf72de1e"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/liblz4.so.1",
+          "sha256": "2f4c9b131e9b817562546a7deb281fd0c81b7a541f1d7b22f0511155e24449cc"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/liblzma.so.5",
+          "sha256": "2d71f9e20f7732999e6877c69d190af5111bd39a3b88ae0373a269a9067e94d0"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libpath_utils.so.1",
+          "sha256": "6459587e966691b7e3b5d92d9113ad4e665a63c58e9cdbf6b1275baecae2a86e"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libpcre2-8.so.0",
+          "sha256": "eb74bedcae20b95aabe9fe73a6c9e9d8c568e5299bd49cd3f3fd32c2a675df13"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libpopt.so.0",
+          "sha256": "71421aaaaf403bddb9e553f459bf3e8aefe2aed982f7b7a852abd1111828e7e9"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libref_array.so.1",
+          "sha256": "d77a72860dbbc0d99bfb6743ec90c3f2a3e7bf48c3643af86b9af5bc51a50228"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libselinux.so.1",
+          "sha256": "1a51d68e2e6ae56b29e8acb72c60e15ad0289e17e03c659f02009f33d15c2b8a"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libsystemd.so.0",
+          "sha256": "23fb42e3174bab3e3c1adf5327b3aaf78fe7c3c348f47db279216117a87aacf5"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libtalloc.so.2",
+          "sha256": "37d8741471c9996132dc1d9c075f8bab66aa783d705b2a14dbacd4f63341beaa"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libtevent.so.0",
+          "sha256": "03b4c907c7013713793c20b360bb8b04100cb8b8e5f469b51329afc3ad822cc5"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libunistring.so.2",
+          "sha256": "df4d1f0c26c78170c62d9423c7b45db7c3b84f99f9c7df5b7483bf87971165d9"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libzstd.so.1",
+          "sha256": "62faa648211b7207f5dda5aa2402e34f0f4e47e35b3de2967de88b5a9c2e7d48"
+        },
+        {
+          "path": "/restored/usr/lib/i386-linux-gnu/sssd/libsss_cert.so",
+          "sha256": "7af0d3ec02c483beff1c9c366e9c2f83d4de097a2aacab08588fa06ca77b28ac"
+        },
+        {
+          "path": "/restored/usr/lib/i386-linux-gnu/sssd/libsss_crypt.so",
+          "sha256": "46e2a3bff549a22e14a04d1835674ccf59a2e1cef74b08658fbbc82085b1d6f6"
+        },
+        {
+          "path": "/restored/usr/lib/i386-linux-gnu/sssd/libsss_debug.so",
+          "sha256": "7275b59788ebf7f05122bec6005d9d9657ef045659abfb6c8eac39c7650a5884"
+        },
+        {
+          "path": "/restored/usr/lib/i386-linux-gnu/sssd/libsss_util.so",
+          "sha256": "74ce0fb2ccb9e712024d9a0aa5e53abb36e6900e315efcb3cf6a7df354a0e44c"
+        }
+      ]
+    }
+  ]
+}

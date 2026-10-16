@@ -12,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
+	"github.com/otuschhoff/adbind/pkg/sshkeys"
 )
 
 // Backend is a request-scoped read owner. Authentication is deliberately absent.
@@ -54,6 +55,8 @@ type Scope struct {
 	Networks           func(context.Context) ([]nssdb.Network, error)
 	DatabaseCheckpoint func(context.Context) (func(context.Context) error, error)
 	Automount          func(context.Context) ([]automountmap.Map, error)
+	SSHUsers           func(context.Context) ([]sshkeys.Record, error)
+	SSHHosts           func(context.Context) ([]sshkeys.Record, error)
 }
 
 type Service struct {

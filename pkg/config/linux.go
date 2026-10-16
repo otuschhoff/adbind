@@ -28,6 +28,7 @@ type LinuxSettings struct {
 	Netgroups       QueryNetgroupsConfig     `json:"netgroups"`
 	Databases       QueryDatabasesConfig     `json:"databases"`
 	QueryAutomount  *QueryAutomountConfig    `json:"query_automount,omitempty"`
+	QuerySSH        *QuerySSHConfig          `json:"query_ssh,omitempty"`
 }
 
 type LinuxLDAPSettings struct {
@@ -95,6 +96,10 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if err != nil {
 		return LinuxSettings{}, err
 	}
+	querySSH, err := c.EffectiveQuerySSH()
+	if err != nil {
+		return LinuxSettings{}, err
+	}
 	if c.LDAP.Server != "" {
 		if _, err := ldaptransport.Endpoint(c.LDAP.Server); err != nil {
 			return LinuxSettings{}, fmt.Errorf("ldap.server: %w", err)
@@ -126,6 +131,9 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	}
 	if queryAutomount.Enabled {
 		result.QueryAutomount = &queryAutomount
+	}
+	if querySSH.Users.Enabled || querySSH.Hosts.Enabled {
+		result.QuerySSH = &querySSH
 	}
 	return result, nil
 }

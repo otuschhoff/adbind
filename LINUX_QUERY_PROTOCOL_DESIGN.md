@@ -7,6 +7,8 @@ are synthetically qualified on a Linux amd64 server. New endpoints and
 enumeration remain separately opt-in. LQ06.1 adds RFC2307 netgroups;
 LQ06.2 adds independently opt-in directory services, hosts and networks.
 LQ06.3 adds a separately opt-in, query-only SSSD autofs endpoint.
+LQ06.4 adds independently provisioned user/host public-key sources on a separate,
+UID-allowlisted SSSD SSH endpoint.
 Remaining LQ06 families and LQ07-LQ08 remain open;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
@@ -303,7 +305,8 @@ context parameter inherit `Domain.WithContext(ctx)`.
 | Netgroup | [Bounded RFC2307 reader](pkg/netgroup/), [shared domain routing](pkg/identityquery/netgroup.go) | Explicit schema/base opt-in; protected coherent census, validated nesting and whole client-local snapshots; no identity-cache-derived triples |
 | Service/host/network | [Typed RFC2307-AD providers](pkg/nssdb/), [shared routing and leases](pkg/identityquery/databases.go) | Independent explicit schema/base opt-ins; shared [protected census](pkg/directoryquery/), no passwd/group-derived entries or DNS-cache substitution |
 | Automount queries | [protected snapshot reader](pkg/automount/reader.go) supplies relevant schema/data | Read-only map/key provider is new; do not invoke sync/render/publish/systemd activation to answer a query |
-| SSH keys/sudo/InfoPipe | No complete responder/provider exists | Allowlisted read models and policy required; no direct raw attribute dump, login decision, arbitrary D-Bus method execution or mutation |
+| SSH keys | LQ06.4: separate UID-allowlisted SSH responder and explicit public-only user/host providers | No private-key projection, account/login decision, alias learning or known-hosts publication |
+| sudo/InfoPipe | No complete responder/provider exists | Allowlisted read models and policy required; no direct raw attribute dump, login decision, arbitrary D-Bus method execution or mutation |
 | Subordinate ID ranges/certificate-to-name queries | No complete public query contract exists | Optional provisioned range/certificate-mapping readers; no range allocation, certificate authentication or assertion of credential validity |
 
 ### 4.4 Cache ownership and freshness
@@ -1775,7 +1778,7 @@ Cross-owner statement coverage is 91.3% for `nssdb`, 89.3% for `directoryquery`,
 91.2% for netgroups, 87.6% for shared identity queries and 86.6% for SSSD queries.
 Windows amd64 and Linux arm64 cross-builds pass; these establish compilation
 only, not additional protocol/platform qualification. Live AD, host integration
-and LQ06.3-LQ06.9 remain open.
+and LQ06.5-LQ06.9 remain open; the following sections qualify LQ06.3-LQ06.4.
 
 ### 7.10 LQ06.3 read-only SSSD automount queries
 
@@ -1904,6 +1907,150 @@ random count-three races, without weaker counts or timeouts. Cross-owner offline
 statement coverage is 96.3% for the map model, 88.3% for autofs and 86.2% for
 shared identity queries. Final Windows amd64/Linux arm64 cross-builds pass
 compilation checks only; they do not broaden runtime/protocol qualification.
+
+### 7.11 LQ06.4 SSSD SSH public-key queries
+
+**LQ06.4 DONE (offline/synthetic qualification).** Endpoint kind `sssd-ssh`
+implements the separate SSSD SSH version-0 socket for all eight frozen client
+profiles on a Linux amd64 server. It is neither NSS nor an authentication
+service. No host socket takeover, SSH/NSS/PAM edit or service activation occurs.
+
+**Provisioning and authority.** `identity_queries.ssh.users` and `.hosts`
+default off, each requiring explicit `openssh-lpk-ad` schema and exact-domain
+`base_dn`. At least one provider must be enabled before enabling an endpoint.
+Existing `identity_queries.access.ssh.allowed_uids` is mandatory, default-deny
+including root, and enforced using kernel peer credentials before adapter or
+source work. Permissions, machine LDAP credentials and another family's
+allowlist do not authorize SSH. All policy changes require restart.
+
+This is a custom provisioned LPK-on-AD profile, never schema installation.
+The [original LPK schema](https://github.com/AndriiGrytsenko/openssh-ldap-publickey/blob/0ce019746334f61685f0138efa5256f72a8a143e/misc/openssh-lpk-openldap.schema)
+defines `sshPublicKey` OID `1.3.6.1.4.1.24552.500.1.1.1.13` and
+`ldapPublicKey` OID `1.3.6.1.4.1.24552.500.1.1.2.0`. Both are certified in
+the protected AD schema before reading records; an operator must provision
+appropriate attribute attachment and visibility. Actual records are selected
+by their AD structural class, not assumed auxiliary-class publication:
+[user](https://learn.microsoft.com/en-us/windows/win32/adschema/c-user)
+(`1.2.840.113556.1.5.9`) or
+[computer](https://learn.microsoft.com/en-us/windows/win32/adschema/c-computer)
+(`1.2.840.113556.1.3.30`). AD computers inherit user; the user projection
+explicitly excludes them. Keyless accounts remain real objects, not absence.
+Names are verified
+[`sAMAccountName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-samaccountname)
+(`1.2.840.113556.1.4.221`) or
+[`dNSHostName`](https://learn.microsoft.com/en-us/windows/win32/adschema/a-dnshostname)
+(`1.2.840.113556.1.4.619`), with host-only `msSFU30Aliases`
+(`1.2.840.113556.1.6.18.1.323`). No private, password or certificate attributes
+are requested, nor arbitrary attribute/filter configuration exposed.
+
+**Owners, query mapping and caches.** [sshkeys](pkg/sshkeys/reader.go) reuses
+`directoryquery` protected-machine, schema-certified, strictly paged complete
+censuses. Two matching inventories within four scans are mandatory; returned
+DNs must belong to the exact configured naming context, not merely share a DN
+suffix. Metadata, identity, duplicate, range, referral, missing-base, paging
+and source failures are not absence. Full source/attribute ACL visibility is
+an operator prerequisite; LDAP cannot prove silently hidden data absent.
+[Shared SSH semantics](pkg/identityquery/ssh.go) own provider availability,
+domain selection, complete projection validation and detached results.
+Protected controller/machine/topology/committed-USN checkpoints fence each
+read and publication, as do context cancellation and generation retirement.
+The handler borrows/closes the machine source per request. Keys never enter
+POSIX/DNS caches, persistence, ID allocation, credential handling or host files.
+There is no persistent key cache or retained enumeration/client lease.
+
+DNS/explicit NetBIOS qualifiers and the explicit domain selector must agree.
+Unqualified names require every selected domain to certify coverage;
+duplicates are ambiguous. Users match canonical account names, returning
+`account@configuredDNS`; hosts match explicit canonical names/aliases and
+return the published hostname. No UPN-prefix alias, user/host substitution,
+DNS answer or caller-supplied alias is learned. A supplied host alias must
+already match the same published record; a qualified alias must agree with a
+single selected domain. Unknown aliases fail EINVAL without writes.
+Host names/aliases are bounded literal DNS names or unscoped IP addresses,
+not wildcard, negated, hashed or comma-separated known-hosts patterns.
+
+The [public model](pkg/sshkeys/model.go) uses existing `x/crypto/ssh` parsers.
+Each LDAP value must contain exactly one valid public-key record. Comments
+are discarded, but authorized-key options are rejected rather than stripped:
+removing `command=`/`from=` restrictions would broaden authorization.
+Private/malformed/mismatched text, invalid raw blobs, invalid/duplicate
+multivalues and name/alias collisions reject the complete inventory. Raw blobs
+are revalidated, detached, deduplicated by rejection and deterministically
+ordered at the shared boundary. Recognized stored SSH certificates retain
+their complete blob; no X.509-derived keys, certificate trust/login decision,
+account-state policy or authentication is implemented. sshd/PAM must enforce
+account eligibility and accepted algorithms/certificates.
+
+**Exact wire and failures.** [Source receipts](pkg/protocol/testdata/query_profiles/sssd_ssh_sources.json)
+pin 94 upstream file receipts across seven commits, 19 packaged executable receipts
+(including three obsolete proxy stubs) and 209 linked-library receipts.
+Only GET_VERSION, `0xE1` SSH_GET_USER_PUBKEYS and `0xE2`
+SSH_GET_HOST_PUBKEYS are exposed over bounded 16-byte little-endian framing.
+Version negotiation returns zero. Requests contain uint32 flags
+(`ALIAS=1`, `DOMAIN=2`), inclusive uint32 name length/name/NUL, optional
+inclusive alias length/alias/NUL, and optional inclusive domain
+length/domain/NUL. Domain length zero selects the default/all configured
+scope. Every length, terminator, UTF-8/control character, flag and tail is
+validated before a generation borrow. User ALIAS is deliberately rejected
+with EINVAL rather than silently discarded as upstream does; stock
+authorizedkeys never supplies it. Alias support is read-only and host-only.
+
+Success is uint32 key count, uint32 reserved zero; per key: uint32 flags zero,
+inclusive canonical-name length/name/NUL, uint32 raw-key length, raw SSH
+public blob. Repeated canonical names are intentional. A known keyless object
+returns count zero; authoritative absence returns ENOENT (2). Failures return
+no keys/partial body: EINVAL (22), EIO (5) for unavailable/corrupt/ambiguous
+sources, EACCES (13), EAGAIN (11) for busy/stale generations, EMSGSIZE (90),
+ENOTSUP (95), ETIMEDOUT (110) or ECANCELED (125), then close failed sessions.
+Legacy stock knownhostsproxy masks lookup failures as exit-zero empty output;
+modern knownhosts normalizes selected ENOENT/connection failures. Do not
+interpret tool success/empty output as host authorization or assume
+downstream SSH/DNS fallback is prevented. The adapter preserves actual wire
+errors and records failures; it does not fabricate success to emulate clients.
+
+**Budgets and runtime.** Each connection reserves 8 MiB for complete source,
+decode, detached projection and framing scratch; no NSS/automount enumeration
+reservation attaches to SSH. Limits: 4,096 raw/projected records, 512 KiB
+per raw census/page and combined detached projection, 128 objects/page,
+64 keys/64 aliases per record, 1,024-byte names, 24 KiB key text, 16 KiB raw
+public blobs, 128 KiB final packet. Oversized complete replies fail without
+truncation. These are accounted working-set bounds, not measured RSS.
+Effective planning, runtime source flags, admission and capabilities agree.
+The finite `ssh` metrics label records latency/error/timeout/cancellation;
+kernel-peer denials are separate, and ordinary authoritative absence is not
+a request failure. Key material is not logged.
+
+**Evidence and boundary.** Tests exercise actual TLS and mutually confidential
+GSS-sealed machine reads across multiple pages without identity-cache writes,
+real daemon sockets with denied/explicitly admitted kernel UIDs and zero denied
+source work, source/DTO/crypto corruption, independent provider switches,
+qualifier/type collisions, keyless versus absent identities, exact admission/
+projection limits, source/generation fences and parser fuzzing. Genuine stock
+authorizedkeys and host tools pass all eight tuples, including ELF32 Debian;
+obsolete proxy stubs are not treated as host-query evidence. Five legacy
+proxies and three modern knownhosts replacements are exercised. Stock
+non-ENOENT errno diagnostics are checked independently of tool exit status.
+The final matrix performs 37 genuine queries per profile (296 total), including
+successful 64-key user/host projections and barrier-proven simultaneous stock
+user/host processes. The matrix also passes with race-instrumented container
+responders. Source errors and provider disablement are not inferred solely
+from matching encoder/decoder behavior.
+Existing eight-tuple NSS, native and autofs matrices pass regressions.
+Two-worker wire and public-key fuzzing pass 830,941 executions over two
+30-second runs. Cross-owner statement coverage is 94.7% for the public-key
+model/source, 86.7% for SSH and 86.9% for shared identity queries.
+Re-evaluation corrected protected-session validation before auxiliary schema
+reads, exact combined-domain projection accounting, Unicode folding consistency
+with lookup semantics, pre-source host-alias validation and strict separation
+of user/computer key sources. Actual daemon tests prove default-deny and
+explicit caller admission; failed sockets return data-less errors, close
+and increment request errors.
+The final unchanged `make check` passes formatting, offline module/static
+checks, resources/build, maintained tests/vet, both fixed-seed count-two race
+passes and random count-three races, without weakened selectors or timeouts.
+Final Windows amd64/Linux arm64 cross-builds pass compilation checks only.
+Live AD provisioning, actual sshd/SSH client integration and additional
+server ABIs remain unqualified. LQ06.5-LQ06.9 remain open.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -2055,11 +2202,14 @@ in [section 7.8](#78-lq061-netgroup-implementation); NSS databases implemented i
 [section 7.9](#79-lq062-services-hosts-and-networks). LQ06.1 and LQ06.2 are DONE
 offline/synthetically; LQ06.3 is also DONE offline/synthetically
 (see [section 7.10](#710-lq063-read-only-sssd-automount-queries)).
-LQ06.4-LQ06.9 and full phase exit remain open.
+LQ06.4 is also DONE offline/synthetically
+(see [section 7.11](#711-lq064-sssd-ssh-public-key-queries)).
+LQ06.5-LQ06.9 and full phase exit remain open.
 
-Implement netgroup, services and host/network families according to actual
-upstream client availability. Then add independent SSSD automount/SSH/sudo
-read-only adapters and selected InfoPipe queries. Use subcommits per family.
+Netgroups, services, host/network, automount and SSH families are implemented
+as described above. Next add the independent read-only SSSD sudo adapter,
+selected InfoPipe queries and the remaining provisioned extensions. Use
+subcommits per family.
 Each declares source schema, search base, projection, case/nesting rules,
 security boundary, complete snapshot/negative semantics and capacity policy.
 No provider configured means explicitly unsupported, not invented entries.
@@ -2071,7 +2221,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 | LQ06.1 **DONE (offline/synthetic)** | Netgroup triples/nesting and actual client-local stateful iteration | Cycles, missing referenced groups, empty versus wildcard fields, duplicate triples, nesting/byte limits |
 | LQ06.2 **DONE (offline/synthetic)** | NSS services/hosts/networks for client-supported commands | Name/address/family/protocol distinctions, aliases, IPv4/IPv6 lengths, authoritative absence versus resolver outage |
 | LQ06.3 **DONE (offline/synthetic)** | SSSD automount map/key lookups and iteration | Missing map/key, complete snapshot, invalid mount text, stale generation; zero host mount/unit mutation |
-| LQ06.4 | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
+| LQ06.4 **DONE (offline/synthetic)** | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
 | LQ06.5 | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |
 | LQ06.6 | Enumerated read-only InfoPipe methods/properties | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |
 | LQ06.7 | SSSD subordinate UID/GID range query | Explicit provisioned ranges, overlap/overflow, wrong domain/type, absence versus source failure; no allocation or host subuid/subgid file mutation |
