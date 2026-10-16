@@ -47,12 +47,14 @@ type Responder struct {
 	enumeration               bool
 	netgroups                 bool
 	services, hosts, networks bool
+	subIDs                    bool
 }
 
 type Options struct {
 	Enumeration               bool
 	Netgroups                 bool
 	Services, Hosts, Networks bool
+	SubIDs                    bool
 }
 
 func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
@@ -62,8 +64,12 @@ func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits ne
 func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
 	r, err := New(profileID, borrow, limits)
 	if err == nil {
+		if err := validateSubIDProfile(profileID, options.SubIDs); err != nil {
+			return nil, err
+		}
 		r.enumeration, r.netgroups = options.Enumeration, options.Netgroups
 		r.services, r.hosts, r.networks = options.Services, options.Hosts, options.Networks
+		r.subIDs = options.SubIDs
 		if r.limits.MaxBytes < r.ConnectionReservation() {
 			return nil, errors.New("SSSD snapshot byte budget is smaller than its connection reservation")
 		}
@@ -83,6 +89,9 @@ func (r *Responder) ConnectionReservation() int64 {
 		if enabled {
 			reservation += netutil.FramedQueryDatabaseWorkingBytes
 		}
+	}
+	if r.subIDs {
+		reservation += netutil.FramedQuerySubIDWorkingBytes
 	}
 	return reservation
 }
@@ -249,6 +258,9 @@ func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 	if _, known := databaseKind(command); known {
 		return r.parseDatabase(command, request.Body)
 	}
+	if command == "GET_SUBID_RANGES" {
+		return r.parseSubID(request.Body)
+	}
 	if command == "SETNETGRENT" && !r.netgroups {
 		return lookup{}, queryError(identityquery.Unsupported, "SSSD netgroup provider is disabled")
 	}
@@ -311,6 +323,9 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 	}
 	if query.command == "SETNETGRENT" {
 		return r.netgroup(ctx, query.name)
+	}
+	if query.command == "GET_SUBID_RANGES" {
+		return r.subID(ctx, query.name)
 	}
 	if _, known := databaseKind(query.command); known {
 		return r.database(ctx, query, enumeration)

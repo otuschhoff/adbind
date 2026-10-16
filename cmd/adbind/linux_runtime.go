@@ -394,7 +394,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			}
 		} else if endpoint.Kind == "sssd-nss" {
 			options := sssdquery.Options{Enumeration: enumeration, Netgroups: endpoint.Netgroups,
-				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks}
+				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, SubIDs: endpoint.SubIDs}
 			responder, err := sssdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
 			if err != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
@@ -429,6 +429,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			Enumeration: enumeration, Netgroups: endpoint.Netgroups, Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, Automount: endpoint.Automount,
 			SSHUsers: endpoint.SSHUsers, SSHHosts: endpoint.SSHHosts,
 			Sudo:         endpoint.Sudo,
+			SubIDs:       endpoint.SubIDs,
 			Capabilities: capabilities, Adapter: adapter, Access: access})
 	}
 	engine.queryWork = netutil.NewWork(cfg.ServiceLimits)

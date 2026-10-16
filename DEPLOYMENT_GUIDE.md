@@ -1006,6 +1006,86 @@ callers admitted by the socket. Optional ordinary NSS databases require their
 own explicitly configured, qualified providers; these allowlists do not enable
 them or make LDAP data generally public. Netgroups have the separate opt-in below.
 
+#### Provisioned subordinate UID/GID ranges (LQ06.7)
+
+```yaml
+winbind: {enabled: false}
+identity_queries:
+  subids:
+    enabled: true
+    schema: ipa-subid-ad
+    base_dn: 'OU=SubIDs,DC=example,DC=test'
+  endpoints:
+    - name: nss
+      enabled: true
+      kind: sssd-nss
+      profile: debian12-amd64
+      path: /run/adbind/nss
+      mode: "0666"
+```
+
+This is a read-only, default-off NSS command, not a new socket or an allocator.
+It uses the public NSS socket's mode/ownership policy, not SSH/sudo/InfoPipe
+allowlists. A connection reserves 8 MiB (2 MiB base plus 6 MiB census scratch),
+additive with other enabled NSS families and charged to shared admission.
+Policy/source/endpoint changes require restart. Plan/status report the source
+policy, `subids` flag and `GET_SUBID_RANGES` capability; request metrics use `nss`.
+
+The operator must provision a custom AD schema and readable complete allocation
+subtree; this is **not standard AD schema or live FreeIPA support**. The fixed
+profile uses `ipaSubordinateId` and the original FreeIPA OIDs for single-valued
+`ipaOwner`, `ipaSubUidNumber`, `ipaSubUidCount`, `ipaSubGidNumber` and
+`ipaSubGidCount`. All four numeric attributes must be AD **LargeInteger**
+(`attributeSyntax: 2.5.5.16`, `oMSyntax: 65`), not signed 32-bit Integer:
+legitimate upstream allocations begin above 2147483647. `ipaOwner` must be an
+AD DS-DN attribute (`2.5.5.1`, `127`, DS-DN oMObjectClass), not a username/SID.
+The reader certifies OIDs, numeric/DN syntax and single-valued storage before
+reading records. Use a structural record class permitting the auxiliary
+`ipaSubordinateId` class; the class must be query-visible on each record.
+See the [exact OIDs and wire contract](LINUX_QUERY_PROTOCOL_DESIGN.md#714-lq067-provisioned-subordinate-id-ranges).
+Adbind never installs schema or creates/modifies allocation records.
+
+Each owner may have one record containing **both** ranges. Starts/counts are
+independently provisioned positive uint32 values; counts need not be 65536 and
+UID/GID intervals need not match. Exclusive `start+count` must be at most
+4294967295, excluding root and the all-ones ID and preventing ILP32 containment
+overflow. Duplicate equivalent owner DNs, partial/multivalued/noncanonical
+numeric fields, same-namespace overlaps and foreign-domain owner/record DNs
+fail the whole query, including corrupt unselected records. UID/GID namespaces
+are separate; equal numeric intervals across the two namespaces are valid.
+Owners are resolved through the existing canonical/reverse-validated **user**
+query, then matched to their actual DN; no UID/GID/SID-derived allocation or
+guessed IPA DN is used. A missing user and a user without allocations both
+produce the upstream zero-pair reply, but only after complete source and
+identity fences. Outage, denied/schema/partial/unstable source, limits,
+cancellation and generation retirement never become successful absence.
+
+The machine reader owns protected, strictly paged complete scans, requiring
+two consecutive matching inventories within four attempts. Limits are 4096
+records or 512 KiB accounted LDAP census (whichever comes first), 128 records
+per page, 4096-byte DNs, 512 KiB detached combined records and 256-byte request
+owner names. Every configured subID source participates in collision checks,
+even for a qualified owner; this does not scan unrelated directories or hosts.
+There is no allocation cache or host `/etc/subuid`/`/etc/subgid` mutation.
+Operators remain responsible for global allocation authority, conflicts with
+ordinary/local IDs, other hosts/directories, subtree read completeness and
+revocation/rename/deletion/DN-reuse reconciliation. Unselected owner DNs are
+validated for syntax/domain, not exhaustively dereferenced as live users;
+only a resolved, reverse-validated user's actual DN can receive an answer.
+
+Stock `subid: sss` uses genuine `libsubid_sss.so` through shadow's `libsubid`,
+not a glibc NSS module; it connects to the stock NSS socket pathname.
+The example path alone does not redirect installed clients. Provision an
+isolated namespace/path migration explicitly; never take over a live socket.
+The frozen Ubuntu 22.04 packages have no native plugin/library pair, so enabling
+subIDs on that tuple is rejected without affecting its other query features.
+The other seven frozen tuples include genuine i386 qualification. Original
+plugins conflate most server errors with connection errors; public libsubid
+returns -1 for non-success and does **not** fall back per-query with
+`subid: sss files`. Forward range/containment queries are supported; stock reverse
+owner lookup is unimplemented. Offline client/synthetic protected-source
+qualification is not live AD schema, host integration or allocation certification.
+
 #### Core read-only SSSD InfoPipe (LQ06.6)
 
 ```yaml

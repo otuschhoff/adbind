@@ -1,0 +1,59 @@
+package sssdquery
+
+import (
+	"bytes"
+	"context"
+	"errors"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/subidranges"
+)
+
+func validateSubIDProfile(profileID string, enabled bool) error {
+	if enabled && profileID == "ubuntu2204-amd64" {
+		return errors.New("Ubuntu 22.04 frozen packages have no native libsubid/SSSD subid client pair")
+	}
+	return nil
+}
+
+func (r *Responder) parseSubID(body []byte) (lookup, error) {
+	if !r.subIDs {
+		return lookup{}, queryError(identityquery.Unsupported, "SSSD subordinate ID provider is disabled")
+	}
+	if len(body) < 2 || len(body) > subidranges.MaxName+1 || body[len(body)-1] != 0 ||
+		bytes.IndexByte(body[:len(body)-1], 0) >= 0 || !subidranges.ValidOwnerName(string(body[:len(body)-1])) {
+		return lookup{}, queryError(identityquery.InvalidRequest, "subordinate ID owner must be one bounded terminated UTF-8 name")
+	}
+	return lookup{command: "GET_SUBID_RANGES", name: string(body[:len(body)-1])}, nil
+}
+
+func (r *Responder) subID(ctx context.Context, name string) ([]byte, error) {
+	var body []byte
+	called := false
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
+		if service == nil {
+			return queryError(identityquery.Unavailable, "subordinate ID identity service unavailable")
+		}
+		record, err := service.SubIDRanges(ctx, name)
+		if err != nil {
+			return err
+		}
+		e := new(encoder)
+		for _, word := range []uint32{1, 1, record.UID.Start, record.UID.Count, record.GID.Start, record.GID.Count} {
+			e.word(word)
+		}
+		if err := service.CheckCurrent(ctx); err != nil {
+			return err
+		}
+		body = e.body
+		return e.err
+	})
+	if err == nil && !called {
+		err = queryError(identityquery.Unavailable, "subordinate ID generation borrow did not execute")
+	}
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
+	return body, err
+}

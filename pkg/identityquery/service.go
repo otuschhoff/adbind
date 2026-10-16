@@ -13,6 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
 	"github.com/otuschhoff/adbind/pkg/sshkeys"
+	"github.com/otuschhoff/adbind/pkg/subidranges"
 	"github.com/otuschhoff/adbind/pkg/sudorules"
 )
 
@@ -59,6 +60,7 @@ type Scope struct {
 	SSHUsers           func(context.Context) ([]sshkeys.Record, error)
 	SSHHosts           func(context.Context) ([]sshkeys.Record, error)
 	Sudo               func(context.Context) ([]sudorules.Rule, error)
+	SubIDs             func(context.Context) ([]subidranges.Record, error)
 }
 
 type Service struct {

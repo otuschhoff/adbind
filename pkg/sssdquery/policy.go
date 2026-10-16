@@ -15,6 +15,9 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateSubIDProfile(profileID, options.SubIDs); err != nil {
+		return nil, err
+	}
 	var result []string
 	for raw := uint32(0); raw <= 0x130; raw++ {
 		command, known := profile.Command(raw)
@@ -22,6 +25,10 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 			continue
 		}
 		switch command {
+		case "GET_SUBID_RANGES":
+			if options.SubIDs {
+				result = append(result, command)
+			}
 		case "GETSERVBYNAME", "GETSERVBYPORT", "SETSERVENT", "GETSERVENT", "ENDSERVENT":
 			if options.Services {
 				result = append(result, command)

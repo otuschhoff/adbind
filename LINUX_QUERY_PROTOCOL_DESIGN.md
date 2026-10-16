@@ -2325,6 +2325,112 @@ and random count-three race gates at existing timeouts; Windows amd64/Linux
 arm64 cross-builds are compilation checks only. Live AD, installed system-bus
 policy/host deployment and other server ABIs remain unqualified.
 
+### 7.14 LQ06.7 provisioned subordinate ID ranges
+
+**Implemented boundary:** default-off `identity_queries.subids`, schema
+`ipa-subid-ad` and explicit exact-domain `base_dn`, on an existing `sssd-nss`
+endpoint only. It adds `GET_SUBID_RANGES` to capabilities/status, not a new
+socket, authentication path, cache, allocator or host subuid/subgid publisher.
+The public NSS socket policy applies; sensitive-family allowlists are unrelated.
+Configuration requires restart. Ubuntu 22.04's frozen native packages lack
+libsubid and its SSSD plugin, so this family is explicitly rejected for that
+tuple; its other commands remain supported.
+
+**Source decision:** operator-provisioned separate AD records use FreeIPA
+4.12.2's `ipaSubordinateId` auxiliary class and attribute OIDs, verified at
+`c7da7e0dc979c2ecd834a0727114f53cdf878297`. This is a custom AD adaptation,
+not a built-in AD schema or a FreeIPA backend:
+
+| Class/attribute | Original OID | Required AD representation |
+|---|---|---|
+| ipaSubordinateId | 2.16.840.1.113730.3.8.24.4 | Query-visible auxiliary class |
+| ipaOwner | 2.16.840.1.113730.3.8.23.13 | Single DS-DN: syntax 2.5.5.1, oMSyntax 127, oMObjectClass `2b0c0287731c00854a` |
+| ipaSubUidNumber | 2.16.840.1.113730.3.8.23.7 | Single LargeInteger: syntax 2.5.5.16, oMSyntax 65 |
+| ipaSubUidCount | 2.16.840.1.113730.3.8.23.8 | Single LargeInteger |
+| ipaSubGidNumber | 2.16.840.1.113730.3.8.23.10 | Single LargeInteger |
+| ipaSubGidCount | 2.16.840.1.113730.3.8.23.11 | Single LargeInteger |
+
+The class's structural host record must permit those auxiliary attributes.
+No `ipaUniqueID` UUID semantics, nonexistent ceiling attributes or guessed IPA
+owner DNs are invented. The optional typed schema extension in `directoryquery`
+certifies storage metadata as well as OIDs, without changing other profiles'
+schema contracts. AD's Integer syntax cannot preserve high-bit starts;
+Microsoft's [LDAP representation table](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/7cda533e-d7a4-4aec-a517-91d02ff4a1aa)
+defines the required LargeInteger and DS-DN representations.
+
+`subidranges` detaches and validates one complete UID/GID pair per owner.
+User-approved policy allows independent starts/counts rather than imposing
+FreeIPA allocator defaults (equal starts and 65536 counts). Both starts/counts
+are positive canonical decimal uint32, with exclusive end at most 4294967295;
+root, the all-ones sentinel and ILP32 containment overflow are excluded.
+Equivalent LDAP owner DNs are unique, including multivalued-RDN equivalence.
+Sorted per-namespace interval checks reject overlap, permit adjacency and
+allow equal UID/GID numeric intervals across separate namespaces.
+
+The handler reuses the protected Domain machine session and shared complete
+reader. Exact-base coverage, fixed projection/OID/type checks, strict paging,
+GUID/USN identities and two matching inventories within four scans precede
+publication. Source bounds remain 4096 records/512 KiB accounted raw inventory,
+128 entries/page and 4096-byte DNs; byte bounds usually dominate record count.
+Detached combined inventories are also capped at 4096 records/512 KiB.
+The NSS connection adds 6 MiB census working set to its 2 MiB base reservation,
+additive with other optional families, using existing global/local admission.
+
+The identity owner resolves/reverse-validates a canonical **user** and matches
+its actual DN, never deriving ranges from ordinary IDs/SIDs or matching CN
+alone. Every configured subID source is checked for collisions, including
+sources outside the request's name qualifier. Source checkpoints and the final
+identity/generation/context fences cover success **and absence**; a changed
+identity revision retries the whole read at most once. There is no stale
+allocation fallback. This does not prove referential integrity of every
+unselected owner: syntax/domain are checked, and only a resolved user's exact
+DN is eligible for an answer. Operators own ACL completeness, DN reuse/
+rename/deletion/revocation and conflicts with ordinary IDs, host files and
+other directories/allocators outside the served sources.
+
+**Frozen wire/client contract:** command `0x130`, protocol version 1, one
+nonempty NUL-terminated UTF-8 owner name (at most 256 bytes), no type/flags/
+numeric argument. Successful little-endian uint32 body is
+`[1,1,uidStart,uidCount,gidStart,gidCount]` (40-byte frame). Missing user or
+missing allocation is `[0,0]` (24-byte frame), not ENOENT. Errors have a
+16-byte header and no body, preserving typed errno; limits/outage/schema/
+denial/instability/cancellation never become zero pairs. Native libsubid
+structs contain architecture-sized unsigned longs and are never serialized.
+Most stock plugin errors map to ERROR_CONN; EAGAIN maps to ERROR; zero pairs
+map to UNKNOWN_USER. Public libsubid returns -1 for non-success without
+per-query `sss files` fallback. Stock containment checks are forward-only;
+reverse owner lookup is an unimplemented plugin stub, not a new protocol.
+
+**Qualification:** compact [source receipts](pkg/protocol/testdata/query_profiles/sssd_subid_sources.json)
+and [released-client receipts](pkg/protocol/testdata/query_profiles/sssd_subid_clients.json)
+pin the independent original contracts, genuine library/plugin ABI pairs and
+Ubuntu 22.04's explicit absence. The seven remaining frozen tuples include a
+genuine ELF32 Debian 12 pair, distinct from the older mixed idmap fixture.
+Protected TLS/GSS-sealed synthetic LDAP tests cross page boundaries without
+identity-cache writes; real daemon tests prove opt-in/default-disabled
+isolation, accurate capabilities, public NSS policy and shared-byte-budget
+exclusion. Negative controls include invalid unselected records, overlap/
+overflow/domain/type/storage errors, incomplete/denied/unstable sources and
+late context/revision/generation fences. Live AD schema provisioning, global
+allocation correctness, installed host clients and other server ABIs remain
+unqualified. LQ06.8-LQ06.9 and Level B remain open.
+
+The seven genuine client pairs pass normal and nested race-instrumented
+responder matrices, with signed-package/digest-backed receipts and ELF32 ABI
+assertions. Re-run with restored frozen artifacts via
+`ADBIND_SSSD_SUBID_INVENTORY=/absolute/path/client-inventory.json` and
+`go test -v ./pkg/sssdquery -run '^TestStockSSSDSubIDMatrix$' -count=1`;
+set `ADBIND_SSSD_SUBID_RACE=1` for instrumented nested responders.
+Five focused shuffled race repetitions pass, followed by three repeated shared
+reader/owner re-evaluations. Re-evaluation repaired canonical equivalent-source
+DN rejection and proves that an identity revision change re-reads allocations
+rather than reusing the first result. Request/range/DN fuzzing passes 715748
+executions. Focused statement coverage is 95.6% `subidranges`, 86.8% shared
+identity owner and 87.2% NSS adapter. Existing eight-profile NSS/native/autofs/
+SSH/sudo/InfoPipe matrices pass. The unchanged full `make check` passes both
+fixed-seed count-two and random count-three race gates at existing timeouts;
+Windows amd64/Linux arm64 command/owner builds are compilation evidence only.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -2501,7 +2607,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 | LQ06.4 **DONE (offline/synthetic)** | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
 | LQ06.5 **DONE (offline/synthetic)** | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |
 | LQ06.6 **DONE (offline/synthetic)** | Explicitly selected core read-only InfoPipe methods/properties; no list/filter methods | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |
-| LQ06.7 | SSSD subordinate UID/GID range query | Explicit provisioned ranges, overlap/overflow, wrong domain/type, absence versus source failure; no allocation or host subuid/subgid file mutation |
+| LQ06.7 **DONE (offline/synthetic)** | SSSD subordinate UID/GID range query | Explicit provisioned ranges, overlap/overflow, wrong domain/type, absence versus source failure; no allocation or host subuid/subgid file mutation |
 | LQ06.8 | SSSD certificate-to-name/list query | Qualified identity matching, exact provider mapping policy, malformed/ambiguous certificate, no-match versus failure; no certificate-authentication success claim |
 | LQ06.9 | Optional winbind WINS/name-service queries | Verified NetBIOS name/type/address semantics and real configured provider; DNS cache success is not a WINS answer |
 

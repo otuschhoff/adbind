@@ -34,6 +34,13 @@ LQ06.6 adds independently enabled SSSD InfoPipe core user/group identity,
 membership and configured-domain objects on system D-Bus, with its own mandatory
 authenticated-sender UID allowlist. No raw attributes, list/filter methods,
 backend control, host bus-policy installation or SSSD name takeover is enabled.
+LQ06.7 adds opt-in subordinate UID/GID range reads on the NSS socket from an
+explicitly provisioned IPA-compatible AD schema/base. One complete, independently
+valued UID/GID pair is linked to the validated user's actual DN; complete
+inventories reject duplicate owners, same-namespace overlaps and overflow.
+Seven genuine libsubid/plugin pairs are qualified, including ELF32; the frozen
+Ubuntu 22.04 tuple cannot enable this family. No allocation or host subuid/subgid
+file mutation is performed.
 Remaining optional query families remain unsupported. Sensitive-family UID
 allowlists authorize callers, not provider enablement, SSH login or sudo policy
 decisions.

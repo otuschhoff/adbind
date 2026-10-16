@@ -55,5 +55,5 @@ func (c *Config) QueryDirectoryReadsEnabled() bool {
 		return true
 	}
 	return c != nil && c.SSSDNSSEnabled() && c.IdentityQueries != nil &&
-		(c.IdentityQueries.Services.Enabled || c.IdentityQueries.Hosts.Enabled || c.IdentityQueries.Networks.Enabled)
+		(c.IdentityQueries.Services.Enabled || c.IdentityQueries.Hosts.Enabled || c.IdentityQueries.Networks.Enabled || c.IdentityQueries.SubIDs.Enabled)
 }
