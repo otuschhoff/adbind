@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
 	"github.com/otuschhoff/adbind/pkg/sshkeys"
+	"github.com/otuschhoff/adbind/pkg/subidranges"
 	"github.com/otuschhoff/adbind/pkg/sudorules"
 )
 
@@ -193,6 +194,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 	var automaps func(context.Context) ([]automountmap.Map, error)
 	var sshUsers, sshHosts func(context.Context) ([]sshkeys.Record, error)
 	var sudo func(context.Context) ([]sudorules.Rule, error)
+	var subids func(context.Context) ([]subidranges.Record, error)
 	if cfg != nil {
 		policy, err := cfg.EffectiveQueryNetgroups()
 		if err != nil {
@@ -226,6 +228,11 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 			return nil, err
 		}
 		sudo = directoryProvider(owner, sudoPolicy, sudorules.Read)
+		subidPolicy, err := cfg.EffectiveQuerySubIDs()
+		if err != nil {
+			return nil, err
+		}
+		subids = directoryProvider(owner, subidPolicy, subidranges.Read)
 		automountPolicy, err := cfg.EffectiveQueryAutomount()
 		if err != nil {
 			return nil, err
@@ -262,6 +269,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 		Services:  services, Hosts: hosts, Networks: networks, Automount: automaps, DatabaseCheckpoint: owner.QueryDirectoryCheckpoint,
 		SSHUsers: sshUsers, SSHHosts: sshHosts,
 		Sudo:       sudo,
+		SubIDs:     subids,
 		Checkpoint: owner.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)

@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "qualification": "genuine signed native libsubid and SSSD plugin; Ubuntu 22.04 explicitly unsupported",
+  "runner": {
+    "inventory_env":"ADBIND_SSSD_SUBID_INVENTORY",
+    "race_env":"ADBIND_SSSD_SUBID_RACE=1 builds nested amd64 responders with -race and CGO_ENABLED=1; both build metadata and running helper assert instrumentation; genuine ELF32 clients remain native.",
+    "run_receipts":"results_directory/qualification-receipt.json and qualification-receipt-race.json contain candidate/log digests, race mode and seven native profile results; Ubuntu22.04 rejection is separate.",
+    "command":"env -u GOROOT GOTOOLCHAIN=go1.26.9 ADBIND_SSSD_SUBID_INVENTORY=/absolute/restored/client-inventory.json go test ./pkg/sssdquery -run '^(TestSSSDSubID(Client|Source)Receipt|TestStockSSSDSubIDMatrix)$' -count=1 -v",
+    "short_mode":"external matrix skipped with -short; digest/source receipt tests remain enabled",
+    "isolation":"immutable seven restored images; read-only root/network none; session evidence mounts; container-only NSS socket/config; no host NSS/AD edits"
+  },
+  "trust_roots": {
+    "debian": "pre-existing Debian archive keyring; gpgv InRelease -> signed Packages.xz SHA256 -> exact package SHA256",
+    "ubuntu": "archive keyring in exact frozen Ubuntu image; same signed-index chain",
+    "rocky": "official HTTPS https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-Rocky-9",
+    "fedora": "official HTTPS https://fedoraproject.org/fedora.gpg, selected Fedora 44 certificate",
+    "suse": "SUSE 16 key byte-identical in frozen image and official HTTPS https://download.opensuse.org/distribution/leap/16.0/repo/oss/noarch/suse-build-key-12.0-160000.3.1.noarch.rpm"
+  },
+  "tuples": [
+    {"id":"ubuntu2204-amd64","image_id":"sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b","status":"unsupported-no-released-native-abi","binaries":{},"packages":[]},
+    {
+      "id":"ubuntu2404-amd64","image_id":"sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533","status":"signed-released-native-pair",
+      "binaries":{
+        "plugin":{"path":"/usr/lib/x86_64-linux-gnu/libsubid_sss.so","sha256":"e4de13309e4a9654a9a2225266692144a5bede9d0704d2166f64e5e7bc694487","elf_class":2},
+        "library":{"path":"/usr/lib/x86_64-linux-gnu/libsubid.so.4","sha256":"300928d7889c085a8af95c5b5d3929fb948ddb76e4b5e9acd4ca9fe3f3456fef","elf_class":2},
+        "header":{"path":"/headers/shadow/subid.h","sha256":"f5f0913bed21b422668e4ae3de200f668564f73b5ee1581ebc5438cba865f96f","elf_class":0}
+      },
+      "packages":[
+        {"Archive":"sssd-common_2.9.4-1.1ubuntu6.8_amd64.deb","SHA256":"88686d431f1425a31e3abd98ab422a0edc14f662219f8d79f1d38fc04fc154fc","Method":"signed-release-index-sha256","Signers":["F6ECB3762474EDA9D21B7022871920D1991BC93C"],"Evidence":{"path":"/evidence/debian-ubuntu-verified.json","sha256":"672c84879e39155aefdcf5d66fe7c96b826880b53c38b6a9693df91036f2ab95"}},
+        {"Archive":"libsubid4_4.13+dfsg1-4ubuntu3.2_amd64.deb","SHA256":"ba97fd28c53560a8d2a2261e8f75a7ab4112535b12f9fe1d50970c30051da0da","Method":"signed-release-index-sha256","Signers":["F6ECB3762474EDA9D21B7022871920D1991BC93C"],"Evidence":{"path":"/evidence/debian-ubuntu-verified.json","sha256":"672c84879e39155aefdcf5d66fe7c96b826880b53c38b6a9693df91036f2ab95"}}
+      ]
+    },
+    {
+      "id":"debian12-amd64","image_id":"sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746","status":"signed-released-native-pair",
+      "binaries":{
+        "plugin":{"path":"/usr/lib/x86_64-linux-gnu/libsubid_sss.so","sha256":"d161ef5e3254b8eca9417ac9c5df0302ea3f285dfd7a3d78d7066455eaef2e64","elf_class":2},
+        "library":{"path":"/usr/lib/x86_64-linux-gnu/libsubid.so.4","sha256":"4452f030feb6d2e95d0cf1a381e1f714e7abe2ba833ac001f9c7175a8c56e366","elf_class":2},
+        "header":{"path":"/headers/shadow/subid.h","sha256":"f5f0913bed21b422668e4ae3de200f668564f73b5ee1581ebc5438cba865f96f","elf_class":0}
+      },
+      "packages":[
+        {"Archive":"sssd-common_2.8.2-4+deb12u1_amd64.deb","SHA256":"f768f17de992b36d52142cd06e718fac864f44897ffc11d02efb8b01fd756d87","Method":"signed-release-index-sha256","Signers":["4CB50190207B4758A3F73A796ED0E7B82643E131","B8E5F13176D2A7A75220028078DBA3BC47EF2265","4D64FEC119C2029067D6E791F8D2585B8783D481"],"Evidence":{"path":"/evidence/debian-ubuntu-verified.json","sha256":"672c84879e39155aefdcf5d66fe7c96b826880b53c38b6a9693df91036f2ab95"}},
+        {"Archive":"libsubid4_4.13+dfsg1-1+deb12u2_amd64.deb","SHA256":"5c1c214484e57bcfaff4136e6cdbe4e8108776c7159ce7c9087218896a5eb12d","Method":"signed-release-index-sha256","Signers":["4CB50190207B4758A3F73A796ED0E7B82643E131","B8E5F13176D2A7A75220028078DBA3BC47EF2265","4D64FEC119C2029067D6E791F8D2585B8783D481"],"Evidence":{"path":"/evidence/debian-ubuntu-verified.json","sha256":"672c84879e39155aefdcf5d66fe7c96b826880b53c38b6a9693df91036f2ab95"}}
+      ]
+    },
+    {
+      "id":"debian13-amd64","image_id":"sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09","status":"signed-released-native-pair",
+      "binaries":{
+        "plugin":{"path":"/usr/lib/x86_64-linux-gnu/libsubid_sss.so","sha256":"5d70a6d9b38fb27a92f3d7677479559cd97fad17d20a9c2580cdd76b1a5d0e22","elf_class":2},
+        "library":{"path":"/usr/lib/x86_64-linux-gnu/libsubid.so.5","sha256":"a9244fdba32fa60f3ece6833d6ace44852a2c39b9372bdad3e3c22afcbc5b927","elf_class":2},
+        "header":{"path":"/headers/shadow/subid.h","sha256":"77a768e8a997d3f87fc55bfb2114048ad0f3163021ecad4cb9e43612e7dc2f1c","elf_class":0}
+      },
+      "packages":[
+        {"Archive":"sssd-common_2.10.1-2+b1_amd64.deb","SHA256":"3bcb1f6eafd0581f10c7d096e334f03ee752e83d939aa9517facbecb87f6e604","Method":"signed-release-index-sha256","Signers":["4CB50190207B4758A3F73A796ED0E7B82643E131","B8E5F13176D2A7A75220028078DBA3BC47EF2265","41587F7DB8C774BCCF131416762F67A0B2C39DE4"],"Evidence":{"path":"/evidence/debian-ubuntu-verified.json","sha256":"672c84879e39155aefdcf5d66fe7c96b826880b53c38b6a9693df91036f2ab95"}},
+        {"Archive":"libsubid5_4.17.4-2_amd64.deb","SHA256":"4d4faef8143c117a055a9041a7e99f8ba014c420a9b6e2fef5c693482581a204","Method":"signed-release-index-sha256","Signers":["4CB50190207B4758A3F73A796ED0E7B82643E131","B8E5F13176D2A7A75220028078DBA3BC47EF2265","41587F7DB8C774BCCF131416762F67A0B2C39DE4"],"Evidence":{"path":"/evidence/debian-ubuntu-verified.json","sha256":"672c84879e39155aefdcf5d66fe7c96b826880b53c38b6a9693df91036f2ab95"}}
+      ]
+    },
+    {
+      "id":"rocky9-amd64","image_id":"sha256:baff40c4c4ec025128984353982aa04a35179431979c3f62ea75128fd31d0f57","status":"signed-released-native-pair","old_api":true,
+      "binaries":{
+        "plugin":{"path":"/usr/lib64/libsubid_sss.so","sha256":"716b68e26f1194be709b0b9e8732b8ee04a2fae9fca2692869c193c0b20b1a3c","elf_class":2},
+        "library":{"path":"/usr/lib64/libsubid.so.3","sha256":"89cbea38ab1acd3505a72a76841e650e1264e9a57ca45c72ffd24ea16e5277f7","elf_class":2},
+        "header":{"path":"/headers/shadow/subid.h","sha256":"0c87b641ad32943022e782a47388b2c43a7c8a326e354071e1ff1b0d7f478ff5","elf_class":0}
+      },
+      "packages":[
+        {"Archive":"sssd-client-2.9.8-4.el9_8.1.x86_64.rpm","SHA256":"0fa8b64659c52de29cbebef12db972fca7e3ed3331bdffffb114fa8ac457682c","Method":"rpm-signature-and-payload","Signers":["21CB256AE16FC54C6E652949702D426D350D275D"],"Evidence":{"path":"/evidence/rocky9-amd64.signature.log","sha256":"fb25f44a048210d9c249aaebb82916cecc725abc48f9e10cf36d8a69f7657a23"}},
+        {"Archive":"shadow-utils-subid-4.9-8.el9.x86_64.rpm","SHA256":"3d6b0ec42a3415a96cb03595443dbe9f8d5785cf9037a93d9af395d82098e0bd","Method":"rpm-signature-and-payload","Signers":["21CB256AE16FC54C6E652949702D426D350D275D"],"Evidence":{"path":"/evidence/rocky9-amd64.signature.log","sha256":"fb25f44a048210d9c249aaebb82916cecc725abc48f9e10cf36d8a69f7657a23"}}
+      ]
+    },
+    {
+      "id":"leap16-amd64","image_id":"sha256:64ddf0686792fa6f82c2b4fac883b5f84367d4746a3e9f68bb34672b53f86f24","status":"signed-released-native-pair",
+      "binaries":{
+        "plugin":{"path":"/usr/lib64/libsubid_sss.so","sha256":"3ebb3d9958fe57eabccaf60b692a8ae65362aef33270c00bd36182ced62a5b06","elf_class":2},
+        "library":{"path":"/usr/lib64/libsubid.so.5","sha256":"f22910537291d5380147f996b830e0acfa520c637e2fd2482eee9fdb0db08a9e","elf_class":2},
+        "header":{"path":"/headers/shadow/subid.h","sha256":"77a768e8a997d3f87fc55bfb2114048ad0f3163021ecad4cb9e43612e7dc2f1c","elf_class":0}
+      },
+      "packages":[
+        {"Archive":"sssd-2.10.2-160000.5.1.x86_64.rpm","SHA256":"f922e58dc68d03519a0fe136031dcc3f705e9e9a6cba127f1107b0515307c720","Method":"rpm-signature-and-payload","Signers":["1C59D66FCD52563A16933DBCFEC28EAF09D9EA69"],"Evidence":{"path":"/evidence/leap16-amd64.signature.log","sha256":"335dae5d00b3dba347f5d05f2644858e68c907e9f12f012116548d60448e5428"}},
+        {"Archive":"libsubid5-4.17.2-160000.2.2.x86_64.rpm","SHA256":"33cebd6dd30e628275cd6f595bc51014fa97ab1f662f34691412f67ca17bd99e","Method":"rpm-signature-and-payload","Signers":["1C59D66FCD52563A16933DBCFEC28EAF09D9EA69"],"Evidence":{"path":"/evidence/leap16-amd64.signature.log","sha256":"335dae5d00b3dba347f5d05f2644858e68c907e9f12f012116548d60448e5428"}}
+      ]
+    },
+    {
+      "id":"fedora44-amd64","image_id":"sha256:fca445270c7aca2175c913c06981230e90d47a7076ab825b67570bd342d3492b","status":"signed-released-native-pair",
+      "binaries":{
+        "plugin":{"path":"/usr/lib64/libsubid_sss.so","sha256":"9e6e1856162045320b2abc8133b02265080adcb2d730fae5e6c8e3832872da91","elf_class":2},
+        "library":{"path":"/usr/lib64/libsubid.so.5","sha256":"019b34210c20fb8ce182d4a9c7c01d9d4f7093cf5f3e9b9ab4fd800c1c7fde6d","elf_class":2},
+        "header":{"path":"/headers/shadow/subid.h","sha256":"af1d7c5ac7a5764db706e4b7405482c343b988b0954327455f9a818f0ea9ab12","elf_class":0}
+      },
+      "packages":[
+        {"Archive":"sssd-client-2.13.1-2.fc44.x86_64.rpm","SHA256":"1c8667e74435b8baf8668bb3a88776acf9200612acbc221068c73f2560397e41","Method":"rpm-signature-and-payload","Signers":["36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6"],"Evidence":{"path":"/evidence/fedora44-amd64.signature.log","sha256":"7e0c9dafdd87fa3657a5085c2f0e1bae9d52c1a6beac952749c66e5593c0043d"}},
+        {"Archive":"shadow-utils-subid-4.19.0-7.fc44.x86_64.rpm","SHA256":"460627981eb6c94f60a7af7c107c61ef2a9dbe45a07d148d82bb09f4de009737","Method":"rpm-signature-and-payload","Signers":["36F612DCF27F7D1A48A835E4DBFCF71C6D9F90A6"],"Evidence":{"path":"/evidence/fedora44-amd64.signature.log","sha256":"7e0c9dafdd87fa3657a5085c2f0e1bae9d52c1a6beac952749c66e5593c0043d"}}
+      ]
+    },
+    {
+      "id":"debian12-i386","image_id":"sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369","status":"signed-released-native-pair",
+      "binaries":{
+        "plugin":{"path":"/usr/lib/i386-linux-gnu/libsubid_sss.so","sha256":"3f00d0ffb8cd72f0f4bc5ffaa05bf79e257e1b79e0fe5b7ab415f0e4c80dfd49","elf_class":1},
+        "library":{"path":"/usr/lib/i386-linux-gnu/libsubid.so.4","sha256":"073c2647f0fd97b1f9966ae6e73e9b8860aa9b312fa59f9274e0857a138dedd6","elf_class":1},
+        "header":{"path":"/headers/shadow/subid.h","sha256":"f5f0913bed21b422668e4ae3de200f668564f73b5ee1581ebc5438cba865f96f","elf_class":0}
+      },
+      "packages":[
+        {"Archive":"sssd-common_2.8.2-4+deb12u1_i386.deb","SHA256":"8adc23a63fd263cfdb6b7c565b5a417a38b0aa92b90175b30bedea950fee2ff4","Method":"signed-release-index-sha256","Signers":["4CB50190207B4758A3F73A796ED0E7B82643E131","B8E5F13176D2A7A75220028078DBA3BC47EF2265","4D64FEC119C2029067D6E791F8D2585B8783D481"],"Evidence":{"path":"/evidence/debian-ubuntu-verified.json","sha256":"672c84879e39155aefdcf5d66fe7c96b826880b53c38b6a9693df91036f2ab95"}},
+        {"Archive":"libsubid4_4.13+dfsg1-1+deb12u2_i386.deb","SHA256":"66c212798880387eaf90f137c767bf53db3b83aab06625af1e21782d7d39be79","Method":"signed-release-index-sha256","Signers":["4CB50190207B4758A3F73A796ED0E7B82643E131","B8E5F13176D2A7A75220028078DBA3BC47EF2265","4D64FEC119C2029067D6E791F8D2585B8783D481"],"Evidence":{"path":"/evidence/debian-ubuntu-verified.json","sha256":"672c84879e39155aefdcf5d66fe7c96b826880b53c38b6a9693df91036f2ab95"}}
+      ]
+    }
+  ]
+}

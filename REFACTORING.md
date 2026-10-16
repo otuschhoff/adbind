@@ -255,7 +255,29 @@ installed system-bus policy or additional server ABI qualification is claimed.
 The original simpleifp uint64 UID convenience-helper defect remains an explicit
 negative control against the verified uint32 API, not a supported helper claim.
 See [InfoPipe decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#713-lq066-selected-read-only-sssd-infopipe).
-**LQ06.7-LQ06.9 remain open; Level B is incomplete.**
+**LQ06.7 subordinate UID/GID ranges are DONE (offline/synthetic):** default-off
+NSS `GET_SUBID_RANGES` reads operator-provisioned `ipa-subid-ad` records using
+verified FreeIPA OIDs and certified single-valued AD LargeInteger/DN storage.
+The user-approved policy allows one complete pair with independent UID/GID
+starts/counts. Canonical reverse-validated users match their actual owner DN;
+complete protected inventories reject duplicates, same-namespace overlaps,
+foreign-domain/partial/corrupt records and uint32/ILP32 overflow. Combined bounds,
+all-configured-source collision checks and final source/identity/lifetime
+fences apply even to absence, without stale allocation fallback. Shared
+admission adds 6 MiB to the NSS connection reservation; status/capabilities
+reflect only enabled providers. Seven genuine native plugin/libsubid pairs,
+including ELF32, are qualified; Ubuntu 22.04's missing native pair is an
+explicit enablement error, not a foreign-client backport claim. Protected
+TLS/GSS-sealed paging and actual runtime admission/disabled isolation are
+covered. No allocation, schema installation, host subuid/subgid writes or
+live AD/global allocation certification is claimed. Operators own provisioning,
+ACL completeness and owner lifecycle/reconciliation outside served sources.
+Normal and nested-race genuine-client matrices, repeated focused/shared-reader
+races, 715748 fuzz executions, existing eight-profile query-family regressions
+and the unchanged full `make check` pass. Windows amd64/Linux arm64 builds are
+compile-only evidence.
+See [subID decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#714-lq067-provisioned-subordinate-id-ranges).
+**LQ06.8-LQ06.9 remain open; Level B is incomplete.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "source_url": "https://github.com/SSSD/sssd/blob/{commit}/{path}",
+  "sources": [
+    {"version":"2.6.3","commit":"2de0758795605ad2c71b445ea993ea7b80fd322b","profiles":["ubuntu2204-amd64"],"files":[
+      {"path":"src/sss_client/subid/sss_subid.c","sha256":"68bdc6f94d3d8f8d7f348008b14d42ea569343c4e72599e38d5762fe182d3efd"},
+      {"path":"src/sss_client/sss_cli.h","sha256":"5814dc00573f7ea724407a964a3190e1269dd888bfff7b2765782ee595175ecf"},
+      {"path":"src/sss_client/common.c","sha256":"60a7250a710d15fb8f8247e5ebd6ce26fac74d760ce821ca8a7c71a577a822fe"},
+      {"path":"src/responder/nss/nss_protocol_subid.c","sha256":"eda550d211078c56cd6c667c95bc51b48ea9cd7e945cbd5eae129c7662193470"}
+    ]},
+    {"version":"2.9.4","commit":"02d3f214ba5e95e228427594bfef4366fb38a635","profiles":["ubuntu2404-amd64"],"files":[
+      {"path":"src/sss_client/subid/sss_subid.c","sha256":"68bdc6f94d3d8f8d7f348008b14d42ea569343c4e72599e38d5762fe182d3efd"},
+      {"path":"src/sss_client/sss_cli.h","sha256":"f9f96b0314e5510132a3a7f6460dc99013aa75f543c97c70492ec5ed8effd2d2"},
+      {"path":"src/sss_client/common.c","sha256":"fd76e75f09a68965d94a307f4a958f268ee1151a8bd8af71c9df4ed646feafc8"},
+      {"path":"src/responder/nss/nss_protocol_subid.c","sha256":"3d466c3daa2d784145ac070bf83cbcc65d8c6d7a50dec2f683753d08d6b2bb1d"}
+    ]},
+    {"version":"2.8.2","commit":"796b6daee338bc600e5757d4804a17687106a7e1","profiles":["debian12-amd64","debian12-i386"],"files":[
+      {"path":"src/sss_client/subid/sss_subid.c","sha256":"68bdc6f94d3d8f8d7f348008b14d42ea569343c4e72599e38d5762fe182d3efd"},
+      {"path":"src/sss_client/sss_cli.h","sha256":"8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e"},
+      {"path":"src/sss_client/common.c","sha256":"9f4b5c24f0a214829d293b26d1b52c86b465a3c3cc942a6523865009adf406f5"},
+      {"path":"src/responder/nss/nss_protocol_subid.c","sha256":"3d466c3daa2d784145ac070bf83cbcc65d8c6d7a50dec2f683753d08d6b2bb1d"}
+    ]},
+    {"version":"2.10.1","commit":"7de1c5f4df612d6ee9572905f6d4cb365bc38609","profiles":["debian13-amd64"],"files":[
+      {"path":"src/sss_client/subid/sss_subid.c","sha256":"59d015759b5018680cc4f7efd10475af152288557fedacbb96f5b3ae8792d945"},
+      {"path":"src/sss_client/sss_cli.h","sha256":"00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"},
+      {"path":"src/sss_client/common.c","sha256":"fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"},
+      {"path":"src/responder/nss/nss_protocol_subid.c","sha256":"3d466c3daa2d784145ac070bf83cbcc65d8c6d7a50dec2f683753d08d6b2bb1d"}
+    ]},
+    {"version":"2.9.8","commit":"ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20","profiles":["rocky9-amd64"],"files":[
+      {"path":"src/sss_client/subid/sss_subid.c","sha256":"68bdc6f94d3d8f8d7f348008b14d42ea569343c4e72599e38d5762fe182d3efd"},
+      {"path":"src/sss_client/sss_cli.h","sha256":"11f5ab26a56890d5637721ddf0f6b49c0890cbc10b55f0a77ac3a4403f2ad430"},
+      {"path":"src/sss_client/common.c","sha256":"1fb046a00cb1d88758a4c555af0955a49111b1d3f0d045c7dd5ec5c958b6a462"},
+      {"path":"src/responder/nss/nss_protocol_subid.c","sha256":"3d466c3daa2d784145ac070bf83cbcc65d8c6d7a50dec2f683753d08d6b2bb1d"}
+    ]},
+    {"version":"2.10.2","commit":"9a5c416c98c4dfe30a3960555f85d45874d03275","profiles":["leap16-amd64"],"files":[
+      {"path":"src/sss_client/subid/sss_subid.c","sha256":"59d015759b5018680cc4f7efd10475af152288557fedacbb96f5b3ae8792d945"},
+      {"path":"src/sss_client/sss_cli.h","sha256":"00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb"},
+      {"path":"src/sss_client/common.c","sha256":"fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67"},
+      {"path":"src/responder/nss/nss_protocol_subid.c","sha256":"3d466c3daa2d784145ac070bf83cbcc65d8c6d7a50dec2f683753d08d6b2bb1d"}
+    ]},
+    {"version":"2.13.1","commit":"7116806484d141b0f6cb051883041b059b6ab29c","profiles":["fedora44-amd64"],"files":[
+      {"path":"src/sss_client/subid/sss_subid.c","sha256":"59d015759b5018680cc4f7efd10475af152288557fedacbb96f5b3ae8792d945"},
+      {"path":"src/sss_client/sss_cli.h","sha256":"ea9574f581c6696790dc562700b2fcc93a3d2d56959455c02e578c29a06077ba"},
+      {"path":"src/sss_client/common.c","sha256":"eee730199f20431eb0e659e1b9b1e572473346b410fe2ff90f19839e9421dfa9"},
+      {"path":"src/responder/nss/nss_protocol_subid.c","sha256":"3d466c3daa2d784145ac070bf83cbcc65d8c6d7a50dec2f683753d08d6b2bb1d"}
+    ]}
+  ],
+  "shadow_header_url":"https://github.com/shadow-maint/shadow/blob/{commit}/{path}",
+  "header_fixture_transform":"omit only #define SUBID_ABI* template macros; type/function declarations unchanged",
+  "shadow_headers":[
+    {"version":"4.9","commit":"6f9124b7f73d6e31f96a0d441d7a3e54d835642d","path":"libsubid/subid.h","sha256":"0c87b641ad32943022e782a47388b2c43a7c8a326e354071e1ff1b0d7f478ff5","profiles":["rocky9-amd64"]},
+    {"version":"4.13","commit":"24b44b686ea2221405cfd806dede046cf1fd9584","path":"libsubid/subid.h.in","sha256":"729d9e0124c2f2563a14fdf70335b712f9c0cc515a2a5ef7a59b128ca135e984","profiles":["ubuntu2404-amd64","debian12-amd64","debian12-i386"]},
+    {"version":"4.17.2","commit":"6a2ab3d76072d09d5fd2cbe26f44be85c92dc76a","path":"libsubid/subid.h.in","sha256":"617cb94fa3dba17383f9ff37b02ed80577a845017df9bf00ba5ca3a77e2932eb","profiles":["leap16-amd64"]},
+    {"version":"4.17.4","commit":"b23a5823bc2433ac3dc8cbc20fd1d3798ee801b8","path":"libsubid/subid.h.in","sha256":"617cb94fa3dba17383f9ff37b02ed80577a845017df9bf00ba5ca3a77e2932eb","profiles":["debian13-amd64"]},
+    {"version":"4.19.0","commit":"d7ce7e868ed0dd6c17d4a422700e3da1e111e01c","path":"libsubid/subid.h.in","sha256":"71ee0015a039c1019a354c795411e554fa2fd246cc1c601e7961b55b31442011","profiles":["fedora44-amd64"]}
+  ],
+  "schema_source":{"project":"freeipa/freeipa","version":"4.12.2","commit":"c7da7e0dc979c2ecd834a0727114f53cdf878297","path":"install/share/60basev4.ldif","sha256":"1179ebf8c5bef5a46ef2d8728a4c3beb820761772ed7ebb33e9c3eab032b7981"},
+  "schema_oids":{
+    "ipaSubordinateUid":"2.16.840.1.113730.3.8.24.2",
+    "ipaSubordinateGid":"2.16.840.1.113730.3.8.24.3",
+    "ipaSubordinateId":"2.16.840.1.113730.3.8.24.4",
+    "ipaSubordinateIdEntry":"2.16.840.1.113730.3.8.24.5",
+    "ipaSubUidNumber":"2.16.840.1.113730.3.8.23.7",
+    "ipaSubUidCount":"2.16.840.1.113730.3.8.23.8",
+    "ipaSubGidNumber":"2.16.840.1.113730.3.8.23.10",
+    "ipaSubGidCount":"2.16.840.1.113730.3.8.23.11",
+    "ipaOwner":"2.16.840.1.113730.3.8.23.13"
+  },
+  "schema_contract":"Four positive single-valued numeric attributes; single-valued owner DN; original IPA numeric LDAP Integer syntax 1.3.6.1.4.1.1466.115.121.1.27. Approved ipa-subid-ad uses AD LargeInteger numeric representation, independent UID/GID starts/counts, one complete pair per owner, no allocation."
+}

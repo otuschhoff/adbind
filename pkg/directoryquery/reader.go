@@ -44,8 +44,18 @@ type Profile struct {
 	Class      string
 	ClassOID   string
 	Attributes map[string]string
+	Types      map[string]AttributeType
 	// AD statically linked auxiliary classes need not appear on instances.
 	PublishedAttribute string
+}
+
+// AttributeType optionally certifies the AD storage representation as well as
+// its OID. LargeInteger, not AD Integer, preserves high-bit subordinate IDs.
+type AttributeType struct {
+	Syntax      string
+	OMSyntax    string
+	ObjectClass []byte
+	Single      bool
 }
 
 type searcher struct {
@@ -118,8 +128,12 @@ func VerifySchema(ctx context.Context, session Session, profile Profile) error {
 		filter += "(&(objectClass=attributeSchema)(lDAPDisplayName=" + ldap.EscapeFilter(name) + "))"
 	}
 	filter += ")"
+	schemaAttributes := []string{"objectClass", "lDAPDisplayName", "governsID", "attributeID"}
+	if len(profile.Types) != 0 {
+		schemaAttributes = append(schemaAttributes, "attributeSyntax", "oMSyntax", "oMObjectClass", "isSingleValued")
+	}
 	result, err := search.Search(ldap.NewSearchRequest(context, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases,
-		len(profile.Attributes)+1, 0, false, filter, []string{"objectClass", "lDAPDisplayName", "governsID", "attributeID"}, nil))
+		len(profile.Attributes)+1, 0, false, filter, schemaAttributes, nil))
 	if err != nil {
 		return err
 	}
@@ -127,6 +141,10 @@ func VerifySchema(ctx context.Context, session Session, profile Profile) error {
 		return ErrSchema
 	}
 	expected := map[string]string{strings.ToLower(profile.Class): profile.ClassOID}
+	expectedTypes := make(map[string]AttributeType, len(profile.Types))
+	for name, value := range profile.Types {
+		expectedTypes[strings.ToLower(name)] = value
+	}
 	for name, oid := range profile.Attributes {
 		expected[strings.ToLower(name)] = oid
 	}
@@ -141,7 +159,7 @@ func VerifySchema(ctx context.Context, session Session, profile Profile) error {
 				return ErrSchema
 			}
 			key := strings.ToLower(attribute.Name)
-			if attributes[key] || !slices.Contains([]string{"objectclass", "ldapdisplayname", "governsid", "attributeid"}, key) {
+			if attributes[key] || !slices.ContainsFunc(schemaAttributes, func(name string) bool { return strings.EqualFold(name, key) }) {
 				return ErrSchema
 			}
 			attributes[key] = true
@@ -166,12 +184,28 @@ func VerifySchema(ctx context.Context, session Session, profile Profile) error {
 		if value, err := ldapattr.SingleAttribute(entry, attribute); err != nil || value != oid {
 			return ErrSchema
 		}
+		if expected, ok := expectedTypes[key]; ok {
+			for field, want := range map[string]string{"attributeSyntax": expected.Syntax, "oMSyntax": expected.OMSyntax, "isSingleValued": strings.ToUpper(strconv.FormatBool(expected.Single))} {
+				if value, err := ldapattr.SingleAttribute(entry, field); err != nil || value != want {
+					return ErrSchema
+				}
+			}
+			if len(expected.ObjectClass) != 0 {
+				values := entry.GetEqualFoldRawAttributeValues("oMObjectClass")
+				if len(values) != 1 || !bytes.Equal(values[0], expected.ObjectClass) {
+					return ErrSchema
+				}
+			}
+		}
 		seen[key] = true
 	}
 	return nil
 }
 
-type Identity struct{ DN, GUID, USN string }
+type Identity struct {
+	DN, GUID, USN string
+	key           string
+}
 
 func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity, error) {
 	invalid := func() (Identity, error) {
@@ -218,7 +252,7 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 	if number, err := strconv.ParseUint(usn, 10, 64); err != nil || number == 0 {
 		return invalid()
 	}
-	return Identity{strings.ToLower(dn.String()), hex.EncodeToString(guid[0]), usn}, nil
+	return Identity{DN: strings.ToLower(dn.String()), GUID: hex.EncodeToString(guid[0]), USN: usn, key: ldapcache.CanonicalDNKey(dn)}, nil
 }
 
 type record[T any] struct {
@@ -302,10 +336,10 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 			if err != nil {
 				return nil, err
 			}
-			if dns[id.DN] || guids[id.GUID] {
+			if dns[id.key] || guids[id.GUID] {
 				return nil, fmt.Errorf("duplicate directory query source identity")
 			}
-			dns[id.DN], guids[id.GUID] = true, true
+			dns[id.key], guids[id.GUID] = true, true
 			value, err := project(entry)
 			if err != nil {
 				return nil, err

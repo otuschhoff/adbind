@@ -30,6 +30,7 @@ type LinuxSettings struct {
 	QueryAutomount  *QueryAutomountConfig    `json:"query_automount,omitempty"`
 	QuerySSH        *QuerySSHConfig          `json:"query_ssh,omitempty"`
 	QuerySudo       *QueryDatabaseConfig     `json:"query_sudo,omitempty"`
+	QuerySubIDs     *QueryDatabaseConfig     `json:"query_subids,omitempty"`
 	InfoPipe        *QueryInfoPipeConfig     `json:"infopipe,omitempty"`
 }
 
@@ -106,6 +107,10 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if err != nil {
 		return LinuxSettings{}, err
 	}
+	querySubIDs, err := c.EffectiveQuerySubIDs()
+	if err != nil {
+		return LinuxSettings{}, err
+	}
 	infopipe, err := c.EffectiveQueryInfoPipe()
 	if err != nil {
 		return LinuxSettings{}, err
@@ -147,6 +152,9 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	}
 	if querySudo.Enabled {
 		result.QuerySudo = &querySudo
+	}
+	if querySubIDs.Enabled {
+		result.QuerySubIDs = &querySubIDs
 	}
 	if infopipe.Enabled {
 		result.InfoPipe = &infopipe

@@ -1,0 +1,130 @@
+package identityquery
+
+import (
+	"context"
+	"errors"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/directoryquery"
+	"github.com/otuschhoff/adbind/pkg/subidranges"
+)
+
+func subIDFailure(err error) error {
+	switch {
+	case errors.Is(err, subidranges.ErrInvalid):
+		return failure(InvalidMapping, err)
+	case errors.Is(err, subidranges.ErrTooLarge):
+		return failure(TooLarge, err)
+	default:
+		return databaseFailure(err)
+	}
+}
+
+func (s *Service) SubIDRanges(ctx context.Context, name string) (subidranges.Record, error) {
+	var empty subidranges.Record
+	if s == nil || ctx == nil || s.lifetime == nil || !subidranges.ValidOwnerName(name) {
+		return empty, failure(InvalidRequest, errors.New("subordinate ID query requires a bounded owner name, service and context"))
+	}
+	if err := s.CheckCurrent(ctx); err != nil {
+		return empty, err
+	}
+	_, indexes, err := s.parseName(name)
+	if err != nil {
+		return empty, err
+	}
+	for _, index := range indexes {
+		if s.scopes[index].SubIDs == nil || s.scopes[index].DatabaseCheckpoint == nil {
+			return empty, failure(Unsupported, errors.New("subordinate ID provider/checkpoint not configured for every selected domain"))
+		}
+	}
+	result, err := execute(ctx, s, func(view session) (subidranges.Record, error) {
+		user, ownerIndex, userErr := s.userName(view, name)
+		if userErr != nil && CodeOf(userErr) != NotFound {
+			return empty, userErr
+		}
+		if userErr == nil {
+			if err := directoryquery.ValidateBase(user.DN, s.scopes[ownerIndex].DNSName); err != nil {
+				return empty, failure(InvalidMapping, err)
+			}
+		}
+		var records []subidranges.Record
+		var checks []func(context.Context) error
+		size := 0
+		// Validate every configured allocation source, even for a qualified
+		// owner, so another served domain cannot hide a colliding interval.
+		for _, scope := range s.scopes {
+			if scope.SubIDs == nil {
+				continue
+			}
+			if scope.DatabaseCheckpoint == nil {
+				return empty, failure(Unsupported, errors.New("subordinate ID source checkpoint not configured"))
+			}
+			check, err := scope.DatabaseCheckpoint(ctx)
+			if err != nil {
+				return empty, subIDFailure(err)
+			}
+			if check == nil {
+				return empty, failure(Unavailable, errors.New("subordinate ID source checkpoint unavailable"))
+			}
+			checks = append(checks, check)
+			source, err := scope.SubIDs(ctx)
+			if err != nil {
+				return empty, subIDFailure(err)
+			}
+			source, err = subidranges.Validate(source)
+			if err != nil {
+				return empty, subIDFailure(err)
+			}
+			for _, record := range source {
+				if err := directoryquery.ValidateBase(record.OwnerDN, scope.DNSName); err != nil {
+					return empty, failure(InvalidMapping, err)
+				}
+				if len(records) >= subidranges.MaxRecords || record.AccountedBytes() > subidranges.MaxBytes-size {
+					return empty, failure(TooLarge, subidranges.ErrTooLarge)
+				}
+				size += record.AccountedBytes()
+				records = append(records, record)
+			}
+		}
+		records, err := subidranges.Validate(records)
+		if err != nil {
+			return empty, subIDFailure(err)
+		}
+		var result subidranges.Record
+		found := false
+		if userErr == nil {
+			owner, err := ldap.ParseDN(user.DN)
+			if err != nil || len(owner.RDNs) == 0 {
+				return empty, failure(InvalidMapping, subidranges.ErrInvalid)
+			}
+			for _, record := range records {
+				dn, err := ldap.ParseDN(record.OwnerDN)
+				if err != nil {
+					return empty, failure(InvalidMapping, err)
+				}
+				if owner.EqualFold(dn) {
+					result, found = record, true
+				}
+			}
+		}
+		for _, check := range checks {
+			if err := check(ctx); err != nil {
+				return empty, subIDFailure(err)
+			}
+		}
+		if err := s.CheckCurrent(ctx); err != nil {
+			return empty, err
+		}
+		if !found {
+			return empty, failure(NotFound, errors.New("owner has no provisioned subordinate ID pair in complete inventory"))
+		}
+		return result, nil
+	})
+	if err != nil && CodeOf(err) != NotFound {
+		return empty, err
+	}
+	if current := s.CheckCurrent(ctx); current != nil {
+		return empty, current
+	}
+	return result, err
+}

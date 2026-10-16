@@ -27,6 +27,7 @@ type IdentityQueriesConfig struct {
 	Automount   QueryAutomountConfig  `yaml:"automount" json:"automount"`
 	SSH         QuerySSHConfig        `yaml:"ssh" json:"ssh"`
 	Sudo        QueryDatabaseConfig   `yaml:"sudo" json:"sudo"`
+	SubIDs      QueryDatabaseConfig   `yaml:"subids" json:"subids"`
 	InfoPipe    QueryInfoPipeConfig   `yaml:"infopipe" json:"infopipe"`
 	Enumeration struct {
 		Enabled bool `yaml:"enabled" json:"enabled"`
@@ -59,6 +60,7 @@ type EffectiveQueryEndpoint struct {
 	SSHUsers       bool   `json:"ssh_users,omitempty"`
 	SSHHosts       bool   `json:"ssh_hosts,omitempty"`
 	Sudo           bool   `json:"sudo,omitempty"`
+	SubIDs         bool   `json:"subids,omitempty"`
 	RuntimeGate    string `json:"runtime_gate,omitempty"`
 }
 
@@ -88,6 +90,10 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		return nil, err
 	}
 	sudo, err := c.EffectiveQuerySudo()
+	if err != nil {
+		return nil, err
+	}
+	subids, err := c.EffectiveQuerySubIDs()
 	if err != nil {
 		return nil, err
 	}
@@ -150,6 +156,13 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			sshUsers := endpoint.Kind == "sssd-ssh" && ssh.Users.Enabled
 			sshHosts := endpoint.Kind == "sssd-ssh" && ssh.Hosts.Enabled
 			sudoEndpoint := endpoint.Kind == "sssd-sudo" && sudo.Enabled
+			subidEndpoint := endpoint.Kind == "sssd-nss" && subids.Enabled
+			if subidEndpoint && endpoint.Profile == "ubuntu2204-amd64" {
+				if endpoint.Enabled {
+					return nil, fmt.Errorf("identity_queries endpoint %q: Ubuntu 22.04 frozen packages have no native subordinate ID client pair", endpoint.Name)
+				}
+				subidEndpoint = false
+			}
 			if endpoint.Enabled && endpoint.Kind == "sssd-sudo" && !sudo.Enabled {
 				return nil, fmt.Errorf("identity_queries endpoint %q requires an enabled sudo provider", endpoint.Name)
 			}
@@ -175,6 +188,9 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			if netgroupEndpoint {
 				reservation += netutil.FramedQueryNetgroupWorkingBytes
 			}
+			if subidEndpoint {
+				reservation += netutil.FramedQuerySubIDWorkingBytes
+			}
 			for _, enabled := range []bool{services, hosts, networks} {
 				if enabled {
 					reservation += netutil.FramedQueryDatabaseWorkingBytes
@@ -186,7 +202,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available,
 				Enumeration: enumeration, Netgroups: netgroupEndpoint,
 				Services: services, Hosts: hosts, Networks: networks, Automount: automountEndpoint,
-				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, RuntimeGate: gate})
+				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, SubIDs: subidEndpoint, RuntimeGate: gate})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}
