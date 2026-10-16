@@ -991,11 +991,11 @@ strings are rejected. Changes require a restart. Policy-only output reports
 these lists under `settings.query_access`; it does not read credentials or
 contact a directory.
 
-**This is an authorization prerequisite, not an implemented extension service.**
 These declarations neither enable an endpoint nor select a directory schema,
-search base or provider. SSH/sudo/InfoPipe responders and their reference-client
-matrices remain pending; their endpoint kinds are still rejected by runtime
-configuration. The Unix listener gate uses kernel peer credentials before
+search base or provider. The independently enabled SSH responder is described
+below; sudo/InfoPipe responders and their reference-client matrices remain
+pending and their endpoint kinds are rejected by runtime configuration.
+The Unix listener gate uses kernel peer credentials before
 calling an adapter, counts access denials separately and never trusts an
 invoking-user UID supplied inside a request. Future InfoPipe integration must
 resolve the authenticated D-Bus sender through the bus and apply its own family
@@ -1125,6 +1125,100 @@ below the effective reservation fail before startup. No DNS-cache substitution,
 identity-cache population, mounts, host NSS/PAM changes or persistent protocol
 cache writes occur. Frozen stock-client/synthetic qualification does not
 certify live AD provisioning, production host integration or other server ABIs.
+
+#### Read-only SSSD SSH public-key socket (LQ06.4)
+
+```yaml
+winbind:
+  enabled: false
+identity_queries:
+  access:
+    ssh:
+      allowed_uids: [1001] # Dedicated local helper UID; root is not implicit.
+  ssh:
+    users:
+      enabled: true
+      schema: openssh-lpk-ad
+      base_dn: "OU=SSH Users,DC=example,DC=test"
+    hosts:
+      enabled: true
+      schema: openssh-lpk-ad
+      base_dn: "OU=SSH Hosts,DC=example,DC=test"
+  endpoints:
+    - name: ssh
+      enabled: true
+      kind: sssd-ssh
+      path: /run/adbind/ssh
+      profile: debian12-amd64
+      mode: "0666"
+```
+
+Both source families default off and can be enabled independently. An enabled
+SSH endpoint requires at least one enabled provider. An omitted/empty SSH UID
+allowlist denies every peer, even root, before parsing or directory work;
+filesystem access and machine credentials are not authorization. Source,
+endpoint and allowlist changes require restart. Plan/status expose nonsecret
+source policies, enabled families, exact capabilities and access denials.
+Only Linux amd64 serving the eight frozen SSSD client tuples is qualified.
+
+`openssh-lpk-ad` means an explicitly provisioned AD extension, not a standard
+AD attribute, schema installation or generic OpenLDAP support. Provision the
+LPK `ldapPublicKey` class and `sshPublicKey` attribute with their verified OIDs
+and appropriate attachment/ACLs. Users are noncomputer AD `user` records named
+by `sAMAccountName`; hosts are AD `computer` records named by `dNSHostName`,
+with optional explicit `msSFU30Aliases`. No UPN-prefix alias, DNS lookup/cache,
+user/host substitution or caller-learned alias is invented. DNS/NetBIOS
+qualifiers and the explicit client domain select the configured query domain;
+conflicts and unknown domains fail, and ambiguous unqualified names never
+first-pick a domain. Host aliases must already identify the same published
+host; requests never store aliases or update a known-hosts file.
+
+Grant the machine reader complete subtree/attribute visibility, including
+keyless records and source metadata. Two matching strictly paged protected
+inventories and source/generation fences are required before publishing keys
+or authoritative absence. Referrals, missing schema/base/metadata, hidden
+coverage that LDAP reports as an error, partial/ranged/duplicate data, outages
+and stale generations fail explicitly, not as successful empty results.
+LDAP cannot prove silently ACL-hidden objects/attributes absent; complete
+visibility remains an operator prerequisite.
+
+Store one complete OpenSSH public-key text record per `sshPublicKey` value.
+Multiple distinct keys and comments are supported. Empty supplied values,
+invalid/mismatched keys, private-key encodings, duplicate decoded keys and
+authorized-key options (`from=`, `command=`, `restrict`, etc.) reject the entire
+inventory; restrictions must never be silently stripped. The responder returns
+only validated raw public blobs, without comments/options. Recognized stored
+SSH certificate blobs retain their complete certificate; no X.509/certificate
+derivation, trust evaluation or authentication is performed. Account status,
+login eligibility, algorithm/certificate acceptance and sshd/PAM authorization
+remain downstream responsibilities.
+
+The separate version-0 SSH protocol exposes only GET_VERSION, user keys
+(`0xE1`) and host keys (`0xE2`). A known keyless identity succeeds with zero
+keys; a name absent from a complete inventory returns ENOENT. Source failures
+preserve data-less errno, close failed sessions and increment finite `ssh`
+request/LDAP/listener counters without logging key material. Legacy stock
+`sss_ssh_knownhostsproxy` masks lookup errors as successful empty output; modern
+`sss_ssh_knownhosts` also normalizes selected absence/connection failures.
+Do not treat tool exit status or empty output as host authorization, nor assume
+this read-only responder prevents downstream SSH/DNS fallback.
+
+Each connection reserves 8 MiB independently of NSS/automount options. Limits
+are 4,096 census/projected records, 512 KiB raw census/page/projection,
+128 records per LDAP page, 64 keys and 64 aliases per record, 1,024-byte names,
+24 KiB input key text, 16 KiB raw public blobs and 128 KiB final packets.
+Oversized complete replies fail without truncation; these are admission
+accounting bounds, not exact RSS measurements. Keys are not written to the
+POSIX/DNS cache, persistence, credentials or host files.
+
+Stock tools normally connect to `/var/lib/sss/pipes/ssh`. The example's
+`/run/adbind/ssh` is deliberate: selecting another pathname does not redirect
+stock clients. A deployment must explicitly arrange compatible isolated
+socket routing and resolve an existing SSSD owner; adbind does not take over
+host SSSD sockets or edit sshd/client/NSS/PAM configuration. Validate actual
+sshd/client behavior on a disposable host before deployment. Offline/synthetic
+qualification is not live AD/SSH host integration. See
+[design, protocol and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#711-lq064-sssd-ssh-public-key-queries).
 
 #### Read-only SSSD automount socket (LQ06.3)
 

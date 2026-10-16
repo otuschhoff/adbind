@@ -1,0 +1,277 @@
+// Package sssdssh implements the separate, read-only SSSD SSH responder.
+package sssdssh
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/sshkeys"
+	"github.com/otuschhoff/adbind/pkg/stats"
+)
+
+const (
+	userKeys = 0xe1
+	hostKeys = 0xe2
+	maxBody  = protocol.SSSDMaxPacket - protocol.SSSDHeaderSize
+)
+
+type Responder struct {
+	profile protocol.SSSDProfile
+	borrow  identityquery.Borrow
+	limits  netutil.Limits
+}
+
+func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
+	profile, err := protocol.SSSDProfileByID(profileID)
+	if err != nil {
+		return nil, err
+	}
+	if borrow == nil {
+		return nil, errors.New("SSSD SSH requires a read-only query generation")
+	}
+	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
+	if err != nil {
+		return nil, err
+	}
+	if limits.MaxBytes < netutil.FramedQuerySSHConnectionBytes {
+		return nil, errors.New("SSSD SSH byte budget is smaller than its connection reservation")
+	}
+	return &Responder{profile: profile, borrow: borrow, limits: limits}, nil
+}
+func (r *Responder) ConnectionReservation() int64 { return netutil.FramedQuerySSHConnectionBytes }
+
+func Capabilities(profileID string, userEnabled, hostEnabled bool) ([]string, error) {
+	if _, err := protocol.SSSDProfileByID(profileID); err != nil {
+		return nil, err
+	}
+	result := []string{"GET_VERSION"}
+	if userEnabled {
+		result = append(result, "SSH_GET_USER_PUBKEYS")
+	}
+	if hostEnabled {
+		result = append(result, "SSH_GET_HOST_PUBKEYS")
+	}
+	return result, nil
+}
+
+func problem(code identityquery.Code, text string) error {
+	return &identityquery.Error{Code: code, Cause: errors.New(text)}
+}
+func word(n uint32) []byte {
+	result := make([]byte, 4)
+	binary.LittleEndian.PutUint32(result, n)
+	return result
+}
+
+func sizedText(data []byte, defaultDomain bool) (string, []byte, error) {
+	if len(data) < 4 {
+		return "", nil, problem(identityquery.InvalidRequest, "missing SSH text length")
+	}
+	n := binary.LittleEndian.Uint32(data)
+	data = data[4:]
+	if n == 0 && defaultDomain {
+		return "", data, nil
+	}
+	if n < 2 || n > sshkeys.MaxName+1 || uint64(n) > uint64(len(data)) {
+		return "", nil, problem(identityquery.InvalidRequest, "invalid SSH text length")
+	}
+	value := data[:int(n)]
+	if value[len(value)-1] != 0 || bytes.IndexByte(value[:len(value)-1], 0) != -1 {
+		return "", nil, problem(identityquery.InvalidRequest, "invalid SSH text terminator")
+	}
+	text := string(value[:len(value)-1])
+	if !utf8.ValidString(text) || strings.TrimSpace(text) != text || strings.ContainsFunc(text, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return "", nil, problem(identityquery.InvalidRequest, "invalid SSH text")
+	}
+	return text, data[int(n):], nil
+}
+
+func parse(data []byte, host bool) (name, alias, domain string, err error) {
+	if len(data) < 4 {
+		return "", "", "", problem(identityquery.InvalidRequest, "missing SSH flags")
+	}
+	flags := binary.LittleEndian.Uint32(data)
+	if flags & ^uint32(3) != 0 || !host && flags&1 != 0 {
+		return "", "", "", problem(identityquery.InvalidRequest, "unsupported SSH request flags")
+	}
+	data = data[4:]
+	name, data, err = sizedText(data, false)
+	if err == nil && flags&1 != 0 {
+		alias, data, err = sizedText(data, false)
+	}
+	if err == nil && flags&2 != 0 {
+		domain, data, err = sizedText(data, true)
+	}
+	if err == nil && len(data) != 0 {
+		err = problem(identityquery.InvalidRequest, "unexpected SSH request tail")
+	}
+	return
+}
+
+func encode(record sshkeys.Record) ([]byte, error) {
+	size := 8
+	for _, key := range record.Keys {
+		n := 12 + len(record.Name) + 1 + len(key)
+		if n > maxBody-size {
+			return nil, problem(identityquery.TooLarge, "SSH public keys exceed packet budget")
+		}
+		size += n
+	}
+	data := make([]byte, 0, size)
+	data = append(data, word(uint32(len(record.Keys)))...)
+	data = append(data, word(0)...)
+	for _, key := range record.Keys {
+		data = append(data, word(0)...)
+		data = append(data, word(uint32(len(record.Name)+1))...)
+		data = append(data, record.Name...)
+		data = append(data, 0)
+		data = append(data, word(uint32(len(key)))...)
+		data = append(data, key...)
+	}
+	return data, nil
+}
+
+func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest) ([]byte, error) {
+	if ctx == nil || request == nil {
+		return nil, problem(identityquery.InvalidRequest, "SSH request requires context and frame")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(request.Body) > maxBody {
+		return nil, problem(identityquery.TooLarge, "SSH request exceeds packet budget")
+	}
+	if request.Command == 1 {
+		if len(request.Body) != 4 {
+			return nil, problem(identityquery.InvalidRequest, "SSH version must be one uint32")
+		}
+		return word(0), nil
+	}
+	if request.Command != userKeys && request.Command != hostKeys {
+		return nil, problem(identityquery.Unsupported, "command is not available on the SSH endpoint")
+	}
+	name, alias, domain, err := parse(request.Body, request.Command == hostKeys)
+	if err != nil {
+		return nil, err
+	}
+	var body []byte
+	err = r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		if service == nil {
+			return problem(identityquery.Unavailable, "SSH query generation unavailable")
+		}
+		var record sshkeys.Record
+		var err error
+		if request.Command == userKeys {
+			record, err = service.SSHUserKeys(ctx, name, domain)
+		} else {
+			record, err = service.SSHHostKeys(ctx, name, alias, domain)
+		}
+		if err != nil {
+			return err
+		}
+		body, err = encode(record)
+		return err
+	})
+	return body, err
+}
+
+func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest) ([]byte, error) {
+	if request == nil {
+		return nil, problem(identityquery.InvalidRequest, "missing SSH request")
+	}
+	body, err := r.handle(ctx, request)
+	status := uint32(0)
+	switch identityquery.CodeOf(err) {
+	case identityquery.Found:
+	case identityquery.NotFound:
+		status = 2
+	case identityquery.InvalidRequest:
+		status = 22
+	case identityquery.Unsupported:
+		status = 95
+	case identityquery.Denied:
+		status = 13
+	case identityquery.Busy:
+		status = 11
+	case identityquery.TooLarge:
+		status = 90
+	case identityquery.Deadline:
+		status = 110
+	case identityquery.Cancelled:
+		status = 125
+	default:
+		status = 5
+	}
+	if status != 0 {
+		body = nil
+	}
+	reply, encodeErr := protocol.MarshalSSSDResponse(request.Command, status, body)
+	if encodeErr != nil {
+		var fallbackErr error
+		reply, fallbackErr = protocol.MarshalSSSDResponse(request.Command, 90, nil)
+		encodeErr = errors.Join(encodeErr, fallbackErr)
+	}
+	return reply, errors.Join(err, encodeErr)
+}
+
+func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
+	if ctx == nil || conn == nil {
+		return errors.New("SSSD SSH requires lifecycle and connection")
+	}
+	ctx, monitor, err := netutil.QueryConnectionContext(ctx, conn)
+	if err != nil {
+		return err
+	}
+	defer func() { serveErr = errors.Join(serveErr, monitor()) }()
+	stop := netutil.CloseOnCancel(ctx, conn)
+	defer stop()
+	for {
+		if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+				return nil
+			}
+			return err
+		}
+		request, err := r.profile.ReadRequest(conn)
+		if err != nil {
+			if ctx.Err() != nil || errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrClosedPipe) {
+				return nil
+			}
+			return fmt.Errorf("SSSD SSH framing: %w", err)
+		}
+		start := time.Now()
+		requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
+		reply, queryErr := r.respond(requestCtx, request)
+		cancel()
+		request.Clear()
+		observed := queryErr
+		if identityquery.CodeOf(queryErr) == identityquery.NotFound {
+			observed = nil
+		}
+		stats.ObserveRequest("ssh", time.Since(start), observed, observed != nil)
+		if err := conn.SetWriteDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+			return err
+		}
+		if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			return fmt.Errorf("SSSD SSH response: %w", err)
+		}
+		if observed != nil {
+			return queryErr
+		}
+	}
+}

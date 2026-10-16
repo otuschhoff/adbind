@@ -1,0 +1,170 @@
+// Package sshkeys owns bounded, public-only SSH key projections.
+package sshkeys
+
+import (
+	"bytes"
+	"errors"
+	"net/netip"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	MaxRecords     = 4096
+	MaxBytes       = 512 << 10
+	MaxName        = 1024
+	MaxKeys        = 64
+	MaxAliases     = 64
+	MaxKeyBytes    = 16 << 10
+	MaxTextBytes   = 24 << 10
+	recordOverhead = 64
+	valueOverhead  = 32
+)
+
+var (
+	ErrInvalid  = errors.New("invalid SSH public key projection")
+	ErrTooLarge = errors.New("SSH public key projection exceeds bounds")
+)
+
+type Record struct {
+	Name    string
+	Aliases []string
+	Keys    [][]byte
+}
+
+func (r Record) AccountedBytes() int {
+	size := len(r.Name) + recordOverhead + valueOverhead
+	for _, alias := range r.Aliases {
+		size += len(alias) + valueOverhead
+	}
+	for _, key := range r.Keys {
+		size += len(key) + valueOverhead
+	}
+	return size
+}
+
+func ValidName(name string) bool {
+	return name != "" && len(name) <= MaxName && utf8.ValidString(name) && strings.TrimSpace(name) == name &&
+		!strings.ContainsAny(name, "\\/@,") && !strings.ContainsFunc(name, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) })
+}
+
+func ValidHost(name string) bool {
+	if !ValidName(name) {
+		return false
+	}
+	if address, err := netip.ParseAddr(name); err == nil {
+		return address.Zone() == ""
+	}
+	name = strings.TrimSuffix(name, ".")
+	if len(name) == 0 || len(name) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func ValidateHosts(records []Record) ([]Record, error) {
+	result, err := Validate(records)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range result {
+		for _, name := range append([]string{record.Name}, record.Aliases...) {
+			if !ValidHost(name) {
+				return nil, ErrInvalid
+			}
+		}
+	}
+	return result, nil
+}
+
+// Parse accepts one authorized-key public record without options. Stripping
+// restrictions such as from= or command= would change authorization semantics.
+func Parse(text string) ([]byte, error) {
+	if len(text) > MaxTextBytes {
+		return nil, ErrTooLarge
+	}
+	if text == "" || !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl) {
+		return nil, ErrInvalid
+	}
+	key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(text))
+	if err != nil || len(options) != 0 || len(rest) != 0 {
+		return nil, ErrInvalid
+	}
+	data := key.Marshal()
+	if len(data) > MaxKeyBytes {
+		return nil, ErrTooLarge
+	}
+	return data, nil
+}
+
+func Validate(records []Record) ([]Record, error) {
+	if len(records) > MaxRecords {
+		return nil, ErrTooLarge
+	}
+	size := 0
+	names := make(map[string]bool)
+	result := make([]Record, 0, len(records))
+	for _, record := range records {
+		if !ValidName(record.Name) {
+			return nil, ErrInvalid
+		}
+		if len(record.Aliases) > MaxAliases || len(record.Keys) > MaxKeys {
+			return nil, ErrTooLarge
+		}
+		item := Record{Name: strings.Clone(record.Name)}
+		for _, name := range append([]string{record.Name}, record.Aliases...) {
+			key := ldapcache.EqualFoldKey(name)
+			if !ValidName(name) || names[key] {
+				return nil, ErrInvalid
+			}
+			names[key] = true
+			size += len(name) + valueOverhead
+			if size > MaxBytes {
+				return nil, ErrTooLarge
+			}
+		}
+		item.Aliases = slices.Clone(record.Aliases)
+		slices.SortFunc(item.Aliases, func(a, b string) int { return strings.Compare(ldapcache.EqualFoldKey(a), ldapcache.EqualFoldKey(b)) })
+		seen := make(map[string]bool)
+		for _, data := range record.Keys {
+			if len(data) > MaxKeyBytes {
+				return nil, ErrTooLarge
+			}
+			key, err := ssh.ParsePublicKey(data)
+			if err != nil || !bytes.Equal(key.Marshal(), data) || seen[string(data)] {
+				return nil, ErrInvalid
+			}
+			seen[string(data)] = true
+			size += len(data) + valueOverhead
+			if size > MaxBytes {
+				return nil, ErrTooLarge
+			}
+			item.Keys = append(item.Keys, bytes.Clone(data))
+		}
+		size += recordOverhead
+		if size > MaxBytes {
+			return nil, ErrTooLarge
+		}
+		slices.SortFunc(item.Keys, bytes.Compare)
+		result = append(result, item)
+	}
+	slices.SortFunc(result, func(a, b Record) int {
+		return strings.Compare(ldapcache.EqualFoldKey(a.Name), ldapcache.EqualFoldKey(b.Name))
+	})
+	return result, nil
+}

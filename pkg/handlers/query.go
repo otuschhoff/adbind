@@ -17,6 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
+	"github.com/otuschhoff/adbind/pkg/sshkeys"
 )
 
 type queryDurationsKey struct{}
@@ -189,6 +190,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 	var hosts func(context.Context) ([]nssdb.Host, error)
 	var networks func(context.Context) ([]nssdb.Network, error)
 	var automaps func(context.Context) ([]automountmap.Map, error)
+	var sshUsers, sshHosts func(context.Context) ([]sshkeys.Record, error)
 	if cfg != nil {
 		policy, err := cfg.EffectiveQueryNetgroups()
 		if err != nil {
@@ -211,6 +213,12 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 		services = directoryProvider(owner, databases.Services, nssdb.ReadServices)
 		hosts = directoryProvider(owner, databases.Hosts, nssdb.ReadHosts)
 		networks = directoryProvider(owner, databases.Networks, nssdb.ReadNetworks)
+		sshPolicy, err := cfg.EffectiveQuerySSH()
+		if err != nil {
+			return nil, err
+		}
+		sshUsers = directoryProvider(owner, sshPolicy.Users, sshkeys.ReadUsers)
+		sshHosts = directoryProvider(owner, sshPolicy.Hosts, sshkeys.ReadHosts)
 		automountPolicy, err := cfg.EffectiveQueryAutomount()
 		if err != nil {
 			return nil, err
@@ -245,6 +253,7 @@ func newDomainIdentityQueries(owner *domain.Domain, name, dnsName, computerName 
 		DNSName: owner.DNSDomain(), Aliases: aliases, ComputerName: computerName, Primary: true,
 		Netgroups: netgroups,
 		Services:  services, Hosts: hosts, Networks: networks, Automount: automaps, DatabaseCheckpoint: owner.QueryDirectoryCheckpoint,
+		SSHUsers: sshUsers, SSHHosts: sshHosts,
 		Checkpoint: owner.QueryCheckpoint,
 		Open: func(ctx context.Context) (identityquery.Backend, func() error) {
 			view := owner.WithContext(ctx)

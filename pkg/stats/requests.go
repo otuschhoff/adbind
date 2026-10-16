@@ -18,7 +18,7 @@ type RequestSnapshot struct {
 }
 
 var requestMu sync.Mutex
-var requestStats = [...]RequestSnapshot{{Service: "nss"}, {Service: "dns"}, {Service: "kerberos"}, {Service: "autofs"}}
+var requestStats = [...]RequestSnapshot{{Service: "nss"}, {Service: "dns"}, {Service: "kerberos"}, {Service: "autofs"}, {Service: "ssh"}}
 
 func ObserveRequest(service string, duration time.Duration, err error, failed bool) {
 	index := -1
@@ -31,6 +31,8 @@ func ObserveRequest(service string, duration time.Duration, err error, failed bo
 		index = 2
 	case "autofs":
 		index = 3
+	case "ssh":
+		index = 4
 	}
 	if index < 0 {
 		return
