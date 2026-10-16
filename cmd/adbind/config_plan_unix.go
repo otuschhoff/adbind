@@ -39,6 +39,9 @@ func checkLinuxProxyConfig(path string, output io.Writer) error {
 		return err
 	}
 	available, gate := true, ""
+	if settings.InfoPipe != nil && !config.InfoPipeRuntimeAvailable() {
+		available, gate = false, "InfoPipe server is qualified only on Linux amd64"
+	}
 	for _, endpoint := range settings.IdentityQueries {
 		if endpoint.Enabled && !endpoint.CodecAvailable {
 			available = false

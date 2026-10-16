@@ -91,7 +91,16 @@ const maxQueryListeners = 17 // Sixteen explicit endpoints plus the legacy liste
 // PrepareQueryEndpoints takes ownership of every activated listener, including
 // on failure. No accept loop starts until the entire set is prepared.
 func PrepareQueryEndpoints(endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener) (_ *QueryEndpoints, err error) {
-	set := &QueryEndpoints{work: netutil.NewWork(limits)}
+	return PrepareQueryEndpointsWithAdmission(endpoints, limits, activated, nil)
+}
+
+// PrepareQueryEndpointsWithAdmission shares the aggregate budget with other
+// query transports owned by the same runtime.
+func PrepareQueryEndpointsWithAdmission(endpoints []QueryEndpoint, limits netutil.Limits, activated map[string]net.Listener, work *netutil.Work) (_ *QueryEndpoints, err error) {
+	if work == nil {
+		work = netutil.NewWork(limits)
+	}
+	set := &QueryEndpoints{work: work}
 	for _, listener := range activated {
 		if unix, ok := listener.(*net.UnixListener); ok && unix != nil {
 			unix.SetUnlinkOnClose(false)
@@ -107,6 +116,9 @@ func PrepareQueryEndpoints(endpoints []QueryEndpoint, limits netutil.Limits, act
 			err = errors.Join(err, set.Stop())
 		}
 	}()
+	if work.Limits != limits.WithDefaults() {
+		return nil, errors.New("shared query admission limits differ from aggregate limits")
+	}
 	if len(endpoints) > maxQueryListeners {
 		return nil, fmt.Errorf("query listener set exceeds %d endpoints", maxQueryListeners)
 	}

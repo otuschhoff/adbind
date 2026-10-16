@@ -27,6 +27,7 @@ type IdentityQueriesConfig struct {
 	Automount   QueryAutomountConfig  `yaml:"automount" json:"automount"`
 	SSH         QuerySSHConfig        `yaml:"ssh" json:"ssh"`
 	Sudo        QueryDatabaseConfig   `yaml:"sudo" json:"sudo"`
+	InfoPipe    QueryInfoPipeConfig   `yaml:"infopipe" json:"infopipe"`
 	Enumeration struct {
 		Enabled bool `yaml:"enabled" json:"enabled"`
 	} `yaml:"enumeration" json:"enumeration"`
@@ -88,6 +89,9 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 	}
 	sudo, err := c.EffectiveQuerySudo()
 	if err != nil {
+		return nil, err
+	}
+	if _, err := c.EffectiveQueryInfoPipe(); err != nil {
 		return nil, err
 	}
 	result := make([]EffectiveQueryEndpoint, 0)
@@ -227,7 +231,7 @@ func (c *Config) SSSDNSSEnabled() bool {
 }
 
 func (c *Config) ReadOnlyQueriesEnabled() bool {
-	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled() || c.SSSDSudoEnabled()
+	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled() || c.SSSDSudoEnabled() || c.InfoPipeEnabled()
 }
 
 func (c *Config) queryKindEnabled(kind string) bool {

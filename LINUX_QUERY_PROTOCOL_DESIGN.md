@@ -11,6 +11,8 @@ LQ06.4 adds independently provisioned user/host public-key sources on a separate
 UID-allowlisted SSSD SSH endpoint.
 LQ06.5 adds a separate UID-allowlisted, read-only SSSD sudo rule endpoint with
 an explicitly provisioned sudo LDAP-on-AD source.
+LQ06.6 adds independently enabled, UID-allowlisted SSSD InfoPipe core identity
+objects on system D-Bus, backed by the existing typed query generation.
 Remaining LQ06 families and LQ07-LQ08 remain open;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
@@ -309,7 +311,7 @@ context parameter inherit `Domain.WithContext(ctx)`.
 | Automount queries | [protected snapshot reader](pkg/automount/reader.go) supplies relevant schema/data | Read-only map/key provider is new; do not invoke sync/render/publish/systemd activation to answer a query |
 | SSH keys | LQ06.4: separate UID-allowlisted SSH responder and explicit public-only user/host providers | No private-key projection, account/login decision, alias learning or known-hosts publication |
 | sudo rules | LQ06.5: separate UID-allowlisted responder, invoking identity/UID checks and provisioned public sudoRole projection | Candidate queries only; sudo retains policy evaluation; no stale/partial success or host sudoers mutation |
-| InfoPipe | No complete responder/provider exists | Allowlisted read models and policy required; no direct raw attribute dump, login decision, arbitrary D-Bus method execution or mutation |
+| InfoPipe | LQ06.6: selected core user/group identity, membership and configured-domain objects | Independent bus-sender UID policy; no raw attribute dump, login decision, list/filter API, backend/control passthrough or mutation |
 | Subordinate ID ranges/certificate-to-name queries | No complete public query contract exists | Optional provisioned range/certificate-mapping readers; no range allocation, certificate authentication or assertion of credential validity |
 
 ### 4.4 Cache ownership and freshness
@@ -1560,11 +1562,10 @@ before listener creation.
 
 The policy can be staged without any endpoint. It does not select schemas,
 providers, projection allowlists or methods and cannot enable a query family.
-In particular, InfoPipe still requires authenticated D-Bus sender resolution,
+In particular, InfoPipe requires authenticated D-Bus sender resolution,
 bus policy, per-method/property projection and real-client denial controls;
-sharing the UID policy does not qualify that transport. SSH/sudo protocol error
-and client fallback behavior must likewise be qualified before enabling their
-responders. Optional public NSS databases still require explicit qualified
+sharing the UID policy alone does not qualify that transport. Sections 7.11-7.13
+qualify the separately enabled SSH/sudo/InfoPipe responders. Optional public NSS databases still require explicit qualified
 provider opt-in; machine LDAP readability alone is not such an opt-in.
 
 This prerequisite is implemented, **not full LQ06 or Level B completion**.
@@ -1781,7 +1782,7 @@ Cross-owner statement coverage is 91.3% for `nssdb`, 89.3% for `directoryquery`,
 91.2% for netgroups, 87.6% for shared identity queries and 86.6% for SSSD queries.
 Windows amd64 and Linux arm64 cross-builds pass; these establish compilation
 only, not additional protocol/platform qualification. Live AD, host integration
-and further extensions remain open; the following sections qualify LQ06.3-LQ06.5.
+and further extensions remain open; the following sections qualify LQ06.3-LQ06.6.
 
 ### 7.10 LQ06.3 read-only SSSD automount queries
 
@@ -2053,8 +2054,8 @@ checks, resources/build, maintained tests/vet, both fixed-seed count-two race
 passes and random count-three races, without weakened selectors or timeouts.
 Final Windows amd64/Linux arm64 cross-builds pass compilation checks only.
 Live AD provisioning, actual sshd/SSH client integration and additional
-server ABIs remain unqualified. The next section qualifies LQ06.5;
-LQ06.6-LQ06.9 remain open.
+server ABIs remain unqualified. The following sections qualify LQ06.5-LQ06.6;
+LQ06.7-LQ06.9 remain open.
 
 ### 7.12 LQ06.5 read-only SSSD sudo rule queries
 
@@ -2195,7 +2196,134 @@ pinned SA checks, resources/build, maintained tests/vet, both fixed-seed
 count-two race passes and random count-three races at unchanged timeouts.
 Windows amd64 and Linux arm64 command cross-builds pass compilation checks.
 Live AD provisioning, stock sudo authorization-engine/host integration and
-additional server ABIs remain unqualified. LQ06.6-LQ06.9 remain open.
+additional server ABIs remain unqualified. The following section qualifies
+LQ06.6; LQ06.7-LQ06.9 remain open.
+
+### 7.13 LQ06.6 selected read-only SSSD InfoPipe
+
+**LQ06.6 DONE (offline/synthetic qualification).** The selected core identity
+API is independently opt-in on Linux amd64 for all eight frozen profiles.
+It owns `org.freedesktop.sssd.infopipe` on the fixed system-bus socket
+`/run/dbus/system_bus_socket`; it is not an SSSD NSS frame or a Unix endpoint
+kind. No bus activation, host policy installation or replacement of another
+InfoPipe owner is performed. A conflicting owner fails startup without queuing.
+
+**Exact public contract.** Below root `/org/freedesktop/sssd/infopipe`:
+
+| Object/interface suffix | Methods or read-only properties |
+|---|---|
+| Root / `org.freedesktop.sssd.infopipe` | `ListDomains() -> ao`, `FindDomainByName(s) -> o` |
+| `Users` / `.Users`; `Groups` / `.Groups` | `FindByName(s) -> o`, `FindByID(u) -> o` |
+| `Users/<domain>/<UID>` / `.Users.User` | `name`, `uidNumber`, `gidNumber`, `gecos`, `homeDirectory`, `loginShell`, `groups`, `domain`, `domainname` |
+| `Groups/<domain>/<GID>` / `.Groups.Group` | `name`, `gidNumber`, `users` |
+| `Domains/<domain>` / `.Domains` | `name` |
+
+The standard Properties.Get/GetAll and Introspectable.Introspect expose only
+that allowlist; Properties.Set refuses writes. Introspection advertises actual
+signatures/types, not upstream's full administration API. Unknown/private fields
+and unsupported methods fail explicitly before provider work. There is no
+list/filter/certificate/cache/backend/control API, raw `extraAttributes`, nested
+group inventory, account/login decision or backend-health property. `uniqueID`
+is deliberately unavailable: upstream means UUID, not SID, and the typed owner
+does not certify that field. Empty unsupported properties are never invented.
+
+Paths use upstream bytewise SBus escaping: ASCII alphanumerics are unchanged;
+other bytes become lowercase `_hh`, including underscore. Numeric components
+are canonical positive uint32 POSIX IDs, excluding the sentinel. Domain aliases
+resolve to configured canonical DNS names; returned identity names are qualified
+`name@DNS`. Configured-domain discovery describes scope, not online controller
+health. Malformed signatures/paths use InvalidArgs, missing identities use
+`sbus.Error.NotFound`, and unknown object-domain selectors use `sbus.Error.Errno`.
+Other failures use fixed public D-Bus errors, never raw provider diagnostics.
+
+**Authority and consistency.** [The adapter](pkg/sssdifp/service.go) borrows
+the existing [typed query owner](pkg/identityquery/service.go); no new LDAP
+schema, arbitrary attribute reader, persistent cache or separate authentication
+owner is introduced. Existing protected machine reads, validated identity-cache
+freshness, configured-domain ownership, reverse ID/name checks and cross-domain
+numeric uniqueness remain authoritative. This is not an always-live AD account
+eligibility check. Compound properties share one atomic source fence and whole
+projection retry. Cancellation, revision changes and generation retirement
+refuse both successful records and authoritative absence.
+
+User `groups` contains primary then deduplicated supplementary groups; group
+`users` contains only the owner's explicit validated user links, not users
+inferred merely from primary GID. Metadata-only group reads avoid resolving
+unrequested members. Bounded membership reads reject excessive raw lists before
+member resolution, as well as excessive distinct/projected results. Existing
+unbounded NSS helper behavior is unchanged.
+
+**Caller and resource boundaries.** The transport authenticates to the bus
+using EXTERNAL. Every method, including introspection and unsupported Peer calls,
+resolves its bus-assigned unique sender through GetConnectionUnixUser and applies
+only `identity_queries.access.infopipe.allowed_uids`. No sender UID is accepted
+from arguments; root, socket access, LDAP credentials and other-family policies
+grant no implicit permission. Bus ownership/send policy remains an operator
+prerequisite, not a substitute for this default-deny application policy.
+
+Admission occurs before godbus creates handler goroutines. Each admitted call
+reserves 2 MiB under both local and shared Unix-query worker/byte budgets through
+complete reply encoding and synchronous writing. The adapter owns that reply
+and suppresses godbus's normal post-Call send, which would otherwise release
+admission too early. Cancellation closes the owned wire before waiting on the
+library's output locks, so stalled writes cannot defeat shutdown deadlines. A
+bounded rejection writer keeps bus credential replies live; saturation returns
+LimitsExceeded or retires the connection if even that bounded queue fills.
+There is no unbounded provider queue. Client connections belong to the bus;
+per-InfoPipe `max_connections` is rejected rather than implying enforcement.
+Each binary frame is bounded to 128 KiB before decoder allocation, including
+header/alignment accounting in either byte order. Unix FD negotiation is
+disabled. Complete public projections have a 64-KiB accounted budget, 16-KiB
+text values, at most 4,096 membership paths, 128 domains, 1,024-byte selectors
+and 4,096-byte canonical paths. These are accounted limits, not measured RSS.
+Overflow fails the whole response, never truncates. Request, I/O and complete
+shutdown deadlines are bounded.
+
+The runtime owns readiness, name-loss/bus-disconnection shutdown, shared
+admission/drain, nonsecret policy/status and finite `infopipe` metrics. Errors
+and access denials are counted; authoritative absence is not a request failure.
+Logs omit names, identity properties and private backend diagnostics. InfoPipe-only
+operation needs a healthy directory/query generation but creates no unrelated
+authentication, NSS, SSH, sudo or automount endpoint.
+
+**Evidence and reproduction.** [Source receipts](pkg/protocol/testdata/query_profiles/sssd_ifp_sources.json)
+pin 147 original files across seven commits, including upstream XML, SBus paths,
+errors and simpleifp ABI. The [independent client harness](pkg/sssdifp/clients_test.go)
+verifies frozen image and original-library/client/dependency hashes. Three
+tuples exercise an independent C caller against genuine simpleifp libraries,
+including ELF32 Debian; the other five use their original GDBus clients.
+Each tuple passes 67 explicit Go-origin calls plus 34/27 original-client CLI
+invocations respectively, with real EXTERNAL sender denial and concurrent
+success/error controls. Those CLI counts are not total D-Bus message counts.
+All eight pass normally and with the candidate service race-instrumented.
+The original `sss_sifp_fetch_user_by_uid` convenience helper incorrectly sends
+uint64 against the XML's uint32 ABI; it remains an InvalidArgs negative control,
+not a reason to weaken the server signature or claim that helper works.
+
+```sh
+TMPDIR=/absolute/owned/go-work \
+ADBIND_SSSD_IFP_CLIENT_INVENTORY=/absolute/owned/infopipe-inventory.json \
+ADBIND_SSSD_IFP_ORIGINAL_INVENTORY=/absolute/owned/original-inventory.json \
+ADBIND_SSSD_IFP_RACE=1 \
+  go test ./pkg/sssdifp -run '^TestStockInfoPipeMatrix$' -count=1 -v
+go test ./pkg/sssdifp -run '^TestInfoPipe(SourceReceipt|OriginalXMLPublicProperties)$' -count=1
+```
+
+Real isolated-bus and daemon tests cover default deny, independent InfoPipe-only
+readiness, actual NSS/InfoPipe shared-budget exclusion, unknown/private methods,
+exact projection/frame limits, malformed paths/signatures, source outage,
+deadline/cancellation, missing owner/callback, final-fence revision/retirement
+of records and absence, name collision, spoofed versus authentic name loss and
+idempotent shutdown. A real isolated relay reproduces the original premature
+reply-admission release and proves its repair; a stalled large reply retains its
+reservation and shutdown interrupts it without waiting for the longer I/O
+deadline. Five shuffled focused race repetitions pass. Framing/path
+fuzzing passes 1,139,105 executions. Focused statement coverage is 82.6% adapter
+and 86.4% shared identity owner. Existing eight-profile NSS/native/autofs/SSH/sudo
+matrices pass. The unchanged full `make check` passes both fixed-seed count-two
+and random count-three race gates at existing timeouts; Windows amd64/Linux
+arm64 cross-builds are compilation checks only. Live AD, installed system-bus
+policy/host deployment and other server ABIs remain unqualified.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -2351,11 +2479,13 @@ LQ06.4 is also DONE offline/synthetically
 (see [section 7.11](#711-lq064-sssd-ssh-public-key-queries)).
 LQ06.5 is also DONE offline/synthetically
 (see [section 7.12](#712-lq065-read-only-sssd-sudo-rule-queries)).
-LQ06.6-LQ06.9 and full phase exit remain open.
+LQ06.6 is also DONE offline/synthetically
+(see [section 7.13](#713-lq066-selected-read-only-sssd-infopipe)).
+LQ06.7-LQ06.9 and full phase exit remain open.
 
-Netgroups, services, host/network, automount, SSH and sudo families are implemented
-as described above. Next add selected read-only InfoPipe queries and the
-remaining provisioned extensions. Use
+Netgroups, services, host/network, automount, SSH, sudo and selected core InfoPipe
+queries are implemented as described above. Next add subordinate UID/GID ranges
+and the remaining provisioned extensions. Use
 subcommits per family.
 Each declares source schema, search base, projection, case/nesting rules,
 security boundary, complete snapshot/negative semantics and capacity policy.
@@ -2370,7 +2500,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 | LQ06.3 **DONE (offline/synthetic)** | SSSD automount map/key lookups and iteration | Missing map/key, complete snapshot, invalid mount text, stale generation; zero host mount/unit mutation |
 | LQ06.4 **DONE (offline/synthetic)** | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
 | LQ06.5 **DONE (offline/synthetic)** | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |
-| LQ06.6 | Enumerated read-only InfoPipe methods/properties | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |
+| LQ06.6 **DONE (offline/synthetic)** | Explicitly selected core read-only InfoPipe methods/properties; no list/filter methods | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |
 | LQ06.7 | SSSD subordinate UID/GID range query | Explicit provisioned ranges, overlap/overflow, wrong domain/type, absence versus source failure; no allocation or host subuid/subgid file mutation |
 | LQ06.8 | SSSD certificate-to-name/list query | Qualified identity matching, exact provider mapping policy, malformed/ambiguous certificate, no-match versus failure; no certificate-authentication success claim |
 | LQ06.9 | Optional winbind WINS/name-service queries | Verified NetBIOS name/type/address semantics and real configured provider; DNS cache success is not a WINS answer |

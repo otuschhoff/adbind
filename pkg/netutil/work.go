@@ -21,6 +21,7 @@ const (
 	FramedQueryAutofsConnectionBytes int64 = 16 << 20
 	FramedQuerySSHConnectionBytes    int64 = 8 << 20
 	FramedQuerySudoConnectionBytes   int64 = 8 << 20
+	InfoPipeRequestBytes             int64 = 2 << 20
 )
 
 type Limits struct {
@@ -153,6 +154,19 @@ func (work *Work) Wait() error {
 		return nil
 	case <-timer.C:
 		return fmt.Errorf("shutdown exceeded %s", work.Limits.ShutdownTimeout)
+	}
+}
+
+func (work *Work) WaitContext(ctx context.Context) error {
+	if ctx == nil {
+		return fmt.Errorf("work shutdown requires context")
+	}
+	work.Stop()
+	select {
+	case <-work.done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

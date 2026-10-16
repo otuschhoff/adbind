@@ -1,0 +1,274 @@
+package sssdifp
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"unicode"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+)
+
+func ifaceFor(obj object) string {
+	switch obj.kind {
+	case "root":
+		return Name
+	case "Users", "Groups":
+		return Name + "." + obj.kind
+	case "user":
+		return Name + ".Users.User"
+	case "group":
+		return Name + ".Groups.Group"
+	case "domain":
+		return Name + ".Domains"
+	default:
+		return ""
+	}
+}
+func fieldsFor(obj object) []string {
+	switch obj.kind {
+	case "user":
+		return userFields
+	case "group":
+		return groupFields
+	case "domain":
+		return domainFields
+	default:
+		return nil
+	}
+}
+func validName(name string) bool {
+	return name != "" && len(name) <= maxNameBytes && strings.TrimSpace(name) == name && !strings.ContainsFunc(name, unicode.IsControl)
+}
+func signature(body []any, want string) error {
+	if dbus.SignatureOf(body...).String() != want {
+		return dbusError("InvalidArgs", "InfoPipe argument signature does not match the public method")
+	}
+	return nil
+}
+func (s *Service) query(ctx context.Context, fn func(context.Context, *identityquery.Service) ([]any, error)) ([]any, error) {
+	var result []any
+	invoked := false
+	err := s.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		invoked = true
+		if err := service.CheckCurrent(ctx); err != nil {
+			return err
+		}
+		err := service.Atomic(ctx, func(ctx context.Context) error {
+			result = nil
+			var err error
+			result, err = fn(ctx, service)
+			return err
+		})
+		if err == nil || identityquery.CodeOf(err) == identityquery.NotFound {
+			if current := service.CheckCurrent(ctx); current != nil {
+				return current
+			}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	if !invoked {
+		return nil, projectionError(identityquery.Unavailable)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+func (s *Service) dispatch(ctx context.Context, msg *dbus.Message) ([]any, error) {
+	path, _ := msg.Headers[dbus.FieldPath].Value().(dbus.ObjectPath)
+	obj, err := parseObject(path)
+	if err != nil {
+		return nil, err
+	}
+	iface, _ := msg.Headers[dbus.FieldInterface].Value().(string)
+	method, _ := msg.Headers[dbus.FieldMember].Value().(string)
+	switch iface {
+	case introspectable:
+		if method != "Introspect" {
+			return nil, dbusError("UnknownMethod", "unknown InfoPipe introspection method")
+		}
+		if err := signature(msg.Body, ""); err != nil {
+			return nil, err
+		}
+		if obj.kind == "user" || obj.kind == "group" || obj.kind == "domain" {
+			if _, err := s.readProperties(ctx, obj, nil); err != nil {
+				return nil, err
+			}
+		}
+		xml, err := introspection(obj)
+		if err != nil {
+			return nil, err
+		}
+		return []any{xml}, nil
+	case properties:
+		return s.propertyCall(ctx, obj, method, msg.Body)
+	}
+	if iface == "" || iface != ifaceFor(obj) {
+		return nil, dbusError("UnknownInterface", "interface is outside the public InfoPipe allowlist")
+	}
+	switch {
+	case obj.kind == "root" && method == "ListDomains":
+		if err := signature(msg.Body, ""); err != nil {
+			return nil, err
+		}
+		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
+			names, err := service.DomainNames(ctx)
+			if err != nil {
+				return nil, err
+			}
+			if len(names) > maxDomains {
+				return nil, projectionError(identityquery.TooLarge)
+			}
+			paths := make([]dbus.ObjectPath, 0, len(names))
+			for _, name := range names {
+				paths = append(paths, domainPath(name))
+			}
+			if err := boundedProperties(map[string]dbus.Variant{"domains": dbus.MakeVariant(paths)}); err != nil {
+				return nil, err
+			}
+			return []any{paths}, nil
+		})
+	case obj.kind == "root" && method == "FindDomainByName":
+		if err := signature(msg.Body, "s"); err != nil {
+			return nil, err
+		}
+		name := msg.Body[0].(string)
+		if !validName(name) {
+			return nil, dbusError("InvalidArgs", "invalid InfoPipe domain selector")
+		}
+		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
+			domain, err := service.DomainName(ctx, name)
+			if identityquery.CodeOf(err) == identityquery.InvalidRequest {
+				return nil, &responseError{name: "sbus.Error.Errno", message: "domain is not configured"}
+			}
+			if err != nil {
+				return nil, err
+			}
+			return []any{domainPath(domain)}, nil
+		})
+	case (obj.kind == "Users" || obj.kind == "Groups") && (method == "FindByName" || method == "FindByID"):
+		want := "s"
+		if method == "FindByID" {
+			want = "u"
+		}
+		if err := signature(msg.Body, want); err != nil {
+			return nil, err
+		}
+		if method == "FindByName" && !validName(msg.Body[0].(string)) {
+			return nil, dbusError("InvalidArgs", "invalid InfoPipe account name")
+		}
+		return s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
+			if obj.kind == "Users" {
+				if method == "FindByName" {
+					u, err := service.UserByName(ctx, msg.Body[0].(string))
+					if err != nil {
+						return nil, err
+					}
+					return []any{userPath(u.Domain, u.UID)}, nil
+				}
+				u, err := service.UserByUID(ctx, msg.Body[0].(uint32))
+				if err != nil {
+					return nil, err
+				}
+				return []any{userPath(u.Domain, u.UID)}, nil
+			}
+			if method == "FindByName" {
+				g, err := service.GroupIdentityByName(ctx, msg.Body[0].(string))
+				if err != nil {
+					return nil, err
+				}
+				return []any{groupPath(g.Domain, g.GID)}, nil
+			}
+			g, err := service.GroupIdentityByGID(ctx, msg.Body[0].(uint32))
+			if err != nil {
+				return nil, err
+			}
+			return []any{groupPath(g.Domain, g.GID)}, nil
+		})
+	default:
+		return nil, dbusError("UnknownMethod", "method is outside the public InfoPipe allowlist")
+	}
+}
+func (s *Service) propertyCall(ctx context.Context, obj object, method string, body []any) ([]any, error) {
+	want := "ss"
+	switch method {
+	case "Get":
+	case "GetAll":
+		want = "s"
+	case "Set":
+		want = "ssv"
+	default:
+		return nil, dbusError("UnknownMethod", "unknown InfoPipe property method")
+	}
+	if err := signature(body, want); err != nil {
+		return nil, err
+	}
+	if ifaceFor(obj) == "" || body[0].(string) != ifaceFor(obj) {
+		return nil, dbusError("UnknownInterface", "property interface is outside the public InfoPipe allowlist")
+	}
+	fields := fieldsFor(obj)
+	if method != "GetAll" {
+		field := body[1].(string)
+		if !slices.Contains(fields, field) {
+			return nil, dbusError("UnknownProperty", "property is outside the public InfoPipe allowlist")
+		}
+		if method == "Set" {
+			return nil, dbusError("PropertyReadOnly", "InfoPipe identity properties are read-only")
+		}
+		fields = []string{field}
+	}
+	values, err := s.readProperties(ctx, obj, fields)
+	if err != nil {
+		return nil, err
+	}
+	if method == "Get" {
+		return []any{values[fields[0]]}, nil
+	}
+	return []any{values}, nil
+}
+func (s *Service) readProperties(ctx context.Context, obj object, fields []string) (map[string]dbus.Variant, error) {
+	results, err := s.query(ctx, func(ctx context.Context, service *identityquery.Service) ([]any, error) {
+		domain := obj.domain
+		if domain != "" {
+			resolved, err := service.DomainName(ctx, domain)
+			if identityquery.CodeOf(err) == identityquery.InvalidRequest {
+				return nil, &responseError{name: "sbus.Error.Errno", message: "domain is not configured"}
+			}
+			if err != nil {
+				return nil, err
+			}
+			domain = resolved
+		}
+		var values map[string]dbus.Variant
+		var err error
+		switch obj.kind {
+		case "user":
+			values, err = userProperties(ctx, service, domain, obj.id, fields)
+		case "group":
+			values, err = groupProperties(ctx, service, domain, obj.id, fields)
+		case "domain":
+			values = map[string]dbus.Variant{}
+			for _, field := range fields {
+				values[field] = dbus.MakeVariant(domain)
+			}
+		default:
+			values = map[string]dbus.Variant{}
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := boundedProperties(values); err != nil {
+			return nil, err
+		}
+		return []any{values}, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return results[0].(map[string]dbus.Variant), nil
+}

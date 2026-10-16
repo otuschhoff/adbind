@@ -30,6 +30,10 @@ LQ06.5 adds a separate opt-in SSSD sudo rule socket with protected provisioned
 sudo LDAP-on-AD records, invoking name/UID consistency, complete bounded
 candidate/default projections and its own mandatory per-peer UID allowlist.
 It does not evaluate sudo authorization or change host sudoers policy.
+LQ06.6 adds independently enabled SSSD InfoPipe core user/group identity,
+membership and configured-domain objects on system D-Bus, with its own mandatory
+authenticated-sender UID allowlist. No raw attributes, list/filter methods,
+backend control, host bus-policy installation or SSSD name takeover is enabled.
 Remaining optional query families remain unsupported. Sensitive-family UID
 allowlists authorize callers, not provider enablement, SSH login or sudo policy
 decisions.
@@ -781,8 +785,10 @@ Production handler generations use Domain for reads and an explicit single-submi
 
 ### Offline Development Gate
 
-Use Go 1.26.9 and a C compiler for the race detector. Prepare dependencies and
-the pinned linter explicitly before running offline:
+Use Go 1.26.9 and a C compiler for the race detector. Linux InfoPipe tests also
+require `dbus-daemon` on PATH (the `dbus-daemon` package on Debian/Ubuntu);
+they start isolated temporary buses, never the host system bus. Prepare
+dependencies and the pinned linter explicitly before running offline:
 
 ```bash
 env -u GOROOT GOTOOLCHAIN=go1.26.9 go mod download  # network preparation
@@ -807,7 +813,7 @@ module version `v0.8.2`, verified with Go 1.26.9. It enables the complete `SA*`
 bug-finding family, including tests, not the optional `S*`/`ST*` style or
 `U1000` cleanup families. Missing or wrong-version tooling fails visibly;
 `TOOLS_DIR=/absolute/tool/path` selects the install/check directory.
-Three line-local directives preserve intentional nil-context rejection tests
+Line-local directives preserve intentional nil-context rejection tests
 and the legacy temporary-Accept retry contract; there is no broad suppression
 or temporary diagnostic baseline. Linux CI installs prerequisites before the
 offline gate; Windows 2022/2025 CI runs equivalent native formatting, tidy and

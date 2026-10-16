@@ -1,0 +1,341 @@
+// Package sssdifp implements an allowlisted read-only SSSD InfoPipe object API.
+package sssdifp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/godbus/dbus/v5"
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/queryaccess"
+	"github.com/otuschhoff/adbind/pkg/stats"
+)
+
+const Name = "org.freedesktop.sssd.infopipe"
+const Root dbus.ObjectPath = "/org/freedesktop/sssd/infopipe"
+const properties = "org.freedesktop.DBus.Properties"
+const introspectable = "org.freedesktop.DBus.Introspectable"
+
+type Options struct {
+	Socket, Profile string
+	Borrow          identityquery.Borrow
+	Policy          queryaccess.Policy
+	Limits          netutil.Limits
+	Work            *netutil.Work
+}
+type Service struct {
+	ctx         context.Context
+	cancel      context.CancelFunc
+	conn        *dbus.Conn
+	wire        net.Conn
+	borrow      identityquery.Borrow
+	policy      queryaccess.Policy
+	work, local *netutil.Work
+	limits      netutil.Limits
+	rejected    chan rejectedCall
+	tickets     sync.Map
+	done        chan struct{}
+	denials     atomic.Uint64
+	owned       atomic.Bool
+	closeOnce   sync.Once
+	closeErr    error
+	wireOnce    sync.Once
+	wireErr     error
+}
+type rejectedCall struct {
+	sender string
+	serial uint32
+}
+type Status struct {
+	Name          string                    `json:"name"`
+	Connected     bool                      `json:"connected"`
+	AccessDenials uint64                    `json:"access_denials"`
+	Admission     netutil.AdmissionSnapshot `json:"admission"`
+}
+
+func Start(ctx context.Context, opts Options) (*Service, error) {
+	if ctx == nil || opts.Borrow == nil {
+		return nil, errors.New("InfoPipe requires lifecycle and typed query generation")
+	}
+	if _, err := protocol.SSSDProfileByID(opts.Profile); err != nil {
+		return nil, err
+	}
+	if opts.Policy.Family() != queryaccess.InfoPipe {
+		return nil, errors.New("InfoPipe requires its own caller policy")
+	}
+	if !filepath.IsAbs(opts.Socket) || filepath.Clean(opts.Socket) != opts.Socket {
+		return nil, errors.New("InfoPipe bus socket must be canonical and absolute")
+	}
+	limits, err := netutil.ChildLimits(opts.Limits, netutil.Limits{})
+	if err != nil {
+		return nil, err
+	}
+	if limits.MaxBytes < netutil.InfoPipeRequestBytes {
+		return nil, errors.New("InfoPipe cannot reserve a complete query")
+	}
+	lifecycle, cancel := context.WithCancel(ctx)
+	s := &Service{ctx: lifecycle, cancel: cancel, borrow: opts.Borrow, policy: opts.Policy, work: opts.Work, local: netutil.NewWork(limits), limits: limits, rejected: make(chan rejectedCall, limits.MaxWorkers), done: make(chan struct{})}
+	if s.work == nil {
+		s.work = netutil.NewWork(limits)
+	}
+	start, cancelStart := context.WithTimeout(lifecycle, limits.IOTimeout)
+	defer cancelStart()
+	wire, err := (&net.Dialer{}).DialContext(start, "unix", opts.Socket)
+	if err != nil {
+		cancel()
+		return nil, fmt.Errorf("connect InfoPipe bus: %w", err)
+	}
+	s.wire = wire
+	context.AfterFunc(lifecycle, func() { s.closeWire() })
+	wireBound := &boundedConn{Conn: wire, timeout: limits.IOTimeout, failed: s.cancel}
+	if err := wire.SetDeadline(time.Now().Add(limits.IOTimeout)); err != nil {
+		cancel()
+		return nil, errors.Join(err, wire.Close())
+	}
+	s.conn, err = dbus.NewConn(wireBound, dbus.WithContext(lifecycle), dbus.WithHandler(s), dbus.WithIncomingInterceptor(s.incoming))
+	if err == nil {
+		err = s.conn.Auth([]dbus.Auth{dbus.AuthExternal(strconv.Itoa(os.Geteuid()))})
+	}
+	if err == nil {
+		err = s.conn.Hello()
+	}
+	if err == nil {
+		err = wire.SetReadDeadline(time.Time{})
+	}
+	var owner uint32
+	if err == nil {
+		err = s.conn.BusObject().CallWithContext(start, "org.freedesktop.DBus.RequestName", 0, Name, uint32(dbus.NameFlagDoNotQueue)).Store(&owner)
+	}
+	if err == nil && owner != uint32(dbus.RequestNameReplyPrimaryOwner) {
+		err = errors.New("InfoPipe bus name is already owned or unavailable")
+	}
+	if err != nil {
+		cancel()
+		err = errors.Join(err, s.closeWire())
+		if s.conn != nil {
+			err = errors.Join(err, networkCloseError(s.conn.Close()))
+		}
+		return nil, fmt.Errorf("initialize InfoPipe bus: %w", err)
+	}
+	s.owned.Store(true)
+	rejectDone := make(chan struct{})
+	go func() { defer close(rejectDone); s.rejectLoop() }()
+	go func() { defer close(s.done); <-s.conn.Context().Done(); s.cancel(); <-rejectDone }()
+	return s, nil
+}
+
+func (s *Service) Done() <-chan struct{} { return s.done }
+func (s *Service) Snapshot() Status {
+	return Status{Name: Name, Connected: s.owned.Load() && s.ctx.Err() == nil && s.conn.Connected(), AccessDenials: s.denials.Load(), Admission: s.local.Admission()}
+}
+func (s *Service) Close(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("InfoPipe shutdown requires context")
+	}
+	wait, cancel := context.WithTimeout(ctx, s.limits.ShutdownTimeout)
+	defer cancel()
+	s.closeOnce.Do(func() {
+		s.local.Stop()
+		s.cancel()
+		s.closeErr = errors.Join(s.closeWire(), networkCloseError(s.conn.Close()))
+	})
+	select {
+	case <-s.done:
+	case <-wait.Done():
+		return errors.Join(s.closeErr, wait.Err())
+	}
+	return errors.Join(s.closeErr, s.local.WaitContext(wait))
+}
+
+func (s *Service) incoming(msg *dbus.Message) {
+	if msg.Type == dbus.TypeSignal {
+		sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
+		iface, _ := msg.Headers[dbus.FieldInterface].Value().(string)
+		member, _ := msg.Headers[dbus.FieldMember].Value().(string)
+		if sender == "org.freedesktop.DBus" && iface == "org.freedesktop.DBus" && member == "NameLost" && len(msg.Body) == 1 {
+			if lost, ok := msg.Body[0].(string); ok && lost == Name {
+				s.owned.Store(false)
+				s.cancel()
+			}
+		}
+		return
+	}
+	if msg.Type != dbus.TypeMethodCall {
+		return
+	}
+	if s.local.Acquire(netutil.InfoPipeRequestBytes) {
+		if s.work.Acquire(netutil.InfoPipeRequestBytes) {
+			s.tickets.Store(msg, struct{}{})
+			// godbus otherwise handles Peer outside the authenticated dispatcher.
+			if iface, _ := msg.Headers[dbus.FieldInterface].Value().(string); iface == "org.freedesktop.DBus.Peer" {
+				msg.Headers[dbus.FieldInterface] = dbus.MakeVariant(Name + ".UnsupportedPeer")
+			}
+			return
+		}
+		s.local.Release(netutil.InfoPipeRequestBytes)
+	}
+	sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
+	select {
+	case s.rejected <- rejectedCall{sender: sender, serial: msg.Serial()}:
+	default:
+		s.cancel()
+	}
+	// Reject before godbus starts a handler goroutine; never queue provider work.
+	*msg = dbus.Message{Type: dbus.TypeSignal, Headers: map[dbus.HeaderField]dbus.Variant{
+		dbus.FieldInterface: dbus.MakeVariant(Name + ".Discarded"), dbus.FieldMember: dbus.MakeVariant("Discarded"), dbus.FieldPath: dbus.MakeVariant(Root),
+	}}
+}
+
+func (s *Service) rejectLoop() {
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case msg := <-s.rejected:
+			sender := msg.sender
+			if sender == "" {
+				continue
+			}
+			reply := &dbus.Message{Type: dbus.TypeError, Headers: map[dbus.HeaderField]dbus.Variant{
+				dbus.FieldDestination: dbus.MakeVariant(sender), dbus.FieldReplySerial: dbus.MakeVariant(msg.serial), dbus.FieldErrorName: dbus.MakeVariant("org.freedesktop.DBus.Error.LimitsExceeded"), dbus.FieldSignature: dbus.MakeVariant(dbus.SignatureOf("")),
+			}, Body: []any{"InfoPipe request capacity exceeded"}}
+			ctx, cancel := context.WithTimeout(s.ctx, s.limits.IOTimeout)
+			call := s.conn.SendWithContext(ctx, reply, make(chan *dbus.Call, 1))
+			select {
+			case <-ctx.Done():
+			case <-call.Done:
+			}
+			cancel()
+		}
+	}
+}
+func (s *Service) LookupObject(dbus.ObjectPath) (dbus.ServerObject, bool) { return s, true }
+func (s *Service) LookupInterface(string) (dbus.Interface, bool)          { return s, true }
+func (s *Service) LookupMethod(string) (dbus.Method, bool)                { return s, true }
+func (s *Service) NumArguments() int                                      { return 0 }
+func (s *Service) NumReturns() int                                        { return 0 }
+func (s *Service) ArgumentValue(int) any                                  { return nil }
+func (s *Service) ReturnValue(int) any                                    { return nil }
+func (s *Service) DecodeArguments(_ *dbus.Conn, _ string, msg *dbus.Message, _ []any) ([]any, error) {
+	return []any{msg}, nil
+}
+func (s *Service) Call(args ...any) (result []any, err error) {
+	if len(args) != 1 {
+		return nil, dbusError("InvalidArgs", "InfoPipe requires one authenticated message")
+	}
+	msg, ok := args[0].(*dbus.Message)
+	if !ok {
+		return nil, dbusError("InvalidArgs", "invalid InfoPipe invocation")
+	}
+	if _, ok := s.tickets.LoadAndDelete(msg); !ok {
+		return nil, dbusError("AccessDenied", "InfoPipe request was not admitted")
+	}
+	defer s.local.Release(netutil.InfoPipeRequestBytes)
+	defer s.work.Release(netutil.InfoPipeRequestBytes)
+	start := time.Now()
+	var sourceErr error
+	defer func() {
+		observed := err
+		if sourceErr != nil {
+			observed = sourceErr
+		}
+		if identityquery.CodeOf(observed) == identityquery.NotFound {
+			observed = nil
+		}
+		stats.ObserveRequest("infopipe", time.Since(start), observed, observed != nil)
+	}()
+	ctx, cancel := context.WithTimeout(s.ctx, s.limits.RequestTimeout)
+	defer cancel()
+	replyExpected := msg.Flags&dbus.FlagNoReplyExpected == 0
+	msg.Flags |= dbus.FlagNoReplyExpected
+	// Keep admission through encoding and the synchronous bus write instead of
+	// releasing it before godbus's normal post-Call reply path.
+	defer func() {
+		if sourceErr == nil {
+			sourceErr = err
+		}
+		if replyExpected {
+			if sendErr := s.writeReply(msg, result, publicError(err)); sendErr != nil {
+				sourceErr = sendErr
+			}
+		}
+		result, err = nil, nil
+	}()
+	sender, _ := msg.Headers[dbus.FieldSender].Value().(string)
+	if !strings.HasPrefix(sender, ":") || len(sender) > 255 {
+		return nil, dbusError("AccessDenied", "InfoPipe requires an authenticated unique bus sender")
+	}
+	var uid uint32
+	if e := s.conn.BusObject().CallWithContext(ctx, "org.freedesktop.DBus.GetConnectionUnixUser", 0, sender).Store(&uid); e != nil {
+		sourceErr = e
+		s.denials.Add(1)
+		return nil, dbusError("AccessDenied", "unable to resolve InfoPipe bus sender")
+	}
+	if e := s.policy.AuthorizeUID(uid); e != nil {
+		s.denials.Add(1)
+		return nil, dbusError("AccessDenied", "InfoPipe caller is not authorized")
+	}
+	if !s.owned.Load() {
+		return nil, dbusError("Disconnected", "InfoPipe bus name is not owned")
+	}
+	result, sourceErr = s.dispatch(ctx, msg)
+	if sourceErr == nil {
+		sourceErr = boundedReply(result)
+	}
+	if sourceErr != nil {
+		result = nil
+	}
+	return result, sourceErr
+}
+
+type responseError struct {
+	name, message string
+}
+
+func (e *responseError) Error() string { return e.name + ": " + e.message }
+func (e *responseError) DBusError() (string, []any) {
+	return e.name, []any{e.message}
+}
+func dbusError(name, message string) *responseError {
+	return &responseError{name: "org.freedesktop.DBus.Error." + name, message: message}
+}
+func publicError(err error) *dbus.Error {
+	if err == nil {
+		return nil
+	}
+	var response *responseError
+	if errors.As(err, &response) {
+		return dbus.NewError(response.name, []any{response.message})
+	}
+	name, message := "Failed", "identity query failed"
+	switch identityquery.CodeOf(err) {
+	case identityquery.NotFound:
+		return dbus.NewError("sbus.Error.NotFound", []any{"directory identity not found"})
+	case identityquery.InvalidRequest:
+		name, message = "InvalidArgs", "invalid identity query"
+	case identityquery.Unsupported:
+		name, message = "NotSupported", "identity query is unsupported"
+	case identityquery.Denied:
+		name, message = "AccessDenied", "directory read denied"
+	case identityquery.Busy:
+		name, message = "LimitsExceeded", "identity generation is busy or stale"
+	case identityquery.TooLarge:
+		name, message = "LimitsExceeded", "complete identity result exceeds bounds"
+	case identityquery.Cancelled:
+		name, message = "Disconnected", "identity query cancelled"
+	case identityquery.Deadline:
+		name, message = "Timeout", "identity query timed out"
+	}
+	return dbus.NewError("org.freedesktop.DBus.Error."+name, []any{message})
+}

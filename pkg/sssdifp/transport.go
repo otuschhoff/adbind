@@ -1,0 +1,94 @@
+package sssdifp
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"sync/atomic"
+	"time"
+)
+
+const MaxPacket = 128 << 10
+
+// A generic transport disables Unix FD negotiation and bounds frames before
+// godbus allocates their headers or bodies.
+type boundedConn struct {
+	net.Conn
+	binary    atomic.Bool
+	header    [16]byte
+	offset    int
+	left      uint64
+	authBytes int
+	timeout   time.Duration
+	failed    func()
+}
+
+func (c *boundedConn) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if !c.binary.Load() {
+		if c.authBytes >= 4096 {
+			return 0, errors.New("InfoPipe bus authentication exceeds bound")
+		}
+		n, err := c.Conn.Read(p[:min(len(p), 4096-c.authBytes)])
+		c.authBytes += n
+		return n, err
+	}
+	if c.offset == 0 && c.left == 0 {
+		if _, err := io.ReadFull(c.Conn, c.header[:]); err != nil {
+			return 0, err
+		}
+		var order binary.ByteOrder
+		switch c.header[0] {
+		case 'l':
+			order = binary.LittleEndian
+		case 'B':
+			order = binary.BigEndian
+		default:
+			return 0, errors.New("invalid InfoPipe bus byte order")
+		}
+		if c.header[3] != 1 {
+			return 0, errors.New("unsupported InfoPipe bus wire version")
+		}
+		total := (uint64(16) + uint64(order.Uint32(c.header[12:])) + 7) &^ uint64(7)
+		total += uint64(order.Uint32(c.header[4:]))
+		if total > MaxPacket {
+			return 0, errors.New("InfoPipe bus frame exceeds bound")
+		}
+		c.left = total - 16
+	}
+	if c.offset < 16 {
+		n := copy(p, c.header[c.offset:])
+		c.offset += n
+		if c.offset == 16 && c.left == 0 {
+			c.offset = 0
+		}
+		return n, nil
+	}
+	n, err := c.Conn.Read(p[:min(uint64(len(p)), c.left)])
+	c.left -= uint64(n)
+	if c.left == 0 {
+		c.offset = 0
+	}
+	return n, err
+}
+
+func (c *boundedConn) Write(p []byte) (int, error) {
+	if bytes.Equal(p, []byte("BEGIN\r\n")) {
+		c.binary.Store(true)
+	}
+	if err := c.Conn.SetWriteDeadline(time.Now().Add(c.timeout)); err != nil {
+		if c.failed != nil {
+			c.failed()
+		}
+		return 0, err
+	}
+	n, err := c.Conn.Write(p)
+	if err != nil && c.failed != nil {
+		c.failed()
+	}
+	return n, err
+}
