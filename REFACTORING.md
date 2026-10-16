@@ -199,7 +199,32 @@ The final unchanged full `make check` passes, including both fixed-seed
 count-two race passes and random count-three races; Windows amd64/Linux arm64
 cross-builds pass compilation checks, not additional runtime qualification.
 See [SSH decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#711-lq064-sssd-ssh-public-key-queries).
-**LQ06.5-LQ06.9 remain open; Level B is incomplete.**
+**LQ06.5 read-only sudo queries is DONE (offline/synthetic):** a separate
+version-1 SSSD sudo endpoint uses an explicit protected sudo LDAP-on-AD source,
+mandatory kernel-peer UID authorization and canonical invoking name/UID checks.
+Complete bounded inventories and identity/source/generation fences protect
+records and absence; errors use the actual sudo body-errno contract, never
+partial/stale success. Original ordered selectors and restrictions are retained;
+group/netgroup/wildcard candidates are conservatively delegated to sudo, not
+turned into an adbind authorization engine. Defaults, time bounds, descending
+order and exact resource limits are explicit.
+
+All eight genuine stock libraries, including ELF32 Debian, pass 576 socket
+queries with nested race instrumentation, exact 128-KiB success, one-byte
+overflow refusal, independent errno controls and barrier-proven concurrency.
+Actual daemon kernel-peer and TLS/GSS-sealed multi-page source controls pass;
+NSS/native/autofs/SSH matrices remain green. Re-evaluation repaired demonstrated
+final-fence retirement of successful and absent identity results and completed
+qualified-owner candidate variants. Wire/model fuzzing passes 989,036 executions.
+Cross-owner coverage is 97.3% model/source, 81.1% adapter and 86.9% shared
+identity queries. The final unchanged full `make check` passes, including both
+fixed-seed count-two and random count-three race gates. Windows amd64/Linux
+arm64 cross-builds pass compilation checks, not added runtime qualification.
+No live AD or stock sudo authorization-engine/host qualification is claimed;
+preserved raw selectors differ from upstream's UID rewrite and require correct
+real NSS/consumer naming configuration.
+See [sudo decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#712-lq065-read-only-sssd-sudo-rule-queries).
+**LQ06.6-LQ06.9 remain open; Level B is incomplete.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

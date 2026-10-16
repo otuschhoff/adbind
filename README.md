@@ -26,8 +26,13 @@ map/key lookups and indexed iteration over complete protected snapshots, without
 enabling mount synchronization or host publication. LQ06.4 adds a separate opt-in
 SSSD SSH socket for explicitly provisioned user/host public keys, protected
 complete inventories and mandatory per-peer UID allowlisting (including root).
-Other optional query families remain unsupported. Sensitive-family UID
-allowlists authorize callers, not provider enablement or SSH login decisions.
+LQ06.5 adds a separate opt-in SSSD sudo rule socket with protected provisioned
+sudo LDAP-on-AD records, invoking name/UID consistency, complete bounded
+candidate/default projections and its own mandatory per-peer UID allowlist.
+It does not evaluate sudo authorization or change host sudoers policy.
+Remaining optional query families remain unsupported. Sensitive-family UID
+allowlists authorize callers, not provider enablement, SSH login or sudo policy
+decisions.
 This synthetic qualification does not establish live AD/host integration;
 other native server ABIs and authentication/private/mutating
 commands are not enabled by the new adapters. See the

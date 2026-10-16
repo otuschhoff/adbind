@@ -15,7 +15,7 @@ func TestRequestSnapshotsHaveFiniteLabelsAndCorrectOutcomes(t *testing.T) {
 		ObserveRequest(fmt.Sprintf("user-%d", index), time.Second, nil, false)
 	}
 	after := Requests()
-	if len(after) != 5 || after[0].Count != before[0].Count+2 || after[0].Errors != before[0].Errors+2 || after[0].Timeouts != before[0].Timeouts+1 || after[0].Canceled != before[0].Canceled+1 {
+	if len(after) != 6 || after[0].Count != before[0].Count+2 || after[0].Errors != before[0].Errors+2 || after[0].Timeouts != before[0].Timeouts+1 || after[0].Canceled != before[0].Canceled+1 {
 		t.Fatalf("request snapshots: %+v", after)
 	}
 
