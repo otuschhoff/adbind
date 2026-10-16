@@ -277,7 +277,34 @@ races, 715748 fuzz executions, existing eight-profile query-family regressions
 and the unchanged full `make check` pass. Windows amd64/Linux arm64 builds are
 compile-only evidence.
 See [subID decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#714-lq067-provisioned-subordinate-id-ranges).
-**LQ06.8-LQ06.9 remain open; Level B is incomplete.**
+**LQ06.8 certificate-to-name/list is DONE (offline/synthetic):** default-off
+public NSS commands use the user-approved exact DER association with explicitly
+scoped AD `userCertificate`, certified as multivalued OctetString
+(`2.5.5.10`, oMSyntax 4), not a guessed Replica-Link representation.
+Fixed-profile binary transfer reuses protected complete machine censuses;
+canonical/reverse-validated users must match actual owner DNs. Single-name
+selection follows the first matching configured domain and rejects ambiguity
+within that domain, not global uniqueness; lists retain all associations.
+Both commands require complete current sources/fences across configured domains,
+without SSSD's provider/cache outage fallback. Strict DER/base64/owner/count/
+byte bounds, invalid unselected records, late context/revision/generation
+changes and absence/failure separation are covered. Six MiB of census working
+set is additive with other enabled NSS families; configuration remains
+restart-only and status/capabilities reflect opt-in.
+All eight inherited idmap clients plus a separately identified genuine ELF32
+client pass normal/nested-race matrices, 108 captured exchanges per qualifier
+per mode, all four APIs and original public-errno normalization. No private
+key, certificate authentication/trust decision, rule-mapping engine, association
+cache or host/schema/certificate mutation is introduced. Protected TLS/GSS
+paging, combined runtime admission, repeated shared-owner races, 1363512 fuzz
+executions, existing client-family regressions and unchanged full `make check`
+pass. Final coverage is 95.9% certificate model/source, 87.2% identity owner,
+87.9% NSS; cross-builds remain compile-only evidence. Re-evaluation reused the
+existing NSS runtime fixture to preserve fixed deadline headroom instead of
+weakening timeout/selectors/counts. Live AD/ACL completeness, host integration,
+upstream cache fallback and authentication remain unqualified.
+See [certificate decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#715-lq068-exact-certificate-to-user-associations).
+**LQ06.9 remains open; Level B is incomplete.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

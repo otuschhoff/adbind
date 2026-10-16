@@ -45,6 +45,8 @@ type Profile struct {
 	ClassOID   string
 	Attributes map[string]string
 	Types      map[string]AttributeType
+	// BinaryAttributes permits ;binary only for declared lowercase base names.
+	BinaryAttributes map[string]bool
 	// AD statically linked auxiliary classes need not appear on instances.
 	PublishedAttribute string
 }
@@ -228,6 +230,9 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 			return invalid()
 		}
 		key := strings.ToLower(attribute.Name)
+		if base, found := strings.CutSuffix(key, ";binary"); found && profile.BinaryAttributes[base] {
+			key = base
+		}
 		if !allowed[key] || seen[key] {
 			return invalid()
 		}
@@ -235,7 +240,11 @@ func ValidateEntry(entry *ldap.Entry, base *ldap.DN, profile Profile) (Identity,
 	}
 	classes := entry.GetEqualFoldAttributeValues("objectClass")
 	if profile.PublishedAttribute != "" {
-		if len(classes) == 0 || len(entry.GetEqualFoldAttributeValues(profile.PublishedAttribute)) == 0 {
+		published := entry.GetEqualFoldAttributeValues(profile.PublishedAttribute)
+		if len(published) == 0 && profile.BinaryAttributes[strings.ToLower(profile.PublishedAttribute)] {
+			published = entry.GetEqualFoldAttributeValues(profile.PublishedAttribute + ";binary")
+		}
+		if len(classes) == 0 || len(published) == 0 {
 			return invalid()
 		}
 	} else if !slices.ContainsFunc(classes, func(value string) bool { return strings.EqualFold(value, profile.Class) }) {
@@ -306,6 +315,9 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 	}
 	attributes := []string{"objectClass", "objectGUID", "uSNChanged", "cn"}
 	for name := range profile.Attributes {
+		if profile.BinaryAttributes[strings.ToLower(name)] {
+			name += ";binary"
+		}
 		if !slices.ContainsFunc(attributes, func(existing string) bool { return strings.EqualFold(existing, name) }) {
 			attributes = append(attributes, name)
 		}

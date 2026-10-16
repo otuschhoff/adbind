@@ -48,6 +48,7 @@ type Responder struct {
 	netgroups                 bool
 	services, hosts, networks bool
 	subIDs                    bool
+	certificates              bool
 }
 
 type Options struct {
@@ -55,6 +56,7 @@ type Options struct {
 	Netgroups                 bool
 	Services, Hosts, Networks bool
 	SubIDs                    bool
+	Certificates              bool
 }
 
 func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
@@ -70,6 +72,7 @@ func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netuti
 		r.enumeration, r.netgroups = options.Enumeration, options.Netgroups
 		r.services, r.hosts, r.networks = options.Services, options.Hosts, options.Networks
 		r.subIDs = options.SubIDs
+		r.certificates = options.Certificates
 		if r.limits.MaxBytes < r.ConnectionReservation() {
 			return nil, errors.New("SSSD snapshot byte budget is smaller than its connection reservation")
 		}
@@ -92,6 +95,9 @@ func (r *Responder) ConnectionReservation() int64 {
 	}
 	if r.subIDs {
 		reservation += netutil.FramedQuerySubIDWorkingBytes
+	}
+	if r.certificates {
+		reservation += netutil.FramedQueryCertificateWorkingBytes
 	}
 	return reservation
 }
@@ -224,6 +230,9 @@ func (r *Responder) respond(ctx context.Context, request *protocol.SSSDRequest, 
 	_, databaseRequest := databaseKind(command)
 	snapshotRequest := command == "SETNETGRENT" || databaseRequest || enumeration != nil && isEnumeration(command)
 	status := statusFor(err)
+	if command == "GETNAMEBYCERT" && identityquery.CodeOf(err) == identityquery.Ambiguous {
+		status = errExists
+	}
 	if snapshotRequest && snapshotFailed(command, err) {
 		// Default-plugin NSS builds normalize other errors, even socket
 		// closure, to EOF. EAGAIN preserves incomplete-enumeration failure
@@ -260,6 +269,9 @@ func (r *Responder) parse(request *protocol.SSSDRequest) (lookup, error) {
 	}
 	if command == "GET_SUBID_RANGES" {
 		return r.parseSubID(request.Body)
+	}
+	if command == "GETNAMEBYCERT" || command == "GETLISTBYCERT" {
+		return r.parseCertificate(command, request.Body)
 	}
 	if command == "SETNETGRENT" && !r.netgroups {
 		return lookup{}, queryError(identityquery.Unsupported, "SSSD netgroup provider is disabled")
@@ -326,6 +338,9 @@ func (r *Responder) handle(ctx context.Context, request *protocol.SSSDRequest, e
 	}
 	if query.command == "GET_SUBID_RANGES" {
 		return r.subID(ctx, query.name)
+	}
+	if query.command == "GETNAMEBYCERT" || query.command == "GETLISTBYCERT" {
+		return r.certificate(ctx, query)
 	}
 	if _, known := databaseKind(query.command); known {
 		return r.database(ctx, query, enumeration)

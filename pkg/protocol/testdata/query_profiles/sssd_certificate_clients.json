@@ -1,0 +1,218 @@
+{
+  "schema": 1,
+  "results_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/qualification",
+  "tuples": [
+    {
+      "id": "ubuntu2204-amd64",
+      "profile": "ubuntu2204-amd64",
+      "image_id": "sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b",
+      "status": "frozen-original-idmap",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/ubuntu2204-amd64",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/ubuntu2204-amd64/libsss_nss_idmap.so.0",
+        "sha256": "1a9ba4320306e347d9c4984a3d477599133a1890c646dccfd11389762e90f363",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/ubuntu2204-amd64/sss_nss_idmap.h",
+        "sha256": "9a6265633721f54dc1145f107f1032bf2ddadb7fa91828a72ef8aec04daadcb4",
+        "elf_class": 0
+      },
+      "provenance": {
+        "method": "immutable-image-matched-LQ04-binary",
+        "inherited_inventory_sha256": "afc15544a3071de16877ce4566996146b48c85dc23748e1acc898a7f39a9a9b6"
+      }
+    },
+    {
+      "id": "ubuntu2404-amd64",
+      "profile": "ubuntu2404-amd64",
+      "image_id": "sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533",
+      "status": "frozen-original-idmap",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/ubuntu2404-amd64",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/ubuntu2404-amd64/libsss_nss_idmap.so.0",
+        "sha256": "43ab70973ef261f693728f92dd4f737f6edcf99aee0d4b62e4e6b6cfbd67c31b",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/ubuntu2404-amd64/sss_nss_idmap.h",
+        "sha256": "85c5d9cfff0f5e5d1b0ba9501e48b786e51c9547da344c4167168093acd3f3d3",
+        "elf_class": 0
+      },
+      "provenance": {
+        "method": "immutable-image-matched-LQ04-binary",
+        "inherited_inventory_sha256": "afc15544a3071de16877ce4566996146b48c85dc23748e1acc898a7f39a9a9b6"
+      }
+    },
+    {
+      "id": "debian12-amd64",
+      "profile": "debian12-amd64",
+      "image_id": "sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746",
+      "status": "frozen-original-idmap",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-amd64",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-amd64/libsss_nss_idmap.so.0",
+        "sha256": "e11bf8b8865607a612f23368a3b874523d7c8647ab43b4a0daf73789e2603b79",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-amd64/sss_nss_idmap.h",
+        "sha256": "aaa7692d4e9a893b80776fb92e71cf40d125c8d478c9e170962c9ce989d7c592",
+        "elf_class": 0
+      },
+      "provenance": {
+        "method": "immutable-image-matched-LQ04-binary",
+        "inherited_inventory_sha256": "afc15544a3071de16877ce4566996146b48c85dc23748e1acc898a7f39a9a9b6"
+      }
+    },
+    {
+      "id": "debian13-amd64",
+      "profile": "debian13-amd64",
+      "image_id": "sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09",
+      "status": "frozen-original-idmap",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian13-amd64",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian13-amd64/libsss_nss_idmap.so.0",
+        "sha256": "8f5722a5adea4182e88b443b508b718aa656207ec42c00517aee61fdf932e047",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian13-amd64/sss_nss_idmap.h",
+        "sha256": "85c5d9cfff0f5e5d1b0ba9501e48b786e51c9547da344c4167168093acd3f3d3",
+        "elf_class": 0
+      },
+      "provenance": {
+        "method": "immutable-image-matched-LQ04-binary",
+        "inherited_inventory_sha256": "afc15544a3071de16877ce4566996146b48c85dc23748e1acc898a7f39a9a9b6"
+      }
+    },
+    {
+      "id": "rocky9-amd64",
+      "profile": "rocky9-amd64",
+      "image_id": "sha256:baff40c4c4ec025128984353982aa04a35179431979c3f62ea75128fd31d0f57",
+      "status": "frozen-original-idmap",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/rocky9-amd64",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/rocky9-amd64/libsss_nss_idmap.so.0",
+        "sha256": "b3fd0e5b3a4152418938960b0130af8dd7c7bcc4cd26d4058dd98ab602f46b65",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/rocky9-amd64/sss_nss_idmap.h",
+        "sha256": "85c5d9cfff0f5e5d1b0ba9501e48b786e51c9547da344c4167168093acd3f3d3",
+        "elf_class": 0
+      },
+      "provenance": {
+        "method": "immutable-image-matched-LQ04-binary",
+        "inherited_inventory_sha256": "afc15544a3071de16877ce4566996146b48c85dc23748e1acc898a7f39a9a9b6"
+      }
+    },
+    {
+      "id": "leap16-amd64",
+      "profile": "leap16-amd64",
+      "image_id": "sha256:64ddf0686792fa6f82c2b4fac883b5f84367d4746a3e9f68bb34672b53f86f24",
+      "status": "frozen-original-idmap",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/leap16-amd64",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/leap16-amd64/libsss_nss_idmap.so.0",
+        "sha256": "f3441fa24f5b9a970811b4d1a18dbe35acc0070cc850b5dd56cdc905eca58e01",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/leap16-amd64/sss_nss_idmap.h",
+        "sha256": "85c5d9cfff0f5e5d1b0ba9501e48b786e51c9547da344c4167168093acd3f3d3",
+        "elf_class": 0
+      },
+      "provenance": {
+        "method": "immutable-image-matched-LQ04-binary",
+        "inherited_inventory_sha256": "afc15544a3071de16877ce4566996146b48c85dc23748e1acc898a7f39a9a9b6"
+      }
+    },
+    {
+      "id": "fedora44-amd64",
+      "profile": "fedora44-amd64",
+      "image_id": "sha256:fca445270c7aca2175c913c06981230e90d47a7076ab825b67570bd342d3492b",
+      "status": "frozen-original-idmap",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/fedora44-amd64",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/fedora44-amd64/libsss_nss_idmap.so.0",
+        "sha256": "6d4025cd9ba337dc21632ddb892798c94c1bd752010a7e9114fb25cf09c494f1",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/fedora44-amd64/sss_nss_idmap.h",
+        "sha256": "701c4ca123aa2fa76cb5be06a5a35004d7ee1dd7fcb61cf86d917d9b65b7648d",
+        "elf_class": 0
+      },
+      "provenance": {
+        "method": "immutable-image-matched-LQ04-binary",
+        "inherited_inventory_sha256": "afc15544a3071de16877ce4566996146b48c85dc23748e1acc898a7f39a9a9b6"
+      }
+    },
+    {
+      "id": "debian12-i386",
+      "profile": "debian12-i386",
+      "image_id": "sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369",
+      "status": "frozen-original-idmap",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-i386",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-i386/libsss_nss_idmap.so.0",
+        "sha256": "e11bf8b8865607a612f23368a3b874523d7c8647ab43b4a0daf73789e2603b79",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-i386/sss_nss_idmap.h",
+        "sha256": "aaa7692d4e9a893b80776fb92e71cf40d125c8d478c9e170962c9ce989d7c592",
+        "elf_class": 0
+      },
+      "provenance": {
+        "method": "immutable-image-matched-LQ04-binary",
+        "inherited_inventory_sha256": "afc15544a3071de16877ce4566996146b48c85dc23748e1acc898a7f39a9a9b6"
+      }
+    },
+    {
+      "id": "debian12-i386-native",
+      "profile": "debian12-i386",
+      "image_id": "sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369",
+      "status": "signed-released-native-elf32",
+      "headers_directory": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-i386-native",
+      "library": {
+        "path": "/stock/libsss_nss_idmap.so.0",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-i386-native/libsss_nss_idmap.so.0",
+        "sha256": "950a18990feace15f88bfc3ed5e80fc867b469a3142bf600a5dc7d03d35b80d2",
+        "elf_class": 1
+      },
+      "header": {
+        "path": "/headers/sss_nss_idmap.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq068-upstream/clients/debian12-i386-native/sss_nss_idmap.h",
+        "sha256": "aaa7692d4e9a893b80776fb92e71cf40d125c8d478c9e170962c9ce989d7c592",
+        "elf_class": 0
+      },
+      "provenance": {
+        "package": "libsss-nss-idmap0_2.8.2-4+deb12u1_i386.deb",
+        "package_sha256": "40395c3af1272a8b08d258d419ad151e3be9be8000441253c104afa0f8dd8904",
+        "member": "./usr/lib/i386-linux-gnu/libsss_nss_idmap.so.0.6.0",
+        "signed_release_sha256": "77737fa4b34f2693e982cc9ee35736816c35a7778fc2d326cc1bbf5b301fe1aa",
+        "signed_index_sha256": "900739f3ad35b689d23f4a97ee2dc7943bebb3763c7c41f9a03072d639444e4d",
+        "method": "gpgv-InRelease-sha256-Packages-sha256-deb-member",
+        "evidence_sha256": "72a2c2cf60156bfeebff251c1be338e9a58fe7d39b15883667d2b2677c50b1c5"
+      }
+    }
+  ]
+}

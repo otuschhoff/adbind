@@ -14,24 +14,25 @@ type WinbindConfig struct {
 }
 
 type LinuxSettings struct {
-	WinbindEnabled  bool                     `json:"winbind_enabled"`
-	SocketPath      string                   `json:"socket_path"`
-	ProtocolVersion int                      `json:"protocol_version"`
-	Proxy           ProxySettings            `json:"proxy"`
-	LDAP            LinuxLDAPSettings        `json:"ldap"`
-	Kerberos        LinuxKerberosSettings    `json:"kerberos"`
-	Domain          DomainConfig             `json:"domain"`
-	DNSCache        DNSCacheConfig           `json:"dns_cache"`
-	AutomountSync   *EffectiveAutomountSync  `json:"automount_sync,omitempty"`
-	IdentityQueries []EffectiveQueryEndpoint `json:"identity_queries"`
-	QueryAccess     QueryAccessConfig        `json:"query_access"`
-	Netgroups       QueryNetgroupsConfig     `json:"netgroups"`
-	Databases       QueryDatabasesConfig     `json:"databases"`
-	QueryAutomount  *QueryAutomountConfig    `json:"query_automount,omitempty"`
-	QuerySSH        *QuerySSHConfig          `json:"query_ssh,omitempty"`
-	QuerySudo       *QueryDatabaseConfig     `json:"query_sudo,omitempty"`
-	QuerySubIDs     *QueryDatabaseConfig     `json:"query_subids,omitempty"`
-	InfoPipe        *QueryInfoPipeConfig     `json:"infopipe,omitempty"`
+	WinbindEnabled    bool                     `json:"winbind_enabled"`
+	SocketPath        string                   `json:"socket_path"`
+	ProtocolVersion   int                      `json:"protocol_version"`
+	Proxy             ProxySettings            `json:"proxy"`
+	LDAP              LinuxLDAPSettings        `json:"ldap"`
+	Kerberos          LinuxKerberosSettings    `json:"kerberos"`
+	Domain            DomainConfig             `json:"domain"`
+	DNSCache          DNSCacheConfig           `json:"dns_cache"`
+	AutomountSync     *EffectiveAutomountSync  `json:"automount_sync,omitempty"`
+	IdentityQueries   []EffectiveQueryEndpoint `json:"identity_queries"`
+	QueryAccess       QueryAccessConfig        `json:"query_access"`
+	Netgroups         QueryNetgroupsConfig     `json:"netgroups"`
+	Databases         QueryDatabasesConfig     `json:"databases"`
+	QueryAutomount    *QueryAutomountConfig    `json:"query_automount,omitempty"`
+	QuerySSH          *QuerySSHConfig          `json:"query_ssh,omitempty"`
+	QuerySudo         *QueryDatabaseConfig     `json:"query_sudo,omitempty"`
+	QuerySubIDs       *QueryDatabaseConfig     `json:"query_subids,omitempty"`
+	QueryCertificates *QueryDatabaseConfig     `json:"query_certificates,omitempty"`
+	InfoPipe          *QueryInfoPipeConfig     `json:"infopipe,omitempty"`
 }
 
 type LinuxLDAPSettings struct {
@@ -111,6 +112,10 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if err != nil {
 		return LinuxSettings{}, err
 	}
+	queryCertificates, err := c.EffectiveQueryCertificates()
+	if err != nil {
+		return LinuxSettings{}, err
+	}
 	infopipe, err := c.EffectiveQueryInfoPipe()
 	if err != nil {
 		return LinuxSettings{}, err
@@ -155,6 +160,9 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	}
 	if querySubIDs.Enabled {
 		result.QuerySubIDs = &querySubIDs
+	}
+	if queryCertificates.Enabled {
+		result.QueryCertificates = &queryCertificates
 	}
 	if infopipe.Enabled {
 		result.InfoPipe = &infopipe

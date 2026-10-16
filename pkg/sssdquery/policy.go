@@ -25,6 +25,10 @@ func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 			continue
 		}
 		switch command {
+		case "GETNAMEBYCERT", "GETLISTBYCERT":
+			if options.Certificates {
+				result = append(result, command)
+			}
 		case "GET_SUBID_RANGES":
 			if options.SubIDs {
 				result = append(result, command)

@@ -37,6 +37,7 @@ type QueryEndpoint struct {
 	SSHUsers, SSHHosts        bool
 	Sudo                      bool
 	SubIDs                    bool
+	Certificates              bool
 	Capabilities              []string
 	Limits                    netutil.Limits
 	Adapter                   QueryAdapter
@@ -57,6 +58,7 @@ type QueryEndpointStatus struct {
 	SSHHosts      bool                      `json:"ssh_hosts,omitempty"`
 	Sudo          bool                      `json:"sudo,omitempty"`
 	SubIDs        bool                      `json:"subids,omitempty"`
+	Certificates  bool                      `json:"certificates,omitempty"`
 	Capabilities  []string                  `json:"capabilities,omitempty"`
 	Bound         bool                      `json:"bound"`
 	Activated     bool                      `json:"activated"`
@@ -251,6 +253,7 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 			SSHUsers: item.endpoint.SSHUsers, SSHHosts: item.endpoint.SSHHosts,
 			Sudo:         item.endpoint.Sudo,
 			SubIDs:       item.endpoint.SubIDs,
+			Certificates: item.endpoint.Certificates,
 			Capabilities: append([]string(nil), item.endpoint.Capabilities...),
 			Bound:        item.bound.Load(), Activated: item.endpoint.ActivationName != "",
 			PeerFailures: item.peerFailures.Load(), AccessDenials: item.accessDenials.Load(),

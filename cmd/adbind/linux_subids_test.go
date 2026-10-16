@@ -3,7 +3,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"io"
 	"net"
@@ -14,6 +16,8 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/internal/querytest"
+	"github.com/otuschhoff/adbind/internal/testcert"
+	"github.com/otuschhoff/adbind/pkg/certmapping"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/identityquery"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -22,16 +26,18 @@ import (
 	"github.com/otuschhoff/adbind/pkg/subidranges"
 )
 
-func TestLinuxSubIDPublicNSSOptInStatusAndSharedAdmission(t *testing.T) {
+func TestLinuxSubIDAndCertificatePublicNSSOptInStatusAndSharedAdmission(t *testing.T) {
+	der := testcert.DER(t, 0)
 	for _, enabled := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disabled", true: "enabled"}[enabled], func(t *testing.T) {
 			cfg, path := runtimeFixture(t, false, false)
 			cfg.ServiceLimits.IOTimeout = 3 * time.Second
-			cfg.ServiceLimits.MaxBytes = netutil.FramedQueryConnectionBytes + netutil.FramedQuerySubIDWorkingBytes
+			cfg.ServiceLimits.MaxBytes = netutil.FramedQueryConnectionBytes + netutil.FramedQuerySubIDWorkingBytes + netutil.FramedQueryCertificateWorkingBytes
 			socket := filepath.Join(filepath.Dir(path), "nss")
 			secondSocket := filepath.Join(filepath.Dir(path), "nss2")
 			cfg.IdentityQueries = &config.IdentityQueriesConfig{
-				SubIDs: config.QueryDatabaseConfig{Enabled: enabled, Schema: "ipa-subid-ad", BaseDN: "OU=SubIDs,DC=example,DC=test"},
+				SubIDs:       config.QueryDatabaseConfig{Enabled: enabled, Schema: "ipa-subid-ad", BaseDN: "OU=SubIDs,DC=example,DC=test"},
+				Certificates: config.QueryDatabaseConfig{Enabled: enabled, Schema: "ad-usercertificate-exact", BaseDN: "OU=CertificateUsers,DC=example,DC=test"},
 				Endpoints: []config.QueryEndpointConfig{
 					{Name: "nss", Kind: "sssd-nss", Enabled: true, Profile: "debian12-amd64", Path: socket},
 					{Name: "nss2", Kind: "sssd-nss", Enabled: true, Profile: "debian12-amd64", Path: secondSocket},
@@ -39,13 +45,17 @@ func TestLinuxSubIDPublicNSSOptInStatusAndSharedAdmission(t *testing.T) {
 			}
 			base, backend := querytest.New(t)
 			defer base.Retire()
-			var calls atomic.Int32
+			var calls, certificateCalls atomic.Int32
 			service, err := identityquery.New([]identityquery.Scope{{
 				DNSName: "example.test",
 				SubIDs: func(context.Context) ([]subidranges.Record, error) {
 					calls.Add(1)
 					return []subidranges.Record{{OwnerDN: "CN=alice,DC=example,DC=test",
 						UID: subidranges.Range{Start: 2147483648, Count: 65536}, GID: subidranges.Range{Start: 3000000000, Count: 32768}}}, nil
+				},
+				Certificates: func(context.Context) ([]certmapping.Record, error) {
+					certificateCalls.Add(1)
+					return []certmapping.Record{{Name: "alice", OwnerDN: "CN=alice,DC=example,DC=test", Certificates: [][]byte{der}}}, nil
 				},
 				DatabaseCheckpoint: func(context.Context) (func(context.Context) error, error) {
 					return func(context.Context) error { return nil }, nil
@@ -70,11 +80,12 @@ func TestLinuxSubIDPublicNSSOptInStatusAndSharedAdmission(t *testing.T) {
 			})
 			waitLinux(t, func() bool { return engine.Snapshot().Readiness == "ready" }, "subID NSS readiness")
 			status := engine.Snapshot()
-			if engine.automount != nil || len(status.IdentityQueries) != 2 || (status.Policy.QuerySubIDs != nil) != enabled {
-				t.Fatal("subIDs coupled unrelated mutation", status)
+			if engine.automount != nil || len(status.IdentityQueries) != 2 || (status.Policy.QuerySubIDs != nil) != enabled || (status.Policy.QueryCertificates != nil) != enabled {
+				t.Fatal("public NSS sources coupled unrelated mutation or inaccurate policy", status)
 			}
 			for _, endpoint := range status.IdentityQueries {
 				if endpoint.SubIDs != enabled || slices.Contains(endpoint.Capabilities, "GET_SUBID_RANGES") != enabled ||
+					endpoint.Certificates != enabled || slices.Contains(endpoint.Capabilities, "GETNAMEBYCERT") != enabled || slices.Contains(endpoint.Capabilities, "GETLISTBYCERT") != enabled ||
 					endpoint.Sudo || endpoint.Enumeration || endpoint.Automount || endpoint.Netgroups {
 					t.Fatal("inaccurate subID capabilities", endpoint)
 				}
@@ -102,16 +113,50 @@ func TestLinuxSubIDPublicNSSOptInStatusAndSharedAdmission(t *testing.T) {
 				if binary.LittleEndian.Uint32(header[8:]) != 95 || binary.LittleEndian.Uint32(header[:]) != 16 || calls.Load() != 0 || backend.Calls.Load() != 0 {
 					t.Fatal("disabled subID performed work or became absence", header, calls.Load())
 				}
+				if err := conn.Close(); err != nil {
+					t.Fatal(err)
+				}
+				conn, err = net.DialTimeout("unix", socket, time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var body [24]byte
+				if _, err := io.ReadFull(conn, body[:]); err != nil || binary.LittleEndian.Uint32(header[8:]) != 0 ||
+					binary.LittleEndian.Uint32(body[8:]) != 2147483648 || binary.LittleEndian.Uint32(body[16:]) != 3000000000 || calls.Load() != 1 {
+					t.Fatal("public NSS subordinate IDs failed", header, body, err, calls.Load())
+				}
+			}
+			frame, err = protocol.MarshalSSSDResponse(0x116, 0, append([]byte(base64.StdEncoding.EncodeToString(der)), 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := conn.Write(frame); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.ReadFull(conn, header[:]); err != nil {
+				t.Fatal(err)
+			}
+			if !enabled {
+				if binary.LittleEndian.Uint32(header[8:]) != 95 || binary.LittleEndian.Uint32(header[:]) != 16 ||
+					certificateCalls.Load() != 0 || calls.Load() != 0 || backend.Calls.Load() != 0 {
+					t.Fatal("disabled certificate performed work or became absence", header, certificateCalls.Load())
+				}
 				return
 			}
-			var body [24]byte
-			if _, err := io.ReadFull(conn, body[:]); err != nil || binary.LittleEndian.Uint32(header[8:]) != 0 ||
-				binary.LittleEndian.Uint32(body[8:]) != 2147483648 || binary.LittleEndian.Uint32(body[16:]) != 3000000000 || calls.Load() != 1 {
-				t.Fatal("public NSS subordinate IDs failed", header, body, err, calls.Load())
+			var certificateBody [31]byte
+			if _, err := io.ReadFull(conn, certificateBody[:]); err != nil || binary.LittleEndian.Uint32(header[8:]) != 0 || binary.LittleEndian.Uint32(header[:]) != 47 ||
+				binary.LittleEndian.Uint32(certificateBody[:]) != 1 || binary.LittleEndian.Uint32(certificateBody[4:]) != 0 || binary.LittleEndian.Uint32(certificateBody[8:]) != 1 ||
+				!bytes.Equal(certificateBody[12:], []byte("alice@example.test\x00")) || certificateCalls.Load() != 1 {
+				t.Fatal("public NSS certificate mapping failed", header, certificateBody, err, certificateCalls.Load())
 			}
 			waitLinux(t, func() bool {
 				return engine.observation().Admission.ReservedBytes == cfg.ServiceLimits.MaxBytes
-			}, "full subID working-set reservation")
+			}, "full additive NSS source working-set reservation")
 			second, err := net.DialTimeout("unix", secondSocket, time.Second)
 			if err != nil {
 				t.Fatal(err)
@@ -126,8 +171,8 @@ func TestLinuxSubIDPublicNSSOptInStatusAndSharedAdmission(t *testing.T) {
 				}
 			}
 			waitLinux(t, func() bool { return engine.observation().Admission.RejectedWork > 0 }, "cross-endpoint subID budget refusal")
-			if calls.Load() != 1 {
-				t.Fatal("rejected peer performed provider work", calls.Load())
+			if calls.Load() != 1 || certificateCalls.Load() != 1 {
+				t.Fatal("rejected peer performed provider work", calls.Load(), certificateCalls.Load())
 			}
 		})
 	}
