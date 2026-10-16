@@ -1,0 +1,1750 @@
+{
+  "schema": 1,
+  "status": "frozen-source-and-private-bus-qualification-not-production-support",
+  "scope": [
+    "Users.FindByName",
+    "Users.FindByID",
+    "Groups.FindByName",
+    "Groups.FindByID",
+    "public-identity-and-membership-properties",
+    "FindDomainByName",
+    "ListDomains"
+  ],
+  "excluded": [
+    "user-group-list-filter-certificate-queries",
+    "arbitrary-extraAttributes",
+    "backend-status-control",
+    "cache-mutation",
+    "host-bus-policy",
+    "live-directory-claims",
+    "uniqueID-without-typed-verified-UUID",
+    "Group.groups-without-typed-nested-membership-inventory"
+  ],
+  "abi": {
+    "destination": "org.freedesktop.sssd.infopipe",
+    "root": "/org/freedesktop/sssd/infopipe",
+    "path_composition": "POSIX: /Users/<escaped-domain>/<uid>; /Groups/<escaped-domain>/<gid>; /Domains/<escaped-domain>",
+    "escape": "ASCII alphanumeric unchanged; every other byte including underscore becomes _%02x; empty string becomes _",
+    "uniqueID": "SYSDB_UUID (not SID); missing UUID returns ENOENT (sbus.Error.NotFound); GetAll skips ENOENT/EACCES/EPERM properties",
+    "group_membership": "SYSDB_MEMBER direct ASQ members split by objectCategory into users/groups object paths; nested groups are not flattened",
+    "user_membership": "initgroups results retain the user record first: its gidNumber yields the primary group, followed by supplementary groups; Group.users does not synthesize users sharing that primary GID",
+    "public_name": "upstream ifp_format_name_attr formats according to domain fqnames; this qualification uses fully-qualified canonical name@domain output",
+    "original_uid_helper_discrepancy": "sss_sifp_fetch_user_by_uid promotes uid_t to uint64_t and sends DBUS_TYPE_UINT64 (t), conflicting with original XML FindByID(u); preserve InvalidArgs negative control rather than widening ABI",
+    "domain_property_interface": "org.freedesktop.sssd.infopipe.Domains",
+    "find_by_name": "s->o",
+    "find_by_id": "u->o",
+    "list_domains": "->ao",
+    "find_domain_by_name": "s->o",
+    "supported_user_properties": {
+      "name": "s",
+      "uidNumber": "u",
+      "gidNumber": "u",
+      "gecos": "s",
+      "homeDirectory": "s",
+      "loginShell": "s",
+      "groups": "ao",
+      "domain": "o",
+      "domainname": "s"
+    },
+    "supported_group_properties": {
+      "name": "s",
+      "gidNumber": "u",
+      "users": "ao"
+    },
+    "supported_domain_properties": {
+      "name": "s"
+    }
+  },
+  "sources": [
+    {
+      "commit": "2de0758795605ad2c71b445ea993ea7b80fd322b",
+      "version": "2.6.3",
+      "profiles": [
+        "ubuntu2204-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_search.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/db/sysdb_search.c",
+          "sha256": "450e6a351326ea952252f8ef01030a28d7e1c48a1c5aa57645b6e1403ee7ae42",
+          "git_blob_sha1": "68745cb1a0d71d18aa4410859c549555837cce5b"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_attrs.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/lib/sifp/sss_sifp_attrs.c",
+          "sha256": "a0581b06396fcd8353e0319202f5a2095a7be113173f5df46575b2ab4078b450",
+          "git_blob_sha1": "ed24e84d2d35a8de3a3d1e55a0bba5bce4330d9f"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_common.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/lib/sifp/sss_sifp_common.c",
+          "sha256": "b183a6a72cdc1745f8dc042ee11bac441d0e6daa36413d73db71a0bef3d75dcc",
+          "git_blob_sha1": "9dade5e5ceab9c57a62c5ef8478700a06c1b8272"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_dbus.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/lib/sifp/sss_sifp_dbus.c",
+          "sha256": "7e0b4e481425ce502be532df5af9fd0d42554a61999d80c0513da497feb4b17d",
+          "git_blob_sha1": "2906c5ac383c412231127f6ffa8081d47eb2bced"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_parser.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/lib/sifp/sss_sifp_parser.c",
+          "sha256": "073c89edededc22e4bb72267aed3fcfd3621b55a8988e72df75b9fc52c5ebedf",
+          "git_blob_sha1": "77dc4eef32e3f786f5ab10c7d28f828d1d3e88ac"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_utils.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/lib/sifp/sss_sifp_utils.c",
+          "sha256": "7935f0daf99d076b886d20de2caba17041786cf471eff78826dd5a9865161922",
+          "git_blob_sha1": "36cbb83a9c9819f843e5632e6cc711bee018a40e"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/lib/sifp/sss_sifp.c",
+          "sha256": "be50a5be9ca69b6cb50dbff5ca13e3e013f4270627adc60d13e157c43918daab",
+          "git_blob_sha1": "3dad40ff4d06c2c605249b3bdac809e16aae5434"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/lib/sifp/sss_sifp.h",
+          "sha256": "1efd8bdf916633e7ae0a7f00e365bce9fde34431706ce5281dd4a4b821e783dc",
+          "git_blob_sha1": "95a751838f6d71689a6be586a7096b16b43650eb"
+        },
+        {
+          "path": "src/responder/ifp/ifp_domains.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifp_domains.c",
+          "sha256": "4bdfac55a858307257b3ca69e8681d1976d2dba2c2f22a8cf6be13dd5f1c5910",
+          "git_blob_sha1": "16d80e6ca745b354fed941ced4049d891367440d"
+        },
+        {
+          "path": "src/responder/ifp/ifp_groups.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifp_groups.c",
+          "sha256": "bf0286251d10c7148feb43df4d56ed983515c544ee0e12923d6e14290aa6ca6f",
+          "git_blob_sha1": "14c58c74c34ff31e792b5c0d85644956e082cd42"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface_nodes.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifp_iface_nodes.c",
+          "sha256": "2312b4989ffa8bb32f1afb4bbd52283e39e615002a398913159c9fd27777ac56",
+          "git_blob_sha1": "a21f9c2d70306c04b86750e7bbe14585ea8f391a"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifp_iface/ifp_iface.c",
+          "sha256": "c4012d228af46c79f36ee1347f8af726ba2a604a4d7e7349a943deb54e5a5d2a",
+          "git_blob_sha1": "16035de57a2b0cc20c0057cef60f6dff26897989"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "sha256": "52e6f26d42ddfc61a2b6fa1aae9c643f73f0905540c5979bd974d2adc5cf9923",
+          "git_blob_sha1": "555513c0d83502e224d2e68692e3cb578e32b891"
+        },
+        {
+          "path": "src/responder/ifp/ifp_private.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifp_private.h",
+          "sha256": "a751a245a7e516aeca491c459a50066391bae101dd1ac47d03738d69c3de43f8",
+          "git_blob_sha1": "3cd986f179c94196932cc538251a87a493813b0f"
+        },
+        {
+          "path": "src/responder/ifp/ifp_users.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifp_users.c",
+          "sha256": "438cd915c5a1f4692011d822437cb9a553c2dcb3ddb6a8413b265896e740af49",
+          "git_blob_sha1": "ba9ca5ad4a10c6bed6cee059a9074a78939de4c8"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv_util.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifpsrv_util.c",
+          "sha256": "094818102f52beec54eac04391acd8c8303ed11a0e66f6721a746ccb958989cc",
+          "git_blob_sha1": "3b3df7bc0711cb6fcf7d2e360332cd7fcca8d938"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/responder/ifp/ifpsrv.c",
+          "sha256": "1622381d8ac5f9d6a0a4dbdf889ddcaea7e0d392ecb1db7bcd6d9496dd3b2094",
+          "git_blob_sha1": "d098f5652c9b9a37f29c7364e9105b14405fc521"
+        },
+        {
+          "path": "src/sbus/interface/sbus_introspection.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/sbus/interface/sbus_introspection.c",
+          "sha256": "4d0613a70abc18e6da97bad263d926fa020f2ee9c5e8b2fa34f31a348897921a",
+          "git_blob_sha1": "8633837190b1e031244bf6ff0178f5c90ddbaf88"
+        },
+        {
+          "path": "src/sbus/interface/sbus_properties.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/sbus/interface/sbus_properties.c",
+          "sha256": "aae27e9cf358b2ddac7b73a4a24c5e2a7ad0791f740c66d95dba181ed7d5fb90",
+          "git_blob_sha1": "8be933caad67876171d81c1e29f4fd10945f9f05"
+        },
+        {
+          "path": "src/sbus/sbus_errors.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/sbus/sbus_errors.c",
+          "sha256": "7fda91cf3993e7a91850e42cde78abc3942660b777f8599851bfc3794ceb4364",
+          "git_blob_sha1": "c6449dd87ec2f6f0ecf19dabe72b6d13615e2eb5"
+        },
+        {
+          "path": "src/sbus/sbus_errors.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/sbus/sbus_errors.h",
+          "sha256": "11c829eab169d8c7e05530166ae3cde5b6f8a1691653bc5755f0e908455143c5",
+          "git_blob_sha1": "e005f05d12283429785ae4a52d480da0bfe23767"
+        },
+        {
+          "path": "src/sbus/sbus_opath.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/2de0758795605ad2c71b445ea993ea7b80fd322b/src/sbus/sbus_opath.c",
+          "sha256": "176c2f27db3b7fc9fea8b7a298e78cedd3cc9f5150070361b7b14faf8045e9cb",
+          "git_blob_sha1": "ce621d3aad98ae84b712834d8c6e819d836e53b0"
+        }
+      ],
+      "upstream_absent": []
+    },
+    {
+      "commit": "02d3f214ba5e95e228427594bfef4366fb38a635",
+      "version": "2.9.4",
+      "profiles": [
+        "ubuntu2404-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_search.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/db/sysdb_search.c",
+          "sha256": "f98a95844a3488407f5d14921f201fd0f00a05bf9b64dafed5a442e9a582edea",
+          "git_blob_sha1": "e4c53b85355be6a326bf44f3e146210c32e5f6c5"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_attrs.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/lib/sifp/sss_sifp_attrs.c",
+          "sha256": "dff8d09b1bb50beb570f9663ffc18e55941c1d29326e95a0c2617c2d1c670d9e",
+          "git_blob_sha1": "8bc9c5d8684dd1ff19da9579d8887636f96fe88f"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_common.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/lib/sifp/sss_sifp_common.c",
+          "sha256": "b183a6a72cdc1745f8dc042ee11bac441d0e6daa36413d73db71a0bef3d75dcc",
+          "git_blob_sha1": "9dade5e5ceab9c57a62c5ef8478700a06c1b8272"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_dbus.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/lib/sifp/sss_sifp_dbus.c",
+          "sha256": "7e0b4e481425ce502be532df5af9fd0d42554a61999d80c0513da497feb4b17d",
+          "git_blob_sha1": "2906c5ac383c412231127f6ffa8081d47eb2bced"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_parser.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/lib/sifp/sss_sifp_parser.c",
+          "sha256": "09361de9602fa3cc688a283980ab8eae5280ff629d4ad59a64129055a30368ed",
+          "git_blob_sha1": "150bd56b00e4f31aa41e887fb4eefb80b54ba9a0"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_utils.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/lib/sifp/sss_sifp_utils.c",
+          "sha256": "7935f0daf99d076b886d20de2caba17041786cf471eff78826dd5a9865161922",
+          "git_blob_sha1": "36cbb83a9c9819f843e5632e6cc711bee018a40e"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/lib/sifp/sss_sifp.c",
+          "sha256": "be50a5be9ca69b6cb50dbff5ca13e3e013f4270627adc60d13e157c43918daab",
+          "git_blob_sha1": "3dad40ff4d06c2c605249b3bdac809e16aae5434"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/lib/sifp/sss_sifp.h",
+          "sha256": "1efd8bdf916633e7ae0a7f00e365bce9fde34431706ce5281dd4a4b821e783dc",
+          "git_blob_sha1": "95a751838f6d71689a6be586a7096b16b43650eb"
+        },
+        {
+          "path": "src/responder/ifp/ifp_domains.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifp_domains.c",
+          "sha256": "4bdfac55a858307257b3ca69e8681d1976d2dba2c2f22a8cf6be13dd5f1c5910",
+          "git_blob_sha1": "16d80e6ca745b354fed941ced4049d891367440d"
+        },
+        {
+          "path": "src/responder/ifp/ifp_groups.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifp_groups.c",
+          "sha256": "31ab1e8a0ec636322cdc10cabaeafe3bcc9c16bc36c45712b01f9ab45cea792f",
+          "git_blob_sha1": "e65716d406d462425991a8f9c912b88cb37a362b"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface_nodes.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifp_iface_nodes.c",
+          "sha256": "3642ef606030256987de7b540a6a50f7d3d4b7204774c8ca3a5627a6632dd32d",
+          "git_blob_sha1": "18e53744424f4f864c834f58ea26b8f8597b1e50"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifp_iface/ifp_iface.c",
+          "sha256": "5031874a200acc14f6960c05adecc7225da130aa45b5fa615d5d260154436b44",
+          "git_blob_sha1": "cbab47016cb845b75dfb91ea43b8f68aa8c35e7a"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "sha256": "b477d28901480a4abe4c2c2b89311bbc98b4f82daf89ebaf46d51e87715e2ca9",
+          "git_blob_sha1": "75b4891d86c30b30aa14627801dc847d5087108e"
+        },
+        {
+          "path": "src/responder/ifp/ifp_private.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifp_private.h",
+          "sha256": "a5ea800febae571e0aff127aa007b787bcb52a0c66ac120a3828c1d9a7e1f4d4",
+          "git_blob_sha1": "e9a9d3af5b1321cc5e101c2d8294b5bb1fc23875"
+        },
+        {
+          "path": "src/responder/ifp/ifp_users.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifp_users.c",
+          "sha256": "a8ebbff186223da28f1f76904852ebf600fe0d6c6d57e5e7e864e9483febf1e8",
+          "git_blob_sha1": "7acd46ef1265e8c9fdd7b270d8d32efc9d7dc03c"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv_util.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifpsrv_util.c",
+          "sha256": "462995793bae913116658f4b42981ab82e6540f0e504efd52471084d3b90dd8e",
+          "git_blob_sha1": "c21ceeffd2e6ebe6b4168385a3f090ee169dc7b6"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/responder/ifp/ifpsrv.c",
+          "sha256": "c310f5be141d7a30b96008ff3e01172eb1469c8b9b7e4f22eafaffdb48feba60",
+          "git_blob_sha1": "aaf83251eac7f1fc08e7b4fa80a320cfe5204c2e"
+        },
+        {
+          "path": "src/sbus/interface/sbus_introspection.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/sbus/interface/sbus_introspection.c",
+          "sha256": "4d0613a70abc18e6da97bad263d926fa020f2ee9c5e8b2fa34f31a348897921a",
+          "git_blob_sha1": "8633837190b1e031244bf6ff0178f5c90ddbaf88"
+        },
+        {
+          "path": "src/sbus/interface/sbus_properties.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/sbus/interface/sbus_properties.c",
+          "sha256": "aae27e9cf358b2ddac7b73a4a24c5e2a7ad0791f740c66d95dba181ed7d5fb90",
+          "git_blob_sha1": "8be933caad67876171d81c1e29f4fd10945f9f05"
+        },
+        {
+          "path": "src/sbus/sbus_errors.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/sbus/sbus_errors.c",
+          "sha256": "7fda91cf3993e7a91850e42cde78abc3942660b777f8599851bfc3794ceb4364",
+          "git_blob_sha1": "c6449dd87ec2f6f0ecf19dabe72b6d13615e2eb5"
+        },
+        {
+          "path": "src/sbus/sbus_errors.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/sbus/sbus_errors.h",
+          "sha256": "11c829eab169d8c7e05530166ae3cde5b6f8a1691653bc5755f0e908455143c5",
+          "git_blob_sha1": "e005f05d12283429785ae4a52d480da0bfe23767"
+        },
+        {
+          "path": "src/sbus/sbus_opath.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/02d3f214ba5e95e228427594bfef4366fb38a635/src/sbus/sbus_opath.c",
+          "sha256": "176c2f27db3b7fc9fea8b7a298e78cedd3cc9f5150070361b7b14faf8045e9cb",
+          "git_blob_sha1": "ce621d3aad98ae84b712834d8c6e819d836e53b0"
+        }
+      ],
+      "upstream_absent": []
+    },
+    {
+      "commit": "796b6daee338bc600e5757d4804a17687106a7e1",
+      "version": "2.8.2",
+      "profiles": [
+        "debian12-amd64",
+        "debian12-i386"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_search.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/db/sysdb_search.c",
+          "sha256": "4ccf61e933d1c6a241e312ccf7e089049a9998d0e487f7fe92eb1386f5228939",
+          "git_blob_sha1": "7efd570e78464706092b7ec16c6e8adb768db690"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_attrs.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/lib/sifp/sss_sifp_attrs.c",
+          "sha256": "dff8d09b1bb50beb570f9663ffc18e55941c1d29326e95a0c2617c2d1c670d9e",
+          "git_blob_sha1": "8bc9c5d8684dd1ff19da9579d8887636f96fe88f"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_common.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/lib/sifp/sss_sifp_common.c",
+          "sha256": "b183a6a72cdc1745f8dc042ee11bac441d0e6daa36413d73db71a0bef3d75dcc",
+          "git_blob_sha1": "9dade5e5ceab9c57a62c5ef8478700a06c1b8272"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_dbus.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/lib/sifp/sss_sifp_dbus.c",
+          "sha256": "7e0b4e481425ce502be532df5af9fd0d42554a61999d80c0513da497feb4b17d",
+          "git_blob_sha1": "2906c5ac383c412231127f6ffa8081d47eb2bced"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_parser.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/lib/sifp/sss_sifp_parser.c",
+          "sha256": "09361de9602fa3cc688a283980ab8eae5280ff629d4ad59a64129055a30368ed",
+          "git_blob_sha1": "150bd56b00e4f31aa41e887fb4eefb80b54ba9a0"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_utils.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/lib/sifp/sss_sifp_utils.c",
+          "sha256": "7935f0daf99d076b886d20de2caba17041786cf471eff78826dd5a9865161922",
+          "git_blob_sha1": "36cbb83a9c9819f843e5632e6cc711bee018a40e"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/lib/sifp/sss_sifp.c",
+          "sha256": "be50a5be9ca69b6cb50dbff5ca13e3e013f4270627adc60d13e157c43918daab",
+          "git_blob_sha1": "3dad40ff4d06c2c605249b3bdac809e16aae5434"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/lib/sifp/sss_sifp.h",
+          "sha256": "1efd8bdf916633e7ae0a7f00e365bce9fde34431706ce5281dd4a4b821e783dc",
+          "git_blob_sha1": "95a751838f6d71689a6be586a7096b16b43650eb"
+        },
+        {
+          "path": "src/responder/ifp/ifp_domains.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifp_domains.c",
+          "sha256": "4bdfac55a858307257b3ca69e8681d1976d2dba2c2f22a8cf6be13dd5f1c5910",
+          "git_blob_sha1": "16d80e6ca745b354fed941ced4049d891367440d"
+        },
+        {
+          "path": "src/responder/ifp/ifp_groups.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifp_groups.c",
+          "sha256": "31ab1e8a0ec636322cdc10cabaeafe3bcc9c16bc36c45712b01f9ab45cea792f",
+          "git_blob_sha1": "e65716d406d462425991a8f9c912b88cb37a362b"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface_nodes.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifp_iface_nodes.c",
+          "sha256": "3642ef606030256987de7b540a6a50f7d3d4b7204774c8ca3a5627a6632dd32d",
+          "git_blob_sha1": "18e53744424f4f864c834f58ea26b8f8597b1e50"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifp_iface/ifp_iface.c",
+          "sha256": "5031874a200acc14f6960c05adecc7225da130aa45b5fa615d5d260154436b44",
+          "git_blob_sha1": "cbab47016cb845b75dfb91ea43b8f68aa8c35e7a"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "sha256": "b477d28901480a4abe4c2c2b89311bbc98b4f82daf89ebaf46d51e87715e2ca9",
+          "git_blob_sha1": "75b4891d86c30b30aa14627801dc847d5087108e"
+        },
+        {
+          "path": "src/responder/ifp/ifp_private.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifp_private.h",
+          "sha256": "a5ea800febae571e0aff127aa007b787bcb52a0c66ac120a3828c1d9a7e1f4d4",
+          "git_blob_sha1": "e9a9d3af5b1321cc5e101c2d8294b5bb1fc23875"
+        },
+        {
+          "path": "src/responder/ifp/ifp_users.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifp_users.c",
+          "sha256": "a8ebbff186223da28f1f76904852ebf600fe0d6c6d57e5e7e864e9483febf1e8",
+          "git_blob_sha1": "7acd46ef1265e8c9fdd7b270d8d32efc9d7dc03c"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv_util.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifpsrv_util.c",
+          "sha256": "462995793bae913116658f4b42981ab82e6540f0e504efd52471084d3b90dd8e",
+          "git_blob_sha1": "c21ceeffd2e6ebe6b4168385a3f090ee169dc7b6"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/responder/ifp/ifpsrv.c",
+          "sha256": "16f164a1103968c19e53695e8d11b4364ac778b4e8128aa273614ee6356d053c",
+          "git_blob_sha1": "54f0dbd698a4e1c261913e9373b6a89107ec4a99"
+        },
+        {
+          "path": "src/sbus/interface/sbus_introspection.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/sbus/interface/sbus_introspection.c",
+          "sha256": "4d0613a70abc18e6da97bad263d926fa020f2ee9c5e8b2fa34f31a348897921a",
+          "git_blob_sha1": "8633837190b1e031244bf6ff0178f5c90ddbaf88"
+        },
+        {
+          "path": "src/sbus/interface/sbus_properties.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/sbus/interface/sbus_properties.c",
+          "sha256": "aae27e9cf358b2ddac7b73a4a24c5e2a7ad0791f740c66d95dba181ed7d5fb90",
+          "git_blob_sha1": "8be933caad67876171d81c1e29f4fd10945f9f05"
+        },
+        {
+          "path": "src/sbus/sbus_errors.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/sbus/sbus_errors.c",
+          "sha256": "7fda91cf3993e7a91850e42cde78abc3942660b777f8599851bfc3794ceb4364",
+          "git_blob_sha1": "c6449dd87ec2f6f0ecf19dabe72b6d13615e2eb5"
+        },
+        {
+          "path": "src/sbus/sbus_errors.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/sbus/sbus_errors.h",
+          "sha256": "11c829eab169d8c7e05530166ae3cde5b6f8a1691653bc5755f0e908455143c5",
+          "git_blob_sha1": "e005f05d12283429785ae4a52d480da0bfe23767"
+        },
+        {
+          "path": "src/sbus/sbus_opath.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/796b6daee338bc600e5757d4804a17687106a7e1/src/sbus/sbus_opath.c",
+          "sha256": "176c2f27db3b7fc9fea8b7a298e78cedd3cc9f5150070361b7b14faf8045e9cb",
+          "git_blob_sha1": "ce621d3aad98ae84b712834d8c6e819d836e53b0"
+        }
+      ],
+      "upstream_absent": []
+    },
+    {
+      "commit": "7de1c5f4df612d6ee9572905f6d4cb365bc38609",
+      "version": "2.10.1",
+      "profiles": [
+        "debian13-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_search.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/db/sysdb_search.c",
+          "sha256": "f98a95844a3488407f5d14921f201fd0f00a05bf9b64dafed5a442e9a582edea",
+          "git_blob_sha1": "e4c53b85355be6a326bf44f3e146210c32e5f6c5"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_attrs.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/lib/sifp/sss_sifp_attrs.c",
+          "sha256": "dff8d09b1bb50beb570f9663ffc18e55941c1d29326e95a0c2617c2d1c670d9e",
+          "git_blob_sha1": "8bc9c5d8684dd1ff19da9579d8887636f96fe88f"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_common.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/lib/sifp/sss_sifp_common.c",
+          "sha256": "b183a6a72cdc1745f8dc042ee11bac441d0e6daa36413d73db71a0bef3d75dcc",
+          "git_blob_sha1": "9dade5e5ceab9c57a62c5ef8478700a06c1b8272"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_dbus.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/lib/sifp/sss_sifp_dbus.c",
+          "sha256": "7e0b4e481425ce502be532df5af9fd0d42554a61999d80c0513da497feb4b17d",
+          "git_blob_sha1": "2906c5ac383c412231127f6ffa8081d47eb2bced"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_parser.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/lib/sifp/sss_sifp_parser.c",
+          "sha256": "09361de9602fa3cc688a283980ab8eae5280ff629d4ad59a64129055a30368ed",
+          "git_blob_sha1": "150bd56b00e4f31aa41e887fb4eefb80b54ba9a0"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_utils.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/lib/sifp/sss_sifp_utils.c",
+          "sha256": "7935f0daf99d076b886d20de2caba17041786cf471eff78826dd5a9865161922",
+          "git_blob_sha1": "36cbb83a9c9819f843e5632e6cc711bee018a40e"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/lib/sifp/sss_sifp.c",
+          "sha256": "be50a5be9ca69b6cb50dbff5ca13e3e013f4270627adc60d13e157c43918daab",
+          "git_blob_sha1": "3dad40ff4d06c2c605249b3bdac809e16aae5434"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/lib/sifp/sss_sifp.h",
+          "sha256": "1efd8bdf916633e7ae0a7f00e365bce9fde34431706ce5281dd4a4b821e783dc",
+          "git_blob_sha1": "95a751838f6d71689a6be586a7096b16b43650eb"
+        },
+        {
+          "path": "src/responder/ifp/ifp_domains.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifp_domains.c",
+          "sha256": "9c70e72248becefaaf6831a3746b1b3b234993cbde1c45ec34d3e2afc40bb567",
+          "git_blob_sha1": "bbe2ae420afd72704df861e841090404be1162a1"
+        },
+        {
+          "path": "src/responder/ifp/ifp_groups.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifp_groups.c",
+          "sha256": "31ab1e8a0ec636322cdc10cabaeafe3bcc9c16bc36c45712b01f9ab45cea792f",
+          "git_blob_sha1": "e65716d406d462425991a8f9c912b88cb37a362b"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface_nodes.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifp_iface_nodes.c",
+          "sha256": "3642ef606030256987de7b540a6a50f7d3d4b7204774c8ca3a5627a6632dd32d",
+          "git_blob_sha1": "18e53744424f4f864c834f58ea26b8f8597b1e50"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifp_iface/ifp_iface.c",
+          "sha256": "5031874a200acc14f6960c05adecc7225da130aa45b5fa615d5d260154436b44",
+          "git_blob_sha1": "cbab47016cb845b75dfb91ea43b8f68aa8c35e7a"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "sha256": "b477d28901480a4abe4c2c2b89311bbc98b4f82daf89ebaf46d51e87715e2ca9",
+          "git_blob_sha1": "75b4891d86c30b30aa14627801dc847d5087108e"
+        },
+        {
+          "path": "src/responder/ifp/ifp_private.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifp_private.h",
+          "sha256": "a5ea800febae571e0aff127aa007b787bcb52a0c66ac120a3828c1d9a7e1f4d4",
+          "git_blob_sha1": "e9a9d3af5b1321cc5e101c2d8294b5bb1fc23875"
+        },
+        {
+          "path": "src/responder/ifp/ifp_users.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifp_users.c",
+          "sha256": "a8ebbff186223da28f1f76904852ebf600fe0d6c6d57e5e7e864e9483febf1e8",
+          "git_blob_sha1": "7acd46ef1265e8c9fdd7b270d8d32efc9d7dc03c"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv_util.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifpsrv_util.c",
+          "sha256": "462995793bae913116658f4b42981ab82e6540f0e504efd52471084d3b90dd8e",
+          "git_blob_sha1": "c21ceeffd2e6ebe6b4168385a3f090ee169dc7b6"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/responder/ifp/ifpsrv.c",
+          "sha256": "cc196cdd88f9c1e586e99603a8190c6ed1a96489e8a6abbd464be16862ed50dc",
+          "git_blob_sha1": "5e278ce45293e6a576121c819f089bef1d83a7d1"
+        },
+        {
+          "path": "src/sbus/interface/sbus_introspection.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/sbus/interface/sbus_introspection.c",
+          "sha256": "4d0613a70abc18e6da97bad263d926fa020f2ee9c5e8b2fa34f31a348897921a",
+          "git_blob_sha1": "8633837190b1e031244bf6ff0178f5c90ddbaf88"
+        },
+        {
+          "path": "src/sbus/interface/sbus_properties.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/sbus/interface/sbus_properties.c",
+          "sha256": "aae27e9cf358b2ddac7b73a4a24c5e2a7ad0791f740c66d95dba181ed7d5fb90",
+          "git_blob_sha1": "8be933caad67876171d81c1e29f4fd10945f9f05"
+        },
+        {
+          "path": "src/sbus/sbus_errors.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/sbus/sbus_errors.c",
+          "sha256": "7fda91cf3993e7a91850e42cde78abc3942660b777f8599851bfc3794ceb4364",
+          "git_blob_sha1": "c6449dd87ec2f6f0ecf19dabe72b6d13615e2eb5"
+        },
+        {
+          "path": "src/sbus/sbus_errors.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/sbus/sbus_errors.h",
+          "sha256": "11c829eab169d8c7e05530166ae3cde5b6f8a1691653bc5755f0e908455143c5",
+          "git_blob_sha1": "e005f05d12283429785ae4a52d480da0bfe23767"
+        },
+        {
+          "path": "src/sbus/sbus_opath.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7de1c5f4df612d6ee9572905f6d4cb365bc38609/src/sbus/sbus_opath.c",
+          "sha256": "176c2f27db3b7fc9fea8b7a298e78cedd3cc9f5150070361b7b14faf8045e9cb",
+          "git_blob_sha1": "ce621d3aad98ae84b712834d8c6e819d836e53b0"
+        }
+      ],
+      "upstream_absent": []
+    },
+    {
+      "commit": "ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20",
+      "version": "2.9.8",
+      "profiles": [
+        "rocky9-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_search.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/db/sysdb_search.c",
+          "sha256": "fc1d787c4345ac2b7e2b60a1f797d05e7743a0bb052a1b6799b0d5821030fb2a",
+          "git_blob_sha1": "645871354fef06dbb5257eceabf2f85cde965ad0"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_attrs.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/lib/sifp/sss_sifp_attrs.c",
+          "sha256": "dff8d09b1bb50beb570f9663ffc18e55941c1d29326e95a0c2617c2d1c670d9e",
+          "git_blob_sha1": "8bc9c5d8684dd1ff19da9579d8887636f96fe88f"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_common.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/lib/sifp/sss_sifp_common.c",
+          "sha256": "b183a6a72cdc1745f8dc042ee11bac441d0e6daa36413d73db71a0bef3d75dcc",
+          "git_blob_sha1": "9dade5e5ceab9c57a62c5ef8478700a06c1b8272"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_dbus.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/lib/sifp/sss_sifp_dbus.c",
+          "sha256": "7e0b4e481425ce502be532df5af9fd0d42554a61999d80c0513da497feb4b17d",
+          "git_blob_sha1": "2906c5ac383c412231127f6ffa8081d47eb2bced"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_parser.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/lib/sifp/sss_sifp_parser.c",
+          "sha256": "09361de9602fa3cc688a283980ab8eae5280ff629d4ad59a64129055a30368ed",
+          "git_blob_sha1": "150bd56b00e4f31aa41e887fb4eefb80b54ba9a0"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_utils.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/lib/sifp/sss_sifp_utils.c",
+          "sha256": "7935f0daf99d076b886d20de2caba17041786cf471eff78826dd5a9865161922",
+          "git_blob_sha1": "36cbb83a9c9819f843e5632e6cc711bee018a40e"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/lib/sifp/sss_sifp.c",
+          "sha256": "be50a5be9ca69b6cb50dbff5ca13e3e013f4270627adc60d13e157c43918daab",
+          "git_blob_sha1": "3dad40ff4d06c2c605249b3bdac809e16aae5434"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/lib/sifp/sss_sifp.h",
+          "sha256": "1efd8bdf916633e7ae0a7f00e365bce9fde34431706ce5281dd4a4b821e783dc",
+          "git_blob_sha1": "95a751838f6d71689a6be586a7096b16b43650eb"
+        },
+        {
+          "path": "src/responder/ifp/ifp_domains.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifp_domains.c",
+          "sha256": "4bdfac55a858307257b3ca69e8681d1976d2dba2c2f22a8cf6be13dd5f1c5910",
+          "git_blob_sha1": "16d80e6ca745b354fed941ced4049d891367440d"
+        },
+        {
+          "path": "src/responder/ifp/ifp_groups.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifp_groups.c",
+          "sha256": "31ab1e8a0ec636322cdc10cabaeafe3bcc9c16bc36c45712b01f9ab45cea792f",
+          "git_blob_sha1": "e65716d406d462425991a8f9c912b88cb37a362b"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface_nodes.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifp_iface_nodes.c",
+          "sha256": "3642ef606030256987de7b540a6a50f7d3d4b7204774c8ca3a5627a6632dd32d",
+          "git_blob_sha1": "18e53744424f4f864c834f58ea26b8f8597b1e50"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifp_iface/ifp_iface.c",
+          "sha256": "5031874a200acc14f6960c05adecc7225da130aa45b5fa615d5d260154436b44",
+          "git_blob_sha1": "cbab47016cb845b75dfb91ea43b8f68aa8c35e7a"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "sha256": "b477d28901480a4abe4c2c2b89311bbc98b4f82daf89ebaf46d51e87715e2ca9",
+          "git_blob_sha1": "75b4891d86c30b30aa14627801dc847d5087108e"
+        },
+        {
+          "path": "src/responder/ifp/ifp_private.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifp_private.h",
+          "sha256": "a5ea800febae571e0aff127aa007b787bcb52a0c66ac120a3828c1d9a7e1f4d4",
+          "git_blob_sha1": "e9a9d3af5b1321cc5e101c2d8294b5bb1fc23875"
+        },
+        {
+          "path": "src/responder/ifp/ifp_users.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifp_users.c",
+          "sha256": "74e9a2a8d45610c300fafad1c8acd5c522adffe35c87badd2dd59ab996b3535c",
+          "git_blob_sha1": "6c147d74d4bb94d53fe2d73ebffad882d13ab71a"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv_util.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifpsrv_util.c",
+          "sha256": "462995793bae913116658f4b42981ab82e6540f0e504efd52471084d3b90dd8e",
+          "git_blob_sha1": "c21ceeffd2e6ebe6b4168385a3f090ee169dc7b6"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/responder/ifp/ifpsrv.c",
+          "sha256": "c310f5be141d7a30b96008ff3e01172eb1469c8b9b7e4f22eafaffdb48feba60",
+          "git_blob_sha1": "aaf83251eac7f1fc08e7b4fa80a320cfe5204c2e"
+        },
+        {
+          "path": "src/sbus/interface/sbus_introspection.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/sbus/interface/sbus_introspection.c",
+          "sha256": "4d0613a70abc18e6da97bad263d926fa020f2ee9c5e8b2fa34f31a348897921a",
+          "git_blob_sha1": "8633837190b1e031244bf6ff0178f5c90ddbaf88"
+        },
+        {
+          "path": "src/sbus/interface/sbus_properties.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/sbus/interface/sbus_properties.c",
+          "sha256": "aae27e9cf358b2ddac7b73a4a24c5e2a7ad0791f740c66d95dba181ed7d5fb90",
+          "git_blob_sha1": "8be933caad67876171d81c1e29f4fd10945f9f05"
+        },
+        {
+          "path": "src/sbus/sbus_errors.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/sbus/sbus_errors.c",
+          "sha256": "7fda91cf3993e7a91850e42cde78abc3942660b777f8599851bfc3794ceb4364",
+          "git_blob_sha1": "c6449dd87ec2f6f0ecf19dabe72b6d13615e2eb5"
+        },
+        {
+          "path": "src/sbus/sbus_errors.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/sbus/sbus_errors.h",
+          "sha256": "11c829eab169d8c7e05530166ae3cde5b6f8a1691653bc5755f0e908455143c5",
+          "git_blob_sha1": "e005f05d12283429785ae4a52d480da0bfe23767"
+        },
+        {
+          "path": "src/sbus/sbus_opath.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20/src/sbus/sbus_opath.c",
+          "sha256": "176c2f27db3b7fc9fea8b7a298e78cedd3cc9f5150070361b7b14faf8045e9cb",
+          "git_blob_sha1": "ce621d3aad98ae84b712834d8c6e819d836e53b0"
+        }
+      ],
+      "upstream_absent": []
+    },
+    {
+      "commit": "9a5c416c98c4dfe30a3960555f85d45874d03275",
+      "version": "2.10.2",
+      "profiles": [
+        "leap16-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_search.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/db/sysdb_search.c",
+          "sha256": "f98a95844a3488407f5d14921f201fd0f00a05bf9b64dafed5a442e9a582edea",
+          "git_blob_sha1": "e4c53b85355be6a326bf44f3e146210c32e5f6c5"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_attrs.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/lib/sifp/sss_sifp_attrs.c",
+          "sha256": "dff8d09b1bb50beb570f9663ffc18e55941c1d29326e95a0c2617c2d1c670d9e",
+          "git_blob_sha1": "8bc9c5d8684dd1ff19da9579d8887636f96fe88f"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_common.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/lib/sifp/sss_sifp_common.c",
+          "sha256": "b183a6a72cdc1745f8dc042ee11bac441d0e6daa36413d73db71a0bef3d75dcc",
+          "git_blob_sha1": "9dade5e5ceab9c57a62c5ef8478700a06c1b8272"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_dbus.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/lib/sifp/sss_sifp_dbus.c",
+          "sha256": "7e0b4e481425ce502be532df5af9fd0d42554a61999d80c0513da497feb4b17d",
+          "git_blob_sha1": "2906c5ac383c412231127f6ffa8081d47eb2bced"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_parser.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/lib/sifp/sss_sifp_parser.c",
+          "sha256": "09361de9602fa3cc688a283980ab8eae5280ff629d4ad59a64129055a30368ed",
+          "git_blob_sha1": "150bd56b00e4f31aa41e887fb4eefb80b54ba9a0"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp_utils.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/lib/sifp/sss_sifp_utils.c",
+          "sha256": "7935f0daf99d076b886d20de2caba17041786cf471eff78826dd5a9865161922",
+          "git_blob_sha1": "36cbb83a9c9819f843e5632e6cc711bee018a40e"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/lib/sifp/sss_sifp.c",
+          "sha256": "be50a5be9ca69b6cb50dbff5ca13e3e013f4270627adc60d13e157c43918daab",
+          "git_blob_sha1": "3dad40ff4d06c2c605249b3bdac809e16aae5434"
+        },
+        {
+          "path": "src/lib/sifp/sss_sifp.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/lib/sifp/sss_sifp.h",
+          "sha256": "1efd8bdf916633e7ae0a7f00e365bce9fde34431706ce5281dd4a4b821e783dc",
+          "git_blob_sha1": "95a751838f6d71689a6be586a7096b16b43650eb"
+        },
+        {
+          "path": "src/responder/ifp/ifp_domains.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifp_domains.c",
+          "sha256": "9c70e72248becefaaf6831a3746b1b3b234993cbde1c45ec34d3e2afc40bb567",
+          "git_blob_sha1": "bbe2ae420afd72704df861e841090404be1162a1"
+        },
+        {
+          "path": "src/responder/ifp/ifp_groups.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifp_groups.c",
+          "sha256": "31ab1e8a0ec636322cdc10cabaeafe3bcc9c16bc36c45712b01f9ab45cea792f",
+          "git_blob_sha1": "e65716d406d462425991a8f9c912b88cb37a362b"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface_nodes.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifp_iface_nodes.c",
+          "sha256": "3642ef606030256987de7b540a6a50f7d3d4b7204774c8ca3a5627a6632dd32d",
+          "git_blob_sha1": "18e53744424f4f864c834f58ea26b8f8597b1e50"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifp_iface/ifp_iface.c",
+          "sha256": "5031874a200acc14f6960c05adecc7225da130aa45b5fa615d5d260154436b44",
+          "git_blob_sha1": "cbab47016cb845b75dfb91ea43b8f68aa8c35e7a"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "sha256": "b477d28901480a4abe4c2c2b89311bbc98b4f82daf89ebaf46d51e87715e2ca9",
+          "git_blob_sha1": "75b4891d86c30b30aa14627801dc847d5087108e"
+        },
+        {
+          "path": "src/responder/ifp/ifp_private.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifp_private.h",
+          "sha256": "a5ea800febae571e0aff127aa007b787bcb52a0c66ac120a3828c1d9a7e1f4d4",
+          "git_blob_sha1": "e9a9d3af5b1321cc5e101c2d8294b5bb1fc23875"
+        },
+        {
+          "path": "src/responder/ifp/ifp_users.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifp_users.c",
+          "sha256": "a8ebbff186223da28f1f76904852ebf600fe0d6c6d57e5e7e864e9483febf1e8",
+          "git_blob_sha1": "7acd46ef1265e8c9fdd7b270d8d32efc9d7dc03c"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv_util.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifpsrv_util.c",
+          "sha256": "462995793bae913116658f4b42981ab82e6540f0e504efd52471084d3b90dd8e",
+          "git_blob_sha1": "c21ceeffd2e6ebe6b4168385a3f090ee169dc7b6"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/responder/ifp/ifpsrv.c",
+          "sha256": "cc196cdd88f9c1e586e99603a8190c6ed1a96489e8a6abbd464be16862ed50dc",
+          "git_blob_sha1": "5e278ce45293e6a576121c819f089bef1d83a7d1"
+        },
+        {
+          "path": "src/sbus/interface/sbus_introspection.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/sbus/interface/sbus_introspection.c",
+          "sha256": "4d0613a70abc18e6da97bad263d926fa020f2ee9c5e8b2fa34f31a348897921a",
+          "git_blob_sha1": "8633837190b1e031244bf6ff0178f5c90ddbaf88"
+        },
+        {
+          "path": "src/sbus/interface/sbus_properties.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/sbus/interface/sbus_properties.c",
+          "sha256": "aae27e9cf358b2ddac7b73a4a24c5e2a7ad0791f740c66d95dba181ed7d5fb90",
+          "git_blob_sha1": "8be933caad67876171d81c1e29f4fd10945f9f05"
+        },
+        {
+          "path": "src/sbus/sbus_errors.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/sbus/sbus_errors.c",
+          "sha256": "7fda91cf3993e7a91850e42cde78abc3942660b777f8599851bfc3794ceb4364",
+          "git_blob_sha1": "c6449dd87ec2f6f0ecf19dabe72b6d13615e2eb5"
+        },
+        {
+          "path": "src/sbus/sbus_errors.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/sbus/sbus_errors.h",
+          "sha256": "11c829eab169d8c7e05530166ae3cde5b6f8a1691653bc5755f0e908455143c5",
+          "git_blob_sha1": "e005f05d12283429785ae4a52d480da0bfe23767"
+        },
+        {
+          "path": "src/sbus/sbus_opath.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/9a5c416c98c4dfe30a3960555f85d45874d03275/src/sbus/sbus_opath.c",
+          "sha256": "176c2f27db3b7fc9fea8b7a298e78cedd3cc9f5150070361b7b14faf8045e9cb",
+          "git_blob_sha1": "ce621d3aad98ae84b712834d8c6e819d836e53b0"
+        }
+      ],
+      "upstream_absent": []
+    },
+    {
+      "commit": "7116806484d141b0f6cb051883041b059b6ab29c",
+      "version": "2.13.1",
+      "profiles": [
+        "fedora44-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_search.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/db/sysdb_search.c",
+          "sha256": "307976d709253b36c3a39f92175a40b585824a190021182c1626402c5e934815",
+          "git_blob_sha1": "c9792c37b7c6e1597d7d960f57132fb820085b86"
+        },
+        {
+          "path": "src/responder/ifp/ifp_domains.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifp_domains.c",
+          "sha256": "9c70e72248becefaaf6831a3746b1b3b234993cbde1c45ec34d3e2afc40bb567",
+          "git_blob_sha1": "bbe2ae420afd72704df861e841090404be1162a1"
+        },
+        {
+          "path": "src/responder/ifp/ifp_groups.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifp_groups.c",
+          "sha256": "31ab1e8a0ec636322cdc10cabaeafe3bcc9c16bc36c45712b01f9ab45cea792f",
+          "git_blob_sha1": "e65716d406d462425991a8f9c912b88cb37a362b"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface_nodes.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifp_iface_nodes.c",
+          "sha256": "3642ef606030256987de7b540a6a50f7d3d4b7204774c8ca3a5627a6632dd32d",
+          "git_blob_sha1": "18e53744424f4f864c834f58ea26b8f8597b1e50"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifp_iface/ifp_iface.c",
+          "sha256": "5031874a200acc14f6960c05adecc7225da130aa45b5fa615d5d260154436b44",
+          "git_blob_sha1": "cbab47016cb845b75dfb91ea43b8f68aa8c35e7a"
+        },
+        {
+          "path": "src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifp_iface/ifp_iface.xml",
+          "sha256": "b477d28901480a4abe4c2c2b89311bbc98b4f82daf89ebaf46d51e87715e2ca9",
+          "git_blob_sha1": "75b4891d86c30b30aa14627801dc847d5087108e"
+        },
+        {
+          "path": "src/responder/ifp/ifp_private.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifp_private.h",
+          "sha256": "a5ea800febae571e0aff127aa007b787bcb52a0c66ac120a3828c1d9a7e1f4d4",
+          "git_blob_sha1": "e9a9d3af5b1321cc5e101c2d8294b5bb1fc23875"
+        },
+        {
+          "path": "src/responder/ifp/ifp_users.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifp_users.c",
+          "sha256": "9375bf4f6cc87a10c38ffbcf17f28a80635f9ed207738e89b5304d08cb144207",
+          "git_blob_sha1": "dda53bd2571f9c8d9ee511818e75da3391d9db67"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv_util.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifpsrv_util.c",
+          "sha256": "462995793bae913116658f4b42981ab82e6540f0e504efd52471084d3b90dd8e",
+          "git_blob_sha1": "c21ceeffd2e6ebe6b4168385a3f090ee169dc7b6"
+        },
+        {
+          "path": "src/responder/ifp/ifpsrv.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/responder/ifp/ifpsrv.c",
+          "sha256": "4e81fbaac4a7ddb9913b98c79d972275cc49ccaa2b45bc3f84ace1d3fb87e1b4",
+          "git_blob_sha1": "cf3b04e79e99d601fa93c25a39dc2eea79f00aff"
+        },
+        {
+          "path": "src/sbus/interface/sbus_introspection.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/sbus/interface/sbus_introspection.c",
+          "sha256": "4d0613a70abc18e6da97bad263d926fa020f2ee9c5e8b2fa34f31a348897921a",
+          "git_blob_sha1": "8633837190b1e031244bf6ff0178f5c90ddbaf88"
+        },
+        {
+          "path": "src/sbus/interface/sbus_properties.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/sbus/interface/sbus_properties.c",
+          "sha256": "aae27e9cf358b2ddac7b73a4a24c5e2a7ad0791f740c66d95dba181ed7d5fb90",
+          "git_blob_sha1": "8be933caad67876171d81c1e29f4fd10945f9f05"
+        },
+        {
+          "path": "src/sbus/sbus_errors.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/sbus/sbus_errors.c",
+          "sha256": "6a7f2f5fc7615b5d6682832b69d6b8481bcbbb1dcbdfc3cf3c4ec746b108c19e",
+          "git_blob_sha1": "98227b8389c2e3b24fd68c3e8e3dc179a2dfa96a"
+        },
+        {
+          "path": "src/sbus/sbus_errors.h",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/sbus/sbus_errors.h",
+          "sha256": "11c829eab169d8c7e05530166ae3cde5b6f8a1691653bc5755f0e908455143c5",
+          "git_blob_sha1": "e005f05d12283429785ae4a52d480da0bfe23767"
+        },
+        {
+          "path": "src/sbus/sbus_opath.c",
+          "url": "https://raw.githubusercontent.com/SSSD/sssd/7116806484d141b0f6cb051883041b059b6ab29c/src/sbus/sbus_opath.c",
+          "sha256": "176c2f27db3b7fc9fea8b7a298e78cedd3cc9f5150070361b7b14faf8045e9cb",
+          "git_blob_sha1": "ce621d3aad98ae84b712834d8c6e819d836e53b0"
+        }
+      ],
+      "upstream_absent": [
+        "src/lib/sifp/sss_sifp.c",
+        "src/lib/sifp/sss_sifp.h",
+        "src/lib/sifp/sss_sifp_attrs.c",
+        "src/lib/sifp/sss_sifp_common.c",
+        "src/lib/sifp/sss_sifp_dbus.c",
+        "src/lib/sifp/sss_sifp_parser.c",
+        "src/lib/sifp/sss_sifp_utils.c"
+      ]
+    }
+  ],
+  "stock_clients": [
+    {
+      "profile": "ubuntu2204-amd64",
+      "image_id": "sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b",
+      "elf_class": 2,
+      "module": "/restored/usr/lib/x86_64-linux-gnu/libsss_simpleifp.so.0.1.1",
+      "native_tools": [
+        "/usr/bin/dbus-daemon",
+        "/usr/bin/dbus-send"
+      ],
+      "caller_sha256": "40f59f8b2ff2078bf9b52b9395f15179c4d859f645a788d24961b85c509a40a1",
+      "libraries": [
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libsss_simpleifp.so.0.1.1",
+          "sha256": "dbfa674ae7c882fa52dcaa3bf8782d4c3edf5115248b1b9396c13e0147d7024e"
+        },
+        {
+          "path": "/usr/bin/dbus-daemon",
+          "sha256": "9e5cf3260e8b0d68a88732ebc4386970ff5977f4a9bcb9022a13ab905f832bbc"
+        },
+        {
+          "path": "/usr/bin/dbus-send",
+          "sha256": "e396081e686dcf07d8e64acecd62114829b33a956e2f2cb49bf300cd7fb301e4"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdbus-1.so.3",
+          "sha256": "a3d53f7215af9860f3466b94cd8fe3e95c253c46df164dea62af9b9def93dcea"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "b2cf6c33b74d2f22543b7a469a75b538911e690f769d0b238843a49465b83793"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libsystemd.so.0",
+          "sha256": "07e1466948401c25c5026c4eb616bd8c8aef4be410dd6b4a2489f321b7cb360d"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "41daf7836f7fce21a40ca63a00c5caf21b05a35a76ccc075d86f1716212cdf01"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
+          "sha256": "7fa51c1500cb9fcc4c7d69b7fe0a6d7203cfe6af64373f6c411c5445ef1b402c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+          "sha256": "5df4f4df42d76270bb6981fabc7c1fdccd8ad28a23d84d67f73203fb3f537667"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblz4.so.1",
+          "sha256": "65f47a3dc2cec5f938379b7b625f0621657bf1254551895d22462c6a204cbad8"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcap.so.2",
+          "sha256": "00e8d9ef4e9c081a3c8d8164cfd06165937c9bcb6d4f9b47c6dcfa53d9e52046"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgcrypt.so.20",
+          "sha256": "82f7902f4cffbb89540c09cdb3045d8026548ae4c811d003f25e7b74a6de9d9c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgpg-error.so.0",
+          "sha256": "ed682e103b671d628ef11f19f8a5b772b8d2501ba26e4b80c055331a4c4d8dfc"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdhash.so.1",
+          "sha256": "2c6314775014e8ba3802a42006f6327eb81e7f64767dc9f50071947241fe8a89"
+        }
+      ],
+      "packages": [
+        {
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/sssd/libsss-simpleifp0_2.6.3-1ubuntu3.9_amd64.deb",
+          "filename": "libsss-simpleifp0_2.6.3-1ubuntu3.9_amd64.deb",
+          "sha256": "30bc3af7f33c2c46a92b407fd8988abad9cb850f7ad6223e0671240686e15c34"
+        },
+        {
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/d/ding-libs/libdhash-dev_0.6.2-1_amd64.deb",
+          "filename": "libdhash-dev_0.6.2-1_amd64.deb",
+          "sha256": "dac03112d8087e23d45c5b32b7032425e37aa8556fd775d78ce3e07058407991"
+        }
+      ]
+    },
+    {
+      "profile": "ubuntu2404-amd64",
+      "image_id": "sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533",
+      "elf_class": 2,
+      "module": "",
+      "native_tools": [
+        "/restored/usr/bin/gdbus",
+        "/usr/bin/dbus-daemon",
+        "/usr/bin/dbus-send"
+      ],
+      "caller_sha256": "",
+      "libraries": [
+        {
+          "path": "/restored/usr/bin/gdbus",
+          "sha256": "205d4bfa8e0ed019d5d898e5041df271abc36f4befc2a3eeabc21a5798dce59d"
+        },
+        {
+          "path": "/usr/bin/dbus-daemon",
+          "sha256": "8c479f1fcddfd6693c736ce541da0955f6752834bdeeef4b928e27f5e974c247"
+        },
+        {
+          "path": "/usr/bin/dbus-send",
+          "sha256": "ae37b272dad147c4f47e55db7595bc2892867fe5f86b11349e9ab6caf71e3ffd"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libgio-2.0.so.0",
+          "sha256": "373801faa40cd4eb46a40ce02bd0945b4905160a59894b600636e0fadfb78f2b"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libgmodule-2.0.so.0",
+          "sha256": "1d3459ce2cd1a1fd276b08f75aa191597ece3e44bbe12ddd6bf0fe1dc8c27181"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libglib-2.0.so.0",
+          "sha256": "448d9d271e77a7f6c4d057336df40c34b02c794f551caf8fa03b5122f25e601b"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libgobject-2.0.so.0",
+          "sha256": "2bf396b14b469ca2eed46a785b3bc0bd1fd979261c6bf505bc4debdcd0a6870a"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "3a15d66867d83762c7f2f1e37359cb8f6c5743edb369c65285cb0b1c4f7498bf"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libz.so.1",
+          "sha256": "86200da370f20476a2507e9097a789b5ef97269b4ca8d5e164ad82dab9d99892"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libmount.so.1",
+          "sha256": "7472255ae5799059b37ddd544788f5665dbd3e1cb78259f52180293039efc2a5"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libselinux.so.1",
+          "sha256": "0ec0843463f90e227b0e138e1f379774f50b5514bd7f5dbd4c8a87aca0aa6670"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libm.so.6",
+          "sha256": "fce00b6f25f459cf4ae0b7fae4257909a1a8a86f9149e7c029a5d617baf1ccd0"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+          "sha256": "e00576d71d81d3ba0cfa4903c835a44a8723aac96f72f79ff75200b4cff9071b"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libffi.so.8",
+          "sha256": "00f593fe192f2851b8ce23b25cec2488d769beb5a8f63e8c9e563071e1075153"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "c20a2dc8917c755f02b94049356320fe1f62ac7d9f8994731f807d9df39302da"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libblkid.so.1",
+          "sha256": "9c3860ffab5422410ff9e073d3e82267f00bc68ff1248cbb191640ee2ff045bc"
+        }
+      ],
+      "packages": [
+        {
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glib2.0/libglib2.0-bin_2.80.0-6ubuntu3.10_amd64.deb",
+          "filename": "libglib2.0-bin_2.80.0-6ubuntu3.10_amd64.deb",
+          "sha256": "0c60e75d4b5acadc44196bc9fd07eb15d6921c6d4f0a43406f028ed3c8aa458d"
+        },
+        {
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/g/glib2.0/libglib2.0-0t64_2.80.0-6ubuntu3.10_amd64.deb",
+          "filename": "libglib2.0-0t64_2.80.0-6ubuntu3.10_amd64.deb",
+          "sha256": "ff1b650f655b36dfe202fdbae6bb02b363c7257b6dd23e4f95ab61f716190df3"
+        }
+      ]
+    },
+    {
+      "profile": "debian12-amd64",
+      "image_id": "sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746",
+      "elf_class": 2,
+      "module": "/restored/usr/lib/x86_64-linux-gnu/libsss_simpleifp.so.0.1.1",
+      "native_tools": [
+        "/usr/bin/dbus-daemon",
+        "/usr/bin/dbus-send"
+      ],
+      "caller_sha256": "65a8ce20641a3b5401958c9f1c287f91983a22fd6a641a1b667aae2b7fd08413",
+      "libraries": [
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libsss_simpleifp.so.0.1.1",
+          "sha256": "f65b2a925868da0462e45170a7adb527e3c7a94fdb1b515623dbfb94cf0f42d2"
+        },
+        {
+          "path": "/usr/bin/dbus-daemon",
+          "sha256": "1f729ba5672fa1b3d6dfb9d4415db98e023537d7e3a7c20737a29438dfcca412"
+        },
+        {
+          "path": "/usr/bin/dbus-send",
+          "sha256": "ad986032993ecaeffbf71902a6afd0e896ba52b23652f9bd6af5d8939ea71b3f"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdbus-1.so.3",
+          "sha256": "cf27c1b1d00bd9018e42d1bcc8ec9b113e67a575671c9916cbe57868f8775edc"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libsystemd.so.0",
+          "sha256": "3880319ae776b622ad3c89201984065905d10271f78ef3a4db2ee0604a61256b"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "02bcda52c1a5dfc236f94d9e5255b4a0e26347d8a372a5223b650e31f291ce3c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcap.so.2",
+          "sha256": "206b61879ef80e797677e3b4c21f7b76ef9e963c4c4fd4e1311eb44fdde13165"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgcrypt.so.20",
+          "sha256": "14d0ad938ee07d31ad774567059ac3bb1139e692c6ad21a1450785e880eeb1e8"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
+          "sha256": "5de60ec1bf90cd3d699188eb9ebb333c22b531394e0b030b55048edbd729ed17"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+          "sha256": "37412b7ac11063c25a375bdff6f4fdb340362f926cd9c3a55962e8a9c9bc702e"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblz4.so.1",
+          "sha256": "0f0ce52208a22570370eb2e96d250b3c088cb024f15cb7c48565e749eeab7cd5"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgpg-error.so.0",
+          "sha256": "f93b4f9a2d482d553f743d1fe6ac6b219f88f20d59b528d46a61610c5d0ac10e"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdhash.so.1",
+          "sha256": "de1c02c7d6fccc9b7e7bf681496ba010a2ed2470e71deec3bbfe502d262739e5"
+        }
+      ],
+      "packages": [
+        {
+          "url": "https://deb.debian.org/debian/pool/main/s/sssd/libsss-simpleifp0_2.8.2-4+deb12u1_amd64.deb",
+          "filename": "libsss-simpleifp0_2.8.2-4+deb12u1_amd64.deb",
+          "sha256": "e206ae5384674cba03703d3f9217176d77bdb05d3124cc8afb2f5e51d695502e"
+        },
+        {
+          "url": "https://deb.debian.org/debian/pool/main/d/ding-libs/libdhash-dev_0.6.2-1_amd64.deb",
+          "filename": "libdhash-dev_0.6.2-1_amd64.deb",
+          "sha256": "04f310677b1976e778935f46558b8318fabaaf2580727074df3e3716a8caae78"
+        }
+      ]
+    },
+    {
+      "profile": "debian13-amd64",
+      "image_id": "sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09",
+      "elf_class": 2,
+      "module": "",
+      "native_tools": [
+        "/restored/usr/bin/gdbus",
+        "/usr/bin/dbus-daemon",
+        "/usr/bin/dbus-send"
+      ],
+      "caller_sha256": "",
+      "libraries": [
+        {
+          "path": "/restored/usr/bin/gdbus",
+          "sha256": "2d761c6ced39fdd3875085c318eb237c3eeff4e16afb8f283b04130954083c25"
+        },
+        {
+          "path": "/usr/bin/dbus-daemon",
+          "sha256": "32c90f7766d01081f0f052ef8a2879214a69fb8355d5034a07a8ce54c8e8e320"
+        },
+        {
+          "path": "/usr/bin/dbus-send",
+          "sha256": "defac08bff83f13bb8c33476bd51d334ab0a8b235cbe4aa6c4929b9088a282bf"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libgio-2.0.so.0",
+          "sha256": "ada55aa768da50c23a114736ac39dd8d8c62f77a5519747f99e8836e86a1fd35"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libgmodule-2.0.so.0",
+          "sha256": "cb391dc09732706a0b2b9e2bf44ebe5539708cdeb8e8dd9c4ba910a958b78bb4"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libglib-2.0.so.0",
+          "sha256": "980ab64e995225de1543779e3bafafac9d705904d42ca3b5eb76e7a336cc5e1d"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libgobject-2.0.so.0",
+          "sha256": "ea1b3b14267d075022abfb2a8ab1c61d568124ebba97553d7b45a4f6444abebe"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libz.so.1",
+          "sha256": "85590dd58edf5445e18bc7193e5ebc01ac5841f1ae187e97705a662e90c6421e"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libmount.so.1",
+          "sha256": "1654d2cf948e3608cc0d38340807d4ddac1114315a3a77f7b274c4c859cb2181"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libselinux.so.1",
+          "sha256": "5cb5293b4e7590463b94f7b23152d54807a6a2ccaf8cac9e343908c6692c086c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libatomic.so.1",
+          "sha256": "9558489f171274c220104894258f483055853ed8a23d4ff754c850ce55765aa2"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libm.so.6",
+          "sha256": "6d567d53e895273ca14a1f9dc164fc6c8d39aed2f60aa46a733c2784228915f3"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libpcre2-8.so.0",
+          "sha256": "92e9b4167f9bbc237ca8f5526d82ee99ec9f8dbd0270ef1dd0ab24e2217f48e3"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libffi.so.8",
+          "sha256": "922024ec5a23f7de1095b1cff2f6cbfb377b5d58cd51fd0ec2e8fe35427653e2"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "c8438e4fde1934e61c88311633f00949ff645d5c04cdb8671fa3d78164d2f307"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libblkid.so.1",
+          "sha256": "116b712c143ac68bb59f6d8e32ed8e05e0772c730a9ba55ec544dd28916af58c"
+        }
+      ],
+      "packages": [
+        {
+          "url": "https://deb.debian.org/debian/pool/main/g/glib2.0/libglib2.0-bin_2.84.4-3~deb13u5_amd64.deb",
+          "filename": "libglib2.0-bin_2.84.4-3~deb13u5_amd64.deb",
+          "sha256": "733e0bbb4aaa7846a23a02cc3f6af71b41cdfcc833538aae0c35eb2c1160c15a"
+        },
+        {
+          "url": "https://deb.debian.org/debian/pool/main/g/glib2.0/libglib2.0-0t64_2.84.4-3~deb13u5_amd64.deb",
+          "filename": "libglib2.0-0t64_2.84.4-3~deb13u5_amd64.deb",
+          "sha256": "e2baf92c57d1db1753e5781a61450d9a01e7833c7bd2dfe87776a6811c11ecc2"
+        }
+      ]
+    },
+    {
+      "profile": "rocky9-amd64",
+      "image_id": "sha256:baff40c4c4ec025128984353982aa04a35179431979c3f62ea75128fd31d0f57",
+      "elf_class": 2,
+      "module": "",
+      "native_tools": [
+        "/usr/bin/gdbus",
+        "/usr/bin/busctl"
+      ],
+      "caller_sha256": "",
+      "libraries": [
+        {
+          "path": "/usr/bin/gdbus",
+          "sha256": "c9dee9d383bfde07ed22344128b48e281ff14b2bf2168e9e17d73798fc618a16"
+        },
+        {
+          "path": "/usr/bin/busctl",
+          "sha256": "2918aad328715f9fb85b791bcc95432c5ada31132f920819edd21c80062ac89b"
+        },
+        {
+          "path": "/lib64/libgio-2.0.so.0",
+          "sha256": "074bb8efbdc50fd4e7cb934c03a2272a90764c5ac0b7656483d271dc0392cbc7"
+        },
+        {
+          "path": "/lib64/libglib-2.0.so.0",
+          "sha256": "ba50ef4796feee8f9662312bf5e30733ff2184b4bf10f70f76958f680f868c4b"
+        },
+        {
+          "path": "/lib64/libgobject-2.0.so.0",
+          "sha256": "86ed39fb03524b3afaee6e7a3af696fc807d56895fb00b6a5269141db304151f"
+        },
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "f190731cda4b6bf1007344cb09208211dd18c3c1c6d6c5ffa82cc467d015b9dd"
+        },
+        {
+          "path": "/lib64/libgmodule-2.0.so.0",
+          "sha256": "92a79a6bcd8b1996f74255893ad5b6244eb6d197419de3c4c3103318d0bddec1"
+        },
+        {
+          "path": "/lib64/libz.so.1",
+          "sha256": "a3a41e5539e19c5617404a657cdff4cad75774c3c683c1c2e7557e2001088425"
+        },
+        {
+          "path": "/lib64/libmount.so.1",
+          "sha256": "5801fb77432bc2c10fc4b4f662ad0855ac08998ed0f3a4ba3d2621ca3558c651"
+        },
+        {
+          "path": "/lib64/libselinux.so.1",
+          "sha256": "4712736bdf078e46eeac9fa59fc47dd9bc62541d67e91cba982ef50d9cea20a0"
+        },
+        {
+          "path": "/lib64/libpcre.so.1",
+          "sha256": "bca0fb5428724b650ac4109694299d9e2b247ce768c963f201151b09cf9bdf8f"
+        },
+        {
+          "path": "/lib64/libffi.so.8",
+          "sha256": "40161c71cb5bab47f6399543153b9c4f71af6439342a6f655022e9709be7f9d9"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "0e5b073a1f09912387f5e03730e5c6eb6ad49a5b4b18c07b9f0473bb860e83e6"
+        },
+        {
+          "path": "/lib64/libblkid.so.1",
+          "sha256": "95c698b4b708b3f56f9269b36266d7cd54ff15558e3b4390b383ec17960b9ed6"
+        },
+        {
+          "path": "/lib64/libpcre2-8.so.0",
+          "sha256": "24067aee6fc9937bf0159e192dbf1dbe2b63a3a6c544353b85fe8207272b8466"
+        }
+      ],
+      "packages": []
+    },
+    {
+      "profile": "leap16-amd64",
+      "image_id": "sha256:64ddf0686792fa6f82c2b4fac883b5f84367d4746a3e9f68bb34672b53f86f24",
+      "elf_class": 2,
+      "module": "",
+      "native_tools": [
+        "/restored/usr/bin/gdbus"
+      ],
+      "caller_sha256": "",
+      "libraries": [
+        {
+          "path": "/restored/usr/bin/gdbus",
+          "sha256": "fcb0e058ffca8273f0f8e3b29159897ad522e2345eb898d9994a6b411c650739"
+        },
+        {
+          "path": "/restored/usr/lib64/libgio-2.0.so.0",
+          "sha256": "6e8a76e892764aa06c8aac9a93bfe15bade94fee7de68d611f29720e8189c02b"
+        },
+        {
+          "path": "/restored/usr/lib64/libglib-2.0.so.0",
+          "sha256": "b58fad3cee590b4e60ed5a20babad78992b378fa3b2322c88c3d65479438f3e1"
+        },
+        {
+          "path": "/restored/usr/lib64/libgobject-2.0.so.0",
+          "sha256": "ae27f5a69b753f785c7e41cc8c47eea3a12b33036efb090df74b84133b086663"
+        },
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "9fb8b0e9e0a49e937df58a73291374cde2eae4d26f29f79a49fd4c0839d4be77"
+        },
+        {
+          "path": "/restored/usr/lib64/libgmodule-2.0.so.0",
+          "sha256": "dec21e49bb38b693e41c24d0d9590165f19891ca99116d6239e54e8df978b4ef"
+        },
+        {
+          "path": "/lib64/libz.so.1",
+          "sha256": "776d3eb4f7981c4354b784514100e8e9c1d2ba966b4c2e0af29036902b60c8fc"
+        },
+        {
+          "path": "/lib64/libmount.so.1",
+          "sha256": "9157dc296773c4bec0369fbe6e00d47d48278bd575457c8af82a371b721f2207"
+        },
+        {
+          "path": "/lib64/libselinux.so.1",
+          "sha256": "d52f2eb533d3b363403fd1e39885ec166530d135d95bd10844a5310addb52ba3"
+        },
+        {
+          "path": "/lib64/libpcre2-8.so.0",
+          "sha256": "4d55c276a7a9570ef19a45a11e3f396bdc8d326fbf0f73eff89f8a474868fdd4"
+        },
+        {
+          "path": "/lib64/libffi.so.8",
+          "sha256": "50f7288a44595fa3c952e9828c56cab51c1f438ac067baa304a31b451ecc9793"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "5a1f9693c2006db15f2fd307359327bf7b2feee8f809cc9525f6d5ee6b880f95"
+        },
+        {
+          "path": "/lib64/libblkid.so.1",
+          "sha256": "b585e590b44842eb4e827d92a3daeda0a87e39d5b68c99b2ecd9b1967715360c"
+        },
+        {
+          "path": "/lib64/libeconf.so.0",
+          "sha256": "7ca995a28598bd93e5c41c1fb0d00506bbccf9caad2d6b67fd6e4e000410f92b"
+        }
+      ],
+      "packages": [
+        {
+          "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/glib2-tools-2.84.4-160000.5.1.x86_64.rpm",
+          "filename": "glib2-tools-2.84.4-160000.5.1.x86_64.rpm",
+          "sha256": "d656a67befa4795f062c00cf8c68675a5141eae0c9e1ad6ff2ebfe4474a9ba33"
+        },
+        {
+          "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/libgio-2_0-0-2.84.4-160000.5.1.x86_64.rpm",
+          "filename": "libgio-2_0-0-2.84.4-160000.5.1.x86_64.rpm",
+          "sha256": "e61c5129484e86995ae15ae1671cb7af2d704cbe6ed7f0779d17c7c33a2bebbf"
+        },
+        {
+          "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/libglib-2_0-0-2.84.4-160000.5.1.x86_64.rpm",
+          "filename": "libglib-2_0-0-2.84.4-160000.5.1.x86_64.rpm",
+          "sha256": "072d858b9faeefda9b3ca229006a0b9a5de07bd681b4a7d121e7764af0139792"
+        },
+        {
+          "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/libgobject-2_0-0-2.84.4-160000.5.1.x86_64.rpm",
+          "filename": "libgobject-2_0-0-2.84.4-160000.5.1.x86_64.rpm",
+          "sha256": "e61190b182f2c012e25eb2e5b19800060cddd50dbb2360b2e5bc06448c0557a2"
+        },
+        {
+          "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/libgmodule-2_0-0-2.84.4-160000.5.1.x86_64.rpm",
+          "filename": "libgmodule-2_0-0-2.84.4-160000.5.1.x86_64.rpm",
+          "sha256": "7c74309ce7ca219fabe39a58ff68c6683c3031a3aee2c25c74e5377133ba91c4"
+        },
+        {
+          "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/dbus-1-1.14.10-160000.2.2.x86_64.rpm",
+          "filename": "dbus-1-1.14.10-160000.2.2.x86_64.rpm",
+          "sha256": "67787b695d86b1bd77f03de8cd9af878b74af8cf7abf0747b1c3444104cf0c72"
+        }
+      ]
+    },
+    {
+      "profile": "fedora44-amd64",
+      "image_id": "sha256:fca445270c7aca2175c913c06981230e90d47a7076ab825b67570bd342d3492b",
+      "elf_class": 2,
+      "module": "",
+      "native_tools": [
+        "/usr/sbin/gdbus",
+        "/usr/sbin/busctl"
+      ],
+      "caller_sha256": "",
+      "libraries": [
+        {
+          "path": "/usr/sbin/gdbus",
+          "sha256": "6b7ff8f02c8ca9ce5c72a45d4af6b9b9b34cac85369af1b60a774714702380be"
+        },
+        {
+          "path": "/usr/sbin/busctl",
+          "sha256": "1466a64c704413da7a7c3f7e655a2e0b3bf13f78a268f1296f303c6c4ac82112"
+        },
+        {
+          "path": "/lib64/libgio-2.0.so.0",
+          "sha256": "690b46b90b9a1f61f08c8a8eea893e349fb2b68ff7618b9aba573ee9508b0fcb"
+        },
+        {
+          "path": "/lib64/libglib-2.0.so.0",
+          "sha256": "7967cdeb210f05c3ba74352d07e0c7e59c5bbbfbd2ca0cb1c601ae29ebc9fda7"
+        },
+        {
+          "path": "/lib64/libgobject-2.0.so.0",
+          "sha256": "fb3de26087ef60a3ca8da1688efbcf5a211e18c7b7fa37444a8bbbb749978da7"
+        },
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "a5c5ad9d59d3c69eda93aa8f82930ba06cc4e893a113e66c85ad6e96243d53c8"
+        },
+        {
+          "path": "/lib64/libgmodule-2.0.so.0",
+          "sha256": "88fdcb5f1e7f1bb0943a472c6d43f232f5ecf73a284ac74b9e9d2afad4040448"
+        },
+        {
+          "path": "/lib64/libz.so.1",
+          "sha256": "bbde8faec092a7c67b8bd76bbba4a826e61b05c171b97004ce6b308c5a090351"
+        },
+        {
+          "path": "/lib64/libmount.so.1",
+          "sha256": "988d2bbb5c40db1b93db90ff9082fd4e74d7a40bd13e7564f556da660ca0ea34"
+        },
+        {
+          "path": "/lib64/libselinux.so.1",
+          "sha256": "197b6e2cfc6a41a022c85a4fe8c57bf1ff1bd91a497af16b65c93d66d7de9efe"
+        },
+        {
+          "path": "/lib64/libpcre2-8.so.0",
+          "sha256": "473aeb0704abc871886650c553b43bb300395d73fe4088620329459b5ddbf4be"
+        },
+        {
+          "path": "/lib64/libffi.so.8",
+          "sha256": "05bf4048cc0fd016140d7d880c4a4ec402096732f60463c8fb87b98d877d3628"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "4e5d39355699e90fa29313d3100e82af4a23290028c58c364d6a249ef6a78e5e"
+        },
+        {
+          "path": "/lib64/libblkid.so.1",
+          "sha256": "8d8d9fbb517a06c2c7bbf31a2993b5f2fb3b7b172b9008c2b90010ad7c6770fc"
+        },
+        {
+          "path": "/lib64/libgcc_s.so.1",
+          "sha256": "c71a62b5ef442ab8cf4470874dee6f2383d73a744f0006b6d287412f131c2e09"
+        }
+      ],
+      "packages": []
+    },
+    {
+      "profile": "debian12-i386",
+      "image_id": "sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369",
+      "elf_class": 1,
+      "module": "/restored/usr/lib/i386-linux-gnu/libsss_simpleifp.so.0.1.1",
+      "native_tools": [
+        "/usr/bin/dbus-daemon",
+        "/usr/bin/dbus-send"
+      ],
+      "caller_sha256": "04d275ee2a4d47273da7c099ab6fce76108598d1d077e698b91fae54bfe80213",
+      "libraries": [
+        {
+          "path": "/restored/usr/lib/i386-linux-gnu/libsss_simpleifp.so.0.1.1",
+          "sha256": "3b19ee93c4eac569b353d9e7495d882f0dbcc5893182d66f8c8c92c8c6f787f9"
+        },
+        {
+          "path": "/usr/bin/dbus-daemon",
+          "sha256": "1f729ba5672fa1b3d6dfb9d4415db98e023537d7e3a7c20737a29438dfcca412"
+        },
+        {
+          "path": "/usr/bin/dbus-send",
+          "sha256": "ad986032993ecaeffbf71902a6afd0e896ba52b23652f9bd6af5d8939ea71b3f"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libdbus-1.so.3",
+          "sha256": "cf27c1b1d00bd9018e42d1bcc8ec9b113e67a575671c9916cbe57868f8775edc"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libsystemd.so.0",
+          "sha256": "3880319ae776b622ad3c89201984065905d10271f78ef3a4db2ee0604a61256b"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "02bcda52c1a5dfc236f94d9e5255b4a0e26347d8a372a5223b650e31f291ce3c"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libcap.so.2",
+          "sha256": "206b61879ef80e797677e3b4c21f7b76ef9e963c4c4fd4e1311eb44fdde13165"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgcrypt.so.20",
+          "sha256": "14d0ad938ee07d31ad774567059ac3bb1139e692c6ad21a1450785e880eeb1e8"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblzma.so.5",
+          "sha256": "5de60ec1bf90cd3d699188eb9ebb333c22b531394e0b030b55048edbd729ed17"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libzstd.so.1",
+          "sha256": "37412b7ac11063c25a375bdff6f4fdb340362f926cd9c3a55962e8a9c9bc702e"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/liblz4.so.1",
+          "sha256": "0f0ce52208a22570370eb2e96d250b3c088cb024f15cb7c48565e749eeab7cd5"
+        },
+        {
+          "path": "/lib/x86_64-linux-gnu/libgpg-error.so.0",
+          "sha256": "f93b4f9a2d482d553f743d1fe6ac6b219f88f20d59b528d46a61610c5d0ac10e"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libdbus-1.so.3",
+          "sha256": "10e8837ed1e5b1b390b33f63ddf64ff5a1b9dd532b80f92994df5ab5576f99cd"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libdhash.so.1",
+          "sha256": "16755570d975dbc1642c5569736f59d9abedb3082c6dcf5c1667a085d971d5f9"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libc.so.6",
+          "sha256": "ef7792b351dba25b48ad223224966db839b132efd7755d26f422ba2eb0f1a6a1"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libsystemd.so.0",
+          "sha256": "23fb42e3174bab3e3c1adf5327b3aaf78fe7c3c348f47db279216117a87aacf5"
+        },
+        {
+          "path": "/lib/ld-linux.so.2",
+          "sha256": "e1bc4aa607d8e168a5a9f12d7687c5277e0c5a999781eb3b42f38d13feff0d38"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libcap.so.2",
+          "sha256": "72968a5df81651efc928a955ded23d8aa325b71078dae0ef3a08182305c16d5e"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libgcrypt.so.20",
+          "sha256": "730c2ea02034049b349a2fe658b26648663b5aad00210d204250d2ba11368f32"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/liblzma.so.5",
+          "sha256": "2d71f9e20f7732999e6877c69d190af5111bd39a3b88ae0373a269a9067e94d0"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libzstd.so.1",
+          "sha256": "62faa648211b7207f5dda5aa2402e34f0f4e47e35b3de2967de88b5a9c2e7d48"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/liblz4.so.1",
+          "sha256": "2f4c9b131e9b817562546a7deb281fd0c81b7a541f1d7b22f0511155e24449cc"
+        },
+        {
+          "path": "/lib/i386-linux-gnu/libgpg-error.so.0",
+          "sha256": "4ca91a9507522a0a57d2cabc8235fd09e491092f647f664086ae0c39c4c2b1fa"
+        }
+      ],
+      "packages": [
+        {
+          "url": "https://deb.debian.org/debian/pool/main/s/sssd/libsss-simpleifp0_2.8.2-4+deb12u1_i386.deb",
+          "filename": "libsss-simpleifp0_2.8.2-4+deb12u1_i386.deb",
+          "sha256": "fe46ba9b7426e1010de686cdd940c327ce04d6d54db1ff0a18114cc44f4e9d12"
+        },
+        {
+          "url": "https://deb.debian.org/debian/pool/main/d/ding-libs/libdhash-dev_0.6.2-1_i386.deb",
+          "filename": "libdhash-dev_0.6.2-1_i386.deb",
+          "sha256": "7459dbdd7906d9d656a15f4b8465ab0d4dbc69a17968421d00920514dffb4b71"
+        }
+      ]
+    }
+  ],
+  "independent_public_client": {
+    "path": "pkg/sssdifp/testdata/sifp-client.c",
+    "sha256": "6bd8e5a2e8980e1ddc5b5d8e2c1a10c034b58aa3c68827f198b7b5b78a92cda3",
+    "build": "gcc [-m32 on debian12-i386] -std=c11 -Wall -Wextra -Werror -I/pinned-public-header -I/restored/usr/include client.c -ldl",
+    "transport": "genuine libsss_simpleifp DBUS_SYSTEM_BUS_ADDRESS points only at isolated private daemon"
+  },
+  "client_limitations": [
+    "Synthetic typed identity backend; no live directory or directory-authentication qualification",
+    "No host bus, host policy installation, SSSD daemon, cache-control, or backend-control effects",
+    "ELF32 libsss_simpleifp and ELF32 public-header caller measured on debian12-i386; service remains ELF64",
+    "Other tuple clients are genuine installed/restored GDBus tools; no inferred availability of a public library"
+  ]
+}

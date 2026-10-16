@@ -993,18 +993,101 @@ contact a directory.
 
 These declarations neither enable an endpoint nor select a directory schema,
 search base or provider. The independently enabled SSH responder is described
-below, as is the independently enabled sudo responder. InfoPipe and its
-reference-client matrix remain pending; its endpoint kind is rejected.
+below, as are the independently enabled sudo and core InfoPipe responders.
+InfoPipe has its own configuration, not a Unix query endpoint kind.
 The Unix listener gate uses kernel peer credentials before
 calling an adapter, counts access denials separately and never trusts an
-invoking-user UID supplied inside a request. Future InfoPipe integration must
-resolve the authenticated D-Bus sender through the bus and apply its own family
-policy; the Unix gate is not a D-Bus authorization implementation.
+invoking-user UID supplied inside a request. InfoPipe instead resolves each
+authenticated unique D-Bus sender through the bus and applies its own family
+policy; the Unix gate is not used as D-Bus authorization.
 
 Existing public native winbind and SSSD NSS identity queries remain public to
 callers admitted by the socket. Optional ordinary NSS databases require their
 own explicitly configured, qualified providers; these allowlists do not enable
 them or make LDAP data generally public. Netgroups have the separate opt-in below.
+
+#### Core read-only SSSD InfoPipe (LQ06.6)
+
+```yaml
+winbind: {enabled: false}
+listeners:
+  dns: {enabled: false}
+  kerberos: {enabled: false}
+identity_queries:
+  infopipe:
+    enabled: true
+    profile: debian12-amd64
+    limits:
+      max_workers: 8
+      max_bytes: 16777216
+      request_timeout: 3s
+  access:
+    infopipe:
+      allowed_uids: [1001] # Replace with the intended local reader UID.
+```
+
+This opt-in uses the existing configured-domain/POSIX identity query generation
+without enabling NSS, legacy authentication, SSH, sudo or automount endpoints.
+It requires the same correctly provisioned identity mappings and protected
+machine-directory reads as other identity queries. It introduces no separate
+LDAP schema, raw attribute source or persistent identity cache. Existing cache
+freshness is retained; the API is not an always-live AD eligibility decision.
+Configuration and caller-policy changes require restart. `--check-config`
+reports nonsecret `settings.infopipe` and `settings.query_access.infopipe`.
+Only Linux amd64 is runtime-qualified; an exact frozen profile is mandatory.
+
+Before enabling, arrange system-bus policy permitting adbind's actual service
+account to own `org.freedesktop.sssd.infopipe` and intended reader accounts to
+send it method calls. Review distribution policy, mandatory-access controls
+and any existing SSSD InfoPipe ownership. Do not run competing responders.
+adbind connects only to `/run/dbus/system_bus_socket`, requests the name without
+queuing/replacement, and fails startup if unavailable or already owned. It does
+not install/reload bus policy, activate a system service, replace SSSD, honor a
+`DBUS_SYSTEM_BUS_ADDRESS` override, or change NSS/PAM/host configuration.
+Bus policy is an additional gate, not authorization to bypass the UID allowlist.
+Live installed system-bus policy/deployment is not part of the offline matrix.
+
+The root is `/org/freedesktop/sssd/infopipe`. Supported operations are
+ListDomains/FindDomainByName, Users/Groups.FindByName and FindByID with a uint32
+ID, Properties.Get/GetAll, and accurate introspection. User properties are
+`name`, `uidNumber`, `gidNumber`, `gecos`, `homeDirectory`, `loginShell`, `groups`,
+`domain`, `domainname`; group properties are `name`, `gidNumber`, `users`;
+domain objects expose only `name`. Their interface is
+`org.freedesktop.sssd.infopipe.Domains`, not `.Domains.Domain`.
+Returned names are canonical `name@DNS`; paths use upstream `_hh` escaping and
+canonical decimal IDs. Configured domain discovery is not backend online status.
+
+User groups include primary and supplementary membership; group users include
+only explicit validated user links, not every account sharing primary GID.
+There are no list/filter/certificate/cache/backend/control methods, raw
+`extraAttributes`, UUID/`uniqueID`, nested-group or login/account properties.
+Unsupported methods/fields and writes fail explicitly, not as empty values.
+Every method, including introspection, requires its own admitted bus-derived UID.
+Root is denied unless listed. Other-family lists, machine credentials and a
+UID supplied as a method argument do not authorize the sender.
+
+Missing identities use `sbus.Error.NotFound`; unknown domain objects/selectors
+use `sbus.Error.Errno`. Invalid signatures use InvalidArgs. Denial, outage,
+ambiguous mappings, cancellation, stale/retired sources and limits remain
+explicit failures, not absent/partial data. Compound properties share complete
+source fences and final generation checks; private provider diagnostics are
+not returned. The original simpleifp `sss_sifp_fetch_user_by_uid` helper sends
+uint64 despite upstream XML specifying uint32: that helper fails InvalidArgs.
+Use a correctly typed D-Bus call rather than relying on that upstream defect.
+
+Each call reserves 2 MiB under local and shared Unix-query worker/byte quotas.
+The reservation covers complete reply serialization/writing, not just directory
+work; shutdown closes the owned transport to interrupt stalled bus writes.
+Frames are capped at 128 KiB before decoder allocation; complete projections at
+64 KiB accounted bytes, values at 16 KiB, membership lists at 4,096 and domains
+at 128. Overflow refuses the whole response. Client connections belong to the
+bus, so `infopipe.limits.max_connections` is rejected; worker/byte/time limits
+are the applicable controls. These are accounted limits, not measured RSS.
+Status reports bus/name connectivity, caller denials and local admission;
+global observation includes shared admission and finite `infopipe` metrics.
+Unexpected name loss/disconnection retires readiness and stops the runtime
+rather than silently losing the enabled API. No identities/property text are
+logged. See [API decisions and qualification](LINUX_QUERY_PROTOCOL_DESIGN.md#713-lq066-selected-read-only-sssd-infopipe).
 
 #### RFC2307 netgroups (LQ06.1)
 

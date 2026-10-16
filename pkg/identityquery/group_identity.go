@@ -1,0 +1,42 @@
+package identityquery
+
+import (
+	"context"
+
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+)
+
+// GroupIdentityByName validates identity without resolving unrequested members.
+func (s *Service) GroupIdentityByName(ctx context.Context, name string) (*ldapattr.GroupInfo, error) {
+	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+		group, owner, err := s.groupName(view, name)
+		if err != nil {
+			return nil, err
+		}
+		copy := *group
+		copy.Domain, copy.Members = s.scopes[owner].DNSName, nil
+		return &copy, nil
+	})
+}
+
+func (s *Service) GroupIdentityByGID(ctx context.Context, gid uint32) (*ldapattr.GroupInfo, error) {
+	if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
+		return nil, failure(InvalidRequest, err)
+	}
+	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
+		group, owner, err := s.groupID(view, gid)
+		if err != nil {
+			return nil, err
+		}
+		checked, other, err := s.groupName(view, group.Name+"@"+s.scopes[owner].DNSName)
+		if err != nil {
+			return nil, required(err)
+		}
+		if err := sameGroup(group, checked, owner, other); err != nil {
+			return nil, err
+		}
+		copy := *checked
+		copy.Domain, copy.Members = s.scopes[owner].DNSName, nil
+		return &copy, nil
+	})
+}

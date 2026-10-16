@@ -224,7 +224,38 @@ No live AD or stock sudo authorization-engine/host qualification is claimed;
 preserved raw selectors differ from upstream's UID rewrite and require correct
 real NSS/consumer naming configuration.
 See [sudo decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#712-lq065-read-only-sssd-sudo-rule-queries).
-**LQ06.6-LQ06.9 remain open; Level B is incomplete.**
+**LQ06.6 selected read-only InfoPipe is DONE (offline/synthetic):** the opt-in
+system-D-Bus owner exposes only core user/group lookup, public identity and
+membership properties, and configured-domain discovery. Bus-derived caller UIDs
+use the independent default-deny InfoPipe policy; there is no raw attribute,
+list/filter, cache/backend/control or mutation passthrough. The existing typed
+query generation supplies protected identity/cache semantics and complete source
+and lifetime fences, without a separate authentication owner.
+
+Pre-dispatch admission shares worker/byte quotas with Unix queries. Bounded
+framing, exact complete-projection checks and bounded membership resolution
+refuse overflow rather than truncating. Owned name acquisition never replaces
+SSSD; name loss, readiness, drain and nonsecret status/finite metrics are wired.
+All eight original-client/profile matrices pass normally and with nested races,
+including genuine ELF32 simpleifp, independent sender denial and concurrency.
+Real daemon tests prove InfoPipe-only readiness and mixed NSS-budget exclusion;
+negative controls cover private methods/fields, source failure, missing owners,
+deadlines and final-fence retirement/revision of records and absence.
+
+Re-evaluation repaired provider-error disclosure, incomplete reply preflight,
+skipped borrow callbacks, domain-alias object routing, shutdown deadline scope,
+reply-write admission escape and mutable test-fixture races. An isolated stalled
+bus relay proves that complete reply writes retain admission and shutdown
+interrupts blocked writers; five shuffled focused race repetitions pass.
+Framing/path fuzzing passes 1,139,105 executions;
+focused coverage is 82.6% adapter and 86.4% shared identity queries. Existing
+NSS/native/autofs/SSH/sudo client matrices and the unchanged full `make check`
+pass; Windows amd64/Linux arm64 builds are compile-only evidence. No live AD,
+installed system-bus policy or additional server ABI qualification is claimed.
+The original simpleifp uint64 UID convenience-helper defect remains an explicit
+negative control against the verified uint32 API, not a supported helper claim.
+See [InfoPipe decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#713-lq066-selected-read-only-sssd-infopipe).
+**LQ06.7-LQ06.9 remain open; Level B is incomplete.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

@@ -34,6 +34,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
 	"github.com/otuschhoff/adbind/pkg/sssdautofs"
+	"github.com/otuschhoff/adbind/pkg/sssdifp"
 	"github.com/otuschhoff/adbind/pkg/sssdquery"
 	"github.com/otuschhoff/adbind/pkg/sssdssh"
 	"github.com/otuschhoff/adbind/pkg/sssdsudo"
@@ -68,6 +69,7 @@ type linuxRuntimeOptions struct {
 	DCStatsInterval                                       time.Duration
 	Automount                                             func(context.Context) (automount.WorkerBackend, error)
 	ConfigPath                                            string
+	InfoPipeBusSocket                                     string
 }
 
 type linuxRuntimeSnapshot struct {
@@ -90,6 +92,7 @@ type linuxRuntimeSnapshot struct {
 	Automount       *automount.WorkerStatus        `json:"automount,omitempty"`
 	IdentityQueries []server.QueryEndpointStatus   `json:"identity_queries"`
 	Enumeration     identityquery.EnumerationStats `json:"enumeration"`
+	InfoPipe        *sssdifp.Status                `json:"infopipe,omitempty"`
 }
 
 type linuxEngine struct {
@@ -107,6 +110,8 @@ type linuxEngine struct {
 	proxy       *proxylisteners.Service
 	winbind     *server.Server
 	queries     *server.QueryEndpoints
+	queryWork   *netutil.Work
+	infopipe    *sssdifp.Service
 	activated   bool
 	activations map[string]net.Listener
 	bound       atomic.Bool
@@ -151,6 +156,9 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 	for _, endpoint := range settings.IdentityQueries {
 		if endpoint.Enabled && !endpoint.CodecAvailable {
 			return nil, fmt.Errorf("identity query endpoint %s unavailable: %s; keep new endpoints disabled", endpoint.Name, endpoint.RuntimeGate)
+		}
+		if settings.InfoPipe != nil && !config.InfoPipeRuntimeAvailable() {
+			return nil, errors.New("InfoPipe server is qualified only on Linux amd64")
 		}
 	}
 	if err := validateLinuxHostListeners(cfg, settings); err != nil {
@@ -423,10 +431,11 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			Sudo:         endpoint.Sudo,
 			Capabilities: capabilities, Adapter: adapter, Access: access})
 	}
+	engine.queryWork = netutil.NewWork(cfg.ServiceLimits)
 	if len(endpoints) > 0 {
 		activated := engine.activations
 		engine.activations = nil
-		engine.queries, err = server.PrepareQueryEndpoints(endpoints, cfg.ServiceLimits, activated)
+		engine.queries, err = server.PrepareQueryEndpointsWithAdmission(endpoints, cfg.ServiceLimits, activated, engine.queryWork)
 		if err != nil {
 			return nil, err
 		}
@@ -438,6 +447,31 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			err := engine.queries.Run(engine.ctx)
 			engine.bound.Store(false)
 			engine.socketDone <- err
+			engine.cancel()
+		}()
+	}
+	if settings.InfoPipe != nil {
+		socket := opts.InfoPipeBusSocket
+		if socket == "" {
+			socket = "/run/dbus/system_bus_socket"
+		}
+		policy, policyErr := settings.QueryAccess.Policy(queryaccess.InfoPipe)
+		if policyErr != nil {
+			return nil, policyErr
+		}
+		engine.infopipe, err = sssdifp.Start(engine.ctx, sssdifp.Options{Socket: socket, Profile: settings.InfoPipe.Profile,
+			Borrow: engine.manager.WithIdentityQueries, Policy: policy, Limits: settings.InfoPipe.Limits, Work: engine.queryWork})
+		if err != nil {
+			return nil, err
+		}
+		done := make(chan struct{})
+		engine.background = append(engine.background, done)
+		go func() {
+			defer close(done)
+			<-engine.infopipe.Done()
+			if engine.ctx.Err() == nil {
+				engine.logger.Error("Linux InfoPipe bus connection terminated unexpectedly")
+			}
 			engine.cancel()
 		}()
 	}
@@ -575,6 +609,10 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 		result.IdentityQueries = engine.queries.Snapshot()
 		result.Enumeration = identityquery.EnumerationUsage()
 	}
+	if engine.infopipe != nil {
+		info := engine.infopipe.Snapshot()
+		result.InfoPipe = &info
+	}
 	if engine.automount != nil {
 		automountStatus := engine.automount.Snapshot()
 		result.Automount = &automountStatus
@@ -603,6 +641,13 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 	}
 	enabled, bound := 0, 0
 	roles := make(map[dcrouter.DCRole]bool)
+	if engine.settings.InfoPipe != nil {
+		enabled++
+		if result.InfoPipe != nil && result.InfoPipe.Connected {
+			bound++
+		}
+		roles[dcrouter.DCRoleLDAP] = false
+	}
 	for _, endpoint := range result.IdentityQueries {
 		enabled++
 		if endpoint.Bound {
@@ -639,7 +684,7 @@ func (engine *linuxEngine) Snapshot() linuxRuntimeSnapshot {
 		}
 	}
 	healthy, local := bound == enabled, false
-	if len(result.IdentityQueries) > 0 || engine.settings.Proxy.LDAP.Enabled {
+	if len(result.IdentityQueries) > 0 || engine.settings.InfoPipe != nil || engine.settings.Proxy.LDAP.Enabled {
 		healthy = healthy && result.DirectoryReady
 	}
 	for _, ready := range roles {
@@ -660,8 +705,8 @@ func (engine *linuxEngine) observation() stats.Observation {
 	result := stats.Observation{Live: engine.ctx.Err() == nil, Ready: status.Readiness == "ready",
 		Generation: status.Generation, Retired: status.Retired, Preparing: status.Preparing,
 		ReloadFailed: status.ReloadError != "", Runtime: status}
-	if engine.queries != nil {
-		result.Admission = engine.queries.Admission()
+	if engine.queryWork != nil {
+		result.Admission = engine.queryWork.Admission()
 	}
 	return result
 }
@@ -694,6 +739,12 @@ func (engine *linuxEngine) Close(ctx context.Context) error {
 			}
 			if engine.queries != nil {
 				closeResource(engine.queries.Stop)
+			}
+			if engine.infopipe != nil {
+				closeResource(func() error { return engine.infopipe.Close(context.Background()) })
+			}
+			if engine.queryWork != nil {
+				closeResource(engine.queryWork.Wait)
 			}
 			if engine.winbind != nil {
 				closeResource(engine.winbind.Stop)

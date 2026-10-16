@@ -155,10 +155,14 @@ func fixtureGeneration(engine *linuxEngine, cfg *config.Config, ready bool) (rec
 	return result, nil
 }
 
-func fixtureEngine(t *testing.T, cfg *config.Config, source reconfigure.Source, prepare func(*linuxEngine) reconfigure.Prepare) *linuxEngine {
+func fixtureEngine(t *testing.T, cfg *config.Config, source reconfigure.Source, prepare func(*linuxEngine) reconfigure.Prepare, configure ...func(*linuxRuntimeOptions)) *linuxEngine {
 	t.Helper()
 	state := filepath.Join(privateFixtureDirectory(t), "instance")
-	engine, err := startLinuxEngine(t.Context(), cfg, linuxRuntimeOptions{StateDirectory: state, Source: source, Factory: prepare})
+	options := linuxRuntimeOptions{StateDirectory: state, Source: source, Factory: prepare}
+	for _, update := range configure {
+		update(&options)
+	}
+	engine, err := startLinuxEngine(t.Context(), cfg, options)
 	if err != nil {
 		t.Fatal(err)
 	}

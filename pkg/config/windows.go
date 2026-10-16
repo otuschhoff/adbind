@@ -684,8 +684,11 @@ func validatePlanYAML(body []byte, c *Config) error {
 		if path == "identity_queries.endpoints" && node.Kind != yaml.SequenceNode {
 			return fmt.Errorf("identity_queries.endpoints must be a YAML sequence")
 		}
-		if path == "identity_queries.ssh" && node.Kind != yaml.MappingNode {
+		if (path == "identity_queries.ssh" || path == "identity_queries.infopipe") && node.Kind != yaml.MappingNode {
 			return fmt.Errorf("%s must be a YAML mapping", path)
+		}
+		if path == "identity_queries.infopipe.profile" && (node.Kind != yaml.ScalarNode || node.Tag != "!!str") {
+			return fmt.Errorf("%s requires a string value", path)
 		}
 		databasePolicy := path == "identity_queries.services" || path == "identity_queries.hosts" || path == "identity_queries.networks" || path == "identity_queries.automount" || path == "identity_queries.ssh.users" || path == "identity_queries.ssh.hosts" || path == "identity_queries.sudo"
 		databaseField := strings.HasPrefix(path, "identity_queries.services.") || strings.HasPrefix(path, "identity_queries.hosts.") || strings.HasPrefix(path, "identity_queries.networks.") || strings.HasPrefix(path, "identity_queries.automount.") || strings.HasPrefix(path, "identity_queries.ssh.users.") || strings.HasPrefix(path, "identity_queries.ssh.hosts.") || strings.HasPrefix(path, "identity_queries.sudo.")

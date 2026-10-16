@@ -512,6 +512,17 @@ func (s *Service) GroupByName(ctx context.Context, name string) (*ldapattr.Group
 }
 
 func (s *Service) GroupByGID(ctx context.Context, gid uint32) (*ldapattr.GroupInfo, error) {
+	return s.groupByGID(ctx, gid, 0)
+}
+
+func (s *Service) GroupByGIDBounded(ctx context.Context, gid uint32, maxMembers int) (*ldapattr.GroupInfo, error) {
+	if maxMembers <= 0 {
+		return nil, failure(InvalidRequest, errors.New("positive member bound is required"))
+	}
+	return s.groupByGID(ctx, gid, maxMembers)
+}
+
+func (s *Service) groupByGID(ctx context.Context, gid uint32, maxMembers int) (*ldapattr.GroupInfo, error) {
 	return execute(ctx, s, func(view session) (*ldapattr.GroupInfo, error) {
 		if err := ldapattr.ValidatePOSIXID(gid, "gidNumber"); err != nil {
 			return nil, failure(InvalidRequest, err)
@@ -530,6 +541,9 @@ func (s *Service) GroupByGID(ctx context.Context, gid uint32) (*ldapattr.GroupIn
 		if err := sameGroup(group, reverse, owner, owner); err != nil {
 			return nil, err
 		}
+		if maxMembers > 0 && len(group.Members) > maxMembers {
+			return nil, failure(TooLarge, errors.New("raw group membership exceeds query bound"))
+		}
 		return s.groupMembers(view, group, owner)
 	})
 }
@@ -541,6 +555,17 @@ type Membership struct {
 }
 
 func (s *Service) Groups(ctx context.Context, name string) (*Membership, error) {
+	return s.groupMembership(ctx, name, 0)
+}
+
+func (s *Service) GroupsBounded(ctx context.Context, name string, maxGroups int) (*Membership, error) {
+	if maxGroups <= 0 {
+		return nil, failure(InvalidRequest, errors.New("positive group bound is required"))
+	}
+	return s.groupMembership(ctx, name, maxGroups)
+}
+
+func (s *Service) groupMembership(ctx context.Context, name string, maxGroups int) (*Membership, error) {
 	return execute(ctx, s, func(view session) (*Membership, error) {
 		user, owner, err := s.userName(view, name)
 		if err != nil {
@@ -549,6 +574,9 @@ func (s *Service) Groups(ctx context.Context, name string) (*Membership, error) 
 		gids, err := view.backends[owner].GetUserGroups(user.Username)
 		if err != nil {
 			return nil, required(err)
+		}
+		if maxGroups > 0 && len(gids) > maxGroups {
+			return nil, failure(TooLarge, errors.New("raw group list exceeds query bound"))
 		}
 		result := &Membership{User: *user, Primary: user.GID}
 		result.User.Domain = s.scopes[owner].DNSName
@@ -559,6 +587,9 @@ func (s *Service) Groups(ctx context.Context, name string) (*Membership, error) 
 			}
 			if seen[gid] {
 				continue
+			}
+			if maxGroups > 0 && len(seen) >= maxGroups {
+				return nil, failure(TooLarge, errors.New("distinct group list exceeds query bound"))
 			}
 			seen[gid] = true
 			if _, _, err := s.groupID(view, gid); err != nil {
