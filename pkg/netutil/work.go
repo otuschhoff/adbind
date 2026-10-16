@@ -20,6 +20,7 @@ const (
 	// Autofs owns bounded map leases plus complete census/decode scratch.
 	FramedQueryAutofsConnectionBytes int64 = 16 << 20
 	FramedQuerySSHConnectionBytes    int64 = 8 << 20
+	FramedQuerySudoConnectionBytes   int64 = 8 << 20
 )
 
 type Limits struct {

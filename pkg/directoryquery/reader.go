@@ -272,7 +272,9 @@ func Read[T any](ctx context.Context, session Session, baseDN string, profile Pr
 	}
 	attributes := []string{"objectClass", "objectGUID", "uSNChanged", "cn"}
 	for name := range profile.Attributes {
-		attributes = append(attributes, name)
+		if !slices.ContainsFunc(attributes, func(existing string) bool { return strings.EqualFold(existing, name) }) {
+			attributes = append(attributes, name)
+		}
 	}
 	slices.Sort(attributes)
 	executor := ldapquery.NewQueryExecutor(search, baseDN, PageSize).WithContext(ctx).WithInventoryBounds(MaxRecords, MaxBytes).WithStrictPaging()

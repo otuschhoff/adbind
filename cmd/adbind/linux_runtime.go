@@ -36,6 +36,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sssdautofs"
 	"github.com/otuschhoff/adbind/pkg/sssdquery"
 	"github.com/otuschhoff/adbind/pkg/sssdssh"
+	"github.com/otuschhoff/adbind/pkg/sssdsudo"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/winbindquery"
 )
@@ -345,6 +346,20 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		enumeration := endpoint.Enumeration
 		if endpoint.Legacy {
 			adapter = engine.winbind.QueryAdapter()
+		} else if endpoint.Kind == "sssd-sudo" {
+			responder, err := sssdsudo.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
+			if err != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			}
+			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
+			capabilities, err = sssdsudo.Capabilities(endpoint.Profile)
+			if err != nil {
+				return nil, err
+			}
+			access, err = settings.QueryAccess.Policy(queryaccess.Sudo)
+			if err != nil {
+				return nil, err
+			}
 		} else if endpoint.Kind == "sssd-ssh" {
 			responder, err := sssdssh.New(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits)
 			if err != nil {
@@ -405,6 +420,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
 			Enumeration: enumeration, Netgroups: endpoint.Netgroups, Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, Automount: endpoint.Automount,
 			SSHUsers: endpoint.SSHUsers, SSHHosts: endpoint.SSHHosts,
+			Sudo:         endpoint.Sudo,
 			Capabilities: capabilities, Adapter: adapter, Access: access})
 	}
 	if len(endpoints) > 0 {

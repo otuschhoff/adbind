@@ -26,6 +26,7 @@ type IdentityQueriesConfig struct {
 	Networks    QueryDatabaseConfig   `yaml:"networks" json:"networks"`
 	Automount   QueryAutomountConfig  `yaml:"automount" json:"automount"`
 	SSH         QuerySSHConfig        `yaml:"ssh" json:"ssh"`
+	Sudo        QueryDatabaseConfig   `yaml:"sudo" json:"sudo"`
 	Enumeration struct {
 		Enabled bool `yaml:"enabled" json:"enabled"`
 	} `yaml:"enumeration" json:"enumeration"`
@@ -56,6 +57,7 @@ type EffectiveQueryEndpoint struct {
 	Automount      bool   `json:"automount,omitempty"`
 	SSHUsers       bool   `json:"ssh_users,omitempty"`
 	SSHHosts       bool   `json:"ssh_hosts,omitempty"`
+	Sudo           bool   `json:"sudo,omitempty"`
 	RuntimeGate    string `json:"runtime_gate,omitempty"`
 }
 
@@ -81,6 +83,10 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		return nil, err
 	}
 	ssh, err := c.EffectiveQuerySSH()
+	if err != nil {
+		return nil, err
+	}
+	sudo, err := c.EffectiveQuerySudo()
 	if err != nil {
 		return nil, err
 	}
@@ -111,7 +117,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 				} else {
 					available = true
 				}
-			case "sssd-nss", "sssd-autofs", "sssd-ssh":
+			case "sssd-nss", "sssd-autofs", "sssd-ssh", "sssd-sudo":
 				if _, err := protocol.SSSDProfileByID(endpoint.Profile); err != nil {
 					gate = "unknown SSSD profile; select an exact frozen tuple ID"
 				} else if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
@@ -120,7 +126,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 					available = true
 				}
 			default:
-				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind, sssd-nss, sssd-autofs or sssd-ssh (no authentication/private sockets)", endpoint.Name)
+				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind, sssd-nss, sssd-autofs, sssd-ssh or sssd-sudo (no authentication/private sockets)", endpoint.Name)
 			}
 			endpoint.UID, endpoint.GID = cloneValue(endpoint.UID), cloneValue(endpoint.GID)
 			if endpoint.Mode == "" {
@@ -139,6 +145,10 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			automountEndpoint := endpoint.Kind == "sssd-autofs" && automount.Enabled
 			sshUsers := endpoint.Kind == "sssd-ssh" && ssh.Users.Enabled
 			sshHosts := endpoint.Kind == "sssd-ssh" && ssh.Hosts.Enabled
+			sudoEndpoint := endpoint.Kind == "sssd-sudo" && sudo.Enabled
+			if endpoint.Enabled && endpoint.Kind == "sssd-sudo" && !sudo.Enabled {
+				return nil, fmt.Errorf("identity_queries endpoint %q requires an enabled sudo provider", endpoint.Name)
+			}
 			if endpoint.Enabled && endpoint.Kind == "sssd-ssh" && !sshUsers && !sshHosts {
 				return nil, fmt.Errorf("identity_queries endpoint %q requires at least one enabled SSH provider", endpoint.Name)
 			}
@@ -155,6 +165,9 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			if endpoint.Kind == "sssd-ssh" {
 				reservation = netutil.FramedQuerySSHConnectionBytes
 			}
+			if endpoint.Kind == "sssd-sudo" {
+				reservation = netutil.FramedQuerySudoConnectionBytes
+			}
 			if netgroupEndpoint {
 				reservation += netutil.FramedQueryNetgroupWorkingBytes
 			}
@@ -169,7 +182,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available,
 				Enumeration: enumeration, Netgroups: netgroupEndpoint,
 				Services: services, Hosts: hosts, Networks: networks, Automount: automountEndpoint,
-				SSHUsers: sshUsers, SSHHosts: sshHosts, RuntimeGate: gate})
+				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, RuntimeGate: gate})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -214,7 +227,7 @@ func (c *Config) SSSDNSSEnabled() bool {
 }
 
 func (c *Config) ReadOnlyQueriesEnabled() bool {
-	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled()
+	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled() || c.SSSDSudoEnabled()
 }
 
 func (c *Config) queryKindEnabled(kind string) bool {

@@ -993,8 +993,8 @@ contact a directory.
 
 These declarations neither enable an endpoint nor select a directory schema,
 search base or provider. The independently enabled SSH responder is described
-below; sudo/InfoPipe responders and their reference-client matrices remain
-pending and their endpoint kinds are rejected by runtime configuration.
+below, as is the independently enabled sudo responder. InfoPipe and its
+reference-client matrix remain pending; its endpoint kind is rejected.
 The Unix listener gate uses kernel peer credentials before
 calling an adapter, counts access denials separately and never trusts an
 invoking-user UID supplied inside a request. Future InfoPipe integration must
@@ -1219,6 +1219,87 @@ host SSSD sockets or edit sshd/client/NSS/PAM configuration. Validate actual
 sshd/client behavior on a disposable host before deployment. Offline/synthetic
 qualification is not live AD/SSH host integration. See
 [design, protocol and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#711-lq064-sssd-ssh-public-key-queries).
+
+#### Read-only SSSD sudo rule socket (LQ06.5)
+
+Sudo queries require an independent provider, endpoint and caller policy:
+
+```yaml
+identity_queries:
+  access:
+    sudo:
+      allowed_uids: [0] # Explicit root admission; choose approved helper UIDs.
+  sudo:
+    enabled: true
+    schema: sudo-ldap-ad
+    base_dn: "OU=Sudo,DC=example,DC=test"
+  endpoints:
+    - name: sudo
+      enabled: false # Enable only after provisioning/qualifying this exact tuple.
+      kind: sssd-sudo
+      path: /run/adbind-shared/query/sss-sudo
+      profile: debian12-amd64
+      mode: "0600"
+```
+
+The source and endpoint default off. Omitted/empty sudo UID lists deny all peers,
+including root, before request parsing or identity/source work. SSH/InfoPipe
+lists, socket permissions and machine LDAP credentials do not grant sudo query
+access. The packet UID identifies the invoking directory user, not the kernel
+caller; it must match the canonical reverse-validated POSIX identity. Sources,
+endpoints and access policy are restart-only. `--check-config` exposes nonsecret
+`settings.query_sudo`, endpoint capability flags and admission policy.
+
+An operator must provision the original `sudoRole` class and sudo attributes on
+AD with the exact certified OIDs and complete machine-read object/attribute ACLs.
+No schema installation or arbitrary LDAP filters/attributes are supported.
+The selected base must belong to the exact configured DNS naming context.
+Hidden records cannot be distinguished from absence by LDAP; do not deploy
+with incomplete source visibility. Missing bases, incompatible schema, denied
+attributes, referrals, partial paging, malformed/duplicate/ranged records and
+unstable inventories fail the complete query.
+
+Only `cn` and the original public sudo user/host/command/runas/options/time/order
+attributes are projected. Ordinary rules require user, host and command;
+unscoped `cn=defaults` requires options. Duplicate values, unknown fields,
+scoped defaults, invalid unsigned-32-bit order and malformed/reversed times
+reject the source. Rules return descending order; selector/value order and
+restrictions are retained. Time multivalues normalize to earliest not-before
+and latest not-after UTC boundaries and are filtered inclusively at query time.
+
+User/UID literals and `ALL` select ordinary candidates; groups, non-Unix groups,
+netgroups, wildcard and negated forms are conservatively retained for the real
+sudo consumer. adbind does not decide group membership or grant/deny commands.
+Unlike upstream SSSD's matched-user UID rewrite, original selectors remain, so
+qualified-name policy matching depends on actual NSS/consumer configuration.
+Identity lookup retains its existing validated cache/freshness contract; it is
+not an independent always-fresh account-state eligibility check. Rules have no
+persistent cache, stale-success fallback or writes into identity/DNS caches.
+
+Only version-1 rules/defaults queries are supported. A known invoking user with
+no candidates returns successful empty data; a missing user returns ENOENT.
+Operation errors are four-byte body errno with header status zero, not the
+NSS/SSH header-error convention. Stock clients expose transport return and
+application error separately; callers must check both. Invalid UID consistency,
+denial, outage, corruption, stale/retired sources, timeout and oversized results
+never become successful empty or partial policies. The finite `sudo` request
+metrics and separate kernel-peer denial counts expose failures without rule text.
+
+Each connection reserves 8 MiB of aggregate/per-endpoint admission, independent
+of NSS enumeration: 4,096 records, 512 KiB complete census/projection, 128
+records/page, 1,024-byte names, 16 KiB values, 256 values/attribute and 128 KiB
+complete packet. Overflow fails without truncation; these are accounted limits,
+not a measured RSS guarantee.
+
+The private path above does not redirect stock sudo: its module uses the
+compiled-in SSSD sudo path and may require trusted root-owned socket ancestry.
+Use explicit operator migration/ownership or named activation in an isolated
+qualified host; do not replace a running SSSD socket. No sudoers, NSS/PAM,
+service or credential configuration is changed by enabling this responder.
+All eight frozen genuine libraries, including ELF32 Debian, pass offline query
+qualification. Actual daemon peer gates and TLS/GSS-sealed source reads are
+tested, but live AD and stock sudo authorization-engine/host integration remain
+unqualified. See [contracts and reproducible evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#712-lq065-read-only-sssd-sudo-rule-queries).
 
 #### Read-only SSSD automount socket (LQ06.3)
 

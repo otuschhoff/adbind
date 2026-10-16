@@ -29,6 +29,7 @@ type LinuxSettings struct {
 	Databases       QueryDatabasesConfig     `json:"databases"`
 	QueryAutomount  *QueryAutomountConfig    `json:"query_automount,omitempty"`
 	QuerySSH        *QuerySSHConfig          `json:"query_ssh,omitempty"`
+	QuerySudo       *QueryDatabaseConfig     `json:"query_sudo,omitempty"`
 }
 
 type LinuxLDAPSettings struct {
@@ -100,6 +101,10 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if err != nil {
 		return LinuxSettings{}, err
 	}
+	querySudo, err := c.EffectiveQuerySudo()
+	if err != nil {
+		return LinuxSettings{}, err
+	}
 	if c.LDAP.Server != "" {
 		if _, err := ldaptransport.Endpoint(c.LDAP.Server); err != nil {
 			return LinuxSettings{}, fmt.Errorf("ldap.server: %w", err)
@@ -134,6 +139,9 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	}
 	if querySSH.Users.Enabled || querySSH.Hosts.Enabled {
 		result.QuerySSH = &querySSH
+	}
+	if querySudo.Enabled {
+		result.QuerySudo = &querySudo
 	}
 	return result, nil
 }

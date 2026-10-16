@@ -13,6 +13,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netgroup"
 	"github.com/otuschhoff/adbind/pkg/nssdb"
 	"github.com/otuschhoff/adbind/pkg/sshkeys"
+	"github.com/otuschhoff/adbind/pkg/sudorules"
 )
 
 // Backend is a request-scoped read owner. Authentication is deliberately absent.
@@ -57,6 +58,7 @@ type Scope struct {
 	Automount          func(context.Context) ([]automountmap.Map, error)
 	SSHUsers           func(context.Context) ([]sshkeys.Record, error)
 	SSHHosts           func(context.Context) ([]sshkeys.Record, error)
+	Sudo               func(context.Context) ([]sudorules.Rule, error)
 }
 
 type Service struct {

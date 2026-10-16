@@ -1,0 +1,815 @@
+{
+  "schema": 1,
+  "measured": "2026-10-16",
+  "purpose": "LQ06.5 independent original libsss_sudo ABI qualification, not a sudo policy authorization decision",
+  "repository": "https://github.com/SSSD/sssd",
+  "source_url_template": "https://raw.githubusercontent.com/SSSD/sssd/{commit}/{path}",
+  "qualification": {
+    "test": "TestStockSSSDSudoMatrix",
+    "status": "all-eight-passed",
+    "isolation": "Immutable image ID; --network none --read-only; original module recovery tree and oracle mounted readonly; container-only /work and /var/lib/sss tmpfs. No host NSS/PAM/sudo/service modification.",
+    "oracle": "Original ABI-only C caller compiled against commit-pinned upstream header; dlopen genuine unmodified distribution module. No stock sudo_testcli executable exists in the eight frozen images. No client-library or protocol implementation is reconstructed.",
+    "i386": "Original ELF32 libsss_sudo from exact Debian 12 i386 binary package; C caller must independently be ELF32. uid_t remains uint32 whereas pointer size is4. amd64 pointer size is8.",
+    "recovery": "Actual find/ldconfig/dpkg probes found original module absent in seven images; only then original exact-version packages extracted into isolated roots. Fedora original module already present; Leap restored original module from existing exact frozen sssd package. No dependent packages missing; linked libc and loader preserved and pinned.",
+    "profiles_passed": [
+      "ubuntu2204-amd64",
+      "ubuntu2404-amd64",
+      "debian12-amd64",
+      "debian13-amd64",
+      "rocky9-amd64",
+      "leap16-amd64",
+      "fedora44-amd64",
+      "debian12-i386"
+    ],
+    "native_socket_queries_per_profile": 72,
+    "native_socket_queries_total": 576,
+    "abi_oracle_calls_per_profile": 77,
+    "source_reads_per_profile": 30,
+    "original_module_no_socket_controls": "all-eight-passed: legacy ret2/error untouched; modern ret1/error2; no result",
+    "independent_fake_server_controls": "Separate stdlib-only fake server, not importing candidate code: 224 original client calls passed (7 errno x2 APIs x2 header/body x8 profiles). Candidate harness independently repeats these controls plus truncated-body rejection.",
+    "successful_boundary": "Exact 131072-byte frame independently observed before original library parses it: 256 distinct raw sudoCommand values. One-byte larger ordinary reply returns body EMSGSIZE90; defaults ignores that valid ordinary source and returns success-empty, since only selected results determine wire size.",
+    "concurrent": "Two distinct genuine original-library processes simultaneously enter provider callbacks, remain blocked until both arrive, and independently receive exact rules/defaults results without cross-talk. All8 pass.",
+    "race": "All8 pass outer go test -race with ADBIND_SSSD_SUDO_RACE=1; harness explicitly builds nested candidate executable with -race and CGO_ENABLED=1. This instruments the Go responder inside each container, not only host launcher.",
+    "static_analysis": "Repository-pinned Staticcheck 2026.2.2 (0.8.2), -checks=SA*, passed with no suppressions.",
+    "logs": [
+      "stock-matrix-final.log",
+      "stock-matrix-race-final.log",
+      "staticcheck-final.log",
+      "original-no-socket-controls.json",
+      "{profile}/fake-errno-controls.log"
+    ],
+    "limit_controls": "4097 source records (4096 ceiling),257 values (256 ceiling),one-byte oversize wire reply,malformed unselected/private-attribute record,and scoped defaults all fail without partial result. Future/expired ordinary and future defaults omitted. Positive unmatched name/#UID excluded; ALL/group/nonunix-group/netgroup/wildcard/negative selectors retained as raw candidates for sudo consumer. Mixed sudoUser values bob,!alice,ALL independently compared through genuine libraries in exact original order for both Alice and Bob.",
+    "consumer_assurance": "Protocol fixtures prove candidate inclusion/exclusion and preservation, not authorization-engine correctness or a universal authorization-safety theorem. Released sudo source cross-check: sss_to_sudoers calls sudo_sss_check_user for every candidate before sss_rule_to_priv; the latter requires host/command and forwards raw runas/options/time to sudo_ldap_role_to_priv. Mixed negation remains ordered: the pinned user-check loop stops on first positive match or matching negation, so no stronger order-independent negation semantics is claimed. Unlike upstream #cliUID rewriting, raw qualified literal matching still depends on the real consumer/NSS naming configuration and is not runtime-certified here."
+  },
+  "contract": {
+    "socket": "/var/lib/sss/pipes/sudo",
+    "version": 1,
+    "commands": {
+      "GET_VERSION": 1,
+      "GET_SUDORULES": 193,
+      "GET_DEFAULTS": 194
+    },
+    "byte_order": "native; all frozen qualified clients are little endian",
+    "request": "Both commands: native uid_t (uint32 on Linux amd64 AND i386), then nonempty UTF8 name + NUL. No flags or domain field.",
+    "api": "sss_sudo_send_recv(uid,name,domain,&error,&result) ignores deprecated domain input. sss_sudo_send_recv_defaults(uid,name,&error,&domain,&result) still requires UID/name, and sets deprecated domain output NULL on success. NULL/empty username rejected with API EINVAL before socket use.",
+    "reply": "u32 application errno; if0 then deprecated NUL domain string,u32 rule count; each rule u32 attribute count; each attr NUL name,u32 value count,NUL values. No separate rule name field; cn is an attribute. Nonzero application errno ends payload parsing.",
+    "errors": "Application/body error: header0,body uint32 errno => API ret0,error errno,resultNULL. Legacy 2.6/2.8/2.9 header/transport error => API ret=errno,error untouched. Modern 2.10+ header errno other than EAGAIN => ret=SSS_STATUS_UNAVAIL1,error=errno; EAGAIN yields SSS_STATUS_TRYAGAIN0,error11,resultNULL, thus indistinguishable from body EAGAIN at API output. Both APIs NULL/empty user preflight retEINVAL22,error untouched. All8 genuine libraries independently checked with errno2,5,11,13,22,90,95 at BOTH header/body and BOTH APIs.",
+    "candidates": "Upstream matches ALL, literal original username,#origUID,%resolved group names, and additionally returns +netgroup candidates for consumer evaluation. For normal matches upstream excludes original sudoUser from requested attrs then injects #cliUID; netgroup branch retains original sudoUser. Adbind conservative raw candidate selectors are intentionally not byte-identical upstream transformed rules, and are NOT allow/deny/auth decisions. Consumer must recheck sudoUser,sudoHost,sudoCommand/runas/options.",
+    "attribute_allowlist": "Upstream objectClass,cn,sudoUser,sudoHost,sudoCommand,sudoOption,sudoRunAs,sudoRunAsUser,sudoRunAsGroup,sudoNotBefore,sudoNotAfter,sudoOrder; normal candidates synthesize sudoUser=#cliUID. No arbitrary directory/private attributes.",
+    "time": "Upstream time filtering conditional sudo_timed; minimum valid notBefore and maximum valid notAfter bounds. Candidate always filters valid normalized windows as explicit policy, not universal upstream default.",
+    "identity": "Both defaults and rules resolve named identity and verify caller-supplied UID; missing user ENOENT. Candidate direct Serve tests do not qualify kernel peer authorization; production listener mandatory UID allowlist is separate. Candidate additionally rejects UINT32_MAX UID sentinel with EINVAL22; upstream parser accepts the native uint32 field without that sentinel guard.",
+    "qualification_limit": "Synthetic source, not live AD/cache refresh/sudo authorization or authentication. Oracle exercises exported genuine libsss_sudo APIs and raw attributes; does not run stock sudo policy engine.",
+    "source_comparison": "All seven commits have byte-identical sss_sudo_create_query: sizeof(uid_t)+NUL name; no modern request mutation. Client 2.10+ changes transport error propagation from errno return to status return plus error output. Deprecated domain discarded in all versions. Oracle checks case-insensitive get_values(CN) and ENOENT for absent attribute, preserving original rule values and order."
+  },
+  "sources": [
+    {
+      "version": "2.6.3",
+      "commit": "2de0758795605ad2c71b445ea993ea7b80fd322b",
+      "profiles": [
+        "ubuntu2204-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_sudo.c",
+          "sha256": "5f5a13e216a683cf48894cb7cf52f212572cc79e3bf81e5d03db6069b5e7f213",
+          "git_blob_sha1": "1626b612dd43b157fe817f33b2162d1e0de2b567"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398",
+          "git_blob_sha1": "bd05ca2f2a14edf38132c4e0ad6e0e37565a6eb6"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_cmd.c",
+          "sha256": "c0f1dfe89b6d99bba01d0636095c78ddeaf542ea65abffa15eaa47d2d487c760",
+          "git_blob_sha1": "63b548fe8d5c76aa2fb6eec7f1b174fa7f47f90b"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_get_sudorules.c",
+          "sha256": "1a6c1321b3fd0e37e2ead08a05b343fdcc574057205b4f88826f222337be18a5",
+          "git_blob_sha1": "bfc3497043b692cae22b967d5b0180a414e34fba"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_private.h",
+          "sha256": "15748955b9aba661fb5c5f41dfaeb9b173862c5ec7b7e9d260fc2c0cc6b34f18",
+          "git_blob_sha1": "157afaa44923a399960ad982012a11d5e8e679e5"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_query.c",
+          "sha256": "1cd643d7853a11a0a1814ab960d5044f4a94c5707f13242a8c972dd1f127abb1",
+          "git_blob_sha1": "5b0edb644b8d1db911efda7cb0c24e11c4483a85"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "60a7250a710d15fb8f8247e5ebd6ce26fac74d760ce821ca8a7c71a577a822fe",
+          "git_blob_sha1": "9416e21d1be5d1d1bf5c11ac396421c02d3f68fd"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "5814dc00573f7ea724407a964a3190e1269dd888bfff7b2765782ee595175ecf",
+          "git_blob_sha1": "1347ce71d75855a63ba514c8d70e1eacaf427555"
+        },
+        {
+          "path": "src/sss_client/sudo_testcli/sudo_testcli.c",
+          "sha256": "5c7db33e0f7d9497310032628f5483ba690545464ead9014ea9f917e65fd021f",
+          "git_blob_sha1": "948b8b22ea58dee25219ec4fdd078a3c0d7655e1"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_private.h",
+          "sha256": "8d507c3e4338037a595d6388b9ee764c16a8f62ab9655e36f27fda1bca23a856",
+          "git_blob_sha1": "2827a94d109cc601f5de99d304faf7dc6d27c359"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_response.c",
+          "sha256": "64003bb0f43d49235fa19c59127818adf5379dfb8849421bb7eadfed31afdb4e",
+          "git_blob_sha1": "7d4bcc5d24e028f5b7bfba56214df28cd1a2a7ee"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.c",
+          "sha256": "7dc86a3652efd2f1d203e9442fb32a6d4774581be1b781937f8e29238efd7873",
+          "git_blob_sha1": "6c86b8fa3d0c30f8b8c7a69ff59e7911ed797c66"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.h",
+          "sha256": "08949ca094a6ce30a9ca8e0184947047f678856c53ad7b6efabfda7aefa072ab",
+          "git_blob_sha1": "dc41d9f4e051832400ac8a5e60965bffbc237ac3"
+        }
+      ]
+    },
+    {
+      "version": "2.9.4",
+      "commit": "02d3f214ba5e95e228427594bfef4366fb38a635",
+      "profiles": [
+        "ubuntu2404-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_sudo.c",
+          "sha256": "48f473ca0b0732114a6f31b4cfa3f8846abbfef84067782802e2f1bff0a83cc2",
+          "git_blob_sha1": "bb7a6548a9beca9c1760b1c041a74fac6582fafe"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398",
+          "git_blob_sha1": "bd05ca2f2a14edf38132c4e0ad6e0e37565a6eb6"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_cmd.c",
+          "sha256": "c0f1dfe89b6d99bba01d0636095c78ddeaf542ea65abffa15eaa47d2d487c760",
+          "git_blob_sha1": "63b548fe8d5c76aa2fb6eec7f1b174fa7f47f90b"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_get_sudorules.c",
+          "sha256": "a11553ef5c6bbcc9f369fc147d4cf323d1e1809667492be47f06f121bdfd1503",
+          "git_blob_sha1": "1bcfc377ace51b5de4731aeb74e9e1196340c877"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_private.h",
+          "sha256": "15748955b9aba661fb5c5f41dfaeb9b173862c5ec7b7e9d260fc2c0cc6b34f18",
+          "git_blob_sha1": "157afaa44923a399960ad982012a11d5e8e679e5"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_query.c",
+          "sha256": "4fa24ac55b7bf6f998d9090f1ebd6d9f9ff5609f929b92c58127c9542af7e037",
+          "git_blob_sha1": "a868ebeede191e603de61c458341cb276cde28f6"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fd76e75f09a68965d94a307f4a958f268ee1151a8bd8af71c9df4ed646feafc8",
+          "git_blob_sha1": "702d0597d11ed80bd3c15aba32819cdc3d662992"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "f9f96b0314e5510132a3a7f6460dc99013aa75f543c97c70492ec5ed8effd2d2",
+          "git_blob_sha1": "4614612b679e6e1abcb7d97c6b626eb35782e819"
+        },
+        {
+          "path": "src/sss_client/sudo_testcli/sudo_testcli.c",
+          "sha256": "f134c9487756680f83b6d98add2c22ecacdf5f2cca21b801dda6b2cda40cc8bf",
+          "git_blob_sha1": "271c03be2feb39a39ff53b67344712fbe47b138f"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_private.h",
+          "sha256": "8d507c3e4338037a595d6388b9ee764c16a8f62ab9655e36f27fda1bca23a856",
+          "git_blob_sha1": "2827a94d109cc601f5de99d304faf7dc6d27c359"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_response.c",
+          "sha256": "64003bb0f43d49235fa19c59127818adf5379dfb8849421bb7eadfed31afdb4e",
+          "git_blob_sha1": "7d4bcc5d24e028f5b7bfba56214df28cd1a2a7ee"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.c",
+          "sha256": "7dc86a3652efd2f1d203e9442fb32a6d4774581be1b781937f8e29238efd7873",
+          "git_blob_sha1": "6c86b8fa3d0c30f8b8c7a69ff59e7911ed797c66"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.h",
+          "sha256": "08949ca094a6ce30a9ca8e0184947047f678856c53ad7b6efabfda7aefa072ab",
+          "git_blob_sha1": "dc41d9f4e051832400ac8a5e60965bffbc237ac3"
+        }
+      ]
+    },
+    {
+      "version": "2.8.2",
+      "commit": "796b6daee338bc600e5757d4804a17687106a7e1",
+      "profiles": [
+        "debian12-amd64",
+        "debian12-i386"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_sudo.c",
+          "sha256": "48f473ca0b0732114a6f31b4cfa3f8846abbfef84067782802e2f1bff0a83cc2",
+          "git_blob_sha1": "bb7a6548a9beca9c1760b1c041a74fac6582fafe"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398",
+          "git_blob_sha1": "bd05ca2f2a14edf38132c4e0ad6e0e37565a6eb6"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_cmd.c",
+          "sha256": "c0f1dfe89b6d99bba01d0636095c78ddeaf542ea65abffa15eaa47d2d487c760",
+          "git_blob_sha1": "63b548fe8d5c76aa2fb6eec7f1b174fa7f47f90b"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_get_sudorules.c",
+          "sha256": "a11553ef5c6bbcc9f369fc147d4cf323d1e1809667492be47f06f121bdfd1503",
+          "git_blob_sha1": "1bcfc377ace51b5de4731aeb74e9e1196340c877"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_private.h",
+          "sha256": "15748955b9aba661fb5c5f41dfaeb9b173862c5ec7b7e9d260fc2c0cc6b34f18",
+          "git_blob_sha1": "157afaa44923a399960ad982012a11d5e8e679e5"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_query.c",
+          "sha256": "1cd643d7853a11a0a1814ab960d5044f4a94c5707f13242a8c972dd1f127abb1",
+          "git_blob_sha1": "5b0edb644b8d1db911efda7cb0c24e11c4483a85"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "9f4b5c24f0a214829d293b26d1b52c86b465a3c3cc942a6523865009adf406f5",
+          "git_blob_sha1": "d762dff497b1d7539e378773c6b8b17019ba9af1"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "8c0b6632f29bf16b0e54d6081c623611a660638c8d34f4ccc5fa817ef152289e",
+          "git_blob_sha1": "b239048f546cd1167fbe58ed47dcd27fa40cf078"
+        },
+        {
+          "path": "src/sss_client/sudo_testcli/sudo_testcli.c",
+          "sha256": "f134c9487756680f83b6d98add2c22ecacdf5f2cca21b801dda6b2cda40cc8bf",
+          "git_blob_sha1": "271c03be2feb39a39ff53b67344712fbe47b138f"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_private.h",
+          "sha256": "8d507c3e4338037a595d6388b9ee764c16a8f62ab9655e36f27fda1bca23a856",
+          "git_blob_sha1": "2827a94d109cc601f5de99d304faf7dc6d27c359"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_response.c",
+          "sha256": "64003bb0f43d49235fa19c59127818adf5379dfb8849421bb7eadfed31afdb4e",
+          "git_blob_sha1": "7d4bcc5d24e028f5b7bfba56214df28cd1a2a7ee"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.c",
+          "sha256": "7dc86a3652efd2f1d203e9442fb32a6d4774581be1b781937f8e29238efd7873",
+          "git_blob_sha1": "6c86b8fa3d0c30f8b8c7a69ff59e7911ed797c66"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.h",
+          "sha256": "08949ca094a6ce30a9ca8e0184947047f678856c53ad7b6efabfda7aefa072ab",
+          "git_blob_sha1": "dc41d9f4e051832400ac8a5e60965bffbc237ac3"
+        }
+      ]
+    },
+    {
+      "version": "2.10.1",
+      "commit": "7de1c5f4df612d6ee9572905f6d4cb365bc38609",
+      "profiles": [
+        "debian13-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_sudo.c",
+          "sha256": "48f473ca0b0732114a6f31b4cfa3f8846abbfef84067782802e2f1bff0a83cc2",
+          "git_blob_sha1": "bb7a6548a9beca9c1760b1c041a74fac6582fafe"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398",
+          "git_blob_sha1": "bd05ca2f2a14edf38132c4e0ad6e0e37565a6eb6"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_cmd.c",
+          "sha256": "78b734c4f535d301ec335f5c618329aa086b001619635ca68998fb0298b9e40d",
+          "git_blob_sha1": "4b95c2a6d57ed35affe87c66b0f21b28517e9dbc"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_get_sudorules.c",
+          "sha256": "a11553ef5c6bbcc9f369fc147d4cf323d1e1809667492be47f06f121bdfd1503",
+          "git_blob_sha1": "1bcfc377ace51b5de4731aeb74e9e1196340c877"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_private.h",
+          "sha256": "15748955b9aba661fb5c5f41dfaeb9b173862c5ec7b7e9d260fc2c0cc6b34f18",
+          "git_blob_sha1": "157afaa44923a399960ad982012a11d5e8e679e5"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_query.c",
+          "sha256": "4fa24ac55b7bf6f998d9090f1ebd6d9f9ff5609f929b92c58127c9542af7e037",
+          "git_blob_sha1": "a868ebeede191e603de61c458341cb276cde28f6"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67",
+          "git_blob_sha1": "e19478e35265de6412882111bbf44f7b47b0bd6c"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb",
+          "git_blob_sha1": "ee45e1d576cc51a04537865eca1e2983286cb693"
+        },
+        {
+          "path": "src/sss_client/sudo_testcli/sudo_testcli.c",
+          "sha256": "d8c8c35f8447d2ea9cf2bcd4811ea5e84f1f474c02fd8703c2d17ec049d32123",
+          "git_blob_sha1": "1ddb5e0f3e77799f6928448f770a7b1ecdcbf663"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_private.h",
+          "sha256": "8d507c3e4338037a595d6388b9ee764c16a8f62ab9655e36f27fda1bca23a856",
+          "git_blob_sha1": "2827a94d109cc601f5de99d304faf7dc6d27c359"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_response.c",
+          "sha256": "64003bb0f43d49235fa19c59127818adf5379dfb8849421bb7eadfed31afdb4e",
+          "git_blob_sha1": "7d4bcc5d24e028f5b7bfba56214df28cd1a2a7ee"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.c",
+          "sha256": "af18ccf4a8350fc89e18b5c9fa1be228727a5928e14c67299218ff2385db6791",
+          "git_blob_sha1": "10a02fe73be0cd21e91987a4efdcc137fb6f4194"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.h",
+          "sha256": "08949ca094a6ce30a9ca8e0184947047f678856c53ad7b6efabfda7aefa072ab",
+          "git_blob_sha1": "dc41d9f4e051832400ac8a5e60965bffbc237ac3"
+        }
+      ]
+    },
+    {
+      "version": "2.9.8",
+      "commit": "ac7e8c50c2ab9c1b0435993fd3fecd6fc1b9cc20",
+      "profiles": [
+        "rocky9-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_sudo.c",
+          "sha256": "48f473ca0b0732114a6f31b4cfa3f8846abbfef84067782802e2f1bff0a83cc2",
+          "git_blob_sha1": "bb7a6548a9beca9c1760b1c041a74fac6582fafe"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398",
+          "git_blob_sha1": "bd05ca2f2a14edf38132c4e0ad6e0e37565a6eb6"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_cmd.c",
+          "sha256": "c0f1dfe89b6d99bba01d0636095c78ddeaf542ea65abffa15eaa47d2d487c760",
+          "git_blob_sha1": "63b548fe8d5c76aa2fb6eec7f1b174fa7f47f90b"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_get_sudorules.c",
+          "sha256": "a11553ef5c6bbcc9f369fc147d4cf323d1e1809667492be47f06f121bdfd1503",
+          "git_blob_sha1": "1bcfc377ace51b5de4731aeb74e9e1196340c877"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_private.h",
+          "sha256": "15748955b9aba661fb5c5f41dfaeb9b173862c5ec7b7e9d260fc2c0cc6b34f18",
+          "git_blob_sha1": "157afaa44923a399960ad982012a11d5e8e679e5"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_query.c",
+          "sha256": "4fa24ac55b7bf6f998d9090f1ebd6d9f9ff5609f929b92c58127c9542af7e037",
+          "git_blob_sha1": "a868ebeede191e603de61c458341cb276cde28f6"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "1fb046a00cb1d88758a4c555af0955a49111b1d3f0d045c7dd5ec5c958b6a462",
+          "git_blob_sha1": "32555edf373df699c931ed39499d15160174df2f"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "11f5ab26a56890d5637721ddf0f6b49c0890cbc10b55f0a77ac3a4403f2ad430",
+          "git_blob_sha1": "29b496e1d52997bb56f1c91058784653dc94deec"
+        },
+        {
+          "path": "src/sss_client/sudo_testcli/sudo_testcli.c",
+          "sha256": "f134c9487756680f83b6d98add2c22ecacdf5f2cca21b801dda6b2cda40cc8bf",
+          "git_blob_sha1": "271c03be2feb39a39ff53b67344712fbe47b138f"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_private.h",
+          "sha256": "8d507c3e4338037a595d6388b9ee764c16a8f62ab9655e36f27fda1bca23a856",
+          "git_blob_sha1": "2827a94d109cc601f5de99d304faf7dc6d27c359"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_response.c",
+          "sha256": "64003bb0f43d49235fa19c59127818adf5379dfb8849421bb7eadfed31afdb4e",
+          "git_blob_sha1": "7d4bcc5d24e028f5b7bfba56214df28cd1a2a7ee"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.c",
+          "sha256": "7dc86a3652efd2f1d203e9442fb32a6d4774581be1b781937f8e29238efd7873",
+          "git_blob_sha1": "6c86b8fa3d0c30f8b8c7a69ff59e7911ed797c66"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.h",
+          "sha256": "08949ca094a6ce30a9ca8e0184947047f678856c53ad7b6efabfda7aefa072ab",
+          "git_blob_sha1": "dc41d9f4e051832400ac8a5e60965bffbc237ac3"
+        }
+      ]
+    },
+    {
+      "version": "2.10.2",
+      "commit": "9a5c416c98c4dfe30a3960555f85d45874d03275",
+      "profiles": [
+        "leap16-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_sudo.c",
+          "sha256": "48f473ca0b0732114a6f31b4cfa3f8846abbfef84067782802e2f1bff0a83cc2",
+          "git_blob_sha1": "bb7a6548a9beca9c1760b1c041a74fac6582fafe"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398",
+          "git_blob_sha1": "bd05ca2f2a14edf38132c4e0ad6e0e37565a6eb6"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_cmd.c",
+          "sha256": "78b734c4f535d301ec335f5c618329aa086b001619635ca68998fb0298b9e40d",
+          "git_blob_sha1": "4b95c2a6d57ed35affe87c66b0f21b28517e9dbc"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_get_sudorules.c",
+          "sha256": "a11553ef5c6bbcc9f369fc147d4cf323d1e1809667492be47f06f121bdfd1503",
+          "git_blob_sha1": "1bcfc377ace51b5de4731aeb74e9e1196340c877"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_private.h",
+          "sha256": "15748955b9aba661fb5c5f41dfaeb9b173862c5ec7b7e9d260fc2c0cc6b34f18",
+          "git_blob_sha1": "157afaa44923a399960ad982012a11d5e8e679e5"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_query.c",
+          "sha256": "4fa24ac55b7bf6f998d9090f1ebd6d9f9ff5609f929b92c58127c9542af7e037",
+          "git_blob_sha1": "a868ebeede191e603de61c458341cb276cde28f6"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "fa83c40f82966c24a0c348e311f0b328996cc9d6ac4839cab8627950404e2c67",
+          "git_blob_sha1": "e19478e35265de6412882111bbf44f7b47b0bd6c"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "00a85bd13119190545296f893bbe85be8ae1bdddd940529dc5303f4b10551ffb",
+          "git_blob_sha1": "ee45e1d576cc51a04537865eca1e2983286cb693"
+        },
+        {
+          "path": "src/sss_client/sudo_testcli/sudo_testcli.c",
+          "sha256": "d8c8c35f8447d2ea9cf2bcd4811ea5e84f1f474c02fd8703c2d17ec049d32123",
+          "git_blob_sha1": "1ddb5e0f3e77799f6928448f770a7b1ecdcbf663"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_private.h",
+          "sha256": "8d507c3e4338037a595d6388b9ee764c16a8f62ab9655e36f27fda1bca23a856",
+          "git_blob_sha1": "2827a94d109cc601f5de99d304faf7dc6d27c359"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_response.c",
+          "sha256": "64003bb0f43d49235fa19c59127818adf5379dfb8849421bb7eadfed31afdb4e",
+          "git_blob_sha1": "7d4bcc5d24e028f5b7bfba56214df28cd1a2a7ee"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.c",
+          "sha256": "af18ccf4a8350fc89e18b5c9fa1be228727a5928e14c67299218ff2385db6791",
+          "git_blob_sha1": "10a02fe73be0cd21e91987a4efdcc137fb6f4194"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.h",
+          "sha256": "08949ca094a6ce30a9ca8e0184947047f678856c53ad7b6efabfda7aefa072ab",
+          "git_blob_sha1": "dc41d9f4e051832400ac8a5e60965bffbc237ac3"
+        }
+      ]
+    },
+    {
+      "version": "2.13.1",
+      "commit": "7116806484d141b0f6cb051883041b059b6ab29c",
+      "profiles": [
+        "fedora44-amd64"
+      ],
+      "files": [
+        {
+          "path": "src/db/sysdb_sudo.c",
+          "sha256": "48f473ca0b0732114a6f31b4cfa3f8846abbfef84067782802e2f1bff0a83cc2",
+          "git_blob_sha1": "bb7a6548a9beca9c1760b1c041a74fac6582fafe"
+        },
+        {
+          "path": "src/responder/common/responder_cmd.c",
+          "sha256": "10c6f00a29a0977a45e406bced0f274f51fb94832bcb618857809fee38b90398",
+          "git_blob_sha1": "bd05ca2f2a14edf38132c4e0ad6e0e37565a6eb6"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_cmd.c",
+          "sha256": "78b734c4f535d301ec335f5c618329aa086b001619635ca68998fb0298b9e40d",
+          "git_blob_sha1": "4b95c2a6d57ed35affe87c66b0f21b28517e9dbc"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_get_sudorules.c",
+          "sha256": "a11553ef5c6bbcc9f369fc147d4cf323d1e1809667492be47f06f121bdfd1503",
+          "git_blob_sha1": "1bcfc377ace51b5de4731aeb74e9e1196340c877"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_private.h",
+          "sha256": "15748955b9aba661fb5c5f41dfaeb9b173862c5ec7b7e9d260fc2c0cc6b34f18",
+          "git_blob_sha1": "157afaa44923a399960ad982012a11d5e8e679e5"
+        },
+        {
+          "path": "src/responder/sudo/sudosrv_query.c",
+          "sha256": "4fa24ac55b7bf6f998d9090f1ebd6d9f9ff5609f929b92c58127c9542af7e037",
+          "git_blob_sha1": "a868ebeede191e603de61c458341cb276cde28f6"
+        },
+        {
+          "path": "src/sss_client/common.c",
+          "sha256": "eee730199f20431eb0e659e1b9b1e572473346b410fe2ff90f19839e9421dfa9",
+          "git_blob_sha1": "1a7cf76129c50776b09e60e9775a532e23f39f39"
+        },
+        {
+          "path": "src/sss_client/sss_cli.h",
+          "sha256": "ea9574f581c6696790dc562700b2fcc93a3d2d56959455c02e578c29a06077ba",
+          "git_blob_sha1": "57e1ead4543da90a7f61f30bb8e8f55a571c7864"
+        },
+        {
+          "path": "src/sss_client/sudo_testcli/sudo_testcli.c",
+          "sha256": "d8c8c35f8447d2ea9cf2bcd4811ea5e84f1f474c02fd8703c2d17ec049d32123",
+          "git_blob_sha1": "1ddb5e0f3e77799f6928448f770a7b1ecdcbf663"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_private.h",
+          "sha256": "8d507c3e4338037a595d6388b9ee764c16a8f62ab9655e36f27fda1bca23a856",
+          "git_blob_sha1": "2827a94d109cc601f5de99d304faf7dc6d27c359"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo_response.c",
+          "sha256": "64003bb0f43d49235fa19c59127818adf5379dfb8849421bb7eadfed31afdb4e",
+          "git_blob_sha1": "7d4bcc5d24e028f5b7bfba56214df28cd1a2a7ee"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.c",
+          "sha256": "af18ccf4a8350fc89e18b5c9fa1be228727a5928e14c67299218ff2385db6791",
+          "git_blob_sha1": "10a02fe73be0cd21e91987a4efdcc137fb6f4194"
+        },
+        {
+          "path": "src/sss_client/sudo/sss_sudo.h",
+          "sha256": "08949ca094a6ce30a9ca8e0184947047f678856c53ad7b6efabfda7aefa072ab",
+          "git_blob_sha1": "dc41d9f4e051832400ac8a5e60965bffbc237ac3"
+        }
+      ]
+    }
+  ],
+  "stock_clients": [
+    {
+      "profile": "ubuntu2204-amd64",
+      "image_id": "sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b",
+      "elf_class": 2,
+      "module": "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so",
+      "libraries": [
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "b2cf6c33b74d2f22543b7a469a75b538911e690f769d0b238843a49465b83793"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "41daf7836f7fce21a40ca63a00c5caf21b05a35a76ccc075d86f1716212cdf01"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so",
+          "sha256": "9f77e5e770a943c6870ea5d7e52562a8d00d087cec9759ef6caffc493ccf8a3b"
+        }
+      ],
+      "package": {
+        "url": "https://archive.ubuntu.com/ubuntu/pool/universe/s/sssd/libsss-sudo_2.6.3-1ubuntu3.9_amd64.deb",
+        "sha256": "9cbfb8b1ead59bfb7fa4c2e5e21f2c28bd32d264dd5238aa7f42494259ba95ea",
+        "filename": "libsss-sudo_2.6.3-1ubuntu3.9_amd64.deb"
+      }
+    },
+    {
+      "profile": "ubuntu2404-amd64",
+      "image_id": "sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533",
+      "elf_class": 2,
+      "module": "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so",
+      "libraries": [
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "3a15d66867d83762c7f2f1e37359cb8f6c5743edb369c65285cb0b1c4f7498bf"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "c20a2dc8917c755f02b94049356320fe1f62ac7d9f8994731f807d9df39302da"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so",
+          "sha256": "7d8e6bf6698838ac4e844137b2ac3edf339ec054debe25259014fcdddb9f54c3"
+        }
+      ],
+      "package": {
+        "url": "https://archive.ubuntu.com/ubuntu/pool/universe/s/sssd/libsss-sudo_2.9.4-1.1ubuntu6.8_amd64.deb",
+        "sha256": "e74f531780c7eefa0a6c3029dd2b635e8a46ed17ea06c7bb59ee4947319992d4",
+        "filename": "libsss-sudo_2.9.4-1.1ubuntu6.8_amd64.deb"
+      }
+    },
+    {
+      "profile": "debian12-amd64",
+      "image_id": "sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746",
+      "elf_class": 2,
+      "module": "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so",
+      "libraries": [
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "02bcda52c1a5dfc236f94d9e5255b4a0e26347d8a372a5223b650e31f291ce3c"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so",
+          "sha256": "0c498f7119ad250841f4e77a05ace3c956a25503dcd98cf2666468583a606fc6"
+        }
+      ],
+      "package": {
+        "url": "https://deb.debian.org/debian/pool/main/s/sssd/libsss-sudo_2.8.2-4+deb12u1_amd64.deb",
+        "sha256": "bc56c3b39dcdc9caa90cbe6e80f397b3741859a0727440b59b0cf70d5c567f77",
+        "filename": "libsss-sudo_2.8.2-4+deb12u1_amd64.deb"
+      }
+    },
+    {
+      "profile": "debian13-amd64",
+      "image_id": "sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09",
+      "elf_class": 2,
+      "module": "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so",
+      "libraries": [
+        {
+          "path": "/lib/x86_64-linux-gnu/libc.so.6",
+          "sha256": "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "c8438e4fde1934e61c88311633f00949ff645d5c04cdb8671fa3d78164d2f307"
+        },
+        {
+          "path": "/restored/usr/lib/x86_64-linux-gnu/libsss_sudo.so",
+          "sha256": "ec844f11aac0852e0968c518e5c2651e9e0df37b532cc5c24563d7ae3310b962"
+        }
+      ],
+      "package": {
+        "url": "https://deb.debian.org/debian/pool/main/s/sssd/libsss-sudo_2.10.1-2+b1_amd64.deb",
+        "sha256": "7472f83f843fa4e46ddf6fb149a625dd1722fa8eb90dbe4742921cd6d05bea6f",
+        "filename": "libsss-sudo_2.10.1-2+b1_amd64.deb"
+      }
+    },
+    {
+      "profile": "rocky9-amd64",
+      "image_id": "sha256:baff40c4c4ec025128984353982aa04a35179431979c3f62ea75128fd31d0f57",
+      "elf_class": 2,
+      "module": "/restored/usr/lib64/libsss_sudo.so",
+      "libraries": [
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "f190731cda4b6bf1007344cb09208211dd18c3c1c6d6c5ffa82cc467d015b9dd"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "0e5b073a1f09912387f5e03730e5c6eb6ad49a5b4b18c07b9f0473bb860e83e6"
+        },
+        {
+          "path": "/restored/usr/lib64/libsss_sudo.so",
+          "sha256": "16e0b59a1e6dd6ad9f412f3ca0241d9ece27e078dcf94c509a43cfcb110f606d"
+        }
+      ],
+      "package": {
+        "url": "https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/Packages/l/libsss_sudo-2.9.8-4.el9_8.1.x86_64.rpm",
+        "sha256": "0a412f6d050ef897651dd0c10a5d14e6067d1e9b079527cd15c9ed3ec94deba6",
+        "filename": "libsss_sudo-2.9.8-4.el9_8.1.x86_64.rpm"
+      }
+    },
+    {
+      "profile": "leap16-amd64",
+      "image_id": "sha256:64ddf0686792fa6f82c2b4fac883b5f84367d4746a3e9f68bb34672b53f86f24",
+      "elf_class": 2,
+      "module": "/restored/usr/lib64/libsss_sudo.so",
+      "libraries": [
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "9fb8b0e9e0a49e937df58a73291374cde2eae4d26f29f79a49fd4c0839d4be77"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "5a1f9693c2006db15f2fd307359327bf7b2feee8f809cc9525f6d5ee6b880f95"
+        },
+        {
+          "path": "/restored/usr/lib64/libsss_sudo.so",
+          "sha256": "330795fc5340e3fc3cc69eb6fa38000ecddb206e435c3a5611df6b9becebee2f"
+        }
+      ],
+      "package": {
+        "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/sssd-2.10.2-160000.5.1.x86_64.rpm",
+        "sha256": "f922e58dc68d03519a0fe136031dcc3f705e9e9a6cba127f1107b0515307c720",
+        "filename": "sssd-2.10.2-160000.5.1.x86_64.rpm"
+      }
+    },
+    {
+      "profile": "fedora44-amd64",
+      "image_id": "sha256:fca445270c7aca2175c913c06981230e90d47a7076ab825b67570bd342d3492b",
+      "elf_class": 2,
+      "module": "/usr/lib64/libsss_sudo.so",
+      "libraries": [
+        {
+          "path": "/lib64/libc.so.6",
+          "sha256": "a5c5ad9d59d3c69eda93aa8f82930ba06cc4e893a113e66c85ad6e96243d53c8"
+        },
+        {
+          "path": "/lib64/ld-linux-x86-64.so.2",
+          "sha256": "4e5d39355699e90fa29313d3100e82af4a23290028c58c364d6a249ef6a78e5e"
+        },
+        {
+          "path": "/usr/lib64/libsss_sudo.so",
+          "sha256": "6e4b1f6b4bdb05d9205f3f9539571435e43c9571a6b8f631dc8d2433150d35d5"
+        }
+      ],
+      "package": {
+        "url": "https://dl.fedoraproject.org/pub/fedora/linux/updates/44/Everything/x86_64/Packages/s/sssd-client-2.13.1-2.fc44.x86_64.rpm",
+        "sha256": "1c8667e74435b8baf8668bb3a88776acf9200612acbc221068c73f2560397e41",
+        "filename": "sssd-client-2.13.1-2.fc44.x86_64.rpm"
+      }
+    },
+    {
+      "profile": "debian12-i386",
+      "image_id": "sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369",
+      "elf_class": 1,
+      "module": "/restored/usr/lib/i386-linux-gnu/libsss_sudo.so",
+      "libraries": [
+        {
+          "path": "/lib/i386-linux-gnu/libc.so.6",
+          "sha256": "ef7792b351dba25b48ad223224966db839b132efd7755d26f422ba2eb0f1a6a1"
+        },
+        {
+          "path": "/lib/ld-linux.so.2",
+          "sha256": "e1bc4aa607d8e168a5a9f12d7687c5277e0c5a999781eb3b42f38d13feff0d38"
+        },
+        {
+          "path": "/restored/usr/lib/i386-linux-gnu/libsss_sudo.so",
+          "sha256": "d15170552c37fe02bbea6e4883f0204d73aeeaaca3d32c5f0ee26a0bbb9494d8"
+        }
+      ],
+      "package": {
+        "url": "https://deb.debian.org/debian/pool/main/s/sssd/libsss-sudo_2.8.2-4+deb12u1_i386.deb",
+        "sha256": "f315243f873b6258cab09b978e41173826c93d9da5594f14162a2b497c7c60c3",
+        "filename": "libsss-sudo_2.8.2-4+deb12u1_i386.deb"
+      }
+    }
+  ],
+  "oracle": {
+    "path": "pkg/sssdsudo/testdata/sudo_oracle.c",
+    "sha256": "6cb128a8800324a5d83a37c7a3da7dbe51326a6aed00f6fc1cdd222d67e333fc"
+  },
+  "source_integrity": "All source SHA256 receipts independently verified with Git blob SHA1 against exact commit tree objects; git_blob_sha1 recorded per file.",
+  "sudo_consumer": {
+    "repository": "https://github.com/sudo-project/sudo",
+    "release": "v1.9.17p2",
+    "commit": "d1b48c651cec19fe37d1f0d3299d2283fb0f88e4",
+    "files": [
+      {
+        "path": "plugins/sudoers/sssd.c",
+        "sha256": "84c92858e53f29596fb756b77c84bd3161454f7e7ffd4e15a939648b380bec54",
+        "git_blob_sha1": "d9733d0a250a6f16809a75d1d2f4622ffde74df3"
+      },
+      {
+        "path": "docs/schema.ActiveDirectory",
+        "sha256": "2ef1e0de2485cdf8a7aa0484b553a97dfe7b65bfa10216931204bc349cc486d9",
+        "git_blob_sha1": "0bc4b94d84da11ef42eac58eb80c681e9e5431f1"
+      },
+      {
+        "path": "docs/schema.OpenLDAP",
+        "sha256": "c3b81a7fb19f1309fe830ec7760cbd99f7de2ac0276496f51cddb4b1a14173d4",
+        "git_blob_sha1": "451c5250a6a79ebcda9fbaf685e4d39801dfac44"
+      }
+    ],
+    "scope": "Released upstream reference for consumer rechecking of sudoUser/group/netgroup/negative selectors and parsing host/command/runas/options; schemas permit cn and public sudo policy attributes. These files do not claim that stock sudo policy engine executed in the matrix."
+  }
+}

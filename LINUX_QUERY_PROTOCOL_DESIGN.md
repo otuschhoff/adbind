@@ -9,6 +9,8 @@ LQ06.2 adds independently opt-in directory services, hosts and networks.
 LQ06.3 adds a separately opt-in, query-only SSSD autofs endpoint.
 LQ06.4 adds independently provisioned user/host public-key sources on a separate,
 UID-allowlisted SSSD SSH endpoint.
+LQ06.5 adds a separate UID-allowlisted, read-only SSSD sudo rule endpoint with
+an explicitly provisioned sudo LDAP-on-AD source.
 Remaining LQ06 families and LQ07-LQ08 remain open;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
@@ -188,7 +190,7 @@ Each explicit endpoint defaults to `enabled: false`, mode `"0666"`, and inherite
 `activation_name` requires a matching named descriptor instead of self-binding.
 `limits` may reduce, but not exceed, aggregate caps/timeouts. At most sixteen
 explicit endpoints are accepted, in addition to the translated legacy listener.
-Only `winbind`, `sssd-nss` and `sssd-autofs` kinds are accepted, never authentication/private
+Only `winbind`, `sssd-nss`, `sssd-autofs`, `sssd-ssh` and `sssd-sudo` kinds are accepted, never authentication/private
 families. `enumeration.enabled` is a separate, default-false, restart-only opt-in
 for the bounded LQ05 cursors on new endpoints; legacy behavior is unchanged.
 
@@ -306,7 +308,8 @@ context parameter inherit `Domain.WithContext(ctx)`.
 | Service/host/network | [Typed RFC2307-AD providers](pkg/nssdb/), [shared routing and leases](pkg/identityquery/databases.go) | Independent explicit schema/base opt-ins; shared [protected census](pkg/directoryquery/), no passwd/group-derived entries or DNS-cache substitution |
 | Automount queries | [protected snapshot reader](pkg/automount/reader.go) supplies relevant schema/data | Read-only map/key provider is new; do not invoke sync/render/publish/systemd activation to answer a query |
 | SSH keys | LQ06.4: separate UID-allowlisted SSH responder and explicit public-only user/host providers | No private-key projection, account/login decision, alias learning or known-hosts publication |
-| sudo/InfoPipe | No complete responder/provider exists | Allowlisted read models and policy required; no direct raw attribute dump, login decision, arbitrary D-Bus method execution or mutation |
+| sudo rules | LQ06.5: separate UID-allowlisted responder, invoking identity/UID checks and provisioned public sudoRole projection | Candidate queries only; sudo retains policy evaluation; no stale/partial success or host sudoers mutation |
+| InfoPipe | No complete responder/provider exists | Allowlisted read models and policy required; no direct raw attribute dump, login decision, arbitrary D-Bus method execution or mutation |
 | Subordinate ID ranges/certificate-to-name queries | No complete public query contract exists | Optional provisioned range/certificate-mapping readers; no range allocation, certificate authentication or assertion of credential validity |
 
 ### 4.4 Cache ownership and freshness
@@ -1778,7 +1781,7 @@ Cross-owner statement coverage is 91.3% for `nssdb`, 89.3% for `directoryquery`,
 91.2% for netgroups, 87.6% for shared identity queries and 86.6% for SSSD queries.
 Windows amd64 and Linux arm64 cross-builds pass; these establish compilation
 only, not additional protocol/platform qualification. Live AD, host integration
-and LQ06.5-LQ06.9 remain open; the following sections qualify LQ06.3-LQ06.4.
+and further extensions remain open; the following sections qualify LQ06.3-LQ06.5.
 
 ### 7.10 LQ06.3 read-only SSSD automount queries
 
@@ -2050,7 +2053,149 @@ checks, resources/build, maintained tests/vet, both fixed-seed count-two race
 passes and random count-three races, without weakened selectors or timeouts.
 Final Windows amd64/Linux arm64 cross-builds pass compilation checks only.
 Live AD provisioning, actual sshd/SSH client integration and additional
-server ABIs remain unqualified. LQ06.5-LQ06.9 remain open.
+server ABIs remain unqualified. The next section qualifies LQ06.5;
+LQ06.6-LQ06.9 remain open.
+
+### 7.12 LQ06.5 read-only SSSD sudo rule queries
+
+**LQ06.5 DONE (offline/synthetic qualification).** The separate `sssd-sudo`
+version-1 endpoint exposes GET_VERSION, SUDO_GET_SUDORULES (`0xC1`) and
+SUDO_GET_DEFAULTS (`0xC2`) for all eight frozen client tuples on Linux amd64.
+It returns candidate policy records, not an allow/deny, authentication, account
+eligibility or session decision. No host sudoers/NSS/PAM change occurs.
+
+**Authority and owners.** `identity_queries.sudo` defaults off and requires
+explicit `schema: sudo-ldap-ad` and exact-domain `base_dn`. This is a provisioned
+AD profile of the original sudo schema, not schema installation or generic
+OpenLDAP support. The [public source](pkg/sudorules/reader.go) certifies
+`sudoRole` OID `1.3.6.1.4.1.15953.9.2.1`, standard `cn` and the ten original
+sudo attribute OIDs against the protected AD schema. The allowlist is exactly
+`cn`, `sudoUser`, `sudoHost`, `sudoCommand`, `sudoRunAs`, `sudoOption`,
+`sudoRunAsUser`, `sudoRunAsGroup`, `sudoNotBefore`, `sudoNotAfter`, `sudoOrder`.
+Only these plus class/GUID/USN metadata are requested. No arbitrary filters,
+attributes, credential data, description or raw identity-cache dump is exposed.
+
+The existing `directoryquery` owner requires protected machine reads, exact
+naming-context ownership, strict complete paging and two matching inventories
+within four scans. Missing bases, denied/hidden required attributes, invalid
+metadata, duplicate/ranged/unexpected fields, referrals and source changes
+fail the complete query. Full object/attribute ACL visibility remains an
+operator prerequisite: LDAP cannot certify silently hidden records absent.
+The generation handler borrows/closes its protected machine source per query.
+Controller/machine/topology/committed-USN checkpoints fence source publication.
+
+[Shared semantics](pkg/identityquery/sudo.go) resolve the invoking name through
+the existing POSIX identity owner, including canonical name, reverse UID and
+cross-domain numeric uniqueness/freshness checks. The packet UID must equal the
+resolved UID, but is not the caller authorization identity. Configured DNS and
+NetBIOS qualifiers select the domain; unqualified queries require every selected
+domain's provider/checkpoint. Only the resolved identity's rule source is read.
+Identity fences, cancellation and retirement also guard final records and
+authoritative absence. Invoking identities retain the existing validated
+identity-cache freshness contract; this is not an always-fresh account-state
+authorization engine. Rule inventories have no persistent cache, stale-success
+fallback, cursor, mutation or write into POSIX/DNS caches.
+
+**Projection and candidate policy.** The [detached model](pkg/sudorules/model.go)
+rejects malformed/duplicate names, attributes and values, unknown fields,
+missing ordinary user/host/command fields and scoped `defaults`. Defaults
+require options and are returned only by the separate defaults command after
+invoking identity validation. Rules sort by descending unsigned-32-bit
+`sudoOrder` (missing means zero), with folded-name tie-breaking. Original
+selector, command, option and runas text/value order is preserved.
+
+Ordinary candidates include matching canonical/qualified literals, `#UID`,
+`ALL`, and conservatively all group/non-Unix-group/netgroup/wildcard/negated
+forms. No membership or wildcard authorization is invented. The pinned
+sudo consumer rechecks the complete original `sudoUser` list before privilege
+conversion and retains host/command/runas/options evaluation. Its ordered
+evaluation is not replaced by a new negation algebra. Unlike upstream SSSD's
+matched-user UID rewrite, adbind preserves raw selectors; real NSS/consumer
+name configuration therefore matters for qualified-name policy matching.
+Candidate preservation tests are not a stock sudo policy-engine execution.
+
+Generalized times accept hour/minute/second precision, Z/offset zones and the
+supported zero fractional forms. Invalid calendars/zones/fractions and reversed
+bounds fail. Multiple not-before values coalesce to the earliest and not-after
+to the latest, normalized to one UTC full-seconds value for sudo's first-value
+consumer. Inclusive active-time filtering applies to ordinary rules and
+defaults. Unit tests exercise offsets/multivalues; stock libraries verify
+time-filtered results and exact value preservation, not policy-engine decisions.
+
+**Wire, admission and failures.** Version 1 must be negotiated per connection;
+an unsupported request receives server version 1 but cannot enable queries.
+Both operations contain native 32-bit `uid_t` followed by one bounded UTF-8
+username/NUL, including qualifiers in that name. The deprecated library domain
+argument is ignored, not another packet field. Success is uint32 error zero,
+one empty deprecated-domain string, uint32 rule count; each rule contains an
+attribute count, then name/NUL, value count and terminated values per attribute.
+A known user with no candidates succeeds with the exact nine-byte empty body;
+a missing invoking identity is ENOENT.
+
+Unlike SSH/NSS, operation failures are **four-byte body errno with header status
+zero**, without domain/count/partial records: EINVAL22, EIO5, EACCES13, EAGAIN11,
+EMSGSIZE90, ENOTSUP95, ETIMEDOUT110 or ECANCELED125. Foreign command families and
+malformed version requests use common header errors. Failed sessions close
+after reply; authoritative missing users are not metrics failures. Stock
+libraries expose transport return and application error separately; source-
+dependent header-error normalization is tested independently, not concealed.
+
+Mandatory `identity_queries.access.sudo.allowed_uids` uses kernel peers before
+parsing/provider work and denies every unlisted UID, including root. Another
+family's list, packet UID, filesystem access or machine credentials grants no
+implicit access. Endpoint/source/access changes require restart. Each connection
+reserves 8 MiB under the existing aggregate/per-endpoint admission owner,
+independent of NSS enumeration: 4,096 raw/projected records, 512 KiB complete
+census/page and detached projection, 128 records/page, 1,024-byte names, 16 KiB
+values, 256 values/attribute and a 128 KiB complete packet. Whole-response
+preflight rejects overflow instead of truncating. These are accounted bounds,
+not measured RSS. Effective policy, runtime status/capabilities and finite
+`sudo` request metrics are wired; denials remain separate and rule text is not
+logged.
+
+**Evidence.** [Source receipts](pkg/protocol/testdata/query_profiles/sssd_sudo_sources.json)
+pin 91 SSSD files across seven commits and the consumer/OpenLDAP/AD schemas
+from released sudo v1.9.17p2, commit
+`d1b48c651cec19fe37d1f0d3299d2283fb0f88e4`. Acquisition verifies Git-blob/SHA256
+receipts; portable tests validate the frozen receipt/catalog agreement without
+refetching. The [original-library harness](pkg/sssdsudo/clients_test.go) checks
+immutable images and original module/loader/libc/header hashes, using an
+independently authored public-ABI C caller, including genuine ELF32 Debian.
+All eight tuples pass 576 socket queries (616 oracle invocations), including
+independent header/body errno controls, defaults, identity/UID errors,
+outage/corruption/retirement, original ordered mixed selectors, exact 131,072-byte
+success with 256 values, one-byte overflow refusal and barrier-proven concurrent
+clients. Nested responders pass race instrumentation.
+
+Reproduce after restoring the owned frozen inventory and sudo artifact directory:
+
+```sh
+ADBIND_SSSD_SUDO_CLIENT_INVENTORY=/absolute/owned/inventory.json \
+ADBIND_SSSD_SUDO_CLIENT_DIRECTORY=/absolute/owned/sudo-clients \
+ADBIND_SSSD_SUDO_RACE=1 \
+  go test -race -count=1 -timeout=15m ./pkg/sssdsudo \
+  -run '^(TestStockSSSDSudoMatrix|TestSSSDSudoSourceReceipt)$' -v
+```
+
+Ordinary tests skip external stock restoration without the inventory, retaining
+receipt, model/source, shared semantics, framing, failure and runtime controls.
+Actual daemon sockets prove default-deny, explicit admission and non-bypass
+by SSH policy with zero denied identity/source work. Actual TLS/GSS-sealed
+machine reads cover 260 rules over two complete three-page inventories without
+identity-cache writes. Exact source/admission/packet bounds, cross-domain
+ownership/collisions and successful/absent final-fence retirement are covered.
+Five shuffled focused race repetitions and 989,036 fuzz executions qualify the
+new boundary; existing eight-profile NSS/native/autofs/SSH matrices remain
+green. Offline cross-owner statement coverage is 97.3% model/source, 81.1%
+adapter and 86.9% shared identity queries. Re-evaluation reproduced and repaired
+retirement during the final identity fence for both successful and absent
+results, and completed equivalent configured qualifier candidates.
+The final unchanged full `make check` passes, including formatter/offline tidy,
+pinned SA checks, resources/build, maintained tests/vet, both fixed-seed
+count-two race passes and random count-three races at unchanged timeouts.
+Windows amd64 and Linux arm64 command cross-builds pass compilation checks.
+Live AD provisioning, stock sudo authorization-engine/host integration and
+additional server ABIs remain unqualified. LQ06.6-LQ06.9 remain open.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -2204,11 +2349,13 @@ offline/synthetically; LQ06.3 is also DONE offline/synthetically
 (see [section 7.10](#710-lq063-read-only-sssd-automount-queries)).
 LQ06.4 is also DONE offline/synthetically
 (see [section 7.11](#711-lq064-sssd-ssh-public-key-queries)).
-LQ06.5-LQ06.9 and full phase exit remain open.
+LQ06.5 is also DONE offline/synthetically
+(see [section 7.12](#712-lq065-read-only-sssd-sudo-rule-queries)).
+LQ06.6-LQ06.9 and full phase exit remain open.
 
-Netgroups, services, host/network, automount and SSH families are implemented
-as described above. Next add the independent read-only SSSD sudo adapter,
-selected InfoPipe queries and the remaining provisioned extensions. Use
+Netgroups, services, host/network, automount, SSH and sudo families are implemented
+as described above. Next add selected read-only InfoPipe queries and the
+remaining provisioned extensions. Use
 subcommits per family.
 Each declares source schema, search base, projection, case/nesting rules,
 security boundary, complete snapshot/negative semantics and capacity policy.
@@ -2222,7 +2369,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 | LQ06.2 **DONE (offline/synthetic)** | NSS services/hosts/networks for client-supported commands | Name/address/family/protocol distinctions, aliases, IPv4/IPv6 lengths, authoritative absence versus resolver outage |
 | LQ06.3 **DONE (offline/synthetic)** | SSSD automount map/key lookups and iteration | Missing map/key, complete snapshot, invalid mount text, stale generation; zero host mount/unit mutation |
 | LQ06.4 **DONE (offline/synthetic)** | SSSD SSH public-key query | Invalid/multivalued keys, qualifier routing, public projection, denied source; never read or return private keys |
-| LQ06.5 | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |
+| LQ06.5 **DONE (offline/synthetic)** | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |
 | LQ06.6 | Enumerated read-only InfoPipe methods/properties | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |
 | LQ06.7 | SSSD subordinate UID/GID range query | Explicit provisioned ranges, overlap/overflow, wrong domain/type, absence versus source failure; no allocation or host subuid/subgid file mutation |
 | LQ06.8 | SSSD certificate-to-name/list query | Qualified identity matching, exact provider mapping policy, malformed/ambiguous certificate, no-match versus failure; no certificate-authentication success claim |
