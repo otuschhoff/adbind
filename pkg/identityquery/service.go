@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/automountmap"
+	"github.com/otuschhoff/adbind/pkg/certmapping"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/netgroup"
@@ -61,6 +62,7 @@ type Scope struct {
 	SSHHosts           func(context.Context) ([]sshkeys.Record, error)
 	Sudo               func(context.Context) ([]sudorules.Rule, error)
 	SubIDs             func(context.Context) ([]subidranges.Record, error)
+	Certificates       func(context.Context) ([]certmapping.Record, error)
 }
 
 type Service struct {

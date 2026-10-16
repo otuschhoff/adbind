@@ -18,7 +18,8 @@ const (
 	// Each directory database owns census scratch and an independent cursor.
 	FramedQueryDatabaseWorkingBytes int64 = 2 << 20
 	// SubIDs validates complete allocation inventories, including other scopes.
-	FramedQuerySubIDWorkingBytes int64 = 6 << 20
+	FramedQuerySubIDWorkingBytes       int64 = 6 << 20
+	FramedQueryCertificateWorkingBytes int64 = 6 << 20
 	// Autofs owns bounded map leases plus complete census/decode scratch.
 	FramedQueryAutofsConnectionBytes int64 = 16 << 20
 	FramedQuerySSHConnectionBytes    int64 = 8 << 20

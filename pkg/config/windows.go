@@ -690,8 +690,8 @@ func validatePlanYAML(body []byte, c *Config) error {
 		if path == "identity_queries.infopipe.profile" && (node.Kind != yaml.ScalarNode || node.Tag != "!!str") {
 			return fmt.Errorf("%s requires a string value", path)
 		}
-		databasePolicy := path == "identity_queries.services" || path == "identity_queries.hosts" || path == "identity_queries.networks" || path == "identity_queries.automount" || path == "identity_queries.ssh.users" || path == "identity_queries.ssh.hosts" || path == "identity_queries.sudo" || path == "identity_queries.subids"
-		databaseField := strings.HasPrefix(path, "identity_queries.services.") || strings.HasPrefix(path, "identity_queries.hosts.") || strings.HasPrefix(path, "identity_queries.networks.") || strings.HasPrefix(path, "identity_queries.automount.") || strings.HasPrefix(path, "identity_queries.ssh.users.") || strings.HasPrefix(path, "identity_queries.ssh.hosts.") || strings.HasPrefix(path, "identity_queries.sudo.") || strings.HasPrefix(path, "identity_queries.subids.")
+		databasePolicy := path == "identity_queries.services" || path == "identity_queries.hosts" || path == "identity_queries.networks" || path == "identity_queries.automount" || path == "identity_queries.ssh.users" || path == "identity_queries.ssh.hosts" || path == "identity_queries.sudo" || path == "identity_queries.subids" || path == "identity_queries.certificates"
+		databaseField := strings.HasPrefix(path, "identity_queries.services.") || strings.HasPrefix(path, "identity_queries.hosts.") || strings.HasPrefix(path, "identity_queries.networks.") || strings.HasPrefix(path, "identity_queries.automount.") || strings.HasPrefix(path, "identity_queries.ssh.users.") || strings.HasPrefix(path, "identity_queries.ssh.hosts.") || strings.HasPrefix(path, "identity_queries.sudo.") || strings.HasPrefix(path, "identity_queries.subids.") || strings.HasPrefix(path, "identity_queries.certificates.")
 		if (path == "identity_queries.netgroups" || databasePolicy) && node.Kind != yaml.MappingNode {
 			return fmt.Errorf("%s must be a YAML mapping", path)
 		}

@@ -1,0 +1,116 @@
+// Package certmapping validates explicit, read-only certificate ownership maps.
+package certmapping
+
+import (
+	"bytes"
+	"crypto/x509"
+	"errors"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/directoryquery"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+)
+
+const (
+	MaxDER          = 7680
+	MaxCertificates = 16
+	MaxRecords      = directoryquery.MaxRecords
+	MaxBytes        = directoryquery.MaxBytes
+	MaxName         = 1024
+	MaxMatches      = 256
+)
+
+var (
+	ErrInvalid  = errors.New("invalid explicit certificate mapping")
+	ErrTooLarge = errors.New("certificate mapping exceeds bound")
+)
+
+// ValidateDER checks representation only, not trust or authentication validity.
+func ValidateDER(der []byte) error {
+	if len(der) > MaxDER {
+		return ErrTooLarge
+	}
+	if len(der) == 0 {
+		return ErrInvalid
+	}
+	certificate, err := x509.ParseCertificate(der)
+	if err != nil || !bytes.Equal(certificate.Raw, der) {
+		return ErrInvalid
+	}
+	return nil
+}
+
+type Record struct {
+	Name         string
+	OwnerDN      string
+	Certificates [][]byte
+}
+
+func (r Record) AccountedBytes() int {
+	size := len(r.Name) + len(r.OwnerDN) + 80
+	for _, der := range r.Certificates {
+		size += len(der) + 24
+	}
+	return size
+}
+
+func Validate(records []Record) ([]Record, error) {
+	if len(records) > MaxRecords {
+		return nil, ErrTooLarge
+	}
+	size := 0
+	for _, record := range records {
+		if len(record.Certificates) > MaxCertificates {
+			return nil, ErrTooLarge
+		}
+		if record.AccountedBytes() > MaxBytes-size {
+			return nil, ErrTooLarge
+		}
+		size += record.AccountedBytes()
+	}
+	result := make([]Record, 0, len(records))
+	owners, names := map[string]bool{}, map[string]bool{}
+	size = 0
+	for _, record := range records {
+		if record.Name == "" || len(record.Name) > MaxName || !utf8.ValidString(record.Name) ||
+			strings.TrimSpace(record.Name) != record.Name || strings.ContainsAny(record.Name, "\\/@,") || strings.ContainsFunc(record.Name, unicode.IsControl) ||
+			len(record.OwnerDN) > directoryquery.MaxDNBytes || !utf8.ValidString(record.OwnerDN) || strings.ContainsAny(record.OwnerDN, "\x00\r\n") || len(record.Certificates) == 0 {
+			return nil, ErrInvalid
+		}
+		dn, err := ldap.ParseDN(record.OwnerDN)
+		if err != nil || len(dn.RDNs) == 0 {
+			return nil, ErrInvalid
+		}
+		key := ldapcache.CanonicalDNKey(dn)
+		name := ldapcache.EqualFoldKey(ldapcache.DomainForDN(record.OwnerDN)) + "\x00" + ldapcache.EqualFoldKey(record.Name)
+		if owners[key] || names[name] {
+			return nil, ErrInvalid
+		}
+		owners[key], names[name] = true, true
+		copy := Record{Name: strings.Clone(record.Name), OwnerDN: strings.Clone(dn.String())}
+		if len(copy.OwnerDN) > directoryquery.MaxDNBytes {
+			return nil, ErrInvalid
+		}
+		for _, der := range record.Certificates {
+			if err := ValidateDER(der); err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(copy.Certificates, func(existing []byte) bool { return bytes.Equal(existing, der) }) {
+				return nil, ErrInvalid
+			}
+			copy.Certificates = append(copy.Certificates, bytes.Clone(der))
+		}
+		if copy.AccountedBytes() > MaxBytes-size {
+			return nil, ErrTooLarge
+		}
+		size += copy.AccountedBytes()
+		slices.SortFunc(copy.Certificates, bytes.Compare)
+		result = append(result, copy)
+	}
+	slices.SortFunc(result, func(a, b Record) int { return strings.Compare(a.OwnerDN, b.OwnerDN) })
+	return result, nil
+}

@@ -41,6 +41,11 @@ inventories reject duplicate owners, same-namespace overlaps and overflow.
 Seven genuine libsubid/plugin pairs are qualified, including ELF32; the frozen
 Ubuntu 22.04 tuple cannot enable this family. No allocation or host subuid/subgid
 file mutation is performed.
+LQ06.8 adds opt-in NSS certificate-to-name/list lookups by exact DER-byte
+association with scoped AD `userCertificate` values. Canonical users retain
+configured-domain priority for single-name selection; lists include all
+qualified associations. This is not certificate authentication, trust validation,
+subject/SAN guessing or a certificate-mapping rule engine.
 Remaining optional query families remain unsupported. Sensitive-family UID
 allowlists authorize callers, not provider enablement, SSH login or sudo policy
 decisions.

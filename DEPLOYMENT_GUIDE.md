@@ -1086,6 +1086,78 @@ returns -1 for non-success and does **not** fall back per-query with
 owner lookup is unimplemented. Offline client/synthetic protected-source
 qualification is not live AD schema, host integration or allocation certification.
 
+#### Exact certificate-to-user associations (LQ06.8)
+
+```yaml
+winbind: {enabled: false}
+identity_queries:
+  certificates:
+    enabled: true
+    schema: ad-usercertificate-exact
+    base_dn: 'OU=CertificateUsers,DC=example,DC=test'
+  endpoints:
+    - name: nss
+      enabled: true
+      kind: sssd-nss
+      profile: debian12-amd64
+      path: /run/adbind/nss
+      mode: "0666"
+```
+
+This default-off family uses the ordinary **public NSS socket** policy, not the
+SSH/sudo/InfoPipe allowlists. Enabling it makes names associated with public
+certificate bytes visible to admitted callers. Source/endpoint/policy changes
+require restart. Plan/status expose `query_certificates`, the endpoint's
+`certificates` flag and `GETNAMEBYCERT`/`GETLISTBYCERT` capabilities; request
+metrics use `nss`. A certificate-enabled NSS connection reserves 8 MiB (2 MiB
+base plus 6 MiB working set), additive with other enabled optional NSS families.
+
+The mapping policy is **exact stored DER bytes**, not subject/SAN matching,
+`altSecurityIdentities`, IPA views, arbitrary certmap rules or an inferred
+association from a name in the certificate. The configured AD subtree must
+contain query-visible user objects with readable `sAMAccountName` and native,
+multivalued `userCertificate` (OID `2.5.4.36`). The protected machine reader
+requests `userCertificate;binary`, accepts only the declared transfer option,
+certifies the fixed schema and requires two equal complete inventories within
+four scans. Native `userCertificate` storage must be syntax `2.5.5.10`,
+`oMSyntax: 4`, `isSingleValued: FALSE`; the shared syntax OID is not sufficient
+to certify an unrelated Replica-Link representation. Computers, malformed or
+duplicate owner/certificate fields,
+foreign-domain entries and corrupt unselected records fail the whole query.
+Do not point this user-only source at a subtree containing certificate-bearing
+computers. Adbind does not provision schema, write certificates or maintain a
+mapped-certificate cache.
+
+A match must resolve to a canonical, reverse-validated **user** with the same
+actual DN. Lists include all matching users; the single-name command selects
+the first matching configured domain, not a globally unique user, and rejects
+multiple matches within that selected domain. Source/identity/generation/context
+fences also cover absence. Both commands require every configured domain's
+complete current source, even after an earlier match; upstream SSSD's separate
+provider/cache outage fallback is not emulated. Missing complete mappings are
+distinct from
+outage, denied/schema/partial/unstable source, resource limits and cancellation.
+There is no stale or guessed fallback.
+
+Limits are 7680 DER bytes (10240 canonical padded base64 characters), 16
+certificates per owner, 256 matching users, 4096 records/512 KiB accounted raw
+census, 128 entries/page, 4096-byte DNs and 512 KiB detached combined records.
+Byte bounds normally dominate record count. Base64 must be exactly one
+NUL-terminated string; whitespace, missing padding where required and trailing
+DER are rejected. Operators own complete read ACLs, source scope and association
+revocation/rename/deletion/DN reuse. These read-only associations **do not**
+validate signatures, trust, issuer, validity period, EKU, revocation,
+proof-of-possession or login eligibility; even an expired self-signed CA
+certificate can identify a stored association. No private key is read.
+
+Original `libsss_nss_idmap` APIs normalize most server errors, including the
+single-domain wire `EEXIST` ambiguity, to public `ENOENT`; `EAGAIN` survives.
+Do not interpret a public `ENOENT` alone as proof of authoritative absence.
+The example path does not redirect installed stock clients or take over a live
+SSSD socket. See the [wire/source/client contract](LINUX_QUERY_PROTOCOL_DESIGN.md#715-lq068-exact-certificate-to-user-associations).
+Synthetic/offline qualification does not establish live AD ACL completeness,
+certificate authentication or host integration.
+
 #### Core read-only SSSD InfoPipe (LQ06.6)
 
 ```yaml

@@ -13,6 +13,9 @@ LQ06.5 adds a separate UID-allowlisted, read-only SSSD sudo rule endpoint with
 an explicitly provisioned sudo LDAP-on-AD source.
 LQ06.6 adds independently enabled, UID-allowlisted SSSD InfoPipe core identity
 objects on system D-Bus, backed by the existing typed query generation.
+LQ06.7 adds provisioned subordinate UID/GID ranges; LQ06.8 adds exact
+certificate-to-user associations on the public NSS socket, without an
+authentication decision.
 Remaining LQ06 families and LQ07-LQ08 remain open;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
@@ -57,7 +60,7 @@ levels; an unknown higher version is not treated as the last known version.
 | Level | Required coverage | Completion claim |
 |---|---|---|
 | A: host identity | passwd/group by name and numeric ID, supplementary groups, correctly stateful enumeration, public winbind SID/name/ID conversion, version/status discovery; SSSD NSS and idmap identity operations | Identity adapters usable by the listed client packages |
-| B: query extensions | netgroup, service, host/network database queries where the client exposes them; SSSD automount, SSH public keys and read-only sudo rule queries; selected read-only InfoPipe queries | Only enabled families with configured, qualified data providers |
+| B: query extensions | netgroup, service, host/network database queries where the client exposes them; SSSD automount, SSH public keys, read-only sudo rules, selected read-only InfoPipe, provisioned subordinate IDs and exact certificate associations | Only enabled families with configured, qualified data providers |
 | C: other local identity transports | NSCD socket-only query compatibility, nslcd NSS query compatibility, systemd userdb Varlink identity records | Separate optional adapters, not aliases for A |
 | Excluded auth/control | PAM authentication/account/session/password changes, Kerberos credentials/ccache/GSS/PAC, Samba machine-account changes, ID allocation, SSSD backend IPC, privileged administration | No new implementation or implied compatibility in this plan |
 
@@ -590,7 +593,7 @@ These commands share the NSS responder, with independent result type semantics:
 | `0x0113` | `GETNAMEBYSID` | SID to qualified name and identity type |
 | `0x0114` | `GETIDBYSID` | SID to checked Unix ID and type |
 | `0x0115`, `0x011A`, `0x011B` | `GETORIGBYNAME`, `GETORIGBYUSERNAME`, `GETORIGBYGROUPNAME` | New public allowlisted original-attribute projection |
-| `0x0116`, `0x0117` | `GETNAMEBYCERT`, `GETLISTBYCERT` | Optional configured certificate-to-identity mapping, not authentication |
+| `0x0116`, `0x0117` | `GETNAMEBYCERT`, `GETLISTBYCERT` | LQ06.8: opt-in exact DER-to-user associations, not authentication |
 
 `sss_id_type` distinguishes unspecified, UID, GID and BOTH. A shared numeric
 UID/GID alone does not prove BOTH: require the pinned client's/provider's
@@ -606,6 +609,9 @@ there is **no attribute-pair count**. `GETLISTBYCERT` instead starts with
 count/reserved and repeats type/name pairs. Do not apply the single-result
 prefix to every list. These positive provider-dependent shapes are
 source-derived, not AD-qualified by the proxy/files fixture.
+LQ06.8 separately qualifies the certificate API/client behavior and protected
+synthetic source under [the exact mapping policy](#715-lq068-exact-certificate-to-user-associations);
+live AD and certificate authentication remain outside that evidence.
 
 Never return raw cached object attributes for `GETORIG*`. Define allowed keys,
 types, multiplicity and normalization, omit secrets and security descriptors,
@@ -2413,7 +2419,7 @@ exclusion. Negative controls include invalid unselected records, overlap/
 overflow/domain/type/storage errors, incomplete/denied/unstable sources and
 late context/revision/generation fences. Live AD schema provisioning, global
 allocation correctness, installed host clients and other server ABIs remain
-unqualified. LQ06.8-LQ06.9 and Level B remain open.
+unqualified. LQ06.9 and Level B remain open.
 
 The seven genuine client pairs pass normal and nested race-instrumented
 responder matrices, with signed-package/digest-backed receipts and ELF32 ABI
@@ -2430,6 +2436,141 @@ identity owner and 87.2% NSS adapter. Existing eight-profile NSS/native/autofs/
 SSH/sudo/InfoPipe matrices pass. The unchanged full `make check` passes both
 fixed-seed count-two and random count-three race gates at existing timeouts;
 Windows amd64/Linux arm64 command/owner builds are compilation evidence only.
+
+### 7.15 LQ06.8 exact certificate-to-user associations
+
+**Objective and policy:** default-off `identity_queries.certificates` enables
+`GETNAMEBYCERT`/`GETLISTBYCERT` on ordinary SSSD NSS endpoints only. The
+user-selected `ad-usercertificate-exact` policy requires an explicit exact-domain
+AD base. Public DER bytes are compared byte-for-byte against provisioned
+`userCertificate` values, not LDAP equality-rule interpretation, subject/SAN
+guessing, `altSecurityIdentities`, IPA views or a general certmap rule engine.
+No trust/signature/time/EKU/revocation/private-key/proof-of-possession or login
+decision is performed; structurally valid expired self-signed CA certificates
+are intentionally eligible to identify a stored association.
+
+**Structure:** `certmapping` owns bounded, detached DER/owner records and the
+fixed protected LDAP profile. `identityquery.CertificateUsers` owns canonical
+user/reverse-ID/actual-DN validation and final source/identity/generation/context
+fences, including absence and whole-read identity-revision retry. The NSS
+adapter owns strict canonical base64 parsing, first-matching-domain single-name
+selection, original errno and unpadded list encoding. Existing configuration,
+production Domain source ownership, endpoint status/capabilities and shared
+admission remain the only activation/lifecycle path. No separate socket,
+authentication handler, mapped-certificate cache, host configuration or
+certificate/schema mutation is introduced.
+
+**Source boundary:** native AD `user` (`1.2.840.113556.1.5.9`),
+`sAMAccountName` (`1.2.840.113556.1.4.221`) and multivalued `userCertificate`
+(`2.5.4.36`) are fixed, not configuration-provided attribute names.
+[MS-ADA3 section 2.349](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-ada3/f9e923d6-c512-4beb-b963-afd695cea8ac)
+explicitly specifies `attributeSyntax=2.5.5.10`, `oMSyntax=4`,
+`isSingleValued=FALSE`; all three are certified. No Replica-Link
+`oMObjectClass` is invented from the ambiguous legacy syntax hyperlink:
+syntax OID alone does not distinguish OctetString from oMSyntax 127.
+The normative page's advertised source commit is recorded with its fetched
+HTML digest; unavailable raw source is not claimed as independently verified.
+The source requests `userCertificate;binary` under RFC4523's transfer-option convention;
+the base attribute remains the schema identity. Only explicitly declared
+binary-transfer attributes may use that suffix. Bare and binary returned
+spellings are supported individually, never both together; ranged/private/
+arbitrary options fail closed. A user-only scope rejects computers even though
+they inherit `user`, and rejects foreign-domain/corrupt unselected entries.
+Source records carry actual DNs, not guessed CN-derived identities.
+
+The shared protected machine reader proves exact-base coverage, schema, strict
+paging/GUID/USN identity and two matching complete inventories within four scans.
+Raw inventories are capped at 4096 records/512 KiB, 128 records/page and
+4096-byte DNs. Detached combined records are also capped at 4096/512 KiB, with
+16 certificates per owner and 256 matched users. Model names are at most 1024
+UTF-8 bytes. Duplicate equivalent owner DNs, same-domain SAM owners and repeated
+DER values for one owner are corruption; identical DER on different users is
+valid list data. Unselected valid owners are not exhaustively dereferenced;
+only matching canonical/reverse-validated users with equal actual DNs can be
+published. Operators own ACL completeness and association lifecycle.
+
+**Selection:** preserve configured domain order. The single-name command uses
+the first matching domain and rejects multiple matching users **in that domain**;
+it does not impose global uniqueness. The list command includes all associated
+qualified users. Upstream's certificate cache plugin sets `search_all_domains`
+for both commands before single selection; a later serious search error fails
+the request. Its separate provider/cache outage fallback is not implemented:
+this service requires complete current sources for every configured domain,
+including later domains and selected-domain single replies. Source failure,
+invalid mappings, bounds and final fences
+never become successful absence. Per-connection admission adds 6 MiB working
+set to the 2 MiB NSS base, additive with other optional families. Policy/source/
+endpoint changes require restart; public NSS socket ownership/mode, not
+sensitive-family UID allowlists, controls visibility.
+
+**Frozen wire:** protocol 1 commands `0x116`/`0x117`; request is exactly one
+NUL-terminated canonical padded base64 DER string. Original clients accept at
+most 10240 encoded characters inclusively: 7680 DER bytes, 10241-byte body,
+10257-byte frame. Strict DER/base64 representation rejects trailing DER,
+whitespace/noncanonical padding and malformed data before borrowing a generation.
+This intentionally tightens malformed-input acceptance, not authentication.
+Successful body is `[count,reserved=0,{type=UID,nameNUL}...]` using little-endian
+uint32 words, **without alignment padding** between entries. Single success has
+count one; covered absence is `[0,0]` under a successful header. Selected-domain
+ambiguity uses empty-body wire `EEXIST=17`. Original idmap APIs normalize that
+and most other server errors to public `ENOENT`; only retryable `EAGAIN`
+survives. Local overlength/invalid arguments produce `EINVAL` before connecting.
+Wire/error/provider evidence is therefore checked independently of public errno.
+
+The four original idmap APIs are `sss_nss_getnamebycert`,
+`sss_nss_getlistbycert` and their `_timeout` variants (milliseconds). Outputs
+are caller-initialized; free a single name, each list name, the list and the
+separate type array with `free`. An internal `sss_nss_free_list` is not a
+public exported ABI. Native enum/type words remain four bytes on ELF32.
+Qualification does not feed hazardous malformed-success bodies into old
+original parsers with incomplete count/string validation.
+
+**Qualification:** compact [source receipts](pkg/protocol/testdata/query_profiles/sssd_certificate_sources.json)
+and [released-client receipts](pkg/protocol/testdata/query_profiles/sssd_certificate_clients.json)
+freeze the original four APIs, layouts, domain traversal and native modules.
+All eight inherited idmap tuples, including Ubuntu 22.04, pass normal and
+nested-race responder matrices. The inherited Debian i386 tuple remains
+explicitly mixed ELF32 NSS/ELF64 idmap; a **separate genuine released ELF32
+idmap qualifier** also passes and is never substituted for that original tuple.
+Each of nine qualifiers captures 108 complete request/reply exchanges per mode.
+Original public headers/function-pointer assertions, allocator ownership,
+real root/unprivileged peers, concurrent clients, exact inclusive length,
+first-domain/cross-domain/ambiguity behavior, no-match/error normalization and
+disabled/failure recovery are measured, not inferred from a Go-only client.
+
+Re-run with restored artifacts:
+
+```sh
+ADBIND_SSSD_CERTIFICATE_INVENTORY=/absolute/path/qualification-inventory.json \
+  go test ./pkg/sssdquery \
+  -run '^(TestSSSDCertificate(ClientReceipt|SourceReceipt)|TestStockSSSDCertificateMatrix)$' \
+  -count=1 -timeout=20m
+```
+
+Add `ADBIND_SSSD_CERTIFICATE_RACE=1` and outer `go test -race` for independently
+verified nested responder race instrumentation. Protected TLS/GSS-sealed
+synthetic LDAP tests cross 130 entries/four pages without identity-cache writes.
+Real runtime tests prove public NSS results, exact status/capabilities and
+cross-endpoint shared-byte exclusion; defaults reject before provider borrowing.
+Exact DER/encoded/owner/count/byte bounds, wrong storage despite the same
+syntax OID, inherited computer class, corrupt unselected records, late fences,
+whole-source revision retry and configured-domain priority have regressions.
+Live AD ACL completeness, installed host clients, upstream provider/cache
+outage fallback, other server ABIs and authentication remain unqualified.
+
+Repeated focused/shared-owner shuffled races pass, as do 1363512 DER/request
+fuzz executions. Final statement coverage is 95.9% `certmapping`, 87.2%
+`identityquery` and 87.9% `sssdquery`. Existing eight-profile NSS/native/autofs/
+SSH/sudo/InfoPipe matrices and all seven genuine subID client/plugin pairs pass.
+Re-evaluation consolidated certificate and subID daemon assertions into the
+existing public-NSS fixture after an initial whole-package deadline, preserving
+both families' disabled isolation, exact replies and additive shared admission
+without another daemon startup. The final unchanged `make check` passes
+format/tidy/pinned Staticcheck, resources/build, maintained short tests/vet,
+both fixed-seed count-two and random count-three race gates at existing
+timeouts (random daemon 112.930s; automount 230.282s).
+Windows amd64/Linux arm64 command/owner builds are compilation evidence only.
+LQ06.8 is DONE offline/synthetically; LQ06.9 and full Level B exit remain open.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -2587,12 +2728,16 @@ LQ06.5 is also DONE offline/synthetically
 (see [section 7.12](#712-lq065-read-only-sssd-sudo-rule-queries)).
 LQ06.6 is also DONE offline/synthetically
 (see [section 7.13](#713-lq066-selected-read-only-sssd-infopipe)).
-LQ06.7-LQ06.9 and full phase exit remain open.
+LQ06.7 and LQ06.8 are DONE offline/synthetically
+(see [section 7.14](#714-lq067-provisioned-subordinate-id-ranges) and
+[section 7.15](#715-lq068-exact-certificate-to-user-associations)).
+LQ06.9 and full phase exit remain open.
 
-Netgroups, services, host/network, automount, SSH, sudo and selected core InfoPipe
-queries are implemented as described above. Next add subordinate UID/GID ranges
-and the remaining provisioned extensions. Use
-subcommits per family.
+Netgroups, services, host/network, automount, SSH, sudo, selected core InfoPipe,
+subordinate UID/GID ranges and exact certificate associations are implemented
+as described above. Next qualify optional winbind WINS/name-service queries
+against an explicit real provider, or record their unsupported boundary.
+Use subcommits per family.
 Each declares source schema, search base, projection, case/nesting rules,
 security boundary, complete snapshot/negative semantics and capacity policy.
 No provider configured means explicitly unsupported, not invented entries.
@@ -2608,7 +2753,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 | LQ06.5 **DONE (offline/synthetic)** | Read-only SSSD sudo rule queries | Invoking-user/UID contract, wildcard/netgroup/time semantics, per-peer access, stale/partial/outage failures; no fabricated allow/deny decision |
 | LQ06.6 **DONE (offline/synthetic)** | Explicitly selected core read-only InfoPipe methods/properties; no list/filter methods | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |
 | LQ06.7 **DONE (offline/synthetic)** | SSSD subordinate UID/GID range query | Explicit provisioned ranges, overlap/overflow, wrong domain/type, absence versus source failure; no allocation or host subuid/subgid file mutation |
-| LQ06.8 | SSSD certificate-to-name/list query | Qualified identity matching, exact provider mapping policy, malformed/ambiguous certificate, no-match versus failure; no certificate-authentication success claim |
+| LQ06.8 **DONE (offline/synthetic)** | SSSD certificate-to-name/list query | Qualified identity matching, exact provider mapping policy, malformed/ambiguous certificate, no-match versus failure; no certificate-authentication success claim |
 | LQ06.9 | Optional winbind WINS/name-service queries | Verified NetBIOS name/type/address semantics and real configured provider; DNS cache success is not a WINS answer |
 
 LQ06.2 may be split further by NSS database. Do not enable a family before its

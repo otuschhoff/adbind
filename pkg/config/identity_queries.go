@@ -18,18 +18,19 @@ var queryName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 var queryProfile = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}$`)
 
 type IdentityQueriesConfig struct {
-	Endpoints   []QueryEndpointConfig `yaml:"endpoints" json:"endpoints"`
-	Access      QueryAccessConfig     `yaml:"access" json:"access"`
-	Netgroups   QueryNetgroupsConfig  `yaml:"netgroups" json:"netgroups"`
-	Services    QueryDatabaseConfig   `yaml:"services" json:"services"`
-	Hosts       QueryDatabaseConfig   `yaml:"hosts" json:"hosts"`
-	Networks    QueryDatabaseConfig   `yaml:"networks" json:"networks"`
-	Automount   QueryAutomountConfig  `yaml:"automount" json:"automount"`
-	SSH         QuerySSHConfig        `yaml:"ssh" json:"ssh"`
-	Sudo        QueryDatabaseConfig   `yaml:"sudo" json:"sudo"`
-	SubIDs      QueryDatabaseConfig   `yaml:"subids" json:"subids"`
-	InfoPipe    QueryInfoPipeConfig   `yaml:"infopipe" json:"infopipe"`
-	Enumeration struct {
+	Endpoints    []QueryEndpointConfig `yaml:"endpoints" json:"endpoints"`
+	Access       QueryAccessConfig     `yaml:"access" json:"access"`
+	Netgroups    QueryNetgroupsConfig  `yaml:"netgroups" json:"netgroups"`
+	Services     QueryDatabaseConfig   `yaml:"services" json:"services"`
+	Hosts        QueryDatabaseConfig   `yaml:"hosts" json:"hosts"`
+	Networks     QueryDatabaseConfig   `yaml:"networks" json:"networks"`
+	Automount    QueryAutomountConfig  `yaml:"automount" json:"automount"`
+	SSH          QuerySSHConfig        `yaml:"ssh" json:"ssh"`
+	Sudo         QueryDatabaseConfig   `yaml:"sudo" json:"sudo"`
+	SubIDs       QueryDatabaseConfig   `yaml:"subids" json:"subids"`
+	Certificates QueryDatabaseConfig   `yaml:"certificates" json:"certificates"`
+	InfoPipe     QueryInfoPipeConfig   `yaml:"infopipe" json:"infopipe"`
+	Enumeration  struct {
 		Enabled bool `yaml:"enabled" json:"enabled"`
 	} `yaml:"enumeration" json:"enumeration"`
 }
@@ -61,6 +62,7 @@ type EffectiveQueryEndpoint struct {
 	SSHHosts       bool   `json:"ssh_hosts,omitempty"`
 	Sudo           bool   `json:"sudo,omitempty"`
 	SubIDs         bool   `json:"subids,omitempty"`
+	Certificates   bool   `json:"certificates,omitempty"`
 	RuntimeGate    string `json:"runtime_gate,omitempty"`
 }
 
@@ -94,6 +96,10 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		return nil, err
 	}
 	subids, err := c.EffectiveQuerySubIDs()
+	if err != nil {
+		return nil, err
+	}
+	certificates, err := c.EffectiveQueryCertificates()
 	if err != nil {
 		return nil, err
 	}
@@ -157,6 +163,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			sshHosts := endpoint.Kind == "sssd-ssh" && ssh.Hosts.Enabled
 			sudoEndpoint := endpoint.Kind == "sssd-sudo" && sudo.Enabled
 			subidEndpoint := endpoint.Kind == "sssd-nss" && subids.Enabled
+			certificateEndpoint := endpoint.Kind == "sssd-nss" && certificates.Enabled
 			if subidEndpoint && endpoint.Profile == "ubuntu2204-amd64" {
 				if endpoint.Enabled {
 					return nil, fmt.Errorf("identity_queries endpoint %q: Ubuntu 22.04 frozen packages have no native subordinate ID client pair", endpoint.Name)
@@ -191,6 +198,9 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			if subidEndpoint {
 				reservation += netutil.FramedQuerySubIDWorkingBytes
 			}
+			if certificateEndpoint {
+				reservation += netutil.FramedQueryCertificateWorkingBytes
+			}
 			for _, enabled := range []bool{services, hosts, networks} {
 				if enabled {
 					reservation += netutil.FramedQueryDatabaseWorkingBytes
@@ -202,7 +212,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available,
 				Enumeration: enumeration, Netgroups: netgroupEndpoint,
 				Services: services, Hosts: hosts, Networks: networks, Automount: automountEndpoint,
-				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, SubIDs: subidEndpoint, RuntimeGate: gate})
+				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, SubIDs: subidEndpoint, Certificates: certificateEndpoint, RuntimeGate: gate})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}
