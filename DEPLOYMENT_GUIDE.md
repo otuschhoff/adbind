@@ -1106,6 +1106,25 @@ and half-close-safe monitoring apply. Status includes the effective provider
 service and actual capabilities; request metrics use `nss`.
 See [implementation and qualification](LINUX_QUERY_PROTOCOL_DESIGN.md#719-lq073-public-systemd-userdb).
 
+#### Offline capacity evidence (LQ08.1)
+
+Run `make query-bench QUERY_BENCH_OUTPUT=/absolute/path/query-bench.txt` on a
+Linux development host with the existing isolated-fixture dependencies.
+It records its machine/toolchain/mode and runs three repetitions of 46
+synthetic scenarios. Four public identity families use real disposable Unix
+endpoints; extension component and shipped protected-cache measurements are
+identified separately. No host provider registration or service migration is
+performed. Warm/reconnect/refresh are distinct; neither cache misses nor a
+fresh client imply cold OS/AD caches.
+
+Reported latency, allocations, source work, sampled process resources and
+post-drain measurements are evidence for that workload/machine, not recommended
+production sizing or a universal SLA. Admission remains fail-fast and globally
+bounded. Linux Unix peer monitoring additionally owns one eventfd per admitted
+connection; account for both socket and wakeup descriptors when setting the
+service's OS file-descriptor limit.
+See [datasets, measurements, commands and remaining host/release work](LINUX_QUERY_PROTOCOL_DESIGN.md#720-lq081-offline-capacity-and-reliability).
+
 #### Sensitive extension caller policy (LQ06 prerequisite)
 
 SSH public-key, sudo rule and selected InfoPipe queries use independent explicit

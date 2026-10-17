@@ -27,7 +27,7 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
-func privateFixtureDirectory(t *testing.T) string {
+func privateFixtureDirectory(t testing.TB) string {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.Chmod(root, 0700); err != nil {
@@ -44,7 +44,7 @@ var runtimeMachineKeytab = sync.OnceValues(func() ([]byte, error) {
 	return kt.Marshal()
 })
 
-func fixtureKeytab(t *testing.T, path string) {
+func fixtureKeytab(t testing.TB, path string) {
 	t.Helper()
 	// Reuse immutable synthetic key derivation, not the independently owned files.
 	body, err := runtimeMachineKeytab()
@@ -58,7 +58,7 @@ func fixtureKeytab(t *testing.T, path string) {
 
 // This is a TCP-only startup candidate, not an owned listener. Paired
 // transports require nettest.ListenPair and explicit startup verification.
-func availableFixturePort(t *testing.T, host string) int {
+func availableFixturePort(t testing.TB, host string) int {
 	t.Helper()
 	listener, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
 	if err != nil {
@@ -71,7 +71,7 @@ func availableFixturePort(t *testing.T, host string) int {
 	return port
 }
 
-func runtimeFixture(t *testing.T, winbind, ldapEnabled bool) (*config.Config, string) {
+func runtimeFixture(t testing.TB, winbind, ldapEnabled bool) (*config.Config, string) {
 	t.Helper()
 	root := privateFixtureDirectory(t)
 	path, key := filepath.Join(root, "config.yaml"), filepath.Join(root, "machine.keytab")
@@ -155,7 +155,7 @@ func fixtureGeneration(engine *linuxEngine, cfg *config.Config, ready bool) (rec
 	return result, nil
 }
 
-func fixtureEngine(t *testing.T, cfg *config.Config, source reconfigure.Source, prepare func(*linuxEngine) reconfigure.Prepare, configure ...func(*linuxRuntimeOptions)) *linuxEngine {
+func fixtureEngine(t testing.TB, cfg *config.Config, source reconfigure.Source, prepare func(*linuxEngine) reconfigure.Prepare, configure ...func(*linuxRuntimeOptions)) *linuxEngine {
 	t.Helper()
 	state := filepath.Join(privateFixtureDirectory(t), "instance")
 	options := linuxRuntimeOptions{StateDirectory: state, Source: source, Factory: prepare}
@@ -176,7 +176,7 @@ func fixtureEngine(t *testing.T, cfg *config.Config, source reconfigure.Source, 
 	return engine
 }
 
-func waitLinux(t *testing.T, condition func() bool, describe string) {
+func waitLinux(t testing.TB, condition func() bool, describe string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for !condition() {

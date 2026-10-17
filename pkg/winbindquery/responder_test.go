@@ -17,7 +17,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-func fixtureRequest(t *testing.T, p protocol.NativeWinbindProfile, name, text string, id uint32) *protocol.NativeWinbindRequest {
+func fixtureRequest(t testing.TB, p protocol.NativeWinbindProfile, name, text string, id uint32) *protocol.NativeWinbindRequest {
 	t.Helper()
 	for raw := uint32(0); ; raw++ {
 		command, ok := p.Command(raw)

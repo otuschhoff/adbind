@@ -45,11 +45,11 @@ type linuxProcess struct {
 	output string
 }
 
-func launchLinuxProcess(t *testing.T, binary string, args []string, activation *os.File, count string) *linuxProcess {
+func launchLinuxProcess(t testing.TB, binary string, args []string, activation *os.File, count string) *linuxProcess {
 	return launchLinuxProcessAs(t, binary, args, activation, count, nil)
 }
 
-func launchLinuxProcessAs(t *testing.T, binary string, args []string, activation *os.File, count string, identity *syscall.Credential) *linuxProcess {
+func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation *os.File, count string, identity *syscall.Credential) *linuxProcess {
 	t.Helper()
 	cmd := exec.Command(binary, args...)
 	env := []string{}

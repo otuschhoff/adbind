@@ -67,7 +67,7 @@ func rpc(t *testing.T, client *dbus.Conn, path dbus.ObjectPath, method string, a
 	defer cancel()
 	return client.Object(Name, path).CallWithContext(ctx, method, 0, args...)
 }
-func busName(t *testing.T, err error) string {
+func busName(t testing.TB, err error) string {
 	t.Helper()
 	var value dbus.Error
 	if errors.As(err, &value) {

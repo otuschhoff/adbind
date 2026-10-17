@@ -22,7 +22,7 @@ import (
 func fixtureRule(name string) sudorules.Rule {
 	return sudorules.Rule{Name: name, Attributes: []sudorules.Attribute{{Name: "sudoUser", Values: []string{"alice", "!bob"}}, {Name: "sudoHost", Values: []string{"ALL"}}, {Name: "sudoCommand", Values: []string{"/bin/id", "!/bin/sh"}}}}
 }
-func sudoResponder(t *testing.T, change func(*identityquery.Scope)) (*Responder, *identityquery.Service) {
+func sudoResponder(t testing.TB, change func(*identityquery.Scope)) (*Responder, *identityquery.Service) {
 	t.Helper()
 	base, backend := querytest.New(t)
 	t.Cleanup(base.Retire)

@@ -61,7 +61,11 @@ for canonical user/group records and authoritative membership edges, with
 bounded complete streams, precise errors and no NSS/multiplexer recursion.
 Only an owned `io.adbind.*` provider socket is served; privileged/password
 interfaces and automatic host registration remain excluded.
-Live host qualification remains open.
+LQ08.1 adds reproducible offline query-capacity measurements and cross-adapter
+overload/lifecycle/resource-drain assertions. Run `make query-bench` on Linux;
+see [measurement scope and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#720-lq081-offline-capacity-and-reliability).
+Synthetic capacity is not live AD/host certification; deployment rehearsals
+and release integration remain open.
 LQ06's selected extension families are now implemented and synthetically
 qualified; other extensions/transports remain unsupported. Sensitive-family UID
 allowlists authorize callers, not provider enablement, SSH login or sudo policy
