@@ -330,7 +330,40 @@ service configuration was changed.
 See [WINS decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#716-lq069-explicit-wins-and-netbios-queries).
 **LQ06's selected Level B subset is complete offline/synthetically, not a claim
 of every upstream extension or live WINS/AD/host qualification.**
-**LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
+**LQ07.1 NSCD is explicitly deferred:** authoritative NSCD misses suppress
+local-file NSS fallback, so directory-only coverage is not complete host
+authority. The user chose complete host NSS aggregation as a prerequisite,
+not a directory-only endpoint or per-process database disablement on misses.
+No NSCD code/configuration ships; exploratory evidence is retained outside the
+maintained tree. Frozen Leap/Fedora libc builds disable NSCD; silent fallback
+must not be advertised as socket compatibility.
+See [deferral and reopening criteria](LINUX_QUERY_PROTOCOL_DESIGN.md#717-lq071-nscd-deferred-pending-complete-host-nss-aggregation).
+**LQ07.2 nslcd is implemented independently (offline/synthetic):** a separate
+default-off public query endpoint reuses shared generation-owned POSIX/nested
+membership, netgroups and directory databases. Its network-order v2 grammar
+is not winbind/SSSD framing or PADL direct LDAP. Complete bounded all-record
+streams are separately opt-in and preflighted before publication; failures
+close without END, preserving unavailable versus absence/EOF and local-file
+fallback. No shadow/PAM/control body, host provider registration, legacy
+authentication handler or mount writer is enabled.
+Five original vendor/public-libc tuples pass fresh normal and verified
+nested-race matrices, including genuine ELF32 and twenty alternate-primary
+regressions. Re-evaluation repaired server-side primary subtraction,
+unrequested full-member resolution and negative reads bypassing the final
+generation-borrow fence, plus late missing enumeration checkpoints becoming
+ordinary EOF. Final framing/semantic fuzzing passes 1282645
+executions; new owner coverage is 90.8%. Shared cross-family admission and
+real Unix cancellation/half-close/deadline paths are tested. Only five native
+nslcd tuples are qualified; Rocky/Leap/Fedora modules remain unqualified.
+The complete unchanged `make check` and existing original-client regression
+matrices pass. With explicit approval, full-gate findings in two existing
+fixtures were repaired: remote canceled-Bind accounting is fenced before
+capturing its baseline, and child endpoints stay reserved while synthetic
+peers allocate ports. Both repairs pass twenty shuffled race repetitions;
+no production LDAP/cache behavior or gate threshold was changed.
+See [implementation, limits and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#718-lq072-query-only-nslcd).
+**Level C remains incomplete; LQ07.3 and LQ08 remain open.**
+Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is
 explicitly unavailable, not a fabricated empty result.

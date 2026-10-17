@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,6 +36,14 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 	}
 	var submissions, searches atomic.Int32
 	var replicated atomic.Bool
+	var converging atomic.Bool
+	convergencePending := make(chan struct{})
+	releaseConvergence := make(chan struct{})
+	warmReady := make(chan struct{})
+	var warmArrivals atomic.Int32
+	var convergenceOnce sync.Once
+	unblockConvergence := func() { convergenceOnce.Do(func() { close(releaseConvergence) }) }
+	defer unblockConvergence()
 	negativeConfirmed := make(chan struct{})
 	var controllers []*ldaptest.Server
 	var candidates []bindCandidate
@@ -42,6 +51,30 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 		controller := ldaptest.Start(t, host, func(packet *ber.Packet) []byte {
 			switch packet.Children[1].Tag {
 			case ldap.ApplicationBindRequest:
+				if replicated.Load() && !converging.Load() {
+					if warmArrivals.Add(1) == 3 {
+						close(warmReady)
+					}
+					select {
+					case <-warmReady:
+					case <-time.After(time.Second):
+						t.Error("warm protected race did not reach all three DCs")
+						return nil
+					}
+				}
+				if converging.Load() {
+					if index == 2 {
+						close(convergencePending)
+						<-releaseConvergence
+					} else {
+						select {
+						case <-convergencePending:
+						case <-time.After(time.Second):
+							t.Error("converging faulty DC did not receive its protected Bind")
+							return nil
+						}
+					}
+				}
 				submissions.Add(1)
 				_, password, err := ldaptest.BindPassword(packet)
 				if err != nil || string(password) != "fixture-only-password" {
@@ -114,12 +147,23 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 	if backend.CredentialSnapshot().Entries != 0 {
 		t.Fatal("conflicting authoritative negative populated the credential cache")
 	}
+	converging.Store(true)
 	replicated.Store(true)
 	clock.advance(2 * time.Millisecond)
 	if err := client.Bind("user@example.test", "fixture-only-password"); err != nil {
 		t.Fatal("replication convergence confirmation", err)
 	}
 	waitCache(t, func() bool { return backend.AuthSnapshot().Active == 0 })
+	converging.Store(false)
+	unblockConvergence()
+	// Client cleanup can finish before a canceled DC consumes its queued Bind.
+	waitCache(t, func() bool {
+		var active int32
+		for _, controller := range controllers {
+			active += controller.Active.Load()
+		}
+		return active == 1
+	})
 	stableSubmissions := submissions.Load()
 	for index := range 100 {
 		waitCache(t, func() bool { return backend.AuthSnapshot().Active == 0 })

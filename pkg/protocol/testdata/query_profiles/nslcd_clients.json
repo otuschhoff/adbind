@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "evidence_directory": "/var/tmp/adbind-qualification/files/lq072-upstream",
+  "results_directory": "/var/tmp/adbind-qualification/files/lq072-upstream/qualification",
+  "module": "libnss_ldap.so.2",
+  "nsswitch_source": "ldap",
+  "excluded_unprovisioned_profiles": ["rocky9-amd64", "leap16-amd64", "fedora44-amd64"],
+  "tuples": [
+    {"id":"ubuntu2204-amd64","image_id":"sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b","version":"0.9.12-2","libc":"2.35","elf_class":2,"module_path":"lib/x86_64-linux-gnu/libnss_ldap.so.2","module_sha256":"7ad2d81849e535ec0d8be3d115a9b443d87eda83835b2940f758df1c0620555d","package_sha256":"f5636cfaa19eb2407cab70f7b653214f08acb7715578de7b6c69362ad6a5c9dd","origin":"https://archive.ubuntu.com/ubuntu/pool/universe/n/nss-pam-ldapd/libnss-ldapd_0.9.12-2_amd64.deb"},
+    {"id":"ubuntu2404-amd64","image_id":"sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533","version":"0.9.12-4build1","libc":"2.39","elf_class":2,"module_path":"lib/x86_64-linux-gnu/libnss_ldap.so.2","module_sha256":"181cbd4eaad0fc8b33a9ae2deeb33d9e8625ecadd620ba71b40ec5d9f659ae62","package_sha256":"bd1794178ebcd525909ae42014144fd43f913a8489a5ffe0ac30867e43ad4896","origin":"https://archive.ubuntu.com/ubuntu/pool/universe/n/nss-pam-ldapd/libnss-ldapd_0.9.12-4build1_amd64.deb"},
+    {"id":"debian12-amd64","image_id":"sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746","version":"0.9.12-4","libc":"2.36","elf_class":2,"module_path":"lib/x86_64-linux-gnu/libnss_ldap.so.2","module_sha256":"f63d66d860e6001f82f412ff694b435ee18e0d8bd00af2e5edeaf9ef813ad06e","package_sha256":"8a68b70fa3a9182ea81e0705f1a6ed6b95e95980ed61919b58e919efcc155264","origin":"https://deb.debian.org/debian/pool/main/n/nss-pam-ldapd/libnss-ldapd_0.9.12-4_amd64.deb"},
+    {"id":"debian13-amd64","image_id":"sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09","version":"0.9.13-1","libc":"2.41","elf_class":2,"module_path":"usr/lib/x86_64-linux-gnu/libnss_ldap.so.2","module_sha256":"a151803a944ec383c1826f0baa2e4031133b9506c79a01ef2d76bb56e39633a1","package_sha256":"3bafea184e2a2c41208387befa30db2c49042e2a995a958fc6c6c880997d5244","origin":"https://deb.debian.org/debian/pool/main/n/nss-pam-ldapd/libnss-ldapd_0.9.13-1_amd64.deb"},
+    {"id":"debian12-i386","image_id":"sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369","version":"0.9.12-4","libc":"2.36","elf_class":1,"module_path":"lib/i386-linux-gnu/libnss_ldap.so.2","module_sha256":"8f81b64f7bd0a942284a0716ff30f8b55e5e71c0193a3d0ad05cf3d8098b94fe","package_sha256":"6e68327ec3810ccd828293d211d951cda9b8305993a784a2316b050c8a79333c","origin":"https://deb.debian.org/debian/pool/main/n/nss-pam-ldapd/libnss-ldapd_0.9.12-4_i386.deb"}
+  ]
+}

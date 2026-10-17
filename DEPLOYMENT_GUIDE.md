@@ -966,6 +966,77 @@ declarations. At most sixteen explicit endpoints are accepted. All endpoint
 topology, profiles, permissions, ownership, activation and limits are
 restart-only, including changes to disabled declarations.
 
+#### Query-only nslcd NSS endpoint (LQ07.2)
+
+```yaml
+winbind:
+  enabled: false # Select this explicitly for query-only operation.
+identity_queries:
+  endpoints:
+    - name: nslcd
+      enabled: false
+      kind: nslcd
+      path: /run/adbind-shared/query/nslcd
+      profile: debian12-amd64
+      mode: "0666"
+  enumeration:
+    enabled: false
+```
+
+This is the **nss-pam-ldapd `libnss-ldapd`** module, whose NSS source name is
+`ldap`; it is not PADL's older direct-LDAP `libnss-ldap`. Exact selected native
+tuples are Ubuntu 22.04/24.04 amd64, Debian 12/13 amd64 and Debian 12 i386.
+The latter is a real ELF32 module/caller, not an ELF64 program in a multilib
+image. Rocky/Leap/Fedora nslcd modules and other server ABIs are unqualified.
+The server remains qualified only on Linux amd64.
+
+Original modules use their compiled socket pathname, commonly
+`/var/run/nslcd/socket`; the example is an isolated adbind-owned endpoint, not
+an automatic host integration. Coordinate any pathname mapping, original
+daemon coexistence, NSS ordering and rollback explicitly. adbind neither
+installs a module nor edits NSS/PAM files, replaces another daemon/socket, or
+registers a host provider. Live host/AD qualification remains LQ08 work.
+Retain local-file fallback: an individual NSS backend's complete absence
+allows libc to continue to `files`, unlike an authoritative NSCD miss.
+Administrator overrides such as `[NOTFOUND=return]`/`[UNAVAIL=return]` can defeat
+fallback and are not supplied by adbind.
+
+Passwd, group and supplementary-group queries use the same generation-owned
+canonical POSIX mappings and nested memberships as the other identity adapters.
+Passwords are `"*"` placeholders. Netgroups use the existing `netgroups`
+policy; services/hosts/IPv4 networks use the existing individually enabled
+RFC2307-AD policies below. No extra directory cache or LDAP connection owner is
+created. These are public queries under verified peer/socket policy, not a
+sensitive-family UID allowlist.
+
+For nslcd, `enumeration.enabled` separately gates **all** `*_ALL` operations,
+including enabled services/hosts/networks. This differs from SSSD's per-database
+SET/GET/END controls. The complete source is preflighted before any success
+header/record is written, bounded to 4,096 records/512 KiB snapshot accounting
+and a 512 KiB record stream plus 12 bytes of framing. Strings are bounded to
+1,024 bytes. Snapshot leases are released before network output. The client
+retains the single response stream across get*ent/ERANGE calls; there is no
+server cursor or second request on that connection. Source failures, expiry,
+limits and unsupported operations close without a successful END, preserving
+`UNAVAIL` rather than ordinary enumeration EOF.
+
+Hosts return mixed IPv4/IPv6 addresses in one record; original clients filter
+the requested family locally, with IPv4-only host enumeration. Networks are
+IPv4 numeric NSS networks, not routes/CIDRs. Service wire ports are numeric
+network-byte-order 32-bit values; public libc `servent.s_port` uses `htons`.
+Flattened netgroups preserve empty-field wildcards and literal `-`/`*`.
+Netgroup-all, aliases/ethers/protocols/RPC, CONFIG, shadow, PAM, password changes
+and controls remain unsupported, including for root; no secret body is read.
+Do not point PAM at this endpoint.
+
+Admission is shared with all other endpoints. Baseline reservation is 2 MiB,
+or 4 MiB with enumeration; each enabled optional database/netgroup adds 2 MiB
+(12 MiB with all five options). Framing has the fixed read deadline; request
+deadline covers lookup and the complete write, with disconnect/shutdown
+cancellation. Status reports actual capabilities and metrics use `nss`.
+See [source contracts and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#718-lq072-query-only-nslcd).
+NSCD remains [explicitly deferred](LINUX_QUERY_PROTOCOL_DESIGN.md#717-lq071-nscd-deferred-pending-complete-host-nss-aggregation).
+
 #### Sensitive extension caller policy (LQ06 prerequisite)
 
 SSH public-key, sudo rule and selected InfoPipe queries use independent explicit

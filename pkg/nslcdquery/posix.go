@@ -1,0 +1,144 @@
+package nslcdquery
+
+import (
+	"context"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
+
+func qualified(name, domain string) string { return name + "@" + domain }
+
+func appendUser(e *encoder, user *ldapattr.UserInfo) {
+	e.word(protocol.NSLCDResultBegin)
+	e.text(qualified(user.Username, user.Domain))
+	e.text("*")
+	e.word(user.UID)
+	e.word(user.GID)
+	e.text(user.Gecos)
+	e.text(user.HomeDirectory)
+	e.text(user.Shell)
+}
+
+func appendGroup(ctx context.Context, service *identityquery.Service, e *encoder, group *ldapattr.GroupInfo) error {
+	e.word(protocol.NSLCDResultBegin)
+	e.text(qualified(group.Name, group.Domain))
+	e.text("*")
+	e.word(group.GID)
+	if len(group.Members) > maxBodySize/4 {
+		return queryError(identityquery.TooLarge, "nslcd group member count exceeds stream budget")
+	}
+	e.word(uint32(len(group.Members)))
+	for _, member := range group.Members {
+		if e.err != nil {
+			return e.err
+		}
+		user, err := service.UserByName(ctx, member)
+		if err != nil {
+			return err
+		}
+		e.text(qualified(user.Username, user.Domain))
+	}
+	return e.err
+}
+
+func posix(ctx context.Context, service *identityquery.Service, command string, request *protocol.NSLCDRequest) ([]byte, error) {
+	var e encoder
+	switch command {
+	case "PASSWD_BYNAME", "PASSWD_BYUID":
+		var user *ldapattr.UserInfo
+		var err error
+		if command == "PASSWD_BYNAME" {
+			user, err = service.UserByName(ctx, request.Name)
+		} else {
+			user, err = service.UserByUID(ctx, request.ID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		appendUser(&e, user)
+	case "GROUP_BYNAME", "GROUP_BYGID":
+		var group *ldapattr.GroupInfo
+		var err error
+		if command == "GROUP_BYNAME" {
+			group, err = service.NativeGroupByName(ctx, request.Name)
+		} else {
+			group, err = service.NativeGroupByGID(ctx, request.ID)
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := appendGroup(ctx, service, &e, group); err != nil {
+			return nil, err
+		}
+	case "GROUP_BYMEMBER":
+		membership, err := service.NativeGroups(ctx, request.Name)
+		if err != nil {
+			return nil, err
+		}
+		if len(membership.Supplementary) >= identityquery.EnumerationMaxRecords {
+			return nil, queryError(identityquery.TooLarge, "nslcd supplementary group count exceeds budget")
+		}
+		// Only the client knows its caller-supplied primary/skipgroup.
+		gids := append([]uint32{membership.Primary}, membership.Supplementary...)
+		for _, gid := range gids {
+			sid, err := service.UnixIDToSID(ctx, identityquery.UnixID{Kind: identityquery.Group, Value: gid})
+			if err != nil {
+				return nil, err
+			}
+			account, err := service.LookupSID(ctx, sid)
+			if err != nil {
+				return nil, err
+			}
+			group := &ldapattr.GroupInfo{Name: account.Name, Domain: account.Domain, GID: gid}
+			if err := appendGroup(ctx, service, &e, group); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return e.body, e.err
+}
+
+func (r *Responder) enumerate(ctx context.Context, service *identityquery.Service, command string) ([]byte, error) {
+	var lease *identityquery.Enumeration
+	var err error
+	switch command {
+	case "PASSWD_ALL":
+		lease, err = service.Enumerate(ctx, identityquery.EnumerationEncoder{
+			User: func(_ context.Context, user *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+				var e encoder
+				appendUser(&e, user)
+				return identityquery.EnumerationRecord{Data: e.body}, e.err
+			},
+		})
+	case "GROUP_ALL":
+		lease, err = service.Enumerate(ctx, identityquery.EnumerationEncoder{
+			Group: func(ctx context.Context, group *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
+				var e encoder
+				err := appendGroup(ctx, service, &e, group)
+				return identityquery.EnumerationRecord{Data: e.body}, err
+			},
+		})
+	default:
+		lease, err = service.EnumerateDatabase(ctx, databaseKind(command), identityquery.DatabaseEncoder{
+			Service: appendService, Host: appendHost, Network: appendNetwork,
+		})
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Close()
+	records, err := lease.Page(ctx, service, identityquery.EnumerationMaxRecords, maxBodySize)
+	if identityquery.CodeOf(err) == identityquery.EnumerationEnd {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var e encoder
+	for _, record := range records {
+		e.append(record.Data)
+	}
+	return e.body, e.err
+}

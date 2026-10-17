@@ -147,8 +147,16 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 				} else {
 					available = true
 				}
+			case "nslcd":
+				if _, err := protocol.NSLCDProfileByID(endpoint.Profile); err != nil {
+					gate = "unknown nslcd profile; select an exact frozen tuple ID"
+				} else if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+					gate = "nslcd server is qualified only on Linux amd64"
+				} else {
+					available = true
+				}
 			default:
-				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind, sssd-nss, sssd-autofs, sssd-ssh or sssd-sudo (no authentication/private sockets)", endpoint.Name)
+				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind, sssd-nss, sssd-autofs, sssd-ssh, sssd-sudo or nslcd (no authentication/private sockets)", endpoint.Name)
 			}
 			endpoint.UID, endpoint.GID = cloneValue(endpoint.UID), cloneValue(endpoint.GID)
 			if endpoint.Mode == "" {
@@ -160,10 +168,11 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			}
 			endpoint.Limits = limits
 			reservation := netutil.FramedQueryConnectionBytes
-			netgroupEndpoint := endpoint.Kind == "sssd-nss" && netgroups.Enabled
-			services := endpoint.Kind == "sssd-nss" && databases.Services.Enabled
-			hosts := endpoint.Kind == "sssd-nss" && databases.Hosts.Enabled
-			networks := endpoint.Kind == "sssd-nss" && databases.Networks.Enabled
+			databaseEndpoint := endpoint.Kind == "sssd-nss" || endpoint.Kind == "nslcd"
+			netgroupEndpoint := databaseEndpoint && netgroups.Enabled
+			services := databaseEndpoint && databases.Services.Enabled
+			hosts := databaseEndpoint && databases.Hosts.Enabled
+			networks := databaseEndpoint && databases.Networks.Enabled
 			automountEndpoint := endpoint.Kind == "sssd-autofs" && automount.Enabled
 			sshUsers := endpoint.Kind == "sssd-ssh" && ssh.Users.Enabled
 			sshHosts := endpoint.Kind == "sssd-ssh" && ssh.Hosts.Enabled
@@ -186,7 +195,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			if endpoint.Enabled && endpoint.Kind == "sssd-autofs" && !automount.Enabled {
 				return nil, fmt.Errorf("identity_queries endpoint %q requires enabled automount provider", endpoint.Name)
 			}
-			enumeration := c.IdentityQueries.Enumeration.Enabled && (endpoint.Kind == "winbind" || endpoint.Kind == "sssd-nss")
+			enumeration := c.IdentityQueries.Enumeration.Enabled && (endpoint.Kind == "winbind" || databaseEndpoint)
 			if enumeration {
 				reservation = netutil.FramedQueryEnumerationConnectionBytes
 			}
@@ -263,8 +272,12 @@ func (c *Config) SSSDNSSEnabled() bool {
 	return c.queryKindEnabled("sssd-nss")
 }
 
+func (c *Config) NSLCDEnabled() bool {
+	return c.queryKindEnabled("nslcd")
+}
+
 func (c *Config) ReadOnlyQueriesEnabled() bool {
-	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled() || c.SSSDSudoEnabled() || c.InfoPipeEnabled()
+	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.NSLCDEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled() || c.SSSDSudoEnabled() || c.InfoPipeEnabled()
 }
 
 func (c *Config) queryKindEnabled(kind string) bool {
