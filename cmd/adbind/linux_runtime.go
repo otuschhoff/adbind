@@ -40,6 +40,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sssdssh"
 	"github.com/otuschhoff/adbind/pkg/sssdsudo"
 	"github.com/otuschhoff/adbind/pkg/stats"
+	"github.com/otuschhoff/adbind/pkg/userdbquery"
 	"github.com/otuschhoff/adbind/pkg/winbindquery"
 	"github.com/otuschhoff/adbind/pkg/wins"
 )
@@ -394,6 +395,17 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			if err != nil {
 				return nil, err
 			}
+		} else if endpoint.Kind == "userdb" {
+			options := userdbquery.Options{Service: endpoint.Service, Enumeration: enumeration}
+			responder, err := userdbquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
+			if err != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			}
+			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
+			capabilities, err = userdbquery.OptionsCapabilities(endpoint.Profile, options)
+			if err != nil {
+				return nil, err
+			}
 		} else if endpoint.Kind == "nslcd" {
 			options := nslcdquery.Options{Enumeration: enumeration, Netgroups: endpoint.Netgroups,
 				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks}
@@ -453,7 +465,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			activationName = endpoint.Name
 		}
 		endpoints = append(endpoints, server.QueryEndpoint{Name: endpoint.Name, Kind: endpoint.Kind,
-			Profile: endpoint.Profile, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
+			Profile: endpoint.Profile, Service: endpoint.Service, Path: endpoint.Path, Mode: os.FileMode(mode), UID: endpoint.UID, GID: endpoint.GID,
 			ActivationName: activationName, Legacy: endpoint.Legacy, Limits: endpoint.Limits,
 			Enumeration: enumeration, Netgroups: endpoint.Netgroups, Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks, Automount: endpoint.Automount,
 			SSHUsers: endpoint.SSHUsers, SSHHosts: endpoint.SSHHosts,

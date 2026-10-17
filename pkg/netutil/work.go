@@ -25,6 +25,7 @@ const (
 	FramedQuerySSHConnectionBytes    int64 = 8 << 20
 	FramedQuerySudoConnectionBytes   int64 = 8 << 20
 	InfoPipeRequestBytes             int64 = 2 << 20
+	UserDBConnectionBytes            int64 = 8 << 20
 )
 
 type Limits struct {

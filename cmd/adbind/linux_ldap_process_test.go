@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -55,6 +56,11 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 		for _, winbind := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s-winbind-%t", protection, winbind), func(t *testing.T) {
 				cfg, path := runtimeFixture(t, winbind, true)
+				ldapReservation, observeReservation := reserveLinuxChildEndpoint(t), reserveLinuxChildEndpoint(t)
+				ldapPort := ldapReservation.Addr().(*net.TCPAddr).Port
+				ldapHost := ldapReservation.Addr().(*net.TCPAddr).IP.String()
+				cfg.Listeners.LDAP.Port = &ldapPort
+				cfg.Listeners.LDAP.Address = ldapHost
 				kt, err := keytab.Load(cfg.Kerberos.Keytab)
 				if err != nil {
 					t.Fatal(err)
@@ -87,6 +93,9 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					if strings.HasPrefix(line, "kerberos:") {
 						lines[i] = fmt.Sprintf("kerberos: {keytab: '%s', principal: 'MACHINE$@EXAMPLE.TEST', kdc_override: '%s'}", cfg.Kerberos.Keytab, upstream.KDC)
 					}
+					if strings.HasPrefix(line, "  ldap:") {
+						lines[i] = fmt.Sprintf("  ldap: {enabled: true, address: '%s', port: %d}", ldapHost, ldapPort)
+					}
 				}
 				lines = append(lines,
 					fmt.Sprintf("ldap: {server: '%s', tls_ca_file: '%s'}", upstream.URL, caPath),
@@ -95,7 +104,13 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					t.Fatal(err)
 				}
 				state := filepath.Join(filepath.Dir(path), "state")
-				observe := fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1"))
+				observe := observeReservation.Addr().String()
+				if err := ldapReservation.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := observeReservation.Close(); err != nil {
+					t.Fatal(err)
+				}
 				process := launchLinuxProcess(t, binary, []string{"--config", path, "--state-directory", state, "--observe-addr", observe}, nil, "")
 				httpClient := &http.Client{Timeout: time.Second}
 				snapshot := func() linuxRuntimeSnapshot {
@@ -112,13 +127,13 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					}
 					return status.Runtime
 				}
-				port := cfg.Listeners.LDAP.Port
+				address := ldapReservation.Addr().String()
 				var conn *ldap.Conn
 				waitLinux(t, func() bool {
 					if conn != nil {
 						conn.Close()
 					}
-					conn, err = ldap.DialURL(fmt.Sprintf("ldap://127.0.0.1:%d", *port))
+					conn, err = ldap.DialURL("ldap://" + address)
 					if err != nil {
 						return false
 					}
@@ -139,7 +154,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					t.Fatal("default machine channel was not TLS-only")
 				}
 				linuxExecutableMachineBoundary(t, conn)
-				linuxExecutableAbandonAndUnbind(t, fmt.Sprintf("127.0.0.1:%d", *port))
+				linuxExecutableAbandonAndUnbind(t, address)
 				certPath := filepath.Join(state, "ldap", "ldap-server.pem")
 				cert, err := os.ReadFile(certPath)
 				if err != nil {
@@ -149,7 +164,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				if !roots.AppendCertsFromPEM(cert) {
 					t.Fatal("generated proxy certificate unavailable")
 				}
-				if err := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}); err != nil {
+				if err := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: ldapHost, MinVersion: tls.VersionTLS12}); err != nil {
 					t.Fatal("shipped StartTLS", err)
 				}
 				if err := conn.Bind("alice@example.test", "fixture-valid"); err != nil {

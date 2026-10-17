@@ -1,0 +1,402 @@
+{
+  "schema": 1,
+  "interface": "io.systemd.UserDatabase",
+  "provider": "io.adbind.UserDatabase",
+  "scope": "query-only owned provider; not multiplexer or NSS bridge replacement",
+  "framing": "NUL-delimited UTF-8 JSON; more/continues; final actual item",
+  "canonical_names": "literal name@dns-domain; no separate realm or invented aliases",
+  "incomplete": "false for intrinsically public-only records; true only if privileged data removed or already incomplete",
+  "memberships": "shared authoritative native flattened group-record projection; never synthesized solely from POSIX user.gid",
+  "public_field_fidelity": "Explicit empty realName preserves empty GECOS; missing realName defaults to canonical username. json_dispatch_gecos mangles invalid realName: valid_gecos rejects colon and mangle_gecos replaces each colon with a space; comma is accepted unchanged. Owned provider rejects colon-bearing GECOS before any positive point/enumeration result and preserves comma/empty exactly. Empty/invalid homeDirectory or shell is silently ignored by permissive native consumers and may synthesize different values: owned provider rejects these as unrepresentable. Systemd-normalized trailing slash, root home, and nonempty normalized filename/relative shell remain faithful.",
+  "native_selector_nulls": "Original 252 rejects null numeric/name selectors with io.systemd.System errno22; 255/257 reject with InvalidParameter. Original 259 treats uid/gid:null as omitted but still rejects userName/groupName:null because typed STRING dispatch lacks NULLABLE. Confirmed with 48 original-worker calls and a successful isolated DropIn baseline on all six tuples; nullable IDL alone is not dispatch proof.",
+  "core_introspection": {
+    "interface": "org.varlink.service",
+    "required": true,
+    "maintained_methods": ["GetInfo", "GetInterfaceDescription"],
+    "advertised_interfaces": ["io.systemd.UserDatabase", "org.varlink.service"],
+    "official_idl": {
+      "repository": "varlink/libvarlink",
+      "commit": "9573300c40e1b786341f5a2e5d78110fed40f4e9",
+      "path": "lib/org.varlink.service.varlink",
+      "url": "https://raw.githubusercontent.com/varlink/libvarlink/9573300c40e1b786341f5a2e5d78110fed40f4e9/lib/org.varlink.service.varlink",
+      "sha256": "226a42936bbb5b7a1aa27ac020864e3cf70996178063f4eff461c890e0885837",
+      "git_blob_sha1": "fe813200a06c92fd81b3ab3ee3d853fb405d4662"
+    }
+  },
+  "sources": [
+    {
+      "version": "252.39",
+      "repository": "systemd/systemd-stable",
+      "commit": "654c59868921cb50c0dd4c349165bb9066a79958",
+      "tag_object": "050305d010e53757d7d4f8b23cdfd380df097807",
+      "files": [
+        {
+          "path": "docs/USER_GROUP_API.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/docs/USER_GROUP_API.md",
+          "sha256": "e7f82d0068d96ff3bdf22a1ae84ed0ac6afdf8680912496dcdde628b0f0eeadf",
+          "git_blob_sha1": "30063135b69bcfcaa2657e4d7825dedf6b0c4f1a"
+        },
+        {
+          "path": "docs/USER_RECORD.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/docs/USER_RECORD.md",
+          "sha256": "1b71196d57dc447c2a46cc4d5d73620b4d349278460562597f24dfb7e5389ee1",
+          "git_blob_sha1": "8a0910d1dbacc484ab5bdbd8df12b3a158549672"
+        },
+        {
+          "path": "docs/GROUP_RECORD.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/docs/GROUP_RECORD.md",
+          "sha256": "0eace32c956d24d41379332cee70eafae7c9c14d7002169c1c45767a1c8ed6f8",
+          "git_blob_sha1": "381036994e1beddfcb107ab454943881efa7c64d"
+        },
+        {
+          "path": "src/shared/userdb.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/src/shared/userdb.c",
+          "sha256": "1b987e81534344b06b457c2cb2825d1c53651e148e5190e4c663f9cb083e7398",
+          "git_blob_sha1": "b094e05578cef17a6324cc140f816861a1e9ab7e"
+        },
+        {
+          "path": "src/shared/user-record.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/src/shared/user-record.c",
+          "sha256": "bd344e81cd8748e2f379215e806af8de198248bd1b5854c86b2c1630d2a84135",
+          "git_blob_sha1": "84cbdb1d30a998c8de6292db4f5bc4d8194c34c8"
+        },
+        {
+          "path": "src/shared/group-record.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/src/shared/group-record.c",
+          "sha256": "e896c99b46a8786f60e7ffaaa3207065197210faf40b4f5b90568901e1dc9d5d",
+          "git_blob_sha1": "2f12ac1c22010ad46bd2f98e582ff09a1048bfef"
+        },
+        {
+          "path": "src/userdb/userdbctl.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/src/userdb/userdbctl.c",
+          "sha256": "79218eeb3eb86478ec89e4797a3cf6c3fe9a23b68ab2206a6f8efcec6e75aa4b",
+          "git_blob_sha1": "7f691cfe4ed00785591708e262733d7912598b80"
+        },
+        {
+          "path": "src/userdb/userwork.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/src/userdb/userwork.c",
+          "sha256": "9bb9786a0e06270d7ac437bd2ca1f886957bf4497606c0702abd3b993fe47283",
+          "git_blob_sha1": "21a869df1b5ce5a068466046e6d9c978ef76317d"
+        },
+        {
+          "path": "src/basic/user-util.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/src/basic/user-util.c",
+          "sha256": "757de5e1f1f0013b40a13c3a5efbd56823c44d86b81c2102a3b3a619a2329d9c",
+          "git_blob_sha1": "8823e73dffcd198aa4c4dd65220e34391ed8cfa8"
+        },
+        {
+          "path": "src/shared/varlink.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/654c59868921cb50c0dd4c349165bb9066a79958/src/shared/varlink.c",
+          "sha256": "053ac313e700722287e8a4b7ca5c8d69ddc94906098598cfad5bdb75c9e8e485",
+          "git_blob_sha1": "fc28915248541a69fcc59c90a6f702738a278c1c"
+        }
+      ],
+      "profiles": [
+        "debian12-amd64",
+        "debian12-i386"
+      ]
+    },
+    {
+      "version": "255.4",
+      "repository": "systemd/systemd-stable",
+      "commit": "387a14a7b67b8b76adaed4175e14bb7e39b2f738",
+      "tag_object": "4003dd6754e3446691402d3cc389fbfd4faccc90",
+      "files": [
+        {
+          "path": "docs/USER_GROUP_API.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/docs/USER_GROUP_API.md",
+          "sha256": "b5fb6196d90ed9b73708bd499ece8534c0edbc327ede24aacd19b5e2ba8a149e",
+          "git_blob_sha1": "567b8178f28df3300a45dc1b300ed1d485b06f5a"
+        },
+        {
+          "path": "docs/USER_RECORD.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/docs/USER_RECORD.md",
+          "sha256": "b500bd6a3c233ec9a50b98dd8f8437da70afab053f367d7d8ac9a2a56e0df49d",
+          "git_blob_sha1": "8cfb053b1bf1bf5fef34b47640dc0b3a0a86632f"
+        },
+        {
+          "path": "docs/GROUP_RECORD.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/docs/GROUP_RECORD.md",
+          "sha256": "fd4e80256cac4e3ff9e13bd0b2c9e20a4edd6f390af66bf5a3231fa801ee40ce",
+          "git_blob_sha1": "f463b0a2a7b0bb9a04d48f2339c00d3e3e52ac37"
+        },
+        {
+          "path": "src/shared/userdb.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/shared/userdb.c",
+          "sha256": "b833c882c7404e77e00e4a831fc48ce86bff1acee6963ee572b15e15e237d736",
+          "git_blob_sha1": "f60d48ace4f7297e310988469faea9eb8dbae1db"
+        },
+        {
+          "path": "src/shared/user-record.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/shared/user-record.c",
+          "sha256": "76979950b8b6e4ca72879851f13448e6de6ffa9b7db8e0d317e7a3b4b332fed8",
+          "git_blob_sha1": "3fe3e80b833ba0baa0cf25771ec638b8b6df79a4"
+        },
+        {
+          "path": "src/shared/group-record.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/shared/group-record.c",
+          "sha256": "834381d229aa452ee95507c5028a9a1dd9d1730ceffaf21da16d2adff5ed2bf4",
+          "git_blob_sha1": "1e33bdfed58fb1d19c3bfa50f01f55bd134138e6"
+        },
+        {
+          "path": "src/userdb/userdbctl.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/userdb/userdbctl.c",
+          "sha256": "6eef387f9bb6aae6c839f409a50541bb3456178a23c40343d938d352619b24df",
+          "git_blob_sha1": "a7db3fb0d52168ddcb19c552d034336322933553"
+        },
+        {
+          "path": "src/userdb/userwork.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/userdb/userwork.c",
+          "sha256": "0252f49b716362c08b94fe845758a5887e8133b73334a19487a7957c3424c88a",
+          "git_blob_sha1": "b49dbbd52304d6770a62267c7d0e5a921703ca06"
+        },
+        {
+          "path": "src/basic/user-util.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/basic/user-util.c",
+          "sha256": "6af1bddc975829dd2eafd6edb88950d2d86c7f40775bac45d02bcd946f18a31e",
+          "git_blob_sha1": "9e6926b70760dd70958c0f4859e408b5d6d1fba9"
+        },
+        {
+          "path": "src/shared/varlink-io.systemd.UserDatabase.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/shared/varlink-io.systemd.UserDatabase.c",
+          "sha256": "77f9f0ab7b843efb05d936504e7d5f524c0395376f47bef9de5b0abcaac820db",
+          "git_blob_sha1": "c10a7d3eea4cdbe6a30db27dc94fac25ad4c7fce"
+        },
+        {
+          "path": "src/shared/varlink-io.systemd.UserDatabase.h",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/shared/varlink-io.systemd.UserDatabase.h",
+          "sha256": "ff36919c1bf96994997158908a231213ee370af24536112d17ecbce8b2de7a51",
+          "git_blob_sha1": "346ca848acf8175583942e37f5266e0d564f0fcf"
+        },
+        {
+          "path": "src/shared/varlink.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/shared/varlink.c",
+          "sha256": "d4b461cacf137cfdce3db0ca2e8b0560147c213f7a8eccc175077328fd458ca6",
+          "git_blob_sha1": "749b644a56c672a193c51dfb4469ade02cb0fa14"
+        },
+        {
+          "path": "src/varlinkctl/varlinkctl.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd-stable/387a14a7b67b8b76adaed4175e14bb7e39b2f738/src/varlinkctl/varlinkctl.c",
+          "sha256": "a3688406b785b218bc0cb612337ec43fcc85be7e0365d6f05c5c91c98850ecac",
+          "git_blob_sha1": "64105c7ab209327b94f35c7f20038f27bf648e28"
+        }
+      ],
+      "profiles": [
+        "ubuntu2404-amd64"
+      ]
+    },
+    {
+      "version": "257.13",
+      "repository": "systemd/systemd",
+      "commit": "70b5d110be7702afc4dbce012f60d49506d513da",
+      "tag_object": "2dfae4954463e0ff00797a923907d357e4b2e91d",
+      "files": [
+        {
+          "path": "docs/USER_GROUP_API.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/docs/USER_GROUP_API.md",
+          "sha256": "2d7b15f12bc8f198bef39b264db205e4b634da9324fb1d23e2995187ba2a6872",
+          "git_blob_sha1": "033c2a1b98428c7be6669b0715e4a79190ec312e"
+        },
+        {
+          "path": "docs/USER_RECORD.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/docs/USER_RECORD.md",
+          "sha256": "59211ddc72a68a672be99ea5c7697cd276c39676cddd5187647e290c6ad3cee2",
+          "git_blob_sha1": "911fceb03f59303041e71e9ebe840f51fc75f509"
+        },
+        {
+          "path": "docs/GROUP_RECORD.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/docs/GROUP_RECORD.md",
+          "sha256": "0412fc23e753306044d6b08b4be8607c6963fff81892936b89a7b79d79560458",
+          "git_blob_sha1": "c055e49d43657e5aca27164d863bddb7cfa44b2e"
+        },
+        {
+          "path": "src/shared/userdb.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/shared/userdb.c",
+          "sha256": "9ab84bbf6c9b8927ee8d95dd4e5830d71d3a185f9d45f757dab8534245c3acf0",
+          "git_blob_sha1": "29acebae19a468d95870df2a40c2af5e19760a8d"
+        },
+        {
+          "path": "src/shared/user-record.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/shared/user-record.c",
+          "sha256": "e4ff7cde8c8285bd3e0f8dd2769328d80541bac1e8e318c8ad8ac4a1ca72696b",
+          "git_blob_sha1": "32210cb4c3897fa1aedd90020459d0bcc27fef25"
+        },
+        {
+          "path": "src/shared/group-record.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/shared/group-record.c",
+          "sha256": "41cb59c53f6c5e0f2433c94f1d2fd856648948c3e17abde2c8b5e3ed2031425b",
+          "git_blob_sha1": "7b401bf06449e0d34b16a00dd2332fa840b251a6"
+        },
+        {
+          "path": "src/userdb/userdbctl.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/userdb/userdbctl.c",
+          "sha256": "014287460306b8d88eab1b167070a627218c1a8c7330f183f6870f2fe732c10a",
+          "git_blob_sha1": "404716644103a00ac92ea3153641eb859c84790d"
+        },
+        {
+          "path": "src/userdb/userwork.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/userdb/userwork.c",
+          "sha256": "33531fc74b601072fac091666f165bcd8c346db0add077486f7f59a455bdf5b0",
+          "git_blob_sha1": "03a5db86cd8dce44e39e2c5a07d722c1e62ef84b"
+        },
+        {
+          "path": "src/basic/user-util.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/basic/user-util.c",
+          "sha256": "54d5b2b7f745c72fd007f33d2157709f0a4f589e382a9a7917297bc1528f75da",
+          "git_blob_sha1": "f41af6c64fe62d360484c36c467efe936cddd05d"
+        },
+        {
+          "path": "src/shared/varlink-io.systemd.UserDatabase.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/shared/varlink-io.systemd.UserDatabase.c",
+          "sha256": "bd02e9f9f61c4ec36787e04de324d340004ff606b557061d95c92ea0ee27abd1",
+          "git_blob_sha1": "a9484484e3bee7fab6111745379e68df068d8a22"
+        },
+        {
+          "path": "src/shared/varlink-io.systemd.UserDatabase.h",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/shared/varlink-io.systemd.UserDatabase.h",
+          "sha256": "a79f41d2ad6ab4b11517f5582cd87a2c7c35501b4979d32a634285e6abcfe87d",
+          "git_blob_sha1": "fd8389f125a30e947e4a8ef8fd9f5ee43c00edf8"
+        },
+        {
+          "path": "src/libsystemd/sd-varlink/sd-varlink.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/libsystemd/sd-varlink/sd-varlink.c",
+          "sha256": "5215f75e3e054d0e3c5b977663d9ec0a886bb5ac1600374a9ff93601996346b6",
+          "git_blob_sha1": "57338a2b5e36de71f07a4b842ed9cb8590ab506a"
+        },
+        {
+          "path": "src/varlinkctl/varlinkctl.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/70b5d110be7702afc4dbce012f60d49506d513da/src/varlinkctl/varlinkctl.c",
+          "sha256": "fccbe62b34aef9575ab2e2ca919d7553727947dfef017c76a5f0e3c16cbc8ef0",
+          "git_blob_sha1": "76c9e4850a710e2dca96a0681f332fcf4e72714c"
+        }
+      ],
+      "profiles": [
+        "debian13-amd64",
+        "leap16-amd64"
+      ]
+    },
+    {
+      "version": "259.9",
+      "repository": "systemd/systemd",
+      "commit": "63c0371fa71ae32ba02f05f90658bc40aaa19168",
+      "tag_object": "bcc1b11ee1a215114b067ae0f8a722f8e2fcd34d",
+      "files": [
+        {
+          "path": "docs/USER_GROUP_API.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/docs/USER_GROUP_API.md",
+          "sha256": "112040f8a4433fe7f856980fc2421de9b5fa5a516ee8ca10010645451e01c530",
+          "git_blob_sha1": "cf83f19f2224d0d72329bb0c88425fa489ea16a4"
+        },
+        {
+          "path": "docs/USER_RECORD.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/docs/USER_RECORD.md",
+          "sha256": "cf0f55605bba11fde16c174983f2f6dc498e0d7c9476a31ef758615c48af2447",
+          "git_blob_sha1": "b7e4bea843831e18b0e9cba399fc48c0850ee33f"
+        },
+        {
+          "path": "docs/GROUP_RECORD.md",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/docs/GROUP_RECORD.md",
+          "sha256": "7430aa22fb1b2c3e13c3475e0dd940a36b20940924592511e5bb3046a62e9e4e",
+          "git_blob_sha1": "6c1fb06d4314136e0fb6dd464a302749611b987e"
+        },
+        {
+          "path": "src/shared/userdb.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/shared/userdb.c",
+          "sha256": "302cd15706447b94f5049b8aa8d4aa8a523baa5e5395faf3b80c4839c435c551",
+          "git_blob_sha1": "3b133335cf4126625f273edc77c4854089fbf97b"
+        },
+        {
+          "path": "src/shared/user-record.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/shared/user-record.c",
+          "sha256": "c2c20a4a36e5b0bedfec0c0f67a1c1568c2b2f5ae6f91f308948ecb8fdb6d83c",
+          "git_blob_sha1": "d6f71c0184c19cc018e73c66c7d86abedd11477c"
+        },
+        {
+          "path": "src/shared/group-record.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/shared/group-record.c",
+          "sha256": "1632f138bb65f9b0ff7caa9cf652d3ee45bf1882bd7c2d1a14c961a806246230",
+          "git_blob_sha1": "5339b97549e095bf55ca734183e6c9a75846f354"
+        },
+        {
+          "path": "src/userdb/userdbctl.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/userdb/userdbctl.c",
+          "sha256": "57e580e081072e94d884706f7d5176cc6ff782ca6f70d0a71f502479352947a6",
+          "git_blob_sha1": "9fae9414ef3b88c6d60ff3ddba23dc2cda13dcb6"
+        },
+        {
+          "path": "src/userdb/userwork.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/userdb/userwork.c",
+          "sha256": "19d61f08b9df9c2349c669d71308fa9efc51f209347bee2de98e138cce684204",
+          "git_blob_sha1": "9c32c1c425fc8727a0369aed131fa3b5dbb48313"
+        },
+        {
+          "path": "src/basic/user-util.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/basic/user-util.c",
+          "sha256": "d24df80e7a5b91aa0bdc1740a3d9e12a3444758662fa04d89dbed11e86ba2085",
+          "git_blob_sha1": "734c2550c3fbe6303bc65ff9f923a3b3ea0e78fb"
+        },
+        {
+          "path": "src/shared/varlink-io.systemd.UserDatabase.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/shared/varlink-io.systemd.UserDatabase.c",
+          "sha256": "41d59183df4636b9c5a7a4f6b1bedd377a3c30117e248a3e6e1ff873fb336952",
+          "git_blob_sha1": "c20d3068589f08a40d85ab5b46dbefbed3be99b6"
+        },
+        {
+          "path": "src/shared/varlink-io.systemd.UserDatabase.h",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/shared/varlink-io.systemd.UserDatabase.h",
+          "sha256": "a79f41d2ad6ab4b11517f5582cd87a2c7c35501b4979d32a634285e6abcfe87d",
+          "git_blob_sha1": "fd8389f125a30e947e4a8ef8fd9f5ee43c00edf8"
+        },
+        {
+          "path": "src/libsystemd/sd-varlink/sd-varlink.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/libsystemd/sd-varlink/sd-varlink.c",
+          "sha256": "f8034eae23df4860dc752f6d7419ce3154732c82eb5f3bf404c84dcdaccd0976",
+          "git_blob_sha1": "7e339c0253bb84a6beb027497c7ed2b111051e98"
+        },
+        {
+          "path": "src/libsystemd/sd-json/sd-json.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/libsystemd/sd-json/sd-json.c",
+          "sha256": "c59fa747a9f0196039c83b09ab93cd1c5a2e0ac1125096b28f72be8ddd407a6f",
+          "git_blob_sha1": "0d98a98c5d11f4363e8616fa2c0a8203b47a5fce"
+        },
+        {
+          "path": "src/libsystemd/sd-json/json-util.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/libsystemd/sd-json/json-util.c",
+          "sha256": "8993015fbb676f07987bcbb1ec35bc8db37ed7b810552d2eeabba58e2e00892b",
+          "git_blob_sha1": "d59dcd914561be1246caa27823e70f8044f1b1b1"
+        },
+        {
+          "path": "src/libsystemd/sd-varlink/varlink-org.varlink.service.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/libsystemd/sd-varlink/varlink-org.varlink.service.c",
+          "sha256": "17231cf37acc3dfd764a73b6dcb18665f6f141e20b43a388fb0e0af1dd4caa12",
+          "git_blob_sha1": "57acf052e522afedfc92f41e17ef457c707f4629"
+        },
+        {
+          "path": "src/varlinkctl/varlinkctl.c",
+          "url": "https://raw.githubusercontent.com/systemd/systemd/63c0371fa71ae32ba02f05f90658bc40aaa19168/src/varlinkctl/varlinkctl.c",
+          "sha256": "a4a9c8de1fb1bd77512b3562226025c6b32f236fd202dabd3ec21a75ca4997a3",
+          "git_blob_sha1": "865235bb30c0b727cc44c0cd7339a4fe2daa6d25"
+        }
+      ],
+      "profiles": [
+        "fedora44-amd64"
+      ]
+    }
+  ],
+  "unsupported_profiles": [
+    {
+      "id": "ubuntu2204-amd64",
+      "reason": "Vendor debian/rules explicitly configures -Duserdb=false. Actual systemd package lacks userdbctl and varlinkctl. Not substituted with newer or foreign callers."
+    },
+    {
+      "id": "rocky9-amd64",
+      "reason": "Vendor source RPM systemd.spec explicitly configures -Duserdb=false. Actual systemd RPM lacks userdbctl and varlinkctl. Not substituted with Fedora or upstream-built callers."
+    }
+  ],
+  "client_limitations": [
+    "Debian252 supplies userdbctl but no original varlinkctl; direct Varlink/error/stream consumer checks on those tuples are explicitly supplemental, not native-varlinkctl qualification.",
+    "Ubuntu22 and Rocky9 are unavailable original-client tuples, not silently qualified.",
+    "SUSE version identifies vendor patch stack; source pins identify upstream release, not identity of the entire vendor-patched tree.",
+    "Original systemd255 varlinkctl --more logs terminal Varlink errors and prints their error parameters but exits zero: reply_callback returns EBADE, discarded by observe loop. Qualification asserts exact terminal wire error and this version-specific exit behavior, never treats exit zero as provider success."
+  ]
+}

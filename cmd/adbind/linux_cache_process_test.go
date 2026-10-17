@@ -98,6 +98,7 @@ func cacheExecutableQuery(base, filter string, attributes ...string) *ldap.Searc
 }
 
 func TestLinuxShippedCacheCorrectness(t *testing.T) {
+	t.Parallel()
 	binary := buildLinuxDaemon(t)
 	peer := &linuxCachePeer{}
 	peer.version.Store(1)

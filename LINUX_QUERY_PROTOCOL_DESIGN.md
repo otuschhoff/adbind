@@ -199,7 +199,7 @@ Each explicit endpoint defaults to `enabled: false`, mode `"0666"`, and inherite
 `activation_name` requires a matching named descriptor instead of self-binding.
 `limits` may reduce, but not exceed, aggregate caps/timeouts. At most sixteen
 explicit endpoints are accepted, in addition to the translated legacy listener.
-Only `winbind`, `sssd-nss`, `sssd-autofs`, `sssd-ssh`, `sssd-sudo` and `nslcd` kinds are accepted, never authentication/private
+Only `winbind`, `sssd-nss`, `sssd-autofs`, `sssd-ssh`, `sssd-sudo`, `nslcd` and `userdb` kinds are accepted, never authentication/private
 families. `enumeration.enabled` is a separate, default-false, restart-only opt-in
 for the bounded LQ05 cursors on new endpoints; legacy behavior is unchanged.
 
@@ -702,6 +702,8 @@ LQ07 before implementing it. The selected nslcd subset is recorded in
 [section 7.18](#718-lq072-query-only-nslcd); the inventory alone is not complete
 NSCD/nslcd/userdb conformance. Userdb integration must register an
 owned provider name, not bind or replace the system multiplexer socket.
+The implemented userdb contract is recorded in
+[section 7.19](#719-lq073-public-systemd-userdb).
 
 ## 6. Error, resource and observability contract
 
@@ -2836,7 +2838,137 @@ releases them immediately before child launch. Both tests pass twenty shuffled
 race repetitions. No production LDAP/cache behavior, thresholds, deadlines,
 counts or gate selectors were relaxed.
 The selected LQ07.2 subset is complete offline/synthetically; NSCD remains
-explicitly deferred, and userdb/Level C completion and LQ08 remain open.
+explicitly deferred. Userdb is tracked separately in section 7.19;
+Level C completion and LQ08 remain open.
+
+### 7.19 LQ07.3 public systemd userdb
+
+**Status: DONE for the selected offline/synthetic subset.**
+
+**Objective and boundary:** expose existing directory POSIX identities through
+an independently selected, default-off `kind: userdb` Varlink provider.
+The owned `io.adbind.UserDatabase` service is not
+`io.systemd.Multiplexer`/`io.systemd.NameServiceSwitch`, a host NSS implementation,
+an authentication/password service or a mutation API. An optional bounded
+`io.adbind.*` service must match the socket basename; operator-provisioned
+parents and ordinary socket ownership/activation safeguards still apply.
+Discovery registration, host namespace/range collision avoidance and live
+integration remain operator responsibilities. No NSS/multiplexer recursion.
+
+**Structure and decisions:** `pkg/protocol/userdb.go` owns exact profiles and
+strict bounded NUL-delimited JSON framing; `pkg/userdbquery` owns public
+projection, selectors, complete preflight, Varlink outcomes and lifecycle.
+Configuration, the distinct public caller family, runtime dispatch and status
+are wired explicitly. The source contract is pinned to systemd v258 commit
+`781d9d0789379d1ea1f2ecefb804d41e9c8b6c38`; actual vendor-client/profile
+receipts are separate from an inference based on that upstream version.
+Literal `name@dns-domain` preserves existing canonical names and avoids
+invented short-name aliases or a different matching policy through `realm`.
+Name and numeric selectors intersect; a single matching but conflicting
+selector is `ConflictingRecordFound`, not absence. Public-only records use
+`incomplete: false`; no existing privileged record is being redacted.
+Core `org.varlink.service` metadata and interface-description methods return
+only the maintained userdb/core IDLs, with no backend borrow or administrative
+interfaces. The provider basename is a service, not an interface.
+Native-consumer reassessment caught successful decoding that silently changes
+POSIX fields: omitted GECOS defaults to the username, colon-bearing GECOS is
+silently mangled to spaces (commas remain unchanged), while empty/invalid
+home/shell paths are ignored and replaced with defaults. Emit empty `realName`
+explicitly and reject unrepresentable GECOS/home/shell before publication. Preserve
+valid bare/relative shells and trailing slash values rather than imposing
+stricter path policy.
+Original worker probes also disambiguate nullable IDL selectors: numeric
+`null` means omission only in the frozen Fedora 259 profile; older workers
+reject it. All frozen profiles reject name `null`. Do not extrapolate those
+semantics from the nullable IDL alone.
+
+`identityquery.Memberships` derives user-only, group-only, exact-pair and all
+relations from the same authoritative flattened group-record membership.
+It neither guesses reverse membership from one user's token nor synthesizes
+an edge solely from a POSIX primary GID. Explicitly listed primary members and
+the existing directory nested/AD-primary membership policy remain intact.
+User-only/all queries require complete group inventory and durable checkpoints;
+group-selected queries use complete point group records. Detached enumeration
+leases are closed before publication. The complete intermediate group census,
+not only its eventual encoded stream, has a shared byte bound.
+
+**Wire and outcomes:** user/group records and memberships have the
+`io.systemd.UserDatabase` method/parameter names. Persistent connections retain
+buffered sequential/pipelined frames. Multi-result calls require `more`;
+intermediate replies use `continues: true`, and the final actual item omits it.
+One-way calls never reply. Unfiltered enumeration is independently opt-in;
+filtered membership queries do not require that flag.
+The maintained errors distinguish absence (`NoRecordFound`), conflicting
+selectors/mappings (`ConflictingRecordFound`), unavailable sources or invalid
+projections (`ServiceNotAvailable`), wrong provider (`BadService`), unsupported
+enumeration and standard invalid parameter/expected-more/method/interface
+errors. Unsupported optional filters identify the exact rejected field so
+original clients can retry without it. No source diagnostics appear on wire.
+
+**Bounds and publication:** 8 KiB request including NUL, 1024-byte strings,
+512 KiB complete reply, shared 4096-record/512 KiB inventories/membership pairs,
+8 MiB connection reservation before framing through final output. JSON
+escaping is accounted before materializing a large group response. Duplicate
+fields, invalid UTF-8 and unpaired UTF-16 escapes cannot silently rename an
+identity. Complete streams are preflighted; failure emits one terminal error,
+never partial records or invented EOF. Negative reads still execute the final
+generation-borrow fence. Framing idle and per-request-through-write deadlines,
+full-peer/parent cancellation and half-close-safe monitoring are reused.
+Capabilities/status identify the actual service and enabled operations;
+ordinary absence is not an `nss` serve error.
+
+**Frozen original clients:**
+
+| Profile | systemd package |
+| --- | --- |
+| Ubuntu 24.04 amd64 | `255.4-1ubuntu8.17` |
+| Debian 12 amd64/i386 | `252.39-1~deb12u2` |
+| Debian 13 amd64 | `257.13-1~deb13u1` |
+| Leap 16 amd64 | `257.13-160000.4.1` |
+| Fedora 44 amd64 | `259.9-1.fc44` |
+
+Six vendor tuples, including genuine ELF32, pass rebuilt normal and
+independently verified nested-race matrices (18.11/24.54 seconds).
+Each executes 979 original-client calls (643 `userdbctl`, 336 `varlinkctl`;
+541 root, 438 ordinary), with 1072 requests/1219 replies. They check literal
+namespace, selector intersection/null, membership/primary policy, exact
+classic passwd/GECOS/path fidelity, opt-in streaming, errors/fallback isolation,
+oneway, persistence and maintained core introspection/IDL validation.
+Debian 252 supplies original `userdbctl` but no native `varlinkctl`;
+its direct core controls are explicitly supplemental. Ubuntu 22.04/Rocky 9
+disable userdb in their actual source builds and are not qualified tuples.
+The frozen Ubuntu 255 client can exit zero on a streaming error; outcome/error
+text is checked rather than mistaking that exit status for success.
+
+Final framing/semantic fuzzing passes 65550 executions over thirty seconds
+per target; new responder coverage is 88.9%. Ten shuffled owner/actual-runtime
+races cover shared cross-family admission and real Unix disconnect, half-close,
+deadline, cancellation and blocked-write behavior. Existing original-client
+matrices pass for native NSS, SSSD NSS/autofs/SSH/sudo/InfoPipe, nslcd, seven
+genuine subID pairs and nine certificate qualifiers. Windows amd64/Linux arm64
+builds are compile-only evidence.
+
+With explicit approval, full-gate fixture investigation also removed shared
+loopback port-handoff races: Linux process fixtures use isolated `127/8`
+addresses, retaining reservations through peer setup and releasing only at
+child launch. Competing default-loopback owners are explicit negative controls;
+no host network configuration is changed. Protected fixtures wait for both
+directory authority and the actual LDAP listener, not authority alone.
+Four independently owned subprocess suites run in parallel without changing
+their assertions, repetitions or deadlines. Twenty shuffled fixture cohorts
+pass (172.286 seconds); a full three-repetition daemon race cohort passes in
+97.950 seconds in the final full gate against its unchanged 120-second limit.
+Earlier real-timer and
+protected automount-page failures did not reproduce in twenty repetitions;
+failure snapshots/unwrapped causes now make recurrence diagnosable without
+changing production behavior or relaxing their timing/data thresholds.
+
+The complete unchanged `make check` passes after final reassessment repairs,
+including pinned quality/build checks, short suites, vet, both fixed-seed
+two-repetition races and random three-repetition races. These results close
+only the selected LQ07.3 subset: no live AD, host discovery/NSS migration,
+authentication or release certification is claimed. NSCD remains explicitly
+deferred; Level C is incomplete and LQ08 remains open.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -3038,7 +3170,9 @@ Level B cannot be declared complete while any required family remains deferred.
 **Status:** LQ07.1 NSCD is explicitly deferred pending complete host NSS
 aggregation (see [section 7.17](#717-lq071-nscd-deferred-pending-complete-host-nss-aggregation)).
 LQ07.2 nslcd's selected query-only subset is implemented independently (see
-[section 7.18](#718-lq072-query-only-nslcd)); LQ07.3 userdb remains open.
+[section 7.18](#718-lq072-query-only-nslcd)); LQ07.3 userdb's selected public
+subset is complete offline/synthetically (see
+[section 7.19](#719-lq073-public-systemd-userdb)).
 
 **Prerequisite:** LQ05 and a separately frozen source profile for each adapter.
 **Touch:** optional NSCD, nslcd and userdb codecs/listeners, shared query reuse.

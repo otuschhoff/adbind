@@ -17,6 +17,7 @@ import (
 )
 
 func TestLinuxShippedCredentialCache(t *testing.T) {
+	t.Parallel()
 	binary := buildLinuxDaemon(t)
 	t.Run("authority-upgrade-restart", func(t *testing.T) {
 		peer := &linuxCachePeer{}
@@ -83,7 +84,7 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 		}
 		f.process = launchLinuxProcess(t, binary, []string{"--config", f.path, "--state-directory", f.state,
 			"--observe-addr", f.observe, "--no-ldap-auto-refresh", "--acknowledge-password-cache-risk"}, nil, "")
-		waitLinux(t, func() bool { return f.snapshot(t).DirectoryReady }, "same-state restarted directory")
+		waitLinux(t, func() bool { return f.ready(t) }, "same-state restarted directory and listener")
 		if s := f.snapshot(t).LDAP; s.Credentials.Entries != 0 || s.Cache.Storage.Entries != 0 {
 			t.Fatal("restart restored verifier or user query state", s)
 		}

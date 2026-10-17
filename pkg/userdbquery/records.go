@@ -1,0 +1,304 @@
+package userdbquery
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/ldapattr"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
+
+func canonicalName(name, domain string) string { return name + "@" + domain }
+
+func publicName(name string) bool {
+	before, after, found := strings.Cut(name, "@")
+	return found && before != "" && after != "" && !strings.Contains(after, "@") &&
+		strings.TrimSpace(name) == name && !strings.ContainsAny(name, ":/\\") && protocol.UserDBValidText(name)
+}
+
+func absence() error { return queryError(identityquery.NotFound, "userdb record is not owned") }
+
+func normalizedPath(value string) bool {
+	if value == "" || strings.Contains(value, "//") {
+		return false
+	}
+	for _, component := range strings.Split(value, "/") {
+		if component == "." || component == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func user(ctx context.Context, service *identityquery.Service, name string, id *uint32) (*ldapattr.UserInfo, error) {
+	var byName, byID *ldapattr.UserInfo
+	var nameErr, idErr error
+	if name != "" {
+		if publicName(name) {
+			byName, nameErr = service.UserByName(ctx, name)
+			if nameErr == nil && canonicalName(byName.Username, byName.Domain) != name {
+				byName, nameErr = nil, absence()
+			}
+		} else {
+			nameErr = absence()
+		}
+	}
+	if id != nil {
+		if *id == 0 {
+			idErr = absence()
+		} else {
+			byID, idErr = service.UserByUID(ctx, *id)
+		}
+	}
+	for _, err := range []error{nameErr, idErr} {
+		if err != nil && identityquery.CodeOf(err) != identityquery.NotFound {
+			if identityquery.CodeOf(err) == identityquery.InvalidRequest {
+				return nil, invalidParameter("userName")
+			}
+			return nil, err
+		}
+	}
+	if name != "" && id != nil {
+		if byName == nil && byID == nil {
+			return nil, absence()
+		}
+		if byName == nil || byID == nil || byName.UID != byID.UID {
+			return nil, queryError(identityquery.Ambiguous, "userdb user selectors conflict")
+		}
+	}
+	if byName != nil {
+		return byName, nil
+	}
+	if byID != nil {
+		return byID, nil
+	}
+	return nil, absence()
+}
+
+func group(ctx context.Context, service *identityquery.Service, name string, id *uint32) (*ldapattr.GroupInfo, error) {
+	var byName, byID *ldapattr.GroupInfo
+	var nameErr, idErr error
+	if name != "" {
+		if publicName(name) {
+			byName, nameErr = service.NativeGroupByName(ctx, name)
+			if nameErr == nil && canonicalName(byName.Name, byName.Domain) != name {
+				byName, nameErr = nil, absence()
+			}
+		} else {
+			nameErr = absence()
+		}
+	}
+	if id != nil {
+		if *id == 0 {
+			idErr = absence()
+		} else {
+			byID, idErr = service.NativeGroupByGID(ctx, *id)
+		}
+	}
+	for _, err := range []error{nameErr, idErr} {
+		if err != nil && identityquery.CodeOf(err) != identityquery.NotFound {
+			if identityquery.CodeOf(err) == identityquery.InvalidRequest {
+				return nil, invalidParameter("groupName")
+			}
+			return nil, err
+		}
+	}
+	if name != "" && id != nil {
+		if byName == nil && byID == nil {
+			return nil, absence()
+		}
+		if byName == nil || byID == nil || byName.GID != byID.GID {
+			return nil, queryError(identityquery.Ambiguous, "userdb group selectors conflict")
+		}
+	}
+	if byName != nil {
+		return byName, nil
+	}
+	if byID != nil {
+		return byID, nil
+	}
+	return nil, absence()
+}
+
+func userRecord(info *ldapattr.UserInfo, provider string) (json.RawMessage, error) {
+	name := canonicalName(info.Username, info.Domain)
+	if !publicName(name) {
+		return nil, queryError(identityquery.InvalidMapping, "invalid userdb user name")
+	}
+	for _, text := range []string{info.Gecos, info.HomeDirectory, info.Shell} {
+		if !protocol.UserDBValidText(text) {
+			return nil, queryError(identityquery.InvalidMapping, "invalid userdb public user field")
+		}
+	}
+	if strings.Contains(info.Gecos, ":") || !strings.HasPrefix(info.HomeDirectory, "/") || strings.Contains(info.HomeDirectory, ":") ||
+		!normalizedPath(info.HomeDirectory) || !normalizedPath(info.Shell) {
+		return nil, queryError(identityquery.InvalidMapping, "userdb cannot faithfully represent public POSIX fields")
+	}
+	record := struct {
+		UserName      string `json:"userName"`
+		UID           uint32 `json:"uid"`
+		GID           uint32 `json:"gid"`
+		RealName      string `json:"realName"`
+		HomeDirectory string `json:"homeDirectory"`
+		Shell         string `json:"shell"`
+		Service       string `json:"service"`
+	}{name, info.UID, info.GID, info.Gecos, info.HomeDirectory, info.Shell, provider}
+	return json.Marshal(struct {
+		Record     any  `json:"record"`
+		Incomplete bool `json:"incomplete"`
+	}{record, false})
+}
+
+func groupRecord(ctx context.Context, service *identityquery.Service, info *ldapattr.GroupInfo, provider string) (json.RawMessage, error) {
+	name := canonicalName(info.Name, info.Domain)
+	if !publicName(name) {
+		return nil, queryError(identityquery.InvalidMapping, "invalid userdb group name")
+	}
+	if len(info.Members) > identityquery.EnumerationMaxRecords {
+		return nil, queryError(identityquery.TooLarge, "userdb group member count exceeds budget")
+	}
+	record := struct {
+		GroupName string   `json:"groupName"`
+		GID       uint32   `json:"gid"`
+		Members   []string `json:"members"`
+		Service   string   `json:"service"`
+	}{name, info.GID, []string{}, provider}
+	base, err := json.Marshal(struct {
+		Record     any  `json:"record"`
+		Incomplete bool `json:"incomplete"`
+	}{record, false})
+	if err != nil {
+		return nil, err
+	}
+	size := len(base)
+	for _, member := range info.Members {
+		entry, err := service.UserByName(ctx, member)
+		if err != nil {
+			return nil, err
+		}
+		value := canonicalName(entry.Username, entry.Domain)
+		if !publicName(value) {
+			return nil, queryError(identityquery.InvalidMapping, "invalid userdb group member name")
+		}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			return nil, err
+		}
+		n := len(encoded)
+		if len(record.Members) != 0 {
+			n++
+		}
+		if n > protocol.UserDBMaxResponse-size {
+			return nil, queryError(identityquery.TooLarge, "userdb group JSON exceeds response budget")
+		}
+		size += n
+		record.Members = append(record.Members, value)
+	}
+	return json.Marshal(struct {
+		Record     any  `json:"record"`
+		Incomplete bool `json:"incomplete"`
+	}{record, false})
+}
+
+func (r *Responder) records(ctx context.Context, service *identityquery.Service, method string, selected selectors) ([]json.RawMessage, error) {
+	if method == "GetMemberships" {
+		for _, name := range []string{selected.name, selected.group} {
+			if name != "" && !publicName(name) {
+				return nil, absence()
+			}
+		}
+		if selected.name != "" {
+			if _, err := user(ctx, service, selected.name, nil); err != nil {
+				return nil, err
+			}
+		}
+		if selected.group != "" {
+			if _, err := group(ctx, service, selected.group, nil); err != nil {
+				return nil, err
+			}
+		}
+		pairs, err := service.Memberships(ctx, selected.name, selected.group)
+		if err != nil {
+			return nil, err
+		}
+		result := make([]json.RawMessage, 0, len(pairs))
+		size := 0
+		for _, pair := range pairs {
+			if !publicName(pair.UserName) || !publicName(pair.GroupName) {
+				return nil, queryError(identityquery.InvalidMapping, "invalid userdb membership name")
+			}
+			record, err := json.Marshal(struct {
+				UserName  string `json:"userName"`
+				GroupName string `json:"groupName"`
+			}{pair.UserName, pair.GroupName})
+			if err != nil {
+				return nil, err
+			}
+			if len(record) > protocol.UserDBMaxResponse-size {
+				return nil, queryError(identityquery.TooLarge, "userdb memberships exceed response budget")
+			}
+			size += len(record)
+			result = append(result, record)
+		}
+		return result, nil
+	}
+	if selected.name == "" && selected.id == nil {
+		return r.enumerate(ctx, service, method)
+	}
+	var record json.RawMessage
+	var err error
+	if method == "GetUserRecord" {
+		var info *ldapattr.UserInfo
+		info, err = user(ctx, service, selected.name, selected.id)
+		if err == nil {
+			record, err = userRecord(info, r.options.Service)
+		}
+	} else {
+		var info *ldapattr.GroupInfo
+		info, err = group(ctx, service, selected.name, selected.id)
+		if err == nil {
+			record, err = groupRecord(ctx, service, info, r.options.Service)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return []json.RawMessage{record}, nil
+}
+
+func (r *Responder) enumerate(ctx context.Context, service *identityquery.Service, method string) ([]json.RawMessage, error) {
+	var encoder identityquery.EnumerationEncoder
+	if method == "GetUserRecord" {
+		encoder.User = func(_ context.Context, info *ldapattr.UserInfo) (identityquery.EnumerationRecord, error) {
+			record, err := userRecord(info, r.options.Service)
+			return identityquery.EnumerationRecord{Data: record}, err
+		}
+	} else {
+		encoder.Group = func(ctx context.Context, info *ldapattr.GroupInfo) (identityquery.EnumerationRecord, error) {
+			record, err := groupRecord(ctx, service, info, r.options.Service)
+			return identityquery.EnumerationRecord{Data: record}, err
+		}
+	}
+	lease, err := service.Enumerate(ctx, encoder)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Close()
+	rows, err := lease.Page(ctx, service, identityquery.EnumerationMaxRecords, protocol.UserDBMaxResponse)
+	if identityquery.CodeOf(err) == identityquery.EnumerationEnd {
+		return nil, nil
+	}
+	if err != nil {
+		if identityquery.CodeOf(err) == identityquery.NotFound {
+			err = queryError(identityquery.Unavailable, "userdb enumeration checkpoint disappeared")
+		}
+		return nil, err
+	}
+	result := make([]json.RawMessage, len(rows))
+	for i, row := range rows {
+		result[i] = row.Data
+	}
+	return result, nil
+}

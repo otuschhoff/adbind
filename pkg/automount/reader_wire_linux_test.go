@@ -116,6 +116,9 @@ func TestProtectedWireSnapshotPagingAndLargePageWithoutProxyListener(t *testing.
 			}
 			snapshot, err := r.Read(t.Context())
 			if err != nil || snapshot == nil || len(snapshot.Maps[0].Entries) != 30 || searches.Load() != 4 || !session.closed.Load() {
+				for cause := errors.Unwrap(err); cause != nil; cause = errors.Unwrap(cause) {
+					t.Logf("synthetic protected wire search cause: %T: %v", cause, cause)
+				}
 				t.Fatal("protected >1 MiB page failed full bounded snapshot", err, searches.Load())
 			}
 			if server.UserBinds.Load() != 0 || server.PlainOperations.Load() != 0 || !client.ProxyReadReady() {

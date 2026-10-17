@@ -157,11 +157,12 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 					t.Fatal(err)
 				}
 				rawListeners := make(map[string]any)
-				dnsTCP, dnsUDP := nettest.ListenPair(t)
-				kerberosTCP, kerberosUDP := nettest.ListenPair(t)
+				dnsTCP, dnsUDP := nettest.ListenIsolatedPair(t)
+				kerberosTCP, kerberosUDP := nettest.ListenIsolatedPair(t)
 				ports := map[string]int{"dns": dnsTCP.Addr().(*net.TCPAddr).Port, "kerberos": kerberosTCP.Addr().(*net.TCPAddr).Port}
+				addresses := map[string]string{"dns": dnsTCP.Addr().(*net.TCPAddr).IP.String(), "kerberos": kerberosTCP.Addr().(*net.TCPAddr).IP.String()}
 				for name, enabled := range map[string]bool{"dns": dns, "kerberos": kerberos} {
-					listener := map[string]any{"port": ports[name]}
+					listener := map[string]any{"address": addresses[name], "port": ports[name]}
 					if !enabled {
 						listener["enabled"] = false
 					}
@@ -176,11 +177,12 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 				if err := os.WriteFile(path, body, 0600); err != nil {
 					t.Fatal(err)
 				}
-				f := &linuxDirectoryFixture{observe: fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1")),
+				observeTCP, observeUDP := nettest.ListenIsolatedPair(t)
+				f := &linuxDirectoryFixture{observe: observeTCP.Addr().String(),
 					http: &http.Client{Timeout: 200 * time.Millisecond}}
 				// The executable cannot inherit proxy descriptors. Hold both namespaces
 				// until startup, then classify any handoff collision without retrying.
-				for _, reservation := range []interface{ Close() error }{dnsTCP, dnsUDP, kerberosTCP, kerberosUDP} {
+				for _, reservation := range []interface{ Close() error }{dnsTCP, dnsUDP, kerberosTCP, kerberosUDP, observeTCP, observeUDP} {
 					if err := reservation.Close(); err != nil {
 						t.Fatal(err)
 					}

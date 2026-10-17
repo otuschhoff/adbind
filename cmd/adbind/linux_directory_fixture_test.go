@@ -22,6 +22,7 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
@@ -65,25 +66,25 @@ type linuxDirectoryFixture struct {
 	http     *http.Client
 }
 
+func reserveLinuxChildEndpoint(t *testing.T) net.Listener {
+	t.Helper()
+	return nettest.ListenIsolatedTCP(t)
+}
+
 func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string, handler func(*ber.Packet, string) []byte, flags ...string) *linuxDirectoryFixture {
 	t.Helper()
 	cfg, path := runtimeFixture(t, false, true)
-	reserve := func() net.Listener {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { listener.Close() })
-		return listener
-	}
 	// Keep child endpoints owned while the synthetic KDC/LDAP peer allocates ports.
-	ldapReservation, observeReservation := reserve(), reserve()
+	ldapReservation, observeReservation := reserveLinuxChildEndpoint(t), reserveLinuxChildEndpoint(t)
 	ldapPort := ldapReservation.Addr().(*net.TCPAddr).Port
+	ldapHost := ldapReservation.Addr().(*net.TCPAddr).IP.String()
 	cfg.Listeners.LDAP.Port = &ldapPort
+	cfg.Listeners.LDAP.Address = ldapHost
 	kt, err := keytab.Load(cfg.Kerberos.Keytab)
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	upstream := ldaptest.StartMachine(t, kt, handler)
 	caPath := filepath.Join(filepath.Dir(path), "ca.pem")
 	if err := os.WriteFile(caPath, upstream.CAPEM, 0600); err != nil {
@@ -101,7 +102,7 @@ func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string
 		case strings.HasPrefix(line, "service_limits:"):
 			lines = append(lines, "service_limits: {max_connections: 128, max_workers: 256, max_bytes: 536870912, shutdown_timeout: 2s, request_timeout: 3s, io_timeout: 3s}")
 		case strings.HasPrefix(line, "  ldap:"):
-			lines = append(lines, fmt.Sprintf("  ldap: {enabled: true, port: %d}", ldapPort))
+			lines = append(lines, fmt.Sprintf("  ldap: {enabled: true, address: '%s', port: %d}", ldapHost, ldapPort))
 		default:
 			lines = append(lines, line)
 		}
@@ -115,7 +116,7 @@ func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string
 		t.Fatal(err)
 	}
 	f := &linuxDirectoryFixture{upstream: upstream, path: path, state: filepath.Join(filepath.Dir(path), "state"),
-		url:     fmt.Sprintf("ldap://127.0.0.1:%d", *cfg.Listeners.LDAP.Port),
+		url:     "ldap://" + ldapReservation.Addr().String(),
 		observe: observeReservation.Addr().String(), http: &http.Client{Timeout: time.Second}}
 	args := []string{"--config", path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
 	t.Logf("shipped fixture LDAP=%s upstream=%s KDC=%s observe=%s", f.url, upstream.URL, upstream.KDC, f.observe)
@@ -126,7 +127,7 @@ func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string
 		t.Fatal(err)
 	}
 	f.process = launchLinuxProcess(t, binary, append(args, flags...), nil, "")
-	waitLinux(t, func() bool { return f.snapshot(t).DirectoryReady }, "shipped protected directory readiness")
+	waitLinux(t, func() bool { return f.ready(t) }, "shipped protected directory and listener readiness")
 	return f
 }
 
@@ -159,6 +160,23 @@ func (f *linuxDirectoryFixture) dial(t *testing.T) *ldap.Conn {
 		}
 	})
 	return conn
+}
+
+func (f *linuxDirectoryFixture) ready(t *testing.T) bool {
+	t.Helper()
+	status := f.snapshot(t)
+	if !status.DirectoryReady {
+		return false
+	}
+	for _, endpoint := range status.Listeners.Endpoints {
+		if endpoint.Service == "ldap" && endpoint.Transport == "tcp" {
+			if err := fixtureBindFailure(true, endpoint.ErrorCode, endpoint.Error); err != nil {
+				t.Fatal("shipped LDAP listener startup", err)
+			}
+			return endpoint.State == "bound"
+		}
+	}
+	return false
 }
 
 func (f *linuxDirectoryFixture) replace(t *testing.T, from, to string) {
@@ -194,7 +212,11 @@ func (f *linuxDirectoryFixture) startTLS(t *testing.T, conn *ldap.Conn) {
 	if !roots.AppendCertsFromPEM(public) {
 		t.Fatal("fixture proxy identity could not be trusted")
 	}
-	if err := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12}); err != nil {
+	host, _, err := net.SplitHostPort(strings.TrimPrefix(f.url, "ldap://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.StartTLS(&tls.Config{RootCAs: roots, ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
 		t.Fatal(err)
 	}
 }

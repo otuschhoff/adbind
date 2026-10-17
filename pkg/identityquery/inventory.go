@@ -142,6 +142,7 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 	return execute(ctx, s, func(view session) ([]*ldapattr.GroupInfo, error) {
 		var result []*ldapattr.GroupInfo
 		seen := make(map[uint32]bool)
+		size := 0
 		for i, backend := range view.backends {
 			var groups []*ldapattr.GroupInfo
 			var err error
@@ -209,6 +210,19 @@ func (s *Service) groups(ctx context.Context, posix, complete bool) ([]*ldapattr
 				}
 				if len(s.scopes) > 1 && !complete {
 					copy.Name += "@" + s.scopes[i].DNSName
+				}
+				if complete {
+					n := enumerationRecordOverhead + len(copy.Name) + len(copy.Domain) + len(copy.SID) + len(copy.DN)
+					for _, member := range copy.Members {
+						n += 16 + len(member)
+						if n > EnumerationMaxBytes-size {
+							return nil, failure(TooLarge, errors.New("group inventory exceeds snapshot budget"))
+						}
+					}
+					if n > EnumerationMaxBytes-size {
+						return nil, failure(TooLarge, errors.New("group inventory exceeds snapshot budget"))
+					}
+					size += n
 				}
 				result = append(result, copy)
 				if complete && len(result) > EnumerationMaxRecords {

@@ -1,0 +1,446 @@
+{
+  "schema": 1,
+  "evidence_directory": "/var/tmp/adbind-qualification/files/lq073-upstream",
+  "results_directory": "/var/tmp/adbind-qualification/files/lq073-upstream/qualification",
+  "tuples": [
+    {
+      "id": "ubuntu2404-amd64",
+      "image_id": "sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533",
+      "version": "255.4-1ubuntu8.17",
+      "elf_class": 2,
+      "userdbctl": {
+        "path": "/usr/bin/userdbctl",
+        "sha256": "b5150a4cbf4dcdf5faff375b34ad7f4c2dd3b9e3dff459b167dbec375fea32cc",
+        "elf_class": 2
+      },
+      "varlinkctl": {
+        "path": "/usr/bin/varlinkctl",
+        "sha256": "a3c2689798eb4e9a3bc055f92c2e483045d8d25415bcc2bf071ccb2ab6274963",
+        "elf_class": 2
+      },
+      "ld_library_path": "/original/usr/lib64/systemd:/original/usr/lib64:/original/usr/lib/x86_64-linux-gnu/systemd:/original/usr/lib/i386-linux-gnu/systemd:/original/usr/lib/x86_64-linux-gnu:/original/usr/lib/i386-linux-gnu:/original/lib/x86_64-linux-gnu:/original/lib/i386-linux-gnu",
+      "libraries": [
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-fido2.so",
+          "sha256": "6a16c6ce47fa8d2c28185686ff028e392216a2b9003c610ff5bb03b12148daa0"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-pkcs11.so",
+          "sha256": "31ef18e76a09a6e84ab151a0ffbfc96ad58c0255f1bee6e2230d0e8f3f9a9161"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so",
+          "sha256": "45febdb1e8336ee764c039d78ba2edae5f6e6af9f995606e2579e483b669a8d2"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libkmod.so.2.4.1",
+          "sha256": "6108903e15200313fd0bb71bb7e17d8fb8d01a01fa7f3dd1649d4f0c6187c8d3"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/systemd/libsystemd-core-255.so",
+          "sha256": "8fbd0414497f255d82f533ab9cc352a70cb3984f6590b8ca739ed297944d45d6"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-255.so",
+          "sha256": "356f170e9e3a9dfb8026448b81d999863794e30f9c7136b4dfdd0b7abbf73116"
+        },
+        {
+          "path": "/usr/share/lintian/overrides/libsystemd-shared",
+          "sha256": "591db1e50be660004c884f179d39bb93c962f20fceacee074d911fa69b0c297c"
+        }
+      ],
+      "packages": [
+        {
+          "file": "libkmod2_31+20240202-2ubuntu7.2_amd64.deb",
+          "sha256": "a9cbdc424bc0a5c8af3d6445488a48de76df5ff4d76b7dab8aaf88f712358bbc",
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/k/kmod/libkmod2_31+20240202-2ubuntu7.2_amd64.deb"
+        },
+        {
+          "file": "libsystemd-shared_255.4-1ubuntu8.17_amd64.deb",
+          "sha256": "8722a69d99c1a7e6f72c5389e9c6d8053d95d2f5f4fede5dc83118f735812518",
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/libsystemd-shared_255.4-1ubuntu8.17_amd64.deb"
+        },
+        {
+          "file": "systemd-userdbd_255.4-1ubuntu8.17_amd64.deb",
+          "sha256": "22e942cbb0a7c158f4de687787feb17b718e60f6f36fbfea9b27944be1ec9147",
+          "url": "https://archive.ubuntu.com/ubuntu/pool/universe/s/systemd/systemd-userdbd_255.4-1ubuntu8.17_amd64.deb"
+        },
+        {
+          "file": "systemd_255.4-1ubuntu8.17_amd64.deb",
+          "sha256": "250345b73e42a97ee71cae7c1e470897dfad3c639eb0a7aafe4f9a3a29871cb2",
+          "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_255.4-1ubuntu8.17_amd64.deb"
+        }
+      ],
+      "measured_version": "systemd 255 (255.4-1ubuntu8.17)"
+    },
+    {
+      "id": "debian12-amd64",
+      "image_id": "sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746",
+      "version": "252.39-1~deb12u2",
+      "elf_class": 2,
+      "userdbctl": {
+        "path": "/usr/bin/userdbctl",
+        "sha256": "3f48d98dc631b675bed26fe38e896ba61559d078bba677732e811ed507c53c20",
+        "elf_class": 2
+      },
+      "varlinkctl": null,
+      "ld_library_path": "/original/usr/lib64/systemd:/original/usr/lib64:/original/usr/lib/x86_64-linux-gnu/systemd:/original/usr/lib/i386-linux-gnu/systemd:/original/usr/lib/x86_64-linux-gnu:/original/usr/lib/i386-linux-gnu:/original/lib/x86_64-linux-gnu:/original/lib/i386-linux-gnu",
+      "libraries": [
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-fido2.so",
+          "sha256": "e34989ce48090de636b9df4525b2ea0b3530bb618d0f08e3d397b95a7ef3b60a"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-pkcs11.so",
+          "sha256": "ee54260f6b90bb4516cec2dd8f7054fdd553704a69088e6bcb674a477996c13b"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so",
+          "sha256": "0b278d4e0531ddb64e6e4ad21734eb59346d9f774c8f9c705f7a66490610aa61"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libip4tc.so.2.0.0",
+          "sha256": "1a9f25a04f76132a416c62c47f850644aa3aa2d7f196fe27e8a5700c8f4114ba"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/libkmod.so.2.4.0",
+          "sha256": "43dde0a5a18efb37f2b0724fb84afaeeb0150a5e237b496c8063843b761d444a"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/systemd/libsystemd-core-252.so",
+          "sha256": "5905e10fbaf34750d8ee4f9b8e305ae31276a537cc2aa41ed50f3095660b5ecb"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-252.so",
+          "sha256": "53ad8900668016aae7347c5f46c1de9130bd555261c873b2fe454633724089e5"
+        },
+        {
+          "path": "/usr/share/lintian/overrides/libsystemd-shared",
+          "sha256": "55dcc2cd244a93797630504a6330fc9e959a0d7ee1e998d8d8051468b742d605"
+        }
+      ],
+      "packages": [
+        {
+          "file": "libip4tc2_1.8.9-2_amd64.deb",
+          "sha256": "f2c48b367f9ec13f9aa577e7ccf81b371ce5d5fe22dddf9d7aa99f1e0bb7cfc4",
+          "url": "https://deb.debian.org/debian/pool/main/i/iptables/libip4tc2_1.8.9-2_amd64.deb"
+        },
+        {
+          "file": "libkmod2_30+20221128-1_amd64.deb",
+          "sha256": "af63bbbfc15fbd1f254b15c393b3b95b18b18cc81348fc1b4f1c9c34b4d672d7",
+          "url": "https://deb.debian.org/debian/pool/main/k/kmod/libkmod2_30+20221128-1_amd64.deb"
+        },
+        {
+          "file": "libsystemd-shared_252.39-1~deb12u2_amd64.deb",
+          "sha256": "01458465c816b9eb63b92241869ddb46f332b8f498cf7a5979b84ec293cfdfda",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/libsystemd-shared_252.39-1~deb12u2_amd64.deb"
+        },
+        {
+          "file": "systemd-userdbd_252.39-1~deb12u2_amd64.deb",
+          "sha256": "9a9961bcffdb28cf91c8df4541a5f8b800408d6e76fcb4b8ac657b0d9bdb6086",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/systemd-userdbd_252.39-1~deb12u2_amd64.deb"
+        },
+        {
+          "file": "systemd_252.39-1~deb12u2_amd64.deb",
+          "sha256": "286f879c537bfba92e59d580c075ad20ab49020244c79634656850a306dd462b",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/systemd_252.39-1~deb12u2_amd64.deb"
+        }
+      ],
+      "measured_version": "systemd 252 (252.39-1~deb12u2)"
+    },
+    {
+      "id": "debian13-amd64",
+      "image_id": "sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09",
+      "version": "257.13-1~deb13u1",
+      "elf_class": 2,
+      "userdbctl": {
+        "path": "/usr/bin/userdbctl",
+        "sha256": "3108f148e510bc65fab38022bfd282d7b464900b7cdaedaee85045a0cd582bd2",
+        "elf_class": 2
+      },
+      "varlinkctl": {
+        "path": "/usr/bin/varlinkctl",
+        "sha256": "aa9d600442bac7242b59434efd8d7f2ec80997960a33b90cafe705db0739b8d6",
+        "elf_class": 2
+      },
+      "ld_library_path": "/original/usr/lib64/systemd:/original/usr/lib64:/original/usr/lib/x86_64-linux-gnu/systemd:/original/usr/lib/i386-linux-gnu/systemd:/original/usr/lib/x86_64-linux-gnu:/original/usr/lib/i386-linux-gnu:/original/lib/x86_64-linux-gnu:/original/lib/i386-linux-gnu",
+      "libraries": [
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/systemd/libsystemd-core-257.so",
+          "sha256": "1f7ea1b1aae9272febf71b7a74321c85327c53f1b163016063e6d09bc2677fc5"
+        },
+        {
+          "path": "/usr/lib/x86_64-linux-gnu/systemd/libsystemd-shared-257.so",
+          "sha256": "9f6f06ff4883d23eee5e628c625878e8bc7f60613e945e04ead7793ae969f37c"
+        },
+        {
+          "path": "/usr/share/lintian/overrides/libsystemd-shared",
+          "sha256": "591db1e50be660004c884f179d39bb93c962f20fceacee074d911fa69b0c297c"
+        }
+      ],
+      "packages": [
+        {
+          "file": "libsystemd-shared_257.13-1~deb13u1_amd64.deb",
+          "sha256": "2d349824e57f88507e2a33360610d8afc143a4ad5e80ee4bf8f37b826d6f37f9",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/libsystemd-shared_257.13-1~deb13u1_amd64.deb"
+        },
+        {
+          "file": "systemd-userdbd_257.13-1~deb13u1_amd64.deb",
+          "sha256": "53ebcb979b377982b25d54cf926321602374f5bfe66e79c4174992e8a937d493",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/systemd-userdbd_257.13-1~deb13u1_amd64.deb"
+        },
+        {
+          "file": "systemd_257.13-1~deb13u1_amd64.deb",
+          "sha256": "ee81302a1d5b7434762b6e784a572854d4b6cf6235e33e2d104ad4e1cae71ab4",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/systemd_257.13-1~deb13u1_amd64.deb"
+        }
+      ],
+      "measured_version": "systemd 257 (257.13-1~deb13u1)"
+    },
+    {
+      "id": "leap16-amd64",
+      "image_id": "sha256:64ddf0686792fa6f82c2b4fac883b5f84367d4746a3e9f68bb34672b53f86f24",
+      "version": "257.13-160000.4.1",
+      "elf_class": 2,
+      "userdbctl": {
+        "path": "/usr/bin/userdbctl",
+        "sha256": "31666a35a29de1b3e343edff4d543dea7ff846be88ca26f4fc5d0d8ad7b8e6c6",
+        "elf_class": 2
+      },
+      "varlinkctl": {
+        "path": "/usr/bin/varlinkctl",
+        "sha256": "0ebc8f73055e721fc96a3b762ce0dedc6c070337d0d26455892490f668c3f42a",
+        "elf_class": 2
+      },
+      "ld_library_path": "/original/usr/lib64/systemd:/original/usr/lib64:/original/usr/lib/x86_64-linux-gnu/systemd:/original/usr/lib/i386-linux-gnu/systemd:/original/usr/lib/x86_64-linux-gnu:/original/usr/lib/i386-linux-gnu:/original/lib/x86_64-linux-gnu:/original/lib/i386-linux-gnu",
+      "libraries": [
+        {
+          "path": "/usr/lib64/libnss_myhostname.so.2",
+          "sha256": "c310f5cdf7f6f311fd9445f734e3fcc8dfca52a78349dd942ccbca72896ab68e"
+        },
+        {
+          "path": "/usr/lib64/libnss_systemd.so.2",
+          "sha256": "511fbbfc065ddcbbc7426dd81bc79cfd16a4d30c1485a766ce38866302b5d489"
+        },
+        {
+          "path": "/usr/lib64/libseccomp.so.2.6.0",
+          "sha256": "5b60f644e5e0067dddb053737deaad9c0ec761c9de1412603ee3819ed1c2b550"
+        },
+        {
+          "path": "/usr/lib64/security/pam_systemd_loadkey.so",
+          "sha256": "39a9bf21a103d6e002362d1d7cc3185787f0fd5c27994463402ee59490107668"
+        },
+        {
+          "path": "/usr/lib64/security/pam_systemd.so",
+          "sha256": "9c7dd64e4e6534e748ae574a8c7285b62a66ae4a8c3c49c7b8934e88a5b19be9"
+        },
+        {
+          "path": "/usr/lib64/systemd/libsystemd-core-257.13-160000.4.1.so",
+          "sha256": "4a7b1fa6b31428a3ca0f3c1714f2a5ccd9b40615ba5b19d5b814bb188969f784"
+        },
+        {
+          "path": "/usr/lib64/systemd/libsystemd-shared-257.13-160000.4.1.so",
+          "sha256": "258af146b545c76bb838736526ea927a2fc3baa2f975093edb64c86b7c1aced6"
+        },
+        {
+          "path": "/usr/share/man/man8/libnss_myhostname.so.2.8.gz",
+          "sha256": "7b1a82cbdfbf8886385715b449295531bc40bc9fd57870ba58326589a4a6312d"
+        },
+        {
+          "path": "/usr/share/man/man8/libnss_systemd.so.2.8.gz",
+          "sha256": "054734bce4c8bcbee35d812e59cce74db517a418fa8cb206346cc435fa5a9f76"
+        }
+      ],
+      "packages": [
+        {
+          "file": "libseccomp2-2.6.0-160000.2.2.x86_64.rpm",
+          "sha256": "e14527f69e019b595a2d7dfaa11b8b35f6ba02675f25dc001cd43b7c89552c3b",
+          "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/libseccomp2-2.6.0-160000.2.2.x86_64.rpm"
+        },
+        {
+          "file": "systemd-257.13-160000.4.1.x86_64.rpm",
+          "sha256": "d27192f8967f21023360a0cb12db1b0ebcaab51d5b69ba61cf70d725327f4724",
+          "url": "https://download.opensuse.org/distribution/leap/16.0/repo/oss/x86_64/systemd-257.13-160000.4.1.x86_64.rpm"
+        }
+      ],
+      "measured_version": "systemd 257 (257.13+suse.131.g575b4807b7)"
+    },
+    {
+      "id": "fedora44-amd64",
+      "image_id": "sha256:fca445270c7aca2175c913c06981230e90d47a7076ab825b67570bd342d3492b",
+      "version": "259.9-1.fc44",
+      "elf_class": 2,
+      "userdbctl": {
+        "path": "/usr/bin/userdbctl",
+        "sha256": "83aa20e37124f3a4583773e3cfd4afe9bcbc176cd41a6255ca582283650a10af",
+        "elf_class": 2
+      },
+      "varlinkctl": {
+        "path": "/usr/bin/varlinkctl",
+        "sha256": "367a0a2e557caf89352ce1fa0db8fe2fcdc448a5f16e4687a5a4fa9cc1768a8c",
+        "elf_class": 2
+      },
+      "ld_library_path": "/original/usr/lib64/systemd:/original/usr/lib64:/original/usr/lib/x86_64-linux-gnu/systemd:/original/usr/lib/i386-linux-gnu/systemd:/original/usr/lib/x86_64-linux-gnu:/original/usr/lib/i386-linux-gnu:/original/lib/x86_64-linux-gnu:/original/lib/i386-linux-gnu",
+      "libraries": [],
+      "packages": [
+        {
+          "file": "systemd-259.9-1.fc44.x86_64.rpm",
+          "sha256": "e5ebedb5c7b0893ec884cf8f187b39c6937d1b753c888f8b5f30761217400c88",
+          "url": "https://dl.fedoraproject.org/pub/fedora/linux/updates/44/Everything/x86_64/Packages/s/systemd-259.9-1.fc44.x86_64.rpm"
+        },
+        {
+          "file": "systemd-shared-259.9-1.fc44.x86_64.rpm",
+          "sha256": "5164dd19e6330fcac0158b75ecc9678bbef8e7f47d8966ee42904542fb54c64f",
+          "url": "https://dl.fedoraproject.org/pub/fedora/linux/updates/44/Everything/x86_64/Packages/s/systemd-shared-259.9-1.fc44.x86_64.rpm"
+        }
+      ],
+      "measured_version": "systemd 259 (259.9-1.fc44)"
+    },
+    {
+      "id": "debian12-i386",
+      "image_id": "sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369",
+      "version": "252.39-1~deb12u2",
+      "elf_class": 1,
+      "userdbctl": {
+        "path": "/usr/bin/userdbctl",
+        "sha256": "212cd272ad9d61e0fabc7abbd037c23c0f8ec88d429b2367917d1dc6e1b3e8de",
+        "elf_class": 1
+      },
+      "varlinkctl": null,
+      "ld_library_path": "/original/usr/lib64/systemd:/original/usr/lib64:/original/usr/lib/x86_64-linux-gnu/systemd:/original/usr/lib/i386-linux-gnu/systemd:/original/usr/lib/x86_64-linux-gnu:/original/usr/lib/i386-linux-gnu:/original/lib/x86_64-linux-gnu:/original/lib/i386-linux-gnu",
+      "libraries": [
+        {
+          "path": "/usr/lib/i386-linux-gnu/cryptsetup/libcryptsetup-token-systemd-fido2.so",
+          "sha256": "c60893fcc4c0176715e5be5ad73f1f9a49f4ba983744f939a061c7f009cc100b"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/cryptsetup/libcryptsetup-token-systemd-pkcs11.so",
+          "sha256": "54e6167526c8b98e410b69fe2f4daa35a72b80b9974d264ce5e67a501ca50b5c"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so",
+          "sha256": "07abea9ea4354ead2a6d76a21512537865c06b29f1bbfe498b819a1b57f99aa6"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/libblkid.so.1.1.0",
+          "sha256": "3c4bdb3e741b0922fce31dbe74bbb54cabcac488c146cac3460541f7f8aa5f32"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/libip4tc.so.2.0.0",
+          "sha256": "caf1136dca705e2b1d4d385ec451c2a7e7882bc76c786170addbb9c4c68dd155"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/libkmod.so.2.4.0",
+          "sha256": "7de9e1a7d0b9b0bb722c5b048a401048f217a92b633484d18d889bab6cfbbb2d"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/libmount.so.1.1.0",
+          "sha256": "f5b2d7791bb14f75a8d5d88db69322fe401b1e8b4b2fae97e5e126afe02fc2a3"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/libseccomp.so.2.5.4",
+          "sha256": "85f069239f28b9c3f98d3dc268daaf23121d508e7fe85ace038c4bbfa3af74f3"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/systemd/libsystemd-core-252.so",
+          "sha256": "5c550335daec77c37b928b27b341c63fe984adb7f91b789d3dee41b5af3dd20e"
+        },
+        {
+          "path": "/usr/lib/i386-linux-gnu/systemd/libsystemd-shared-252.so",
+          "sha256": "f7bb99747f7d3216e4fbcea5ee021715f1127e6cb7f18c47a8652f45a8b701d7"
+        },
+        {
+          "path": "/usr/share/lintian/overrides/libsystemd-shared",
+          "sha256": "55dcc2cd244a93797630504a6330fc9e959a0d7ee1e998d8d8051468b742d605"
+        }
+      ],
+      "packages": [
+        {
+          "file": "libblkid1_2.38.1-5+deb12u3_i386.deb",
+          "sha256": "239ced602de059f88a86cde6af38fb0fc6a3193a3937c8e624c9d0c60831d430",
+          "url": "https://deb.debian.org/debian/pool/main/u/util-linux/libblkid1_2.38.1-5+deb12u3_i386.deb"
+        },
+        {
+          "file": "libip4tc2_1.8.9-2_i386.deb",
+          "sha256": "9ef4dc207318d127f5c663653aabda36acc0a97dde88d57d256fb7e0f203103e",
+          "url": "https://deb.debian.org/debian/pool/main/i/iptables/libip4tc2_1.8.9-2_i386.deb"
+        },
+        {
+          "file": "libkmod2_30+20221128-1_i386.deb",
+          "sha256": "c697b28e1c1c13590f2345cc0bf56437f96381d4e3accea1dfc3d4ff2a1f5ceb",
+          "url": "https://deb.debian.org/debian/pool/main/k/kmod/libkmod2_30+20221128-1_i386.deb"
+        },
+        {
+          "file": "libmount1_2.38.1-5+deb12u3_i386.deb",
+          "sha256": "fea906e66b4b5c2f3cd6b3563f813e3cf7b3e007f21fd14101a99ab9f2451efb",
+          "url": "https://deb.debian.org/debian/pool/main/u/util-linux/libmount1_2.38.1-5+deb12u3_i386.deb"
+        },
+        {
+          "file": "libseccomp2_2.5.4-1+deb12u1_i386.deb",
+          "sha256": "acf0383c6c39cd97735a461a422ecf5c7789f9049a65b43c74711e576d403698",
+          "url": "https://deb.debian.org/debian/pool/main/libs/libseccomp/libseccomp2_2.5.4-1+deb12u1_i386.deb"
+        },
+        {
+          "file": "libsystemd-shared_252.39-1~deb12u2_i386.deb",
+          "sha256": "7800b237ee7d14d5131587748e7059c695532cb5e39460b5d92178800f0fead2",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/libsystemd-shared_252.39-1~deb12u2_i386.deb"
+        },
+        {
+          "file": "systemd-userdbd_252.39-1~deb12u2_i386.deb",
+          "sha256": "1238415192c43c82d19e12e281363ad67e2fcc12daf4619ac7349956ce0780a7",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/systemd-userdbd_252.39-1~deb12u2_i386.deb"
+        },
+        {
+          "file": "systemd_252.39-1~deb12u2_i386.deb",
+          "sha256": "1e3245d2fe8789cecb84526f834a17067d83958792bf79835c99112d5681fae4",
+          "url": "https://deb.debian.org/debian/pool/main/s/systemd/systemd_252.39-1~deb12u2_i386.deb"
+        }
+      ],
+      "measured_version": "systemd 252 (252.39-1~deb12u2)"
+    }
+  ],
+  "unavailable": [
+    {
+      "id": "ubuntu2204-amd64",
+      "image_id": "sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b",
+      "version": "249.11-0ubuntu3.22",
+      "reason": "Vendor debian/rules explicitly configures -Duserdb=false. Actual systemd package lacks userdbctl and varlinkctl. Not substituted with newer or foreign callers.",
+      "package": {
+        "file": "systemd_249.11-0ubuntu3.22_amd64.deb",
+        "sha256": "7c7f94c8baf06ae99221537fc556edf302c597b2d7c93ea4b09986aaae71c253",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_249.11-0ubuntu3.22_amd64.deb"
+      },
+      "source_package": {
+        "file": "systemd_249.11-0ubuntu3.22.debian.tar.xz",
+        "sha256": "4ce334b6483e938692c7fa1a29c6c69a518053a62b2b67752d57fcadf24bce57",
+        "url": "https://archive.ubuntu.com/ubuntu/pool/main/s/systemd/systemd_249.11-0ubuntu3.22.debian.tar.xz"
+      },
+      "build_proof": {
+        "path": "packaging/debian/rules",
+        "sha256": "5b52554c56839359a6bf0cdd5566256817f39adffdc06243ec8a5bf4154a0d0c",
+        "disabled_option": "-Duserdb=false"
+      }
+    },
+    {
+      "id": "rocky9-amd64",
+      "image_id": "sha256:baff40c4c4ec025128984353982aa04a35179431979c3f62ea75128fd31d0f57",
+      "version": "252-67.el9_8.6.rocky.0.1",
+      "reason": "Vendor source RPM systemd.spec explicitly configures -Duserdb=false. Actual systemd RPM lacks userdbctl and varlinkctl. Not substituted with Fedora or upstream-built callers.",
+      "package": {
+        "file": "systemd-252-67.el9_8.6.rocky.0.1.x86_64.rpm",
+        "sha256": "ccc3ceac309c0829ec7a6c03cc22a95f131041098e58b82dca823b6327c6f166",
+        "url": "https://download.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/Packages/s/systemd-252-67.el9_8.6.rocky.0.1.x86_64.rpm"
+      },
+      "source_package": {
+        "file": "systemd-252-67.el9_8.6.rocky.0.1.src.rpm",
+        "sha256": "388bd6bda218a16592f1f5365c260db74bd86287fc4c5d880a3d1473ceb686cc",
+        "url": "https://dl.rockylinux.org/pub/rocky/9/BaseOS/source/tree/Packages/s/systemd-252-67.el9_8.6.rocky.0.1.src.rpm"
+      },
+      "build_proof": {
+        "path": "packaging/systemd.spec",
+        "sha256": "1a4c81bf330015359ed33636d8a36c6b668e70fcd5407414c4f4a6e1744b3ac7",
+        "disabled_option": "-Duserdb=false"
+      }
+    }
+  ]
+}
