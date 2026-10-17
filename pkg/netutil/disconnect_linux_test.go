@@ -16,6 +16,7 @@ func TestQueryConnectionDetectsFullCloseButPreservesHalfClose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			defer listener.Close()
 			client, err := net.DialUnix("unix", nil, address)
 			if err != nil {
@@ -70,5 +71,49 @@ func TestQueryConnectionDetectsFullCloseButPreservesHalfClose(t *testing.T) {
 				t.Fatal("full peer close did not cancel directory work")
 			}
 		})
+	}
+}
+
+func TestQueryConnectionStopDoesNotWaitForPoll(t *testing.T) {
+	address := &net.UnixAddr{Name: filepath.Join(t.TempDir(), "pipe"), Net: "unix"}
+	listener, err := net.ListenUnix("unix", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	var elapsed time.Duration
+	for range 20 {
+		client, err := net.DialUnix("unix", nil, address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server, err := listener.AcceptUnix()
+		if err != nil {
+			client.Close()
+			t.Fatal(err)
+		}
+		parent, cancel := context.WithCancel(t.Context())
+		ctx, stop, err := QueryConnectionContext(parent, server)
+		if err != nil {
+			client.Close()
+			server.Close()
+			cancel()
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		start := time.Now()
+		cancel()
+		if err := stop(); err != nil {
+			t.Error(err)
+		}
+		elapsed += time.Since(start)
+		if err := stop(); err != nil || ctx.Err() != context.Canceled {
+			t.Error("monitor stop was not idempotent", err, ctx.Err())
+		}
+		client.Close()
+		server.Close()
+	}
+	if elapsed >= 500*time.Millisecond {
+		t.Fatalf("twenty canceled monitors retained their polling delay: %s", elapsed)
 	}
 }

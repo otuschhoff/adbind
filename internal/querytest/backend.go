@@ -25,6 +25,7 @@ type Backend struct {
 	Calls    *atomic.Int64
 	Revision *atomic.Uint64
 	Fail     error
+	Before   func(context.Context) error
 }
 
 func New(t testing.TB) (*identityquery.Service, *Backend) {
@@ -74,7 +75,13 @@ func New(t testing.TB) (*identityquery.Service, *Backend) {
 
 func (b *Backend) check() error {
 	b.Calls.Add(1)
-	return errors.Join(b.Context.Err(), b.Fail)
+	if err := errors.Join(b.Context.Err(), b.Fail); err != nil {
+		return err
+	}
+	if b.Before != nil {
+		return b.Before(b.Context)
+	}
+	return nil
 }
 
 func (b *Backend) user(match func(*ldapattr.UserInfo) bool) (*ldapattr.UserInfo, error) {

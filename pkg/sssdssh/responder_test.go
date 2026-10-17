@@ -21,7 +21,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-func sshResponder(t *testing.T, change func(*identityquery.Scope)) (*Responder, []byte) {
+func sshResponder(t testing.TB, change func(*identityquery.Scope)) (*Responder, []byte) {
 	t.Helper()
 	public, err := ssh.NewPublicKey(ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, 32)).Public())
 	if err != nil {

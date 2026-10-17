@@ -2970,6 +2970,125 @@ only the selected LQ07.3 subset: no live AD, host discovery/NSS migration,
 authentication or release certification is claimed. NSCD remains explicitly
 deferred; Level C is incomplete and LQ08 remains open.
 
+### 7.20 LQ08.1 offline capacity and reliability
+
+**Objective and boundary:** reproducible synthetic capacity measurements and
+cross-adapter overload/lifecycle assertions, not live AD, host NSS or release
+certification. This closes the offline measurement unit, not all of LQ08.
+
+**Structure and decisions:** `cmd/adbind/linux_query_capacity_test.go` drives
+the actual Linux generation manager, shared admission owner and disposable Unix
+endpoints for native winbind/SSSD NSS/nslcd/userdb. Its bounded wire drivers
+validate exact canonical names, member counts, complete enumeration and source
+generation, rather than using typed-service latency as transport evidence.
+`linux_cache_capacity_test.go` separately runs the shipped daemon with existing
+synthetic KDC/LDAP peers: warm reads make exactly zero upstream calls, cold
+misses cycle sixteen bounded keys against four storage entries, and supported
+negative-cache-policy reloads must expose the new source version after client
+reconnection. OS/AD/client-cache coldness is not inferred from these cases.
+Five extension owners provide 22 component cases: autofs/SSH/sudo public
+handlers over memory connections, WINS public response projection, and
+authenticated InfoPipe over a private D-Bus daemon. These are deliberately not
+presented as five more full Unix/stock-client measurements.
+
+**Reproduction:** on Linux with the existing fixture dependencies, run
+`make query-bench QUERY_BENCH_OUTPUT=/absolute/path/query-bench.txt`.
+No new dependency, protocol, production benchmark command or host modification
+is required. The output records revision/worktree state, toolchain, OS/ABI,
+kernel, CGO mode, CPU model, four logical Go CPUs (including the Go child
+daemon), serialized package jobs, three 100ms repetitions and race-off mode.
+There are **46 scenarios / 138 measurements**. Ordinary correctness tests also
+run in the unchanged maintained gate; race timings are not mixed into throughput.
+For selected reliability repetition:
+
+```sh
+env -u TMPDIR -u GOROOT GOTOOLCHAIN=go1.26.9 go test \
+  -race -short -shuffle=on -count=10 -timeout=120s \
+  ./cmd/adbind ./pkg/netutil \
+  -run '^(TestLinuxQueryCapacity|TestQueryConnection)'
+```
+
+**Measured snapshot:** Linux amd64/v1, Go 1.26.9, kernel
+`6.12.111+deb13-amd64`, QEMU Virtual CPU 2.5+, `-cpu=4`, synthetic source.
+Ranges below are minimum..maximum **mean ms/op across three repetitions**,
+not percentile ranges or hardware-independent SLAs.
+
+| Actual runtime transport | Warm | Reconnect | Generation refresh | 256-member group | 128-user complete enumeration |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Native winbind | 0.066..0.068 | 0.326..0.336 | 33.82..37.23 | 2.42..2.45 | 2.33..3.03 |
+| SSSD NSS | 0.054..0.071 | 0.179..0.215 | 34.62..36.16 | 2.16..2.41 | 1.66..2.23 |
+| nslcd | 0.232..0.282 | 0.233..0.279 | 35.39..37.59 | 2.50..3.30 | 2.23..2.30 |
+| userdb | 0.077..0.150 | 0.217..0.245 | 37.84..40.45 | 2.04..2.52 | 3.05..3.59 |
+
+Warm means a reused published generation and, where supported, connection;
+nslcd necessarily reconnects for every operation. Refresh includes actual
+synthetic generation preparation/publication, not just a lookup afterward.
+Four concurrent mixed-family clients measure 0.050..0.055 aggregate ms/op
+(about 18,200..20,000 operations/second); this is not per-client latency.
+Protected LDAP cache warm/miss/reload-plus-reconnect means are
+0.265..0.301 / 0.777..1.060 / 112.72..117.75 ms/op respectively.
+Representative near-limit component means are autofs 2.99..3.35 ms
+(512-entry snapshot, 128 returned), SSH 0.844..1.312 ms (64 large structural
+key blobs), sudo 0.371..0.501 ms (eight 16000-byte command values), InfoPipe
+21.69..25.24 ms (896 member paths / 65477 accounted bytes), and WINS
+0.0031..0.0036 ms (255-byte text). WINS's one-byte overflow must fail, not truncate.
+
+Core output includes allocations, response bytes, backend calls and p50/p95/p99
+power-of-two upper-nanosecond buckets; each bound is at most twice the actual
+order statistic. Largest observed p99 buckets are 1.049 ms for warm/mixed,
+1.049 ms for reconnect, 8.389 ms for group/enumeration and 67.109 ms for refresh.
+Every 64 operations it samples whole-process RSS/heap/FDs/goroutines; output also
+includes drained resources and whole-process workload-plus-drain CPU ns/op.
+Sampled ranges were 83.2..91.5 MB RSS, 50.9..57.9 MB heap, 23..26 FDs and
+12..16 goroutines, draining to 23 FDs / 12 goroutines. These include the Go
+client, observer and cached shipped-daemon build bytes, are not adapter-exclusive
+footprints or unsampled true peaks. Cache benchmark allocations belong to the
+parent client/synthetic peer, not the child daemon; InfoPipe projection bytes
+are not D-Bus wire bytes. Synthetic linear backend scans contribute to large
+projection cost; source-call counts, not invented production LDAP scaling,
+are reported.
+Timings include instrumented Go client construction/validation, not stock-client
+throughput. Enumeration response-byte accounting includes start/page/EOF/end
+control replies as well as records.
+
+**Assertions and reassessment:** separate tests isolate global connection,
+worker and byte limits. Four families hold exactly four framing workers and
+20 MiB; each additional family is rejected before provider work with zero
+queue, then recovers. Blocked-source disconnect, request deadline, refresh
+and shutdown cannot publish positives or turn unavailability into absence.
+Repeated mixed lookup/group/enumeration returns descriptors/goroutines to its
+baseline and releases all admission/snapshot leases. A separately validated
+384-user, near-512-KiB non-reading userdb stream cannot starve the other three
+families; disconnect, refresh-plus-disconnect and shutdown drain its owners.
+Reply validation rejects duplicate/omitted names, partial group payloads and
+unterminated oversized JSON without unbounded delimiter reads. Client timeout
+is a test failure, not acceptable cancellation evidence.
+
+Measurements exposed a real 50ms disconnect-monitor stop delay, particularly
+visible on one-request nslcd connections. Linux monitoring now owns a bounded
+nonblocking close-on-exec eventfd per Unix connection to wake poll on cancellation;
+stop joins the callback/monitor before closing that descriptor, is idempotent,
+and retains the original half-close semantics and bounded poll-error fallback.
+The new twenty-stop regression fails against the old monitor at 898ms and
+passes with wakeup. One extra descriptor per admitted Unix connection is an
+explicit resource cost, not an unbounded background queue.
+
+**Validation:** final ten shuffled capacity/monitor race cohorts pass
+(daemon 69.225 seconds). The native winbind and SSSD NSS original-client
+matrices pass; nslcd and userdb original-client matrices pass with independently
+verified nested-race fixtures. Prior receipts are preserved separately.
+Linux arm64 and Windows amd64 maintained commands cross-build. The complete
+unchanged `make check` passes, including pinned quality/build checks, short
+suites, vet, both fixed-seed count-two races and random count-three races.
+The final daemon count-three cohort takes 113.396 seconds against its unchanged
+120-second package deadline; automount takes 229.502 against 300 seconds.
+No counts, seeds, selectors, assertions, limits or deadlines were relaxed.
+
+LQ08.2 remains disposable-host discovery/order/cache-bypass/migration/rollback
+rehearsal; LQ08.3 remains CI/release artifact and supported-tuple qualification.
+No NSCD, live directory, host cache, authentication or production-certification
+claim is added; Level C remains incomplete.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -3210,6 +3329,11 @@ validation contract. Record real evidence, not planned CI configuration as pass.
 global/per-adapter capacity measurements, no silent NSS fallback hiding errors,
 and explicit remaining authentication/live/platform boundaries.
 No blanket "drop-in SSSD/winbind replacement" or production-certification claim.
+
+Execute LQ08 as bounded units: **LQ08.1 offline capacity/reliability is
+implemented** (section 7.20); **LQ08.2 disposable-host deployment rehearsal**
+and **LQ08.3 CI/release qualification** remain open. Capacity fixtures do not
+substitute for those host/release exit criteria.
 
 ## 9. Source evidence and remaining qualification work
 

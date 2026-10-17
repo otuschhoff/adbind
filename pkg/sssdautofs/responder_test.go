@@ -18,7 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/protocol"
 )
 
-func lq063Responder(t *testing.T, change func(*identityquery.Scope)) (*Responder, *identityquery.Service) {
+func lq063Responder(t testing.TB, change func(*identityquery.Scope)) (*Responder, *identityquery.Service) {
 	t.Helper()
 	scope := identityquery.Scope{
 		DNSName: "example.test", Aliases: []string{"EXAMPLE"},

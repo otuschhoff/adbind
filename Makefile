@@ -2,10 +2,11 @@ GO := env -u GOROOT GOTOOLCHAIN=go1.26.9 go
 PACKAGES := ./pkg/... ./cmd/... ./internal/...
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
+QUERY_BENCH_OUTPUT ?= query-bench.txt
 STATICCHECK := $(TOOLS_DIR)/staticcheck
 STATICCHECK_VERSION := staticcheck 2026.2.2 (0.8.2)
 
-.PHONY: check quality format tidy lint lint-tools resources build test vet race shuffle tools security bench release release-windows release-linux
+.PHONY: check quality format tidy lint lint-tools resources build test vet race shuffle tools security bench query-bench release release-windows release-linux
 
 check: quality resources build test vet race shuffle
 
@@ -62,6 +63,20 @@ security:
 bench:
 	$(GO) test ./pkg/persist ./pkg/stats ./pkg/protocol -run '^$$' -bench 'Benchmark(Store.*|DCChurn|LargeGroupSerialization)$$' -benchmem -benchtime=100ms -count=8 -cpu=4 > "$(BENCH_OUTPUT)"
 	"$(TOOLS_DIR)/benchstat" "$(BENCH_OUTPUT)"
+
+query-bench:
+	@test "$$($(GO) env GOOS)" = linux || { echo "query-bench requires Linux"; exit 1; }
+	@{ set -e; \
+		echo 'LQ08.1 offline synthetic capacity; race=off; cpu=4; packages=serial; count=3; benchtime=100ms'; \
+		echo 'core=real Unix transports; mixed=4 clients; extensions=components; cache=shipped daemon'; \
+		git rev-parse HEAD; \
+		state="$$(git status --porcelain)"; \
+		if [ -n "$$state" ]; then echo 'worktree=dirty'; else echo 'worktree=clean'; fi; \
+		$(GO) version; $(GO) env GOOS GOARCH GOAMD64 CGO_ENABLED; uname -r; \
+		env -u TMPDIR GOMAXPROCS=4 $(GO) test -p=1 ./cmd/adbind ./pkg/sssdautofs ./pkg/sssdssh ./pkg/sssdsudo ./pkg/sssdifp ./pkg/winbindquery \
+			-run '^$$' -bench '^Benchmark(QueryCapacity(Parallel)?|ProtectedCacheCapacity)$$' \
+			-race=false -benchmem -benchtime=100ms -count=3 -cpu=4 -timeout=120s; \
+	} > "$(QUERY_BENCH_OUTPUT)"
 
 release: SHELL := /bin/bash
 release:

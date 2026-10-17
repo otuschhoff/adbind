@@ -392,7 +392,18 @@ no assertions, repetition counts, timing/data thresholds or production LDAP/
 cache behavior were weakened.
 The complete unchanged `make check` passes after final reassessment repairs.
 See [decisions, exact profiles and qualification](LINUX_QUERY_PROTOCOL_DESIGN.md#719-lq073-public-systemd-userdb).
-**Level C remains incomplete: NSCD is deferred and LQ08 remains open.**
+**LQ08.1 offline capacity/reliability is implemented:** 46 reproducible
+synthetic scenarios distinguish actual four-family Unix transports, protected
+LDAP cache warm/miss/reload paths, four-client mixed throughput and five
+extension components. Exact projection checks, global connection/worker/byte
+overload, source outage/recovery, cancellation, near-capacity non-reading output,
+refresh/shutdown and resource drainage are asserted, not inferred from timings.
+Reassessment repaired a measured 50ms Unix disconnect-monitor stop delay using
+one owned eventfd per admitted connection, preserving half-close behavior.
+No arbitrary latency SLA or gate relaxation was added. See
+[method, measurements and limitations](LINUX_QUERY_PROTOCOL_DESIGN.md#720-lq081-offline-capacity-and-reliability).
+**Level C remains incomplete:** NSCD is deferred; LQ08.2 host deployment
+rehearsals and LQ08.3 CI/release qualification remain open.
 Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

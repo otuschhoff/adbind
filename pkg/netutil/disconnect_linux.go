@@ -2,8 +2,11 @@ package netutil
 
 import (
 	"context"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"net"
+	"sync"
 
 	"golang.org/x/sys/unix"
 )
@@ -23,8 +26,25 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 	if err != nil {
 		return nil, nil, fmt.Errorf("query disconnect monitor: %w", err)
 	}
+	wakeup, err := unix.Eventfd(0, unix.EFD_CLOEXEC|unix.EFD_NONBLOCK)
+	if err != nil {
+		return nil, nil, fmt.Errorf("query disconnect wakeup: %w", err)
+	}
 	ctx, cancel := context.WithCancelCause(parent)
 	done := make(chan struct{})
+	wakeDone := make(chan struct{})
+	var wakeErr error
+	context.AfterFunc(ctx, func() {
+		defer close(wakeDone)
+		var value [8]byte
+		binary.NativeEndian.PutUint64(value[:], 1)
+		for {
+			_, wakeErr = unix.Write(wakeup, value[:])
+			if wakeErr != unix.EINTR {
+				break
+			}
+		}
+	})
 	var monitorErr error
 	go func() {
 		defer close(done)
@@ -32,7 +52,10 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 			var pollErr error
 			var disconnected bool
 			err := raw.Control(func(fd uintptr) {
-				poll := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLHUP | unix.POLLERR}}
+				poll := []unix.PollFd{
+					{Fd: int32(fd), Events: unix.POLLHUP | unix.POLLERR},
+					{Fd: int32(wakeup), Events: unix.POLLIN},
+				}
 				_, pollErr = unix.Poll(poll, disconnectPollMilliseconds)
 				disconnected = poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0
 			})
@@ -58,5 +81,15 @@ func QueryConnectionContext(parent context.Context, conn net.Conn) (context.Cont
 			}
 		}
 	}()
-	return ctx, func() error { cancel(context.Canceled); <-done; return monitorErr }, nil
+	var stopOnce sync.Once
+	var stopErr error
+	return ctx, func() error {
+		stopOnce.Do(func() {
+			cancel(context.Canceled)
+			<-done
+			<-wakeDone
+			stopErr = errors.Join(monitorErr, wakeErr, unix.Close(wakeup))
+		})
+		return stopErr
+	}, nil
 }

@@ -40,7 +40,7 @@ func (f *winsFixture) LookupAddress(_ context.Context, address netip.Addr) ([]st
 	return f.names, f.cause
 }
 
-func winsResponder(t *testing.T, profile string, provider wins.Resolver) *Responder {
+func winsResponder(t testing.TB, profile string, provider wins.Resolver) *Responder {
 	t.Helper()
 	responder, err := NewWithOptions(profile, func(context.Context, func(context.Context, *identityquery.Service) error) error {
 		t.Error("NetBIOS query borrowed AD identity backend")

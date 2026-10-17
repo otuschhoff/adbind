@@ -32,7 +32,7 @@ var linuxDaemonBuild struct {
 	err  error
 }
 
-func buildLinuxDaemon(t *testing.T) string {
+func buildLinuxDaemon(t testing.TB) string {
 	t.Helper()
 	// Cache immutable compiled bytes, never a writable executable or its owner.
 	linuxDaemonBuild.Do(func() {
@@ -66,12 +66,12 @@ type linuxDirectoryFixture struct {
 	http     *http.Client
 }
 
-func reserveLinuxChildEndpoint(t *testing.T) net.Listener {
+func reserveLinuxChildEndpoint(t testing.TB) net.Listener {
 	t.Helper()
 	return nettest.ListenIsolatedTCP(t)
 }
 
-func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string, handler func(*ber.Packet, string) []byte, flags ...string) *linuxDirectoryFixture {
+func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string, handler func(*ber.Packet, string) []byte, flags ...string) *linuxDirectoryFixture {
 	t.Helper()
 	cfg, path := runtimeFixture(t, false, true)
 	// Keep child endpoints owned while the synthetic KDC/LDAP peer allocates ports.
@@ -131,7 +131,7 @@ func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string
 	return f
 }
 
-func (f *linuxDirectoryFixture) snapshot(t *testing.T) linuxRuntimeSnapshot {
+func (f *linuxDirectoryFixture) snapshot(t testing.TB) linuxRuntimeSnapshot {
 	t.Helper()
 	response, err := f.http.Get("http://" + f.observe + "/metrics")
 	if err != nil {
@@ -147,7 +147,7 @@ func (f *linuxDirectoryFixture) snapshot(t *testing.T) linuxRuntimeSnapshot {
 	return status.Runtime
 }
 
-func (f *linuxDirectoryFixture) dial(t *testing.T) *ldap.Conn {
+func (f *linuxDirectoryFixture) dial(t testing.TB) *ldap.Conn {
 	t.Helper()
 	conn, err := ldap.DialURL(f.url)
 	if err != nil {
@@ -162,7 +162,7 @@ func (f *linuxDirectoryFixture) dial(t *testing.T) *ldap.Conn {
 	return conn
 }
 
-func (f *linuxDirectoryFixture) ready(t *testing.T) bool {
+func (f *linuxDirectoryFixture) ready(t testing.TB) bool {
 	t.Helper()
 	status := f.snapshot(t)
 	if !status.DirectoryReady {
@@ -179,7 +179,7 @@ func (f *linuxDirectoryFixture) ready(t *testing.T) bool {
 	return false
 }
 
-func (f *linuxDirectoryFixture) replace(t *testing.T, from, to string) {
+func (f *linuxDirectoryFixture) replace(t testing.TB, from, to string) {
 	t.Helper()
 	generation := f.snapshot(t).Generation
 	body, err := os.ReadFile(f.path)
