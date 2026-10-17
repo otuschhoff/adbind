@@ -1,0 +1,122 @@
+package nslcdquery
+
+import (
+	"context"
+	"net/netip"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/nssdb"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
+
+func databaseKind(command string) identityquery.DatabaseKind {
+	if strings.HasPrefix(command, "HOST_") {
+		return identityquery.HostsDatabase
+	}
+	if strings.HasPrefix(command, "NETWORK_") {
+		return identityquery.NetworksDatabase
+	}
+	return identityquery.ServicesDatabase
+}
+
+func (e *encoder) address(address netip.Addr) {
+	family := uint32(10)
+	if address.Is4() {
+		family = 2
+	}
+	e.word(family)
+	e.word(uint32(len(address.AsSlice())))
+	e.append(address.AsSlice())
+}
+
+func appendHost(record nssdb.Host) ([]byte, error) {
+	var e encoder
+	e.word(protocol.NSLCDResultBegin)
+	e.text(record.Name)
+	e.texts(record.Aliases)
+	e.word(uint32(len(record.Addresses)))
+	for _, address := range record.Addresses {
+		e.address(address)
+	}
+	return e.body, e.err
+}
+
+func appendNetwork(record nssdb.Network) ([]byte, error) {
+	var e encoder
+	e.word(protocol.NSLCDResultBegin)
+	e.text(record.Name)
+	e.texts(record.Aliases)
+	e.word(1)
+	e.address(record.Address)
+	return e.body, e.err
+}
+
+func appendService(record nssdb.Service) ([]byte, error) {
+	var e encoder
+	e.word(protocol.NSLCDResultBegin)
+	e.text(record.Name)
+	e.texts(record.Aliases)
+	e.word(uint32(record.Port))
+	e.text(record.Protocol)
+	return e.body, e.err
+}
+
+func database(ctx context.Context, service *identityquery.Service, command string, request *protocol.NSLCDRequest) ([]byte, error) {
+	switch command {
+	case "HOST_BYNAME":
+		record, err := service.HostByName(ctx, request.Name)
+		if err != nil {
+			return nil, err
+		}
+		return appendHost(record)
+	case "HOST_BYADDR":
+		record, err := service.HostByAddress(ctx, request.Address)
+		if err != nil {
+			return nil, err
+		}
+		return appendHost(record)
+	case "NETWORK_BYNAME":
+		record, err := service.NetworkByName(ctx, request.Name)
+		if err != nil {
+			return nil, err
+		}
+		return appendNetwork(record)
+	case "NETWORK_BYADDR":
+		record, err := service.NetworkByAddress(ctx, request.Address)
+		if err != nil {
+			return nil, err
+		}
+		return appendNetwork(record)
+	case "SERVICE_BYNAME":
+		record, err := service.ServiceByName(ctx, request.Name, request.Protocol)
+		if err != nil {
+			return nil, err
+		}
+		return appendService(record)
+	case "SERVICE_BYNUMBER":
+		record, err := service.ServiceByPort(ctx, uint16(request.ID), request.Protocol)
+		if err != nil {
+			return nil, err
+		}
+		return appendService(record)
+	case "NETGROUP_BYNAME":
+		triples, err := service.Netgroup(ctx, request.Name)
+		if err != nil {
+			return nil, err
+		}
+		var e encoder
+		e.word(protocol.NSLCDResultBegin)
+		e.text(request.Name)
+		for _, triple := range triples {
+			e.word(protocol.NSLCDNetgroupTriple)
+			e.text(triple.Host)
+			e.text(triple.User)
+			e.text(triple.Domain)
+		}
+		e.word(protocol.NSLCDNetgroupEnd)
+		return e.body, e.err
+	default:
+		return nil, queryError(identityquery.Unsupported, "unsupported nslcd database query")
+	}
+}

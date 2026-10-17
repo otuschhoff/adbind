@@ -1,0 +1,293 @@
+// Package nslcdquery serves bounded, query-only nss-pam-ldapd streams.
+package nslcdquery
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/identityquery"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/protocol"
+	"github.com/otuschhoff/adbind/pkg/stats"
+)
+
+const (
+	ConnectionBytes            = netutil.FramedQueryConnectionBytes
+	EnumerationConnectionBytes = netutil.FramedQueryEnumerationConnectionBytes
+	maxBodySize                = protocol.NSLCDMaxResponse - protocol.NSLCDHeaderSize - 4
+)
+
+type Options struct {
+	Enumeration, Netgroups, Services, Hosts, Networks bool
+}
+
+type Responder struct {
+	profile protocol.NSLCDProfile
+	borrow  identityquery.Borrow
+	limits  netutil.Limits
+	options Options
+}
+
+func New(profileID string, borrow identityquery.Borrow, limits netutil.Limits) (*Responder, error) {
+	return NewWithOptions(profileID, borrow, limits, Options{})
+}
+
+func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
+	profile, err := protocol.NSLCDProfileByID(profileID)
+	if err != nil {
+		return nil, err
+	}
+	if borrow == nil {
+		return nil, errors.New("nslcd requires a read-only generation provider")
+	}
+	limits, err = netutil.ChildLimits(limits, netutil.Limits{})
+	if err != nil {
+		return nil, err
+	}
+	r := &Responder{profile: profile, borrow: borrow, limits: limits, options: options}
+	if limits.MaxBytes < r.ConnectionReservation() {
+		return nil, errors.New("nslcd byte budget is smaller than its connection reservation")
+	}
+	return r, nil
+}
+
+func (r *Responder) ConnectionReservation() int64 {
+	reservation := ConnectionBytes
+	if r.options.Enumeration {
+		reservation = EnumerationConnectionBytes
+	}
+	if r.options.Netgroups {
+		reservation += netutil.FramedQueryNetgroupWorkingBytes
+	}
+	for _, enabled := range []bool{r.options.Services, r.options.Hosts, r.options.Networks} {
+		if enabled {
+			reservation += netutil.FramedQueryDatabaseWorkingBytes
+		}
+	}
+	return reservation
+}
+
+func queryError(code identityquery.Code, text string) error {
+	return &identityquery.Error{Code: code, Cause: errors.New(text)}
+}
+
+func (r *Responder) enabled(command string) bool {
+	if strings.HasSuffix(command, "_ALL") && !r.options.Enumeration {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(command, "NETGROUP_"):
+		return r.options.Netgroups
+	case strings.HasPrefix(command, "SERVICE_"):
+		return r.options.Services
+	case strings.HasPrefix(command, "HOST_"):
+		return r.options.Hosts
+	case strings.HasPrefix(command, "NETWORK_"):
+		return r.options.Networks
+	default:
+		return true
+	}
+}
+
+func OptionsCapabilities(profileID string, options Options) ([]string, error) {
+	profile, err := protocol.NSLCDProfileByID(profileID)
+	if err != nil {
+		return nil, err
+	}
+	r := Responder{options: options}
+	var result []string
+	for _, command := range profile.Commands() {
+		if r.enabled(command) {
+			result = append(result, command)
+		}
+	}
+	return result, nil
+}
+
+// Serve owns one complete request and response. Original clients retain this
+// stream for enumeration; they do not send another request on it.
+func (r *Responder) Serve(ctx context.Context, conn net.Conn) (serveErr error) {
+	if ctx == nil || conn == nil {
+		return errors.New("nslcd requires a lifecycle and connection")
+	}
+	ctx, stopMonitor, err := netutil.QueryConnectionContext(ctx, conn)
+	if err != nil {
+		return err
+	}
+	defer func() { serveErr = errors.Join(serveErr, stopMonitor()) }()
+	stop := netutil.CloseOnCancel(ctx, conn)
+	defer stop()
+	if err := conn.SetReadDeadline(time.Now().Add(r.limits.IOTimeout)); err != nil {
+		return err
+	}
+	request, err := r.profile.ReadRequest(conn)
+	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, io.EOF) {
+			return ctx.Err()
+		}
+		return fmt.Errorf("nslcd framing: %w", err)
+	}
+	defer request.Clear()
+	start := time.Now()
+	requestCtx, cancel := context.WithTimeout(ctx, r.limits.RequestTimeout)
+	defer cancel()
+	stopRequest := netutil.CloseOnCancel(requestCtx, conn)
+	defer stopRequest()
+	defer func() {
+		observed := serveErr
+		if identityquery.CodeOf(observed) == identityquery.NotFound {
+			observed = nil
+		}
+		stats.ObserveRequest("nss", time.Since(start), observed, observed != nil)
+	}()
+	reply, queryErr := r.Respond(requestCtx, request)
+	if reply == nil {
+		return queryErr
+	}
+	deadline := time.Now().Add(r.limits.IOTimeout)
+	if requestDeadline, ok := requestCtx.Deadline(); ok && requestDeadline.Before(deadline) {
+		deadline = requestDeadline
+	}
+	if err := requestCtx.Err(); err != nil {
+		return err
+	}
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
+	if _, err := io.Copy(conn, bytes.NewReader(reply)); err != nil {
+		if requestCtx.Err() != nil {
+			return requestCtx.Err()
+		}
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			if requestDeadline, ok := requestCtx.Deadline(); ok && !time.Now().Before(requestDeadline) {
+				return context.DeadlineExceeded
+			}
+		}
+		return fmt.Errorf("nslcd response: %w", err)
+	}
+	return nil
+}
+
+func (r *Responder) Respond(ctx context.Context, request *protocol.NSLCDRequest) ([]byte, error) {
+	if ctx == nil || request == nil {
+		return nil, queryError(identityquery.InvalidRequest, "nslcd requires request and context")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := request.Validate(); err != nil {
+		return nil, queryError(identityquery.InvalidRequest, err.Error())
+	}
+	command, known := r.profile.Command(request.Action)
+	if !known || !r.enabled(command) {
+		return nil, queryError(identityquery.Unsupported, "nslcd action is not enabled for public queries")
+	}
+	var body []byte
+	var absence error
+	called := false
+	err := r.borrow(ctx, func(ctx context.Context, service *identityquery.Service) error {
+		called = true
+		if service == nil {
+			return queryError(identityquery.Unavailable, "nslcd generation unavailable")
+		}
+		var err error
+		if strings.HasSuffix(command, "_ALL") {
+			body, err = r.enumerate(ctx, service, command)
+			if identityquery.CodeOf(err) == identityquery.NotFound {
+				err = &identityquery.Error{Code: identityquery.Unavailable, Cause: err}
+			}
+		} else if strings.HasPrefix(command, "PASSWD_") || strings.HasPrefix(command, "GROUP_") {
+			err = service.Atomic(ctx, func(ctx context.Context) error {
+				var projectionErr error
+				body, projectionErr = posix(ctx, service, command, request)
+				return projectionErr
+			})
+		} else {
+			body, err = database(ctx, service, command, request)
+		}
+		if fenceErr := service.CheckCurrent(ctx); fenceErr != nil {
+			return fenceErr
+		}
+		if identityquery.CodeOf(err) == identityquery.NotFound {
+			// A semantic miss is a successful read: the generation borrow
+			// must still execute its final cancellation/publication fence.
+			absence = err
+			return nil
+		}
+		return err
+	})
+	if !called && err == nil {
+		err = queryError(identityquery.Unavailable, "nslcd generation provider did not invoke query")
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil {
+		if identityquery.CodeOf(err) == identityquery.NotFound {
+			err = &identityquery.Error{Code: identityquery.Unavailable, Cause: err}
+		}
+		return nil, err
+	}
+	if absence != nil {
+		body = nil
+	}
+	var e encoder
+	e.word(protocol.NSLCDVersion)
+	e.word(request.Action)
+	e.append(body)
+	e.word(protocol.NSLCDResultEnd)
+	if e.err != nil {
+		return nil, e.err
+	}
+	return e.body, absence
+}
+
+type encoder struct {
+	body []byte
+	err  error
+}
+
+func (e *encoder) append(data []byte) {
+	if e.err != nil {
+		return
+	}
+	if len(data) > protocol.NSLCDMaxResponse-len(e.body) {
+		e.err = queryError(identityquery.TooLarge, "nslcd response exceeds stream budget")
+		return
+	}
+	e.body = append(e.body, data...)
+}
+func (e *encoder) word(value uint32) {
+	var data [4]byte
+	binary.BigEndian.PutUint32(data[:], value)
+	e.append(data[:])
+}
+func (e *encoder) text(value string) {
+	if !protocol.NSLCDValidText(value) {
+		e.err = queryError(identityquery.InvalidMapping, "invalid nslcd projection text")
+		return
+	}
+	e.word(uint32(len(value)))
+	e.append([]byte(value))
+}
+func (e *encoder) texts(values []string) {
+	if len(values) > maxBodySize/4 {
+		e.err = queryError(identityquery.TooLarge, "nslcd string list exceeds stream budget")
+		return
+	}
+	e.word(uint32(len(values)))
+	for _, value := range values {
+		e.text(value)
+		if e.err != nil {
+			return
+		}
+	}
+}

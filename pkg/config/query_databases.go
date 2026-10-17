@@ -54,6 +54,10 @@ func (c *Config) QueryDirectoryReadsEnabled() bool {
 	if c.QueryNetgroupsEnabled() {
 		return true
 	}
-	return c != nil && c.SSSDNSSEnabled() && c.IdentityQueries != nil &&
-		(c.IdentityQueries.Services.Enabled || c.IdentityQueries.Hosts.Enabled || c.IdentityQueries.Networks.Enabled || c.IdentityQueries.SubIDs.Enabled || c.IdentityQueries.Certificates.Enabled)
+	if c == nil || c.IdentityQueries == nil {
+		return false
+	}
+	return (c.SSSDNSSEnabled() || c.NSLCDEnabled()) &&
+		(c.IdentityQueries.Services.Enabled || c.IdentityQueries.Hosts.Enabled || c.IdentityQueries.Networks.Enabled) ||
+		c.SSSDNSSEnabled() && (c.IdentityQueries.SubIDs.Enabled || c.IdentityQueries.Certificates.Enabled)
 }

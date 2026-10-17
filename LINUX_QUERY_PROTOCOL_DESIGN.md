@@ -199,7 +199,7 @@ Each explicit endpoint defaults to `enabled: false`, mode `"0666"`, and inherite
 `activation_name` requires a matching named descriptor instead of self-binding.
 `limits` may reduce, but not exceed, aggregate caps/timeouts. At most sixteen
 explicit endpoints are accepted, in addition to the translated legacy listener.
-Only `winbind`, `sssd-nss`, `sssd-autofs`, `sssd-ssh` and `sssd-sudo` kinds are accepted, never authentication/private
+Only `winbind`, `sssd-nss`, `sssd-autofs`, `sssd-ssh`, `sssd-sudo` and `nslcd` kinds are accepted, never authentication/private
 families. `enumeration.enabled` is a separate, default-false, restart-only opt-in
 for the bounded LQ05 cursors on new endpoints; legacy behavior is unchanged.
 
@@ -698,8 +698,9 @@ their own complete-query API; `GetUserGroups` is not sufficient for every
 `io.systemd.NameServiceSwitch`/`nss-systemd`.
 
 Freeze each optional profile's exact constants, error/result layouts and IDL in
-LQ07 before implementing it; current level of evidence is an inventory, not
-complete NSCD/nslcd/userdb conformance. Userdb integration must register an
+LQ07 before implementing it. The selected nslcd subset is recorded in
+[section 7.18](#718-lq072-query-only-nslcd); the inventory alone is not complete
+NSCD/nslcd/userdb conformance. Userdb integration must register an
 owned provider name, not bind or replace the system multiplexer socket.
 
 ## 6. Error, resource and observability contract
@@ -2700,6 +2701,143 @@ WINS/AD, installed host clients, host integration, other server ABIs or
 authentication. LQ07's other transports and LQ08's broader deployment
 qualification remain open.
 
+### 7.17 LQ07.1 NSCD deferred pending complete host NSS aggregation
+
+**Status: DEFERRED by explicit user decision; no NSCD endpoint is implemented
+or accepted by configuration.** Investigation established an important authority
+difference: NSCD fronts the entire libc NSS stack, unlike an individual SSSD
+or LDAP NSS module. A socket `found=0` reply is authoritative and prevents
+normal local-file fallback. Mapping a complete AD-only miss to that reply can
+therefore hide local accounts, groups or other host NSS records. Using
+`found=-1` on every directory miss instead causes the original libc to disable
+NSCD for that database in the process; it is not transparent aggregation.
+
+The user rejected shipping directory-only authority or miss-triggered database
+disablement and chose to defer until complete host NSS aggregation is designed.
+Do not register a nominal codec, accept an enablement flag, claim compatibility
+from isolated directory successes or install an NSS backend called `nscd`.
+No host socket, NSS configuration or service was changed. The exploratory code
+and original-source/client evidence are preserved outside the maintained tree,
+not shipped as an incomplete provider.
+
+Reopening requires an explicit complete host-provider model and NSS ordering/
+collision/absence policy, recursion-free bootstrap, cache and invalidation
+ownership, and local-account/rollback tests with original clients. Original
+package build options are also part of each tuple: the frozen Leap 16 and
+Fedora 44 libcs disable NSCD client support; no-contact NSS fallback is not
+successful socket compatibility. Other libc/ABI profiles need their own proof.
+LQ07.2 query-only nslcd proceeds independently; Level C remains incomplete.
+
+### 7.18 LQ07.2 query-only nslcd
+
+**Implementation:** separate default-off `kind: nslcd`, shared generation borrow,
+public peer family, owned listener/admission/status, no legacy authentication
+handler in query-only operation. `pkg/protocol/nslcd.go` freezes only the five
+native nss-pam-ldapd vendor tuples: Ubuntu 22.04 `0.9.12-2`, Ubuntu 24.04
+`0.9.12-4build1`, Debian 12 amd64/i386 `0.9.12-4`, Debian 13 `0.9.13-1`.
+Rocky/Leap/Fedora modules and other server ABIs are unqualified; runtime is
+Linux amd64 only. This is not PADL direct-LDAP libnss-ldap.
+
+**Why this transport:** original libc's LDAP NSS backend allows local-file
+fallback after complete directory absence, unlike NSCD's global authority.
+No host aggregation, NSS recursion, provider registration, PAM configuration,
+socket takeover or host credential mutation is introduced. The compiled client
+socket path and NSS source name (`ldap`) require explicit operator coordination;
+the synthetic harness uses private container mounts, never host NSS state.
+LQ07.1 remains deferred and LQ07.3/LQ08 open.
+
+**Frozen contract:** upstream nss-pam-ldapd 0.9.13 commit
+`5f4aacc4a96b452c11e7a1a5625e86d29cb38b1e`; inspected query framing, NSS readers
+and exports are byte-identical to 0.9.12. Request is big-endian 32-bit version 2,
+action and typed arguments; strings have byte lengths and no NUL terminator.
+There is one request per connection, no host-native structs, total-frame size
+or generic errno reply. Response echoes version/action, then BEGIN-marked
+records and END=2. Provider/permission/mapping/limit/unsupported failures close
+without a successful header/END. Unknown/private actions are rejected after
+only eight header bytes, before reading a possible secret body. Public
+get*ent distinguishes truncated/error streams (`UNAVAIL`) from END (`NOTFOUND`);
+ERANGE retries remain client-local.
+
+**Selected operations:** passwd name/UID/all; group name/GID/member/all;
+independently provisioned services name/number/all, hosts name/address/all,
+IPv4 networks name/address/all; flattened netgroup byname. Complete source
+validation and canonical/nested identity decisions are reused, not copied.
+Group-by-member returns full group-shaped records with empty member arrays,
+not raw GIDs. Shared validated POSIX primary plus supplementary memberships are
+included; only the client knows its caller-supplied primary/skipgroup and array
+capacity. Removing the directory primary server-side loses it when a caller
+supplies another primary: original-client regression covers that distinction.
+This deliberately reuses shared token/POSIX semantics, not a new memberUid LDAP
+search. Host byname
+has no address-family argument: all addresses belong in one record and libc
+filters them, with IPv4-only host enumeration. Networks have one IPv4 address;
+service wire port 443 is `00 00 01 bb`, whereas public libc ports use `htons`.
+Netgroup has BEGIN/name, typed triples, inner END=3, then outer END=2; empty
+strings are wildcard fields, not literal `-`/`*`.
+
+CONFIG, shadow, every PAM/password/control operation, netgroup-all and
+unmapped aliases/ethers/protocols/RPC stay unsupported, even for root. A public
+socket policy is not authority to disclose protected source fields. New
+optional flags do not activate SSH/sudo/subID/certificate or mount providers.
+
+**Bounds and lifecycle:** global enumeration opt-in separately gates every
+nslcd `*_ALL`; unlike SSSD per-database enumeration, enabling a source alone
+does not enable its all-record stream. Complete inventories/checkpoints are
+preflighted and detached leases released before publication; no resident-cache
+scan, truncated success or partial stream followed by invented EOF. Shared
+4096-record/512 KiB snapshot accounting, 1024-byte strings, 512 KiB record stream
+plus 12 framing bytes. Reservation is 2 MiB baseline/4 MiB enumeration plus
+2 MiB per selected netgroup/database (12 MiB all options), held through complete
+write. One fixed framing deadline, request deadline through complete reply,
+full-disconnect/parent cancellation and half-close-safe Unix monitoring.
+Request metrics use the existing `nss` family; normal absence is not a serve
+error. Capabilities/status/config planning report only selected operations.
+Semantic absence is retained as a successful callback read so the generation
+borrow still executes its final publication/cancellation fence; only that
+successful borrow can publish END. A generation-borrow miss is unavailable,
+not directory absence. This closes the negative-read race as well as the
+positive-read case, without retaining a backend for network output.
+An all-record operation has no point-lookup absence: a checkpoint disappearing
+between snapshot creation and paging is unavailable, never successful EOF.
+
+**Qualification:** all five actual vendor modules/public libc callers pass
+fresh normal (30.113 s) and independently built/buildinfo-verified nested-race
+(37.203 s) matrices, including `gcc -m32`/ELF32. All 17 actions, complete
+enumeration/ERANGE, root/ordinary/concurrent callers, AF/port/network values,
+empty/literal netgroups and positive-backend/negative-files fallback traps
+are exercised. Zero-byte preflight failure controls cover source outage,
+denial, corruption, capacity and final-borrow failure. Re-evaluation caught
+directory-primary subtraction, unnecessary unrelated member resolution and
+negative reads bypassing the final generation-borrow fence, plus late missing
+enumeration checkpoints becoming EOF; all were reproduced and repaired.
+Twenty original-client alternate-primary
+regressions pass across the two modes. Final-borrow failure on 240 missing
+requests and 40 late checkpoint disappearances emit zero bytes; 40 genuinely
+complete empty ALL requests still produce exact header+END and files fallback.
+The selected five source/package/module/
+ABI pins and vendor patch receipts are frozen in `nslcd_sources.json` and
+`nslcd_clients.json`, not an inferred eight-profile compatibility claim.
+Repeated shuffled owner/runtime races and 1,282,645 final framing/semantic fuzz
+executions pass; owner statement coverage is 90.8%. Windows amd64/Linux arm64
+command builds are compile-only evidence. No live AD/host qualification.
+
+**Exit gate:** the complete unchanged `make check` passes, including both
+fixed-seed count-two races and random count-three races. The six existing
+eight-profile query-family matrices, seven genuine subID pairs and nine
+certificate qualifiers also pass.
+Full-gate re-evaluation exposed two existing test-fixture defects, repaired
+with explicit user approval: canceled client cleanup could precede a remote
+DC consuming its queued Bind, making the upstream-work baseline premature;
+and unreserved child endpoints could be reused while the synthetic KDC/LDAP
+peer allocated ports, producing `EADDRINUSE`. The former has a deterministic
+delayed-peer regression and waits for remote loser drain before counting;
+the latter holds LDAP/observation reservations through peer construction and
+releases them immediately before child launch. Both tests pass twenty shuffled
+race repetitions. No production LDAP/cache behavior, thresholds, deadlines,
+counts or gate selectors were relaxed.
+The selected LQ07.2 subset is complete offline/synthetically; NSCD remains
+explicitly deferred, and userdb/Level C completion and LQ08 remain open.
+
 ## 8. LLM-executable implementation roadmap
 
 Execute one phase at a time. Before editing, read the listed owners and
@@ -2896,6 +3034,11 @@ Families awaiting schema/authorization decisions stay disabled and unqualified;
 Level B cannot be declared complete while any required family remains deferred.
 
 ### LQ07: Add other Linux identity transport adapters
+
+**Status:** LQ07.1 NSCD is explicitly deferred pending complete host NSS
+aggregation (see [section 7.17](#717-lq071-nscd-deferred-pending-complete-host-nss-aggregation)).
+LQ07.2 nslcd's selected query-only subset is implemented independently (see
+[section 7.18](#718-lq072-query-only-nslcd)); LQ07.3 userdb remains open.
 
 **Prerequisite:** LQ05 and a separately frozen source profile for each adapter.
 **Touch:** optional NSCD, nslcd and userdb codecs/listeners, shared query reuse.

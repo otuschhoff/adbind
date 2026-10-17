@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/arthurdejong/nss-pam-ldapd",
+  "protocol": {"version":2,"byte_order":"network","requests_per_connection":1,"result_begin":1,"result_end":2,"failure":"close without a successful END"},
+  "sources": [
+    {"version":"0.9.12","commit":"0507f25a6237b72e4c19c8f2e8ad14a595b36fd5","profiles":["ubuntu2204-amd64","ubuntu2404-amd64","debian12-amd64","debian12-i386"]},
+    {"version":"0.9.13","commit":"5f4aacc4a96b452c11e7a1a5625e86d29cb38b1e","profiles":["debian13-amd64"]}
+  ],
+  "identical_query_source_sha256": {
+    "nslcd.h":"cdf433a7cc7e79ea891c489ee956ea610aec8ea020b18741a9243235ed2610f6",
+    "common/nslcd-prot.c":"1c6e902a4d25e6a261d4d383554687a6dcaa6c9e0b969c38e459a53622074e71",
+    "common/nslcd-prot.h":"dbb71dcf1c3bcaf74d44bc3e22aa73c93eef4099f2234240db4c432e30fd472a",
+    "nss/common.h":"68c3e90b036a1b234ee5545eeaa70641c9ef1f21bcbdcf003146a230e4f06caf",
+    "nss/passwd.c":"13fd0f92ddc597c142fbeb8d671fd5cbe1ad81e6d3ca40eb1818a039651d8c85",
+    "nss/group.c":"8c099deb56941afd33b455d12f51386ff0ce3d1d84b0cdc2950fa056dc1bb5a1",
+    "nss/hosts.c":"3ca69ad9d23d9ce2143d0f546ce5d99a8ec65b37e10f47b4cc4da65628e6a27c",
+    "nss/networks.c":"071d67ce8c82fe7d7b5a75a58937a857ab0bf54b7347cb44bd62dcb9eee4f25d",
+    "nss/netgroup.c":"6f5bd062912f9f40354a6c5d47f483451cf45ae607f17b81aba26840825f3717",
+    "nss/services.c":"28061ea3399cead4ad2d64d833ba67a8f0e43ed165f64f2f4e701e4526b60e1c"
+  },
+  "packaging": [
+    {"vendor":"ubuntu","version":"0.9.12-2","dsc_sha256":"965502c558c060fd5d731a33597325b9173ddd887d787960d9de4a686f6cfe2d","debian_tar_sha256":"84ec2ad81d04d9400a50ffb41636bb38ccd7774d3da7989a229f5666cbd671fc","patches":[]},
+    {"vendor":"ubuntu","version":"0.9.12-4build1","dsc_sha256":"3399d4b21bdea4894b62dd80a7cc2c980dc5ea4c9db523c1e53a5999cc8fa803","debian_tar_sha256":"6647b326560c10e9626a2c9eb27bedfb67cafd3ecee6bb02fb564ce3f3b53fc2","patches":["0001-Don-t-force-password-change-during-tests.patch"]},
+    {"vendor":"debian","version":"0.9.12-4","dsc_sha256":"3f482a29eb26465e4d239cb769023cca6f465c01be85794ac4bfe0a26adabc83","debian_tar_sha256":"e674b06e11d9dc5cda8067d7cf085051198bbda37308aee1274b71527c1d7eef","patches":["0001-Don-t-force-password-change-during-tests.patch"]},
+    {"vendor":"debian","version":"0.9.13-1","dsc_sha256":"b2e7d646e7d755a00a010d131d25638d4c4e1d543513c949b01c45999f9ec7f7","debian_tar_sha256":"6df7dd280a4506ba61c4cbc3107aa240147c260f5af9a89e2cc434eb28cc3fc4","patches":[]}
+  ]
+}

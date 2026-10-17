@@ -28,6 +28,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
+	"github.com/otuschhoff/adbind/pkg/nslcdquery"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/proxylisteners"
 	"github.com/otuschhoff/adbind/pkg/queryaccess"
@@ -390,6 +391,18 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
 			capabilities, err = sssdautofs.Capabilities(endpoint.Profile)
+			if err != nil {
+				return nil, err
+			}
+		} else if endpoint.Kind == "nslcd" {
+			options := nslcdquery.Options{Enumeration: enumeration, Netgroups: endpoint.Netgroups,
+				Services: endpoint.Services, Hosts: endpoint.Hosts, Networks: endpoint.Networks}
+			responder, err := nslcdquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
+			if err != nil {
+				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
+			}
+			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
+			capabilities, err = nslcdquery.OptionsCapabilities(endpoint.Profile, options)
 			if err != nil {
 				return nil, err
 			}

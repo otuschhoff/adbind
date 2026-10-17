@@ -15,7 +15,7 @@ import (
 )
 
 func TestQueryEndpointPlanAdmissionReservationThresholds(t *testing.T) {
-	for _, kind := range []string{"winbind", "sssd-nss"} {
+	for _, kind := range []string{"winbind", "sssd-nss", "nslcd"} {
 		for _, enumeration := range []bool{false, true} {
 			reservation := 2 << 20
 			if enumeration {

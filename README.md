@@ -50,6 +50,13 @@ LQ06.9 adds default-off native winbind WINS queries using an explicit literal
 IPv4 server and CIDR-restricted direct NetBIOS node-status targets. It performs
 one bounded UDP exchange, without DNS/broadcast fallback, and does not require
 AD identity readiness or authenticate the returned names.
+LQ07.2 adds a separate default-off, query-only nslcd socket for five exact
+nss-pam-ldapd vendor client/ABI tuples, including genuine ELF32. It reuses shared
+passwd/group/membership and optional netgroup/services/hosts/network sources;
+bounded enumeration is separately opt-in. It is not PADL direct LDAP or PAM.
+NSCD is deferred until complete host NSS aggregation is designed: directory-only
+authoritative NSCD misses can hide local accounts. Userdb and live host
+qualification remain open.
 LQ06's selected extension families are now implemented and synthetically
 qualified; other extensions/transports remain unsupported. Sensitive-family UID
 allowlists authorize callers, not provider enablement, SSH login or sudo policy

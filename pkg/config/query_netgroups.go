@@ -14,7 +14,7 @@ type QueryNetgroupsConfig struct {
 
 func (c *Config) QueryNetgroupsEnabled() bool {
 	return c != nil && c.Profile() == LinuxWinbindProfile && c.IdentityQueries != nil &&
-		c.IdentityQueries.Netgroups.Enabled && c.SSSDNSSEnabled()
+		c.IdentityQueries.Netgroups.Enabled && (c.SSSDNSSEnabled() || c.NSLCDEnabled())
 }
 
 func (c *Config) EffectiveQueryNetgroups() (QueryNetgroupsConfig, error) {

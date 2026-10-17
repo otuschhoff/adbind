@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -67,6 +68,18 @@ type linuxDirectoryFixture struct {
 func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string, handler func(*ber.Packet, string) []byte, flags ...string) *linuxDirectoryFixture {
 	t.Helper()
 	cfg, path := runtimeFixture(t, false, true)
+	reserve := func() net.Listener {
+		listener, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { listener.Close() })
+		return listener
+	}
+	// Keep child endpoints owned while the synthetic KDC/LDAP peer allocates ports.
+	ldapReservation, observeReservation := reserve(), reserve()
+	ldapPort := ldapReservation.Addr().(*net.TCPAddr).Port
+	cfg.Listeners.LDAP.Port = &ldapPort
 	kt, err := keytab.Load(cfg.Kerberos.Keytab)
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +100,8 @@ func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string
 			lines = append(lines, fmt.Sprintf("kerberos: {keytab: '%s', principal: 'MACHINE$@EXAMPLE.TEST', kdc_override: '%s'}", cfg.Kerberos.Keytab, upstream.KDC))
 		case strings.HasPrefix(line, "service_limits:"):
 			lines = append(lines, "service_limits: {max_connections: 128, max_workers: 256, max_bytes: 536870912, shutdown_timeout: 2s, request_timeout: 3s, io_timeout: 3s}")
+		case strings.HasPrefix(line, "  ldap:"):
+			lines = append(lines, fmt.Sprintf("  ldap: {enabled: true, port: %d}", ldapPort))
 		default:
 			lines = append(lines, line)
 		}
@@ -101,8 +116,15 @@ func startLinuxDirectoryFixture(t *testing.T, binary, policy, cacheLimits string
 	}
 	f := &linuxDirectoryFixture{upstream: upstream, path: path, state: filepath.Join(filepath.Dir(path), "state"),
 		url:     fmt.Sprintf("ldap://127.0.0.1:%d", *cfg.Listeners.LDAP.Port),
-		observe: fmt.Sprintf("127.0.0.1:%d", availableFixturePort(t, "127.0.0.1")), http: &http.Client{Timeout: time.Second}}
+		observe: observeReservation.Addr().String(), http: &http.Client{Timeout: time.Second}}
 	args := []string{"--config", path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
+	t.Logf("shipped fixture LDAP=%s upstream=%s KDC=%s observe=%s", f.url, upstream.URL, upstream.KDC, f.observe)
+	if err := ldapReservation.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := observeReservation.Close(); err != nil {
+		t.Fatal(err)
+	}
 	f.process = launchLinuxProcess(t, binary, append(args, flags...), nil, "")
 	waitLinux(t, func() bool { return f.snapshot(t).DirectoryReady }, "shipped protected directory readiness")
 	return f
