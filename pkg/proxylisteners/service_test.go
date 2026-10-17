@@ -401,7 +401,7 @@ func TestRealClockBindRecovery(t *testing.T) {
 			t.Fatalf("unexpected event: %+v", event)
 		}
 	case <-time.After(8 * time.Second):
-		t.Fatal("real timer did not recover within retry budget plus scheduling allowance")
+		t.Fatalf("real timer did not recover within retry budget plus scheduling allowance: %+v", s.Snapshot())
 	}
 	waitHealth(t, s, "ready")
 	request(t, "dns", "tcp", net.JoinHostPort("127.0.0.1", fmt.Sprint(port)))

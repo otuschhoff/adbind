@@ -111,8 +111,8 @@ func runLinuxRuntime(cmd *cobra.Command, path string, cfg *config.Config, opts l
 		defer cancel()
 		err = errors.Join(err, engine.Close(drain))
 	}()
-	engine.logger.Infof("Linux effective policy: winbind=%t native_winbind=%t sssd_nss=%t nslcd=%t ldap=%t; state=%s",
-		settings.WinbindEnabled, cfg.NativeWinbindEnabled(), cfg.SSSDNSSEnabled(), cfg.NSLCDEnabled(), settings.Proxy.LDAP.Enabled, engine.state)
+	engine.logger.Infof("Linux effective policy: winbind=%t native_winbind=%t sssd_nss=%t nslcd=%t userdb=%t ldap=%t; state=%s",
+		settings.WinbindEnabled, cfg.NativeWinbindEnabled(), cfg.SSSDNSSEnabled(), cfg.NSLCDEnabled(), cfg.UserDBEnabled(), settings.Proxy.LDAP.Enabled, engine.state)
 	for {
 		select {
 		case <-runCtx.Done():

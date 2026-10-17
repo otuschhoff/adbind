@@ -57,7 +57,7 @@ func TestSensitivePoliciesDenyByDefaultAndIsolateFamilies(t *testing.T) {
 }
 
 func TestPublicPoliciesDoNotInheritSensitiveAllowlists(t *testing.T) {
-	for _, family := range []Family{NSS, NSLCD, Winbind} {
+	for _, family := range []Family{NSS, NSLCD, UserDB, Winbind} {
 		policy, err := NewPolicy(family, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -96,17 +96,17 @@ func TestPolicyBoundsAndFamilyBinding(t *testing.T) {
 	if _, err := NewPolicy("future", nil); err == nil {
 		t.Fatal("unknown family authorized")
 	}
-	for kind, family := range map[string]Family{"winbind": Winbind, "sssd-nss": NSS, "nslcd": NSLCD, "sssd-autofs": Autofs, "sssd-ssh": SSH, "sssd-sudo": Sudo} {
+	for kind, family := range map[string]Family{"winbind": Winbind, "sssd-nss": NSS, "nslcd": NSLCD, "userdb": UserDB, "sssd-autofs": Autofs, "sssd-ssh": SSH, "sssd-sudo": Sudo} {
 		t.Run(kind, func(t *testing.T) {
 			policy, err := (Policy{}).ForEndpoint(kind)
 			if err != nil || policy.Family() != family {
 				t.Fatal("wrong default endpoint policy", policy, err)
 			}
-			public := family == NSS || family == NSLCD || family == Winbind || family == Autofs
+			public := family == NSS || family == NSLCD || family == UserDB || family == Winbind || family == Autofs
 			if err := policy.AuthorizeUID(0); (err == nil) != public {
 				t.Fatal("root implicitly allowed on sensitive endpoint", err)
 			}
-			for _, other := range []Family{NSS, NSLCD, Winbind, Autofs, SSH, Sudo, InfoPipe} {
+			for _, other := range []Family{NSS, NSLCD, UserDB, Winbind, Autofs, SSH, Sudo, InfoPipe} {
 				assigned, err := NewPolicy(other, nil)
 				if err != nil {
 					t.Fatal(err)

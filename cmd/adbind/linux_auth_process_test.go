@@ -17,6 +17,7 @@ import (
 )
 
 func TestLinuxShippedPasswordPolicies(t *testing.T) {
+	t.Parallel()
 	binary := buildLinuxDaemon(t)
 	for _, mode := range []string{"default", "race"} {
 		t.Run(mode, func(t *testing.T) {

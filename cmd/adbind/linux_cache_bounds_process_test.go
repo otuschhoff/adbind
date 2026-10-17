@@ -17,6 +17,7 @@ import (
 )
 
 func TestLinuxShippedCacheBoundsAndCoalescing(t *testing.T) {
+	t.Parallel()
 	binary := buildLinuxDaemon(t)
 	t.Run("hundred-cold", func(t *testing.T) {
 		release := make(chan struct{})

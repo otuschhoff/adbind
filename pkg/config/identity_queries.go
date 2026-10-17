@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -42,6 +43,7 @@ type QueryEndpointConfig struct {
 	Kind           string         `yaml:"kind" json:"kind"`
 	Path           string         `yaml:"path" json:"path"`
 	Profile        string         `yaml:"profile" json:"profile"`
+	Service        string         `yaml:"service,omitempty" json:"service,omitempty"`
 	Mode           string         `yaml:"mode" json:"mode"`
 	UID            *int           `yaml:"uid,omitempty" json:"uid,omitempty"`
 	GID            *int           `yaml:"gid,omitempty" json:"gid,omitempty"`
@@ -155,8 +157,25 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 				} else {
 					available = true
 				}
+			case "userdb":
+				if endpoint.Service == "" {
+					endpoint.Service = protocol.UserDBService
+				}
+				if !protocol.UserDBValidService(endpoint.Service) || filepath.Base(endpoint.Path) != endpoint.Service {
+					return nil, fmt.Errorf("identity_queries endpoint %q: userdb requires an owned io.adbind service matching its socket basename", endpoint.Name)
+				}
+				if _, err := protocol.UserDBProfileByID(endpoint.Profile); err != nil {
+					gate = "unknown userdb profile; select an exact frozen tuple ID"
+				} else if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" {
+					gate = "userdb server is qualified only on Linux amd64"
+				} else {
+					available = true
+				}
 			default:
-				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind, sssd-nss, sssd-autofs, sssd-ssh, sssd-sudo or nslcd (no authentication/private sockets)", endpoint.Name)
+				return nil, fmt.Errorf("identity_queries endpoint %q: kind must be winbind, sssd-nss, sssd-autofs, sssd-ssh, sssd-sudo, nslcd or userdb (no authentication/private sockets)", endpoint.Name)
+			}
+			if endpoint.Kind != "userdb" && endpoint.Service != "" {
+				return nil, fmt.Errorf("identity_queries endpoint %q: service is only defined for userdb providers", endpoint.Name)
 			}
 			endpoint.UID, endpoint.GID = cloneValue(endpoint.UID), cloneValue(endpoint.GID)
 			if endpoint.Mode == "" {
@@ -195,7 +214,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			if endpoint.Enabled && endpoint.Kind == "sssd-autofs" && !automount.Enabled {
 				return nil, fmt.Errorf("identity_queries endpoint %q requires enabled automount provider", endpoint.Name)
 			}
-			enumeration := c.IdentityQueries.Enumeration.Enabled && (endpoint.Kind == "winbind" || databaseEndpoint)
+			enumeration := c.IdentityQueries.Enumeration.Enabled && (endpoint.Kind == "winbind" || databaseEndpoint || endpoint.Kind == "userdb")
 			if enumeration {
 				reservation = netutil.FramedQueryEnumerationConnectionBytes
 			}
@@ -207,6 +226,9 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			}
 			if endpoint.Kind == "sssd-sudo" {
 				reservation = netutil.FramedQuerySudoConnectionBytes
+			}
+			if endpoint.Kind == "userdb" {
+				reservation = netutil.UserDBConnectionBytes
 			}
 			if netgroupEndpoint {
 				reservation += netutil.FramedQueryNetgroupWorkingBytes
@@ -276,8 +298,12 @@ func (c *Config) NSLCDEnabled() bool {
 	return c.queryKindEnabled("nslcd")
 }
 
+func (c *Config) UserDBEnabled() bool {
+	return c.queryKindEnabled("userdb")
+}
+
 func (c *Config) ReadOnlyQueriesEnabled() bool {
-	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.NSLCDEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled() || c.SSSDSudoEnabled() || c.InfoPipeEnabled()
+	return c.NativeWinbindEnabled() || c.SSSDNSSEnabled() || c.NSLCDEnabled() || c.UserDBEnabled() || c.SSSDAutofsEnabled() || c.SSSDSSHEnabled() || c.SSSDSudoEnabled() || c.InfoPipeEnabled()
 }
 
 func (c *Config) queryKindEnabled(kind string) bool {

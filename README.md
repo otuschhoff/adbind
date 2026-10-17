@@ -55,8 +55,13 @@ nss-pam-ldapd vendor client/ABI tuples, including genuine ELF32. It reuses share
 passwd/group/membership and optional netgroup/services/hosts/network sources;
 bounded enumeration is separately opt-in. It is not PADL direct LDAP or PAM.
 NSCD is deferred until complete host NSS aggregation is designed: directory-only
-authoritative NSCD misses can hide local accounts. Userdb and live host
-qualification remain open.
+authoritative NSCD misses can hide local accounts.
+LQ07.3 adds an independent default-off public systemd userdb/Varlink provider
+for canonical user/group records and authoritative membership edges, with
+bounded complete streams, precise errors and no NSS/multiplexer recursion.
+Only an owned `io.adbind.*` provider socket is served; privileged/password
+interfaces and automatic host registration remain excluded.
+Live host qualification remains open.
 LQ06's selected extension families are now implemented and synthetically
 qualified; other extensions/transports remain unsupported. Sensitive-family UID
 allowlists authorize callers, not provider enablement, SSH login or sudo policy

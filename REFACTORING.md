@@ -362,7 +362,37 @@ capturing its baseline, and child endpoints stay reserved while synthetic
 peers allocate ports. Both repairs pass twenty shuffled race repetitions;
 no production LDAP/cache behavior or gate threshold was changed.
 See [implementation, limits and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#718-lq072-query-only-nslcd).
-**Level C remains incomplete; LQ07.3 and LQ08 remain open.**
+**LQ07.3 public userdb is complete for its selected offline/synthetic subset:**
+a distinct default-off Varlink endpoint exposes existing POSIX user/group
+records and authoritative group-derived membership, not host NSS, password/
+authentication or mutation authority. It owns an `io.adbind.*` provider/socket
+basename and implements bounded mandatory core introspection without borrowing
+directory authority. Literal canonical names and intersecting name/ID selectors
+preserve existing identity decisions; no invented aliases or primary-GID edges.
+Complete, independently opt-in enumeration and filtered membership streams are
+preflighted before publication. Intermediate census bytes, JSON expansion,
+final response envelopes and connection working sets are bounded; negative
+answers retain the final generation-borrow fence.
+Repeated reassessment repaired unpaired UTF-16 selector replacement, native
+decoder path/GECOS substitution, omitted empty GECOS, exact-profile numeric
+null handling and required core interface discovery. Six original vendor
+tuples, including genuine ELF32, pass normal and verified nested-race matrices;
+Debian 252 has no native `varlinkctl`, and Ubuntu 22.04/Rocky 9 disable userdb.
+Ten shuffled owner/runtime races, framing/semantic fuzzing and the existing
+original-client regression matrices pass. The new owner has 88.9% statement
+coverage. With explicit approval, existing subprocess fixtures retain child
+reservations through peer setup, isolate bind handoffs from the shared
+default-loopback namespace and wait for actual LDAP listener readiness.
+Four independently owned suites run in parallel; twenty shuffled fixture
+cohorts pass, with a full three-repetition daemon race cohort measured at
+97.950 seconds in the final full gate against the unchanged 120-second limit.
+Unreproduced real-clock
+and protected automount-page failures retain better failure-only diagnostics;
+no assertions, repetition counts, timing/data thresholds or production LDAP/
+cache behavior were weakened.
+The complete unchanged `make check` passes after final reassessment repairs.
+See [decisions, exact profiles and qualification](LINUX_QUERY_PROTOCOL_DESIGN.md#719-lq073-public-systemd-userdb).
+**Level C remains incomplete: NSCD is deferred and LQ08 remains open.**
 Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

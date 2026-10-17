@@ -1,0 +1,62 @@
+package userdbquery
+
+import (
+	"encoding/json"
+	"sort"
+	"strings"
+
+	"github.com/otuschhoff/adbind/pkg/protocol"
+)
+
+func coreReply(request *protocol.UserDBRequest) ([]byte, error) {
+	method := strings.TrimPrefix(request.Method, protocol.UserDBCoreInterface+".")
+	if method != "GetInfo" && method != "GetInterfaceDescription" {
+		return errorReply(&wireError{protocol.UserDBCoreInterface + ".MethodNotFound", "method", request.Method})
+	}
+	keys := make([]string, 0, len(request.Parameters))
+	for key := range request.Parameters {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if method != "GetInterfaceDescription" || key != "interface" {
+			return errorReply(invalidParameter(key))
+		}
+	}
+	var parameters any
+	if method == "GetInfo" {
+		parameters = struct {
+			Vendor     string   `json:"vendor"`
+			Product    string   `json:"product"`
+			Version    string   `json:"version"`
+			URL        string   `json:"url"`
+			Interfaces []string `json:"interfaces"`
+		}{"adbind", "adbind read-only userdb provider", "", "https://github.com/otuschhoff/adbind",
+			[]string{protocol.UserDBInterface, protocol.UserDBCoreInterface}}
+	} else {
+		var name string
+		raw, ok := request.Parameters["interface"]
+		if !ok || json.Unmarshal(raw, &name) != nil || name == "" || !protocol.UserDBValidText(name) {
+			return errorReply(invalidParameter("interface"))
+		}
+		var description string
+		switch name {
+		case protocol.UserDBInterface:
+			description = protocol.UserDBInterfaceDescription
+		case protocol.UserDBCoreInterface:
+			description = protocol.UserDBCoreInterfaceDescription
+		default:
+			return errorReply(&wireError{protocol.UserDBCoreInterface + ".InterfaceNotFound", "interface", name})
+		}
+		parameters = struct {
+			Description string `json:"description"`
+		}{description}
+	}
+	body, err := json.Marshal(struct {
+		Parameters any `json:"parameters"`
+	}{parameters})
+	if err != nil {
+		return nil, err
+	}
+	return append(body, 0), nil
+}

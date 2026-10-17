@@ -1037,6 +1037,75 @@ cancellation. Status reports actual capabilities and metrics use `nss`.
 See [source contracts and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#718-lq072-query-only-nslcd).
 NSCD remains [explicitly deferred](LINUX_QUERY_PROTOCOL_DESIGN.md#717-lq071-nscd-deferred-pending-complete-host-nss-aggregation).
 
+#### Public systemd userdb provider (LQ07.3)
+
+```yaml
+identity_queries:
+  enumeration: {enabled: false}
+  endpoints:
+    - name: userdb
+      enabled: true
+      kind: userdb
+      profile: fedora44-amd64
+      service: io.adbind.UserDatabase
+      path: /run/systemd/userdb/io.adbind.UserDatabase
+      mode: "0666"
+```
+
+Provision the parent directory separately. Adbind owns only its provider socket,
+not `io.systemd.Multiplexer`, `io.systemd.NameServiceSwitch` or another provider.
+An explicit service must be a bounded `io.adbind.*` name matching the socket
+basename; omission selects `io.adbind.UserDatabase`. Disposable paths with that
+basename work for isolated qualification. Existing paths are not taken over.
+Registration with a host's userdb discovery is an operator-controlled change,
+not performed automatically by the daemon or qualified by synthetic tests.
+
+This public Varlink endpoint implements `io.systemd.UserDatabase` user/group
+records and membership queries. Names are literal canonical `name@dns-domain`,
+not short local names or invented aliases; `realm` is not added. Numeric
+selectors use the same explicit POSIX mappings as other adapters. When both
+name and ID are supplied they must identify the same record.
+Reserve noncolliding names and UID/GID ranges in the deployment: adbind's
+cross-domain checks do not establish ownership against independent local
+providers. The implementation never calls host NSS or the multiplexer.
+
+Records contain only public POSIX fields, managing service, and canonical group
+members; `incomplete: false` describes inherently public-only records. Root and
+ordinary callers get the same projection, without secret, privileged, password,
+authentication or mutation interfaces. Memberships reuse authoritative shared
+flattened group records, including explicit primary-group members and the
+existing directory nested/AD-primary policy; a POSIX primary GID alone does
+not invent a membership edge. User-only, group-only and exact-pair queries work
+without global enumeration. Unfiltered user/group/membership enumeration
+requires the explicit enumeration flag and a complete certified inventory.
+Core Varlink `GetInfo`/`GetInterfaceDescription` expose only the maintained
+userdb and core service interfaces, without borrowing directory authority.
+Empty GECOS is emitted explicitly; omission would make native clients substitute
+the username. Colon-bearing GECOS is rejected because native decoders replace
+colons with spaces; commas are preserved. Empty home/shell, nonabsolute or
+colon-bearing home paths and non-normalized paths are rejected before any
+positive stream: permissive native decoders otherwise silently substitute
+defaults. Valid bare/relative
+shells and trailing slashes retain the source value.
+
+Messages are NUL-delimited bounded JSON over a persistent Unix stream.
+Multi-result calls require `more: true`; each intermediate reply continues,
+and the final actual item terminates the stream. No empty success terminator,
+partial success on preflight failure, or unavailable-to-absence conversion.
+Unknown optional filters receive `InvalidParameter` so original clients can
+retry without those filters. Errors distinguish `NoRecordFound`,
+`ConflictingRecordFound`, `BadService`, `EnumerationNotSupported` and
+`ServiceNotAvailable`. One-way calls produce no reply.
+
+Every connection reserves 8 MiB from the shared admission pool before reading,
+including membership census/projection scratch even with enumeration disabled.
+Requests are limited to 8 KiB including NUL; a complete reply stream is limited
+to 512 KiB, with shared 4096-record/512 KiB census bounds. Framing deadlines,
+request deadlines through final write, full disconnect/shutdown cancellation
+and half-close-safe monitoring apply. Status includes the effective provider
+service and actual capabilities; request metrics use `nss`.
+See [implementation and qualification](LINUX_QUERY_PROTOCOL_DESIGN.md#719-lq073-public-systemd-userdb).
+
 #### Sensitive extension caller policy (LQ06 prerequisite)
 
 SSH public-key, sudo rule and selected InfoPipe queries use independent explicit

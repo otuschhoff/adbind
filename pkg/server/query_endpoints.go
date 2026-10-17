@@ -26,6 +26,7 @@ type QueryAdapter struct {
 
 type QueryEndpoint struct {
 	Name, Kind, Profile, Path string
+	Service                   string
 	Mode                      os.FileMode
 	UID, GID                  *int
 	ActivationName            string
@@ -49,6 +50,7 @@ type QueryEndpointStatus struct {
 	Name          string                    `json:"name"`
 	Kind          string                    `json:"kind"`
 	Profile       string                    `json:"profile"`
+	Service       string                    `json:"service,omitempty"`
 	Enumeration   bool                      `json:"enumeration"`
 	Netgroups     bool                      `json:"netgroups"`
 	Services      bool                      `json:"services"`
@@ -250,7 +252,7 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 	result := make([]QueryEndpointStatus, 0, len(set.listeners))
 	for _, item := range set.listeners {
 		result = append(result, QueryEndpointStatus{Name: item.endpoint.Name, Kind: item.endpoint.Kind,
-			Profile: item.endpoint.Profile, Enumeration: item.endpoint.Enumeration, Netgroups: item.endpoint.Netgroups,
+			Profile: item.endpoint.Profile, Service: item.endpoint.Service, Enumeration: item.endpoint.Enumeration, Netgroups: item.endpoint.Netgroups,
 			Services: item.endpoint.Services, Hosts: item.endpoint.Hosts, Networks: item.endpoint.Networks, Automount: item.endpoint.Automount,
 			SSHUsers: item.endpoint.SSHUsers, SSHHosts: item.endpoint.SSHHosts,
 			Sudo:         item.endpoint.Sudo,
