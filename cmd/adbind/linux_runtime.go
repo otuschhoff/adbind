@@ -40,6 +40,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/sssdsudo"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/winbindquery"
+	"github.com/otuschhoff/adbind/pkg/wins"
 )
 
 const (
@@ -405,12 +406,27 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 				return nil, err
 			}
 		} else {
-			responder, err := winbindquery.NewWithEnumeration(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, enumeration)
+			options := winbindquery.Options{Enumeration: enumeration}
+			if endpoint.WINS {
+				policy, err := cfg.EffectiveQueryWINS()
+				if err != nil {
+					return nil, err
+				}
+				provider, err := wins.ParseConfig(policy.Server, policy.AllowedReverseNetworks)
+				if err != nil {
+					return nil, err
+				}
+				options.WINS, err = wins.New(provider)
+				if err != nil {
+					return nil, err
+				}
+			}
+			responder, err := winbindquery.NewWithOptions(endpoint.Profile, engine.manager.WithIdentityQueries, endpoint.Limits, options)
 			if err != nil {
 				return nil, fmt.Errorf("identity query endpoint %s: %w", endpoint.Name, err)
 			}
 			adapter = server.QueryAdapter{ConnectionBytes: responder.ConnectionReservation(), Serve: responder.Serve}
-			capabilities, err = winbindquery.EnabledCapabilities(endpoint.Profile, enumeration)
+			capabilities, err = winbindquery.OptionsCapabilities(endpoint.Profile, options)
 			if err != nil {
 				return nil, err
 			}
@@ -431,6 +447,7 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 			Sudo:         endpoint.Sudo,
 			SubIDs:       endpoint.SubIDs,
 			Certificates: endpoint.Certificates,
+			WINS:         endpoint.WINS,
 			Capabilities: capabilities, Adapter: adapter, Access: access})
 	}
 	engine.queryWork = netutil.NewWork(cfg.ServiceLimits)

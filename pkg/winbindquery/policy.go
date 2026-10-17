@@ -15,7 +15,7 @@ func commandPolicy(name string) (bool, string) {
 		"GETPWNAM", "GETPWUID", "GETPWSID", "GETGRNAM", "GETGRGID", "GETGROUPS",
 		"LOOKUPNAME", "LOOKUPSID", "SIDS_TO_XIDS", "XIDS_TO_SIDS", "LOOKUPRIDS", "LOOKUPSIDS",
 		"GETUSERSIDS", "GETUSERDOMGROUPS", "GETSIDALIASES", "DOMAIN_NAME", "NETBIOS_NAME", "DOMAIN_INFO",
-		"GETDCNAME", "DSGETDCNAME":
+		"GETDCNAME", "DSGETDCNAME", "WINS_BYNAME", "WINS_BYIP":
 		return true, "read-only public query; requested facts and flags must be available"
 	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
 		return true, "bounded source-fenced per-connection enumeration"
@@ -50,6 +50,10 @@ func Capabilities(profileID string) ([]string, error) {
 }
 
 func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
+	return OptionsCapabilities(profileID, Options{Enumeration: enumeration})
+}
+
+func OptionsCapabilities(profileID string, options Options) ([]string, error) {
 	policies, err := CommandPolicies(profileID)
 	if err != nil {
 		return nil, err
@@ -58,7 +62,11 @@ func EnabledCapabilities(profileID string, enumeration bool) ([]string, error) {
 	for _, policy := range policies {
 		switch policy.Name {
 		case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
-			if !enumeration {
+			if !options.Enumeration {
+				continue
+			}
+		case "WINS_BYNAME", "WINS_BYIP":
+			if options.WINS == nil {
 				continue
 			}
 		}

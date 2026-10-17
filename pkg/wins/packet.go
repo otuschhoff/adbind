@@ -1,0 +1,240 @@
+package wins
+
+import (
+	"encoding/binary"
+	"fmt"
+	"net/netip"
+	"slices"
+	"strings"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+const (
+	typeNB              dnsmessage.Type = 0x20
+	typeNBSTAT          dnsmessage.Type = 0x21
+	baseNameBytes                       = 15
+	headerBytes                         = 12
+	addressRecordBytes                  = 6
+	nodeNameBytes                       = 18
+	nodeStatisticsBytes                 = 46
+)
+
+func ValidateName(name string) error {
+	if len(name) == 0 || len(name) > baseNameBytes || strings.TrimSpace(name) != name || name == "*" {
+		return ErrInvalid
+	}
+	for _, value := range []byte(name) {
+		if value < ' ' || value > '~' {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+func question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
+	var raw [baseNameBytes + 1]byte
+	if kind == typeNBSTAT {
+		raw[0] = '*'
+	} else {
+		if err := ValidateName(name); err != nil {
+			return dnsmessage.Question{}, err
+		}
+		for index := range baseNameBytes {
+			raw[index] = ' '
+		}
+		copy(raw[:baseNameBytes], strings.ToUpper(name))
+		raw[baseNameBytes] = 0x20
+	}
+	var encoded [33]byte
+	for index, value := range raw {
+		encoded[2*index], encoded[2*index+1] = 'A'+value>>4, 'A'+value&15
+	}
+	encoded[32] = '.'
+	field, err := dnsmessage.NewName(string(encoded[:]))
+	return dnsmessage.Question{Name: field, Type: kind, Class: dnsmessage.ClassINET}, err
+}
+
+func request(id uint16, query dnsmessage.Question) ([]byte, error) {
+	builder := dnsmessage.NewBuilder(nil, dnsmessage.Header{ID: id, RecursionDesired: query.Type == typeNB})
+	if err := builder.StartQuestions(); err != nil {
+		return nil, err
+	}
+	if err := builder.Question(query); err != nil {
+		return nil, err
+	}
+	return builder.Finish()
+}
+
+// DNS parsing owns decompression. This only measures the consumed wire bytes,
+// since Parser intentionally permits trailing bytes after its declared sections.
+func nameEnd(packet []byte, start int) (int, error) {
+	for offset := start; offset < len(packet); {
+		length := int(packet[offset])
+		switch {
+		case length == 0:
+			return offset + 1, nil
+		case length&0xc0 == 0xc0:
+			if offset+2 > len(packet) {
+				return 0, ErrMalformed
+			}
+			return offset + 2, nil
+		case length > 63 || offset+1+length > len(packet):
+			return 0, ErrMalformed
+		default:
+			offset += 1 + length
+		}
+	}
+	return 0, ErrMalformed
+}
+
+func exactLength(packet []byte, questions, answers int) bool {
+	offset := headerBytes
+	for index := range questions + answers {
+		end, err := nameEnd(packet, offset)
+		if err != nil {
+			return false
+		}
+		offset = end
+		if index < questions {
+			offset += 4
+		} else {
+			if offset+10 > len(packet) {
+				return false
+			}
+			offset += 10 + int(binary.BigEndian.Uint16(packet[offset+8:]))
+		}
+		if offset > len(packet) {
+			return false
+		}
+	}
+	return offset == len(packet)
+}
+
+func response(packet []byte, id uint16, query dnsmessage.Question) ([]byte, error) {
+	if len(packet) > MaxPacket {
+		return nil, ErrTooLarge
+	}
+	if len(packet) < headerBytes {
+		return nil, ErrMalformed
+	}
+	flags := binary.BigEndian.Uint16(packet[2:])
+	questions, answers := int(binary.BigEndian.Uint16(packet[4:])), int(binary.BigEndian.Uint16(packet[6:]))
+	if binary.BigEndian.Uint16(packet) != id || flags&0x8000 == 0 || flags&0x7800 != 0 || flags&0x0070 != 0 ||
+		questions > 1 || answers > 1 || binary.BigEndian.Uint32(packet[8:]) != 0 {
+		return nil, ErrMalformed
+	}
+	if flags&0x0200 != 0 {
+		return nil, ErrTooLarge
+	}
+	if !exactLength(packet, questions, answers) {
+		return nil, ErrMalformed
+	}
+	var parser dnsmessage.Parser
+	header, err := parser.Start(packet)
+	if err != nil {
+		return nil, ErrMalformed
+	}
+	echoes, err := parser.AllQuestions()
+	if err != nil {
+		return nil, ErrMalformed
+	}
+	for _, echo := range echoes {
+		if !strings.EqualFold(echo.Name.String(), query.Name.String()) || echo.Type != query.Type || echo.Class != query.Class {
+			return nil, ErrMalformed
+		}
+	}
+	if header.RCode != 0 {
+		if answers != 0 {
+			return nil, ErrMalformed
+		}
+		switch header.RCode {
+		case dnsmessage.RCodeNameError:
+			if !header.Authoritative {
+				return nil, ErrMalformed
+			}
+			return nil, ErrNotFound
+		case dnsmessage.RCodeRefused:
+			return nil, ErrDenied
+		default:
+			return nil, fmt.Errorf("%w: NBNS result code %d", ErrUnavailable, header.RCode)
+		}
+	}
+	if answers != 1 {
+		return nil, ErrMalformed
+	}
+	field, err := parser.AnswerHeader()
+	if err != nil || !strings.EqualFold(field.Name.String(), query.Name.String()) || field.Type != query.Type || field.Class != query.Class {
+		return nil, ErrMalformed
+	}
+	payload, err := parser.UnknownResource()
+	if err != nil {
+		return nil, ErrMalformed
+	}
+	return payload.Data, nil
+}
+
+func addresses(data []byte) ([]netip.Addr, error) {
+	if len(data) == 0 || len(data)%addressRecordBytes != 0 {
+		return nil, ErrMalformed
+	}
+	var result []netip.Addr
+	for offset := 0; offset < len(data); offset += addressRecordBytes {
+		if binary.BigEndian.Uint16(data[offset:])&0x1fff != 0 {
+			return nil, ErrMalformed
+		}
+		value := netip.AddrFrom4([4]byte(data[offset+2 : offset+addressRecordBytes]))
+		if value.IsUnspecified() {
+			continue
+		}
+		if !unicast(value) {
+			return nil, ErrMalformed
+		}
+		if slices.Contains(result, value) {
+			continue
+		}
+		if len(result) == MaxAddresses {
+			return nil, ErrTooLarge
+		}
+		result = append(result, value)
+	}
+	if len(result) == 0 {
+		return nil, ErrNotFound
+	}
+	return result, nil
+}
+
+func names(data []byte) ([]string, error) {
+	if len(data) == 0 || data[0] == 0 {
+		return nil, ErrMalformed
+	}
+	count := int(data[0])
+	if count > MaxNames {
+		return nil, ErrTooLarge
+	}
+	tableBytes := 1 + nodeNameBytes*count
+	if len(data) < tableBytes || len(data) > tableBytes+nodeStatisticsBytes {
+		return nil, ErrMalformed
+	}
+	var result []string
+	for index := range count {
+		record := data[1+nodeNameBytes*index : 1+nodeNameBytes*(index+1)]
+		flags := binary.BigEndian.Uint16(record[baseNameBytes+1:])
+		if flags&0x01ff != 0 {
+			return nil, ErrMalformed
+		}
+		if record[baseNameBytes] != 0x20 || flags&0x8000 != 0 {
+			continue
+		}
+		base := string(record[:baseNameBytes])
+		if end := strings.IndexByte(base, 0); end >= 0 {
+			base = base[:end]
+		}
+		base = strings.TrimRight(base, " ")
+		if err := ValidateName(base); err != nil {
+			return nil, ErrMalformed
+		}
+		result = append(result, base)
+	}
+	return result, nil
+}

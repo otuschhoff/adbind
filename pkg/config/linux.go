@@ -32,6 +32,7 @@ type LinuxSettings struct {
 	QuerySudo         *QueryDatabaseConfig     `json:"query_sudo,omitempty"`
 	QuerySubIDs       *QueryDatabaseConfig     `json:"query_subids,omitempty"`
 	QueryCertificates *QueryDatabaseConfig     `json:"query_certificates,omitempty"`
+	QueryWINS         *QueryWINSConfig         `json:"query_wins,omitempty"`
 	InfoPipe          *QueryInfoPipeConfig     `json:"infopipe,omitempty"`
 }
 
@@ -116,6 +117,10 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	if err != nil {
 		return LinuxSettings{}, err
 	}
+	queryWINS, err := c.EffectiveQueryWINS()
+	if err != nil {
+		return LinuxSettings{}, err
+	}
 	infopipe, err := c.EffectiveQueryInfoPipe()
 	if err != nil {
 		return LinuxSettings{}, err
@@ -163,6 +168,9 @@ func (c *Config) EffectiveLinuxSettings() (LinuxSettings, error) {
 	}
 	if queryCertificates.Enabled {
 		result.QueryCertificates = &queryCertificates
+	}
+	if queryWINS.Enabled {
+		result.QueryWINS = &queryWINS
 	}
 	if infopipe.Enabled {
 		result.InfoPipe = &infopipe

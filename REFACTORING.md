@@ -304,7 +304,32 @@ existing NSS runtime fixture to preserve fixed deadline headroom instead of
 weakening timeout/selectors/counts. Live AD/ACL completeness, host integration,
 upstream cache fallback and authentication remain unqualified.
 See [certificate decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#715-lq068-exact-certificate-to-user-associations).
-**LQ06.9 remains open; Level B is incomplete.**
+**LQ06.9 WINS/name-service queries are DONE (offline/synthetic):** the
+user-approved default-off provider uses one explicit literal IPv4 WINS server
+and CIDR-authorized direct node-status targets at UDP/137. Typed `pkg/wins`
+owns bounded packet validation and cancellable connected UDP; native projection
+retains exact 255-byte-plus-NUL text, ordering/case/empty-reverse semantics,
+without extra payload or truncation. No DNS, broadcast fallback, retry,
+failover, cache or authenticated identity/trust claim is introduced. WINS
+does not borrow AD readiness, enable LDAP or activate legacy/NSS/mutating paths.
+Existing shared native connection admission covers network work; immutable,
+restart-only authority and truthful policy/status/capabilities are tested.
+All eight frozen client tuples pass normal/nested-race qualification, all
+four original APIs and original allocator ownership; genuine ELF32 library/API
+coverage is distinguished from the ELF64 stock CLI. Real UDP and actual daemon
+tests cover wrong-peer refusal, deadline clipping, no fallback, unavailable AD
+and shared-budget exclusion. Re-evaluation repaired strict CIDR sequence
+validation and configuration-snapshot authority aliasing. Repeated shuffled
+races and 989732 packet/native fuzz executions pass; native WINS projection/error
+functions have 100% statement coverage (full owners: 87.7% WINS, 82.2% native).
+The unchanged full `make check`, six existing eight-profile query-family
+matrices, seven genuine subID pairs and nine certificate qualifiers pass.
+Final WINS normal/nested-race matrices pass again after production changes.
+Windows amd64/Linux arm64 builds are compile-only evidence; no host/network
+service configuration was changed.
+See [WINS decisions and evidence](LINUX_QUERY_PROTOCOL_DESIGN.md#716-lq069-explicit-wins-and-netbios-queries).
+**LQ06's selected Level B subset is complete offline/synthetically, not a claim
+of every upstream extension or live WINS/AD/host qualification.**
 **LQ07-LQ08 are not started.** Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is
