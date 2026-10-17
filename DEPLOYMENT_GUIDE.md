@@ -1158,6 +1158,83 @@ SSSD socket. See the [wire/source/client contract](LINUX_QUERY_PROTOCOL_DESIGN.m
 Synthetic/offline qualification does not establish live AD ACL completeness,
 certificate authentication or host integration.
 
+#### Explicit WINS and NetBIOS queries (LQ06.9)
+
+```yaml
+winbind: {enabled: false}
+identity_queries:
+  wins:
+    enabled: true
+    server: '192.0.2.10:137'
+    allowed_reverse_networks: ['192.0.2.0/24']
+  endpoints:
+    - name: wins
+      enabled: true
+      kind: winbind
+      profile: debian12-amd64
+      path: /run/adbind/wins
+      mode: "0660"
+```
+
+This default-off provider enables only `WINS_BYNAME`/`WINS_BYIP` on explicitly
+configured native winbind endpoints. It does not enable the legacy winbind
+listener, NSS host/network databases, LDAP readers, enumeration or host socket
+takeover. Configure intended local readers through ordinary Unix socket
+ownership/mode. Any admitted caller can trigger network queries within this
+authority; use narrow reverse CIDRs and appropriate network/firewall policy.
+Source, target authority and endpoint changes require restart. A disabled
+policy may be empty; if either source field is supplied, the complete source
+must still validate.
+
+`server` must be one literal IPv4 address and nonzero UDP port, not a hostname.
+The 1-16 unique reverse CIDRs must be canonical masked IPv4 prefixes. There is
+no implicit default target authority; an explicitly supplied `/0` is broad
+operator authorization, not a recommended setting. Unspecified, multicast,
+limited-broadcast and IPv6 addresses are rejected. Forward queries go only
+to the configured server; reverse queries go **directly to the permitted
+numeric target at UDP/137**, not to that server. Operators own actual network
+addressing/routing and should not configure directed-broadcast destinations.
+No DNS/PTR, LMHOSTS, broadcast discovery/fallback, retry, server failover or
+cache is used.
+
+Forward names are 1-15 printable ASCII bytes without outer whitespace or the
+wildcard `*`. They are uppercased and space-padded on the wire with NetBIOS
+suffix `0x20`; there is no truncation, charset conversion, scope or `#xx` suffix
+override. The result preserves received request spelling:
+`IP[ SPACE IP ...]\tInputName\n`. Zero addresses are omitted and duplicates
+removed; remaining addresses preserve packet order, without Samba's local
+interface proximity sorting. Reverse node-status queries use wildcard `*`
+suffix `0x00` and retain nongroup suffix-`0x20` names, including source spelling,
+order and duplicates: `input-IP\tNAME[ SPACE NAME ...]\n`. A valid nonempty
+table with no selected names succeeds as `input-IP\n`; a malformed or
+zero-entry table is not an empty success.
+
+Each lookup uses one connected UDP socket and a random transaction ID, with a
+hard two-second deadline shortened by the caller deadline. Neither mechanism
+authenticates the remote peer. Limits are 8192 reply bytes, 16 distinct forward
+addresses, 64 node-status records and **255 bytes of complete native result
+text plus NUL**; oversized results fail rather than truncate. A native
+connection retains the existing shared 2 MiB reservation (4 MiB if identity
+enumeration is enabled), including network work. Shutdown, disconnect and
+request deadlines retain existing endpoint cancellation/admission behavior.
+
+Plan/status expose `query_wins`, each native endpoint's `wins` flag and enabled
+capabilities; query metrics use `winbind`. WINS is independent of AD generation
+readiness: it can work while `directory_ready` is false, without making
+ordinary identity/domain commands ready. Disabled providers remain unsupported.
+Typed absence, denial, outage, malformed reply, resource and context failures
+remain distinct internally, but original `libwbclient` normalizes daemon
+negative replies to `WBC_ERR_DOMAIN_NOT_FOUND`; unavailable local transport is
+`WBC_ERR_WINBIND_NOT_AVAILABLE`. A public domain-not-found result alone does
+not prove authoritative absence. The returned string includes its LF;
+`wbinfo` adds another LF. API callers release output with `wbcFreeMemory`.
+
+These unauthenticated names are **not identity, login, certificate or trust
+authority**. All eight frozen client tuples are qualified against controlled
+resolvers, with separately tested real UDP/runtime behavior. This is not live
+WINS/AD, host integration, another server ABI or authentication qualification.
+See the [wire/source/client decisions](LINUX_QUERY_PROTOCOL_DESIGN.md#716-lq069-explicit-wins-and-netbios-queries).
+
 #### Core read-only SSSD InfoPipe (LQ06.6)
 
 ```yaml

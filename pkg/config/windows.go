@@ -684,11 +684,24 @@ func validatePlanYAML(body []byte, c *Config) error {
 		if path == "identity_queries.endpoints" && node.Kind != yaml.SequenceNode {
 			return fmt.Errorf("identity_queries.endpoints must be a YAML sequence")
 		}
-		if (path == "identity_queries.ssh" || path == "identity_queries.infopipe") && node.Kind != yaml.MappingNode {
+		if (path == "identity_queries.ssh" || path == "identity_queries.infopipe" || path == "identity_queries.wins") && node.Kind != yaml.MappingNode {
 			return fmt.Errorf("%s must be a YAML mapping", path)
 		}
 		if path == "identity_queries.infopipe.profile" && (node.Kind != yaml.ScalarNode || node.Tag != "!!str") {
 			return fmt.Errorf("%s requires a string value", path)
+		}
+		if path == "identity_queries.wins.server" && (node.Kind != yaml.ScalarNode || node.Tag != "!!str") {
+			return fmt.Errorf("%s requires a string value", path)
+		}
+		if path == "identity_queries.wins.allowed_reverse_networks" {
+			if node.Kind != yaml.SequenceNode {
+				return fmt.Errorf("%s requires a sequence of IPv4 CIDR strings", path)
+			}
+			for _, network := range node.Content {
+				if network.Kind != yaml.ScalarNode || network.Tag != "!!str" {
+					return fmt.Errorf("%s requires IPv4 CIDR strings", path)
+				}
+			}
 		}
 		databasePolicy := path == "identity_queries.services" || path == "identity_queries.hosts" || path == "identity_queries.networks" || path == "identity_queries.automount" || path == "identity_queries.ssh.users" || path == "identity_queries.ssh.hosts" || path == "identity_queries.sudo" || path == "identity_queries.subids" || path == "identity_queries.certificates"
 		databaseField := strings.HasPrefix(path, "identity_queries.services.") || strings.HasPrefix(path, "identity_queries.hosts.") || strings.HasPrefix(path, "identity_queries.networks.") || strings.HasPrefix(path, "identity_queries.automount.") || strings.HasPrefix(path, "identity_queries.ssh.users.") || strings.HasPrefix(path, "identity_queries.ssh.hosts.") || strings.HasPrefix(path, "identity_queries.sudo.") || strings.HasPrefix(path, "identity_queries.subids.") || strings.HasPrefix(path, "identity_queries.certificates.")
@@ -751,7 +764,7 @@ func validatePlanYAML(body []byte, c *Config) error {
 		}
 		if node.Kind == yaml.SequenceNode {
 			itemPath := path
-			if path == "identity_queries.endpoints" ||
+			if path == "identity_queries.endpoints" || path == "identity_queries.wins.allowed_reverse_networks" ||
 				strings.HasPrefix(path, "identity_queries.access.") && strings.HasSuffix(path, ".allowed_uids") {
 				itemPath += "[]"
 			}

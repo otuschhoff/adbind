@@ -19,6 +19,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/protocol"
 	"github.com/otuschhoff/adbind/pkg/stats"
+	"github.com/otuschhoff/adbind/pkg/wins"
 )
 
 // ConnectionBytes reserves the bounded frames plus typed projection/encoding
@@ -36,6 +37,20 @@ type Responder struct {
 	borrow      identityquery.Borrow
 	limits      netutil.Limits
 	enumeration bool
+	wins        wins.Resolver
+}
+
+type Options struct {
+	Enumeration bool
+	WINS        wins.Resolver
+}
+
+func NewWithOptions(profileID string, borrow identityquery.Borrow, limits netutil.Limits, options Options) (*Responder, error) {
+	r, err := NewWithEnumeration(profileID, borrow, limits, options.Enumeration)
+	if err == nil {
+		r.wins = options.WINS
+	}
+	return r, err
 }
 
 func NewWithEnumeration(profileID string, borrow identityquery.Borrow, limits netutil.Limits, enabled bool) (*Responder, error) {
@@ -200,6 +215,8 @@ func (r *Responder) handle(ctx context.Context, request *protocol.NativeWinbindR
 		return nil, nil, queryError(identityquery.Unsupported, "unsupported public request flags")
 	}
 	switch command {
+	case "WINS_BYNAME", "WINS_BYIP":
+		return r.winsQuery(ctx, command, request)
 	case "SETPWENT", "GETPWENT", "ENDPWENT", "SETGRENT", "GETGRENT", "ENDGRENT", "GETGRLST":
 		if len(request.Extra) != 0 || request.Domain != "" {
 			return nil, nil, queryError(identityquery.InvalidRequest, "unexpected enumeration selector or extra data")

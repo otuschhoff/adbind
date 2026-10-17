@@ -15,8 +15,9 @@ LQ06.6 adds independently enabled, UID-allowlisted SSSD InfoPipe core identity
 objects on system D-Bus, backed by the existing typed query generation.
 LQ06.7 adds provisioned subordinate UID/GID ranges; LQ06.8 adds exact
 certificate-to-user associations on the public NSS socket, without an
-authentication decision.
-Remaining LQ06 families and LQ07-LQ08 remain open;
+authentication decision. LQ06.9 adds explicitly configured, default-off native
+WINS/name-service queries with CIDR-restricted direct node-status targets.
+LQ06's selected Level B families are DONE offline/synthetically; LQ07-LQ08 remain open;
 this is not live AD, host-integration or additional platform qualification.
 Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
 See [LQ00 evidence](#71-frozen-lq00-evidence) and
@@ -60,7 +61,7 @@ levels; an unknown higher version is not treated as the last known version.
 | Level | Required coverage | Completion claim |
 |---|---|---|
 | A: host identity | passwd/group by name and numeric ID, supplementary groups, correctly stateful enumeration, public winbind SID/name/ID conversion, version/status discovery; SSSD NSS and idmap identity operations | Identity adapters usable by the listed client packages |
-| B: query extensions | netgroup, service, host/network database queries where the client exposes them; SSSD automount, SSH public keys, read-only sudo rules, selected read-only InfoPipe, provisioned subordinate IDs and exact certificate associations | Only enabled families with configured, qualified data providers |
+| B: query extensions | netgroup, service, host/network database queries where the client exposes them; SSSD automount, SSH public keys, read-only sudo rules, selected read-only InfoPipe, provisioned subordinate IDs and exact certificate associations; optional native winbind WINS | Only enabled families with configured, qualified data providers |
 | C: other local identity transports | NSCD socket-only query compatibility, nslcd NSS query compatibility, systemd userdb Varlink identity records | Separate optional adapters, not aliases for A |
 | Excluded auth/control | PAM authentication/account/session/password changes, Kerberos credentials/ccache/GSS/PAC, Samba machine-account changes, ID allocation, SSSD backend IPC, privileged administration | No new implementation or implied compatibility in this plan |
 
@@ -79,6 +80,9 @@ shared endpoint owner -> isolated native profile / legacy parser and packing
   -> identityquery -> Domain request-context view -> validated identity/cache lookup
      -> protected LDAP operation/failover -> existing object/index persistence
 ```
+
+Opt-in native WINS commands instead branch to the independent `wins` network
+provider; they neither borrow nor publish AD identity readiness.
 
 | Existing owner | Observed behavior | Required change or preserved boundary |
 |---|---|---|
@@ -2060,8 +2064,8 @@ checks, resources/build, maintained tests/vet, both fixed-seed count-two race
 passes and random count-three races, without weakened selectors or timeouts.
 Final Windows amd64/Linux arm64 cross-builds pass compilation checks only.
 Live AD provisioning, actual sshd/SSH client integration and additional
-server ABIs remain unqualified. The following sections qualify LQ06.5-LQ06.6;
-LQ06.7-LQ06.9 remain open.
+server ABIs remain unqualified. The following sections record the separate
+LQ06.5-LQ06.9 family qualifications and their limits.
 
 ### 7.12 LQ06.5 read-only SSSD sudo rule queries
 
@@ -2202,8 +2206,8 @@ pinned SA checks, resources/build, maintained tests/vet, both fixed-seed
 count-two race passes and random count-three races at unchanged timeouts.
 Windows amd64 and Linux arm64 command cross-builds pass compilation checks.
 Live AD provisioning, stock sudo authorization-engine/host integration and
-additional server ABIs remain unqualified. The following section qualifies
-LQ06.6; LQ06.7-LQ06.9 remain open.
+additional server ABIs remain unqualified. The following sections record
+LQ06.6-LQ06.9 qualification separately.
 
 ### 7.13 LQ06.6 selected read-only SSSD InfoPipe
 
@@ -2419,7 +2423,7 @@ exclusion. Negative controls include invalid unselected records, overlap/
 overflow/domain/type/storage errors, incomplete/denied/unstable sources and
 late context/revision/generation fences. Live AD schema provisioning, global
 allocation correctness, installed host clients and other server ABIs remain
-unqualified. LQ06.9 and Level B remain open.
+unqualified. Section 7.16 records the later bounded Level B phase exit.
 
 The seven genuine client pairs pass normal and nested race-instrumented
 responder matrices, with signed-package/digest-backed receipts and ELF32 ABI
@@ -2570,7 +2574,131 @@ format/tidy/pinned Staticcheck, resources/build, maintained short tests/vet,
 both fixed-seed count-two and random count-three race gates at existing
 timeouts (random daemon 112.930s; automount 230.282s).
 Windows amd64/Linux arm64 command/owner builds are compilation evidence only.
-LQ06.8 is DONE offline/synthetically; LQ06.9 and full Level B exit remain open.
+LQ06.8 is DONE offline/synthetically; the following section records LQ06.9 and
+the bounded Level B phase exit.
+
+### 7.16 LQ06.9 explicit WINS and NetBIOS queries
+
+**Objective and authority.** Serve native `WINS_BYNAME`/`WINS_BYIP` from a real,
+explicitly configured NetBIOS network provider, never from DNS cache or an
+invented AD identity. The user-approved policy is default-off, single-server
+unicast forward queries with explicitly CIDR-authorized direct reverse targets;
+no broadcast/DNS fallback. `pkg/wins` owns immutable configuration, packet
+validation and connected UDP lifetime. `pkg/winbindquery` owns the native
+projection and typed-error translation; the existing endpoint owner retains
+admission, socket ownership, request cancellation, metrics and shutdown.
+
+`identity_queries.wins` contains `enabled`, one literal IPv4 `server:port` and
+1-16 unique canonical IPv4 `allowed_reverse_networks`. Complete source fields
+validate even when disabled; no source fields are required for empty disabled
+policy. Source/authority/endpoint changes are restart-only, and snapshots detach
+the target slice. Only explicit native winbind endpoints advertise/serve these
+commands; legacy, NSS, automount and machine-directory readers are not activated.
+Nonsecret plan/status expose `query_wins`, endpoint `wins` and capabilities.
+Unlike identity commands, these independent network reads never borrow an AD
+generation: unavailable AD must not break WINS or become ready because of WINS.
+
+**Source contract.** Forward queries encode a 1-15-byte printable ASCII base
+name, uppercased/space-padded, suffix `0x20`, NB type `0x20`, class IN and recursive
+flag. Outer whitespace and literal wildcard `*` are rejected; there is no
+OEM/Unicode conversion, implicit truncation, scope or suffix override. Punctuation
+including `#xx` remains literal. Queries use only the configured server, preserve
+packet address order, remove zeros/duplicates and accept at most 16 distinct
+unicast IPv4 addresses. No local-interface proximity sort is attempted.
+
+Reverse input is numeric unicast IPv4, checked against the configured prefixes
+before networking. The destination is **that target at UDP/137**, not the forward
+WINS server. Requests use a wildcard `*`/suffix `0x00`, NBSTAT type `0x21`,
+class IN, without recursion or broadcast. At most 64 complete 18-byte name
+records are accepted; retain nongroup suffix-`0x20` names with source spelling,
+order and duplicates. Complete nonempty tables require only `1+18*N` bytes,
+as the original WINS_BYIP path does not read statistics. Zero through 46
+additional statistics bytes are bounded but not interpreted; larger tails and
+zero-entry/partial tables fail. No selected names is a valid success.
+
+One connected `udp4` exchange uses a cryptographic random transaction ID and a
+hard two-second deadline clipped to caller lifetime; cancellation closes the
+socket. Replies are limited to 8192 bytes and must match transaction, question
+when echoed, answer name/type/class and exact physical message length.
+Truncation, reserved flags, unexpected sections/counts, malformed compression,
+record bounds and invalid selected values fail closed. Negative name responses
+require authoritative name-error status; refusal, other source failures,
+malformation, capacity and context errors do not become absence.
+There is no retransmit, failover, discovery, DNS/PTR/LMHOSTS substitution or
+cache. IPv6, unspecified, multicast and limited-broadcast addresses are refused;
+operators own routing and must not configure directed-broadcast destinations.
+CIDRs are explicit authority, not inferred subnet topology; `/0` is permitted
+only as deliberately broad operator policy.
+
+**Native contract.** The eight frozen tuples retain interface 31/32/33 command
+numbers and their 2128/2136-byte requests. Success is a 4008-byte response,
+result `OK=2`, text in the 256-byte `winsresp` field at offset 8, **no extra
+payload**. Complete text is at most 255 bytes plus NUL:
+
+```text
+forward: IP[ SPACE IP ...]\tInputName\n
+reverse: input-IP\tNAME[ SPACE NAME ...]\n
+reverse with no selected names: input-IP\n
+```
+
+Request spelling is echoed forward. Overflow is an ordinary failure, never
+truncation or an unsafe old-daemon overflow oracle. Flags/domain/extra selectors
+outside this contract are rejected before source access. A bounded native
+connection retains its existing 2 MiB reservation (4 MiB with enumeration);
+small packet/result scratch needs no additional directory census reservation.
+Source operations remain inside shared cross-endpoint worker/byte admission.
+
+All four original global/context `wbcResolveWinsByName`/`wbcResolveWinsByIP`
+APIs return the entire string, allocate independently and require
+`wbcFreeMemory`; stock `wbinfo -N/-I` adds its own LF. Original clients normalize
+daemon `ERROR=0` to `WBC_ERR_DOMAIN_NOT_FOUND`, even for denied/unavailable/
+malformed/too-large requests; broken local transport becomes
+`WBC_ERR_WINBIND_NOT_AVAILABLE`. Internal typed errors and request metrics retain
+the distinction. None of these unauthenticated name results establishes
+identity, login eligibility, trust or certificate authority.
+
+**Qualification and re-evaluation.** The source receipt
+`pkg/protocol/testdata/query_profiles/winbind_wins_sources.json` pins six original
+Samba commits; `winbind_wins_clients.json` records all eight exact frozen client
+tuples and compact normal/nested-race receipts. All four public APIs, original
+headers and allocator ownership, concurrency, disabled/no-AD behavior, recovery,
+lossy public errors and inclusive 255-byte bounds in both directions pass.
+The separately identified genuine ELF32 API caller loads ELF32 libwbclient;
+the corresponding stock `wbinfo` is ELF64 and is not claimed as a 32-bit CLI.
+Older unsafe reverse formatting is not an overflow oracle.
+
+```sh
+ADBIND_WINS_CLIENT_INVENTORY="$PWD/pkg/protocol/testdata/query_profiles/winbind_wins_clients.json" \
+  go test ./pkg/winbindquery \
+  -run '^(TestWINSOriginalClientReceipts|TestStockWINSClientMatrix)$' -count=1 -v
+```
+
+Add `ADBIND_WINS_CLIENT_RACE=1` and outer `-race` for verified nested responder
+instrumentation. Original-client matrices use controlled typed resolvers;
+separate real UDP tests prove exact wire questions, one exchange/no fallback,
+source refusal/outage/malformed replies, wrong-peer rejection, caller deadlines
+and cancellation. Actual daemon/native-to-UDP tests prove no-AD operation,
+truthful capabilities/readiness and shared connection-budget rejection.
+Re-evaluation repaired strict CIDR sequence validation and detached reverse
+authority in configuration snapshots; repeated shuffled races and 989732
+packet/native fuzz executions pass. The two native WINS projection/error
+functions have 100% statement coverage; full owner coverage is 87.7% `wins`
+and 82.2% `winbindquery`.
+
+Final unchanged `make check` passes format/offline tidy/pinned Staticcheck,
+resources/build, maintained short tests/vet, both fixed-seed count-two race
+gates and random count-three races at existing timeouts (random daemon
+113.592s; automount 228.866s). All six existing eight-profile client-family
+matrices, seven genuine subID pairs and nine certificate qualifiers pass
+again, as do all eight WINS clients normally and with verified nested races
+after final production changes. Windows amd64/Linux arm64 command/owner
+cross-builds pass as compilation evidence only.
+
+LQ06.9 and the **selected, default-off Level B subset** are DONE
+offline/synthetically. This does not qualify every upstream extension, live
+WINS/AD, installed host clients, host integration, other server ABIs or
+authentication. LQ07's other transports and LQ08's broader deployment
+qualification remain open.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -2731,12 +2859,14 @@ LQ06.6 is also DONE offline/synthetically
 LQ06.7 and LQ06.8 are DONE offline/synthetically
 (see [section 7.14](#714-lq067-provisioned-subordinate-id-ranges) and
 [section 7.15](#715-lq068-exact-certificate-to-user-associations)).
-LQ06.9 and full phase exit remain open.
+LQ06.9 is DONE offline/synthetically
+(see [section 7.16](#716-lq069-explicit-wins-and-netbios-queries)).
+The selected Level B phase exit is met within the recorded synthetic scope.
 
 Netgroups, services, host/network, automount, SSH, sudo, selected core InfoPipe,
 subordinate UID/GID ranges and exact certificate associations are implemented
-as described above. Next qualify optional winbind WINS/name-service queries
-against an explicit real provider, or record their unsupported boundary.
+as described above. Optional winbind WINS/name-service queries use an explicit
+real network provider with restricted reverse targets and no DNS/broadcast fallback.
 Use subcommits per family.
 Each declares source schema, search base, projection, case/nesting rules,
 security boundary, complete snapshot/negative semantics and capacity policy.
@@ -2754,7 +2884,7 @@ Execute these as separate bounded work units, not one broad responder rewrite:
 | LQ06.6 **DONE (offline/synthetic)** | Explicitly selected core read-only InfoPipe methods/properties; no list/filter methods | D-Bus policy/peer checks, unknown object/property/method, denied fields, resource limits; no backend/control method passthrough |
 | LQ06.7 **DONE (offline/synthetic)** | SSSD subordinate UID/GID range query | Explicit provisioned ranges, overlap/overflow, wrong domain/type, absence versus source failure; no allocation or host subuid/subgid file mutation |
 | LQ06.8 **DONE (offline/synthetic)** | SSSD certificate-to-name/list query | Qualified identity matching, exact provider mapping policy, malformed/ambiguous certificate, no-match versus failure; no certificate-authentication success claim |
-| LQ06.9 | Optional winbind WINS/name-service queries | Verified NetBIOS name/type/address semantics and real configured provider; DNS cache success is not a WINS answer |
+| LQ06.9 **DONE (offline/synthetic)** | Optional winbind WINS/name-service queries | Verified NetBIOS name/type/address semantics and real configured provider; DNS cache success is not a WINS answer |
 
 LQ06.2 may be split further by NSS database. Do not enable a family before its
 upstream client/source profile and actual directory schema are recorded.

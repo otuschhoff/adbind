@@ -46,7 +46,12 @@ association with scoped AD `userCertificate` values. Canonical users retain
 configured-domain priority for single-name selection; lists include all
 qualified associations. This is not certificate authentication, trust validation,
 subject/SAN guessing or a certificate-mapping rule engine.
-Remaining optional query families remain unsupported. Sensitive-family UID
+LQ06.9 adds default-off native winbind WINS queries using an explicit literal
+IPv4 server and CIDR-restricted direct NetBIOS node-status targets. It performs
+one bounded UDP exchange, without DNS/broadcast fallback, and does not require
+AD identity readiness or authenticate the returned names.
+LQ06's selected extension families are now implemented and synthetically
+qualified; other extensions/transports remain unsupported. Sensitive-family UID
 allowlists authorize callers, not provider enablement, SSH login or sudo policy
 decisions.
 This synthetic qualification does not establish live AD/host integration;

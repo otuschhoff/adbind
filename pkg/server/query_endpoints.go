@@ -38,6 +38,7 @@ type QueryEndpoint struct {
 	Sudo                      bool
 	SubIDs                    bool
 	Certificates              bool
+	WINS                      bool
 	Capabilities              []string
 	Limits                    netutil.Limits
 	Adapter                   QueryAdapter
@@ -59,6 +60,7 @@ type QueryEndpointStatus struct {
 	Sudo          bool                      `json:"sudo,omitempty"`
 	SubIDs        bool                      `json:"subids,omitempty"`
 	Certificates  bool                      `json:"certificates,omitempty"`
+	WINS          bool                      `json:"wins,omitempty"`
 	Capabilities  []string                  `json:"capabilities,omitempty"`
 	Bound         bool                      `json:"bound"`
 	Activated     bool                      `json:"activated"`
@@ -254,6 +256,7 @@ func (set *QueryEndpoints) Snapshot() []QueryEndpointStatus {
 			Sudo:         item.endpoint.Sudo,
 			SubIDs:       item.endpoint.SubIDs,
 			Certificates: item.endpoint.Certificates,
+			WINS:         item.endpoint.WINS,
 			Capabilities: append([]string(nil), item.endpoint.Capabilities...),
 			Bound:        item.bound.Load(), Activated: item.endpoint.ActivationName != "",
 			PeerFailures: item.peerFailures.Load(), AccessDenials: item.accessDenials.Load(),

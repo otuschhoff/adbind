@@ -1,0 +1,196 @@
+{
+  "schema": 1,
+  "results_directory": "/var/tmp/adbind-qualification/files/lq069-upstream/qualification",
+  "provenance": {
+    "inventory": "/var/tmp/adbind-qualification/files/lq03/inventory.json",
+    "sha256": "6ab41942f63a665ac166e085cf9ab202ec422da2969c172b97fc720423813820",
+    "method": "inherited-immutable-LQ03-library-wbinfo-and-original-public-header"
+  },
+  "tuples": [
+    {
+      "id": "ubuntu2204-amd64",
+      "image_id": "sha256:c1606d525edc0758b204c5f65ef206a9ffc678698219d04c168738295ae73e0b",
+      "library": {
+        "path": "/usr/lib/x86_64-linux-gnu/libwbclient.so.0",
+        "sha256": "a1210c48c6ce8c473cd5b0d2a70d2f7ce6decb81a06a0b6462dcb6ddb6b121a4",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/wbclient.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq03/ubuntu2204-amd64/probes/include/wbclient.h",
+        "sha256": "c344da28391ae7e27ea058e1909f8fd85bf9eb7fedcd7dde1fddb48b6600c8b6",
+        "elf_class": 0
+      },
+      "wbinfo": {
+        "path": "/usr/bin/wbinfo",
+        "sha256": "2ebc8222a6033a54773e301bdea28341d22bf930337361144e15b041833f65a9",
+        "elf_class": 2
+      },
+      "baseline_image_id": "sha256:83fb62272d5955ff952c3f7bbec642e2dd2e358c309b3e67d2a53e44d8d333d8"
+    },
+    {
+      "id": "ubuntu2404-amd64",
+      "image_id": "sha256:1d49210942a2392345b3ff131ed34f0eeda4db54977575c69b883bdb7e103533",
+      "library": {
+        "path": "/usr/lib/x86_64-linux-gnu/libwbclient.so.0",
+        "sha256": "4b89fb3488e5cae619c7f3f4bcc63fd0d7202308a54d9eb3f85d8ff8d0f448d1",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/wbclient.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq03/ubuntu2404-amd64/probes/include/wbclient.h",
+        "sha256": "dd36e4aabe7e577b21c03d5fbbe7b505899f5fb085121d47336daec14bce6ded",
+        "elf_class": 0
+      },
+      "wbinfo": {
+        "path": "/usr/bin/wbinfo",
+        "sha256": "92085f4ddf9e7b17b4e587960a96420db522bb2b84eb57192609df38491c5228",
+        "elf_class": 2
+      },
+      "baseline_image_id": "sha256:33578879fcd0acee21dbb404112bb067d0c8bea75c3c02b13ca892570ccf3d07"
+    },
+    {
+      "id": "debian12-amd64",
+      "image_id": "sha256:5d1d35e3181016d396879e157fbd814af1a0ea9228f241b2c9bad01f4726e746",
+      "library": {
+        "path": "/usr/lib/x86_64-linux-gnu/libwbclient.so.0",
+        "sha256": "bc3f44584697d55fff72fe0a03f5e04a167c2d17de8681dec77f416bfe42d713",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/wbclient.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq03/debian12-amd64/probes/include/wbclient.h",
+        "sha256": "c344da28391ae7e27ea058e1909f8fd85bf9eb7fedcd7dde1fddb48b6600c8b6",
+        "elf_class": 0
+      },
+      "wbinfo": {
+        "path": "/usr/bin/wbinfo",
+        "sha256": "263631dd3c09ead449fde6be4ce064498db9a4f37ca6b1fe830454d68b0bf63f",
+        "elf_class": 2
+      },
+      "baseline_image_id": "sha256:c544cf4e33c61c3917b9c43ad4af1e0a254879060e946eebc42aa0908c42843e"
+    },
+    {
+      "id": "debian13-amd64",
+      "image_id": "sha256:4f55887a1a0372ae501299e2237c585a4ce5082ec4264af53ba5511b7483ad09",
+      "library": {
+        "path": "/usr/lib/x86_64-linux-gnu/libwbclient.so.0",
+        "sha256": "be4368a799414f849688da68f6d092c2819f92adcea1c9a4f1797090ffa32ba2",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/wbclient.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq03/debian13-amd64/probes/include/wbclient.h",
+        "sha256": "1f2bedca4565c78a6230e57b746f5a5ab50b3dccdfc8c2b9a90154f25e3c8f23",
+        "elf_class": 0
+      },
+      "wbinfo": {
+        "path": "/usr/bin/wbinfo",
+        "sha256": "6721b7b15a745167b00526518eb42f1a35de2a39d9c1a3ba320f0bdb1f20d523",
+        "elf_class": 2
+      },
+      "baseline_image_id": "sha256:21fb6a698dbeedfc836e7cf86adfe3f7d83c0a50d1e72b9cdbf75e20c0ac5258"
+    },
+    {
+      "id": "rocky9-amd64",
+      "image_id": "sha256:baff40c4c4ec025128984353982aa04a35179431979c3f62ea75128fd31d0f57",
+      "library": {
+        "path": "/usr/lib64/libwbclient.so.0",
+        "sha256": "6bdaefbf80477156cd5fd0ba04a943876293550f404a97018ddb83c3e00f8ecd",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/wbclient.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq03/rocky9-amd64/probes/include/wbclient.h",
+        "sha256": "553de7e81ac9b0f957d60e555d9270e53e8605745393714dc89540cac965b0ec",
+        "elf_class": 0
+      },
+      "wbinfo": {
+        "path": "/usr/bin/wbinfo",
+        "sha256": "80735e88553bd825ae21a245ba3430080380fc67ff354a66718920360323a405",
+        "elf_class": 2
+      },
+      "baseline_image_id": "sha256:f708fe22c4a6108fea2c028e9158185e7ac01cec2d5634a6d4f48ca31a3e4123"
+    },
+    {
+      "id": "leap16-amd64",
+      "image_id": "sha256:64ddf0686792fa6f82c2b4fac883b5f84367d4746a3e9f68bb34672b53f86f24",
+      "library": {
+        "path": "/usr/lib64/libwbclient.so.0",
+        "sha256": "dc08779700de5c420beab315b2559c511e185add2a7c9982675943595b7b1800",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/wbclient.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq03/leap16-amd64/probes/include/wbclient.h",
+        "sha256": "1f2bedca4565c78a6230e57b746f5a5ab50b3dccdfc8c2b9a90154f25e3c8f23",
+        "elf_class": 0
+      },
+      "wbinfo": {
+        "path": "/usr/bin/wbinfo",
+        "sha256": "55e7b04c5fa5d08fb902bcea12811a2b3791c46d82ac13a249a73556e360f717",
+        "elf_class": 2
+      },
+      "baseline_image_id": "sha256:8e60d25e2812e815fbbb1580c4e215fc560301c4949ca3d55f1e635ba72a59e6"
+    },
+    {
+      "id": "fedora44-amd64",
+      "image_id": "sha256:fca445270c7aca2175c913c06981230e90d47a7076ab825b67570bd342d3492b",
+      "library": {
+        "path": "/usr/lib64/libwbclient.so.0",
+        "sha256": "a3538891857e63f8701314275530f3a5a72477459645b05ba5091c824f9ec534",
+        "elf_class": 2
+      },
+      "header": {
+        "path": "/headers/wbclient.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq03/fedora44-amd64/probes/include/wbclient.h",
+        "sha256": "cf3c1ad2a8a78a5739f95bcc5b025ed82334a198375f629d447c5e0b3a4a96aa",
+        "elf_class": 0
+      },
+      "wbinfo": {
+        "path": "/usr/bin/wbinfo",
+        "sha256": "a7614ecec57485307fe1035c1b41adefc0c7477118935700f7b0500175c6cb6b",
+        "elf_class": 2
+      },
+      "baseline_image_id": "sha256:49e8ff2b9f4b9797686ca47276d74ebdedbcc9654f8cb653c0d1e5eeaf0699cb"
+    },
+    {
+      "id": "debian12-i386",
+      "image_id": "sha256:fb38f56b9a6662678c55f2046f074059f1b4d75a54623e65d72bce2292276369",
+      "library": {
+        "path": "/usr/lib/i386-linux-gnu/libwbclient.so.0",
+        "sha256": "12e21ae83d33af61ac8a2b47257fa5f70f309ed4955453552d8e1c6819107455",
+        "elf_class": 1
+      },
+      "header": {
+        "path": "/headers/wbclient.h",
+        "host_path": "/var/tmp/adbind-qualification/files/lq03/debian12-i386/probes/include/wbclient.h",
+        "sha256": "c344da28391ae7e27ea058e1909f8fd85bf9eb7fedcd7dde1fddb48b6600c8b6",
+        "elf_class": 0
+      },
+      "wbinfo": {
+        "path": "/usr/bin/wbinfo",
+        "sha256": "263631dd3c09ead449fde6be4ce064498db9a4f37ca6b1fe830454d68b0bf63f",
+        "elf_class": 2
+      },
+      "baseline_image_id": "sha256:d05edf1f4533b69308924c79c455a7f7748a7f24bbe4edcad9e4ba0464ef51d0"
+    }
+  ],
+  "qualification": {
+    "normal": {
+      "status": "passed",
+      "profiles": 8,
+      "responder_race": false,
+      "candidate_sha256": "22d3ae791a03bf26f823b7a1b9a7924723c070d54c814a74f2a004d5d9c70faf",
+      "receipt_sha256": "face8341aab9267a2c22aef418a961ac24b962720363f4c10591ff16eb962c95"
+    },
+    "nested_race": {
+      "status": "passed",
+      "profiles": 8,
+      "responder_race": true,
+      "candidate_sha256": "01ea7d945b731fbff7d7f245d380b81002b969784a20b7f0db0fc307010c64ad",
+      "receipt_sha256": "d901bdd49d81df9f3980a4eed5e4264925485ec7cfc930051360c7390d3e03f2"
+    }
+  },
+  "caller_source_sha256": "aec21d51ecabf46c0af1168f430c3b56176536d68b060b239012092e22fb843a"
+}

@@ -1,0 +1,438 @@
+{
+  "schema": 1,
+  "repository": "https://github.com/samba-team/samba",
+  "sources": [
+    {
+      "version": "4.15.13",
+      "commit": "861b4f9fde0128609abcb4eafce6192fbf0a959a",
+      "profiles": [
+        "ubuntu2204-amd64"
+      ],
+      "files": [
+        {
+          "path": "nsswitch/libwbclient/wbc_util.c",
+          "sha256": "93d10114f3c341c32e9ec58a97fabf0bd218ae3a0d6fb046ee56051eabfb8caf"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.h",
+          "sha256": "c344da28391ae7e27ea058e1909f8fd85bf9eb7fedcd7dde1fddb48b6600c8b6"
+        },
+        {
+          "path": "nsswitch/winbind_struct_protocol.h",
+          "sha256": "0152effd06389a5d4bf62d9f0d2f013af782cd6b71edf3c3050bc04e2c3afb04"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byname.c",
+          "sha256": "01be247dd483b53d908bce0b73c445977e0af3b36ea29626bfa19af93a29acc8"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byip.c",
+          "sha256": "3eb3c996f9c12cc6dfb697953845680441da897ce15697005915a9ef1b64132a"
+        },
+        {
+          "path": "source3/libsmb/namequery.c",
+          "sha256": "34f8c040127c707882ced7ce3ff2344877323a365d944c8f23a68639775759a9"
+        },
+        {
+          "path": "nsswitch/wbinfo.c",
+          "sha256": "21e80ffb561d5106d26e6a36a879294f1b6bc22af0352ea066098f4ce178b5e6"
+        },
+        {
+          "path": "source3/libsmb/nmblib.c",
+          "sha256": "fbb9647eee6a2d5e5aba8cfe5ffa8c9170d9e94aa3f8124ce66d8123d92246d8"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.c",
+          "sha256": "1b966f2dcfe1d8cb178cae3270aa77803381bd1886434315d6e953223a09ea60"
+        },
+        {
+          "path": "nsswitch/wb_common.c",
+          "sha256": "5a3f3eeab2ce339d2d546986b63815aae9f89f1262f3cf2ea079be4eebc344a7"
+        }
+      ]
+    },
+    {
+      "version": "4.19.5",
+      "commit": "7bef2f7f1c89bd635e318a2f860fdb7254ba1083",
+      "profiles": [
+        "ubuntu2404-amd64"
+      ],
+      "files": [
+        {
+          "path": "nsswitch/libwbclient/wbc_util.c",
+          "sha256": "dc52e51fe771a073b08f7b9c18b44566a279450800dcc719a42ea0219259445a"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.h",
+          "sha256": "dd36e4aabe7e577b21c03d5fbbe7b505899f5fb085121d47336daec14bce6ded"
+        },
+        {
+          "path": "nsswitch/winbind_struct_protocol.h",
+          "sha256": "253c50d4b24dd7728a8affb649005af929a996167c11f5c409368c1b4a8e8541"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byname.c",
+          "sha256": "b83d4855050b281bedfab472b638070c328d782aa20ce794bd99383b91485393"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byip.c",
+          "sha256": "9389129626ba38c508ba5f0a2074903b7649f9255b4cc4360d81927c3be2b389"
+        },
+        {
+          "path": "source3/libsmb/namequery.c",
+          "sha256": "24227111e6cdb820b759b45ea091dce42c6e190b32a6414d7808a82998289b01"
+        },
+        {
+          "path": "nsswitch/wbinfo.c",
+          "sha256": "0c68a51036dd30946bd74e807a3f06ea4baa4820d730e5045ba36381d9a9e2e1"
+        },
+        {
+          "path": "source3/libsmb/nmblib.c",
+          "sha256": "32552b3154f3c3ecfe286df05432cb4efb9e87d3507cdb6161227b26ae0438e4"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.c",
+          "sha256": "7c6f4971ab60a920c9136f195190561942e43fcf760765d8def581ec70291412"
+        },
+        {
+          "path": "nsswitch/wb_common.c",
+          "sha256": "d36e8feadbd9acdba25eb582b38a8767a33f1470e4a37a18626a15d9866f59e0"
+        }
+      ]
+    },
+    {
+      "version": "4.17.12",
+      "commit": "7ec207cd4146919e4ee88e5522647c169baf6922",
+      "profiles": [
+        "debian12-amd64",
+        "debian12-i386"
+      ],
+      "files": [
+        {
+          "path": "nsswitch/libwbclient/wbc_util.c",
+          "sha256": "dc52e51fe771a073b08f7b9c18b44566a279450800dcc719a42ea0219259445a"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.h",
+          "sha256": "c344da28391ae7e27ea058e1909f8fd85bf9eb7fedcd7dde1fddb48b6600c8b6"
+        },
+        {
+          "path": "nsswitch/winbind_struct_protocol.h",
+          "sha256": "253c50d4b24dd7728a8affb649005af929a996167c11f5c409368c1b4a8e8541"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byname.c",
+          "sha256": "4943229dc921e3c8dad2ce84305925840ab12f7d7bacc8dc52836b329946adae"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byip.c",
+          "sha256": "9389129626ba38c508ba5f0a2074903b7649f9255b4cc4360d81927c3be2b389"
+        },
+        {
+          "path": "source3/libsmb/namequery.c",
+          "sha256": "34f8c040127c707882ced7ce3ff2344877323a365d944c8f23a68639775759a9"
+        },
+        {
+          "path": "nsswitch/wbinfo.c",
+          "sha256": "642b0718c06f2e997f32a4fe401d7275e05572e6367662143452337771b25e1b"
+        },
+        {
+          "path": "source3/libsmb/nmblib.c",
+          "sha256": "c51c05e9d2a53d389aecf77e1d665fa7a9cdf133103cb3ad54e50a38c3980a3c"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.c",
+          "sha256": "7c6f4971ab60a920c9136f195190561942e43fcf760765d8def581ec70291412"
+        },
+        {
+          "path": "nsswitch/wb_common.c",
+          "sha256": "402f5d0e7dd6565d2d357d79a9fe4b634b64be99f7a5cec4a31c0890419ee483"
+        }
+      ]
+    },
+    {
+      "version": "4.22.11",
+      "commit": "2750ed68433690b5f72c54ae54226e89ee1b9d74",
+      "profiles": [
+        "debian13-amd64",
+        "leap16-amd64"
+      ],
+      "files": [
+        {
+          "path": "nsswitch/libwbclient/wbc_util.c",
+          "sha256": "fd577cdbe8b0c2ab8bb7ffcc28ccee1c7845bd39523b989e71e6eb5d1ad64307"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.h",
+          "sha256": "1f2bedca4565c78a6230e57b746f5a5ab50b3dccdfc8c2b9a90154f25e3c8f23"
+        },
+        {
+          "path": "nsswitch/winbind_struct_protocol.h",
+          "sha256": "9d4c6ade2cc86d982c66474f4a1db070a8de76d09f7d077033097b26b46a345d"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byname.c",
+          "sha256": "b83d4855050b281bedfab472b638070c328d782aa20ce794bd99383b91485393"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byip.c",
+          "sha256": "87c12e04595447ad05b76acaa802279979774cf94ecbb70866aacc13e1bedbb9"
+        },
+        {
+          "path": "source3/libsmb/namequery.c",
+          "sha256": "4429c954831c47f180d8e4559b5c7cbda0b4d437fb18f7fd5bc96483109e72a5"
+        },
+        {
+          "path": "nsswitch/wbinfo.c",
+          "sha256": "ffc35d35eda7aac88772719b3903c0fe5d97df64f28dce3d01cb852d48a11f82"
+        },
+        {
+          "path": "source3/libsmb/nmblib.c",
+          "sha256": "719e5266c05d7881811599716e1d096c19ab2c6568157eb9a4581c33cbdc4656"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.c",
+          "sha256": "177d48150c7ba7d50fedadb03298230432f30e18ec11662f3d5470021f04e7b4"
+        },
+        {
+          "path": "nsswitch/wb_common.c",
+          "sha256": "272a57c71d10ee487da167b9966c37369fe64be44d762b8373a9908c44836d21"
+        }
+      ]
+    },
+    {
+      "version": "4.23.5",
+      "commit": "028df22e46c41daada4707e0bde90607e9e06958",
+      "profiles": [
+        "rocky9-amd64"
+      ],
+      "files": [
+        {
+          "path": "nsswitch/libwbclient/wbc_util.c",
+          "sha256": "fd577cdbe8b0c2ab8bb7ffcc28ccee1c7845bd39523b989e71e6eb5d1ad64307"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.h",
+          "sha256": "553de7e81ac9b0f957d60e555d9270e53e8605745393714dc89540cac965b0ec"
+        },
+        {
+          "path": "nsswitch/winbind_struct_protocol.h",
+          "sha256": "138b29c1e20ef0e7b167cdd50c0955aec06b6a42238c6b574c5e5f2f46f0b44d"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byname.c",
+          "sha256": "b83d4855050b281bedfab472b638070c328d782aa20ce794bd99383b91485393"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byip.c",
+          "sha256": "87c12e04595447ad05b76acaa802279979774cf94ecbb70866aacc13e1bedbb9"
+        },
+        {
+          "path": "source3/libsmb/namequery.c",
+          "sha256": "4429c954831c47f180d8e4559b5c7cbda0b4d437fb18f7fd5bc96483109e72a5"
+        },
+        {
+          "path": "nsswitch/wbinfo.c",
+          "sha256": "385e6ece4f9265450502e091a6f652fc2e63dc228868f9a08381a9a01080355d"
+        },
+        {
+          "path": "source3/libsmb/nmblib.c",
+          "sha256": "719e5266c05d7881811599716e1d096c19ab2c6568157eb9a4581c33cbdc4656"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.c",
+          "sha256": "177d48150c7ba7d50fedadb03298230432f30e18ec11662f3d5470021f04e7b4"
+        },
+        {
+          "path": "nsswitch/wb_common.c",
+          "sha256": "272a57c71d10ee487da167b9966c37369fe64be44d762b8373a9908c44836d21"
+        }
+      ]
+    },
+    {
+      "version": "4.24.7",
+      "commit": "1aab718aaf61b38106b361797c7c40b1f70d013b",
+      "profiles": [
+        "fedora44-amd64"
+      ],
+      "files": [
+        {
+          "path": "nsswitch/libwbclient/wbc_util.c",
+          "sha256": "f62f16813cf15d60089c337ae05b4d5b2aa5604601d2eaacea6225ae5f20f94e"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.h",
+          "sha256": "cf3c1ad2a8a78a5739f95bcc5b025ed82334a198375f629d447c5e0b3a4a96aa"
+        },
+        {
+          "path": "nsswitch/winbind_struct_protocol.h",
+          "sha256": "138b29c1e20ef0e7b167cdd50c0955aec06b6a42238c6b574c5e5f2f46f0b44d"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byname.c",
+          "sha256": "b83d4855050b281bedfab472b638070c328d782aa20ce794bd99383b91485393"
+        },
+        {
+          "path": "source3/winbindd/winbindd_wins_byip.c",
+          "sha256": "87c12e04595447ad05b76acaa802279979774cf94ecbb70866aacc13e1bedbb9"
+        },
+        {
+          "path": "source3/libsmb/namequery.c",
+          "sha256": "638d176c8ba02c3c06239706ce649116fd57eaed334afa1963790050600741b3"
+        },
+        {
+          "path": "nsswitch/wbinfo.c",
+          "sha256": "43d996b72b60c7d31d1ca76f087965d432ab6472af7a9e9f0d39b83fbe0a685d"
+        },
+        {
+          "path": "source3/libsmb/nmblib.c",
+          "sha256": "719e5266c05d7881811599716e1d096c19ab2c6568157eb9a4581c33cbdc4656"
+        },
+        {
+          "path": "nsswitch/libwbclient/wbclient.c",
+          "sha256": "177d48150c7ba7d50fedadb03298230432f30e18ec11662f3d5470021f04e7b4"
+        },
+        {
+          "path": "nsswitch/wb_common.c",
+          "sha256": "272a57c71d10ee487da167b9966c37369fe64be44d762b8373a9908c44836d21"
+        }
+      ]
+    }
+  ],
+  "profiles": [
+    {
+      "id": "ubuntu2204-amd64",
+      "interface": 31,
+      "by_ip": 40,
+      "by_name": 41,
+      "request_size": 2128,
+      "response_size": 4008,
+      "request_winsreq": 312,
+      "request_capacity": 256,
+      "response_winsresp": 8,
+      "response_capacity": 256,
+      "result_ok": 2,
+      "result_error": 0
+    },
+    {
+      "id": "ubuntu2404-amd64",
+      "interface": 32,
+      "by_ip": 40,
+      "by_name": 41,
+      "request_size": 2136,
+      "response_size": 4008,
+      "request_winsreq": 320,
+      "request_capacity": 256,
+      "response_winsresp": 8,
+      "response_capacity": 256,
+      "result_ok": 2,
+      "result_error": 0
+    },
+    {
+      "id": "debian12-amd64",
+      "interface": 32,
+      "by_ip": 40,
+      "by_name": 41,
+      "request_size": 2136,
+      "response_size": 4008,
+      "request_winsreq": 320,
+      "request_capacity": 256,
+      "response_winsresp": 8,
+      "response_capacity": 256,
+      "result_ok": 2,
+      "result_error": 0
+    },
+    {
+      "id": "debian13-amd64",
+      "interface": 33,
+      "by_ip": 39,
+      "by_name": 40,
+      "request_size": 2136,
+      "response_size": 4008,
+      "request_winsreq": 320,
+      "request_capacity": 256,
+      "response_winsresp": 8,
+      "response_capacity": 256,
+      "result_ok": 2,
+      "result_error": 0
+    },
+    {
+      "id": "rocky9-amd64",
+      "interface": 33,
+      "by_ip": 39,
+      "by_name": 40,
+      "request_size": 2136,
+      "response_size": 4008,
+      "request_winsreq": 320,
+      "request_capacity": 256,
+      "response_winsresp": 8,
+      "response_capacity": 256,
+      "result_ok": 2,
+      "result_error": 0
+    },
+    {
+      "id": "leap16-amd64",
+      "interface": 33,
+      "by_ip": 39,
+      "by_name": 40,
+      "request_size": 2136,
+      "response_size": 4008,
+      "request_winsreq": 320,
+      "request_capacity": 256,
+      "response_winsresp": 8,
+      "response_capacity": 256,
+      "result_ok": 2,
+      "result_error": 0
+    },
+    {
+      "id": "fedora44-amd64",
+      "interface": 33,
+      "by_ip": 39,
+      "by_name": 40,
+      "request_size": 2136,
+      "response_size": 4008,
+      "request_winsreq": 320,
+      "request_capacity": 256,
+      "response_winsresp": 8,
+      "response_capacity": 256,
+      "result_ok": 2,
+      "result_error": 0
+    },
+    {
+      "id": "debian12-i386",
+      "interface": 32,
+      "by_ip": 40,
+      "by_name": 41,
+      "request_size": 2136,
+      "response_size": 4008,
+      "request_winsreq": 320,
+      "request_capacity": 256,
+      "response_winsresp": 8,
+      "response_capacity": 256,
+      "result_ok": 2,
+      "result_error": 0
+    }
+  ],
+  "contract": {
+    "request_text_max": 255,
+    "byname_suffix": 32,
+    "nb_question_type": 32,
+    "byip_question_suffix": 0,
+    "nbstat_question_type": 33,
+    "byip_selected_suffix": 32,
+    "group_flag": 32768,
+    "udp_port": 137,
+    "byname_format": "join(IPv4,\" \")+TAB+original-name+LF",
+    "byip_format": "original-IP+TAB+join(selected-names,\" \")+LF",
+    "byip_no_selected_names": "original-IP+LF",
+    "server_error_public": "WBC_ERR_DOMAIN_NOT_FOUND",
+    "transport_error_public": "WBC_ERR_WINBIND_NOT_AVAILABLE",
+    "full_rfc_stats_bytes": 46,
+    "original_wins_byip_minimum_stats_bytes": 0
+  },
+  "rfc": {
+    "url": "https://www.rfc-editor.org/rfc/rfc1002.txt",
+    "section": "4.2.18",
+    "sha256": "af52f2f4df7b6d11358e4a87e673842e7b78203e289dbeccd18906b21a7837b2"
+  }
+}

@@ -29,6 +29,7 @@ type IdentityQueriesConfig struct {
 	Sudo         QueryDatabaseConfig   `yaml:"sudo" json:"sudo"`
 	SubIDs       QueryDatabaseConfig   `yaml:"subids" json:"subids"`
 	Certificates QueryDatabaseConfig   `yaml:"certificates" json:"certificates"`
+	WINS         QueryWINSConfig       `yaml:"wins" json:"wins"`
 	InfoPipe     QueryInfoPipeConfig   `yaml:"infopipe" json:"infopipe"`
 	Enumeration  struct {
 		Enabled bool `yaml:"enabled" json:"enabled"`
@@ -63,6 +64,7 @@ type EffectiveQueryEndpoint struct {
 	Sudo           bool   `json:"sudo,omitempty"`
 	SubIDs         bool   `json:"subids,omitempty"`
 	Certificates   bool   `json:"certificates,omitempty"`
+	WINS           bool   `json:"wins,omitempty"`
 	RuntimeGate    string `json:"runtime_gate,omitempty"`
 }
 
@@ -100,6 +102,10 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 		return nil, err
 	}
 	certificates, err := c.EffectiveQueryCertificates()
+	if err != nil {
+		return nil, err
+	}
+	wins, err := c.EffectiveQueryWINS()
 	if err != nil {
 		return nil, err
 	}
@@ -164,6 +170,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			sudoEndpoint := endpoint.Kind == "sssd-sudo" && sudo.Enabled
 			subidEndpoint := endpoint.Kind == "sssd-nss" && subids.Enabled
 			certificateEndpoint := endpoint.Kind == "sssd-nss" && certificates.Enabled
+			winsEndpoint := endpoint.Kind == "winbind" && wins.Enabled
 			if subidEndpoint && endpoint.Profile == "ubuntu2204-amd64" {
 				if endpoint.Enabled {
 					return nil, fmt.Errorf("identity_queries endpoint %q: Ubuntu 22.04 frozen packages have no native subordinate ID client pair", endpoint.Name)
@@ -212,7 +219,7 @@ func (c *Config) EffectiveQueryEndpoints() ([]EffectiveQueryEndpoint, error) {
 			result = append(result, EffectiveQueryEndpoint{QueryEndpointConfig: endpoint, CodecAvailable: available,
 				Enumeration: enumeration, Netgroups: netgroupEndpoint,
 				Services: services, Hosts: hosts, Networks: networks, Automount: automountEndpoint,
-				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, SubIDs: subidEndpoint, Certificates: certificateEndpoint, RuntimeGate: gate})
+				SSHUsers: sshUsers, SSHHosts: sshHosts, Sudo: sudoEndpoint, SubIDs: subidEndpoint, Certificates: certificateEndpoint, WINS: winsEndpoint, RuntimeGate: gate})
 		}
 	}
 	names, paths, activation := map[string]bool{}, map[string]bool{}, map[string]bool{}
@@ -278,6 +285,7 @@ func (c *Config) cloneIdentityQueries() {
 	}
 	copy := *c.IdentityQueries
 	copy.Access = copy.Access.clone()
+	copy.WINS.AllowedReverseNetworks = append([]string(nil), copy.WINS.AllowedReverseNetworks...)
 	copy.Endpoints = append([]QueryEndpointConfig(nil), copy.Endpoints...)
 	for index := range copy.Endpoints {
 		copy.Endpoints[index].UID = cloneValue(copy.Endpoints[index].UID)
