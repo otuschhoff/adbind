@@ -109,7 +109,6 @@ func run(ctx context.Context, config settings, encoder *json.Encoder) error {
 	var latencies histogram
 	var workers sync.WaitGroup
 	for worker := 0; worker < config.Workers; worker++ {
-		worker := worker
 		workers.Add(1)
 		go func() {
 			defer workers.Done()

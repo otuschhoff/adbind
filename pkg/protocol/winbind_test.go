@@ -486,7 +486,6 @@ func TestSerializeCarriesActualResultCode(t *testing.T) {
 
 func BenchmarkLargeGroupSerialization(b *testing.B) {
 	for _, members := range []int{100, 10000} {
-		members := members
 		b.Run(fmt.Sprint(members), func(b *testing.B) {
 			extra := bytes.Repeat([]byte("fixture-member,"), members)
 			response := &WinbinddResponse{Result: WINBINDD_OK, ExtraData: extra}

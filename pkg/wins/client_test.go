@@ -183,7 +183,7 @@ func TestWINSConfigBoundsAndPreNetworkRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	//lint:ignore SA1012 Verify explicit nil-context refusal.
-	if _, err := client.LookupName(nil, "Server"); !errors.Is(err, ErrInvalid) {
+	if _, err := client.LookupName(nil, "Server"); !errors.Is(err, ErrInvalid) { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal(err)
 	}
 	if _, err := (*Client)(nil).LookupName(t.Context(), "Server"); !errors.Is(err, ErrInvalid) {

@@ -63,10 +63,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build ./cmd/...
           exit $LASTEXITCODE
-      - name: Install pinned Staticcheck (network)
+      - name: Install pinned Staticcheck and golangci-lint (network)
         run: |
           Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
           go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
           exit $LASTEXITCODE
       - name: Native formatter, tidy, and high-signal lint (offline)
         run: |
@@ -84,6 +86,13 @@ jobs:
           $version = & $staticcheck -version
           if ($LASTEXITCODE -ne 0 -or $version -ne "staticcheck 2026.2.2 (0.8.2)") { throw "Wrong Staticcheck version or failed version check" }
           & $staticcheck '-checks=SA*' ./pkg/... ./cmd/... ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $golangci = Join-Path (go env GOPATH) "bin/golangci-lint.exe"
+          $version = & $golangci version --short
+          if ($LASTEXITCODE -ne 0 -or $version -ne "2.15.0") { throw "Wrong golangci-lint version or failed version check" }
+          & $golangci run --config=.golangci.yml ./pkg/... ./cmd/... ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go run ./cmd/release-package -verify-query-support
           exit $LASTEXITCODE
       - name: Build and verify a clean native release package
         run: |

@@ -134,7 +134,7 @@ func TestSSHSourceErrorsCheckpointsAndLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	//lint:ignore SA1012 Exercise explicit nil-context rejection.
-	if _, err := databaseService(t, sshScope(t)).SSHUserKeys(nil, "alice", ""); CodeOf(err) != InvalidRequest {
+	if _, err := databaseService(t, sshScope(t)).SSHUserKeys(nil, "alice", ""); CodeOf(err) != InvalidRequest { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal(err)
 	}
 }

@@ -24,7 +24,7 @@ func TestWorkWaitContextStopsAdmissionAndHonorsCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	//lint:ignore SA1012 Verify explicit nil-context refusal at the shutdown boundary.
-	if err := work.WaitContext(nil); err == nil {
+	if err := work.WaitContext(nil); err == nil { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal("nil shutdown context")
 	}
 }

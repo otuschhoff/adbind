@@ -575,7 +575,6 @@ func resolveHostsParallel(hosts []string, resolve func(host string) ([]string, e
 	sem := make(chan struct{}, concurrency)
 
 	for _, host := range uniqueHosts {
-		host := host
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

@@ -841,20 +841,28 @@ three trees, including files excluded by the current platform's build tags;
 tidy checks whole-module metadata. The four root scratch programs remain
 outside the maintained build/test/lint selection.
 
-`make quality` runs `format`, `tidy` and `lint` individually without rewriting
+`make quality` runs `format`, `tidy`, `lint` and `golangci` without rewriting
 files. `make build`, `make test`, `make vet`, `make race` and `make shuffle`
 retain the existing individual gates. Commands clear inherited `GOROOT`.
 
-Lint is pinned to [Staticcheck 2026.2.2](https://github.com/dominikh/go-tools/releases/tag/2026.2.2),
+Standalone lint is pinned to [Staticcheck 2026.2.2](https://github.com/dominikh/go-tools/releases/tag/2026.2.2),
 module version `v0.8.2`, verified with Go 1.26.9. It enables the complete `SA*`
 bug-finding family, including tests, not the optional `S*`/`ST*` style or
 `U1000` cleanup families. Missing or wrong-version tooling fails visibly;
 `TOOLS_DIR=/absolute/tool/path` selects the install/check directory.
 Line-local directives preserve intentional nil-context rejection tests
 and the legacy temporary-Accept retry contract; there is no broad suppression
-or temporary diagnostic baseline. Linux CI installs prerequisites before the
-offline gate; Windows 2022/2025 CI runs equivalent native formatting, tidy and
-SA checks without removing its native build/test/race coverage.
+or temporary diagnostic baseline.
+[golangci-lint v2.15.0](https://github.com/golangci/golangci-lint/releases/tag/v2.15.0)
+adds the ten explicit correctness analyzers in [.golangci.yml](.golangci.yml),
+including tests, all maintained packages and both Linux/Windows build selections.
+It requires explained, linter-specific suppressions. `make lint-tools` installs
+both pinned tools; a wrong version or failed version command fails the gate.
+This is an agreed high-signal policy, not a default-linter-clean claim: the
+initial broader 1,193-diagnostic backlog is recorded in
+[REFACTORING.md](REFACTORING.md#q6--p2-reproducible-quality-gates--closed-by-phase-8).
+Linux CI installs prerequisites before the offline gate; Windows 2022/2025 CI
+runs equivalent native checks without removing build/test/race coverage.
 
 Ordinary tests and all non-automount race packages keep a 120-second
 per-package timeout. The Linux automount fault/boundary suite runs separately
@@ -885,6 +893,21 @@ inventory describes source/module dependencies, not individual binary bindings;
 its source version is available only when VCS metadata is present.
 Validation checks all payload hashes, exact manifests and reproducible ZIP
 bytes; unlisted staging files are never publication subjects.
+The operator allowlist also includes
+[LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and the sanitized
+[LINUX_QUERY_SUPPORT.json](LINUX_QUERY_SUPPORT.json): eight exact original-client
+tuples, extension availability, binary hashes and protocol limits, restricted
+to a Linux amd64 query server. `make query-support` checks the catalog against
+frozen source references without rewriting it; collection and delivery
+verification reject stale catalogs too. Neither an arm64 cross-build nor this
+catalog certifies native arm64 clients, booted hosts or live AD.
+
+The manual [query qualification workflow](.github/workflows/query-qualification.yml)
+is separate from unprivileged PR checks. Configure the protected environment and
+dedicated fixture runner before dispatch; see the
+[operator setup and exact local reproduction](DEPLOYMENT_GUIDE.md#cirelease-query-qualification-lq083).
+It measures capacity and runs one normal plus three actual nested-race
+container matrices. Configuration/local reproduction is not a hosted CI run.
 
 Candidate CI uses the same exact allowlist for direct provenance and uploads:
 `adbind-linux-amd64` retains the raw files and adds its ZIP;

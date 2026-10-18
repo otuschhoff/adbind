@@ -224,7 +224,7 @@ func TestSSHConstructionBudgetsServeMetricsAndCancellation(t *testing.T) {
 		t.Fatal("cancelled socket stuck")
 	}
 	//lint:ignore SA1012 Exercise explicit nil-lifecycle rejection.
-	if err := r.Serve(nil, nil); err == nil {
+	if err := r.Serve(nil, nil); err == nil { //nolint:staticcheck // SA1012: intentionally test nil-lifecycle refusal.
 		t.Fatal("nil serve inputs")
 	}
 }

@@ -270,7 +270,6 @@ func TestSingleflight_ConcurrentSRVQueries(t *testing.T) {
 
 	start := time.Now()
 	for i := 0; i < numRequests; i++ {
-		i := i
 		go func() {
 			defer wg.Done()
 			_, _, err := r.LookupSRV(ctx, service)
@@ -327,7 +326,6 @@ func TestSingleflight_ConcurrentHostQueries(t *testing.T) {
 
 	start := time.Now()
 	for i := 0; i < numRequests; i++ {
-		i := i
 		go func() {
 			defer wg.Done()
 			_, err := r.LookupHost(ctx, hostname)
@@ -386,7 +384,6 @@ func TestSingleflight_LocalDomain(t *testing.T) {
 
 	start := time.Now()
 	for i := 0; i < numRequests; i++ {
-		i := i
 		go func() {
 			defer wg.Done()
 			addrs, err := r.LookupHost(ctx, hostname)

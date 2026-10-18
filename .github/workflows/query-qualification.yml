@@ -1,0 +1,73 @@
+name: Isolated Linux Query Qualification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-query-fixtures
+  cancel-in-progress: false
+
+jobs:
+  qualify:
+    environment: linux-query-fixtures
+    runs-on: [self-hosted, linux, x64, adbind-query-fixtures]
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: go1.26.9
+      ADBIND_NSLCD_CLIENT_INVENTORY: ${{ vars.ADBIND_NSLCD_CLIENT_INVENTORY }}
+      ADBIND_USERDB_CLIENT_INVENTORY: ${{ vars.ADBIND_USERDB_CLIENT_INVENTORY }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.9'
+          cache: true
+      - name: Restore Go dependencies (network)
+        run: |
+          unset GOROOT
+          go mod download
+          go mod verify
+      - name: Refuse missing fixtures or unsupported runners
+        id: fixtures
+        run: |
+          unset GOROOT
+          test "$(go env GOOS)/$(go env GOARCH)" = linux/amd64
+          : "${ADBIND_NSLCD_CLIENT_INVENTORY:?Configure the protected environment nslcd inventory variable}"
+          : "${ADBIND_USERDB_CLIENT_INVENTORY:?Configure the protected environment userdb inventory variable}"
+          test -f "$ADBIND_NSLCD_CLIENT_INVENTORY"
+          test -f "$ADBIND_USERDB_CLIENT_INVENTORY"
+          sudo -n docker info > /dev/null
+          GOPROXY=off go run ./cmd/release-package -verify-query-support
+      - name: Measure capacity and rehearse normal plus three actual race matrices
+        id: qualify
+        run: |
+          unset GOROOT
+          export GOPROXY=off
+          output="$RUNNER_TEMP/adbind-query-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir -m 700 "$output"
+          printf 'evidence=%s\n' "$output" >> "$GITHUB_OUTPUT"
+          {
+            printf 'scope=isolated-container-query-only-not-booted-host\n'
+            printf 'commit=%s\n' "$(git rev-parse HEAD)"
+            go version
+            go env GOOS GOARCH CGO_ENABLED
+          } > "$output/provenance.txt"
+          make query-bench QUERY_BENCH_OUTPUT="$output/capacity.txt"
+          ADBIND_QUERY_REHEARSAL_RACE=0 make query-deployment QUERY_DEPLOYMENT_OUTPUT="$output/normal.json"
+          for pass in 1 2 3; do
+            ADBIND_QUERY_REHEARSAL_RACE=1 make query-deployment QUERY_DEPLOYMENT_OUTPUT="$output/race-$pass.json"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-query-container-evidence
+          path: ${{ steps.qualify.outputs.evidence }}
+          if-no-files-found: error
+          retention-days: 14

@@ -123,9 +123,9 @@ func TestCappedRetryIsolationLoggingAndRecovery(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	for _, delay := range []time.Duration{5, 10, 20, 40, 60, 60, 60} {
+	for _, delay := range []int{5, 10, 20, 40, 60, 60, 60} {
 		timer := nextTimer(t, clock)
-		if timer.delay != delay*time.Second {
+		if timer.delay != time.Duration(delay)*time.Second {
 			t.Fatalf("delay %s, want %ds", timer.delay, delay)
 		}
 		snapshot := s.Snapshot().Endpoints[0]

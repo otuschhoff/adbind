@@ -6,12 +6,14 @@ QUERY_BENCH_OUTPUT ?= query-bench.txt
 QUERY_DEPLOYMENT_OUTPUT ?= query-deployment.json
 STATICCHECK := $(TOOLS_DIR)/staticcheck
 STATICCHECK_VERSION := staticcheck 2026.2.2 (0.8.2)
+GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
+GOLANGCI_LINT_VERSION := 2.15.0
 
-.PHONY: check quality format tidy lint lint-tools resources build test vet race shuffle tools security bench query-bench query-deployment release release-windows release-linux
+.PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment release release-windows release-linux
 
-check: quality resources build test vet race shuffle
+check: quality resources query-support build test vet race shuffle
 
-quality: format tidy lint
+quality: format tidy lint golangci
 
 format:
 	@files="$$(find pkg cmd internal -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
@@ -25,11 +27,20 @@ lint:
 	@version="$$("$(STATICCHECK)" -version)" && test "$$version" = "$(STATICCHECK_VERSION)" || { echo "Wrong Staticcheck version or failed version check; run make lint-tools."; exit 1; }
 	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' $(PACKAGES)
 
+golangci:
+	@test -x "$(GOLANGCI_LINT)" || { echo "Missing pinned golangci-lint; run make lint-tools (network installation)."; exit 1; }
+	@version="$$("$(GOLANGCI_LINT)" version --short)" && test "$$version" = "$(GOLANGCI_LINT_VERSION)" || { echo "Wrong golangci-lint version or failed version check; run make lint-tools."; exit 1; }
+	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=.golangci.yml $(PACKAGES)
+
 lint-tools:
 	GOBIN="$(TOOLS_DIR)" $(GO) install honnef.co/go/tools/cmd/staticcheck@v0.8.2
+	GOBIN="$(TOOLS_DIR)" $(GO) install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v$(GOLANGCI_LINT_VERSION)
 
 resources:
 	$(GO) run ./cmd/eventlog-resource -check
+
+query-support:
+	$(GO) run ./cmd/release-package -verify-query-support
 
 build:
 	$(GO) build ./cmd/...

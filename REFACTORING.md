@@ -37,7 +37,7 @@ Aggregate coverage and a green gate are not completeness proofs.
 | Tests | Reassessment coverage was 60.33%; Phase 9 compares old/new tests on identical source and directly covers selected LDAP/helper failure contracts, not every AD behavior | Preserve direct controls and explicit live/platform boundaries |
 | Scalability | Phase 10 replaces repeated warm identity scans with bounded validated candidates and retires unowned routing health; cold rebuild and continuous-write costs remain explicit | Preserve measured capacity assumptions; no daemon/production SLO claim |
 | Debuggability | Fixed-cardinality persistence diagnostics, service-health generations and stage-only Unix resolver warnings expose failures without dumping resolver contents | Preserve bounded, non-sensitive diagnostics |
-| Go practices | Read-only formatting/tidy and pinned Staticcheck SA checks pass; 34 initial Linux and 30 Windows diagnostics reviewed; native CI checks configured | Preserve scoped triage rather than blanket suppression |
+| Go practices | Read-only formatting/tidy, pinned Staticcheck SA and golangci-lint correctness checks cover maintained Linux/Windows source and tests | Preserve scoped triage; default-linter backlog remains explicit |
 | Documentation/release | Canonical guides, bounded link/toolchain controls and exact validated release/upload/provenance sets agree; Linux ZIP delivery is wired | Preserve the contract; hosted signed delivery and live qualification remain unverified |
 
 **Next:** preserve the completed offline remediation gates; schedule the
@@ -413,7 +413,13 @@ tests fail-closed ordering where native clients collapse unavailable to absence.
 See [structure and boundaries](LINUX_QUERY_PROTOCOL_DESIGN.md#721-lq082-container-deployment-rehearsals).
 **Level C remains incomplete:** NSCD is deferred; LQ08.2 booted service-manager
 ordering/restart and full host migration remain open by explicit scope decision.
-LQ08.3 CI/release qualification remains open.
+**LQ08.3's CI/release integration is implemented:** sanitized supported tuples
+and limits are verified against frozen references and shipped with the query
+design in every platform archive. A manual approval-environment/dedicated-runner
+workflow has strict fixture requirements and exact-command local reproduction:
+46 capacity scenarios, one normal and three independently instrumented race
+matrices, each requiring eight profiles and 91 check groups. External approval
+configuration and hosted execution are not claimed from local results.
 Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is
@@ -434,9 +440,10 @@ Staticcheck diagnostic inventory; it is not an all-checks lint certification.
 Phase 9 uses actual loopback TLS/LDAP fixtures and injected searchers, not a
 successful fake Kerberos bind. Its matching-source coverage baseline runs the
 145 parent Test/Fuzz entrypoints against the same production statements as the
-expanded suite. The maintained selection still has 62 packages; the current
-inventory is 734 maintained Go files (371 tests / 363 production), plus four
-excluded root scratch programs.
+expanded suite. The LQ08.3 tracked inventory contains 1,020 Go files under the
+maintained roots (548 test files / 472 other Go files), plus four excluded
+root scratch programs; the earlier package/coverage measurements below retain
+their original source boundaries.
 
 - Reassessment inventory (`0dc199e`): 706 tracked Go files overall; 702 in
   `pkg/`, `cmd/`, `internal/`, including
@@ -454,6 +461,7 @@ excluded root scratch programs.
 | Maintained `gofmt -l` inventory | Zero offenders |
 | Reassessment `go mod tidy -diff` | Previously nonempty; Phase 8 corrects only `gofork`/`pflag` direct classification, with no version/checksum change |
 | Phase 8 quality gates | Read-only format/tidy and Staticcheck **2026.2.2 / v0.8.2**, complete `SA*` family, pass for Linux and Windows build selections; no claim about optional style/unused checks |
+| LQ08.3 correctness lint | Pinned golangci-lint **v2.15.0**, built with Go 1.26.9; ten selected analyzers pass on maintained Linux and Windows source/test selections; default-linter backlog explicitly deferred below |
 | Phase 8 negative controls | Eight cases: clean input passes; cross-platform format drift/syntax errors, direct/indirect drift, missing/wrong-version tool, failed version-command status and analyzer failure reject without rewriting inputs; real SA4006/SA4017 defect probe rejects offline |
 | Phase 8 fixture controls | Final 100 shuffled race repetitions pass: four concurrent actual-daemon enablement cases plus 16-way paired-reservation pressure; daemon owner **164.994s** |
 | Phase 8 cross-builds | Windows amd64 netutil/release tests and all commands compile; Windows SA analysis covers selected shared/native tests, not native execution |
@@ -789,6 +797,32 @@ Missing/wrong-version tools fail; `make lint-tools` explicitly installs
 and its upstream Go 1.26 minimum. CI separates network preparation from the
 offline gate and adds equivalent native Windows checks without removing
 existing platform tests.
+
+**LQ08.3 extension, 2026-10-18:** the user selected a project-wide maintained
+correctness gate, not wholesale remediation of the default-linter backlog.
+Pinned `golangci-lint v2.15.0` runs on `./pkg/... ./cmd/... ./internal/...`,
+including tests, alongside standalone Staticcheck. The shared configuration
+enables `bidichk`, `bodyclose`, `copyloopvar`, `durationcheck`, `govet`,
+`ineffassign`, `nilerr`, `nilnesserr`, `nolintlint` and Staticcheck `SA*`.
+Both Linux and Windows selections are analyzed; Windows CI also runs natively.
+No file exclusions, diagnostic baseline, new-code-only filter or truncation
+are used. Missing tooling, failed/wrong version and analyzer failures reject
+without rewriting source; configuration tests preserve coverage and policy.
+
+The initial broader default Linux inventory contained **1,193 diagnostics**:
+**972 errcheck, 165 staticcheck, 56 unused**. This is a recorded starting
+backlog, not a post-fix remaining count or a clean default-linter result.
+Future work should separately classify ignored errors by API contract, fix
+actual lost failures with regression tests, then remove genuinely unused code
+and address optional simplification diagnostics in bounded batches.
+`makezero` is deliberately not selected: its 15 findings were intentional
+populated binary headers followed by payload appends, not zero-length mistakes.
+The selected gate removes 14 obsolete pre-Go-1.22 loop copies and makes one
+retry-test seconds conversion explicit without changing its expected delays.
+Explained line-local annotations retain intentional nil-context refusals,
+legacy temporary-Accept handling and two documented best-effort DNS wrappers;
+context-aware DNS retains the underlying cause. No runtime behavior was
+changed to manufacture lint cleanliness.
 
 **Triage, 2026-10-14:** reviewed 34 Linux and 30 overlapping Windows diagnostics.
 Removed ineffective assignments, strengthened unused test assertions and

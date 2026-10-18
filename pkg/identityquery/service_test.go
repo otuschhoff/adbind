@@ -425,7 +425,7 @@ func TestInvalidRequestsNeverBecomeMappings(t *testing.T) {
 		func() error { _, err := s.SIDs(t.Context(), "S-1-5-21-5-7-6-1001", SIDSetKind(9)); return err },
 		func() error { _, err := s.QualifiedName("UNKNOWN", "alice"); return err },
 		//lint:ignore SA1012 Verify that missing context cannot authorize a query.
-		func() error { _, err := s.UserByName(nil, "alice"); return err },
+		func() error { _, err := s.UserByName(nil, "alice"); return err }, //nolint:staticcheck // SA1012: nil cannot authorize a query.
 	} {
 		if err := call(); CodeOf(err) != InvalidRequest {
 			t.Fatalf("invalid request accepted: %v", err)

@@ -123,7 +123,6 @@ func UpdateSiteDNSServersFromSRV(dnsDomain string, site string) {
 	sem := make(chan struct{}, concurrency)
 
 	for _, host := range hosts {
-		host := host
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

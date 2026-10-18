@@ -8,10 +8,64 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
+
+func TestMaintainedGolangciConfiguration(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", ".golangci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var configuration struct {
+		Version string
+		Run     struct {
+			Tests   bool
+			Modules string `yaml:"modules-download-mode"`
+		}
+		Linters struct {
+			Default    string
+			Enable     []string
+			Exclusions map[string][]any
+			Settings   struct {
+				Staticcheck struct{ Checks []string }
+				Nolintlint  struct {
+					Explanation bool `yaml:"require-explanation"`
+					Specific    bool `yaml:"require-specific"`
+				}
+			}
+		}
+		Issues map[string]any
+	}
+	if err := yaml.Unmarshal(body, &configuration); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"bidichk", "bodyclose", "copyloopvar", "durationcheck", "govet",
+		"ineffassign", "nilerr", "nilnesserr", "nolintlint", "staticcheck"}
+	if configuration.Version != "2" || !configuration.Run.Tests || configuration.Run.Modules != "readonly" ||
+		configuration.Linters.Default != "none" || !slices.Equal(configuration.Linters.Enable, want) ||
+		!slices.Equal(configuration.Linters.Settings.Staticcheck.Checks, []string{"SA*"}) ||
+		!configuration.Linters.Settings.Nolintlint.Explanation || !configuration.Linters.Settings.Nolintlint.Specific {
+		t.Fatal("maintained correctness lint configuration or test coverage weakened")
+	}
+	for name, exclusions := range configuration.Linters.Exclusions {
+		if name != "presets" || len(exclusions) != 0 {
+			t.Fatal("whole-file, preset or diagnostic exclusions are not an accepted lint baseline", name)
+		}
+	}
+	if _, explicit := configuration.Linters.Exclusions["presets"]; !explicit || len(configuration.Issues) != 2 {
+		t.Fatal("explicit exclusion and full-diagnostic reporting policy must not fall back to tool defaults")
+	}
+	for name, value := range configuration.Issues {
+		if (name != "max-issues-per-linter" && name != "max-same-issues") || value != 0 {
+			t.Fatal("lint must report all selected diagnostics, not just new or truncated issues", name)
+		}
+	}
+}
 
 func TestMaintainedQualityGateControls(t *testing.T) {
 	makefile, err := os.ReadFile(filepath.Join("..", "..", "Makefile"))
@@ -34,6 +88,10 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 		{"version", "lint", "Wrong Staticcheck version"},
 		{"version-status", "lint", "Wrong Staticcheck version"},
 		{"lint", "lint", "synthetic analyzer failure"},
+		{"golangci-missing", "golangci", "Missing pinned golangci-lint"},
+		{"golangci-version", "golangci", "Wrong golangci-lint version"},
+		{"golangci-version-status", "golangci", "Wrong golangci-lint version"},
+		{"golangci-failure", "golangci", "synthetic golangci failure"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -48,6 +106,7 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 				}
 			}
 			write("Makefile", string(makefile), 0600)
+			write(".golangci.yml", "version: \"2\"\n", 0600)
 			for _, directory := range []string{"pkg", "cmd", "internal", "tools"} {
 				if err := os.Mkdir(filepath.Join(root, directory), 0700); err != nil {
 					t.Fatal(err)
@@ -89,6 +148,22 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 					script += "echo 'synthetic analyzer failure' >&2\nexit 7\n"
 				}
 				write("tools/staticcheck", script, 0700)
+			}
+			if test.name != "golangci-missing" {
+				version, status := "2.15.0", "0"
+				if test.name == "golangci-version" {
+					version = "unpinned"
+				}
+				if test.name == "golangci-version-status" {
+					status = "7"
+				}
+				script := "#!/bin/sh\nif [ \"$*\" = 'version --short' ]; then echo '" + version + "'; exit " + status + "; fi\n" +
+					"test \"$GOPROXY\" = off || exit 90\n" +
+					"test \"$*\" = 'run --config=.golangci.yml ./pkg/... ./cmd/... ./internal/...' || exit 91\n"
+				if test.name == "golangci-failure" {
+					script += "echo 'synthetic golangci failure' >&2\nexit 7\n"
+				}
+				write("tools/golangci-lint", script, 0700)
 			}
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 			defer cancel()

@@ -65,7 +65,6 @@ func TestReadOnlyHitsAndAtomicBoundedWrites(t *testing.T) {
 
 func BenchmarkStoreLookup(b *testing.B) {
 	for _, mode := range []string{"warm", "missing", "cold_decode"} {
-		mode := mode
 		b.Run(mode, func(b *testing.B) {
 			store, err := Open(b.TempDir())
 			if err != nil {

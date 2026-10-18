@@ -1199,6 +1199,71 @@ Booted service-manager ordering, full host rehearsal and live AD qualification
 remain required and uncompleted. See
 [implemented controls and boundaries](LINUX_QUERY_PROTOCOL_DESIGN.md#721-lq082-container-deployment-rehearsals).
 
+#### CI/release query qualification (LQ08.3)
+
+[LINUX_QUERY_SUPPORT.json](LINUX_QUERY_SUPPORT.json) is generated from the eight
+frozen reference profiles and the five nslcd/six userdb original-client
+inventories. It publishes exact versions, caller ABI, binary/reference hashes,
+extension availability and transport limits, not local evidence paths or raw
+captures. `server: linux/amd64`, query-only scope, deferred NSCD and false
+booted-host/live-AD qualification are mandatory. The design document and JSON
+ship in all three validated platform archives; an arm64 archive is not native
+query-client qualification.
+The tuple's `nss_error_mode` records its frozen SSSD NSS build mode, not a
+cross-provider fallback guarantee; retain the explicit native winbind/SSSD
+NOTFOUND and fail-closed ordering controls described above.
+
+```sh
+go run ./cmd/release-package -query-support > LINUX_QUERY_SUPPORT.json
+make query-support
+```
+
+Regenerate only after deliberately updating and qualifying frozen references.
+The readonly gate compares exact canonical output. Packaging and complete
+delivery validation also check source freshness, not merely JSON syntax.
+
+The manual [qualification workflow](.github/workflows/query-qualification.yml)
+requires administrator provisioning outside this repository:
+
+1. Configure environment **`linux-query-fixtures`** with required reviewers,
+   prevention of self-review, and deployment branches restricted to approved
+   protected refs. Merely naming an environment in YAML does not establish an
+   approval policy. Review the dispatched ref before approving execution.
+2. Register a dedicated, trusted, preferably ephemeral Linux amd64 runner with
+   labels **`self-hosted, linux, x64, adbind-query-fixtures`**. Do not expose this
+   Docker-capable runner to pull requests or unrelated workloads. Restore the
+   eight exact immutable image IDs and both extraction trees described above;
+   the workflow neither pulls replacement images nor treats missing fixtures
+   as success.
+3. Set environment variables `ADBIND_NSLCD_CLIENT_INVENTORY` and
+   `ADBIND_USERDB_CLIENT_INVENTORY` as GitHub environment **configuration
+   variables**, containing absolute runner-local inventory paths, not secrets.
+   Allow noninteractive `sudo -n docker`. No AD credentials are required.
+4. Dispatch explicitly. The readonly job serializes fixture use without
+   cancellation, verifies runner/inventories/catalog, then measures capacity
+   serially and executes one normal plus three independently instrumented race
+   matrices. It uploads only a fresh private evidence directory on success,
+   with capacity, provenance and four complete receipt aggregates. Failed or
+   absent evidence does not become a qualifying artifact.
+
+To execute the exact workflow shell locally against restored fixtures:
+
+```sh
+# Also export the two inventory paths shown in the container section.
+export ADBIND_QUERY_WORKFLOW_TEST=1
+export RUNNER_TEMP=/absolute/private/evidence-parent
+export GITHUB_RUN_ID=local-query-check GITHUB_RUN_ATTEMPT=1
+export GITHUB_OUTPUT="$RUNNER_TEMP/workflow-output.txt"
+env -u TMPDIR -u GOROOT GOTOOLCHAIN=go1.26.9 go test ./internal/releasepkg \
+  -run '^TestProductionQueryWorkflowCommands$' -v -count=1 -timeout=20m
+```
+
+The parent must exist; use a fresh run ID/attempt. Output-directory and receipt
+creation refuse overwrites. This local rehearsal verifies the actual YAML
+commands, not GitHub approval enforcement, artifact transport, OIDC provenance
+or remote execution. No hosted workflow run or release promotion is implied.
+Booted service-manager/full-host and live AD qualification remain open.
+
 #### Sensitive extension caller policy (LQ06 prerequisite)
 
 SSH public-key, sudo rule and selected InfoPipe queries use independent explicit

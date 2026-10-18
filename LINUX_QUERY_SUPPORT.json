@@ -1,0 +1,246 @@
+{
+  "schema": 1,
+  "status": "offline-original-client-query-support-not-live-certification",
+  "server": "linux/amd64",
+  "query_only": true,
+  "booted_host_qualified": false,
+  "live_ad_qualified": false,
+  "nscd": "deferred",
+  "core_operations": [
+    "passwd",
+    "group",
+    "membership"
+  ],
+  "limits": {
+    "nslcd_max_response_bytes": 524300,
+    "nslcd_max_string_bytes": 1024,
+    "sssd_max_packet_bytes": 131072,
+    "userdb_max_request_bytes": 8192,
+    "userdb_max_response_bytes": 524288,
+    "winbind_max_request_extra_bytes": 131072
+  },
+  "tuples": [
+    {
+      "id": "debian12-amd64",
+      "distro": "Debian 12 LTS",
+      "client_abi": "amd64",
+      "libc": "glibc 2.36",
+      "samba": "Version 4.17.12-Debian",
+      "sssd": "2.8.2",
+      "winbind_interface": 32,
+      "nss_error_mode": "errno-preserving",
+      "reference_sha256": "b3b131d557c62c75d3593ce7fa334dae91a911369ccbee0944b8b8c29673c2a4",
+      "binary_sha256": {
+        "libc": "6b4a45352fd0c540a9c7c718f35ce8c8e46a4e482f9d3885a910c32d1a0e1421",
+        "nss_sss": "e5bcb84fa42f4cb06f83fbd455a6ec6ca6a0a0539e987baa16192abc7c22e910",
+        "nss_winbind": "e700a58b4fefb4d1db09f1208714b1ebb9ff24e74af88d03102c64ca36cd9443",
+        "sssd": "4606929d0db5bc0ab4429ec882a739fac850188f86173e7210f758229da14469",
+        "wbinfo": "263631dd3c09ead449fde6be4ce064498db9a4f37ca6b1fe830454d68b0bf63f",
+        "winbindd": "7d8b10a90d3879751d2ecb320b4a71c1cfd90dc88133f6738698cf59988b8134"
+      },
+      "nslcd": {
+        "available": true,
+        "version": "0.9.12-4",
+        "sha256": "f63d66d860e6001f82f412ff694b435ee18e0d8bd00af2e5edeaf9ef813ad06e"
+      },
+      "userdb": {
+        "available": true,
+        "version": "252.39-1~deb12u2",
+        "sha256": "3f48d98dc631b675bed26fe38e896ba61559d078bba677732e811ed507c53c20"
+      }
+    },
+    {
+      "id": "debian12-i386",
+      "distro": "Debian 12 LTS",
+      "client_abi": "i386",
+      "libc": "glibc 2.36",
+      "samba": "Version 4.17.12-Debian",
+      "sssd": "2.8.2",
+      "winbind_interface": 32,
+      "nss_error_mode": "errno-preserving",
+      "reference_sha256": "eba83c52584058c61646a8086ad5999a38dc2b4d2888f9089a9dbd6d434317ad",
+      "binary_sha256": {
+        "libc": "ef7792b351dba25b48ad223224966db839b132efd7755d26f422ba2eb0f1a6a1",
+        "nss_sss": "c51dc6a010b09d4c05f7dbed475f2179a9fcaf8d3bae430e6268a5a00f43c58c",
+        "nss_winbind": "fa11ae3d6104780a622ed7384ef6b42974ed4dfda1c981ee7d3e112833edb18c",
+        "sssd": "4606929d0db5bc0ab4429ec882a739fac850188f86173e7210f758229da14469",
+        "wbinfo": "263631dd3c09ead449fde6be4ce064498db9a4f37ca6b1fe830454d68b0bf63f",
+        "winbindd": "7d8b10a90d3879751d2ecb320b4a71c1cfd90dc88133f6738698cf59988b8134"
+      },
+      "nslcd": {
+        "available": true,
+        "version": "0.9.12-4",
+        "sha256": "8f81b64f7bd0a942284a0716ff30f8b55e5e71c0193a3d0ad05cf3d8098b94fe"
+      },
+      "userdb": {
+        "available": true,
+        "version": "252.39-1~deb12u2",
+        "sha256": "212cd272ad9d61e0fabc7abbd037c23c0f8ec88d429b2367917d1dc6e1b3e8de"
+      }
+    },
+    {
+      "id": "debian13-amd64",
+      "distro": "Debian 13 stable",
+      "client_abi": "amd64",
+      "libc": "glibc 2.41",
+      "samba": "Version 4.22.11-Debian-4.22.11+dfsg-0+deb13u1",
+      "sssd": "2.10.1",
+      "winbind_interface": 33,
+      "nss_error_mode": "errno-preserving",
+      "reference_sha256": "9a74d5767a8cfaee257f093e47df92b02a711496ea80626b3f0ff7c2a8631778",
+      "binary_sha256": {
+        "libc": "9792e3cbb541c8f44c7acf5f14f4022ea62998ecc787d326bed4d8b6547dfd92",
+        "nss_sss": "1c788f61678614669eb5c12fbe3dd6d6ed5a85d6832768055a259f11c2feb540",
+        "nss_winbind": "3ff485b2b917ebe6ca0c0fa2c7e2fe2fb0ad1ed7d126e7a8a12d012f5b8b48e0",
+        "sssd": "5f4551a508304f6e73084425dede46cfd10f61dc2dac14b795afe0f55b0fc844",
+        "wbinfo": "6721b7b15a745167b00526518eb42f1a35de2a39d9c1a3ba320f0bdb1f20d523",
+        "winbindd": "a2722ce85e552bca4c510b1bda714a15685bcf6c3d5a6ebb9b5c724666115c3c"
+      },
+      "nslcd": {
+        "available": true,
+        "version": "0.9.13-1",
+        "sha256": "a151803a944ec383c1826f0baa2e4031133b9506c79a01ef2d76bb56e39633a1"
+      },
+      "userdb": {
+        "available": true,
+        "version": "257.13-1~deb13u1",
+        "sha256": "3108f148e510bc65fab38022bfd282d7b464900b7cdaedaee85045a0cd582bd2"
+      }
+    },
+    {
+      "id": "fedora44-amd64",
+      "distro": "Fedora 44",
+      "client_abi": "amd64",
+      "libc": "glibc 2.43",
+      "samba": "Version 4.24.7",
+      "sssd": "2.13.1",
+      "winbind_interface": 33,
+      "nss_error_mode": "default-nss-plugin",
+      "reference_sha256": "2f6cafc0e827949155d95d10c42d4b3f1a49a38235429bf27984397484bd37c0",
+      "binary_sha256": {
+        "libc": "a5c5ad9d59d3c69eda93aa8f82930ba06cc4e893a113e66c85ad6e96243d53c8",
+        "nss_sss": "7dbbd799b224fc599f4ed5ec40a43113449f7b10b69e678a4545ff73e087f69b",
+        "nss_winbind": "4056090660b0626fde67f75450b54a1e953cf3158d685c10ee64cf61927125d5",
+        "sssd": "88a2e51d0908d9070a115c59bcf6fc763bf47ff716f56f449a033a3fa9af851e",
+        "wbinfo": "a7614ecec57485307fe1035c1b41adefc0c7477118935700f7b0500175c6cb6b",
+        "winbindd": "274b983f09e3c1bbe71cfbde4342951577bf5e3afd4dd1ac94128b95ccbeab1c"
+      },
+      "nslcd": {
+        "available": false
+      },
+      "userdb": {
+        "available": true,
+        "version": "259.9-1.fc44",
+        "sha256": "83aa20e37124f3a4583773e3cfd4afe9bcbc176cd41a6255ca582283650a10af"
+      }
+    },
+    {
+      "id": "leap16-amd64",
+      "distro": "openSUSE Leap 16.0",
+      "client_abi": "amd64",
+      "libc": "glibc 2.40",
+      "samba": "Version 4.22.11-git.560.f0322ab554160000.1.1SUSE-oS16.0-x86_64",
+      "sssd": "2.10.2",
+      "winbind_interface": 33,
+      "nss_error_mode": "errno-preserving",
+      "reference_sha256": "b7e0ac2e921e6838b1701fd657c69ef3badc4543b826b186251e89a9132da2ae",
+      "binary_sha256": {
+        "libc": "9fb8b0e9e0a49e937df58a73291374cde2eae4d26f29f79a49fd4c0839d4be77",
+        "nss_sss": "427972ade86b06bf746b4a199bb4d0c976335b576926e71d38a4d90ab793e267",
+        "nss_winbind": "a84133c19526d882ce30a431cd6335d7a5cd4ed6ca604b2ee89b6bb8f5453380",
+        "sssd": "496ccb4d1ae18cae653da03136e35156e28c0e0f4dabceef949428b4e8d76e35",
+        "wbinfo": "55e7b04c5fa5d08fb902bcea12811a2b3791c46d82ac13a249a73556e360f717",
+        "winbindd": "4404a998a739e0ae2bd5ffb10e8033d6aa5288106b10c12cd6016d9ae9a8bcc9"
+      },
+      "nslcd": {
+        "available": false
+      },
+      "userdb": {
+        "available": true,
+        "version": "257.13-160000.4.1",
+        "sha256": "31666a35a29de1b3e343edff4d543dea7ff846be88ca26f4fc5d0d8ad7b8e6c6"
+      }
+    },
+    {
+      "id": "rocky9-amd64",
+      "distro": "Rocky Linux 9",
+      "client_abi": "amd64",
+      "libc": "glibc 2.34",
+      "samba": "Version 4.23.5",
+      "sssd": "2.9.8",
+      "winbind_interface": 33,
+      "nss_error_mode": "default-nss-plugin",
+      "reference_sha256": "54ccf256ee7eb1731c9c832db16e8255e1a82f1b2bbe829d2ab483b2bd0e6dd9",
+      "binary_sha256": {
+        "libc": "f190731cda4b6bf1007344cb09208211dd18c3c1c6d6c5ffa82cc467d015b9dd",
+        "nss_sss": "8f99f149811e4dd24c9b76a646ed821b54a99d6615805a0a4359572b23d9af60",
+        "nss_winbind": "a9c005dd3d93d285891438f324978629a26b3a4d3173ab6aef02e1636c1f9a46",
+        "sssd": "5e6f528d2fac9b7662d2f8f0ce2b88d552ca3de11624c017851e8ac7d9eb0b0e",
+        "wbinfo": "80735e88553bd825ae21a245ba3430080380fc67ff354a66718920360323a405",
+        "winbindd": "da11258f6a77cf5a2924f9304945e98add7fb63b53aae82df2d5a7c80429ca11"
+      },
+      "nslcd": {
+        "available": false
+      },
+      "userdb": {
+        "available": false
+      }
+    },
+    {
+      "id": "ubuntu2204-amd64",
+      "distro": "Ubuntu 22.04 LTS",
+      "client_abi": "amd64",
+      "libc": "glibc 2.35",
+      "samba": "Version 4.15.13-Ubuntu",
+      "sssd": "2.6.3",
+      "winbind_interface": 31,
+      "nss_error_mode": "errno-preserving",
+      "reference_sha256": "47701b02b9f4f2def0b032f5af1b77e6d2c53b7100262c0d9bb9603ba282680e",
+      "binary_sha256": {
+        "libc": "b2cf6c33b74d2f22543b7a469a75b538911e690f769d0b238843a49465b83793",
+        "nss_sss": "420028976cc013179e66fe25758d581a51315c7655dcfed7a42b972f68567e5d",
+        "nss_winbind": "2014ba9db4496d6bc4791263a63606805b6fd2cf3ae0929b74bbf97101169271",
+        "sssd": "d0a09b27d19f74034dfb823deeb6525d9c2d5d321b5a323f57eb3c6305e49afc",
+        "wbinfo": "2ebc8222a6033a54773e301bdea28341d22bf930337361144e15b041833f65a9",
+        "winbindd": "4b073ebae242159cdde487ce1ac16d7e1691a515bdb944446e6b3c01ff2c8a97"
+      },
+      "nslcd": {
+        "available": true,
+        "version": "0.9.12-2",
+        "sha256": "7ad2d81849e535ec0d8be3d115a9b443d87eda83835b2940f758df1c0620555d"
+      },
+      "userdb": {
+        "available": false
+      }
+    },
+    {
+      "id": "ubuntu2404-amd64",
+      "distro": "Ubuntu 24.04 LTS",
+      "client_abi": "amd64",
+      "libc": "glibc 2.39",
+      "samba": "Version 4.19.5-Ubuntu",
+      "sssd": "2.9.4",
+      "winbind_interface": 32,
+      "nss_error_mode": "errno-preserving",
+      "reference_sha256": "fb8c981022825bf6bb806a77566131032e655b69625151ad635647383290345a",
+      "binary_sha256": {
+        "libc": "3a15d66867d83762c7f2f1e37359cb8f6c5743edb369c65285cb0b1c4f7498bf",
+        "nss_sss": "d54eb614c879fa03f66acb13cf858d70bf21091ebe9a9756da035449204a40d1",
+        "nss_winbind": "51c71bc01a00b3855ec93d2093672a28dbc5f8be5d2b7a3a9b6457594605f54b",
+        "sssd": "d3b249cf7e69f4c1f4bb144762bb5451ee09f2101b6dbfade5b38507d8c46410",
+        "wbinfo": "92085f4ddf9e7b17b4e587960a96420db522bb2b84eb57192609df38491c5228",
+        "winbindd": "6d82c4a3495535473b2b497d89048c54251565294c530942f79bb9306e256122"
+      },
+      "nslcd": {
+        "available": true,
+        "version": "0.9.12-4build1",
+        "sha256": "181cbd4eaad0fc8b33a9ae2deeb33d9e8625ecadd620ba71b40ec5d9f659ae62"
+      },
+      "userdb": {
+        "available": true,
+        "version": "255.4-1ubuntu8.17",
+        "sha256": "b5150a4cbf4dcdf5faff375b34ad7f4c2dd3b9e3dff459b167dbec375fea32cc"
+      }
+    }
+  ]
+}

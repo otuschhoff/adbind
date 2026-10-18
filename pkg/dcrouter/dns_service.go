@@ -88,7 +88,7 @@ func GetDC(dnsDomain string) (string, error) {
 func DiscoverDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
 	server, err := discoverDCWithResolverContext(context.Background(), dnsDomain, resolver)
 	if server != "" && err != nil {
-		return server, nil
+		return server, nil //nolint:nilerr // Preserve the legacy best-effort fallback; context-aware discovery retains the cause.
 	}
 	return server, err
 }
@@ -188,7 +188,7 @@ func DiscoverKDC(dnsDomain string) (string, error) {
 func DiscoverKDCWithResolver(dnsDomain string, resolver dns.Resolver) (string, error) {
 	server, err := discoverKDCWithResolverContext(context.Background(), dnsDomain, resolver)
 	if server != "" && err != nil {
-		return server, nil
+		return server, nil //nolint:nilerr // Preserve the legacy best-effort fallback; context-aware discovery retains the cause.
 	}
 	return server, err
 }

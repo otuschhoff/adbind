@@ -206,7 +206,7 @@ func TestSSHSourceFailuresNeverCertifyAbsence(t *testing.T) {
 		t.Fatal(err)
 	}
 	//lint:ignore SA1012 Verify that a nil context cannot authorize source reads.
-	if _, err := ReadUsers(nil, &sourceSession{}, sourceBase); err == nil {
+	if _, err := ReadUsers(nil, &sourceSession{}, sourceBase); err == nil { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal("nil context")
 	}
 	if _, err := ReadUsers(t.Context(), nil, sourceBase); err == nil {

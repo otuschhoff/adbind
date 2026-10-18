@@ -185,7 +185,7 @@ func TestCertificateRequestRefusalsAndRevisionRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	//lint:ignore SA1012 Verify explicit nil-context refusal.
-	if _, err := s.CertificateUsers(nil, der); CodeOf(err) != InvalidRequest {
+	if _, err := s.CertificateUsers(nil, der); CodeOf(err) != InvalidRequest { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal(err)
 	}
 	fences, reads := 0, 0

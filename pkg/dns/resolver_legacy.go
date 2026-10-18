@@ -48,7 +48,6 @@ func lookupHostWithServers(hostname string, servers []string) ([]string, error) 
 		logging.Infof("[DNS-LOOKUP] A/AAAA query=%s servers=%s", hostname, strings.Join(dialServers, ", "))
 	}
 	for _, server := range dialServers {
-		server := server
 		go func() {
 			resolver := resolverForServer(server)
 			addrs, err := resolver.LookupHost(ctx, hostname)
@@ -111,7 +110,6 @@ func lookupAddrWithServers(ipAddr string, servers []string) ([]string, error) {
 		logging.Infof("[DNS-LOOKUP] PTR query=%s servers=%s", ipAddr, strings.Join(dialServers, ", "))
 	}
 	for _, server := range dialServers {
-		server := server
 		go func() {
 			resolver := resolverForServer(server)
 			names, err := resolver.LookupAddr(ctx, ipAddr)
@@ -175,7 +173,6 @@ func lookupSRVWithFallback(service string, preferred []string, fallback []string
 
 	startLookups := func(servers []string, tier string) {
 		for _, server := range servers {
-			server := server
 			go func() {
 				resolver := resolverForServer(server)
 				cname, addrs, err := resolver.LookupSRV(ctx, "", "", service)
@@ -277,7 +274,6 @@ func lookupHostWithFallback(hostname string, preferred []string, fallback []stri
 
 	startLookups := func(servers []string, tier string) {
 		for _, server := range servers {
-			server := server
 			go func() {
 				resolver := resolverForServer(server)
 				addrs, err := resolver.LookupHost(ctx, hostname)
@@ -378,7 +374,6 @@ func lookupAddrWithFallback(ipAddr string, preferred []string, fallback []string
 
 	startLookups := func(servers []string, tier string) {
 		for _, server := range servers {
-			server := server
 			go func() {
 				resolver := resolverForServer(server)
 				names, err := resolver.LookupAddr(ctx, ipAddr)

@@ -3085,7 +3085,7 @@ The final daemon count-three cohort takes 113.396 seconds against its unchanged
 No counts, seeds, selectors, assertions, limits or deadlines were relaxed.
 
 LQ08.2's container subset is described below; booted-host qualification remains
-open. LQ08.3 remains CI/release artifact and supported-tuple qualification.
+open. LQ08.3's CI/release integration is described in section 7.22.
 No NSCD, live directory, host cache, authentication or production-certification
 claim is added; Level C remains incomplete.
 
@@ -3189,8 +3189,71 @@ daemon cohort takes 112.898 seconds against 120 seconds; automount takes
 
 **Still open:** execution of the packaged units under a booted service manager,
 actual dependency ordering/automatic failure restart, full host NSS aggregation,
-NSCD, live AD/production migration and LQ08.3 release/CI qualification. Container
+NSCD and live AD/production migration. LQ08.3 integration is in section 7.22. Container
 process lifecycle and static unit analysis are not substitutes for these gates.
+
+### 7.22 LQ08.3 CI/release integration and correctness gates
+
+**Objective:** preserve the exact offline support boundary through routine
+quality checks, reproducible fixture CI and real release artifacts without
+converting container evidence into host/live certification.
+
+**Structure and decisions:**
+
+- `release-package -query-support` projects frozen profile metadata, validates
+  source SHA256 bindings and the runtime registries, and emits canonical
+  `LINUX_QUERY_SUPPORT.json`. Eight core tuples, five nslcd modules and six
+  userdb tools retain exact caller ABI/version/hash metadata. Limits come from
+  maintained protocol constants. Absolute evidence paths, raw traces and
+  extracted package trees are not published.
+- The readonly `make query-support` gate, executable collection and complete
+  delivery verification regenerate and compare the catalog. Invalid schemas,
+  stale references, omitted/duplicate profiles, changed limits, unsupported
+  platforms and booted/live overclaims fail. Exact operator whitelists ship
+  this JSON and the query design document in all platform archives, covered by
+  manifests/checksums and the existing complete-delivery provenance plan.
+  Shipping an arm64 archive does not extend native query support.
+- A manually dispatched workflow uses the `linux-query-fixtures` environment
+  and dedicated Linux amd64 runner, readonly permissions, pinned actions,
+  serialized/noncancelling execution and mandatory restored inventories.
+  Administrators must configure actual reviewers/protected deployment refs;
+  the repository cannot establish those external protections. No PR trigger,
+  mutable-image pull, missing-fixture skip or continue-on-error is accepted.
+- The job runs capacity separately, then one normal and three actual nested-
+  race deployment matrices into a fresh private directory. Exact-script tests
+  execute the YAML shell locally; mutation tests reject weaker workflow
+  contracts. Ordinary unprivileged PR checks remain independent.
+- Pinned golangci-lint v2.15.0 joins formatting, tidy, standalone Staticcheck,
+  vet and unchanged tests/races for all maintained Linux/Windows source and
+  tests. Ten explicit high-signal analyzers, explained local suppressions and
+  no baseline/file exclusions implement the agreed scope. The broader default
+  backlog and deliberate analyzer choices remain recorded in REFACTORING.md.
+
+**Executed fixture evidence:** the exact workflow shell passes locally in
+284.10 seconds, producing 138 benchmark samples (46 scenarios, count three).
+Normal deployment takes 22.26 seconds; actual race matrices take 70.47, 62.89
+and 62.88 seconds. Each persisted aggregate is complete with eight profiles,
+91 required check groups, matching real race flags and `BootedManager: false`.
+No owned containers remain. The deployment guide records exact reproduction.
+
+**Release and quality verification:** a fresh tracked-source staging tree builds
+all six real Go 1.26.9 executables and the complete Linux amd64/arm64 and Windows
+amd64 delivery. Actual-artifact tests verify command/version/architecture,
+reproducible archives, catalog/design payloads, missing/corrupt delivery refusal
+and the exact publication shell. The Linux amd64 commands run `--version` and
+the daemon validates the packaged example; other platforms are inspected/
+cross-built, not claimed natively executed.
+Selected Linux and Windows golangci-lint checks report zero issues.
+The complete strengthened `make check` passes with unchanged fixed seeds,
+count-two/count-three repetitions and deadlines: final daemon random races
+114.724 seconds / 120 seconds, automount 230.515 / 300 seconds. Reachable
+govulncheck finds no affected symbols or imported packages; one required-module
+advisory is not reached by this code. This is not a general security audit.
+
+**Boundaries:** this implements and locally qualifies CI/release integration,
+not hosted workflow execution, external environment approval, artifact upload,
+hosted OIDC issuance, release promotion, booted service management, live AD or
+new server/client platform certification. NSCD remains deferred.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -3436,7 +3499,8 @@ No blanket "drop-in SSSD/winbind replacement" or production-certification claim.
 Execute LQ08 as bounded units: **LQ08.1 offline capacity/reliability is
 implemented** (section 7.20); **LQ08.2 container deployment rehearsals are
 implemented** (section 7.21), with booted service-manager/full-host qualification
-explicitly incomplete; **LQ08.3 CI/release qualification** remains open.
+explicitly incomplete; **LQ08.3 CI/release integration is implemented and
+locally qualified** (section 7.22), with hosted execution/promotion unclaimed.
 Neither capacity fixtures nor container lifecycle substitute for booted-host
 or release exit criteria.
 
