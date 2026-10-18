@@ -1125,6 +1125,80 @@ connection; account for both socket and wakeup descriptors when setting the
 service's OS file-descriptor limit.
 See [datasets, measurements, commands and remaining host/release work](LINUX_QUERY_PROTOCOL_DESIGN.md#720-lq081-offline-capacity-and-reliability).
 
+#### Container deployment rehearsals (LQ08.2)
+
+On a Linux development host, restore the eight immutable images in
+`internal/querytest/testdata/query_deployment_images.json` and the original
+nslcd/userdb package-extraction trees described by their frozen receipts in
+`pkg/protocol/testdata/query_profiles/`. No download or package installation
+is performed by this target. It requires noninteractive `sudo -n docker`,
+original image compilers and the existing isolated runtime-fixture tools.
+
+```sh
+export ADBIND_NSLCD_CLIENT_INVENTORY=/absolute/path/nslcd/inventory.json
+export ADBIND_USERDB_CLIENT_INVENTORY=/absolute/path/userdb/inventory.json
+make query-deployment QUERY_DEPLOYMENT_OUTPUT=/absolute/path/deployment-normal.json
+ADBIND_QUERY_REHEARSAL_RACE=1 make query-deployment \
+  QUERY_DEPLOYMENT_OUTPUT=/absolute/path/deployment-race.json
+```
+
+Each restored inventory must match its existing pinned client tuples, except
+for its local evidence directory. Output creation refuses an existing path;
+use separate output paths to retain evidence.
+Only the optional target runs containers; the unchanged maintained gate does
+not opt into deployment mutation. Eight successful receipts are required for
+`Complete: true`. A filtered test is debug evidence, not full qualification.
+
+The target has no network or host-writable mounts. It mutates only disposable
+container passwd/group/nsswitch files, synthetic service accounts and sockets.
+Actual vendor libc clients, ordinary UID 65534, original SSSD and candidate
+processes exercise ordering, outages, mmap bypass, migration, restart and
+rollback. Five nslcd clients additionally exercise `ldap` NSS; six native
+userdbctl tools exercise default provider discovery without selecting a service.
+The remaining vendor extension tuples stay excluded. Receipts explicitly set
+`BootedManager: false`; **this does not execute the packaged systemd units,
+qualify automatic service restart, NSS-systemd/multiplexer integration or prove
+a production host migration**.
+
+**Operator handoff requirements, not automatic takeover:**
+
+1. Preserve exact host NSS configuration/permissions and identify the original
+   provider, socket owner, dependent services and local recovery accounts.
+   Keep local bootstrap accounts resolvable; a listening socket does not prove
+   directory/service readiness. Obtain a separately authorized rollback plan.
+2. Observe a directory result actually reaching adbind, not only `getent`
+   success. Test local collisions, authoritative misses and source outage.
+   Native winbind and frozen Rocky/Fedora SSSD clients can map backend failure
+   to NSS NOTFOUND; `[UNAVAIL=return]` is insufficient. `[!SUCCESS=return]`
+   blocks those failures **and authoritative-miss fallback**. Select ordering
+   and namespace policy deliberately; do not blindly replace host nsswitch.
+3. For SSSD socket checks use `SSS_NSS_USE_MEMCACHE=NO` **before launching**
+   a fresh caller. Compare normal warm output against bypass and actual
+   candidate query/source counters. Restart long-lived clients as required;
+   changing an existing process's environment is not a universal invalidation
+   contract. This bypass neither flushes sysdb nor authorizes mmap/cache edits.
+   The test also proves NSCD is absent from its namespace; a host must account
+   for its own complete NSS/cache chain separately.
+4. Stop the original provider and verify its processes/listeners are inactive.
+   Provision trusted, non-group-writable candidate parent directories.
+   A clean original shutdown can leave a stale socket; adbind still refuses
+   ownership. Only a separately authorized operator may preserve/move the
+   verified original pathname after checking its inode/type/ownership. Never
+   unlink an arbitrary socket to make startup succeed. The test's simultaneous
+   original/candidate cache control is **not** the safe handoff sequence.
+5. Start adbind and require ready generation plus real public lookups, complete
+   groups and source work. Test actual process outage/restart and the chosen
+   fallback policy. Re-check local recovery identities and dependent services.
+6. To roll back, stop/drain adbind, verify its owned socket disappeared, restore
+   the original provider's authorized pathname/configuration and local
+   bootstrap ordering, restart it and verify public identity/source recovery.
+   Restore the preserved host NSS bytes and permissions and revalidate users,
+   groups and service behavior. Do not overwrite a newly occupied socket.
+
+Booted service-manager ordering, full host rehearsal and live AD qualification
+remain required and uncompleted. See
+[implemented controls and boundaries](LINUX_QUERY_PROTOCOL_DESIGN.md#721-lq082-container-deployment-rehearsals).
+
 #### Sensitive extension caller policy (LQ06 prerequisite)
 
 SSH public-key, sudo rule and selected InfoPipe queries use independent explicit

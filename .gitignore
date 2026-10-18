@@ -25,6 +25,7 @@ dist/
 *.out
 coverage.html
 /query-bench.txt
+/query-deployment.json
 
 # Go workspace file
 go.work

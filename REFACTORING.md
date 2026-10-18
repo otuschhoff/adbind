@@ -402,8 +402,18 @@ Reassessment repaired a measured 50ms Unix disconnect-monitor stop delay using
 one owned eventfd per admitted connection, preserving half-close behavior.
 No arbitrary latency SLA or gate relaxation was added. See
 [method, measurements and limitations](LINUX_QUERY_PROTOCOL_DESIGN.md#720-lq081-offline-capacity-and-reliability).
-**Level C remains incomplete:** NSCD is deferred; LQ08.2 host deployment
-rehearsals and LQ08.3 CI/release qualification remain open.
+**LQ08.2's user-selected container subset is implemented:** eight immutable
+vendor images exercise real public libc NSS order/fallback/failure, positive
+SSSD mmap controls, explicit bypass, original-provider recovery and actual
+candidate child-process restart. Five original nslcd and six original userdb
+tuples additionally qualify LDAP NSS routing and default provider discovery.
+Receipts require the exact executed checks, hashes, caller ABI and actual nested
+race mode. Reassessment distinguishes listener existence from ready service and
+tests fail-closed ordering where native clients collapse unavailable to absence.
+See [structure and boundaries](LINUX_QUERY_PROTOCOL_DESIGN.md#721-lq082-container-deployment-rehearsals).
+**Level C remains incomplete:** NSCD is deferred; LQ08.2 booted service-manager
+ordering/restart and full host migration remain open by explicit scope decision.
+LQ08.3 CI/release qualification remains open.
 Untested vendor/ABI tuples remain excluded.
 This does not reopen completed Phases 1-11 or qualify live AD, host integration,
 cache mutation or other server platforms; host SAM/BUILTIN alias authority is

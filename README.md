@@ -64,8 +64,12 @@ interfaces and automatic host registration remain excluded.
 LQ08.1 adds reproducible offline query-capacity measurements and cross-adapter
 overload/lifecycle/resource-drain assertions. Run `make query-bench` on Linux;
 see [measurement scope and limits](LINUX_QUERY_PROTOCOL_DESIGN.md#720-lq081-offline-capacity-and-reliability).
-Synthetic capacity is not live AD/host certification; deployment rehearsals
-and release integration remain open.
+LQ08.2 adds opt-in container deployment rehearsals (`make query-deployment`):
+actual libc NSS ordering, positive SSSD mmap/bypass controls, recoverable
+original-provider migration, process restart and native userdb discovery.
+See [reproduction and safe handoff](DEPLOYMENT_GUIDE.md#container-deployment-rehearsals-lq082).
+These synthetic/container results are not live AD or booted-host certification;
+booted service-manager qualification and release integration remain open.
 LQ06's selected extension families are now implemented and synthetically
 qualified; other extensions/transports remain unsupported. Sensitive-family UID
 allowlists authorize callers, not provider enablement, SSH login or sudo policy
