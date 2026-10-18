@@ -3,10 +3,11 @@ PACKAGES := ./pkg/... ./cmd/... ./internal/...
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
 QUERY_BENCH_OUTPUT ?= query-bench.txt
+QUERY_DEPLOYMENT_OUTPUT ?= query-deployment.json
 STATICCHECK := $(TOOLS_DIR)/staticcheck
 STATICCHECK_VERSION := staticcheck 2026.2.2 (0.8.2)
 
-.PHONY: check quality format tidy lint lint-tools resources build test vet race shuffle tools security bench query-bench release release-windows release-linux
+.PHONY: check quality format tidy lint lint-tools resources build test vet race shuffle tools security bench query-bench query-deployment release release-windows release-linux
 
 check: quality resources build test vet race shuffle
 
@@ -77,6 +78,12 @@ query-bench:
 			-run '^$$' -bench '^Benchmark(QueryCapacity(Parallel)?|ProtectedCacheCapacity)$$' \
 			-race=false -benchmem -benchtime=100ms -count=3 -cpu=4 -timeout=120s; \
 	} > "$(QUERY_BENCH_OUTPUT)"
+
+query-deployment:
+	@test "$$($(GO) env GOOS)" = linux || { echo "query-deployment requires Linux"; exit 1; }
+	@test -n "$$ADBIND_NSLCD_CLIENT_INVENTORY" -a -n "$$ADBIND_USERDB_CLIENT_INVENTORY" || { echo "Restore both frozen original-client inventories; see DEPLOYMENT_GUIDE.md."; exit 1; }
+	env -u TMPDIR ADBIND_QUERY_REHEARSAL=1 ADBIND_QUERY_REHEARSAL_OUTPUT="$(abspath $(QUERY_DEPLOYMENT_OUTPUT))" \
+		$(GO) test ./cmd/adbind -run '^TestLinuxQueryDeployment(Contract|Matrix)$$' -v -count=1 -timeout=20m
 
 release: SHELL := /bin/bash
 release:

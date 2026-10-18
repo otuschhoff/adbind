@@ -3084,10 +3084,113 @@ The final daemon count-three cohort takes 113.396 seconds against its unchanged
 120-second package deadline; automount takes 229.502 against 300 seconds.
 No counts, seeds, selectors, assertions, limits or deadlines were relaxed.
 
-LQ08.2 remains disposable-host discovery/order/cache-bypass/migration/rollback
-rehearsal; LQ08.3 remains CI/release artifact and supported-tuple qualification.
+LQ08.2's container subset is described below; booted-host qualification remains
+open. LQ08.3 remains CI/release artifact and supported-tuple qualification.
 No NSCD, live directory, host cache, authentication or production-certification
 claim is added; Level C remains incomplete.
+
+### 7.21 LQ08.2 container deployment rehearsals
+
+**Objective and boundary:** qualify discovery, NSS ordering, client cache
+bypass, authorized pathname handoff, process restart and rollback in disposable
+containers. This is the explicitly selected container subset, **not completion
+of booted service-manager qualification**. No host NSS files/services, real AD,
+PAM, foreign cache contents or privileged query interfaces are changed.
+
+**Structure:** `cmd/adbind/linux_query_deployment_test.go` owns immutable-image
+orchestration, artifact/ABI verification and receipt validation;
+`linux_query_deployment_container_test.go` runs real Linux engines against
+synthetic shared identity sources and stock SSSD's proxy-files provider.
+`internal/querytest/testdata/nss_deployment_client.c` uses public vendor
+`getpwnam_r`/`getgrnam_r`, including an ordinary-UID persistent client.
+`query_deployment_images.json` pins eight original-client images. Restored
+nslcd/userdb inventories must match their existing frozen client contracts.
+Their extracted modules/tools and every listed userdb library are mounted
+read-only and hash-checked. ELF32 callers are actually compiled with `-m32`.
+
+**Isolation and ownership decisions:** all mutation requires the marked
+container supervisor to be PID 1; candidate children require that supervisor
+as parent. Docker uses no network, no host-writable mounts, no privileged mode,
+no-new-privileges, 128 PIDs, 512 MiB and two CPUs. Capabilities are dropped,
+then only SETUID/SETGID/CHOWN/KILL/DAC_OVERRIDE/FOWNER are enabled for original
+SSSD's service-account files and bounded cross-UID child supervision.
+Only the disposable root layer and private `/run`, `/tmp`, executable `/work`
+tmpfs are writable. Owned containers and processes have bounded cleanup.
+Missing dependencies, wrong hashes/ABIs, absent required cases, unexpected
+cleanup or a promised race-mode mismatch fail qualification.
+
+**Executed cases:**
+
+- All eight frozen profiles: original SSSD's actual public NSS readiness;
+  refusal to take over its live socket without changing that inode;
+  original Alice mmap cache primed and proved by a **fresh** process returning
+  the old record with zero candidate source calls after authorized listener
+  relocation; a fresh bypass process reaches the candidate instead.
+  A persistent process is also observed before/after setting bypass; receipts
+  distinguish successful bypass from original-client restart requirements.
+- All eight: SSSD NSS and native winbind public passwd/group projections,
+  exact IDs/members, files-first collisions without source work, provider-first
+  selection, deliberately broken `[NOTFOUND=return]` ordering, authoritative
+  miss/fallback, source outage/recovery, configured continuation, fail-closed
+  ordering, stopped-provider failure and engine restart/resource drainage.
+- All eight: two separately spawned candidate processes reach a ready
+  generation, serve actual source work, drain on SIGTERM and exit; the original
+  socket disappears and public NSS cannot return stale success between them.
+  A PID-bound readiness marker prevents socket existence being mistaken for
+  generation readiness.
+- Five obtained nslcd tuples repeat the public NSS routing/failure/lifecycle
+  controls using their exact `libnss_ldap.so.2`. Three unprovisioned vendor
+  tuples remain excluded.
+- Six obtained systemd tuples use genuine `userdbctl` **without `--service`**
+  to discover the owned provider, verify canonical user/group records and
+  source work, observe no-provider/source-unavailable failure, and rediscover
+  after restart. NSS, drop-ins and the multiplexer are disabled explicitly;
+  this does not qualify `libnss_systemd` or a booted multiplexer.
+- Original SSSD is restored and genuinely serves its original identity again.
+  Container passwd/group/nsswitch bytes and permission bits are restored
+  exactly, including an initially absent nsswitch file.
+
+**Operational findings:** original SSSD may leave a stale socket after clean
+exit; adbind deliberately refuses it. Authorized handoff parks only the
+recorded original inode after stopping its owner, and rollback restores it
+only when the candidate path is absent. The live-provider relocation is solely
+a stale-cache negative control, never an operator migration recipe. Vendor
+client images require the service account/directory provisioning normally
+performed by package scripts; the rehearsal makes that explicit.
+Local bootstrap accounts must stay resolvable until original SSSD's **public
+query**, not just its socket, is ready.
+
+Native winbind ERROR and frozen Rocky/Fedora SSSD unavailable responses can
+appear as NSS NOTFOUND. `[UNAVAIL=return]` alone therefore cannot prevent a
+local collision masking directory outage. The rehearsal asserts the frozen
+mapping, demonstrates the unsafe fallback, and proves `[!SUCCESS=return]`
+blocks it. This also blocks local fallback after authoritative absence;
+operators must choose namespace/order policy, not infer backend health from
+one successful `getent`.
+
+**Evidence and reproduction:** `make query-deployment` emits eight receipts
+with image/candidate/C-source/client hashes, extension hashes, caller ELF ABI,
+actual toolchain/race mode, original SSSD version, persistent bypass outcome,
+exact required checks and `BootedManager: false`. An aggregate is complete only
+when every frozen profile passes; filtered/debug runs cannot qualify the matrix.
+Normal and independently attested nested-race executions are separate evidence.
+See the deployment guide for required restored inventories and safe handoff.
+
+**Final validation:** the reproducible normal target passes in 20.310 seconds;
+three independently attested nested-race cohorts pass in 64.691, 63.095 and
+62.829 seconds. Every cohort persists eight complete profile receipts and 91
+required check groups; all observed persistent-process bypasses reach the
+candidate. No owned rehearsal containers remain. Linux arm64 daemon test
+compilation and Windows amd64 maintained-command cross-builds pass.
+The complete unchanged `make check` passes quality/resources/build/short tests,
+vet, both fixed-seed count-two races and random count-three races. The final
+daemon cohort takes 112.898 seconds against 120 seconds; automount takes
+231.292 against 300 seconds. No assertions, seeds, counts or deadlines changed.
+
+**Still open:** execution of the packaged units under a booted service manager,
+actual dependency ordering/automatic failure restart, full host NSS aggregation,
+NSCD, live AD/production migration and LQ08.3 release/CI qualification. Container
+process lifecycle and static unit analysis are not substitutes for these gates.
 
 ## 8. LLM-executable implementation roadmap
 
@@ -3331,9 +3434,11 @@ and explicit remaining authentication/live/platform boundaries.
 No blanket "drop-in SSSD/winbind replacement" or production-certification claim.
 
 Execute LQ08 as bounded units: **LQ08.1 offline capacity/reliability is
-implemented** (section 7.20); **LQ08.2 disposable-host deployment rehearsal**
-and **LQ08.3 CI/release qualification** remain open. Capacity fixtures do not
-substitute for those host/release exit criteria.
+implemented** (section 7.20); **LQ08.2 container deployment rehearsals are
+implemented** (section 7.21), with booted service-manager/full-host qualification
+explicitly incomplete; **LQ08.3 CI/release qualification** remains open.
+Neither capacity fixtures nor container lifecycle substitute for booted-host
+or release exit criteria.
 
 ## 9. Source evidence and remaining qualification work
 
