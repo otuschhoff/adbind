@@ -1,30 +1,21 @@
 # Linux Identity Query Protocol Compatibility
 
-**Status:** LQ00-LQ05 are implemented: frozen profiles, shared identity semantics,
-owned endpoint lifecycle, native winbind and SSSD NSS/idmap queries, bounded
-enumeration, membership and cache coherence. The eight frozen client tuples
-are synthetically qualified on a Linux amd64 server. New endpoints and
-enumeration remain separately opt-in. LQ06.1 adds RFC2307 netgroups;
-LQ06.2 adds independently opt-in directory services, hosts and networks.
-LQ06.3 adds a separately opt-in, query-only SSSD autofs endpoint.
-LQ06.4 adds independently provisioned user/host public-key sources on a separate,
-UID-allowlisted SSSD SSH endpoint.
-LQ06.5 adds a separate UID-allowlisted, read-only SSSD sudo rule endpoint with
-an explicitly provisioned sudo LDAP-on-AD source.
-LQ06.6 adds independently enabled, UID-allowlisted SSSD InfoPipe core identity
-objects on system D-Bus, backed by the existing typed query generation.
-LQ06.7 adds provisioned subordinate UID/GID ranges; LQ06.8 adds exact
-certificate-to-user associations on the public NSS socket, without an
-authentication decision. LQ06.9 adds explicitly configured, default-off native
-WINS/name-service queries with CIDR-restricted direct node-status targets.
-LQ06's selected Level B families are DONE offline/synthetically; LQ07-LQ08 remain open;
-this is not live AD, host-integration or additional platform qualification.
-Baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
-See [LQ00 evidence](#71-frozen-lq00-evidence) and
-[LQ01 decisions](#72-implemented-lq01-boundary) and
-[LQ02 lifecycle](#73-implemented-lq02-lifecycle-boundary). This is a forward design, not an extension of the
-completed Phases 1-11 in [REFACTORING.md](REFACTORING.md). No host socket,
-NSS/PAM configuration, service or credential is changed by this document.
+**Status reviewed 2026-10-18 at `3a820ab`:** the selected LQ00-LQ06 families,
+LQ07.2 nslcd, LQ07.3 userdb and LQ08's offline capacity/container/CI-release
+integration are implemented. The eight frozen client tuples are qualified
+offline/synthetically on a Linux amd64 server. Endpoints and enumeration remain
+separately opt-in; extended queries are not authentication decisions.
+**LQ07.1 NSCD is deferred; booted-host, hosted execution/promotion and live AD
+qualification remain incomplete.**
+
+This is the specialized implementation and protocol-evidence reference, not a
+second project-wide refactoring backlog. Section 7 owns per-family decisions
+and evidence; section 8 preserves the scoped delivery/exit contracts. Current
+cross-project findings and next remediation phases belong in
+[REFACTORING.md](REFACTORING.md).
+Original design baseline: `c6fbe02` (`v0.2.0`), 2026-10-15.
+No host socket, NSS/PAM configuration, service or credential is changed by this
+document.
 
 ## 1. Objective and support contract
 

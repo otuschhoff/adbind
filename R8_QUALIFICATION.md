@@ -2,6 +2,13 @@
 
 Date: 2026-10-07. **R8 is PARTIAL, not production-qualified.** This delivery supplies bounded observability, reproducible component measurement, patched dependencies and release/deployment preparation. It does not replace the required two-DC/trusted-realm failure lab, full-daemon 24-hour soak or signed canary rollback rehearsal.
 
+**Record scope, reviewed 2026-10-18:** retain the dated measurements below as
+historical evidence and the analyzer section as its maintained input contract.
+The current project assessment and authorized external gates are consolidated
+in [REFACTORING.md](REFACTORING.md#f6--p1-offline-checks-do-not-close-release-qualification).
+Later Domain and query capacity work supersedes the original measurement gaps
+where explicitly noted; it does not close live production qualification.
+
 ## Observability Contract
 
 `adbind --observe-addr 127.0.0.1:9090` enables `/livez`, `/readyz` and `/metrics`; omission disables them. Addresses must be literal loopback IPs. HTTP diagnostics and opt-in pprof have at most 16 accepted connections, bounded headers and deadlines, own shutdown and reject unsafe addresses/bind failures. The observer uses its own mux and does not expose pprof. Failed process accounting returns 503 instead of fabricated zero values.
@@ -18,7 +25,14 @@ Process samples report Go heap bytes/objects, GC cycles, goroutines, Linux RSS, 
 
 Install pinned tools with `make tools`. `make bench BENCH_OUTPUT=/private/path/bench.txt` runs eight repetitions, 100 ms timed samples and `-cpu=4`, reporting allocations/op. `benchstat before.txt after.txt` compares samples. Fixtures cover 10,000-record warm/missing/cold-decoded bbolt reads, 95/5 concurrent reads/writes, 500-record atomic page writes, 100/10,000-member wire buffers, and 128-name DC telemetry churn against the 64-DC cap. Seed writes are batched outside the timed region.
 
-"Cold decode" rotates among seeded records; it does not flush the OS page cache or emulate a cold LDAP/DC lookup. Page writes measure store transactions, not full LDAP paging/checkpoint recovery. Large-group buffers measure serialization, not membership resolution. Domain-level warm/cold/missing lookup, actual paged LDAP refresh and topology adoption/recovery measurements remain incomplete; component benchmarks must not be presented as their substitutes.
+"Cold decode" rotates among seeded records; it does not flush the OS page cache or emulate a cold LDAP/DC lookup. Page writes measure store transactions, not full LDAP paging/checkpoint recovery. Large-group buffers measure serialization, not membership resolution.
+At this historical R8 baseline, Domain-level lookup and complete transport
+measurements were still absent. Later
+[Phase 10](REFACTORING.md#phase-10--establish-and-enforce-capacity-ownership-q8)
+and [LQ08.1](LINUX_QUERY_PROTOCOL_DESIGN.md#720-lq081-offline-capacity-and-reliability)
+add owner/transport capacity evidence with explicit limitations. None of these
+component or synthetic measurements establishes live LDAP refresh, complete
+topology-recovery or production load/soak SLOs.
 
 The measured baseline is source `c9d9588`, with the exact same new benchmark fixtures copied into an isolated clean export and Go 1.26.8 used for both sides. Reference environment: Linux amd64, QEMU Virtual CPU version 2.5+, `GOMAXPROCS=4`. Eight-sample results: warm reads 5.269 us before / 5.141 us after; missing 1.821 / 1.860 us; cold decode 6.019 / 5.872 us; concurrent mix 4.151 / 4.167 us. Lookup differences were not statistically significant. Page-write variation is not claimed as an optimization because its owning implementation did not change. Bounded DC-churn cost is explicitly measured rather than treated as free. Raw files and benchstat tables are local generated artifacts, not real AD captures.
 
