@@ -858,9 +858,10 @@ adds the ten explicit correctness analyzers in [.golangci.yml](.golangci.yml),
 including tests, all maintained packages and both Linux/Windows build selections.
 It requires explained, linter-specific suppressions. `make lint-tools` installs
 both pinned tools; a wrong version or failed version command fails the gate.
-This is an agreed high-signal policy, not a default-linter-clean claim: the
-initial broader 1,193-diagnostic backlog is recorded in
-[REFACTORING.md](REFACTORING.md#q6--p2-reproducible-quality-gates--closed-by-phase-8).
+This is an agreed high-signal policy, not a default-linter-clean claim. The
+current inventory and phased remediation are maintained in the
+[consolidated review](REFACTORING.md#r4--p2-the-broader-lint-backlog-needs-contract-based-ownership),
+not duplicated here.
 Linux CI installs prerequisites before the offline gate; Windows 2022/2025 CI
 runs equivalent native checks without removing build/test/race coverage.
 

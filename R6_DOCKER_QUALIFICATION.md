@@ -2,6 +2,13 @@
 
 Date: 2026-10-07. Tested daemon source: `91ee680`, Go 1.26.3, Linux/amd64.
 
+**Historical evidence only.** This record does not certify current HEAD or
+supply a checkout-reproducible CI gate. Current architecture, remediation and
+qualification boundaries are maintained in
+[REFACTORING.md](REFACTORING.md#f6--p1-offline-checks-do-not-close-release-qualification).
+The newer [LQ08 container controls](LINUX_QUERY_PROTOCOL_DESIGN.md#721-lq082-container-deployment-rehearsals)
+are maintained offline fixtures, not a rerun of this live-directory record.
+
 The designated `eu.example.com` AD domain was accessed read-only using the project keytab. The principal was selected from entries matching that realm, preferring the machine principal, following the existing read-only interoperability test. Parsed temporary key copies were erased. Neither account/password/SPN mutations nor credential rotation were performed.
 
 ## Isolation
@@ -19,7 +26,13 @@ The cached `gokrb5-samba-ad:latest` image is Fedora 44. Its normal entrypoint wa
 - A separate root/no-network container exercised the real Docker bind-mounted `/etc/resolv.conf`: attempted atomic replacement failed and original bytes remained unchanged.
 - Earlier root ownership fixtures passed 20 shuffled race repetitions in transient mount/network namespaces.
 
-Local executable helpers are in [test/live/r6-docker/main.go](test/live/r6-docker/main.go) and [test/live/r6-docker/platform/main.go](test/live/r6-docker/platform/main.go). The test tree is Git-ignored; these are local qualification artifacts, not a claim that new CI gates were committed. The main runner can receive `ADBIND_LIVE_PRINCIPAL` explicitly; it must name a principal actually present in the designated keytab, not an unrelated host configuration principal. These helpers build static binaries and remove their owned containers on exit.
+The original executable helpers were local Git-ignored artifacts under
+`test/live/r6-docker/`, not shipped source or reproducible checkout links.
+Their historical runner accepted `ADBIND_LIVE_PRINCIPAL`, which had to match
+the designated keytab, built static binaries and removed its owned containers.
+A new live run requires a separately reviewed maintained harness, exact
+fixtures/provenance and explicit target authorization; do not depend on these
+untracked historical helper paths.
 
 ## Remaining Limits
 
