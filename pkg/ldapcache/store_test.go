@@ -74,7 +74,6 @@ func TestAtomicProjectionRenameDeletionAndFreshness(t *testing.T) {
 	}
 	var workers sync.WaitGroup
 	for index := 0; index < 16; index++ {
-		index := index
 		workers.Add(1)
 		go func() {
 			defer workers.Done()

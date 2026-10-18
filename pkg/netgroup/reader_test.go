@@ -189,7 +189,7 @@ func TestReadCancellationAndInvalidRequests(t *testing.T) {
 		t.Fatal("cancelled source borrowed LDAP work")
 	}
 	//lint:ignore SA1012 Verify explicit nil-context refusal at the source boundary.
-	if _, err := Read(nil, session, sourceBase, "root"); !errors.Is(err, ldapattr.ErrInvalidMapping) {
+	if _, err := Read(nil, session, sourceBase, "root"); !errors.Is(err, ldapattr.ErrInvalidMapping) { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal(err)
 	}
 	if _, err := Read(t.Context(), nil, sourceBase, "root"); err == nil {

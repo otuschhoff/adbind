@@ -22,6 +22,12 @@ func TestReleaseCommandModes(t *testing.T) {
 		{"-validate-version", "-version", "dev", "extra"}, {"-unknown"},
 		{"-verify-delivery", "-output-dir", t.TempDir(), "-version", "dev"},
 		{"-finalize-delivery", "-output-dir", t.TempDir(), "-version", "dev"},
+		{"-query-support", "-verify-query-support"},
+		{"-query-support", "-target", "linux-amd64"},
+		{"-verify-query-support", "-version", "dev"},
+		{"-query-support", "-artifact-dir", t.TempDir()},
+		{"-query-support", "-source-dir", t.TempDir()},
+		{"-verify-query-support", "-source-dir", t.TempDir()},
 	} {
 		var stdout, stderr bytes.Buffer
 		if err := run(args, &stdout, &stderr); err == nil || stdout.Len() != 0 {
@@ -63,5 +69,22 @@ func (failedWriter) Write([]byte) (int, error) {
 func TestReleaseCommandOutputFailure(t *testing.T) {
 	if err := run([]string{"-delivery-files", "-version", "dev"}, failedWriter{}, io.Discard); err == nil {
 		t.Fatal("failed publication path output reported success")
+	}
+	if err := run([]string{"-query-support", "-source-dir", "../.."}, failedWriter{}, io.Discard); err == nil {
+		t.Fatal("failed query support output reported success")
+	}
+}
+
+func TestQuerySupportCommand(t *testing.T) {
+	var output bytes.Buffer
+	if err := run([]string{"-query-support", "-source-dir", "../.."}, &output, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(output.String(), `"query_only": true`) {
+		t.Fatal("query support was not emitted")
+	}
+	output.Reset()
+	if err := run([]string{"-verify-query-support", "-source-dir", "../.."}, &output, io.Discard); err != nil || output.Len() != 0 {
+		t.Fatal("readonly query support verification failed", err)
 	}
 }

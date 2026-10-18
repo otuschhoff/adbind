@@ -174,7 +174,7 @@ func TestSubIDProviderAndPublicationFences(t *testing.T) {
 		t.Fatal(err)
 	}
 	//lint:ignore SA1012 Verify explicit nil-context refusal.
-	if _, err := subIDService(t, nil).SubIDRanges(nil, "alice"); CodeOf(err) != InvalidRequest {
+	if _, err := subIDService(t, nil).SubIDRanges(nil, "alice"); CodeOf(err) != InvalidRequest { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal(err)
 	}
 }

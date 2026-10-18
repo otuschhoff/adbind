@@ -83,11 +83,13 @@ func fixtureFiles() map[string][]byte {
 		"windows.yaml.example": []byte("domain:\n  dns_domain: example.com\n"),
 		"README.txt":           []byte(packageReadme),
 		"DEPLOYMENT_GUIDE.md":  []byte("operators"), "LOGGING.md": []byte("logging"),
-		"LOGGING_QUICK_REFERENCE.md": []byte("reference"),
-		"README.md":                  []byte("overview"),
-		"REFACTORING.md":             []byte("implementation decisions and qualification"),
-		"sbom.adbind.cdx.json":       []byte(`{"bomFormat":"CycloneDX"}`),
-		"sbom.adctl.cdx.json":        []byte(`{"bomFormat":"CycloneDX"}`),
+		"LOGGING_QUICK_REFERENCE.md":     []byte("reference"),
+		"README.md":                      []byte("overview"),
+		"REFACTORING.md":                 []byte("implementation decisions and qualification"),
+		"LINUX_QUERY_PROTOCOL_DESIGN.md": []byte("query protocol decisions"),
+		QuerySupportFile:                 []byte("public catalog fixture"),
+		"sbom.adbind.cdx.json":           []byte(`{"bomFormat":"CycloneDX"}`),
+		"sbom.adctl.cdx.json":            []byte(`{"bomFormat":"CycloneDX"}`),
 	}
 }
 
@@ -105,7 +107,7 @@ func TestArchiveManifestAndReproducibility(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reader.File) != 14 {
+	if len(reader.File) != len(files)+2 {
 		t.Fatalf("archive has %d entries", len(reader.File))
 	}
 	payload := make(map[string][]byte)
@@ -129,7 +131,7 @@ func TestArchiveManifestAndReproducibility(t *testing.T) {
 	if err := json.Unmarshal(payload["manifest.json"], &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Version != "v1.2.3" || manifest.Target != "windows-amd64" || len(manifest.Files) != 12 {
+	if manifest.Version != "v1.2.3" || manifest.Target != "windows-amd64" || len(manifest.Files) != len(files) {
 		t.Fatalf("invalid manifest %+v", manifest)
 	}
 	for _, entry := range manifest.Files {
@@ -159,7 +161,7 @@ func TestWindowsExampleRequiredAndLicenseManifest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reader.File) != 15 {
+	if len(reader.File) != len(files)+2 {
 		t.Fatal("optional license missing from archive")
 	}
 	if !strings.Contains(string(files["README.txt"]), "Linux only") ||
@@ -171,7 +173,15 @@ func TestWindowsExampleRequiredAndLicenseManifest(t *testing.T) {
 func TestOperatorSourceWhitelist(t *testing.T) {
 	dir := t.TempDir()
 	for _, name := range append(append([]string{}, documents...), "config.yaml.example") {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte("# public fixture\n"), 0600); err != nil {
+		body := []byte("# public fixture\n")
+		if name == QuerySupportFile {
+			var err error
+			body, err = QuerySupport(filepath.Join("..", ".."))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), body, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -193,7 +203,7 @@ func TestOperatorSourceWhitelist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(files) != 8 || files["windows.yaml.example"] == nil || files["config.yaml.example"] == nil ||
+	if len(files) != len(documents)+3 || files["windows.yaml.example"] == nil || files["config.yaml.example"] == nil ||
 		files["DEPLOYMENT_GUIDE.md"] == nil || files["README.md"] == nil || files["REFACTORING.md"] == nil {
 		t.Fatal("operator manifest incorrect", files)
 	}

@@ -498,7 +498,7 @@ func acceptWithRetry(ctx context.Context, listener net.Listener) (net.Conn, erro
 			}
 			var temporary net.Error
 			//lint:ignore SA1019 Preserve legacy temporary Accept errors and bounded retry compatibility.
-			if !errors.As(err, &temporary) || !temporary.Temporary() {
+			if !errors.As(err, &temporary) || !temporary.Temporary() { //nolint:staticcheck // SA1019: retain bounded legacy temporary-Accept retry compatibility.
 				return nil, err
 			}
 			if retryDelay == 0 {

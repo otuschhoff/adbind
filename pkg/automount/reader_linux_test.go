@@ -452,7 +452,7 @@ func TestRemovalEvidenceRequiresSeparateScheduledCompleteReads(t *testing.T) {
 		r.ResetRemovalEvidence,
 		func() {
 			//lint:ignore SA1012 Exercise nil-context refusal and removal-evidence invalidation.
-			_, _ = r.Read(nil)
+			_, _ = r.Read(nil) //nolint:staticcheck // SA1012: intentionally verify nil-context refusal.
 		},
 	} {
 		snapshot := read()
@@ -499,7 +499,7 @@ func TestReaderConstructorAndBorrowFailures(t *testing.T) {
 	}
 	r := fixtureReader(t, fixtureSession(0), "")
 	//lint:ignore SA1012 Verify that nil context cannot provide directory authority.
-	if snapshot, err := r.Read(nil); snapshot != nil || err == nil {
+	if snapshot, err := r.Read(nil); snapshot != nil || err == nil { //nolint:staticcheck // SA1012: nil cannot authorize source reads.
 		t.Fatal("nil context accepted")
 	}
 	if session, err := DomainSessions(nil)(t.Context()); session != nil || err == nil {

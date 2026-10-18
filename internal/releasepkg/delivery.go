@@ -159,6 +159,9 @@ func deliveryChecksums(sourceDir, artifactDir, version string) ([]byte, error) {
 		return nil, err
 	}
 	defer source.Close()
+	if err := VerifyQuerySupport(sourceDir); err != nil {
+		return nil, err
+	}
 	windows, err := operatorFiles(source)
 	if err != nil {
 		return nil, err

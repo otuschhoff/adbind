@@ -109,7 +109,7 @@ func TestProductionQueryFailuresCannotBecomeReplayAbsenceOrPartialSIDSuccess(t *
 		t.Fatalf("cancelled handler returned result: %+v %v", resp, err)
 	}
 	//lint:ignore SA1012 Verify explicit nil-context refusal.
-	if _, err := h.HandleRequestContext(nil, &protocol.WinbinddRequest{}); err == nil {
+	if _, err := h.HandleRequestContext(nil, &protocol.WinbinddRequest{}); err == nil { //nolint:staticcheck // SA1012: intentionally test nil-context refusal.
 		t.Fatal("nil context accepted")
 	}
 }

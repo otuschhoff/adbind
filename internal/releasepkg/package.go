@@ -45,7 +45,8 @@ func ValidateVersion(version string) error {
 
 // Source names are deliberately not caller configurable. Never recursively copy
 // a checkout, dist directory, installed configuration, or developer credentials.
-var documents = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md"}
+var documents = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md",
+	"LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile}
 var artifacts = []string{"adbind.exe", "adctl.exe", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
 
 const maxOperatorBytes = 8 << 20
@@ -321,6 +322,9 @@ func Collect(sourceDir, artifactDir, version string) (map[string][]byte, error) 
 	if err != nil {
 		return nil, err
 	}
+	if err := VerifyQuerySupport(sourceDir); err != nil {
+		return nil, err
+	}
 	operator, err := operatorFiles(source)
 	if err != nil {
 		return nil, err
@@ -391,6 +395,8 @@ func operatorFiles(source *os.Root) (map[string][]byte, error) {
 		}
 		if strings.HasSuffix(name, ".yaml.example") {
 			err = safeExample(body)
+		} else if name == QuerySupportFile {
+			err = validateQuerySupport(body)
 		} else {
 			err = safeText(body)
 		}
@@ -420,7 +426,8 @@ func archive(files map[string][]byte, version string) ([]byte, error) {
 
 func archiveNames(target string) []string {
 	if target == "windows-amd64" {
-		return []string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example", "DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md", "REFACTORING.md", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
+		expected := append([]string{"README.txt", "adbind.exe", "adctl.exe", "windows.yaml.example", "config.yaml.example"}, documents...)
+		return append(expected, "sbom.adbind.cdx.json", "sbom.adctl.cdx.json")
 	}
 	expected := append([]string{"README.txt"}, linuxArtifacts...)
 	return append(expected, linuxDocuments...)

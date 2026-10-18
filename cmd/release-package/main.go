@@ -29,11 +29,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	finalize := flags.Bool("finalize-delivery", false, "Validate complete delivery and atomically write SHA256SUMS")
 	verify := flags.Bool("verify-delivery", false, "Verify complete delivery, checksums and canonical archives without writes")
 	list := flags.Bool("delivery-files", false, "Print exact delivery paths without reading or writing files")
+	query := flags.Bool("query-support", false, "Print sanitized canonical Linux query support from frozen references")
+	verifyQuery := flags.Bool("verify-query-support", false, "Verify the published Linux query support catalog without writes")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	modes := 0
-	for _, enabled := range []bool{*validate, *finalize, *verify, *list} {
+	for _, enabled := range []bool{*validate, *finalize, *verify, *list, *query, *verifyQuery} {
 		if enabled {
 			modes++
 		}
@@ -44,7 +46,19 @@ func run(args []string, stdout, stderr io.Writer) error {
 	if flags.NArg() != 0 {
 		return fmt.Errorf("unexpected positional arguments")
 	}
+	if (*query || *verifyQuery) && (*target != "" || *version != "" || *input != "") {
+		return fmt.Errorf("query support is source metadata, not a target/version artifact")
+	}
 	switch {
+	case *query:
+		body, err := releasepkg.QuerySupport(*source)
+		if err != nil {
+			return err
+		}
+		_, err = stdout.Write(body)
+		return err
+	case *verifyQuery:
+		return releasepkg.VerifyQuerySupport(*source)
 	case *validate:
 		return releasepkg.ValidateVersion(*version)
 	case *finalize:

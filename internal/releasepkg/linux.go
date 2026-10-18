@@ -13,7 +13,7 @@ import (
 
 var linuxArtifacts = []string{"adbind", "adctl", "sbom.adbind.cdx.json", "sbom.adctl.cdx.json"}
 var linuxDocuments = []string{"DEPLOYMENT_GUIDE.md", "LOGGING.md", "LOGGING_QUICK_REFERENCE.md", "README.md",
-	"REFACTORING.md", "linux-proxy.yaml.example", "deploy/adbind-shared.service"}
+	"REFACTORING.md", "LINUX_QUERY_PROTOCOL_DESIGN.md", QuerySupportFile, "linux-proxy.yaml.example", "deploy/adbind-shared.service"}
 
 const linuxPackageReadme = `adbind Linux release
 
@@ -141,6 +141,8 @@ func linuxOperatorFiles(source *os.Root) (map[string][]byte, error) {
 		}
 		if name == "linux-proxy.yaml.example" {
 			err = safeLinuxExample(body)
+		} else if name == QuerySupportFile {
+			err = validateQuerySupport(body)
 		} else {
 			err = safeText(body)
 		}
@@ -182,6 +184,9 @@ func CollectLinux(sourceDir, artifactDir, version, target string) (map[string][]
 		return nil, err
 	}
 	defer source.Close()
+	if err := VerifyQuerySupport(sourceDir); err != nil {
+		return nil, err
+	}
 	operator, err := linuxOperatorFiles(source)
 	if err != nil {
 		return nil, err
