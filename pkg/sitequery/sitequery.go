@@ -140,35 +140,17 @@ func (sq *SiteQuery) DetectClientSiteBySubnet(ip net.IP) (string, error) {
 	return detector.DetectSite(ip)
 }
 
-// GetClientSiteWithFallback attempts to detect the client's site using multiple methods:
-// 1. CLDAP ping to the connected DC (UDP-based, fastest, least invasive)
-// 2. LDAP rootDSE query (TCP-based, more reliable but slower)
-//
-// The CLDAP method sends a NETLOGON ping which tells the DC to identify the client's
-// site based on the client's source IP address. This is how Windows clients typically
-// detect their site.
-//
-// The LDAP fallback queries the msDS-SiteName attribute which represents where this
-// AD client connection endpoint is located (not necessarily the client's actual site).
-//
-// Parameters:
-// - serverHost: The LDAP server hostname to contact for CLDAP ping
-// - clientAddr: The client's IP address to send in the CLDAP request for site detection
-//
-// Returns the detection method used ("CLDAP" or "LDAP") and the site name,
-// or an error if both methods fail.
+// GetClientSiteWithFallback is the LDAP-only compatibility fallback. ADClient
+// owns the preceding CLDAP attempt. The host/address arguments are retained
+// for source compatibility; this searcher only queries rootDSE msDS-SiteName,
+// which describes the connection endpoint, not necessarily the client's site.
 func (sq *SiteQuery) GetClientSiteWithFallback(serverHost, clientAddr string) (method string, site string, err error) {
-	// Note: GetClientSiteViaCLDAP would be called here if CLDAP functionality
-	// is available from the parent ADClient. For now, we implement LDAP fallback.
-	// This method is intended to be called with CLDAP support from the ADClient wrapper.
-
-	// Fallback to LDAP rootDSE query
 	detectedSite, err := sq.GetClientSiteName()
 	if err == nil && detectedSite != "" {
 		return "LDAP", detectedSite, nil
 	}
 
-	return "", "", fmt.Errorf("site detection failed: LDAP query returned: %v", err)
+	return "", "", fmt.Errorf("site detection failed: LDAP query returned: %w", err)
 }
 
 // subnetEntriesFromLDAP converts LDAP entries to map format for sitedetect.ParseSubnets.

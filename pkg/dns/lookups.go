@@ -8,8 +8,17 @@ import (
 // LookupHostCached performs a host lookup with DNS caching.
 // A/AAAA answers retain their wire TTLs through the shared resolver.
 func LookupHostCached(hostname string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), LookupTimeout)
+	return LookupHostCachedContext(context.Background(), hostname)
+}
+
+// LookupHostCachedContext retains compatibility resolver/cache policy while
+// allowing callers to bound and cancel the entire operation.
+func LookupHostCachedContext(parent context.Context, hostname string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(parent, LookupTimeout)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return compatibilityResolver().LookupHost(ctx, hostname)
 }
 

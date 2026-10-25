@@ -5,7 +5,8 @@
 single prioritized refactoring backlog. Detailed completed-phase narratives
 remain in Git history, not duplicated here.
 
-The reassessment was documentation-only; Phase 12 now hardens diagnostic replay.
+The reassessment was documentation-only; Phases 12-13 now harden diagnostic
+replay and retained CLDAP discovery (implementation follow-up: 2026-10-25).
 Findings below remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
 their original scope; their completion never meant that the entire project
 was defect-free or production-qualified.
@@ -28,7 +29,7 @@ selected gate certifies all these paths equally.
 
 | Criterion | Assessment | Required next action |
 |---|---|---|
-| Correctness | Strong identity/protocol invariants; diagnostic replay is bounded; legacy CLDAP parser can still panic | R2: strict legacy input contract |
+| Correctness | Strong identity/protocol invariants; bounded diagnostic replay and a strict retained CLDAP profile | R4/R7: preserve and extend failure-contract controls |
 | Error handling | Replay now fails explicitly; legacy log output failures can still look successful | R3, then risk-ranked R4 triage |
 | Maintainability | Coherent owners exist; compatibility branching and repeated transport mechanics increase change coupling | R5: parity tests before selective extraction |
 | Test coverage | Fresh Linux owner-local statement coverage is **66.63%**, with large differences between owners | R7: cover reachable failure contracts, not arbitrary percentages |
@@ -39,16 +40,17 @@ selected gate certifies all these paths equally.
 | Documentation | This revision removes historical execution sprawl and separates current findings from qualification records | Keep one backlog and evidence-linked status |
 | Release readiness | Local artifacts/container evidence are strong; hosted enforcement and booted/live qualification remain separate | R9/F6: authorized external gates, no inferred certification |
 
-**Recommended next implementation:** Phase 13, resolve CLDAP support (R2).
-Phase 12 is complete within its synthetic/private-peer scope. Phases 13 and 14
-are independent small correctness tasks. Do not start a broad
-extraction while their failure contracts remain undefined.
+**Recommended next implementation:** Phase 14, truthful legacy logging (R3).
+Phases 12-13 are complete within their synthetic/private-peer scope; live AD
+interoperability remains unqualified. The Phase 13 full gate exposed a
+pre-existing aggregate race deadline failure, tracked separately under R7.
+Do not start a broad extraction while legacy output failure remains undefined.
 
 ## Review scope and evidence
 
 ### Scope and limits
 
-The inventory covers all maintained `pkg/`, `cmd/` and `internal/` trees:
+The review-source inventory covers all maintained `pkg/`, `cmd/` and `internal/` trees:
 **1,020 tracked Go files**, **548 test files**, **472 other Go files**;
 **198,527 lines** including tests, **97,585** excluding `_test.go`.
 The Linux build selection contains **83 packages**. Four root scratch programs
@@ -111,6 +113,24 @@ are never exercised: subprocesses and uninstrumented callers are not attributed.
 Linux `windows*` package percentages exclude Windows-only code. The old
 60.33% baseline had different source/denominators and is not a matched-source
 improvement measurement.
+
+**Phase 13 verification (on `092d693` plus these changes):** five changed
+owners pass shuffled races count3 and Linux 386 execution; Windows amd64 and
+Linux arm64 owner test cross-builds pass. Both Linux whole-project quality/vet
+and Windows selected golangci-lint pass, with zero selected lint issues.
+Two 60-second fuzz runs passed: **1,701,413** EX and **354,560** LDAP datagram
+executions. The unchanged `make check` passed quality/resources/catalog,
+build, ordinary tests/vet and both fixed race seeds count2, but its random
+count3 pass hit `cmd/adbind`'s **120s** aggregate deadline at seed
+`1792969837041346663`. An isolated archive of unchanged `092d693` failed the
+same seed/count/selection/deadline too. The remaining automount count3 stage
+passed separately in **254.887s / 300s**. This is **not a green full gate**;
+no retry, assertion reduction or budget change hides the failure. See R7.
+Final reassessment reproduced and fixed mapped-unspecified/broadcast addresses
+escaping pre-dial validation; mapped unicast/private/link-local controls pass.
+After that production change, a fresh full gate again passed all earlier
+stages but reached the same daemon deadline at **120.074s**, random seed
+`1792971589954692941`. Both failed attempts remain evidence, not waived passes.
 
 Reproduce from a private evidence directory with the selected toolchain:
 
@@ -258,31 +278,41 @@ stopped on a synthetic marker colliding with ordinary "invocation" output;
 a collision-resistant marker replaced it without weakening assertions.
 No host winbind, AD, native Windows or external interoperability certification.
 
-### R2 / P2: Legacy CLDAP truncation depends on backing-buffer capacity
+### R2 / P2: Retained CLDAP now has a strict supported protocol contract
 
-**Confirmed; open.** [CLDAP helper](pkg/ldapclient/cldap.go) checks only the
-next four bytes, then reads multiple subsequent fixed fields without bounds
-checks. A tightly sized four-byte synthetic input panics. The same four-byte
-input with the real receive path's 4,096-byte backing capacity instead reads
-beyond the received length and returns a partial successful response; both
-cases are reproduced. Variable strings and the LDAP wrapper are heuristically
-interpreted, not a strict proven decoder. All three CLDAP entry/parser
-functions have zero coverage in the fresh owner profile.
+**Closed by Phase 13; offline/private-peer scope.** The old four-byte
+truncation panicked with tight capacity and returned partial success with
+spare receive capacity. Its request/header interpretation was also incorrect.
+Those defects were reproduced before replacement, not merely inferred.
 
-The exported `CLDAPPing` / `GetClientSiteViaCLDAP` path reaches this parser,
-but the inspected tree has **no external-to-that-file call site**. This is a
-library/legacy helper defect, not a demonstrated active-daemon crash or a
-claim that the tightly sized panic occurs through the current UDP buffer.
+**Reachability correction:** the original review's no-external-call-site claim
+was wrong. `domain.enable_cldap` -> domain metadata scanner ->
+`ADClient.GetClientSiteWithFallback` -> exported CLDAP helper is reachable.
+The user explicitly chose to **retain and correctly implement** it; default
+activation remains false and existing exported APIs remain available.
 
-**Remediation:** decide whether the public compatibility helper remains
-supported. If retained, use existing BER/netlogon prior art, validate every
-field before reading, preserve errors/context and qualify real format fixtures.
-If retired, deprecate explicitly; do not silently remove exported APIs.
+**Structure/decisions:** [transport](pkg/ldapclient/cldap.go) owns one
+cancellable five-second resolution/dial/UDP budget, normalized unicast source-IP binding,
+correlation and datagram limits. [Wire decoding](pkg/ldapclient/cldap_wire.go)
+owns the real rootDSE LDAP ping, entry/completion state machine and selected
+MS-ADTS EX profile, reusing [bounded BER](pkg/ldaptransport/bounded.go)
+before dependency decoding and the existing close-on-cancel helper. Eight
+compressed UTF-8 names, GUID/flags, version/tokens and exact field boundaries
+are validated; optional extensions/older profiles fail rather than being
+guessed. Parent cancellation is terminal; CLDAP-only failure can use LDAP
+then subnet fallback, with causes preserved. Scanner work inherits its
+caller/lifecycle context. Bogus legacy metadata remains deprecated/zero.
+The [README contract](README.md#optional-cldap-site-discovery) owns exact
+limits, migration guidance and official wire references.
 
-**Exit:** every fixed-field truncation and malformed length returns an error
-regardless of spare slice capacity, never panic/partial success; fuzz and
-known-valid format controls pass. Do not claim CLDAP interoperability from
-merely adding slice guards.
+**Exit evidence:** independently laid-out EX and LDAP fixtures, independent
+DNS-name decoding, all-prefix truncations with tight/spare capacity, malformed
+BER/compression and valid long-form/high-offset/Unicode controls pass.
+Private UDP peers exercise combined/split replies and oversized/malformed
+datagrams; failure, short-write, cancellation, deadline and fallback controls
+plus two fuzz targets pass. No partial response becomes public success.
+Whole-project gate results/limitations are recorded above; live AD/Samba
+interoperability and native Windows execution are not certified.
 
 ### R3 / P2: Legacy logging can report healthy after losing output
 
@@ -378,9 +408,12 @@ measurements and documentation, not a refactoring-only label.
 
 ### R7 / P2: Remaining test gaps are concentrated at legacy and command edges
 
-**Confirmed coverage signal plus R1-R3 regressions; open.**
-`liveTest`, `parseNetlogonResponse` and `writeLegacy` each have **0%** in this
-fresh ordinary profile despite green package tests. Lower facade/command
+**Confirmed coverage signal plus remaining R3 regressions; open.**
+At the review source, `liveTest`, `parseNetlogonResponse` and `writeLegacy`
+each had **0%** despite green package tests. Phases 12-13 now directly test
+replay and CLDAP; the changed CLDAP request/EX parser branches reach 100%
+in their owner profile, not a new whole-project coverage claim. `writeLegacy`
+still needs direct failure controls. Lower facade/command
 coverage and missing native execution remain separate from mature query
 adapter controls. A large test-file count alone does not cover these contracts.
 
@@ -394,6 +427,17 @@ Prefer fake transport/output/OS seams over live credentials or shell success.
 execute directly; matching-source coverage shows the changed statements.
 Keep platform/child-process exclusions explicit. No arbitrary 80/90% project
 threshold and no assertion weakening to improve a number.
+
+**Separate gate finding — aggregate race headroom:** Phase 13's initial
+unchanged `make check` and a pristine archive of parent `092d693` both timed
+out `cmd/adbind` at **120.077s / 120.078s**, with the same random seed
+`1792969837041346663`, count3 and maintained-package selection. Active tests
+were private shipped-process/cache/auth fixtures, not a demonstrated CLDAP
+deadlock. The previous Phase 12 gate had only **0.488s** of daemon headroom.
+In Phase 16, measure per-test/process setup and cleanup, then reduce
+demonstrated fixture/lifecycle cost without dropping cases, counts, races or
+fixed seeds, or increasing the 120s/300s budgets. Until that is resolved,
+retain the failed gate as open evidence rather than rerunning into a pass.
 
 ### R8 / P2: Bounded capacity is not a refresh/read availability guarantee
 
@@ -466,10 +510,10 @@ new phase IDs distinct from completed Phases 1-11 and LQ00-LQ08.
 | Phase | Findings / prerequisites | Bounded task and exit |
 |---|---|---|
 | **12: Safe diagnostic replay (complete)** | R1; none | Explicit target/config policy, bounded cancellable I/O and masked rendering. R1 controls, private Unix peer, decoder compatibility tests and full maintained gate pass; no host/AD endpoint contacted |
-| **13: Resolve CLDAP support** | R2; none | Establish supported/deprecated API scope, then strict parser/context contract. All truncation/fuzz and genuine format controls pass; no silent exported API removal |
+| **13: Retain correct CLDAP (complete)** | R2; none | Explicitly retained EX profile, real LDAP ping, bounded context/transport/parser and preserved APIs. Independent fixtures, truncation/fuzz/private-peer/fallback controls pass; full-gate deadline failure also reproduces on parent (R7), not waived |
 | **14: Truthful legacy logging** | R3; none | Preserve destination semantics while exposing output failure/recovery. Test private closed/short sinks, fallback and structured parity |
 | **15: Retire prioritized lint debt** | R4; none; coordinate overlapping owners with 12-14 | Classify current inventory, address one output/cleanup/test-setup family per batch, record dispositions and fresh counts. Do not enable the full default set merely to force a bulk rewrite |
-| **16: Cover residual owner boundaries** | R7; 12-14 for their changed contracts | Direct command/facade failure matrix, selective caller attribution, matched-source coverage. Platform/live gaps remain explicit |
+| **16: Cover residual owner boundaries** | R7; 12-14 for their changed contracts | Direct command/facade failure matrix, selective caller attribution, matched-source coverage; measure/fix aggregate race headroom without weakening gates. Platform/live gaps remain explicit |
 | **17: Consolidate shared policy** | R6; none | Named default policy, cross-owner equality and boundary tests; no changed values or dependency cycle |
 | **18: Reduce proven lifecycle duplication** | R5; 16 for parity controls | One common mechanic, two real adopters, protocol-specific behavior retained; focused races and full compatibility suites |
 | **19: Establish refresh availability envelope** | R8; none | Measure default and enlarged workloads with explicit successful/fenced result accounting; optimize only the demonstrated bottleneck with correctness fences intact |
@@ -505,6 +549,7 @@ a scoped finding here; do not label the whole project "no findings left."
 | LQ00-LQ07 selected scope | Frozen original profiles, shared queries, native/SSSD core and optional extensions, nslcd/userdb; NSCD explicitly deferred |
 | LQ08.1-LQ08.3 | Offline capacity, container deployment and locally verified CI/release integration (`10b609e`, `53a9837`, `3a820ab`); external qualification remains R9 |
 | Phase 12 / R1 | Explicit, bounded and privacy-safe diagnostic replay; synthetic/private-peer and full maintained gate pass; no external interoperability claim |
+| Phase 13 / R2 | Retained optional CLDAP with real LDAP/EX wire contract, bounded transport/context and direct offline qualification; pre-existing aggregate race deadline remains R7, live AD remains R9 |
 
 The query implementation, profile matrix and detailed limits belong in
 [LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and generated

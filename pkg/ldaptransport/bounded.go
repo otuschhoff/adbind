@@ -12,6 +12,15 @@ import (
 
 const ProxyFrameLimit = 1 << 20
 
+// ValidateBER bounds a complete BER snapshot before a dependency decoder can
+// allocate or recurse. It also permits concatenated LDAP messages.
+func ValidateBER(frame []byte) error {
+	if len(frame) == 0 || len(frame) > ProxyFrameLimit {
+		return errors.New("BER snapshot must be nonempty and at most 1 MiB")
+	}
+	return boundedBER(frame)
+}
+
 var ErrProxyProtocol = errors.New("invalid bounded LDAP protocol")
 
 type boundedLDAPConn struct {
