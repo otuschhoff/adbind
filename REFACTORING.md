@@ -5,8 +5,8 @@
 single prioritized refactoring backlog. Detailed completed-phase narratives
 remain in Git history, not duplicated here.
 
-This revision changes documentation, not runtime behavior. Findings below
-remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
+The reassessment was documentation-only; Phase 12 now hardens diagnostic replay.
+Findings below remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
 their original scope; their completion never meant that the entire project
 was defect-free or production-qualified.
 
@@ -28,8 +28,8 @@ selected gate certifies all these paths equally.
 
 | Criterion | Assessment | Required next action |
 |---|---|---|
-| Correctness | Strong identity/protocol invariants; legacy CLDAP parser can panic and replay framing accepts invalid lengths | R1-R2: bounded, explicit diagnostic/input contracts |
-| Error handling | Modern cleanup preserves causes; replay configuration errors and legacy log output failures can still look successful | R1/R3, then risk-ranked R4 triage |
+| Correctness | Strong identity/protocol invariants; diagnostic replay is bounded; legacy CLDAP parser can still panic | R2: strict legacy input contract |
+| Error handling | Replay now fails explicitly; legacy log output failures can still look successful | R3, then risk-ranked R4 triage |
 | Maintainability | Coherent owners exist; compatibility branching and repeated transport mechanics increase change coupling | R5: parity tests before selective extraction |
 | Test coverage | Fresh Linux owner-local statement coverage is **66.63%**, with large differences between owners | R7: cover reachable failure contracts, not arbitrary percentages |
 | Magic numbers/policy | Many bounds are named/source-derived; LDAP cache defaults still have multiple definitions | R6: one source of defaults and boundary/equality tests |
@@ -39,8 +39,9 @@ selected gate certifies all these paths equally.
 | Documentation | This revision removes historical execution sprawl and separates current findings from qualification records | Keep one backlog and evidence-linked status |
 | Release readiness | Local artifacts/container evidence are strong; hosted enforcement and booted/live qualification remain separate | R9/F6: authorized external gates, no inferred certification |
 
-**Recommended next implementation:** Phase 12, diagnostic replay safety (R1).
-Phases 13 and 14 are independent small correctness tasks. Do not start a broad
+**Recommended next implementation:** Phase 13, resolve CLDAP support (R2).
+Phase 12 is complete within its synthetic/private-peer scope. Phases 13 and 14
+are independent small correctness tasks. Do not start a broad
 extraction while their failure contracts remain undefined.
 
 ## Review scope and evidence
@@ -214,34 +215,48 @@ are engineering priorities, not vulnerability severity scores.
 
 ### R1 / P1: Diagnostic replay lacks a safe, bounded execution contract
 
-**Confirmed; open.** In [live replay](cmd/strace-decode/comparison.go):
+**Closed by Phase 12; offline/private-peer scope.** Baseline probes reproduced
+implicit system-socket fallback, invalid short response acceptance, stalled
+I/O without owned cancellation, lost short writes and credential output.
 
-- `liveTestSocketPath` discards all local configuration errors and selects
-  `/run/samba/winbindd/pipe`. An invalid config probe confirmed this fallback
-  without connecting. A typo must not silently redirect replay to a host service.
-- `readWinbindResponse` trusts a peer's uint32 length for allocation, has no
-  maximum, and normalizes a declared length below eight to an eight-byte
-  successful response. The length-one acceptance is reproduced; no enormous
-  allocation was attempted. `liveTest` has no owned dial/read/write deadline
-  or caller-context path. A `net.Pipe` probe stayed blocked until peer close;
-  that bounded probe plus source establishes the missing deadline, not a
-  measured infinite wait.
-- `liveTest` explicitly requests sensitive attributes and prints
-  `auth_password`; mismatch decoding also enables sensitive output.
-  Ordinary attribute decoding masks it. The CLI has no separate sensitive
-  output acknowledgement. Reference invocation arguments are printed too.
-  This is source-verified diagnostic privacy debt, not a new secret capture.
+**Objective/structure:** [replay.go](cmd/strace-decode/replay.go) owns explicit
+target policy and bounded transport; [privacy.go](cmd/strace-decode/privacy.go)
+owns shared rendering decisions; [comparison.go](cmd/strace-decode/comparison.go)
+retains compatibility comparison. The CLI propagates context and termination
+signals. Invalid/missing/ambiguous target options fail before dialing. Config
+snapshots are bounded/offline and must explicitly supply `socket_path`; neither
+domain discovery nor configuration defaults select a target.
 
-**Remediation:** explicit target selection and visible config failure;
-context/deadline ownership; strict minimum/maximum lengths before allocation;
-complete-write semantics; masked output including invocation arguments.
-Keep replay bytes separate from rendering. Do not default to a real endpoint
-in tests or add automatic authentication retry. Any intentional target/output
-behavior change needs documented migration and explicit opt-in.
+**Decisions:** complete selected reference pairs are checked before contact.
+Dial and combined request write/read each have a finite budget (default 5s,
+maximum 1m), inherited cancellation and no reconnect/request retry. Response
+lengths are checked before allocation: 8 through 4,008 + 1 MiB bytes; requests
+must parse and fit the existing 1 MiB parser limit. Successful short writes
+complete fixed and sideband segments; transport failures retain error causes.
+Ignored mismatches are not counted as matches. Existing DC-name DNS variation
+checking inherits cancellation and a separate `min(timeout, 5s)` budget.
 
-**Exit:** synthetic fragmented, short/oversized, stalled, short-write and
-canceled streams; invalid-config no-dial assertion; synthetic password absent
-from default normal/mismatch/invocation output; existing decoder goldens pass.
+All invocation arguments and complete credential-bearing/unknown/ambiguous
+payloads are masked, including hex and mismatch paths. Native interfaces 31-33
+are checked alongside legacy names: a query alias cannot hide an auth command.
+Each comparison packet retains its own invocation's privacy policy. Sensitive
+replay requires `--allow-sensitive-replay`, never enables sensitive output,
+and preserves private wire bytes separately from display/compatibility views.
+Existing allowed comparison variations are retained; their potentially
+payload-derived notes are redacted independently of the matching decision.
+See [usage/migration](README.md#strace-decoder-helper); raw traces still need
+protection, and ordinary identity fields are not generally anonymized.
+
+**Exit evidence:** existing decoder controls and expanded synthetic framing,
+boundary, truncation, short/zero/failed-write, cancellation, invalid-config
+no-dial and privacy tests pass, including a private Unix-socket CLI peer and
+five shuffled owner race repetitions. Full unchanged `make check` passes for
+83 maintained packages: both fixed seeds count2, random count3, 120s package /
+300s automount deadlines. Selected Linux/Windows golangci-lint reports zero
+issues; Linux 386 test and ARM64 executable cross-builds pass. The initial gate
+stopped on a synthetic marker colliding with ordinary "invocation" output;
+a collision-resistant marker replaced it without weakening assertions.
+No host winbind, AD, native Windows or external interoperability certification.
 
 ### R2 / P2: Legacy CLDAP truncation depends on backing-buffer capacity
 
@@ -450,7 +465,7 @@ new phase IDs distinct from completed Phases 1-11 and LQ00-LQ08.
 
 | Phase | Findings / prerequisites | Bounded task and exit |
 |---|---|---|
-| **12: Safe diagnostic replay** | R1; none | Separate target/config policy from transport/rendering; add strict bounded I/O and masking. All R1 synthetic negative/valid controls and existing decoder goldens pass; no real socket used |
+| **12: Safe diagnostic replay (complete)** | R1; none | Explicit target/config policy, bounded cancellable I/O and masked rendering. R1 controls, private Unix peer, decoder compatibility tests and full maintained gate pass; no host/AD endpoint contacted |
 | **13: Resolve CLDAP support** | R2; none | Establish supported/deprecated API scope, then strict parser/context contract. All truncation/fuzz and genuine format controls pass; no silent exported API removal |
 | **14: Truthful legacy logging** | R3; none | Preserve destination semantics while exposing output failure/recovery. Test private closed/short sinks, fallback and structured parity |
 | **15: Retire prioritized lint debt** | R4; none; coordinate overlapping owners with 12-14 | Classify current inventory, address one output/cleanup/test-setup family per batch, record dispositions and fresh counts. Do not enable the full default set merely to force a bulk rewrite |
@@ -489,6 +504,7 @@ a scoped finding here; do not label the whole project "no findings left."
 | Phases 9-11 | Selected critical contracts, measured candidates/health retirement and exact release delivery (`8d55cce`, `772b625`, `bd3ba92`) |
 | LQ00-LQ07 selected scope | Frozen original profiles, shared queries, native/SSSD core and optional extensions, nslcd/userdb; NSCD explicitly deferred |
 | LQ08.1-LQ08.3 | Offline capacity, container deployment and locally verified CI/release integration (`10b609e`, `53a9837`, `3a820ab`); external qualification remains R9 |
+| Phase 12 / R1 | Explicit, bounded and privacy-safe diagnostic replay; synthetic/private-peer and full maintained gate pass; no external interoperability claim |
 
 The query implementation, profile matrix and detailed limits belong in
 [LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and generated

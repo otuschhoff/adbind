@@ -1222,15 +1222,59 @@ su - username
 
 ### Strace Decoder Helper
 
-Decode wbinfo strace logs and print a field-by-field packet breakdown.
+Decode wbinfo strace logs and print a field-by-field packet breakdown. `show`
+and `compare` are offline; only `live-test` contacts a selected endpoint.
 
 ```bash
-go run ./cmd/strace-decode --file test/strace/wbinfo-u/winbind-reference.strace
+go run ./cmd/strace-decode show --file recording.strace
+go run ./cmd/strace-decode compare --ref-file reference.strace --file recording.strace
+
+# Replay only against an intentionally selected test socket.
+go run ./cmd/strace-decode live-test --file recording.strace \
+  --socket /absolute/private/test/winbind.sock --timeout 5s
+# Alternatively: --config /absolute/private/test/config.yaml (not --socket too).
 ```
+
+**Replay migration and safety contract:** previous versions silently tried
+`config.yaml` and then the system winbind socket. There is now **no default
+target**: supply exactly one `--socket` or `--config`. The socket must be a
+canonical absolute filesystem path. Config loading uses a bounded, offline
+snapshot: invalid configuration fails visibly, without domain discovery,
+credential loading or fallback. The file must explicitly set `socket_path`;
+configuration defaults are not consent to replay against a host service.
+
+The default timeout is **5 seconds**, configurable to a positive duration at
+most **1 minute**. Dialing and each request's combined write/read exchange own
+that budget and inherit caller cancellation; Ctrl+C/SIGTERM cancels CLI replay.
+This is not a whole-capture timeout. Existing DC-name variation checking may
+query DNS, with a separate budget of `min(--timeout, 5s)` and the same caller
+context. Selected reference packets must form complete request/response pairs
+before dialing. Request frames must parse, have a nonzero complete declared
+length, and total at most **1 MiB**, including sideband. Response lengths are
+checked before allocation: **8 bytes** minimum (historical header-only replies),
+**4,008 bytes + 1 MiB** maximum. Truncated, oversized and stalled replies fail;
+short successful writes are completed, but failed requests are never retried
+or reconnected. Explicitly ignored mismatches are counted separately from
+matches.
+Existing compatibility variation policies remain in effect; any payload-derived
+comparison notes are redacted whenever the corresponding packet is redacted.
+
+Credential-bearing, unknown and ambiguous legacy/native command IDs require
+the additional `--allow-sensitive-replay` acknowledgement. This may include a
+query whose numeric ID also denotes authentication in another supported
+layout. Only use it with a trusted, authorized test endpoint: replay can submit
+captured credentials and change remote state. It does **not** enable sensitive
+output. All invocation arguments and complete credential-bearing/ambiguous
+packet payloads are redacted in `show`, `compare`, live mismatches and
+`--dump-packet` output. Raw parsed bytes remain private and are transmitted
+separately from rendered views, including existing compatibility remapping and
+sideband segmentation. Redaction is not a general personal-data scrubber:
+ordinary query fields can still contain identities. Protect the original
+trace files, which remain unmodified and may contain passwords.
 
 Sample output:
 ```
-wbinfo invocation: wbinfo -u
+wbinfo invocation: [arguments redacted; 2 arguments]
 packets: 12
 
 packet 1: write fd=3 len=2136 line=2

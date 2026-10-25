@@ -2,12 +2,15 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/fatih/color"
 	"github.com/otuschhoff/adbind/pkg/protocol"
@@ -30,6 +33,14 @@ type stracePacket struct {
 
 // main wires the Cobra CLI and dispatches parsing/decoding.
 func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	if err := newCommand().ExecuteContext(ctx); err != nil {
+		os.Exit(1)
+	}
+}
+
+func newCommand() *cobra.Command {
 	var filePath string
 	var refFilePath string
 	var packetFilter string
@@ -37,6 +48,7 @@ func main() {
 	var ignoreCmdMismatchFilter string
 	var noWaitForWrite bool
 	var enableTextFilter bool
+	replay := replayOptions{timeout: defaultReplayTimeout}
 
 	rootCmd := &cobra.Command{
 		Use:   "strace-decode",
@@ -111,7 +123,7 @@ func main() {
 			if err != nil {
 				return fmt.Errorf("invalid --ignore-cmd-mismatch: %w", err)
 			}
-			return liveTest(filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter, ignoreCmdMismatches)
+			return liveTest(cmd.Context(), replay, filePath, filter, cmdNums, !noWaitForWrite, enableTextFilter, ignoreCmdMismatches)
 		},
 	}
 
@@ -123,12 +135,14 @@ func main() {
 	rootCmd.PersistentFlags().BoolVar(&enableTextFilter, "text-filter", false, "Filter out text-like read data")
 	rootCmd.PersistentFlags().BoolVar(&dumpPacketHex, "dump-packet", false, "Print full packet hexdumps in decode output")
 	compareCmd.Flags().StringVar(&refFilePath, "ref-file", "", "Path to the reference strace recording file")
+	liveTestCmd.Flags().StringVar(&replay.socket, "socket", "", "Explicit absolute Unix socket to replay against (mutually exclusive with --config)")
+	liveTestCmd.Flags().StringVar(&replay.config, "config", "", "Explicit configuration supplying the replay socket; invalid files fail without fallback")
+	liveTestCmd.Flags().DurationVar(&replay.timeout, "timeout", defaultReplayTimeout, "Dial and per-request I/O budget (positive, at most 1m)")
+	liveTestCmd.Flags().BoolVar(&replay.allowSensitive, "allow-sensitive-replay", false, "Explicitly permit credential-bearing or ambiguous commands; output stays redacted and requests are never retried")
 
 	rootCmd.AddCommand(showCmd, compareCmd, liveTestCmd)
 
-	if err := rootCmd.Execute(); err != nil {
-		os.Exit(1)
-	}
+	return rootCmd
 }
 
 // run loads the strace file and prints decoded packet details, optionally filtered.
@@ -141,7 +155,7 @@ func run(path string, filter map[int]bool, cmdFilter map[uint32]bool, waitForFir
 	setCurrentTraceProtocolVersion(packets)
 
 	if len(args) > 0 {
-		fmt.Printf("wbinfo invocation: %s\n", strings.Join(args, " "))
+		printInvocation("wbinfo", args)
 	}
 
 	// First pass: count valid packets (those that won't be filtered)
@@ -294,6 +308,7 @@ type comparePacket struct {
 	cmdName   string
 	length    int
 	packetNum int
+	redact    bool
 }
 
 const (
