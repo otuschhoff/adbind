@@ -1606,8 +1606,9 @@ func TestWriteWinbindRequestSplitsTrailingSideband(t *testing.T) {
 	binary.LittleEndian.PutUint32(raw[4:8], protocol.WINBINDD_PING)
 	copy(raw[2128:], []byte("S-1-5-21-647557796-3002075530-702996772-12749"))
 
+	done := make(chan error, 1)
 	go func() {
-		_ = writeWinbindRequest(recorder, raw)
+		done <- writeWinbindRequest(recorder, raw)
 		_ = recorder.Close()
 	}()
 
@@ -1618,6 +1619,9 @@ func TestWriteWinbindRequestSplitsTrailingSideband(t *testing.T) {
 	sideband := make([]byte, 46)
 	if _, err := io.ReadFull(server, sideband); err != nil {
 		t.Fatalf("failed to read sideband bytes: %v", err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 	if len(recorder.writes) != 2 {
 		t.Fatalf("writeWinbindRequest() writes = %d, want 2", len(recorder.writes))

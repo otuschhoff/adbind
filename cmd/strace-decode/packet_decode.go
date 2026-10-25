@@ -24,6 +24,10 @@ func decodeRequest(data []byte, cmd uint32, commonIDs *uidGidInfo, showSensitive
 	cmdName := commandNameForRequest(req, data)
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
 	fmt.Printf("  request: cmd=%d (%s)\n", req.Cmd, cmdNameStyled)
+	if sensitiveCommand(req.Cmd, cmdName) {
+		fmt.Printf("  credential-bearing or unclassified request: %d bytes [payload redacted]\n", len(data))
+		return req.Cmd, nil
+	}
 
 	if int(req.Length) == len(data) {
 		printFieldGrey(0, "Length", "uint32", 4, fmt.Sprintf("%d", req.Length))
@@ -506,6 +510,10 @@ func decodeResponse(data []byte, lastCmd uint32, cmdNameOverride string) error {
 	effectiveCmd := resolveEffectiveResponseCmd(lastCmd, cmdName)
 	cmdNameStyled := color.New(color.Bold, color.Underline).Sprintf("%s", cmdName)
 	fmt.Printf("  response: for_cmd=%d (%s)\n", lastCmd, cmdNameStyled)
+	if sensitiveCommand(lastCmd, cmdName) {
+		fmt.Printf("  credential-bearing or unclassified response: %d bytes [payload redacted]\n", len(data))
+		return nil
+	}
 
 	// Check for length mismatch and apply styling accordingly
 	hasLengthMismatch := int(length) != len(data)
