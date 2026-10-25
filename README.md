@@ -990,6 +990,55 @@ User password verification uses a separate, certificate-verified StartTLS connec
 - `protocol_version` - Winbind protocol version (31-33, default: 33)
 - `domain.enable_cldap` - Enable CLDAP site detection (default: false, uses subnet scan when disabled)
 
+### Optional CLDAP site discovery
+
+`domain.enable_cldap` remains **false by default**. When enabled in the domain
+metadata scanner, site discovery tries CLDAP against the connected DC, then
+LDAP rootDSE `msDS-SiteName`, then the existing subnet mapping. The LDAP value
+describes the connection endpoint and need not be the client's actual site.
+No CLDAP request authenticates a user, changes directory state or proves the
+DC's identity: UDP discovery is unauthenticated and must not establish trust.
+
+The supported wire profile is a base-object rootDSE LDAP search over **UDP/389**,
+requesting `Netlogon` with binary `NtVer=0x00000006`. With no domain filter the
+DC selects its default naming context. The decoder accepts the extended
+`NETLOGON_SAM_LOGON_RESPONSE_EX` profile (opcodes 23/25, returned version 5,
+eight compressed names and both `0xffff` tokens). Optional IP/closest-site
+extensions and older NT4/NT5 response layouts are not requested or guessed:
+unsupported responses fail explicitly and allow the normal LDAP fallback.
+Both entry and successful `SearchResultDone` are required, in one or two
+datagrams, with the matching message ID; an incomplete search is not success.
+
+Resolution, dialing and all UDP I/O share a **5-second** budget and inherit
+caller cancellation. There is no retry or reconnect. Each datagram is limited
+to **4,096 bytes** (oversize/truncation is rejected); BER is bounded before the
+dependency decoder runs, and names are limited to 255 decoded bytes with
+validated label boundaries and acyclic backward compression pointers.
+Cancellation is terminal for fallback and checked before publishing a completed
+site scan; a CLDAP-only failure or timeout may still use LDAP/subnet detection.
+Error causes remain inspectable.
+
+**API migration:** `CLDAPPing` and `ADClient.GetClientSiteViaCLDAP` remain
+available; use `CLDAPPingContext`, `GetClientSiteViaCLDAPContext`, or an
+`ADClient.WithContext` clone to supply cancellation. A nonempty `clientAddr`
+now binds an actual local source IP rather than being silently ignored; leave
+it empty for route-selected addressing. It cannot assert or spoof a different
+client's address. The scanner uses a locally enumerated address, not a DNS
+guess of its hostname. `ComputerName` now contains the DC's DNS name,
+`DomainName` its NetBIOS domain, and `CommandVersion` the returned version
+bitmap. Guessed legacy header fields and `DcGUID` remain source-compatible
+but deprecated/zero; EX carries `DomainGUID`, not a DC GUID. Parsing/search
+failures return errors, not a synthetic `Result` status.
+
+The implementation is qualified with independent specification-derived wire
+fixtures, an independent DNS-name decoder, private UDP peers, truncation/race
+controls and fuzzing. This is **not live Windows/Samba AD interoperability
+certification**. Wire references:
+[LDAP ping](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/895a7744-aff3-4f64-bcfa-f8c05915d2e9),
+[LDAP over UDP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/3fad0ec9-414c-432a-ba0b-837c74091dd6),
+[extended response](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/8401a33f-34a8-40ca-bf03-c3484b66265f),
+[name compression](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-adts/b0ef9479-78d8-40c1-b6d2-0baad834ed39).
+
 ### Kerberos/GSSAPI Authentication
 
 **adbind** supports Kerberos GSSAPI authentication as an alternative to simple bind. This is more secure and aligns with enterprise AD best practices.

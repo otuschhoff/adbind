@@ -1,327 +1,234 @@
-// Package ldapclient provides LDAP client functionality for Active Directory queries.
 package ldapclient
 
 import (
-	"bytes"
+	"context"
+	"crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
-// CLDAP (Connectionless LDAP) provides UDP-based queries to Active Directory for site detection.
-// This implements the NETLOGON response parsing to extract site information from DC pings.
+const (
+	cldapTimeout      = 5 * time.Second
+	maxCLDAPDatagram  = 4096
+	maxCLDAPMessageID = 1<<31 - 1
+)
 
-// NetlogonResponse is the parsed response from a CLDAP netlogon ping.
-// This response is typically 400-1000 bytes and contains DC information including site name.
+// NetlogonResponse describes the MS-ADTS NETLOGON_SAM_LOGON_RESPONSE_EX profile.
+// ComputerName is the DC's DNS name; DomainName is the NetBIOS domain name.
 type NetlogonResponse struct {
-	CommandVersion   uint32
+	// CommandVersion is the returned NtVersion bitmap, not a leading wire field.
+	CommandVersion uint32
+	// Deprecated: these historical guessed fields are not present in EX responses.
 	CommandTokenSize uint32
 	Reserved         uint16
 	Opcode           uint16
-	Result           uint32
-	Reserved2        uint16
-	MessageType      uint16
-	ComputerName     string
-	UserName         string
-	DomainName       string
-	DnsDomainName    string
-	ForestName       string
-	DcGUID           [16]byte
-	DomainGUID       [16]byte
-	ServerSite       string
-	ClientSite       string
-	// Additional fields...
+	// Result is zero on parsed responses; wire/search failures return errors.
+	Result uint32
+	// Deprecated: these historical guessed fields are not present in EX responses.
+	Reserved2     uint16
+	MessageType   uint16
+	ComputerName  string
+	UserName      string
+	DomainName    string
+	DnsDomainName string
+	ForestName    string
+	// Deprecated: EX responses contain a domain GUID, not a DC GUID.
+	DcGUID              [16]byte
+	DomainGUID          [16]byte
+	ServerSite          string
+	ClientSite          string
+	Flags               uint32
+	NetbiosComputerName string
 }
 
-// CLDAPPing sends a CLDAP ping request to a Domain Controller and returns the response.
-// This is used to detect the client's AD site by querying the DC for site information.
-//
-// Parameters:
-// - dcAddr: IP address or hostname of the Domain Controller (e.g., "192.168.1.10" or "dc.example.com")
-// - clientAddr: Local client IP address to include in the ping request (used by DC to determine site)
-//
-// Returns the parsed NetlogonResponse containing site information.
+// CLDAPPing is the bounded compatibility wrapper for CLDAPPingContext.
 func CLDAPPing(dcAddr, clientAddr string) (*NetlogonResponse, error) {
-	// Resolve DC address if needed
-	dcIP := dcAddr
-	if !strings.Contains(dcAddr, ":") {
-		// dcAddr might be a hostname, resolve it (using cached lookup)
-		addrs, err := dns.LookupHostCached(dcAddr)
-		if err != nil {
-			// If resolution fails, try to use it as an IP
-			if net.ParseIP(dcAddr) == nil {
-				return nil, fmt.Errorf("failed to resolve DC address %s: %v", dcAddr, err)
-			}
-			dcIP = dcAddr
-		} else if len(addrs) > 0 {
-			dcIP = addrs[0]
+	return CLDAPPingContext(context.Background(), dcAddr, clientAddr)
+}
+
+// CLDAPPingContext queries UDP/389 using the EX profile without optional IP or
+// closest-site extensions. clientAddr, when nonempty, must be a local literal IP:
+// site selection uses the UDP source address, not an asserted filter value.
+// This unauthenticated discovery response is not an identity or trust proof.
+func CLDAPPingContext(ctx context.Context, dcAddr, clientAddr string) (*NetlogonResponse, error) {
+	return cldapPing(ctx, dcAddr, clientAddr, dns.LookupHostCachedContext, dialCLDAP)
+}
+
+func dialCLDAP(ctx context.Context, address string, local netip.Addr) (net.Conn, error) {
+	dialer := &net.Dialer{}
+	if local.IsValid() {
+		dialer.LocalAddr = net.UDPAddrFromAddrPort(netip.AddrPortFrom(local, 0))
+	}
+	return dialer.DialContext(ctx, "udp", address)
+}
+
+func cldapPing(parent context.Context, dcAddr, clientAddr string,
+	lookup func(context.Context, string) ([]string, error),
+	dial func(context.Context, string, netip.Addr) (net.Conn, error),
+) (*NetlogonResponse, error) {
+	ctx, cancel := context.WithTimeout(parent, cldapTimeout)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var local netip.Addr
+	if clientAddr != "" {
+		var err error
+		local, err = netip.ParseAddr(clientAddr)
+		local = local.Unmap()
+		if err != nil || !validCLDAPIP(local) {
+			return nil, errors.New("CLDAP client address must be a local unicast literal IP")
 		}
 	}
-
-	// Create CLDAP request (NETLOGON ping)
-	request := buildNetlogonRequest(clientAddr)
-
-	// Send CLDAP ping (UDP to port 389)
-	conn, err := net.DialUDP("udp", nil, &net.UDPAddr{
-		Port: 389,
-		IP:   net.ParseIP(dcIP),
-	})
+	remote, err := netip.ParseAddr(dcAddr)
 	if err != nil {
-		return nil, fmt.Errorf("CLDAP dial failed to %s: %v", dcAddr, err)
+		if !validCLDAPHostname(dcAddr) {
+			return nil, errors.New("CLDAP DC address must be a literal IP or hostname without a port")
+		}
+		addresses, err := lookup(ctx, dcAddr)
+		if err != nil {
+			return nil, cldapError(ctx, "resolve DC", err)
+		}
+		if len(addresses) == 0 {
+			return nil, errors.New("CLDAP DC resolution returned no addresses")
+		}
+		remote, err = netip.ParseAddr(addresses[0])
+		if err != nil {
+			return nil, errors.New("CLDAP DC resolution returned an invalid IP")
+		}
+	}
+	remote = remote.Unmap()
+	if !validCLDAPIP(remote) {
+		return nil, errors.New("CLDAP DC address must be unicast")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	var idBytes [4]byte
+	if _, err := rand.Read(idBytes[:]); err != nil {
+		return nil, fmt.Errorf("CLDAP message ID: %w", err)
+	}
+	id := int64(binary.LittleEndian.Uint32(idBytes[:]) & maxCLDAPMessageID)
+	if id == 0 {
+		id = 1
+	}
+	conn, err := dial(ctx, net.JoinHostPort(remote.String(), "389"), local)
+	if err != nil {
+		return nil, cldapError(ctx, "dial", err)
 	}
 	defer conn.Close()
-
-	// Set timeout for send/receive
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-
-	// Send request
-	if _, err := conn.Write(request); err != nil {
-		return nil, fmt.Errorf("CLDAP send failed: %v", err)
+	stop := netutil.CloseOnCancel(ctx, conn)
+	defer stop()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, cldapError(ctx, "set deadline", err)
 	}
-
-	// Receive response
-	buffer := make([]byte, 4096)
-	n, err := conn.Read(buffer)
+	request := buildNetlogonRequest(id)
+	n, err := conn.Write(request)
 	if err != nil {
-		return nil, fmt.Errorf("CLDAP receive failed: %v", err)
+		return nil, cldapError(ctx, "send", err)
 	}
-
-	// Parse response
-	return parseNetlogonResponse(buffer[:n])
+	if n != len(request) {
+		return nil, fmt.Errorf("CLDAP send: %w", io.ErrShortWrite)
+	}
+	response := cldapResponse{id: id}
+	buffer := make([]byte, maxCLDAPDatagram+1)
+	// AD returns an entry and SearchResultDone, together or in two datagrams.
+	// Never retry or accept a partial search as success.
+	for range 2 {
+		n, err := conn.Read(buffer)
+		if err != nil {
+			return nil, cldapError(ctx, "receive", err)
+		}
+		if err := response.consume(buffer[:n]); err != nil {
+			return nil, err
+		}
+		if response.complete {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return response.netlogon, nil
+		}
+	}
+	return nil, fmt.Errorf("%w: missing search completion", ErrCLDAPProtocol)
 }
 
-// buildNetlogonRequest constructs a NETLOGON_SAM_LOGON_REQUEST packet.
-// This is a CLDAP request that asks the DC to identify the client's site.
-//
-// The packet structure (NETLOGON_SAM_LOGON_REQUEST):
-// ```
-// uint16 RequestFlags
-// uint16 Reserved
-// uint32 DomainSIDSize (0)
-// uint32 ComputerNameSize
-// uint32 UserNameSize
-// uint32 DnsDomainNameSize (0)
-// uint32 DnsComputerNameSize (0)
-// uint32 DnsTreeNameSize (0)
-// uint32 SitesSize (0)
-// uint32 BitFlags
-// uint8[4] Version
-// uint32 LmToken
-// uint32 NtToken
-// [ComputerNameSize] ComputerName
-// [UserNameSize] UserName
-// ```
-func buildNetlogonRequest(clientAddr string) []byte {
-	// Start with empty names for now
-	computerName := ""
-	userName := ""
-
-	computerNameSize := len(computerName) + 1
-	userNameSize := len(userName) + 1
-
-	buf := new(bytes.Buffer)
-
-	// LDAP request wrapper for NETLOGON
-	// This is a simplified CLDAP request
-
-	// Request Flags: 0x00B0 = (NETLOGON_REQUEST_INIT_RESPONSE | NETLOGON_REQUEST_SITE_TARGETED)
-	binary.Write(buf, binary.LittleEndian, uint16(0x00B0))
-
-	// Reserved
-	binary.Write(buf, binary.LittleEndian, uint16(0))
-
-	// Domain SID Size (0 for simple ping)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-
-	// Computer Name Size
-	binary.Write(buf, binary.LittleEndian, uint32(computerNameSize))
-
-	// User Name Size
-	binary.Write(buf, binary.LittleEndian, uint32(userNameSize))
-
-	// DNS Domain Name Size (0)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-
-	// DNS Computer Name Size (0)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-
-	// DNS Tree Name Size (0)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-
-	// Sites Size (0)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-
-	// Bit Flags: 0x000000B0 (INIT_RESPONSE | SITE_TARGETED)
-	binary.Write(buf, binary.LittleEndian, uint32(0x000000B0))
-
-	// Version (4 bytes, typically [6, 1, 0, 0] for Windows)
-	buf.Write([]byte{6, 1, 0, 0})
-
-	// LM Token (0)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-
-	// NT Token (0)
-	binary.Write(buf, binary.LittleEndian, uint32(0))
-
-	// Computer Name (null-terminated)
-	buf.WriteString(computerName)
-	buf.WriteByte(0)
-
-	// User Name (null-terminated)
-	buf.WriteString(userName)
-	buf.WriteByte(0)
-
-	return buf.Bytes()
+func cldapError(ctx context.Context, stage string, err error) error {
+	if ctx.Err() != nil {
+		err = errors.Join(ctx.Err(), err)
+	} else {
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			err = errors.Join(context.DeadlineExceeded, err)
+		}
+	}
+	return fmt.Errorf("CLDAP %s: %w", stage, err)
 }
 
-// parseNetlogonResponse parses a NETLOGON_SAM_LOGON_RESPONSE from a CLDAP ping.
-// The response contains DC information including:
-// - Server site name
-// - Client site name (determined by DC based on client IP or caller ID)
-// - Domain GUID
-// - DC GUID
-// - Forest name
-// - And other server capabilities
-func parseNetlogonResponse(data []byte) (*NetlogonResponse, error) {
-	if len(data) < 2 {
-		return nil, fmt.Errorf("response too short")
-	}
-
-	resp := &NetlogonResponse{}
-	offset := 0
-
-	// Skip LDAP protocol wrapper if present
-	// CLDAP responses start with a header, we need to parse it carefully
-
-	// Read 2-byte header (usually 0x1680 for LDAP response)
-	if offset+2 <= len(data) && data[offset] == 0x30 {
-		// This looks like a BER-encoded response (LDAP protocol)
-		// Skip the length field
-		offset++
-		length := int(data[offset])
-		offset++
-		if length&0x80 != 0 {
-			// Multi-byte length encoding
-			numBytes := length & 0x7F
-			offset += int(numBytes)
-		}
-	}
-
-	// Now we should be at the NETLOGON response data
-	if offset+4 > len(data) {
-		return nil, fmt.Errorf("insufficient data for response header")
-	}
-
-	// Parse NETLOGON_SAM_LOGON_RESPONSE structure
-	// The exact structure depends on the Windows version, but typically:
-
-	// CommandVersion (4 bytes)
-	resp.CommandVersion = binary.LittleEndian.Uint32(data[offset : offset+4])
-	offset += 4
-
-	// CommandTokenSize (4 bytes)
-	resp.CommandTokenSize = binary.LittleEndian.Uint32(data[offset : offset+4])
-	offset += 4
-
-	// Skip Reserved (2 bytes)
-	resp.Reserved = binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	// Opcode (2 bytes)
-	resp.Opcode = binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	// Result (4 bytes) - 0 means success
-	resp.Result = binary.LittleEndian.Uint32(data[offset : offset+4])
-	offset += 4
-
-	// Skip Reserved2 (2 bytes)
-	resp.Reserved2 = binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	// MessageType (2 bytes)
-	resp.MessageType = binary.LittleEndian.Uint16(data[offset : offset+2])
-	offset += 2
-
-	// From here, we have variable-length strings. The structure is complex
-	// and depends on which fields are present. Parse them carefully.
-
-	// Try to extract strings (common fields in responses)
-	// Format is typically: length(2) + string_data
-
-	for offset < len(data) && offset+2 <= len(data) {
-		// Read string length
-		strLen := int(binary.LittleEndian.Uint16(data[offset : offset+2]))
-		offset += 2
-
-		if strLen == 0 {
-			break
-		}
-
-		if offset+strLen > len(data) {
-			break
-		}
-
-		// Read string (null-terminated or not)
-		str := string(bytes.TrimRight(data[offset:offset+strLen], "\x00"))
-		offset += strLen
-
-		// Try to identify which field this is based on content
-		// This is a heuristic approach
-		if resp.ComputerName == "" && strings.ContainsAny(str, ".-") {
-			resp.ComputerName = str
-		} else if resp.UserName == "" {
-			resp.UserName = str
-		} else if resp.DomainName == "" {
-			resp.DomainName = str
-		} else if resp.DnsDomainName == "" && strings.Contains(str, ".") {
-			resp.DnsDomainName = str
-		} else if resp.ForestName == "" && strings.Contains(str, ".") {
-			resp.ForestName = str
-		} else if resp.ServerSite == "" {
-			resp.ServerSite = str
-		} else if resp.ClientSite == "" {
-			resp.ClientSite = str
-		}
-	}
-
-	return resp, nil
+func validCLDAPIP(address netip.Addr) bool {
+	return address.IsGlobalUnicast() || address.IsLoopback() || address.IsLinkLocalUnicast()
 }
 
-// GetClientSiteViaCLDAP detects the client's Active Directory site using CLDAP.
-// This queries a Domain Controller using a connectionless UDP ping and extracts
-// the client site name from the response.
-//
-// Parameters:
-// - dcAddr: IP address or hostname of a Domain Controller
-// - clientAddr: Local client IP address (optional, for more accurate site detection)
-//
-// Returns the client site name if available.
+func validCLDAPHostname(host string) bool {
+	host = strings.TrimSuffix(host, ".")
+	if len(host) == 0 || len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(host, ".") {
+		if len(label) == 0 || len(label) > 63 {
+			return false
+		}
+		for _, value := range label {
+			if value != '-' && value != '_' && (value < 'a' || value > 'z') &&
+				(value < 'A' || value > 'Z') && (value < '0' || value > '9') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// GetClientSiteViaCLDAP uses the ADClient's context, or a bounded background
+// context for older callers. An empty dcAddr selects the connected server.
 func (c *ADClient) GetClientSiteViaCLDAP(dcAddr, clientAddr string) (string, error) {
+	ctx := context.Background()
+	if c != nil && c.ctx != nil {
+		ctx = c.ctx
+	}
+	return c.GetClientSiteViaCLDAPContext(ctx, dcAddr, clientAddr)
+}
+
+// GetClientSiteViaCLDAPContext preserves caller cancellation and never returns
+// an empty site as a successful detection.
+func (c *ADClient) GetClientSiteViaCLDAPContext(ctx context.Context, dcAddr, clientAddr string) (string, error) {
+	if c == nil {
+		return "", errors.New("CLDAP requires an AD client")
+	}
 	if dcAddr == "" {
-		// If no DC address provided, try to use the one we're connected to
-		if c.serverHost == "" {
-			return "", fmt.Errorf("no DC address available for CLDAP query")
-		}
 		dcAddr = c.serverHost
 	}
-
-	resp, err := CLDAPPing(dcAddr, clientAddr)
+	if dcAddr == "" {
+		return "", errors.New("no DC address available for CLDAP query")
+	}
+	response, err := CLDAPPingContext(ctx, dcAddr, clientAddr)
 	if err != nil {
 		return "", err
 	}
+	return cldapClientSite(response)
+}
 
-	if resp.Result != 0 {
-		return "", fmt.Errorf("CLDAP query failed with result code %d", resp.Result)
+func cldapClientSite(response *NetlogonResponse) (string, error) {
+	if response == nil || response.ClientSite == "" {
+		return "", errors.New("client site not available in CLDAP response")
 	}
-
-	if resp.ClientSite == "" {
-		return "", fmt.Errorf("client site not available in CLDAP response")
-	}
-
-	return resp.ClientSite, nil
+	return response.ClientSite, nil
 }

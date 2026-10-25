@@ -1,12 +1,11 @@
 package domain
 
 import (
-	"os"
+	"context"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -113,6 +112,16 @@ func (d *Domain) refreshDomainInfo(siteInterval time.Duration, enableCLDAP bool)
 	if client == nil {
 		return
 	}
+	ctx, cancel := context.WithCancel(d.queryContext())
+	defer cancel()
+	if d.lifecycleCtx != nil {
+		stop := context.AfterFunc(d.lifecycleCtx, cancel)
+		defer stop()
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	client = client.WithContext(ctx)
 
 	targets := d.getDomainsForInfoLookup()
 	if len(targets) == 0 {
@@ -124,13 +133,16 @@ func (d *Domain) refreshDomainInfo(siteInterval time.Duration, enableCLDAP bool)
 		wg.Add(1)
 		go func(t domainInfoTarget) {
 			defer wg.Done()
-			d.refreshDomainInfoForDomain(client, t, siteInterval, enableCLDAP)
+			d.refreshDomainInfoForDomain(ctx, client, t, siteInterval, enableCLDAP)
 		}(target)
 	}
 	wg.Wait()
 }
 
-func (d *Domain) refreshDomainInfoForDomain(client *ldapclient.ADClient, target domainInfoTarget, siteInterval time.Duration, enableCLDAP bool) {
+func (d *Domain) refreshDomainInfoForDomain(ctx context.Context, client *ldapclient.ADClient, target domainInfoTarget, siteInterval time.Duration, enableCLDAP bool) {
+	if ctx.Err() != nil {
+		return
+	}
 	key := normalizeDomainKey(target.domain)
 	if key == "" {
 		return
@@ -209,12 +221,13 @@ func (d *Domain) refreshDomainInfoForDomain(client *ldapclient.ADClient, target 
 
 		if enableCLDAP {
 			var localAddr string
-			if hostname, hostErr := os.Hostname(); hostErr == nil {
-				if addrs, lookupErr := dns.LookupHostCached(hostname); lookupErr == nil && len(addrs) > 0 {
-					localAddr = addrs[0]
-				}
+			if localIP, ipErr := netutil.GetLocalIPv4(); ipErr == nil {
+				localAddr = localIP.String()
 			}
 			_, site, cldapErr := client.GetClientSiteWithFallback(localAddr)
+			if ctx.Err() != nil {
+				return
+			}
 			if cldapErr == nil {
 				clientSite = site
 				matchedIP = localAddr
@@ -232,6 +245,9 @@ func (d *Domain) refreshDomainInfoForDomain(client *ldapclient.ADClient, target 
 		_ = client.OptimizeDNSServersForSite(clientSite)
 	}
 
+	if ctx.Err() != nil {
+		return
+	}
 	updatedAt := time.Now().UTC()
 	d.updateDomainInfo(key, func(info *DomainInfo) {
 		info.Sites = sites

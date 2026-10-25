@@ -5,6 +5,7 @@ package ldapclient
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -889,19 +890,53 @@ func (c *ADClient) GetClientSiteName() (string, error) {
 //
 // The LDAP fallback queries the msDS-SiteName attribute which represents where this
 // AD client connection endpoint is located (not necessarily the client's actual site).
+// clientAddr optionally binds a local source IP; caller cancellation is terminal,
+// while a CLDAP-only timeout may still fall back to LDAP.
 func (c *ADClient) GetClientSiteWithFallback(clientAddr string) (string, string, error) {
+	return c.getClientSiteWithFallback(clientAddr, CLDAPPingContext)
+}
+
+func (c *ADClient) getClientSiteWithFallback(clientAddr string, ping func(context.Context, string, string) (*NetlogonResponse, error)) (string, string, error) {
+	if c == nil {
+		return "", "", fmt.Errorf("site detection requires an AD client")
+	}
+	ctx := c.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", "", err
+	}
+	var cldapErr error
 	// Try CLDAP via the parent ADClient's connection to the server
 	if c.serverHost != "" {
-		site, err := c.GetClientSiteViaCLDAP(c.serverHost, clientAddr)
+		response, err := ping(ctx, c.serverHost, clientAddr)
+		if ctx.Err() != nil {
+			return "", "", ctx.Err()
+		}
+		site := ""
+		if err == nil {
+			site, err = cldapClientSite(response)
+		}
 		if err == nil && site != "" {
 			return "CLDAP", site, nil
 		}
+		cldapErr = err
 		// Log CLDAP attempt but continue to LDAP fallback
 		logging.Infof("CLDAP site detection failed: %v, falling back to LDAP", err)
 	}
 
 	// Fallback to LDAP via sitequery package
+	if c.siteQuery == nil {
+		return "", "", errors.Join(cldapErr, fmt.Errorf("LDAP site query unavailable"))
+	}
 	method, site, err := c.siteQuery.GetClientSiteWithFallback(c.serverHost, clientAddr)
+	if ctx.Err() != nil {
+		return "", "", ctx.Err()
+	}
+	if err != nil {
+		return "", "", errors.Join(cldapErr, err)
+	}
 	return method, site, err
 }
 
