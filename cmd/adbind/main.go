@@ -105,6 +105,9 @@ func newLinuxCommand() *cobra.Command {
 				if incompatible != "" {
 					return fmt.Errorf("--%s cannot be combined with --check-config; configure the policy in YAML", incompatible)
 				}
+				if err := cmd.Context().Err(); err != nil {
+					return err
+				}
 				return checkLinuxProxyConfig(configPath, cmd.OutOrStdout())
 			}
 			if hostConfigDryRun && (printLDAPCertificate || renewLDAPCertificate) {

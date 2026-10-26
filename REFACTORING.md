@@ -5,8 +5,9 @@
 single prioritized refactoring backlog. Detailed completed-phase narratives
 remain in Git history, not duplicated here.
 
-The reassessment was documentation-only; Phases 12-15 now harden diagnostic
-replay, retained CLDAP, legacy logging and prioritized command output
+The reassessment was documentation-only; Phases 12-16 now harden diagnostic
+replay, retained CLDAP, legacy logging, prioritized command output and selected
+owner boundaries with measured offline race-gate headroom
 (follow-up: 2026-10-26).
 Findings below remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
 their original scope; their completion never meant that the entire project
@@ -41,12 +42,13 @@ selected gate certifies all these paths equally.
 | Documentation | This revision removes historical execution sprawl and separates current findings from qualification records | Keep one backlog and evidence-linked status |
 | Release readiness | Local artifacts/container evidence are strong; hosted enforcement and booted/live qualification remain separate | R9/F6: authorized external gates, no inferred certification |
 
-**Recommended next implementation:** Phase 16, residual owner boundaries (R7),
-starting with measured aggregate race headroom and command/facade failure
-contracts. Phases 12-15's selected contracts are complete within offline/private
-scope; Phase 15 is one prioritized lint batch, **not closure of R4**. Its full
-unchanged gate passed, but earlier same-budget aggregate timeouts remain an
-unresolved reliability signal. Continue risk-ranked R4 batches independently;
+**Recommended next implementation:** Phase 17, consolidate shared policy (R6).
+Phases 12-16's selected contracts are complete within offline/private scope;
+neither Phase 15 nor 16 closes the broader R4/R7 backlog. Phase 16's unchanged
+full gate passed with daemon random count3 **32.897s / 120s**, after fixing
+measured fixture cost rather than changing the gate. A separate shared-host
+endpoint-handoff failure remains recorded below; this is not universal race
+or deployment certification. Continue risk-ranked R4/R7 batches independently;
 do not bulk-enable analyzers, begin a broad extraction or infer live AD
 qualification from this work.
 
@@ -502,7 +504,7 @@ measurements and documentation, not a refactoring-only label.
 
 ### R7 / P2: Remaining test gaps are concentrated at legacy and command edges
 
-**Confirmed residual coverage signal; open.**
+**Selected Phase 16 boundary batch complete; broader finding remains open.**
 At the review source, `liveTest`, `parseNetlogonResponse` and `writeLegacy`
 each had **0%** despite green package tests. Phases 12-14 now directly test
 replay and CLDAP; the changed CLDAP request/EX parser branches reach 100%
@@ -538,6 +540,63 @@ budget/count/seed or assertion was weakened to close the logging phase.
 Phase 15's first full attempt passed unchanged, with daemon random count3
 **115.781s**; no fixture/lifecycle optimization was made. Earlier failures
 remain an open variance/headroom finding, not silently resolved by one pass.
+
+**Phase 16 implementation/evidence, based on `d5c13ee` (2026-10-26):**
+
+| Reachable entrypoint | Collaborator / direct failure controls |
+|---|---|
+| Decoder `live-test` | Existing private replay transport and protocol parser: malformed/reference frames, cancellation, stalled/short/failed I/O, explicit targets and valid/privacy controls |
+| Legacy logging APIs | Existing destination writers: closed/short writes, primary/fallback failures, recovery, exact presentation and independent health |
+| ADClient read/auth facades | Existing read/auth/paging matrices; added nil/malformed-filter tests prove no peer operation, no caller mutation, preserved classification and surviving shared-session reads |
+| Linux `--check-config` | Offline loader and command writer: malformed/ignored inputs, non-secret valid JSON, pre-cancellation before input, output failures at beginning/intermediate/final-byte offsets, exact prefix and no retry |
+| Actual daemon fixture lifecycle | Explicit command-package/build-identity checks, independent state/executable copies and peer CAs, bounded host trust, setup failure, cleanup/status preservation, live/rehearsal/activation trust inheritance |
+
+The policy command's `(0, nil)` output success and canceled-input access were
+reproduced before repair; JSON schema/escaping/newline and offline behavior are
+unchanged. Selective decoder/protocol, LDAP facade/query/context, logging and
+policy/host-plan profiles attribute `liveTest`, `writeLegacy`, `writeLogLine`,
+ADClient `WithContext`, `Search` and `SearchWithPaging` at **100%**;
+caller-attributed `ParseRequest` is **90.6%**, `checkLinuxProxyConfig` **69.6%**.
+These are selected statement profiles, not project coverage or proof of every
+architecture branch. Test-only harness lifecycle branches have direct
+assertions; Go does not instrument them.
+
+Matched daemon race profiles (seed `1792969837041346663`, count1, short mode,
+120s) improved **42.978s -> 8.565s** package time and **40.70s -> 5.17s**
+sampled parent CPU. Host CA discovery alone consumed **11.77s** cumulative
+baseline parent CPU, plus unprofiled child cost. Offline tests now use a small
+owned public host-CA snapshot; production trust refresh/fingerprints,
+independent peer CAs and credential/state isolation are unchanged. Live and
+activation inheritance decisions are described in the README's offline gate.
+
+Faster startup exposed cache peers inventing successful metadata entries whose
+persistence correctly fenced cold reads. The cache-only peer now explicitly
+refuses unsupported metadata, preserving bootstrap, writable-DC and user-auth
+probes. New deterministic in-flight directory/pool-invalidation controls require
+unavailable/no partial result, no stale fill, joined work and fresh recovery.
+Ten repetitions of shipped cache cases and fence controls pass. No original
+client/round/cap assertion, production fence, retry or readiness was weakened;
+production refresh/read availability remains R8.
+
+Historical seed count3 regressions passed **21.755s / 22.022s**. The first
+unchanged full `make check` passed: daemon fixed seeds **13.474s / 13.803s**,
+random count3 **32.897s**; automount **169.286s / 168.690s / 262.292s** within
+the original 120s/300s budgets. Go does not print passing random seeds.
+Whole maintained Linux/Windows selected lint passes; default debt stays
+**1,168**, with duplicate-preserving comparison showing **zero additions/
+removals**. Selected Linux386 execution and Windows amd64/Linux ARM64 test
+cross-builds pass; cross-builds are not native execution.
+
+**Retained limitations:** an intermediate seed run failed at **23.469s** with
+isolated LDAP/observer addresses already in use, not an aggregate deadline.
+Reservation/release cannot guarantee exclusive child handoff on a shared host;
+later passes do not diagnose that event. Qualify owned socket transfer or an
+isolated environment separately before claiming reliability under arbitrary
+competitors. Wrong-cwd manual diagnostic binaries were invalid setup evidence,
+not production/gate failures; explicit package/build-identity validation fixes
+the demonstrated wrong-package build. Earlier failures remain recorded. Other
+diagnostic commands, unselected facade and native/live paths remain R7/R9;
+there is no whole-project coverage threshold or blanket closure.
 
 ### R8 / P2: Bounded capacity is not a refresh/read availability guarantee
 
@@ -613,7 +672,7 @@ new phase IDs distinct from completed Phases 1-11 and LQ00-LQ08.
 | **13: Retain correct CLDAP (complete)** | R2; none | Explicitly retained EX profile, real LDAP ping, bounded context/transport/parser and preserved APIs. Independent fixtures, truncation/fuzz/private-peer/fallback controls pass; full-gate deadline failure also reproduces on parent (R7), not waived |
 | **14: Truthful legacy logging (complete)** | R3; none | Preserved synchronous destinations/presentation, inspectable output causes, per-destination health/recovery and safe bounded diagnostics; private failure/parity/race/platform controls pass. Pre-existing full-gate aggregate deadline remains R7 |
 | **15: Retire prioritized lint debt (priority batch complete)** | R4; none; coordinate overlapping owners with 12-14 | Fresh inventory/classification; complete administrative report/preview output batch, 21 diagnostics removed and no additions, failure/valid/race controls and unchanged full gate pass. Remaining R4 batches stay open; no default-clean claim |
-| **16: Cover residual owner boundaries** | R7; 12-14 for their changed contracts | Direct command/facade failure matrix, selective caller attribution, matched-source coverage; measure/fix aggregate race headroom without weakening gates. Platform/live gaps remain explicit |
+| **16: Cover residual owner boundaries (selected batch complete)** | R7; 12-14 for their changed contracts | Direct replay/logging/LDAP/policy matrix, corrected short-output/cancellation boundaries, selective caller attribution, measured fixture-cost reduction and unchanged full gate pass; shared-host handoff and broader/native/live gaps remain explicit |
 | **17: Consolidate shared policy** | R6; none | Named default policy, cross-owner equality and boundary tests; no changed values or dependency cycle |
 | **18: Reduce proven lifecycle duplication** | R5; 16 for parity controls | One common mechanic, two real adopters, protocol-specific behavior retained; focused races and full compatibility suites |
 | **19: Establish refresh availability envelope** | R8; none | Measure default and enlarged workloads with explicit successful/fenced result accounting; optimize only the demonstrated bottleneck with correctness fences intact |
@@ -652,6 +711,7 @@ a scoped finding here; do not label the whole project "no findings left."
 | Phase 13 / R2 | Retained optional CLDAP with real LDAP/EX wire contract, bounded transport/context and direct offline qualification; pre-existing aggregate race deadline remains R7, live AD remains R9 |
 | Phase 14 / R3 | Truthful synchronous legacy destination health/errors/recovery, safe transition-bounded stderr diagnostics and structured parity; existing aggregate race deadline remains R7 |
 | Phase 15 / R4 priority batch | Truthful SPN result and offline host-preview publication, 21 diagnostic occurrences retired; exact remaining inventory/dispositions above, full unchanged gate passed without closing prior R7 variance |
+| Phase 16 / R7 selected boundaries | Checked policy output/cancellation, malformed LDAP/shared-session and in-flight invalidation controls, explicit shipped artifact identity and bounded offline host trust; matched profiling and unchanged full gate pass, with residual shared-host handoff uncertainty retained |
 
 The query implementation, profile matrix and detailed limits belong in
 [LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and generated

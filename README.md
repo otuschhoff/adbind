@@ -860,6 +860,19 @@ three trees, including files excluded by the current platform's build tags;
 tidy checks whole-module metadata. The four root scratch programs remain
 outside the maintained build/test/lint selection.
 
+Linux daemon tests install a small, separately owned synthetic host CA snapshot
+before parallel work; child daemons inherit it. Only public CA material is
+readable across fixture privilege drops, and the owner removes it after tests.
+Peer CAs remain independent, including wrong-CA controls; production trust
+discovery and fresh-generation fingerprints are unchanged. Explicit
+`ADBIND_LIVE_AD_DOMAIN`, `ADBIND_LIVE_JOINED_IDENTITY` or
+`ADBIND_QUERY_REHEARSAL=1` runs retain administrator host trust instead.
+Activation exec helpers retain their parent's snapshot rather than creating an
+owner that would disappear across exec. Shipped-daemon fixtures build the
+explicit command package and verify its build identity, not a cwd-dependent
+root example. These controls reduce fixture cost, not test counts or deadlines;
+bind handoffs on a shared host are still not exclusive socket activation.
+
 `make quality` runs `format`, `tidy`, `lint` and `golangci` without rewriting
 files. `make build`, `make test`, `make vet`, `make race` and `make shuffle`
 retain the existing individual gates. Commands clear inherited `GOROOT`.

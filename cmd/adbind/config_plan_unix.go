@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -49,10 +50,17 @@ func checkLinuxProxyConfig(path string, output io.Writer) error {
 			gate += endpoint.Name + ": " + endpoint.RuntimeGate
 		}
 	}
-	return json.NewEncoder(output).Encode(linuxProxyPlan{
+	body, err := json.Marshal(linuxProxyPlan{
 		SchemaVersion: 1, Status: "policy-validated", RuntimeAvailable: available, RuntimeGate: gate,
 		Settings: settings, ServiceLimits: cfg.ServiceLimits.WithDefaults(), CacheLimits: cfg.CacheLimits,
 	})
+	if err != nil {
+		return fmt.Errorf("encode Linux policy plan: %w", err)
+	}
+	if _, err := bytes.NewReader(append(body, '\n')).WriteTo(output); err != nil {
+		return fmt.Errorf("write Linux policy plan: %w", err)
+	}
+	return nil
 }
 
 func loadOfflineConfigPlan(path string) (*config.Config, error) {

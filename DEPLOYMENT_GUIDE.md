@@ -894,6 +894,9 @@ adbind --config /absolute/path/to/linux-proxy.yaml --check-config
 ```
 
 The single JSON report distinguishes effective policy from runtime availability.
+Success requires publishing the complete newline-terminated JSON report;
+failed, zero-progress and short output writes return an error without retrying
+the report. A pre-canceled command stops before reading the configuration.
 New `winbind`, `identity_queries`, `listeners`, `ldap_proxy` and `logging` blocks select the shared
 Linux engine, including explicitly disabled/default-valued blocks. An explicit
 `--state-directory` also selects it for legacy YAML.
