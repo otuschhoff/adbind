@@ -38,6 +38,50 @@ keeps its legacy presentation; typed `Emit` events retain their JSON schema.
 Initialize the global logger before its first use; reinitialization
 is an explicit error. Failed initialization can be retried.
 
+### Legacy console/journal output
+
+Linux console/journal-only logging retains its synchronous behavior, timestamps,
+severity and text presentation. Under systemd it selects journal only; otherwise
+an available journal selects console plus journal, and no journal selects console
+only. `DisableConsole` still disables console, not journal. Explicit structured
+options and managed sinks keep their existing independent dispatcher queues.
+
+Legacy `Emit` now returns destination-labeled errors preserving each underlying
+cause (`errors.Is`/`errors.As`), including short/zero writes and failed stderr
+diagnostics. Delivery to one destination does not hide failure of another.
+The void `Info[f]`/`Warn[f]`/`Error[f]`/`Debug[f]` APIs remain source-compatible:
+inspect `Logger.Health()` to observe their output failures. The shared encoder
+and debug filtering still apply before output; typed events remain JSON.
+
+Legacy health now lists the actual enabled `console` and/or `journal` sinks,
+instead of one fabricated healthy `legacy` sink. A `stderr` entry appears only
+after an emergency diagnostic is attempted; a silent logger has no sinks.
+For each attempted destination, complete writes increment `Written`; failed or
+short writes increment `Failures` and `Dropped`, set a safe `LastErrorCode` and
+mark it `degraded`. The next successful write restores `healthy` and clears the
+code, retaining cumulative counters. These are last-observed results, not
+connectivity probes or durability guarantees. A successful stderr diagnostic
+does not recover the failed primary destination, and a recovered primary does
+not declare an untried stderr sink recovered. Health snapshots are detached
+copies and do not wait for a blocked output syscall.
+
+After both primary destinations have been attempted, a transition to failure
+emits one bounded-length stderr diagnostic containing only event ID, sink name and
+safe error code, never the event text, file path or raw sink error. Continued
+failure of that destination suppresses repeated emergency diagnostics and
+increments `EmergencyDropped`; a successful primary write re-arms reporting
+for its next outage. Stderr failure is returned and recorded, never recursively
+logged. As before, stderr carries a diagnostic, not a copy of the lost event.
+There is no retry, replay or synthetic loss-summary event on the legacy path;
+`LossReported` and queue counts remain zero.
+
+This bounds diagnostic size/frequency and retained state, **not syscall latency**.
+Legacy primary and emergency writes remain synchronous and may block in the OS;
+they do not acquire the dispatcher's watchdog, queues or shutdown guarantees.
+`CloseContext` still does not close process-owned stdout/stderr/journal handles.
+Select structured logging for independent sink workers, bounded admission and
+drain behavior. These legacy changes do not alter structured health/loss policy.
+
 Never pass passwords, keytab material, tickets, SASL tokens, packet payloads, or
 credential-bearing command lines to logging methods, even at debug level.
 There are no arbitrary field maps, raw errors, or byte attachments in the event
@@ -50,7 +94,7 @@ mandatory. Historical logs are not sanitized retroactively.
 
 ### Queue, latency, health, and shutdown
 
-Each sink has one worker and an independent queue, bounded by **1,024 queued
+Each structured sink has one worker and an independent queue, bounded by **1,024 queued
 events and 4 MiB of serialized data** by default. One additional in-flight
 event is permitted per worker. Events, including the terminating newline, are
 limited to **64 KiB after JSON serialization**; explicit truncation metadata
@@ -69,7 +113,8 @@ budget. Late writes are not counted as successful budget-compliant delivery.
 
 `Logger.Health()`/`Dispatcher.Snapshot()` report queued bytes/events, written and
 dropped events, failures, reported loss, safe error code, and state for every
-sink. Recovery emits a loss summary before normal events. A separate 16-event
+structured sink. Structured recovery emits a loss summary before normal events.
+A separate 16-event
 emergency queue has one worker and a drop counter; the default logger reports
 only safe sink identifiers/error codes to stderr, never recursively into a
 failed sink. A blocked emergency channel cannot block event producers.

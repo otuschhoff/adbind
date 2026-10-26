@@ -5,8 +5,8 @@
 single prioritized refactoring backlog. Detailed completed-phase narratives
 remain in Git history, not duplicated here.
 
-The reassessment was documentation-only; Phases 12-13 now harden diagnostic
-replay and retained CLDAP discovery (implementation follow-up: 2026-10-25).
+The reassessment was documentation-only; Phases 12-14 now harden diagnostic
+replay, retained CLDAP discovery and legacy logging (follow-up: 2026-10-26).
 Findings below remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
 their original scope; their completion never meant that the entire project
 was defect-free or production-qualified.
@@ -30,21 +30,23 @@ selected gate certifies all these paths equally.
 | Criterion | Assessment | Required next action |
 |---|---|---|
 | Correctness | Strong identity/protocol invariants; bounded diagnostic replay and a strict retained CLDAP profile | R4/R7: preserve and extend failure-contract controls |
-| Error handling | Replay now fails explicitly; legacy log output failures can still look successful | R3, then risk-ranked R4 triage |
+| Error handling | Replay, retained CLDAP and legacy log output preserve failures; broader unchecked-error debt remains | R4: risk-ranked contract-based triage |
 | Maintainability | Coherent owners exist; compatibility branching and repeated transport mechanics increase change coupling | R5: parity tests before selective extraction |
 | Test coverage | Fresh Linux owner-local statement coverage is **66.63%**, with large differences between owners | R7: cover reachable failure contracts, not arbitrary percentages |
 | Magic numbers/policy | Many bounds are named/source-derived; LDAP cache defaults still have multiple definitions | R6: one source of defaults and boundary/equality tests |
 | Scalability | Admission and retention are bounded; generation-wide invalidation has a documented sustained-write availability limit | R8: quantify realistic refresh/read envelopes |
-| Debuggability | Structured sinks and fixed-cardinality metrics are strong; legacy logger health can remain healthy after failed output | R3: observable failures without recursive logging |
+| Debuggability | Structured sinks and legacy destination health expose failures/recovery with safe diagnostics | R4/R7: extend observability to remaining owner edges |
 | General practices | Pinned Go/lint, vet, race controls, strict release inventories; broader lint debt remains material | R4: classify and retire actual debt without blanket suppression |
 | Documentation | This revision removes historical execution sprawl and separates current findings from qualification records | Keep one backlog and evidence-linked status |
 | Release readiness | Local artifacts/container evidence are strong; hosted enforcement and booted/live qualification remain separate | R9/F6: authorized external gates, no inferred certification |
 
-**Recommended next implementation:** Phase 14, truthful legacy logging (R3).
-Phases 12-13 are complete within their synthetic/private-peer scope; live AD
+**Recommended next implementation:** Phase 15, prioritized lint debt (R4).
+Phases 12-14 are complete within their synthetic/private-peer scope; live AD
 interoperability remains unqualified. The Phase 13 full gate exposed a
-pre-existing aggregate race deadline failure, tracked separately under R7.
-Do not start a broad extraction while legacy output failure remains undefined.
+pre-existing aggregate race deadline failure, still reproduced in Phase 14
+and tracked separately under R7. Classify fresh diagnostics before selecting
+one bounded output/cleanup/test-setup family; do not bulk-enable analyzers or
+begin a broad extraction.
 
 ## Review scope and evidence
 
@@ -131,6 +133,25 @@ escaping pre-dial validation; mapped unicast/private/link-local controls pass.
 After that production change, a fresh full gate again passed all earlier
 stages but reached the same daemon deadline at **120.074s**, random seed
 `1792971589954692941`. Both failed attempts remain evidence, not waived passes.
+
+**Phase 14 verification (on `62fc0a2` plus these changes):** the private
+closed-console repro initially failed because output returned nil; permanent
+tests invert that expectation. Full logging-owner shuffled races count3 pass,
+as do all new legacy/structured parity controls. Owner coverage is **84.9%**;
+`writeLegacy`, `Health`, snapshot/counters and the shared short-write guard
+execute directly (100% in this owner profile, not project-wide coverage).
+The unchanged full gate passed quality/resources/catalog/build/test/vet and
+both fixed race seeds count2. Logging passed its random count3 in **72.360s**,
+but `cmd/adbind` again reached **120.087s / 120s** at random seed
+`1792998539237951288`; the full gate remains **failed**, not waived. The
+remaining automount stage passed separately in **240.734s / 300s** with that
+same seed/count3. Whole-selected Windows golangci-lint reports zero issues;
+Linux 386 owner execution and Windows amd64/Linux arm64 owner test
+cross-builds pass. Initial misplaced test declarations failed formatting and
+were corrected; an unavailable optional timing wrapper was removed before
+that validation stage actually ran. These failures remain in session evidence.
+New failure controls use private outputs and an injected journal; no real
+service, native Windows or live AD qualification is claimed.
 
 Reproduce from a private evidence directory with the selected toolchain:
 
@@ -314,23 +335,38 @@ plus two fuzz targets pass. No partial response becomes public success.
 Whole-project gate results/limitations are recorded above; live AD/Samba
 interoperability and native Windows execution are not certified.
 
-### R3 / P2: Legacy logging can report healthy after losing output
+### R3 / P2: Legacy logging now reports output failures and recovery
 
-**Confirmed; open.** [Logger](pkg/logging/logger.go) retains two sink paths.
-`writeLegacy` ignores stdout errors, prints a journal error to stderr, then
-returns nil; `Health` returns a constant healthy legacy sink. A closed private
-stdout probe confirmed nil error and healthy state after a lost event.
-The modern `consoleSink` already checks write length/errors; structured
-dispatcher health is not implicated by this probe.
+**Closed by Phase 14; private-output scope.** The closed-console baseline
+reproduced a nil error after loss; journal errors also previously disappeared
+after unchecked stderr output, and health was fabricated as always healthy.
 
-**Remediation:** preserve existing destination selection while routing legacy
-writes through observed sink mechanics, or give the legacy path equivalent
-error/health handling. Keep bounded emergency reporting independent of the
-failed logger; avoid recursive logging or changing loss/backpressure policy.
+**Structure/decisions:** [Logger](pkg/logging/logger.go) retains destination
+selection, synchronous legacy text/timestamps, typed JSON, debug filtering and
+shared redaction. [Legacy output](pkg/logging/legacy.go) observes each enabled
+console/journal destination, preserving all primary/fallback causes with
+`errors.Join`; the shared complete-write guard also serves structured console
+output. `Health` returns detached actual-destination counters and safe error
+codes, not a fictional `legacy` sink. A separate health lock avoids blocking
+inspection on an output syscall. Successful writes recover current state but
+do not erase historical loss.
 
-**Exit:** failed/short console output, journal failure, fallback failure and
-recovery are observable with accurate health; healthy console/journal behavior
-and all structured sink/privacy tests remain unchanged.
+Both primary destinations are attempted before a safe stderr diagnostic.
+Diagnostics are bounded in size and limited to failure transitions, never raw
+errors/event payloads or recursive logging; suppressed diagnostics and failed
+stderr attempts are observable. This is **not a new async logger**, retry
+mechanism or latency guarantee: legacy syscalls may still block, standard
+descriptors remain process-owned, and no queue/loss-summary policy is imported
+from structured sinks. Exact operator/API semantics belong in
+[the logging guide](LOGGING.md#legacy-consolejournal-output).
+
+**Exit evidence:** closed/short/zero/failed console, journal-only/dual/console
+selection, independent failures, failed/short stderr, repeated-outage bounds,
+primary/fallback recovery, safe diagnostics/redaction, void/writer/typed
+entrypoints, private real standard descriptors, concurrent writes and
+nonblocking detached health controls pass. Structured failure/recovery,
+queue/privacy and shutdown suites retain their contracts. Full maintained
+gate limitations are recorded above and remain R7, not a reopened R3 defect.
 
 ### R4 / P2: The broader lint backlog needs contract-based ownership
 
@@ -408,12 +444,12 @@ measurements and documentation, not a refactoring-only label.
 
 ### R7 / P2: Remaining test gaps are concentrated at legacy and command edges
 
-**Confirmed coverage signal plus remaining R3 regressions; open.**
+**Confirmed residual coverage signal; open.**
 At the review source, `liveTest`, `parseNetlogonResponse` and `writeLegacy`
-each had **0%** despite green package tests. Phases 12-13 now directly test
+each had **0%** despite green package tests. Phases 12-14 now directly test
 replay and CLDAP; the changed CLDAP request/EX parser branches reach 100%
-in their owner profile, not a new whole-project coverage claim. `writeLegacy`
-still needs direct failure controls. Lower facade/command
+in their owner profile, and legacy logging now has direct output-failure and
+recovery controls. These are not a new whole-project coverage claim. Lower facade/command
 coverage and missing native execution remain separate from mature query
 adapter controls. A large test-file count alone does not cover these contracts.
 
@@ -438,6 +474,9 @@ In Phase 16, measure per-test/process setup and cleanup, then reduce
 demonstrated fixture/lifecycle cost without dropping cases, counts, races or
 fixed seeds, or increasing the 120s/300s budgets. Until that is resolved,
 retain the failed gate as open evidence rather than rerunning into a pass.
+Phase 14 reproduced the same aggregate limit at **120.087s**, random seed
+`1792998539237951288`; logging's random stage passed in **72.360s**. No gate
+budget/count/seed or assertion was weakened to close the logging phase.
 
 ### R8 / P2: Bounded capacity is not a refresh/read availability guarantee
 
@@ -511,7 +550,7 @@ new phase IDs distinct from completed Phases 1-11 and LQ00-LQ08.
 |---|---|---|
 | **12: Safe diagnostic replay (complete)** | R1; none | Explicit target/config policy, bounded cancellable I/O and masked rendering. R1 controls, private Unix peer, decoder compatibility tests and full maintained gate pass; no host/AD endpoint contacted |
 | **13: Retain correct CLDAP (complete)** | R2; none | Explicitly retained EX profile, real LDAP ping, bounded context/transport/parser and preserved APIs. Independent fixtures, truncation/fuzz/private-peer/fallback controls pass; full-gate deadline failure also reproduces on parent (R7), not waived |
-| **14: Truthful legacy logging** | R3; none | Preserve destination semantics while exposing output failure/recovery. Test private closed/short sinks, fallback and structured parity |
+| **14: Truthful legacy logging (complete)** | R3; none | Preserved synchronous destinations/presentation, inspectable output causes, per-destination health/recovery and safe bounded diagnostics; private failure/parity/race/platform controls pass. Pre-existing full-gate aggregate deadline remains R7 |
 | **15: Retire prioritized lint debt** | R4; none; coordinate overlapping owners with 12-14 | Classify current inventory, address one output/cleanup/test-setup family per batch, record dispositions and fresh counts. Do not enable the full default set merely to force a bulk rewrite |
 | **16: Cover residual owner boundaries** | R7; 12-14 for their changed contracts | Direct command/facade failure matrix, selective caller attribution, matched-source coverage; measure/fix aggregate race headroom without weakening gates. Platform/live gaps remain explicit |
 | **17: Consolidate shared policy** | R6; none | Named default policy, cross-owner equality and boundary tests; no changed values or dependency cycle |
@@ -550,6 +589,7 @@ a scoped finding here; do not label the whole project "no findings left."
 | LQ08.1-LQ08.3 | Offline capacity, container deployment and locally verified CI/release integration (`10b609e`, `53a9837`, `3a820ab`); external qualification remains R9 |
 | Phase 12 / R1 | Explicit, bounded and privacy-safe diagnostic replay; synthetic/private-peer and full maintained gate pass; no external interoperability claim |
 | Phase 13 / R2 | Retained optional CLDAP with real LDAP/EX wire contract, bounded transport/context and direct offline qualification; pre-existing aggregate race deadline remains R7, live AD remains R9 |
+| Phase 14 / R3 | Truthful synchronous legacy destination health/errors/recovery, safe transition-bounded stderr diagnostics and structured parity; existing aggregate race deadline remains R7 |
 
 The query implementation, profile matrix and detailed limits belong in
 [LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and generated
