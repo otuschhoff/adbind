@@ -52,7 +52,11 @@ func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if config.CacheLimits != (CacheLimitsConfig{4096, 16 << 20, 10000, 64 << 20, 1 << 20, 300, 4096}) {
+	if config.CacheLimits != (CacheLimitsConfig{
+		DNSMaxEntries: 4096, DNSMaxBytes: 16 << 20,
+		LDAPMaxEntries: 10000, LDAPMaxBytes: 64 << 20, LDAPMaxRecordBytes: 1 << 20,
+		LDAPTTLSeconds: 300, MaxWatchedDNs: 4096,
+	}) {
 		t.Fatalf("unexpected cache defaults: %+v", config.CacheLimits)
 	}
 	for _, limits := range []CacheLimitsConfig{
@@ -63,7 +67,10 @@ func TestCacheLimitsDefaultsAndValidation(t *testing.T) {
 			t.Fatalf("invalid limits accepted: %+v err=%v", limits, err)
 		}
 	}
-	config.CacheLimits = CacheLimitsConfig{32, 8192, 64, 65536, 4096, 30, 16}
+	config.CacheLimits = CacheLimitsConfig{
+		DNSMaxEntries: 32, DNSMaxBytes: 8192, LDAPMaxEntries: 64, LDAPMaxBytes: 65536,
+		LDAPMaxRecordBytes: 4096, LDAPTTLSeconds: 30, MaxWatchedDNs: 16,
+	}
 	if err := config.Validate(); err != nil {
 		t.Fatal(err)
 	}

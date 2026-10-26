@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
@@ -26,10 +27,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
 
-const (
-	defaultDiscoveryInterval = time.Minute
-	defaultMaxWatchedDNs     = 4096
-)
+const defaultDiscoveryInterval = time.Minute
 
 type Config struct {
 	CredentialBackend credentialbackend.Kind
@@ -952,7 +950,7 @@ func (d *Domain) watchDN(dn string) {
 	d.mu.Lock()
 	limit := d.cfg.MaxWatchedDNs
 	if limit <= 0 {
-		limit = defaultMaxWatchedDNs
+		limit = config.DefaultMaxWatchedDNs
 	}
 	if len(d.watchedDN) >= limit {
 		for old := range d.watchedDN {

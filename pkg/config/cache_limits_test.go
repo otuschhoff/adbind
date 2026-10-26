@@ -1,0 +1,115 @@
+package config
+
+import (
+	"math"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+)
+
+func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
+	cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := CacheLimitsConfig{
+		DNSMaxEntries: 4096, DNSMaxBytes: 16 << 20,
+		LDAPMaxEntries: 10000, LDAPMaxBytes: 64 << 20, LDAPMaxRecordBytes: 1 << 20,
+		LDAPTTLSeconds: 300, MaxWatchedDNs: 4096,
+	}
+	if cfg.CacheLimits != want {
+		t.Fatalf("effective configuration defaults changed: %+v", cfg.CacheLimits)
+	}
+	if got := (CacheLimitsConfig{}).withDefaults(); got != want {
+		t.Fatalf("direct/defaulted configuration differs: %+v", got)
+	}
+	runtimeDefaults, err := ldapcache.NormalizePolicy(ldapcache.Policy{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	limits := cfg.CacheLimits
+	if effective := (ldapcache.Policy{
+		TTL: time.Duration(limits.LDAPTTLSeconds) * time.Second, MaxEntries: limits.LDAPMaxEntries,
+		MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes,
+	}); effective != runtimeDefaults {
+		t.Fatalf("configuration/runtime defaults differ: %+v %+v", effective, runtimeDefaults)
+	}
+	for _, limits := range []CacheLimitsConfig{{}, cfg.CacheLimits} {
+		policy, err := limits.LDAPPolicy()
+		if err != nil || policy != runtimeDefaults {
+			t.Fatalf("shared runtime conversion differs: %+v -> %+v %v", limits, policy, err)
+		}
+	}
+	for _, limits := range []CacheLimitsConfig{
+		{},
+		{DNSMaxEntries: 1, DNSMaxBytes: 4096, LDAPMaxEntries: 1, LDAPMaxBytes: 4096, LDAPMaxRecordBytes: 1024, LDAPTTLSeconds: 1, MaxWatchedDNs: 1},
+		{DNSMaxEntries: 1000000, DNSMaxBytes: 1 << 30, LDAPMaxEntries: 1000000, LDAPMaxBytes: 1 << 30, LDAPMaxRecordBytes: 1 << 30, LDAPTTLSeconds: 86400, MaxWatchedDNs: 100000},
+	} {
+		cfg.CacheLimits = limits
+		if err := cfg.ValidatePlan(); err != nil {
+			t.Fatalf("valid configured bounds rejected: %+v %v", limits, err)
+		}
+		policy, err := limits.LDAPPolicy()
+		if err != nil {
+			t.Fatal(err)
+		}
+		effective := limits.withDefaults()
+		if policy.TTL/time.Second != time.Duration(effective.LDAPTTLSeconds) ||
+			policy.MaxEntries != effective.LDAPMaxEntries || policy.MaxBytes != effective.LDAPMaxBytes ||
+			policy.MaxRecordBytes != effective.LDAPMaxRecordBytes {
+			t.Fatalf("configured bounds changed during conversion: %+v -> %+v", effective, policy)
+		}
+	}
+	for _, limits := range []CacheLimitsConfig{
+		{DNSMaxEntries: -1}, {DNSMaxBytes: -1}, {LDAPMaxEntries: -1}, {LDAPMaxBytes: -1},
+		{LDAPMaxRecordBytes: -1}, {LDAPTTLSeconds: -1}, {MaxWatchedDNs: -1},
+		{DNSMaxEntries: 1000001}, {DNSMaxBytes: 1<<30 + 1},
+		{LDAPMaxEntries: 1000001}, {LDAPMaxBytes: 1<<30 + 1}, {LDAPTTLSeconds: 86401}, {MaxWatchedDNs: 100001},
+		{DNSMaxBytes: 4095}, {LDAPMaxBytes: 4095, LDAPMaxRecordBytes: 1024}, {LDAPMaxRecordBytes: 1023},
+		{LDAPMaxBytes: 4096}, {LDAPMaxBytes: 4096, LDAPMaxRecordBytes: 4097},
+		{LDAPTTLSeconds: math.MaxInt}, {LDAPTTLSeconds: math.MinInt},
+		{LDAPMaxBytes: math.MaxInt}, {LDAPMaxRecordBytes: math.MaxInt},
+	} {
+		cfg.CacheLimits = limits
+		if err := cfg.ValidatePlan(); err == nil || !strings.Contains(err.Error(), "cache_limits") {
+			t.Fatalf("invalid configured bounds accepted/lost attribution: %+v %v", limits, err)
+		}
+		if policy, err := limits.LDAPPolicy(); err == nil || policy != (ldapcache.Policy{}) || !strings.Contains(err.Error(), "cache_limits") {
+			t.Fatalf("invalid conversion returned success-shaped policy: %+v -> %+v %v", limits, policy, err)
+		}
+	}
+}
+
+func TestCacheLimitsPartialDefaultsPreserveExplicitValues(t *testing.T) {
+	for _, limits := range []CacheLimitsConfig{
+		{DNSMaxEntries: 7}, {DNSMaxBytes: 8192}, {LDAPMaxEntries: 13},
+		{LDAPMaxBytes: 2 << 20}, {LDAPMaxRecordBytes: 2048}, {LDAPTTLSeconds: 19}, {MaxWatchedDNs: 23},
+	} {
+		defaulted := limits.withDefaults()
+		if defaulted != defaulted.withDefaults() {
+			t.Fatal("defaulting is not idempotent")
+		}
+		for _, field := range []struct{ before, after int }{
+			{limits.DNSMaxEntries, defaulted.DNSMaxEntries}, {limits.DNSMaxBytes, defaulted.DNSMaxBytes},
+			{limits.LDAPMaxEntries, defaulted.LDAPMaxEntries}, {limits.LDAPMaxBytes, defaulted.LDAPMaxBytes},
+			{limits.LDAPMaxRecordBytes, defaulted.LDAPMaxRecordBytes}, {limits.LDAPTTLSeconds, defaulted.LDAPTTLSeconds},
+			{limits.MaxWatchedDNs, defaulted.MaxWatchedDNs},
+		} {
+			if field.before != 0 && field.before != field.after {
+				t.Fatalf("explicit cache limit overwritten: %+v -> %+v", limits, defaulted)
+			}
+		}
+		policy, err := limits.LDAPPolicy()
+		full, fullErr := defaulted.LDAPPolicy()
+		if err != nil || fullErr != nil || policy != full {
+			t.Fatalf("partial/full policy conversion differs: %+v %+v %v %v", policy, full, err, fullErr)
+		}
+	}
+	for _, value := range []string{"9223372036854775808", "-9223372036854775809", "18446744073709551615"} {
+		if cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\ncache_limits: {ldap_ttl_seconds: " + value + "}\n")); err == nil || cfg != nil {
+			t.Fatalf("out-of-range YAML integer accepted: %s %+v %v", value, cfg, err)
+		}
+	}
+}

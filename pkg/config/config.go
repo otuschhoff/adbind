@@ -193,19 +193,7 @@ func parseConfigPlan(data []byte, discoverDomain, resolveIdentity bool) (*Config
 	}
 
 	// Set defaults
-	defaults := []struct {
-		value    *int
-		fallback int
-	}{
-		{&config.CacheLimits.DNSMaxEntries, 4096}, {&config.CacheLimits.DNSMaxBytes, 16 << 20},
-		{&config.CacheLimits.LDAPMaxEntries, 10000}, {&config.CacheLimits.LDAPMaxBytes, 64 << 20},
-		{&config.CacheLimits.LDAPMaxRecordBytes, 1 << 20}, {&config.CacheLimits.LDAPTTLSeconds, 300}, {&config.CacheLimits.MaxWatchedDNs, 4096},
-	}
-	for _, setting := range defaults {
-		if *setting.value == 0 {
-			*setting.value = setting.fallback
-		}
-	}
+	config.CacheLimits = config.CacheLimits.withDefaults()
 	if config.SocketPath == "" && config.WinbindEnabled() {
 		config.SocketPath = "/run/samba/winbindd/pipe"
 	}
@@ -386,24 +374,8 @@ func (c *Config) validate(checkFiles bool) error {
 	if err := c.HostIntegration.Validate(); err != nil {
 		return err
 	}
-	cache := c.CacheLimits
-	for _, value := range []int{cache.DNSMaxEntries, cache.DNSMaxBytes, cache.LDAPMaxEntries, cache.LDAPMaxBytes, cache.LDAPMaxRecordBytes, cache.LDAPTTLSeconds, cache.MaxWatchedDNs} {
-		if value < 0 {
-			return fmt.Errorf("cache_limits values must be non-negative; zero selects defaults")
-		}
-	}
-	if cache.DNSMaxEntries > 1000000 || cache.LDAPMaxEntries > 1000000 || cache.MaxWatchedDNs > 100000 || cache.DNSMaxBytes > 1<<30 || cache.LDAPMaxBytes > 1<<30 || cache.LDAPTTLSeconds > 86400 {
-		return fmt.Errorf("cache_limits exceeds supported maximum")
-	}
-	ldapBytes, recordBytes := cache.LDAPMaxBytes, cache.LDAPMaxRecordBytes
-	if ldapBytes == 0 {
-		ldapBytes = 64 << 20
-	}
-	if recordBytes == 0 {
-		recordBytes = 1 << 20
-	}
-	if (cache.DNSMaxBytes != 0 && cache.DNSMaxBytes < 4096) || ldapBytes < 4096 || recordBytes < 1024 || recordBytes > ldapBytes {
-		return fmt.Errorf("invalid cache_limits byte limits")
+	if err := c.CacheLimits.validate(); err != nil {
+		return err
 	}
 	limits := c.ServiceLimits
 	if limits.MaxConnections < 0 || limits.MaxWorkers < 0 || limits.MaxBytes < 0 || limits.IOTimeout < 0 || limits.RequestTimeout < 0 || limits.ShutdownTimeout < 0 {

@@ -91,10 +91,15 @@ func (e *generationEngine) Snapshot() Report {
 			diagnosticTo(e.logger, "effective_policy_inspection_failed")
 			return
 		}
+		cachePolicy, err := cfg.CacheLimits.LDAPPolicy()
+		if err != nil {
+			diagnosticTo(e.logger, "effective_cache_policy_inspection_failed")
+			return
+		}
 		report.Policy = &PolicyStatus{Domain: settings.Domain, Principal: cfg.Kerberos.Principal,
 			CredentialBackend: settings.CredentialBackend,
 			Protection:        settings.LDAPProxy.Protection, QueryCache: settings.LDAPProxy.CacheEnabled,
-			QueryTTL:    time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
+			QueryTTL:    cachePolicy.TTL,
 			SearchBases: len(settings.LDAPProxy.SearchBases), Attributes: len(settings.LDAPProxy.AllowedAttributes),
 			Auth: settings.LDAPProxy.Auth}
 	}); err != nil && !errors.Is(err, reconfigure.ErrClosed) {
