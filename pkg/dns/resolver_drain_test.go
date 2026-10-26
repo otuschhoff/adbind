@@ -1,0 +1,48 @@
+package dns
+
+import (
+	"context"
+	"net/netip"
+	"testing"
+
+	"github.com/otuschhoff/adbind/internal/nettest"
+	"github.com/otuschhoff/adbind/pkg/listeners"
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+func TestResolverListenerDrainParity(t *testing.T) {
+	nettest.CheckListenerDrain(t, func(t *testing.T, transport string, limits netutil.Limits, handle func(context.Context)) nettest.ListenerDrainFixture {
+		query := func(ctx context.Context, _ []byte) ([]byte, error) {
+			handle(ctx)
+			return nil, ctx.Err()
+		}
+		tcp, udp := nettest.ListenPair(t)
+		address := netip.MustParseAddrPort(tcp.Addr().String())
+		if err := tcp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := udp.Close(); err != nil {
+			t.Fatal(err)
+		}
+		var service *ResolverService
+		var err error
+		if transport == "legacy" {
+			service, err = StartResolverServiceWithHandler(address.String(), limits, query)
+		} else {
+			service, err = StartResolverEndpoint(context.Background(), listeners.Endpoint{
+				Service: "dns", Transport: transport, Address: address, Enabled: true,
+			}, limits, query)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		bound := ""
+		if transport == "tcp" {
+			bound = service.tcpLn.Addr().String()
+		} else {
+			bound = service.udpConn.LocalAddr().String()
+		}
+		return nettest.ListenerDrainFixture{Address: bound, Close: service.Close, Done: service.Done(),
+			Work: service.work, FrameBytes: 2, RequestBytes: 4*65535 + 4096}
+	})
+}
