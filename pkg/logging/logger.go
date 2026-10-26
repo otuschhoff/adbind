@@ -22,6 +22,7 @@ type Logger struct {
 	errorLog         *log.Logger
 	debugLog         *log.Logger
 	dispatcher       *Dispatcher
+	legacy           legacyOutput
 	mirrorFilePath   string
 	useJournal       bool
 	useStdout        bool
@@ -94,6 +95,10 @@ func NewLogger(debugFlag bool) (*Logger, error) {
 
 // NewLoggerWithOptions creates a new logger instance with advanced options.
 func NewLoggerWithOptions(opts Options) (*Logger, error) {
+	return newLoggerWithEnvironment(opts, isRunningUnderSystemd(), isJournalAvailable())
+}
+
+func newLoggerWithEnvironment(opts Options, underSystemd, journalAvailable bool) (*Logger, error) {
 	if err := validateLoggingOptions(opts); err != nil {
 		return nil, err
 	}
@@ -103,10 +108,6 @@ func NewLoggerWithOptions(opts Options) (*Logger, error) {
 	if opts.ShutdownTimeout < 0 || opts.ShutdownTimeout > 30*time.Second {
 		return nil, errors.New("logging shutdown timeout must be between zero and 30 seconds")
 	}
-
-	// Detect if running under systemd
-	underSystemd := isRunningUnderSystemd()
-	journalAvailable := isJournalAvailable()
 
 	// Configuration logic:
 	// - If under systemd: journal-only (no stdout)
@@ -356,28 +357,17 @@ func (mw *multiWriter) Write(p []byte) (int, error) {
 		err := mw.logger.dispatcher.Emit(record.Event)
 		return len(p), err
 	}
-	return len(p), mw.logger.writeLegacy(record.Event.Message, mw.severity)
+	if err := mw.logger.writeLegacy(record.Event.Message, mw.severity); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 func (l *Logger) writeLegacy(msg string, severity Severity) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
-	// Write to stdout if configured
-	if l.useStdout {
-		fmt.Fprintln(os.Stdout, msg)
-	}
-
-	// Write to journal if configured and connected
-	if l.journalEnabled && l.journalConnected {
-		err := sendJournal(msg, severity)
-		if err != nil {
-			// If journal write fails, fall back to stderr
-			fmt.Fprintf(os.Stderr, "journal.Send failed: %v\n", err)
-		}
-	}
-
-	return nil
+	return l.legacy.write(msg, severity, l.useStdout, l.journalEnabled && l.journalConnected)
 }
 
 // Close closes the logger and releases resources
@@ -398,7 +388,7 @@ func (l *Logger) Health() LoggingHealth {
 	if l.dispatcher != nil {
 		return l.dispatcher.Snapshot()
 	}
-	return LoggingHealth{Sinks: []SinkHealth{{Name: "legacy", Local: l.useJournal, State: "healthy"}}}
+	return l.legacy.snapshot(l.useStdout, l.journalEnabled && l.journalConnected)
 }
 
 // SetGeneration updates structured logging after a successful configuration
@@ -432,11 +422,7 @@ func (consoleSink) Write(ctx context.Context, record Record) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	n, err := io.WriteString(os.Stdout, record.Line)
-	if err == nil && n != len(record.Line) {
-		err = io.ErrShortWrite
-	}
-	return err
+	return writeLogLine(os.Stdout, record.Line)
 }
 func (consoleSink) Close() error { return nil }
 

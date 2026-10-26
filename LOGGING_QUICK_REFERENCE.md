@@ -33,6 +33,14 @@ if err := logging.Init(debugEnabled); err != nil {
 
 ## Basic Usage
 
+The void logging methods report output failures through `logging.Default().Health()`.
+For a returned error use `Logger.Emit(event)` and check the result. Linux legacy
+console/journal output remains synchronous; its health now identifies actual
+destinations, records failed/short writes and observes recovery. Emergency stderr
+messages contain only safe codes and are limited to failure transitions.
+See [delivery and health semantics](LOGGING.md#legacy-consolejournal-output);
+do not assume legacy writes have the structured dispatcher's queue/time budgets.
+
 ### Info Logging
 
 ```go
