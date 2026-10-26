@@ -38,6 +38,29 @@ func (p *linuxCachePeer) reply(request *ber.Packet, identity string) []byte {
 	fields := request.Children[1].Children
 	base := fields[0].Value.(string)
 	if !strings.HasPrefix(strings.ToLower(base), "cn=cache") {
+		// This peer models cache/authentication, not successful metadata scans.
+		// Invented metadata entries would persist and fence unrelated cold reads.
+		filter, err := ldap.DecompileFilter(fields[6])
+		if err != nil {
+			return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultProtocolError)
+		}
+		metadata := strings.EqualFold(base, "dc=example,dc=test") && filter == "(objectClass=*)" ||
+			strings.HasPrefix(strings.ToLower(base), "cn=system,") ||
+			strings.HasPrefix(strings.ToLower(base), "cn=sites,") ||
+			strings.HasPrefix(strings.ToLower(base), "cn=partitions,")
+		if base == "" {
+			var forest, configuration, writableProbe bool
+			for _, attribute := range fields[7].Children {
+				name := attribute.Value.(string)
+				forest = forest || strings.EqualFold(name, "rootDomainNamingContext")
+				configuration = configuration || strings.EqualFold(name, "configurationNamingContext")
+				writableProbe = writableProbe || strings.EqualFold(name, "dsServiceName")
+			}
+			metadata = metadata || forest || configuration && !writableProbe
+		}
+		if metadata {
+			return ldaptest.Result(request, ldap.ApplicationSearchResultDone, ldap.LDAPResultUnwillingToPerform)
+		}
 		return protectedFixtureResponse(request, identity)
 	}
 	p.mu.Lock()

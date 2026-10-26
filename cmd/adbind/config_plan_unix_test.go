@@ -4,8 +4,10 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,6 +129,48 @@ func TestLinuxCommandPolicyCheckReportsOutputFailure(t *testing.T) {
 	path := writeLinuxPlan(t, "domain: {dns_domain: example.test}\n")
 	if err := checkLinuxProxyConfig(path, failingPlanWriter{}); err == nil || !strings.Contains(err.Error(), "plan output unavailable") {
 		t.Fatal("output failure hidden", err)
+	}
+}
+
+func TestLinuxCommandPolicyCheckRejectsShortOutput(t *testing.T) {
+	path := writeLinuxPlan(t, "domain: {dns_domain: example.test}\n")
+	var valid bytes.Buffer
+	if err := checkLinuxProxyConfig(path, &valid); err != nil {
+		t.Fatal(err)
+	}
+	for _, cause := range []error{nil, io.ErrClosedPipe} {
+		for _, offset := range []int{0, 1, valid.Len() / 2, valid.Len() - 1} {
+			writer := &previewOffsetWriter{remaining: offset, cause: cause}
+			cmd := newLinuxCommand()
+			cmd.SetOut(writer)
+			cmd.SetArgs([]string{"--config", path, "--check-config"})
+			want := cause
+			if want == nil {
+				want = io.ErrShortWrite
+			}
+			if err := cmd.ExecuteContext(t.Context()); !errors.Is(err, want) {
+				t.Fatalf("offset=%d cause=%v: output failure hidden: %v", offset, cause, err)
+			}
+			if writer.afterFailure != 0 || !bytes.Equal(writer.output.Bytes(), valid.Bytes()[:offset]) {
+				t.Fatalf("offset=%d cause=%v: output was changed or retried", offset, cause)
+			}
+		}
+	}
+	writer := &previewOffsetWriter{remaining: valid.Len()}
+	if err := checkLinuxProxyConfig(path, writer); err != nil || !bytes.Equal(writer.output.Bytes(), valid.Bytes()) {
+		t.Fatalf("complete output failed or changed: %v", err)
+	}
+}
+
+func TestLinuxCommandPolicyCheckRejectsCancelledContextBeforeInput(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	cmd := newLinuxCommand()
+	var output bytes.Buffer
+	cmd.SetOut(&output)
+	cmd.SetArgs([]string{"--config", filepath.Join(t.TempDir(), "absent.yaml"), "--check-config"})
+	if err := cmd.ExecuteContext(ctx); !errors.Is(err, context.Canceled) || output.Len() != 0 {
+		t.Fatalf("cancelled planning accessed input or emitted output: %v %q", err, output.String())
 	}
 }
 

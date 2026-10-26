@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"debug/buildinfo"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -39,9 +40,19 @@ func buildLinuxDaemon(t testing.TB) string {
 		binary := filepath.Join(privateFixtureDirectory(t), "adbind")
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		build := exec.CommandContext(ctx, "go", "build", "-o", binary, ".")
+		const daemonPackage = "github.com/otuschhoff/adbind/cmd/adbind"
+		build := exec.CommandContext(ctx, "go", "build", "-o", binary, daemonPackage)
 		if output, err := build.CombinedOutput(); err != nil {
 			linuxDaemonBuild.err = fmt.Errorf("build shipped Linux daemon: %w\n%s", err, output)
+			return
+		}
+		info, err := buildinfo.ReadFile(binary)
+		if err != nil {
+			linuxDaemonBuild.err = fmt.Errorf("identify shipped Linux daemon: %w", err)
+			return
+		}
+		if info.Path != daemonPackage {
+			linuxDaemonBuild.err = fmt.Errorf("shipped Linux daemon package is %q, want %q", info.Path, daemonPackage)
 			return
 		}
 		linuxDaemonBuild.body, linuxDaemonBuild.err = os.ReadFile(binary)
