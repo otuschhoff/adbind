@@ -1,0 +1,66 @@
+package config
+
+import (
+	"fmt"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/dns"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
+)
+
+const (
+	DefaultMaxWatchedDNs = 4096
+	maxWatchedDNs        = 100000
+	maxLDAPCacheEntries  = 1000000
+	maxLDAPCacheBytes    = 1 << 30
+	maxLDAPTTLSeconds    = 86400
+)
+
+func (limits CacheLimitsConfig) withDefaults() CacheLimitsConfig {
+	ldap := ldapcache.DefaultPolicy()
+	for _, setting := range []struct {
+		value    *int
+		fallback int
+	}{
+		{&limits.DNSMaxEntries, dns.DefaultCacheMaxEntries}, {&limits.DNSMaxBytes, dns.DefaultCacheMaxBytes},
+		{&limits.LDAPMaxEntries, ldap.MaxEntries}, {&limits.LDAPMaxBytes, ldap.MaxBytes},
+		{&limits.LDAPMaxRecordBytes, ldap.MaxRecordBytes}, {&limits.LDAPTTLSeconds, int(ldap.TTL / time.Second)},
+		{&limits.MaxWatchedDNs, DefaultMaxWatchedDNs},
+	} {
+		if *setting.value == 0 {
+			*setting.value = setting.fallback
+		}
+	}
+	return limits
+}
+
+func (limits CacheLimitsConfig) validate() error {
+	for _, value := range []int{limits.DNSMaxEntries, limits.DNSMaxBytes, limits.LDAPMaxEntries, limits.LDAPMaxBytes, limits.LDAPMaxRecordBytes, limits.LDAPTTLSeconds, limits.MaxWatchedDNs} {
+		if value < 0 {
+			return fmt.Errorf("cache_limits values must be non-negative; zero selects defaults")
+		}
+	}
+	if limits.DNSMaxEntries > dns.MaxCacheEntries || limits.LDAPMaxEntries > maxLDAPCacheEntries ||
+		limits.MaxWatchedDNs > maxWatchedDNs || limits.DNSMaxBytes > dns.MaxCacheBytes ||
+		limits.LDAPMaxBytes > maxLDAPCacheBytes || limits.LDAPTTLSeconds > maxLDAPTTLSeconds {
+		return fmt.Errorf("cache_limits exceeds supported maximum")
+	}
+	effective := limits.withDefaults()
+	if effective.DNSMaxBytes < dns.MinCacheBytes || effective.LDAPMaxBytes < ldapcache.MinBytes ||
+		effective.LDAPMaxRecordBytes < ldapcache.MinRecordBytes || effective.LDAPMaxRecordBytes > effective.LDAPMaxBytes {
+		return fmt.Errorf("invalid cache_limits byte limits")
+	}
+	return nil
+}
+
+// LDAPPolicy validates configuration bounds before converting seconds to a
+// duration. The low-level cache API intentionally has no configuration ceiling.
+func (limits CacheLimitsConfig) LDAPPolicy() (ldapcache.Policy, error) {
+	if err := limits.validate(); err != nil {
+		return ldapcache.Policy{}, err
+	}
+	return ldapcache.NormalizePolicy(ldapcache.Policy{
+		TTL:        time.Duration(limits.LDAPTTLSeconds) * time.Second,
+		MaxEntries: limits.LDAPMaxEntries, MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes,
+	})
+}

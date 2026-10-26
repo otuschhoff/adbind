@@ -5,9 +5,10 @@
 single prioritized refactoring backlog. Detailed completed-phase narratives
 remain in Git history, not duplicated here.
 
-The reassessment was documentation-only; Phases 12-16 now harden diagnostic
+The reassessment was documentation-only; Phases 12-17 now harden diagnostic
 replay, retained CLDAP, legacy logging, prioritized command output and selected
-owner boundaries with measured offline race-gate headroom
+owner boundaries with measured offline race-gate headroom and consolidate
+shared cache policy without changing its values
 (follow-up: 2026-10-26).
 Findings below remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
 their original scope; their completion never meant that the entire project
@@ -35,15 +36,17 @@ selected gate certifies all these paths equally.
 | Error handling | Replay, retained CLDAP and legacy log output preserve failures; broader unchecked-error debt remains | R4: risk-ranked contract-based triage |
 | Maintainability | Coherent owners exist; compatibility branching and repeated transport mechanics increase change coupling | R5: parity tests before selective extraction |
 | Test coverage | Fresh Linux owner-local statement coverage is **66.63%**, with large differences between owners | R7: cover reachable failure contracts, not arbitrary percentages |
-| Magic numbers/policy | Many bounds are named/source-derived; LDAP cache defaults still have multiple definitions | R6: one source of defaults and boundary/equality tests |
+| Magic numbers/policy | Shared LDAP/DNS defaults have existing owners, checked conversion and cross-owner boundary/equality controls | R6 complete; preserve distinctions between configuration, low-level APIs and wire/test budgets |
 | Scalability | Admission and retention are bounded; generation-wide invalidation has a documented sustained-write availability limit | R8: quantify realistic refresh/read envelopes |
 | Debuggability | Structured sinks and legacy destination health expose failures/recovery with safe diagnostics | R4/R7: extend observability to remaining owner edges |
 | General practices | Pinned Go/lint, vet, race controls, strict release inventories; broader lint debt remains material | R4: classify and retire actual debt without blanket suppression |
 | Documentation | This revision removes historical execution sprawl and separates current findings from qualification records | Keep one backlog and evidence-linked status |
 | Release readiness | Local artifacts/container evidence are strong; hosted enforcement and booted/live qualification remain separate | R9/F6: authorized external gates, no inferred certification |
 
-**Recommended next implementation:** Phase 17, consolidate shared policy (R6).
-Phases 12-16's selected contracts are complete within offline/private scope;
+**Recommended next implementation:** Phase 18, reduce proven lifecycle
+duplication (R5): establish cross-adapter failure parity before extracting
+one proven common mechanic with two real adopters.
+Phases 12-17's selected contracts are complete within offline/private scope;
 neither Phase 15 nor 16 closes the broader R4/R7 backlog. Phase 16's unchanged
 full gate passed with daemon random count3 **32.897s / 120s**, after fixing
 measured fixture cost rather than changing the gate. A separate shared-host
@@ -483,24 +486,64 @@ Document intended differences instead of forcing them into hooks.
 admission/drain/error/metrics behavior and all original wire/client controls.
 No required file-size target or "zero duplicated loops" metric.
 
-### R6 / P2: Cache policy defaults have multiple sources of truth
+### R6 / P2: Cache policy defaults have multiple sources of truth (complete)
 
-**Confirmed duplication; current values agree.**
-[Cache policy](pkg/ldapcache/store.go) repeats positional defaults in
-`CurrentPolicy` and `NormalizePolicy`; [configuration](pkg/config/config.go)
-defines them again: 10K entries, 64 MiB, 1 MiB, 300 seconds. Configuration tests
-freeze their own values but no cross-owner equality control was found.
+**Phase 17 completed, based on `893a0bc` (2026-10-26).**
+The review found agreeing positional LDAP defaults repeated in
+`CurrentPolicy`, `NormalizePolicy` and configuration: 10K entries, 64 MiB,
+1 MiB and 300 seconds. [The existing cache owner](pkg/ldapcache/store.go)
+now supplies a fresh named-field `DefaultPolicy` and shared minima;
+[configuration](pkg/config/cache_limits.go) owns default filling, its stricter
+ceilings and checked `LDAPPolicy` conversion. Every production bootstrap,
+proxy-generation/listener and Windows report conversion uses that helper.
+Validation precedes integer-seconds multiplication, avoiding overflow.
+No new package or dependency cycle was needed.
 
-**Remediation:** named fields and one default/minimum policy owner usable
-without an import cycle; test zero-valued normalization against effective
-configuration. Inventory limits by category: upstream wire constants,
-correctness/security caps, operator defaults and validation-only budgets.
-Only common policy values should be consolidated; do not unify unrelated
-timeouts or move every number into a global constants file.
+DNS defaults/bounds now have one [wire-cache owner](pkg/dns/wire.go), reused
+by configuration; domain watch fallback uses the configuration default.
+All values, zero semantics, explicit overrides and configuration error
+categories are unchanged. Low-level LDAP normalization deliberately retains
+no upper ceiling; configuration retains its 1M-entry/1GiB/86,400-second
+ceilings. Domain's legacy nonpositive watch fallback remains distinct from
+configuration's rejection of negatives. See [operator ranges](README.md#cache-freshness-and-migration-r4).
 
-**Exit:** exact unchanged defaults, minimum/maximum/overflow tests and
-configuration/runtime equality. Any changed capacity limit requires separate
-measurements and documentation, not a refactoring-only label.
+| Limit category | Owner / decision |
+|---|---|
+| Upstream wire constants | Frozen native layouts and [SSSD framing](pkg/protocol/sssd_nss.go) remain protocol-owned; never derive them from retention settings |
+| Correctness/security caps | LDAP record/pool minima and record-fit relationship remain cache-owned; configuration ceilings remain configuration policy, not new low-level API restrictions; password-cache and admission budgets remain independent |
+| Operator defaults | LDAP `DefaultPolicy`, DNS named defaults and configuration watched-DN default are shared only by their real consumers; [README](README.md#cache-freshness-and-migration-r4) records exact values/ranges |
+| Validation-only budgets | [Makefile](Makefile) seeds/counts and 120s/300s test deadlines remain unchanged; no global timeout/constants registry |
+
+**Exit verification:** pre-edit literal baseline controls passed, then direct
+[configuration](pkg/config/cache_limits_test.go),
+[LDAP](pkg/ldapcache/policy_test.go), [DNS](pkg/dns/cache_policy_test.go)
+and [watched-DN](pkg/domain/cache_policy_test.go) controls passed with
+`-race -count=3`. They freeze zero/default equality, partial overrides,
+copy independence, exact minima/maxima, huge low-level policies, integer/YAML
+overflow refusal, failed-publication immutability and real watch-cap behavior.
+Existing exact query-record byte accounting also passes in the full suite.
+Initial test-source syntax/vet mistakes were corrected before the full gate;
+they were not cache behavior failures.
+
+The first unchanged `make check` passed: maintained Staticcheck/golangci-lint,
+resource/release contracts, builds, tests, vet and all repeated race stages.
+Daemon fixed-seed count2 stages took **13.725s / 13.712s**, random count3
+**18.910s**; automount took **158.027s / 158.115s / 237.672s**, within the
+original 120s/300s budgets. Windows maintained selected lint passed;
+Linux/386 controls executed natively; Windows/amd64 and Linux/arm64 test
+cross-builds covered config, LDAP/DNS caches, domain, Windows service and
+daemon. Cross-builds are not native platform qualification.
+
+Uncapped default lint remains **1,168** occurrences: **960 errcheck,
+152 staticcheck, 56 unused**, duplicate-preserving **zero added/removed**.
+An initial 150-result capped inventory was not a debt reduction; the uncapped
+inventory supersedes it. An initial platform wrapper used the wrong Go
+version; only the corrected pinned-toolchain run is validation evidence.
+Session evidence: `p17-policy-baseline.log`, `p17-final-boundary-race.log`,
+`p17-full-make-check.log`, `p17-platform-inventory.log`,
+`p17-maintained-unlimited.json` and `p17-maintained-delta.json`.
+R4 debt and R7 shared-host handoff uncertainty remain open; no capacity,
+wire behavior, or native/live qualification claim changes.
 
 ### R7 / P2: Remaining test gaps are concentrated at legacy and command edges
 
@@ -673,7 +716,7 @@ new phase IDs distinct from completed Phases 1-11 and LQ00-LQ08.
 | **14: Truthful legacy logging (complete)** | R3; none | Preserved synchronous destinations/presentation, inspectable output causes, per-destination health/recovery and safe bounded diagnostics; private failure/parity/race/platform controls pass. Pre-existing full-gate aggregate deadline remains R7 |
 | **15: Retire prioritized lint debt (priority batch complete)** | R4; none; coordinate overlapping owners with 12-14 | Fresh inventory/classification; complete administrative report/preview output batch, 21 diagnostics removed and no additions, failure/valid/race controls and unchanged full gate pass. Remaining R4 batches stay open; no default-clean claim |
 | **16: Cover residual owner boundaries (selected batch complete)** | R7; 12-14 for their changed contracts | Direct replay/logging/LDAP/policy matrix, corrected short-output/cancellation boundaries, selective caller attribution, measured fixture-cost reduction and unchanged full gate pass; shared-host handoff and broader/native/live gaps remain explicit |
-| **17: Consolidate shared policy** | R6; none | Named default policy, cross-owner equality and boundary tests; no changed values or dependency cycle |
+| **17: Consolidate shared policy (complete)** | R6; none | Existing LDAP/DNS owners, checked config-to-runtime conversion, watch-default parity and minimum/maximum/overflow controls; unchanged values/full gate, no dependency cycle |
 | **18: Reduce proven lifecycle duplication** | R5; 16 for parity controls | One common mechanic, two real adopters, protocol-specific behavior retained; focused races and full compatibility suites |
 | **19: Establish refresh availability envelope** | R8; none | Measure default and enlarged workloads with explicit successful/fenced result accounting; optimize only the demonstrated bottleneck with correctness fences intact |
 | **20: External qualification** | R9/F6; explicit authorization/provisioning | Separate hosted CI, booted-host, native Windows and live AD/soak tasks; receipt includes exact source/artifacts/platform, failures and rollback. No blanket completion from one passing gate |
@@ -712,6 +755,7 @@ a scoped finding here; do not label the whole project "no findings left."
 | Phase 14 / R3 | Truthful synchronous legacy destination health/errors/recovery, safe transition-bounded stderr diagnostics and structured parity; existing aggregate race deadline remains R7 |
 | Phase 15 / R4 priority batch | Truthful SPN result and offline host-preview publication, 21 diagnostic occurrences retired; exact remaining inventory/dispositions above, full unchanged gate passed without closing prior R7 variance |
 | Phase 16 / R7 selected boundaries | Checked policy output/cancellation, malformed LDAP/shared-session and in-flight invalidation controls, explicit shipped artifact identity and bounded offline host trust; matched profiling and unchanged full gate pass, with residual shared-host handoff uncertainty retained |
+| Phase 17 / R6 | Shared LDAP/DNS defaults and minima, checked configuration conversion at all runtime/report sites, explicit limit-category ownership and boundary/equality controls; unchanged full gate, portable checks and no new default lint debt |
 
 The query implementation, profile matrix and detailed limits belong in
 [LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and generated

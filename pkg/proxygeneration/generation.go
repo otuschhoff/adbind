@@ -12,7 +12,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
 	"github.com/otuschhoff/adbind/pkg/krb5"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapproxy"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 )
@@ -63,8 +62,10 @@ func Wire(cfg *config.Config, current *domain.Domain, stateDirectory string) (re
 	}
 	var backend *ldapproxy.Backend
 	if settings.LDAP.Enabled {
-		policy := ldapcache.Policy{TTL: time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
-			MaxEntries: cfg.CacheLimits.LDAPMaxEntries, MaxBytes: cfg.CacheLimits.LDAPMaxBytes, MaxRecordBytes: cfg.CacheLimits.LDAPMaxRecordBytes}
+		policy, err := cfg.CacheLimits.LDAPPolicy()
+		if err != nil {
+			return reconfigure.Candidate{}, err
+		}
 		backend, err = ldapproxy.NewBackendWithCachePolicy(current, policy)
 		if err != nil {
 			return reconfigure.Candidate{}, err

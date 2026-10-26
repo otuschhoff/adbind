@@ -3,7 +3,6 @@ package domain
 import (
 	"context"
 	"errors"
-	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"strings"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
+	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
@@ -121,7 +121,11 @@ func StartFromApp(ctx context.Context, cfg *config.Config, opts BootstrapOptions
 	}
 	if cfg != nil {
 		limits := cfg.CacheLimits
-		if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: time.Duration(limits.LDAPTTLSeconds) * time.Second, MaxEntries: limits.LDAPMaxEntries, MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes}); err != nil {
+		policy, err := limits.LDAPPolicy()
+		if err != nil {
+			return nil, err
+		}
+		if err := ldapcache.ConfigurePolicy(policy); err != nil {
 			return nil, err
 		}
 		if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
@@ -193,7 +197,11 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 		return nil, err
 	}
 	limits := cfg.CacheLimits
-	if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: time.Duration(limits.LDAPTTLSeconds) * time.Second, MaxEntries: limits.LDAPMaxEntries, MaxBytes: limits.LDAPMaxBytes, MaxRecordBytes: limits.LDAPMaxRecordBytes}); err != nil {
+	policy, err := limits.LDAPPolicy()
+	if err != nil {
+		return nil, err
+	}
+	if err := ldapcache.ConfigurePolicy(policy); err != nil {
 		return nil, err
 	}
 	if err := dns.ConfigureCacheLimits(limits.DNSMaxEntries, limits.DNSMaxBytes); err != nil {
@@ -208,7 +216,6 @@ func StartInfrastructureWithForwarders(cfg *config.Config, opts BootstrapOptions
 		dns.RefreshGlobalResolverDomainServersFromTopology()
 	}
 	infrastructure := &Infrastructure{}
-	var err error
 	if forwarders.DNS == nil {
 		infrastructure.DNS, err = dns.StartLocalResolverServiceWithLimits("127.0.0.1:53", cfg.ServiceLimits)
 	} else {

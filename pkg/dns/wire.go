@@ -23,18 +23,27 @@ import (
 
 const wirePrefix = "dns:wire:v1:"
 
+const (
+	DefaultCacheMaxEntries = 4096
+	DefaultCacheMaxBytes   = 16 << 20
+	MinCacheEntries        = 1
+	MaxCacheEntries        = 1000000
+	MinCacheBytes          = 4096
+	MaxCacheBytes          = 1 << 30
+)
+
 type wireLimits struct{ entries, bytes int }
 
 var configuredWireLimits atomic.Pointer[wireLimits]
 
 func ConfigureCacheLimits(entries, bytes int) error {
 	if entries == 0 {
-		entries = 4096
+		entries = DefaultCacheMaxEntries
 	}
 	if bytes == 0 {
-		bytes = 16 << 20
+		bytes = DefaultCacheMaxBytes
 	}
-	if entries < 1 || entries > 1000000 || bytes < 4096 || bytes > 1<<30 {
+	if entries < MinCacheEntries || entries > MaxCacheEntries || bytes < MinCacheBytes || bytes > MaxCacheBytes {
 		return fmt.Errorf("invalid DNS cache limits")
 	}
 	configuredWireLimits.Store(&wireLimits{entries, bytes})
@@ -61,7 +70,7 @@ type wireCache struct {
 }
 
 func newWireCache(store *persist.Store) *wireCache {
-	cache := &wireCache{entries: make(map[string]wireEntry), maxEntries: 4096, maxBytes: 16 << 20, now: time.Now, store: store}
+	cache := &wireCache{entries: make(map[string]wireEntry), maxEntries: DefaultCacheMaxEntries, maxBytes: DefaultCacheMaxBytes, now: time.Now, store: store}
 	if limits := configuredWireLimits.Load(); limits != nil {
 		cache.maxEntries, cache.maxBytes = limits.entries, limits.bytes
 	}

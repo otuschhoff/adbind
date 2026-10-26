@@ -19,7 +19,13 @@ import (
 const ldapObjectPrefix = "ldap:obj:v2:"
 const ldapIndexPrefix = "ldap:idx:v2:"
 
-const RecordTTL = 5 * time.Minute
+const (
+	RecordTTL      = 5 * time.Minute
+	MinTTL         = time.Second
+	MinEntries     = 1
+	MinBytes       = 4096
+	MinRecordBytes = 1024
+)
 
 type Policy struct {
 	TTL                                  time.Duration
@@ -28,11 +34,17 @@ type Policy struct {
 
 var cachePolicy atomic.Pointer[Policy]
 
+func DefaultPolicy() Policy {
+	return Policy{
+		TTL: RecordTTL, MaxEntries: 10000, MaxBytes: 64 << 20, MaxRecordBytes: 1 << 20,
+	}
+}
+
 func CurrentPolicy() Policy {
 	if policy := cachePolicy.Load(); policy != nil {
 		return *policy
 	}
-	return Policy{RecordTTL, 10000, 64 << 20, 1 << 20}
+	return DefaultPolicy()
 }
 
 func ConfigurePolicy(policy Policy) error {
@@ -46,7 +58,7 @@ func ConfigurePolicy(policy Policy) error {
 }
 
 func NormalizePolicy(policy Policy) (Policy, error) {
-	defaults := Policy{RecordTTL, 10000, 64 << 20, 1 << 20}
+	defaults := DefaultPolicy()
 	if policy.TTL == 0 {
 		policy.TTL = defaults.TTL
 	}
@@ -59,7 +71,7 @@ func NormalizePolicy(policy Policy) (Policy, error) {
 	if policy.MaxRecordBytes == 0 {
 		policy.MaxRecordBytes = defaults.MaxRecordBytes
 	}
-	if policy.TTL < time.Second || policy.MaxEntries < 1 || policy.MaxBytes < 4096 || policy.MaxRecordBytes < 1024 || policy.MaxRecordBytes > policy.MaxBytes {
+	if policy.TTL < MinTTL || policy.MaxEntries < MinEntries || policy.MaxBytes < MinBytes || policy.MaxRecordBytes < MinRecordBytes || policy.MaxRecordBytes > policy.MaxBytes {
 		return Policy{}, fmt.Errorf("invalid LDAP cache policy")
 	}
 	return policy, nil

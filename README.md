@@ -740,6 +740,20 @@ DNS A/AAAA/SRV/PTR answers retain wire TTLs, CNAME chains, response status and a
 
 The optional `cache_limits` block in [config.yaml.example](config.yaml.example) defaults to 4,096 DNS entries/16 MiB, 10,000 LDAP records/64 MiB, 1 MiB per LDAP record, a 300-second LDAP TTL and 4,096 watched DNs per domain. Zero/omitted fields select defaults; invalid or incompatible limits are rejected. Restart to apply changes. LDAP indexes have separate limits of six entries per record and one-quarter of the record byte budget. Non-authoritative domain hints are bounded to 16,000 entries/16 MiB; only bounded, expiring enumeration timestamps are persisted. These are logical payload limits, not RSS or database-file-size guarantees; bbolt can retain free pages. Whole-process capacity qualification remains R8.
 
+Configuration allows 1-1,000,000 DNS/LDAP entries, 4 KiB-1 GiB per cache,
+1 KiB per LDAP record up to its pool size, 1-86,400 seconds for LDAP TTL,
+and 1-100,000 watched DNs. Zero still selects the individual default: a small
+explicit LDAP pool must also specify a record cap that fits it.
+[Cache configuration](pkg/config/cache_limits.go) validates before converting
+seconds to a duration and supplies the same normalized policy to bootstrap,
+proxy generations and service reporting. LDAP defaults/minima belong to
+[the cache owner](pkg/ldapcache/store.go); DNS defaults/bounds belong to
+[the wire cache](pkg/dns/wire.go). The low-level LDAP API intentionally has no
+configuration upper ceiling, and domain watch fallback still treats a
+nonpositive limit as default; neither relaxes configuration validation.
+Protocol framing caps, password-cache policy and test deadlines are separate
+contracts, not aliases of these retention settings.
+
 LDAP objects and identity indexes are updated transactionally and scoped by domain. Explicit projections clear requested-but-absent attributes; unrelated updates do not renew membership freshness. Expired records/attributes and index-only membership hints cannot authorize access. There is no stale-identity fallback during an outage: fresh cached identity data remains usable only until its TTL, then lookups require a working directory. Legacy cached enumeration is best-effort over currently fresh records, not proof of a complete directory inventory; expiry/eviction can omit entries. New native/SSSD session enumeration instead requires a complete bounded authoritative search and invalidates snapshots on source/generation changes. Password authentication always contacts AD and is never satisfied from cached identity data.
 
 Refresh uses an explicit attribute projection, 500-entry pages, at most 100 pages and a 5-second flight budget. Checkpoints belong to one DC, naming context and invocation ID; they advance only after all pages and durable writes succeed. Cancellation, client replacement, repeated/missing paging cookies, identity reset and write failure leave the checkpoint unchanged. Invocation changes, USN regression or aged checkpoints trigger a full resync. Tombstones/GUID renames remove old identity indexes. Complete resync removes absent records conservatively; replication lag can therefore cause a cache miss rather than preserve a potentially revoked identity. Large directories exceeding the page/time budget fail without advancing, and require separately qualified sizing.

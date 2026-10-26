@@ -240,8 +240,11 @@ func startLinuxEngine(ctx context.Context, cfg *config.Config, opts linuxRuntime
 		return nil, err
 	}
 	ldapcache.SetDebug(opts.DebugLDAPCache)
-	if err := ldapcache.ConfigurePolicy(ldapcache.Policy{TTL: time.Duration(cfg.CacheLimits.LDAPTTLSeconds) * time.Second,
-		MaxEntries: cfg.CacheLimits.LDAPMaxEntries, MaxBytes: cfg.CacheLimits.LDAPMaxBytes, MaxRecordBytes: cfg.CacheLimits.LDAPMaxRecordBytes}); err != nil {
+	cachePolicy, err := cfg.CacheLimits.LDAPPolicy()
+	if err != nil {
+		return nil, err
+	}
+	if err := ldapcache.ConfigurePolicy(cachePolicy); err != nil {
 		return nil, err
 	}
 	if err := dns.ConfigureCacheLimits(cfg.CacheLimits.DNSMaxEntries, cfg.CacheLimits.DNSMaxBytes); err != nil {
