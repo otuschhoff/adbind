@@ -3,26 +3,39 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/join"
 	"github.com/spf13/cobra"
 )
 
+type spnCommandDependencies struct {
+	add         func(context.Context, join.AddSPNOptions) (*join.AddSPNResult, error)
+	list        func(context.Context, join.ListSPNOptions) (*join.ListSPNResult, error)
+	del         func(context.Context, join.DeleteSPNOptions) (*join.DeleteSPNResult, error)
+	credentials func(*cobra.Command, *string, *string) error
+}
+
 func newSPNCmd() *cobra.Command {
+	return newSPNCommand(spnCommandDependencies{join.AddSPN, join.ListSPNs, join.DeleteSPN, ensureAdminCredsContext})
+}
+
+func newSPNCommand(input spnCommandDependencies) *cobra.Command {
 	spnCmd := &cobra.Command{
 		Use:   "spn",
 		Short: "Manage service principal names for the joined host",
 	}
-	spnCmd.AddCommand(newSPNAddCmd())
-	spnCmd.AddCommand(newSPNListCmd())
-	spnCmd.AddCommand(newSPNDelCmd())
+	spnCmd.AddCommand(newSPNAddCmd(input))
+	spnCmd.AddCommand(newSPNListCmd(input))
+	spnCmd.AddCommand(newSPNDelCmd(input))
 	return spnCmd
 }
 
-func newSPNAddCmd() *cobra.Command {
+func newSPNAddCmd(input spnCommandDependencies) *cobra.Command {
 	var opts join.AddSPNOptions
 
 	cmd := &cobra.Command{
@@ -37,27 +50,28 @@ This command requires the host to be already joined.`,
 			if opts.SPN == "" {
 				return fmt.Errorf("spn cannot be empty")
 			}
-
-			if err := ensureAdminCredsContext(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			if err := input.credentials(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
 				return err
 			}
 
-			result, err := join.AddSPN(cmd.Context(), opts)
+			result, err := input.add(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "SPN added: %s\n", result.SPN)
-			fmt.Fprintf(cmd.OutOrStdout(), "Computer account: %s\n", result.ComputerPrincipal)
-			fmt.Fprintf(cmd.OutOrStdout(), "Computer DN: %s\n", result.ComputerDN)
-			fmt.Fprintf(cmd.OutOrStdout(), "LDAP server: %s\n", result.LDAPServer)
-			fmt.Fprintf(cmd.OutOrStdout(), "Keytab: %s\n", result.KeytabPath)
-			if result.AddedToKeytab {
-				fmt.Fprintln(cmd.OutOrStdout(), "Keytab update: added new SPN entries")
-			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "Keytab update: SPN entries already present")
+			if result == nil {
+				return errors.New("SPN add returned no verified result")
 			}
-			return nil
+			status := "SPN entries already present"
+			if result.AddedToKeytab {
+				status = "added new SPN entries"
+			}
+			return writeSPNReport(cmd.OutOrStdout(), "add", fmt.Sprintf(
+				"SPN added: %s\nComputer account: %s\nComputer DN: %s\nLDAP server: %s\nKeytab: %s\nKeytab update: %s\n",
+				result.SPN, result.ComputerPrincipal, result.ComputerDN, result.LDAPServer, result.KeytabPath, status))
 		},
 	}
 
@@ -69,7 +83,7 @@ This command requires the host to be already joined.`,
 	return cmd
 }
 
-func newSPNListCmd() *cobra.Command {
+func newSPNListCmd(input spnCommandDependencies) *cobra.Command {
 	var opts join.ListSPNOptions
 
 	cmd := &cobra.Command{
@@ -78,18 +92,27 @@ func newSPNListCmd() *cobra.Command {
 		Long:  "Lists all SPN-style principals currently present in the joined host keytab.",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			result, err := join.ListSPNs(cmd.Context(), opts)
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			result, err := input.list(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "Keytab: %s\n", result.KeytabPath)
+			if result == nil {
+				return errors.New("SPN list returned no verified result")
+			}
+			if err := writeSPNReport(cmd.OutOrStdout(), "list", fmt.Sprintf("Keytab: %s\n", result.KeytabPath)); err != nil {
+				return err
+			}
 			if len(result.SPNs) == 0 {
-				fmt.Fprintln(cmd.OutOrStdout(), "No SPNs found in keytab.")
-				return nil
+				return writeSPNReport(cmd.OutOrStdout(), "list", "No SPNs found in keytab.\n")
 			}
 			for _, spn := range result.SPNs {
-				fmt.Fprintln(cmd.OutOrStdout(), spn)
+				if err := writeSPNReport(cmd.OutOrStdout(), "list", spn+"\n"); err != nil {
+					return err
+				}
 			}
 			return nil
 		},
@@ -101,7 +124,7 @@ func newSPNListCmd() *cobra.Command {
 	return cmd
 }
 
-func newSPNDelCmd() *cobra.Command {
+func newSPNDelCmd(input spnCommandDependencies) *cobra.Command {
 	var opts join.DeleteSPNOptions
 
 	cmd := &cobra.Command{
@@ -116,32 +139,32 @@ This command requires the host to be already joined.`,
 			if opts.SPN == "" {
 				return fmt.Errorf("spn cannot be empty")
 			}
-
-			if err := ensureAdminCredsContext(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
+			if err := cmd.Context().Err(); err != nil {
+				return err
+			}
+			if err := input.credentials(cmd, &opts.AdminUser, &opts.AdminPassword); err != nil {
 				return err
 			}
 
-			result, err := join.DeleteSPN(cmd.Context(), opts)
+			result, err := input.del(cmd.Context(), opts)
 			if err != nil {
 				return err
 			}
 
-			fmt.Fprintf(cmd.OutOrStdout(), "SPN deleted: %s\n", result.SPN)
-			fmt.Fprintf(cmd.OutOrStdout(), "Computer account: %s\n", result.ComputerPrincipal)
-			fmt.Fprintf(cmd.OutOrStdout(), "Computer DN: %s\n", result.ComputerDN)
-			fmt.Fprintf(cmd.OutOrStdout(), "LDAP server: %s\n", result.LDAPServer)
-			fmt.Fprintf(cmd.OutOrStdout(), "Keytab: %s\n", result.KeytabPath)
+			if result == nil {
+				return errors.New("SPN del returned no verified result")
+			}
+			adStatus := "SPN not present"
 			if result.RemovedFromAD {
-				fmt.Fprintln(cmd.OutOrStdout(), "AD update: SPN removed")
-			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "AD update: SPN not present")
+				adStatus = "SPN removed"
 			}
+			keytabStatus := "matching principal entries not present"
 			if result.RemovedFromKeytab {
-				fmt.Fprintln(cmd.OutOrStdout(), "Keytab update: removed matching principal entries")
-			} else {
-				fmt.Fprintln(cmd.OutOrStdout(), "Keytab update: matching principal entries not present")
+				keytabStatus = "removed matching principal entries"
 			}
-			return nil
+			return writeSPNReport(cmd.OutOrStdout(), "del", fmt.Sprintf(
+				"SPN deleted: %s\nComputer account: %s\nComputer DN: %s\nLDAP server: %s\nKeytab: %s\nAD update: %s\nKeytab update: %s\n",
+				result.SPN, result.ComputerPrincipal, result.ComputerDN, result.LDAPServer, result.KeytabPath, adStatus, keytabStatus))
 		},
 	}
 
@@ -151,6 +174,14 @@ This command requires the host to be already joined.`,
 	cmd.Flags().StringVar(&opts.KeytabPath, "keytab", "", "Override keytab path (defaults to kerberos.keytab in config)")
 
 	return cmd
+}
+
+func writeSPNReport(out io.Writer, operation, report string) error {
+	_, err := strings.NewReader(report).WriteTo(out)
+	if err != nil {
+		return fmt.Errorf("SPN %s completed, but result output failed: %w", operation, err)
+	}
+	return nil
 }
 
 func ensureAdminCredsContext(cmd *cobra.Command, user *string, password *string) error {

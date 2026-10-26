@@ -5,9 +5,12 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"strings"
 
 	"github.com/otuschhoff/adbind/pkg/config"
+	"github.com/otuschhoff/adbind/pkg/hostconfig"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -22,12 +25,7 @@ type linuxProxyPlan struct {
 }
 
 func checkLinuxProxyConfig(path string, output io.Writer) error {
-	body, err := netutil.ReadRegularFile(path, 1<<20)
-	if err != nil {
-		return err
-	}
-	defer clear(body)
-	cfg, err := config.ParseOfflineConfigPlan(body)
+	cfg, err := loadOfflineConfigPlan(path)
 	if err != nil {
 		return err
 	}
@@ -55,4 +53,48 @@ func checkLinuxProxyConfig(path string, output io.Writer) error {
 		SchemaVersion: 1, Status: "policy-validated", RuntimeAvailable: available, RuntimeGate: gate,
 		Settings: settings, ServiceLimits: cfg.ServiceLimits.WithDefaults(), CacheLimits: cfg.CacheLimits,
 	})
+}
+
+func loadOfflineConfigPlan(path string) (*config.Config, error) {
+	body, err := netutil.ReadRegularFile(path, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(body)
+	return config.ParseOfflineConfigPlan(body)
+}
+
+func previewHostConfig(path string, output io.Writer) error {
+	cfg, err := loadOfflineConfigPlan(path)
+	if err != nil {
+		return err
+	}
+	policy := cfg.HostIntegration.WithDefaults()
+	var baseline []byte
+	if policy.Resolver {
+		baseline, err = netutil.ReadRegularFile(policy.ResolverPath, 1<<20)
+		if err != nil {
+			return err
+		}
+	}
+	plan, err := hostconfig.Render(policy, hostconfig.RenderInput{
+		Domain: cfg.Domain.DNSDomain, ResolverBaseline: baseline, DNSReady: true, KerberosReady: true,
+	})
+	if err != nil {
+		return err
+	}
+	return writeHostConfigPlan(output, plan)
+}
+
+func writeHostConfigPlan(output io.Writer, plan []hostconfig.Change) error {
+	if _, err := strings.NewReader("Dry run only: no listeners, writes or service reloads; application requires validated readiness and ownership.\n").WriteTo(output); err != nil {
+		return fmt.Errorf("write host configuration preview: %w", err)
+	}
+	for _, change := range plan {
+		text := fmt.Sprintf("--- %s (mode %04o, owned include: %t)\n%s\n", change.Path, change.Mode, change.Exclusive, change.Content)
+		if _, err := strings.NewReader(text).WriteTo(output); err != nil {
+			return fmt.Errorf("write host configuration preview: %w", err)
+		}
+	}
+	return nil
 }

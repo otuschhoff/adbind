@@ -26,7 +26,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
 	"github.com/otuschhoff/adbind/pkg/ldapclient"
 	"github.com/otuschhoff/adbind/pkg/logging"
-	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/persist"
 	"github.com/otuschhoff/adbind/pkg/reconfigure"
 	"github.com/otuschhoff/adbind/pkg/server"
@@ -108,14 +107,23 @@ func newLinuxCommand() *cobra.Command {
 				}
 				return checkLinuxProxyConfig(configPath, cmd.OutOrStdout())
 			}
+			if hostConfigDryRun && (printLDAPCertificate || renewLDAPCertificate) {
+				return errors.New("--host-config-dry-run cannot be combined with certificate management")
+			}
 			if printLDAPCertificate || renewLDAPCertificate {
 				return manageLinuxLDAPCertificate(cmd, configPath, stateDirectory, renewLDAPCertificate)
+			}
+			if hostConfigDryRun {
+				if err := cmd.Context().Err(); err != nil {
+					return err
+				}
+				return previewHostConfig(configPath, cmd.OutOrStdout())
 			}
 			cfg, err := config.LoadConfig(configPath)
 			if err != nil {
 				return fmt.Errorf("failed to load configuration: %w", err)
 			}
-			if !hostConfigDryRun && (cfg.HasLinuxRuntimeOptions() || cmd.Flags().Changed("state-directory")) {
+			if cfg.HasLinuxRuntimeOptions() || cmd.Flags().Changed("state-directory") {
 				if logFile != "" {
 					logFile, err = filepath.Abs(logFile)
 					if err != nil {
@@ -198,25 +206,6 @@ func newLinuxCommand() *cobra.Command {
 
 			if err := cfg.Validate(); err != nil {
 				return fmt.Errorf("invalid configuration: %w", err)
-			}
-			if hostConfigDryRun {
-				policy := cfg.HostIntegration.WithDefaults()
-				var baseline []byte
-				if policy.Resolver {
-					baseline, err = netutil.ReadRegularFile(policy.ResolverPath, 1<<20)
-					if err != nil {
-						return err
-					}
-				}
-				plan, err := hostconfig.Render(policy, hostconfig.RenderInput{Domain: cfg.Domain.DNSDomain, ResolverBaseline: baseline, DNSReady: true, KerberosReady: true})
-				if err != nil {
-					return err
-				}
-				fmt.Fprintln(cmd.OutOrStdout(), "Dry run only: no listeners, writes or service reloads; application requires validated readiness and ownership.")
-				for _, change := range plan {
-					fmt.Fprintf(cmd.OutOrStdout(), "--- %s (mode %04o, owned include: %t)\n%s\n", change.Path, change.Mode, change.Exclusive, change.Content)
-				}
-				return nil
 			}
 			runCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stopSignals()

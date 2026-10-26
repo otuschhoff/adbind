@@ -814,7 +814,26 @@ Preview without listeners, journal ownership or host writes:
 adbind --config config.yaml --host-config-dry-run
 ```
 
-Dry-run checks rendering/readiness assumptions, not real bind availability, AD authentication, include precedence or service activation. Offline generation/failure/borrow, loopback proxy and temp-directory crash/conflict tests qualify implementation behavior. Actual daemon reload under live AD traffic and privileged disposable-host activation/recovery were not run; R0.3/R5 live blockers remain unchanged.
+Dry-run uses the bounded offline config parser: provide an explicit domain;
+it does not discover a domain, load keytabs/join identity, initialize logging,
+flush caches or start profiling/listeners. Runtime flags do not activate those
+features during preview; certificate-management flags cannot be combined with
+it. An enabled resolver plan still reads its configured administrator baseline.
+Missing/invalid policy or failed/short preview output returns an error; valid
+text and ordering are unchanged. Preview checks rendering/readiness assumptions,
+not real bind availability, AD authentication, include precedence or service
+activation. Offline generation/failure/borrow, loopback proxy and temp-directory
+crash/conflict tests qualify implementation behavior. Actual daemon reload
+under live AD traffic and privileged disposable-host activation/recovery were
+not run; R0.3/R5 live blockers remain unchanged.
+
+On Unix, `adctl spn add`, `list` and `del` also fail explicitly if their result
+report cannot be written completely. An error saying the operation completed
+but result output failed means **only reporting failed**: AD/keytab changes
+may already be committed. Output can be partial; do not automatically retry a
+mutation or infer rollback from its exit status. Inspect current state first,
+for example with `adctl spn list` and approved directory administration tools.
+The commands never replay an operation merely because its output failed.
 
 ### Protocol Contract (R7)
 
