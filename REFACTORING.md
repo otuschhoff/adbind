@@ -5,8 +5,9 @@
 single prioritized refactoring backlog. Detailed completed-phase narratives
 remain in Git history, not duplicated here.
 
-The reassessment was documentation-only; Phases 12-14 now harden diagnostic
-replay, retained CLDAP discovery and legacy logging (follow-up: 2026-10-26).
+The reassessment was documentation-only; Phases 12-15 now harden diagnostic
+replay, retained CLDAP, legacy logging and prioritized command output
+(follow-up: 2026-10-26).
 Findings below remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
 their original scope; their completion never meant that the entire project
 was defect-free or production-qualified.
@@ -40,13 +41,14 @@ selected gate certifies all these paths equally.
 | Documentation | This revision removes historical execution sprawl and separates current findings from qualification records | Keep one backlog and evidence-linked status |
 | Release readiness | Local artifacts/container evidence are strong; hosted enforcement and booted/live qualification remain separate | R9/F6: authorized external gates, no inferred certification |
 
-**Recommended next implementation:** Phase 15, prioritized lint debt (R4).
-Phases 12-14 are complete within their synthetic/private-peer scope; live AD
-interoperability remains unqualified. The Phase 13 full gate exposed a
-pre-existing aggregate race deadline failure, still reproduced in Phase 14
-and tracked separately under R7. Classify fresh diagnostics before selecting
-one bounded output/cleanup/test-setup family; do not bulk-enable analyzers or
-begin a broad extraction.
+**Recommended next implementation:** Phase 16, residual owner boundaries (R7),
+starting with measured aggregate race headroom and command/facade failure
+contracts. Phases 12-15's selected contracts are complete within offline/private
+scope; Phase 15 is one prioritized lint batch, **not closure of R4**. Its full
+unchanged gate passed, but earlier same-budget aggregate timeouts remain an
+unresolved reliability signal. Continue risk-ranked R4 batches independently;
+do not bulk-enable analyzers, begin a broad extraction or infer live AD
+qualification from this work.
 
 ## Review scope and evidence
 
@@ -152,6 +154,24 @@ were corrected; an unavailable optional timing wrapper was removed before
 that validation stage actually ran. These failures remain in session evidence.
 New failure controls use private outputs and an injected journal; no real
 service, native Windows or live AD qualification is claimed.
+
+**Phase 15 verification (on `b3bcffa` plus these changes):** refreshed the
+same pinned no-config default inventory on every maintained package:
+**1,189 -> 1,168** occurrences, **21 removed / zero added**. Count duplicate
+calls separately, not set identities. All selected administrative report
+findings are gone; the default gate still exits 1 for remaining debt.
+Output/preview controls pass shuffled races count3; their report writer,
+preview renderer and offline loader execute directly at 100% in the focused
+profile, not an aggregate owner/project coverage claim. The **unchanged full
+`make check` passed**: quality/resources/catalog/build/tests/vet, both original
+fixed seeds count2 and random count3, with 120s/300s budgets intact.
+Random daemon duration was **115.781s / 120s**, automount **240.759s / 300s**.
+The earlier aggregate deadline failures are retained under R7; this pass is
+not evidence of a root-cause fix. Windows whole-selected golangci reports zero
+issues; Linux 386 changed controls and Windows amd64/Linux arm64 owner test
+cross-builds pass. No live directory mutations or privileged host writes.
+Initial inventory executable-path, private-preview setup and test-flag errors
+were corrected before the intended controls ran; failed evidence is retained.
 
 Reproduce from a private evidence directory with the selected toolchain:
 
@@ -370,19 +390,57 @@ gate limitations are recorded above and remain R7, not a reopened R3 defect.
 
 ### R4 / P2: The broader lint backlog needs contract-based ownership
 
-**Confirmed inventory; open, not 1,182 proven bugs.**
+**Priority batch complete; broader debt remains open, not 1,168 proven bugs.**
 
-| Default analyzer | `_test.go` diagnostics | Other Go diagnostics | Total |
+| Default analyzer | `_test.go` diagnostics | Other Go diagnostics | Current total |
 |---|---:|---:|---:|
-| errcheck | 767 | 207 | 974 |
+| errcheck | 787 | 173 | 960 |
 | staticcheck | 33 | 119 | 152 |
 | unused | 4 | 52 | 56 |
-| **Total** | **804** | **378** | **1,182** |
+| **Total** | **824** | **344** | **1,168** |
 
 "Other" includes fixture helpers, not exclusively runtime production.
-The earlier 1,193 count was a pre-fix inventory; it is superseded, not the
-current remaining count. Default Staticcheck also includes optional families
-outside the selected `SA*` gate. Analyzer output requires semantic triage.
+At Phase 15's parent `b3bcffa`, errcheck was **787 test + 194 other = 981**,
+giving **1,189** total. Phase 15 removed 19 SPN report and two host-preview
+findings, with zero new diagnostics; selected findings are now zero. The
+review's 1,182 and earlier 1,193 counts are historical, not current totals.
+Staticcheck's 152 include optional families outside selected `SA*`; unused
+declarations require caller/export/build-tag checks before removal.
+
+**Completed administrative-output batch:** the
+[SPN commands](cmd/adctl/spn.go) preserve success text/order and local
+list behavior, but fail on primary/short/zero output while retaining the
+underlying error. A narrow injected collaborator seam follows existing join
+command prior art; no production backend or credential policy was replaced.
+Reports distinguish an already-completed mutation from publication failure;
+there is no rollback claim or automatic replay. Missing verified results fail.
+The [host preview](cmd/adbind/config_plan_unix.go) uses the existing offline
+parser before activation, sharing its bounded loader with `--check-config`.
+This also fixes the discovered ordering issue where preview could initialize
+logging/profiling and require runtime credentials before printing its
+"no listeners" plan. Conflicting certificate-management modes fail explicitly.
+Streaming uses the standard library's short-write detection, not a second
+custom output framework. Exact usage/behavior changes belong in
+[README](README.md#runtime-reload-and-host-ownership-r6).
+
+**Batch exit:** actual nil-error-after-lost-output failures were reproduced.
+All byte offsets of each valid SPN/preview report are checked for short and
+failed writes, exact prefix and no further publication/replayed operation.
+Add/delete status combinations, empty/populated lists, nil/provider/credential
+failure, cancellation, invalid policy, missing inputs, repeated offline
+preview and no activation/credential/host-write controls pass. No assertions,
+selected analyzers, exclusions or baseline-only lint filters were weakened.
+
+**Remaining dispositions, not a blanket-safe inventory:**
+
+| Family / owner | Disposition and next bounded task |
+|---|---|
+| Command/service shutdown, file publication and cleanup (`cmd/adbind`, `pkg/join`, `internal/releasepkg`) | Open: establish primary-vs-cleanup error ownership; test close/sync/rename/serve failure before changing propagation |
+| Network deadlines and wire I/O (`pkg/server`, `pkg/protocol`, DNS/Kerberos) | Open: distinguish already-validated in-memory operations from fallible transport setup/output; add exact fault controls, preserve framing and cancellation |
+| Domain index hints | Reviewed `persistHint`: actual storage failures already call `persist.ReportFailure`; hints are expendable, not authority. Retain observable best-effort behavior, no duplicate health subsystem or suppression added |
+| Fixed parser header reads | Reviewed first six uint32 `ParseRequest` reads: bounded byte reader has at least 1,824 bytes. Those header reads are not new transport failures; do not generalize that disposition to all parser diagnostics |
+| 787 test errcheck occurrences | Open: prioritize fallible file/socket/process setup, deadlines and publication; immediate test failure must precede downstream assertions. Best-effort failure cleanup is a separate disposition |
+| 152 default Staticcheck / 56 unused | Open: risk-rank semantic findings separately from style/quick-fixes and public/tagged compatibility. No wholesale deletion or selected-default-set expansion |
 
 **Remediation:** start with fallible output, filesystem publication, shutdown,
 deadlines and test setup. Distinguish infallible in-memory writes, best-effort
@@ -477,6 +535,9 @@ retain the failed gate as open evidence rather than rerunning into a pass.
 Phase 14 reproduced the same aggregate limit at **120.087s**, random seed
 `1792998539237951288`; logging's random stage passed in **72.360s**. No gate
 budget/count/seed or assertion was weakened to close the logging phase.
+Phase 15's first full attempt passed unchanged, with daemon random count3
+**115.781s**; no fixture/lifecycle optimization was made. Earlier failures
+remain an open variance/headroom finding, not silently resolved by one pass.
 
 ### R8 / P2: Bounded capacity is not a refresh/read availability guarantee
 
@@ -551,7 +612,7 @@ new phase IDs distinct from completed Phases 1-11 and LQ00-LQ08.
 | **12: Safe diagnostic replay (complete)** | R1; none | Explicit target/config policy, bounded cancellable I/O and masked rendering. R1 controls, private Unix peer, decoder compatibility tests and full maintained gate pass; no host/AD endpoint contacted |
 | **13: Retain correct CLDAP (complete)** | R2; none | Explicitly retained EX profile, real LDAP ping, bounded context/transport/parser and preserved APIs. Independent fixtures, truncation/fuzz/private-peer/fallback controls pass; full-gate deadline failure also reproduces on parent (R7), not waived |
 | **14: Truthful legacy logging (complete)** | R3; none | Preserved synchronous destinations/presentation, inspectable output causes, per-destination health/recovery and safe bounded diagnostics; private failure/parity/race/platform controls pass. Pre-existing full-gate aggregate deadline remains R7 |
-| **15: Retire prioritized lint debt** | R4; none; coordinate overlapping owners with 12-14 | Classify current inventory, address one output/cleanup/test-setup family per batch, record dispositions and fresh counts. Do not enable the full default set merely to force a bulk rewrite |
+| **15: Retire prioritized lint debt (priority batch complete)** | R4; none; coordinate overlapping owners with 12-14 | Fresh inventory/classification; complete administrative report/preview output batch, 21 diagnostics removed and no additions, failure/valid/race controls and unchanged full gate pass. Remaining R4 batches stay open; no default-clean claim |
 | **16: Cover residual owner boundaries** | R7; 12-14 for their changed contracts | Direct command/facade failure matrix, selective caller attribution, matched-source coverage; measure/fix aggregate race headroom without weakening gates. Platform/live gaps remain explicit |
 | **17: Consolidate shared policy** | R6; none | Named default policy, cross-owner equality and boundary tests; no changed values or dependency cycle |
 | **18: Reduce proven lifecycle duplication** | R5; 16 for parity controls | One common mechanic, two real adopters, protocol-specific behavior retained; focused races and full compatibility suites |
@@ -590,6 +651,7 @@ a scoped finding here; do not label the whole project "no findings left."
 | Phase 12 / R1 | Explicit, bounded and privacy-safe diagnostic replay; synthetic/private-peer and full maintained gate pass; no external interoperability claim |
 | Phase 13 / R2 | Retained optional CLDAP with real LDAP/EX wire contract, bounded transport/context and direct offline qualification; pre-existing aggregate race deadline remains R7, live AD remains R9 |
 | Phase 14 / R3 | Truthful synchronous legacy destination health/errors/recovery, safe transition-bounded stderr diagnostics and structured parity; existing aggregate race deadline remains R7 |
+| Phase 15 / R4 priority batch | Truthful SPN result and offline host-preview publication, 21 diagnostic occurrences retired; exact remaining inventory/dispositions above, full unchanged gate passed without closing prior R7 variance |
 
 The query implementation, profile matrix and detailed limits belong in
 [LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and generated
