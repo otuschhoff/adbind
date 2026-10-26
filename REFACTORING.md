@@ -5,10 +5,10 @@
 single prioritized refactoring backlog. Detailed completed-phase narratives
 remain in Git history, not duplicated here.
 
-The reassessment was documentation-only; Phases 12-17 now harden diagnostic
+The reassessment was documentation-only; Phases 12-18 now harden diagnostic
 replay, retained CLDAP, legacy logging, prioritized command output and selected
 owner boundaries with measured offline race-gate headroom and consolidate
-shared cache policy without changing its values
+shared cache policy and proven listener shutdown without changing their contracts
 (follow-up: 2026-10-26).
 Findings below remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
 their original scope; their completion never meant that the entire project
@@ -32,9 +32,9 @@ selected gate certifies all these paths equally.
 
 | Criterion | Assessment | Required next action |
 |---|---|---|
-| Correctness | Strong identity/protocol invariants; bounded diagnostic replay and a strict retained CLDAP profile | R4/R7: preserve and extend failure-contract controls |
+| Correctness | Strong identity/protocol invariants; review also reproduced unenforced managed DNS/Kerberos client CIDRs | R10 first: enforce ingress policy; preserve R4/R7 failure controls |
 | Error handling | Replay, retained CLDAP and legacy log output preserve failures; broader unchecked-error debt remains | R4: risk-ranked contract-based triage |
-| Maintainability | Coherent owners exist; compatibility branching and repeated transport mechanics increase change coupling | R5: parity tests before selective extraction |
+| Maintainability | DNS/Kerberos share proven shutdown ownership; compatibility branching and other transport repetition remain | R5: retain parity-first, one-mechanic extraction for further batches |
 | Test coverage | Fresh Linux owner-local statement coverage is **66.63%**, with large differences between owners | R7: cover reachable failure contracts, not arbitrary percentages |
 | Magic numbers/policy | Shared LDAP/DNS defaults have existing owners, checked conversion and cross-owner boundary/equality controls | R6 complete; preserve distinctions between configuration, low-level APIs and wire/test budgets |
 | Scalability | Admission and retention are bounded; generation-wide invalidation has a documented sustained-write availability limit | R8: quantify realistic refresh/read envelopes |
@@ -43,10 +43,11 @@ selected gate certifies all these paths equally.
 | Documentation | This revision removes historical execution sprawl and separates current findings from qualification records | Keep one backlog and evidence-linked status |
 | Release readiness | Local artifacts/container evidence are strong; hosted enforcement and booted/live qualification remain separate | R9/F6: authorized external gates, no inferred certification |
 
-**Recommended next implementation:** Phase 18, reduce proven lifecycle
-duplication (R5): establish cross-adapter failure parity before extracting
-one proven common mechanic with two real adopters.
-Phases 12-17's selected contracts are complete within offline/private scope;
+**Recommended next implementation:** Phase 18A, enforce managed DNS/Kerberos
+client policy (R10), a pre-existing ingress defect reproduced during Phase 18's
+caller reassessment. Then Phase 19 measures the refresh availability envelope
+before changing any correctness fence or capacity policy.
+Phases 12-18's selected contracts are complete within offline/private scope;
 neither Phase 15 nor 16 closes the broader R4/R7 backlog. Phase 16's unchanged
 full gate passed with daemon random count3 **32.897s / 120s**, after fixing
 measured fixture cost rather than changing the gate. A separate shared-host
@@ -462,10 +463,12 @@ suppression, broad file/preset exclusion, or default-clean claim.
 
 ### R5 / P2: Repeated transport and compatibility paths amplify change cost
 
-**Source-backed maintainability risk; no parity defect asserted.**
+**Phase 18 selected shutdown batch complete; broader risk remains open.**
 [DNS](pkg/dns/resolver_service.go) and
-[Kerberos](pkg/krb5/proxy_service.go) repeat endpoint validation/bind/rollback,
-terminal signaling and close ownership. Native winbind, SSSD NSS and extension
+[Kerberos](pkg/krb5/proxy_service.go) previously duplicated the same close
+ownership. They now share [netutil.ListenerDrain](pkg/netutil/listener_drain.go);
+endpoint validation/bind/rollback and terminal signaling remain adapter-owned.
+Native winbind, SSSD NSS and extension
 responders repeat deadline/request-observation/write lifecycle mechanics.
 They already share `netutil.Work` and semantic query services: reuse those,
 not a second admission or identity framework.
@@ -485,6 +488,93 @@ Document intended differences instead of forcing them into hooks.
 **Exit:** each selected shared mechanic has two real adopters, identical
 admission/drain/error/metrics behavior and all original wire/client controls.
 No required file-size target or "zero duplicated loops" metric.
+
+**Phase 18 implementation/decisions, based on `78be564` (2026-10-26):**
+
+- **Selected caller inventory:** supervised `StartResolverEndpoint` and
+  `StartProxyEndpoint` are real [proxy-listener](pkg/proxylisteners/service.go)
+  binders. Legacy dual-transport constructors and exported handler/forwarder
+  APIs remain in [domain infrastructure](pkg/domain/bootstrap.go), not merely
+  fixtures. They retain all-or-nothing startup and independent once-owned
+  host-integration flags. Synthetic blocked callbacks are test-only.
+  Other native/SSSD/compatibility branches were not extracted or reclassified.
+- **One mechanic, two adopters:** stop `Work`, close owned UDP/TCP sockets
+  once, join serving loops, join admitted work, then release local recursion
+  exclusions only on success. Concurrent/repeated close preserves causes;
+  a timed-out worker can finish and be rejoined, but a permanent socket-close
+  error remains visible. The timeout still belongs to `Work.Wait`, not an
+  invented total wall-clock budget. No bind, forwarding, terminal-signal,
+  admission, identity or metrics framework was added.
+- **Intentional differences retained:** DNS uses 16-bit frames and
+  connection-held TCP credit; Kerberos uses 32-bit frames and request-held
+  credit. Their 266,236-byte/12MiB reservations and handler-error continuation
+  policies remain distinct. Enumeration, EOF, varlink streaming and unsupported
+  operations in other adapters are untouched. See [runtime ownership](README.md#runtime-limits-r2).
+- **Parity before extraction:** the same [real-socket matrix](internal/nettest/listener_drain.go)
+  passed at the parent with `-race -count=3`: managed TCP/UDP and legacy
+  dual-transport, cooperative/late workers, four concurrent closers, unchanged
+  admission/accounting, cancellation, terminal signals, timeout/rejoin and
+  exclusion retention/release. After extraction it passed `-count=10`;
+  [owner controls](pkg/netutil/listener_drain_test.go) also cover close causes,
+  wrapped already-closed errors, once ownership and combined timeout/close
+  failures. Separate DNS and Kerberos attribution each executes **11/13**
+  shutdown-helper statements (**84.6%**); owner tests cover the complementary
+  TCP close-failure branch. This is not whole-project or full-branch coverage.
+- **Validation:** the first unchanged `make check` passed, including maintained
+  Staticcheck/golangci-lint, release/resource contracts, builds, tests, vet and
+  original repeated race/shuffle controls. Daemon fixed-seed count2 stages:
+  **13.724s / 14.066s**; random count3: **22.125s**. Automount:
+  **161.059s / 158.482s / 237.230s**, within unchanged 120s/300s budgets.
+  Windows maintained selected lint and native Linux/386 controls passed;
+  Windows/amd64 and Linux/arm64 test cross-builds covered both adapters,
+  netutil, proxy listeners and daemon. Cross-builds are not native execution.
+- **Final reassessment:** default lint initially found one new QF1001 in a
+  test-helper predicate. Its equivalent simplification passed fresh count10
+  races and whole-project `make quality`; the uncapped duplicate-preserving
+  inventory is again **1,168**, **zero added/removed** (960 errcheck,
+  152 staticcheck, 56 unused). A fixture-format command typo and an ARM wrapper
+  that selected Go1.24.4 were setup errors, not behavioral failures; the latter
+  was replaced with the explicit pinned Go1.26.9 binary. Evidence:
+  `p18-pre-extraction-parity.log`, `p18-final-owner-controls.log`,
+  `p18-full-make-check.log`, `p18-platform.log`, `p18-arm64-verified.log`,
+  `p18-final-quality.log` and `p18-final-maintained-delta.json`.
+
+No outstanding finding remains in this selected extraction. Broader R5
+duplication, R4 debt, R7 shared-host handoff uncertainty and native/live
+qualification remain open; the shared helper does not certify those paths.
+The same caller review also exposed R10 below. It predates the extraction and
+requires an explicit admission-policy fix, not a hidden shutdown behavior change.
+
+### R10 / P1: Managed DNS/Kerberos client CIDRs are not enforced
+
+**Confirmed source and private runtime finding (2026-10-26).** In
+[DNS](pkg/dns/resolver_service.go) and [Kerberos](pkg/krb5/proxy_service.go),
+`endpoint.Allows` occurs inside socket-error branches, after terminal handling;
+successful UDP reads and TCP accepts reach admission/handlers without it.
+These ingress paths are unchanged from parent `78be564`, not a regression in
+`ListenerDrain`. [The predicate](pkg/listeners/supervisor.go) itself is not
+the missing check.
+
+An offline probe started each real endpoint on an owned ephemeral loopback
+port with only `192.0.2.0/24` allowed. **All four DNS/Kerberos TCP/UDP handlers
+executed for the denied loopback client.** No external DNS, KDC or AD was used;
+the probe exited 1 for the demonstrated bypass, not setup failure. Evidence:
+`p18-acl-probe.log`. This proves configured ingress-policy bypass, not an
+authentication bypass or qualification of LDAP/other adapters.
+
+**Remediation / Phase 18A:** check successful TCP peer/UDP source addresses
+before connection/request admission, allocation/copying and dispatch. Close
+denied TCP clients and drop denied UDP packets; retain adapter-specific wire,
+forwarding and error semantics. Add denied/allowed parity controls for both
+transports and adapters, default loopback behavior and explicit CIDRs;
+assert no handler/upstream work for denied peers and successful valid controls.
+Keep socket errors separate from nil/invalid peer handling. Run focused races
+and unchanged full gates. Until fixed, operators must restrict exposure using
+host firewall policy rather than trusting configured client CIDRs.
+
+**Exit:** four denial probes stop reaching callbacks, corresponding allowed
+requests still work, admission/accounting/drain remain correct, and the known
+gap warning is removed only after the actual runtime fix and controls pass.
 
 ### R6 / P2: Cache policy defaults have multiple sources of truth (complete)
 
@@ -717,7 +807,8 @@ new phase IDs distinct from completed Phases 1-11 and LQ00-LQ08.
 | **15: Retire prioritized lint debt (priority batch complete)** | R4; none; coordinate overlapping owners with 12-14 | Fresh inventory/classification; complete administrative report/preview output batch, 21 diagnostics removed and no additions, failure/valid/race controls and unchanged full gate pass. Remaining R4 batches stay open; no default-clean claim |
 | **16: Cover residual owner boundaries (selected batch complete)** | R7; 12-14 for their changed contracts | Direct replay/logging/LDAP/policy matrix, corrected short-output/cancellation boundaries, selective caller attribution, measured fixture-cost reduction and unchanged full gate pass; shared-host handoff and broader/native/live gaps remain explicit |
 | **17: Consolidate shared policy (complete)** | R6; none | Existing LDAP/DNS owners, checked config-to-runtime conversion, watch-default parity and minimum/maximum/overflow controls; unchanged values/full gate, no dependency cycle |
-| **18: Reduce proven lifecycle duplication** | R5; 16 for parity controls | One common mechanic, two real adopters, protocol-specific behavior retained; focused races and full compatibility suites |
+| **18: Reduce proven lifecycle duplication (selected batch complete)** | R5; 16 for parity controls | DNS/Kerberos listener shutdown shared after parent parity controls; original framing/credits/errors retained, focused races and unchanged whole-project gate pass; broader R5 remains open |
+| **18A: Enforce managed client policy** | R10; none, prioritize before 19 | Check successful TCP/UDP peers before admission in both real adapters; denied callbacks/upstreams remain unused, allowed controls and original wire/drain/full gates pass |
 | **19: Establish refresh availability envelope** | R8; none | Measure default and enlarged workloads with explicit successful/fenced result accounting; optimize only the demonstrated bottleneck with correctness fences intact |
 | **20: External qualification** | R9/F6; explicit authorization/provisioning | Separate hosted CI, booted-host, native Windows and live AD/soak tasks; receipt includes exact source/artifacts/platform, failures and rollback. No blanket completion from one passing gate |
 
@@ -756,6 +847,7 @@ a scoped finding here; do not label the whole project "no findings left."
 | Phase 15 / R4 priority batch | Truthful SPN result and offline host-preview publication, 21 diagnostic occurrences retired; exact remaining inventory/dispositions above, full unchanged gate passed without closing prior R7 variance |
 | Phase 16 / R7 selected boundaries | Checked policy output/cancellation, malformed LDAP/shared-session and in-flight invalidation controls, explicit shipped artifact identity and bounded offline host trust; matched profiling and unchanged full gate pass, with residual shared-host handoff uncertainty retained |
 | Phase 17 / R6 | Shared LDAP/DNS defaults and minima, checked configuration conversion at all runtime/report sites, explicit limit-category ownership and boundary/equality controls; unchanged full gate, portable checks and no new default lint debt |
+| Phase 18 / R5 selected shutdown | Existing network owner shares one DNS/Kerberos close/drain/rejoin mechanic; parent/final real-socket parity, error/admission/exclusion controls, full unchanged compatibility gate and no new lint debt; other lifecycle/compatibility duplication remains open |
 
 The query implementation, profile matrix and detailed limits belong in
 [LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and generated

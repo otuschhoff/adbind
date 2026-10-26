@@ -41,7 +41,7 @@ type ProxyService struct {
 	forward    func(context.Context, []byte, string) ([]byte, string, string, error)
 	endpoint   *listeners.Endpoint
 	failed     chan error
-	closeErr   error
+	drain      netutil.ListenerDrain
 	unregister func()
 }
 
@@ -211,24 +211,8 @@ func (s *ProxyService) Close() error {
 		if s.endpoint == nil {
 			setProxyServiceRunning(false)
 		}
-		s.work.Stop()
-		if s.udpConn != nil {
-			if err := s.udpConn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-				s.closeErr = errors.Join(s.closeErr, err)
-			}
-		}
-		if s.tcpLn != nil {
-			if err := s.tcpLn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-				s.closeErr = errors.Join(s.closeErr, err)
-			}
-		}
 	})
-	s.wg.Wait()
-	err := errors.Join(s.closeErr, s.work.Wait())
-	if err == nil && s.unregister != nil {
-		s.unregister()
-	}
-	return err
+	return s.drain.Close(s.work, &s.wg, s.udpConn, s.tcpLn, s.unregister)
 }
 
 func (s *ProxyService) serveUDP() {

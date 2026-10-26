@@ -699,6 +699,26 @@ Admission occurs before frame allocation or UDP request copying. Excess TCP clie
 
 Shutdown stops admission, cancels work, closes accepted sockets and listeners, and drains tracked TCP/UDP workers. Repeated close is safe; a worker that does not finish within the budget produces an error rather than an unlimited wait. Custom request handlers should implement `server.ContextRequestHandler` and honor cancellation; a legacy handler cannot be forcibly stopped by Go. Shared LDAP search cancellation never closes unrelated operations. Dial and TLS/bind steps are individually limited to 2 seconds within a 5-second total directory/authentication budget. GSSAPI setup uses private context-bound Kerberos clients and destroys them after bind rather than mutating singleton cached clients. Live AD, referral, and ticket-policy qualification remains the R0.3 lab gate.
 
+DNS and Kerberos share only [listener shutdown/drain](pkg/netutil/listener_drain.go):
+stop admission/cancel work, close sockets once, join listener loops, then
+wait for admitted work. The existing drain timeout applies to the worker wait,
+not a new deadline around socket close or listener-loop joining. A late worker
+can be rejoined by calling `Close` again; a socket-close failure remains
+inspectable with `errors.Is`. Local recursion exclusions are released only
+after a clean drain, never on a timeout or close failure.
+Binding/rollback, endpoint terminal signals and legacy host-integration flags
+remain adapter-owned. DNS keeps its 16-bit framing and connection-held credit;
+Kerberos keeps 32-bit framing and per-request credit. DNS can continue a TCP
+session after a handler error; Kerberos closes it after a forwarding error.
+Native/SSSD framing, enumeration and streaming lifecycles are not generalized
+through this helper.
+
+**Known ingress-policy gap:** managed DNS/Kerberos listeners currently do not
+enforce configured client CIDRs on successful reads/accepts. Restrict exposure
+with host firewall policy; do not rely on `allowed_clients` until the
+[R10 / Phase 18A fix](REFACTORING.md#r10--p1-managed-dnskerberos-client-cidrs-are-not-enforced)
+is implemented. This is separate from the shutdown refactor.
+
 Unix listener accept failures are explicit: permanent errors stop the listener;
 temporary errors retry with a shutdown-interruptible delay from 5 milliseconds
 up to 1 second. In-flight authentication borrows its LDAP client through

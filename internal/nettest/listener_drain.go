@@ -1,0 +1,166 @@
+package nettest
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"io"
+	"net"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/otuschhoff/adbind/pkg/netutil"
+)
+
+type ListenerDrainFixture struct {
+	Address      string
+	Close        func() error
+	Done         <-chan error
+	Work         *netutil.Work
+	FrameBytes   int
+	RequestBytes int64
+}
+
+// CheckListenerDrain runs the same lifecycle contract through real adapter
+// sockets. Frame width and retained bytes are deliberately protocol-specific.
+func CheckListenerDrain(t *testing.T, start func(*testing.T, string, netutil.Limits, func(context.Context)) ListenerDrainFixture) {
+	t.Helper()
+	for _, transport := range []string{"udp", "tcp", "legacy"} {
+		for _, cooperative := range []bool{true, false} {
+			name := transport + "/cooperative"
+			if !cooperative {
+				name = transport + "/late-worker"
+			}
+			t.Run(name, func(t *testing.T) {
+				entered, released := make(chan struct{}), make(chan struct{})
+				var release sync.Once
+				unblock := func() { release.Do(func() { close(released) }) }
+				limits := netutil.Limits{MaxConnections: 1, MaxWorkers: 1, MaxBytes: 32 << 20, ShutdownTimeout: 50 * time.Millisecond}
+				fixture := start(t, transport, limits, func(ctx context.Context) {
+					close(entered)
+					if cooperative {
+						<-ctx.Done()
+					} else {
+						<-released
+					}
+				})
+				t.Cleanup(func() {
+					unblock()
+					if err := fixture.Close(); err != nil {
+						t.Error("cleanup drain failed", err)
+					}
+				})
+				network := transport
+				if network == "legacy" {
+					network = "udp"
+				}
+				conn, err := net.DialTimeout(network, fixture.Address, time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() {
+					if err := conn.Close(); err != nil {
+						t.Error(err)
+					}
+				})
+				if err := conn.SetDeadline(time.Now().Add(3 * time.Second)); err != nil {
+					t.Fatal(err)
+				}
+				packet := []byte{1}
+				if network == "tcp" {
+					var header [4]byte
+					switch fixture.FrameBytes {
+					case 2:
+						binary.BigEndian.PutUint16(header[:2], uint16(len(packet)))
+					case 4:
+						binary.BigEndian.PutUint32(header[:], uint32(len(packet)))
+					default:
+						t.Fatal("unsupported fixture framing")
+					}
+					packet = append(header[:fixture.FrameBytes:fixture.FrameBytes], packet...)
+				}
+				if n, err := conn.Write(packet); err != nil || n != len(packet) {
+					t.Fatal("request publication failed", n, err)
+				}
+				select {
+				case <-entered:
+				case <-time.After(3 * time.Second):
+					t.Fatal("adapter did not admit request")
+				}
+				admitted := fixture.Work.Admission()
+				wantConnections := 0
+				if network == "tcp" {
+					wantConnections = 1
+				}
+				if admitted.Connections != wantConnections || admitted.Workers != 1 || admitted.ReservedBytes != fixture.RequestBytes || admitted.QueueDepth != 0 {
+					t.Fatalf("admission changed: %+v", admitted)
+				}
+				if fixture.Work.Acquire(limits.MaxBytes) {
+					fixture.Work.Release(limits.MaxBytes)
+					t.Fatal("retention budget exceeded")
+				}
+				if transport != "legacy" && netutil.GuardLocalProxyDial(network, fixture.Address, nil) == nil {
+					t.Fatal("live endpoint lost recursion exclusion")
+				}
+				const callers = 4
+				results := make(chan error, callers)
+				for range callers {
+					go func() { results <- fixture.Close() }()
+				}
+				for range callers {
+					select {
+					case err := <-results:
+						if cooperative && err != nil || !cooperative && err == nil {
+							t.Fatal("shutdown failure classification changed", err)
+						}
+					case <-time.After(3 * time.Second):
+						t.Fatal("concurrent Close did not return")
+					}
+				}
+				if !errors.Is(fixture.Work.Context.Err(), context.Canceled) {
+					t.Fatal("shutdown did not cancel work")
+				}
+				if transport != "legacy" {
+					select {
+					case err := <-fixture.Done:
+						if !errors.Is(err, net.ErrClosed) {
+							t.Fatal("socket termination classification changed", err)
+						}
+					default:
+						t.Fatal("endpoint terminal signal missing after loop drain")
+					}
+					if !cooperative && netutil.GuardLocalProxyDial(network, fixture.Address, nil) == nil {
+						t.Fatal("timed-out owner released recursion exclusion")
+					}
+				} else if fixture.Done != nil {
+					t.Fatal("legacy caller gained endpoint supervision")
+				}
+				if network == "tcp" {
+					if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.ECONNABORTED) {
+						t.Fatal("shutdown retained the client socket", err)
+					}
+				}
+				unblock()
+				if err := fixture.Close(); err != nil {
+					t.Fatal("late completion did not allow a clean rejoin", err)
+				}
+				if transport != "legacy" {
+					if err := netutil.GuardLocalProxyDial(network, fixture.Address, nil); err != nil {
+						t.Fatal("clean drain retained recursion exclusion", err)
+					}
+				}
+				if fixture.Work.Acquire(0) {
+					fixture.Work.Release(0)
+					t.Fatal("admission reopened after drain")
+				}
+				final := fixture.Work.Admission()
+				if !final.Stopped || final.Connections != 0 || final.Workers != 0 || final.ReservedBytes != 0 ||
+					final.RejectedWork != admitted.RejectedWork+2 || final.QueueDepth != 0 {
+					t.Fatalf("drained metrics changed: %+v", final)
+				}
+			})
+		}
+	}
+}
