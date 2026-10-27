@@ -15,6 +15,7 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/jcmturner/gofork/encoding/asn1"
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/gokrb5/v8/crypto"
 	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
@@ -53,12 +54,30 @@ func StartMachine(t testing.TB, kt *keytab.Keytab, handler func(*ber.Packet, str
 
 func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey) string {
 	t.Helper()
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
+	listener, packet := nettest.ListenPair(t)
 	var wg sync.WaitGroup
-	wg.Add(1)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		body := make([]byte, 65535)
+		for {
+			n, remote, err := packet.ReadFromUDP(body)
+			if err != nil {
+				if !errors.Is(err, net.ErrClosed) {
+					t.Error("synthetic KDC UDP read", err)
+				}
+				return
+			}
+			response, err := machineKDCReply(body[:n], clientKey, serviceKey)
+			if err != nil {
+				t.Error("synthetic KDC UDP request", err)
+				continue
+			}
+			if n, err := packet.WriteToUDP(response, remote); err != nil || n != len(response) {
+				t.Error("synthetic KDC UDP response", n, err)
+			}
+		}
+	}()
 	go func() {
 		defer wg.Done()
 		for {
@@ -69,8 +88,15 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey) string 
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				defer conn.Close()
-				conn.SetDeadline(time.Now().Add(5 * time.Second))
+				defer func() {
+					if err := conn.Close(); err != nil {
+						t.Error(err)
+					}
+				}()
+				if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					t.Error(err)
+					return
+				}
 				var header [4]byte
 				if _, err := io.ReadFull(conn, header[:]); err != nil {
 					return
@@ -90,15 +116,28 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey) string 
 					return
 				}
 				binary.BigEndian.PutUint32(header[:], uint32(len(response)))
-				conn.Write(append(header[:], response...))
+				payload := append(header[:], response...)
+				if n, err := conn.Write(payload); err != nil || n != len(payload) {
+					t.Error("synthetic KDC TCP response", n, err)
+				}
 			}()
 		}
 	}()
-	t.Cleanup(func() { listener.Close(); wg.Wait() })
+	t.Cleanup(func() {
+		for _, socket := range []io.Closer{listener, packet} {
+			if err := socket.Close(); err != nil {
+				t.Error(err)
+			}
+		}
+		wg.Wait()
+	})
 	return listener.Addr().String()
 }
 
 func machineKDCReply(body []byte, clientKey, serviceKey types.EncryptionKey) ([]byte, error) {
+	if len(body) == 0 {
+		return nil, errors.New("empty synthetic KDC request")
+	}
 	replyKey, usage := clientKey, uint32(keyusage.AS_REP_ENCPART)
 	var request messages.KDCReqBody
 	cname := types.PrincipalName{NameType: 1, NameString: []string{"MACHINE$"}}

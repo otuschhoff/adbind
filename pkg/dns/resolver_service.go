@@ -195,10 +195,10 @@ func (s *ResolverService) serveUDP() {
 			if isClosedNetErr(err) {
 				return
 			}
-			if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
-				continue
-			}
 			logging.Warnf("[DNS-SVC] UDP read error: %v", err)
+			continue
+		}
+		if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
 			continue
 		}
 
@@ -235,11 +235,13 @@ func (s *ResolverService) serveTCP() {
 			if isClosedNetErr(err) {
 				return
 			}
-			if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
-				conn.Close()
-				continue
-			}
 			logging.Warnf("[DNS-SVC] TCP accept error: %v", err)
+			continue
+		}
+		if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
+			if err := conn.Close(); err != nil && !isClosedNetErr(err) {
+				logging.Warnf("[DNS-SVC] denied TCP client close failed: %v", err)
+			}
 			continue
 		}
 
