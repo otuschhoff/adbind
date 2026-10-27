@@ -11,8 +11,9 @@ owner boundaries with measured offline race-gate headroom and consolidate
 shared cache policy and proven listener shutdown. Phase 18A repairs managed
 DNS/Kerberos ingress policy and, after explicitly authorized R7 fixture-lifetime
 corrections, passes the unchanged whole-project gate. Earlier failures and
-the limits of their attribution remain recorded below
-(follow-up: 2026-10-27).
+the limits of their attribution remain recorded below. Phase 19 now measures
+the default/enlarged refresh/read envelope without weakening correctness
+fences or inventing a production SLO (follow-up: 2026-10-27).
 Findings below remain open unless explicitly marked otherwise. Completed F/Q/LQ phases retain
 their original scope; their completion never meant that the entire project
 was defect-free or production-qualified.
@@ -40,14 +41,15 @@ selected gate certifies all these paths equally.
 | Maintainability | DNS/Kerberos share proven shutdown ownership; compatibility branching and other transport repetition remain | R5: retain parity-first, one-mechanic extraction for further batches |
 | Test coverage | Fresh Linux owner-local statement coverage is **66.63%**, with large differences between owners | R7: cover reachable failure contracts, not arbitrary percentages |
 | Magic numbers/policy | Shared LDAP/DNS defaults have existing owners, checked conversion and cross-owner boundary/equality controls | R6 complete; preserve distinctions between configuration, low-level APIs and wire/test budgets |
-| Scalability | Admission and retention are bounded; generation-wide invalidation has a documented sustained-write availability limit | R8: quantify realistic refresh/read envelopes |
+| Scalability | Measured default/enlarged minute deltas fit existing budgets; 100K full refresh and attempt-based availability remain limited | R8 envelope established; preserve explicit limits, optimize only for an accepted deployment need |
 | Debuggability | Structured sinks and legacy destination health expose failures/recovery with safe diagnostics | R4/R7: extend observability to remaining owner edges |
 | General practices | Pinned Go/lint, vet, race controls, strict release inventories; broader lint debt remains material | R4: classify and retire actual debt without blanket suppression |
 | Documentation | This revision removes historical execution sprawl and separates current findings from qualification records | Keep one backlog and evidence-linked status |
 | Release readiness | Local artifacts/container evidence are strong; hosted enforcement and booted/live qualification remain separate | R9/F6: authorized external gates, no inferred certification |
 
-**Recommended next implementation:** Phase 19 measures the refresh availability
-envelope before changing any correctness fence or capacity policy.
+**Next roadmap phase:** Phase 20 requires explicit authorization and designated
+external targets; it is not an automatic local coding task. Phase 19's measured
+envelope does not promise that 100K full refresh fits five seconds.
 Phases 12-18A's selected contracts are complete within offline/private scope;
 neither Phase 15 nor 16 closes the broader R4/R7 backlog. Phase 16's unchanged
 full gate passed with daemon random count3 **32.897s / 120s**, after fixing
@@ -833,23 +835,85 @@ handoff guarantees against arbitrary external binders remain unqualified.
 
 ### R8 / P2: Bounded capacity is not a refresh/read availability guarantee
 
-**Retained measured limitation; not freshly benchmarked here.**
-The Phase 10 continuous-write fixture above demonstrated starvation of
-validated reads at enlarged workloads. Revision fencing is correctly refusing
-unstable results; removing it would trade correctness for apparent throughput.
-LQ08.1 added actual transport/component measurements, not a production SLO.
+**Phase 19 complete (2026-10-27), based on `601a1ef` plus the phase
+worktree; enlarged full-refresh limitation retained.** The accepted scope is
+offline characterization under existing five-second operation budgets, not a
+new production SLO or availability floor. The Phase 10 continuous-write
+fixture remains historical evidence, not the realistic workload proxy.
 
-**Remediation:** first measure realistic read/refresh duty cycles at default
-10K capacity, multiple domain scopes and cold/restart conditions. Report
-validated replies, fenced/rejected attempts, refresh progress, rebuild count,
-allocations and retained bytes separately. Establish whether store-wide
-invalidation or refresh maintenance dominates before changing ownership.
-Only then consider narrower invalidation, incremental indexing or scheduling.
+[The reusable procedure](README.md#offline-identity-refresh-availability) runs
+three trials each at exact 10K/default (300-second TTL, 64 MiB) and
+100K/enlarged (512 MiB), balanced across two domain scopes. Four paced hotset readers,
+two minute-spaced 1% delta waves, unpaused two-second small-delta waves,
+full refresh, cold/restart and quiet recovery use actual persistence,
+checkpoint, index and identity paths. Returned identity fields carry a
+freshness oracle; names, numeric IDs, SIDs, scope, absent and ambiguous cases
+are checked. Only `ErrIdentityChanged`, never generic invalid mapping, counts
+as revision-fenced. A deterministic failing control exposed the final generic
+revision-mismatch branch; it now uses the existing specific fence helper while
+preserving `ErrInvalidMapping` compatibility. Malformed identities remain errors.
 
-**Exit:** explicit workload and accepted availability/latency budgets, valid
-identity outcomes under concurrent changes, no stale/ambiguous result and
-unchanged memory/admission limits. An optimization is optional if measured
-deployment needs already fit; document the operating envelope either way.
+Final Linux/amd64, Go 1.26.9, CPU4/non-race results below aggregate three trials.
+P/N/A/F means positive / negative / expected-ambiguous / revision-fenced
+attempts. Semantic fraction includes P+N+A and quiet recovery; it is not uptime.
+
+| Objects / workload | P / N / A / F | Semantic fraction range | Refreshes / duration range |
+|---|---|---|---|
+| 10K / minute delta | 9794 / 2448 / 2448 / 20 | 99.7757-99.9796% | 12 committed / 219-242 ms |
+| 100K / minute delta | 9392 / 2339 / 2346 / 116 | 99.0054-99.3220% | 12 committed / 2055-2162 ms |
+| 10K / continuous delta | 359 / 81 / 85 / 50 | 86.6667-96.0591% | 30 committed / 210-238 ms |
+| 100K / continuous delta | 349 / 79 / 80 / 44 | 86.8852-94.3925% | 6 committed / 2052-2143 ms |
+| 10K / full | 243 / 42 / 51 / 307 | 50.7109-54.3779% | 6 committed / 1006-1147 ms |
+| 100K / full | 11 / 3 / 3 / 1896 | 0.5941-1.0152% | 6 deadline refusals / 5049-5193 ms |
+
+Warm outcomes are 100% semantic with validated p95 below 0.7 ms. Minute-delta
+validated p95 is below 0.49 ms, but maxima reach 156 ms / 1.388 s at 10K/100K.
+Cold/restart maxima are 138 ms / 1.169 s; post-workload quiescent lookup maxima
+are under 0.57 ms, after the quiet interval and accounting scans, not total
+time-to-recovery. No read deadline, over-budget read, stale identity, ambiguous success
+or record loss occurred. Full-refresh timeouts are failures, not successful
+progress; non-preemptible store transactions can overrun cancellation slightly.
+
+Matched three one-shot component samples separate the costs: two-entry
+persistence takes 7-17 ms / 73-130 ms at 10K/100K; 500-entry persistence takes
+51-54 ms / 113-121 ms. Legacy rebuilding takes 194-201 ms / 1.810-1.815 s and
+candidate rebuilding 119-125 ms / 1.135-1.155 s. Four minute-delta commits cause
+eight candidate rebuilds per trial, exposing shared-store invalidation across
+both owners. Thus full-scope maintenance and candidate rebuilding dominate
+small-delta persistence here; these isolated times are not additive wall time.
+No speculative ownership/index/scheduling change is justified to characterize
+the accepted default workload, and no correctness fence or admission cap changes.
+
+Per-workload cumulative process allocations remain material: minute deltas
+allocate about 467 MB / 3.88 GB and full refresh 782-787 MB / 5.38-6.21 GB.
+These exclude accounting scans, not all reader/writer overhead. Maximum
+retained object/index bytes are 8,689,104 / 2,689,810 at 10K and
+78,666,496 / 8,757,500 at 100K. Candidate maxima are 4,707,493 / 47,074,993
+**per domain**, each below its policy quarter; database maxima are
+33,660,928 / 253,153,280 bytes. Accounting and heap snapshots are not an RSS cap.
+
+Evidence: `p19-availability-final.json` and `.log`,
+`p19-maintenance-components.log`, `p19-accounting-red.log` and
+`p19-contract-final-race.log`. The earlier `p19-availability-first.*` is retained:
+stress following a timed-out 100K full refresh correctly became full recovery,
+not small-delta throughput. Final ordering isolates actual delta stress;
+missing/expired checkpoint controls still verify full-source recovery.
+Receipt counts, latency shapes and unchanged object/index/candidate caps were
+machine-checked. Both `production_slo` and `release_qualified` remain false.
+Higher write duty, 100K full-refresh progress, real transports/AD, longer
+soaks, arbitrary key distributions and other hardware remain explicitly
+outside this measured envelope.
+
+Closure validation: focused race controls pass count10, and the unchanged
+whole maintained `make check` passes all 83 packages, both fixed seeds count2
+and random count3. Daemon timings are 15.905 / 16.277 / 22.170 s; domain
+23.924 / 24.980 / 35.815 s; automount 161.911 / 162.457 / 242.393 s, with
+original 120/300-second deadlines. Selected Linux/Windows lint is clean;
+uncapped default lint stays **1,158**, **zero added / zero removed**.
+Native Linux/386 count3 controls and Windows/amd64 plus Linux/arm64 test
+cross-builds pass; cross-builds are not native execution. Evidence:
+`p19-final-make-check.log`, `p19-platform-final.log` and
+`p19-default-inventory-comparison.txt`. Broader R4/R7 and R9/F6 gaps stay open.
 
 ### R9 / P1: External qualification is not closed by local integration
 
@@ -909,7 +973,7 @@ new phase IDs distinct from completed Phases 1-11 and LQ00-LQ08.
 | **17: Consolidate shared policy (complete)** | R6; none | Existing LDAP/DNS owners, checked config-to-runtime conversion, watch-default parity and minimum/maximum/overflow controls; unchanged values/full gate, no dependency cycle |
 | **18: Reduce proven lifecycle duplication (selected batch complete)** | R5; 16 for parity controls | DNS/Kerberos listener shutdown shared after parent parity controls; original framing/credits/errors retained, focused races and unchanged whole-project gate pass; broader R5 remains open |
 | **18A: Enforce managed client policy (complete)** | R10; authorized R7 fixture-lifetime correction | Both real adapters reject peers before admission; denied callbacks/upstreams stay unused and allowed/wire/drain controls pass. Direct executable/socket/KDC controls and unchanged full gate pass; earlier failures and broader R7 limits stay explicit |
-| **19: Establish refresh availability envelope** | R8; none | Measure default and enlarged workloads with explicit successful/fenced result accounting; optimize only the demonstrated bottleneck with correctness fences intact |
+| **19: Establish refresh availability envelope (complete)** | R8; none | Three default/enlarged two-domain trials, explicit positive/negative/ambiguous/fenced/deadline and memory accounting, cold/restart plus isolated maintenance costs; specific fence attribution and unchanged full gate pass, 100K full refresh remains outside five seconds, correctness fences/caps unchanged |
 | **20: External qualification** | R9/F6; explicit authorization/provisioning | Separate hosted CI, booted-host, native Windows and live AD/soak tasks; receipt includes exact source/artifacts/platform, failures and rollback. No blanket completion from one passing gate |
 
 Phases 12-14 are small priority fixes, not permission to expand the project.
@@ -949,6 +1013,7 @@ a scoped finding here; do not label the whole project "no findings left."
 | Phase 17 / R6 | Shared LDAP/DNS defaults and minima, checked configuration conversion at all runtime/report sites, explicit limit-category ownership and boundary/equality controls; unchanged full gate, portable checks and no new default lint debt |
 | Phase 18 / R5 selected shutdown | Existing network owner shares one DNS/Kerberos close/drain/rejoin mechanic; parent/final real-socket parity, error/admission/exclusion controls, full unchanged compatibility gate and no new lint debt; other lifecycle/compatibility duplication remains open |
 | Phase 18A / R10 and selected R7 blockers | Managed DNS/Kerberos TCP/UDP CIDRs enforced before admission, nil-peer rejection and real denial/allow/recovery controls; fork-excluded fixture publication/reservation and dual-transport synthetic KDC; unchanged full gate passes, ten lint occurrences retired, earlier failures/qualification limits retained |
+| Phase 19 / R8 measured envelope | Reusable two-domain default/enlarged qualification, exact outcome/freshness/budget/memory accounting and matched maintenance components; specific revision-fence cause retained without accepting malformed mappings; 100K full-refresh timeout and non-SLO/non-release boundaries explicit |
 
 The query implementation, profile matrix and detailed limits belong in
 [LINUX_QUERY_PROTOCOL_DESIGN.md](LINUX_QUERY_PROTOCOL_DESIGN.md) and generated

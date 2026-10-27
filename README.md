@@ -955,6 +955,61 @@ budgets because the Linux-only publisher/lifecycle matrix is not selected there.
 
 R8's bounded diagnostics, scoped capacity runner, patched toolchain, release inventory/provenance workflow and hardened deployment units are described in [R8_QUALIFICATION.md](R8_QUALIFICATION.md). R8 remains partial until its authorized lab, full-daemon 24-hour soak and signed canary rollback gates pass. `make tools`, `make security`, `make bench` and `make release` are explicit online-tooling/qualification targets, separate from the offline gate.
 
+### Offline identity refresh availability
+
+`make identity-availability` runs the opt-in synthetic domain qualification,
+separate from ordinary tests and the release gate. It writes a new
+`identity-availability.json`; an existing receipt is never overwritten. To
+retain multiple runs:
+
+```bash
+GOPROXY=off make identity-availability \
+  IDENTITY_AVAILABILITY_OUTPUT=/absolute/private/new-receipt.json
+```
+
+The [test-owned runner](pkg/domain/availability_test.go) uses the real paged
+refresh, persistence, checkpoint and identity-candidate paths, not a live DC.
+Three fresh trials use exactly 10K objects under shipped defaults
+(300-second TTL, 64 MiB) and 100K under an explicit enlarged policy (512 MiB).
+Each population is split across two domains. Authoritative-only initial
+records expose cold candidate building and persistent restart behavior;
+secondary hints are populated by actual refreshes.
+
+Four readers cycle name/UID/GID/SID, absent and ambiguous queries against a
+fixed hot user/group per domain, not a uniform walk of all objects, paced at
+50 ms per reader, with `GOMAXPROCS=4`, race instrumentation off and the existing
+five-second operation budget. Workloads are warm reads, two 1%-per-domain
+delta waves starting one minute apart, unpaused small-delta waves for two
+seconds, then full refresh. A started wave finishes even beyond its nominal
+window; every workload includes one second of quiet recovery. Small-delta
+stress precedes full refresh so failed full-refresh recovery cannot masquerade
+as delta throughput. Missing/expired checkpoints still require the complete
+synthetic source, just as a real DC would.
+
+The receipt records exact source/dirty state, runtime, policies, attempts,
+positive/negative/expected-ambiguous replies, specific revision fences,
+deadlines, latency distributions, refresh progress, candidate rebuilds,
+allocations and retained bytes. Its semantic fraction counts correct positive,
+negative and expected-ambiguous outcomes per **attempt**, including the quiet
+interval; it is not time-weighted uptime or an all-positive success rate.
+Empty latency categories are `null`, not fabricated zero-latency successes.
+Accounting scans are outside timed/allocation windows. Allocation totals and
+heap snapshots describe the whole test process, not per-request memory;
+object/index bytes, per-domain candidate accounting and database file size are
+separate. Cache byte caps are not a process-memory cap.
+
+On the measured Linux/amd64 host, both populations fit five seconds for
+cold/restart reads and minute/small-delta refreshes. Full refresh fits at 10K
+but times out at 100K; individual non-preemptible transactions can finish
+slightly beyond the deadline. Correct revision refusals remain visible even
+within budget. This is an offline operating envelope, not a production SLO,
+cross-platform performance promise, live-directory or release qualification.
+See [R8's measurements and remaining limits](REFACTORING.md#r8--p2-bounded-capacity-is-not-a-refreshread-availability-guarantee).
+For isolated maintenance comparisons, run
+`GOMAXPROCS=4 go test ./pkg/domain -run '^$' -bench '^BenchmarkIdentityAvailabilityMaintenance$' -race=false -benchmem -benchtime=1x -count=3 -cpu=4 -timeout=5m`.
+These compare two/500-entry persistence, legacy-index rebuilding and candidate
+rebuilding with setup excluded; they are not end-to-end availability results.
+
 ### Complete candidate delivery
 
 `RELEASE_VERSION=vX.Y.Z make release` produces seven required publication files:

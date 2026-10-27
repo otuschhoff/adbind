@@ -21,27 +21,6 @@ import (
 
 func capacityDomain(tb testing.TB, count int) *Domain {
 	tb.Helper()
-	if err := persist.CloseGlobal(); err != nil {
-		tb.Fatal(err)
-	}
-	policy := ldapcache.CurrentPolicy()
-	if err := ldapcache.ConfigurePolicy(ldapcache.Policy{
-		TTL: time.Hour, MaxEntries: count + 4, MaxBytes: 512 << 20, MaxRecordBytes: 1 << 20,
-	}); err != nil {
-		tb.Fatal(err)
-	}
-	tb.Cleanup(func() {
-		if err := persist.CloseGlobal(); err != nil {
-			tb.Error(err)
-		}
-		if err := ldapcache.ConfigurePolicy(policy); err != nil {
-			tb.Error(err)
-		}
-	})
-	store, err := persist.InitializeGlobal(tb.TempDir())
-	if err != nil {
-		tb.Fatal(err)
-	}
 	entries := make([]*ldap.Entry, 0, count+2)
 	for i := 0; i < count; i++ {
 		class := "user"
@@ -65,6 +44,32 @@ func capacityDomain(tb testing.TB, count int) *Domain {
 		}
 		entries = append(entries, entry)
 	}
+	return capacityDomainWithEntries(tb, entries, ldapcache.Policy{
+		TTL: time.Hour, MaxEntries: count + 4, MaxBytes: 512 << 20, MaxRecordBytes: 1 << 20,
+	})
+}
+
+func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldapcache.Policy) *Domain {
+	tb.Helper()
+	if err := persist.CloseGlobal(); err != nil {
+		tb.Fatal(err)
+	}
+	previous := ldapcache.CurrentPolicy()
+	if err := ldapcache.ConfigurePolicy(policy); err != nil {
+		tb.Fatal(err)
+	}
+	tb.Cleanup(func() {
+		if err := persist.CloseGlobal(); err != nil {
+			tb.Error(err)
+		}
+		if err := ldapcache.ConfigurePolicy(previous); err != nil {
+			tb.Error(err)
+		}
+	})
+	store, err := persist.InitializeGlobal(tb.TempDir())
+	if err != nil {
+		tb.Fatal(err)
+	}
 	// Authoritative records, without expendable single-value secondary hints.
 	// Bounded transactions keep large fixture setup outside bbolt's dirty-node
 	// bulk-insertion cost; setup is excluded from every measurement.
@@ -73,7 +78,7 @@ func capacityDomain(tb testing.TB, count int) *Domain {
 			for _, entry := range entries[start:min(start+128, len(entries))] {
 				now := time.Now().UTC()
 				record := ldapcache.ObjectRecord{
-					Version: 2, DN: entry.DN, UpdatedAt: now, ExpiresAt: now.Add(time.Hour),
+					Version: 2, DN: entry.DN, UpdatedAt: now, ExpiresAt: now.Add(policy.TTL),
 					Attributes: make(map[string][]string), AttributeExpiry: make(map[string]time.Time),
 				}
 				for _, attr := range entry.Attributes {
@@ -197,7 +202,7 @@ func BenchmarkIdentityRefresh(b *testing.B) {
 			b.RunParallel(func(pb *testing.PB) {
 				for pb.Next() {
 					entry, found, err := d.cachedMappedEntry("user", "sAMAccountName", "user000000")
-					if errors.Is(err, ldapattr.ErrInvalidMapping) {
+					if errors.Is(err, ldapattr.ErrIdentityChanged) {
 						refused.Add(1)
 					} else if err != nil || !found || entry.GetAttributeValue("sAMAccountName") != "user000000" {
 						b.Errorf("refresh lookup: found=%t entry=%v error=%v", found, entry, err)

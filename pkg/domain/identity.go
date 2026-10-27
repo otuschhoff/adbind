@@ -107,7 +107,7 @@ func (d *Domain) cachedMappedEntry(class, attribute, value string) (entry *ldap.
 		}
 	}
 	if revision != ldapcache.QueryRevision() {
-		return nil, true, &ldapattr.MappingError{Attribute: idAttribute, Kind: ldapattr.ErrInvalidMapping}
+		return nil, true, identityChanged()
 	}
 	if err := d.queryContext().Err(); err != nil {
 		return nil, true, err
