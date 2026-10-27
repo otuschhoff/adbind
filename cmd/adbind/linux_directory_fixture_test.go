@@ -61,10 +61,18 @@ func buildLinuxDaemon(t testing.TB) string {
 		t.Fatalf("build shipped Linux daemon: empty=%t error=%v", len(linuxDaemonBuild.body) == 0, linuxDaemonBuild.err)
 	}
 	binary := filepath.Join(privateFixtureDirectory(t), "adbind")
-	if err := os.WriteFile(binary, linuxDaemonBuild.body, 0755); err != nil {
+	if err := publishLinuxDaemon(binary, linuxDaemonBuild.body); err != nil {
 		t.Fatal(err)
 	}
 	return binary
+}
+
+func publishLinuxDaemon(binary string, body []byte) error {
+	// CLOEXEC closes at exec, not fork. Exclude child creation until the
+	// executable's writable descriptor has closed, so no child inherits it.
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(binary, body, 0755)
 }
 
 type linuxDirectoryFixture struct {
@@ -77,16 +85,39 @@ type linuxDirectoryFixture struct {
 	http     *http.Client
 }
 
-func reserveLinuxChildEndpoint(t testing.TB) net.Listener {
+func reserveLinuxChildEndpoints(t testing.TB) (net.Listener, net.Listener, func()) {
 	t.Helper()
-	return nettest.ListenIsolatedTCP(t)
+	var ldap, observe net.Listener
+	// A concurrent fork must not extend these sockets' lifetime past release.
+	syscall.ForkLock.RLock()
+	release := sync.OnceFunc(func() {
+		defer syscall.ForkLock.RUnlock()
+		for _, listener := range []net.Listener{ldap, observe} {
+			if listener != nil {
+				if err := listener.Close(); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	})
+	reserved := false
+	defer func() {
+		if !reserved {
+			release()
+		}
+	}()
+	ldap = nettest.ListenIsolatedTCP(t)
+	observe = nettest.ListenIsolatedTCP(t)
+	t.Cleanup(release)
+	reserved = true
+	return ldap, observe, release
 }
 
 func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string, handler func(*ber.Packet, string) []byte, flags ...string) *linuxDirectoryFixture {
 	t.Helper()
 	cfg, path := runtimeFixture(t, false, true)
 	// Keep child endpoints owned while the synthetic KDC/LDAP peer allocates ports.
-	ldapReservation, observeReservation := reserveLinuxChildEndpoint(t), reserveLinuxChildEndpoint(t)
+	ldapReservation, observeReservation, releaseReservations := reserveLinuxChildEndpoints(t)
 	ldapPort := ldapReservation.Addr().(*net.TCPAddr).Port
 	ldapHost := ldapReservation.Addr().(*net.TCPAddr).IP.String()
 	cfg.Listeners.LDAP.Port = &ldapPort
@@ -131,12 +162,7 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 		observe: observeReservation.Addr().String(), http: &http.Client{Timeout: time.Second}}
 	args := []string{"--config", path, "--state-directory", f.state, "--observe-addr", f.observe, "--no-ldap-auto-refresh"}
 	t.Logf("shipped fixture LDAP=%s upstream=%s KDC=%s observe=%s", f.url, upstream.URL, upstream.KDC, f.observe)
-	if err := ldapReservation.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := observeReservation.Close(); err != nil {
-		t.Fatal(err)
-	}
+	releaseReservations()
 	f.process = launchLinuxProcess(t, binary, append(args, flags...), nil, "")
 	waitLinux(t, func() bool { return f.ready(t) }, "shipped protected directory and listener readiness")
 	return f

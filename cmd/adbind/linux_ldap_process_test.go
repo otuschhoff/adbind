@@ -56,7 +56,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 		for _, winbind := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s-winbind-%t", protection, winbind), func(t *testing.T) {
 				cfg, path := runtimeFixture(t, winbind, true)
-				ldapReservation, observeReservation := reserveLinuxChildEndpoint(t), reserveLinuxChildEndpoint(t)
+				ldapReservation, observeReservation, releaseReservations := reserveLinuxChildEndpoints(t)
 				ldapPort := ldapReservation.Addr().(*net.TCPAddr).Port
 				ldapHost := ldapReservation.Addr().(*net.TCPAddr).IP.String()
 				cfg.Listeners.LDAP.Port = &ldapPort
@@ -105,12 +105,7 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 				}
 				state := filepath.Join(filepath.Dir(path), "state")
 				observe := observeReservation.Addr().String()
-				if err := ldapReservation.Close(); err != nil {
-					t.Fatal(err)
-				}
-				if err := observeReservation.Close(); err != nil {
-					t.Fatal(err)
-				}
+				releaseReservations()
 				process := launchLinuxProcess(t, binary, []string{"--config", path, "--state-directory", state, "--observe-addr", observe}, nil, "")
 				httpClient := &http.Client{Timeout: time.Second}
 				snapshot := func() linuxRuntimeSnapshot {

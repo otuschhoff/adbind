@@ -29,6 +29,9 @@ func (e Endpoint) Network() string {
 }
 
 func (e Endpoint) Allows(address net.Addr) bool {
+	if address == nil {
+		return false
+	}
 	host, _, err := net.SplitHostPort(address.String())
 	if err != nil {
 		return false

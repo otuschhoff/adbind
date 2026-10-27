@@ -713,11 +713,16 @@ session after a handler error; Kerberos closes it after a forwarding error.
 Native/SSSD framing, enumeration and streaming lifecycles are not generalized
 through this helper.
 
-**Known ingress-policy gap:** managed DNS/Kerberos listeners currently do not
-enforce configured client CIDRs on successful reads/accepts. Restrict exposure
-with host firewall policy; do not rely on `allowed_clients` until the
-[R10 / Phase 18A fix](REFACTORING.md#r10--p1-managed-dnskerberos-client-cidrs-are-not-enforced)
-is implemented. This is separate from the shutdown refactor.
+Managed DNS/Kerberos listeners enforce `allowed_clients` immediately after
+successful TCP accepts and UDP reads, before connection/request admission,
+frame processing, per-request copying or dispatch. Denied TCP peers are closed
+(including idle peers); denied UDP packets are silently dropped. Refusal does
+not stop the endpoint or count as admission-capacity rejection. With no
+explicit CIDRs, only loopback clients on loopback-bound endpoints are allowed;
+non-loopback binds require explicit CIDRs. Legacy constructors without a
+managed endpoint retain their existing behavior and do not provide this
+configured ingress policy. These checks complement, rather than replace,
+host firewall and protocol authentication policy.
 
 Unix listener accept failures are explicit: permanent errors stop the listener;
 temporary errors retry with a shutdown-interruptible delay from 5 milliseconds
@@ -904,8 +909,15 @@ discovery and fresh-generation fingerprints are unchanged. Explicit
 Activation exec helpers retain their parent's snapshot rather than creating an
 owner that would disappear across exec. Shipped-daemon fixtures build the
 explicit command package and verify its build identity, not a cwd-dependent
-root example. These controls reduce fixture cost, not test counts or deadlines;
-bind handoffs on a shared host are still not exclusive socket activation.
+root example. Independent executable copies are published with Go forks
+excluded until writable descriptors close. LDAP/observer reservations hold
+the same exclusion for the whole pair until both sockets close: `CLOEXEC`
+alone does not prevent transient inheritance at fork. The synthetic KDC owns
+both UDP and TCP so valid machine authentication does not rely on immediate
+ICMP refusal followed by TCP fallback; production fallback is unchanged.
+These controls reduce fixture cost and inherited-descriptor races, not test
+counts or deadlines. Bind handoffs against arbitrary external processes on
+a shared host are still not exclusive socket activation.
 
 `make quality` runs `format`, `tidy`, `lint` and `golangci` without rewriting
 files. `make build`, `make test`, `make vet`, `make race` and `make shuffle`

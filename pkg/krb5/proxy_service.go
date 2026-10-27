@@ -228,10 +228,10 @@ func (s *ProxyService) serveUDP() {
 			if isClosedNetErr(err) {
 				return
 			}
-			if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
-				continue
-			}
 			logging.Warnf("[KRB5-PROXY] UDP read error: %v", err)
+			continue
+		}
+		if s.endpoint != nil && !s.endpoint.Allows(remoteAddr) {
 			continue
 		}
 
@@ -268,11 +268,13 @@ func (s *ProxyService) serveTCP() {
 			if isClosedNetErr(err) {
 				return
 			}
-			if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
-				conn.Close()
-				continue
-			}
 			logging.Warnf("[KRB5-PROXY] TCP accept error: %v", err)
+			continue
+		}
+		if s.endpoint != nil && !s.endpoint.Allows(conn.RemoteAddr()) {
+			if err := conn.Close(); err != nil && !isClosedNetErr(err) {
+				logging.Warnf("[KRB5-PROXY] denied TCP client close failed: %v", err)
+			}
 			continue
 		}
 
