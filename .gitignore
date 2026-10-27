@@ -26,6 +26,7 @@ dist/
 coverage.html
 /query-bench.txt
 /query-deployment.json
+/identity-availability.json
 
 # Go workspace file
 go.work

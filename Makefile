@@ -4,12 +4,13 @@ TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
 QUERY_BENCH_OUTPUT ?= query-bench.txt
 QUERY_DEPLOYMENT_OUTPUT ?= query-deployment.json
+IDENTITY_AVAILABILITY_OUTPUT ?= identity-availability.json
 STATICCHECK := $(TOOLS_DIR)/staticcheck
 STATICCHECK_VERSION := staticcheck 2026.2.2 (0.8.2)
 GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 GOLANGCI_LINT_VERSION := 2.15.0
 
-.PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment release release-windows release-linux
+.PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux
 
 check: quality resources query-support build test vet race shuffle
 
@@ -89,6 +90,15 @@ query-bench:
 			-run '^$$' -bench '^Benchmark(QueryCapacity(Parallel)?|ProtectedCacheCapacity)$$' \
 			-race=false -benchmem -benchtime=100ms -count=3 -cpu=4 -timeout=120s; \
 	} > "$(QUERY_BENCH_OUTPUT)"
+
+identity-availability:
+	@set -e; \
+		source="$$(git rev-parse HEAD)"; state="$$(git status --porcelain)"; \
+		if [ -n "$$state" ]; then dirty=true; else dirty=false; fi; \
+		env -u TMPDIR GOMAXPROCS=4 ADBIND_IDENTITY_AVAILABILITY=1 \
+			ADBIND_IDENTITY_AVAILABILITY_SOURCE="$$source" ADBIND_IDENTITY_AVAILABILITY_DIRTY="$$dirty" \
+			ADBIND_IDENTITY_AVAILABILITY_OUTPUT="$(abspath $(IDENTITY_AVAILABILITY_OUTPUT))" \
+			$(GO) test -p=1 ./pkg/domain -run '^TestIdentityAvailabilityEnvelope$$' -race=false -v -count=1 -timeout=20m
 
 query-deployment:
 	@test "$$($(GO) env GOOS)" = linux || { echo "query-deployment requires Linux"; exit 1; }
