@@ -1509,7 +1509,9 @@ sudo chmod 775 /var/run/samba/winbindd
 The proposed [Go SDK/library separation](GO_LIBRARY_DESIGN.md) describes how
 external applications could reuse discovery, Kerberos and protected LDAP
 without daemon/host integration dependencies. It includes a recipient-lookup
-example and phased migration; the proposed SDK paths/APIs are not released.
+example and phased migration. L0 has frozen current contracts and verified a
+source-equivalent canonical LDAP dependency; SDK extraction and the proposed
+paths/APIs are not released.
 
 ### Architecture
 

@@ -1,7 +1,8 @@
 # Importable AD SDK and application separation
 
-**Status:** proposed design, not an implemented or released API.
+**Status:** L0 contract freeze complete; SDK extraction/release not implemented.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
+**L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
 protected LDAP queries without constructing the adbind daemon or importing
 its host integration, protocol servers, POSIX identity engine or disk cache.
@@ -99,11 +100,11 @@ mechanics; do not replace them with a few `net.LookupSRV` and `ldap.Dial` calls.
 Go does **not** apply a dependency module's `replace` directives in an
 importer's main module; see [Go module replacement rules](https://go.dev/ref/mod#go-mod-file-replace).
 An external build can therefore select different LDAP code from this checkout.
-Whether that causes a build failure or a behavioral difference must be tested;
-this design does not claim an external failure was already reproduced.
+L0 now reproduces a real compile failure with the declared canonical v3.4.6:
+`InitSecContextWithOptions` is missing. This is not a cache/setup failure.
 
-Before SDK release, inventory the fork changes actually required by supported
-flows, then choose one consumer-correct solution:
+Before SDK release, use the consumer-correct dependency selected in L0 below.
+The originally considered alternatives were:
 
 1. Prefer a canonical upstream release containing the required fixes.
 2. Otherwise publish/use a consistently named fork module, with its declared
@@ -383,24 +384,240 @@ Required behavior:
 
 ## 8. LLM-executable implementation phases
 
-All phases below are **pending**. Each ends in a reviewable commit containing
+**L0 is complete; L1-L8 remain pending.** Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
 
 ### L0. Freeze contracts and resolve distribution decisions
 
-**Prerequisite:** approval to implement this design.
+**Complete, scoped to the approved inventory/decision phase.** No SDK package,
+production dependency, application lifecycle or released API changes in L0.
 
-Inventory exported APIs, selected production/test import graphs on Linux and
-Windows, globals, workers, filesystem/network effects and ownership for the
-chosen flows. Capture current discovery/bind/lease/query behavior with existing
-fixtures. Inventory required LDAP-fork changes and select its downstream-safe
-release path. Freeze supported SDK use cases and distinguish package isolation
-from stricter module isolation.
+#### Frozen scope and compatibility inventory
 
-**Exit:** agreed public boundary/compatibility inventory, dependency deny lists,
-baseline errors/defaults, fork decision and separate-module consumer test
-design. No speculative new API or claim that a dependency replacement propagates.
+The selected public boundaries are `pkg/dns`, `pkg/dcrouter`,
+`pkg/domain/discovery`, `pkg/keytabutil`, `pkg/krb5`, `pkg/ldaptransport`,
+`pkg/ldaputil`, `pkg/ldapclient`, `pkg/ldapquery`, `pkg/domaininfo` and
+`pkg/domain`. [The test-owned inventory](internal/librarycontract/inventory_test.go)
+captures platform-selected production declarations (functions/method signatures,
+exported fields, aliases, interfaces, constants and variables), direct and
+transitive imports, test imports/variants, source filenames, globals, `init`,
+goroutine launch sites and exact direct maintained callers.
+
+The source-bound `library-l0-contracts.json` receipt covers Linux/amd64 and
+Windows/amd64 with CGO off, records Go version/dirty state and rejects a source
+hash different from HEAD. Both select 102 production files and 674 grouped
+exported declarations across these eleven boundaries; test selections contain
+133/127 files and 352/357 graph nodes respectively. A grouped declaration is
+not a symbol count. Platform-native transitive APIs and all external users are
+not claimed exhaustively enumerated. Existing public paths are treated as
+potentially consumed; absence of a known external caller is not removal permission.
+
+| Existing compatibility surface | Migration disposition |
+|---|---|
+| DNS `Resolver`, caches, tier manager, `Config`, `ResolverOptions`, lookup helpers and global setters | Keep legacy signatures/default semantics in root wrappers; SDK owns private instance state |
+| Router `Router`, `DC`, role values, callbacks/subscriptions, health and snapshot APIs | Retain role/retirement/error contracts; do not make callback registration an SDK singleton |
+| Discovery `EnsureDomainDiscovered(string) error` | Keep its compatibility wrapper; new context-owned locator does not inherit the wrapper's empty-domain no-op |
+| Keytab metadata/selection and join identity/pending checks | Extract read/selection mechanics; retain joined-machine validation in application adapters |
+| Kerberos `Config`, service/cache interfaces, `ClientLease`, GSSAPI methods | Keep legacy raw-client fields/methods and `Close()` signatures outside SDK; expose opaque SDK ownership instead of incompatible aliases |
+| LDAP `Config`, constructors, `WithContext`, `Search`, paging, `LDAPConn`, exported aliases and converters | Preserve legacy vendor-type identity and request/result behavior; do not alias different ownership models |
+| Query/metadata helpers and domain facade | Retain existing callers; generic reads move separately from POSIX/trust/membership and daemon refresh |
+
+The exact caller map is computed from `go list` imports, not substring matches
+or source grep. Linux direct importer counts for DNS/router/Kerberos/LDAP client/
+transport/query/keytab/domain are **11/12/9/6/13/3/7/7**. Callers include daemon,
+control/diagnostic commands, domain, join/reconfigure, proxy composition,
+Windows service/install and test infrastructure. The receipt also records the
+Windows selection. Moving the source requires adapting those actual owners,
+not just changing the daemon's imports.
+
+#### Current ownership and effects, not inferred import behavior
+
+| Owner / trigger | Current effect and required extraction boundary |
+|---|---|
+| DNS `servers.go:init` | Reads OS DNS configuration at import time; does not start a listener. SDK must defer that read to explicit construction/input |
+| DNS resolver construction/global initialization | Reads resolver configuration, topology provider and global persistence; global publication is first-initialization-owned |
+| Router discovery/site/health APIs | Global domain/site registries, role-check sharing, DNS/TCP probes, callback workers and optional persistence; callbacks may outlive registration changes |
+| Kerberos default/provider/cache constructors | Global provider/default service state; memory cache immediately starts a one-second pruning worker and creation flights; `ClientCache.Close(ctx)` owns joining |
+| Kerberos operation service | Five-second operation-owned context, explicit keytab reads, KDC traffic and serialized leases; not a new long-lived SDK constructor |
+| LDAP construction and reads | Construction dials/authenticates, loads host/additional trust, may prepare default credentials and establishes router state. `Isolated` is not a general no-globals/no-cache guarantee |
+| LDAP `persistentSearcher` | Copies the request, adds `objectClass`/`objectGUID`, and may write optional global cache after completed reads; the schema-neutral SDK path must not inherit mandatory cache projection |
+| LDAP ticket warmup APIs | Launch asynchronous joined/trusted-domain work against global routing/credentials; current `ADClient.Close()` closes the connection, not a joined SDK worker tree |
+| Explicit DNS/KDC services, provisioning and host integration | Listener binding, managed files and platform installation remain application-only; deprecated unowned resolver writes already reject rather than silently mutate |
+| Logging/stats/platform helpers | Retain application adapters; importing a closure is not evidence that every reachable operation executes |
+
+The static receipt records 54/59 top-level variable names and 53 `go` launch
+sites in the selected Linux/Windows production sources. These include error
+sentinels and test hooks; they are not counts of live singletons or workers.
+The one selected `init` is the DNS configuration read above. L1-L4 must trace
+transitive helper effects as they move; this is not a whole-module side-effect
+certification.
+
+#### Defaults and error baseline to preserve
+
+| Existing behavior | Frozen distinction / control |
+|---|---|
+| DNS legacy lookup timeout 2 s and fallback 20 ms; wire-cache cap 4096 entries / 16 MiB | Low-level `ResolverOptions` values are forwarded, including zero delay; do not conflate comments, application defaults and wire policy |
+| Discovery operation 5 s; role probe 2 s; success/failure cooldown 30 s / 1 s | Cancellation is not unavailable/no-record success and must not install a retry cooldown |
+| LDAP constructor/search 5 s, connection I/O 2 s, default page size 1000 | Preserve shortened caller budget, request copies, paging control ownership and incomplete/closed-session errors |
+| TLS verification/default protection and explicit sealing | Preserve exact DC/SPN/realm, trust/revocation and no downgrade; native SSPI remains unavailable |
+| Kerberos cache 16 clients, TTL 15 min, pruning every second; operation/lease use 5 s | Distinguish capacity, expiry and cancellation; release cannot destroy another active operation |
+| `ADClient.Close()` / `Service.Close()` versus cache/service context shutdown | Legacy void close cannot silently become an error-returning alias; SDK has its own explicit drain contract |
+| Generic mail search | Does not require UID/GID/SID; zero and duplicate results are returned raw, missing `mail` is not a fabricated address; unique/mail policy remains future upper-layer work |
+| POSIX mapping and errors | Keep strict invalid/ambiguous mapping separate from not-found and revision fences; no new mail API may route through POSIX eligibility |
+
+[The new mail baseline](pkg/ldapclient/library_contract_test.go) checks successful,
+absent, duplicate, missing-mail and size-limit-error outcomes over a real private
+protected LDAP fixture. It checks escaping of metacharacters, scope, caller
+request preservation and the **current three-attribute wire projection**.
+Its setup uses the existing explicit anonymous fixture override, not proof of
+production machine authentication. Existing GSSAPI/TLS/lease/search fixtures
+provide those separate controls. The future SDK's mail-only projection is an
+intentional new boundary; root legacy cache projection remains unchanged.
+
+#### LDAP release decision: canonical path, exact existing source
+
+**Selected:** `github.com/go-ldap/ldap/v3
+v3.4.13-0.20260212000640-570560be831a`, without an LDAP replacement. This is the
+canonical version of the already selected source commit, not a speculative
+upgrade to a newer release. Both the fork and canonical archives contain
+**43 identical Go files plus identical `go.mod`**, verified by per-file SHA-256
+in [the reproducible archive control](internal/librarycontract/provenance_test.go).
+The commit is also present in public upstream. There are **zero fork-only Go
+changes** to port for this pin.
+
+| Required interface/mechanic | Distribution conclusion |
+|---|---|
+| `SearchAsync`, connection close state and paging | Existing cancellation/completion controls retained |
+| `GSSAPIClient.InitSecContextWithOptions` and `Conn.GSSAPIBindRequestWithAPOptions` | Required AP-options APIs absent from declared v3.4.6; present in the selected canonical commit |
+| Protected record framing and GSSAPI context ownership | Owned in adbind transport/Kerberos code; do not attribute them to undocumented vendor fork patches |
+| Exported `*ldap.Conn`, request/result types | Canonical import path remains unchanged, so no vendor-path type-identity transition is required |
+
+A fresh temporary main module with **only an adbind source replacement**, no
+LDAP replacement and `GOWORK=off`, selects canonical v3.4.6 and fails to compile
+at the actual missing API. Explicitly requiring the selected canonical version
+builds the same consumer successfully. Both are offline after explicit cache
+preparation; initial missing-module failures were not counted as API evidence.
+[The consumer fixture](internal/librarycontract/testdata/consumer/main.go)
+type-checks discovery, credentials, LDAP construction and raw connection
+compatibility without opening a network connection.
+
+An alternate manifest dropping the fork replacement and selecting this exact
+canonical version also passes the same discovery/bind/lease/query owner
+controls as the existing manifest, count3 under race. Root `go.mod`/`go.sum`
+stay unchanged in L0. L1 must use this canonical dependency when needed;
+L4 must remove the root bootstrap/vendor replacement when adopting the
+extracted LDAP implementation. A later upgrade needs its own parity checks.
+Do not publish the SDK with the old v3.4.6 requirement and an ineffective
+dependency `replace`, or switch exported types to the fork's repository path.
+
+#### Frozen dependency deny lists and consumer matrix
+
+For **all** SDK packages, forbid transitive imports of
+`github.com/otuschhoff/adbind/{pkg,cmd,internal}/...` (three actual path prefixes,
+not a Go wildcard). Deny SDK manifest requirements on the root application,
+Cobra/pflag, YAML, bbolt, D-Bus, systemd and service/install modules. Platform
+certificate/file primitives and their necessary native bindings are allowed;
+this is not a ban on all Windows packages or `x/sys`.
+
+| SDK production closure | Additional forbidden packages/modules |
+|---|---|
+| `ad/discovery` | Kerberos implementations (both gokrb5 module paths), LDAP implementations (canonical and fork), `ad/ldapclient`, `ad/directory`, `ad/client`, its Netlogon adapter |
+| `ad/discovery/netlogon` | Full LDAP and Kerberos modules; use bounded wire helpers, not LDAP facade imports |
+| `ad/kerberos` and keytab leaf | LDAP, directory/client, discovery implementation and discovery adapter |
+| `ad/ldapclient` | Kerberos, discovery implementations, directory/client and its GSSAPI adapter |
+| `ad/directory` | POSIX/domain engine, Kerberos/discovery implementations and convenience client |
+| Optional adapters / `ad/client` | Application packages; only explicitly composed SDK dependencies are allowed, and parent leaves must not import their adapters |
+
+L1 adds graph enforcement as packages exist; a missing SDK is not a passing
+dependency gate. Distinguish production, same-package tests and external test
+variants; adapters' synthetic fixtures may have broader test-only dependencies,
+but may not mask a production violation. The initial SDK manifest may include
+LDAP/Kerberos requirements even for discovery consumers. Stronger module-level
+isolation remains optional L8, not a new requirement silently added to L1.
+
+| Separate consumer | Acceptance proof / rejection control |
+|---|---|
+| Discovery only | Build without LDAP/Kerberos/application imports; inject private DNS/SRV/Netlogon responses and role failures |
+| Kerberos only | Build without LDAP/discovery implementation; inject KDC provider and private synthetic KDC; expiry/rotation/release controls |
+| Fixed-endpoint LDAP | Build without discovery/Kerberos unless selected adapter; protected private transport, cancellation and complete search controls |
+| Combined recipient lookup | No POSIX mapping/database/listener; scoped unique lookup and distinct absent/ambiguous/missing-mail/outage behavior |
+| Two simultaneous owners | Close/rotate/cancel one without changing the other's routing, credentials, trust or connection |
+| Candidate archives | `GOWORK=off`, SDK obtained from private file proxy, no SDK/fork replacement or sibling checkout; wrong dependency pin must fail |
+
+The current external-consumer test is a **source-replacement compile probe**,
+not archive/release qualification or a runnable SDK example. L5 implements the
+feature fixtures; L7 supplies independent archive consumption. Keep isolated
+module roots/outputs, offline prepared dependencies and explicit status codes;
+do not install modules automatically during the normal offline gate.
+
+#### Reproduction and phase handoff
+
+With the pinned Go toolchain and prepared dependencies:
+
+```sh
+ADBIND_LIBRARY_BASELINE_SOURCE="$(git rev-parse HEAD)" \
+ADBIND_LIBRARY_BASELINE_OUTPUT=/absolute/private/new-contracts.json \
+  go test ./internal/librarycontract -run '^TestCaptureLibraryBaseline$' -v -count=1 -timeout=5m
+ADBIND_LIBRARY_LDAP_EQUIVALENCE=1 \
+  go test ./internal/librarycontract -run '^TestLDAPSourceEquivalence$' -v -count=1
+ADBIND_LIBRARY_CONSUMER_LDAP_VERSION=v3.4.6 \
+ADBIND_LIBRARY_CONSUMER_EXPECT=missing-ap-options \
+  go test ./internal/librarycontract -run '^TestExternalConsumerLDAPSelection$' -v -count=1
+ADBIND_LIBRARY_CONSUMER_LDAP_VERSION=v3.4.13-0.20260212000640-570560be831a \
+ADBIND_LIBRARY_CONSUMER_EXPECT=build \
+  go test ./internal/librarycontract -run '^TestExternalConsumerLDAPSelection$' -v -count=1
+```
+
+The opt-in controls do not download modules or run live AD. Prepare missing
+public archives explicitly before using them. Normal parser/source and mail
+controls run in the maintained gate. Receipts are private evidence, not a
+multi-megabyte checked-in API dump or an automatic API-change prohibition.
+Review the old receipt before extracting a boundary and retain a new source
+receipt after each intentional change.
+
+Primary evidence: `library-l0-contracts.json`, the original/canonical
+`library-l0-*-contracts.log` and additional-control logs, the final downstream
+consumer logs and `library-l0-mail-final-race.log`. Earlier setup, provenance
+and overstrict new-fixture failures are retained; they are not product defects.
+The standalone first caller report was incorrect and is superseded by the
+tested exact-import caller map in the contracts receipt.
+
+#### Final verification and scope reassessment
+
+The final unchanged `make check` passed with Go 1.26.9 over all 84 maintained
+Linux packages: formatting/tidy, pinned Staticcheck and GolangCI-Lint,
+resources/query-support, command builds, short tests, vet, both fixed-seed
+race passes at count2 and random-shuffle race at count3. Package deadlines
+remain 120 s, with automount at 300 s. The uncapped default-lint inventory
+remains exactly the Phase 19 backlog: 1158 findings (950 errcheck, 152
+staticcheck, 56 unused), zero added/removed duplicate-preserving diagnostic
+tuples and no load errors. That existing backlog is not a clean default-lint
+claim.
+
+Windows/amd64 maintained-package configured lint passed. Selected new
+contracts and keytab/search controls also passed natively on Linux/386 at
+count3; Windows/amd64 contract and LDAP tests and Linux/arm64 contract tests
+cross-compiled only. These are not native Windows/ARM test results. The
+final source-equivalence and negative/positive consumer probes passed;
+the mail baseline passed count10 under race after the final test cleanup.
+Evidence is retained in `library-l0-make-check-final.log`,
+`library-l0-default-final-comparison.txt`, `tolibrary-l0-platform.log`,
+`tolibrary-l0-source-equivalence.log`, the `library-l0-consumer-*-verified.log`
+pair and `library-l0-mail-final-verified.log`.
+
+Reassessment covered every L0 exit below and corrected the initial caller
+calculation, overstrict mail projection assertion and one new test-only lint
+finding. No remaining L0-scope findings were identified. This does not certify
+unextracted SDK ownership, satisfy later consumer/archive gates, or erase
+pre-existing application limitations.
+
+**L0 exit:** supported consumer scope, legacy compatibility, ownership/effects,
+errors/defaults, package-versus-module deny rules, exact canonical dependency
+and separate consumer acceptance design are frozen above. New API signatures
+remain proposals until their extraction prototypes are verified. No SDK,
+root dependency switch, module publication, live AD or Phase 20 execution is
+claimed by this freeze.
 
 ### L1. Establish the SDK boundary and minimal primitives
 

@@ -1,0 +1,109 @@
+package librarycontract
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+const (
+	baselineLDAPVersion  = "v3.4.6"
+	canonicalLDAPVersion = "v3.4.13-0.20260212000640-570560be831a"
+	forkLDAPVersion      = "v3.0.0-20260212000640-570560be831a"
+)
+
+func libraryRoot(t *testing.T) string {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func libraryEnvironment(changes map[string]string) []string {
+	result := make([]string, 0, len(os.Environ())+len(changes))
+	for _, entry := range os.Environ() {
+		key, _, _ := strings.Cut(entry, "=")
+		if _, replace := changes[key]; !replace {
+			result = append(result, entry)
+		}
+	}
+	for key, value := range changes {
+		result = append(result, key+"="+value)
+	}
+	return result
+}
+
+func TestExternalConsumerLDAPSelection(t *testing.T) {
+	version := os.Getenv("ADBIND_LIBRARY_CONSUMER_LDAP_VERSION")
+	if version == "" {
+		t.Skip("explicit offline L0 consumer probe; prepare the selected LDAP module before running")
+	}
+	expect := os.Getenv("ADBIND_LIBRARY_CONSUMER_EXPECT")
+	if expect != "missing-ap-options" && expect != "build" {
+		t.Fatal("set ADBIND_LIBRARY_CONSUMER_EXPECT to missing-ap-options or build")
+	}
+	if (expect == "missing-ap-options" && version != baselineLDAPVersion) ||
+		(expect == "build" && version != canonicalLDAPVersion) {
+		t.Fatal("L0 probes require the frozen original or source-equivalent canonical version")
+	}
+	root, directory := libraryRoot(t), t.TempDir()
+	module := "module example.test/adbind-consumer\n\ngo 1.26.0\n\n" +
+		"require (\n github.com/otuschhoff/adbind v0.0.0\n github.com/go-ldap/ldap/v3 " + version + "\n)\n\n" +
+		"replace github.com/otuschhoff/adbind => " + strconv.Quote(filepath.ToSlash(root)) + "\n"
+	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for name, source := range map[string]string{
+		"main.go": filepath.Join("testdata", "consumer", "main.go"),
+		"go.sum":  filepath.Join(root, "go.sum"),
+	} {
+		body, err := os.ReadFile(source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, name), body, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	defer cancel()
+	environment := libraryEnvironment(map[string]string{
+		"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOSUMDB": "off",
+	})
+	list := exec.CommandContext(ctx, "go", "list", "-mod=mod", "-m", "-f",
+		"{{.Path}} {{.Version}} {{if .Replace}}replace={{.Replace.Path}}{{end}}", "github.com/go-ldap/ldap/v3")
+	list.Dir, list.Env = directory, environment
+	selection, err := list.CombinedOutput()
+	if err != nil {
+		t.Fatalf("consumer module selection failed (not contract evidence): %v\n%s", err, selection)
+	}
+	if strings.TrimSpace(string(selection)) != "github.com/go-ldap/ldap/v3 "+version {
+		t.Fatalf("consumer inherited an unexpected replacement/version: %s", selection)
+	}
+	t.Logf("consumer selected %s", strings.TrimSpace(string(selection)))
+	build := exec.CommandContext(ctx, "go", "build", "-mod=mod", "-o", filepath.Join(directory, "consumer"), ".")
+	build.Dir, build.Env = directory, environment
+	output, err := build.CombinedOutput()
+	if expect == "build" {
+		if err != nil {
+			t.Fatalf("consumer failed: %v\n%s", err, output)
+		}
+		return
+	}
+	var failure *exec.ExitError
+	missingOptions := strings.Contains(string(output), "GSSAPIBindRequestWithAPOptions undefined") ||
+		strings.Contains(string(output), "InitSecContextWithOptions undefined")
+	if !errors.As(err, &failure) || !missingOptions ||
+		strings.Contains(string(output), "module lookup disabled") {
+		t.Fatalf("expected the actual unsupported LDAP API, not a setup failure: %v\n%s", err, output)
+	}
+	t.Logf("expected downstream incompatibility:\n%s", output)
+}
