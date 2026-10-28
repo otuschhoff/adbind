@@ -1,6 +1,7 @@
 # Importable AD SDK and application separation
 
-**Status:** L0 contract freeze complete; SDK extraction/release not implemented.
+**Status:** L0-L1 complete; unpublished SDK boundary/primitives implemented.
+Discovery, credentials and LDAP extraction/release remain pending.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
@@ -124,7 +125,9 @@ undocumented break.
 
 ## 3. Target layout and dependency rules
 
-The following paths are **proposed**, not current files:
+The following is the **target** layout, not a claim that every path exists.
+L1 creates the SDK module, `observe`, `internal/flight` and a narrow
+`compat/flight` bridge; feature packages below remain proposed:
 
 ```text
 adbind/
@@ -137,6 +140,8 @@ adbind/
   ad/
     go.mod                       module github.com/otuschhoff/adbind/ad
     go.sum
+    observe/                     optional instance-scoped diagnostics
+    compat/flight/               application-only shared-work compatibility bridge
     discovery/                   DNS/SRV, DC roles, route health, site hints
     discovery/netlogon/          bounded unauthenticated CLDAP discovery
     kerberos/                    in-memory credentials, KDC transport, leases
@@ -384,7 +389,7 @@ Required behavior:
 
 ## 8. LLM-executable implementation phases
 
-**L0 is complete; L1-L8 remain pending.** Each ends in a reviewable commit containing
+**L0-L1 are complete; L2-L8 remain pending.** Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
 
@@ -623,20 +628,121 @@ claimed by this freeze.
 
 **Prerequisite:** L0.
 
-Create `ad/go.mod` and the minimal private helpers needed by the first
-extraction. Add instance observation seams, ownership rules and graph checks.
-Do not import root packages into the SDK. Bootstrap an unpublished SDK with a
-visible main-application-only replacement or a controlled development
-workspace; record that these are not release evidence.
+**Complete, scoped to boundary and shared-work ownership.** The independent
+[SDK manifest](ad/go.mod) uses the existing Go 1.26.0 minimum / 1.26.9
+toolchain and currently has **no external requirements or replacements**.
+There is no `ad/go.sum` until external dependencies are needed. No discovery,
+Kerberos or LDAP feature API is implemented by this phase.
 
-Update maintained tooling to enumerate both modules explicitly. Include SDK
-format/tidy/lint/tests/vet/races and platform selections; root `./pkg/...`,
-`./cmd/...`, `./internal/...` does not cover nested modules. Keep root scratch
-programs excluded. Share existing linter policy rather than adding suppressions.
+#### One implementation owner, narrow compatibility
 
-**Exit:** independent SDK build, no application imports, unchanged root gate,
-and isolated two-owner cancellation/close controls for moved primitives.
-Do not move whole utility/logging/platform packages.
+[Private shared work](ad/internal/flight/flight.go) owns the existing
+`netutil.Flights` mechanics. The root's public `Flights` name is an alias
+through [the compatibility bridge](ad/compat/flight/flight.go). The bridge is
+necessary because Go's `internal` rule prevents the parent application module
+from importing `ad/internal/flight` directly. It exposes no feature facade
+and imports no root package. This deliberate additional target-layout package
+avoids either duplicating the mechanics or making a general utility package
+part of the supported SDK feature surface.
+
+The root manifest requires the unpublished SDK at `v0.0.0` and explicitly
+replaces it with `./ad`. This is a main-application-only development bootstrap,
+not independent archive/release consumption. No `go.work` is required. The
+current L0 LDAP consumer probe now supplies both application and SDK source
+replacements, while still forbidding inherited/copied LDAP replacements.
+The L0 canonical dependency decision and the root's existing LDAP replacement
+remain unchanged; the SDK does not yet need LDAP.
+
+| Primitive contract | Implemented behavior |
+|---|---|
+| Zero-value owner / construction | No worker, network, OS configuration read, file write or global publication |
+| Shared operations | Same-key work shares only within one owner; a named five-second total budget is preserved; request contexts are not retained as owner contexts |
+| Caller cancellation | One caller cannot cancel another waiter; the last waiter cancels and joins its worker, preserving legacy behavior |
+| Owner `Close(ctx)` | Stops admission permanently, cancels and joins all workers; timed-out cleanup returns its context error and may be retried |
+| Retired flights | Owner tracks workers even after their last waiter leaves the pending-key map; same-key replacement cannot hide an older draining worker |
+| Repeated/concurrent close | Safe; already-drained close succeeds even with an expired cleanup context; closing one owner cannot affect another |
+| Cooperative shutdown | Go cannot terminate an uncooperative function; Close reports its drain failure rather than pretending success |
+
+[Instance diagnostics](ad/observe/observe.go) accepts an optional logger and
+synchronous hook. Neither is installed globally or closed by the SDK; hooks
+must be concurrency-safe, prompt and not reenter their owner's Close.
+Completion events report a constant operation name, bounded outcome and
+duration, never shared keys, error messages, queries, addresses or credentials.
+Returned errors remain authoritative even without diagnostics. Future feature
+constructors consume this seam rather than introducing global logging.
+
+#### Maintained gates and enforced boundaries
+
+The root gate retains its explicit `./pkg/... ./cmd/... ./internal/...`
+selection, original race seeds/counts and automount deadline. `make check`
+also runs `sdk-check`; `make quality` includes `sdk-quality`. The SDK targets
+explicitly enter `ad/` with `GOWORK=off`, use the same pinned linter versions
+and root configuration, and cover format/tidy/build/tests/vet plus both
+fixed-seed count2 and random count3 races. SDK formatting checks every Go
+source, including platform-excluded files. Root scratch programs stay excluded.
+`make security` also enumerates the SDK. Linux CI and both native Windows
+jobs explicitly prepare, build and check both modules; SDK changes do not
+silently disappear behind the root module's `./...` boundary.
+
+[Boundary controls](internal/librarycontract/sdk_test.go) independently load
+SDK production and test graphs for Linux/Windows amd64 with CGO off, without
+a workspace. They reject application dependencies even through transitive
+or test-only imports, forbidden manifest requirements/replacements, the wrong
+canonical LDAP pin when needed, and feature/adapter back-edges from leaves.
+Tests may use broader feature fixtures, but cannot pull in the application.
+Rejection controls cover these distinctions, including versioned YAML and
+service modules. The absence of SDK packages cannot satisfy the gate.
+The root-owned graph checks run in the full maintained gate; standalone SDK
+tests exercise primitives without requiring the parent application checkout.
+
+**Exit:** independent SDK build, no application imports, preserved root
+behavior and two-owner cancellation/close controls are implemented. No whole
+utility/logging/platform package was moved. Tests additionally cover error
+identity, operation-budget enforcement, last-waiter drain, same-key replacement,
+expired/repeated/concurrent cleanup, independent diagnostics and redaction.
+
+#### Verification and reassessment
+
+The final complete two-module `make check` passed with Go 1.26.9: all original
+84 root packages plus three SDK packages, both fixed-seed count2 races and
+random count3 races, unchanged 120 s / automount 300 s deadlines. The SDK
+flight/observation implementation has 100% measured statement coverage in
+count10 race controls; that is coverage of these primitives, not future AD
+features. SDK tidy/build/vet/count3 races also passed from an isolated copy
+containing only `ad/`, outside the application checkout, with `GOWORK=off`;
+`go list -m all` selected only the SDK itself.
+
+Uncapped default lint remains exactly the root baseline of 1158 findings
+(950 errcheck, 152 staticcheck, 56 unused), zero added/removed
+duplicate-preserving diagnostic tuples and no load errors. SDK default lint
+has zero findings. Configured lint passed for both Linux and Windows
+selections. Linux/386 SDK and compatibility/boundary tests passed natively
+at count3. Windows/amd64 and Linux/arm64 SDK builds and test cross-compilation
+passed; native Windows/ARM execution is not claimed. Both external LDAP
+selection probes still pass with the explicit two-source bootstrap.
+
+An earlier full gate failed once in random-shuffle
+`TestLinuxProtectedLDAPExecutable/tls-winbind-false`: a ranged read correctly
+returned the cache-generation fence instead of the test's expected success.
+The recorded seed `1793215780008461846` subsequently passed count3 and count10
+on both an untouched parent archive and this implementation. Attribution
+remains unproven; neither a fixed regression nor a proven pre-existing defect
+is claimed. No fence, test assertion, seed, count or timeout was weakened.
+The failed receipt is retained alongside the passing full recheck.
+
+Reassessment added controls for draining same-key replacement workers,
+nested feature/helper back-edges, versioned YAML requirements and SDK
+tool-missing/version/failure propagation. Newly introduced default-lint
+findings were corrected. A fresh source-bound `library-l1-contracts.json`
+inventory found no selected legacy production API changes on either platform.
+Evidence includes `library-l1-independent-sdk.log`,
+`library-l1-sdk-coverage-final.out`, `library-l1-default-final-comparison.txt`,
+`library-l1-final-*.log`, `library-l1-make-check-final.log` (the failed run),
+`library-l1-*-generation-*.log` (parent/current controls) and
+`library-l1-make-check-recheck.log` (complete pass). All L1 exit criteria are
+met; no reproducible L1-specific defect remains. The unattributed intermittent
+test failure and all later feature/release qualification gates remain explicit
+limitations, not erased by a passing rerun.
 
 ### L2. Extract instance-owned discovery
 

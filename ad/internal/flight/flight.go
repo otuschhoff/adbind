@@ -1,0 +1,152 @@
+// Package flight owns cancellable, joinable shared work. It has no import-time
+// effects; the zero Group is ready to use and starts workers only on Do.
+package flight
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/observe"
+)
+
+// Timeout preserves the legacy total budget for shared discovery work.
+const Timeout = 5 * time.Second
+
+var ErrClosed = errors.New("shared work owner closed")
+
+type call struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	shared  bool
+	result  any
+	err     error
+}
+
+// Group must not be copied after first use. Calls with equal keys share work
+// only within this owner. An operation context is never its lifetime context.
+type Group struct {
+	mu      sync.Mutex
+	pending map[string]*call
+	active  map[*call]struct{}
+	closed  bool
+	drained chan struct{}
+	hooks   observe.Hooks
+}
+
+func New(hooks observe.Hooks) *Group {
+	return &Group{hooks: hooks}
+}
+
+func (group *Group) initialize() {
+	if group.drained == nil {
+		group.drained = make(chan struct{})
+		group.pending = make(map[string]*call)
+		group.active = make(map[*call]struct{})
+	}
+}
+
+func (group *Group) Snapshot() (lookups, waiters int) {
+	group.mu.Lock()
+	defer group.mu.Unlock()
+	for _, current := range group.pending {
+		lookups++
+		waiters += current.waiters
+	}
+	return lookups, waiters
+}
+
+// Do preserves last-waiter cancellation and waits for that worker to finish.
+// fn must honor cancellation; Close can report a drain timeout but cannot
+// forcibly terminate an uncooperative function. The bool records sharing.
+func (group *Group) Do(ctx context.Context, key string, fn func(context.Context) (any, error)) (any, error, bool) {
+	if err := ctx.Err(); err != nil {
+		return nil, err, false
+	}
+	group.mu.Lock()
+	group.initialize()
+	if group.closed {
+		group.mu.Unlock()
+		return nil, ErrClosed, false
+	}
+	current := group.pending[key]
+	if current == nil {
+		workerCtx, cancel := context.WithTimeout(context.Background(), Timeout)
+		current = &call{done: make(chan struct{}), cancel: cancel}
+		group.pending[key] = current
+		group.active[current] = struct{}{}
+		go group.run(workerCtx, current, fn)
+	} else {
+		current.shared = true
+	}
+	current.waiters++
+	group.mu.Unlock()
+
+	var result any
+	var err error
+	select {
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-current.done:
+		result, err = current.result, current.err
+	}
+	group.mu.Lock()
+	current.waiters--
+	shared := current.shared
+	last := current.waiters == 0
+	if last {
+		delete(group.pending, key)
+		current.cancel()
+	}
+	group.mu.Unlock()
+	if last {
+		<-current.done
+	}
+	return result, err, shared
+}
+
+func (group *Group) run(ctx context.Context, current *call, fn func(context.Context) (any, error)) {
+	defer current.cancel()
+	started := time.Now()
+	current.result, current.err = fn(ctx)
+	group.hooks.Completed(ctx, "shared_work", started, current.err)
+	close(current.done)
+	group.mu.Lock()
+	delete(group.active, current)
+	if group.closed && len(group.active) == 0 {
+		close(group.drained)
+	}
+	group.mu.Unlock()
+}
+
+// Close permanently stops admission, cancels all owned work and joins it.
+// A canceled cleanup context still stops admission; a later Close may finish
+// the drain. Fully drained owners return nil even with an expired context.
+func (group *Group) Close(ctx context.Context) error {
+	group.mu.Lock()
+	group.initialize()
+	if !group.closed {
+		group.closed = true
+		for current := range group.active {
+			current.cancel()
+		}
+		if len(group.active) == 0 {
+			close(group.drained)
+		}
+	}
+	drained := group.drained
+	group.mu.Unlock()
+	select {
+	case <-drained:
+		return nil
+	default:
+	}
+	select {
+	case <-drained:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}

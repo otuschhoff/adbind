@@ -92,6 +92,17 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 		{"golangci-version", "golangci", "Wrong golangci-lint version"},
 		{"golangci-version-status", "golangci", "Wrong golangci-lint version"},
 		{"golangci-failure", "golangci", "synthetic golangci failure"},
+		{"sdk-format", "sdk-format", "Unformatted SDK Go files"},
+		{"sdk-format-syntax", "sdk-format", "expected"},
+		{"sdk-tidy", "sdk-tidy", "diff current/go.mod"},
+		{"sdk-lint", "sdk-lint", "synthetic analyzer failure"},
+		{"sdk-golangci", "sdk-golangci", "synthetic golangci failure"},
+		{"sdk-missing", "sdk-lint", "Missing pinned Staticcheck"},
+		{"sdk-version", "sdk-lint", "Wrong Staticcheck version"},
+		{"sdk-version-status", "sdk-lint", "Wrong Staticcheck version"},
+		{"sdk-golangci-missing", "sdk-golangci", "Missing pinned golangci-lint"},
+		{"sdk-golangci-version", "sdk-golangci", "Wrong golangci-lint version"},
+		{"sdk-golangci-version-status", "sdk-golangci", "Wrong golangci-lint version"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -125,6 +136,18 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			}
 			write("go.mod", module, 0600)
 			write("pkg/fixture/fixture.go", body, 0600)
+			sdkModule, sdkBody := "module example.test/sdkfixture\n\ngo 1.26.0\n", "package sdkfixture\n"
+			if test.name == "sdk-tidy" {
+				sdkModule += "\nrequire github.com/spf13/pflag v1.0.6 // indirect\n"
+				sdkBody += "\nimport _ \"github.com/spf13/pflag\"\n"
+				sum, err := os.ReadFile(filepath.Join("..", "..", "go.sum"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				write("ad/go.sum", string(sum), 0600)
+			}
+			write("ad/go.mod", sdkModule, 0600)
+			write("ad/fixture.go", sdkBody, 0600)
 			windows := "//go:build windows\n\npackage fixture\n"
 			if test.name == "format" {
 				windows += "\nfunc example(){println(\"drift\")}\n"
@@ -132,35 +155,43 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 				windows += "\nfunc ("
 			}
 			write("internal/fixture_windows.go", windows, 0600)
-			if test.name != "missing" {
+			sdkWindows := "//go:build windows\n\npackage sdkfixture\n"
+			switch test.name {
+			case "sdk-format":
+				sdkWindows += "\nfunc example(){println(\"drift\")}\n"
+			case "sdk-format-syntax":
+				sdkWindows += "\nfunc ("
+			}
+			write("ad/fixture_windows.go", sdkWindows, 0600)
+			if test.name != "missing" && test.name != "sdk-missing" {
 				version := "staticcheck 2026.2.2 (0.8.2)"
-				if test.name == "version" {
+				if test.name == "version" || test.name == "sdk-version" {
 					version = "staticcheck unpinned"
 				}
 				versionStatus := "0"
-				if test.name == "version-status" {
+				if test.name == "version-status" || test.name == "sdk-version-status" {
 					versionStatus = "7"
 				}
 				script := "#!/bin/sh\nif [ \"$1\" = '-version' ]; then printf '%s\\n' '" + version + "'; exit " + versionStatus + "; fi\n" +
 					"test \"$GOPROXY\" = off || exit 90\n" +
-					"test \"$*\" = '-checks=SA* ./pkg/... ./cmd/... ./internal/...' || exit 91\n"
-				if test.name == "lint" {
+					"case \"$*\" in '-checks=SA* ./pkg/... ./cmd/... ./internal/...') ;; '-checks=SA* ./...') test \"$GOWORK\" = off || exit 92;; *) exit 91;; esac\n"
+				if test.name == "lint" || test.name == "sdk-lint" {
 					script += "echo 'synthetic analyzer failure' >&2\nexit 7\n"
 				}
 				write("tools/staticcheck", script, 0700)
 			}
-			if test.name != "golangci-missing" {
+			if test.name != "golangci-missing" && test.name != "sdk-golangci-missing" {
 				version, status := "2.15.0", "0"
-				if test.name == "golangci-version" {
+				if test.name == "golangci-version" || test.name == "sdk-golangci-version" {
 					version = "unpinned"
 				}
-				if test.name == "golangci-version-status" {
+				if test.name == "golangci-version-status" || test.name == "sdk-golangci-version-status" {
 					status = "7"
 				}
 				script := "#!/bin/sh\nif [ \"$*\" = 'version --short' ]; then echo '" + version + "'; exit " + status + "; fi\n" +
 					"test \"$GOPROXY\" = off || exit 90\n" +
-					"test \"$*\" = 'run --config=.golangci.yml ./pkg/... ./cmd/... ./internal/...' || exit 91\n"
-				if test.name == "golangci-failure" {
+					"case \"$*\" in 'run --config=.golangci.yml ./pkg/... ./cmd/... ./internal/...') ;; 'run --config=../.golangci.yml ./...') test \"$GOWORK\" = off || exit 92;; *) exit 91;; esac\n"
+				if test.name == "golangci-failure" || test.name == "sdk-golangci" {
 					script += "echo 'synthetic golangci failure' >&2\nexit 7\n"
 				}
 				write("tools/golangci-lint", script, 0700)
@@ -187,6 +218,14 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			after, err = os.ReadFile(filepath.Join(root, "go.mod"))
 			if err != nil || !bytes.Equal(after, []byte(module)) {
 				t.Fatal("tidy check modified the module", err)
+			}
+			after, err = os.ReadFile(filepath.Join(root, "ad", "go.mod"))
+			if err != nil || !bytes.Equal(after, []byte(sdkModule)) {
+				t.Fatal("tidy check modified the SDK module", err)
+			}
+			after, err = os.ReadFile(filepath.Join(root, "ad", "fixture_windows.go"))
+			if err != nil || !bytes.Equal(after, []byte(sdkWindows)) {
+				t.Fatal("formatter check modified SDK source", err)
 			}
 		})
 	}

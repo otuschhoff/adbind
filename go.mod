@@ -13,6 +13,7 @@ require (
 	github.com/go-ole/go-ole v1.3.0
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/jcmturner/gofork v1.7.6
+	github.com/otuschhoff/adbind/ad v0.0.0
 	github.com/otuschhoff/gokrb5/v8 v8.5.3
 	github.com/spf13/cobra v1.8.1
 	github.com/spf13/pflag v1.0.6
@@ -43,3 +44,6 @@ require (
 )
 
 replace github.com/go-ldap/ldap/v3 => github.com/otuschhoff/ldap/v3 v3.0.0-20260212000640-570560be831a
+
+// Development bootstrap only; not evidence of SDK publishability.
+replace github.com/otuschhoff/adbind/ad => ./ad

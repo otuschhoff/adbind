@@ -1,5 +1,6 @@
 GO := env -u GOROOT GOTOOLCHAIN=go1.26.9 go
 PACKAGES := ./pkg/... ./cmd/... ./internal/...
+SDK_GO := env GOWORK=off $(GO) -C ad
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
 QUERY_BENCH_OUTPUT ?= query-bench.txt
@@ -10,13 +11,13 @@ STATICCHECK_VERSION := staticcheck 2026.2.2 (0.8.2)
 GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 GOLANGCI_LINT_VERSION := 2.15.0
 
-.PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux
+.PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux sdk-check sdk-quality sdk-format sdk-tidy sdk-lint sdk-golangci sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
 
-check: quality resources query-support build test vet race shuffle
+check: quality resources query-support build test vet race shuffle sdk-check
 
-quality: format tidy lint golangci
+quality: format tidy lint golangci sdk-quality
 
-format:
+format: sdk-format
 	@files="$$(find pkg cmd internal -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
 	if [ -n "$$files" ]; then printf 'Unformatted maintained Go files:\n%s\n' "$$files"; exit 1; fi
 
@@ -65,6 +66,43 @@ race:
 shuffle:
 	$(call race_pass,on,3)
 
+sdk-check: sdk-quality sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
+
+sdk-quality: sdk-format sdk-tidy sdk-lint sdk-golangci
+
+sdk-format:
+	@files="$$(find ad -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
+	if [ -n "$$files" ]; then printf 'Unformatted SDK Go files:\n%s\n' "$$files"; exit 1; fi
+
+sdk-tidy:
+	GOPROXY=off $(SDK_GO) mod tidy -diff
+
+sdk-lint:
+	@test -x "$(STATICCHECK)" || { echo "Missing pinned Staticcheck; run make lint-tools (network installation)."; exit 1; }
+	@version="$$("$(STATICCHECK)" -version)" && test "$$version" = "$(STATICCHECK_VERSION)" || { echo "Wrong Staticcheck version or failed version check; run make lint-tools."; exit 1; }
+	cd ad && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' ./...
+
+sdk-golangci:
+	@test -x "$(GOLANGCI_LINT)" || { echo "Missing pinned golangci-lint; run make lint-tools (network installation)."; exit 1; }
+	@version="$$("$(GOLANGCI_LINT)" version --short)" && test "$$version" = "$(GOLANGCI_LINT_VERSION)" || { echo "Wrong golangci-lint version or failed version check; run make lint-tools."; exit 1; }
+	cd ad && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=../.golangci.yml ./...
+
+sdk-build:
+	$(SDK_GO) build ./...
+
+sdk-test:
+	$(SDK_GO) test -short -count=1 -timeout=120s ./...
+
+sdk-vet:
+	$(SDK_GO) vet ./...
+
+sdk-race:
+	$(SDK_GO) test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./...
+	$(SDK_GO) test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s ./...
+
+sdk-shuffle:
+	$(SDK_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
+
 tools: lint-tools
 	GOBIN="$(TOOLS_DIR)" $(GO) install golang.org/x/vuln/cmd/govulncheck@v1.1.4
 	GOBIN="$(TOOLS_DIR)" $(GO) install golang.org/x/perf/cmd/benchstat@v0.0.0-20260929162123-406019bb8b68
@@ -72,6 +110,7 @@ tools: lint-tools
 
 security:
 	env -u GOROOT PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/govulncheck" $(PACKAGES)
+	cd ad && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local "$(TOOLS_DIR)/govulncheck" ./...
 
 bench:
 	$(GO) test ./pkg/persist ./pkg/stats ./pkg/protocol -run '^$$' -bench 'Benchmark(Store.*|DCChurn|LargeGroupSerialization)$$' -benchmem -benchtime=100ms -count=8 -cpu=4 > "$(BENCH_OUTPUT)"
