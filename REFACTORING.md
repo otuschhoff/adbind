@@ -219,7 +219,9 @@ generation ownership and shutdown order explicit. Extract only mechanics with
 proven parity; semantic differences belong in their owners.
 
 **Proposed library track:** [Go SDK/application separation](GO_LIBRARY_DESIGN.md)
-owns the unimplemented L0-L8 design and consumer acceptance criteria. It
+owns the L0-L8 design and consumer acceptance criteria. L0's contract freeze
+is complete: selected platform/API/ownership baselines, downstream negative
+and source-equivalent canonical LDAP controls; L1-L8 remain unimplemented. It
 proposes leaf SDK packages in an independent module, rather than importing
 the daemon engine or duplicating discovery/authentication. This is a separate
 opt-in migration, not an implemented library guarantee or authorization for
@@ -1031,7 +1033,7 @@ duplicates each query phase's execution narrative.
 |---|---|
 | This file | Current project-wide quality findings, architecture decisions and next refactoring phases |
 | [README.md](README.md) | Product/configuration/build entry points |
-| [Go library design](GO_LIBRARY_DESIGN.md) | Proposed SDK/module boundaries, consumer contracts and L0-L8 migration; not as-built APIs |
+| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries, completed L0 contract/dependency freeze and pending L1-L8 migration; not released SDK APIs |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Operational procedures, approval prerequisites and rollback |
 | [LOGGING.md](LOGGING.md), [quick reference](LOGGING_QUICK_REFERENCE.md) | Logging policy, sink behavior, privacy and operational diagnostics |
 | [Query design](LINUX_QUERY_PROTOCOL_DESIGN.md), [commands](PROTOCOL_COMMANDS.md), [DC discovery wire reference](DSGETDCNAME_PROTOCOL.md) | Specialized protocol contracts, not competing project-wide backlogs |
