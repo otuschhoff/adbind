@@ -221,10 +221,11 @@ proven parity; semantic differences belong in their owners.
 **Proposed library track:** [Go SDK/application separation](GO_LIBRARY_DESIGN.md)
 owns the L0-L8 design and consumer acceptance criteria. L0's contract freeze
 is complete: selected platform/API/ownership baselines, downstream negative
-and source-equivalent canonical LDAP controls; L1-L8 remain unimplemented. It
-proposes leaf SDK packages in an independent module, rather than importing
-the daemon engine or duplicating discovery/authentication. This is a separate
-opt-in migration, not an implemented library guarantee or authorization for
+and source-equivalent canonical LDAP controls. L1 implements the independent
+SDK boundary, private joinable shared work with one legacy implementation
+owner, instance diagnostics and dual-module gates. L2-L8 remain pending;
+discovery/authentication/query feature APIs are not extracted or released.
+This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 
 ### Phase 2 — Correct identity mapping (F1)
@@ -1033,7 +1034,7 @@ duplicates each query phase's execution narrative.
 |---|---|
 | This file | Current project-wide quality findings, architecture decisions and next refactoring phases |
 | [README.md](README.md) | Product/configuration/build entry points |
-| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries, completed L0 contract/dependency freeze and pending L1-L8 migration; not released SDK APIs |
+| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries, completed L0 freeze and L1 primitives/gates; pending L2-L8 feature migration; not released SDK APIs |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Operational procedures, approval prerequisites and rollback |
 | [LOGGING.md](LOGGING.md), [quick reference](LOGGING_QUICK_REFERENCE.md) | Logging policy, sink behavior, privacy and operational diagnostics |
 | [Query design](LINUX_QUERY_PROTOCOL_DESIGN.md), [commands](PROTOCOL_COMMANDS.md), [DC discovery wire reference](DSGETDCNAME_PROTOCOL.md) | Specialized protocol contracts, not competing project-wide backlogs |

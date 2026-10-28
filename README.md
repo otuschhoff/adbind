@@ -887,6 +887,7 @@ dependencies and the pinned linter explicitly before running offline:
 
 ```bash
 env -u GOROOT GOTOOLCHAIN=go1.26.9 go mod download  # network preparation
+env -u GOROOT GOTOOLCHAIN=go1.26.9 go -C ad mod download
 make lint-tools                                # pinned network installation
 GOPROXY=off make check                          # no automatic tool installation
 ```
@@ -895,8 +896,11 @@ GOPROXY=off make check                          # no automatic tool installation
 all commands, then runs short tests, vet, both historical failing shuffle seeds
 twice under `-race`, and three randomly shuffled race passes across
 `./pkg/... ./cmd/... ./internal/...`. Formatting covers all Go files in those
-three trees, including files excluded by the current platform's build tags;
-tidy checks whole-module metadata. The four root scratch programs remain
+three trees, including files excluded by the current platform's build tags.
+The independent `ad/` SDK module is explicitly checked by `sdk-check`, with
+the same format/tidy/lint/build/test/vet/race/shuffle policy and `GOWORK=off`;
+root package patterns do not include it. Both modules share the pinned lint
+configuration. Tidy checks each module's metadata. The four root scratch programs remain
 outside the maintained build/test/lint selection.
 
 Linux daemon tests install a small, separately owned synthetic host CA snapshot
@@ -919,9 +923,10 @@ These controls reduce fixture cost and inherited-descriptor races, not test
 counts or deadlines. Bind handoffs against arbitrary external processes on
 a shared host are still not exclusive socket activation.
 
-`make quality` runs `format`, `tidy`, `lint` and `golangci` without rewriting
-files. `make build`, `make test`, `make vet`, `make race` and `make shuffle`
-retain the existing individual gates. Commands clear inherited `GOROOT`.
+`make quality` runs root and SDK formatting, tidiness and high-signal lint
+without rewriting files. `make build`, `make test`, `make vet`, `make race`
+and `make shuffle` retain the existing root gates; their `sdk-` counterparts
+and `make sdk-check` select the SDK explicitly. Commands clear inherited `GOROOT`.
 
 Standalone lint is pinned to [Staticcheck 2026.2.2](https://github.com/dominikh/go-tools/releases/tag/2026.2.2),
 module version `v0.8.2`, verified with Go 1.26.9. It enables the complete `SA*`
@@ -1510,8 +1515,13 @@ The proposed [Go SDK/library separation](GO_LIBRARY_DESIGN.md) describes how
 external applications could reuse discovery, Kerberos and protected LDAP
 without daemon/host integration dependencies. It includes a recipient-lookup
 example and phased migration. L0 has frozen current contracts and verified a
-source-equivalent canonical LDAP dependency; SDK extraction and the proposed
-paths/APIs are not released.
+source-equivalent canonical LDAP dependency. L1 adds an independent,
+standard-library-only SDK module, private joinable shared work, optional
+instance diagnostics and enforced module/leaf boundaries. A narrow
+compatibility bridge keeps the application's existing shared-work API on one
+implementation. The root's `./ad` replacement is an unpublished development
+bootstrap, not distribution evidence. Discovery/Kerberos/LDAP extraction
+starts in L2; the proposed feature paths/APIs are not released.
 
 ### Architecture
 
@@ -1724,13 +1734,17 @@ Download and verify dependencies.
 go mod download
 go mod tidy
 go mod verify
+GOWORK=off go -C ad mod download
+GOWORK=off go -C ad mod tidy
+GOWORK=off go -C ad mod verify
 ```
 
 ## test
 Run all tests.
 
 ```bash
-CGO_ENABLED=0 go test -v ./...
+CGO_ENABLED=0 go test -v ./pkg/... ./cmd/... ./internal/...
+CGO_ENABLED=0 GOWORK=off go -C ad test -v ./...
 ```
 
 ## run
@@ -1759,14 +1773,16 @@ echo "Example config: /etc/adbind/config.yaml.example"
 Format Go source code.
 
 ```bash
-go fmt ./...
+go fmt ./pkg/... ./cmd/... ./internal/...
+GOWORK=off go -C ad fmt ./...
 ```
 
 ## vet
 Run go vet for static analysis.
 
 ```bash
-CGO_ENABLED=0 go vet ./...
+CGO_ENABLED=0 go vet ./pkg/... ./cmd/... ./internal/...
+CGO_ENABLED=0 GOWORK=off go -C ad vet ./...
 ```
 
 ## lint

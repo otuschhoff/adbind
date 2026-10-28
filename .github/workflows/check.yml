@@ -17,10 +17,16 @@ jobs:
         with:
           go-version: '1.26.9'
           cache: true
+          cache-dependency-path: |
+            go.sum
+            ad/go.mod
+            ad/go.sum
       - name: Download and verify prerequisites (network)
         run: |
           go mod download
           go mod verify
+          go -C ad mod download
+          go -C ad mod verify
           make lint-tools
       - name: Format, tidy, lint, build, test, vet, race, and shuffle (offline)
         run: GOPROXY=off make check
@@ -40,6 +46,7 @@ jobs:
     timeout-minutes: 30
     env:
       GOTOOLCHAIN: go1.26.9
+      GOWORK: off
       RELEASE_VERSION: v0.0.0-ci
     defaults:
       run:
@@ -50,6 +57,10 @@ jobs:
         with:
           go-version: '1.26.9'
           cache: true
+          cache-dependency-path: |
+            go.sum
+            ad/go.mod
+            ad/go.sum
       - name: Verify dependencies and production provider resources
         run: |
           Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
@@ -58,6 +69,12 @@ jobs:
           go mod download
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad mod verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad build ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go run ./cmd/eventlog-resource -check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -75,12 +92,14 @@ jobs:
           Remove-Item Env:GOROOT -ErrorAction SilentlyContinue
           $env:GOPROXY = "off"
           $gofmt = Join-Path (go env GOROOT) "bin/gofmt.exe"
-          $unformatted = @(Get-ChildItem pkg,cmd,internal -Recurse -File -Filter *.go | ForEach-Object {
+          $unformatted = @(Get-ChildItem pkg,cmd,internal,ad -Recurse -File -Filter *.go | ForEach-Object {
             & $gofmt -l $_.FullName
             if ($LASTEXITCODE -ne 0) { throw "gofmt failed: $($_.FullName)" }
           })
           if ($unformatted.Count -ne 0) { throw "Unformatted maintained files: $($unformatted -join ', ')" }
           go mod tidy -diff
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad mod tidy -diff
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $staticcheck = Join-Path (go env GOPATH) "bin/staticcheck.exe"
           $version = & $staticcheck -version
@@ -92,6 +111,12 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $version -ne "2.15.0") { throw "Wrong golangci-lint version or failed version check" }
           & $golangci run --config=.golangci.yml ./pkg/... ./cmd/... ./internal/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location ad
+          & $staticcheck '-checks=SA*' ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $golangci run --config=../.golangci.yml ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
           go run ./cmd/release-package -verify-query-support
           exit $LASTEXITCODE
       - name: Build and verify a clean native release package
@@ -129,6 +154,10 @@ jobs:
           go test -short -count=1 -timeout=120s ./pkg/... ./cmd/... ./internal/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go vet ./pkg/... ./cmd/... ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad test -short -count=1 -timeout=120s ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad vet ./...
           exit $LASTEXITCODE
       - name: Native repeated race and shuffle
         run: |
@@ -142,4 +171,10 @@ jobs:
           go test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s ./pkg/... ./cmd/... ./internal/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test -race -short -shuffle=on -count=3 -timeout=120s ./pkg/... ./cmd/... ./internal/...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad test -race -short -shuffle=on -count=3 -timeout=120s ./...
           exit $LASTEXITCODE

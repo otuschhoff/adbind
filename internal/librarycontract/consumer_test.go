@@ -57,7 +57,8 @@ func TestExternalConsumerLDAPSelection(t *testing.T) {
 	root, directory := libraryRoot(t), t.TempDir()
 	module := "module example.test/adbind-consumer\n\ngo 1.26.0\n\n" +
 		"require (\n github.com/otuschhoff/adbind v0.0.0\n github.com/go-ldap/ldap/v3 " + version + "\n)\n\n" +
-		"replace github.com/otuschhoff/adbind => " + strconv.Quote(filepath.ToSlash(root)) + "\n"
+		"replace github.com/otuschhoff/adbind => " + strconv.Quote(filepath.ToSlash(root)) + "\n" +
+		"replace github.com/otuschhoff/adbind/ad => " + strconv.Quote(filepath.ToSlash(filepath.Join(root, "ad"))) + "\n"
 	if err := os.WriteFile(filepath.Join(directory, "go.mod"), []byte(module), 0600); err != nil {
 		t.Fatal(err)
 	}

@@ -94,9 +94,8 @@ func TestFlightsCancelOnlyLastWaiterAndDrain(t *testing.T) {
 	budget, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	for {
-		flights.mu.Lock()
-		joined := flights.pending["query"].waiters == 2
-		flights.mu.Unlock()
+		_, waiters := flights.Snapshot()
+		joined := waiters == 2
 		if joined {
 			break
 		}
@@ -135,9 +134,7 @@ func TestFlightsCancelOnlyLastWaiterAndDrain(t *testing.T) {
 	default:
 		t.Fatal("last waiter returned before drain")
 	}
-	flights.mu.Lock()
-	defer flights.mu.Unlock()
-	if len(flights.pending) != 0 {
+	if lookups, waiters := flights.Snapshot(); lookups != 0 || waiters != 0 {
 		t.Fatal("flight leaked")
 	}
 }
