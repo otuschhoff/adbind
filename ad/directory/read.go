@@ -1,0 +1,124 @@
+// Package directory provides schema-neutral, complete unique AD reads.
+// It imposes no POSIX eligibility or SID/UID mapping.
+package directory
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/ldapclient"
+)
+
+var (
+	ErrNotFound           = errors.New("directory object not found")
+	ErrAmbiguous          = errors.New("directory result is ambiguous")
+	ErrMissingAttribute   = errors.New("directory attribute missing")
+	ErrAmbiguousAttribute = errors.New("directory attribute has multiple values")
+	ErrMalformed          = errors.New("malformed directory data")
+)
+
+type Searcher interface {
+	Search(context.Context, *ldap.SearchRequest) ([]ldapclient.Entry, error)
+}
+
+type Selector struct{ filter string }
+
+func UserBySAM(name string) (Selector, error) {
+	if name == "" || len(name) > 1024 || strings.ContainsRune(name, 0) {
+		return Selector{}, fmt.Errorf("bounded account name required")
+	}
+	return Selector{filter: "(&(objectCategory=person)(objectClass=user)(sAMAccountName=" + ldap.EscapeFilter(name) + "))"}, nil
+}
+
+func FindUnique(ctx context.Context, searcher Searcher, base string, selector Selector, attributes []string) (*ldapclient.Entry, error) {
+	if ctx == nil || searcher == nil || base == "" || selector.filter == "" || len(attributes) > 128 {
+		return nil, fmt.Errorf("explicit bounded unique-read inputs required")
+	}
+	if _, err := ldap.ParseDN(base); err != nil {
+		return nil, fmt.Errorf("invalid directory base: %w", err)
+	}
+	for _, name := range attributes {
+		if name == "" || len(name) > 256 || strings.ContainsAny(name, "\x00\r\n ()") {
+			return nil, fmt.Errorf("invalid LDAP attribute selector")
+		}
+	}
+	request := ldap.NewSearchRequest(base, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 2, 0, false, selector.filter, append([]string(nil), attributes...), nil)
+	entries, err := searcher.Search(ctx, request)
+	if err != nil {
+		// A size-limit or incomplete search is never a confirmed unique result.
+		return nil, err
+	}
+	if len(entries) == 0 {
+		return nil, ErrNotFound
+	}
+	if len(entries) != 1 {
+		return nil, ErrAmbiguous
+	}
+	entry := entries[0]
+	if entry.DN == "" {
+		return nil, ErrMalformed
+	}
+	if _, err := ldap.ParseDN(entry.DN); err != nil {
+		return nil, errors.Join(ErrMalformed, err)
+	}
+	return ownedEntry(entry), nil
+}
+
+func ownedEntry(entry ldapclient.Entry) *ldapclient.Entry {
+	copy := ldapclient.Entry{DN: entry.DN, Attributes: make([]ldapclient.Attribute, len(entry.Attributes))}
+	for index, attribute := range entry.Attributes {
+		values := make([][]byte, len(attribute.Values))
+		for position, value := range attribute.Values {
+			values[position] = append([]byte(nil), value...)
+		}
+		copy.Attributes[index] = ldapclient.Attribute{Name: attribute.Name, Values: values}
+	}
+	return &copy
+}
+
+// SingleValue refuses absent, repeated attributes or multi-valued data.
+// Mailbox syntax and recipient policy belong to the importing application.
+func SingleValue(entry *ldapclient.Entry, name string) (string, error) {
+	if entry == nil || name == "" {
+		return "", ErrMalformed
+	}
+	found := false
+	var values [][]byte
+	for _, attribute := range entry.Attributes {
+		if strings.EqualFold(attribute.Name, name) {
+			if found {
+				return "", ErrAmbiguousAttribute
+			}
+			found = true
+			values = attribute.Values
+		}
+	}
+	if !found || len(values) == 0 || len(values) == 1 && len(values[0]) == 0 {
+		return "", ErrMissingAttribute
+	}
+	if len(values) != 1 {
+		return "", ErrAmbiguousAttribute
+	}
+	return string(values[0]), nil
+}
+
+// RootDSE returns the complete, unique root metadata entry without guessing a
+// naming context from a realm. No referrals or POSIX attributes are required.
+func RootDSE(ctx context.Context, searcher Searcher) (*ldapclient.Entry, error) {
+	if ctx == nil || searcher == nil {
+		return nil, fmt.Errorf("directory metadata inputs required")
+	}
+	request := ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 2, 0, false, "(objectClass=*)",
+		[]string{"defaultNamingContext", "configurationNamingContext", "rootDomainNamingContext", "dnsHostName", "supportedControl"}, nil)
+	entries, err := searcher.Search(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	if len(entries) != 1 || entries[0].DN != "" {
+		return nil, ErrMalformed
+	}
+	return ownedEntry(entries[0]), nil
+}

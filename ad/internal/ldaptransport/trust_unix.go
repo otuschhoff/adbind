@@ -1,0 +1,124 @@
+//go:build !windows
+
+package ldaptransport
+
+import (
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/internal/fileguard"
+	"golang.org/x/crypto/ocsp"
+)
+
+func systemRoots(diagnostic Diagnostic) (systemTrust, error) {
+	paths := []string{"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/pki/tls/cacert.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"}
+	explicitFile := os.Getenv("SSL_CERT_FILE")
+	if explicitFile != "" {
+		paths = []string{explicitFile}
+	}
+	pool := x509.NewCertPool()
+	hash := sha256.New()
+	total, files := 0, 0
+	add := func(path string, required bool) error {
+		body, err := fileguard.ReadRegularFile(path, 16<<20)
+		if err != nil {
+			return fmt.Errorf("read host CA input %s: %w", path, err)
+		}
+		total += len(body)
+		files++
+		if total > 64<<20 || files > 10000 {
+			return errors.New("host CA discovery exceeds bounded snapshot size")
+		}
+		if !pool.AppendCertsFromPEM(body) && required {
+			return fmt.Errorf("host CA bundle %s has no certificates", path)
+		}
+		hash.Write([]byte(path))
+		hash.Write([]byte{0})
+		hash.Write(body)
+		return nil
+	}
+	for _, path := range paths {
+		err := add(path, true)
+		if errors.Is(err, os.ErrNotExist) && explicitFile == "" {
+			continue
+		}
+		if err != nil {
+			return systemTrust{}, err
+		}
+		break
+	}
+	directories := []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
+	if value := os.Getenv("SSL_CERT_DIR"); value != "" {
+		directories = strings.Split(value, ":")
+	}
+	for _, directory := range directories {
+		entries, err := os.ReadDir(directory)
+		if errors.Is(err, os.ErrNotExist) && os.Getenv("SSL_CERT_DIR") == "" {
+			continue
+		}
+		if errors.Is(err, os.ErrPermission) && os.Getenv("SSL_CERT_DIR") == "" {
+			if diagnostic != nil {
+				diagnostic("[LDAP-TRUST] optional host CA directory %s is unreadable; using readable host CAs and ldap.tls_ca_file: %v", directory, err)
+			}
+			continue
+		}
+		if err != nil {
+			return systemTrust{}, fmt.Errorf("read host CA directory: %w", err)
+		}
+		if len(entries) > 10000 {
+			return systemTrust{}, errors.New("host CA directory exceeds bounded snapshot size")
+		}
+		for _, entry := range entries {
+			if entry.IsDir() {
+				continue
+			}
+			name := filepath.Join(directory, entry.Name())
+			info, err := os.Stat(name)
+			if err != nil {
+				return systemTrust{}, fmt.Errorf("inspect host CA input %s: %w", name, err)
+			}
+			if !info.Mode().IsRegular() {
+				continue
+			}
+			if err := add(name, false); err != nil {
+				return systemTrust{}, err
+			}
+		}
+	}
+	var fingerprint [32]byte
+	copy(fingerprint[:], hash.Sum(nil))
+	return systemTrust{pool: pool, fingerprint: fingerprint}, nil
+}
+
+func (t *Trust) verify(state tls.ConnectionState, host string) error {
+	chains, err := t.verifyFullChain(state, host)
+	if err != nil {
+		return err
+	}
+	if t.revocation != "strict" {
+		return nil
+	}
+	chain := chains[0]
+	if len(chain) > 2 {
+		return errors.New("strict LDAP revocation cannot establish intermediate CA revocation from a leaf-only OCSP staple on this platform")
+	}
+	if len(chain) < 2 || len(state.OCSPResponse) == 0 {
+		return errors.New("strict LDAP revocation requires a valid stapled OCSP response on this platform")
+	}
+	response, err := ocsp.ParseResponseForCert(state.OCSPResponse, chain[0], chain[1])
+	if err != nil {
+		return fmt.Errorf("LDAP OCSP validation: %w", err)
+	}
+	now := time.Now()
+	if response.Status != ocsp.Good || response.ThisUpdate.IsZero() || response.ThisUpdate.After(now) || response.NextUpdate.IsZero() || !now.Before(response.NextUpdate) {
+		return errors.New("LDAP OCSP response is revoked, unknown, stale or not yet valid")
+	}
+	return nil
+}
