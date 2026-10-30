@@ -1,7 +1,7 @@
 # Importable AD SDK and application separation
 
-**Status:** L0-L3 complete; L4 protected LDAP and directory reads is next.
-Protected LDAP, application-wide adoption and SDK release remain pending.
+**Status:** L0-L4 complete; L5 optional AD facade and examples is next.
+Combined facade, application-wide adoption and SDK release remain pending.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
@@ -96,7 +96,7 @@ mechanics; do not replace them with a few `net.LookupSRV` and `ldap.Dial` calls.
 
 ### Downstream module blocker: the LDAP fork
 
-[go.mod](go.mod) currently replaces `github.com/go-ldap/ldap/v3 v3.4.6` with
+[go.mod](go.mod) at L0 replaced `github.com/go-ldap/ldap/v3 v3.4.6` with
 `github.com/otuschhoff/ldap/v3 v3.0.0-20260212000640-570560be831a`.
 Go does **not** apply a dependency module's `replace` directives in an
 importer's main module; see [Go module replacement rules](https://go.dev/ref/mod#go-mod-file-replace).
@@ -126,9 +126,9 @@ undocumented break.
 ## 3. Target layout and dependency rules
 
 The following is the **target** layout, not a claim that every path exists.
-L1-L3 implement the module, observation/shared-work primitives, discovery,
-Netlogon, Kerberos/keytab owners and narrow application bridges. Protected LDAP
-and later feature packages below remain proposed:
+L1-L4 implement the module, observation/shared-work primitives, discovery,
+Netlogon, Kerberos/keytab owners, protected LDAP/directory reads and narrow
+application bridges. The combined facade and later packages remain proposed:
 
 ```text
 adbind/
@@ -298,8 +298,8 @@ upgrade unrelated to release correctness, or generic query framework rewrite.
 
 ## 5. Proposed public API shape
 
-Discovery and Kerberos surfaces below are implemented by L2/L3; protected LDAP
-and facade names remain proposed. None is a published stable API. Finalize
+Discovery, Kerberos and protected LDAP/directory surfaces below are implemented
+by L2-L4; the combined facade remains proposed. None is a published stable API. Finalize
 release contracts against external consumers before declaring stability.
 
 | Capability | Intended surface |
@@ -401,7 +401,7 @@ Required behavior:
 
 ## 8. LLM-executable implementation phases
 
-**L0-L3 are complete; L4-L8 remain pending.** Each ends in a reviewable commit containing
+**L0-L4 are complete; L5-L8 remain pending.** Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
 
@@ -522,9 +522,9 @@ compatibility without opening a network connection.
 An alternate manifest dropping the fork replacement and selecting this exact
 canonical version also passes the same discovery/bind/lease/query owner
 controls as the existing manifest, count3 under race. Root `go.mod`/`go.sum`
-stay unchanged in L0. L1 must use this canonical dependency when needed;
-L4 must remove the root bootstrap/vendor replacement when adopting the
-extracted LDAP implementation. A later upgrade needs its own parity checks.
+stay unchanged in L0. L4 adopts that exact canonical dependency in both modules
+and removes the root LDAP-fork replacement; only the unpublished local SDK
+source bootstrap remains. A later upgrade needs its own parity checks.
 Do not publish the SDK with the old v3.4.6 requirement and an ineffective
 dependency `replace`, or switch exported types to the fork's repository path.
 
@@ -562,9 +562,10 @@ isolation remains optional L8, not a new requirement silently added to L1.
 | Two simultaneous owners | Close/rotate/cancel one without changing the other's routing, credentials, trust or connection |
 | Candidate archives | `GOWORK=off`, SDK obtained from private file proxy, no SDK/fork replacement or sibling checkout; wrong dependency pin must fail |
 
-The current external-consumer test is a **source-replacement compile probe**,
-not archive/release qualification or a runnable SDK example. L5 implements the
-feature fixtures; L7 supplies independent archive consumption. Keep isolated
+The original L0 external-consumer test is a **source-replacement compile probe**.
+L2-L4 add runnable, source-isolated discovery, Kerberos and LDAP consumers;
+none proves archive/release qualification. L5 adds the combined example and
+L7 supplies independent archive consumption. Keep isolated
 module roots/outputs, offline prepared dependencies and explicit status codes;
 do not install modules automatically during the normal offline gate.
 
@@ -980,11 +981,92 @@ from the supported public API.
 
 **Prerequisite:** L3 and a consumer-correct LDAP dependency from L0.
 
+**Complete, scoped to offline protected-read extraction and source-isolated
+consumption.** Neither a live-AD result nor an SDK release certification.
+
 Separate endpoint/trust/session/paging mechanics from SID/POSIX conversion,
 trust enumeration and daemon cache. Add the optional GSSAPI binder and generic
 directory unique-read helpers. Reuse extracted helpers; retain existing
 transport/confidentiality/cancellation behavior rather than rewriting the wire.
 Migrate the corresponding legacy facade paths through adapters.
+
+**Implementation:** [ldapclient](ad/ldapclient/client.go) is a no-I/O constructor
+for one lazy, serialized, fixed-endpoint session. Explicit `NewTrust` or
+`NewTrustFromPEM` takes the trust snapshot; default protection is verified
+LDAPS/StartTLS, with optional borrowed
+[GSSAPI credentials](ad/ldapclient/gssapi/binder.go). Plain LDAP needs neither
+discovery nor Kerberos. The optional binder uses exact LDAP SPNs and scoped
+security contexts, never global credentials. `gss_seal` requires `ldap://` and
+mutual confidentiality; TLS plus seal is explicitly unsupported.
+
+One existing implementation now owns protected transport, native trust,
+framing, machine bind/sealing, context-aware reads and complete paging in
+`ad/internal/ldaptransport` and `ad/internal/ldapread`. Legacy transport/read
+facades and `QueryExecutor` delegate through narrow compatibility bridges.
+Application dial guards, logging and Windows trust policy remain application
+adapters, not SDK backedges. The canonical LDAP pin is source-equivalent to the
+former root fork; neither module carries a vendor replacement.
+
+Searches have a five-second total operation budget including the queue.
+Defaults are page 256, 1,000 records and 16 MiB aggregate decoded accounting;
+configured bounds are pages 1..4,096, records 1..100,000 and bytes
+1 KiB..256 MiB. Shared framed transport additionally bounds individual wire
+messages independently of aggregate result accounting. Only complete paging
+with terminal receipts returns owned entry/byte snapshots. Partial results,
+referrals, absent/repeated/stalled receipts and over-capacity replies fail;
+failed operations are never transparently replayed. Cancellation closes only
+the exclusively held connection. `Close(ctx)` stops admission, cancels and
+joins owned work and diagnostics; it never closes borrowed trust, dialers,
+binders or credential owners.
+
+[directory](ad/directory/read.go) adds an escaped `UserBySAM` selector,
+`FindUnique`, `RootDSE` and `SingleValue`. Missing objects, ambiguity, absent or
+multi-valued attributes and upstream failure remain distinct; no SID/POSIX
+eligibility or persistent cache projection is imposed. The
+[LDAP-only consumer](integration/library-consumers/ldap/main.go) demonstrates
+mail reads with explicit endpoint/trust, independent owners and no POSIX data.
+It is a source-isolated offline fixture, not published-module certification.
+
+**Qualification:** unchanged `make check` passes root and SDK formatting,
+tidiness, configured lint, build, tests, vet, both historical fixed-seed
+count2 races and random-shuffle count3, retaining 120-second package and
+300-second automount deadlines. All 28 original transport Test/Fuzz names
+across 14 files move with their implementation; existing root strict paging,
+protected machine-wire and executable controls remain active.
+
+The separate consumer runs mail/not-found/ambiguous/missing-mail/outage
+controls against private TLS peers from an empty read-only working directory;
+closing one owner leaves the other working. Linux/Windows dependency
+selections reject discovery, Kerberos, daemon packages and copied LDAP
+replacements. Root synthetic KDC tests exercise the real optional binder over
+TLS and mutual GSS sealing, including sealed session reuse after credential
+owner shutdown. Canonical and former-fork source equivalence covers 44
+Go/module files; the frozen v3.4.6 negative still reaches its actual missing
+API, independently of the corrected application/SDK version requirements.
+
+Native Linux amd64 race/count3 coverage and SDK/root union measure:
+`ldapclient` 132/153 statements (86.27%), optional GSSAPI 15/18 (83.33%),
+`directory` 52/55 (94.55%), shared reads 119/148 (80.41%) and shared transport
+557/683 (81.55%). These are statement measurements, not exhaustive branch
+proof. Native Linux 386 SDK and affected root controls also pass. Windows
+configured lint passes; Windows/amd64 and Linux/arm64 each cross-compile 33
+SDK package selections/20 test binaries, with **no execution** claimed.
+Native Windows certificate-store/revocation execution, live AD and publication
+remain external gates. Default lint is SDK zero and root 1,092
+(906 errcheck, 130 staticcheck, 56 unused): 32 removed, zero introduced
+relative to L3, with duplicate findings preserved and line offsets ignored.
+
+Reassessment corrected metadata snapshot ownership, malformed DNs, nil
+attributes/responses, producer drain, no-binder wire framing and explicit
+connection-cleanup error propagation. Initial failed setup/fixture/lint and
+stale-link receipts remain recorded. One whole-gate run also saw an executable
+startup cache-generation fence refusal; it did not recur in unchanged focused
+race count30 or the complete rerun. No fence, assertion, seed or deadline was
+weakened; the passing rerun is not proof against every intermittent failure.
+No unresolved reproducible L4-specific finding remains in the verified scope.
+Evidence includes `library-l4-final-measurements.log`,
+`library-l4-measurements-summary.txt`, `library-l4-contracts-reassessed.json`,
+`library-l4-startup-generation-repro.log` and `library-l4-make-check-final.log`.
 
 **Exit:** fixed-endpoint protected LDAP consumer does not import discovery or
 Kerberos unless its explicit adapter needs them. Preserve TLS and native trust,

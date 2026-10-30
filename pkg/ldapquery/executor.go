@@ -2,13 +2,13 @@ package ldapquery
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	ldapread "github.com/otuschhoff/adbind/ad/compat/ldapread"
 	"github.com/otuschhoff/adbind/pkg/ldapattr"
 	"github.com/otuschhoff/adbind/pkg/ldaputil"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -148,109 +148,13 @@ func (qe *QueryExecutor) SearchWithPaging(searchRequest *ldap.SearchRequest) (en
 	method := "QueryExecutor.SearchWithPaging"
 	queryType := "search.paged"
 	defer func() { qe.observe(queryType, method, start, err) }()
-	if searchRequest == nil {
+	entries, err = ldapread.Paging(ctx, func(ctx context.Context, request *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		return qe.searcher.Search(request)
+	}, searchRequest, ldapread.PagingOptions{PageSize: qe.pageSize, MaxEntries: qe.maxEntries, MaxBytes: qe.maxBytes, Strict: qe.strictPaging})
+	if errors.Is(err, ldapread.ErrMalformed) {
 		return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
 	}
-	if qe.strictPaging && (qe.pageSize <= 0 || qe.maxEntries <= 0 || qe.maxBytes <= 0) {
-		return nil, fmt.Errorf("strict complete paging requires positive page, record and byte bounds")
-	}
-	request := *searchRequest
-	totalBytes := 0
-	cookies := make(map[[32]byte]bool)
-	var pagingControl *ldap.ControlPaging
-	if qe.pageSize > 0 {
-		entries = make([]*ldap.Entry, 0, qe.pageSize)
-		pagingControl = ldap.NewControlPaging(uint32(qe.pageSize))
-		request.Controls = make([]ldap.Control, 0, len(searchRequest.Controls)+1)
-		for _, control := range searchRequest.Controls {
-			if control == nil {
-				return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
-			}
-			if control.GetControlType() != ldap.ControlTypePaging {
-				request.Controls = append(request.Controls, control)
-			}
-		}
-		request.Controls = append(request.Controls, pagingControl)
-	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		sr, err := qe.searcher.Search(&request)
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil {
-			return nil, err
-		}
-		if sr == nil {
-			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
-		}
-		if len(sr.Referrals) != 0 {
-			return nil, fmt.Errorf("complete LDAP search returned unresolved referrals")
-		}
-		for _, entry := range sr.Entries {
-			if entry == nil {
-				return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
-			}
-			if qe.maxEntries > 0 {
-				size := len(entry.DN) + 128
-				for _, attr := range entry.Attributes {
-					if attr == nil {
-						return nil, fmt.Errorf("complete LDAP search returned nil attribute")
-					}
-					size += len(attr.Name) + 96
-					for _, value := range attr.Values {
-						size += len(value) + 32
-					}
-					for _, value := range attr.ByteValues {
-						size += len(value) + 32
-					}
-				}
-				if size > qe.maxBytes-totalBytes {
-					return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("complete inventory exceeds byte budget"))
-				}
-				totalBytes += size
-			}
-		}
-		if qe.maxEntries > 0 && len(sr.Entries) > qe.maxEntries-len(entries) {
-			return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("complete inventory exceeds record budget"))
-		}
-		if pagingControl == nil {
-			return sr.Entries, nil
-		}
-		entries = append(entries, sr.Entries...)
-
-		if qe.strictPaging && (len(sr.Controls) != 1 || sr.Controls[0] == nil ||
-			sr.Controls[0].GetControlType() != ldap.ControlTypePaging || len(sr.Entries) > qe.pageSize) {
-			return nil, fmt.Errorf("complete LDAP search has invalid paging receipt or page size")
-		}
-		control := ldap.FindControl(sr.Controls, ldap.ControlTypePaging)
-		if control == nil {
-			if qe.strictPaging {
-				return nil, fmt.Errorf("complete LDAP search omitted paging receipt")
-			}
-			return entries, nil
-		}
-		pagingResult, ok := control.(*ldap.ControlPaging)
-		if !ok || pagingResult == nil {
-			return nil, &ldapattr.MappingError{Attribute: "search", Kind: ldapattr.ErrInvalidMapping}
-		}
-		if qe.strictPaging && len(pagingResult.Cookie) > 4096 {
-			return nil, fmt.Errorf("complete LDAP search has an oversized paging cookie")
-		}
-		if len(pagingResult.Cookie) == 0 {
-			return entries, nil
-		}
-		if qe.strictPaging {
-			hash := sha256.Sum256(pagingResult.Cookie)
-			if len(sr.Entries) == 0 || cookies[hash] {
-				return nil, fmt.Errorf("complete LDAP search returned invalid or repeated paging progress")
-			}
-			cookies[hash] = true
-		}
-		pagingControl.SetCookie(append([]byte(nil), pagingResult.Cookie...))
-	}
+	return entries, err
 }
 
 // GetUserByName retrieves a user by username.

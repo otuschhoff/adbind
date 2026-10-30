@@ -1,0 +1,324 @@
+// Package ldapclient owns fixed-endpoint protected LDAP sessions and bounded reads.
+// It does not import discovery, Kerberos, POSIX mapping or application state.
+package ldapclient
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/internal/conn"
+	"github.com/otuschhoff/adbind/ad/internal/ldapread"
+	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
+	"github.com/otuschhoff/adbind/ad/observe"
+)
+
+var (
+	ErrClosed                = errors.New("LDAP client closed")
+	ErrCapacity              = errors.New("LDAP read capacity exceeded")
+	ErrMalformed             = ldapread.ErrMalformed
+	ErrProtection            = transport.ErrProtection
+	ErrUnsupportedProtection = transport.ErrUnsupportedProtection
+)
+
+const (
+	defaultPageSize   = 256
+	defaultMaxEntries = 1000
+	defaultMaxBytes   = 16 << 20
+	maxPageSize       = 4096
+	maxReadEntries    = 100000
+	minReadBytes      = 1024
+	maxReadBytes      = 256 << 20
+)
+
+type Trust = transport.Trust
+type TrustPolicy = transport.Policy
+type ProtectionError = transport.ProtectionError
+type Dialer = transport.Dialer
+
+// Trust loading is explicit I/O, separate from the no-I/O client constructor.
+func NewTrust(policy TrustPolicy) (*Trust, error) { return transport.NewTrust(policy) }
+func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
+	return transport.NewTrustFromPEM(policy, body)
+}
+
+// SecurityContext is a scoped binder operation, never a shared credential client.
+type SecurityContext interface {
+	transport.MachineClient
+	RequireConfidentiality() error
+}
+
+// Binder is borrowed. Returned contexts transfer to the session and are deleted
+// on failed setup or session close. Implementations must honor cancellation.
+type Binder interface {
+	SPN(string) (string, error)
+	NewContext(context.Context, string, *tls.ConnectionState) (SecurityContext, error)
+}
+
+type Options struct {
+	Endpoint                       string
+	Trust                          *Trust
+	Protection                     string
+	Dialer                         Dialer
+	Binder                         Binder
+	PageSize, MaxEntries, MaxBytes int
+	Hooks                          observe.Hooks
+}
+
+// Client serializes operations on one lazily connected session. Cancellation
+// closes only the exclusively held session; it never closes another request's.
+// A later operation may create a fresh session; failed reads are not replayed.
+type Client struct {
+	mu      sync.Mutex
+	options Options
+	host    string
+	ctx     context.Context
+	cancel  context.CancelFunc
+	gate    chan struct{}
+	closed  bool
+	active  int
+	changed chan struct{}
+	session *ldap.Conn
+	raw     net.Conn
+}
+
+type Attribute struct {
+	Name   string
+	Values [][]byte
+}
+
+// Entry is an owned snapshot with no pooled connection or schema requirements.
+type Entry struct {
+	DN         string
+	Attributes []Attribute
+}
+
+func New(options Options) (*Client, error) {
+	endpoint, err := transport.Endpoint(options.Endpoint)
+	if err != nil {
+		return nil, err
+	}
+	if options.Protection == "" {
+		options.Protection = "tls"
+	}
+	if err := transport.ValidatePolicy(transport.Policy{Protection: options.Protection}); err != nil {
+		return nil, err
+	}
+	if options.Protection == "tls" && options.Trust == nil {
+		return nil, fmt.Errorf("verified TLS trust snapshot required")
+	}
+	if options.Protection == "gss_seal" && (options.Binder == nil || endpoint.Scheme != "ldap") {
+		return nil, fmt.Errorf("gss_seal requires an explicit binder and ldap:// endpoint")
+	}
+	if options.PageSize == 0 {
+		options.PageSize = defaultPageSize
+	}
+	if options.MaxEntries == 0 {
+		options.MaxEntries = defaultMaxEntries
+	}
+	if options.MaxBytes == 0 {
+		options.MaxBytes = defaultMaxBytes
+	}
+	if options.PageSize < 1 || options.PageSize > maxPageSize || options.MaxEntries < 1 || options.MaxEntries > maxReadEntries || options.MaxBytes < minReadBytes || options.MaxBytes > maxReadBytes {
+		return nil, fmt.Errorf("invalid LDAP read bounds")
+	}
+	if options.PageSize > options.MaxEntries {
+		options.PageSize = options.MaxEntries
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Client{options: options, host: endpoint.Hostname(), ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{})}, nil
+}
+
+func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {
+	if ctx == nil {
+		return nil, nil, fmt.Errorf("LDAP operation context is nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	client.mu.Lock()
+	if client.closed {
+		client.mu.Unlock()
+		return nil, nil, ErrClosed
+	}
+	client.active++
+	client.mu.Unlock()
+	work, cancel := context.WithTimeout(ctx, ldapread.OperationTimeout)
+	canceled := make(chan struct{})
+	stop := context.AfterFunc(client.ctx, func() { defer close(canceled); cancel() })
+	finish := func() {
+		if !stop() {
+			<-canceled
+		}
+		cancel()
+		client.mu.Lock()
+		client.active--
+		close(client.changed)
+		client.changed = make(chan struct{})
+		client.mu.Unlock()
+	}
+	select {
+	case client.gate <- struct{}{}:
+		if err := work.Err(); err != nil {
+			<-client.gate
+			finish()
+			return nil, nil, err
+		}
+		return work, func() { <-client.gate; finish() }, nil
+	case <-work.Done():
+		err := work.Err()
+		finish()
+		return nil, nil, err
+	}
+}
+
+// Search requires complete paging receipts and refuses partial results,
+// referrals, repeated cookies and aggregate record/byte limit violations.
+// The request is copied; controls are not mutated.
+func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (entries []Entry, resultErr error) {
+	ctx, finish, err := client.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	started := time.Now()
+	defer func() { client.options.Hooks.Completed(ctx, "ldap_search", started, resultErr) }()
+	if request == nil {
+		return nil, fmt.Errorf("LDAP search request required")
+	}
+	if err := client.connect(ctx); err != nil {
+		return nil, err
+	}
+	stop := conn.CloseOnCancel(ctx, client.raw)
+	defer stop()
+	keep := false
+	defer func() {
+		if !keep {
+			resultErr = errors.Join(resultErr, client.disconnect())
+		}
+	}()
+	limit := client.options.MaxEntries
+	if request.SizeLimit > 0 && request.SizeLimit < limit {
+		limit = request.SizeLimit
+	}
+	size := min(client.options.PageSize, limit)
+	rows, err := ldapread.Paging(ctx, func(ctx context.Context, query *ldap.SearchRequest) (*ldap.SearchResult, error) {
+		return ldapread.SearchBounded(ctx, client.session, query, client.options.MaxBytes)
+	}, request, ldapread.PagingOptions{PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true})
+	if err != nil {
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultAdminLimitExceeded) {
+			err = errors.Join(ErrCapacity, err)
+		}
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	entries = make([]Entry, len(rows))
+	for index, row := range rows {
+		entry := Entry{DN: row.DN, Attributes: make([]Attribute, len(row.Attributes))}
+		for position, attribute := range row.Attributes {
+			if attribute == nil {
+				return nil, ErrMalformed
+			}
+			values := attribute.ByteValues
+			if len(values) == 0 {
+				values = make([][]byte, len(attribute.Values))
+				for index, value := range attribute.Values {
+					values[index] = []byte(value)
+				}
+			}
+			copyValues := make([][]byte, len(values))
+			for index, value := range values {
+				copyValues[index] = append([]byte(nil), value...)
+			}
+			entry.Attributes[position] = Attribute{Name: attribute.Name, Values: copyValues}
+		}
+		entries[index] = entry
+	}
+	keep = true
+	return entries, nil
+}
+
+func (client *Client) connect(ctx context.Context) error {
+	if client.session != nil && !client.session.IsClosing() {
+		return nil
+	}
+	if err := client.disconnect(); err != nil {
+		return err
+	}
+	var trust *tls.Config
+	var err error
+	if client.options.Protection == "tls" {
+		trust, err = client.options.Trust.TLSConfig(client.host)
+		if err != nil {
+			return err
+		}
+	}
+	if client.options.Binder == nil {
+		client.session, client.raw, err = transport.Dial(transport.WithOptions(ctx, transport.Options{ProxyFrames: true}), client.options.Endpoint, trust, client.options.Dialer, nil)
+	} else {
+		spn, spnErr := client.options.Binder.SPN(client.host)
+		if spnErr != nil {
+			return spnErr
+		}
+		client.session, client.raw, err = transport.DialMachine(ctx, client.options.Endpoint, trust, client.options.Dialer, nil,
+			transport.MachineBind{SPN: spn, Protection: client.options.Protection, Proxy: true,
+				NewContext: func(ctx context.Context, state *tls.ConnectionState) (transport.MachineClient, error) {
+					security, err := client.options.Binder.NewContext(ctx, client.host, state)
+					if err == nil && security != nil && client.options.Protection == "gss_seal" {
+						if requireErr := security.RequireConfidentiality(); requireErr != nil {
+							return nil, errors.Join(requireErr, security.DeleteSecContext())
+						}
+					}
+					return security, err
+				}})
+	}
+	return err
+}
+
+func (client *Client) disconnect() error {
+	session, raw := client.session, client.raw
+	client.session, client.raw = nil, nil
+	if session != nil {
+		return session.Close()
+	}
+	if raw != nil {
+		return raw.Close()
+	}
+	return nil
+}
+
+// Close stops admission and joins active/queued operations and diagnostics.
+// A canceled cleanup still stops work; a later Close may complete the drain.
+func (client *Client) Close(ctx context.Context) error {
+	if ctx == nil {
+		return fmt.Errorf("LDAP cleanup context is nil")
+	}
+	client.mu.Lock()
+	client.closed = true
+	client.cancel()
+	client.mu.Unlock()
+	for {
+		client.mu.Lock()
+		active, changed := client.active, client.changed
+		client.mu.Unlock()
+		if active == 0 {
+			// No operation can hold the gate after decrementing active.
+			client.gate <- struct{}{}
+			err := client.disconnect()
+			<-client.gate
+			return err
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}

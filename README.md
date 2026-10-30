@@ -1517,9 +1517,23 @@ the independent SDK module, shared work, diagnostics and dual-module gates.
 L2 implements instance-owned discovery and optional Netlogon without importing
 the daemon, LDAP, Kerberos or disk persistence. L3 implements independent
 keytab-backed credentials, scoped ticket/GSSAPI operations and optional
-locator routing. Protected LDAP and the combined recipient-read example
-remain later phases. The root's `./ad`
+locator routing. L4 implements fixed-endpoint protected LDAP, the optional
+borrowed-credentials GSSAPI adapter, and schema-neutral unique/mail reads.
+The combined discovery/credential/query facade remains L5. The root's `./ad`
 replacement is an unpublished development bootstrap, not distribution evidence.
+
+For fixed-endpoint reads, use `ad/ldapclient.New` with an explicit endpoint and
+trust snapshot (`NewTrust` or `NewTrustFromPEM`). Construction performs no I/O;
+`Search(ctx, request)` lazily opens a verified TLS session and returns owned,
+bounded, complete snapshots, never partial successes. Optional
+`ad/ldapclient/gssapi.New(credentials, realm)` borrows a Kerberos owner for
+machine authentication or `gss_seal`; importing plain `ldapclient` does not
+pull discovery or Kerberos implementations. No raw pooled connection is exposed.
+`directory.UserBySAM`, `FindUnique` and `SingleValue` support a user's mail
+attribute without any POSIX attributes; `RootDSE` reads naming-context metadata.
+Use a separate bounded cleanup context for `Close`; client shutdown does not
+close borrowed dependencies. See the [LDAP-only consumer](integration/library-consumers/ldap/main.go)
+and [L4 ownership, bounds and qualification](GO_LIBRARY_DESIGN.md#l4-extract-protected-ldap-and-directory-reads).
 
 For discovery-only use, import `github.com/otuschhoff/adbind/ad/discovery`:
 
