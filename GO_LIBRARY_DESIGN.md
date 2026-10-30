@@ -1,7 +1,7 @@
 # Importable AD SDK and application separation
 
-**Status:** L0-L2 complete; L3 credential and ticket ownership is next.
-Credentials, protected LDAP and SDK release remain pending.
+**Status:** L0-L3 complete; L4 protected LDAP and directory reads is next.
+Protected LDAP, application-wide adoption and SDK release remain pending.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
@@ -126,9 +126,9 @@ undocumented break.
 ## 3. Target layout and dependency rules
 
 The following is the **target** layout, not a claim that every path exists.
-L1-L2 implement the module, observation/shared-work primitives, discovery and
-Netlogon leaves, and narrow application bridges. Kerberos and later feature
-packages below remain proposed:
+L1-L3 implement the module, observation/shared-work primitives, discovery,
+Netlogon, Kerberos/keytab owners and narrow application bridges. Protected LDAP
+and later feature packages below remain proposed:
 
 ```text
 adbind/
@@ -146,6 +146,9 @@ adbind/
     compat/dns/                  legacy DNS/cache/tier adapter boundary
     compat/router/               legacy router/state adapter boundary
     compat/berwire/              legacy bounded BER adapter boundary
+    compat/credential/           legacy credential/cache/GSSAPI adapters
+    compat/keytab/               legacy safe keytab/principal adapter
+    compat/kdc/                  legacy KDC transport adapter
     discovery/                   DNS/SRV, DC roles, route health, site hints
     discovery/netlogon/          bounded unauthenticated CLDAP discovery
     kerberos/                    in-memory credentials, KDC transport, leases
@@ -161,6 +164,9 @@ adbind/
       dnsclient/                 shared wire cache, lookup and server-tier mechanics
       route/                     shared role health, ordering and callback ownership
       fileguard/                 minimal read-only file checks, OS-specific files
+      keytabfile/                bounded loader and metadata-only selection
+      credential/                shared leases, snapshots, tickets and GSSAPI
+      kdc/                       bounded outbound KDC framing/failover
       berwire/                   bounded BER checks shared with Netlogon
     examples/admail/              small SDK-only recipient-resolution example
   integration/library-consumers/ separate-module acceptance fixtures
@@ -292,9 +298,9 @@ upgrade unrelated to release correctness, or generic query framework rewrite.
 
 ## 5. Proposed public API shape
 
-Names below describe the intended surface; they are **not callable APIs today**.
-Finalize exact types against extraction prototypes and external consumers
-before declaring a stable release.
+Discovery and Kerberos surfaces below are implemented by L2/L3; protected LDAP
+and facade names remain proposed. None is a published stable API. Finalize
+release contracts against external consumers before declaring stability.
 
 | Capability | Intended surface |
 |---|---|
@@ -395,7 +401,7 @@ Required behavior:
 
 ## 8. LLM-executable implementation phases
 
-**L0-L2 are complete; L3-L8 remain pending.** Each ends in a reviewable commit containing
+**L0-L3 are complete; L4-L8 remain pending.** Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
 
@@ -863,10 +869,105 @@ in the SDK path. Authenticated site refinement stays outside this phase.
 
 **Prerequisite:** L2, so the existing discovery adapter can be exercised.
 
-Move safe principal selection, bounded keytab reads, context-bound KDC
-transport, ticket/client caches, lease serialization and generation retirement.
-Keep provisioning, proxy listeners and default-service globals in root
-packages. Add the optional locator adapter; the Kerberos core must not import it.
+**Complete within the offline, source-bootstrap scope below.**
+
+**Ownership and structure.** [The credential owner](ad/kerberos/kerberos.go)
+borrows an explicit KDC provider and optional cancellation-aware dialer.
+Construction validates an absolute keytab path, exact principal/realm and
+capacity policy without reading credentials, networking or starting workers.
+The [metadata-only keytab API](ad/kerberos/keytab/) exposes inspection and safe
+principal selection, never vendor keytabs or raw keys.
+[Private file/keytab helpers](ad/internal/keytabfile/) preserve bounded,
+no-follow/private-file platform controls. Machine-join checks, provisioning,
+proxy listeners, default services and durable display metadata remain root-side.
+
+Root facades and the SDK share one [credential core](ad/internal/credential/)
+for AES policy, authenticated snapshots, bounded caches, serialized leases,
+ticket copies/metadata and GSSAPI integrity/sealing. Root retains metrics and
+legacy raw-client compatibility; the supported SDK surface exposes neither
+raw clients, keys nor cache dumps. [KDC mechanics](ad/internal/kdc/) preserve
+the four-worker race, five-second total budget, two-second transport budget,
+UDP/TCP fallback and 1 MiB framing. Application adapters retain recursive-proxy
+dial guards, topology and rich health classification. Error prose is
+lowercased for SDK lint; sentinel identities and wrapped causes are preserved.
+
+**Public contract and implementation decisions.**
+
+- `kerberos.New(Options)` owns one principal/security scope. Explicit providers
+  receive each requested realm, including referrals; the core never imports
+  discovery or silently consults host Kerberos configuration. Provider outputs
+  are bounded to 256 explicit host:port candidates. Password/protocol rejection
+  is not replayed as an availability retry; KDC service-unavailable and network
+  errors preserve failover.
+- `Acquire(ctx)` rereads a maximum 1 MiB keytab and fingerprints its contents.
+  Cache-miss work loads and owns its own verified copy; an independently
+  canceled caller cannot erase shared authentication keys. Replacement retires
+  the old generation and rejects stale publication/readers. SDK operations on
+  old leases fail with `ErrCredentialsChanged`; operations already admitted
+  retain their resources through completion.
+- Authenticated clients are reconstructed from owned snapshots to avoid
+  vendor renewal workers. Defaults remain 16 clients, 15-minute TTL and
+  64 service identities per client. Limits include pending and retained retired
+  generations. Expiry is bounded by the TGT, checked again after serialization;
+  capacity and expiry are distinguishable errors.
+- Opaque `Lease.ServiceTicket` returns only service/realm/expiry metadata.
+  `Lease.NewSecurityContext` returns a scoped GSSAPI interface supporting
+  mutual authentication and optional confidentiality, not a mutable client.
+  `Release` is idempotent and safe during use. Context setup retains a lease;
+  deletion/failure releases it. Sealed negotiation may release setup
+  credentials once the context owns all required message keys.
+- Cancellation/deadline/provider causes survive vendor networking errors that
+  format rather than unwrap their causes. Transport error capture occurs
+  within serialized use so a later operation cannot replace an earlier cause.
+  Optional instance hooks use fixed operation names and never log secrets.
+- `Close(ctx)` stops admission, cancels and joins authentication/operations,
+  maintenance and diagnostics, and waits for outstanding leases/contexts.
+  Uncooperative borrowers remain visible as incomplete drain; later close can
+  finish it. No borrowed provider, dialer or locator is closed.
+- [The optional locator adapter](ad/kerberos/discovery/) preserves SRV ports,
+  role health and configured IPv4/IPv6 addresses, with joined bounded address
+  dialing instead of ambient DNS. It explicitly routes one configured realm;
+  multi-realm routing requires a caller-owned provider policy. The Kerberos
+  core does not import it.
+
+**Acceptance.** [The separate consumer](integration/library-consumers/kerberos/)
+builds against an isolated SDK copy without LDAP, discovery, daemon or durable
+storage dependencies. Private synthetic KDCs issue encrypted TGTs/service
+tickets for two independent realms; the read-only-directory consumer performs
+scoped service and AP-REQ operations, closes one owner and continues using
+the other. Core protocol fixtures are shared with application tests; no live
+AD or credential provisioning is used. Lifecycle tests cover coalesced caller
+cancellation, expiry, replacement/capacity, failed authentication/recovery,
+release during use, context retention and bounded/repeated shutdown.
+
+This remains unpublished source-bootstrap evidence, not L7 archive consumption,
+native Windows/ARM execution, native SSPI or authorized live AD certification.
+
+**Final qualification and reassessment.** The unchanged full `make check`
+passes on Go 1.26.9, retaining both fixed shuffle seeds/count2, random count3
+and 120s/300s deadlines. Linux/Windows configured lint, native Linux/386 SDK
+and selected application controls pass. Each Windows/amd64 and Linux/arm64
+SDK cross-build checks 24 packages and produces 15 test binaries; none are
+executed. Uncapped duplicate-preserving default lint is root 1,124 versus
+L2's 1,138 (14 removed, none introduced), SDK zero. Combined SDK/legacy
+statement coverage is credentials 531/672 (79.02%), KDC 138/148 (93.24%),
+keytab core 81/82 (98.78%), fileguard 26/28 (92.86%), and public Kerberos
+199/241 (82.57%); these are measured coverage, not exhaustive branch proof.
+
+Reassessment corrected vendor error-cause loss, shared key ownership,
+release-between-operation stages, operation/diagnostic drain accounting,
+queued expiry checks and locator-address dialing without ambient DNS.
+The queued-expiry control passes race count100; unchanged GSSAPI mutual,
+untrusted-token, integrity/sealing and setup-reference controls move with
+their implementation, while root sealed-LDAP wire/reuse controls remain.
+An application control verifies that SDK construction/use/shutdown cannot
+reconfigure its default service. No reproducible L3-specific finding remains
+in the verified scope. Evidence includes `library-l3-make-check-final.log`,
+`library-l3-final-measurements.log`, `library-l3-measurements-summary.txt`,
+`library-l3-queued-expiry-count100.log` and the parent-commit/dirty-tree
+`library-l3-contracts-reassessed.json`. Initial cancellation, syntax/lint
+and evidence-path failures remain recorded in their earlier receipts; passing
+rechecks do not turn setup failures into native/live certification.
 
 **Exit:** Kerberos-only consumer obtains a scoped credential/service operation
 using private synthetic KDC fixtures without LDAP or daemon dependencies.

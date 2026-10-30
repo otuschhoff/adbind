@@ -1,0 +1,21 @@
+package credential
+
+import "github.com/otuschhoff/gokrb5/v8/credentials"
+
+func EraseCredentialExport(snapshot *credentials.CCache) {
+	if snapshot == nil {
+		return
+	}
+	for _, credential := range snapshot.GetEntries() {
+		for _, secret := range [][]byte{credential.Key.KeyValue, credential.Ticket, credential.SecondTicket} {
+			for index := range secret {
+				secret[index] = 0
+			}
+		}
+		for _, auth := range credential.AuthData {
+			for index := range auth.ADData {
+				auth.ADData[index] = 0
+			}
+		}
+	}
+}

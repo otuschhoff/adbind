@@ -14,7 +14,10 @@ import (
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/gokrb5/v8/client"
+	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	krb5gssapi "github.com/otuschhoff/gokrb5/v8/gssapi"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/spnego"
 	"github.com/otuschhoff/gokrb5/v8/types"
@@ -92,8 +95,12 @@ func (r *serverSealedReader) Read(p []byte) (int, error) {
 }
 
 func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
-	adapter, key := testGSSContext(t)
-	adapter.state, adapter.auth = gssNew, types.Authenticator{}
+	value := client.NewWithKeytab("machine$", "EXAMPLE.TEST", keytab.New(), krbconfig.New())
+	defer value.Destroy()
+	key := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{42}, 32)}
+	ticket := messages.Ticket{TktVNO: 5, Realm: "EXAMPLE.TEST", SName: types.PrincipalName{NameType: 2, NameString: []string{"ldap", "dc.example.test"}}, EncPart: types.EncryptedData{EType: 18, KVNO: 263, Cipher: []byte{1, 2, 3}}}
+	adapter := NewGSSAPIClient(value, ticket, key, false)
+	defer func() { _ = adapter.DeleteSecContext() }()
 	if err := adapter.RequireConfidentiality(); err != nil {
 		t.Fatal(err)
 	}
@@ -230,7 +237,7 @@ func TestGSSAPISealedLDAPSearchPagingAndReuse(t *testing.T) {
 		t.Fatal("paging cookie was visible on sealed wire")
 	}
 	conn.Close()
-	if adapter.state != gssDeleted {
+	if !adapter.Deleted() {
 		t.Fatal("LDAP close did not dispose the sealed context")
 	}
 }

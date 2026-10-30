@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
-	"time"
 
+	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	"github.com/otuschhoff/adbind/pkg/logging"
 
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
@@ -15,9 +15,6 @@ import (
 type configBuilder struct {
 	debug atomic.Bool
 }
-
-var strongEnctypeNames = []string{"aes256-cts-hmac-sha1-96", "aes128-cts-hmac-sha1-96"}
-var strongEnctypeIDs = []int32{18, 17}
 
 // NewConfigBuilder creates a new Kerberos configuration builder.
 func NewConfigBuilder() ConfigBuilder {
@@ -77,37 +74,10 @@ func (cb *configBuilder) EnsureTGSOptions(cfg *krbconfig.Config) {
 	if cfg == nil {
 		return
 	}
-
-	// Enforce strong crypto only (AES256/AES128). This affects both AS-REQ and TGS-REQ.
-	cfg.LibDefaults.AllowWeakCrypto = false
-	cfg.LibDefaults.DefaultTGSEnctypes = append([]string(nil), strongEnctypeNames...)
-	cfg.LibDefaults.DefaultTktEnctypes = append([]string(nil), strongEnctypeNames...)
-	cfg.LibDefaults.PermittedEnctypes = append([]string(nil), strongEnctypeNames...)
-	cfg.LibDefaults.DefaultTGSEnctypeIDs = append([]int32(nil), strongEnctypeIDs...)
-	cfg.LibDefaults.DefaultTktEnctypeIDs = append([]int32(nil), strongEnctypeIDs...)
-	cfg.LibDefaults.PermittedEnctypeIDs = append([]int32(nil), strongEnctypeIDs...)
-
-	// Enable host canonicalization for service ticket acquisition
-	if !cfg.LibDefaults.Canonicalize {
-		cfg.LibDefaults.Canonicalize = true
-	}
-
-	// Set renewal lifetime based on ticket lifetime
-	if cfg.LibDefaults.RenewLifetime == 0 {
-		if cfg.LibDefaults.TicketLifetime > 0 {
-			cfg.LibDefaults.RenewLifetime = cfg.LibDefaults.TicketLifetime
-		} else {
-			// Default to 24 hours if not specified
-			cfg.LibDefaults.RenewLifetime = 24 * time.Hour
-		}
-	}
-
-	// Ensure DNS lookup is disabled (we'll do it ourselves)
-	if cfg.LibDefaults.DNSLookupKDC {
-		cfg.LibDefaults.DNSLookupKDC = false
-		if cb.debug.Load() {
-			logging.Info("[KRB5-CONFIG] Disabled DNS KDC lookup (using explicit KDC)")
-		}
+	wasDNS := cfg.LibDefaults.DNSLookupKDC
+	credential.Configure(cfg)
+	if wasDNS && cb.debug.Load() {
+		logging.Info("[KRB5-CONFIG] Disabled DNS KDC lookup (using explicit KDC)")
 	}
 }
 

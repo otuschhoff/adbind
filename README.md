@@ -1515,8 +1515,10 @@ The [Go SDK/library separation](GO_LIBRARY_DESIGN.md) owns the phased migration.
 L0 freezes contracts and verifies the canonical LDAP dependency; L1 establishes
 the independent SDK module, shared work, diagnostics and dual-module gates.
 L2 implements instance-owned discovery and optional Netlogon without importing
-the daemon, LDAP, Kerberos or disk persistence. Credential/LDAP extraction and
-the combined recipient-read example remain later phases. The root's `./ad`
+the daemon, LDAP, Kerberos or disk persistence. L3 implements independent
+keytab-backed credentials, scoped ticket/GSSAPI operations and optional
+locator routing. Protected LDAP and the combined recipient-read example
+remain later phases. The root's `./ad`
 replacement is an unpublished development bootstrap, not distribution evidence.
 
 For discovery-only use, import `github.com/otuschhoff/adbind/ad/discovery`:
@@ -1540,6 +1542,26 @@ See [options and result contracts](ad/discovery/types.go), the
 [separate SDK-only consumer](integration/library-consumers/discovery/main.go)
 and [L2 ownership/limits](GO_LIBRARY_DESIGN.md#l2-extract-instance-owned-discovery).
 These APIs are implemented but not published or certified against live AD.
+
+For Kerberos-only use, import `github.com/otuschhoff/adbind/ad/kerberos`:
+
+- Construct `New(Options)` with an absolute provisioned `Keytab`, explicit
+  `Principal`/realm and borrowed `KDCProvider`. Construction performs no I/O.
+- `Acquire(ctx)` returns an opaque lease. `ServiceTicket(ctx, spn)` returns
+  nonsecret metadata; `NewSecurityContext(ctx, spn)` supplies scoped GSSAPI
+  operations without exposing a vendor client or session keys.
+- Release leases and delete security contexts, including failed negotiation.
+  Replacement retires old credential generations; existing admitted work
+  retains its state. `Close(ctx)` cancels and joins work and reports leases or
+  uncooperative providers that have not drained.
+- Optional `kerberos/discovery.New` borrows a locator for explicit single-realm
+  SRV/health routing and configured-address dialing. The core does not import
+  discovery or LDAP. Providers must honor cancellation.
+
+See the [independent Kerberos consumer](integration/library-consumers/kerberos/main.go)
+and [L3 ownership and limits](GO_LIBRARY_DESIGN.md#l3-extract-credential-and-ticket-ownership).
+The SDK does not join machines, write keytabs, run KDC proxy listeners or mutate
+the daemon's default service.
 
 ### Architecture
 

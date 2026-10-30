@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"net/http"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	credential "github.com/otuschhoff/adbind/ad/compat/credential"
+	keytabcompat "github.com/otuschhoff/adbind/ad/compat/keytab"
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
@@ -149,8 +150,8 @@ func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 	for index := range key.KeyValue {
 		key.KeyValue[index] = 0
 	}
-	value.lease = lease
-	s.setActiveClientWithCacheKey(lease.Client, lease.entry.identity)
+	value.AttachLease(lease)
+	s.setActiveClientWithCacheKey(lease.Client, lease.Identity())
 	return value, nil
 }
 
@@ -206,6 +207,7 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	if kt == nil {
 		return nil, false, fmt.Errorf("missing loaded keytab")
 	}
+	defer keytabcompat.Erase(kt)
 	encoded, err := kt.Marshal()
 	if err != nil {
 		return nil, false, fmt.Errorf("failed to fingerprint keytab")
@@ -250,32 +252,26 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 		return nil, false, err
 	}
 	lease, cached, err := cache.acquireEpoch(ctx, cacheKey, epoch, func(work context.Context) (*client.Client, *clientControl, error) {
+		ownedKeytab, err := keytabLoad(cfg.Keytab)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to load owned keytab: %w", err)
+		}
+		defer keytabcompat.Erase(ownedKeytab)
+		body, err := ownedKeytab.Marshal()
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to fingerprint owned keytab: %w", err)
+		}
+		actual := sha256.Sum256(body)
+		clear(body)
+		if actual != digest {
+			return nil, nil, fmt.Errorf("keytab replaced during client creation: %w", context.Canceled)
+		}
 		transport := &leasedKDCTransport{ctx: work, override: override, homeRealm: realm}
-		login := client.NewWithKeytab(username, realm, kt, krbconf, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
-		defer login.Destroy()
-		if err := login.AffirmLogin(); err != nil {
-			return nil, nil, err
+		value, control, err := credential.Authenticate(username, realm, ownedKeytab, krbconf, transport)
+		if control == nil {
+			return value, nil, err
 		}
-		snapshot, err := login.CCache()
-		if err != nil {
-			return nil, nil, fmt.Errorf("authenticated Kerberos snapshot unavailable")
-		}
-		value, err := client.NewFromCCache(snapshot, krbconf, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: transport}))
-		if err != nil {
-			if value != nil {
-				value.Destroy()
-			}
-			eraseCredentialExport(snapshot)
-			return nil, nil, fmt.Errorf("authenticated Kerberos snapshot invalid")
-		}
-		var expiry time.Time
-		for _, credential := range snapshot.GetEntries() {
-			if len(credential.Server.PrincipalName.NameString) > 0 && credential.Server.PrincipalName.NameString[0] == "krbtgt" && (expiry.IsZero() || credential.EndTime.Before(expiry)) {
-				expiry = credential.EndTime
-			}
-		}
-		transport.clearContext()
-		return value, &clientControl{transport: transport, snapshot: snapshot, expires: expiry}, nil
+		return value, &clientControl{transport: control.Transport, snapshot: control.Snapshot, expires: control.Expires}, err
 	})
 	if err == nil {
 		s.mu.Lock()
@@ -320,9 +316,7 @@ func (s *Service) recordKeytab(path string, digest [32]byte, readGeneration uint
 	}
 	s.keytabDigests[path] = digest
 	cache := s.cache.(*memoryClientCache)
-	cache.mu.Lock()
-	epoch := cache.generation
-	cache.mu.Unlock()
+	epoch := cache.Epoch()
 	return s.credentialGeneration, epoch, nil
 }
 
@@ -335,7 +329,7 @@ func (s *Service) EnsureLogin(value *client.Client, cacheKey, principal, realm, 
 	if err := lease.Use(s.requestContext(), func(value *client.Client) error { return value.AffirmLogin() }); err != nil {
 		return nil, err
 	}
-	s.setActiveClientWithCacheKey(value, lease.entry.identity)
+	s.setActiveClientWithCacheKey(value, lease.Identity())
 	return value, nil
 }
 
@@ -365,71 +359,17 @@ func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.Encryptio
 
 func (s *Service) serviceTicket(ctx context.Context, lease *ClientLease, spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
 	stats.IncKRB()
-	request, explicitRealm := splitSPNRealm(spn)
-	if request == "" || len(spn) > 1024 {
-		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("invalid service principal name")
-	}
-	var ticket messages.Ticket
-	var key types.EncryptionKey
-	var cached bool
-	err := lease.Use(ctx, func(value *client.Client) error {
-		routingRealm := realmForSPN(value, spn)
-		identity := request + "@" + routingRealm
-		if !lease.entry.spns[identity] && len(lease.entry.spns) >= 64 {
-			return fmt.Errorf("Kerberos service ticket capacity exhausted")
-		}
-		lease.entry.spns[identity] = true
-		ensureRealmKDCs(value.Config, routingRealm, []string{contextKDCURL}, true)
-		if explicitRealm != "" {
-			if value.Config.DomainRealm == nil {
-				value.Config.DomainRealm = make(krbconfig.DomainRealm)
-			}
-			parts := strings.Split(request, "/")
-			if len(parts) > 1 {
-				value.Config.DomainRealm[strings.ToLower(parts[1])] = routingRealm
-			}
-		}
-		ticket, key, cached = value.GetCachedTicket(request)
-		if cached && explicitRealm != "" && !strings.EqualFold(ticket.Realm, explicitRealm) {
-			return fmt.Errorf("cached Kerberos ticket realm mismatch")
-		}
+	return credential.ServiceTicketObserved(ctx, lease, spn, func(cached bool) {
 		if cached {
 			stats.IncKRBCacheHit()
 		} else {
 			stats.IncKRBCacheMiss()
-			var err error
-			ticket, key, err = value.GetServiceTicket(request)
-			if err != nil {
-				return err
-			}
-			if explicitRealm != "" && !strings.EqualFold(ticket.Realm, explicitRealm) {
-				return fmt.Errorf("Kerberos ticket realm mismatch")
-			}
 		}
-		encoded, err := ticket.Marshal()
-		if err != nil {
-			return fmt.Errorf("invalid Kerberos service ticket")
-		}
-		var copied messages.Ticket
-		if err := copied.Unmarshal(encoded); err != nil {
-			return fmt.Errorf("invalid Kerberos service ticket")
-		}
-		ticket = copied
-		key.KeyValue = append([]byte(nil), key.KeyValue...)
-		return nil
 	})
-	if err != nil {
-		return messages.Ticket{}, types.EncryptionKey{}, false, err
-	}
-	return ticket, key, cached, nil
 }
 
 func splitSPNRealm(spn string) (string, string) {
-	spn = strings.TrimSpace(spn)
-	if index := strings.LastIndex(spn, "@"); index >= 0 {
-		return strings.TrimSpace(spn[:index]), strings.ToUpper(strings.TrimSpace(spn[index+1:]))
-	}
-	return spn, ""
+	return credential.SplitSPNRealm(spn)
 }
 
 func (s *Service) setActiveClient(value *client.Client) { s.setActiveClientWithCacheKey(value, "") }
@@ -535,46 +475,10 @@ func (s *Service) EnsureRealmKDCsFromDomain(realm string, replace bool) int {
 }
 
 func ensureRealmKDCs(cfg *krbconfig.Config, realm string, kdcs []string, replace bool) {
-	if cfg == nil || realm == "" || len(kdcs) == 0 {
-		return
-	}
-	upper := strings.ToUpper(realm)
-	for index := range cfg.Realms {
-		if !strings.EqualFold(cfg.Realms[index].Realm, upper) {
-			continue
-		}
-		if replace {
-			cfg.Realms[index].KDC = append([]string(nil), kdcs...)
-			return
-		}
-		for _, kdc := range kdcs {
-			exists := false
-			for _, existing := range cfg.Realms[index].KDC {
-				if existing == kdc {
-					exists = true
-					break
-				}
-			}
-			if !exists {
-				cfg.Realms[index].KDC = append(cfg.Realms[index].KDC, kdc)
-			}
-		}
-		return
-	}
-	cfg.Realms = append(cfg.Realms, krbconfig.Realm{Realm: upper, KDC: append([]string(nil), kdcs...)})
+	credential.EnsureRealmKDCs(cfg, realm, kdcs, replace)
 }
 
-func realmForSPN(value *client.Client, spn string) string {
-	if _, realm := splitSPNRealm(spn); realm != "" {
-		return realm
-	}
-	if value != nil && value.Config != nil {
-		return strings.ToUpper(value.Config.LibDefaults.DefaultRealm)
-	}
-	return ""
-}
-
-var keytabLoad = func(path string) (*keytab.Keytab, error) { return keytab.Load(path) }
+var keytabLoad = func(path string) (*keytab.Keytab, error) { return keytabcompat.Load(path) }
 
 type clientIdentityPolicy struct {
 	Principal, Realm, Domain, SPN, KDC string

@@ -4,14 +4,16 @@ import (
 	"errors"
 	"io"
 	"os"
+
+	"github.com/otuschhoff/adbind/ad/compat/keytab"
 )
 
 func ReadRegularFile(path string, maxBytes int64) ([]byte, error) {
-	return readInput(path, maxBytes, false)
+	return readInput(path, maxBytes)
 }
 
 func ReadPrivateFile(path string, maxBytes int64) ([]byte, error) {
-	return readInput(path, maxBytes, true)
+	return keytab.ReadPrivateFile(path, maxBytes)
 }
 
 func ReadRootPrivateFile(path string, maxBytes int64) ([]byte, error) {
@@ -47,25 +49,15 @@ func readOwnedFile(path string, maxBytes int64, open func(string) (*os.File, err
 	return body, nil
 }
 
-func readInput(path string, maxBytes int64, private bool) (body []byte, err error) {
+func readInput(path string, maxBytes int64) (body []byte, err error) {
 	if maxBytes < 1 {
 		return nil, errors.New("invalid file size limit")
 	}
-	open := openRegularInput
-	if private {
-		open = OpenPrivateInput
-	}
-	file, err := open(path)
+	file, err := openRegularInput(path)
 	if err != nil {
 		return nil, err
 	}
-	defer func() {
-		err = errors.Join(err, file.Close())
-		if private && err != nil {
-			clear(body)
-			body = nil
-		}
-	}()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxBytes {
 		return nil, errors.New("input must be a bounded regular file")
@@ -76,10 +68,6 @@ func readInput(path string, maxBytes int64, private bool) (body []byte, err erro
 			body[index] = 0
 		}
 		return nil, errors.New("input exceeds file size limit")
-	}
-	if private && err != nil {
-		clear(body)
-		return nil, err
 	}
 	return body, err
 }

@@ -2,9 +2,7 @@ package krb5
 
 import (
 	"bufio"
-	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -15,19 +13,18 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/compat/kdc"
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
-	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
 const (
 	defaultKRBProxyAddr = "127.0.0.1:88"
-	kdcDialTimeout      = 2 * time.Second
-	kdcRequestTimeout   = 5 * time.Second
-	maxKRBFrame         = 1 << 20
+	kdcDialTimeout      = kdc.DialTimeout
+	kdcRequestTimeout   = kdc.RequestTimeout
+	maxKRBFrame         = kdc.MaxFrame
 )
 
 // ProxyService exposes a local Kerberos proxy that forwards KDC requests to
@@ -292,7 +289,9 @@ func (s *ProxyService) serveTCP() {
 func (s *ProxyService) handleTCPConnection(conn net.Conn) {
 	reader := bufio.NewReader(conn)
 	for {
-		conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout))
+		if err := conn.SetReadDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
+			return
+		}
 		if !s.work.Acquire(12 * maxKRBFrame) {
 			return
 		}
@@ -320,7 +319,9 @@ func (s *ProxyService) handleTCPRequest(conn net.Conn, reader *bufio.Reader) boo
 		logging.Debugf("[KRB5-PROXY] TCP forward failed realm=%s type=%s: %v", realm, reqType, fwdErr)
 		return false
 	}
-	conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout))
+	if err := conn.SetWriteDeadline(time.Now().Add(s.work.Limits.IOTimeout)); err != nil {
+		return false
+	}
 	if err := writeTCPFrame(conn, response); err != nil {
 		if !isClosedNetErr(err) {
 			logging.Debugf("[KRB5-PROXY] TCP write error: %v", err)
@@ -357,170 +358,34 @@ func (s *ProxyService) forwardKerberosRequestContext(ctx context.Context, payloa
 }
 
 func extractRealmFromKRBRequest(payload []byte) (string, string, error) {
-	if len(payload) == 0 {
-		return "", "", fmt.Errorf("empty kerberos payload")
-	}
-
-	var asReq messages.ASReq
-	if err := asReq.Unmarshal(payload); err == nil {
-		realm := strings.ToUpper(strings.TrimSpace(asReq.ReqBody.Realm))
-		if realm != "" {
-			return realm, "AS-REQ", nil
-		}
-	}
-
-	var tgsReq messages.TGSReq
-	if err := tgsReq.Unmarshal(payload); err == nil {
-		realm := strings.ToUpper(strings.TrimSpace(tgsReq.ReqBody.Realm))
-		if realm != "" {
-			return realm, "TGS-REQ", nil
-		}
-	}
-
-	return "", "", fmt.Errorf("unsupported kerberos request type or missing realm")
+	return kdc.ExtractRealm(payload)
 }
 
 func readTCPFrame(reader *bufio.Reader) ([]byte, error) {
-	lengthBuf := make([]byte, 4)
-	if _, err := io.ReadFull(reader, lengthBuf); err != nil {
-		return nil, err
-	}
-	length := binary.BigEndian.Uint32(lengthBuf)
-	if length == 0 || length > maxKRBFrame {
-		return nil, fmt.Errorf("invalid kerberos tcp frame length")
-	}
-	payload := make([]byte, length)
-	if _, err := io.ReadFull(reader, payload); err != nil {
-		return nil, err
-	}
-	return payload, nil
+	return kdc.ReadFrame(reader)
 }
 
 func writeTCPFrame(w io.Writer, payload []byte) error {
-	if len(payload) == 0 || len(payload) > maxKRBFrame {
-		return fmt.Errorf("empty kerberos payload")
-	}
-	frame := make([]byte, 4+len(payload))
-	binary.BigEndian.PutUint32(frame[:4], uint32(len(payload)))
-	copy(frame[4:], payload)
-	_, err := io.Copy(w, bytes.NewReader(frame))
-	return err
+	return kdc.WriteFrame(w, payload)
 }
 
 func raceForwardContext(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string) ([]byte, string, string, error) {
-	ctx, cancel := context.WithTimeout(ctx, kdcRequestTimeout)
-	defer cancel()
-	type result struct {
-		data []byte
-		err  error
-	}
-	results := make(chan result)
-	jobs := make(chan string, len(candidates))
-	for _, candidate := range candidates {
-		jobs <- candidate
-	}
-	close(jobs)
-	var workers sync.WaitGroup
-	count := len(candidates)
-	if count > 4 {
-		count = 4
-	}
-	for index := 0; index < count; index++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for candidate := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				complete, admitted := beginKRBAttempt(strings.ToLower(realm), candidate)
-				var data []byte
-				var err error
-				if admitted {
-					if transport == "auto" {
-						data, err = forwardToKDC(ctx, payload, candidate, "udp")
-						var reply messages.KRBError
-						tooBig := err == nil && reply.Unmarshal(data) == nil && reply.ErrorCode == errorcode.KRB_ERR_RESPONSE_TOO_BIG
-						if (err != nil || tooBig) && ctx.Err() == nil {
-							data, err = forwardToKDC(ctx, payload, candidate, "tcp")
-						}
-					} else {
-						data, err = forwardToKDC(ctx, payload, candidate, transport)
-					}
-					feedback := err
-					var protocolError messages.KRBError
-					if err == nil && protocolError.Unmarshal(data) == nil {
-						feedback = protocolError
-						if dcrouter.ClassifyError(protocolError) == dcrouter.FailureOther {
-							feedback = nil
-						}
-						if dcrouter.Retryable(protocolError) {
-							err = protocolError
-						}
-					}
-					if ctx.Err() != nil {
-						feedback = context.Canceled
-					}
-					complete(feedback)
-				} else {
-					err = fmt.Errorf("KDC %s in backoff: %w", candidate, &net.DNSError{Err: "unavailable", IsTemporary: true})
-				}
-				select {
-				case results <- result{data, err}:
-				case <-ctx.Done():
-					return
-				}
-			}
-		}()
-	}
-	defer workers.Wait()
-	defer cancel()
-	var failures []error
-	for range candidates {
-		select {
-		case <-ctx.Done():
-			return nil, realm, reqType, ctx.Err()
-		case result := <-results:
-			if result.err == nil && len(result.data) > 0 {
-				return result.data, realm, reqType, nil
-			}
-			if result.err != nil {
-				failures = append(failures, result.err)
-			}
-		}
-	}
-	if len(failures) == 0 {
-		failures = append(failures, fmt.Errorf("no KDC response"))
-	}
-	return nil, realm, reqType, errors.Join(failures...)
+	return kdc.Race(ctx, payload, candidates, realm, reqType, transport, kdcTransportOptions())
 }
 
-func forwardToKDC(ctx context.Context, payload []byte, candidate, transport string) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, kdcDialTimeout)
-	defer cancel()
+func kdcTransportOptions() kdc.Options {
 	dialer := net.Dialer{Timeout: kdcDialTimeout, Control: netutil.GuardLocalProxyDial}
-	conn, err := dialer.DialContext(ctx, transport, candidate)
-	if err != nil {
-		return nil, err
+	return kdc.Options{
+		DialContext:  dialer.DialContext,
+		BeginAttempt: beginKRBAttempt,
+		Classify: func(err error) (error, bool) {
+			feedback := err
+			if dcrouter.ClassifyError(err) == dcrouter.FailureOther {
+				feedback = nil
+			}
+			return feedback, dcrouter.Retryable(err)
+		},
 	}
-	defer conn.Close()
-	stop := netutil.CloseOnCancel(ctx, conn)
-	defer stop()
-	if deadline, ok := ctx.Deadline(); ok {
-		conn.SetDeadline(deadline)
-	}
-	if transport == "tcp" {
-		if err := writeTCPFrame(conn, payload); err != nil {
-			return nil, err
-		}
-		return readTCPFrame(bufio.NewReader(conn))
-	}
-	if _, err := conn.Write(payload); err != nil {
-		return nil, err
-	}
-	buffer := make([]byte, 65535)
-	count, err := conn.Read(buffer)
-	return buffer[:count], err
 }
 
 func isClosedNetErr(err error) bool {

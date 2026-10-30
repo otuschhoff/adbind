@@ -1,10 +1,8 @@
 package krb5
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"strconv"
@@ -12,9 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/compat/kdc"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/types"
 )
 
 const contextKDCURL = "https://operation.invalid/KdcProxy"
@@ -91,6 +89,10 @@ func (transport *leasedKDCTransport) clearContext() {
 	transport.mu.Unlock()
 }
 
+func (transport *leasedKDCTransport) SetContext(ctx context.Context) { transport.setContext(ctx) }
+
+func (transport *leasedKDCTransport) ClearContext() { transport.clearContext() }
+
 func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	transport.mu.RLock()
 	ctx := transport.ctx
@@ -103,50 +105,13 @@ func (transport *leasedKDCTransport) RoundTrip(request *http.Request) (*http.Res
 }
 
 func (transport contextKDCTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	defer request.Body.Close()
-	if err := transport.ctx.Err(); err != nil {
-		return nil, err
-	}
-	encoded, err := io.ReadAll(io.LimitReader(request.Body, maxKRBFrame+4097))
-	if err != nil {
-		return nil, err
-	}
-	if len(encoded) > maxKRBFrame+4096 {
-		return nil, fmt.Errorf("oversized KDC proxy message")
-	}
-	var message types.KDCProxyMessage
-	if err := message.Unmarshal(encoded); err != nil {
-		return nil, err
-	}
-	payload, err := message.KerberosMessage()
-	if err != nil {
-		return nil, err
-	}
-	realm, requestType, err := extractRealmFromKRBRequest(payload)
-	if err != nil {
-		return nil, err
-	}
-	override := transport.override
-	if transport.homeRealm != "" && !strings.EqualFold(realm, transport.homeRealm) {
-		override = ""
-	}
-	candidates, err := kdcCandidatesContext(transport.ctx, realm, override)
-	if err != nil {
-		return nil, err
-	}
-	response, _, _, err := raceForwardContext(transport.ctx, payload, candidates, realm, requestType, "auto")
-	if err != nil {
-		return nil, err
-	}
-	reply, err := types.NewKDCProxyMessage(response, realm, 0)
-	if err != nil {
-		return nil, err
-	}
-	body, err := reply.Marshal()
-	if err != nil {
-		return nil, err
-	}
-	return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"application/kerberos"}}, Body: io.NopCloser(bytes.NewReader(body)), Request: request}, nil
+	return kdc.ProxyRoundTrip(transport.ctx, request, func(ctx context.Context, realm string) ([]string, error) {
+		override := transport.override
+		if transport.homeRealm != "" && !strings.EqualFold(realm, transport.homeRealm) {
+			override = ""
+		}
+		return kdcCandidatesContext(ctx, realm, override)
+	}, kdcTransportOptions())
 }
 
 func kdcCandidatesContext(ctx context.Context, realm, override string) ([]string, error) {
