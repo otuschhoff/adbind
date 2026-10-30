@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	routeadapter "github.com/otuschhoff/adbind/ad/compat/router"
 	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
@@ -57,10 +58,9 @@ func RestoreStateFromPersist() error {
 			if domain == "" {
 				continue
 			}
-			r := NewRouter()
-			r.domain = domain
-			r.localSiteName = strings.ToLower(strings.TrimSpace(snap.LocalSiteName))
-			r.entries = make(map[string]*dcEntry, len(snap.DCs))
+			r := newRouter(domain, false)
+			state := routeadapter.State{Domain: domain, Site: strings.ToLower(strings.TrimSpace(snap.LocalSiteName))}
+			entries := make(map[string]routeadapter.SavedDC, len(snap.DCs))
 			for _, pdc := range snap.DCs {
 				host := strings.ToLower(strings.TrimSpace(pdc.FQDN))
 				if host == "" {
@@ -75,7 +75,7 @@ func RestoreStateFromPersist() error {
 					}
 					ips = append(ips, ip)
 				}
-				r.entries[host] = &dcEntry{dc: DC{FQDN: pdc.FQDN, IPs: ips, Roles: DCRole(pdc.Roles)}, localSite: pdc.LocalSite}
+				entries[host] = routeadapter.SavedDC{DC: DC{FQDN: pdc.FQDN, IPs: ips, Roles: DCRole(pdc.Roles)}, LocalSite: pdc.LocalSite}
 			}
 
 			// Restore order if it matches known hosts; otherwise rebuild from entries.
@@ -86,7 +86,7 @@ func RestoreStateFromPersist() error {
 				if hostKey == "" {
 					continue
 				}
-				if _, ok := r.entries[hostKey]; !ok {
+				if _, ok := entries[hostKey]; !ok {
 					continue
 				}
 				if _, ok := seen[hostKey]; ok {
@@ -96,19 +96,23 @@ func RestoreStateFromPersist() error {
 				order = append(order, hostKey)
 			}
 			if len(order) == 0 {
-				for host := range r.entries {
+				for host := range entries {
 					order = append(order, host)
 				}
 				sort.Strings(order)
 			}
-			r.order = order
+			state.Order = order
+			for _, entry := range entries {
+				state.DCs = append(state.DCs, entry)
+			}
+			r.Restore(state)
 
 			restored[domain] = r
 		}
 
 		routerMu.Lock()
 		for domain, r := range restored {
-			r.debug = debugEnabled
+			r.InitializeDebug(debugEnabled)
 			routers[domain] = r
 		}
 		routerMu.Unlock()
@@ -180,21 +184,16 @@ func PersistStateToPersistStore() {
 		if r == nil {
 			continue
 		}
-		r.mu.RLock()
-		p := persistedRouter{Domain: domain, LocalSiteName: r.localSiteName, UpdatedAt: time.Now().UTC()}
-		p.Order = append([]string(nil), r.order...)
-		p.DCs = make([]persistedDC, 0, len(r.entries))
-		for _, entry := range r.entries {
-			if entry == nil {
-				continue
-			}
-			ips := make([]string, 0, len(entry.dc.IPs))
-			for _, ip := range entry.dc.IPs {
+		state := r.State()
+		p := persistedRouter{Domain: domain, LocalSiteName: state.Site, UpdatedAt: time.Now().UTC(), Order: state.Order}
+		p.DCs = make([]persistedDC, 0, len(state.DCs))
+		for _, entry := range state.DCs {
+			ips := make([]string, 0, len(entry.DC.IPs))
+			for _, ip := range entry.DC.IPs {
 				ips = append(ips, ip.String())
 			}
-			p.DCs = append(p.DCs, persistedDC{FQDN: entry.dc.FQDN, IPs: ips, Roles: uint32(entry.dc.Roles), LocalSite: entry.localSite})
+			p.DCs = append(p.DCs, persistedDC{FQDN: entry.DC.FQDN, IPs: ips, Roles: uint32(entry.DC.Roles), LocalSite: entry.LocalSite})
 		}
-		r.mu.RUnlock()
 		snaps = append(snaps, p)
 	}
 	sort.Slice(snaps, func(i, j int) bool { return snaps[i].Domain < snaps[j].Domain })

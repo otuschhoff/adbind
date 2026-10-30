@@ -13,21 +13,6 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
-type FailureKind string
-
-const (
-	FailureNone          FailureKind = "none"
-	FailureCanceled      FailureKind = "canceled"
-	FailureTransport     FailureKind = "transport"
-	FailureTimeout       FailureKind = "timeout"
-	FailureUnavailable   FailureKind = "unavailable"
-	FailureAuthorization FailureKind = "authorization"
-	FailureCredentials   FailureKind = "invalid-credentials"
-	FailureNotFound      FailureKind = "not-found"
-	FailureOther         FailureKind = "other"
-	FailureProtection    FailureKind = "protection"
-)
-
 func ClassifyError(err error) FailureKind {
 	if err == nil {
 		return FailureNone

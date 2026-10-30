@@ -146,15 +146,13 @@ func GetDomainRouter(dnsDomain string) *Router {
 		routerMu.Unlock()
 		return router
 	}
-	router := NewRouter()
-	router.domain = key
+	router := newRouter(key, debugEnabled)
 	enableDebug := debugEnabled
-	router.debug = enableDebug
 	routers[key] = router
 	routerMu.Unlock()
 
 	if enableDebug {
-		logging.Infof("%s Debug logging enabled for router", router.logPrefix())
+		logging.Infof("%s Debug logging enabled for router", router.LogPrefix())
 	}
 	return router
 }

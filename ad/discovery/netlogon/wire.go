@@ -1,4 +1,4 @@
-package ldapclient
+package netlogon
 
 import (
 	"bytes"
@@ -10,37 +10,43 @@ import (
 	"unicode/utf8"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/pkg/ldaptransport"
+	"github.com/otuschhoff/adbind/ad/internal/berwire"
 )
 
 var (
-	ErrCLDAPProtocol    = errors.New("invalid CLDAP response")
+	// ErrCLDAPProtocol identifies malformed or incomplete CLDAP responses.
+	ErrCLDAPProtocol = errors.New("invalid CLDAP response")
+	// ErrCLDAPUnsupported identifies responses outside the supported EX profile.
 	ErrCLDAPUnsupported = errors.New("unsupported CLDAP netlogon response")
 )
 
 const (
-	netlogonEXHeaderBytes = 24
-	netlogonEXTailBytes   = 8
-	netlogonEXVersion     = 5 // NETLOGON_NT_VERSION_1 | NETLOGON_NT_VERSION_5EX.
-	maxNetlogonNameBytes  = 255
-	netlogonOpLogonEX     = 23
-	netlogonOpUnknownEX   = 25
+	netlogonEXHeaderBytes        = 24
+	netlogonEXTailBytes          = 8
+	netlogonEXVersion            = 5 // NETLOGON_NT_VERSION_1 | NETLOGON_NT_VERSION_5EX.
+	maxNetlogonNameBytes         = 255
+	netlogonOpLogonEX            = 23
+	netlogonOpUnknownEX          = 25
+	applicationSearchRequest     = 3
+	applicationSearchResultEntry = 4
+	applicationSearchResultDone  = 5
+	filterAnd                    = 0
+	filterEqualityMatch          = 3
 )
 
 func buildNetlogonRequest(id int64) []byte {
 	message := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSequence, nil, "")
 	message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, id, ""))
-	search := ber.Encode(ber.ClassApplication, ber.TypeConstructed, ldap.ApplicationSearchRequest, nil, "")
+	search := ber.Encode(ber.ClassApplication, ber.TypeConstructed, applicationSearchRequest, nil, "")
 	search.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
-	for _, value := range []int{ldap.ScopeBaseObject, ldap.NeverDerefAliases} {
+	for _, value := range []int{0, 0} {
 		search.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, value, ""))
 	}
 	search.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 0, ""))
 	search.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, int(cldapTimeout.Seconds()), ""))
 	search.AppendChild(ber.NewBoolean(ber.ClassUniversal, ber.TypePrimitive, ber.TagBoolean, false, ""))
-	filter := ber.Encode(ber.ClassContext, ber.TypeConstructed, ldap.FilterAnd, nil, "")
-	equal := ber.Encode(ber.ClassContext, ber.TypeConstructed, ldap.FilterEqualityMatch, nil, "")
+	filter := ber.Encode(ber.ClassContext, ber.TypeConstructed, filterAnd, nil, "")
+	equal := ber.Encode(ber.ClassContext, ber.TypeConstructed, filterEqualityMatch, nil, "")
 	equal.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "NtVer", ""))
 	// Request NT5/EX (0x6), not optional IP or closest-site extensions.
 	equal.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "\x06\x00\x00\x00", ""))
@@ -55,7 +61,7 @@ func buildNetlogonRequest(id int64) []byte {
 
 type cldapResponse struct {
 	id       int64
-	netlogon *NetlogonResponse
+	netlogon *Response
 	complete bool
 }
 
@@ -71,7 +77,7 @@ func (response *cldapResponse) consume(datagram []byte) error {
 	if len(datagram) == 0 || len(datagram) > maxCLDAPDatagram {
 		return fmt.Errorf("%w: datagram size outside 1..%d", ErrCLDAPProtocol, maxCLDAPDatagram)
 	}
-	if err := ldaptransport.ValidateBER(datagram); err != nil {
+	if err := berwire.Validate(datagram); err != nil {
 		return fmt.Errorf("%w: %w", ErrCLDAPProtocol, err)
 	}
 	reader := bytes.NewReader(datagram)
@@ -95,7 +101,7 @@ func (response *cldapResponse) consume(datagram []byte) error {
 			return ErrCLDAPProtocol
 		}
 		switch operation.Tag {
-		case ldap.ApplicationSearchResultEntry:
+		case applicationSearchResultEntry:
 			if response.netlogon != nil || len(operation.Children) != 2 ||
 				!cldapOctet(operation.Children[0]) || len(operation.Children[0].ByteValue) != 0 {
 				return ErrCLDAPProtocol
@@ -117,7 +123,7 @@ func (response *cldapResponse) consume(datagram []byte) error {
 			if err != nil {
 				return err
 			}
-		case ldap.ApplicationSearchResultDone:
+		case applicationSearchResultDone:
 			if len(operation.Children) != 3 || !berShape(operation.Children[0], ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated) ||
 				!cldapOctet(operation.Children[1]) || !cldapOctet(operation.Children[2]) {
 				return ErrCLDAPProtocol
@@ -126,8 +132,8 @@ func (response *cldapResponse) consume(datagram []byte) error {
 			if !ok || code < 0 || code > 65535 {
 				return ErrCLDAPProtocol
 			}
-			if code != ldap.LDAPResultSuccess {
-				return ldap.NewError(uint16(code), errors.New("CLDAP search failed"))
+			if code != 0 {
+				return &ResultError{ResultCode: uint16(code)}
 			}
 			if response.netlogon == nil {
 				return fmt.Errorf("%w: successful search without Netlogon entry", ErrCLDAPProtocol)
@@ -140,7 +146,7 @@ func (response *cldapResponse) consume(datagram []byte) error {
 	return nil
 }
 
-func parseNetlogonResponse(data []byte) (*NetlogonResponse, error) {
+func parseNetlogonResponse(data []byte) (*Response, error) {
 	if len(data) < netlogonEXHeaderBytes+netlogonEXTailBytes || len(data) > maxCLDAPDatagram {
 		return nil, fmt.Errorf("%w: incomplete or oversized EX response", ErrCLDAPProtocol)
 	}
@@ -158,7 +164,7 @@ func parseNetlogonResponse(data []byte) (*NetlogonResponse, error) {
 	if binary.LittleEndian.Uint16(tail[4:6]) != 0xffff || binary.LittleEndian.Uint16(tail[6:]) != 0xffff {
 		return nil, fmt.Errorf("%w: invalid EX tokens", ErrCLDAPProtocol)
 	}
-	response := &NetlogonResponse{Opcode: opcode, CommandVersion: netlogonEXVersion, Flags: binary.LittleEndian.Uint32(data[4:8])}
+	response := &Response{Opcode: opcode, CommandVersion: netlogonEXVersion, Flags: binary.LittleEndian.Uint32(data[4:8])}
 	copy(response.DomainGUID[:], data[8:netlogonEXHeaderBytes])
 	names := []*string{&response.ForestName, &response.DnsDomainName, &response.ComputerName,
 		&response.DomainName, &response.NetbiosComputerName, &response.UserName, &response.ServerSite, &response.ClientSite}

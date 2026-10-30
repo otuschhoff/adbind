@@ -1,4 +1,4 @@
-package dcrouter
+package route
 
 import (
 	"context"
@@ -6,8 +6,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 )
 
 func TestProtectionRevisionLatchesAndCannotMasqueradeAsTransportBackoff(t *testing.T) {
@@ -25,7 +23,7 @@ func TestProtectionRevisionLatchesAndCannotMasqueradeAsTransportBackoff(t *testi
 	if !ok {
 		t.Fatal("probe")
 	}
-	router.FinishAttempt(attempt, errors.Join(context.DeadlineExceeded, ldaptransport.ErrProxyProtocol))
+	router.FinishAttempt(attempt, errors.Join(context.DeadlineExceeded, ErrProtection))
 	if revision := router.ProtectionRevision(); revision != 1 {
 		t.Fatal("protocol evidence lost", revision)
 	}

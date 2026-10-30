@@ -11,6 +11,39 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+func TestCompletionWaitsForOwnedWorkBookkeeping(t *testing.T) {
+	observed, release := make(chan struct{}), make(chan struct{})
+	group := New(observe.Hooks{Observe: func(context.Context, observe.Event) {
+		close(observed)
+		<-release
+	}})
+	done := make(chan error, 1)
+	go func() {
+		_, err, _ := group.Do(t.Context(), "key", func(context.Context) (any, error) {
+			return "result", nil
+		})
+		done <- err
+	}()
+	<-observed
+	group.mu.Lock()
+	current := group.pending["key"]
+	close(release)
+	select {
+	case <-current.done:
+		t.Error("completion published before owned-work bookkeeping")
+	case <-time.After(20 * time.Millisecond):
+	}
+	group.mu.Unlock()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := group.Close(ctx); err != nil {
+		t.Fatal("returned operation was not fully drained", err)
+	}
+}
+
 func TestWaiterCancellationAndResult(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var group Group

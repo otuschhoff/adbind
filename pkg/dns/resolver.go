@@ -2,7 +2,6 @@ package dns
 
 import (
 	"context"
-	"errors"
 	"net"
 	"time"
 
@@ -344,31 +343,6 @@ func (r *resolver) LookupAddr(ctx context.Context, ipAddr string) ([]string, err
 // extractDomainFromService keeps the full SRV name for suffix matching.
 func extractDomainFromService(service string) string {
 	return normalizeDomainKey(service)
-}
-
-func negativeCacheable(err error) bool {
-	if err == nil {
-		return false
-	}
-	if aggregate, ok := err.(interface{ Unwrap() []error }); ok {
-		causes := aggregate.Unwrap()
-		if len(causes) == 0 {
-			return false
-		}
-		for _, cause := range causes {
-			if !negativeCacheable(cause) {
-				return false
-			}
-		}
-		return true
-	}
-	if dnsErr, ok := err.(*net.DNSError); ok {
-		return dnsErr.IsNotFound && !dnsErr.IsTimeout && !dnsErr.IsTemporary
-	}
-	if cause := errors.Unwrap(err); cause != nil {
-		return negativeCacheable(cause)
-	}
-	return false
 }
 
 // extractDomainFromHostname keeps the full hostname for suffix matching.

@@ -2,6 +2,7 @@ package dns
 
 import (
 	"context"
+	core "github.com/otuschhoff/adbind/ad/compat/dns"
 	"net"
 	"time"
 )
@@ -44,11 +45,7 @@ type HostCache interface {
 }
 
 // LookupPlanReason describes why a particular set of servers was selected
-type LookupPlanReason struct {
-	PreferredReason string // e.g., "site-specific", "domain DCs", "OS servers"
-	FallbackReason  string // e.g., "domain DCs", "OS servers", ""
-	MatchedDomain   string // The domain that was matched for the lookup
-}
+type LookupPlanReason = core.LookupPlanReason
 
 // ServerTierManager manages stratified DNS servers:
 // Tier 1: Site-specific DCs (for joined domain only)

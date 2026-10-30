@@ -1,4 +1,4 @@
-package dcrouter
+package route
 
 import (
 	"context"
@@ -110,7 +110,7 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 		r.mu.Unlock()
 		return
 	}
-	kind := ClassifyError(err)
+	kind := r.classify(err)
 	if kind == FailureProtection {
 		r.protectionRevision++
 	}
@@ -125,7 +125,7 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 		r.mu.Unlock()
 		return
 	}
-	if err != nil && !Retryable(err) && kind != FailureProtection && kind != FailureNotFound && kind != FailureCredentials && kind != FailureAuthorization {
+	if err != nil && !r.retryable(err) && kind != FailureProtection && kind != FailureNotFound && kind != FailureCredentials && kind != FailureAuthorization {
 		r.mu.Unlock()
 		return
 	}
@@ -150,7 +150,7 @@ func (r *Router) FinishAttempt(attempt Attempt, err error) {
 			state.Status = HealthDegraded
 			state.NextProbe = state.At
 		}
-	} else if Retryable(err) {
+	} else if r.retryable(err) {
 		state.successes = 0
 		if state.failures < healthFailureExponent {
 			state.failures++

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	routeadapter "github.com/otuschhoff/adbind/ad/compat/router"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/persist"
 )
@@ -49,18 +50,14 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	}
 
 	router := GetDomainRouter("example.com")
-	router.mu.Lock()
-	router.entries["dc1.example.com"] = &dcEntry{
-		dc: DC{
+	router.Restore(routeadapter.State{Domain: "example.com", Site: "site-a", Order: []string{"dc1.example.com"}, DCs: []routeadapter.SavedDC{{
+		DC: DC{
 			FQDN:  "dc1.example.com",
 			IPs:   []netip.Addr{netip.MustParseAddr("192.0.2.10")},
 			Roles: DCRoleLDAP | DCRoleKRB,
 		},
-		localSite: true,
-	}
-	router.order = []string{"dc1.example.com"}
-	router.localSiteName = "site-a"
-	router.mu.Unlock()
+		LocalSite: true,
+	}}})
 
 	PersistStateToPersistStore()
 
@@ -81,20 +78,24 @@ func TestSitePreferencePersistenceAndRestore(t *testing.T) {
 	}
 
 	restored := GetDomainRouter("example.com")
-	restored.mu.RLock()
-	defer restored.mu.RUnlock()
+	state := restored.State()
 
-	if got := restored.localSiteName; got != "site-a" {
+	if got := state.Site; got != "site-a" {
 		t.Fatalf("restored localSiteName = %q, want %q", got, "site-a")
 	}
-	entry, ok := restored.entries["dc1.example.com"]
-	if !ok {
+	var entry *routeadapter.SavedDC
+	for index := range state.DCs {
+		if state.DCs[index].DC.FQDN == "dc1.example.com" {
+			entry = &state.DCs[index]
+		}
+	}
+	if entry == nil {
 		t.Fatal("restored router is missing dc1.example.com")
 	}
-	if !entry.localSite {
+	if !entry.LocalSite {
 		t.Fatal("restored dc1.example.com should remain marked as local-site")
 	}
-	if !entry.dc.HasRole(DCRoleLDAP) || !entry.dc.HasRole(DCRoleKRB) {
-		t.Fatalf("restored dc1.example.com roles = %v, want LDAP and KRB", entry.dc.Roles)
+	if !entry.DC.HasRole(DCRoleLDAP) || !entry.DC.HasRole(DCRoleKRB) {
+		t.Fatalf("restored dc1.example.com roles = %v, want LDAP and KRB", entry.DC.Roles)
 	}
 }

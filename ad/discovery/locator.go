@@ -1,0 +1,368 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/internal/dnsclient"
+	"github.com/otuschhoff/adbind/ad/internal/flight"
+	"github.com/otuschhoff/adbind/ad/internal/route"
+	"github.com/otuschhoff/adbind/ad/observe"
+)
+
+const siteProbeTimeout = time.Second
+
+// Locator must not be copied. Close stops admission, cancels and joins owned
+// work. An expired cleanup context reports incomplete drain; later Close may
+// finish it. Borrowed resolvers, dialers, probes and hooks are never closed.
+type Locator struct {
+	mu         sync.RWMutex
+	closed     bool
+	domain     string
+	site       string
+	limit      int
+	generation uint64
+	resolver   Resolver
+	invalidate func(string)
+	cache      *dnsclient.Cache
+	calls      flight.Group
+	routes     *route.Router
+	dnsHealth  *route.Router
+	probe      Probe
+	fixedSite  bool
+	hooks      observe.Hooks
+	endpoints  map[Role]map[string]Endpoint
+	issues     map[Role][]Issue
+}
+
+func New(options Options) (*Locator, error) {
+	domain := normalizeName(options.Domain)
+	site := strings.ToLower(strings.TrimSpace(options.Site))
+	if !validName(domain) || (site != "" && !validLabel(site)) {
+		return nil, fmt.Errorf("%w: domain or site is not a DNS name", ErrInvalidOptions)
+	}
+	limit := options.MaxControllers
+	if limit == 0 {
+		limit = DefaultMaxControllers
+	}
+	if limit < 1 || limit > MaxControllers {
+		return nil, fmt.Errorf("%w: MaxControllers must be 1..%d", ErrInvalidOptions, MaxControllers)
+	}
+	locator := &Locator{
+		domain: domain, site: site, fixedSite: site != "", limit: limit, probe: options.Probe, hooks: options.Hooks,
+		routes: route.NewRouter(), dnsHealth: route.NewRouter(), endpoints: make(map[Role]map[string]Endpoint),
+		issues: make(map[Role][]Issue),
+	}
+	if options.Resolver != nil {
+		if len(options.DNSServers)+len(options.FallbackDNSServers) != 0 || options.DialContext != nil ||
+			options.FallbackDelay != 0 || options.CacheMaxEntries != 0 || options.CacheMaxBytes != 0 {
+			return nil, fmt.Errorf("%w: borrowed Resolver cannot be combined with owned DNS options", ErrInvalidOptions)
+		}
+		locator.resolver = options.Resolver
+		if invalidator, ok := options.Resolver.(interface{ Invalidate(string) }); ok {
+			locator.invalidate = invalidator.Invalidate
+		}
+		return locator, nil
+	}
+	primary, err := dnsServers(options.DNSServers)
+	if err != nil {
+		return nil, err
+	}
+	fallback, err := dnsServers(options.FallbackDNSServers)
+	if err != nil {
+		return nil, err
+	}
+	if len(primary)+len(fallback) == 0 || options.FallbackDelay < 0 || options.FallbackDelay >= LookupTimeout {
+		return nil, fmt.Errorf("%w: explicit DNS servers and fallback delay in [0,5s) required", ErrInvalidOptions)
+	}
+	entries, bytes := options.CacheMaxEntries, options.CacheMaxBytes
+	if entries == 0 {
+		entries = dnsclient.DefaultCacheMaxEntries
+	}
+	if bytes == 0 {
+		bytes = dnsclient.DefaultCacheMaxBytes
+	}
+	if entries < dnsclient.MinCacheEntries || entries > dnsclient.MaxCacheEntries || bytes < dnsclient.MinCacheBytes || bytes > dnsclient.MaxCacheBytes {
+		return nil, fmt.Errorf("%w: DNS cache limits outside supported bounds", ErrInvalidOptions)
+	}
+	locator.cache = dnsclient.NewCache(nil, dnsclient.CacheOptions{MaxEntries: entries, MaxBytes: bytes})
+	locator.invalidate = locator.cache.Invalidate
+	tiers := dnsclient.NewTiers(options.FallbackDelay, nil)
+	tiers.SetDomainServers(domain, primary)
+	tiers.SetOSServers(fallback)
+	tiers.SetDefaultLookupDomain(domain)
+	locator.resolver = &dnsclient.Resolver{
+		Cache: locator.cache, Dial: options.DialContext, Fallback: options.FallbackDelay, NegativeTTL: time.Minute,
+		Plan: func(name string) ([]string, []string) {
+			preferred, _ := tiers.LookupPlan(name)
+			if len(primary) == 0 {
+				return preferred, nil
+			}
+			return preferred, append([]string(nil), fallback...)
+		},
+		Begin: func(_ string, server string) (func(error), bool) {
+			token, admitted := locator.dnsHealth.BeginAttempt(server, route.DCRoleDNS)
+			return func(err error) { locator.dnsHealth.FinishAttempt(token, err) }, admitted
+		},
+	}
+	return locator, nil
+}
+
+func normalizeName(value string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(value), "."))
+}
+
+func validLabel(value string) bool {
+	if len(value) == 0 || len(value) > 63 || value[0] == '-' || value[len(value)-1] == '-' {
+		return false
+	}
+	for _, char := range value {
+		if (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func validName(value string) bool {
+	if len(value) == 0 || len(value) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(value, ".") {
+		if !validLabel(label) {
+			return false
+		}
+	}
+	return true
+}
+
+func dnsServers(input []string) ([]string, error) {
+	if len(input) > MaxDNSServers {
+		return nil, fmt.Errorf("%w: at most %d DNS servers per tier", ErrCapacity, MaxDNSServers)
+	}
+	result := make([]string, 0, len(input))
+	seen := make(map[string]bool)
+	for _, server := range input {
+		endpoint := dnsclient.Endpoint(server, "53")
+		host, port, err := net.SplitHostPort(endpoint)
+		if err != nil {
+			return nil, fmt.Errorf("%w: DNS server: %v", ErrInvalidOptions, err)
+		}
+		number, err := strconv.Atoi(port)
+		ip, ipErr := netip.ParseAddr(host)
+		if err != nil || number < 1 || number > 65535 || (ipErr != nil && !validName(normalizeName(host))) {
+			return nil, fmt.Errorf("%w: malformed DNS server %q", ErrInvalidOptions, server)
+		}
+		if ipErr == nil {
+			host = ip.String()
+		} else {
+			host = normalizeName(host)
+		}
+		endpoint = net.JoinHostPort(host, strconv.Itoa(number))
+		if !seen[endpoint] {
+			seen[endpoint] = true
+			result = append(result, endpoint)
+		}
+	}
+	return result, nil
+}
+
+func requestRole(request Request) (Role, error) {
+	role := request.Role
+	if role == 0 {
+		role = RoleLDAP
+	}
+	if role != RoleLDAP && role != RoleKerberos {
+		return 0, fmt.Errorf("%w: discovery requires one LDAP or Kerberos role", ErrInvalidOptions)
+	}
+	return role, nil
+}
+
+func serviceName(domain, site string, role Role) string {
+	service := "_ldap"
+	if role == RoleKerberos {
+		service = "_kerberos"
+	}
+	if site != "" {
+		return service + "._tcp." + site + "._sites.dc._msdcs." + domain
+	}
+	return service + "._tcp.dc._msdcs." + domain
+}
+
+func (locator *Locator) Locate(ctx context.Context, request Request) (result Result, err error) {
+	started := time.Now()
+	defer func() { locator.hooks.Completed(ctx, "discovery.locate", started, err) }()
+	role, err := requestRole(request)
+	if err != nil {
+		return Result{}, err
+	}
+	locator.mu.RLock()
+	closed := locator.closed
+	locator.mu.RUnlock()
+	if closed {
+		return Result{}, ErrClosed
+	}
+	if request.Refresh && locator.invalidate == nil {
+		return Result{}, fmt.Errorf("%w: borrowed Resolver does not support Invalidate(string)", ErrInvalidOptions)
+	}
+	_, err, _ = locator.calls.Do(ctx, strconv.Itoa(int(role)), func(work context.Context) (any, error) {
+		return nil, locator.locate(work, role, request.Refresh)
+	})
+	if err != nil {
+		return Result{}, err
+	}
+	return locator.Snapshot(role)
+}
+
+func (locator *Locator) locate(ctx context.Context, role Role, refresh bool) error {
+	locator.mu.RLock()
+	site := locator.site
+	known := make([]string, 0, len(locator.endpoints[role]))
+	for _, endpoint := range locator.endpoints[role] {
+		known = append(known, endpoint.FQDN)
+	}
+	locator.mu.RUnlock()
+	if refresh {
+		names := append(known, serviceName(locator.domain, "", role))
+		if site != "" {
+			names = append(names, serviceName(locator.domain, site, role))
+		}
+		for _, name := range names {
+			locator.invalidate(name)
+		}
+		if !locator.fixedSite {
+			site = ""
+		}
+	}
+	name := serviceName(locator.domain, "", role)
+	_, records, err := locator.resolver.LookupSRV(ctx, name)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		if dnsclient.NegativeCacheable(err) {
+			locator.publish(role, nil, nil, site)
+			if !errors.Is(err, ErrNotFound) {
+				err = errors.Join(ErrNotFound, err)
+			}
+		}
+		return fmt.Errorf("discover %s: %w", name, err)
+	}
+	endpoints, err := locator.records(records, role, false)
+	if err != nil {
+		if errors.Is(err, ErrNotFound) {
+			locator.publish(role, nil, nil, site)
+		}
+		return err
+	}
+	endpoints, issues, err := locator.resolve(ctx, endpoints)
+	if err != nil {
+		return err
+	}
+	if site == "" && locator.probe != nil {
+		probeCtx, cancel := context.WithTimeout(ctx, siteProbeTimeout)
+		started := time.Now()
+		hint, probeErr := locator.probe(probeCtx, cloneEndpoint(endpoints[0]))
+		cancel()
+		if probeErr == nil && hint.Domain != "" && normalizeName(hint.Domain) != locator.domain {
+			probeErr = errors.New("netlogon hint belongs to a different domain")
+		}
+		if probeErr == nil {
+			site = strings.ToLower(strings.TrimSpace(hint.ClientSite))
+			if site != "" && !validLabel(site) {
+				site, probeErr = "", errors.New("netlogon hint contains an invalid DNS site label")
+			}
+		}
+		locator.hooks.Completed(ctx, "discovery.site_probe", started, probeErr)
+		if probeErr != nil {
+			issues = append(issues, Issue{Stage: "site-probe", Err: probeErr})
+		}
+	}
+	if site != "" {
+		started := time.Now()
+		if refresh {
+			locator.invalidate(serviceName(locator.domain, site, role))
+		}
+		_, siteRecords, siteErr := locator.resolver.LookupSRV(ctx, serviceName(locator.domain, site, role))
+		var local []Endpoint
+		if siteErr == nil {
+			local, siteErr = locator.records(siteRecords, role, true)
+		}
+		if siteErr == nil {
+			var localIssues []Issue
+			local, localIssues, siteErr = locator.resolve(ctx, local)
+			issues = append(issues, localIssues...)
+		}
+		locator.hooks.Completed(ctx, "discovery.site_lookup", started, siteErr)
+		if errors.Is(siteErr, ErrCapacity) {
+			return siteErr
+		}
+		if siteErr == nil {
+			endpoints = mergeEndpoints(endpoints, local)
+			if len(endpoints) > locator.limit {
+				return fmt.Errorf("%w: combined site and domain controllers", ErrCapacity)
+			}
+		} else {
+			issues = append(issues, Issue{Stage: "site-srv", Err: siteErr})
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	locator.publish(role, endpoints, issues, site)
+	return nil
+}
+
+func cloneEndpoint(endpoint Endpoint) Endpoint {
+	endpoint.Addresses = append([]netip.Addr(nil), endpoint.Addresses...)
+	return endpoint
+}
+
+func (locator *Locator) Close(ctx context.Context) error {
+	locator.mu.Lock()
+	locator.closed = true
+	locator.mu.Unlock()
+	err := errors.Join(locator.calls.Close(ctx), locator.routes.Close(ctx), locator.dnsHealth.Close(ctx))
+	if locator.cache != nil {
+		err = errors.Join(err, locator.cache.Close(ctx))
+	}
+	return err
+}
+
+func (locator *Locator) BeginAttempt(endpoint Endpoint) (Attempt, error) {
+	locator.mu.RLock()
+	defer locator.mu.RUnlock()
+	if locator.closed {
+		return Attempt{}, ErrClosed
+	}
+	if current, owned := locator.endpoints[endpoint.Role][endpoint.Address()]; !owned || !slices.Equal(current.Addresses, endpoint.Addresses) {
+		return Attempt{}, ErrUnknownEndpoint
+	}
+	token, admitted := locator.routes.BeginAttempt(endpoint.Address(), route.DCRole(endpoint.Role))
+	if !admitted {
+		return Attempt{}, ErrBackoff
+	}
+	return Attempt{owner: locator, token: token, finished: &atomic.Bool{}}, nil
+}
+
+func (locator *Locator) FinishAttempt(attempt Attempt, err error) error {
+	if attempt.owner != locator || attempt.finished == nil || !attempt.finished.CompareAndSwap(false, true) {
+		return ErrInvalidAttempt
+	}
+	locator.mu.RLock()
+	defer locator.mu.RUnlock()
+	if locator.closed {
+		return ErrClosed
+	}
+	locator.routes.FinishAttempt(attempt.token, err)
+	return nil
+}

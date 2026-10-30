@@ -1511,17 +1511,35 @@ sudo chmod 775 /var/run/samba/winbindd
 
 ## Implementation
 
-The proposed [Go SDK/library separation](GO_LIBRARY_DESIGN.md) describes how
-external applications could reuse discovery, Kerberos and protected LDAP
-without daemon/host integration dependencies. It includes a recipient-lookup
-example and phased migration. L0 has frozen current contracts and verified a
-source-equivalent canonical LDAP dependency. L1 adds an independent,
-standard-library-only SDK module, private joinable shared work, optional
-instance diagnostics and enforced module/leaf boundaries. A narrow
-compatibility bridge keeps the application's existing shared-work API on one
-implementation. The root's `./ad` replacement is an unpublished development
-bootstrap, not distribution evidence. Discovery/Kerberos/LDAP extraction
-starts in L2; the proposed feature paths/APIs are not released.
+The [Go SDK/library separation](GO_LIBRARY_DESIGN.md) owns the phased migration.
+L0 freezes contracts and verifies the canonical LDAP dependency; L1 establishes
+the independent SDK module, shared work, diagnostics and dual-module gates.
+L2 implements instance-owned discovery and optional Netlogon without importing
+the daemon, LDAP, Kerberos or disk persistence. Credential/LDAP extraction and
+the combined recipient-read example remain later phases. The root's `./ad`
+replacement is an unpublished development bootstrap, not distribution evidence.
+
+For discovery-only use, import `github.com/otuschhoff/adbind/ad/discovery`:
+
+- Construct `New(Options)` with `Domain` and explicit `DNSServers`, or a borrowed
+  cancellation-aware `Resolver`. Construction makes no network requests and
+  changes no host state. State/cache/health and optional hooks are per owner.
+- Call `Locate(ctx, Request{Role: RoleLDAP})` or `RoleKerberos`; candidates retain
+  concrete FQDN, SRV port/priority/weight and IPv4/IPv6 dial addresses.
+  Results are unauthenticated routing hints, not service-health proof.
+- Optional `discovery/netlogon.NewProbe` adds bounded UDP/389 site hints; the
+  discovery-only package does not import it. Optional failures are explicit
+  `Result.Issues`; primary failure never creates a bare-domain candidate.
+- Record role-specific outcomes with `BeginAttempt`/`FinishAttempt`, inspect
+  owned `Snapshot` results, and close with a separate bounded cleanup context.
+  `Close` cancels/joins owned work, reports incomplete drain, and never closes
+  a borrowed resolver. `Request.Refresh` requires `Invalidate(string)` on a
+  borrowed resolver.
+
+See [options and result contracts](ad/discovery/types.go), the
+[separate SDK-only consumer](integration/library-consumers/discovery/main.go)
+and [L2 ownership/limits](GO_LIBRARY_DESIGN.md#l2-extract-instance-owned-discovery).
+These APIs are implemented but not published or certified against live AD.
 
 ### Architecture
 
