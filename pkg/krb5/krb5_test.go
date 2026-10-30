@@ -71,7 +71,7 @@ func TestClientLeaseExpiryCapacityAndDrain(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case <-cache.workerDone:
+	case <-cache.WorkerDone():
 	default:
 		t.Fatal("expiry worker did not stop")
 	}
@@ -607,12 +607,7 @@ func TestClientCreationIndependentWaitersAndRecovery(t *testing.T) {
 	}()
 	deadline := time.Now().Add(time.Second)
 	for {
-		cache.mu.Lock()
-		joined := false
-		for _, flight := range cache.pending {
-			joined = flight.waiters == 2
-		}
-		cache.mu.Unlock()
+		joined := cache.PendingWaiters() == 2
 		if joined {
 			break
 		}
@@ -710,7 +705,7 @@ func TestSnapshotClientHasNoRenewalWorkerAndServiceDrains(t *testing.T) {
 		t.Fatal("snapshot client retained renewal worker")
 	}
 	select {
-	case <-cache.workerDone:
+	case <-cache.WorkerDone():
 	default:
 		t.Fatal("cache worker not joined")
 	}

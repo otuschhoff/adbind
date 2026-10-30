@@ -63,7 +63,7 @@ func (a *authenticator) AuthenticateToServer(conn interface{}, cfg Config, serve
 	}
 	defer lease.Release()
 	krbClient := lease.Client
-	svc.setActiveClientWithCacheKey(krbClient, lease.entry.identity)
+	svc.setActiveClientWithCacheKey(krbClient, lease.Identity())
 
 	if a.debugKrb5 && !fromCache {
 		logging.Infof("[KRB5] AS-REQ principal=%s realm=%s kdc=%s", cfg.Principal, principalRealm, kdcAddr)

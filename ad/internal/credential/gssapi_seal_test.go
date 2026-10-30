@@ -1,4 +1,4 @@
-package krb5
+package credential
 
 import (
 	"bytes"
@@ -183,7 +183,7 @@ func TestGSSAPISealDoesNotRetainSetupLease(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if err := cache.Close(ctx); err != nil || !lease.released.Load() || adapter.krbClient != nil || len(adapter.ekey.KeyValue) != 0 {
+	if err := cache.Close(ctx); err != nil || !lease.Released() || adapter.krbClient != nil || len(adapter.ekey.KeyValue) != 0 {
 		t.Fatal("sealed connection retained operation-owned credentials", err)
 	}
 	token, err := adapter.Wrap([]byte("still protected"))

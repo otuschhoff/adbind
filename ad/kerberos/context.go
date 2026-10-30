@@ -1,0 +1,65 @@
+package kerberos
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/internal/credential"
+)
+
+// SecurityContext is a scoped, opaque GSSAPI operation. It retains setup
+// credentials until deletion, failure or self-contained sealed negotiation.
+// The caller must delete it, including after failed negotiation.
+type SecurityContext interface {
+	InitSecContext(string, []byte) ([]byte, bool, error)
+	InitSecContextWithOptions(string, []byte, []int) ([]byte, bool, error)
+	NegotiateSaslAuth([]byte, string) ([]byte, error)
+	RequireConfidentiality() error
+	SealLimits() (int, int, error)
+	Wrap([]byte) ([]byte, error)
+	Unwrap([]byte) ([]byte, error)
+	DeleteSecContext() error
+}
+
+func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (SecurityContext, error) {
+	if lease == nil || lease.value == nil {
+		return nil, fmt.Errorf("invalid Kerberos lease")
+	}
+	ctx, finish, err := lease.owner.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	held, err := lease.value.Retain()
+	if err != nil {
+		return nil, err
+	}
+	transfer := false
+	defer func() {
+		if !transfer {
+			held.Release()
+		}
+	}()
+	lease.owner.mu.Lock()
+	current := lease.owner.generation == lease.generation && !lease.owner.closed
+	lease.owner.mu.Unlock()
+	if !current {
+		return nil, ErrCredentialsChanged
+	}
+	started := time.Now()
+	ticket, key, _, err := credential.ServiceTicket(ctx, held, service)
+	defer clear(key.KeyValue)
+	if errors.Is(err, credential.ErrTicketCapacity) {
+		err = errors.Join(ErrCapacity, err)
+	}
+	lease.owner.options.Hooks.Completed(ctx, "security_context", started, err)
+	if err != nil {
+		return nil, err
+	}
+	value := credential.NewGSSAPIClient(held.Client, ticket, key, false)
+	value.AttachLease(held)
+	transfer = true
+	return value, nil
+}

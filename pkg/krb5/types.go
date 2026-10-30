@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	credential "github.com/otuschhoff/adbind/ad/compat/credential"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
@@ -113,10 +114,4 @@ type Config struct {
 type LoadKeytabFunc func(path string) (*keytab.Keytab, error)
 
 // TicketInfo holds information about a cached Kerberos ticket.
-type TicketInfo struct {
-	SPN     string    `json:"SPN"`
-	Realm   string    `json:"Realm"`
-	EndTime time.Time `json:"EndTime"`
-	EType   int       `json:"EType"`
-	KVNO    int       `json:"KVNO"`
-}
+type TicketInfo = credential.TicketInfo

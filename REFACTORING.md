@@ -228,7 +228,12 @@ DNS/SRV/health and optional Netlogon with shared legacy mechanics, bounded
 state and independent consumer controls. L0-L2 are complete within their
 documented offline/source-bootstrap scope; the unchanged whole-project gate
 passes, with no new default-lint findings.
-L3-L8 credentials/query/adoption/release work remains pending.
+L3 implements shared credential/cache/GSSAPI and KDC mechanics, safe keytab
+loading, an opaque owner and optional locator routing; final qualification is
+complete in the documented offline/source-bootstrap scope. The unchanged
+full gate passes, SDK default lint is zero and root default debt is 1,124
+with no introduced findings. L4-L8 protected-query/adoption/release work
+remains pending.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 
@@ -1038,7 +1043,7 @@ duplicates each query phase's execution narrative.
 |---|---|
 | This file | Current project-wide quality findings, architecture decisions and next refactoring phases |
 | [README.md](README.md) | Product/configuration/build entry points |
-| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L2 complete; L3 credentials next; pending L3-L8 migration/release; unpublished APIs |
+| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L3 complete; L4 protected LDAP next; pending L4-L8 migration/release; unpublished APIs |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Operational procedures, approval prerequisites and rollback |
 | [LOGGING.md](LOGGING.md), [quick reference](LOGGING_QUICK_REFERENCE.md) | Logging policy, sink behavior, privacy and operational diagnostics |
 | [Query design](LINUX_QUERY_PROTOCOL_DESIGN.md), [commands](PROTOCOL_COMMANDS.md), [DC discovery wire reference](DSGETDCNAME_PROTOCOL.md) | Specialized protocol contracts, not competing project-wide backlogs |
