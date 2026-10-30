@@ -1,4 +1,4 @@
-package ldapclient
+package netlogon
 
 import (
 	"bytes"
@@ -13,8 +13,6 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/pkg/sitequery"
 )
 
 func cldapTestReply(request, fixture []byte) (entry, done []byte, err error) {
@@ -56,7 +54,11 @@ func TestCLDAPPrivateUDPExchange(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer peer.Close()
+			defer func() {
+				if err := peer.Close(); err != nil {
+					t.Errorf("close UDP peer: %v", err)
+				}
+			}()
 			if err := peer.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +138,9 @@ func TestCLDAPCancellationAcrossResolutionDialAndReceive(t *testing.T) {
 				var remote net.Conn
 				defer func() {
 					if remote != nil {
-						remote.Close()
+						if err := remote.Close(); err != nil {
+							t.Errorf("close cancellation peer: %v", err)
+						}
 					}
 				}()
 				lookup := func(ctx context.Context, _ string) ([]string, error) {
@@ -290,88 +294,6 @@ func TestCLDAPTransportFailuresNeverRetry(t *testing.T) {
 	}
 }
 
-type cldapSiteSearcher struct {
-	search func(*ldap.SearchRequest) (*ldap.SearchResult, error)
-}
-
-func (searcher cldapSiteSearcher) Search(request *ldap.SearchRequest) (*ldap.SearchResult, error) {
-	return searcher.search(request)
-}
-
-func TestCLDAPSiteFallbackAndCancellation(t *testing.T) {
-	sentinel := errors.New("synthetic discovery failure")
-	for _, scenario := range []string{"cldap", "ldap", "empty-site", "both-fail", "canceled-before", "canceled-ping", "canceled-ldap", "cldap-timeout"} {
-		t.Run(scenario, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			pings, searches := 0, 0
-			client := &ADClient{serverHost: "dc.example.invalid", ctx: ctx}
-			client.siteQuery = sitequery.NewSiteQuery(cldapSiteSearcher{search: func(*ldap.SearchRequest) (*ldap.SearchResult, error) {
-				searches++
-				if scenario == "canceled-ldap" {
-					cancel()
-				}
-				if scenario == "both-fail" {
-					return nil, io.ErrUnexpectedEOF
-				}
-				return &ldap.SearchResult{Entries: []*ldap.Entry{ldap.NewEntry("", map[string][]string{"msDS-SiteName": {"LDAP-Site"}})}}, nil
-			}}, "")
-			if scenario == "canceled-before" {
-				cancel()
-			}
-			method, site, err := client.getClientSiteWithFallback("", func(ctx context.Context, _, _ string) (*NetlogonResponse, error) {
-				pings++
-				switch scenario {
-				case "cldap":
-					return &NetlogonResponse{ClientSite: "CLDAP-Site"}, nil
-				case "empty-site":
-					return &NetlogonResponse{}, nil
-				case "canceled-ping":
-					cancel()
-					return nil, ctx.Err()
-				case "cldap-timeout":
-					return nil, context.DeadlineExceeded
-				default:
-					return nil, sentinel
-				}
-			})
-			switch scenario {
-			case "cldap":
-				if err != nil || method != "CLDAP" || site != "CLDAP-Site" || searches != 0 || pings != 1 {
-					t.Fatalf("CLDAP success fell through: %s %s %v", method, site, err)
-				}
-			case "canceled-before", "canceled-ping", "canceled-ldap":
-				if !errors.Is(err, context.Canceled) || site != "" || (scenario != "canceled-ldap" && searches != 0) {
-					t.Fatalf("cancellation became fallback success: searches=%d site=%q err=%v", searches, site, err)
-				}
-			case "both-fail":
-				if !errors.Is(err, sentinel) || !errors.Is(err, io.ErrUnexpectedEOF) || searches != 1 {
-					t.Fatalf("fallback lost causes: %v", err)
-				}
-			default:
-				if err != nil || method != "LDAP" || site != "LDAP-Site" || searches != 1 || pings != 1 {
-					t.Fatalf("LDAP fallback failed: %s %s %v", method, site, err)
-				}
-			}
-		})
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	client := &ADClient{serverHost: "dc.example.invalid", ctx: ctx}
-	for _, query := range []func() error{
-		func() error { _, err := CLDAPPingContext(ctx, "dc.example.invalid", ""); return err },
-		func() error { _, err := client.GetClientSiteViaCLDAP("", ""); return err },
-		func() error { _, err := client.GetClientSiteViaCLDAPContext(ctx, "", ""); return err },
-	} {
-		if err := query(); !errors.Is(err, context.Canceled) {
-			t.Fatalf("compatibility/context entrypoint lost cancellation: %v", err)
-		}
-	}
-	if response, err := CLDAPPing("", ""); err == nil || response != nil {
-		t.Fatal("compatibility entrypoint accepted empty target")
-	}
-}
-
 func TestCLDAPRequiresSearchCompletion(t *testing.T) {
 	var request []byte
 	fixture := cldapLDAPFixture(t)
@@ -404,7 +326,11 @@ func TestCLDAPPrivateUDPMalformedAndOversizedDatagrams(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer peer.Close()
+			defer func() {
+				if err := peer.Close(); err != nil {
+					t.Errorf("close UDP peer: %v", err)
+				}
+			}()
 			if err := peer.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
 				t.Fatal(err)
 			}
@@ -456,7 +382,7 @@ func TestCLDAPPrivateUDPMalformedAndOversizedDatagrams(t *testing.T) {
 				t.Fatalf("bad private datagram became success: %+v %v", response, err)
 			}
 			if scenario == "search-error" {
-				var searchErr *ldap.Error
+				var searchErr *ResultError
 				if !errors.As(err, &searchErr) || searchErr.ResultCode != 49 {
 					t.Fatalf("LDAP failure cause lost: %v", err)
 				}

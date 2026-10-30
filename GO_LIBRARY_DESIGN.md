@@ -1,7 +1,7 @@
 # Importable AD SDK and application separation
 
-**Status:** L0-L1 complete; unpublished SDK boundary/primitives implemented.
-Discovery, credentials and LDAP extraction/release remain pending.
+**Status:** L0-L2 complete; L3 credential and ticket ownership is next.
+Credentials, protected LDAP and SDK release remain pending.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
@@ -85,7 +85,7 @@ reachability alone does not establish that an import starts a service.
 | [Kerberos providers](pkg/krb5/providers.go), [service](pkg/krb5/service.go) | Package-global providers/default service; the package also includes KDC proxy/listener and provisioning code |
 | [LDAP client](pkg/ldapclient/ad_client.go) | Construction reaches global routing and, outside isolated mode, prepares the default Kerberos service; the facade imports query conversion, SID/POSIX mapping, trust and cache functionality |
 | [Query executor](pkg/ldapquery/executor.go) | Generic paging shares a package with POSIX-oriented converters and lookup behavior |
-| [CLDAP wire code](pkg/ldapclient/cldap_wire.go) | Discovery wire parsing is inside the large LDAP facade and uses LDAP constants plus transport BER validation |
+| [CLDAP wire code](ad/discovery/netlogon/wire.go) | At L0, parsing lived in the large LDAP facade; L2 moves it and bounded BER validation into the optional SDK leaf |
 | [Utilities](pkg/netutil/), [logging](pkg/logging/), [stats](pkg/stats/) | Broad utility boundaries and global instrumentation retain dependencies; Windows selections also reach `windowsplatform` |
 
 Useful prior art must survive extraction: role-specific route health and
@@ -126,8 +126,9 @@ undocumented break.
 ## 3. Target layout and dependency rules
 
 The following is the **target** layout, not a claim that every path exists.
-L1 creates the SDK module, `observe`, `internal/flight` and a narrow
-`compat/flight` bridge; feature packages below remain proposed:
+L1-L2 implement the module, observation/shared-work primitives, discovery and
+Netlogon leaves, and narrow application bridges. Kerberos and later feature
+packages below remain proposed:
 
 ```text
 adbind/
@@ -142,6 +143,9 @@ adbind/
     go.sum
     observe/                     optional instance-scoped diagnostics
     compat/flight/               application-only shared-work compatibility bridge
+    compat/dns/                  legacy DNS/cache/tier adapter boundary
+    compat/router/               legacy router/state adapter boundary
+    compat/berwire/              legacy bounded BER adapter boundary
     discovery/                   DNS/SRV, DC roles, route health, site hints
     discovery/netlogon/          bounded unauthenticated CLDAP discovery
     kerberos/                    in-memory credentials, KDC transport, leases
@@ -154,6 +158,8 @@ adbind/
     internal/
       flight/                    existing cancellable shared-work mechanics
       conn/                      operation-owned transport/cancellation helpers
+      dnsclient/                 shared wire cache, lookup and server-tier mechanics
+      route/                     shared role health, ordering and callback ownership
       fileguard/                 minimal read-only file checks, OS-specific files
       berwire/                   bounded BER checks shared with Netlogon
     examples/admail/              small SDK-only recipient-resolution example
@@ -189,10 +195,10 @@ primitives genuinely needed for credentials/trust without importing service
 installation or managed host state. Platform-native libraries may remain
 legitimate dependencies of those specific primitives.
 
-Netlogon currently uses the LDAP library for protocol constants. Extract its
-small wire vocabulary and BER validator with named, specification-linked
-constants and existing wire/fuzz tests; do not retain the full LDAP dependency
-just to access constants, or reinterpret the protocol during the move.
+L2 extracts Netlogon's small wire vocabulary and BER validator with named,
+specification-linked constants and the existing wire/fuzz tests. Neither
+Netlogon nor its validator imports the full LDAP library. The parser and
+transport remain the existing implementation, not a protocol reinterpretation.
 
 ## 4. Ownership, configuration and behavior contracts
 
@@ -389,7 +395,7 @@ Required behavior:
 
 ## 8. LLM-executable implementation phases
 
-**L0-L1 are complete; L2-L8 remain pending.** Each ends in a reviewable commit containing
+**L0-L2 are complete; L3-L8 remain pending.** Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
 
@@ -748,11 +754,104 @@ limitations, not erased by a passing rerun.
 
 **Prerequisite:** L1.
 
-Separate DNS lookup/cache/tiering and router health from DNS listeners, host
-resolver writes, persistence and global domain registries. Move EX Netlogon
-wire/transport into its optional discovery package without full LDAP imports.
-Provide optional state snapshots through an application adapter, and delegate
-legacy DNS/router APIs to the daemon's owned instance.
+**Complete within the offline, source-bootstrap scope below.**
+
+**Objective and ownership.** [The concrete locator](ad/discovery/locator.go)
+owns one domain's bounded memory cache, shared operations, endpoint inventory
+and health. [Private DNS mechanics](ad/internal/dnsclient/) and
+[router mechanics](ad/internal/route/) are shared with the legacy application
+through narrow `compat` bridges; the algorithms are not copied into a second
+implementation. Root packages retain global registries, metrics/logging,
+the richer LDAP/Kerberos error classifier, listeners, host policy and durable
+storage. The [state adapter](pkg/dcrouter/persist.go) preserves the existing
+v1 cache keys and JSON formats. Full application adoption remains L6.
+
+**Public contract and decisions.**
+
+- `discovery.New(Options)` validates explicit ASCII domain/site/DNS options
+  without network, filesystem/configuration reads, listeners or workers.
+  Supply DNS servers or a borrowed cancellation-aware `Resolver`, never both.
+  Owned DNS uses the extracted UDP/TCP, correlation, CNAME, TTL, invalidation
+  and tier/fallback controls. Zero fallback delay means immediate fallback.
+- `Locate(ctx, Request)` selects LDAP or Kerberos within one five-second
+  total shared-work budget. Results preserve concrete FQDNs, advertised
+  nonzero SRV ports, priority/weight, IPv4/IPv6 and site preferences.
+  Identical records are deduplicated; one endpoint retains its lowest
+  priority and combined distinct weights at that priority, with overflow
+  refusal. Unlike legacy best-effort facades, the new API never substitutes
+  an IP or bare domain on discovery failure, or calls TCP reachability
+  authenticated identity. Unresolved candidates are omitted with explicit
+  issues; no resolved candidates is an error.
+  Only authoritative absence retires existing inventory; mixed, temporary
+  and timeout errors preserve diagnostic state and the original error chain.
+- Defaults are 256 controllers per role and a 4,096-entry/16 MiB wire cache.
+  Each raw SRV response and the combined distinct endpoint set are bounded;
+  configurable controller capacity is 1..4,096. DNS tiers allow 32 servers
+  each and a host allows 64 addresses. Excess data returns `ErrCapacity`,
+  including a partial response that would otherwise hide an address limit.
+- `Request.Refresh` invalidates role SRV and known host records. A borrowed
+  resolver must implement `Invalidate(string)` or refresh is rejected.
+  Refresh re-probes inferred site hints; an explicitly configured site stays
+  fixed. Optional hint/site failures appear in `Result.Issues`, not hidden
+  success-shaped fallback errors.
+- `BeginAttempt`/`FinishAttempt` use single-use owner-scoped tokens and
+  FQDN:port/role health keys. Retirement and IP replacement fence stale
+  results; arbitrary/foreign/stale-address candidates are rejected.
+  Backoff, recovery and protection revisions retain the existing router
+  semantics, including late protection evidence after a newer health result.
+  `Snapshot` returns owned diagnostic slices without I/O.
+- `Close(ctx)` stops admission, cancels and joins owned work, and reports
+  incomplete drain. Repeated close may finish that drain. Shared
+  [transport cancellation](ad/internal/conn/) also joins an already-running
+  close callback. Borrowed resolvers/dialers/probes/hooks are never closed.
+- [Optional Netlogon](ad/discovery/netlogon/) retains bounded EX parsing,
+  malformed/truncated datagram and result/error controls without LDAP or
+  Kerberos imports. `netlogon.NewProbe(Options)` composes unauthenticated
+  site hints with a locator using copied endpoint addresses and UDP/389,
+  independently of an endpoint's LDAP/Kerberos service port. A nonempty
+  foreign domain hint is rejected. Authenticated site refinement stays out.
+
+**Compatibility and acceptance.** Root DNS/router/CLDAP facades delegate the
+extracted mechanics while retaining legacy defaults, error identities,
+persisted data and legacy LDAP URL port behavior. Core lifecycle/health and
+wire/fuzz controls move with their implementation; application registry,
+persistence and compatibility assertions stay root-side.
+[The separate consumer](integration/library-consumers/discovery/) is built
+against an isolated SDK source copy, checks Linux/Windows dependency graphs,
+and runs two independent owners from an empty read-only working directory.
+Plain discovery imports neither Netlogon/BER nor LDAP/Kerberos/bbolt/daemon
+packages. This is source-bootstrap consumption, not L7 archive/publication
+proof. The SDK module still declares the optional BER dependency.
+
+**Acceptance and reassessment.** The unchanged whole-project `make check`
+passes with both fixed shuffle seeds/count2, random count3 and existing
+120s/300s deadlines. Linux/Windows configured lint, native Linux/386 controls,
+the canonical downstream LDAP consumer and independent discovery consumer
+pass. Each Windows/amd64 and Linux/arm64 SDK cross-build checks 12 packages
+and produces eight test binaries; these binaries are not executed. The
+uncapped default-lint comparison preserves duplicate findings: root
+1,158 to 1,138 (20 removed, none introduced), SDK zero. Fresh statement
+coverage combines SDK and legacy adapter controls: discovery 311/321
+(96.88%), Netlogon 223/238 (93.70%), private DNS 470/593 (79.26%) and
+router 694/878 (79.04%); cancellation and bounded BER are 100%.
+
+Reassessment corrected callback cancellation/join, optional-site capacity,
+refresh/site policy, address-generation and late-protection fences, and
+authoritative-negative versus outage handling. An additional race/coverage
+run exposed completion publication before shared-work drain bookkeeping.
+The forced-order regression failed before the fix; it and the locator drain
+control pass race count100 afterward. Completion now cancels and removes
+owned work before releasing waiters. The first whole gate's deleted-file
+documentation link failure and the later drain failure are retained in
+`library-l2-make-check-final.log` and
+`library-l2-measurements-pre-completion-fix.log`; neither is erased by the
+passing final receipts. Evidence includes
+`library-l2-make-check-final-current.log`,
+`library-l2-platform-final.log`, `library-l2-measurements-summary.txt`,
+`library-l2-flight-completion-{red,green}.log` and the parent-commit/dirty-tree
+`library-l2-contracts.json`. No reproducible L2-specific finding remains in
+this verified scope. Publication, authenticated refinement, native
+Windows/ARM and authorized live AD qualification remain open.
 
 **Exit:** discovery-only external consumer builds without LDAP, Kerberos,
 bbolt or daemon packages; two independent domains/instances have no state

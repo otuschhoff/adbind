@@ -1,15 +1,13 @@
-package ldapclient
+package netlogon
 
 import (
 	"bytes"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 
-	"golang.org/x/net/dns/dnsmessage"
+	ber "github.com/go-asn1-ber/asn1-ber"
 )
 
 func cldapLDAPFixture(t testing.TB) []byte {
@@ -32,27 +30,6 @@ func TestCLDAPRequestWireProfile(t *testing.T) {
 	}
 	if actual := buildNetlogonRequest(1); !bytes.Equal(actual, expected) {
 		t.Fatalf("request differs from independent LDAP/EX profile: got %x want %x", actual, expected)
-	}
-}
-
-func TestCLDAPFixtureCompressionWithIndependentDNSDecoder(t *testing.T) {
-	fixture := cldapEXFixture(t)
-	expected := []string{"example.invalid", "example.invalid", "dc1.example.invalid", "EXAMPLE", "DC1", "", "Site-A", "Site-A"}
-	for index, offset := range []int{24, 41, 43, 49, 58, 63, 64, 72} {
-		// Present a DNS question pointing at each original name offset.
-		// Only unused header/GUID bytes change, not names or their pointers.
-		wire := bytes.Clone(fixture)
-		clear(wire[:24])
-		binary.BigEndian.PutUint16(wire[4:6], 1)
-		copy(wire[12:], []byte{0xc0, byte(offset), 0, 1, 0, 1})
-		var parser dnsmessage.Parser
-		if _, err := parser.Start(wire); err != nil {
-			t.Fatal(err)
-		}
-		question, err := parser.Question()
-		if err != nil || strings.TrimSuffix(question.Name.String(), ".") != expected[index] {
-			t.Fatalf("name at %d: question=%+v err=%v", offset, question, err)
-		}
 	}
 }
 
@@ -208,6 +185,31 @@ func TestCLDAPLegalLongFormBERLengths(t *testing.T) {
 	state := cldapResponse{id: 1}
 	if err := state.consume(long); err != nil || !state.complete || state.netlogon.ClientSite != "Site-A" {
 		t.Fatalf("legal long-form BER length rejected: response=%+v err=%v", state, err)
+	}
+}
+
+func TestCLDAPSearchResultCodeBounds(t *testing.T) {
+	for _, code := range []int64{-1, 0, 1, 49, 65535, 65536} {
+		message := ber.NewSequence("")
+		message.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 1, ""))
+		done := ber.Encode(ber.ClassApplication, ber.TypeConstructed, applicationSearchResultDone, nil, "")
+		done.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagEnumerated, code, ""))
+		done.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+		done.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "", ""))
+		message.AppendChild(done)
+		state := cldapResponse{id: 1}
+		err := state.consume(message.Bytes())
+		var result *ResultError
+		if code > 0 && code <= 65535 {
+			if !errors.As(err, &result) || result.ResultCode != uint16(code) || result.Error() == "" {
+				t.Fatalf("search result code lost: code=%d err=%v", code, err)
+			}
+		} else if !errors.Is(err, ErrCLDAPProtocol) {
+			t.Fatalf("invalid result or success without entry accepted: code=%d err=%v", code, err)
+		}
+		if state.complete || state.netlogon != nil {
+			t.Fatalf("failed search returned a response: code=%d state=%+v", code, state)
+		}
 	}
 }
 

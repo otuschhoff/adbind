@@ -11,13 +11,9 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/pkg/dns"
-	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 	"github.com/otuschhoff/adbind/pkg/stats"
-	"golang.org/x/sync/singleflight"
 )
-
-var roleCheckSingleflight singleflight.Group
 
 const (
 	discoveryTimeout      = 5 * time.Second
@@ -30,22 +26,7 @@ func markRoleAfterTCPCheck(router *Router, host string, port uint16, role DCRole
 	if router == nil || host == "" || dialFn == nil {
 		return
 	}
-
-	key := fmt.Sprintf("rolecheck|tcp|%s|%s|%d", strings.ToLower(host), roleName(role), port)
-	result, _, shared := roleCheckSingleflight.Do(key, func() (interface{}, error) {
-		return dialFn(host, port), nil
-	})
-
-	reachable, _ := result.(bool)
-	if router.debugLoggingEnabled() && shared {
-		logging.Debugf("%s Reused in-flight %s role check for %s:%d", router.logPrefix(), roleName(role), host, port)
-	}
-
-	if reachable {
-		router.markDCRole(host, role)
-	} else {
-		logging.Debugf("%s Skipping %s role mark for %s:%d (TCP handshake failed)", router.logPrefix(), roleName(role), host, port)
-	}
+	router.CheckRole(context.Background(), host, port, role, func(_ context.Context, host string, port uint16) bool { return dialFn(host, port) })
 }
 
 // ResolveDCIPs resolves DC hostnames to IP addresses using DNS.
@@ -158,7 +139,7 @@ func discoverDCWithResolverContext(parent context.Context, dnsDomain string, res
 	if site := GetDomainSite(dnsDomain); site != "" {
 		_, siteRecords, siteErr := resolver.LookupSRV(ctx, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, dnsDomain))
 		if siteErr == nil && len(siteRecords) > 0 {
-			router.updateSiteSRV(site, siteRecords, resolve)
+			router.UpdateSiteSRVWithResolver(site, siteRecords, resolve)
 		}
 	}
 
@@ -247,13 +228,7 @@ func discoverKDCWithResolverContext(parent context.Context, dnsDomain string, re
 			return "", ctx.Err()
 		}
 		markRoleAfterTCPCheck(router, host, port, DCRoleKRB, func(host string, port uint16) bool { return canDialTCPContext(ctx, host, port) })
-		router.mu.Lock()
-		entry := router._ensureEntry(host)
-		if entry.preferences == nil {
-			entry.preferences = make(map[DCRole]srvPreference)
-		}
-		entry.preferences[DCRoleKRB] = srvPreference{addr.Priority, addr.Weight}
-		router.mu.Unlock()
+		router.SetPreference(host, DCRoleKRB, addr.Priority, addr.Weight)
 	}
 
 	// Use the first KDC
@@ -342,7 +317,7 @@ func DiscoverDomainContext(ctx context.Context, domain string) error {
 	if domain == "" {
 		return fmt.Errorf("domain name required for discovery")
 	}
-	return GetDomainRouter(domain).discover(ctx, func(ctx context.Context) error {
+	return GetDomainRouter(domain).Discover(ctx, func(ctx context.Context) error {
 		queries := []string{"_ldap._tcp.dc._msdcs." + domain, "_kerberos._tcp.dc._msdcs." + domain, "_kerberos._tcp." + domain}
 		if site := GetDomainSite(domain); site != "" {
 			queries = append(queries, fmt.Sprintf("_ldap._tcp.%s._sites.dc._msdcs.%s", site, domain))
@@ -365,27 +340,4 @@ func DiscoverDomainContext(ctx context.Context, domain string) error {
 		PersistStateToPersistStore()
 		return errors.Join(ldapErr, krbErr)
 	})
-}
-
-func (r *Router) discover(ctx context.Context, fn func(context.Context) error) error {
-	_, err, _ := r.discoveryFlights.Do(ctx, "discovery", func(ctx context.Context) (any, error) {
-		r.mu.RLock()
-		next, prior := r.discoveryNext, r.discoveryErr
-		r.mu.RUnlock()
-		if time.Now().Before(next) {
-			return nil, prior
-		}
-		err := fn(ctx)
-		if ctx.Err() == nil {
-			delay := discoverySuccessDelay
-			if err != nil {
-				delay = discoveryFailureDelay
-			}
-			r.mu.Lock()
-			r.discoveryNext, r.discoveryErr = time.Now().Add(delay), err
-			r.mu.Unlock()
-		}
-		return nil, err
-	})
-	return err
 }

@@ -223,8 +223,12 @@ owns the L0-L8 design and consumer acceptance criteria. L0's contract freeze
 is complete: selected platform/API/ownership baselines, downstream negative
 and source-equivalent canonical LDAP controls. L1 implements the independent
 SDK boundary, private joinable shared work with one legacy implementation
-owner, instance diagnostics and dual-module gates. L2-L8 remain pending;
-discovery/authentication/query feature APIs are not extracted or released.
+owner, instance diagnostics and dual-module gates. L2 implements instance-owned
+DNS/SRV/health and optional Netlogon with shared legacy mechanics, bounded
+state and independent consumer controls. L0-L2 are complete within their
+documented offline/source-bootstrap scope; the unchanged whole-project gate
+passes, with no new default-lint findings.
+L3-L8 credentials/query/adoption/release work remains pending.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 
@@ -353,7 +357,7 @@ activation remains false and existing exported APIs remain available.
 
 **Structure/decisions:** [transport](pkg/ldapclient/cldap.go) owns one
 cancellable five-second resolution/dial/UDP budget, normalized unicast source-IP binding,
-correlation and datagram limits. [Wire decoding](pkg/ldapclient/cldap_wire.go)
+correlation and datagram limits. [Wire decoding](ad/discovery/netlogon/wire.go)
 owns the real rootDSE LDAP ping, entry/completion state machine and selected
 MS-ADTS EX profile, reusing [bounded BER](pkg/ldaptransport/bounded.go)
 before dependency decoding and the existing close-on-cancel helper. Eight
@@ -1034,7 +1038,7 @@ duplicates each query phase's execution narrative.
 |---|---|
 | This file | Current project-wide quality findings, architecture decisions and next refactoring phases |
 | [README.md](README.md) | Product/configuration/build entry points |
-| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries, completed L0 freeze and L1 primitives/gates; pending L2-L8 feature migration; not released SDK APIs |
+| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L2 complete; L3 credentials next; pending L3-L8 migration/release; unpublished APIs |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Operational procedures, approval prerequisites and rollback |
 | [LOGGING.md](LOGGING.md), [quick reference](LOGGING_QUICK_REFERENCE.md) | Logging policy, sink behavior, privacy and operational diagnostics |
 | [Query design](LINUX_QUERY_PROTOCOL_DESIGN.md), [commands](PROTOCOL_COMMANDS.md), [DC discovery wire reference](DSGETDCNAME_PROTOCOL.md) | Specialized protocol contracts, not competing project-wide backlogs |

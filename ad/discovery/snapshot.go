@@ -1,0 +1,179 @@
+package discovery
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"strconv"
+
+	"github.com/otuschhoff/adbind/ad/internal/route"
+)
+
+func (locator *Locator) records(records []*net.SRV, role Role, local bool) ([]Endpoint, error) {
+	if len(records) > locator.limit {
+		return nil, fmt.Errorf("%w: SRV record count exceeds %d", ErrCapacity, locator.limit)
+	}
+	result := make([]Endpoint, 0, len(records))
+	indices := make(map[string]int, len(records))
+	seen := make(map[string]bool, len(records))
+	unavailable := false
+	for _, record := range records {
+		if record == nil {
+			return nil, errors.New("nil discovery SRV record")
+		}
+		if record.Target == "." {
+			unavailable = true
+			continue
+		}
+		host := normalizeName(record.Target)
+		if _, ipErr := netip.ParseAddr(host); !validName(host) || ipErr == nil || record.Port == 0 {
+			return nil, fmt.Errorf("invalid discovery SRV target %q or port %d", record.Target, record.Port)
+		}
+		endpoint := Endpoint{FQDN: host, Port: record.Port, Role: role, Priority: record.Priority, Weight: record.Weight, LocalSite: local}
+		key := endpoint.Address()
+		exact := key + "|" + strconv.Itoa(int(record.Priority)) + "|" + strconv.Itoa(int(record.Weight))
+		if seen[exact] {
+			continue
+		}
+		seen[exact] = true
+		if index, exists := indices[key]; exists {
+			previous := &result[index]
+			switch {
+			case endpoint.Priority < previous.Priority:
+				*previous = endpoint
+			case endpoint.Priority == previous.Priority:
+				weight := uint32(previous.Weight) + uint32(endpoint.Weight)
+				if weight > 65535 {
+					return nil, fmt.Errorf("%w: aggregated SRV weight exceeds uint16", ErrCapacity)
+				}
+				previous.Weight = uint16(weight)
+			}
+		} else {
+			indices[key] = len(result)
+			result = append(result, endpoint)
+		}
+	}
+	if unavailable && len(result) != 0 {
+		return nil, errors.New("SRV service-unavailable target mixed with controllers")
+	}
+	if len(result) == 0 {
+		return nil, ErrNotFound
+	}
+	return result, nil
+}
+
+func mergeEndpoints(domain, local []Endpoint) []Endpoint {
+	result := append([]Endpoint(nil), domain...)
+	indices := make(map[string]int, len(result))
+	for index, endpoint := range result {
+		indices[endpoint.Address()] = index
+	}
+	for _, endpoint := range local {
+		if index, exists := indices[endpoint.Address()]; exists {
+			result[index] = endpoint
+		} else {
+			indices[endpoint.Address()] = len(result)
+			result = append(result, endpoint)
+		}
+	}
+	return result
+}
+
+func (locator *Locator) resolve(ctx context.Context, endpoints []Endpoint) ([]Endpoint, []Issue, error) {
+	hosts := make([]string, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		hosts = append(hosts, endpoint.FQDN)
+	}
+	resolved := route.ResolveHosts(ctx, hosts, locator.resolver.LookupHost)
+	var issues []Issue
+	result := make([]Endpoint, 0, len(endpoints))
+	var failures []error
+	for _, endpoint := range endpoints {
+		answer := resolved[endpoint.FQDN]
+		err := answer.Err
+		if err == nil && len(answer.Addresses) > MaxAddresses {
+			err = fmt.Errorf("%w: addresses for %s exceed %d", ErrCapacity, endpoint.FQDN, MaxAddresses)
+		}
+		if err == nil {
+			seen := make(map[netip.Addr]bool)
+			for _, text := range answer.Addresses {
+				address, parseErr := netip.ParseAddr(text)
+				if parseErr != nil {
+					err = fmt.Errorf("invalid address for %s: %w", endpoint.FQDN, parseErr)
+					break
+				}
+				address = address.Unmap()
+				if !seen[address] {
+					seen[address] = true
+					endpoint.Addresses = append(endpoint.Addresses, address)
+				}
+			}
+			if len(endpoint.Addresses) == 0 && err == nil {
+				err = fmt.Errorf("%w: no addresses for %s", ErrNotFound, endpoint.FQDN)
+			}
+		}
+		if err != nil {
+			failures = append(failures, err)
+			issues = append(issues, Issue{Stage: "host-address", Err: fmt.Errorf("%s: %w", endpoint.FQDN, err)})
+		} else {
+			result = append(result, endpoint)
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, issues, ctx.Err()
+	}
+	for _, failure := range failures {
+		if errors.Is(failure, ErrCapacity) {
+			return nil, issues, failure
+		}
+	}
+	if len(result) == 0 {
+		return nil, issues, errors.Join(append([]error{ErrNotFound}, failures...)...)
+	}
+	return result, issues, nil
+}
+
+func (locator *Locator) publish(role Role, endpoints []Endpoint, issues []Issue, site string) {
+	locator.mu.Lock()
+	defer locator.mu.Unlock()
+	if locator.closed {
+		return
+	}
+	owned := make(map[string]Endpoint, len(endpoints))
+	candidates := make([]route.Candidate, 0, len(endpoints))
+	for _, endpoint := range endpoints {
+		key := endpoint.Address()
+		owned[key] = cloneEndpoint(endpoint)
+		candidates = append(candidates, route.Candidate{Key: key, IPs: endpoint.Addresses, LocalSite: endpoint.LocalSite, Priority: endpoint.Priority, Weight: endpoint.Weight})
+	}
+	locator.routes.ReplaceCandidates(route.DCRole(role), candidates)
+	locator.endpoints[role] = owned
+	locator.issues[role] = append([]Issue(nil), issues...)
+	locator.site = site
+	locator.generation++
+}
+
+// Snapshot performs no I/O. It orders current candidates using role-specific
+// health, site, SRV priority and weighted selection. It remains usable after
+// Close for final diagnostics; returned health then reports stopped.
+func (locator *Locator) Snapshot(role Role) (Result, error) {
+	role, err := requestRole(Request{Role: role})
+	if err != nil {
+		return Result{}, err
+	}
+	locator.mu.RLock()
+	defer locator.mu.RUnlock()
+	result := Result{Domain: locator.domain, Site: locator.site, Generation: locator.generation, ProtectionRevision: locator.routes.ProtectionRevision(), Issues: append([]Issue(nil), locator.issues[role]...)}
+	for _, dc := range locator.routes.GetAllDCsWithRole(route.DCRole(role)) {
+		endpoint := cloneEndpoint(locator.endpoints[role][dc.FQDN])
+		health := locator.routes.Health(endpoint.Address(), route.DCRole(role))
+		endpoint.Health = EndpointHealth{Status: HealthStatus(health.Status), Reason: string(health.Reason), Generation: health.Generation, Revision: health.Revision, At: health.At, NextProbe: health.NextProbe}
+		if locator.closed {
+			endpoint.Health.Status = HealthStopped
+		}
+		result.Candidates = append(result.Candidates, endpoint)
+	}
+	return result, nil
+}

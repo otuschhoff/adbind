@@ -111,9 +111,9 @@ func TestWireTruncatedTransportAndRestartIntegrity(t *testing.T) {
 	}
 	packet, _ := message.Pack()
 	for _, invalid := range []wireEntry{
-		{1, []byte{1, 2, 3}, now, now.Add(30 * time.Second)},
-		{1, packet, now, now.Add(time.Hour)},
-		{0, packet, now, now.Add(30 * time.Second)},
+		{Version: 1, Packet: []byte{1, 2, 3}, StoredAt: now, ExpiresAt: now.Add(30 * time.Second)},
+		{Version: 1, Packet: packet, StoredAt: now, ExpiresAt: now.Add(time.Hour)},
+		{Version: 0, Packet: packet, StoredAt: now, ExpiresAt: now.Add(30 * time.Second)},
 	} {
 		if err := store.SetJSON(wirePrefix+key, invalid); err != nil {
 			t.Fatal(err)
@@ -313,12 +313,14 @@ func TestWireCacheTTLAuthorityAndBounds(t *testing.T) {
 		t.Fatal("SERVFAIL cached")
 	}
 	message.Header.RCode = dnsmessage.RCodeSuccess
-	cache.maxEntries = 2
+	if err := cache.core.SetLimits(2, cache.maxBytes); err != nil {
+		t.Fatal(err)
+	}
 	for _, key := range []string{"one", "two", "three"} {
 		cache.put(key, message, time.Minute)
 		now = now.Add(time.Second)
 	}
-	if len(cache.entries) != 2 || cache.bytes > cache.maxBytes {
+	if entries, bytes := cache.core.Snapshot(); entries != 2 || bytes > cache.maxBytes {
 		t.Fatal("cache capacity exceeded")
 	}
 }

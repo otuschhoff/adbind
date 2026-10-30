@@ -2,13 +2,32 @@ package ldaptransport
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net"
 	"testing"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/compat/berwire"
 )
+
+func TestValidateBERCompatibilityWrapper(t *testing.T) {
+	if ProxyFrameLimit != berwire.SnapshotLimit {
+		t.Fatal("snapshot bound changed across compatibility bridge")
+	}
+	for _, wire := range [][]byte{
+		nil, {4, 0}, {0x30, 0x80}, {4, 0x84, 0, 0, 0, 1, 0},
+		{4, 2, 1}, append(boundedReply(), boundedReply()...),
+		bytes.Repeat([]byte{0}, ProxyFrameLimit+1),
+	} {
+		got, want := ValidateBER(wire), berwire.Validate(wire)
+		if (got == nil) != (want == nil) || got != nil && got.Error() != want.Error() ||
+			errors.Is(got, io.ErrUnexpectedEOF) != errors.Is(want, io.ErrUnexpectedEOF) {
+			t.Fatalf("compatibility wrapper changed BER result for length %d: got=%v want=%v", len(wire), got, want)
+		}
+	}
+}
 
 func boundedReply() []byte {
 	packet := ber.NewSequence("LDAPMessage")

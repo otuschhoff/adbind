@@ -112,9 +112,11 @@ func (group *Group) run(ctx context.Context, current *call, fn func(context.Cont
 	started := time.Now()
 	current.result, current.err = fn(ctx)
 	group.hooks.Completed(ctx, "shared_work", started, current.err)
-	close(current.done)
+	current.cancel()
 	group.mu.Lock()
 	delete(group.active, current)
+	// A returned waiter must already be drainable with an expired context.
+	close(current.done)
 	if group.closed && len(group.active) == 0 {
 		close(group.drained)
 	}
