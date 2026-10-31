@@ -1,0 +1,319 @@
+package librarycontract
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	ber "github.com/go-asn1-ber/asn1-ber"
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/client"
+	"github.com/otuschhoff/adbind/ad/compat/testldap"
+	"github.com/otuschhoff/adbind/ad/directory"
+	"github.com/otuschhoff/adbind/ad/discovery"
+	"github.com/otuschhoff/adbind/ad/kerberos"
+	kdcdiscovery "github.com/otuschhoff/adbind/ad/kerberos/discovery"
+	"github.com/otuschhoff/adbind/ad/observe"
+	"github.com/otuschhoff/adbind/internal/ldaptest"
+	"github.com/otuschhoff/gokrb5/v8/keytab"
+)
+
+func cleanupCombined(t *testing.T, close func(context.Context) error) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := close(ctx); err != nil {
+			t.Error(err)
+		}
+	})
+}
+
+type combinedResolver struct{ ldapPort, kdcPort uint16 }
+
+func (resolver combinedResolver) LookupSRV(_ context.Context, name string) (string, []*net.SRV, error) {
+	port := resolver.ldapPort
+	if strings.HasPrefix(name, "_kerberos.") {
+		port = resolver.kdcPort
+	}
+	return "", []*net.SRV{{Target: "dc.example.test.", Port: port}}, nil
+}
+func (combinedResolver) LookupHost(context.Context, string) ([]string, error) {
+	return []string{"127.0.0.1"}, nil
+}
+
+func portNumber(t *testing.T, address string) uint16 {
+	t.Helper()
+	_, port, err := net.SplitHostPort(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	number, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uint16(number)
+}
+
+func combinedFixture(t *testing.T) (client.KeytabOptions, *ldaptest.Machine) {
+	t.Helper()
+	return combinedFixtureMetadata(t, "DC=example,DC=test")
+}
+
+func combinedFixtureMetadata(t *testing.T, namingContext string) (client.KeytabOptions, *ldaptest.Machine) {
+	t.Helper()
+	kt := keytab.New()
+	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic combined credential", time.Now(), 1, 18); err != nil {
+		t.Fatal(err)
+	}
+	body, err := kt.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "machine.keytab")
+	if err := os.WriteFile(path, body, 0600); err != nil {
+		t.Fatal(err)
+	}
+	clear(body)
+	machine := ldaptest.StartMachineHost(t, kt, "dc.example.test", func(request *ber.Packet, principal string) []byte {
+		if request.Children[1].Tag != ldap.ApplicationSearchRequest {
+			return nil
+		}
+		if principal == "" {
+			t.Error("combined query was not authenticated")
+		}
+		id, err := testldap.RequestID(request)
+		if err != nil {
+			t.Error(err)
+			return nil
+		}
+		query := request.Children[1]
+		controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
+		controls.AppendChild(ldap.NewControlPaging(0).Encode())
+		done := testldap.Done(id, 0, controls)
+		if query.Children[0].Data.Len() == 0 {
+			return append(testldap.Entry(id, "", map[string][]string{"defaultNamingContext": {namingContext}}), done...)
+		}
+		if query.Children[0].Data.String() != "DC=example,DC=test" {
+			t.Error("query escaped explicit directory scope")
+		}
+		attributes := query.Children[7].Children
+		if len(attributes) != 1 || attributes[0].Data.String() != "mail" {
+			t.Error("combined read imposed unrequested attributes")
+		}
+		filter := query.Children[6]
+		if filter.Tag != 0 || len(filter.Children) != 3 || len(filter.Children[2].Children) != 2 || filter.Children[2].Children[0].Data.String() != "sAMAccountName" {
+			t.Error("unsafe combined selector")
+			return testldap.Done(id, 2, controls)
+		}
+		account := filter.Children[2].Children[1].Data.String()
+		values := []string{"alice@example.test"}
+		switch account {
+		case "missing":
+			return done
+		case "missingmail":
+			return append(testldap.Entry(id, "CN=alice,DC=example,DC=test", nil), done...)
+		case "multimail":
+			values = []string{"one@example.test", "two@example.test"}
+		case "injection":
+			values = []string{"alice@example.test\r\nBcc: other@example.test"}
+		case "display":
+			values = []string{"Alice <alice@example.test>"}
+		case "outage":
+			return append(testldap.Entry(id, "CN=partial,DC=example,DC=test", map[string][]string{"mail": values}), testldap.Done(id, 52, controls)...)
+		}
+		entry := testldap.Entry(id, "CN=alice,DC=example,DC=test", map[string][]string{"mail": values})
+		if account == "duplicate" {
+			entry = append(entry, testldap.Entry(id, "CN=other,DC=example,DC=test", map[string][]string{"mail": values})...)
+		}
+		return append(entry, done...)
+	})
+	address, err := url.Parse(machine.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trust, err := client.NewTrustFromPEM(client.TrustPolicy{}, machine.CAPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client.KeytabOptions{Discovery: client.DiscoveryOptions{Domain: "example.test", Resolver: combinedResolver{portNumber(t, address.Host), portNumber(t, machine.KDC)}},
+		Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: path, Trust: trust}, machine
+}
+
+func readRecipient(ctx context.Context, owner *client.Client, account string) (string, error) {
+	selector, err := directory.UserBySAM(account)
+	if err != nil {
+		return "", err
+	}
+	entry, err := owner.FindUnique(ctx, selector, []string{"mail"})
+	if err != nil {
+		return "", err
+	}
+	return directory.SingleValue(entry, "mail")
+}
+
+func TestSDKCombinedOwnedAndBorrowedReads(t *testing.T) {
+	for _, protection := range []string{"tls", "gss_seal"} {
+		t.Run(protection, func(t *testing.T) {
+			options, machine := combinedFixture(t)
+			options.Protection = protection
+			owner, err := client.NewKeytab(options)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cleanupCombined(t, owner.Close)
+			for _, account := range []string{"alice", "a*)(mail=*)"} {
+				if value, err := readRecipient(t.Context(), owner, account); err != nil || value != "alice@example.test" {
+					t.Fatal(account, value, err)
+				}
+			}
+			for _, scenario := range []struct {
+				name string
+				want error
+			}{
+				{"missing", directory.ErrNotFound}, {"duplicate", directory.ErrAmbiguous}, {"missingmail", directory.ErrMissingAttribute}, {"multimail", directory.ErrAmbiguousAttribute},
+			} {
+				if _, err := readRecipient(t.Context(), owner, scenario.name); !errors.Is(err, scenario.want) {
+					t.Fatal(scenario.name, err)
+				}
+			}
+			if _, err := readRecipient(t.Context(), owner, "outage"); !ldap.IsErrorWithCode(err, ldap.LDAPResultUnavailable) || errors.Is(err, directory.ErrNotFound) {
+				t.Fatal("partial outage became success/not-found", err)
+			}
+			if err := owner.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if protection == "tls" && machine.TLSMachines.Load() != 1 || protection == "gss_seal" && machine.SealMachines.Load() != 1 {
+				t.Fatal("session was not authenticated/reused")
+			}
+
+			locator, err := discovery.New(options.Discovery)
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider, err := kdcdiscovery.New(locator, options.Realm, observe.Hooks{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			credentials, err := kerberos.New(kerberos.Options{Keytab: options.Keytab, Principal: options.Principal, Realm: options.Realm, KDCProvider: provider})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cleanupCombined(t, func(ctx context.Context) error { return errors.Join(credentials.Close(ctx), locator.Close(ctx)) })
+			borrowed, err := client.New(client.Options{Locator: locator, Credentials: credentials, Realm: options.Realm, Trust: options.Trust, Protection: protection, BaseDN: "DC=example,DC=test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if value, err := readRecipient(t.Context(), borrowed, "alice"); err != nil || value == "" {
+				t.Fatal(value, err)
+			}
+			if _, err := readRecipient(t.Context(), borrowed, "missing"); !errors.Is(err, directory.ErrNotFound) {
+				t.Fatal(err)
+			}
+			snapshot, err := locator.Snapshot(discovery.RoleLDAP)
+			if err != nil || len(snapshot.Candidates) != 1 || snapshot.Candidates[0].Health.Status != discovery.HealthHealthy {
+				t.Fatal("absence polluted endpoint health", snapshot, err)
+			}
+			if err := borrowed.Close(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := locator.Locate(t.Context(), discovery.Request{}); err != nil {
+				t.Fatal("borrowed locator was closed", err)
+			}
+			lease, err := credentials.Acquire(t.Context())
+			if err != nil {
+				t.Fatal("borrowed credentials were closed", err)
+			}
+			lease.Release()
+		})
+	}
+}
+
+type failureConn struct {
+	net.Conn
+	cause error
+}
+
+func (conn failureConn) Close() error { return errors.Join(conn.Conn.Close(), conn.cause) }
+
+func TestSDKCombinedNoReplayAndCleanupFailure(t *testing.T) {
+	options, _ := combinedFixture(t)
+	cause := errors.New("synthetic composed cleanup failure")
+	options.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil || net.ParseIP(host) == nil {
+			t.Error("ambient LDAP resolution", address)
+		}
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, address)
+		if err != nil {
+			return nil, err
+		}
+		return failureConn{conn, cause}, nil
+	}
+	owner, err := client.NewKeytab(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readRecipient(t.Context(), owner, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := owner.Close(t.Context()); !errors.Is(err, cause) {
+		t.Fatal("cleanup failure hidden", err)
+	}
+
+	var calls atomic.Int32
+	options.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		calls.Add(1)
+		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("private outage")}
+	}
+	failed, err := client.NewKeytab(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readRecipient(t.Context(), failed, "alice"); err == nil || errors.Is(err, directory.ErrNotFound) || calls.Load() != 1 {
+		t.Fatal("hidden outage/replay", err, calls.Load())
+	}
+	if _, err := readRecipient(t.Context(), failed, "alice"); !errors.Is(err, discovery.ErrBackoff) || calls.Load() != 1 {
+		t.Fatal("unavailable endpoint not fenced", err, calls.Load())
+	}
+	if err := failed.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSDKCombinedIndependentConcurrentOwners(t *testing.T) {
+	options, _ := combinedFixture(t)
+	first, err := client.NewKeytab(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.NewKeytab(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanupCombined(t, func(ctx context.Context) error { return errors.Join(first.Close(ctx), second.Close(ctx)) })
+	var workers sync.WaitGroup
+	for _, owner := range []*client.Client{first, second} {
+		workers.Go(func() {
+			if value, err := readRecipient(t.Context(), owner, "alice"); value != "alice@example.test" || err != nil {
+				t.Error(value, err)
+			}
+		})
+	}
+	workers.Wait()
+	if err := first.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readRecipient(t.Context(), second, "alice"); err != nil {
+		t.Fatal("one owner closed another", err)
+	}
+}

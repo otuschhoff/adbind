@@ -39,13 +39,18 @@ type Machine struct {
 
 func StartMachine(t testing.TB, kt *keytab.Keytab, handler func(*ber.Packet, string) []byte) *Machine {
 	t.Helper()
+	return StartMachineHost(t, kt, "127.0.0.1", handler)
+}
+
+func StartMachineHost(t testing.TB, kt *keytab.Keytab, host string, handler func(*ber.Packet, string) []byte) *Machine {
+	t.Helper()
 	m := &Machine{serviceKey: types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{19}, 32)}}
 	clientKey, _, err := kt.GetEncryptionKey(types.PrincipalName{NameType: 1, NameString: []string{"MACHINE$"}}, "EXAMPLE.TEST", 1, 18)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m.KDC = machineKDC(t, clientKey, m.serviceKey)
-	m.Server = startMachineServer(t, m, handler)
+	m.Server = startMachineServer(t, m, host, handler)
 	return m
 }
 

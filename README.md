@@ -1519,8 +1519,27 @@ the daemon, LDAP, Kerberos or disk persistence. L3 implements independent
 keytab-backed credentials, scoped ticket/GSSAPI operations and optional
 locator routing. L4 implements fixed-endpoint protected LDAP, the optional
 borrowed-credentials GSSAPI adapter, and schema-neutral unique/mail reads.
-The combined discovery/credential/query facade remains L5. The root's `./ad`
+L5 implements the optional combined discovery/credential/query facade and real
+recipient example; L6 application adoption is next. The root's `./ad`
 replacement is an unpublished development bootstrap, not distribution evidence.
+
+For composed AD reads, use `ad/client.NewKeytab` with explicit `Discovery`
+domain/DNS options, realm, principal, provisioned absolute keytab and trust.
+`New` instead borrows an existing locator and credential owner. Both constructors
+perform no I/O; load trust explicitly first. `FindUnique` consults route health,
+dials numeric discovered addresses while verifying the endpoint FQDN, and never
+replays failed reads. A missing `BaseDN` requires verified authenticated RootDSE,
+not a guessed domain scope. Reads have a five-second total work budget; use an
+independent cleanup context. Close drains reads, then LDAP, owned credentials
+and discovery; borrowed dependencies remain open.
+
+The runnable [admail example](ad/examples/admail/main.go) requires explicit
+`-domain`, numeric `-dns IP:port`, `-realm`, `-principal`, `-keytab`, `-ca` and
+one account. It emits one validated ASCII bare mailbox only after successful
+cleanup, with distinct missing/ambiguous recipient/mail, invalid-mailbox and
+directory/cleanup outcomes. It neither sends mail nor authorizes relaying.
+See the [independent combined consumer](integration/library-consumers/combined/main.go)
+and [L5 ownership, exit statuses and measured limits](GO_LIBRARY_DESIGN.md#l5-add-the-optional-ad-facade-and-real-consumer-examples).
 
 For fixed-endpoint reads, use `ad/ldapclient.New` with an explicit endpoint and
 trust snapshot (`NewTrust` or `NewTrustFromPEM`). Construction performs no I/O;
