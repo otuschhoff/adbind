@@ -261,8 +261,20 @@ control preserves fail-closed/no-partial/no-replay behavior. Combined race
 count30 and the unchanged complete root/SDK gate pass. Gates, result assertions
 and production readiness are unchanged. See
 [L6 implementation, remediation and receipts](GO_LIBRARY_DESIGN.md#l6-complete-application-adoption-and-compatibility).
-L7 independent archive consumption/publishability is next; L8 feature-module
-isolation remains an optional separate decision.
+L7 implements replacement-free private candidate archives, independent
+fresh-cache SDK/application consumers, native private-network recipient
+acceptance, module-integrity/internal-visibility negative controls and SDK-tag
+CI. Checkout-only development replacement is explicitly approved; release
+candidates require an actual pre-v1 SDK version without replacements. The user
+approved MIT licensing for root and SDK, with dependency licenses independent.
+Historical trace case collisions are isolated by the test-fixture module
+boundary rather than deletion. SDK/module release contracts are documented.
+The unchanged complete root/SDK gate and archive race count2 pass; final
+default lint remains root1091/SDK0 with zero introduced occurrences versus L6.
+L7 is complete in its replacement-free offline candidate scope. See
+[L7 candidate contracts and limits](GO_LIBRARY_DESIGN.md#l7-prove-independent-consumption-and-publishability).
+L8 feature-module isolation remains an optional separate decision; no public
+SDK tag/publication or live AD/native Windows claim is implied.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 
@@ -1072,7 +1084,8 @@ duplicates each query phase's execution narrative.
 |---|---|
 | This file | Current project-wide quality findings, architecture decisions and next refactoring phases |
 | [README.md](README.md) | Product/configuration/build entry points |
-| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L6 complete in offline/source-bootstrap scope; L7 archive consumption/publishability next; optional L8; unpublished APIs |
+| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L6 complete; L7 replacement-free candidates under final qualification; optional L8; unpublished APIs |
+| [SDK module guide](ad/README.md) | Importer-facing ownership/errors/dependencies, version/compatibility and approved release procedure; not a competing planning backlog |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Operational procedures, approval prerequisites and rollback |
 | [LOGGING.md](LOGGING.md), [quick reference](LOGGING_QUICK_REFERENCE.md) | Logging policy, sink behavior, privacy and operational diagnostics |
 | [Query design](LINUX_QUERY_PROTOCOL_DESIGN.md), [commands](PROTOCOL_COMMANDS.md), [DC discovery wire reference](DSGETDCNAME_PROTOCOL.md) | Specialized protocol contracts, not competing project-wide backlogs |
