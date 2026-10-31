@@ -19,6 +19,7 @@ qualification is pinned to Go 1.26.9. The SDK and application use the
 | [client](client) | Optional composed discovery/credential/directory owner |
 | [observe](observe) | Instance hooks and redacted operation outcomes |
 | [dns](dns) | Explicit-server cache-free typed queries and complete host/SRV lookups; no AD discovery dependency |
+| [dns/ad](dns/ad) | On-demand AD DNS qualification and cache-free all-name queries; requires explicit bootstrap and external probe zone |
 
 Importing a leaf selects its Go package closure, not the daemon. A single SDK
 manifest still requires modules used by other SDK features. Downstream `go mod
@@ -29,14 +30,14 @@ the SDK manifest excludes application CLI, persistence, D-Bus and host-service
 dependencies. Stronger feature-module isolation is an optional later decision.
 
 The [AD-aware DNS design](../GO_LIBRARY_DESIGN.md#ad-aware-dns-track) separates
-the implemented explicit-server DNS core from a future AD-aware facade.
+the explicit-server DNS core from the implemented AD-aware facade.
 `ad/dns` has typed IN queries (A/AAAA/SRV/MX/TXT/NS/SOA/PTR/CNAME), complete
 host/SRV convenience lookups, atomic server replacement and independent Close.
 It does not discover AD servers, read OS resolver configuration or retain
 positive/negative answers; every admitted data operation uses fresh wire work.
-The proposed `ad/dns/ad` facade is **not available**: AD/recursive qualification
-and on-demand topology refresh are implemented only in the private D2 owner
-with passing offline qualification; D3 has not exposed them. Current discovery's owned resolver
+The `ad/dns/ad` facade is implemented and qualified in D3's offline
+private-fixture, source-bootstrap scope and composes the
+qualified private D2 topology owner. Current discovery's owned resolver
 still includes its existing answer cache; its behavior is unchanged.
 
 DNS core limits default to a five-second total lookup, two-second attempt,
@@ -75,9 +76,37 @@ claim DNS-only module metadata, native Windows execution or D5's dedicated
 replacement-free DNS archive consumer; see the
 [phase evidence and limits](../GO_LIBRARY_DESIGN.md#d1-d5-implementation-phases-and-acceptance).
 
-The private D2 topology owner qualifies explicit AD DNS candidates and prepares
-bounded on-demand plans, but is not an importer surface. Applications must not
-import its `internal` package or treat the planned facade as available.
+The private D2 topology owner remains an `internal` implementation, not an
+importer surface. Use `dns/ad`, not its private packages.
+
+For AD-aware DNS, construct `addns.New(addns.Options{Domain: "ad.example",
+Bootstrap: endpoints, RecursionProbeZone: "external.example"})`, importing
+`github.com/otuschhoff/adbind/ad/dns/ad` as `addns`. Bootstrap endpoints are
+numeric and control-plane only. DNS supplies the core's limits/dial/hooks;
+DNS.Servers must be empty. Optional facade limits bound raw candidates,
+addresses and probe workers; refresh cadence/spacing/stale bounds have the
+[approved defaults](../GO_LIBRARY_DESIGN.md#bounded-defaults-observability-and-ownership).
+
+Query/LookupHost/LookupSRV return the core's copied result types and proven
+absence semantics. All names and alias targets use a pinned qualified AD pool.
+External data needs RA (AA is allowed for another hosted zone); AD-zone
+authoritative data is valid without RA. The external random qualification probe
+requires non-AA recursive evidence. No OS search/resolver, bootstrap data
+fallback, coalescing or answer cache is used. Results expose pinned topology
+generations and nonfatal topology issues, rather than hiding failed renewal.
+
+Above one-slot capacity, one operation and one attempt are reserved for control:
+default 32 total operations means at most 31 concurrent data operations; default
+16 attempts means at most 15 data attempts, while the global bound stays 16.
+Excess admission is ErrCapacity. Refresh is explicit and queries refresh only
+when due; no idle worker exists. Retired/expired contributors return
+ErrTopologyChanged without payload or replay, including late definitive absence.
+Snapshot copies selected eligible topology and data health; its top-level
+ActiveAttempts is shared control/data usage. Close stops/cancels/joins both
+owners and can report ErrCleanupIncomplete for later retry. Borrowed hooks and
+dialers survive and must honor cancellation; observers must not join Close
+synchronously. See the [no-I/O example](dns/ad/example_test.go) and
+[private cold/warm consumer](../integration/library-consumers/ad-dns).
 
 The `internal/` packages are not importer APIs. `compat/` bridges exist for
 the sibling application, not as a stable general-purpose consumer surface.

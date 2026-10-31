@@ -12,12 +12,21 @@ import (
 )
 
 func TestSDKIndependentDNSConsumer(t *testing.T) {
+	testSDKDNSConsumer(t, "dns", sdkModule+"/dns", "independent cache-free DNS consumer passed")
+}
+
+func TestSDKIndependentADDNSConsumer(t *testing.T) {
+	testSDKDNSConsumer(t, "ad-dns", sdkModule+"/dns/ad", "independent AD-aware cache-free DNS consumer passed")
+}
+
+func testSDKDNSConsumer(t *testing.T, name, owner, success string) {
+	t.Helper()
 	root, directory := libraryRoot(t), t.TempDir()
 	sdk, consumer := filepath.Join(directory, "sdk"), filepath.Join(directory, "consumer")
 	if err := os.CopyFS(sdk, os.DirFS(filepath.Join(root, "ad"))); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.CopyFS(consumer, os.DirFS(filepath.Join(root, "integration", "library-consumers", "dns"))); err != nil {
+	if err := os.CopyFS(consumer, os.DirFS(filepath.Join(root, "integration", "library-consumers", name))); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
@@ -43,11 +52,11 @@ func TestSDKIndependentDNSConsumer(t *testing.T) {
 		}
 		found := false
 		for _, pkg := range packages {
-			found = found || pkg.ImportPath == sdkModule+"/dns"
+			found = found || pkg.ImportPath == owner
 			if pkg.Module != nil && forbiddenModule(pkg.Module.Path) {
 				t.Fatal("DNS consumer imports application module", pkg.Module)
 			}
-			if err := sdkDependencyError(sdkModule+"/dns", pkg.ImportPath, false); err != nil {
+			if err := sdkDependencyError(owner, pkg.ImportPath, false); err != nil {
 				t.Fatal(platform, err)
 			}
 		}
@@ -55,7 +64,7 @@ func TestSDKIndependentDNSConsumer(t *testing.T) {
 			t.Fatal("consumer did not import the DNS core")
 		}
 		run(platform, "build", "-mod=readonly", "-o", filepath.Join(directory, platform+".exe"), ".")
-		t.Logf("%s DNS core compiled closure: %d package nodes", platform, len(packages))
+		t.Logf("%s %s DNS compiled closure: %d package nodes", platform, name, len(packages))
 	}
 	native := filepath.Join(directory, runtime.GOOS+".exe")
 	readonly := filepath.Join(directory, "readonly")
@@ -67,7 +76,7 @@ func TestSDKIndependentDNSConsumer(t *testing.T) {
 	command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly,
 		"LOCALAPPDATA": readonly, "GOWORK": "off", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1"})
 	output, err := command.CombinedOutput()
-	if err != nil || strings.TrimSpace(string(output)) != "independent cache-free DNS consumer passed" {
+	if err != nil || strings.TrimSpace(string(output)) != success {
 		t.Fatal("private native DNS consumer failed", err, string(output))
 	}
 	entries, err := os.ReadDir(readonly)

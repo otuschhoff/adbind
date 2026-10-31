@@ -33,7 +33,7 @@ const (
 )
 
 var (
-	ErrInvalidOptions    = errors.New("invalid DNS options")
+	ErrInvalidOptions    = dnswire.ErrInvalidOptions
 	ErrCapacity          = dnswire.ErrCapacity
 	ErrMalformed         = dnswire.ErrMalformed
 	ErrNotFound          = errors.New("DNS name not found")

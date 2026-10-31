@@ -33,6 +33,7 @@ type endpoint struct {
 	failures          uint32
 	next              time.Time
 	started, finished uint64
+	identity          uint64
 }
 
 type operation struct {
@@ -44,16 +45,18 @@ type operation struct {
 }
 
 type Client struct {
-	mu         sync.Mutex
-	options    Options
-	endpoints  map[netip.AddrPort]*endpoint
-	order      []*endpoint
-	generation uint64
-	active     map[*operation]struct{}
-	closed     bool
-	drained    chan struct{}
-	budget     *dnswire.Budget
-	now        func() time.Time
+	mu              sync.Mutex
+	options         Options
+	endpoints       map[netip.AddrPort]*endpoint
+	order           []*endpoint
+	generation      uint64
+	active          map[*operation]struct{}
+	closed          bool
+	drained         chan struct{}
+	budget          *dnswire.Budget
+	now             func() time.Time
+	owned           map[dnswire.ServerIdentity]*endpoint
+	ownedGeneration uint64
 }
 
 func normalizeOptions(options Options) (Options, error) {
@@ -188,6 +191,40 @@ func (client *Client) begin(ctx context.Context) (*operation, error) {
 	work, cancel := context.WithTimeout(ctx, client.options.Timeout)
 	current := &operation{ctx: work, cancel: cancel, plan: slices.Clone(client.order),
 		used: make(map[*endpoint]struct{}), meta: Metadata{Generation: client.generation}}
+	if policy, ok := dnswire.Policy(ctx); ok {
+		current.plan = nil
+		if policy.InventoryGeneration >= client.ownedGeneration {
+			retained := make(map[dnswire.ServerIdentity]*endpoint, len(policy.Inventory))
+			for _, identity := range policy.Inventory {
+				target := client.owned[identity]
+				if target == nil {
+					target = &endpoint{server: identity.Address, identity: identity.Token}
+				}
+				retained[identity] = target
+			}
+			client.owned, client.ownedGeneration = retained, policy.InventoryGeneration
+		}
+		for _, wanted := range policy.Servers {
+			if client.owned[wanted] == nil {
+				cancel()
+				return nil, ErrTopologyChanged
+			}
+		}
+		for _, wanted := range policy.Servers {
+			target := client.endpoints[wanted.Address]
+			fresh := client.owned[wanted]
+			if target != fresh {
+				client.endpoints[wanted.Address] = fresh
+				for index, existing := range client.order {
+					if existing == target {
+						client.order[index] = fresh
+					}
+				}
+			}
+			current.plan = append(current.plan, fresh)
+		}
+		current.meta.Generation = policy.Generation
+	}
 	slices.SortStableFunc(current.plan, func(left, right *endpoint) int {
 		if left.failures < right.failures {
 			return -1
@@ -231,9 +268,22 @@ func (client *Client) publish(current *operation) error {
 	if err := contextFailure(current.ctx); err != nil {
 		return err
 	}
+	policy, owned := dnswire.Policy(current.ctx)
 	for used := range current.used {
-		if client.endpoints[used.server] != used {
+		if !owned && client.endpoints[used.server] != used {
 			return ErrTopologyChanged
+		}
+	}
+	if owned {
+		contributors := make([]netip.AddrPort, 0, len(current.used))
+		for used := range current.used {
+			contributors = append(contributors, used.server)
+		}
+		if policy.Contributors != nil {
+			policy.Contributors(contributors)
+		}
+		if len(contributors) > 0 {
+			return policy.Check(contributors)
 		}
 	}
 	return nil
@@ -275,41 +325,7 @@ func (client *Client) Close(ctx context.Context) error {
 }
 
 func question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
-	switch kind {
-	case dnsmessage.TypeA, dnsmessage.TypeAAAA, dnsmessage.TypeSRV, dnsmessage.TypeMX,
-		dnsmessage.TypeTXT, dnsmessage.TypeNS, dnsmessage.TypeSOA, dnsmessage.TypePTR, dnsmessage.TypeCNAME:
-	default:
-		return dnsmessage.Question{}, fmt.Errorf("%w: unsupported query type", ErrInvalidOptions)
-	}
-	if name == "" {
-		return dnsmessage.Question{}, fmt.Errorf("%w: empty query name", ErrInvalidOptions)
-	}
-	if !strings.HasSuffix(name, ".") {
-		name += "."
-	}
-	if len(name) > 254 {
-		return dnsmessage.Question{}, fmt.Errorf("%w: oversized query name", ErrInvalidOptions)
-	}
-	if name != "." {
-		for _, label := range strings.Split(strings.TrimSuffix(name, "."), ".") {
-			if len(label) == 0 || len(label) > 63 {
-				return dnsmessage.Question{}, fmt.Errorf("%w: invalid query label", ErrInvalidOptions)
-			}
-			for _, value := range label {
-				switch {
-				case value >= 'a' && value <= 'z', value >= 'A' && value <= 'Z',
-					value >= '0' && value <= '9', value == '_', value == '-':
-				default:
-					return dnsmessage.Question{}, fmt.Errorf("%w: non-ASCII or invalid query label", ErrInvalidOptions)
-				}
-			}
-		}
-	}
-	normalized, err := dnsmessage.NewName(strings.ToLower(name))
-	if err != nil {
-		return dnsmessage.Question{}, errors.Join(ErrInvalidOptions, err)
-	}
-	return dnsmessage.Question{Name: normalized, Type: kind, Class: dnsmessage.ClassINET}, nil
+	return dnswire.Question(name, kind)
 }
 
 type outcome struct {
@@ -359,10 +375,14 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 	}
 	defer release()
 	client.mu.Lock()
-	if client.endpoints[target.server] != target {
+	policy, owned := dnswire.Policy(ctx)
+	if !owned && client.endpoints[target.server] != target {
 		result.err = ErrTopologyChanged
 	} else if target.next.After(client.now()) {
 		result.err = fmt.Errorf("%w: endpoint in backoff", ErrUnavailable)
+	}
+	if result.err == nil && owned {
+		result.err = policy.Check([]netip.AddrPort{target.server})
 	}
 	if result.err != nil {
 		client.mu.Unlock()
@@ -378,11 +398,21 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 	cancel()
 	if result.err == nil {
 		result.message.AuthenticData = false
-		result.err = responseOutcome(result.message, query, client.options.MaxAliases)
+		if owned && !policy.Recursive(result.message, query) {
+			result.err = fmt.Errorf("%w: unusable recursive response", ErrUnavailable)
+		} else {
+			result.err = responseOutcome(ctx, result.message, query, client.options.MaxAliases)
+		}
 	}
 	client.mu.Lock()
-	if client.endpoints[target.server] == target && token >= target.finished && contextFailure(ctx) == nil &&
-		!errors.Is(result.err, context.Canceled) && !errors.Is(result.err, ErrCapacity) {
+	eligible := !owned || policy.Check([]netip.AddrPort{target.server}) == nil
+	currentTarget := client.endpoints[target.server] == target
+	if owned {
+		currentTarget = client.owned[dnswire.ServerIdentity{Address: target.server, Token: target.identity}] == target
+	}
+	if currentTarget && token >= target.finished && contextFailure(ctx) == nil &&
+		eligible && !errors.Is(result.err, context.Canceled) && !errors.Is(result.err, ErrCapacity) &&
+		!errors.Is(result.err, ErrTopologyChanged) {
 		target.finished = token
 		if result.err == nil || errors.Is(result.err, ErrNoData) || errors.Is(result.err, ErrNotFound) {
 			target.failures, target.next = 0, time.Time{}
@@ -393,11 +423,16 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 		}
 	}
 	client.mu.Unlock()
+	if owned && eligible && policy.Failed != nil && result.err != nil &&
+		contextFailure(ctx) == nil && !errors.Is(result.err, ErrNotFound) && !errors.Is(result.err, ErrNoData) &&
+		!errors.Is(result.err, context.Canceled) && !errors.Is(result.err, ErrCapacity) && !errors.Is(result.err, ErrTopologyChanged) {
+		policy.Failed(target.server, result.err)
+	}
 	client.observe(Event{Stage: "attempt", Kind: query.Type, Server: target.server, Generation: current.meta.Generation, Duration: time.Since(started), Err: result.err})
 	return result
 }
 
-func responseOutcome(message *dnsmessage.Message, query dnsmessage.Question, aliasLimit int) error {
+func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dnsmessage.Question, aliasLimit int) error {
 	if message.RCode != dnsmessage.RCodeSuccess && message.RCode != dnsmessage.RCodeNameError {
 		return fmt.Errorf("%w: response code %d", ErrUnavailable, message.RCode)
 	}
@@ -434,6 +469,15 @@ func responseOutcome(message *dnsmessage.Message, query dnsmessage.Question, ali
 			if len(records) != 0 {
 				return ErrInconsistent
 			}
+		}
+	}
+	if policy, owned := dnswire.Policy(ctx); owned {
+		proof, err := question(proofName, query.Type)
+		if err != nil {
+			return malformedName(err)
+		}
+		if !policy.Recursive(message, proof) {
+			return fmt.Errorf("%w: terminal negative proof lacks recursive capability", ErrUnavailable)
 		}
 	}
 	if message.Authoritative || message.RecursionAvailable {

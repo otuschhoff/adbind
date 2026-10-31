@@ -1,0 +1,377 @@
+package ad
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"sync"
+
+	"github.com/otuschhoff/adbind/ad/dns"
+	"github.com/otuschhoff/adbind/ad/dns/ad/internal/topology"
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+type operation struct {
+	ctx     context.Context
+	cancel  context.CancelFunc
+	used    topology.Plan
+	control bool
+}
+
+// Client must not be copied. Close stops admission and cancels/joins owned
+// work; an incomplete drain can be retried. Borrowed dialers/hooks survive it.
+type Client struct {
+	mu             sync.Mutex
+	options        Options
+	topology       *topology.Owner
+	data           *dns.Client
+	budget         *dnswire.Budget
+	active         map[*operation]struct{}
+	closed         bool
+	drained        chan struct{}
+	poolGeneration uint64
+	poolTokens     map[netip.AddrPort]uint64
+}
+
+func New(options Options) (*Client, error) {
+	if options.DNS.MaxAttempts == 0 {
+		options.DNS.MaxAttempts = dns.DefaultMaxAttempts
+	}
+	if options.DNS.MaxOperations == 0 {
+		options.DNS.MaxOperations = dns.DefaultMaxOperations
+	}
+	if options.DNS.Timeout == 0 {
+		options.DNS.Timeout = dns.DefaultTimeout
+	}
+	// Validate capacities before allocating channel-backed owners.
+	if options.DNS.MaxAttempts < 1 || options.DNS.MaxAttempts > 128 ||
+		options.DNS.MaxOperations < 1 || options.DNS.MaxOperations > 1024 {
+		return nil, fmt.Errorf("%w: operation/attempt capacity outside supported bounds", ErrInvalidOptions)
+	}
+	budget := dnswire.NewSharedBudget(options.DNS.MaxAttempts)
+	owner, err := topology.New(topology.Options{
+		Domain: options.Domain, Site: options.Site, RecursionProbeZone: options.RecursionProbeZone,
+		Bootstrap: options.Bootstrap, DNS: options.DNS, MaxCandidates: options.MaxCandidates,
+		MaxAddressesPerCandidate: options.MaxAddressesPerCandidate, ConcurrentProbes: options.ConcurrentProbes,
+		RefreshTimeout: options.RefreshTimeout, Cadence: options.Cadence, MinSpacing: options.MinSpacing,
+		MaxStale: options.MaxStale, Budget: budget,
+	})
+	if err != nil {
+		return nil, err
+	}
+	options.Domain = strings.ToLower(strings.TrimSuffix(options.Domain, "."))
+	options.Bootstrap = append([]netip.AddrPort(nil), options.Bootstrap...)
+	return &Client{options: options, topology: owner, budget: budget,
+		active: make(map[*operation]struct{}), drained: make(chan struct{}),
+		poolTokens: make(map[netip.AddrPort]uint64)}, nil
+}
+
+func (client *Client) begin(ctx context.Context, control bool) (*operation, error) {
+	if err := dnswire.ContextError(ctx); err != nil {
+		return nil, err
+	}
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		return nil, ErrClosed
+	}
+	if len(client.active) >= client.options.DNS.MaxOperations {
+		return nil, ErrCapacity
+	}
+	if !control && client.options.DNS.MaxOperations > 1 {
+		data := 0
+		for current := range client.active {
+			if !current.control {
+				data++
+			}
+		}
+		if data >= client.options.DNS.MaxOperations-1 {
+			return nil, ErrCapacity
+		}
+	}
+	work, cancel := context.WithTimeout(ctx, client.options.DNS.Timeout)
+	current := &operation{ctx: work, cancel: cancel, control: control}
+	client.active[current] = struct{}{}
+	return current, nil
+}
+
+func (client *Client) finish(current *operation) {
+	current.cancel()
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	delete(client.active, current)
+	if client.closed && len(client.active) == 0 {
+		select {
+		case <-client.drained:
+		default:
+			close(client.drained)
+		}
+	}
+}
+
+func (client *Client) synchronize(plan topology.Plan) (*dns.Client, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		return nil, ErrClosed
+	}
+	if err := client.topology.Validate(plan); err != nil {
+		return nil, err
+	}
+	servers := make([]netip.AddrPort, 0, len(plan.Servers))
+	for _, server := range plan.Servers {
+		servers = append(servers, server.Address)
+	}
+	if client.data == nil {
+		options := client.options.DNS
+		options.Servers = servers
+		owner, err := dns.New(options)
+		if err != nil {
+			return nil, err
+		}
+		client.data = owner
+	}
+	if plan.Generation >= client.poolGeneration {
+		if err := client.data.SetServers(servers); err != nil {
+			return nil, err
+		}
+		client.poolGeneration = plan.Generation
+		client.poolTokens = make(map[netip.AddrPort]uint64, len(plan.Servers))
+		for _, server := range plan.Servers {
+			client.poolTokens[server.Address] = server.Token
+		}
+	}
+	return client.data, nil
+}
+
+func (client *Client) prepare(current *operation) (context.Context, *dns.Client, topology.Plan, error) {
+	plan, err := client.topology.Ensure(current.ctx)
+	if err != nil {
+		return nil, nil, topology.Plan{}, err
+	}
+	owner, err := client.synchronize(plan)
+	if err != nil {
+		return nil, nil, topology.Plan{}, err
+	}
+	byAddress := make(map[netip.AddrPort]topology.Server, len(plan.Servers))
+	policy := dnswire.QueryPolicy{Generation: plan.Generation, Domain: client.options.Domain}
+	for _, server := range plan.Servers {
+		byAddress[server.Address] = server
+		policy.Servers = append(policy.Servers, dnswire.ServerIdentity{Address: server.Address, Token: server.Token})
+	}
+	policy.Validate = func(addresses []netip.AddrPort) error {
+		used := topology.Plan{Generation: plan.Generation}
+		for _, address := range addresses {
+			server, exists := byAddress[address]
+			if !exists {
+				return ErrTopologyChanged
+			}
+			used.Servers = append(used.Servers, server)
+		}
+		return client.topology.Validate(used)
+	}
+	policy.Failed = func(address netip.AddrPort, cause error) {
+		if server, exists := byAddress[address]; exists {
+			err := client.topology.RequestRefresh(server)
+			if err != nil && !errors.Is(err, ErrClosed) && !errors.Is(err, ErrTopologyChanged) {
+				// Attribution errors must remain observable, not success-shaped.
+				if hook := client.options.DNS.Observe; hook != nil {
+					hook(dns.Event{Stage: "refresh_attribution", Server: address, Generation: plan.Generation, Err: errors.Join(cause, err)})
+				}
+			}
+		}
+	}
+	policy.Contributors = func(addresses []netip.AddrPort) {
+		current.used = topology.Plan{Generation: plan.Generation}
+		for _, address := range addresses {
+			current.used.Servers = append(current.used.Servers, byAddress[address])
+		}
+	}
+	inventory := client.topology.Inventory()
+	policy.InventoryGeneration = inventory.Generation
+	for _, server := range inventory.Servers {
+		policy.Inventory = append(policy.Inventory, dnswire.ServerIdentity{Address: server.Address, Token: server.Token})
+	}
+	work := dnswire.WithQueryPolicy(dnswire.WithBudget(current.ctx, client.budget), policy)
+	return work, owner, plan, nil
+}
+
+func (client *Client) publication(current *operation, err error) error {
+	client.mu.Lock()
+	closed := client.closed
+	client.mu.Unlock()
+	if closed {
+		return errors.Join(ErrClosed, current.ctx.Err())
+	}
+	if cause := dnswire.ContextError(current.ctx); cause != nil {
+		return cause
+	}
+	if len(current.used.Servers) > 0 {
+		if guard := client.topology.Validate(current.used); guard != nil {
+			if errors.Is(err, ErrNotFound) || errors.Is(err, ErrNoData) {
+				return guard
+			}
+			return errors.Join(guard, err)
+		}
+	}
+	return err
+}
+
+func addIssues(meta *dns.Metadata, plan topology.Plan) {
+	issues := make([]dns.Failure, 0, len(plan.Issues)+len(meta.Issues))
+	for _, issue := range plan.Issues {
+		issues = append(issues, dns.Failure{Stage: "topology_" + issue.Stage, Server: issue.Server, Cause: issue.Cause})
+	}
+	meta.Issues = append(issues, meta.Issues...)
+}
+
+func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (dns.Result, error) {
+	if _, err := dnswire.Question(name, kind); err != nil {
+		return dns.Result{}, err
+	}
+	current, err := client.begin(ctx, false)
+	if err != nil {
+		return dns.Result{}, err
+	}
+	defer client.finish(current)
+	work, owner, plan, err := client.prepare(current)
+	if err != nil {
+		return dns.Result{}, client.publication(current, err)
+	}
+	result, err := owner.Query(work, name, kind)
+	if err = client.publication(current, err); err != nil {
+		return dns.Result{}, err
+	}
+	addIssues(&result.Metadata, plan)
+	return result, nil
+}
+
+func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResult, error) {
+	if _, err := dnswire.Question(name, dnsmessage.TypeA); err != nil {
+		return dns.HostResult{}, err
+	}
+	current, err := client.begin(ctx, false)
+	if err != nil {
+		return dns.HostResult{}, err
+	}
+	defer client.finish(current)
+	work, owner, plan, err := client.prepare(current)
+	if err != nil {
+		return dns.HostResult{}, client.publication(current, err)
+	}
+	result, err := owner.LookupHost(work, name)
+	if err = client.publication(current, err); err != nil {
+		return dns.HostResult{}, err
+	}
+	addIssues(&result.Metadata, plan)
+	return result, nil
+}
+
+func (client *Client) LookupSRV(ctx context.Context, name string) (dns.SRVResult, error) {
+	if _, err := dnswire.Question(name, dnsmessage.TypeSRV); err != nil {
+		return dns.SRVResult{}, err
+	}
+	current, err := client.begin(ctx, false)
+	if err != nil {
+		return dns.SRVResult{}, err
+	}
+	defer client.finish(current)
+	work, owner, plan, err := client.prepare(current)
+	if err != nil {
+		return dns.SRVResult{}, client.publication(current, err)
+	}
+	result, err := owner.LookupSRV(work, name)
+	if err = client.publication(current, err); err != nil {
+		return dns.SRVResult{}, err
+	}
+	addIssues(&result.Metadata, plan)
+	return result, nil
+}
+
+func (client *Client) Refresh(ctx context.Context) (TopologyResult, error) {
+	current, err := client.begin(ctx, true)
+	if err != nil {
+		return TopologyResult{}, err
+	}
+	defer client.finish(current)
+	result, err := client.topology.Refresh(current.ctx)
+	return topologyResult(result.Snapshot), client.publication(current, err)
+}
+
+func topologyResult(snapshot topology.Snapshot) TopologyResult {
+	result := TopologyResult{Generation: snapshot.Generation, Candidates: snapshot.Candidates, Qualified: snapshot.Qualified,
+		Unverified: snapshot.Unverified, Retired: snapshot.Retired, LastProbes: snapshot.LastProbes, LastAttempts: snapshot.LastAttempts,
+		MembershipComplete: snapshot.MembershipComplete, LastAttempt: snapshot.LastAttempt, LastSuccess: snapshot.LastSuccess,
+		NextRefresh: snapshot.NextRefresh, NextRetry: snapshot.NextRetry, LastError: snapshot.LastError}
+	for _, server := range snapshot.Servers {
+		result.Servers = append(result.Servers, Server{server.Address, server.Token, server.QualifiedAt, server.MembershipAt, server.AddressAt, server.Expires})
+	}
+	for _, issue := range snapshot.Issues {
+		result.Issues = append(result.Issues, TopologyIssue{issue.Stage, issue.Host, issue.Server, issue.Cause})
+	}
+	return result
+}
+
+func (client *Client) Snapshot() Snapshot {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	top := client.topology.Snapshot()
+	result := Snapshot{Closed: client.closed, ActiveOperations: len(client.active), ActiveAttempts: client.budget.Active(), Topology: topologyResult(top)}
+	if client.data != nil {
+		result.Data = client.data.Snapshot()
+		result.Data.ActiveAttempts = result.ActiveAttempts
+		var eligible []dns.EndpointState
+		for _, current := range result.Data.Servers {
+			for _, server := range top.Servers {
+				if server.Address == current.Server && client.poolTokens[current.Server] == server.Token {
+					eligible = append(eligible, current)
+					break
+				}
+			}
+		}
+		result.Data.Servers = eligible
+	}
+	return result
+}
+
+func (client *Client) Close(ctx context.Context) error {
+	client.mu.Lock()
+	client.closed = true
+	for current := range client.active {
+		current.cancel()
+	}
+	if len(client.active) == 0 {
+		select {
+		case <-client.drained:
+		default:
+			close(client.drained)
+		}
+	}
+	done, owner := client.drained, client.data
+	client.mu.Unlock()
+	var err error
+	if owner != nil {
+		err = owner.Close(ctx)
+	}
+	err = errors.Join(err, client.topology.Close(ctx))
+	select {
+	case <-done:
+	default:
+		select {
+		case <-done:
+		case <-ctx.Done():
+			select {
+			case <-done:
+			default:
+				err = errors.Join(err, ctx.Err())
+			}
+		}
+	}
+	if err != nil {
+		return errors.Join(ErrCleanupIncomplete, err)
+	}
+	return nil
+}

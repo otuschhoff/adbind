@@ -277,12 +277,14 @@ L8 feature-module isolation remains an optional separate decision; no public
 SDK tag/publication or live AD/native Windows claim is implied.
 The separately approved [AD-aware DNS track](GO_LIBRARY_DESIGN.md#ad-aware-dns-track)
 has completed D0/D1: the explicit-server cache-free DNS core passes the unchanged
-full gate and isolated source-bootstrap consumer controls. Its future facade contract uses all-name queries through
+full gate and isolated source-bootstrap consumer controls. Its facade contract uses all-name queries through
 qualified recursive AD DNS servers, on-demand topology refresh and typed
 queries plus host/SRV lookups, without answer caching or implicit external
 fallback. D2-D5 cover topology, facade, compatible adoption and independent
 qualification. D2's private topology owner is implemented and qualified;
-the public facade and later features are not implied by the DNS core or L7/L8.
+the public facade is implemented and qualified in D3's offline private-fixture,
+source-bootstrap scope, with its own acceptance controls rather than implied by
+the core or L7/L8. D4/D5 remain separate adoption/qualification phases.
 The library plan owns this track, not a second backlog here.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
