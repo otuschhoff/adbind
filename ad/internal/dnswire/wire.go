@@ -30,23 +30,64 @@ type Limits struct {
 
 // Budget bounds active server attempts, including their UDP/TCP lifetime.
 // Owners bound waiting operations separately; canceled acquisition uses no slot.
-type Budget struct{ slots chan struct{} }
+type Budget struct {
+	slots chan struct{}
+	data  chan struct{}
+}
 
 func NewBudget(limit int) *Budget { return &Budget{slots: make(chan struct{}, limit)} }
 
+// NewSharedBudget reserves one attempt for bounded control work when capacity
+// permits it. A one-slot owner necessarily serializes both classes.
+func NewSharedBudget(limit int) *Budget {
+	budget := NewBudget(limit)
+	if limit > 1 {
+		budget.data = make(chan struct{}, limit-1)
+	}
+	return budget
+}
+
 func (budget *Budget) Active() int { return len(budget.slots) }
 
+func (budget *Budget) Capacity() int { return cap(budget.slots) }
+
 func (budget *Budget) Acquire(ctx context.Context) (func(), error) {
+	control, ok := ctx.Value(controlKey{}).(control)
+	reserved := budget.data != nil && (!ok || control.budget != budget || !control.reserved)
+	if reserved {
+		select {
+		case budget.data <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	releaseData := func() {
+		if reserved {
+			<-budget.data
+		}
+	}
 	select {
 	case budget.slots <- struct{}{}:
 		if err := ctx.Err(); err != nil {
 			<-budget.slots
+			releaseData()
 			return nil, err
 		}
-		return func() { <-budget.slots }, nil
+		return func() { <-budget.slots; releaseData() }, nil
 	case <-ctx.Done():
+		releaseData()
 		return nil, ctx.Err()
 	}
+}
+
+func ContextError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func writePacket(conn net.Conn, packet []byte, legacy bool) error {
@@ -79,10 +120,7 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 	legacy := limits.MessageBytes == 0 && limits.Records == 0
 	if !legacy {
 		defer func() {
-			cause := ctx.Err()
-			if deadline, ok := ctx.Deadline(); cause == nil && ok && !time.Now().Before(deadline) {
-				cause = context.DeadlineExceeded
-			}
+			cause := ContextError(ctx)
 			if cause != nil {
 				result, err = nil, errors.Join(cause, err)
 			}
@@ -208,6 +246,7 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 		if message.Truncated {
 			return nil, malformed("truncated TCP DNS response")
 		}
+		noteTTL(ctx, &message)
 		return &message, nil
 	}
 	return nil, malformed("no DNS response")

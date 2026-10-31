@@ -35,7 +35,8 @@ host/SRV convenience lookups, atomic server replacement and independent Close.
 It does not discover AD servers, read OS resolver configuration or retain
 positive/negative answers; every admitted data operation uses fresh wire work.
 The proposed `ad/dns/ad` facade is **not available**: AD/recursive qualification
-and on-demand topology refresh remain D2/D3. Current discovery's owned resolver
+and on-demand topology refresh are implemented only in the private D2 owner
+with passing offline qualification; D3 has not exposed them. Current discovery's owned resolver
 still includes its existing answer cache; its behavior is unchanged.
 
 DNS core limits default to a five-second total lookup, two-second attempt,
@@ -73,6 +74,10 @@ excludes discovery, LDAP, Kerberos and answer-cache wrappers. This does not
 claim DNS-only module metadata, native Windows execution or D5's dedicated
 replacement-free DNS archive consumer; see the
 [phase evidence and limits](../GO_LIBRARY_DESIGN.md#d1-d5-implementation-phases-and-acceptance).
+
+The private D2 topology owner qualifies explicit AD DNS candidates and prepares
+bounded on-demand plans, but is not an importer surface. Applications must not
+import its `internal` package or treat the planned facade as available.
 
 The `internal/` packages are not importer APIs. `compat/` bridges exist for
 the sibling application, not as a stable general-purpose consumer surface.

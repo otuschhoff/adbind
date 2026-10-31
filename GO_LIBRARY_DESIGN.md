@@ -4,7 +4,8 @@
 replacement-free candidate archive consumption and release-readiness contracts.
 No SDK version has been published; public release requires explicit approval.
 **DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
-D2-D5 are not implemented. The
+D2's private topology owner is implemented and qualified; D3-D5 are
+not implemented. The
 approved DNS client serves all names through qualified AD DNS servers, refreshes
 on demand, and provides typed queries plus host/SRV lookups without answer caching.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
@@ -1721,8 +1722,10 @@ eligible/retired/unverified counts and endpoint health without answer storage.
 ### D1-D5. Implementation phases and acceptance
 
 Each phase ends with targeted tests, documentation, reassessment and a detailed
-commit. D1 is complete in its explicit-server, source-bootstrap scope; D2 is
-next. Do not imply delivery of later phases from the core's qualification.
+commit. D1 is complete in its explicit-server, source-bootstrap scope; D2's
+private topology owner is complete in its offline fixture scope. D3 is next.
+Do not imply delivery of the
+public facade or later phases from these private control-plane tests.
 
 | Phase | Bounded work | Required exit |
 |---|---|---|
@@ -1781,6 +1784,85 @@ No AD facade, topology/recursion probe, module split, live AD or SLO claim is
 delivered in D1. Windows graph/build checks are not native Windows execution;
 the DNS consumer uses the permitted local source-bootstrap replacement, not
 D5's dedicated replacement-free DNS archive qualification.
+
+**D2 implementation and reassessment:** the private
+[topology owner](ad/dns/ad/internal/topology) lives beneath the future facade's
+`internal` boundary; `ad/dns/ad` is still not an available public API. It reuses
+the existing locator through a borrowed cache-free adapter. The adapter's
+Invalidate is genuinely empty, and its per-refresh SRV/address evidence is
+discarded before each serialized producer; it is not reusable answer storage.
+The locator's existing cached construction path remains compiled but is not
+constructed or invoked by this owner. The lower public DNS core still excludes
+discovery and cache-bearing adapters from its compiled closure.
+
+Bootstrap NS and domain/site DC membership are distinct evidence channels.
+NS additional-section glue is not trusted as address evidence: all candidate
+names, including out-of-bailiwick NS targets, use fresh complete bootstrap host
+lookups. LDAP SRV ports remain discovery metadata, never guessed DNS ports.
+Candidates receive direct AD-zone SOA and fresh random external-label probes;
+only matched non-authoritative RA-positive or relevant SOA-backed negative
+recursive responses qualify. This is observed routing capability, not proof of
+AD identity, DNSSEC or recursion for every name.
+
+Ensure and explicit Refresh bound admission before joining one producer, reuse
+last-waiter cancellation/drain, and enforce minimum spacing on successful and
+failed attempts. The shared private budget spans control aliases/families and
+direct probes; above one-slot capacity it reserves one attempt against future
+data starvation. Explicit producer timeouts reuse the shared-work owner without
+changing legacy zero-value/New defaults. Minimum observed control TTL is a
+bounded lifetime hint, not an answer cache. Membership, address and successful
+qualification times have independent stale bounds; failed refresh/probes do
+not renew successful capability evidence.
+
+Complete accepted membership/address withdrawals publish before replacement
+probes; interruption cannot invent withdrawal or resurrect the prior snapshot.
+Selection prefers site/DNS-source evidence, reserves rotating unverified
+candidates even beside a full qualified pool, and reports selection/unverified
+limits explicitly. Copied plans use retained endpoint tokens: unrelated
+additions remain valid, removed/reintroduced or expired contributors do not.
+Token-guarded RequestRefresh signals endpoint-failure demand without bypassing
+spacing. Ordered Close stops admission and drains refresh operations before
+closing the owned locator and control client; borrowed dialers/hooks survive.
+
+Reassessment reproduced three production defects rather than accepting the
+first passing fixture suite: zero/oversized borrowed attempt budgets bypassed
+the declared capacity, and matching namespace SOA plus co-owner CNAME could
+qualify contradictory DNS evidence. Finally, a one-operation outer limit also
+limited nested locator host work, producing internal capacity failures within
+one admitted refresh. The control owner's bounded internal slots are now
+separate from outer waiter admission, while every attempt still uses the one
+declared shared budget. Constructor capacity validation and an order-independent
+contradiction guard reject the first two defects. The failing controls
+remain in `dns-d2-namespace-coowner-before-patch.log`; unchanged assertions pass
+in `dns-d2-final-regressions-qualified.log`. The deterministic nested admission
+failure reproduced count10 in `dns-d2-nested-control-admission-before-patch.log`;
+all three late regression controls pass race/random count30 in
+`dns-d2-admission-final-regressions.log`. Earlier fixture defects (irrelevant
+out-of-bailiwick negative SOA and counting peer workers rather than owned
+connection lifetime), a compile-blocked insertion and initial test lint findings
+are not passing qualification evidence.
+
+Settled-source topology race/random-shuffle count30 passes, with 91.5% statement
+coverage in the topology package; the shared-work package reports 100% in the
+focused coverage run. This is not a full SDK/wire coverage claim. Default lint
+remains root1091/SDK0 with zero introduced/removed occurrences versus D1.
+SDK graphs contain 93 package/test nodes/platform; the core DNS consumer
+remains 110/Linux and 113/Windows. Graphs demonstrate compiled package boundaries,
+not DNS-only module metadata or native Windows runtime execution.
+
+Early whole-gate runs were deliberately interrupted when reassessment added
+failing controls and corrected production; they are not passing receipts.
+The settled-source unchanged complete `make check` passes, including both
+fixed-seed count2 and random-shuffle count3 race matrices across root,
+automount and SDK, with the original selections and deadlines. Final receipts
+include `dns-d2-make-check-settled-source.log`,
+`dns-d2-topology-race-shuffle30-admission-final.log`,
+`dns-d2-settled-coverage.log`, `dns-d2-final-platform-graphs.log` and
+`dns-d2-default-comparison-qualified.txt`. No reproducible D2-specific finding
+remains after the corrected admission/protocol regressions and final gates.
+D2 is complete in this private, offline fixture scope; D3's public facade is
+next. No data-query owner, public facade, application adoption, release, live AD
+or measured SLO is delivered by this private implementation.
 
 D4 must not switch legacy callers to the new fail-closed negative/family policy
 by accident. Where cached callers require their old behavior, retain it as an

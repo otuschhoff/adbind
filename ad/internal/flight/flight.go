@@ -34,10 +34,17 @@ type Group struct {
 	closed  bool
 	drained chan struct{}
 	hooks   observe.Hooks
+	timeout time.Duration
 }
 
 func New(hooks observe.Hooks) *Group {
 	return &Group{hooks: hooks}
+}
+
+// NewWithTimeout selects an explicit private producer budget. Existing New
+// and zero-value owners preserve the legacy Timeout.
+func NewWithTimeout(hooks observe.Hooks, timeout time.Duration) *Group {
+	return &Group{hooks: hooks, timeout: timeout}
 }
 
 func (group *Group) initialize() {
@@ -73,7 +80,11 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 	}
 	current := group.pending[key]
 	if current == nil {
-		workerCtx, cancel := context.WithTimeout(context.Background(), Timeout)
+		timeout := group.timeout
+		if timeout == 0 {
+			timeout = Timeout
+		}
+		workerCtx, cancel := context.WithTimeout(context.Background(), timeout)
 		current = &call{done: make(chan struct{}), cancel: cancel}
 		group.pending[key] = current
 		group.active[current] = struct{}{}
