@@ -171,11 +171,29 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 			ldapConfig.Dialer = domain.LDAPDialer(controller)
 			selected = controller
 		}
+		closeMachine := func() error { return nil }
+		if !ldapConfig.AllowAnonymousRootBind {
+			service, err := krb5.NewMachineService(ldapConfig.CredentialBackend, krb5.Config{
+				Keytab: ldapConfig.KerberosKeytab, Principal: ldapConfig.KerberosPrincipal,
+				ServiceSPN: ldapConfig.KerberosServiceSPN, DNSDomain: ldapConfig.DNSDomain, Domain: ldapConfig.Domain,
+				DebugKrb5: ldapConfig.DebugKrb5, DebugKrb5Cache: ldapConfig.DebugKrb5Cache,
+				DebugGSSAPI: ldapConfig.DebugGSSAPI, DebugGSSAPISPNCandidates: ldapConfig.DebugGSSAPISPNCandidates,
+			}, ldapConfig.KerberosKDCOverride)
+			if err != nil {
+				return reconfigure.Candidate{}, err
+			}
+			ldapConfig.MachineService, generationOptions.MachineService = service, service
+			closeMachine = func() error {
+				cleanup, cancel := context.WithTimeout(context.Background(), cfg.ServiceLimits.WithDefaults().ShutdownTimeout)
+				defer cancel()
+				return service.Shutdown(cleanup)
+			}
+		}
 		client, err := ldapclient.NewADClientContext(ctx, ldapConfig)
 		if err != nil {
-			return reconfigure.Candidate{}, err
+			return reconfigure.Candidate{}, errors.Join(err, closeMachine())
 		}
-		closeClient := reconfigure.Candidate{Close: func() error { client.Close(); return nil }}
+		closeClient := reconfigure.Candidate{Close: func() error { client.Close(); return closeMachine() }}
 		if _, err := client.WithContext(ctx).Search(ldap.NewSearchRequest("", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 1, 0, false, "(objectClass=*)", []string{"highestCommittedUSN", "defaultNamingContext"}, nil)); err != nil {
 			return closeClient, err
 		}
@@ -376,14 +394,13 @@ func generationFactory(template ldapclient.Config, options domain.BootstrapOptio
 					return err
 				}
 			}
-			if cfg.Kerberos != nil && proxyState == "" {
-				krb5.PrepareDefaultService(krb5.Config{Keytab: cfg.Kerberos.Keytab, Principal: cfg.Kerberos.Principal, ServiceSPN: cfg.Kerberos.ServiceSPN, DNSDomain: cfg.Domain.DNSDomain, Domain: cfg.Domain.Name, DebugKrb5: template.DebugKrb5, DebugKrb5Cache: template.DebugKrb5Cache, DebugGSSAPI: template.DebugGSSAPI, DebugGSSAPISPNCandidates: template.DebugGSSAPISPNCandidates})
-			}
 			if handler != nil {
 				handler.SetLogCallStats(logStats, statsInterval)
 			}
 			return nil
 		}
+		closeGeneration := candidate.Close
+		candidate.Close = func() error { return errors.Join(closeGeneration(), closeMachine()) }
 		return candidate, nil
 	}
 }

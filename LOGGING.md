@@ -38,6 +38,22 @@ keeps its legacy presentation; typed `Emit` events retain their JSON schema.
 Initialize the global logger before its first use; reinitialization
 is an explicit error. Failed initialization can be retried.
 
+### Directory cache and initial-scan diagnostics
+
+Protected directory lookups that fail a cache-generation fence emit one warning
+per shared producer with pool-change and invalid-authority booleans, old/new
+directory revision numbers and the selected policy generation. Managed event
+metadata supplies the configuration generation. No credentials, entries, DNs,
+query filters, authority hashes or wire payloads are included. The warning does
+not authorize a stale result or automatically replay the failed lookup.
+
+Domain scanner owners emit `Initial ... scan completed` after their first trust
+domain, DC lookup or domain-info scan returns. Completion is not a successful
+scan or a readiness/authorization guarantee. Later scans and directory writes
+may still invalidate reads. These observations distinguish asynchronous startup
+metadata work from listener/LDAP readiness; executable tests can await the
+initial work before testing a stable directory snapshot.
+
 ### Legacy console/journal output
 
 Linux console/journal-only logging retains its synchronous behavior, timestamps,

@@ -18,6 +18,9 @@ import (
 
 // BootstrapOptions carries runtime debug/tuning knobs from process startup.
 type BootstrapOptions struct {
+	// MachineService is borrowed from the composition root across all domains
+	// and protected LDAP variants within the same application generation.
+	MachineService         *krb5.Service
 	DebugLDAP              bool
 	DebugKrb5              bool
 	DebugKrb5Cache         bool
@@ -50,6 +53,7 @@ func BuildConfigFromApp(cfg *config.Config, opts BootstrapOptions) (Config, bool
 	}
 
 	return Config{
+		MachineService:            opts.MachineService,
 		CredentialBackend:         cfg.CredentialBackend(),
 		ServiceLimits:             cfg.ServiceLimits,
 		MaxWatchedDNs:             cfg.CacheLimits.MaxWatchedDNs,

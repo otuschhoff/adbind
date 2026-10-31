@@ -1,7 +1,8 @@
 # Importable AD SDK and application separation
 
-**Status:** L0-L5 complete; L6 application adoption and compatibility is next.
-Application-wide adoption and SDK release remain pending.
+**Status:** L0-L6 complete in their documented offline/source-bootstrap scope.
+L7 independent archive consumption and publishability is next; SDK release
+remains pending.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
@@ -413,7 +414,8 @@ Required behavior:
 
 ## 8. LLM-executable implementation phases
 
-**L0-L5 are complete; L6-L8 remain pending.** Each ends in a reviewable commit containing
+**L0-L6 are complete; L7-L8 remain pending.**
+Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
 
@@ -1183,11 +1185,121 @@ writes, listeners and environment/config dependence.
 
 **Prerequisite:** L5.
 
-Wire extracted instances from the existing daemon/control-CLI composition
-roots. Keep POSIX identities, durable domain/cache refresh, join/host policy,
-protocol listeners and Windows service ownership application-side. Inventory
-remaining duplicated mechanics and remove only copies replaced by tested SDK
-owners. Update developer/project-structure documentation to the actual tree.
+**Complete in the documented offline/source-bootstrap scope.** The Linux
+[generation factory](cmd/adbind/reconfigure.go) creates one
+[machine credential service](pkg/krb5/machine.go) backed by the shared SDK-private
+cache/GSSAPI owner before bootstrap binding. Bootstrap, domain pools, warmups
+and separate TLS/sealed proxy variants borrow that same service. Retirement
+drains domain/client users before closing the service. Constructor failures
+and unsuccessful candidates retain explicit cleanup ownership and errors.
+
+[Domain](pkg/domain/domain.go) owns a machine service when none is supplied,
+otherwise validates and borrows one. Its credential verification joins the
+existing admission/wait-group lifecycle: domain close cancels and joins active
+verification without shutting a borrowed service. Windows startup verifies
+through that domain owner instead of creating a second cache. Join candidate
+verification uses the explicit operation-owned machine factory, retaining its
+existing bounded lifetime and retry policy.
+
+**Ownership and retained-mechanics inventory:**
+
+| Surface | Owner and reason |
+|---|---|
+| Shared work, DNS wire/tiering, route health, credential/cache/GSSAPI, KDC exchange, protected LDAP transport/read mechanics | SDK-private implementations through the existing root compatibility bridges; no replacement copy added |
+| Authoritative application discovery registry and prepared-generation route snapshots | Existing application scopes; frozen generation snapshots are intentional, not a second competing live registry |
+| Public SDK locator and combined client | Independent-consumer composition; not instantiated beside the daemon's authoritative registry/domain pools |
+| Root Kerberos/LDAP compatibility APIs | Preserve legacy types and richer application routing/error classification; standalone callers retain default-service or operation-owned fallbacks, while adopted generations do not reconfigure the default service |
+| POSIX mapping, durable identity/query cache and refresh, host/join/admin writes, forwarding snapshots, protocol listeners, Windows SCM | Application policy and lifecycle, not SDK features |
+
+Six additive callables provide generation construction/configuration validation,
+context-aware GSSAPI/ticket/security-context operations and domain verification.
+Optional borrowed `MachineService` fields are added to LDAP, domain and bootstrap
+options. Platform-selected API controls retain old callable signatures and the
+old exported fields/types/relative order. This supports keyed configuration
+users; adding fields is not a compatibility guarantee for external unkeyed
+struct literals. Persisted formats, protocol DTOs and generation/cache fences
+are unchanged.
+
+**Targeted qualification:** real synthetic KDC/TLS/seal controls demonstrate
+eight concurrent checkouts sharing one AS exchange, TLS-seal-TLS binds sharing
+one AS and one TGS, separate replacement caches, and retirement leaving the
+replacement usable. Lease-drain failure/retry, stopped-owner admission,
+identity mismatch, caller/lifetime cancellation and cleanup errors are covered.
+Active domain verification cancellation/join passed race count20, including
+preservation of a borrowed owner. The actual Linux generation factory is tested,
+not only isolated constructor proxies.
+
+Affected short suites and configured quality passed. Default lint measured
+root 1,091 (906 errcheck, 130 staticcheck, 55 unused), SDK zero: zero introduced,
+one removed versus L5. Native measured statement coverage is 100% for the new
+service constructor, machine factory/config validation, context security
+operation, lifetime-context merger and borrowed-bind/credential-owner helpers;
+the latest verification profile is 90.9%. These profiles instrument parent/test
+code, not spawned daemon binaries. Maintained inventory is Linux 84 / Windows
+82 packages. Supported native Linux/386 core and new generation controls passed
+without race; Linux/386 does not support Go's race detector. Windows/amd64 and
+Linux/arm64 affected builds/test binaries and the 36-package SDK selection were
+cross-compiled, not executed. Native Windows, live AD and archive publication
+remain unqualified.
+
+**Reassessment and startup-fence remediation:** four initial final-source
+unchanged `make check` attempts stopped
+on the shipped protected-LDAP ranged-read test's
+`directory cache generation changed during lookup` refusal, also recorded in
+L4. An isolated unchanged L5 checkout reproduced this same refusal twice in
+focused count30. Final-source bounded diagnostics then captured unchanged pool
+and authority, configuration generation 2, and directory revisions 7->8 / 8->9
+during range completion. Concurrent legacy metadata observations invalidate the
+query scope; this is correct fail-closed behavior, not competing L6 cache owners.
+
+The executable fixture had mistaken successful LDAP readiness for completion
+of asynchronous startup metadata writes. Existing scanner owners now log
+completion of their initial trust/DC/domain-info scans. The fixture awaits all
+three completions for each TLS/sealed domain before asserting stable ranged
+membership. These are completion observations, not successful-scan, authorization
+or production-readiness gates; runtime admission remains unchanged.
+The [deterministic ranged control](pkg/ldapproxy/cache_range_fence_test.go)
+pauses the second range, commits an actual legacy metadata observation, and
+requires nil result, LDAP Unavailable, no cache fill, no automatic replay and
+producer/lease drain. An independent stable read must then return both members.
+The raw-value accessor correction from its first failing run is retained in
+the receipts; cache snapshots intentionally hold raw bytes.
+
+Combined executable/ranged-fence/complete-range/cancellation controls passed
+race count30. The complete unchanged `make check` then passed on final source:
+root and SDK short/build/vet/quality gates; both historical fixed seeds at
+count2 (three commands per seed including SDK), and random count3, retaining
+root 120s / automount 300s / SDK 120s deadlines. No fence or result assertion
+was relaxed, read failure replayed, or gate altered. Refreshed default lint is
+root 1,091 / SDK zero, with zero introduced and one removed versus L5.
+New controls also passed native Linux/386 count3 without race; affected domain,
+proxy and daemon packages/test binaries were refreshed for Windows/amd64 and
+Linux/arm64 without execution. Fresh source captures retain the same six
+additive L6 callables and Linux 84 / Windows 82 maintained selections.
+No unresolved reproducible L6-specific finding remains in the verified scope;
+a successful gate does not certify every intermittent failure or live deployment.
+
+Evidence outside the repository includes `library-l6-api-qualified.txt`,
+`library-l6-default-comparison-final.txt`, `library-l6-cancel-reassessment.log`,
+`library-l6-make-check-final.log`, `library-l6-make-check-recheck.log`,
+`library-l6-make-check-qualified.log`, `library-l6-make-check-final-source.log`,
+`library-l6-executable-fence-reproduction.log`, `library-l6-fence-diagnostic.log`,
+`library-l6-fence-context-diagnostic.log`, `library-l6-make-check-diagnostic.log`
+and `library-l6-fence-error-only.log`. Remediation evidence includes
+`library-l6-l5-baseline-fixed-seed.log`,
+`library-l6-l5-baseline-executable-count30.log`,
+`library-l6-executable-dimension-count60.log`,
+`library-l6-ranged-fence-deterministic.log`,
+`library-l6-startup-barrier-race-count30.log`,
+`library-l6-make-check-remediated.log`,
+`library-l6-default-comparison-qualified.txt`,
+`library-l6-native386-remediated.log` and `library-l6-api-remediated.txt`.
+Baseline/context probes also retain unrelated proxy-admission and site-state
+failures; their controls were not modified. Earlier setup/parser/measurement mistakes
+(invalid syntax, zero selected tests, wrong lint baseline/hash/platform count
+and unsupported Linux/386 race invocation, plus an incorrectly rooted SDK lint
+attempt and incomplete helper stages) are retained as failed receipts,
+not qualification.
 
 **Exit:** supported legacy API controls, persisted/wire compatibility, reload
 and failure-lifecycle tests pass. No second discovery registry, credential

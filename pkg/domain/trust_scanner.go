@@ -29,6 +29,7 @@ func (d *Domain) StartTrustDomainScanner(rescanInterval time.Duration) {
 			defer d.wg.Done()
 			logging.Infof("[DOMAIN] Starting trust domain scanner (interval=%s)", rescanInterval)
 			d.RefreshTrustedDomains()
+			logging.Infof("[DOMAIN] Initial trust domain scan completed (domain=%s)", d.dnsDomain)
 
 			ticker := time.NewTicker(rescanInterval)
 			defer ticker.Stop()

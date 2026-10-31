@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -133,7 +134,10 @@ func closeOnCancel(ctx context.Context, conn *ldap.Conn) func() {
 
 func verifyCandidateTGT(ctx context.Context, opts *resolvedOptions, candidate, preferredKDC string) (err error) {
 	cfg := krb5.Config{Keytab: candidate, Principal: opts.ComputerPrincipal, DNSDomain: opts.Domain}
-	service := krb5.NewContextService(ctx, cfg, preferredKDC)
+	service, err := krb5.NewMachineContextService(ctx, credentialbackend.Keytab, cfg, preferredKDC)
+	if err != nil {
+		return err
+	}
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()

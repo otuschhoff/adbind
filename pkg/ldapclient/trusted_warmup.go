@@ -7,7 +7,6 @@ import (
 
 	"github.com/otuschhoff/adbind/pkg/dcrouter"
 	"github.com/otuschhoff/adbind/pkg/domain/discovery"
-	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/logging"
 )
 
@@ -101,7 +100,7 @@ func (c *ADClient) ensureTrustedCrossRealmTGT(targetDomain string) (string, erro
 
 	targetRealm := strings.ToUpper(targetDomain)
 
-	krb5Service := krb5.DefaultService()
+	krb5Service := c.credentialService()
 
 	crossRealmSPN := fmt.Sprintf("krbtgt/%s", targetRealm)
 	crossRealmTGT := fmt.Sprintf("%s@%s", crossRealmSPN, joinedRealm)
@@ -121,7 +120,7 @@ func (c *ADClient) prefetchTrustedDomainLDAPTickets(targetDomain string, ldapDCs
 	if err != nil {
 		return err
 	}
-	krb5Service := krb5.DefaultService()
+	krb5Service := c.credentialService()
 
 	seeded := krb5Service.EnsureRealmKDCsFromDomain(targetRealm, false)
 	if c.debugKrb5 {
