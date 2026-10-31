@@ -1531,7 +1531,8 @@ bootstrap only; candidate application manifests remove it. No SDK is published.
 The separately approved [AD-aware DNS track](GO_LIBRARY_DESIGN.md#ad-aware-dns-track)
 has completed D0 and qualified the D1 [cache-free DNS core](ad/dns) with explicit
 servers and an isolated source-bootstrap consumer. The automatically refreshing AD DNS facade is
-not implemented; D2/D3 are separate next phases, independently of optional L8.
+not implemented. D2's private topology owner is implemented and qualified; D3
+will expose the facade, independently of optional L8.
 Existing application DNS behavior remains unchanged.
 
 The application composes SDK-private owners through its root compatibility

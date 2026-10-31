@@ -281,7 +281,8 @@ full gate and isolated source-bootstrap consumer controls. Its future facade con
 qualified recursive AD DNS servers, on-demand topology refresh and typed
 queries plus host/SRV lookups, without answer caching or implicit external
 fallback. D2-D5 cover topology, facade, compatible adoption and independent
-qualification; none of those later features is implied by the DNS core or L7/L8.
+qualification. D2's private topology owner is implemented and qualified;
+the public facade and later features are not implied by the DNS core or L7/L8.
 The library plan owns this track, not a second backlog here.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.

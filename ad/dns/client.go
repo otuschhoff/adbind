@@ -323,13 +323,7 @@ type outcome struct {
 type negativeEvidence struct{ status error }
 
 func contextFailure(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
-		return context.DeadlineExceeded
-	}
-	return nil
+	return dnswire.ContextError(ctx)
 }
 
 func (evidence negativeEvidence) Error() string {
@@ -358,7 +352,7 @@ func (client *Client) complete(current *operation, err error) error {
 
 func (client *Client) attempt(ctx context.Context, current *operation, target *endpoint, query dnsmessage.Question) outcome {
 	result := outcome{endpoint: target}
-	release, err := client.budget.Acquire(ctx)
+	release, err := dnswire.AttemptBudget(ctx, client.budget).Acquire(ctx)
 	if err != nil {
 		result.err = err
 		return result
