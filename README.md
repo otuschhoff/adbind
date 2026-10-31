@@ -1520,8 +1520,19 @@ keytab-backed credentials, scoped ticket/GSSAPI operations and optional
 locator routing. L4 implements fixed-endpoint protected LDAP, the optional
 borrowed-credentials GSSAPI adapter, and schema-neutral unique/mail reads.
 L5 implements the optional combined discovery/credential/query facade and real
-recipient example; L6 application adoption is next. The root's `./ad`
+recipient example. L6 completes generation-owned application credentials and
+[application compatibility qualification](GO_LIBRARY_DESIGN.md#l6-complete-application-adoption-and-compatibility);
+L7 independent archive consumption/publishability is next. The root's `./ad`
 replacement is an unpublished development bootstrap, not distribution evidence.
+
+The application composes SDK-private owners through its root compatibility
+bridges, rather than creating a competing public SDK locator/client beside its
+authoritative discovery registry. One machine credential service is shared by
+bootstrap, domain pools, protected LDAP variants and verification within each
+generation. Domains own or borrow that service explicitly; borrowed owners
+survive domain/client close. Generation retirement drains users before closing
+owned credentials. POSIX identities, persistence/refresh, host/join policy,
+listeners and platform-service integration remain application-owned.
 
 For composed AD reads, use `ad/client.NewKeytab` with explicit `Discovery`
 domain/DNS options, realm, principal, provisioned absolute keytab and trust.
@@ -1635,24 +1646,46 @@ the daemon's default service.
 
 ```
 adbind/
+├── ad/                       # Independent github.com/otuschhoff/adbind/ad module
+│   ├── discovery/            # Instance-owned DNS/DC discovery and optional Netlogon
+│   ├── kerberos/             # Opaque keytab credentials and scoped checkout
+│   ├── ldapclient/           # Fixed-endpoint protected LDAP/session ownership
+│   ├── directory/            # Schema-neutral unique and mail reads
+│   ├── client/               # Optional combined AD facade
+│   ├── observe/              # Instance diagnostics
+│   ├── internal/             # Shared mechanics, inaccessible to ordinary importers
+│   ├── compat/               # Narrow root-application compatibility bridges
+│   ├── examples/admail/      # Runnable recipient resolver, not a mail transport
+│   └── go.mod                # SDK manifest; source-bootstrap distribution pending
 ├── cmd/
-│   └── adbind/
-│       └── main.go           # Main entry point
-├── pkg/
-│   ├── config/
-│   │   └── config.go         # Configuration management
-│   ├── handlers/
-│   │   └── handler.go        # Winbind request handlers
-│   ├── ldapclient/
-│   │   └── ad_client.go      # LDAP/AD client
-│   ├── protocol/
-│   │   └── winbind.go        # Winbind protocol structures
-│   └── server/
-│       └── socket_server.go  # Unix socket server
-├── config.yaml.example       # Sample configuration
-├── go.mod                    # Go module definition
-└── README.md                 # This file (includes Tasks for xc)
+│   └── adbind/               # Daemon/control CLI and platform composition roots
+├── pkg/                      # Root application policy and supported legacy APIs
+│   ├── domain/               # Identity/cache refresh, topology views and pool ownership
+│   ├── dns/, dcrouter/       # Application discovery policy over shared mechanics
+│   ├── krb5/, ldapclient/    # Generation credentials/protected LDAP compatibility
+│   ├── persist/, ldapcache/  # Durable application state and bounded query cache
+│   ├── handlers/, protocol/  # Legacy protocol and identity-query dispatch
+│   ├── identityquery/, *query/ # Shared query service and platform adapters
+│   ├── listeners/, server/   # Admission, transport and protocol lifecycles
+│   ├── ldapproxy/, proxygeneration/, proxylisteners/ # Protected proxy policy
+│   ├── reconfigure/          # Prepare/publish/retire generation lifecycle
+│   ├── automount/, automountmap/ # Application snapshot/synchronization policy
+│   ├── config/, hostconfig/, join/ # Configuration and authorized host/admin writes
+│   └── windows*/, sspimachine/ # Platform service/install/join/SSPI integration
+├── internal/                 # Contract/quality/release gates and private fixtures
+├── integration/
+│   └── library-consumers/    # Independent source-isolated SDK consumer modules
+├── config.yaml.example       # Sample application configuration
+├── go.mod                    # Application module; unpublished ./ad bootstrap
+├── GO_LIBRARY_DESIGN.md       # SDK migration decisions, qualification and next phases
+├── REFACTORING.md             # Consolidated project-wide backlog
+└── README.md                 # Product, configuration and development entry points
 ```
+
+The tree groups related application packages rather than listing every file.
+An SDK leaf importer uses the selected SDK package graph, not these root
+application packages. A single SDK manifest still declares requirements for
+other SDK features; stricter feature-module isolation is a separate decision.
 
 ### Components
 

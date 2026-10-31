@@ -30,6 +30,7 @@ import (
 const defaultDiscoveryInterval = time.Minute
 
 type Config struct {
+	MachineService    *krb5.Service
 	CredentialBackend credentialbackend.Kind
 	ServiceLimits     netutil.Limits
 	DNSDomain         string
@@ -90,7 +91,9 @@ type domainState struct {
 	baseDN    string
 	cfg       Config
 
-	router *dcrouter.Router
+	router             *dcrouter.Router
+	machineService     *krb5.Service
+	ownsMachineService bool
 
 	dnsEnsureMu sync.Mutex
 	krbEnsureMu sync.Mutex
@@ -231,6 +234,16 @@ func New(cfg Config) (*Domain, error) {
 		idx:                newIndex(dnsDomain, persist.Global()),
 	}}
 	d.trustDomainCond = sync.NewCond(&d.trustDomainScanMu)
+	d.machineService = cfg.MachineService
+	if d.machineService == nil {
+		service, err := krb5.NewMachineService(cfg.CredentialBackend, d.machineConfig(), cfg.KerberosKDCOverride)
+		if err != nil {
+			return nil, err
+		}
+		d.machineService, d.ownsMachineService = service, true
+	} else if err := d.machineService.ValidateMachineConfig(d.machineConfig(), cfg.KerberosKDCOverride); err != nil {
+		return nil, err
+	}
 	if cfg.ExternalInfrastructure && !cfg.FollowDiscovery {
 		d.router = d.router.Fork()
 	}
@@ -239,6 +252,51 @@ func New(cfg Config) (*Domain, error) {
 }
 
 func (d *Domain) DNSDomain() string { return d.dnsDomain }
+
+func (d *Domain) machineConfig() krb5.Config {
+	return krb5.Config{
+		Keytab: d.cfg.KerberosKeytab, Principal: d.cfg.KerberosPrincipal,
+		DNSDomain:  d.dnsDomain,
+		ServiceSPN: d.cfg.KerberosServiceSPN,
+		DebugKrb5:  d.cfg.DebugKrb5, DebugKrb5Cache: d.cfg.DebugKrb5Cache,
+		DebugGSSAPI: d.cfg.DebugGSSAPI, DebugGSSAPISPNCandidates: d.cfg.DebugGSSAPISPN,
+	}
+}
+
+// VerifyMachineCredentials borrows the generation's credential cache without
+// creating or closing another owner. No raw client or key material is returned.
+func (d *Domain) VerifyMachineCredentials(ctx context.Context) error {
+	if ctx == nil {
+		return fmt.Errorf("machine verification context is nil")
+	}
+	d.mu.Lock()
+	select {
+	case <-d.stopCh:
+		d.mu.Unlock()
+		return ErrStopped
+	default:
+	}
+	d.wg.Add(1)
+	d.mu.Unlock()
+	defer d.wg.Done()
+	work, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	stop := context.AfterFunc(d.lifecycleCtx, func() {
+		defer close(done)
+		cancel()
+	})
+	defer func() {
+		if !stop() {
+			<-done
+		}
+		cancel()
+	}()
+	lease, _, err := d.machineService.AcquireClient(work, d.machineConfig(), d.cfg.KerberosKDCOverride, false)
+	if lease != nil {
+		lease.Release()
+	}
+	return err
+}
 
 func (d *Domain) WithContext(ctx context.Context) *Domain {
 	return &Domain{domainState: d.domainState, requestCtx: ctx}
@@ -584,6 +642,11 @@ func (d *Domain) Close() error {
 	for _, client := range clients {
 		d.retireLDAPClient(client)
 	}
+	if d.ownsMachineService {
+		cleanup, cancel := context.WithTimeout(context.Background(), ldaputil.OperationTimeout)
+		defer cancel()
+		return d.machineService.Shutdown(cleanup)
+	}
 	return nil
 }
 
@@ -666,6 +729,7 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 	}
 	client, err := factory(ctx, ldapclient.Config{
 		Dialer:                    directoryDialer{dc: dc},
+		MachineService:            d.machineService,
 		Server:                    server,
 		ProxySearch:               cfg.LDAPProxyReads,
 		BaseDN:                    d.baseDN,
@@ -687,6 +751,10 @@ func (d *Domain) connectLDAPDCContext(ctx context.Context, cfg Config, dc AdDC) 
 		KerberosKDCOverride:       cfg.KerberosKDCOverride,
 		KerberosKrbtgtKDCOverride: cfg.KerberosKrbtgtKDCOverride,
 		DebugLDAP:                 cfg.DebugLDAP,
+		DebugKrb5:                 cfg.DebugKrb5,
+		DebugKrb5Cache:            cfg.DebugKrb5Cache,
+		DebugGSSAPI:               cfg.DebugGSSAPI,
+		DebugGSSAPISPNCandidates:  cfg.DebugGSSAPISPN,
 	})
 	if client == nil && err == nil {
 		err = errors.New("LDAP factory returned no client")

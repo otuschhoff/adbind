@@ -3,6 +3,7 @@ package krb5
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/otuschhoff/adbind/pkg/credentialbackend"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
@@ -13,6 +14,32 @@ import (
 type MachineSecurityContext interface {
 	ldaptransport.SealingClient
 	RequireConfidentiality() error
+}
+
+// NewMachineService owns one application generation's shared SDK credential
+// cache. Operations supply their own contexts; Shutdown owns the final drain.
+func NewMachineService(backend credentialbackend.Kind, cfg Config, kdcOverride string) (*Service, error) {
+	if err := credentialbackend.RequireAvailable(backend); err != nil {
+		return nil, err
+	}
+	if cfg.Keytab == "" || cfg.Principal == "" {
+		return nil, errors.New("keytab machine credentials require a keytab and principal")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return newOwnedService(ctx, cancel, cfg, kdcOverride), nil
+}
+
+// ValidateMachineConfig prevents a borrowed owner from silently authenticating
+// with another generation's identity or endpoint policy.
+func (s *Service) ValidateMachineConfig(cfg Config, kdcOverride string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || !s.hasClientCfg || s.clientCfg.Keytab != cfg.Keytab ||
+		s.clientCfg.Principal != cfg.Principal || s.clientCfg.DNSDomain != cfg.DNSDomain ||
+		s.clientCfg.ServiceSPN != cfg.ServiceSPN || s.kdcOverride != kdcOverride {
+		return fmt.Errorf("machine credential owner does not match LDAP configuration")
+	}
+	return nil
 }
 
 // NewMachineContextService creates an operation-owned credential service.
@@ -28,7 +55,11 @@ func NewMachineContextService(ctx context.Context, backend credentialbackend.Kin
 }
 
 func (s *Service) MachineSecurityContext(spn string) (MachineSecurityContext, error) {
-	client, err := s.GetGSSAPIClient(spn)
+	return s.MachineSecurityContextContext(s.requestContext(), spn)
+}
+
+func (s *Service) MachineSecurityContextContext(ctx context.Context, spn string) (MachineSecurityContext, error) {
+	client, err := s.GetGSSAPIClientContext(ctx, spn)
 	if err != nil {
 		return nil, err
 	}

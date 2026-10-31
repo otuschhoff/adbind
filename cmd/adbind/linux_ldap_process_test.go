@@ -138,6 +138,22 @@ func TestLinuxProtectedLDAPExecutable(t *testing.T) {
 					return err == nil
 				}, "shipped protected machine directory")
 				defer conn.Close()
+				initialScans := 1
+				if protection == "gss_seal" && winbind {
+					initialScans = 2
+				}
+				waitLinux(t, func() bool {
+					body, err := os.ReadFile(process.output)
+					if err != nil {
+						t.Fatal("read initial metadata scan progress", err)
+					}
+					for _, scan := range []string{"trust domain", "DC lookup", "domain info"} {
+						if strings.Count(string(body), "[DOMAIN] Initial "+scan+" scan completed") < initialScans {
+							return false
+						}
+					}
+					return true
+				}, "initial metadata scans before stable machine boundary")
 				if protection == "gss_seal" {
 					if upstream.SealMachines.Load() == 0 || upstream.SealedReads.Load() == 0 {
 						t.Fatal("machine Search was not encrypted with GSS")

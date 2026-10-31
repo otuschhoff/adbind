@@ -14,7 +14,6 @@ import (
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/dns"
 	"github.com/otuschhoff/adbind/pkg/domain"
-	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/adbind/pkg/ldaptransport"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/logging"
@@ -199,25 +198,8 @@ func prepareProxyGeneration(ctx context.Context, cfg *config.Config, stateDirect
 	if verify {
 		verification, cancel := context.WithTimeout(ctx, 18*time.Second)
 		defer cancel()
-		krbConfig := krb5.Config{Keytab: cfg.Kerberos.Keytab, Principal: cfg.Kerberos.Principal,
-			DNSDomain: cfg.Domain.DNSDomain, ServiceSPN: cfg.Kerberos.ServiceSPN}
-		service, err := krb5.NewMachineContextService(verification, cfg.CredentialBackend(), krbConfig, cfg.Kerberos.KDCOverride)
-		if err != nil {
-			return reconfigure.Candidate{}, err
-		}
-		lease, _, acquireErr := service.AcquireClient(verification, krbConfig, cfg.Kerberos.KDCOverride, false)
-		if lease != nil {
-			lease.Release()
-		}
-		cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
-		shutdownErr := service.Shutdown(cleanup)
-		cleanupCancel()
-		if err := errors.Join(acquireErr, shutdownErr); err != nil {
-			stage := "acquire"
-			if acquireErr == nil {
-				stage = "shutdown"
-			}
-			return reconfigure.Candidate{}, &credentialFailure{stage: stage, code: credentialFailureCode(err), cause: err}
+		if err := current.VerifyMachineCredentials(verification); err != nil {
+			return reconfigure.Candidate{}, &credentialFailure{stage: "acquire", code: credentialFailureCode(err), cause: err}
 		}
 		if err := current.WaitFor(verification, domain.TargetLDAPOnline); err != nil {
 			return reconfigure.Candidate{}, errors.New("proxy identity could not complete a protected LDAP machine bind")

@@ -127,6 +127,10 @@ func (s *Service) getClientConfig() (Config, bool) {
 }
 
 func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
+	return s.GetGSSAPIClientContext(s.requestContext(), desiredSPN)
+}
+
+func (s *Service) GetGSSAPIClientContext(ctx context.Context, desiredSPN string) (*gssapiClient, error) {
 	if request, _ := splitSPNRealm(desiredSPN); request == "" || len(desiredSPN) > 1024 {
 		return nil, fmt.Errorf("invalid service principal name")
 	}
@@ -134,11 +138,11 @@ func (s *Service) GetGSSAPIClient(desiredSPN string) (*gssapiClient, error) {
 	if !ok {
 		return nil, fmt.Errorf("Kerberos service client config not set")
 	}
-	lease, _, err := s.AcquireClient(s.requestContext(), cfg, "", false)
+	lease, _, err := s.AcquireClient(ctx, cfg, "", false)
 	if err != nil {
 		return nil, err
 	}
-	ticket, key, _, err := s.serviceTicket(s.requestContext(), lease, desiredSPN)
+	ticket, key, _, err := s.serviceTicket(ctx, lease, desiredSPN)
 	if err != nil {
 		lease.Release()
 		return nil, err
@@ -187,6 +191,8 @@ func (s *Service) AcquireClient(ctx context.Context, cfg Config, kdcAddr string,
 	if ctx == nil {
 		return nil, false, fmt.Errorf("Kerberos context is nil")
 	}
+	ctx, finish := s.operationContext(ctx)
+	defer finish()
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
@@ -340,6 +346,27 @@ func (s *Service) requestContext() context.Context {
 	return context.Background()
 }
 
+func (s *Service) operationContext(ctx context.Context) (context.Context, func()) {
+	if s.operationCtx == nil {
+		return ctx, func() {}
+	}
+	work, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	stop := context.AfterFunc(s.operationCtx, func() {
+		defer close(done)
+		cancel()
+	})
+	if s.operationCtx.Err() != nil {
+		cancel()
+	}
+	return work, func() {
+		if !stop() {
+			<-done
+		}
+		cancel()
+	}
+}
+
 func (s *Service) borrowClient(value *client.Client) (*ClientLease, error) {
 	cache, ok := s.cache.(*memoryClientCache)
 	if !ok || value == nil {
@@ -349,15 +376,24 @@ func (s *Service) borrowClient(value *client.Client) (*ClientLease, error) {
 }
 
 func (s *Service) GetServiceTicket(spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
+	return s.GetServiceTicketContext(s.requestContext(), spn)
+}
+
+func (s *Service) GetServiceTicketContext(ctx context.Context, spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
 	lease, err := s.borrowClient(s.getActiveClient())
 	if err != nil {
 		return messages.Ticket{}, types.EncryptionKey{}, false, err
 	}
 	defer lease.Release()
-	return s.serviceTicket(s.requestContext(), lease, spn)
+	return s.serviceTicket(ctx, lease, spn)
 }
 
 func (s *Service) serviceTicket(ctx context.Context, lease *ClientLease, spn string) (messages.Ticket, types.EncryptionKey, bool, error) {
+	if ctx == nil {
+		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("kerberos context is nil")
+	}
+	ctx, finish := s.operationContext(ctx)
+	defer finish()
 	stats.IncKRB()
 	return credential.ServiceTicketObserved(ctx, lease, spn, func(cached bool) {
 		if cached {
@@ -376,6 +412,9 @@ func (s *Service) setActiveClient(value *client.Client) { s.setActiveClientWithC
 func (s *Service) setActiveClientWithCacheKey(value *client.Client, key string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.closed {
+		return
+	}
 	s.activeClient = value
 	s.activeCacheKey = key
 }

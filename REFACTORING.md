@@ -245,7 +245,24 @@ LDAP acceptance. The unchanged full gate passes; default lint remains SDK zero,
 root 1,092, with zero introduced findings versus L4. See
 [L5 contracts and qualification](GO_LIBRARY_DESIGN.md#l5-add-the-optional-ad-facade-and-real-consumer-examples),
 including the retained automount large-page timeout and unchanged passing
-rechecks. L6-L8 application adoption/release work remains pending.
+rechecks. L6 implements one generation-owned SDK-backed credential cache through
+root compatibility bridges, shared by bootstrap/domain/proxy variants and
+Windows verification, with explicit borrowing and cancel/join retirement.
+Standalone legacy fallbacks and application discovery, durable identities,
+host/join policy and listener ownership remain intact. Targeted ownership,
+real exchange-count, cancellation and platform/API controls pass; default lint
+is root 1,091 / SDK zero, zero introduced and one removed versus L5.
+L6 qualification is complete in the offline/source-bootstrap scope. The
+startup ranged-read refusal was reproduced on unchanged L5 and isolated to
+directory revision changes during asynchronous metadata writes, not credential
+owner churn. Initial-scan completion logs now synchronize the executable
+fixture's stable-membership assertions; a deterministic second-range mutation
+control preserves fail-closed/no-partial/no-replay behavior. Combined race
+count30 and the unchanged complete root/SDK gate pass. Gates, result assertions
+and production readiness are unchanged. See
+[L6 implementation, remediation and receipts](GO_LIBRARY_DESIGN.md#l6-complete-application-adoption-and-compatibility).
+L7 independent archive consumption/publishability is next; L8 feature-module
+isolation remains an optional separate decision.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 
@@ -1055,7 +1072,7 @@ duplicates each query phase's execution narrative.
 |---|---|
 | This file | Current project-wide quality findings, architecture decisions and next refactoring phases |
 | [README.md](README.md) | Product/configuration/build entry points |
-| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L5 complete; L6 application adoption next; pending L6-L8 migration/release; unpublished APIs |
+| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L6 complete in offline/source-bootstrap scope; L7 archive consumption/publishability next; optional L8; unpublished APIs |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Operational procedures, approval prerequisites and rollback |
 | [LOGGING.md](LOGGING.md), [quick reference](LOGGING_QUICK_REFERENCE.md) | Logging policy, sink behavior, privacy and operational diagnostics |
 | [Query design](LINUX_QUERY_PROTOCOL_DESIGN.md), [commands](PROTOCOL_COMMANDS.md), [DC discovery wire reference](DSGETDCNAME_PROTOCOL.md) | Specialized protocol contracts, not competing project-wide backlogs |

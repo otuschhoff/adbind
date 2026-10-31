@@ -2,6 +2,7 @@
 package ldapclient
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -12,12 +13,13 @@ import (
 	"github.com/otuschhoff/gokrb5/v8/iana/flags"
 )
 
-func bindGSSAPIWithSPNCandidates(conn *ldap.Conn, krb5Service *krb5.Service, spnCandidates []string, debugKrb5, debugKrb5Cache, debugGSSAPI bool, successPrefix string) error {
+func bindGSSAPIWithSPNCandidatesContext(ctx context.Context, conn *ldap.Conn, krb5Service *krb5.Service, spnCandidates []string, debugKrb5, debugKrb5Cache, debugGSSAPI bool, successPrefix string) error {
 	var lastErr error
 	for _, spn := range spnCandidates {
 		logging.Infof("[GSSAPI] Attempting bind to %s", spn)
 		ticketSPN := spn
-		ticket, _, fromTicketCache, err := krb5Service.GetServiceTicket(ticketSPN)
+		ticket, key, fromTicketCache, err := krb5Service.GetServiceTicketContext(ctx, ticketSPN)
+		clear(key.KeyValue)
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
@@ -33,7 +35,7 @@ func bindGSSAPIWithSPNCandidates(conn *ldap.Conn, krb5Service *krb5.Service, spn
 		if fromTicketCache && (debugKrb5 || debugKrb5Cache) {
 			logging.Infof("[KRB5] Using cached service ticket for %s", ticketSPN)
 		}
-		gssapiClient, err := krb5Service.GetGSSAPIClient(ticketSPN)
+		gssapiClient, err := krb5Service.GetGSSAPIClientContext(ctx, ticketSPN)
 		if err != nil {
 			lastErr = err
 			if !strings.Contains(err.Error(), "KDC_ERR_S_PRINCIPAL_UNKNOWN") {
@@ -63,7 +65,7 @@ func bindGSSAPIWithSPNCandidates(conn *ldap.Conn, krb5Service *krb5.Service, spn
 }
 
 func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain string) error {
-	krb5Service := krb5.DefaultService()
+	krb5Service := c.credentialService()
 
 	targetRealm, err := c.ensureTrustedCrossRealmTGT(targetDomain)
 	if err != nil {
@@ -148,5 +150,5 @@ func (c *ADClient) bindGSSAPITrusted(conn *ldap.Conn, serverHost, targetDomain s
 		logging.Info("[LDAP] Metadata-only diagnostics enabled; payloads omitted")
 	}
 
-	return bindGSSAPIWithSPNCandidates(conn, krb5Service, spnCandidates, c.debugKrb5, c.debugKrb5Cache, c.debugGSSAPI, "Successfully authenticated to trusted LDAP with GSSAPI")
+	return bindGSSAPIWithSPNCandidatesContext(context.Background(), conn, krb5Service, spnCandidates, c.debugKrb5, c.debugKrb5Cache, c.debugGSSAPI, "Successfully authenticated to trusted LDAP with GSSAPI")
 }

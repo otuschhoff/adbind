@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/internal/nettest"
 	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
 	"github.com/otuschhoff/gokrb5/v8/iana/keyusage"
+	"github.com/otuschhoff/gokrb5/v8/iana/msgtype"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/spnego"
@@ -34,6 +35,8 @@ type Machine struct {
 	SealMachines atomic.Int32
 	UserBinds    atomic.Int32
 	SealedReads  atomic.Int32
+	ASRequests   atomic.Int32
+	TGSRequests  atomic.Int32
 	serviceKey   types.EncryptionKey
 }
 
@@ -49,13 +52,29 @@ func StartMachineHost(t testing.TB, kt *keytab.Keytab, host string, handler func
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.KDC = machineKDC(t, clientKey, m.serviceKey)
+	m.KDC = machineKDC(t, clientKey, m.serviceKey, func(body []byte) {
+		switch body[0] & 0x1f {
+		case msgtype.KRB_AS_REQ:
+			m.ASRequests.Add(1)
+		case msgtype.KRB_TGS_REQ:
+			m.TGSRequests.Add(1)
+		}
+	})
 	m.Server = startMachineServer(t, m, host, handler)
 	return m
 }
 
-func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey) string {
+func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey, observers ...func([]byte)) string {
 	t.Helper()
+	reply := func(body []byte) ([]byte, error) {
+		response, err := machineKDCReply(body, clientKey, serviceKey)
+		if err == nil {
+			for _, observe := range observers {
+				observe(body)
+			}
+		}
+		return response, err
+	}
 	listener, packet := nettest.ListenPair(t)
 	var wg sync.WaitGroup
 	wg.Add(2)
@@ -70,7 +89,7 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey) string 
 				}
 				return
 			}
-			response, err := machineKDCReply(body[:n], clientKey, serviceKey)
+			response, err := reply(body[:n])
 			if err != nil {
 				t.Error("synthetic KDC UDP request", err)
 				continue
@@ -112,7 +131,7 @@ func machineKDC(t testing.TB, clientKey, serviceKey types.EncryptionKey) string 
 				if _, err := io.ReadFull(conn, body); err != nil {
 					return
 				}
-				response, err := machineKDCReply(body, clientKey, serviceKey)
+				response, err := reply(body)
 				if err != nil {
 					t.Error(err)
 					return

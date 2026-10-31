@@ -99,6 +99,7 @@ type ADClient struct {
 	debugGSSAPISPNCandidates  bool
 	debugLDAP                 bool
 	proxySearch               bool
+	machineService            *krb5.Service
 
 	// Query executor for search operations
 	queryExecutor *ldapquery.QueryExecutor
@@ -140,6 +141,9 @@ func (c *ADClient) ServerHost() string {
 
 // Config holds LDAP connection configuration including server details and credentials.
 type Config struct {
+	// MachineService is borrowed from the application generation. Standalone
+	// legacy callers may omit it and retain operation-owned authentication.
+	MachineService    *krb5.Service
 	JoinIdentity      *keytabutil.JoinIdentity
 	CredentialBackend credentialbackend.Kind
 	ProxySearch       bool
@@ -224,6 +228,14 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 	}
 	if err := credentialbackend.RequireAvailable(config.CredentialBackend); err != nil {
 		return nil, err
+	}
+	if config.MachineService != nil {
+		if config.AllowAnonymousRootBind {
+			return nil, fmt.Errorf("anonymous LDAP cannot borrow a machine credential owner")
+		}
+		if err := config.MachineService.ValidateMachineConfig(toKrb5Config(config), config.KerberosKDCOverride); err != nil {
+			return nil, err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, ldaputil.OperationTimeout)
 	defer cancel()
@@ -326,7 +338,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		raw.SetDeadline(deadline)
 	}
 
-	if !config.Isolated && config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
+	if config.MachineService == nil && !config.Isolated && config.KerberosKeytab != "" && config.KerberosPrincipal != "" {
 		krb5.PrepareDefaultService(toKrb5Config(config))
 	}
 
@@ -390,6 +402,7 @@ func NewADClientContext(ctx context.Context, config Config) (*ADClient, error) {
 		debugGSSAPISPNCandidates:  config.DebugGSSAPISPNCandidates,
 		debugLDAP:                 config.DebugLDAP,
 		proxySearch:               config.ProxySearch && !config.AllowAnonymousRootBind,
+		machineService:            config.MachineService,
 		queryExecutor:             ldapquery.NewQueryExecutorWithHomeDirBase(newPersistentSearcher(conn, serverHost, config.DebugLDAP), config.BaseDN, int(pageSize), config.HomeDirBasePath),
 		sidMapper:                 sidmapper.NewMapper(conn, config.BaseDN),
 		sidLookup:                 sidlookup.NewLookup(conn, config.BaseDN, config.HomeDirBasePath),
@@ -419,22 +432,24 @@ type ContextDialer interface {
 	DialContext(context.Context, string, string) (net.Conn, error)
 }
 
-func bindGSSAPIContext(ctx context.Context, conn *ldap.Conn, config Config, host string) error {
-	service, err := krb5.NewMachineContextService(ctx, config.CredentialBackend, toKrb5Config(config), config.KerberosKDCOverride)
+func bindGSSAPIContext(ctx context.Context, conn *ldap.Conn, config Config, host string) (resultErr error) {
+	service, cleanup, err := machineServiceForBind(ctx, config)
 	if err != nil {
 		return err
 	}
-	defer service.Close()
+	defer func() { resultErr = errors.Join(resultErr, cleanup()) }()
 	spn, err := validatedLDAPSPN(config, host)
 	if err != nil {
 		return err
 	}
-	probe, err := service.GetGSSAPIClient(spn)
+	probe, err := service.GetGSSAPIClientContext(ctx, spn)
 	if err != nil {
 		return err
 	}
-	_ = probe.DeleteSecContext()
-	return bindGSSAPIWithSPNCandidates(conn, service, []string{spn}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Authenticated with operation-owned GSSAPI session")
+	if err := probe.DeleteSecContext(); err != nil {
+		return err
+	}
+	return bindGSSAPIWithSPNCandidatesContext(ctx, conn, service, []string{spn}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Authenticated with scoped GSSAPI session")
 }
 
 // OptimizeDNSServersForDomain discovers domain DCs and sets them as DNS servers.
@@ -1068,7 +1083,10 @@ func formatTrustType(trustType int, forest bool, localDomain string) string {
 // initializeKerberosAuthenticator creates a new Kerberos authenticator using the refactored pkg/krb5 package.
 // This replaces the legacy bindGSSAPI function with a proper interface-based authenticator.
 func initializeKerberosAuthenticator(config Config) krb5.Authenticator {
-	service := krb5.DefaultService()
+	service := config.MachineService
+	if service == nil {
+		service = krb5.DefaultService()
+	}
 
 	return service.NewAuthenticator()
 }
@@ -1085,7 +1103,10 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 	realm := strings.ToUpper(config.DNSDomain)
 	krbCfg := toKrb5Config(config)
 
-	krb5Service := krb5.PrepareDefaultService(krbCfg)
+	krb5Service := config.MachineService
+	if krb5Service == nil {
+		krb5Service = krb5.PrepareDefaultService(krbCfg)
+	}
 	if authenticator != nil {
 		if err := authenticator.AuthenticateToServer(conn, krbCfg, serverHost, config.KerberosKDCOverride); err != nil {
 			return fmt.Errorf("failed pre-authentication step: %v", err)
@@ -1099,5 +1120,5 @@ func bindGSSAPIWithAuthenticator(conn *ldap.Conn, config Config, serverHost stri
 		desiredSPN = fmt.Sprintf("%s@%s", desiredSPN, realm)
 	}
 
-	return bindGSSAPIWithSPNCandidates(conn, krb5Service, []string{desiredSPN}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Successfully authenticated to AD LDAP with GSSAPI")
+	return bindGSSAPIWithSPNCandidatesContext(context.Background(), conn, krb5Service, []string{desiredSPN}, config.DebugKrb5, config.DebugKrb5Cache, config.DebugGSSAPI, "Successfully authenticated to AD LDAP with GSSAPI")
 }

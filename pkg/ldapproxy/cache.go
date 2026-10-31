@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/pkg/ldapcache"
+	"github.com/otuschhoff/adbind/pkg/logging"
 	"github.com/otuschhoff/adbind/pkg/netutil"
 )
 
@@ -75,7 +76,7 @@ func cacheEligible(q Query) bool {
 	return validateFilter(filter, 0, &nodes, func(name string) bool { return !volatile(name) }) == nil
 }
 
-func (b *Backend) cacheScope(options cacheOptions, user *authorization) ([32]byte, string, error) {
+func (b *Backend) cacheScope(options cacheOptions, user *authorization) ([32]byte, string, uint64, error) {
 	identity := "trusted_local"
 	generation := ""
 	if b.cacheGeneration != nil {
@@ -84,7 +85,7 @@ func (b *Backend) cacheScope(options cacheOptions, user *authorization) ([32]byt
 	if user != nil {
 		if user.credential != nil {
 			if !user.credential.valid() {
-				return [32]byte{}, "", denied(52, "cached credential authority expired or invalidated")
+				return [32]byte{}, "", 0, denied(52, "cached credential authority expired or invalidated")
 			}
 			match := user.credential.match
 			identity = fmt.Sprintf("credential:%s:%x:%d", user.identity, match.token.key, match.token.id)
@@ -97,13 +98,14 @@ func (b *Backend) cacheScope(options cacheOptions, user *authorization) ([32]byt
 				}
 			}
 			if !authorized {
-				return [32]byte{}, "", denied(52, "no current authenticated cache context")
+				return [32]byte{}, "", 0, denied(52, "no current authenticated cache context")
 			}
 			identity = fmt.Sprintf("user:%s:%p", user.identity, user)
 		}
 	}
-	scope := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%d", generation, options.generation, identity, ldapcache.QueryRevision())))
-	return scope, generation, nil
+	revision := ldapcache.QueryRevision()
+	scope := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%d\x00%s\x00%d", generation, options.generation, identity, revision)))
+	return scope, generation, revision, nil
 }
 
 func exactCacheKey(scope [32]byte, q Query) [32]byte {
@@ -187,7 +189,7 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	scope, generation, err := b.cacheScope(options, user)
+	scope, generation, directoryRevision, err := b.cacheScope(options, user)
 	if err != nil {
 		return nil, err
 	}
@@ -242,8 +244,10 @@ func (b *Backend) cachedRead(ctx context.Context, q Query, user *authorization, 
 		if err := worker.Err(); err != nil {
 			return nil, err
 		}
-		current, currentGeneration, err := b.cacheScope(options, user)
+		current, currentGeneration, currentDirectoryRevision, err := b.cacheScope(options, user)
 		if err != nil || current != scope || currentGeneration != generation {
+			logging.Warnf("[LDAP-PROXY] Directory lookup invalidated: pool_changed=%t directory_revision=%d->%d policy_generation=%d authority_invalid=%t",
+				currentGeneration != generation, directoryRevision, currentDirectoryRevision, options.generation, err != nil)
 			return nil, denied(52, "directory cache generation changed during lookup")
 		}
 		inserted, currentRevision, err := b.cache.Put(key, scope, snapshot, ttl-b.cacheNow().Sub(started), revision)
@@ -276,7 +280,7 @@ func (b *Backend) checkedCachedResult(ctx context.Context, scope [32]byte, optio
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	current, _, err := b.cacheScope(options, user)
+	current, _, _, err := b.cacheScope(options, user)
 	if err != nil || current != scope || b.cache.Revision() != snapshot.Revision {
 		return nil, denied(52, "directory cache context changed")
 	}

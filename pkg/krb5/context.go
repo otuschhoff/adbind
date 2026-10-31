@@ -26,6 +26,10 @@ func restrictContextKDCs(config *krbconfig.Config) {
 
 func NewContextService(ctx context.Context, cfg Config, kdcOverride string) *Service {
 	ctx, cancel := context.WithTimeout(ctx, kdcRequestTimeout)
+	return newOwnedService(ctx, cancel, cfg, kdcOverride)
+}
+
+func newOwnedService(ctx context.Context, cancel context.CancelFunc, cfg Config, kdcOverride string) *Service {
 	service := &Service{
 		cache: NewMemoryClientCache(), config: NewConfigBuilder(), ticketCache: NewTicketCache(),
 		cacheKeys:    make(map[string]string),

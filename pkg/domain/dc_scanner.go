@@ -34,6 +34,7 @@ func (d *Domain) StartDomainDCScanner(rescanInterval time.Duration) {
 			defer d.wg.Done()
 			logging.Infof("[DOMAIN] Starting DC lookup scanner (interval=%s)", rescanInterval)
 			d.RefreshDomainDCs()
+			logging.Infof("[DOMAIN] Initial DC lookup scan completed (domain=%s)", d.dnsDomain)
 
 			ticker := time.NewTicker(rescanInterval)
 			defer ticker.Stop()
