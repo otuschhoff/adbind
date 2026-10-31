@@ -24,8 +24,10 @@ jobs:
       - name: Download and verify prerequisites (network)
         run: |
           go mod download
+          go mod tidy -diff
           go mod verify
           go -C ad mod download
+          go -C ad mod tidy -diff
           go -C ad mod verify
           make lint-tools
       - name: Format, tidy, lint, build, test, vet, race, and shuffle (offline)
@@ -68,9 +70,13 @@ jobs:
           Get-ChildItem Env:ADBIND_* | Remove-Item
           go mod download
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go mod tidy -diff
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go mod verify
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go -C ad mod download
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go -C ad mod tidy -diff
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go -C ad mod verify
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
