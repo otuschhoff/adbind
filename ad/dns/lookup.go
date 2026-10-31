@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -62,6 +63,13 @@ func (client *Client) lookup(current *operation, name string, kind dnsmessage.Ty
 				return nil, "", err
 			}
 			if len(records) > 0 {
+				if policy, owned := dnswire.Policy(current.ctx); owned && !policy.Recursive(message, query) {
+					err := fmt.Errorf("%w: terminal alias data lacks recursive capability", ErrUnavailable)
+					if policy.Failed != nil && len(current.meta.Answers) > 0 {
+						policy.Failed(current.meta.Answers[len(current.meta.Answers)-1].Server, err)
+					}
+					return nil, "", err
+				}
 				return records, query.Name.String(), nil
 			}
 			if alias == "" {

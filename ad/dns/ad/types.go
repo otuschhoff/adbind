@@ -1,0 +1,73 @@
+// Package ad composes cache-free DNS queries with explicit AD DNS discovery and
+// recursive-capability qualification. Bootstrap is control-plane only. Every
+// admitted data lookup uses fresh wire work through a pinned qualified AD pool.
+// Constructors perform no I/O or worker startup. DNS is routing evidence, not
+// authentication or DNSSEC proof. Separate domains/views require separate owners.
+package ad
+
+import (
+	"net/netip"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/dns"
+)
+
+// DNS specifies query work limits and borrowed concurrent-safe dial/observation
+// hooks; DNS.Servers must be empty. Bootstrap and RecursionProbeZone are required.
+// Hooks must return promptly and must not synchronously join their owner's Close.
+// Above one-slot capacity, one operation and one attempt are reserved for
+// topology control; excess data admission fails explicitly rather than queuing.
+type Options struct {
+	Domain, Site, RecursionProbeZone                          string
+	Bootstrap                                                 []netip.AddrPort
+	DNS                                                       dns.Options
+	MaxCandidates, MaxAddressesPerCandidate, ConcurrentProbes int
+	RefreshTimeout, Cadence, MinSpacing, MaxStale             time.Duration
+}
+
+var (
+	ErrInvalidOptions    = dns.ErrInvalidOptions
+	ErrCapacity          = dns.ErrCapacity
+	ErrMalformed         = dns.ErrMalformed
+	ErrNotFound          = dns.ErrNotFound
+	ErrNoData            = dns.ErrNoData
+	ErrUnavailable       = dns.ErrUnavailable
+	ErrInconsistent      = dns.ErrInconsistent
+	ErrTopologyChanged   = dns.ErrTopologyChanged
+	ErrClosed            = dns.ErrClosed
+	ErrCleanupIncomplete = dns.ErrCleanupIncomplete
+)
+
+type TopologyIssue struct {
+	Stage  string
+	Host   string
+	Server netip.AddrPort
+	Cause  error
+}
+
+type Server struct {
+	Address                                       netip.AddrPort
+	Token                                         uint64
+	QualifiedAt, MembershipAt, AddressAt, Expires time.Time
+}
+
+// Qualified counts selected eligible servers, not the entire AD domain.
+// Issues explicitly distinguish partial discovery/qualification and selection.
+type TopologyResult struct {
+	Generation                                                           uint64
+	Candidates, Qualified, Unverified, Retired, LastProbes, LastAttempts int
+	MembershipComplete                                                   bool
+	LastAttempt, LastSuccess, NextRefresh, NextRetry                     time.Time
+	LastError                                                            error
+	Servers                                                              []Server
+	Issues                                                               []TopologyIssue
+}
+
+// Snapshot and nested slices are copied; no mutable query owner is exposed.
+// ActiveAttempts is the single control/data budget, not summed owner maxima.
+type Snapshot struct {
+	Closed                           bool
+	ActiveOperations, ActiveAttempts int
+	Topology                         TopologyResult
+	Data                             dns.Snapshot
+}

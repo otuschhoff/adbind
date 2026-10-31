@@ -263,7 +263,15 @@ func (owner *Owner) Refresh(ctx context.Context) (Result, error) {
 	return result, err
 }
 
-func (owner *Owner) planLocked() Plan {
+// Inventory is bounded by retained-address capacity, not selected-server
+// policy. A facade can preserve health for an eligible but unselected server.
+func (owner *Owner) Inventory() Plan {
+	owner.mu.Lock()
+	defer owner.mu.Unlock()
+	return owner.inventoryLocked()
+}
+
+func (owner *Owner) inventoryLocked() Plan {
 	plan := Plan{Generation: owner.generation, Issues: slices.Clone(owner.state.Issues)}
 	now := owner.options.Now()
 	for _, server := range owner.servers {
@@ -291,6 +299,11 @@ func (owner *Owner) planLocked() Plan {
 		}
 		return a.Address.Compare(b.Address)
 	})
+	return plan
+}
+
+func (owner *Owner) planLocked() Plan {
+	plan := owner.inventoryLocked()
 	if len(plan.Servers) > owner.options.DNS.MaxServers {
 		plan.Servers = plan.Servers[:owner.options.DNS.MaxServers]
 		plan.Issues = append(plan.Issues, Issue{Stage: "selection", Cause: fmt.Errorf("qualified pool exceeds selected-server limit %d", owner.options.DNS.MaxServers)})
