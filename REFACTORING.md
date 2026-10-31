@@ -284,7 +284,10 @@ fallback. D2-D5 cover topology, facade, compatible adoption and independent
 qualification. D2's private topology owner is implemented and qualified;
 the public facade is implemented and qualified in D3's offline private-fixture,
 source-bootstrap scope, with its own acceptance controls rather than implied by
-the core or L7/L8. D4/D5 remain separate adoption/qualification phases.
+the core or L7/L8. D4's compatible adoption is qualified in offline compatibility scope:
+shared bounded dispatch/answer selection replaces duplicate mechanics and
+unreachable root query engines without switching cached response policy.
+D5 dedicated archive/SLO qualification remains separate.
 The library plan owns this track, not a second backlog here.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.

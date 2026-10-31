@@ -5,7 +5,8 @@ replacement-free candidate archive consumption and release-readiness contracts.
 No SDK version has been published; public release requires explicit approval.
 **DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
 D2's private topology owner and D3's public facade are implemented and qualified
-in offline private-fixture, source-bootstrap scope. D4/D5 are not implemented. The
+in offline private-fixture, source-bootstrap scope. D4's compatible adoption is
+complete and qualified in offline compatibility scope; D5 is not implemented. The
 approved DNS client serves all names through qualified AD DNS servers, refreshes
 on demand, and provides typed queries plus host/SRV lookups without answer caching.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
@@ -1495,7 +1496,7 @@ does not require LDAP, Kerberos, daemon state or a DNS answer cache.
 | [SDK DNS wire engine](ad/internal/dnsclient/wire.go) | Question/response validation, UDP/TCP transport, bounded aliases and cancellation | `ResolveDNS` dereferences its cache and owns query flights; nil cache is not a cache-free mode. Current racing can accept the first negative response. |
 | [SDK resolver options](ad/internal/dnsclient/options.go) | Explicit dial, planning and health hooks | Persistence/cache interfaces or application singletons in the public query contract |
 | [Discovery locator](ad/discovery/locator.go) | Bounded DC/site candidates, borrowed resolver and independent ownership | `Locate` currently accepts LDAP/Kerberos roles, not `RoleDNS`; a DC is not proof of DNS or recursive capability. |
-| [Application DNS planning](pkg/dns/servers.go) and [racing](pkg/dns/resolver_queries.go) | Domain server snapshots, bounded admission and health feedback | Global OS configuration, topology registry, logging/statistics imports or compatibility defaults in the SDK |
+| [Application DNS planning](pkg/dns/servers.go) and [shared racing](ad/internal/dnswire/race.go) | Domain server snapshots, bounded admission and health feedback | Global OS configuration, topology registry, logging/statistics imports or compatibility defaults in the SDK |
 | [Application DNS probe](pkg/dcrouter/dns_probe.go) | Evidence that DNS capability needs an actual query | Comparing a DC address query with a singleton resolver does not establish recursive capability. |
 
 Extract beneath the existing cache wrapper; do not copy the whole cache-bearing
@@ -1727,7 +1728,8 @@ commit. D1 is complete in its explicit-server, source-bootstrap scope; D2's
 private topology owner is complete in its offline fixture scope. D3's public
 facade is complete in its offline private-fixture, source-bootstrap scope.
 Public facade acceptance is supported by D3's own controls below, not inferred
-from D2's private control-plane tests. D4/D5 remain separate phases.
+from D2's private control-plane tests. D4's compatible adoption is complete
+and qualified in offline compatibility scope; D5 remains separate.
 
 | Phase | Bounded work | Required exit |
 |---|---|---|
@@ -1935,18 +1937,82 @@ finding in this scope; it does not qualify live AD, native Windows, D4 adoption
 or D5 archive/SLO acceptance.
 Application/discovery cached policy and optional module isolation remain unchanged.
 
-D4 must not switch legacy callers to the new fail-closed negative/family policy
-by accident. Where cached callers require their old behavior, retain it as an
-explicit tested compatibility policy above/beside the same transport; do not
-duplicate wire engines or weaken the new public API. Application AD topology
-remains authoritative for existing callers; do not run a competing DNS facade
-registry beside it merely to claim adoption.
+**D4 implementation and reassessment:** The objective is shared query mechanics,
+not a policy migration or a second application topology registry. The
+[application resolver](pkg/dns/resolver.go) now has only constructor-initialized
+wire-cache delegates. Unreachable nil-wire query branches, root-only SRV/host/PTR
+engines and their unused standard-resolver factory are removed. Compatibility
+caches remain available for their existing interfaces and targeted invalidation.
+Current discovery and application wire-cache owners both use the
+[private compatibility resolver](ad/internal/dnsclient/wire.go).
+
+The [bounded dispatcher](ad/internal/dnswire/race.go) now serves both that owner
+and the [public DNS core](ad/dns/client.go). It bounds actual workers, cancels
+and drains losers before returning, preserves the caller deadline through drain
+and gates delayed tiers without reserving worker capacity. Compatibility tiers
+are interleaved: preferred work starts immediately, while due fallback work can
+use the next free slot rather than wait behind the entire preferred backlog.
+The existing four-worker, 32-per-tier, five-second query, two-second attempt and
+eight-alias limits are unchanged. Public core/ad-facade owner budgets and admission
+remain above this shared dispatcher.
+
+[Shared answer selection](ad/internal/dnswire/answers.go) preserves IN owner
+matching, wire order and raw CNAME duplicates. Alias traversal and response
+acceptance intentionally remain explicit owner policies, not one configurable
+universal resolver:
+
+| Policy | Compatibility cache wrapper | Public core / AD facade |
+|---|---|---|
+| Answer storage | Existing TTL, negative cap, coalescing, epoch invalidation and optional application persistence | No answer caching or coalescing |
+| Negative race | First valid SUCCESS/NXDOMAIN packet; absence error mapping remains separate from SOA-backed cacheability | Positive beats provisional negative; consistent relevant proofs required for definitive absence |
+| Host families | A result may survive an AAAA service failure; transient failed family is retried, not negatively cached | Complete family evidence required, never a successful partial subset |
+| Duplicate CNAME | Duplicate aliases remain an ambiguous-CNAME error | Identical normalized aliases do not consume duplicate steps |
+| External recursion | No new RA requirement or qualification registry | AD facade requires RA for external data/terminal proofs; direct core policy remains independent |
+
+Application topology, routing/backoff feedback, local-proxy dial guards, metrics,
+bootstrap/reload, persistence and shutdown ownership remain in their existing
+boundaries. The router's role probe and transparent DNS forwarding remain
+application capability/routing policy; neither is replaced by a competing
+AD-DNS facade or its different negative/family/recursion rules.
+
+[Frozen surface/delegation controls](internal/librarycontract/dns_adoption_test.go)
+check the exact D3 exported declarations for six DNS/discovery packages on
+Linux/Windows and reject a second root system query engine or independent query
+worker loops. The digest was captured before production changes, not regenerated
+to accept this implementation. [Compatibility controls](ad/internal/dnsclient/adoption_test.go)
+first passed against the pre-adoption owner, preserving first-negative behavior,
+partial-family/nonrecursive acceptance and duplicate-alias rejection.
+
+Reassessment reproduced an introduced preferred-backlog starvation defect in
+the first dispatcher draft. `dns-d4-fallback-starvation-reproduced.log` preserves
+the failure. Readiness-aware dispatch plus tier interleaving fixes it without
+changing the unchanged assertion or declared concurrency/delay limits.
+Shared mechanics/compatibility and all DNS owner race/random count30 pass;
+root compatibility, frozen platform inventory and private consumers pass count10.
+Shared Answers coverage is 100.0%, Race coverage 96.8%; facade coverage remains
+94.2% in the focused run. Default lint is root1084/SDK0 with zero introduced
+occurrences and seven unused-engine findings removed versus D3.
+Linux/Windows compiled closures remain SDK97/97, lower DNS110/113,
+AD DNS129/131 and discovery125/127; these are not module-isolation or native
+Windows claims. Existing L7 replacement-free archive controls also pass, including
+application/SDK builds and the unchanged discovery/Kerberos/LDAP/composed private
+consumers; this preserves L7 compatibility, not D5's dedicated DNS/SLO acceptance.
+The settled-source unchanged complete `make check` passes in
+`dns-d4-make-check-settled-source.log`, including quality/build/test/vet,
+both fixed seeds at race count2 and random shuffle at count3 across root
+non-automount, automount and SDK selections. Assertions, repetitions, selections
+and deadlines are unchanged. Final reassessment leaves no reproducible
+D4-specific finding in this offline compatibility scope.
+
+D4 retains compatibility negative/family policies rather than switching old
+callers to the new public policy. D5 archive/SLO qualification and optional
+module isolation remain separate; there is no SDK publication or live AD claim.
 
 Required deterministic controls are allocated to the phases above:
 
 | Control | Exact acceptance |
 |---|---|
-| No answer cache | Sequential **and concurrent** identical application lookups each send new packets; negative replies and changed TTL/data are not reused; no disk/home/config writes |
+| No answer cache | Public core/facade sequential **and concurrent** identical lookups each send new packets; negative replies and changed TTL/data are not reused; no disk/home/config writes; D4 compatibility caches retain their separate policy |
 | Race semantics | Faster negative versus slower positive returns one intact positive RRset; all consistent proved negatives yield correct absence; mixed failure/backoff/conflicting negatives do not |
 | Transport/completeness | Wrong ID/source/question, malformed/oversized responses, UDP truncation/TCP failure, alias loops/limits and partial A/AAAA results never become successful subsets |
 | Recursive all-name policy | A DNS-capable but non-recursive DC is excluded; random caller-configured external probe is used; external names/aliases never reach OS/public/bootstrap data fallback |

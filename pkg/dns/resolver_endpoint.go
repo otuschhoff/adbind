@@ -1,24 +1,9 @@
 package dns
 
 import (
-	"context"
 	"net"
 	"strings"
-
-	"github.com/otuschhoff/adbind/pkg/netutil"
 )
-
-// resolverForServer creates a DNS resolver for a specific nameserver.
-func resolverForServer(server string) *net.Resolver {
-	addr := normalizeDNSServerEndpoint(server, "53")
-	return &net.Resolver{
-		PreferGo: true,
-		Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-			dialer := net.Dialer{Timeout: LookupTimeout, Control: netutil.GuardLocalProxyDial}
-			return dialer.DialContext(ctx, network, addr)
-		},
-	}
-}
 
 func filterDialableDNSServers(servers []string) []string {
 	return filterDialableDNSServersWithProbe(servers, hasIPv6Interfaces)

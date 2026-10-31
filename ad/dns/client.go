@@ -499,39 +499,20 @@ func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dns
 }
 
 func (client *Client) query(current *operation, query dnsmessage.Question) (*dnsmessage.Message, error) {
-	ctx, cancel := context.WithCancel(current.ctx)
-	jobs := make(chan *endpoint, len(current.plan))
-	results := make(chan outcome, len(current.plan))
-	for _, target := range current.plan {
-		jobs <- target
-	}
-	close(jobs)
-	var workers sync.WaitGroup
-	defer workers.Wait()
-	defer cancel()
-	for index := 0; index < min(len(current.plan), client.options.ConcurrentServers); index++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			for target := range jobs {
-				if ctx.Err() != nil {
-					return
-				}
-				results <- client.attempt(ctx, current, target, query)
-			}
-		}()
-	}
 	var failures []error
 	var negatives []outcome
 	var negative error
 	conflicting := false
-	for range current.plan {
-		select {
-		case result := <-results:
+	var message *dnsmessage.Message
+	err := dnswire.Race(current.ctx, current.plan, client.options.ConcurrentServers, nil,
+		func(ctx context.Context, target *endpoint) outcome {
+			return client.attempt(ctx, current, target, query)
+		}, func(result outcome) bool {
 			if result.err == nil {
 				current.used[result.endpoint] = struct{}{}
 				current.meta.Answers = append(current.meta.Answers, Answer{result.endpoint.server, query.Type, current.meta.Generation})
-				return result.message, nil
+				message = result.message
+				return true
 			}
 			failure := Failure{Stage: "query", Kind: query.Type, Server: result.endpoint.server, Cause: result.err}
 			if errors.Is(result.err, ErrNotFound) || errors.Is(result.err, ErrNoData) {
@@ -546,9 +527,13 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (*dns
 				negative = result.err
 				negatives = append(negatives, result)
 			}
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+			return false
+		})
+	if err != nil {
+		return nil, err
+	}
+	if message != nil {
+		return message, nil
 	}
 	if len(negatives) == len(current.plan) {
 		if conflicting {

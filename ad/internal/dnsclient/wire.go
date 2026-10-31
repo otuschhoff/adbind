@@ -19,6 +19,14 @@ import (
 const Prefix = "dns:wire:v1:"
 
 const (
+	queryTimeout      = 5 * time.Second
+	attemptTimeout    = 2 * time.Second
+	maxTierServers    = 32
+	concurrentServers = 4
+	maxAliases        = 8
+)
+
+const (
 	DefaultCacheMaxEntries = 4096
 	DefaultCacheMaxBytes   = 16 << 20
 	MinCacheEntries        = 1
@@ -318,78 +326,73 @@ func (r *Resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question)
 }
 
 func (r *Resolver) lookupWireTiers(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	var workers sync.WaitGroup
-	defer workers.Wait()
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	preferred, fallback := r.Plan(question.Name.String())
-	if len(preferred) > 32 {
-		preferred = preferred[:32]
+	if len(preferred) > maxTierServers {
+		preferred = preferred[:maxTierServers]
 	}
-	if len(fallback) > 32 {
-		fallback = fallback[:32]
+	if len(fallback) > maxTierServers {
+		fallback = fallback[:maxTierServers]
+	}
+	type target struct {
+		server string
+		ready  time.Time
 	}
 	type outcome struct {
 		message *dnsmessage.Message
 		err     error
 	}
-	results := make(chan outcome, len(preferred)+len(fallback))
-	semaphore := make(chan struct{}, 4)
-	for tier, servers := range [][]string{preferred, fallback} {
-		for _, address := range servers {
-			server, delayed := address, tier == 1
-			workers.Add(1)
-			go func() {
-				defer workers.Done()
-				if delayed && r.Fallback > 0 {
-					timer := time.NewTimer(r.Fallback)
-					defer timer.Stop()
-					select {
-					case <-timer.C:
-					case <-ctx.Done():
-						return
-					}
-				}
-				select {
-				case semaphore <- struct{}{}:
-				case <-ctx.Done():
-					return
-				}
-				defer func() { <-semaphore }()
-				complete, admitted := r.beginAttempt(question.Name.String(), server)
-				if !admitted {
-					results <- outcome{err: &net.DNSError{Err: "DNS endpoint in backoff", IsTemporary: true}}
-					return
-				}
-				attempt, stop := context.WithTimeout(ctx, 2*time.Second)
-				message, err := Exchange(attempt, server, question, r.Dial)
-				stop()
-				feedback := err
-				if err == nil {
-					feedback = ResponseError(message)
-				}
-				if ctx.Err() != nil {
-					feedback = context.Canceled
-				}
-				complete(feedback)
-				if err == nil && message.RCode != dnsmessage.RCodeSuccess && message.RCode != dnsmessage.RCodeNameError {
-					err = feedback
-				}
-				results <- outcome{message, err}
-			}()
+	targets := make([]target, 0, len(preferred)+len(fallback))
+	ready := time.Now().Add(r.Fallback)
+	for index := 0; index < max(len(preferred), len(fallback)); index++ {
+		if index < len(preferred) {
+			targets = append(targets, target{server: preferred[index]})
+		}
+		if index < len(fallback) {
+			job := target{server: fallback[index]}
+			if r.Fallback > 0 {
+				job.ready = ready
+			}
+			targets = append(targets, job)
 		}
 	}
+	var winner *dnsmessage.Message
 	var failures []error
-	for count := 0; count < len(preferred)+len(fallback); count++ {
-		select {
-		case result := <-results:
+	err := dnswire.Race(ctx, targets, concurrentServers, func(job target) time.Time { return job.ready },
+		func(work context.Context, job target) outcome {
+			complete, admitted := r.beginAttempt(question.Name.String(), job.server)
+			if !admitted {
+				return outcome{err: &net.DNSError{Err: "DNS endpoint in backoff", IsTemporary: true}}
+			}
+			attempt, stop := context.WithTimeout(work, attemptTimeout)
+			message, err := Exchange(attempt, job.server, question, r.Dial)
+			stop()
+			feedback := err
+			if err == nil {
+				feedback = ResponseError(message)
+			}
+			if work.Err() != nil {
+				feedback = context.Canceled
+			}
+			complete(feedback)
+			if err == nil && message.RCode != dnsmessage.RCodeSuccess && message.RCode != dnsmessage.RCodeNameError {
+				err = feedback
+			}
+			return outcome{message, err}
+		}, func(result outcome) bool {
 			if result.err == nil {
-				return result.message, nil
+				winner = result.message
+				return true
 			}
 			failures = append(failures, result.err)
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
+			return false
+		})
+	if err != nil {
+		return nil, err
+	}
+	if winner != nil {
+		return winner, nil
 	}
 	if len(failures) == 0 {
 		return nil, &net.DNSError{Err: "no DNS servers configured", IsTemporary: true}
@@ -402,7 +405,7 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 	visited := make(map[string]bool)
 	var chain []dnsmessage.Resource
 	authoritative := true
-	for step := 0; step < 8; step++ {
+	for step := 0; step < maxAliases; step++ {
 		current := strings.ToLower(question.Name.String())
 		if visited[current] {
 			return nil, &net.DNSError{Err: "CNAME loop", IsTemporary: true}
@@ -415,23 +418,14 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 		authoritative = authoritative && message.Authoritative
 		message.Authoritative = authoritative
 		message.AuthenticData = false
-		for depth := 0; depth < 8; depth++ {
+		for depth := 0; depth < maxAliases; depth++ {
 			var cname *dnsmessage.Resource
-			var records []dnsmessage.Resource
-			for _, resource := range message.Answers {
-				if resource.Header.Class != dnsmessage.ClassINET || !strings.EqualFold(resource.Header.Name.String(), current) {
-					continue
-				}
-				if resource.Header.Type == question.Type {
-					records = append(records, resource)
-				}
-				if resource.Header.Type == dnsmessage.TypeCNAME {
-					copy := resource
-					if cname != nil {
-						return nil, &net.DNSError{Err: "ambiguous CNAME", IsTemporary: true}
-					}
-					cname = &copy
-				}
+			records, aliases := dnswire.Answers(message, current, question.Type)
+			if len(aliases) > 1 {
+				return nil, &net.DNSError{Err: "ambiguous CNAME", IsTemporary: true}
+			}
+			if len(aliases) == 1 {
+				cname = &aliases[0]
 			}
 			if len(records) > 0 || cname == nil {
 				message.Answers = append(chain, records...)
@@ -452,7 +446,7 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 				return nil, &net.DNSError{Err: "CNAME loop", IsTemporary: true}
 			}
 			visited[current] = true
-			if len(chain) >= 8 {
+			if len(chain) >= maxAliases {
 				return nil, &net.DNSError{Err: "CNAME chain too long", IsTemporary: true}
 			}
 		}
@@ -499,7 +493,7 @@ func (r *Resolver) ResolveName(ctx context.Context, name string, kind dnsmessage
 }
 
 func (r *Resolver) LookupHost(ctx context.Context, name string) ([]string, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	if address := net.ParseIP(name); address != nil {
 		return []string{address.String()}, ctx.Err()

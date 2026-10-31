@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
@@ -19,12 +18,9 @@ func malformedName(err error) error {
 }
 
 func answerData(message *dnsmessage.Message, query dnsmessage.Question) ([]dnsmessage.Resource, string, error) {
-	var records []dnsmessage.Resource
+	records, aliases := dnswire.Answers(message, query.Name.String(), query.Type)
 	var alias string
-	for _, resource := range message.Answers {
-		if resource.Header.Class != dnsmessage.ClassINET || !strings.EqualFold(resource.Header.Name.String(), query.Name.String()) {
-			continue
-		}
+	for _, resource := range aliases {
 		if body, ok := resource.Body.(*dnsmessage.CNAMEResource); ok {
 			normalized, err := question(body.CNAME.String(), query.Type)
 			if err != nil {
@@ -34,9 +30,6 @@ func answerData(message *dnsmessage.Message, query dnsmessage.Question) ([]dnsme
 				return nil, "", ErrInconsistent
 			}
 			alias = normalized.Name.String()
-		}
-		if resource.Header.Type == query.Type {
-			records = append(records, resource)
 		}
 	}
 	if alias != "" && len(records) > 0 && query.Type != dnsmessage.TypeCNAME {
