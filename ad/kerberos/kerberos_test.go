@@ -141,7 +141,7 @@ func TestConstructorAndOpaqueSurface(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, invalid := range []Options{
-		{}, {Keytab: "relative", Principal: options.Principal, KDCProvider: provider},
+		{Source: SourceKeytab}, {Keytab: "relative", Principal: options.Principal, KDCProvider: provider},
 		{Keytab: options.Keytab, Principal: "name@", KDCProvider: provider},
 		{Keytab: options.Keytab, Principal: options.Principal, Realm: "OTHER.TEST", KDCProvider: provider},
 		{Keytab: options.Keytab, Principal: "name@BAD REALM", KDCProvider: provider},

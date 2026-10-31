@@ -18,8 +18,8 @@ type Binder struct {
 
 // New borrows the credential owner and never closes it.
 func New(credentials *kerberos.Credentials, realm string) (*Binder, error) {
-	if credentials == nil || realm == "" || strings.TrimSpace(realm) != realm || strings.ContainsAny(realm, "/@\\\x00\r\n\t ") {
-		return nil, fmt.Errorf("credential owner and exact Kerberos realm required")
+	if credentials == nil || strings.TrimSpace(realm) != realm || strings.ContainsAny(realm, "/@\\\x00\r\n\t ") {
+		return nil, fmt.Errorf("credential owner and valid optional Kerberos realm required")
 	}
 	return &Binder{credentials: credentials, realm: strings.ToUpper(realm)}, nil
 }
@@ -28,14 +28,18 @@ func (binder *Binder) SPN(host string) (string, error) {
 	if host == "" || strings.ContainsAny(host, "/@\\\x00\r\n\t ") {
 		return "", fmt.Errorf("exact LDAP hostname required")
 	}
-	return "ldap/" + strings.TrimSuffix(host, ".") + "@" + binder.realm, nil
+	spn := "ldap/" + strings.TrimSuffix(host, ".")
+	if binder.realm != "" {
+		spn += "@" + binder.realm
+	}
+	return spn, nil
 }
 
 type security struct{ kerberos.SecurityContext }
 
 func (*security) ConfirmBind() error { return nil }
 
-func (binder *Binder) NewContext(ctx context.Context, host string, _ *tls.ConnectionState) (adldap.SecurityContext, error) {
+func (binder *Binder) NewContext(ctx context.Context, host string, state *tls.ConnectionState) (adldap.SecurityContext, error) {
 	spn, err := binder.SPN(host)
 	if err != nil {
 		return nil, err
@@ -45,7 +49,17 @@ func (binder *Binder) NewContext(ctx context.Context, host string, _ *tls.Connec
 		return nil, err
 	}
 	defer lease.Release()
-	value, err := lease.NewSecurityContext(ctx, spn)
+	identity, err := lease.Identity()
+	if err != nil {
+		return nil, err
+	}
+	if binder.realm != "" && binder.realm != identity.Realm {
+		return nil, fmt.Errorf("LDAP and credential source realms differ")
+	}
+	if binder.realm == "" {
+		spn += "@" + identity.Realm
+	}
+	value, err := lease.NewSecurityContextWithTLS(ctx, spn, state)
 	if err != nil {
 		return nil, err
 	}

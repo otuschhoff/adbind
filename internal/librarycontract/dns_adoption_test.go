@@ -1,12 +1,14 @@
 package librarycontract
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"go/ast"
+	"go/format"
 	"go/parser"
 	"go/token"
 	"os"
@@ -45,8 +47,7 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			for _, pkg := range packages {
 				key := pkg.ImportPath
 				if key == sdkModule+"/addns" {
-					// Only the user-approved path relocation is normalized.
-					// The original D3 signature/default/error inventory stays frozen.
+					// Preserve D3 while separately checking the approved additions.
 					key = sdkModule + "/dns/" + "ad"
 				}
 				for _, name := range pkg.GoFiles {
@@ -54,7 +55,19 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					surface[key] = append(surface[key], source.API...)
+					for _, declaration := range source.API {
+						if pkg.ImportPath == sdkModule+"/addns" {
+							var omit bool
+							declaration, omit, err = historicalADNSDeclaration(declaration)
+							if err != nil {
+								t.Fatal(err)
+							}
+							if omit {
+								continue
+							}
+						}
+						surface[key] = append(surface[key], declaration)
+					}
 				}
 				slices.Sort(surface[key])
 			}
@@ -70,6 +83,47 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			}
 		})
 	}
+}
+
+func historicalADNSDeclaration(declaration string) (string, bool, error) {
+	if declaration == "type BootstrapMethod string" ||
+		declaration == "const (\n\tBootstrapExplicit BootstrapMethod = \"explicit\"\n\tBootstrapOS       BootstrapMethod = \"os\"\n)" {
+		return "", true, nil
+	}
+	if !strings.HasPrefix(declaration, "type Options struct {") {
+		return declaration, false, nil
+	}
+	set := token.NewFileSet()
+	file, err := parser.ParseFile(set, "", "package facade\n"+declaration, 0)
+	if err != nil {
+		return "", false, err
+	}
+	spec := file.Decls[0].(*ast.GenDecl).Specs[0].(*ast.TypeSpec)
+	fields := spec.Type.(*ast.StructType).Fields
+	for i, field := range fields.List {
+		if len(field.Names) != 1 || field.Names[0].Name != "BootstrapMethods" {
+			continue
+		}
+		array, ok := field.Type.(*ast.ArrayType)
+		if !ok || array.Len != nil {
+			return "", false, fmt.Errorf("unexpected bootstrap policy field type")
+		}
+		element, ok := array.Elt.(*ast.Ident)
+		if !ok || element.Name != "BootstrapMethod" {
+			return "", false, fmt.Errorf("unexpected bootstrap policy element type")
+		}
+		fields.List = append(fields.List[:i], fields.List[i+1:]...)
+		var output bytes.Buffer
+		if err := format.Node(&output, set, file.Decls[0]); err != nil {
+			return "", false, err
+		}
+		body, err := format.Source([]byte("package facade\n" + strings.ReplaceAll(output.String(), "\n\n", "\n")))
+		if err != nil {
+			return "", false, err
+		}
+		return strings.TrimSpace(strings.TrimPrefix(string(body), "package facade")), false, nil
+	}
+	return "", false, fmt.Errorf("approved bootstrap policy field absent")
 }
 
 func dnsDelegationError(body []byte, function, delegate string) error {

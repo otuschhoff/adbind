@@ -1,28 +1,30 @@
-// Package kerberos owns bounded, in-memory keytab credentials and scoped leases.
+// Package kerberos owns bounded, in-memory credentials and scoped leases.
 // It neither provisions credentials nor imports discovery or LDAP.
 package kerberos
 
 import (
 	"context"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/credential"
+	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"github.com/otuschhoff/adbind/ad/internal/kdc"
-	"github.com/otuschhoff/adbind/ad/internal/keytabfile"
+	"github.com/otuschhoff/adbind/ad/internal/sspi"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
-	vendorkeytab "github.com/otuschhoff/gokrb5/v8/keytab"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
@@ -32,6 +34,7 @@ var (
 	ErrExpired            = credential.ErrClientExpired
 	ErrAuthentication     = credential.ErrAuthentication
 	ErrCredentialsChanged = errors.New("kerberos credential generation changed")
+	ErrUnavailable        = errors.New("kerberos credential source unavailable")
 )
 
 const MaxKDCs = 256
@@ -52,36 +55,58 @@ func (provider KDCProviderFunc) KDCs(ctx context.Context, realm string) ([]strin
 }
 
 type Options struct {
-	Keytab      string
-	Principal   string
-	Realm       string
-	KDCProvider KDCProvider
-	DialContext func(context.Context, string, string) (net.Conn, error)
-	MaxClients  int
-	TTL         time.Duration
-	Hooks       observe.Hooks
+	Source Source
+	// Nil selects automatic defaults; empty disables all methods. Lists are
+	// ordered allowlists, copied at construction. Source narrows the allowlist.
+	SourceMethods     []Source
+	PrincipalMethods  []PrincipalMethod
+	Keytab            string
+	CCache            string
+	Principal         string
+	PrincipalSelector PrincipalSelector
+	Realm             string
+	KDCProvider       KDCProvider
+	DialContext       func(context.Context, string, string) (net.Conn, error)
+	MaxClients        int
+	TTL               time.Duration
+	Hooks             observe.Hooks
 }
 
 // Credentials must not be copied. File replacement retires its previous
 // generation; outstanding leases still retain their resources until released.
 type Credentials struct {
-	mu              sync.Mutex
-	options         Options
-	cache           *credential.Cache
-	username, realm string
-	digest          [32]byte
-	known, closed   bool
-	generation      uint64
-	lifecycle       context.Context
-	stop            context.CancelFunc
-	active          int
-	changed         chan struct{}
+	mu                sync.Mutex
+	options           Options
+	cache             *credential.Cache
+	username, realm   string
+	digest            [32]byte
+	known, closed     bool
+	generation        uint64
+	lifecycle         context.Context
+	stop              context.CancelFunc
+	active            int
+	changed           chan struct{}
+	source            Source
+	path              string
+	selected          bool
+	selection         *flight.Group
+	discovering       chan struct{}
+	attempts          []SourceAttempt
+	identityKnown     bool
+	nativeActive      int
+	nativeCredentials int
+	nativeContexts    int
+	nativeFailed      map[*nativeReference]func() error
 }
 
 type Lease struct {
 	owner      *Credentials
 	value      *credential.Lease
 	generation uint64
+	native     *sspi.Credential
+	nativeRef  *nativeReference
+	released   atomic.Bool
+	principals []PrincipalAttempt
 }
 
 // Ticket contains nonsecret metadata, never a ticket, session key or client.
@@ -93,35 +118,42 @@ type Ticket struct {
 
 // New validates configuration without reading a file or starting any work.
 func New(options Options) (*Credentials, error) {
-	if !filepath.IsAbs(options.Keytab) || options.Principal == "" ||
-		len(options.Principal) > 1024 || strings.ContainsAny(options.Principal, "\x00\r\n\t ") ||
-		options.KDCProvider == nil {
-		return nil, fmt.Errorf("explicit absolute keytab, principal and KDC provider required")
+	methods, err := sourceMethods(options)
+	if err != nil {
+		return nil, err
 	}
-	username, realm := options.Principal, strings.ToUpper(options.Realm)
-	if separator := strings.LastIndex(username, "@"); separator >= 0 {
-		supplied := strings.ToUpper(username[separator+1:])
-		if realm != "" && realm != supplied {
-			return nil, fmt.Errorf("principal and configured realm disagree")
+	options.SourceMethods = methods
+	options.PrincipalMethods, err = principalMethods(options.PrincipalMethods)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(methods, SourceKeytab) && options.Keytab != "" && !filepath.IsAbs(options.Keytab) {
+		return nil, fmt.Errorf("absolute keytab path required")
+	}
+	if slices.Contains(methods, SourceKeytab) && options.Source == SourceKeytab && options.KDCProvider == nil {
+		return nil, fmt.Errorf("KDC provider required for keytab credentials")
+	}
+	username, realm, err := normalizeIdentity(options.Principal, options.Realm)
+	if err != nil {
+		return nil, err
+	}
+	if username != "" {
+		options.Principal = username + "@" + realm
+	}
+	options.Realm = realm
+	if slices.Contains(methods, SourceCCache) && options.CCache != "" {
+		if _, err := cachePath(options.CCache); err != nil {
+			return nil, err
 		}
-		username, realm = username[:separator], supplied
 	}
-	if username == "" || strings.Contains(username, "@") || realm == "" || len(realm) > 254 {
-		return nil, fmt.Errorf("invalid Kerberos principal or realm")
-	}
-	for _, character := range realm {
-		if character < '!' || character > '~' || strings.ContainsRune(`/\@:`, character) {
-			return nil, fmt.Errorf("invalid Kerberos realm")
-		}
-	}
-	options.Principal, options.Realm = username+"@"+realm, realm
 	cache, err := credential.NewMemoryClientCacheWithOptions(credential.ClientCacheOptions{MaxClients: options.MaxClients, TTL: options.TTL})
 	if err != nil {
 		return nil, err
 	}
 	lifecycle, stop := context.WithCancel(context.Background())
 	return &Credentials{options: options, cache: cache.(*credential.Cache), username: username, realm: realm,
-		lifecycle: lifecycle, stop: stop, changed: make(chan struct{})}, nil
+		lifecycle: lifecycle, stop: stop, changed: make(chan struct{}),
+		selection: flight.NewWithTimeout(options.Hooks, kdc.RequestTimeout), discovering: make(chan struct{}, 1)}, nil
 }
 
 func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), error) {
@@ -157,26 +189,7 @@ func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), e
 	}, nil
 }
 
-func fingerprint(path, principal, realm string) (*vendorkeytab.Keytab, [32]byte, error) {
-	kt, err := keytabfile.Load(path)
-	if err != nil {
-		return nil, [32]byte{}, err
-	}
-	if _, err := keytabfile.SelectPrincipal(keytabfile.Metadata(kt), principal, "", realm); err != nil {
-		keytabfile.Erase(kt)
-		return nil, [32]byte{}, err
-	}
-	encoded, err := kt.Marshal()
-	if err != nil {
-		keytabfile.Erase(kt)
-		return nil, [32]byte{}, fmt.Errorf("fingerprint keytab: %w", err)
-	}
-	digest := sha256.Sum256(encoded)
-	clear(encoded)
-	return kt, digest, nil
-}
-
-// Acquire rereads the bounded keytab to detect replacement. A cache-miss worker
+// Acquire rereads the bounded credential file to detect replacement. A cache-miss worker
 // owns its own load so a canceled/coalesced caller cannot erase another's keys.
 func (owner *Credentials) Acquire(ctx context.Context) (*Lease, error) {
 	ctx, finish, err := owner.begin(ctx)
@@ -201,13 +214,124 @@ func (owner *Credentials) acquire(ctx context.Context) (*Lease, error) {
 		owner.mu.Unlock()
 		return nil, ErrClosed
 	}
-	readGeneration := owner.generation
+	pinned, source, path := owner.selected, owner.source, owner.path
 	owner.mu.Unlock()
-	kt, digest, err := fingerprint(owner.options.Keytab, owner.options.Principal, owner.realm)
+	if pinned {
+		return owner.acquireSource(ctx, source, path)
+	}
+	_, err, _ := owner.selection.Do(ctx, "initial_credentials", func(work context.Context) (any, error) {
+		work, finish, err := owner.begin(work)
+		if err != nil {
+			return nil, err
+		}
+		defer finish()
+		select {
+		case owner.discovering <- struct{}{}:
+		case <-work.Done():
+			return nil, work.Err()
+		}
+		defer func() { <-owner.discovering }()
+		owner.mu.Lock()
+		pinned := owner.selected
+		owner.mu.Unlock()
+		if pinned {
+			return nil, nil
+		}
+		lease, err := owner.discoverSource(work)
+		if lease != nil {
+			err = errors.Join(err, lease.release(), work.Err())
+			owner.mu.Lock()
+			if owner.closed {
+				err = errors.Join(err, ErrClosed)
+			}
+			if err == nil {
+				owner.selected = true
+			} else {
+				owner.cache.Clear()
+				owner.known, owner.identityKnown = false, false
+				owner.attempts[len(owner.attempts)-1].Cause = err
+			}
+			owner.mu.Unlock()
+		}
+		return nil, err
+	})
 	if err != nil {
 		return nil, err
 	}
-	keytabfile.Erase(kt)
+	owner.mu.Lock()
+	source, path = owner.source, owner.path
+	owner.mu.Unlock()
+	return owner.acquireSource(ctx, source, path)
+}
+
+func (owner *Credentials) discoverSource(ctx context.Context) (*Lease, error) {
+	var environment string
+	if slices.Contains(owner.options.SourceMethods, SourceCCache) && owner.options.CCache == "" {
+		environment = os.Getenv("KRB5CCNAME")
+	}
+	var attempts []SourceAttempt
+	var causes []error
+	for _, source := range owner.options.SourceMethods {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		started := time.Now()
+		path, err := sourcePath(source, owner.options, environment)
+		var lease *Lease
+		if err == nil {
+			lease, err = owner.acquireSource(ctx, source, path)
+		}
+		attempt := SourceAttempt{Source: source, Cause: err}
+		if lease != nil {
+			attempt.Principals = lease.principals
+		}
+		attempts = append(attempts, attempt)
+		owner.mu.Lock()
+		owner.attempts = slices.Clone(attempts)
+		if err == nil {
+			owner.source, owner.path = source, path
+		}
+		owner.mu.Unlock()
+		owner.options.Hooks.Completed(ctx, "credential_source", started, err)
+		if err == nil {
+			return lease, nil
+		}
+		owner.mu.Lock()
+		owner.cache.Clear()
+		owner.known, owner.identityKnown = false, false
+		cleanupPending := len(owner.nativeFailed) != 0
+		owner.mu.Unlock()
+		if cleanupPending {
+			return nil, fmt.Errorf("credential discovery stopped with pending native cleanup: %w", err)
+		}
+		if ctx.Err() != nil || errors.Is(err, ErrClosed) || errors.Is(err, ErrCapacity) {
+			return nil, err
+		}
+		causes = append(causes, fmt.Errorf("%s credential source: %w", source, err))
+	}
+	return nil, errors.Join(append([]error{fmt.Errorf("%w: no enabled credential source succeeded", ErrUnavailable)}, causes...)...)
+}
+
+func (owner *Credentials) acquireSource(ctx context.Context, source Source, path string) (*Lease, error) {
+	owner.mu.Lock()
+	options := owner.options
+	if owner.selected {
+		options.Principal = owner.username + "@" + owner.realm
+		options.Realm = owner.realm
+		options.PrincipalMethods = []PrincipalMethod{PrincipalExplicit}
+	}
+	readGeneration := owner.generation
+	owner.mu.Unlock()
+	if source == SourceSSPI {
+		return owner.acquireSSPIWithOptions(ctx, options)
+	}
+	snapshot, err := loadSource(ctx, source, path, options)
+	if err != nil {
+		owner.invalidate()
+		return nil, err
+	}
+	digest, identity, principals := snapshot.digest, snapshot.identity, snapshot.principals
+	snapshot.erase()
 	owner.mu.Lock()
 	if owner.closed || owner.generation != readGeneration {
 		owner.mu.Unlock()
@@ -217,25 +341,39 @@ func (owner *Credentials) acquire(ctx context.Context) (*Lease, error) {
 		owner.generation++
 		owner.cache.Clear()
 	}
+	if owner.identityKnown && (owner.username+"@"+owner.realm != identity.Principal) {
+		owner.mu.Unlock()
+		return nil, ErrCredentialsChanged
+	}
+	owner.username = strings.TrimSuffix(identity.Principal, "@"+identity.Realm)
+	owner.realm = identity.Realm
+	owner.identityKnown = true
 	owner.digest, owner.known = digest, true
 	generation, epoch := owner.generation, owner.cache.Epoch()
 	owner.mu.Unlock()
 	value, _, err := owner.cache.AcquireEpoch(ctx, fmt.Sprintf("%x", digest), epoch,
 		func(work context.Context) (*client.Client, *credential.Control, error) {
-			kt, actual, err := fingerprint(owner.options.Keytab, owner.options.Principal, owner.realm)
+			snapshot, err := loadSource(work, source, path, options)
 			if err != nil {
 				return nil, nil, err
 			}
-			defer keytabfile.Erase(kt)
-			if actual != digest {
+			defer snapshot.erase()
+			if snapshot.digest != digest || snapshot.identity != identity {
 				return nil, nil, ErrCredentialsChanged
 			}
 			config := krbconfig.New()
 			credential.Configure(config)
-			config.LibDefaults.DefaultRealm = owner.realm
-			config.Realms = []krbconfig.Realm{{Realm: owner.realm, KDC: []string{credential.ContextKDCURL}}}
+			config.LibDefaults.DefaultRealm = identity.Realm
+			config.Realms = []krbconfig.Realm{{Realm: identity.Realm, KDC: []string{credential.ContextKDCURL}}}
 			transport := &leasedTransport{owner: owner, ctx: work}
-			return credential.Authenticate(owner.username, owner.realm, kt, config, transport)
+			if source == SourceCCache {
+				value, control, err := credential.FromExternal(snapshot.cache, config, transport)
+				if err == nil {
+					snapshot.cache = nil
+				}
+				return value, control, err
+			}
+			return credential.Authenticate(strings.TrimSuffix(identity.Principal, "@"+identity.Realm), identity.Realm, snapshot.keytab, config, transport)
 		})
 	if err != nil {
 		if errors.Is(err, credential.ErrClientCapacity) {
@@ -250,18 +388,31 @@ func (owner *Credentials) acquire(ctx context.Context) (*Lease, error) {
 		value.Release()
 		return nil, ErrCredentialsChanged
 	}
-	return &Lease{owner: owner, value: value, generation: generation}, nil
+	return &Lease{owner: owner, value: value, generation: generation, principals: principals}, nil
 }
 
 func (lease *Lease) Release() {
+	_ = lease.release()
+}
+
+func (lease *Lease) release() (err error) {
+	if lease != nil && lease.native != nil {
+		lease.released.Store(true)
+		err = lease.native.Close()
+		lease.nativeRef.release(err)
+	}
 	if lease != nil && lease.value != nil {
 		lease.value.Release()
 	}
+	return err
 }
 
 // ServiceTicket performs serialized scoped TGS work and returns only metadata.
 // Release during use does not destroy that operation's retained reference.
 func (lease *Lease) ServiceTicket(ctx context.Context, service string) (Ticket, error) {
+	if lease != nil && lease.native != nil {
+		return lease.nativeServiceTicket(ctx, service)
+	}
 	if lease == nil || lease.value == nil || ctx == nil {
 		return Ticket{}, fmt.Errorf("invalid Kerberos lease operation")
 	}
@@ -323,15 +474,32 @@ func (owner *Credentials) Close(ctx context.Context) error {
 	owner.closed = true
 	owner.stop()
 	owner.mu.Unlock()
-	if err := owner.cache.Close(ctx); err != nil {
+	if err := errors.Join(owner.selection.Close(ctx), owner.cache.Close(ctx)); err != nil {
 		return err
 	}
 	for {
 		owner.mu.Lock()
-		active, changed := owner.active, owner.changed
+		active, changed := owner.active+owner.nativeActive, owner.changed
+		pending := make(map[*nativeReference]func() error, len(owner.nativeFailed))
+		for ref, cleanup := range owner.nativeFailed {
+			pending[ref] = cleanup
+		}
 		owner.mu.Unlock()
 		if active == 0 {
 			return nil
+		}
+		if len(pending) != 0 {
+			for ref, cleanup := range pending {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				err := cleanup()
+				ref.release(err)
+				if err != nil {
+					return err
+				}
+			}
+			continue
 		}
 		select {
 		case <-changed:
@@ -387,6 +555,9 @@ func (transport *leasedTransport) RoundTrip(request *http.Request) (*http.Respon
 }
 
 func (owner *Credentials) candidates(ctx context.Context, realm string) ([]string, error) {
+	if owner.options.KDCProvider == nil {
+		return nil, fmt.Errorf("credential source has no KDC provider for uncached service tickets")
+	}
 	candidates, err := owner.options.KDCProvider.KDCs(ctx, realm)
 	if err != nil {
 		return nil, err

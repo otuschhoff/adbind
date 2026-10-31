@@ -38,7 +38,8 @@ module for every existing package. Offer stricter feature-module isolation as
 an explicit later decision, described in section 9.
 
 The first supported consumer is a sendmail-style application's recipient
-resolver: discover DCs/KDCs, authenticate using an already-provisioned keytab,
+resolver: discover DCs/KDCs, authenticate using a provisioned keytab, borrowed
+FILE ccache or Windows process-logon Kerberos SSPI,
 perform a bounded LDAP lookup and obtain a canonical mail address (primary
 uppercase `SMTP:` proxy address, then single `mail` fallback). SMTP
 delivery, queueing, submission policy and sendmail CLI compatibility belong
@@ -262,8 +263,9 @@ transport remain the existing implementation, not a protocol reinterpretation.
   explicit semantics; report drain failure, never abandon invisible workers.
   Do not retain a request context as a long-lived client's lifetime context.
 - Preserve best-effort secret clearing where available; do not promise complete
-  zeroization of Go heap copies. Native SSPI remains unavailable unless its
-  separate qualification gate is satisfied.
+  zeroization of Go heap copies. The application's machine-identity SSPI
+  transport remains unavailable unless its separate qualification gate is
+  satisfied; the SDK's current-logon SSPI source is a distinct, explicit scope.
 
 ### Routing, protection and query semantics
 
@@ -1512,7 +1514,7 @@ replacement-free archive scope on `9d17954` plus the namespace migration;
 unpublished.
 
 **Objective:** one non-root-capable Go application owner provides AD-aware,
-cache-free DNS, shared keytab ticket/GSSAPI queries, and either caller-written
+cache-free DNS, shared credential-source ticket/GSSAPI queries, and either caller-written
 LDAP searches or typed AD Users/Groups metadata reads. This is additive SDK
 composition, not optional L8 module splitting or daemon policy migration.
 
@@ -1606,6 +1608,118 @@ instrumented private-peer races additionally exercise network/session paths.
 One earlier full attempt hit the unchanged shipped password fixture's startup
 cache-generation protection; its exact race30 replay and complete maintained
 rerun pass. No production policy, assertion, deadline or selection was weakened.
+
+### Application credential sources and OS bootstrap extension
+
+**Objective:** an application can use an existing keytab, external FILE ccache
+or Windows process-logon Kerberos SSPI without supplying a principal, and can
+omit AD DNS bootstrap endpoints without bypassing AD qualification. Applications
+can enable, disable or reorder credential, principal and bootstrap methods.
+
+**Structure and decisions:** [the shared credential owner](ad/kerberos/source.go)
+uses copied ordered allowlists for sources and principal methods. Nil source
+methods prefer configured keytab, configured/KRB5CCNAME FILE cache, then Windows
+SSPI; empty disables all methods and omissions disable individual methods.
+Initial invalid/expired sources may fall back; successful source/path/principal
+selection is pinned, with no later fallback or identity switching. Concurrent
+initial callers share joinable discovery and separately retain credential leases;
+canceled producers are serialized before another producer may select a source.
+`SourceStatus` retains detached attempted-method failures, including failures
+preceding a successful fallback, alongside fixed-cardinality observation hooks.
+Explicit SourceKeytab/SourceCCache/SourceSSPI narrow the source allowlist.
+Constructors
+read neither the environment nor credential/OS resolver files.
+
+Keytab identity uses an explicit principal, an application context-aware
+metadata selector, or exactly one distinct file principal. Cache identity is
+its default principal; SSPI identity is the acquired process-logon credential.
+Explicit principal/realm constraints apply to every attempted method, including
+when explicit principal selection is reordered or disabled. Nil principal
+methods prefer explicit, selector, source identity; empty disables all methods.
+NewAD defaults an omitted credential realm to its DNS domain; standalone
+credential owners can derive it from the source. The first selected identity
+is pinned for the owner's lifetime. Replacement or invalid file data retires
+old generations; callers create a new owner to intentionally switch identity.
+
+[External cache snapshots](ad/internal/credential/external.go) use bounded
+private read-only files, owned memory, serialized ticket work and existing
+generation leases. No AS exchange, renewal worker or cache write is introduced.
+Cached service-only snapshots need no KDC provider; obtaining an uncached
+service requires a valid TGT/provider. The external application owns renewal.
+Default principal, duplicate/client/server metadata, key/ticket shape and
+validity are checked before admission. In-memory snapshots are cleared during
+cleanup; the borrowed file is never modified or destroyed.
+
+[SSPI](ad/internal/sspi/) keeps Kerberos-only native credentials and contexts
+opaque, refuses thread impersonation and validates logon identity, target,
+mutual/replay/sequence/integrity protection, AES-sized keys and expiry. LDAP TLS
+supplies verified endpoint channel bindings; confidentiality uses bounded
+RFC 4121 records and SASL negotiation. MaxClients bounds native credential
+checkouts; a separate 64-context bound permits one-client LDAP use.
+Cleanup failures retain ownership for Release/Delete/Close retry. Native calls
+remain OS-managed and cannot be forcibly canceled; Close explicitly reports
+undrained operations/references. SSPI uses OS KDC routing, not the composed
+numeric KDC dialer. Shared native/CBT/CFX primitives are borrowed by the legacy
+machine transport through a narrow compatibility bridge; its machine-account
+admission and W19 release gate are unchanged.
+
+[AD DNS topology](ad/addns/internal/topology/) resolves omitted Bootstrap
+lazily from OS-configured servers and rereads them at refresh. Its copied
+`BootstrapMethods` ordered allowlist defaults to explicit then OS; empty
+disables bootstrap, omission disables a method, and OS-first preferences are
+honored even with explicit endpoints present. Hint-source failures can fall
+back and remain observable in topology issues; failure to AD-qualify a chosen
+hint set is not permission to admit bootstrap/public data. Unix uses bounded
+resolv.conf parsing; Windows uses bounded active-adapter enumeration. Loopback
+stubs and scoped IPv6 are valid control hints. Configuration failures are
+returned and retained as bootstrap topology issues, with no public DNS fallback.
+Membership/address/recursive-capability checks, numeric data pools, all-name
+races, budgets, cache-free behavior and explicit generic DNS policy are unchanged.
+The public DNS/discovery API digest remains unchanged. Windows resolver
+enumeration adds x/sys only to the AD-DNS consumer's tidy metadata.
+
+**Qualification:** source/expiry/identity/selector and replacement controls pass
+under race, including read-only caches, service-only snapshots and no fallback.
+Private peers pass raw/typed LDAP over TLS and GSS sealing with explicit and
+discovered keytabs and external ccaches. Mocked SSPI proof/negotiation/record/
+cleanup contracts and native resource accounting pass. OS bootstrap controls
+prove no construction/preflight I/O, refresh rereads, qualification and visible
+configuration failures. SDK/consumer and root quality/build/vet pass; all six
+replacement-free archive consumers pass with combined 304/307 and AD-DNS
+156/159 Linux/Windows compiled nodes, the UID1000 replacement workflow and
+unchanged DNS measurement matrix. Windows SSPI/OS resolver and legacy machine
+tests cross-compile only: no native Windows/AD execution, credential-cache
+enumeration/export, password login, publication or W19 release is claimed.
+
+**Ordered-policy qualification:** copied lists, nil/empty/omitted methods,
+preference, failed/expired source fallback, explicit identity constraints,
+successful pinning, selector isolation, shared cancellation and native cleanup
+admission guards pass repeated focused races. Configured FILE fallback passes
+raw/typed LDAP contracts under TLS and GSS sealing. Initial probe ownership is
+released before publishing successful selection, avoiding transient native
+capacity consumption at first use. The historical DNS inventory remains frozen
+with only the exact authorized bootstrap declarations/field removed for legacy
+comparison; the facade independently checks its additive public field inventory.
+Full `make check sdk-archive-check` and a final SDK/consumer/archive rerun pass.
+One initial existing protected-race fixture timeout did not reproduce in three
+focused reruns; the unmodified full gate passed on retry. Default lint remains
+SDK0/root1084 with exact root occurrence parity. Windows tests cross-compile,
+not execute. Archive UID1000 composition and all three unchanged DNS matrices
+pass. Evidence: `discovery-policy-make-check-retry.log`,
+`discovery-policy-sdk-final.log`, `discovery-policy-windows-cross.log` and the
+`discovery-policy-default-*.json` receipts in the session evidence directory.
+
+**Source-extension baseline verification:** the complete maintained `make check` and final SDK/
+consumer/archive rerun pass without changing selectors, deadlines, race counts
+or the frozen DNS/discovery digest. That source-extension baseline pinned
+failed selection too; the subsequent ordered-discovery policy intentionally
+allows initial retries/fallback and pins only successful selection. Reassessment
+bounds temporary SSPI ticket contexts,
+and retains partial native acquisition/cleanup ownership for retry. Default lint
+is SDK0/root1084 with an unchanged root occurrence multiset. The three DNS matrix
+runs remain 13 scenarios/108 samples, 76 queries, 60 expected errors, 418 packets
+and zero final connections. No remaining scoped implementation findings are
+identified; native Windows/domain-joined qualification remains unperformed.
 
 ## AD-aware DNS track
 

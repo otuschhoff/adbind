@@ -93,7 +93,7 @@ func TestD3ConstructorNoIOAndPreflight(t *testing.T) {
 	cases := map[string]func(*Options){
 		"domain": func(o *Options) { o.Domain = "" }, "numeric-domain": func(o *Options) { o.Domain = "192.0.2.1" },
 		"probe": func(o *Options) { o.RecursionProbeZone = "" }, "probe-in-ad": func(o *Options) { o.RecursionProbeZone = "probe." + d3Domain },
-		"site": func(o *Options) { o.Site = "bad.site" }, "bootstrap": func(o *Options) { o.Bootstrap = nil },
+		"site":                   func(o *Options) { o.Site = "bad.site" },
 		"unspecified":            func(o *Options) { o.Bootstrap = []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:53")} },
 		"port":                   func(o *Options) { o.Bootstrap = []netip.AddrPort{netip.MustParseAddrPort("192.0.2.1:0")} },
 		"data-servers-forbidden": func(o *Options) { o.DNS.Servers = []netip.AddrPort{d3One} },

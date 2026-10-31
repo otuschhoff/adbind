@@ -66,6 +66,8 @@ type KeytabOptions struct {
 	Protection                       string
 	DialContext                      func(context.Context, string, string) (net.Conn, error)
 	Hooks                            observe.Hooks
+	PrincipalSelector                kerberos.PrincipalSelector
+	PrincipalMethods                 []kerberos.PrincipalMethod
 }
 
 type Client struct {
@@ -120,7 +122,9 @@ func NewKeytab(options KeytabOptions) (*Client, error) {
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()))
 	}
-	credentials, err := kerberos.New(kerberos.Options{Keytab: options.Keytab, Principal: options.Principal, Realm: options.Realm, KDCProvider: provider, Hooks: options.Hooks})
+	credentials, err := kerberos.New(kerberos.Options{Source: kerberos.SourceKeytab, Keytab: options.Keytab,
+		Principal: options.Principal, PrincipalSelector: options.PrincipalSelector, PrincipalMethods: options.PrincipalMethods,
+		Realm: options.Realm, KDCProvider: provider, Hooks: options.Hooks})
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()))
 	}

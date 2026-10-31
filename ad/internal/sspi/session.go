@@ -1,0 +1,39 @@
+// Package sspi owns native Kerberos-only SSPI primitives and application contexts.
+package sspi
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+const maxToken = 1 << 20
+
+var ErrUnavailable = errors.New("SSPI requires Windows")
+
+type Attributes struct {
+	Package, Client, Server                                      string
+	Mutual, Replay, Sequence, Integrity, Confidential, Delegated bool
+	Trailer, Block                                               int
+	KeyBits                                                      uint32
+	Expires                                                      time.Time
+}
+
+type session interface {
+	Initialize(context.Context, string, []byte, []byte, bool) ([]byte, bool, error)
+	Attributes(context.Context) (Attributes, error)
+	Wrap([]byte, bool, uint32) ([]byte, error)
+	Unwrap([]byte, uint32) ([]byte, bool, error)
+	Close() error
+	Principal() (string, error)
+	Expiry() (time.Time, error)
+}
+
+func ValidateCFXToken(token []byte, acceptor bool) error {
+	if len(token) < 16 || len(token) > maxToken || token[0] != 5 || token[1] != 4 ||
+		token[2]&^byte(7) != 0 || token[3] != 255 || (token[2]&1 != 0) != acceptor {
+		return errors.New("SSPI requires bounded RFC 4121 CFX records with the correct peer direction; legacy DES/RC4 tokens are unsupported")
+	}
+
+	return nil
+}

@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
+	"github.com/otuschhoff/adbind/ad/internal/osdns"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
@@ -44,6 +45,11 @@ type operation struct {
 }
 
 func New(options Options) (*Owner, error) {
+	methods, err := bootstrapMethods(options.BootstrapMethods)
+	if err != nil {
+		return nil, err
+	}
+	options.BootstrapMethods = methods
 	options.Domain, options.Site = normalize(options.Domain), normalize(options.Site)
 	options.RecursionProbeZone = normalize(options.RecursionProbeZone)
 	if !validHost(options.Domain) || !validHost(options.RecursionProbeZone) ||
@@ -57,6 +63,11 @@ func New(options Options) (*Owner, error) {
 	}
 	if len(options.DNS.Servers) != 0 {
 		return nil, fmt.Errorf("%w: use Bootstrap, not data servers", dns.ErrInvalidOptions)
+	}
+	if err := dnswire.ValidateClientLimits(options.DNS.MaxOperations, options.DNS.MaxAttempts, options.DNS.ConcurrentServers,
+		options.DNS.MaxServers, options.DNS.MaxAliases, options.DNS.MaxRecords, options.DNS.MaxAddresses,
+		options.DNS.MaxMessageBytes, options.DNS.Timeout, options.DNS.AttemptTimeout); err != nil {
+		return nil, err
 	}
 	for _, entry := range []struct {
 		value             *int
@@ -109,37 +120,9 @@ func New(options Options) (*Owner, error) {
 	if options.Budget != nil && (options.Budget.Capacity() < 1 || options.Budget.Capacity() > options.DNS.MaxAttempts) {
 		return nil, fmt.Errorf("%w: provided attempt owner exceeds declared capacity", dns.ErrInvalidOptions)
 	}
-	controlOptions := options.DNS
-	// A refresh has already acquired its public-operation slot. The locator's
-	// bounded host pool uses internal work slots and the shared attempt budget.
-	controlOptions.MaxOperations = dns.DefaultMaxOperations
-	var owner *Owner
-	controlOptions.Observe = func(event dns.Event) {
-		if event.Stage == "attempt" {
-			owner.mu.Lock()
-			owner.state.LastAttempts++
-			owner.mu.Unlock()
-		}
-		if hook := options.DNS.Observe; hook != nil {
-			hook(event)
-		}
-	}
-	controlOptions.Servers = slices.Clone(options.Bootstrap)
-	controlOptions.MaxServers = 128
-	client, err := dns.New(controlOptions)
-	if err != nil {
-		return nil, err
-	}
 	budget := options.Budget
 	if budget == nil {
 		budget = dnswire.NewSharedBudget(options.DNS.MaxAttempts)
-	}
-	adapter := &resolver{client: client, budget: budget, limit: options.MaxAddressesPerCandidate}
-	locator, err := discovery.New(discovery.Options{
-		Domain: options.Domain, Site: options.Site, Resolver: adapter, MaxControllers: options.MaxCandidates,
-	})
-	if err != nil {
-		return nil, errors.Join(err, client.Close(context.Background()))
 	}
 	if options.Now == nil {
 		options.Now = time.Now
@@ -154,11 +137,52 @@ func New(options Options) (*Owner, error) {
 		}
 	}
 	options.Bootstrap = slices.Clone(options.Bootstrap)
-	owner = &Owner{options: options, control: client, resolver: adapter, locator: locator,
+	if options.SystemServers == nil {
+		options.SystemServers = osdns.Servers
+	}
+	owner := &Owner{options: options,
 		budget: budget, active: make(map[*operation]struct{}), drained: make(chan struct{}),
 		hosts: make(map[string]host), servers: make(map[netip.AddrPort]Server), generation: 1,
 		calls: flight.NewWithTimeout(observe.Hooks{}, options.RefreshTimeout)}
+	if len(options.Bootstrap) != 0 && slices.Contains(methods, BootstrapExplicit) {
+		if err := owner.configureControl(options.Bootstrap); err != nil {
+			return nil, err
+		}
+	}
 	return owner, nil
+}
+
+func (owner *Owner) configureControl(servers []netip.AddrPort) error {
+	if owner.control != nil {
+		return owner.control.SetServers(servers)
+	}
+	options := owner.options
+	controlOptions := options.DNS
+	controlOptions.Servers, controlOptions.MaxServers = slices.Clone(servers), 128
+	controlOptions.MaxOperations = dns.DefaultMaxOperations
+	controlOptions.Observe = func(event dns.Event) {
+		if event.Stage == "attempt" {
+			owner.mu.Lock()
+			owner.state.LastAttempts++
+			owner.mu.Unlock()
+		}
+		if hook := options.DNS.Observe; hook != nil {
+			hook(event)
+		}
+	}
+	client, err := dns.New(controlOptions)
+	if err != nil {
+		return err
+	}
+	adapter := &resolver{client: client, budget: owner.budget, limit: options.MaxAddressesPerCandidate}
+	locator, err := discovery.New(discovery.Options{
+		Domain: options.Domain, Site: options.Site, Resolver: adapter, MaxControllers: options.MaxCandidates,
+	})
+	if err != nil {
+		return errors.Join(err, client.Close(context.Background()))
+	}
+	owner.control, owner.resolver, owner.locator = client, adapter, locator
+	return nil
 }
 
 func (owner *Owner) begin(ctx context.Context) (*operation, error) {
@@ -388,11 +412,15 @@ func (owner *Owner) Close(ctx context.Context) error {
 	if err != nil {
 		return errors.Join(dns.ErrCleanupIncomplete, err)
 	}
-	if err := owner.locator.Close(ctx); err != nil {
-		return errors.Join(dns.ErrCleanupIncomplete, err)
+	if owner.locator != nil {
+		if err := owner.locator.Close(ctx); err != nil {
+			return errors.Join(dns.ErrCleanupIncomplete, err)
+		}
 	}
-	if err := owner.control.Close(ctx); err != nil {
-		return errors.Join(dns.ErrCleanupIncomplete, err)
+	if owner.control != nil {
+		if err := owner.control.Close(ctx); err != nil {
+			return errors.Join(dns.ErrCleanupIncomplete, err)
+		}
 	}
 	return nil
 }

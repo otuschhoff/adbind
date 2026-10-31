@@ -25,7 +25,7 @@ func TestFrozenADFacadeDeclarations(t *testing.T) {
 		value  any
 		fields []string
 	}{
-		{addns.Options{}, []string{"Domain", "Site", "RecursionProbeZone", "Bootstrap", "DNS", "MaxCandidates", "MaxAddressesPerCandidate", "ConcurrentProbes", "RefreshTimeout", "Cadence", "MinSpacing", "MaxStale"}},
+		{addns.Options{}, []string{"Domain", "Site", "RecursionProbeZone", "Bootstrap", "BootstrapMethods", "DNS", "MaxCandidates", "MaxAddressesPerCandidate", "ConcurrentProbes", "RefreshTimeout", "Cadence", "MinSpacing", "MaxStale"}},
 		{addns.Server{}, []string{"Address", "Token", "QualifiedAt", "MembershipAt", "AddressAt", "Expires"}},
 		{addns.TopologyIssue{}, []string{"Stage", "Host", "Server", "Cause"}},
 		{addns.TopologyResult{}, []string{"Generation", "Candidates", "Qualified", "Unverified", "Retired", "LastProbes", "LastAttempts", "MembershipComplete", "LastAttempt", "LastSuccess", "NextRefresh", "NextRetry", "LastError", "Servers", "Issues"}},

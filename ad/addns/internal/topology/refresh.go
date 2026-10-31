@@ -177,6 +177,11 @@ func (owner *Owner) produce(ctx context.Context) (err error) {
 			hook(dns.Event{Stage: "topology_refresh", Generation: generation, Duration: owner.options.Now().Sub(started), Err: err})
 		}
 	}()
+	bootstrapIssues, bootstrapErr := owner.bootstrap(ctx)
+	issues = append(issues, bootstrapIssues...)
+	if bootstrapErr != nil {
+		return bootstrapErr
+	}
 	found, complete, discoveryIssues, discoverErr := owner.discover(ctx, hints)
 	issues = append(issues, discoveryIssues...)
 	if discoverErr != nil {

@@ -3,6 +3,7 @@
 package topology
 
 import (
+	"context"
 	"net/netip"
 	"time"
 
@@ -23,6 +24,7 @@ const (
 type Options struct {
 	Domain, Site, RecursionProbeZone              string
 	Bootstrap                                     []netip.AddrPort
+	BootstrapMethods                              []BootstrapMethod
 	DNS                                           dns.Options
 	MaxCandidates                                 int
 	MaxAddressesPerCandidate                      int
@@ -31,6 +33,7 @@ type Options struct {
 	Budget                                        *dnswire.Budget
 	Now                                           func() time.Time
 	Label                                         func() (string, error)
+	SystemServers                                 func(context.Context) ([]netip.AddrPort, error)
 }
 
 type Issue struct {

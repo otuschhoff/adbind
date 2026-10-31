@@ -69,11 +69,9 @@ func TestADConstructorOwnsOneNoIOComposition(t *testing.T) {
 
 func TestADConstructorRejectsCompetingPathsAndRollsBack(t *testing.T) {
 	for _, edit := range []func(*ADOptions){
-		func(options *ADOptions) { options.DNS.Bootstrap = nil },
 		func(options *ADOptions) { options.Discovery.Domain = "other.test" },
 		func(options *ADOptions) { options.Discovery.DNSServers = []string{"192.0.2.1:53"} },
 		func(options *ADOptions) { options.Discovery.Resolver = &refusingResolver{} },
-		func(options *ADOptions) { options.Credentials.Realm = "" },
 		func(options *ADOptions) { options.Credentials.Keytab = "relative" },
 		func(options *ADOptions) { options.Credentials.Principal = "mailer@OTHER.TEST" },
 		func(options *ADOptions) { options.Credentials.KDCProvider = kerberos.KDCProviderFunc(nil) },
@@ -89,6 +87,21 @@ func TestADConstructorRejectsCompetingPathsAndRollsBack(t *testing.T) {
 	}
 }
 
+func TestADConstructorDiscoversBootstrapAndDefaultsRealmWithoutIO(t *testing.T) {
+	options := adOptions(t)
+	options.DNS.Bootstrap = nil
+	options.Credentials.Principal, options.Credentials.Realm = "", ""
+	owner, err := NewAD(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.options.Realm != "EXAMPLE.TEST" {
+		t.Fatal("omitted credential realm did not use AD DNS domain", owner.options.Realm)
+	}
+	if err := owner.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
 func TestRawSearchValidationAndBorrowedOwners(t *testing.T) {
 	options, resolver := borrowedOptions(t)
 	owner, err := New(options)
