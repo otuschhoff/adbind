@@ -157,10 +157,9 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 					t.Fatal(err)
 				}
 				rawListeners := make(map[string]any)
-				dnsTCP, dnsUDP := nettest.ListenIsolatedPair(t)
-				kerberosTCP, kerberosUDP := nettest.ListenIsolatedPair(t)
-				ports := map[string]int{"dns": dnsTCP.Addr().(*net.TCPAddr).Port, "kerberos": kerberosTCP.Addr().(*net.TCPAddr).Port}
-				addresses := map[string]string{"dns": dnsTCP.Addr().(*net.TCPAddr).IP.String(), "kerberos": kerberosTCP.Addr().(*net.TCPAddr).IP.String()}
+				pairs, release := reserveLinuxChildProxyEndpoints(t)
+				ports := map[string]int{"dns": pairs["dns"].tcp.Addr().(*net.TCPAddr).Port, "kerberos": pairs["kerberos"].tcp.Addr().(*net.TCPAddr).Port}
+				addresses := map[string]string{"dns": pairs["dns"].tcp.Addr().(*net.TCPAddr).IP.String(), "kerberos": pairs["kerberos"].tcp.Addr().(*net.TCPAddr).IP.String()}
 				for name, enabled := range map[string]bool{"dns": dns, "kerberos": kerberos} {
 					listener := map[string]any{"address": addresses[name], "port": ports[name]}
 					if !enabled {
@@ -177,16 +176,11 @@ func TestLinuxShippedDNSAndKerberosEnablement(t *testing.T) {
 				if err := os.WriteFile(path, body, 0600); err != nil {
 					t.Fatal(err)
 				}
-				observeTCP, observeUDP := nettest.ListenIsolatedPair(t)
-				f := &linuxDirectoryFixture{observe: observeTCP.Addr().String(),
+				f := &linuxDirectoryFixture{observe: pairs["observe"].tcp.Addr().String(),
 					http: &http.Client{Timeout: 200 * time.Millisecond}}
 				// The executable cannot inherit proxy descriptors. Hold both namespaces
 				// until startup, then classify any handoff collision without retrying.
-				for _, reservation := range []interface{ Close() error }{dnsTCP, dnsUDP, kerberosTCP, kerberosUDP, observeTCP, observeUDP} {
-					if err := reservation.Close(); err != nil {
-						t.Fatal(err)
-					}
-				}
+				release()
 				process := launchLinuxProcess(t, binary, []string{"--config", path, "--state-directory", filepath.Join(filepath.Dir(path), "state"),
 					"--observe-addr", f.observe}, nil, "")
 				waitLinux(t, func() bool {

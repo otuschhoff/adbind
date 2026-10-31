@@ -109,15 +109,18 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 		f := startLinuxDirectoryFixture(t, binary, policy, "", protectedFixtureResponse, "--acknowledge-password-cache-risk")
 		client := f.dial(t)
 		f.startTLS(t, client)
+		firstStarted := time.Now()
 		if err := client.Bind("alice@example.test", "fixture-valid"); err != nil {
 			t.Fatal(err)
 		}
+		firstCompleted := time.Now()
 		time.Sleep(150 * time.Millisecond)
 		if err := client.Bind("alice@example.test", "fixture-valid"); err != nil {
 			t.Fatal(err)
 		}
 		if f.upstream.UserBinds.Load() != 1 {
-			t.Fatal("fresh confirmation did not use its verifier")
+			t.Fatal("fresh confirmation did not use its verifier", "since-first-start", time.Since(firstStarted),
+				"since-first-reply", time.Since(firstCompleted), "credentials", f.snapshot(t).LDAP.Credentials)
 		}
 		time.Sleep(200 * time.Millisecond)
 		if err := client.Bind("alice@example.test", "fixture-valid"); err != nil {

@@ -9,6 +9,7 @@ import (
 	"debug/buildinfo"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -85,32 +86,68 @@ type linuxDirectoryFixture struct {
 	http     *http.Client
 }
 
-func reserveLinuxChildEndpoints(t testing.TB) (net.Listener, net.Listener, func()) {
+type linuxChildReservations struct {
+	sockets []io.Closer
+	release func()
+}
+
+func newLinuxChildReservations(t testing.TB) *linuxChildReservations {
 	t.Helper()
-	var ldap, observe net.Listener
-	// A concurrent fork must not extend these sockets' lifetime past release.
+	owner := &linuxChildReservations{}
+	// CLOEXEC does not prevent an unrelated fork from retaining a reservation
+	// during the owner's release/startup handoff.
 	syscall.ForkLock.RLock()
-	release := sync.OnceFunc(func() {
+	owner.release = sync.OnceFunc(func() {
 		defer syscall.ForkLock.RUnlock()
-		for _, listener := range []net.Listener{ldap, observe} {
-			if listener != nil {
-				if err := listener.Close(); err != nil {
-					t.Error(err)
-				}
+		for _, socket := range owner.sockets {
+			if err := socket.Close(); err != nil {
+				t.Error(err)
 			}
 		}
 	})
+	t.Cleanup(owner.release)
+	return owner
+}
+
+func reserveLinuxChildEndpoints(t testing.TB) (net.Listener, net.Listener, func()) {
+	t.Helper()
+	owner := newLinuxChildReservations(t)
 	reserved := false
 	defer func() {
 		if !reserved {
-			release()
+			owner.release()
 		}
 	}()
-	ldap = nettest.ListenIsolatedTCP(t)
-	observe = nettest.ListenIsolatedTCP(t)
-	t.Cleanup(release)
+	ldap := nettest.ListenIsolatedTCP(t)
+	owner.sockets = append(owner.sockets, ldap)
+	observe := nettest.ListenIsolatedTCP(t)
+	owner.sockets = append(owner.sockets, observe)
 	reserved = true
-	return ldap, observe, release
+	return ldap, observe, owner.release
+}
+
+type linuxChildPair struct {
+	tcp net.Listener
+	udp *net.UDPConn
+}
+
+func reserveLinuxChildProxyEndpoints(t testing.TB) (map[string]linuxChildPair, func()) {
+	t.Helper()
+	owner := newLinuxChildReservations(t)
+	pairs := make(map[string]linuxChildPair)
+	reserved := false
+	defer func() {
+		if !reserved {
+			owner.release()
+		}
+	}()
+	for _, name := range []string{"dns", "kerberos", "observe"} {
+		tcp, udp := nettest.ListenIsolatedPair(t)
+		owner.sockets = append(owner.sockets, tcp, udp)
+		pairs[name] = linuxChildPair{tcp, udp}
+	}
+	reserved = true
+	return pairs, owner.release
 }
 
 func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string, handler func(*ber.Packet, string) []byte, flags ...string) *linuxDirectoryFixture {

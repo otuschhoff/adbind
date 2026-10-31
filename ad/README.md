@@ -78,8 +78,8 @@ hooks must not synchronously join the observing owner's Close. Use the
 D1 is qualified with the unchanged full root/SDK gate, repeated public DNS race
 tests and a source-isolated private consumer. Its Linux/Windows compiled closure
 excludes discovery, LDAP, Kerberos and answer-cache wrappers. This does not
-claim DNS-only module metadata, native Windows execution or D5's dedicated
-replacement-free DNS archive consumer; see the
+claim DNS-only module metadata or native Windows execution. D5 separately
+qualifies replacement-free core/facade archive consumers; see the
 [phase evidence and limits](../GO_LIBRARY_DESIGN.md#d1-d5-implementation-phases-and-acceptance).
 
 The private D2 topology owner remains an `internal` implementation, not an
@@ -172,6 +172,26 @@ or service-install behavior. Keep cleanup/cancellation and configuration errors
 explicit. No performance/SLO claim transfers automatically from the daemon.
 
 ## Offline candidate archives and release checklist
+
+For DNS-specific consumer quality and native private-fixture controls, run
+`GOPROXY=off make sdk-check sdk-dns-consumer-check`. The archive gate additionally
+builds independent `dns` and `ad-dns` consumers with ordinary SDK requirements,
+fresh module caches and no replacements. It runs three fresh AD-DNS measurement
+processes in read-only working/home directories. Source-bootstrap runs of
+`go -C integration/library-consumers/ad-dns run . --qualify` are useful for
+development but are not replacement-free archive evidence.
+
+Optionally set `ADBIND_DNS_QUALIFICATION_OUTPUT` to a **new absolute JSON file**
+before `make sdk-archive-check`. Existing files/directories and relative paths
+are rejected before archive preparation; export occurs only after every
+qualification case succeeds. The schema-1 envelope records source commit/dirty
+state, SDK archive SHA256 and three strictly validated native reports. SDK CI
+writes this receipt under runner temporary storage without uploading it.
+Timings use nearest-rank percentiles over small fixture samples; allocation
+deltas cover the whole process, including fixture and Snapshot instrumentation.
+These are controlled observations, not library-only allocation costs,
+production SLOs, public publication, live AD or native Windows certification.
+See [D5 scenarios and decisions](../GO_LIBRARY_DESIGN.md#d5-independent-dns-qualification).
 
 From the repository root:
 

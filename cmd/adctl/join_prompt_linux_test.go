@@ -92,8 +92,19 @@ func TestLinuxJoinNativePasswordBytesNoEchoAndRestore(t *testing.T) {
 	if err != nil || before.Lflag != after.Lflag || before.Iflag != after.Iflag || before.Oflag != after.Oflag {
 		t.Fatal("secure prompt failed to restore terminal state", err)
 	}
-	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}, 50); err != nil || n != 0 {
-		t.Fatal("password bytes were echoed to the terminal", n, err)
+	pollDeadline := time.Now().Add(50 * time.Millisecond)
+	for {
+		timeout := max(0, int(time.Until(pollDeadline).Milliseconds()))
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}, timeout)
+		if errors.Is(err, unix.EINTR) && time.Now().Before(pollDeadline) {
+			continue
+		}
+		if err != nil || n != 0 {
+			t.Fatal("password bytes were echoed to the terminal", n, err)
+		}
+		if !time.Now().Before(pollDeadline) {
+			break
+		}
 	}
 }
 

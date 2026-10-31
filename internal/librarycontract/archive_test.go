@@ -63,8 +63,12 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 	if os.Getenv("ADBIND_LIBRARY_ARCHIVES") != "1" {
 		t.Skip("explicit L7 offline archive gate; prepare upstream module archives first")
 	}
+	if err := dnsQualificationOutputError(os.Getenv("ADBIND_DNS_QUALIFICATION_OUTPUT")); err != nil {
+		t.Fatal(err)
+	}
 	proxy := prepareArchiveProxy(t)
-	for _, leaf := range []string{"discovery", "kerberos", "ldap", "combined"} {
+	var dnsReports []dnsQualificationReport
+	for _, leaf := range []string{"discovery", "kerberos", "ldap", "combined", "dns", "ad-dns"} {
 		t.Run(leaf, func(t *testing.T) {
 			// Each consumer starts with an empty cache, not another leaf's
 			// downloaded candidate or the checkout's extracted module sources.
@@ -79,7 +83,8 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 					t.Fatal(err)
 				}
 				found := false
-				owner := map[string]string{"discovery": "discovery", "kerberos": "kerberos", "ldap": "directory", "combined": "client"}[leaf]
+				owner := map[string]string{"discovery": "discovery", "kerberos": "kerberos", "ldap": "directory",
+					"combined": "client", "dns": "dns", "ad-dns": "dns/ad"}[leaf]
 				for _, pkg := range packages {
 					found = found || pkg.ImportPath == sdkModule+"/"+owner
 					if pkg.Module != nil && (pkg.Module.Replace != nil || forbiddenModule(pkg.Module.Path)) {
@@ -101,6 +106,11 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 				t.Logf("%s/%s replacement-free compiled closure: %d package nodes", leaf, platform, len(packages))
 			}
 			switch leaf {
+			case "dns", "ad-dns":
+				reports := archiveDNSRuntime(t, directory, leaf)
+				if leaf == "ad-dns" {
+					dnsReports = reports
+				}
 			case "combined":
 				archiveCombinedRuntime(t, consumerProxy, directory)
 			case "discovery":
@@ -236,16 +246,21 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 		}
 		t.Logf("qualified private file proxy saved to %s; candidates are not published tags", output)
 	}
+	if !t.Failed() {
+		exportDNSQualification(t, proxy, dnsReports)
+	}
 }
 
 func TestSDKArchiveGateAndReleaseMetadata(t *testing.T) {
 	root := libraryRoot(t)
 	for name, required := range map[string][]string{
 		"Makefile": {"sdk-archive-prerequisites:", "sdk-archive-check:", "ADBIND_LIBRARY_ARCHIVE_PREPARE=1",
-			"ADBIND_LIBRARY_ARCHIVES=1 GOWORK=off GOPROXY=off"},
+			"ADBIND_LIBRARY_ARCHIVES=1 GOWORK=off GOPROXY=off", "sdk-dns-consumer-check: sdk-quality",
+			"$(DNS_CONSUMER_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...",
+			"^TestDNSQualification(ReceiptRejectionControls|OutputGuard)"},
 		".github/workflows/sdk.yml": {"'ad/v0.*'", "'ad/**'", "'internal/librarycontract/**'",
 			"'integration/library-consumers/**'", "contents: read", "make lint-tools sdk-archive-prerequisites",
-			"GOPROXY=off make sdk-check", "make sdk-archive-check"},
+			"GOPROXY=off make sdk-check", "make sdk-archive-check", "ADBIND_DNS_QUALIFICATION_OUTPUT", "sdk-dns-consumer-check"},
 		"test/go.mod":  {"module github.com/otuschhoff/adbind/test"},
 		"ad/README.md": {"ad/v0.x.y", "MIT license", "GOWORK=off", "empty per-consumer module caches"},
 	} {

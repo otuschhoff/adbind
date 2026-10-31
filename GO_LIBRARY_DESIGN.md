@@ -6,7 +6,9 @@ No SDK version has been published; public release requires explicit approval.
 **DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
 D2's private topology owner and D3's public facade are implemented and qualified
 in offline private-fixture, source-bootstrap scope. D4's compatible adoption is
-complete and qualified in offline compatibility scope; D5 is not implemented. The
+complete and qualified in offline compatibility scope. D5 is complete and
+qualified in replacement-free offline candidate/native private-fixture scope,
+including the full maintained gate and controlled measurements below. The
 approved DNS client serves all names through qualified AD DNS servers, refreshes
 on demand, and provides typed queries plus host/SRV lookups without answer caching.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
@@ -1729,7 +1731,9 @@ private topology owner is complete in its offline fixture scope. D3's public
 facade is complete in its offline private-fixture, source-bootstrap scope.
 Public facade acceptance is supported by D3's own controls below, not inferred
 from D2's private control-plane tests. D4's compatible adoption is complete
-and qualified in offline compatibility scope; D5 remains separate.
+and qualified in offline compatibility scope. D5 implements independent DNS
+archive consumers and controlled native measurements, and is complete in that
+offline scope. Acceptance below is separate from production SLO qualification.
 
 | Phase | Bounded work | Required exit |
 |---|---|---|
@@ -2005,8 +2009,148 @@ and deadlines are unchanged. Final reassessment leaves no reproducible
 D4-specific finding in this offline compatibility scope.
 
 D4 retains compatibility negative/family policies rather than switching old
-callers to the new public policy. D5 archive/SLO qualification and optional
-module isolation remain separate; there is no SDK publication or live AD claim.
+callers to the new public policy. D4 stopped before D5 archive acceptance;
+production SLO qualification and optional module isolation remain separate.
+There is no SDK publication or live AD claim.
+
+### D5. Independent DNS qualification
+
+**Objective and structure.** Extend L7's existing private-proxy qualification,
+not create a second release path or alter qualified DNS policies.
+[Archive controls](internal/librarycontract/archive_test.go) now consume six
+independent leaves: discovery, Kerberos, LDAP, composed, core DNS and AD DNS.
+Each receives an ordinary synthetic `v0.1.0-rc.1` SDK requirement, fresh module
+cache and exact private file-proxy archives, without replacements. Core/facade
+Linux and Windows compiled closures retain their deny lists; Windows builds
+are cross-build evidence, not native runtime execution.
+
+The [AD-DNS consumer](integration/library-consumers/ad-dns) preserves its basic
+cold/warm mode and adds explicit `--qualify` JSON output.
+[Its fixture](integration/library-consumers/ad-dns/qualification_fixture.go)
+uses three native loopback UDP sockets, mapping only known numeric bootstrap
+and candidate endpoints. Unexpected transport/endpoints fail before I/O.
+Barrier-controlled negative/SERVFAIL races prove overlap and intact slower
+positive RRsets without sleeps. Changed warm payloads and three identical
+concurrent requests prove fresh wire work, not caching/coalescing.
+
+**Fixed measurement contract per executable:**
+
+| Scenario | Samples | Successful queries | Expected API errors | Packets |
+|---|---:|---:|---:|---:|
+| core.cold / warm / negative | 8 / 16 / 8 | 8 / 16 / 0 | 0 / 0 / 8 | 8 / 16 / 8 |
+| core.racing / failover | 8 / 8 | 8 / 8 | 0 / 0 | 16 / 16 |
+| facade.cold / warm | 8 / 16 | 8 / 16 | 0 / 0 | 56 / 16 |
+| facade.refresh / reload | 8 / 8 | 0 / 8 | 0 / 0 | 48 / 56 |
+| facade.retire_positive / retire_negative | 4 / 4 | 0 / 0 | 4 / 4 | 28 / 28 |
+| facade.nonrecursive | 4 | 4 | 4 | 44 |
+| facade.admission_shutdown | 8 | 0 | 40 | 72 |
+
+Totals are 13 scenarios, 108 samples, 76 successful API queries, 60 expected
+API errors and 418 packets/dials (412 measured plus six setup), with zero final
+connections. Positive/negative retired contributors must return topology-change
+errors without payload or false absence. Partial qualification correctly
+returns `ErrUnavailable` with one usable and one unverified server; subsequent
+queries use the eligible server. The first consumer incorrectly expected nil
+from that Refresh; reproducing the actual public outcome corrected the
+consumer, not the SDK. That row uses one-minute retry spacing to measure one
+explicit partial refresh; other explicit refresh rows use 1ns spacing. Neither
+is a recommended daemon default.
+
+Normal controls bound lookup/refresh to 2s, attempts to 1s, operations/attempts
+to four, and candidates/concurrent servers to two. The shutdown row exercises
+the facade's three data-admission slots, measures actual attempt/operation/connection peaks of
+three, rejects the fourth operation, and observes three closed in-flight
+requests plus post-close rejection. Deadline setup and drain verification
+remain outside the directly timed public Close call. Eight Close samples must
+finish within 1s and drain all public operations/attempts and fixture connections.
+
+**Evidence and maintained gates.**
+[Receipt validation](internal/librarycontract/dns_qualification_test.go)
+requires every report/measurement field explicitly, including zero/false
+evidence, and rejects null/unknown/trailing JSON, wrong version/replacements/native provenance,
+configuration/count/outcome/packet drift, excess admission/attempts, invalid
+percentiles, incomplete drain and leaks. Three fresh archived measurement
+processes run in read-only working/home/temp paths with invalid ambient proxies.
+Optional `ADBIND_DNS_QUALIFICATION_OUTPUT` accepts only a new absolute file and
+exports schema-1 source commit/dirty state, SDK archive SHA256 and all three
+reports only after the complete archive matrix passes. CI stores it temporarily
+without uploads or publication.
+
+The additive `sdk-dns-consumer-check` checks format, offline tidy, pinned SA
+analysis/configured lint, vet and native shuffled race count3. Original full
+maintained commands, selections, assertions, seeds, repetitions and deadlines
+are retained. Synthetic clean/unformatted/invalid-syntax controls exercise the
+new gate rather than relying only on wiring text. Settled archives and native
+matrix race/random count30 pass; configured root/SDK/consumer lint is0/0/0 and
+uncapped default lint is root1084/SDK0/consumer0, with zero introduced or removed
+occurrences versus D4. Receipt/output and platform/contract controls pass count10;
+synthetic quality controls pass shuffled race count10.
+
+**Full-gate reassessment.** Two complete `make check` attempts passed both original
+fixed-seed root/automount selections but failed the random root selection in
+`TestLinuxShippedDNSAndKerberosEnablement`, explicitly reporting
+a paired reservation/startup `EADDRINUSE` handoff collision. Neither attempt
+reached the remaining random automount and SDK repeated selections. The first
+failed seed1793466523694718366 passes the exact test at race count30 and the
+whole package at count3; the second seed1793467258565943678 passes the whole
+package at count3 when replayed independently. Those isolated passes were not
+treated as complete-gate substitutes.
+
+The user approved investigating the fixture prerequisite. Reassessment
+reproduced missing fork exclusion on its six paired TCP/UDP reservations:
+CLOEXEC closes at exec, not fork, so another fixture's concurrent child can
+retain sockets past parent release. A shared existing ForkLock ownership
+pattern now protects both TCP-only and proxy-pair reservations until close.
+The new control failed before the guard and passes shuffled race count30,
+checking exclusion, idempotent release and exact rebinding of all six sockets.
+No production listener policy, startup assertion or handoff retry was changed.
+
+A further complete attempt surfaced EINTR in a native terminal no-echo
+observation and one short credential freshness miss. The terminal fixture now
+retries interrupted polls within its original absolute 50ms window; the exact
+test passes race count100. The credential case passes its failed-seed exact
+replay at race count30; its 300ms TTL and 150ms/200ms waits remain unchanged,
+with explicit elapsed-time/credential-counter failure diagnostics added.
+No pre-change comparison establishes the original failures' provenance.
+
+Final source-bound acceptance passes the entire `make check` in
+`dns-d5-make-check-prerequisites-settled.log`: quality/resources/query support,
+build/test/vet, all nine original root non-automount/automount/SDK race
+selections (both original fixed seeds at count2 and random shuffle at count3),
+plus the additive DNS consumer gate. Original assertions, selections,
+repetitions and deadlines are retained. Independent archives pass in
+`dns-d5-independent-archives-final.log`; three fresh reports each retain the
+13/108/76/60/418 contract with zero leaks. Further receipt reassessment
+reproduced omitted zero/false evidence being accepted by ordinary JSON defaults;
+schema-derived required-field checks now reject absent/null evidence rather
+than infer success. Final phase-specific reassessment leaves no reproducible
+finding in this offline candidate/fixture scope.
+
+**Limits.** Native timing min/median/p95/max/total uses nearest-rank percentiles;
+the settled pre-commit Go1.26.9 Linux/amd64 receipt (16 CPUs/GOMAXPROCS16)
+observed these ranges across three fresh processes:
+
+| Scenario | Median range (us) | Process allocation KiB/sample |
+|---|---:|---:|
+| core.cold / warm | 115.8-203.6 / 141.7-722.9 | 72.8-72.9 / 71.1-71.2 |
+| core.racing / failover | 286.9-323.8 / 311.9-519.2 | 143.4-144.2 / 142.4-142.7 |
+| facade.cold / warm | 1169.5-1741.1 / 199.6-514.8 | 524.3-525.1 / 75.6 |
+| facade.refresh / reload | 872.8-2046.7 / 1216.8-2663.8 | 441.5-441.8 / 516.6-516.7 |
+
+The three run-wise maxima over eight direct Close calls were 283.5us,
+1384.0us and 367.5us, all below the enforced 1s bound. Receipt
+`dns-d5-independent-measurements-settled.json` binds the D4 base commit plus
+dirty-state flag and SDK archive SHA256; it is pre-commit evidence, not a
+clean published release. The core consumer closure remains110/113 package
+nodes on Linux/Windows; the expanded AD-DNS consumer155/157 includes its
+measurement/test harness and is not an SDK ownership regression.
+
+8/16 samples give sparse p95 observations. Allocations are whole-process
+MemStats deltas including fixture and Snapshot instrumentation, not isolated
+library allocations. These receipts do not certify production latency,
+throughput, real DC change cadence, Kerberos/LDAP SLOs, live AD or native Windows.
+SDK module metadata still contains other features; optional L8 isolation and
+public release remain separate decisions.
 
 Required deterministic controls are allocated to the phases above:
 

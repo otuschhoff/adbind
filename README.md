@@ -1537,7 +1537,10 @@ with on-demand refresh and explicit recursive probes, independently of optional 
 Existing application DNS behavior remains unchanged. D4's compatible adoption
 is qualified in offline compatibility scope: cached wrappers and the public core share
 bounded dispatch and answer selection while retaining distinct response policies.
-D5 dedicated archive/SLO qualification remains separate.
+D5 adds replacement-free core/facade archive consumers and bounded native
+private-fixture measurements, with strict source-bound JSON receipts. These
+measurements are not production SLOs or native Windows/live AD qualification;
+see [D5 evidence and limits](GO_LIBRARY_DESIGN.md#d5-independent-dns-qualification).
 
 The application composes SDK-private owners through its root compatibility
 bridges, rather than creating a competing public SDK locator/client beside its

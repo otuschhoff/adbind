@@ -1,0 +1,61 @@
+package main
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+func TestNativeDNSQualificationMatrix(t *testing.T) {
+	report, err := runDNSQualification()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Measurements) != 13 || report.Packets != 418 || report.SetupPackets != 6 ||
+		report.Dials != 418 || report.FinalConnections != 0 || report.AdmissionDataSlots != 3 {
+		t.Fatalf("incomplete native matrix: %+v", report)
+	}
+	samples, queries, expectedErrors := 0, 0, 0
+	for _, measurement := range report.Measurements {
+		if measurement.Passed != measurement.Samples || measurement.UnexpectedFailures != 0 ||
+			measurement.PeakAttempts > 4 || measurement.PeakOperations > 4 {
+			t.Fatalf("failed/bounds-exceeding measurement: %+v", measurement)
+		}
+		samples += measurement.Samples
+		queries += measurement.SuccessfulQueries
+		expectedErrors += measurement.ExpectedErrors
+		if measurement.Name == "facade.admission_shutdown" &&
+			(measurement.DrainSamples != 8 || measurement.DrainMinNS <= 0 ||
+				measurement.PeakAttempts != 3 || measurement.PeakOperations != 3) {
+			t.Fatalf("shutdown did not measure the admitted work: %+v", measurement)
+		}
+	}
+	if samples != 108 || queries != 76 || expectedErrors != 60 {
+		t.Fatal("wrong exact scenario outcomes", samples, queries, expectedErrors)
+	}
+}
+
+func TestQualificationTransportRejectsAmbientEndpoints(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	fixture, err := newQualificationFixture(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := fixture.close(); err != nil {
+			t.Error(err)
+		}
+	}()
+	for _, check := range []struct{ transport, address string }{
+		{"udp", "8.8.8.8:53"}, {"tcp", qualificationServers[0].String()},
+	} {
+		conn, err := fixture.dial(ctx, check.transport, check.address)
+		if err == nil || conn != nil {
+			t.Fatal("fixture permitted ambient endpoint or transport", check, err)
+		}
+	}
+	if counts := fixture.snapshot(); counts.Dials != 0 || counts.Packets != 0 || counts.ActiveConnections != 0 {
+		t.Fatal("invalid configuration performed I/O", counts)
+	}
+}
