@@ -18,6 +18,7 @@ qualification is pinned to Go 1.26.9. The SDK and application use the
 | [directory](directory) | Schema-neutral unique/mail reads; no POSIX mapping |
 | [client](client) | Optional composed discovery/credential/directory owner |
 | [observe](observe) | Instance hooks and redacted operation outcomes |
+| [dns](dns) | Explicit-server cache-free typed queries and complete host/SRV lookups; no AD discovery dependency |
 
 Importing a leaf selects its Go package closure, not the daemon. A single SDK
 manifest still requires modules used by other SDK features. Downstream `go mod
@@ -27,12 +28,51 @@ The archived discovery-only compiled closure excludes LDAP, Kerberos and BER;
 the SDK manifest excludes application CLI, persistence, D-Bus and host-service
 dependencies. Stronger feature-module isolation is an optional later decision.
 
-The [AD-aware DNS design](../GO_LIBRARY_DESIGN.md#ad-aware-dns-track) defines a
-future cache-free public query engine and facade: all-name queries through
-qualified recursive AD DNS servers, on-demand refresh, and host/SRV lookups.
-Only design phase D0 is complete. The proposed `ad/dns` and `ad/dns/ad` packages
-are **not available APIs**; current discovery is not an automatically adapting
-general DNS client, and its owned DNS resolver includes an answer cache.
+The [AD-aware DNS design](../GO_LIBRARY_DESIGN.md#ad-aware-dns-track) separates
+the implemented explicit-server DNS core from a future AD-aware facade.
+`ad/dns` has typed IN queries (A/AAAA/SRV/MX/TXT/NS/SOA/PTR/CNAME), complete
+host/SRV convenience lookups, atomic server replacement and independent Close.
+It does not discover AD servers, read OS resolver configuration or retain
+positive/negative answers; every admitted data operation uses fresh wire work.
+The proposed `ad/dns/ad` facade is **not available**: AD/recursive qualification
+and on-demand topology refresh remain D2/D3. Current discovery's owned resolver
+still includes its existing answer cache; its behavior is unchanged.
+
+DNS core limits default to a five-second total lookup, two-second attempt,
+32 admitted operations, four workers per question and 16 active owner attempts.
+Servers must be nonempty numeric `netip.AddrPort` endpoints. Zero optional limits
+select bounded defaults; invalid limits fail explicitly. A/AAAA and alias work
+share one lookup deadline, pool and eight-step alias budget. TCP fallback stays
+inside the same attempt. Query root `.` and service-label underscores are valid;
+there is no short-name expansion, implicit address sorting or external fallback.
+
+A provisional negative cannot beat a valid positive. `errors.Is(ErrNotFound)`
+and `errors.Is(ErrNoData)` establish only consistent SOA-backed negatives from
+the selected plan, not a partial/mixed failure; `ErrUnavailable` retains bounded
+causes without falsely matching absence. Typed CNAME-only replies are valid
+Query results, not complete address results. Host lookup never returns a partial
+family success; SRV preserves advertised fields and does not resolve targets.
+`Metadata.Answers` records contributing question endpoints, including proven
+negative family evidence; `Issues` distinguishes provisional negative evidence
+from transport failures. Messages, records, metadata and snapshots are copied
+per operation, not shared with an answer cache.
+
+`SetServers` retains tokens/health for unchanged endpoints and retires removed
+ones; reintroduction gets a new identity. A retired contributor cannot publish
+late data or absence, and operations are not transparently replayed. Actual
+service failures temporarily back off from one to 30 seconds; valid negatives,
+capacity refusals and loser/caller cancellation do not penalize health. Queries
+resume on demand after backoff; there is no idle probe worker. Attempt observation
+hooks must not synchronously join the observing owner's Close. Use the
+[no-I/O constructor example](dns/example_test.go) and
+[independent private DNS consumer](../integration/library-consumers/dns).
+
+D1 is qualified with the unchanged full root/SDK gate, repeated public DNS race
+tests and a source-isolated private consumer. Its Linux/Windows compiled closure
+excludes discovery, LDAP, Kerberos and answer-cache wrappers. This does not
+claim DNS-only module metadata, native Windows execution or D5's dedicated
+replacement-free DNS archive consumer; see the
+[phase evidence and limits](../GO_LIBRARY_DESIGN.md#d1-d5-implementation-phases-and-acceptance).
 
 The `internal/` packages are not importer APIs. `compat/` bridges exist for
 the sibling application, not as a stable general-purpose consumer surface.

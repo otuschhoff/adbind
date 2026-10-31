@@ -46,6 +46,11 @@ func sdkDependencyError(path, dependency string, testVariant bool) error {
 	ldap := []string{"github.com/go-ldap/ldap", "github.com/otuschhoff/ldap", sdkModule + "/ldapclient"}
 	kerberos := []string{"github.com/jcmturner/gokrb5", "github.com/otuschhoff/gokrb5", sdkModule + "/kerberos"}
 	switch {
+	case within(leaf, "dns"):
+		forbidden = append(forbidden, ldap...)
+		forbidden = append(forbidden, kerberos...)
+		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/directory", sdkModule+"/client",
+			sdkModule+"/internal/dnsclient", sdkModule+"/compat")
 	case within(leaf, "internal"), within(leaf, "observe"), within(leaf, "compat"):
 		forbidden = []string{sdkModule + "/discovery", sdkModule + "/kerberos", sdkModule + "/ldapclient", sdkModule + "/directory", sdkModule + "/client"}
 	case within(leaf, "discovery"):
@@ -83,6 +88,10 @@ func TestSDKBoundaryRejectionControls(t *testing.T) {
 		owner, dependency string
 		variant, reject   bool
 	}{
+		{"dns", sdkModule + "/internal/dnsclient", false, true},
+		{"dns", sdkModule + "/discovery", false, true},
+		{"dns", sdkModule + "/kerberos", false, true},
+		{"dns", sdkModule + "/internal/dnswire", false, false},
 		{"discovery", "github.com/otuschhoff/adbind/pkg/dns", false, true},
 		{"internal/flight", "github.com/otuschhoff/adbind/internal/ldaptest", true, true},
 		{"discovery", "github.com/go-ldap/ldap/v3", false, true},

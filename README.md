@@ -1529,9 +1529,10 @@ replacement remains an approved development
 bootstrap only; candidate application manifests remove it. No SDK is published.
 
 The separately approved [AD-aware DNS track](GO_LIBRARY_DESIGN.md#ad-aware-dns-track)
-has completed design-only D0; its cache-free query engine and automatically
-refreshing AD DNS facade are not yet implemented. D1 is next, independently of
-optional L8 module splitting. No existing application DNS behavior changes.
+has completed D0 and qualified the D1 [cache-free DNS core](ad/dns) with explicit
+servers and an isolated source-bootstrap consumer. The automatically refreshing AD DNS facade is
+not implemented; D2/D3 are separate next phases, independently of optional L8.
+Existing application DNS behavior remains unchanged.
 
 The application composes SDK-private owners through its root compatibility
 bridges, rather than creating a competing public SDK locator/client beside its

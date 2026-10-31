@@ -2,11 +2,8 @@ package dnsclient
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/binary"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"sort"
 	"strconv"
@@ -14,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	connutil "github.com/otuschhoff/adbind/ad/internal/conn"
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"golang.org/x/net/dns/dnsmessage"
 )
@@ -464,107 +461,8 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 	return nil, &net.DNSError{Err: "CNAME chain too long", IsTemporary: true}
 }
 
-func writePacket(conn net.Conn, packet []byte) error {
-	written, err := conn.Write(packet)
-	if err != nil {
-		return err
-	}
-	if written != len(packet) {
-		return io.ErrShortWrite
-	}
-	return nil
-}
-
 func exchangeOnce(ctx context.Context, server string, question dnsmessage.Question, dial Dial) (*dnsmessage.Message, error) {
-	var random [2]byte
-	if _, err := rand.Read(random[:]); err != nil {
-		return nil, err
-	}
-	request := dnsmessage.Message{Header: dnsmessage.Header{ID: binary.BigEndian.Uint16(random[:]), RecursionDesired: true}, Questions: []dnsmessage.Question{question}}
-	packet, err := request.Pack()
-	if err != nil {
-		return nil, err
-	}
-	for _, transport := range []string{"udp", "tcp"} {
-		if dial == nil {
-			dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
-		}
-		conn, err := dial(ctx, transport, Endpoint(server, "53"))
-		if err != nil {
-			return nil, err
-		}
-		stop := connutil.CloseOnCancel(ctx, conn)
-		deadline, _ := ctx.Deadline()
-		if err := conn.SetDeadline(deadline); err != nil {
-			_ = conn.Close()
-			stop()
-			return nil, err
-		}
-		response, err := func() ([]byte, error) {
-			defer func() { _ = conn.Close() }()
-			if transport == "tcp" {
-				frame := make([]byte, 2+len(packet))
-				binary.BigEndian.PutUint16(frame, uint16(len(packet)))
-				copy(frame[2:], packet)
-				if err := writePacket(conn, frame); err != nil {
-					return nil, err
-				}
-				var length [2]byte
-				if _, err := io.ReadFull(conn, length[:]); err != nil {
-					return nil, err
-				}
-				body := make([]byte, int(binary.BigEndian.Uint16(length[:])))
-				_, err := io.ReadFull(conn, body)
-				return body, err
-			}
-			if err := writePacket(conn, packet); err != nil {
-				return nil, err
-			}
-
-			body := make([]byte, 65535)
-			length, err := conn.Read(body)
-			return body[:length], err
-		}()
-		stop()
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		if err != nil {
-			return nil, err
-		}
-		if transport == "udp" {
-			var parser dnsmessage.Parser
-			header, err := parser.Start(response)
-			if err != nil {
-				return nil, err
-			}
-			if header.Truncated {
-				actual, err := parser.Question()
-				if err != nil || !header.Response || header.ID != request.ID || header.OpCode != 0 || actual.Type != question.Type || actual.Class != question.Class || !strings.EqualFold(actual.Name.String(), question.Name.String()) {
-					return nil, &net.DNSError{Err: "mismatched truncated DNS response", IsTemporary: true}
-				}
-				if _, err := parser.Question(); err != dnsmessage.ErrSectionDone {
-					return nil, &net.DNSError{Err: "invalid truncated DNS questions", IsTemporary: true}
-				}
-				continue
-			}
-		}
-		var message dnsmessage.Message
-		if err := message.Unpack(response); err != nil {
-			return nil, err
-		}
-		if !message.Response || message.ID != request.ID || message.OpCode != 0 || len(message.Questions) != 1 || message.Questions[0].Type != question.Type || message.Questions[0].Class != question.Class || !strings.EqualFold(message.Questions[0].Name.String(), question.Name.String()) {
-			return nil, &net.DNSError{Err: "mismatched DNS response", IsTemporary: true}
-		}
-		if message.Truncated {
-			if transport == "udp" {
-				continue
-			}
-			return nil, &net.DNSError{Err: "truncated TCP DNS response", IsTemporary: true}
-		}
-		return &message, nil
-	}
-	return nil, &net.DNSError{Err: "no DNS response", IsTemporary: true}
+	return dnswire.Exchange(ctx, Endpoint(server, "53"), question, dnswire.Dial(dial), dnswire.Limits{})
 }
 
 func (r *Resolver) LookupSRV(ctx context.Context, name string) (string, []*net.SRV, error) {

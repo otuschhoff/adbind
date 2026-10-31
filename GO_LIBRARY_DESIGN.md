@@ -3,7 +3,8 @@
 **Status:** L0-L7 complete within their offline qualification scope, including
 replacement-free candidate archive consumption and release-readiness contracts.
 No SDK version has been published; public release requires explicit approval.
-**DNS track:** D0 design/contract complete; D1-D5 are not implemented. The
+**DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
+D2-D5 are not implemented. The
 approved DNS client serves all names through qualified AD DNS servers, refreshes
 on demand, and provides typed queries plus host/SRV lookups without answer caching.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
@@ -419,7 +420,7 @@ Required behavior:
 
 **L0-L7 are complete in the offline scope; L8 is optional.**
 The separately approved [AD-aware DNS track](#ad-aware-dns-track) starts with
-design-only D0; D1 is its next implementation phase. It does not implicitly
+design-only D0; D1's explicit-server core is implemented and qualified. It does not implicitly
 authorize L8 module splitting or change any completed L0-L7 contract.
 Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
@@ -1503,7 +1504,8 @@ explicitly tested adoption phase. New safety policies are not silent legacy fixe
 
 #### Package direction and public surface
 
-Initial package paths below are **planned**, not available imports:
+`ad/dns` and the private wire leaf are implemented in D1; `ad/dns/ad` remains
+planned and is not an available import:
 
 ```text
 ad/dns                 cache-free query/lookup owner; no AD discovery dependency
@@ -1558,7 +1560,8 @@ Result slices, nested records, message bodies and snapshots never alias owners
 or other calls. Each phase freezes its exact Go declarations and public dependency
 inventory against these semantics before implementation: core query/lifecycle
 and convenience methods in D1, facade methods in D3. D2 adapts those existing
-core lookups rather than duplicating alias/family logic. These names are not current APIs.
+core lookups rather than duplicating alias/family logic. D1 freezes the core
+declarations in [compile/field controls](ad/dns/api_test.go); facade names remain planned.
 
 #### Bootstrap, qualification and topology lifecycle
 
@@ -1718,7 +1721,8 @@ eligible/retired/unverified counts and endpoint health without answer storage.
 ### D1-D5. Implementation phases and acceptance
 
 Each phase ends with targeted tests, documentation, reassessment and a detailed
-commit. D1 is next; do not implement later phases in its commit.
+commit. D1 is complete in its explicit-server, source-bootstrap scope; D2 is
+next. Do not imply delivery of later phases from the core's qualification.
 
 | Phase | Bounded work | Required exit |
 |---|---|---|
@@ -1727,6 +1731,56 @@ commit. D1 is next; do not implement later phases in its commit.
 | **D3: AD-aware facade** | Compose query/topology owners with one budget/admission boundary; expose queries and delegate host/SRV lookups to the core, with retained-endpoint publication checks | All-name and external-alias queries use qualified AD endpoints; no bootstrap data fallback, subset result, late retired reply, transparent replay or cross-owner cancellation; cold/warm private fixture consumers pass |
 | **D4: compatible application adoption** | Make application/discovery cache wrappers delegate shared mechanics rather than retain a second implementation; preserve globals only in compatibility boundaries | Frozen Linux/Windows exported inventory, cached/persistent semantics, old defaults, routing/proxy guards, negative policy, reload and shutdown tests plus unchanged full maintained gates pass; intentional policy changes require a separate decision |
 | **D5: independent qualification** | Extend L7 private-proxy consumers/SDK CI; publish importer docs and controlled cold/warm/racing/failover/refresh/allocation/shutdown measurements | Ordinary replacement-free require, native private DNS runtime and Windows package builds; deny lists and zero introduced lint findings; maintained full gates and bounded qualification matrix pass |
+
+**D1 implementation and reassessment:** [the public core](ad/dns) validates
+explicit numeric endpoints without I/O, owns bounded independent operations
+and server attempts, and provides Query, complete host/SRV lookups, atomic
+SetServers, copied Snapshot and retryable Close. The private wire leaf now
+serves both core and legacy cache wrapper; zero private wire limits preserve
+the legacy error/short-write policy. Existing cached DNS/discovery defaults,
+aliases, negative policy and host-family behavior remain above that transport.
+Core dependency rejection controls exclude discovery, LDAP, Kerberos, cache
+adapters and the root application on Linux/Windows; the new isolated consumer
+uses a private numeric DNS endpoint with readonly working/home directories.
+
+Reassessment reproduced partial host success and false absence matches caused
+by provisional negative sentinels in aggregate failures. Provisional evidence
+now remains diagnostic, not an `errors.Is` absence cause; mixed failures and
+family conflicts cannot masquerade as missing data. Publication checks cover
+definitive negatives as well as positives, so endpoint retirement supersedes
+late absence. Same-packet terminal aliases avoid redundant target queries,
+external-CNAME NXDOMAIN verifies the terminal SOA, and canceled/retired health
+tokens cannot restore a removed endpoint. Regression failures are preserved in
+`dns-d1-negative-reassessment-initial.log`, not counted as passing evidence.
+Further regressions corrected elapsed attempt deadlines that arrived before
+context timer notification, mapped unspecified/multicast destination validation,
+and malformed server aliases/targets incorrectly classified as caller input.
+The strict wire profile retains I/O causes while exposing the elapsed deadline;
+the legacy zero-limit profile remains unchanged. Compile-blocked early API
+test receipts are not runtime evidence; separate response-classification
+failures were reproduced and corrected before qualification.
+
+Final qualification passes the unchanged complete `make check`, public DNS
+race/random-shuffle count30, targeted core/wire/legacy/discovery controls, and
+isolated private DNS consumer/graph controls. Compiled graph counts are
+110/Linux and 113/Windows for the DNS consumer, and 90/platform for the SDK.
+Default lint is root1091/SDK0, with zero introduced or removed occurrences
+versus L7. These are package/test graph and lint counts, not module isolation
+or performance measurements. Receipts include
+`dns-d1-make-check-qualified.log`, `dns-d1-public-race-qualified.log`,
+`dns-d1-consumer-graphs-initial.log` and
+`dns-d1-default-comparison-qualified.txt`.
+
+The first complete gate missed the protected LDAP fixture's three-DC warm
+barrier. Its exact fixed-seed test passed count30 and its package passed count2;
+the second unchanged complete gate passed. The failed receipt remains
+`dns-d1-make-check-final.log`; no LDAP source, assertion or gate was weakened.
+A pre-change worktree comparison was not performed because approval was
+unavailable; this does not establish that the initial miss was pre-existing.
+No AD facade, topology/recursion probe, module split, live AD or SLO claim is
+delivered in D1. Windows graph/build checks are not native Windows execution;
+the DNS consumer uses the permitted local source-bootstrap replacement, not
+D5's dedicated replacement-free DNS archive qualification.
 
 D4 must not switch legacy callers to the new fail-closed negative/family policy
 by accident. Where cached callers require their old behavior, retain it as an
