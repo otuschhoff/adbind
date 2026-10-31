@@ -1,6 +1,6 @@
-// Package client optionally composes AD discovery, credentials and protected
+// Package adclient optionally composes AD discovery, credentials and protected
 // directory reads. It neither provisions credentials nor integrates the host.
-package client
+package adclient
 
 import (
 	"context"
@@ -14,16 +14,16 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
 	"github.com/otuschhoff/adbind/ad/internal/endpointdial"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	"github.com/otuschhoff/adbind/ad/internal/ldaptransport"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	kdcdiscovery "github.com/otuschhoff/adbind/ad/kerberos/discovery"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
-	"github.com/otuschhoff/adbind/ad/ldapclient/gssapi"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/ldap/gssapi"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
@@ -31,15 +31,15 @@ var ErrClosed = errors.New("AD client closed")
 
 const ldapDialTimeout = 2 * time.Second
 
-type Trust = ldapclient.Trust
-type TrustPolicy = ldapclient.TrustPolicy
+type Trust = adldap.Trust
+type TrustPolicy = adldap.TrustPolicy
 type DiscoveryOptions = discovery.Options
-type Entry = ldapclient.Entry
+type Entry = adldap.Entry
 
 // Trust loading is explicit I/O, never part of client construction.
-func NewTrust(policy TrustPolicy) (*Trust, error) { return ldapclient.NewTrust(policy) }
+func NewTrust(policy TrustPolicy) (*Trust, error) { return adldap.NewTrust(policy) }
 func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
-	return ldapclient.NewTrustFromPEM(policy, body)
+	return adldap.NewTrustFromPEM(policy, body)
 }
 
 // Options borrows Locator, Credentials, Trust, DialContext and Hooks. The
@@ -80,7 +80,7 @@ type Client struct {
 	lifecycle context.Context
 	cancel    context.CancelFunc
 	gate      chan struct{}
-	session   *ldapclient.Client
+	session   *adldap.Client
 	endpoint  discovery.Endpoint
 	base      string
 }
@@ -177,11 +177,11 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 }
 
 type searcher struct {
-	client *ldapclient.Client
+	client *adldap.Client
 	err    error
 }
 
-func (search *searcher) Search(ctx context.Context, request *ldap.SearchRequest) ([]ldapclient.Entry, error) {
+func (search *searcher) Search(ctx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
 	rows, err := search.client.Search(ctx, request)
 	search.err = errors.Join(search.err, err)
 	return rows, err
@@ -190,7 +190,7 @@ func (search *searcher) Search(ctx context.Context, request *ldap.SearchRequest)
 // FindUnique performs one complete authenticated read with no automatic replay.
 // Directory absence/ambiguity is not attributed as a transport failure. Each
 // call consults current discovery; no referrals or other domains are inferred.
-func (client *Client) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (entry *ldapclient.Entry, resultErr error) {
+func (client *Client) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (entry *adldap.Entry, resultErr error) {
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -198,7 +198,7 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 	defer finish()
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_find_unique", started, resultErr) }()
-	return client.read(ctx, true, func(search *searcher, base string) (*ldapclient.Entry, error) {
+	return client.read(ctx, true, func(search *searcher, base string) (*adldap.Entry, error) {
 		return directory.FindUnique(ctx, search, base, selector, attributes)
 	})
 }
@@ -208,7 +208,7 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 // attributes and non-paging controls; paging is owned by the bounded engine.
 // An empty base remains RootDSE, not the default base.
 // Requests must not be mutated concurrently. Results are owned snapshots.
-func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (entries []ldapclient.Entry, resultErr error) {
+func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (entries []adldap.Entry, resultErr error) {
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -229,7 +229,7 @@ func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (
 			return nil, fmt.Errorf("explicit non-paging LDAP controls required; paging is managed internally")
 		}
 	}
-	_, resultErr = client.read(ctx, false, func(search *searcher, _ string) (*ldapclient.Entry, error) {
+	_, resultErr = client.read(ctx, false, func(search *searcher, _ string) (*adldap.Entry, error) {
 		var err error
 		entries, err = search.Search(ctx, request)
 		return nil, err
@@ -240,7 +240,7 @@ func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (
 	return entries, resultErr
 }
 
-func (client *Client) read(ctx context.Context, defaultBase bool, operation func(*searcher, string) (*ldapclient.Entry, error)) (entry *ldapclient.Entry, resultErr error) {
+func (client *Client) read(ctx context.Context, defaultBase bool, operation func(*searcher, string) (*adldap.Entry, error)) (entry *adldap.Entry, resultErr error) {
 	found, err := client.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleLDAP})
 	if err != nil {
 		return nil, err
@@ -313,7 +313,7 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 	for index, address := range endpoint.Addresses {
 		addresses[index] = net.JoinHostPort(address.String(), strconv.Itoa(int(endpoint.Port)))
 	}
-	session, err := ldapclient.New(ldapclient.Options{Endpoint: "ldap://" + endpoint.Address(), Trust: client.options.Trust,
+	session, err := adldap.New(adldap.Options{Endpoint: "ldap://" + endpoint.Address(), Trust: client.options.Trust,
 		Protection: client.options.Protection, Binder: client.binder, Hooks: client.options.Hooks,
 		Dialer: addressDialer{addresses: addresses, dial: client.options.DialContext}})
 	if err != nil {

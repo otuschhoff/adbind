@@ -1,4 +1,4 @@
-package client
+package adclient
 
 import (
 	"context"
@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
-	"github.com/otuschhoff/adbind/ad/discovery/dnsad"
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
+	dnsdiscovery "github.com/otuschhoff/adbind/ad/discovery/addns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	kdcdiscovery "github.com/otuschhoff/adbind/ad/kerberos/discovery"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -50,7 +50,7 @@ func NewAD(options ADOptions) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	resolver, err := dnsad.New(dns)
+	resolver, err := dnsdiscovery.New(dns)
 	if err != nil {
 		return nil, errors.Join(err, dns.Close(context.Background()))
 	}

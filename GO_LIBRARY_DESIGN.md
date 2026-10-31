@@ -165,10 +165,10 @@ adbind/
     kerberos/                    in-memory credentials, KDC transport, leases
     kerberos/keytab/             principal selection, safe read-only loading
     kerberos/discovery/          optional locator-to-KDC-provider adapter
-    ldapclient/                  protected connection and bounded search
-    ldapclient/gssapi/           optional Kerberos-to-LDAP authentication adapter
+    ldap/                        protected connection and bounded search
+    ldap/gssapi/                 optional Kerberos-to-LDAP authentication adapter
     directory/                   AD metadata and schema-neutral unique reads
-    client/                      optional discovery + credentials + query facade
+    adclient/                    combined AD DNS + credentials + LDAP application client
     internal/
       flight/                    existing cancellable shared-work mechanics
       conn/                      operation-owned transport/cancellation helpers
@@ -196,7 +196,7 @@ Do not introduce a root `ad` umbrella package that imports all SDK features.
 | `kerberos` / `kerberos/keytab` | Minimal helpers, required Kerberos/crypto dependencies | LDAP, discovery implementation, proxy server, provisioning |
 | `kerberos/discovery` | `kerberos`, `discovery` | LDAP or daemon state |
 | `ldapclient` | Minimal helpers, chosen LDAP implementation and trust support | Kerberos implementation, discovery, POSIX mapping, domain engine |
-| `ldapclient/gssapi` | `ldapclient`, `kerberos` | Discovery or host integration |
+| `ldap/gssapi` | `ldap`, `kerberos` | Discovery or host integration |
 | `directory` | `ldapclient`, LDAP syntax/AD metadata helpers | POSIX eligibility, SID-to-UID mapping, daemon object cache |
 | `client` | The explicit feature packages/adapters above | Root application packages |
 
@@ -317,10 +317,10 @@ release contracts against external consumers before declaring stability.
 |---|---|
 | Discovery only | `discovery.New(Options)`, `Locator.Locate(ctx, Request)`, owned endpoint snapshots and `Close(ctx)` |
 | Kerberos only | `kerberos.New(Options)` with an injected KDC provider; `Acquire(ctx)` returns a lease supporting scoped service-ticket/GSSAPI use; no raw client accessor |
-| Protected LDAP only | `ldapclient.New(Options)` with explicit endpoint/trust/binder; context-aware bounded searches and `Close(ctx)` |
-| Kerberos LDAP bind | `ldapclient/gssapi` implements the small binder seam using a credential owner; no global default service |
+| Protected LDAP only | `adldap.New(Options)` from `ad/ldap`, with explicit endpoint/trust/binder; context-aware bounded searches and `Close(ctx)` |
+| Kerberos LDAP bind | `ldap/gssapi` implements the small binder seam using a credential owner; no global default service |
 | AD reads | `directory` supplies root-DSE/metadata and typed selectors with unique-result semantics, independent of Unix identity conversion |
-| Convenient AD client | `client.New(Options)` composes borrowed dependencies; `client.NewKeytab(KeytabOptions)` owns its locator/credentials/connections; both offer `FindUnique(ctx, selector, attributes)` and `Close(ctx)` |
+| Convenient AD client | `adclient.New(Options)` composes borrowed dependencies; `adclient.NewKeytab(KeytabOptions)` owns its locator/credentials/connections; both offer `FindUnique(ctx, selector, attributes)` and `Close(ctx)` |
 
 Do not reproduce every LDAP type in a new abstraction. Use a small owned entry
 snapshot for common attribute reads. If advanced operations need raw vendor
@@ -345,7 +345,7 @@ directory defaults, membership enumeration or `domain.Domain`.
 ## 6. Sendmail-style consumer acceptance case
 
 The convenience path should require only imports of
-`github.com/otuschhoff/adbind/ad/client` and
+`github.com/otuschhoff/adbind/ad/adclient` and
 `github.com/otuschhoff/adbind/ad/directory`, plus the application's standard
 library imports. Discovery-only and Kerberos-only consumers use their leaf
 packages and do not import the convenience client.
@@ -355,12 +355,12 @@ API sketch using the implemented constructors; the runnable
 mailbox validation and independent bounded cleanup:
 
 ```go
-trust, err := client.NewTrust(client.TrustPolicy{
+trust, err := adclient.NewTrust(adclient.TrustPolicy{
     CAFile: "/etc/mailer/ad-ca.pem",
 })
 // Check err; explicit trust loading performs I/O.
-ad, err := client.NewKeytab(client.KeytabOptions{
-    Discovery: client.DiscoveryOptions{
+ad, err := adclient.NewKeytab(adclient.KeytabOptions{
+    Discovery: adclient.DiscoveryOptions{
         Domain: "example.test",
         DNSServers: []string{"192.0.2.53:53"},
     },
@@ -565,12 +565,12 @@ this is not a ban on all Windows packages or `x/sys`.
 
 | SDK production closure | Additional forbidden packages/modules |
 |---|---|
-| `ad/discovery` | Kerberos implementations (both gokrb5 module paths), LDAP implementations (canonical and fork), `ad/ldapclient`, `ad/directory`, `ad/client`, its Netlogon adapter |
+| `ad/discovery` | Kerberos implementations (both gokrb5 module paths), LDAP implementations (canonical and fork), `ad/ldap`, `ad/directory`, `ad/adclient`, its Netlogon adapter |
 | `ad/discovery/netlogon` | Full LDAP and Kerberos modules; use bounded wire helpers, not LDAP facade imports |
 | `ad/kerberos` and keytab leaf | LDAP, directory/client, discovery implementation and discovery adapter |
-| `ad/ldapclient` | Kerberos, discovery implementations, directory/client and its GSSAPI adapter |
+| `ad/ldap` | Kerberos, discovery implementations, directory/client and its GSSAPI adapter |
 | `ad/directory` | POSIX/domain engine, Kerberos/discovery implementations and convenience client |
-| Optional adapters / `ad/client` | Application packages; only explicitly composed SDK dependencies are allowed, and parent leaves must not import their adapters |
+| Optional adapters / `ad/adclient` | Application packages; only explicitly composed SDK dependencies are allowed, and parent leaves must not import their adapters |
 
 L1 adds graph enforcement as packages exist; a missing SDK is not a passing
 dependency gate. Distinguish production, same-package tests and external test
@@ -1016,11 +1016,11 @@ directory unique-read helpers. Reuse extracted helpers; retain existing
 transport/confidentiality/cancellation behavior rather than rewriting the wire.
 Migrate the corresponding legacy facade paths through adapters.
 
-**Implementation:** [ldapclient](ad/ldapclient/client.go) is a no-I/O constructor
+**Implementation:** [ldap](ad/ldap/client.go) is a no-I/O constructor
 for one lazy, serialized, fixed-endpoint session. Explicit `NewTrust` or
 `NewTrustFromPEM` takes the trust snapshot; default protection is verified
 LDAPS/StartTLS, with optional borrowed
-[GSSAPI credentials](ad/ldapclient/gssapi/binder.go). Plain LDAP needs neither
+[GSSAPI credentials](ad/ldap/gssapi/binder.go). Plain LDAP needs neither
 discovery nor Kerberos. The optional binder uses exact LDAP SPNs and scoped
 security contexts, never global credentials. `gss_seal` requires `ldap://` and
 mutual confidentiality; TLS plus seal is explicitly unsupported.
@@ -1111,7 +1111,7 @@ recipient-resolution example and separate discovery-only, Kerberos-only,
 LDAP-only and combined consumer fixtures. Keep unrelated schema helpers out
 of the facade's mandatory imports.
 
-**Implementation:** [client](ad/client/client.go) composes the existing locator,
+**Implementation:** [adclient](ad/adclient/client.go) composes the existing locator,
 discovery-backed KDC provider, credential owner and protected LDAP/directory
 owners; it adds no daemon, POSIX schema, provisioning or disk-cache dependency.
 `New(Options)` borrows the explicit locator and credentials; `NewKeytab` owns
@@ -1467,16 +1467,57 @@ through an explicit migration policy.
 
 ## 10. Unified AD application composition
 
+### Public namespace layout
+
+The user approved a breaking import-only migration for this unpublished SDK:
+flat feature names, no deprecated aliases or old package directories.
+The SDK module remains `github.com/otuschhoff/adbind/ad`.
+
+| Import suffix | Public role |
+|---|---|
+| `/adclient` | Combined AD-aware DNS, shared Kerberos and protected raw/typed LDAP application owner |
+| `/addns` | Cache-free AD-aware DNS only |
+| `/dns` | Generic explicit-server DNS only |
+| `/ldap` | Fixed-endpoint protected LDAP/search only |
+| `/directory` | Unique reads and AD Users/Groups metadata/mail policies |
+| `/kerberos` | Keytab-backed credential leases and opaque ticket/security operations |
+| `/discovery` | DC/KDC service discovery and health |
+
+Optional adapters stay beneath their feature: `discovery/addns`,
+`discovery/netlogon`, `kerberos/discovery` and `ldap/gssapi`.
+Use the alias `dnsdiscovery` for the DNS-to-discovery adapter, and `adldap`
+versus third-party `ldapwire` when both LDAP transport and request types are
+imported. These aliases distinguish library roles, not alternate import paths.
+The [SDK importer guide](ad/README.md#breaking-import-migration-unpublished-sdk)
+owns the explicit old-to-new migration map and examples.
+
+All independent consumers, SDK/application test closures, source inspection
+rules and documentation use the new paths. Relocating `addns/internal/topology`
+preserves its private visibility boundary. Namespace controls require exact
+Linux/Windows public package names and explicit failure for retired imports.
+The original D3 exported DNS/discovery hash is retained: only the authorized
+AD-DNS import-path key is normalized to its historical name before hashing;
+no signature/default/error inventory is regenerated to accept the migration.
+Runtime behavior, constructors, limits, policies and module roots are unchanged.
+
+Namespace qualification passed the SDK and consumer gates, affected root
+contract races, and root quality/build/vet. All six replacement-free archive
+consumers passed Linux/Windows compiled closures; the combined runtime passed
+DNS, tickets, raw/typed LDAP, DC/keytab replacement and Close as UID 1000.
+SDK default lint remains at zero issues. Windows results are cross-compilation,
+not native runtime qualification.
+
 **Status:** implemented and qualified in offline private-fixture and
-replacement-free archive scope on `3480e0b` plus these changes; unpublished.
+replacement-free archive scope on `9d17954` plus the namespace migration;
+unpublished.
 
 **Objective:** one non-root-capable Go application owner provides AD-aware,
 cache-free DNS, shared keytab ticket/GSSAPI queries, and either caller-written
 LDAP searches or typed AD Users/Groups metadata reads. This is additive SDK
 composition, not optional L8 module splitting or daemon policy migration.
 
-**Structure:** [client.NewAD](ad/client/ad.go) creates the public AD DNS facade,
-the borrowed [discovery/dnsad adapter](ad/discovery/dnsad/resolver.go), a service
+**Structure:** [adclient.NewAD](ad/adclient/ad.go) creates the public AD DNS facade,
+the borrowed [discovery/addns adapter](ad/discovery/addns/resolver.go), a service
 locator, its existing numeric KDC adapter, one credential owner, and protected
 LDAP sessions. DNS qualification keeps its private control plane; service
 discovery does not become a second authoritative DNS registry. Constructors
@@ -1491,7 +1532,7 @@ DNS/credential leaf limits and hooks remain configurable.
    They must not be closed separately or used after starting owner cleanup.
    Close order is LDAP work/sessions, credentials, service locator, AD DNS.
    Borrowed `New` owners and legacy `NewKeytab` DNS policy remain unchanged.
-2. [Search and FindUnique](ad/client/client.go) share authenticated endpoint
+2. [Search and FindUnique](ad/adclient/client.go) share authenticated endpoint
    selection, numeric dialing, retained-session replacement, transport-health
    evidence, cancellation/drain and no-replay policy. Raw Search preserves
    caller base/scope/filter/projection/non-paging controls; empty base is not
@@ -1612,18 +1653,18 @@ explicitly tested adoption phase. New safety policies are not silent legacy fixe
 
 #### Package direction and public surface
 
-`ad/dns` and the private wire leaf are implemented in D1; `ad/dns/ad` is
+`ad/dns` and the private wire leaf are implemented in D1; `ad/addns` is
 implemented and qualified in D3's offline source-bootstrap scope:
 
 ```text
 ad/dns                 cache-free query/lookup owner; no AD discovery dependency
-ad/dns/ad              AD-aware facade; imports ad/dns and ad/discovery
+ad/addns              AD-aware facade; imports ad/dns and ad/discovery
 ad/discovery           continues to use the shared private DNS transport
 ad/internal/dnswire    new shared cache-free transport/admission leaf
 ad/internal/dnsclient  legacy cache wrapper; delegates to the new wire leaf
 ```
 
-`ad/dns/ad` owns bootstrap/control resolution, its locator and the data-query
+`ad/addns` owns bootstrap/control resolution, its locator and the data-query
 owner; it adapts cache-free control lookups to the locator's borrowed resolver
 interface. Invalidation is genuinely unnecessary for that no-answer-cache
 adapter, not a way to hide an underlying cache. The lower query engine never
@@ -1646,7 +1687,7 @@ manifests, import paths and tag prefixes after consumer evidence justifies it.
 | `Client.LookupSRV(ctx, name) (SRVResult, error)` | Fully qualified service name; copied SRV records, canonical-name/metadata and advertised priority/weight/port; no port guessing or target address lookup. |
 | `Client.SetServers(endpoints) error` | Explicit, validated atomic replacement and bounded immutable plans; preserve retained endpoint tokens, retire removed tokens and allocate fresh tokens on reintroduction; never silently truncate. |
 | `Client.Snapshot()` / `Client.Close(ctx) error` | Copied bounded state; stop admission, cancel/join owned work and report incomplete drain. |
-| `dns/ad.New(Options) (*Client, error)` | Explicit AD domain, bootstrap numeric endpoints and recursion probe zone; validate without discovery/provisioning/host I/O. |
+| `addns.New(Options) (*Client, error)` | Explicit AD domain, bootstrap numeric endpoints and recursion probe zone; validate without discovery/provisioning/host I/O. |
 | AD facade `Query`, `LookupHost`, `LookupSRV` | Same result/error semantics, with bounded on-demand topology preparation inside the lookup's total budget. |
 | AD facade `Refresh(ctx) (TopologyResult, error)` / `Snapshot()` / `Close(ctx)` | Explicit refresh evidence, freshness/error state and ordered ownership drain; no externally mutable data-query owner. |
 
@@ -1670,7 +1711,7 @@ inventory against these semantics before implementation: core query/lifecycle
 and convenience methods in D1, facade methods in D3. D2 adapts those existing
 core lookups rather than duplicating alias/family logic. D1 freezes the core
 declarations in [compile/field controls](ad/dns/api_test.go); D3 freezes facade
-declarations in [its compile/field controls](ad/dns/ad/api_test.go).
+declarations in [its compile/field controls](ad/addns/api_test.go).
 
 #### Bootstrap, qualification and topology lifecycle
 
@@ -1842,7 +1883,7 @@ offline scope. Acceptance below is separate from production SLO qualification.
 | Phase | Bounded work | Required exit |
 |---|---|---|
 | **D1: cache-free core** | Freeze exact declarations/import inventory; extract shared transport below the legacy cache; implement `ad/dns` typed queries, host/SRV lookups, atomic server updates, limits and lifecycle | Explicit-server native consumers; no AD/root/cache imports; fresh per-call wire work, positive/negative race matrix, TCP fallback, alias/family completeness, copied results, admission and drain controls pass |
-| **D2: AD topology owner** | Implement the private topology owner beneath `ad/dns/ad`: bounded bootstrap, NS/DC/address discovery, direct DNS/recursion probes and on-demand generations, using the borrowed cache-free locator adapter | Fake-clock refresh/expiry/retry controls, non-DNS DC rejection, non-recursive server rejection, candidate rotation, complete-withdrawal and interrupted-refresh tests pass without background work |
+| **D2: AD topology owner** | Implement the private topology owner beneath `ad/addns`: bounded bootstrap, NS/DC/address discovery, direct DNS/recursion probes and on-demand generations, using the borrowed cache-free locator adapter | Fake-clock refresh/expiry/retry controls, non-DNS DC rejection, non-recursive server rejection, candidate rotation, complete-withdrawal and interrupted-refresh tests pass without background work |
 | **D3: AD-aware facade** | Compose query/topology owners with one budget/admission boundary; expose queries and delegate host/SRV lookups to the core, with retained-endpoint publication checks | All-name and external-alias queries use qualified AD endpoints; no bootstrap data fallback, subset result, late retired reply, transparent replay or cross-owner cancellation; cold/warm private fixture consumers pass |
 | **D4: compatible application adoption** | Make application/discovery cache wrappers delegate shared mechanics rather than retain a second implementation; preserve globals only in compatibility boundaries | Frozen Linux/Windows exported inventory, cached/persistent semantics, old defaults, routing/proxy guards, negative policy, reload and shutdown tests plus unchanged full maintained gates pass; intentional policy changes require a separate decision |
 | **D5: independent qualification** | Extend L7 private-proxy consumers/SDK CI; publish importer docs and controlled cold/warm/racing/failover/refresh/allocation/shutdown measurements | Ordinary replacement-free require, native private DNS runtime and Windows package builds; deny lists and zero introduced lint findings; maintained full gates and bounded qualification matrix pass |
@@ -1898,7 +1939,7 @@ the DNS consumer uses the permitted local source-bootstrap replacement, not
 D5's dedicated replacement-free DNS archive qualification.
 
 **D2 implementation and reassessment:** the private
-[topology owner](ad/dns/ad/internal/topology) lives beneath the future facade's
+[topology owner](ad/addns/internal/topology) lives beneath the future facade's
 `internal` boundary; D2 itself did not expose a public API. It reuses
 the existing locator through a borrowed cache-free adapter. The adapter's
 Invalidate is genuinely empty, and its per-refresh SRV/address evidence is
@@ -1976,7 +2017,7 @@ D2 is complete in this private, offline fixture scope. Public data composition
 belongs to D3 below; no application adoption, release, live AD or measured SLO
 is delivered by D2.
 
-**D3 implementation and reassessment:** [the public facade](ad/dns/ad) exposes
+**D3 implementation and reassessment:** [the public facade](ad/addns) exposes
 New, Query, LookupHost, LookupSRV, Refresh, Snapshot and Close. Options require
 Domain, Bootstrap and RecursionProbeZone; Site is optional, DNS specifies the
 core's limits/borrowed hooks, and DNS.Servers is rejected. The data owner is

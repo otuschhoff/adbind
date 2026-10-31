@@ -1,12 +1,12 @@
-package ad_test
+package addns_test
 
 import (
 	"context"
 	"reflect"
 	"testing"
 
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/dns"
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
 	"golang.org/x/net/dns/dnsmessage"
 )
 

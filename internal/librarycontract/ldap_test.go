@@ -46,7 +46,7 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 		}
 		found := false
 		for _, pkg := range packages {
-			found = found || pkg.ImportPath == sdkModule+"/ldapclient"
+			found = found || pkg.ImportPath == sdkModule+"/ldap"
 			if pkg.Module != nil && forbiddenModule(pkg.Module.Path) {
 				t.Fatal("LDAP consumer imported daemon module", pkg.Module)
 			}
@@ -55,7 +55,7 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 					t.Fatal("consumer required copied LDAP replacement", pkg.Module)
 				}
 			}
-			for _, prefix := range []string{"github.com/otuschhoff/gokrb5", "github.com/jcmturner/gokrb5", sdkModule + "/discovery", sdkModule + "/kerberos", sdkModule + "/client"} {
+			for _, prefix := range []string{"github.com/otuschhoff/gokrb5", "github.com/jcmturner/gokrb5", sdkModule + "/discovery", sdkModule + "/kerberos", sdkModule + "/adclient"} {
 				if within(pkg.ImportPath, prefix) {
 					t.Fatal("LDAP consumer pulled optional feature", pkg.ImportPath)
 				}

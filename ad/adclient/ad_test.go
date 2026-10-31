@@ -1,4 +1,4 @@
-package client
+package adclient
 
 import (
 	"context"
@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/dns"
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 )
 

@@ -8,7 +8,7 @@ import (
 	"strings"
 
 	"github.com/otuschhoff/adbind/ad/kerberos"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 type Binder struct {
@@ -35,7 +35,7 @@ type security struct{ kerberos.SecurityContext }
 
 func (*security) ConfirmBind() error { return nil }
 
-func (binder *Binder) NewContext(ctx context.Context, host string, _ *tls.ConnectionState) (ldapclient.SecurityContext, error) {
+func (binder *Binder) NewContext(ctx context.Context, host string, _ *tls.ConnectionState) (adldap.SecurityContext, error) {
 	spn, err := binder.SPN(host)
 	if err != nil {
 		return nil, err

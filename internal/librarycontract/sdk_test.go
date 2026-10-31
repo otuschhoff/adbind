@@ -43,41 +43,41 @@ func sdkDependencyError(path, dependency string, testVariant bool) error {
 	}
 	leaf := strings.TrimPrefix(path, sdkModule+"/")
 	var forbidden []string
-	ldap := []string{"github.com/go-ldap/ldap", "github.com/otuschhoff/ldap", sdkModule + "/ldapclient"}
+	ldap := []string{"github.com/go-ldap/ldap", "github.com/otuschhoff/ldap", sdkModule + "/ldap"}
 	kerberos := []string{"github.com/jcmturner/gokrb5", "github.com/otuschhoff/gokrb5", sdkModule + "/kerberos"}
 	switch {
-	case within(leaf, "dns/ad"):
+	case within(leaf, "addns"):
 		forbidden = append(forbidden, ldap...)
 		forbidden = append(forbidden, kerberos...)
-		forbidden = append(forbidden, sdkModule+"/directory", sdkModule+"/client", sdkModule+"/compat")
+		forbidden = append(forbidden, sdkModule+"/directory", sdkModule+"/adclient", sdkModule+"/compat")
 	case within(leaf, "dns"):
 		forbidden = append(forbidden, ldap...)
 		forbidden = append(forbidden, kerberos...)
-		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/directory", sdkModule+"/client",
-			sdkModule+"/internal/dnsclient", sdkModule+"/compat", sdkModule+"/dns/ad")
+		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/directory", sdkModule+"/adclient",
+			sdkModule+"/internal/dnsclient", sdkModule+"/compat", sdkModule+"/addns")
 	case within(leaf, "internal"), within(leaf, "observe"), within(leaf, "compat"):
-		forbidden = []string{sdkModule + "/discovery", sdkModule + "/kerberos", sdkModule + "/ldapclient", sdkModule + "/directory", sdkModule + "/client"}
+		forbidden = []string{sdkModule + "/discovery", sdkModule + "/kerberos", sdkModule + "/ldap", sdkModule + "/directory", sdkModule + "/adclient"}
 	case within(leaf, "discovery"):
 		forbidden = append(forbidden, ldap...)
 		forbidden = append(forbidden, kerberos...)
-		forbidden = append(forbidden, sdkModule+"/directory", sdkModule+"/client")
+		forbidden = append(forbidden, sdkModule+"/directory", sdkModule+"/adclient")
 		if leaf == "discovery" {
 			forbidden = append(forbidden, sdkModule+"/discovery/netlogon")
 		}
 	case within(leaf, "kerberos/discovery"):
 		forbidden = append(forbidden, ldap...)
-		forbidden = append(forbidden, sdkModule+"/directory", sdkModule+"/client")
+		forbidden = append(forbidden, sdkModule+"/directory", sdkModule+"/adclient")
 	case within(leaf, "kerberos"):
 		forbidden = append(forbidden, ldap...)
-		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/directory", sdkModule+"/client", sdkModule+"/kerberos/discovery")
-	case within(leaf, "ldapclient/gssapi"):
-		forbidden = []string{sdkModule + "/discovery", sdkModule + "/directory", sdkModule + "/client"}
-	case within(leaf, "ldapclient"):
+		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/directory", sdkModule+"/adclient", sdkModule+"/kerberos/discovery")
+	case within(leaf, "ldap/gssapi"):
+		forbidden = []string{sdkModule + "/discovery", sdkModule + "/directory", sdkModule + "/adclient"}
+	case within(leaf, "ldap"):
 		forbidden = append(forbidden, kerberos...)
-		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/directory", sdkModule+"/client", sdkModule+"/ldapclient/gssapi")
+		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/directory", sdkModule+"/adclient", sdkModule+"/ldap/gssapi")
 	case within(leaf, "directory"):
 		forbidden = append(forbidden, kerberos...)
-		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/client")
+		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/adclient")
 	}
 	for _, prefix := range forbidden {
 		if within(dependency, prefix) {
@@ -96,14 +96,14 @@ func TestSDKBoundaryRejectionControls(t *testing.T) {
 		{"dns", sdkModule + "/discovery", false, true},
 		{"dns", sdkModule + "/kerberos", false, true},
 		{"dns", sdkModule + "/internal/dnswire", false, false},
-		{"dns/ad/internal/topology", sdkModule + "/discovery", false, false},
-		{"dns/ad/internal/topology", sdkModule + "/dns", false, false},
-		{"dns/ad/internal/topology", sdkModule + "/ldapclient", false, true},
-		{"dns/ad/internal/topology", sdkModule + "/kerberos", false, true},
-		{"dns/ad", sdkModule + "/discovery", false, false},
-		{"dns/ad", sdkModule + "/ldapclient", false, true},
-		{"dns/ad", sdkModule + "/kerberos", false, true},
-		{"dns", sdkModule + "/dns/ad/internal/topology", false, true},
+		{"addns/internal/topology", sdkModule + "/discovery", false, false},
+		{"addns/internal/topology", sdkModule + "/dns", false, false},
+		{"addns/internal/topology", sdkModule + "/ldap", false, true},
+		{"addns/internal/topology", sdkModule + "/kerberos", false, true},
+		{"addns", sdkModule + "/discovery", false, false},
+		{"addns", sdkModule + "/ldap", false, true},
+		{"addns", sdkModule + "/kerberos", false, true},
+		{"dns", sdkModule + "/addns/internal/topology", false, true},
 		{"discovery", "github.com/otuschhoff/adbind/pkg/dns", false, true},
 		{"internal/flight", "github.com/otuschhoff/adbind/internal/ldaptest", true, true},
 		{"discovery", "github.com/go-ldap/ldap/v3", false, true},
@@ -111,13 +111,13 @@ func TestSDKBoundaryRejectionControls(t *testing.T) {
 		{"discovery", sdkModule + "/discovery/netlogon", false, true},
 		{"kerberos", sdkModule + "/kerberos/discovery", false, true},
 		{"kerberos/internal/cache", "github.com/go-ldap/ldap/v3", false, true},
-		{"kerberos/discovery", sdkModule + "/ldapclient", false, true},
-		{"ldapclient", sdkModule + "/ldapclient/gssapi", false, true},
-		{"ldapclient/internal/session", sdkModule + "/kerberos", false, true},
-		{"ldapclient/gssapi", sdkModule + "/discovery", false, true},
+		{"kerberos/discovery", sdkModule + "/ldap", false, true},
+		{"ldap", sdkModule + "/ldap/gssapi", false, true},
+		{"ldap/internal/session", sdkModule + "/kerberos", false, true},
+		{"ldap/gssapi", sdkModule + "/discovery", false, true},
 		{"directory", sdkModule + "/discovery", false, true},
-		{"internal/flight", sdkModule + "/client", false, true},
-		{"ldapclient/gssapi", sdkModule + "/kerberos", false, false},
+		{"internal/flight", sdkModule + "/adclient", false, true},
+		{"ldap/gssapi", sdkModule + "/kerberos", false, false},
 		{"kerberos/discovery", sdkModule + "/discovery", false, false},
 		{"discovery", "github.com/go-ldap/ldap/v3", true, false},
 		{"internal/flight", sdkModule + "/observe", false, false},

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/directory"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 type dialer struct{ address string }
@@ -22,17 +22,17 @@ func run() (result error) {
 	if len(os.Args) != 3 {
 		return errors.New("explicit synthetic trust and LDAP peer required")
 	}
-	trust, err := ldapclient.NewTrust(ldapclient.TrustPolicy{CAFile: os.Args[1]})
+	trust, err := adldap.NewTrust(adldap.TrustPolicy{CAFile: os.Args[1]})
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	first, err := ldapclient.New(ldapclient.Options{Endpoint: "ldaps://dc.example.test:636", Trust: trust, Dialer: dialer{os.Args[2]}})
+	first, err := adldap.New(adldap.Options{Endpoint: "ldaps://dc.example.test:636", Trust: trust, Dialer: dialer{os.Args[2]}})
 	if err != nil {
 		return err
 	}
-	second, err := ldapclient.New(ldapclient.Options{Endpoint: "ldaps://dc.example.test:636", Trust: trust, Dialer: dialer{os.Args[2]}})
+	second, err := adldap.New(adldap.Options{Endpoint: "ldaps://dc.example.test:636", Trust: trust, Dialer: dialer{os.Args[2]}})
 	if err != nil {
 		return errors.Join(err, first.Close(ctx))
 	}
@@ -41,7 +41,7 @@ func run() (result error) {
 		defer stop()
 		result = errors.Join(result, first.Close(cleanup), second.Close(cleanup))
 	}()
-	read := func(client *ldapclient.Client, name string) (string, error) {
+	read := func(client *adldap.Client, name string) (string, error) {
 		selector, err := directory.UserBySAM(name)
 		if err != nil {
 			return "", err

@@ -2,10 +2,9 @@ package directory
 
 import (
 	"errors"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"strings"
 	"testing"
-
-	"github.com/otuschhoff/adbind/ad/ldapclient"
 )
 
 func TestCanonicalMailPolicy(t *testing.T) {
@@ -33,9 +32,9 @@ func TestCanonicalMailPolicy(t *testing.T) {
 		{"primary does not mask bad mail", []string{"SMTP:a@example.test"}, []string{"bad"}, "", ErrInvalidMail},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			entry := &ldapclient.Entry{}
+			entry := &adldap.Entry{}
 			for name, values := range map[string][]string{"proxyAddresses": test.proxies, "MAIL": test.mail} {
-				attribute := ldapclient.Attribute{Name: name}
+				attribute := adldap.Attribute{Name: name}
 				for _, value := range values {
 					attribute.Values = append(attribute.Values, []byte(value))
 				}
@@ -48,7 +47,7 @@ func TestCanonicalMailPolicy(t *testing.T) {
 		})
 	}
 	for _, name := range []string{"mail", "proxyAddresses"} {
-		entry := &ldapclient.Entry{Attributes: []ldapclient.Attribute{{Name: name}, {Name: strings.ToUpper(name)}}}
+		entry := &adldap.Entry{Attributes: []adldap.Attribute{{Name: name}, {Name: strings.ToUpper(name)}}}
 		if value, err := CanonicalMail(entry); value != "" || !errors.Is(err, ErrAmbiguousAttribute) {
 			t.Fatal("duplicate blocks accepted", value, err)
 		}
@@ -57,7 +56,7 @@ func TestCanonicalMailPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"proxyAddresses;range=0-1499", "PROXYADDRESSES;range=1500-*", "proxyAddresses;range=0-*", "proxyAddresses;binary", "mail;range=0-*"} {
-		entry := &ldapclient.Entry{Attributes: []ldapclient.Attribute{
+		entry := &adldap.Entry{Attributes: []adldap.Attribute{
 			{Name: name, Values: [][]byte{[]byte("SMTP:primary@example.test")}},
 			{Name: "mail", Values: [][]byte{[]byte("fallback@example.test")}},
 		}}
@@ -76,7 +75,7 @@ func TestCanonicalMailRejectsUnsafeOrUnsupportedAddresses(t *testing.T) {
 			if name == "proxyAddresses" {
 				wire = "SMTP:" + value
 			}
-			entry := &ldapclient.Entry{Attributes: []ldapclient.Attribute{{Name: name, Values: [][]byte{[]byte(wire)}}}}
+			entry := &adldap.Entry{Attributes: []adldap.Attribute{{Name: name, Values: [][]byte{[]byte(wire)}}}}
 			if output, err := CanonicalMail(entry); output != "" || !errors.Is(err, ErrInvalidMail) || !errors.Is(err, ErrMalformed) {
 				t.Fatal("unsafe/unsupported address accepted", value, output, err)
 			}

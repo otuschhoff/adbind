@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/otuschhoff/adbind/ad/client"
+	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 )
 
@@ -15,7 +15,7 @@ func TestSDKCombinedNeverGuessesMissingOrMalformedNamingContext(t *testing.T) {
 	}{{"", directory.ErrMissingAttribute}, {"invalidDN", directory.ErrMalformed}} {
 		t.Run(scenario.base, func(t *testing.T) {
 			options, _ := combinedFixtureMetadata(t, scenario.base)
-			owner, err := client.NewKeytab(options)
+			owner, err := adclient.NewKeytab(options)
 			if err != nil {
 				t.Fatal(err)
 			}

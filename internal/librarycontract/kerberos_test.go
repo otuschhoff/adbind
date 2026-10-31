@@ -124,7 +124,7 @@ func TestSDKIndependentKerberosConsumer(t *testing.T) {
 			if pkg.Module != nil && forbiddenModule(pkg.Module.Path) {
 				t.Fatal("Kerberos consumer imported daemon module", pkg.Module)
 			}
-			for _, prefix := range []string{"github.com/go-ldap/ldap", sdkModule + "/discovery", sdkModule + "/ldapclient", sdkModule + "/client"} {
+			for _, prefix := range []string{"github.com/go-ldap/ldap", sdkModule + "/discovery", sdkModule + "/ldap", sdkModule + "/adclient"} {
 				if within(pkg.ImportPath, prefix) {
 					t.Fatal("Kerberos consumer pulled an optional feature", pkg.ImportPath)
 				}

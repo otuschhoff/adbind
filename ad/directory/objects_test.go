@@ -3,31 +3,30 @@ package directory
 import (
 	"context"
 	"errors"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/otuschhoff/adbind/ad/ldapclient"
 )
 
 type objectFinder struct {
-	entry      *ldapclient.Entry
+	entry      *adldap.Entry
 	err        error
 	filter     string
 	attributes []string
 }
 
-func (finder *objectFinder) FindUnique(_ context.Context, selector Selector, attributes []string) (*ldapclient.Entry, error) {
+func (finder *objectFinder) FindUnique(_ context.Context, selector Selector, attributes []string) (*adldap.Entry, error) {
 	finder.filter, finder.attributes = selector.filter, append([]string(nil), attributes...)
 	return finder.entry, finder.err
 }
 
-func objectEntry(class, account string) *ldapclient.Entry {
+func objectEntry(class, account string) *adldap.Entry {
 	classes := [][]byte{[]byte("top"), []byte(class)}
 	if class == "user" {
 		classes = append(classes, []byte("person"))
 	}
-	return &ldapclient.Entry{DN: "CN=alice,DC=example,DC=test", Attributes: []ldapclient.Attribute{
+	return &adldap.Entry{DN: "CN=alice,DC=example,DC=test", Attributes: []adldap.Attribute{
 		{Name: "objectClass", Values: classes},
 		{Name: "sAMAccountName", Values: [][]byte{[]byte(account)}},
 	}}
@@ -77,18 +76,18 @@ func TestTypedObjectsRejectIncompleteMalformedAndAmbiguousData(t *testing.T) {
 		}
 		for _, test := range []struct {
 			name string
-			edit func(*ldapclient.Entry)
+			edit func(*adldap.Entry)
 			want error
 		}{
-			{"bad DN", func(entry *ldapclient.Entry) { entry.DN = "invalid" }, ErrMalformed},
-			{"wrong account", func(entry *ldapclient.Entry) { entry.Attributes[1].Values[0] = []byte("other") }, ErrMalformed},
-			{"no account", func(entry *ldapclient.Entry) { entry.Attributes = entry.Attributes[:1] }, ErrMissingAttribute},
-			{"duplicate account", func(entry *ldapclient.Entry) { entry.Attributes = append(entry.Attributes, entry.Attributes[1]) }, ErrAmbiguousAttribute},
-			{"wrong class", func(entry *ldapclient.Entry) { entry.Attributes[0].Values = [][]byte{[]byte("other")} }, ErrMalformed},
-			{"no class", func(entry *ldapclient.Entry) { entry.Attributes[0].Values = nil }, ErrMissingAttribute},
-			{"duplicate class", func(entry *ldapclient.Entry) { entry.Attributes = append(entry.Attributes, entry.Attributes[0]) }, ErrAmbiguousAttribute},
-			{"ambiguous display", func(entry *ldapclient.Entry) {
-				entry.Attributes = append(entry.Attributes, ldapclient.Attribute{Name: "displayName", Values: [][]byte{[]byte("one"), []byte("two")}})
+			{"bad DN", func(entry *adldap.Entry) { entry.DN = "invalid" }, ErrMalformed},
+			{"wrong account", func(entry *adldap.Entry) { entry.Attributes[1].Values[0] = []byte("other") }, ErrMalformed},
+			{"no account", func(entry *adldap.Entry) { entry.Attributes = entry.Attributes[:1] }, ErrMissingAttribute},
+			{"duplicate account", func(entry *adldap.Entry) { entry.Attributes = append(entry.Attributes, entry.Attributes[1]) }, ErrAmbiguousAttribute},
+			{"wrong class", func(entry *adldap.Entry) { entry.Attributes[0].Values = [][]byte{[]byte("other")} }, ErrMalformed},
+			{"no class", func(entry *adldap.Entry) { entry.Attributes[0].Values = nil }, ErrMissingAttribute},
+			{"duplicate class", func(entry *adldap.Entry) { entry.Attributes = append(entry.Attributes, entry.Attributes[0]) }, ErrAmbiguousAttribute},
+			{"ambiguous display", func(entry *adldap.Entry) {
+				entry.Attributes = append(entry.Attributes, adldap.Attribute{Name: "displayName", Values: [][]byte{[]byte("one"), []byte("two")}})
 			}, ErrAmbiguousAttribute},
 		} {
 			t.Run(class+"/"+test.name, func(t *testing.T) {

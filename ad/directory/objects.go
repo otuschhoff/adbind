@@ -7,13 +7,13 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 // UniqueFinder supplies complete unique reads within its configured/verified
 // directory base. It is borrowed by Users and Groups and is never closed.
 type UniqueFinder interface {
-	FindUnique(context.Context, Selector, []string) (*ldapclient.Entry, error)
+	FindUnique(context.Context, Selector, []string) (*adldap.Entry, error)
 }
 
 type Users struct{ finder UniqueFinder }
@@ -27,12 +27,12 @@ func NewGroups(finder UniqueFinder) *Groups { return &Groups{finder: finder} }
 // and lazy so accounts without a mailbox remain valid directory objects.
 type User struct {
 	DN, SAMAccountName, UserPrincipalName, DisplayName string
-	Entry                                              *ldapclient.Entry
+	Entry                                              *adldap.Entry
 }
 
 type Group struct {
 	DN, SAMAccountName, DisplayName, Description string
-	Entry                                        *ldapclient.Entry
+	Entry                                        *adldap.Entry
 }
 
 func (user *User) CanonicalMail() (string, error) {
@@ -109,7 +109,7 @@ func (groups *Groups) FindBySAM(ctx context.Context, name string) (*Group, error
 	return &Group{DN: entry.DN, SAMAccountName: account, DisplayName: display, Description: description, Entry: entry}, nil
 }
 
-func object(entry *ldapclient.Entry, requested, class string) (*ldapclient.Entry, string, error) {
+func object(entry *adldap.Entry, requested, class string) (*adldap.Entry, string, error) {
 	if entry == nil || entry.DN == "" {
 		return nil, "", ErrMalformed
 	}
@@ -142,7 +142,7 @@ func object(entry *ldapclient.Entry, requested, class string) (*ldapclient.Entry
 	return ownedEntry(*entry), account, nil
 }
 
-func optionalValue(entry *ldapclient.Entry, name string) (string, error) {
+func optionalValue(entry *adldap.Entry, name string) (string, error) {
 	value, err := SingleValue(entry, name)
 	if errors.Is(err, ErrMissingAttribute) {
 		return "", nil
@@ -152,7 +152,7 @@ func optionalValue(entry *ldapclient.Entry, name string) (string, error) {
 
 // Absent optional attributes are represented by an empty slice. Repeated
 // attribute blocks are never combined into apparently valid data.
-func attributeValues(entry *ldapclient.Entry, name string) ([]string, error) {
+func attributeValues(entry *adldap.Entry, name string) ([]string, error) {
 	if entry == nil {
 		return nil, ErrMalformed
 	}

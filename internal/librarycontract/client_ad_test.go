@@ -10,10 +10,10 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/ad/client"
+	"github.com/otuschhoff/adbind/ad/adclient"
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/dns"
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 )
 
@@ -30,7 +30,7 @@ func TestSDKADCompositionSharesAuthenticatedRawAndTypedReads(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			owner, err := client.NewAD(client.ADOptions{DNS: addns.Options{
+			owner, err := adclient.NewAD(adclient.ADOptions{DNS: addns.Options{
 				Domain: "example.test", RecursionProbeZone: "external.test", Bootstrap: []netip.AddrPort{bootstrap}, MinSpacing: time.Nanosecond,
 				DNS: dns.Options{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 					if address != server && address != "127.0.0.1:53" {

@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/ad/client"
+	"github.com/otuschhoff/adbind/ad/adclient"
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/dns"
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 )
 
@@ -25,7 +25,7 @@ func run() (result error) {
 	if len(os.Args) != 4 && !qualify {
 		return errors.New("explicit keytab, CA and private DNS required")
 	}
-	trust, err := client.NewTrust(client.TrustPolicy{CAFile: os.Args[2]})
+	trust, err := adclient.NewTrust(adclient.TrustPolicy{CAFile: os.Args[2]})
 	if err != nil {
 		return err
 	}
@@ -33,7 +33,7 @@ func run() (result error) {
 	if err != nil {
 		return err
 	}
-	options := client.ADOptions{
+	options := adclient.ADOptions{
 		DNS: addns.Options{Domain: "example.test", Bootstrap: []netip.AddrPort{bootstrap}, RecursionProbeZone: "external.test", MinSpacing: time.Millisecond,
 			DNS: dns.Options{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 				if address != bootstrap.String() && address != "127.0.0.1:53" {
@@ -42,11 +42,11 @@ func run() (result error) {
 				return (&net.Dialer{}).DialContext(ctx, network, bootstrap.String())
 			}}},
 		Credentials: kerberos.Options{Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: os.Args[1]}, Trust: trust}
-	first, err := client.NewAD(options)
+	first, err := adclient.NewAD(options)
 	if err != nil {
 		return err
 	}
-	second, err := client.NewAD(options)
+	second, err := adclient.NewAD(options)
 	if err != nil {
 		return errors.Join(err, first.Close(context.Background()))
 	}
@@ -57,7 +57,7 @@ func run() (result error) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	read := func(owner *client.Client, account string) (string, error) {
+	read := func(owner *adclient.Client, account string) (string, error) {
 		user, err := owner.Users().FindBySAM(ctx, account)
 		if err != nil {
 			return "", err
@@ -66,7 +66,7 @@ func run() (result error) {
 	}
 	var workers sync.WaitGroup
 	failures := make(chan error, 2)
-	for _, owner := range []*client.Client{first, second} {
+	for _, owner := range []*adclient.Client{first, second} {
 		workers.Go(func() {
 			value, err := read(owner, "alice")
 			if err != nil || value != "alice@example.test" {
@@ -187,7 +187,7 @@ func run() (result error) {
 		}
 		return failingClose{connection, cause}, nil
 	}
-	faulty, err := client.NewAD(options)
+	faulty, err := adclient.NewAD(options)
 	if err != nil {
 		return err
 	}
