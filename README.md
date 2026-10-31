@@ -887,10 +887,17 @@ dependencies and the pinned linter explicitly before running offline:
 
 ```bash
 env -u GOROOT GOTOOLCHAIN=go1.26.9 go mod download  # network preparation
+env -u GOROOT GOTOOLCHAIN=go1.26.9 go mod tidy -diff
 env -u GOROOT GOTOOLCHAIN=go1.26.9 go -C ad mod download
+env -u GOROOT GOTOOLCHAIN=go1.26.9 go -C ad mod tidy -diff
 make lint-tools                                # pinned network installation
 GOPROXY=off make check                          # no automatic tool installation
 ```
+
+The network `tidy -diff` passes populate dependency-test imports needed by the
+later offline tidy checks, without rewriting module files. Plain `mod download`
+does not fetch that complete tidy closure. Avoid `mod download all` as a
+substitute: it adds unrelated checksums that the tidy gate would remove.
 
 `make check` checks formatting, module tidiness and high-signal lint, builds
 all commands, then runs short tests, vet, both historical failing shuffle seeds

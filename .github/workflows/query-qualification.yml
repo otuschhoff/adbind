@@ -34,6 +34,7 @@ jobs:
         run: |
           unset GOROOT
           go mod download
+          go mod tidy -diff
           go mod verify
       - name: Refuse missing fixtures or unsupported runners
         id: fixtures

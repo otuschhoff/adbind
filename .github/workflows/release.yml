@@ -35,8 +35,10 @@ jobs:
       - name: Download and verify prerequisites (network)
         run: |
           go mod download
+          go mod tidy -diff
           go mod verify
           go -C ad mod download
+          go -C ad mod tidy -diff
           go -C ad mod verify
           make tools
       - name: Offline quality gates

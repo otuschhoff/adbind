@@ -33,6 +33,93 @@ type releaseWorkflow struct {
 	} `yaml:"jobs"`
 }
 
+func TestOfflineWorkflowTidyPreparation(t *testing.T) {
+	for _, test := range []struct {
+		file, job string
+		sdk       bool
+	}{
+		{"check.yml", "check", true},
+		{"check.yml", "windows-offline", true},
+		{"sdk.yml", "sdk", true},
+		{"release.yml", "build", true},
+		{"query-qualification.yml", "qualify", false},
+	} {
+		t.Run(test.file+"/"+test.job, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", test.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := checkOfflineTidyPreparation(body, test.job, test.sdk); err != nil {
+				t.Fatal(err)
+			}
+			var workflow releaseWorkflow
+			if err := yaml.Unmarshal(body, &workflow); err != nil {
+				t.Fatal(err)
+			}
+			job := workflow.Jobs[test.job]
+			for i, step := range job.Steps {
+				if strings.Contains(step.Run, "GOPROXY") {
+					break
+				}
+				job.Steps[i].Run = strings.ReplaceAll(step.Run, "go mod tidy -diff", "echo omitted-network-root-tidy")
+				job.Steps[i].Run = strings.ReplaceAll(job.Steps[i].Run, "go -C ad mod tidy -diff", "echo omitted-network-sdk-tidy")
+			}
+			workflow.Jobs[test.job] = job
+			offlineOnly, err := yaml.Marshal(workflow)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if checkOfflineTidyPreparation(offlineOnly, test.job, test.sdk) == nil {
+				t.Fatal("offline-only tidy accepted as network preparation")
+			}
+			commands := []string{"go mod tidy -diff"}
+			if test.sdk {
+				commands = append(commands, "go -C ad mod tidy -diff")
+			}
+			for _, command := range commands {
+				mutated := strings.ReplaceAll(string(body), command, "echo omitted-tidy")
+				if checkOfflineTidyPreparation([]byte(mutated), test.job, test.sdk) == nil {
+					t.Fatal("missing network tidy preparation accepted", command)
+				}
+				mutated = strings.ReplaceAll(string(body), command, strings.Replace(command, "tidy -diff", "download all", 1))
+				if checkOfflineTidyPreparation([]byte(mutated), test.job, test.sdk) == nil {
+					t.Fatal("checksum-mutating full-graph download accepted as tidy preparation", command)
+				}
+			}
+		})
+	}
+}
+
+func checkOfflineTidyPreparation(body []byte, name string, sdk bool) error {
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(body, &workflow); err != nil {
+		return err
+	}
+	job, ok := workflow.Jobs[name]
+	if !ok {
+		return fmt.Errorf("missing workflow job %s", name)
+	}
+	rootReady, sdkReady := false, !sdk
+	for _, step := range job.Steps {
+		offline := strings.Contains(step.Run, "GOPROXY=off") || strings.Contains(step.Run, `$env:GOPROXY = "off"`)
+		if offline {
+			if !rootReady || !sdkReady {
+				return fmt.Errorf("job %s must prepare root and required SDK tidy closures before offline work", name)
+			}
+			return nil
+		}
+		for _, line := range strings.Split(step.Run, "\n") {
+			switch strings.TrimSpace(line) {
+			case "go mod tidy -diff":
+				rootReady = true
+			case "go -C ad mod tidy -diff":
+				sdkReady = true
+			}
+		}
+	}
+	return fmt.Errorf("job %s has no offline gate", name)
+}
+
 func TestReleaseWorkflowDeliversAllTargets(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
 	if err != nil {
