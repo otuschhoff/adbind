@@ -37,8 +37,14 @@ It does not discover AD servers, read OS resolver configuration or retain
 positive/negative answers; every admitted data operation uses fresh wire work.
 The `ad/dns/ad` facade is implemented and qualified in D3's offline
 private-fixture, source-bootstrap scope and composes the
-qualified private D2 topology owner. Current discovery's owned resolver
-still includes its existing answer cache; its behavior is unchanged.
+qualified private D2 topology owner. D4's compatible adoption is qualified in
+offline compatibility scope: current discovery and application caches share bounded
+dispatch/IN-owner answer selection with the public core. Cache TTLs, coalescing,
+persistence and invalidation remain compatibility policy; its first-negative,
+partial-host-family and nonrecursive-data acceptance are not silently switched
+to the new public contract. Application topology remains authoritative, without
+a competing facade owner. See the
+[D4 decisions and controls](../GO_LIBRARY_DESIGN.md#d1-d5-implementation-phases-and-acceptance).
 
 DNS core limits default to a five-second total lookup, two-second attempt,
 32 admitted operations, four workers per question and 16 active owner attempts.

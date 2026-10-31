@@ -1534,8 +1534,10 @@ servers and an isolated source-bootstrap consumer. D2's private topology owner
 is qualified; D3's [AD-aware facade](ad/dns/ad) is qualified in offline
 private-fixture, source-bootstrap scope,
 with on-demand refresh and explicit recursive probes, independently of optional L8.
-Existing application DNS behavior remains unchanged; D4 adoption and D5
-dedicated archive/SLO qualification remain separate next phases.
+Existing application DNS behavior remains unchanged. D4's compatible adoption
+is qualified in offline compatibility scope: cached wrappers and the public core share
+bounded dispatch and answer selection while retaining distinct response policies.
+D5 dedicated archive/SLO qualification remains separate.
 
 The application composes SDK-private owners through its root compatibility
 bridges, rather than creating a competing public SDK locator/client beside its
