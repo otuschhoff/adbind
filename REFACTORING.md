@@ -238,8 +238,14 @@ and complete unique/mail reads without POSIX mapping. The independent LDAP
 consumer and unchanged full gate pass; SDK default lint is zero and root debt
 is 1,092 (32 removed, zero introduced versus L3). See the
 [L4 qualification and limits](GO_LIBRARY_DESIGN.md#l4-extract-protected-ldap-and-directory-reads),
-including the retained startup-generation failure receipt. L5-L8 combined
-facade/adoption/release work remains pending.
+including the retained startup-generation failure receipt. L5 completes the
+optional combined facade, explicit owned/borrowed composition and real recipient
+example with independent source-isolated consumers and private DNS/KDC/protected
+LDAP acceptance. The unchanged full gate passes; default lint remains SDK zero,
+root 1,092, with zero introduced findings versus L4. See
+[L5 contracts and qualification](GO_LIBRARY_DESIGN.md#l5-add-the-optional-ad-facade-and-real-consumer-examples),
+including the retained automount large-page timeout and unchanged passing
+rechecks. L6-L8 application adoption/release work remains pending.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 
@@ -1049,7 +1055,7 @@ duplicates each query phase's execution narrative.
 |---|---|
 | This file | Current project-wide quality findings, architecture decisions and next refactoring phases |
 | [README.md](README.md) | Product/configuration/build entry points |
-| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L4 complete; L5 combined facade next; pending L5-L8 migration/release; unpublished APIs |
+| [Go library design](GO_LIBRARY_DESIGN.md) | SDK/module boundaries; L0-L5 complete; L6 application adoption next; pending L6-L8 migration/release; unpublished APIs |
 | [DEPLOYMENT_GUIDE.md](DEPLOYMENT_GUIDE.md) | Operational procedures, approval prerequisites and rollback |
 | [LOGGING.md](LOGGING.md), [quick reference](LOGGING_QUICK_REFERENCE.md) | Logging policy, sink behavior, privacy and operational diagnostics |
 | [Query design](LINUX_QUERY_PROTOCOL_DESIGN.md), [commands](PROTOCOL_COMMANDS.md), [DC discovery wire reference](DSGETDCNAME_PROTOCOL.md) | Specialized protocol contracts, not competing project-wide backlogs |

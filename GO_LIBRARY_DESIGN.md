@@ -1,7 +1,7 @@
 # Importable AD SDK and application separation
 
-**Status:** L0-L4 complete; L5 optional AD facade and examples is next.
-Combined facade, application-wide adoption and SDK release remain pending.
+**Status:** L0-L5 complete; L6 application adoption and compatibility is next.
+Application-wide adoption and SDK release remain pending.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
@@ -126,9 +126,10 @@ undocumented break.
 ## 3. Target layout and dependency rules
 
 The following is the **target** layout, not a claim that every path exists.
-L1-L4 implement the module, observation/shared-work primitives, discovery,
+L1-L5 implement the module, observation/shared-work primitives, discovery,
 Netlogon, Kerberos/keytab owners, protected LDAP/directory reads and narrow
-application bridges. The combined facade and later packages remain proposed:
+application bridges, plus the optional combined facade and recipient example.
+Later application/release work remains proposed:
 
 ```text
 adbind/
@@ -298,8 +299,8 @@ upgrade unrelated to release correctness, or generic query framework rewrite.
 
 ## 5. Proposed public API shape
 
-Discovery, Kerberos and protected LDAP/directory surfaces below are implemented
-by L2-L4; the combined facade remains proposed. None is a published stable API. Finalize
+Discovery, Kerberos, protected LDAP/directory and combined facade surfaces below
+are implemented by L2-L5. None is a published stable API. Finalize
 release contracts against external consumers before declaring stability.
 
 | Capability | Intended surface |
@@ -339,23 +340,34 @@ The convenience path should require only imports of
 library imports. Discovery-only and Kerberos-only consumers use their leaf
 packages and do not import the convenience client.
 
-Illustrative call sequence, not a currently buildable example:
+API sketch using the implemented constructors; the runnable
+[admail example](ad/examples/admail/main.go) includes all error checks,
+mailbox validation and independent bounded cleanup:
 
 ```go
+trust, err := client.NewTrust(client.TrustPolicy{
+    CAFile: "/etc/mailer/ad-ca.pem",
+})
+// Check err; explicit trust loading performs I/O.
 ad, err := client.NewKeytab(client.KeytabOptions{
-    DNSDomain: "example.test",
+    Discovery: client.DiscoveryOptions{
+        Domain: "example.test",
+        DNSServers: []string{"192.0.2.53:53"},
+    },
     Realm:     "EXAMPLE.TEST",
     Principal: "mailer@EXAMPLE.TEST",
     Keytab:    "/run/credentials/mailer.keytab",
+    Trust:     trust,
 })
 // Check err; arrange ad.Close with a separate bounded cleanup context.
-entry, err := ad.FindUnique(ctx, directory.UserBySAM("alice"), []string{"mail"})
+selector, err := directory.UserBySAM("alice")
+// Check err.
+entry, err := ad.FindUnique(ctx, selector, []string{"mail"})
 // Check err; validate exactly one mail value before using it as a recipient.
 ```
 
-The implemented example must include the omitted error/cleanup handling,
-explicit total deadlines and tests. It must not be a mail transport or a
-privileged credential provisioner.
+The implemented example has explicit total deadlines and tests. It is not a
+mail transport or a privileged credential provisioner.
 
 Required behavior:
 
@@ -401,7 +413,7 @@ Required behavior:
 
 ## 8. LLM-executable implementation phases
 
-**L0-L4 are complete; L5-L8 remain pending.** Each ends in a reviewable commit containing
+**L0-L5 are complete; L6-L8 remain pending.** Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
 
@@ -1077,13 +1089,89 @@ External consumers need no copied LDAP `replace` directive.
 
 ### L5. Add the optional AD facade and real consumer examples
 
-**Prerequisite:** L4.
+**Complete; prerequisite:** L4.
 
 Compose discovery, KDC selection, credentials and protected query owners in
 `client`; add owned-keytab and borrowed-owner construction paths. Implement the
 recipient-resolution example and separate discovery-only, Kerberos-only,
 LDAP-only and combined consumer fixtures. Keep unrelated schema helpers out
 of the facade's mandatory imports.
+
+**Implementation:** [client](ad/client/client.go) composes the existing locator,
+discovery-backed KDC provider, credential owner and protected LDAP/directory
+owners; it adds no daemon, POSIX schema, provisioning or disk-cache dependency.
+`New(Options)` borrows the explicit locator and credentials; `NewKeytab` owns
+both, not the provisioned keytab file. Constructors perform no I/O or background
+work. DNS/resolver configuration is explicit; trust loading is separate I/O.
+`Close(ctx)` stops admission, cancels and joins queued/active reads and hooks,
+then closes LDAP, owned credentials and owned discovery, in that order.
+Borrowed owners stay usable. Incomplete drain and cleanup errors are explicit;
+a later `Close` can finish. Borrowed callbacks must honor cancellation and
+return promptly; joining an uncooperative callback can outlast the work budget.
+
+Each read has a five-second total budget including queue/discovery/authentication,
+with at most one session and serialized operations per facade, inheriting L4's
+read/session bounds. Discovery is consulted for every operation. The selected
+endpoint's FQDN remains the TLS/GSSAPI identity, but LDAP dials only its explicit
+numeric addresses, using a two-second, at-most-two-worker joined dial owner
+shared with the KDC adapter. Health-only changes reuse a session; changed
+endpoint/address sets retire it. Actual transport failures update route health;
+missing/ambiguous recipients do not. Failed reads are never automatically
+replayed; subsequent calls consult health/backoff. Explicit `BaseDN` is validated;
+otherwise authenticated RootDSE must provide one valid `defaultNamingContext`.
+Missing/malformed metadata is an error, never a base guessed from the realm.
+
+The [recipient command](ad/examples/admail/main.go) imports only `client`,
+`directory` and the standard library:
+
+```sh
+go -C ad run ./examples/admail \
+  -domain example.test -dns 192.0.2.53:53 -realm EXAMPLE.TEST \
+  -principal 'mailer@EXAMPLE.TEST' \
+  -keytab /run/credentials/mailer.keytab -ca /etc/mailer/ad-ca.pem alice
+```
+
+It requests only `mail`, validates one printable-ASCII bare mailbox of at most
+254 bytes (no whitespace, CR/LF, display name or inferred address), and completes
+independent one-second cleanup before emitting the address and newline.
+Statuses are 0 success, 3 missing recipient, 4 duplicate recipient, 5 missing
+mail, 6 multiple mail values, 7 rejected mailbox, 64 invalid invocation/configuration
+and 75 directory/timeout/cleanup/output failure. Diagnostics go to stderr;
+lookup/cleanup failures emit no recipient. Cleanup failure overrides a recipient
+status without losing its cause. This policy is an example, not SMTP delivery,
+sendmail CLI compatibility, Unicode mailbox support or relay authorization.
+
+**Qualification:** [combined consumer](integration/library-consumers/combined/main.go)
+joins the existing separate discovery, Kerberos and LDAP consumers. Source-isolated
+`GOWORK=off` builds and real private DNS/KDC/LDAP TLS/GSS-seal controls exercise
+independent concurrent owners, closing one while the other succeeds, exact CLI
+output/status, scoped escaped queries, verified RootDSE, outage without replay
+and visible cleanup failure. Empty read-only working directories, poisoned
+host/config environment, unchanged keytab/CA hashes and bounded production-AST
+listener/write guards check accidental host dependence. These are bounded offline
+controls, not a general sandbox proof or archive/publication qualification.
+
+The unchanged full `make check` passes with both historical fixed seeds/count2
+and random shuffle/count3 across root and SDK. Native Linux amd64 race/count3
+and Linux 386 SDK/affected-root controls pass. Windows configured lint passes;
+Windows/amd64 and Linux/arm64 each cross-build 36 SDK package selections and
+23 test binaries, with **no execution** claimed. Native statement-coverage union:
+`client` 146/159 (91.82%), shared endpoint dialing 46/46 (100%),
+`kerberos/discovery` 42/47 (89.36%) and `examples/admail` 65/78 (83.33%),
+including three real spawned-command profiles. Default lint remains SDK zero,
+root 1,092 (906 errcheck, 130 staticcheck, 56 unused), zero introduced/removed
+versus L4. No live AD, native Windows or published-module certification is claimed.
+
+Reassessment corrected canceled test-cleanup contexts, explicit loser-dial cleanup
+and late cancellation handling, and measured the actual spawned CLI rather than
+only parent unit tests. Initial fixture/lint/measurement failures remain recorded.
+One full run timed out on the existing automount TLS >1 MiB page; the same
+unchanged package seed/count2 and subsequent complete gate passed. No assertion,
+seed, repetition count or deadline was weakened; this does not prove absence
+of intermittent failures. No unresolved reproducible L5-specific finding remains
+in the verified scope. Evidence: `library-l5-measurements-summary.txt`,
+`library-l5-contracts-final.json`, `library-l5-make-check-automount-failure.log`,
+`library-l5-automount-reassessment.log` and `library-l5-make-check-final.log`.
 
 **Exit:** separately compiled consumer modules exercise the section 6 contract,
 including not-found/ambiguous/missing-mail/outage cases and cleanup failures.

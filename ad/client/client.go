@@ -1,0 +1,327 @@
+// Package client optionally composes AD discovery, credentials and protected
+// directory reads. It neither provisions credentials nor integrates the host.
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/directory"
+	"github.com/otuschhoff/adbind/ad/discovery"
+	"github.com/otuschhoff/adbind/ad/internal/endpointdial"
+	"github.com/otuschhoff/adbind/ad/internal/ldapread"
+	"github.com/otuschhoff/adbind/ad/internal/ldaptransport"
+	"github.com/otuschhoff/adbind/ad/kerberos"
+	kdcdiscovery "github.com/otuschhoff/adbind/ad/kerberos/discovery"
+	"github.com/otuschhoff/adbind/ad/ldapclient"
+	"github.com/otuschhoff/adbind/ad/ldapclient/gssapi"
+	"github.com/otuschhoff/adbind/ad/observe"
+)
+
+var ErrClosed = errors.New("AD client closed")
+
+const ldapDialTimeout = 2 * time.Second
+
+type Trust = ldapclient.Trust
+type TrustPolicy = ldapclient.TrustPolicy
+type DiscoveryOptions = discovery.Options
+type Entry = ldapclient.Entry
+
+// Trust loading is explicit I/O, never part of client construction.
+func NewTrust(policy TrustPolicy) (*Trust, error) { return ldapclient.NewTrust(policy) }
+func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
+	return ldapclient.NewTrustFromPEM(policy, body)
+}
+
+// Options borrows Locator, Credentials, Trust, DialContext and Hooks. The
+// client owns only its LDAP sessions. An empty BaseDN uses verified RootDSE,
+// never a naming context guessed from a DNS name or realm.
+type Options struct {
+	Locator       *discovery.Locator
+	Credentials   *kerberos.Credentials
+	Realm, BaseDN string
+	Trust         *Trust
+	Protection    string
+	// DialContext receives only discovered numeric IP:port addresses for LDAP.
+	// Implementations must honor cancellation and return promptly from Close.
+	DialContext func(context.Context, string, string) (net.Conn, error)
+	Hooks       observe.Hooks
+}
+
+// KeytabOptions creates and owns its locator and credential owner. DNS must
+// be explicit in Discovery; construction performs no file/network I/O.
+type KeytabOptions struct {
+	Discovery                        DiscoveryOptions
+	Realm, Principal, Keytab, BaseDN string
+	Trust                            *Trust
+	Protection                       string
+	DialContext                      func(context.Context, string, string) (net.Conn, error)
+	Hooks                            observe.Hooks
+}
+
+type Client struct {
+	options   Options
+	binder    *gssapi.Binder
+	owned     bool
+	mu        sync.Mutex
+	closed    bool
+	active    int
+	changed   chan struct{}
+	lifecycle context.Context
+	cancel    context.CancelFunc
+	gate      chan struct{}
+	session   *ldapclient.Client
+	endpoint  discovery.Endpoint
+	base      string
+}
+
+func New(options Options) (*Client, error) {
+	if options.Locator == nil || options.Credentials == nil {
+		return nil, fmt.Errorf("explicit locator and credential owner required")
+	}
+	if options.BaseDN != "" {
+		if _, err := ldap.ParseDN(options.BaseDN); err != nil {
+			return nil, fmt.Errorf("invalid directory base: %w", err)
+		}
+	}
+	binder, err := gssapi.New(options.Credentials, options.Realm)
+	if err != nil {
+		return nil, err
+	}
+	if options.Protection == "" {
+		options.Protection = "tls"
+	}
+	if err := ldaptransport.ValidatePolicy(ldaptransport.Policy{Protection: options.Protection}); err != nil {
+		return nil, err
+	}
+	if options.Protection == "tls" && options.Trust == nil {
+		return nil, fmt.Errorf("verified TLS trust snapshot required")
+	}
+	lifecycle, cancel := context.WithCancel(context.Background())
+	return &Client{options: options, binder: binder, changed: make(chan struct{}), lifecycle: lifecycle, cancel: cancel, gate: make(chan struct{}, 1)}, nil
+}
+
+func NewKeytab(options KeytabOptions) (*Client, error) {
+	locator, err := discovery.New(options.Discovery)
+	if err != nil {
+		return nil, err
+	}
+	provider, err := kdcdiscovery.New(locator, options.Realm, options.Hooks)
+	if err != nil {
+		return nil, errors.Join(err, locator.Close(context.Background()))
+	}
+	credentials, err := kerberos.New(kerberos.Options{Keytab: options.Keytab, Principal: options.Principal, Realm: options.Realm, KDCProvider: provider, Hooks: options.Hooks})
+	if err != nil {
+		return nil, errors.Join(err, locator.Close(context.Background()))
+	}
+	client, err := New(Options{Locator: locator, Credentials: credentials, Realm: options.Realm, BaseDN: options.BaseDN,
+		Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks})
+	if err != nil {
+		return nil, errors.Join(err, credentials.Close(context.Background()), locator.Close(context.Background()))
+	}
+	client.owned = true
+	return client, nil
+}
+
+func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {
+	if ctx == nil {
+		return nil, nil, fmt.Errorf("AD operation context is nil")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	client.mu.Lock()
+	if client.closed {
+		client.mu.Unlock()
+		return nil, nil, ErrClosed
+	}
+	client.active++
+	client.mu.Unlock()
+	work, cancel := context.WithTimeout(ctx, ldapread.OperationTimeout)
+	canceled := make(chan struct{})
+	stop := context.AfterFunc(client.lifecycle, func() { defer close(canceled); cancel() })
+	finish := func() {
+		if !stop() {
+			<-canceled
+		}
+		cancel()
+		client.mu.Lock()
+		client.active--
+		close(client.changed)
+		client.changed = make(chan struct{})
+		client.mu.Unlock()
+	}
+	select {
+	case client.gate <- struct{}{}:
+		if err := work.Err(); err != nil {
+			<-client.gate
+			finish()
+			return nil, nil, err
+		}
+		return work, func() { <-client.gate; finish() }, nil
+	case <-work.Done():
+		err := work.Err()
+		finish()
+		return nil, nil, err
+	}
+}
+
+type searcher struct {
+	client *ldapclient.Client
+	err    error
+}
+
+func (search *searcher) Search(ctx context.Context, request *ldap.SearchRequest) ([]ldapclient.Entry, error) {
+	rows, err := search.client.Search(ctx, request)
+	search.err = errors.Join(search.err, err)
+	return rows, err
+}
+
+// FindUnique performs one complete authenticated read with no automatic replay.
+// Directory absence/ambiguity is not attributed as a transport failure. Each
+// call consults current discovery; no referrals or other domains are inferred.
+func (client *Client) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (entry *ldapclient.Entry, resultErr error) {
+	ctx, finish, err := client.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	started := time.Now()
+	defer func() { client.options.Hooks.Completed(ctx, "ad_find_unique", started, resultErr) }()
+	found, err := client.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleLDAP})
+	if err != nil {
+		return nil, err
+	}
+	var attempt discovery.Attempt
+	var selected discovery.Endpoint
+	var failures []error
+	admitted := false
+	for _, candidate := range found.Candidates {
+		token, err := client.options.Locator.BeginAttempt(candidate)
+		if errors.Is(err, discovery.ErrBackoff) {
+			failures = append(failures, err)
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		attempt, selected, admitted = token, candidate, true
+		break
+	}
+	if !admitted {
+		return nil, errors.Join(append(failures, discovery.ErrBackoff)...)
+	}
+	search := &searcher{}
+	defer func() {
+		outcome := search.err
+		if ldap.IsErrorWithCode(outcome, ldap.LDAPResultBusy) || ldap.IsErrorWithCode(outcome, ldap.LDAPResultUnavailable) {
+			outcome = errors.Join(outcome, &net.DNSError{Err: "LDAP service unavailable", IsTemporary: true})
+		}
+		if err := client.options.Locator.FinishAttempt(attempt, outcome); err != nil {
+			entry = nil
+			resultErr = errors.Join(resultErr, err)
+		}
+	}()
+	if err := client.selectSession(ctx, selected); err != nil {
+		search.err = err
+		return nil, err
+	}
+	search.client = client.session
+	base := client.base
+	if base == "" {
+		metadata, err := directory.RootDSE(ctx, search)
+		if err != nil {
+			return nil, err
+		}
+		base, err = directory.SingleValue(metadata, "defaultNamingContext")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := ldap.ParseDN(base); err != nil {
+			return nil, errors.Join(directory.ErrMalformed, err)
+		}
+		client.base = base
+	}
+	return directory.FindUnique(ctx, search, base, selector, attributes)
+}
+
+func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endpoint) error {
+	if client.session != nil && client.endpoint.Address() == endpoint.Address() && slices.Equal(client.endpoint.Addresses, endpoint.Addresses) {
+		return nil
+	}
+	if client.session != nil {
+		err := client.session.Close(ctx)
+		client.session, client.base = nil, ""
+		if err != nil {
+			return err
+		}
+	}
+	addresses := make([]string, len(endpoint.Addresses))
+	for index, address := range endpoint.Addresses {
+		addresses[index] = net.JoinHostPort(address.String(), strconv.Itoa(int(endpoint.Port)))
+	}
+	session, err := ldapclient.New(ldapclient.Options{Endpoint: "ldap://" + endpoint.Address(), Trust: client.options.Trust,
+		Protection: client.options.Protection, Binder: client.binder, Hooks: client.options.Hooks,
+		Dialer: addressDialer{addresses: addresses, dial: client.options.DialContext}})
+	if err != nil {
+		return err
+	}
+	client.session, client.endpoint, client.base = session, endpoint, client.options.BaseDN
+	return nil
+}
+
+type addressDialer struct {
+	addresses []string
+	dial      func(context.Context, string, string) (net.Conn, error)
+}
+
+func (dialer addressDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	return endpointdial.Dial(ctx, network, dialer.addresses, ldapDialTimeout, dialer.dial)
+}
+
+// Close stops admission and joins queries/hooks, then closes owned sessions,
+// credentials and discovery in that order. Borrowed owners remain open.
+// A canceled cleanup still stops work; a later Close can finish the drain.
+func (client *Client) Close(ctx context.Context) error {
+	if ctx == nil {
+		return fmt.Errorf("AD cleanup context is nil")
+	}
+	client.mu.Lock()
+	client.closed = true
+	client.cancel()
+	client.mu.Unlock()
+	for {
+		client.mu.Lock()
+		active, changed := client.active, client.changed
+		client.mu.Unlock()
+		if active == 0 {
+			break
+		}
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	select {
+	case client.gate <- struct{}{}:
+		defer func() { <-client.gate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	var result error
+	if client.session != nil {
+		result = client.session.Close(ctx)
+	}
+	if client.owned {
+		result = errors.Join(result, client.options.Credentials.Close(ctx), client.options.Locator.Close(ctx))
+	}
+	return result
+}

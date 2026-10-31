@@ -10,8 +10,8 @@ import (
 	krbgss "github.com/otuschhoff/gokrb5/v8/gssapi"
 )
 
-func startMachineServer(t testing.TB, m *Machine, handler func(*ber.Packet, string) []byte) *Server {
-	return startProtocolServer(t, "127.0.0.1", func(s *Server, raw net.Conn, certificate tls.Certificate) {
+func startMachineServer(t testing.TB, m *Machine, host string, handler func(*ber.Packet, string) []byte) *Server {
+	return startProtocolServer(t, host, func(s *Server, raw net.Conn, certificate tls.Certificate) {
 		request, err := ber.ReadPacket(raw)
 		if err != nil {
 			return
