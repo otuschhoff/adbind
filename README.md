@@ -1528,6 +1528,11 @@ unchanged full gate and repeated archive controls. The root's `./ad`
 replacement remains an approved development
 bootstrap only; candidate application manifests remove it. No SDK is published.
 
+The separately approved [AD-aware DNS track](GO_LIBRARY_DESIGN.md#ad-aware-dns-track)
+has completed design-only D0; its cache-free query engine and automatically
+refreshing AD DNS facade are not yet implemented. D1 is next, independently of
+optional L8 module splitting. No existing application DNS behavior changes.
+
 The application composes SDK-private owners through its root compatibility
 bridges, rather than creating a competing public SDK locator/client beside its
 authoritative discovery registry. One machine credential service is shared by

@@ -27,6 +27,13 @@ The archived discovery-only compiled closure excludes LDAP, Kerberos and BER;
 the SDK manifest excludes application CLI, persistence, D-Bus and host-service
 dependencies. Stronger feature-module isolation is an optional later decision.
 
+The [AD-aware DNS design](../GO_LIBRARY_DESIGN.md#ad-aware-dns-track) defines a
+future cache-free public query engine and facade: all-name queries through
+qualified recursive AD DNS servers, on-demand refresh, and host/SRV lookups.
+Only design phase D0 is complete. The proposed `ad/dns` and `ad/dns/ad` packages
+are **not available APIs**; current discovery is not an automatically adapting
+general DNS client, and its owned DNS resolver includes an answer cache.
+
 The `internal/` packages are not importer APIs. `compat/` bridges exist for
 the sibling application, not as a stable general-purpose consumer surface.
 
