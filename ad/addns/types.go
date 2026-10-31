@@ -13,13 +13,18 @@ import (
 )
 
 // DNS specifies query work limits and borrowed concurrent-safe dial/observation
-// hooks; DNS.Servers must be empty. Bootstrap and RecursionProbeZone are required.
+// hooks; DNS.Servers must be empty. RecursionProbeZone is required. An empty
+// Bootstrap reads OS DNS servers on demand and again on topology refresh;
+// these are control-plane hints, never automatically admitted data servers.
 // Hooks must return promptly and must not synchronously join their owner's Close.
 // Above one-slot capacity, one operation and one attempt are reserved for
 // topology control; excess data admission fails explicitly rather than queuing.
 type Options struct {
-	Domain, Site, RecursionProbeZone                          string
-	Bootstrap                                                 []netip.AddrPort
+	Domain, Site, RecursionProbeZone string
+	Bootstrap                        []netip.AddrPort
+	// Nil prefers explicit servers then OS configuration; empty disables both.
+	// An ordered allowlist disables omitted methods.
+	BootstrapMethods                                          []BootstrapMethod
 	DNS                                                       dns.Options
 	MaxCandidates, MaxAddressesPerCandidate, ConcurrentProbes int
 	RefreshTimeout, Cadence, MinSpacing, MaxStale             time.Duration

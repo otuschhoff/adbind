@@ -52,9 +52,16 @@ func New(options Options) (*Client, error) {
 		return nil, fmt.Errorf("%w: operation/attempt capacity outside supported bounds", ErrInvalidOptions)
 	}
 	budget := dnswire.NewSharedBudget(options.DNS.MaxAttempts)
+	var methods []topology.BootstrapMethod
+	if options.BootstrapMethods != nil {
+		methods = make([]topology.BootstrapMethod, len(options.BootstrapMethods))
+		for i, method := range options.BootstrapMethods {
+			methods[i] = topology.BootstrapMethod(method)
+		}
+	}
 	owner, err := topology.New(topology.Options{
 		Domain: options.Domain, Site: options.Site, RecursionProbeZone: options.RecursionProbeZone,
-		Bootstrap: options.Bootstrap, DNS: options.DNS, MaxCandidates: options.MaxCandidates,
+		Bootstrap: options.Bootstrap, BootstrapMethods: methods, DNS: options.DNS, MaxCandidates: options.MaxCandidates,
 		MaxAddressesPerCandidate: options.MaxAddressesPerCandidate, ConcurrentProbes: options.ConcurrentProbes,
 		RefreshTimeout: options.RefreshTimeout, Cadence: options.Cadence, MinSpacing: options.MinSpacing,
 		MaxStale: options.MaxStale, Budget: budget,
@@ -64,6 +71,9 @@ func New(options Options) (*Client, error) {
 	}
 	options.Domain = strings.ToLower(strings.TrimSuffix(options.Domain, "."))
 	options.Bootstrap = append([]netip.AddrPort(nil), options.Bootstrap...)
+	if options.BootstrapMethods != nil {
+		options.BootstrapMethods = append([]BootstrapMethod{}, options.BootstrapMethods...)
+	}
 	return &Client{options: options, topology: owner, budget: budget,
 		active: make(map[*operation]struct{}), drained: make(chan struct{}),
 		poolTokens: make(map[netip.AddrPort]uint64)}, nil

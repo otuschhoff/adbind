@@ -150,7 +150,7 @@ func (s *qualificationSession) close() error {
 	err := s.observer.native.close()
 	s.observer.mu.Lock()
 	s.observer.closeErr = errors.Join(s.observer.closeErr, err)
-	s.observer.record.Closed = s.observer.closeErr == nil && !s.observer.native.contextOwned && !s.observer.native.credentialOwned
+	s.observer.record.Closed = s.observer.closeErr == nil && s.observer.native.closed()
 	clear(s.observer.last)
 	s.observer.last = nil
 	s.observer.mu.Unlock()
@@ -226,9 +226,9 @@ func runNativeQualificationCase(ctx context.Context, domain, name string, baseli
 					}
 					body, err := owner.Unwrap(token)
 					clear(body)
-					var refusal *nativeError
-					observer.record.ProbeRejected = errors.As(err, &refusal) && refusal.stage == "decrypt" &&
-						(refusal.status == 0x8009030f || refusal.status == 0x80090310)
+					stage, status, native := nativeFailure(err)
+					observer.record.ProbeRejected = native && stage == "decrypt" &&
+						(status == 0x8009030f || status == 0x80090310)
 					if !observer.record.ProbeRejected {
 						failure = errors.Join(err, errors.New("native context did not prove cryptographic replay/tamper refusal"))
 					}

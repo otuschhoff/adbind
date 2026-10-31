@@ -18,10 +18,11 @@ import (
 )
 
 // ADOptions creates one owner of AD-aware DNS, service discovery, shared
-// keytab credentials and protected LDAP sessions, with no construction I/O.
+// credentials and protected LDAP sessions, with no construction I/O.
 // DNS supplies the domain and default site. Discovery may customize site,
 // probing, controller bounds and hooks, but cannot install another DNS path.
-// Credentials must specify a realm and cannot replace composed KDC routing.
+// An omitted credential realm defaults to the AD DNS domain. Source identity
+// must match it. Credentials cannot replace composed KDC routing.
 // Leaf DNS/Credentials hooks and limits remain independently configurable.
 type ADOptions struct {
 	DNS         addns.Options
@@ -43,8 +44,11 @@ func NewAD(options ADOptions) (*Client, error) {
 		service.DialContext != nil || service.FallbackDelay != 0 || service.CacheMaxEntries != 0 || service.CacheMaxBytes != 0 {
 		return nil, fmt.Errorf("AD composition requires one AD DNS path")
 	}
-	if options.Credentials.KDCProvider != nil || options.Credentials.DialContext != nil || options.Credentials.Realm == "" {
-		return nil, fmt.Errorf("explicit realm and composed numeric KDC routing required")
+	if options.Credentials.KDCProvider != nil || options.Credentials.DialContext != nil {
+		return nil, fmt.Errorf("composed numeric KDC routing required")
+	}
+	if options.Credentials.Realm == "" {
+		options.Credentials.Realm = strings.ToUpper(strings.TrimSuffix(options.DNS.Domain, "."))
 	}
 	dns, err := addns.New(options.DNS)
 	if err != nil {

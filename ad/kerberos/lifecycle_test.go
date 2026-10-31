@@ -36,7 +36,11 @@ func TestConcurrentAcquireRetainsSharedKeysAfterCallerCancellation(t *testing.T)
 		failures <- err
 	}()
 	deadline := time.Now().Add(time.Second)
-	for owner.cache.PendingWaiters() != 2 {
+	for {
+		_, waiters := owner.selection.Snapshot()
+		if waiters == 2 {
+			break
+		}
 		if time.Now().After(deadline) {
 			cancel()
 			close(finish)

@@ -60,6 +60,11 @@ type Client struct {
 }
 
 func normalizeOptions(options Options) (Options, error) {
+	if err := dnswire.ValidateClientLimits(options.MaxOperations, options.MaxAttempts, options.ConcurrentServers,
+		options.MaxServers, options.MaxAliases, options.MaxRecords, options.MaxAddresses, options.MaxMessageBytes,
+		options.Timeout, options.AttemptTimeout); err != nil {
+		return Options{}, err
+	}
 	for _, limit := range []struct {
 		value         *int
 		fallback, max int

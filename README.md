@@ -1552,7 +1552,14 @@ owned credentials. POSIX identities, persistence/refresh, host/join policy,
 listeners and platform-service integration remain application-owned.
 
 For one AD-aware DNS/ticket/LDAP application owner, use `ad/adclient.NewAD` with
-explicit `addns.Options`, keytab-backed `kerberos.Options` and verified trust.
+`addns.Options`, source-selecting `kerberos.Options` and verified trust.
+Credentials support keytabs, borrowed FILE ccaches and Windows current-logon
+Kerberos SSPI; principal discovery is supported for all three. Omitted DNS
+bootstrap endpoints use OS-configured DNS only as AD discovery hints, not
+unqualified data servers. Ordered allowlists enable, disable and prioritize
+credential, principal and DNS bootstrap methods; credential fallback is initial
+only, with the successful source/principal pinned afterward.
+See [credential source policy](ad/README.md#credential-sources-and-principal-discovery).
 `DNS()` borrows its cache-free AD-aware DNS facade; `Credentials()` shares the
 LDAP binder's credential cache. `Search` supports self-written complete bounded
 LDAP reads, while `Users().FindBySAM` and `Groups().FindBySAM` provide typed

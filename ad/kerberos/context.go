@@ -2,6 +2,7 @@ package kerberos
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"time"
@@ -24,6 +25,10 @@ type SecurityContext interface {
 }
 
 func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (SecurityContext, error) {
+	if lease != nil && lease.native != nil {
+		return lease.nativeSecurityContext(ctx, service, nil)
+	}
+
 	if lease == nil || lease.value == nil {
 		return nil, fmt.Errorf("invalid Kerberos lease")
 	}
@@ -62,4 +67,13 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (Sec
 	value.AttachLease(held)
 	transfer = true
 	return value, nil
+}
+
+// NewSecurityContextWithTLS supplies verified TLS endpoint channel binding to
+// SSPI. File-backed credentials retain the existing software GSSAPI behavior.
+func (lease *Lease) NewSecurityContextWithTLS(ctx context.Context, service string, state *tls.ConnectionState) (SecurityContext, error) {
+	if lease != nil && lease.native != nil {
+		return lease.nativeSecurityContext(ctx, service, state)
+	}
+	return lease.NewSecurityContext(ctx, service)
 }

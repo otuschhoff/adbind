@@ -41,7 +41,6 @@ func TestConstructorNoIOAndStrictOptions(t *testing.T) {
 		"probe-is-domain":       func(o *Options) { o.RecursionProbeZone = testDomain },
 		"probe-in-domain":       func(o *Options) { o.RecursionProbeZone = "probe." + testDomain },
 		"invalid-site":          func(o *Options) { o.Site = "site.other" },
-		"missing-bootstrap":     func(o *Options) { o.Bootstrap = nil },
 		"invalid-bootstrap":     func(o *Options) { o.Bootstrap = []netip.AddrPort{{}} },
 		"unspecified-bootstrap": func(o *Options) { o.Bootstrap = []netip.AddrPort{netip.MustParseAddrPort("0.0.0.0:53")} },
 		"multicast-bootstrap":   func(o *Options) { o.Bootstrap = []netip.AddrPort{netip.MustParseAddrPort("224.0.0.1:53")} },

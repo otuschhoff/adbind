@@ -13,7 +13,7 @@ qualification is pinned to Go 1.26.9. The SDK and application use the
 | [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
 | [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust; no Kerberos/discovery dependency |
 | [directory](directory) | Schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
-| [kerberos](kerberos) | Provisioned keytab credentials and scoped leases; no LDAP/discovery dependency |
+| [kerberos](kerberos) | Keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
 | [discovery/addns](discovery/addns) | Optional borrowed AD DNS-to-discovery adapter; normally wired by `adclient.NewAD` |
 | [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
@@ -135,8 +135,21 @@ importer surface. Use `addns`, not its private packages.
 For AD-aware DNS, construct `addns.New(addns.Options{Domain: "ad.example",
 Bootstrap: endpoints, RecursionProbeZone: "external.example"})`, importing
 `github.com/otuschhoff/adbind/ad/addns` as `addns`. Bootstrap endpoints are
-numeric and control-plane only. DNS supplies the core's limits/dial/hooks;
-DNS.Servers must be empty. Optional facade limits bound raw candidates,
+numeric and control-plane only.
+Omit Bootstrap to read OS-configured DNS servers lazily and again on topology
+refresh (`/etc/resolv.conf` on Unix, active adapters on Windows). Local resolver
+stubs and scoped IPv6 endpoints are permitted bootstrap hints. Read/parse errors
+are retained in topology diagnostics; discovery errors are returned if no enabled
+method supplies usable hints. `BootstrapMethods` is an ordered allowlist:
+nil prefers `BootstrapExplicit` then `BootstrapOS`; empty disables bootstrap;
+`[]addns.BootstrapMethod{addns.BootstrapOS, addns.BootstrapExplicit}` reverses
+preference, while listing only one disables the other. Selection errors may
+fall back to the next enabled hint source, not to public DNS or unqualified
+data servers. Reachable AD discovery/qualification is still required after
+selecting hints. Every discovered AD data server must still pass the original
+membership, address and recursive-capability checks.
+DNS supplies the core's limits/dial/hooks; DNS.Servers must be empty.
+Optional facade limits bound raw candidates,
 addresses and probe workers; refresh cadence/spacing/stale bounds have the
 [approved defaults](../GO_LIBRARY_DESIGN.md#bounded-defaults-observability-and-ownership).
 
@@ -144,7 +157,7 @@ Query/LookupHost/LookupSRV return the core's copied result types and proven
 absence semantics. All names and alias targets use a pinned qualified AD pool.
 External data needs RA (AA is allowed for another hosted zone); AD-zone
 authoritative data is valid without RA. The external random qualification probe
-requires non-AA recursive evidence. No OS search/resolver, bootstrap data
+requires non-AA recursive evidence. No OS search expansion, bootstrap data
 fallback, coalescing or answer cache is used. Results expose pinned topology
 generations and nonfatal topology issues, rather than hiding failed renewal.
 
@@ -168,7 +181,8 @@ the sibling application, not as a stable general-purpose consumer surface.
 
 Constructors validate explicit options without opening sockets, reading machine
 credentials or starting workers. Trust/keytab inspection is separate explicit
-I/O. There is no environment-driven domain/keytab configuration, hidden `init`,
+I/O. Automatic credentials consult only `KRB5CCNAME` during initial discovery;
+domain and keytab paths are never inferred from the environment. There is no hidden `init`,
 daemon startup, listener, host-write or credential-provisioning API.
 
 Owners must not be copied. Concurrent operations share bounded, instance-owned
@@ -181,7 +195,7 @@ an expired operation context.
 
 Kerberos leases expose service metadata and scoped security operations, not
 long-term keys, raw credential clients or session keys. Provision and protect
-keytabs outside the SDK. File replacement retires the prior credential
+credential files outside the SDK. File replacement retires the prior credential
 generation without destroying outstanding leases. Diagnostics never contain
 passwords, keytab bytes, tickets or wire-token payloads.
 
@@ -197,11 +211,14 @@ Neither discovery nor a `mail` attribute authorizes mail relaying.
 
 Use `adclient.NewAD(adclient.ADOptions{DNS: dnsOptions, Credentials: keytabOptions,
 Trust: trust})`, where `DNS` is `addns.Options` and `Credentials` is
-`kerberos.Options` with an explicit realm, principal and absolute keytab.
+`kerberos.Options` with one of the credential sources described below.
+An omitted credential realm defaults to the DNS domain; file/SSPI identity must
+match that scope. Principals can be discovered without reading files at construction.
 Load trust separately. Construction performs no file/network I/O.
 Service discovery borrows the owned cache-free AD DNS facade; KDC and LDAP
 connections dial discovered numeric addresses while retaining logical
-FQDN/SRV-port identities for Kerberos and TLS. No ambient DNS path is installed.
+FQDN/SRV-port identities for Kerberos and TLS. SSPI instead uses Windows' native
+Kerberos ticket acquisition and KDC routing, not the SDK's KDC dialer.
 Competing resolver/server/cache options, KDC providers and credential dialers
 are rejected. DNS dial hooks and LDAP `DialContext` receive numeric endpoints.
 
@@ -260,7 +277,95 @@ policy and does not silently adopt AD DNS. Its `DNS()` accessor reports that
 AD-aware DNS requires `NewAD`. The existing mail command retains its explicit
 DNS flags but now uses typed Users and canonical-mail selection.
 None of these APIs provisions credentials, exports ticket/key bytes, writes
-LDAP, loads a system ccache, performs password login, or supplies Windows SSO.
+LDAP, exports credentials or performs password login.
+
+### Credential sources and principal discovery
+
+`kerberos.Options.SourceMethods` and `PrincipalMethods` are copied ordered
+allowlists. Nil lists use automatic defaults; explicitly empty lists disable
+all methods; omitted methods are disabled. Default sources prefer a configured
+keytab, a configured CCache (otherwise KRB5CCNAME FILE cache), then Windows SSPI.
+Both file paths may be configured; ordering determines preference. Default
+principal methods are `PrincipalExplicit`, `PrincipalSelectorMethod`,
+`PrincipalSource`. The selector applies only to keytabs.
+
+Initial discovery can fall back after missing, invalid, expired or rejected
+sources. `SourceStatus()` exposes detached attempted-method errors even after
+successful fallback; observation hooks also report source/principal attempts.
+If none succeeds, Acquire returns joined failures. Syntactically invalid
+enabled configuration is rejected at construction. Cancellation, owner closure
+capacity failure and incomplete native cleanup are not alternative-credential
+discovery signals. Native cleanup ownership is retained for Close retry.
+
+Only successful source/path/principal selection is pinned for the owner's
+lifetime. Later failures retire old file generations and return errors, never
+switch sources or principals. Failed initial discovery can be retried after
+repair. Explicit principal/realm constrain every candidate, even if explicit
+principal selection is disabled or reordered. `SourceKeytab`, `SourceCCache`
+and `SourceSSPI` narrow the allowlist to one explicitly selected source; they
+do not override a method disabled by the list.
+
+```go
+credentials := kerberos.Options{
+    Keytab: "/secure/app.keytab",
+    CCache: "FILE:/run/user/1000/app.ccache",
+    SourceMethods: []kerberos.Source{kerberos.SourceCCache, kerberos.SourceKeytab},
+    PrincipalMethods: []kerberos.PrincipalMethod{kerberos.PrincipalSource},
+}
+// Or disable OS bootstrap while keeping explicit DNS endpoints:
+dnsOptions.BootstrapMethods = []addns.BootstrapMethod{addns.BootstrapExplicit}
+```
+
+- **Keytab:** requires an absolute path and a KDC provider (wired by NewAD).
+  Principal may be explicit, or an application `PrincipalSelector(ctx, entries)`
+  can select a fully qualified identity from detached nonsecret metadata.
+  Without either, exactly one distinct principal matching explicit constraints
+  must exist during initial discovery. Replacement reuses the pinned principal,
+  without reentering the selector. The selected
+  principal must have usable AES keys and match any configured realm.
+- **External ccache:** CCache accepts an absolute path or `FILE:/absolute/path`;
+  `SourceCCache` with no path consults KRB5CCNAME. The default cache principal
+  supplies identity; an explicit principal must match. Private regular files
+  are bounded to 1 MiB and copied into owned memory. The SDK never writes,
+  renews, chmods or destroys the borrowed file. Cached service tickets work
+  without a KDC provider; uncached services require a usable TGT and provider.
+  Service-only caches cannot obtain uncached tickets. The external application
+  owns renewal/replacement; replacement or invalidation retires old leases.
+- **Windows SSPI:** uses Kerberos only under the current process logon, refuses
+  thread impersonation, discovers the acquired credential's principal, and
+  checks explicit identity/realm constraints. NTLM and alternate authorization
+  identities are not fallback mechanisms. Tickets/security contexts remain
+  opaque native operations; no OS credential cache is exported or destroyed.
+  LDAP TLS supplies verified endpoint channel bindings; sealed LDAP requires
+  mutual authentication, integrity/confidentiality, AES-sized keys and bounded
+  RFC 4121 records. Delete all native contexts and release leases before Close;
+  cleanup failures remain observable and can be retried.
+  MaxClients bounds concurrently checked-out native credentials (default 16);
+  up to 64 native security contexts are admitted separately, so MaxClients=1
+  still permits a context. Native SSPI calls cannot be forcibly interrupted;
+  cancellation is checked around them and timed-out Close reports an
+  incomplete drain rather than releasing in-use handles.
+
+```go
+// Read-only external cache, identity discovered from its default principal.
+credentials := kerberos.Options{CCache: "/run/user/1000/app.ccache"}
+
+// Or explicit Windows current-logon SSPI:
+credentials = kerberos.Options{Source: kerberos.SourceSSPI}
+
+// Or automatic KRB5CCNAME FILE cache / Windows SSPI selection:
+credentials = kerberos.Options{}
+```
+
+These options can be passed directly to `adclient.ADOptions.Credentials`.
+Standalone `kerberos.New` uses the same source policy. `Lease.Identity()` returns
+only source/principal/realm metadata. A borrowed LDAP GSSAPI binder may omit
+its realm and derive it from the acquired lease.
+
+SSPI shares native primitives with the legacy application's machine transport,
+but does not relax that transport's virtual-account checks or W19 release gate.
+Linux synthetic cache/LDAP and mocked SSPI contracts plus Windows cross-builds
+are qualification evidence, not native Windows/domain-joined certification.
 
 The independent combined consumer qualifies raw/typed/ticket access, separate
 owners and cleanup failures. Its explicit Linux `--qualify` mode requires a
