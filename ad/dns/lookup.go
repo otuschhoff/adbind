@@ -1,0 +1,189 @@
+package dns
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+func malformedName(err error) error {
+	return fmt.Errorf("%w: invalid response name: %v", ErrMalformed, err)
+}
+
+func answerData(message *dnsmessage.Message, query dnsmessage.Question) ([]dnsmessage.Resource, string, error) {
+	var records []dnsmessage.Resource
+	var alias string
+	for _, resource := range message.Answers {
+		if resource.Header.Class != dnsmessage.ClassINET || !strings.EqualFold(resource.Header.Name.String(), query.Name.String()) {
+			continue
+		}
+		if body, ok := resource.Body.(*dnsmessage.CNAMEResource); ok {
+			normalized, err := question(body.CNAME.String(), query.Type)
+			if err != nil {
+				return nil, "", malformedName(err)
+			}
+			if alias != "" && alias != normalized.Name.String() {
+				return nil, "", ErrInconsistent
+			}
+			alias = normalized.Name.String()
+		}
+		if resource.Header.Type == query.Type {
+			records = append(records, resource)
+		}
+	}
+	if alias != "" && len(records) > 0 && query.Type != dnsmessage.TypeCNAME {
+		return nil, "", ErrInconsistent
+	}
+	return records, alias, nil
+}
+
+func (client *Client) lookup(current *operation, name string, kind dnsmessage.Type, remaining *int) ([]dnsmessage.Resource, string, error) {
+	query, err := question(name, kind)
+	if err != nil {
+		return nil, "", err
+	}
+	visited := map[string]bool{query.Name.String(): true}
+	for {
+		name = query.Name.String()
+		message, err := client.query(current, query)
+		if err != nil {
+			return nil, name, err
+		}
+		for {
+			records, alias, err := answerData(message, query)
+			if err != nil {
+				return nil, "", err
+			}
+			if len(records) > 0 {
+				return records, query.Name.String(), nil
+			}
+			if alias == "" {
+				break
+			}
+			if visited[alias] {
+				return nil, "", ErrInconsistent
+			}
+			if *remaining == 0 {
+				return nil, "", ErrCapacity
+			}
+			*remaining--
+			visited[alias] = true
+			query, err = question(alias, kind)
+			if err != nil {
+				return nil, "", err
+			}
+		}
+	}
+}
+
+// LookupHost completes both families without partial success. One pool,
+// deadline and alias budget cover the whole operation, not each wire question.
+func (client *Client) LookupHost(ctx context.Context, name string) (result HostResult, err error) {
+	initial, err := question(name, dnsmessage.TypeA)
+	if err != nil {
+		return HostResult{}, err
+	}
+	current, err := client.begin(ctx)
+	if err != nil {
+		return HostResult{}, err
+	}
+	started := time.Now()
+	defer func() {
+		err = client.complete(current, err)
+		if err != nil {
+			result = HostResult{}
+		}
+		client.finish(current, "lookup_host", 0, started, err)
+	}()
+	remaining := client.options.MaxAliases
+	a, canonicalA, errA := client.lookup(current, initial.Name.String(), dnsmessage.TypeA, &remaining)
+	if errA != nil && !errors.Is(errA, ErrNoData) && !errors.Is(errA, ErrNotFound) {
+		return HostResult{}, errA
+	}
+	aaaa, canonicalAAAA, errAAAA := client.lookup(current, initial.Name.String(), dnsmessage.TypeAAAA, &remaining)
+	if errAAAA != nil && !errors.Is(errAAAA, ErrNoData) && !errors.Is(errAAAA, ErrNotFound) {
+		return HostResult{}, errAAAA
+	}
+	if errA != nil && errAAAA != nil {
+		if errors.Is(errA, ErrNotFound) != errors.Is(errAAAA, ErrNotFound) || canonicalA != canonicalAAAA {
+			return HostResult{}, familyConflict(errA, errAAAA)
+		}
+		return HostResult{}, errors.Join(errA, errAAAA)
+	}
+	if errors.Is(errA, ErrNotFound) || errors.Is(errAAAA, ErrNotFound) || canonicalA != canonicalAAAA {
+		return HostResult{}, familyConflict(errA, errAAAA)
+	}
+	var addresses []netip.Addr
+	for _, record := range append(a, aaaa...) {
+		var address netip.Addr
+		switch body := record.Body.(type) {
+		case *dnsmessage.AResource:
+			address = netip.AddrFrom4(body.A)
+		case *dnsmessage.AAAAResource:
+			address = netip.AddrFrom16(body.AAAA)
+		default:
+			return HostResult{}, ErrMalformed
+		}
+		if !slices.Contains(addresses, address) {
+			addresses = append(addresses, address)
+		}
+		if len(addresses) > client.options.MaxAddresses {
+			return HostResult{}, ErrCapacity
+		}
+	}
+	return HostResult{Addresses: addresses, Canonical: canonicalA, Metadata: current.meta}, nil
+}
+
+// LookupSRV preserves wire priority/weight/port and does not resolve targets.
+func (client *Client) LookupSRV(ctx context.Context, name string) (result SRVResult, err error) {
+	initial, err := question(name, dnsmessage.TypeSRV)
+	if err != nil {
+		return SRVResult{}, err
+	}
+	current, err := client.begin(ctx)
+	if err != nil {
+		return SRVResult{}, err
+	}
+	started := time.Now()
+	defer func() {
+		err = client.complete(current, err)
+		if err != nil {
+			result = SRVResult{}
+		}
+		client.finish(current, "lookup_srv", dnsmessage.TypeSRV, started, err)
+	}()
+	remaining := client.options.MaxAliases
+	records, canonical, err := client.lookup(current, initial.Name.String(), dnsmessage.TypeSRV, &remaining)
+	if err != nil {
+		return SRVResult{}, err
+	}
+	result.Records = make([]*net.SRV, 0, len(records))
+	disabled := false
+	for _, record := range records {
+		body, ok := record.Body.(*dnsmessage.SRVResource)
+		if !ok {
+			return SRVResult{}, ErrMalformed
+		}
+		if body.Target.String() == "." {
+			disabled = true
+		} else if _, err := question(body.Target.String(), dnsmessage.TypeA); err != nil {
+			return SRVResult{}, malformedName(err)
+		}
+		result.Records = append(result.Records, &net.SRV{Target: body.Target.String(), Port: body.Port, Priority: body.Priority, Weight: body.Weight})
+	}
+	if disabled {
+		if len(result.Records) != 1 {
+			return SRVResult{}, ErrInconsistent
+		}
+		return SRVResult{}, &Failure{Stage: "service_disabled", Kind: dnsmessage.TypeSRV, Cause: ErrNoData}
+	}
+	result.Canonical, result.Metadata = canonical, current.meta
+	return result, nil
+}

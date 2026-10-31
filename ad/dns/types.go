@@ -1,0 +1,132 @@
+// Package dns provides an instance-owned, cache-free DNS query client.
+//
+// Servers are explicit numeric endpoints. Constructors perform no I/O; queries
+// neither consult host configuration nor reuse answers or other callers' work.
+// Results are caller-owned. DNS responses are routing data, not authentication
+// evidence. Clients must not be copied. Close cancels and joins owned operations;
+// borrowed dialers and hooks remain caller-owned and must honor cancellation.
+package dns
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+const (
+	DefaultTimeout           = 5 * time.Second
+	DefaultAttemptTimeout    = 2 * time.Second
+	DefaultMaxOperations     = 32
+	DefaultMaxAttempts       = 16
+	DefaultConcurrentServers = 4
+	DefaultMaxServers        = 32
+	DefaultMaxAliases        = 8
+	DefaultMaxRecords        = 1024
+	DefaultMaxAddresses      = 512
+	DefaultMaxMessageBytes   = 65535
+)
+
+var (
+	ErrInvalidOptions    = errors.New("invalid DNS options")
+	ErrCapacity          = dnswire.ErrCapacity
+	ErrMalformed         = dnswire.ErrMalformed
+	ErrNotFound          = errors.New("DNS name not found")
+	ErrNoData            = errors.New("DNS data not found")
+	ErrUnavailable       = errors.New("DNS service unavailable")
+	ErrInconsistent      = errors.New("inconsistent DNS answers")
+	ErrTopologyChanged   = errors.New("DNS endpoint retired during lookup")
+	ErrClosed            = errors.New("DNS client closed")
+	ErrCleanupIncomplete = errors.New("DNS cleanup incomplete")
+)
+
+// Options is copied. Zero optional limits select defaults. DialContext and
+// Observe are borrowed, concurrent-safe and must return promptly on cancellation.
+// The dialer must honor the requested endpoint/transport; attempt observers must
+// not synchronously join the observing owner's Close.
+type Options struct {
+	Servers           []netip.AddrPort
+	Timeout           time.Duration
+	AttemptTimeout    time.Duration
+	MaxOperations     int
+	MaxAttempts       int
+	ConcurrentServers int
+	MaxServers        int
+	MaxAliases        int
+	MaxRecords        int
+	MaxAddresses      int
+	MaxMessageBytes   int
+	DialContext       func(context.Context, string, string) (net.Conn, error)
+	Observe           func(Event)
+}
+
+// Event deliberately omits query names and record/wire payloads.
+type Event struct {
+	Stage      string
+	Kind       dnsmessage.Type
+	Server     netip.AddrPort
+	Generation uint64
+	Duration   time.Duration
+	Err        error
+}
+
+type Failure struct {
+	Stage  string
+	Kind   dnsmessage.Type
+	Server netip.AddrPort
+	Cause  error
+}
+
+func (failure *Failure) Error() string {
+	return fmt.Sprintf("DNS %s type=%d server=%s: %v", failure.Stage, failure.Kind, failure.Server, failure.Cause)
+}
+
+func (failure *Failure) Unwrap() error { return failure.Cause }
+
+type Metadata struct {
+	Generation uint64
+	Answers    []Answer
+	Issues     []Failure
+}
+
+type Answer struct {
+	Server     netip.AddrPort
+	Kind       dnsmessage.Type
+	Generation uint64
+}
+
+type Result struct {
+	Message *dnsmessage.Message
+	Metadata
+}
+
+type HostResult struct {
+	Addresses []netip.Addr
+	Canonical string
+	Metadata
+}
+
+type SRVResult struct {
+	Records   []*net.SRV
+	Canonical string
+	Metadata
+}
+
+type EndpointState struct {
+	Server      netip.AddrPort
+	Failures    uint32
+	NextAttempt time.Time
+}
+
+type Snapshot struct {
+	Generation       uint64
+	Closed           bool
+	ActiveOperations int
+	ActiveAttempts   int
+	Servers          []EndpointState
+}
