@@ -9,11 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/mail"
 	"net/netip"
 	"os"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/client"
@@ -25,30 +23,14 @@ type recipientClient interface {
 	Close(context.Context) error
 }
 
-var errMailbox = errors.New("mail attribute is not a single supported bare mailbox")
+var errMailbox = directory.ErrInvalidMail
 
 type cleanupError struct{ cause error }
 
 func (err *cleanupError) Error() string { return "recipient cleanup failed: " + err.cause.Error() }
 func (err *cleanupError) Unwrap() error { return err.cause }
 
-func bareMailbox(value string) error {
-	if value == "" || len(value) > 254 || strings.ContainsAny(value, "\r\n\x00") || strings.Count(value, "@") != 1 {
-		return errMailbox
-	}
-	for _, character := range value {
-		if character < '!' || character > '~' {
-			return fmt.Errorf("%w: printable ASCII without whitespace required", errMailbox)
-		}
-	}
-	address, err := mail.ParseAddress(value)
-	if err != nil || address.Name != "" || address.Address != value {
-		return errMailbox
-	}
-	return nil
-}
-
-func lookup(ctx context.Context, owner recipientClient, selector directory.Selector) (value string, resultErr error) {
+func lookup(ctx context.Context, owner recipientClient, account string) (value string, resultErr error) {
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -57,18 +39,11 @@ func lookup(ctx context.Context, owner recipientClient, selector directory.Selec
 			resultErr = &cleanupError{errors.Join(resultErr, err)}
 		}
 	}()
-	entry, err := owner.FindUnique(ctx, selector, []string{"mail"})
+	user, err := directory.NewUsers(owner).FindBySAM(ctx, account)
 	if err != nil {
 		return "", err
 	}
-	value, err = directory.SingleValue(entry, "mail")
-	if err != nil {
-		return "", err
-	}
-	if err := bareMailbox(value); err != nil {
-		return "", err
-	}
-	return value, nil
+	return user.CanonicalMail()
 }
 
 func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) int {
@@ -93,7 +68,7 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 		_, _ = fmt.Fprintln(diagnostic, "DNS must be an explicit numeric IP:port")
 		return 64
 	}
-	selector, err := directory.UserBySAM(flags.Arg(0))
+	_, err = directory.UserBySAM(flags.Arg(0))
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
 		return 64
@@ -111,7 +86,7 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 	}
 	work, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	value, err := lookup(work, owner, selector)
+	value, err := lookup(work, owner, flags.Arg(0))
 	if err == nil {
 		if _, err := fmt.Fprintln(output, value); err != nil {
 			_, _ = fmt.Fprintln(diagnostic, err)

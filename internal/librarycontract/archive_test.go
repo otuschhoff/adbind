@@ -335,6 +335,7 @@ func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) 
 	if err != nil || strings.TrimSpace(string(output)) != "independent combined AD consumer passed" || len(diagnostic) != 0 {
 		t.Fatal("archived combined private DNS/KDC/TLS runtime", err, string(output), string(diagnostic))
 	}
+	qualifyCombinedReplacementRuntime(t, filepath.Join(directory, "consumer-"+runtime.GOOS+".exe"), options, machine)
 	example := filepath.Join(directory, "admail.exe")
 	archiveCommand(t, directory, proxy.environment(runtime.GOOS), "build", "-mod=readonly", "-o", example, sdkModule+"/examples/admail")
 	for _, scenario := range []struct {

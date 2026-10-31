@@ -13,9 +13,9 @@ GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 GOLANGCI_LINT_VERSION := 2.15.0
 
 .PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux sdk-check sdk-quality sdk-format sdk-tidy sdk-lint sdk-golangci sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
-.PHONY: sdk-archive-prerequisites sdk-archive-check sdk-dns-consumer-check
+.PHONY: sdk-archive-prerequisites sdk-archive-check sdk-dns-consumer-check sdk-combined-consumer-check
 
-check: quality resources query-support build test vet race shuffle sdk-check sdk-dns-consumer-check
+check: quality resources query-support build test vet race shuffle sdk-check sdk-dns-consumer-check sdk-combined-consumer-check
 
 quality: format tidy lint golangci sdk-quality
 
@@ -120,6 +120,15 @@ sdk-dns-consumer-check: sdk-quality
 	cd integration/library-consumers/ad-dns && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' ./...
 	cd integration/library-consumers/ad-dns && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=../../../.golangci.yml ./...
 	$(DNS_CONSUMER_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
+
+sdk-combined-consumer-check: sdk-quality
+	@files="$$(find integration/library-consumers/combined -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
+	if [ -n "$$files" ]; then printf 'Unformatted combined consumer Go files:\n%s\n' "$$files"; exit 1; fi
+	GOWORK=off GOPROXY=off $(GO) -C integration/library-consumers/combined mod tidy -diff
+	GOWORK=off $(GO) -C integration/library-consumers/combined vet ./...
+	cd integration/library-consumers/combined && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' ./...
+	cd integration/library-consumers/combined && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=../../../.golangci.yml ./...
+	GOWORK=off $(GO) -C integration/library-consumers/combined test -race -short -shuffle=on -count=3 -timeout=120s ./...
 
 tools: lint-tools
 	GOBIN="$(TOOLS_DIR)" $(GO) install golang.org/x/vuln/cmd/govulncheck@v1.1.4

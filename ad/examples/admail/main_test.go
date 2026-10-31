@@ -20,7 +20,7 @@ type fakeClient struct {
 }
 
 func (owner *fakeClient) FindUnique(_ context.Context, _ directory.Selector, attributes []string) (*client.Entry, error) {
-	if !reflect.DeepEqual(attributes, []string{"mail"}) {
+	if !reflect.DeepEqual(attributes, []string{"objectClass", "sAMAccountName", "userPrincipalName", "displayName", "mail", "proxyAddresses"}) {
 		owner.t.Error("unnecessary projection", attributes)
 	}
 	return owner.entry, owner.queryErr
@@ -33,31 +33,18 @@ func (owner *fakeClient) Close(ctx context.Context) error {
 	return owner.closeErr
 }
 
-func TestBareMailboxPolicy(t *testing.T) {
-	for _, value := range []string{"alice@example.test", "a+b@example.test"} {
-		if err := bareMailbox(value); err != nil {
-			t.Fatal(value, err)
-		}
-	}
-	for _, value := range []string{"", "alice", " Alice@example.test", "Name <alice@example.test>", "a@example.test,b@example.test", "a@example.test\r\nBcc: other@example.test", "a@example.test\x00", "ü@example.test", "\"a b\"@example.test"} {
-		if err := bareMailbox(value); err == nil {
-			t.Fatal("unsafe or unsupported mailbox accepted", value)
-		}
-	}
-}
-
 func TestLookupPreservesOutcomesAndSurfacesCleanup(t *testing.T) {
-	selector, err := directory.UserBySAM("alice")
-	if err != nil {
-		t.Fatal(err)
-	}
-	entry := &client.Entry{DN: "CN=alice", Attributes: []ldapclient.Attribute{{Name: "mail", Values: [][]byte{[]byte("alice@example.test")}}}}
+	entry := &client.Entry{DN: "CN=alice", Attributes: []ldapclient.Attribute{
+		{Name: "objectClass", Values: [][]byte{[]byte("person"), []byte("user")}},
+		{Name: "sAMAccountName", Values: [][]byte{[]byte("alice")}},
+		{Name: "mail", Values: [][]byte{[]byte("alice@example.test")}},
+	}}
 	cause := errors.New("cleanup failed")
 	for _, test := range []struct{ query, close error }{
 		{}, {directory.ErrNotFound, nil}, {directory.ErrAmbiguous, nil}, {nil, cause}, {directory.ErrNotFound, cause},
 	} {
 		owner := &fakeClient{entry: entry, queryErr: test.query, closeErr: test.close, t: t}
-		value, err := lookup(t.Context(), owner, selector)
+		value, err := lookup(t.Context(), owner, "alice")
 		if !owner.closed {
 			t.Fatal("owner leaked")
 		}

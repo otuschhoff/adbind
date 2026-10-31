@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"reflect"
 	"slices"
 	"strconv"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
+	addns "github.com/otuschhoff/adbind/ad/dns/ad"
 	"github.com/otuschhoff/adbind/ad/internal/endpointdial"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	"github.com/otuschhoff/adbind/ad/internal/ldaptransport"
@@ -69,6 +71,7 @@ type KeytabOptions struct {
 type Client struct {
 	options   Options
 	binder    *gssapi.Binder
+	dns       *addns.Client
 	owned     bool
 	mu        sync.Mutex
 	closed    bool
@@ -195,6 +198,49 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 	defer finish()
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_find_unique", started, resultErr) }()
+	return client.read(ctx, true, func(search *searcher, base string) (*ldapclient.Entry, error) {
+		return directory.FindUnique(ctx, search, base, selector, attributes)
+	})
+}
+
+// Search performs a complete, bounded, authenticated LDAP search without
+// replaying failed reads. The caller supplies the exact base, filter, scope,
+// attributes and non-paging controls; paging is owned by the bounded engine.
+// An empty base remains RootDSE, not the default base.
+// Requests must not be mutated concurrently. Results are owned snapshots.
+func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (entries []ldapclient.Entry, resultErr error) {
+	ctx, finish, err := client.begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	started := time.Now()
+	defer func() { client.options.Hooks.Completed(ctx, "ad_search", started, resultErr) }()
+	if request == nil {
+		return nil, fmt.Errorf("explicit LDAP search request required")
+	}
+	for _, control := range request.Controls {
+		valid := control != nil
+		if valid {
+			value := reflect.ValueOf(control)
+			valid = value.Kind() != reflect.Pointer || !value.IsNil()
+		}
+		if !valid || control.GetControlType() == ldap.ControlTypePaging {
+			return nil, fmt.Errorf("explicit non-paging LDAP controls required; paging is managed internally")
+		}
+	}
+	_, resultErr = client.read(ctx, false, func(search *searcher, _ string) (*ldapclient.Entry, error) {
+		var err error
+		entries, err = search.Search(ctx, request)
+		return nil, err
+	})
+	if resultErr != nil {
+		entries = nil
+	}
+	return entries, resultErr
+}
+
+func (client *Client) read(ctx context.Context, defaultBase bool, operation func(*searcher, string) (*ldapclient.Entry, error)) (entry *ldapclient.Entry, resultErr error) {
 	found, err := client.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleLDAP})
 	if err != nil {
 		return nil, err
@@ -235,7 +281,7 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 	}
 	search.client = client.session
 	base := client.base
-	if base == "" {
+	if defaultBase && base == "" {
 		metadata, err := directory.RootDSE(ctx, search)
 		if err != nil {
 			return nil, err
@@ -249,7 +295,7 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 		}
 		client.base = base
 	}
-	return directory.FindUnique(ctx, search, base, selector, attributes)
+	return operation(search, base)
 }
 
 func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endpoint) error {
@@ -287,7 +333,7 @@ func (dialer addressDialer) DialContext(ctx context.Context, network, _ string) 
 }
 
 // Close stops admission and joins queries/hooks, then closes owned sessions,
-// credentials and discovery in that order. Borrowed owners remain open.
+// credentials, discovery and AD-aware DNS in that order. Borrowed owners remain open.
 // A canceled cleanup still stops work; a later Close can finish the drain.
 func (client *Client) Close(ctx context.Context) error {
 	if ctx == nil {
@@ -322,6 +368,9 @@ func (client *Client) Close(ctx context.Context) error {
 	}
 	if client.owned {
 		result = errors.Join(result, client.options.Credentials.Close(ctx), client.options.Locator.Close(ctx))
+	}
+	if client.dns != nil {
+		result = errors.Join(result, client.dns.Close(ctx))
 	}
 	return result
 }

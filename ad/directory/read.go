@@ -1,4 +1,4 @@
-// Package directory provides schema-neutral, complete unique AD reads.
+// Package directory provides complete unique reads and typed AD Users/Groups.
 // It imposes no POSIX eligibility or SID/UID mapping.
 package directory
 
@@ -13,11 +13,12 @@ import (
 )
 
 var (
-	ErrNotFound           = errors.New("directory object not found")
-	ErrAmbiguous          = errors.New("directory result is ambiguous")
-	ErrMissingAttribute   = errors.New("directory attribute missing")
-	ErrAmbiguousAttribute = errors.New("directory attribute has multiple values")
-	ErrMalformed          = errors.New("malformed directory data")
+	ErrNotFound            = errors.New("directory object not found")
+	ErrAmbiguous           = errors.New("directory result is ambiguous")
+	ErrMissingAttribute    = errors.New("directory attribute missing")
+	ErrAmbiguousAttribute  = errors.New("directory attribute has multiple values")
+	ErrMalformed           = errors.New("malformed directory data")
+	ErrIncompleteAttribute = fmt.Errorf("%w: incomplete or ranged directory attribute", ErrMalformed)
 )
 
 type Searcher interface {
@@ -27,10 +28,18 @@ type Searcher interface {
 type Selector struct{ filter string }
 
 func UserBySAM(name string) (Selector, error) {
+	return accountSelector(name, "(&(objectCategory=person)(objectClass=user)")
+}
+
+func GroupBySAM(name string) (Selector, error) {
+	return accountSelector(name, "(&(objectClass=group)")
+}
+
+func accountSelector(name, prefix string) (Selector, error) {
 	if name == "" || len(name) > 1024 || strings.ContainsRune(name, 0) {
 		return Selector{}, fmt.Errorf("bounded account name required")
 	}
-	return Selector{filter: "(&(objectCategory=person)(objectClass=user)(sAMAccountName=" + ldap.EscapeFilter(name) + "))"}, nil
+	return Selector{filter: prefix + "(sAMAccountName=" + ldap.EscapeFilter(name) + "))"}, nil
 }
 
 func FindUnique(ctx context.Context, searcher Searcher, base string, selector Selector, attributes []string) (*ldapclient.Entry, error) {
@@ -79,30 +88,23 @@ func ownedEntry(entry ldapclient.Entry) *ldapclient.Entry {
 	return &copy
 }
 
-// SingleValue refuses absent, repeated attributes or multi-valued data.
-// Mailbox syntax and recipient policy belong to the importing application.
+// SingleValue refuses absent, repeated, ranged/optioned or multi-valued data.
+// It is schema-neutral; CanonicalMail applies the explicit AD mailbox policy.
 func SingleValue(entry *ldapclient.Entry, name string) (string, error) {
 	if entry == nil || name == "" {
 		return "", ErrMalformed
 	}
-	found := false
-	var values [][]byte
-	for _, attribute := range entry.Attributes {
-		if strings.EqualFold(attribute.Name, name) {
-			if found {
-				return "", ErrAmbiguousAttribute
-			}
-			found = true
-			values = attribute.Values
-		}
+	values, err := attributeValues(entry, name)
+	if err != nil {
+		return "", err
 	}
-	if !found || len(values) == 0 || len(values) == 1 && len(values[0]) == 0 {
+	if len(values) == 0 || len(values) == 1 && values[0] == "" {
 		return "", ErrMissingAttribute
 	}
 	if len(values) != 1 {
 		return "", ErrAmbiguousAttribute
 	}
-	return string(values[0]), nil
+	return values[0], nil
 }
 
 // RootDSE returns the complete, unique root metadata entry without guessing a

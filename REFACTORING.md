@@ -293,6 +293,12 @@ and additive consumer quality/race gates preserve the existing maintained
 selections. Production SLOs, native Windows and live AD qualification remain
 separate; see [D5 acceptance](GO_LIBRARY_DESIGN.md#d5-independent-dns-qualification).
 The library plan owns this track, not a second backlog here.
+The approved [AD application composition extension](GO_LIBRARY_DESIGN.md#10-unified-ad-application-composition)
+adds one cache-free AD DNS/discovery/credential owner, raw protected LDAP Search,
+typed Users/Groups metadata and primary-SMTP/single-mail selection. Independent
+Linux consumers exercise non-root operation and externally replaced private
+DC/keytab generations; existing application and legacy SDK DNS policies remain
+unchanged. This extends SDK composition, not optional L8 module isolation.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 
