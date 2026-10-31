@@ -1,0 +1,124 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/directory"
+	"github.com/otuschhoff/adbind/ad/discovery"
+	"github.com/otuschhoff/adbind/ad/discovery/dnsad"
+	addns "github.com/otuschhoff/adbind/ad/dns/ad"
+	"github.com/otuschhoff/adbind/ad/kerberos"
+	kdcdiscovery "github.com/otuschhoff/adbind/ad/kerberos/discovery"
+	"github.com/otuschhoff/adbind/ad/observe"
+)
+
+// ADOptions creates one owner of AD-aware DNS, service discovery, shared
+// keytab credentials and protected LDAP sessions, with no construction I/O.
+// DNS supplies the domain and default site. Discovery may customize site,
+// probing, controller bounds and hooks, but cannot install another DNS path.
+// Credentials must specify a realm and cannot replace composed KDC routing.
+// Leaf DNS/Credentials hooks and limits remain independently configurable.
+type ADOptions struct {
+	DNS         addns.Options
+	Discovery   DiscoveryOptions
+	Credentials kerberos.Options
+	BaseDN      string
+	Trust       *Trust
+	Protection  string
+	DialContext func(context.Context, string, string) (net.Conn, error)
+	Hooks       observe.Hooks
+}
+
+func NewAD(options ADOptions) (*Client, error) {
+	service := options.Discovery
+	if service.Domain != "" && !strings.EqualFold(strings.TrimSuffix(service.Domain, "."), strings.TrimSuffix(options.DNS.Domain, ".")) {
+		return nil, fmt.Errorf("service discovery and AD DNS domains differ")
+	}
+	if service.Resolver != nil || len(service.DNSServers) != 0 || len(service.FallbackDNSServers) != 0 ||
+		service.DialContext != nil || service.FallbackDelay != 0 || service.CacheMaxEntries != 0 || service.CacheMaxBytes != 0 {
+		return nil, fmt.Errorf("AD composition requires one AD DNS path")
+	}
+	if options.Credentials.KDCProvider != nil || options.Credentials.DialContext != nil || options.Credentials.Realm == "" {
+		return nil, fmt.Errorf("explicit realm and composed numeric KDC routing required")
+	}
+	dns, err := addns.New(options.DNS)
+	if err != nil {
+		return nil, err
+	}
+	resolver, err := dnsad.New(dns)
+	if err != nil {
+		return nil, errors.Join(err, dns.Close(context.Background()))
+	}
+	service.Domain, service.Resolver = options.DNS.Domain, resolver
+	if service.Site == "" {
+		service.Site = options.DNS.Site
+	}
+	locator, err := discovery.New(service)
+	if err != nil {
+		return nil, errors.Join(err, dns.Close(context.Background()))
+	}
+	provider, err := kdcdiscovery.New(locator, options.Credentials.Realm, options.Hooks)
+	if err != nil {
+		return nil, errors.Join(err, locator.Close(context.Background()), dns.Close(context.Background()))
+	}
+	credentialOptions := options.Credentials
+	credentialOptions.KDCProvider = provider
+	credentials, err := kerberos.New(credentialOptions)
+	if err != nil {
+		return nil, errors.Join(err, locator.Close(context.Background()), dns.Close(context.Background()))
+	}
+	owner, err := New(Options{Locator: locator, Credentials: credentials, Realm: options.Credentials.Realm,
+		BaseDN: options.BaseDN, Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks})
+	if err != nil {
+		return nil, errors.Join(err, credentials.Close(context.Background()), locator.Close(context.Background()), dns.Close(context.Background()))
+	}
+	owner.owned, owner.dns = true, dns
+	return owner, nil
+}
+
+// DNS returns a borrowed reference owned by NewAD. Do not close it separately.
+// Legacy constructors retain their existing DNS policy and return an error.
+func (client *Client) DNS() (*addns.Client, error) {
+	if client.dns == nil {
+		return nil, fmt.Errorf("AD-aware DNS requires NewAD")
+	}
+	return client.dns, nil
+}
+
+// Credentials returns a borrowed reference shared with the LDAP binder.
+// Release every acquired lease and delete every security context; do not close
+// this owner separately. Client.Close retires it only for owned constructors.
+func (client *Client) Credentials() *kerberos.Credentials { return client.options.Credentials }
+
+type RefreshResult struct {
+	DNS            addns.TopologyResult
+	LDAP, Kerberos discovery.Result
+}
+
+// Refresh explicitly requalifies DNS and rereads both service topologies.
+// Partial DNS qualification may retain a useful pool, but its error is returned
+// alongside all completed results. No credential or failed LDAP read is replayed.
+func (client *Client) Refresh(ctx context.Context) (result RefreshResult, resultErr error) {
+	ctx, finish, err := client.begin(ctx)
+	if err != nil {
+		return result, err
+	}
+	defer finish()
+	started := time.Now()
+	defer func() { client.options.Hooks.Completed(ctx, "ad_refresh", started, resultErr) }()
+	if client.dns != nil {
+		result.DNS, resultErr = client.dns.Refresh(ctx)
+	}
+	result.LDAP, err = client.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleLDAP, Refresh: true})
+	resultErr = errors.Join(resultErr, err)
+	result.Kerberos, err = client.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleKerberos, Refresh: true})
+	return result, errors.Join(resultErr, err)
+}
+
+func (client *Client) Users() *directory.Users   { return directory.NewUsers(client) }
+func (client *Client) Groups() *directory.Groups { return directory.NewGroups(client) }

@@ -1,0 +1,116 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"testing"
+
+	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/discovery"
+	"github.com/otuschhoff/adbind/ad/dns"
+	addns "github.com/otuschhoff/adbind/ad/dns/ad"
+	"github.com/otuschhoff/adbind/ad/kerberos"
+)
+
+func adOptions(t *testing.T) ADOptions {
+	t.Helper()
+	return ADOptions{DNS: addns.Options{Domain: "example.test", RecursionProbeZone: "external.test",
+		Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")}, DNS: dns.Options{
+			DialContext: func(context.Context, string, string) (net.Conn, error) {
+				t.Error("constructor/validation performed DNS I/O")
+				return nil, errors.New("unused dialer")
+			}}},
+		Credentials: kerberos.Options{Keytab: filepath.Join(t.TempDir(), "missing.keytab"), Principal: "mailer@EXAMPLE.TEST", Realm: "EXAMPLE.TEST"},
+		Protection:  "gss_seal"}
+}
+
+func TestADConstructorOwnsOneNoIOComposition(t *testing.T) {
+	options := adOptions(t)
+	owner, err := NewAD(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dns, err := owner.DNS()
+	if err != nil || dns.Snapshot().ActiveOperations != 0 || dns.Snapshot().Closed || owner.Credentials() != owner.options.Credentials {
+		t.Fatal("unexpected ownership", err)
+	}
+	if err := owner.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !dns.Snapshot().Closed {
+		t.Fatal("owned DNS not closed")
+	}
+	if _, err := owner.Credentials().Acquire(t.Context()); !errors.Is(err, kerberos.ErrClosed) {
+		t.Fatal(err)
+	}
+	if _, err := owner.options.Locator.Locate(t.Context(), discovery.Request{}); !errors.Is(err, discovery.ErrClosed) {
+		t.Fatal(err)
+	}
+	if _, err := owner.Search(t.Context(), nil); !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+	if _, err := owner.Users().FindBySAM(t.Context(), "alice"); !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+	if _, err := owner.Groups().FindBySAM(t.Context(), "admins"); !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+	if _, err := owner.Refresh(t.Context()); !errors.Is(err, ErrClosed) {
+		t.Fatal(err)
+	}
+	var missing context.Context
+	if _, err := owner.Refresh(missing); err == nil {
+		t.Fatal("nil refresh context accepted")
+	}
+}
+
+func TestADConstructorRejectsCompetingPathsAndRollsBack(t *testing.T) {
+	for _, edit := range []func(*ADOptions){
+		func(options *ADOptions) { options.DNS.Bootstrap = nil },
+		func(options *ADOptions) { options.Discovery.Domain = "other.test" },
+		func(options *ADOptions) { options.Discovery.DNSServers = []string{"192.0.2.1:53"} },
+		func(options *ADOptions) { options.Discovery.Resolver = &refusingResolver{} },
+		func(options *ADOptions) { options.Credentials.Realm = "" },
+		func(options *ADOptions) { options.Credentials.Keytab = "relative" },
+		func(options *ADOptions) { options.Credentials.Principal = "mailer@OTHER.TEST" },
+		func(options *ADOptions) { options.Credentials.KDCProvider = kerberos.KDCProviderFunc(nil) },
+		func(options *ADOptions) { options.Credentials.DialContext = (&net.Dialer{}).DialContext },
+		func(options *ADOptions) { options.BaseDN = "invalid" },
+		func(options *ADOptions) { options.Protection = "tls" },
+	} {
+		options := adOptions(t)
+		edit(&options)
+		if owner, err := NewAD(options); owner != nil || err == nil {
+			t.Fatal("invalid composition accepted")
+		}
+	}
+}
+
+func TestRawSearchValidationAndBorrowedOwners(t *testing.T) {
+	options, resolver := borrowedOptions(t)
+	owner, err := New(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.DNS(); err == nil {
+		t.Fatal("legacy DNS path silently switched")
+	}
+	var nilControl *ldap.ControlManageDsaIT
+	for _, request := range []*ldap.SearchRequest{nil, {Controls: []ldap.Control{nil}}, {Controls: []ldap.Control{nilControl}}, {Controls: []ldap.Control{ldap.NewControlPaging(1)}}} {
+		if rows, err := owner.Search(t.Context(), request); rows != nil || err == nil || resolver.calls.Load() != 0 {
+			t.Fatal("invalid request performed discovery", rows, err)
+		}
+	}
+	if rows, err := owner.Search(t.Context(), &ldap.SearchRequest{}); rows != nil || !errors.Is(err, resolver.cause) {
+		t.Fatal("outage became empty search success", rows, err)
+	}
+	if err := owner.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Credentials().Acquire(t.Context()); errors.Is(err, kerberos.ErrClosed) {
+		t.Fatal("borrowed credentials closed", err)
+	}
+}

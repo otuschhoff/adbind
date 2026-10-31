@@ -74,6 +74,16 @@ func checkCombinedHostCalls(t *testing.T, pkg listedPackage) {
 
 func combinedDNS(t *testing.T, resolver combinedResolver) string {
 	t.Helper()
+	return combinedDNSState(t, func() combinedResolver { return resolver })
+}
+
+func combinedDNSState(t *testing.T, current func() combinedResolver) string {
+	t.Helper()
+	return combinedDNSReplies(t, current, false)
+}
+
+func combinedDNSReplies(t *testing.T, current func() combinedResolver, partial bool) string {
+	t.Helper()
 	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -94,7 +104,8 @@ func combinedDNS(t *testing.T, resolver combinedResolver) string {
 				t.Error(err)
 				return
 			}
-			response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true}, Questions: request.Questions}
+			resolver := current()
+			response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true, RecursionAvailable: true}, Questions: request.Questions}
 			for _, question := range request.Questions {
 				header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 30}
 				name := question.Name.String()
@@ -108,14 +119,31 @@ func combinedDNS(t *testing.T, resolver combinedResolver) string {
 					if strings.HasPrefix(name, "_kerberos.") {
 						port = resolver.kdcPort
 					}
-					response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.SRVResource{Port: port, Target: dnsmessage.MustNewName("dc.example.test.")}})
+					response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.SRVResource{Port: port, Target: dnsmessage.MustNewName(resolver.hostname() + ".")}})
 				case dnsmessage.TypeA:
-					if name != "dc.example.test." {
+					if strings.HasSuffix(name, ".external.test.") {
+						response.Authoritative = false
+						response.RecursionAvailable = true
+					} else if partial && name == "unavailable.example.test." {
+						response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.AResource{A: [4]byte{192, 0, 2, 2}}})
+						continue
+					} else if name != resolver.hostname()+"." {
 						t.Error("unexpected host lookup", name)
 						return
 					}
 					response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}}})
 				case dnsmessage.TypeAAAA:
+					response.Authorities = append(response.Authorities, dnsmessage.Resource{
+						Header: dnsmessage.ResourceHeader{Name: dnsmessage.MustNewName("example.test."), Type: dnsmessage.TypeSOA, Class: dnsmessage.ClassINET, TTL: 30},
+						Body:   &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("dc.example.test."), MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: 30},
+					})
+				case dnsmessage.TypeNS:
+					response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.NSResource{NS: dnsmessage.MustNewName(resolver.hostname() + ".")}})
+					if partial {
+						response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.NSResource{NS: dnsmessage.MustNewName("unavailable.example.test.")}})
+					}
+				case dnsmessage.TypeSOA:
+					response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.SOAResource{NS: dnsmessage.MustNewName("dc.example.test."), MBox: dnsmessage.MustNewName("hostmaster.example.test."), MinTTL: 30}})
 				default:
 					t.Error("unexpected DNS type", question.Type)
 					return
@@ -231,13 +259,14 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(output)) != "independent combined AD consumer passed" || len(diagnostic) != 0 {
 		t.Fatalf("combined read-only runtime: %v\n%s\n%s", err, output, diagnostic)
 	}
+	qualifyCombinedReplacementRuntime(t, native, options, machine)
 	arguments := []string{"-domain", "example.test", "-dns", dns, "-realm", options.Realm, "-principal", options.Principal, "-keytab", options.Keytab, "-ca", ca}
 	scenarios := []struct {
 		name string
 		code int
 		text string
 	}{
-		{"alice", 0, "alice@example.test"}, {"missing", 3, "recipient not found"}, {"duplicate", 4, "recipient ambiguous"}, {"missingmail", 5, "mail attribute missing"}, {"multimail", 6, "mail attribute ambiguous"}, {"injection", 7, "mailbox rejected"}, {"display", 7, "mailbox rejected"}, {"outage", 75, "directory or mailbox failure"},
+		{"alice", 0, "alice@example.test"}, {"primary", 0, "Primary@example.test"}, {"missing", 3, "recipient not found"}, {"duplicate", 4, "recipient ambiguous"}, {"missingmail", 5, "mail attribute missing"}, {"multimail", 6, "mail attribute ambiguous"}, {"multiprimary", 6, "mail attribute ambiguous"}, {"badproxy", 7, "mailbox rejected"}, {"injection", 7, "mailbox rejected"}, {"display", 7, "mailbox rejected"}, {"outage", 75, "directory or mailbox failure"},
 	}
 	for _, binary := range []string{example, covered} {
 		if binary == covered {
@@ -253,7 +282,7 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 				}
 				code = exit.ExitCode()
 			}
-			if code != scenario.code || scenario.code == 0 && string(output) != "alice@example.test\n" || scenario.code != 0 && !strings.Contains(string(diagnostic), scenario.text) {
+			if code != scenario.code || scenario.code == 0 && string(output) != scenario.text+"\n" || scenario.code != 0 && !strings.Contains(string(diagnostic), scenario.text) {
 				t.Fatalf("example %s: code=%d error=%v output=%s diagnostic=%s", scenario.name, code, err, output, diagnostic)
 			}
 			if scenario.code != 0 && (len(output) != 0 || strings.Contains(string(diagnostic), "alice@example.test")) || scenario.code == 0 && len(diagnostic) != 0 {

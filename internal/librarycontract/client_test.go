@@ -38,14 +38,23 @@ func cleanupCombined(t *testing.T, close func(context.Context) error) {
 	})
 }
 
-type combinedResolver struct{ ldapPort, kdcPort uint16 }
+type combinedResolver struct {
+	ldapPort, kdcPort uint16
+	host              string
+}
 
 func (resolver combinedResolver) LookupSRV(_ context.Context, name string) (string, []*net.SRV, error) {
 	port := resolver.ldapPort
 	if strings.HasPrefix(name, "_kerberos.") {
 		port = resolver.kdcPort
 	}
-	return "", []*net.SRV{{Target: "dc.example.test.", Port: port}}, nil
+	return "", []*net.SRV{{Target: resolver.hostname() + ".", Port: port}}, nil
+}
+func (resolver combinedResolver) hostname() string {
+	if resolver.host == "" {
+		return "dc.example.test"
+	}
+	return resolver.host
 }
 func (combinedResolver) LookupHost(context.Context, string) ([]string, error) {
 	return []string{"127.0.0.1"}, nil
@@ -71,6 +80,11 @@ func combinedFixture(t *testing.T) (client.KeytabOptions, *ldaptest.Machine) {
 
 func combinedFixtureMetadata(t *testing.T, namingContext string) (client.KeytabOptions, *ldaptest.Machine) {
 	t.Helper()
+	return combinedFixtureHost(t, namingContext, "dc.example.test")
+}
+
+func combinedFixtureHost(t *testing.T, namingContext, host string) (client.KeytabOptions, *ldaptest.Machine) {
+	t.Helper()
 	kt := keytab.New()
 	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic combined credential", time.Now(), 1, 18); err != nil {
 		t.Fatal(err)
@@ -84,7 +98,7 @@ func combinedFixtureMetadata(t *testing.T, namingContext string) (client.KeytabO
 		t.Fatal(err)
 	}
 	clear(body)
-	machine := ldaptest.StartMachineHost(t, kt, "dc.example.test", func(request *ber.Packet, principal string) []byte {
+	machine := ldaptest.StartMachineHost(t, kt, host, func(request *ber.Packet, principal string) []byte {
 		if request.Children[1].Tag != ldap.ApplicationSearchRequest {
 			return nil
 		}
@@ -107,31 +121,51 @@ func combinedFixtureMetadata(t *testing.T, namingContext string) (client.KeytabO
 			t.Error("query escaped explicit directory scope")
 		}
 		attributes := query.Children[7].Children
-		if len(attributes) != 1 || attributes[0].Data.String() != "mail" {
-			t.Error("combined read imposed unrequested attributes")
+		if len(attributes) != 1 && len(attributes) != 6 {
+			t.Error("unexpected combined projection")
 		}
 		filter := query.Children[6]
-		if filter.Tag != 0 || len(filter.Children) != 3 || len(filter.Children[2].Children) != 2 || filter.Children[2].Children[0].Data.String() != "sAMAccountName" {
+		group := false
+		if filter.Tag == 0 && len(filter.Children) == 2 {
+			group = true
+			filter = filter.Children[1]
+		} else if filter.Tag == 0 && len(filter.Children) == 3 {
+			filter = filter.Children[2]
+		}
+		if filter.Tag != 3 || len(filter.Children) != 2 || filter.Children[0].Data.String() != "sAMAccountName" {
 			t.Error("unsafe combined selector")
 			return testldap.Done(id, 2, controls)
 		}
-		account := filter.Children[2].Children[1].Data.String()
+		account := filter.Children[1].Data.String()
 		values := []string{"alice@example.test"}
+		data := map[string][]string{"objectClass": {"top", "person", "user"}, "sAMAccountName": {account}}
+		if group {
+			data["objectClass"] = []string{"top", "group"}
+		}
 		switch account {
 		case "missing":
 			return done
 		case "missingmail":
-			return append(testldap.Entry(id, "CN=alice,DC=example,DC=test", nil), done...)
+			return append(testldap.Entry(id, "CN=alice,DC=example,DC=test", data), done...)
 		case "multimail":
 			values = []string{"one@example.test", "two@example.test"}
 		case "injection":
 			values = []string{"alice@example.test\r\nBcc: other@example.test"}
 		case "display":
 			values = []string{"Alice <alice@example.test>"}
+		case "primary":
+			data["proxyAddresses"] = []string{"smtp:alias@example.test", "SMTP:Primary@example.test", "X500:/o=example"}
+		case "multiprimary":
+			data["proxyAddresses"] = []string{"SMTP:one@example.test", "SMTP:two@example.test"}
+		case "badproxy":
+			data["proxyAddresses"] = []string{"SMTP:bad\r\n@example.test"}
+		case "rangedproxy":
+			data["proxyAddresses;range=0-1499"] = []string{"SMTP:primary@example.test"}
 		case "outage":
 			return append(testldap.Entry(id, "CN=partial,DC=example,DC=test", map[string][]string{"mail": values}), testldap.Done(id, 52, controls)...)
 		}
-		entry := testldap.Entry(id, "CN=alice,DC=example,DC=test", map[string][]string{"mail": values})
+		data["mail"] = values
+		entry := testldap.Entry(id, "CN=alice,DC=example,DC=test", data)
 		if account == "duplicate" {
 			entry = append(entry, testldap.Entry(id, "CN=other,DC=example,DC=test", map[string][]string{"mail": values})...)
 		}
@@ -145,7 +179,7 @@ func combinedFixtureMetadata(t *testing.T, namingContext string) (client.KeytabO
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client.KeytabOptions{Discovery: client.DiscoveryOptions{Domain: "example.test", Resolver: combinedResolver{portNumber(t, address.Host), portNumber(t, machine.KDC)}},
+	return client.KeytabOptions{Discovery: client.DiscoveryOptions{Domain: "example.test", Resolver: combinedResolver{ldapPort: portNumber(t, address.Host), kdcPort: portNumber(t, machine.KDC), host: host}},
 		Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: path, Trust: trust}, machine
 }
 

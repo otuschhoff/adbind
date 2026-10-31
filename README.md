@@ -1551,7 +1551,19 @@ survive domain/client close. Generation retirement drains users before closing
 owned credentials. POSIX identities, persistence/refresh, host/join policy,
 listeners and platform-service integration remain application-owned.
 
-For composed AD reads, use `ad/client.NewKeytab` with explicit `Discovery`
+For one AD-aware DNS/ticket/LDAP application owner, use `ad/client.NewAD` with
+explicit `dns/ad.Options`, keytab-backed `kerberos.Options` and verified trust.
+`DNS()` borrows its cache-free AD-aware DNS facade; `Credentials()` shares the
+LDAP binder's credential cache. `Search` supports self-written complete bounded
+LDAP reads, while `Users().FindBySAM` and `Groups().FindBySAM` provide typed
+metadata helpers. `User.CanonicalMail` selects one primary uppercase `SMTP:`
+proxy address, falling back to a single `mail` only if there is no primary;
+conflicting/malformed data is an error, not an arbitrary address selection.
+Explicit `Refresh` requalifies DNS and LDAP/KDC endpoints with partial failures
+returned. See [application composition decisions](GO_LIBRARY_DESIGN.md#10-unified-ad-application-composition)
+and [ownership, query and mail contracts](ad/README.md#one-application-owner-dns-tickets-and-ldap).
+
+For legacy composed AD reads, use `ad/client.NewKeytab` with explicit `Discovery`
 domain/DNS options, realm, principal, provisioned absolute keytab and trust.
 `New` instead borrows an existing locator and credential owner. Both constructors
 perform no I/O; load trust explicitly first. `FindUnique` consults route health,
@@ -1563,7 +1575,8 @@ and discovery; borrowed dependencies remain open.
 
 The runnable [admail example](ad/examples/admail/main.go) requires explicit
 `-domain`, numeric `-dns IP:port`, `-realm`, `-principal`, `-keytab`, `-ca` and
-one account. It emits one validated ASCII bare mailbox only after successful
+one account. It uses typed Users and primary-SMTP/single-mail selection, emitting
+one validated ASCII bare mailbox only after successful
 cleanup, with distinct missing/ambiguous recipient/mail, invalid-mailbox and
 directory/cleanup outcomes. It neither sends mail nor authorizes relaying.
 See the [independent combined consumer](integration/library-consumers/combined/main.go)

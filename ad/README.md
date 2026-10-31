@@ -10,13 +10,14 @@ qualification is pinned to Go 1.26.9. The SDK and application use the
 |---|---|
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
 | [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
+| [discovery/dnsad](discovery/dnsad) | Borrowed AD-aware DNS-to-service-discovery adapter; explicit topology refresh |
 | [kerberos](kerberos) | Provisioned keytab credentials and scoped leases; no LDAP/discovery dependency |
 | [kerberos/keytab](kerberos/keytab) | Read-only principal inspection and selection |
 | [kerberos/discovery](kerberos/discovery) | Optional locator-to-KDC-provider adapter |
 | [ldapclient](ldapclient) | Fixed-endpoint protected LDAP with explicit trust; no Kerberos/discovery dependency |
 | [ldapclient/gssapi](ldapclient/gssapi) | Optional borrowed Kerberos binder |
-| [directory](directory) | Schema-neutral unique/mail reads; no POSIX mapping |
-| [client](client) | Optional composed discovery/credential/directory owner |
+| [directory](directory) | Schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
+| [client](client) | Optional shared AD DNS/discovery/credential owner; raw and typed protected LDAP reads |
 | [observe](observe) | Instance hooks and redacted operation outcomes |
 | [dns](dns) | Explicit-server cache-free typed queries and complete host/SRV lookups; no AD discovery dependency |
 | [dns/ad](dns/ad) | On-demand AD DNS qualification and cache-free all-name queries; requires explicit bootstrap and external probe zone |
@@ -139,12 +140,88 @@ generation without destroying outstanding leases. Diagnostics never contain
 passwords, keytab bytes, tickets or wire-token payloads.
 
 Reads are bounded by context and configured entry/byte/page capacities; default
-total work budgets are five seconds. Partial pages/ranges, protection failure
+total work budgets are five seconds. Partial pages, protection failure
 and cancellation are errors, not successful subsets or missing recipients.
 The composed client does not replay failed reads; verified authenticated RootDSE
 is required when BaseDN is omitted. Use `errors.Is` with package sentinel errors
 for missing/ambiguous entries or attributes, closed/capacity/protection outcomes.
 Neither discovery nor a `mail` attribute authorizes mail relaying.
+
+### One application owner: DNS, tickets and LDAP
+
+Use `client.NewAD(client.ADOptions{DNS: dnsOptions, Credentials: keytabOptions,
+Trust: trust})`, where `DNS` is `dns/ad.Options` and `Credentials` is
+`kerberos.Options` with an explicit realm, principal and absolute keytab.
+Load trust separately. Construction performs no file/network I/O.
+Service discovery borrows the owned cache-free AD DNS facade; KDC and LDAP
+connections dial discovered numeric addresses while retaining logical
+FQDN/SRV-port identities for Kerberos and TLS. No ambient DNS path is installed.
+Competing resolver/server/cache options, KDC providers and credential dialers
+are rejected. DNS dial hooks and LDAP `DialContext` receive numeric endpoints.
+
+- `owner.DNS()` returns a borrowed AD DNS facade for typed queries and complete
+  host/SRV lookups, including metadata and topology diagnostics.
+- `owner.Credentials().Acquire(ctx)` returns a shared scoped lease for
+  `ServiceTicket` metadata and opaque `NewSecurityContext` operations. Release
+  leases and delete security contexts before closing the application owner.
+- `owner.Search(ctx, request)` performs a complete bounded raw LDAP search with
+  the caller's exact base, scope, filter, attributes and non-paging controls.
+  Empty base is not replaced with `BaseDN`; it remains the caller's root search.
+  Paging is managed internally; supplied paging/nil controls are explicit
+  input errors. Caller requests must not be mutated concurrently.
+- `owner.Users().FindBySAM(ctx, account)` and
+  `owner.Groups().FindBySAM(ctx, account)` provide escaped, complete unique
+  metadata reads through the same authenticated session and credential cache.
+  These do not impose SID/UID eligibility, enumerate memberships, or expand
+  AD ranged attributes. Use raw searches and explicit range handling for those
+  schema-specific requirements; search paging alone does not prove complete
+  `member`/`memberOf` values.
+- `owner.Refresh(ctx)` requalifies AD DNS and refreshes LDAP/KDC service topology.
+  A partially qualified usable pool still returns its DNS error alongside all
+  completed results. The adapter's void `Invalidate` only denotes cache
+  invalidation (there are no reusable answers), not DNS topology refresh.
+  Resolver-compatible results cannot carry DNS query metadata; inspect the
+  borrowed facade and configure its observation hooks for that evidence.
+
+For the canonical-mail workflow:
+
+```go
+user, err := owner.Users().FindBySAM(ctx, "alice")
+if err != nil {
+    return "", err
+}
+return user.CanonicalMail()
+```
+
+`CanonicalMail` chooses exactly one uppercase `SMTP:` value in
+`proxyAddresses`; only if none exists does it fall back to one `mail` value.
+Lowercase `smtp:` aliases and UPNs are never fallback recipients. Duplicate
+primary/mail values, repeated attribute blocks, malformed SMTP aliases and
+mixed-case SMTP prefixes return explicit errors. A different valid `mail`
+does not override a primary. Mail-less Users/Groups remain valid metadata
+objects; explicit mail selection returns `ErrMissingAttribute`. Selected
+mailboxes preserve stored spelling and must be printable ASCII bare addresses
+of at most 254 bytes, without whitespace, display names or header injection.
+`ErrInvalidMail` also matches `ErrMalformed`.
+Ranged/optioned proxy or mail projections return `ErrIncompleteAttribute`
+(also `ErrMalformed`), never a fallback recipient. Callers needing ranged
+attribute retrieval must explicitly assemble a complete bounded projection.
+
+`Close` drains LDAP, owned credentials, service discovery and AD DNS. Do not
+close borrowed leaf references or use them after starting application cleanup.
+`New` still borrows owners; `NewKeytab` retains its existing explicit-DNS/cache
+policy and does not silently adopt AD DNS. Its `DNS()` accessor reports that
+AD-aware DNS requires `NewAD`. The existing mail command retains its explicit
+DNS flags but now uses typed Users and canonical-mail selection.
+None of these APIs provisions credentials, exports ticket/key bytes, writes
+LDAP, loads a system ccache, performs password login, or supplies Windows SSO.
+
+The independent combined consumer qualifies raw/typed/ticket access, separate
+owners and cleanup failures. Its explicit Linux `--qualify` mode requires a
+non-root process and externally coordinated private DC/keytab replacement.
+The same workflow runs against copied-source and replacement-free archived
+executables. This is offline synthetic qualification, not live AD or native
+Windows certification.
 
 See the runnable [admail example](examples/admail) and the
 [independent consumers](../integration/library-consumers). The example resolves
@@ -174,7 +251,8 @@ explicit. No performance/SLO claim transfers automatically from the daemon.
 ## Offline candidate archives and release checklist
 
 For DNS-specific consumer quality and native private-fixture controls, run
-`GOPROXY=off make sdk-check sdk-dns-consumer-check`. The archive gate additionally
+`GOPROXY=off make sdk-check sdk-dns-consumer-check sdk-combined-consumer-check`.
+The archive gate additionally
 builds independent `dns` and `ad-dns` consumers with ordinary SDK requirements,
 fresh module caches and no replacements. It runs three fresh AD-DNS measurement
 processes in read-only working/home directories. Source-bootstrap runs of

@@ -39,7 +39,8 @@ an explicit later decision, described in section 9.
 
 The first supported consumer is a sendmail-style application's recipient
 resolver: discover DCs/KDCs, authenticate using an already-provisioned keytab,
-perform a bounded LDAP lookup and obtain a user's `mail` attribute. SMTP
+perform a bounded LDAP lookup and obtain a canonical mail address (primary
+uppercase `SMTP:` proxy address, then single `mail` fallback). SMTP
 delivery, queueing, submission policy and sendmail CLI compatibility belong
 to that application, not this SDK.
 
@@ -1144,7 +1145,9 @@ go -C ad run ./examples/admail \
   -keytab /run/credentials/mailer.keytab -ca /etc/mailer/ad-ca.pem alice
 ```
 
-It requests only `mail`, validates one printable-ASCII bare mailbox of at most
+Originally it requested only `mail`; the approved application-composition
+extension now uses typed Users and primary-SMTP/single-mail selection described
+in section 10. It validates one printable-ASCII bare mailbox of at most
 254 bytes (no whitespace, CR/LF, display name or inferred address), and completes
 independent one-second cleanup before emitting the address and newline.
 Statuses are 0 success, 3 missing recipient, 4 duplicate recipient, 5 missing
@@ -1461,6 +1464,107 @@ demonstrate both package and module isolation. The discovery consumer's build
 list, not just its compiled packages, excludes LDAP/Kerberos modules. Document
 the added multi-module release/compatibility cost and preserve SDK consumers
 through an explicit migration policy.
+
+## 10. Unified AD application composition
+
+**Status:** implemented and qualified in offline private-fixture and
+replacement-free archive scope on `3480e0b` plus these changes; unpublished.
+
+**Objective:** one non-root-capable Go application owner provides AD-aware,
+cache-free DNS, shared keytab ticket/GSSAPI queries, and either caller-written
+LDAP searches or typed AD Users/Groups metadata reads. This is additive SDK
+composition, not optional L8 module splitting or daemon policy migration.
+
+**Structure:** [client.NewAD](ad/client/ad.go) creates the public AD DNS facade,
+the borrowed [discovery/dnsad adapter](ad/discovery/dnsad/resolver.go), a service
+locator, its existing numeric KDC adapter, one credential owner, and protected
+LDAP sessions. DNS qualification keeps its private control plane; service
+discovery does not become a second authoritative DNS registry. Constructors
+perform no I/O. Trust loading and keytab provisioning remain explicit external
+operations. Competing DNS paths/KDC providers/credential dialers fail early.
+DNS/credential leaf limits and hooks remain configurable.
+
+**Implementation decisions:**
+
+1. Borrowed `DNS()` and `Credentials()` references expose existing leaf query/
+   lease contracts without exporting connections, clients, tickets or keys.
+   They must not be closed separately or used after starting owner cleanup.
+   Close order is LDAP work/sessions, credentials, service locator, AD DNS.
+   Borrowed `New` owners and legacy `NewKeytab` DNS policy remain unchanged.
+2. [Search and FindUnique](ad/client/client.go) share authenticated endpoint
+   selection, numeric dialing, retained-session replacement, transport-health
+   evidence, cancellation/drain and no-replay policy. Raw Search preserves
+   caller base/scope/filter/projection/non-paging controls; empty base is not
+   rewritten. The existing bounded paging engine owns pagination; nil/typed-nil
+   and supplied paging controls fail explicitly. Caller requests cannot be
+   mutated concurrently. Unique reads still use verified RootDSE when no
+   explicit default base exists.
+3. [Users/Groups](ad/directory/objects.go) layer escaped SAM selectors and
+   complete unique reads over a borrowed `UniqueFinder`. Returned metadata is
+   deeply owned; malformed DNs/classes/accounts and ambiguous scalar metadata
+   fail explicitly. Optional metadata and mail absence do not invalidate an
+   otherwise valid object. Computer objects are not accepted as typed Users.
+   These are metadata abstractions, not membership enumeration, POSIX mapping,
+   cross-domain referral traversal or transitive-group expansion. Raw searches
+   expose AD ranged attributes unchanged; paging does not expand them.
+4. [CanonicalMail](ad/directory/mail.go) uses the user-approved policy: exactly
+   one primary uppercase `SMTP:` proxy address; single `mail` fallback only
+   when no primary exists. Lowercase aliases/UPNs are never selected instead.
+   Duplicate primaries/mail values/attribute blocks and malformed SMTP/mail
+   values fail explicitly, even when another valid candidate exists. Other
+   proxy address types are not interpreted. A different valid `mail` value
+   does not override a primary. Ranged/optioned attributes return
+   `ErrIncompleteAttribute` rather than treating missing primary evidence as
+   permission to use the mail fallback. Output preserves stored spelling and
+   the existing ASCII bare-mailbox/254-byte safety contract; it does not authorize
+   delivery or relaying. The [mail command](ad/examples/admail/main.go) uses
+   typed Users while retaining its explicit legacy DNS flags and exit codes.
+5. Explicit composed Refresh requalifies DNS and rereads LDAP/KDC endpoints.
+   Partial qualification can retain a usable pool, but returns the DNS error
+   and completed topology results. The resolver's void Invalidate is a truthful
+   cache-free no-op, never an error-discarding topology refresh. Adapter-compatible
+   net results cannot carry DNS metadata; callers inspect the owned facade's
+   snapshots/query metadata and configure its redacted observation hooks.
+   Failed LDAP reads and credential operations are not automatically replayed
+   across endpoint or credential-generation changes.
+
+**Qualification:** focused SDK controls cover constructor/no-I/O rollback,
+borrowed ownership, input validation, complete unique result shapes, selector
+escaping, snapshots, class/account errors, mail absence/ambiguity/injection and
+primary precedence. Native private peers exercise both TLS and GSS confidentiality,
+raw root searches/non-paging controls, one shared LDAP session and AS/TGS cache,
+partial DNS-refresh evidence and rejected partial LDAP results under race.
+The independent combined consumer exercises the same supported surfaces,
+multiple owners and downstream cleanup errors. Explicit Linux qualification
+requires a non-root executable; the parent replaces a synthetic keytab and
+switches private DNS to a different FQDN/SRV-port KDC/LDAP pair. It verifies
+fresh service routing, opaque ticket/context operations, retired old credential
+generation, new LDAP binding and owned-leaf Close without application writes.
+Both copied-source and replacement-free archived executables run this handoff.
+The keytab's machine key stays constant; an unrelated synthetic entry changes
+its real byte generation. This proves replacement detection/retirement, not
+live AD key rotation or cross-realm behavior.
+
+**Maintained gates:** original root/SDK selections remain intact; additive
+`sdk-combined-consumer-check` covers format, offline tidy, vet, pinned SA lint,
+configured lint and shuffled invocation races, and is wired into SDK CI.
+Archive consumers still use fresh caches and ordinary replacement-free SDK
+requirements. No publication, live AD, native Windows/SSPI/password login,
+system credential cache, stronger module isolation or production SLO is claimed.
+
+**Verification:** the complete maintained `make check` passes all original
+selections/deadlines and both additive consumer gates. `sdk-archive-check`
+passes six independent Linux/Windows compiled consumers, the UID1000 combined
+replacement workflow and the unchanged three DNS measurement runs. Combined
+compiled closures are 301/304 package nodes; discovery/Kerberos/core-DNS/
+AD-DNS leaf boundaries and the frozen DNS/discovery exported surface remain
+intact. Configured lint is zero; uncapped default lint is root1084/SDK0/
+combined-consumer0, with an identical root occurrence multiset to D5.
+Owner-local directory/client/adapter coverage is 97.2%/70.9%/66.7%; the separate
+instrumented private-peer races additionally exercise network/session paths.
+One earlier full attempt hit the unchanged shipped password fixture's startup
+cache-generation protection; its exact race30 replay and complete maintained
+rerun pass. No production policy, assertion, deadline or selection was weakened.
 
 ## AD-aware DNS track
 
