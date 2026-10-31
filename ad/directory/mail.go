@@ -3,11 +3,10 @@ package directory
 import (
 	"errors"
 	"fmt"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"net/mail"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/otuschhoff/adbind/ad/ldapclient"
 )
 
 var ErrInvalidMail = fmt.Errorf("%w: not a single supported bare mailbox", ErrMalformed)
@@ -18,7 +17,7 @@ var ErrInvalidMail = fmt.Errorf("%w: not a single supported bare mailbox", ErrMa
 // primary/mail values, malformed SMTP aliases and mixed-case SMTP prefixes
 // fail explicitly. A different valid mail value does not override a primary.
 // Output preserves stored spelling; this does not authorize delivery/relaying.
-func CanonicalMail(entry *ldapclient.Entry) (string, error) {
+func CanonicalMail(entry *adldap.Entry) (string, error) {
 	proxies, err := attributeValues(entry, "proxyAddresses")
 	if err != nil {
 		return "", err

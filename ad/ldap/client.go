@@ -1,21 +1,20 @@
-// Package ldapclient owns fixed-endpoint protected LDAP sessions and bounded reads.
+// Package ldap owns fixed-endpoint protected LDAP sessions and bounded reads.
 // It does not import discovery, Kerberos, POSIX mapping or application state.
-package ldapclient
+package ldap
 
 import (
 	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"net"
-	"sync"
-	"time"
-
-	"github.com/go-ldap/ldap/v3"
+	ldapwire "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
 	"github.com/otuschhoff/adbind/ad/observe"
+	"net"
+	"sync"
+	"time"
 )
 
 var (
@@ -83,7 +82,7 @@ type Client struct {
 	closed  bool
 	active  int
 	changed chan struct{}
-	session *ldap.Conn
+	session *ldapwire.Conn
 	raw     net.Conn
 }
 
@@ -180,7 +179,7 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 // Search requires complete paging receipts and refuses partial results,
 // referrals, repeated cookies and aggregate record/byte limit violations.
 // The request is copied; controls are not mutated.
-func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (entries []Entry, resultErr error) {
+func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) {
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -207,11 +206,11 @@ func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (
 		limit = request.SizeLimit
 	}
 	size := min(client.options.PageSize, limit)
-	rows, err := ldapread.Paging(ctx, func(ctx context.Context, query *ldap.SearchRequest) (*ldap.SearchResult, error) {
+	rows, err := ldapread.Paging(ctx, func(ctx context.Context, query *ldapwire.SearchRequest) (*ldapwire.SearchResult, error) {
 		return ldapread.SearchBounded(ctx, client.session, query, client.options.MaxBytes)
 	}, request, ldapread.PagingOptions{PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true})
 	if err != nil {
-		if ldap.IsErrorWithCode(err, ldap.LDAPResultAdminLimitExceeded) {
+		if ldapwire.IsErrorWithCode(err, ldapwire.LDAPResultAdminLimitExceeded) {
 			err = errors.Join(ErrCapacity, err)
 		}
 		return nil, err

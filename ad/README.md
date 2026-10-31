@@ -8,19 +8,65 @@ qualification is pinned to Go 1.26.9. The SDK and application use the
 
 | Package | Contract |
 |---|---|
-| [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
-| [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
-| [discovery/dnsad](discovery/dnsad) | Borrowed AD-aware DNS-to-service-discovery adapter; explicit topology refresh |
+| [adclient](adclient) | Combined AD application client: shared AD DNS, discovery, credentials and protected raw/typed LDAP reads |
+| [addns](addns) | AD-aware DNS client: qualified AD servers and cache-free all-name queries; no LDAP/Kerberos |
+| [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
+| [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust; no Kerberos/discovery dependency |
+| [directory](directory) | Schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
 | [kerberos](kerberos) | Provisioned keytab credentials and scoped leases; no LDAP/discovery dependency |
+| [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
+| [discovery/addns](discovery/addns) | Optional borrowed AD DNS-to-discovery adapter; normally wired by `adclient.NewAD` |
+| [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
 | [kerberos/keytab](kerberos/keytab) | Read-only principal inspection and selection |
 | [kerberos/discovery](kerberos/discovery) | Optional locator-to-KDC-provider adapter |
-| [ldapclient](ldapclient) | Fixed-endpoint protected LDAP with explicit trust; no Kerberos/discovery dependency |
-| [ldapclient/gssapi](ldapclient/gssapi) | Optional borrowed Kerberos binder |
-| [directory](directory) | Schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
-| [client](client) | Optional shared AD DNS/discovery/credential owner; raw and typed protected LDAP reads |
+| [ldap/gssapi](ldap/gssapi) | Optional borrowed Kerberos binder |
 | [observe](observe) | Instance hooks and redacted operation outcomes |
-| [dns](dns) | Explicit-server cache-free typed queries and complete host/SRV lookups; no AD discovery dependency |
-| [dns/ad](dns/ad) | On-demand AD DNS qualification and cache-free all-name queries; requires explicit bootstrap and external probe zone |
+
+Every import starts with `github.com/otuschhoff/adbind/ad/`:
+
+```go
+import "github.com/otuschhoff/adbind/ad/adclient" // combined AD application client
+import "github.com/otuschhoff/adbind/ad/addns"    // AD-aware DNS only
+import "github.com/otuschhoff/adbind/ad/dns"      // generic DNS only
+```
+
+Use `adclient.NewAD` for an application needing DNS, tickets and LDAP together;
+use `addns.New` for just AD-aware DNS. `dns.New` does not discover AD servers.
+These are package names within one SDK module, not separate feature modules.
+Optional adapters stay beneath the feature they extend.
+
+When using both protected LDAP and LDAP request types, use distinct aliases:
+
+```go
+import (
+    adldap "github.com/otuschhoff/adbind/ad/ldap"
+    ldapwire "github.com/go-ldap/ldap/v3"
+)
+```
+
+`adldap.New` owns protected transport/search operations; `ldapwire.NewSearchRequest`
+constructs request/filter/scope/control values. The third-party package is not
+the SDK client. The DNS-to-discovery adapter may be imported as `dnsdiscovery`
+from `github.com/otuschhoff/adbind/ad/discovery/addns` when composing leaves
+manually; the combined client wires it without an extra application import.
+
+### Breaking import migration (unpublished SDK)
+
+The public paths were deliberately migrated, not retained as deprecated aliases:
+
+| Retired import suffix | Current suffix | Package name |
+|---|---|---|
+| `client` | `adclient` | `adclient` |
+| `dns/ad` | `addns` | `addns` |
+| `ldapclient` / `ldapclient/gssapi` | `ldap` / `ldap/gssapi` | `ldap` / `gssapi` |
+| `discovery/dnsad` | `discovery/addns` | `addns` (suggested alias `dnsdiscovery`) |
+
+Update both import strings and qualifiers (`client.NewAD` becomes
+`adclient.NewAD`; the formerly default DNS package name `ad` becomes `addns`).
+Retired paths no longer build. API behavior, types, constructors, ownership,
+limits and protection policies otherwise remain unchanged. The module path
+and local development `replace` target remain `github.com/otuschhoff/adbind/ad`
+and the SDK directory. No release/tag/publication is implied by this migration.
 
 Importing a leaf selects its Go package closure, not the daemon. A single SDK
 manifest still requires modules used by other SDK features. Downstream `go mod
@@ -36,7 +82,7 @@ the explicit-server DNS core from the implemented AD-aware facade.
 host/SRV convenience lookups, atomic server replacement and independent Close.
 It does not discover AD servers, read OS resolver configuration or retain
 positive/negative answers; every admitted data operation uses fresh wire work.
-The `ad/dns/ad` facade is implemented and qualified in D3's offline
+The `ad/addns` facade is implemented and qualified in D3's offline
 private-fixture, source-bootstrap scope and composes the
 qualified private D2 topology owner. D4's compatible adoption is qualified in
 offline compatibility scope: current discovery and application caches share bounded
@@ -84,11 +130,11 @@ qualifies replacement-free core/facade archive consumers; see the
 [phase evidence and limits](../GO_LIBRARY_DESIGN.md#d1-d5-implementation-phases-and-acceptance).
 
 The private D2 topology owner remains an `internal` implementation, not an
-importer surface. Use `dns/ad`, not its private packages.
+importer surface. Use `addns`, not its private packages.
 
 For AD-aware DNS, construct `addns.New(addns.Options{Domain: "ad.example",
 Bootstrap: endpoints, RecursionProbeZone: "external.example"})`, importing
-`github.com/otuschhoff/adbind/ad/dns/ad` as `addns`. Bootstrap endpoints are
+`github.com/otuschhoff/adbind/ad/addns` as `addns`. Bootstrap endpoints are
 numeric and control-plane only. DNS supplies the core's limits/dial/hooks;
 DNS.Servers must be empty. Optional facade limits bound raw candidates,
 addresses and probe workers; refresh cadence/spacing/stale bounds have the
@@ -112,7 +158,7 @@ Snapshot copies selected eligible topology and data health; its top-level
 ActiveAttempts is shared control/data usage. Close stops/cancels/joins both
 owners and can report ErrCleanupIncomplete for later retry. Borrowed hooks and
 dialers survive and must honor cancellation; observers must not join Close
-synchronously. See the [no-I/O example](dns/ad/example_test.go) and
+synchronously. See the [no-I/O example](addns/example_test.go) and
 [private cold/warm consumer](../integration/library-consumers/ad-dns).
 
 The `internal/` packages are not importer APIs. `compat/` bridges exist for
@@ -149,8 +195,8 @@ Neither discovery nor a `mail` attribute authorizes mail relaying.
 
 ### One application owner: DNS, tickets and LDAP
 
-Use `client.NewAD(client.ADOptions{DNS: dnsOptions, Credentials: keytabOptions,
-Trust: trust})`, where `DNS` is `dns/ad.Options` and `Credentials` is
+Use `adclient.NewAD(adclient.ADOptions{DNS: dnsOptions, Credentials: keytabOptions,
+Trust: trust})`, where `DNS` is `addns.Options` and `Credentials` is
 `kerberos.Options` with an explicit realm, principal and absolute keytab.
 Load trust separately. Construction performs no file/network I/O.
 Service discovery borrows the owned cache-free AD DNS facade; KDC and LDAP

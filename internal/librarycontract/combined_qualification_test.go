@@ -16,12 +16,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/client"
+	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
 
-func qualifyCombinedReplacementRuntime(t *testing.T, binary string, options client.KeytabOptions, machine *ldaptest.Machine) {
+func qualifyCombinedReplacementRuntime(t *testing.T, binary string, options adclient.KeytabOptions, machine *ldaptest.Machine) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Log("explicit non-root/change qualification is Linux-only")
@@ -51,7 +51,7 @@ func qualifyCombinedReplacementRuntime(t *testing.T, binary string, options clie
 
 // Both copied-source and replacement-free archived executables use this same
 // external fixture handoff. The application never writes its keytab or trust.
-func qualifyCombinedConsumer(t *testing.T, binary string, options client.KeytabOptions, ca, dns string, switched func()) {
+func qualifyCombinedConsumer(t *testing.T, binary string, options adclient.KeytabOptions, ca, dns string, switched func()) {
 	t.Helper()
 	if runtime.GOOS != "linux" {
 		t.Log("explicit non-root/change qualification is Linux-only")

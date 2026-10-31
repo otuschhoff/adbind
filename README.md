@@ -1531,7 +1531,7 @@ bootstrap only; candidate application manifests remove it. No SDK is published.
 The separately approved [AD-aware DNS track](GO_LIBRARY_DESIGN.md#ad-aware-dns-track)
 has completed D0 and qualified the D1 [cache-free DNS core](ad/dns) with explicit
 servers and an isolated source-bootstrap consumer. D2's private topology owner
-is qualified; D3's [AD-aware facade](ad/dns/ad) is qualified in offline
+is qualified; D3's [AD-aware facade](ad/addns) is qualified in offline
 private-fixture, source-bootstrap scope,
 with on-demand refresh and explicit recursive probes, independently of optional L8.
 Existing application DNS behavior remains unchanged. D4's compatible adoption
@@ -1551,8 +1551,8 @@ survive domain/client close. Generation retirement drains users before closing
 owned credentials. POSIX identities, persistence/refresh, host/join policy,
 listeners and platform-service integration remain application-owned.
 
-For one AD-aware DNS/ticket/LDAP application owner, use `ad/client.NewAD` with
-explicit `dns/ad.Options`, keytab-backed `kerberos.Options` and verified trust.
+For one AD-aware DNS/ticket/LDAP application owner, use `ad/adclient.NewAD` with
+explicit `addns.Options`, keytab-backed `kerberos.Options` and verified trust.
 `DNS()` borrows its cache-free AD-aware DNS facade; `Credentials()` shares the
 LDAP binder's credential cache. `Search` supports self-written complete bounded
 LDAP reads, while `Users().FindBySAM` and `Groups().FindBySAM` provide typed
@@ -1562,8 +1562,12 @@ conflicting/malformed data is an error, not an arbitrary address selection.
 Explicit `Refresh` requalifies DNS and LDAP/KDC endpoints with partial failures
 returned. See [application composition decisions](GO_LIBRARY_DESIGN.md#10-unified-ad-application-composition)
 and [ownership, query and mail contracts](ad/README.md#one-application-owner-dns-tickets-and-ldap).
+The public SDK uses flat feature imports: `github.com/otuschhoff/adbind/ad/adclient`
+for the combined client, `/addns` for AD-aware DNS only, `/dns` for generic DNS,
+and `/ldap` for protected LDAP only. Old SDK import paths were removed, not
+retained as aliases; see the [breaking import map](ad/README.md#breaking-import-migration-unpublished-sdk).
 
-For legacy composed AD reads, use `ad/client.NewKeytab` with explicit `Discovery`
+For legacy composed AD reads, use `ad/adclient.NewKeytab` with explicit `Discovery`
 domain/DNS options, realm, principal, provisioned absolute keytab and trust.
 `New` instead borrows an existing locator and credential owner. Both constructors
 perform no I/O; load trust explicitly first. `FindUnique` consults route health,
@@ -1582,11 +1586,11 @@ directory/cleanup outcomes. It neither sends mail nor authorizes relaying.
 See the [independent combined consumer](integration/library-consumers/combined/main.go)
 and [L5 ownership, exit statuses and measured limits](GO_LIBRARY_DESIGN.md#l5-add-the-optional-ad-facade-and-real-consumer-examples).
 
-For fixed-endpoint reads, use `ad/ldapclient.New` with an explicit endpoint and
+For fixed-endpoint reads, use `ad/ldap.New` with an explicit endpoint and
 trust snapshot (`NewTrust` or `NewTrustFromPEM`). Construction performs no I/O;
 `Search(ctx, request)` lazily opens a verified TLS session and returns owned,
 bounded, complete snapshots, never partial successes. Optional
-`ad/ldapclient/gssapi.New(credentials, realm)` borrows a Kerberos owner for
+`ad/ldap/gssapi.New(credentials, realm)` borrows a Kerberos owner for
 machine authentication or `gss_seal`; importing plain `ldapclient` does not
 pull discovery or Kerberos implementations. No raw pooled connection is exposed.
 `directory.UserBySAM`, `FindUnique` and `SingleValue` support a user's mail
@@ -1679,9 +1683,9 @@ adbind/
 ├── ad/                       # Independent github.com/otuschhoff/adbind/ad module
 │   ├── discovery/            # Instance-owned DNS/DC discovery and optional Netlogon
 │   ├── kerberos/             # Opaque keytab credentials and scoped checkout
-│   ├── ldapclient/           # Fixed-endpoint protected LDAP/session ownership
+│   ├── ldap/                 # Fixed-endpoint protected LDAP/session ownership
 │   ├── directory/            # Schema-neutral unique and mail reads
-│   ├── client/               # Optional combined AD facade
+│   ├── adclient/             # Combined AD DNS/Kerberos/LDAP application client
 │   ├── observe/              # Instance diagnostics
 │   ├── internal/             # Shared mechanics, inaccessible to ordinary importers
 │   ├── compat/               # Narrow root-application compatibility bridges

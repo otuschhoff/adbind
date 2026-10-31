@@ -1,4 +1,4 @@
-package client
+package adclient
 
 import (
 	"errors"
@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/otuschhoff/adbind/ad/discovery"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 func TestSessionSelectionRetiresChangedAddressesOnly(t *testing.T) {
@@ -28,7 +28,7 @@ func TestSessionSelectionRetiresChangedAddressesOnly(t *testing.T) {
 	if err := owner.selectSession(t.Context(), endpoint); err != nil || owner.session == original {
 		t.Fatal("address replacement retained old session", err)
 	}
-	if _, err := original.Search(t.Context(), nil); !errors.Is(err, ldapclient.ErrClosed) {
+	if _, err := original.Search(t.Context(), nil); !errors.Is(err, adldap.ErrClosed) {
 		t.Fatal("old session remained open", err)
 	}
 	if err := owner.Close(t.Context()); err != nil {

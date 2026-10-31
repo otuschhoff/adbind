@@ -12,8 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/dns"
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
 	"golang.org/x/net/dns/dnsmessage"
 )
 

@@ -299,6 +299,11 @@ typed Users/Groups metadata and primary-SMTP/single-mail selection. Independent
 Linux consumers exercise non-root operation and externally replaced private
 DC/keytab generations; existing application and legacy SDK DNS policies remain
 unchanged. This extends SDK composition, not optional L8 module isolation.
+The subsequently approved namespace migration uses flat `adclient`, `addns`,
+`dns`, `ldap`, `directory`, `kerberos` and `discovery` imports, with optional
+adapters beneath their feature and no old-path aliases. Module roots and
+runtime contracts remain unchanged; the library plan owns the migration map
+and normalized frozen-API/retired-import qualification.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 

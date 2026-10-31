@@ -12,8 +12,8 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/ad/compat/testldap"
 	"github.com/otuschhoff/adbind/ad/kerberos"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
-	"github.com/otuschhoff/adbind/ad/ldapclient/gssapi"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
+	"github.com/otuschhoff/adbind/ad/ldap/gssapi"
 	"github.com/otuschhoff/adbind/internal/ldaptest"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
 )
@@ -66,11 +66,11 @@ func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			trust, err := ldapclient.NewTrustFromPEM(ldapclient.TrustPolicy{}, machine.CAPEM)
+			trust, err := adldap.NewTrustFromPEM(adldap.TrustPolicy{}, machine.CAPEM)
 			if err != nil {
 				t.Fatal(err)
 			}
-			client, err := ldapclient.New(ldapclient.Options{Endpoint: machine.URL, Trust: trust, Protection: protection, Binder: binder, Dialer: machine.Server})
+			client, err := adldap.New(adldap.Options{Endpoint: machine.URL, Trust: trust, Protection: protection, Binder: binder, Dialer: machine.Server})
 			if err != nil {
 				t.Fatal(err)
 			}

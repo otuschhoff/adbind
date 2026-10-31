@@ -14,12 +14,12 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/otuschhoff/adbind/ad/client"
+	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
 )
 
 type recipientClient interface {
-	FindUnique(context.Context, directory.Selector, []string) (*client.Entry, error)
+	FindUnique(context.Context, directory.Selector, []string) (*adclient.Entry, error)
 	Close(context.Context) error
 }
 
@@ -73,12 +73,12 @@ func run(ctx context.Context, arguments []string, output, diagnostic io.Writer) 
 		_, _ = fmt.Fprintln(diagnostic, err)
 		return 64
 	}
-	trust, err := client.NewTrust(client.TrustPolicy{CAFile: *ca})
+	trust, err := adclient.NewTrust(adclient.TrustPolicy{CAFile: *ca})
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)
 		return 75
 	}
-	owner, err := client.NewKeytab(client.KeytabOptions{Discovery: client.DiscoveryOptions{Domain: *domain, DNSServers: []string{*dns}},
+	owner, err := adclient.NewKeytab(adclient.KeytabOptions{Discovery: adclient.DiscoveryOptions{Domain: *domain, DNSServers: []string{*dns}},
 		Realm: *realm, Principal: *principal, Keytab: *keytab, Trust: trust})
 	if err != nil {
 		_, _ = fmt.Fprintln(diagnostic, err)

@@ -26,7 +26,7 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			defer cancel()
 			command := exec.CommandContext(ctx, "go", "list", "-json",
 				"./pkg/dns", "./pkg/dcrouter", "./pkg/domain/discovery",
-				sdkModule+"/dns", sdkModule+"/dns/ad", sdkModule+"/discovery")
+				sdkModule+"/dns", sdkModule+"/addns", sdkModule+"/discovery")
 			command.Dir = root
 			command.Env = libraryEnvironment(map[string]string{"GOOS": platform, "CGO_ENABLED": "0",
 				"GOWORK": "off", "GOTOOLCHAIN": "local", "GOPROXY": "off"})
@@ -43,14 +43,20 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			}
 			surface := make(map[string][]string)
 			for _, pkg := range packages {
+				key := pkg.ImportPath
+				if key == sdkModule+"/addns" {
+					// Only the user-approved path relocation is normalized.
+					// The original D3 signature/default/error inventory stays frozen.
+					key = sdkModule + "/dns/" + "ad"
+				}
 				for _, name := range pkg.GoFiles {
 					source, err := inspectSource(filepath.Join(pkg.Dir, name), name)
 					if err != nil {
 						t.Fatal(err)
 					}
-					surface[pkg.ImportPath] = append(surface[pkg.ImportPath], source.API...)
+					surface[key] = append(surface[key], source.API...)
 				}
-				slices.Sort(surface[pkg.ImportPath])
+				slices.Sort(surface[key])
 			}
 			body, err = json.Marshal(surface)
 			if err != nil {
@@ -141,7 +147,7 @@ func TestDNSSharedMechanicsDelegation(t *testing.T) {
 			return true
 		})
 		for _, imp := range file.Imports {
-			if imp.Path.Value == `"`+sdkModule+`/dns/ad"` {
+			if imp.Path.Value == `"`+sdkModule+`/addns"` {
 				t.Error(path, "application topology must not acquire a competing DNS facade owner")
 			}
 		}

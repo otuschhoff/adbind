@@ -1,11 +1,11 @@
-package ad_test
+package addns_test
 
 import (
 	"context"
 	"fmt"
 	"net/netip"
 
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
+	"github.com/otuschhoff/adbind/ad/addns"
 )
 
 func ExampleNew() {

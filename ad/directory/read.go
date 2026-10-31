@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 var (
@@ -22,7 +22,7 @@ var (
 )
 
 type Searcher interface {
-	Search(context.Context, *ldap.SearchRequest) ([]ldapclient.Entry, error)
+	Search(context.Context, *ldap.SearchRequest) ([]adldap.Entry, error)
 }
 
 type Selector struct{ filter string }
@@ -42,7 +42,7 @@ func accountSelector(name, prefix string) (Selector, error) {
 	return Selector{filter: prefix + "(sAMAccountName=" + ldap.EscapeFilter(name) + "))"}, nil
 }
 
-func FindUnique(ctx context.Context, searcher Searcher, base string, selector Selector, attributes []string) (*ldapclient.Entry, error) {
+func FindUnique(ctx context.Context, searcher Searcher, base string, selector Selector, attributes []string) (*adldap.Entry, error) {
 	if ctx == nil || searcher == nil || base == "" || selector.filter == "" || len(attributes) > 128 {
 		return nil, fmt.Errorf("explicit bounded unique-read inputs required")
 	}
@@ -76,21 +76,21 @@ func FindUnique(ctx context.Context, searcher Searcher, base string, selector Se
 	return ownedEntry(entry), nil
 }
 
-func ownedEntry(entry ldapclient.Entry) *ldapclient.Entry {
-	copy := ldapclient.Entry{DN: entry.DN, Attributes: make([]ldapclient.Attribute, len(entry.Attributes))}
+func ownedEntry(entry adldap.Entry) *adldap.Entry {
+	copy := adldap.Entry{DN: entry.DN, Attributes: make([]adldap.Attribute, len(entry.Attributes))}
 	for index, attribute := range entry.Attributes {
 		values := make([][]byte, len(attribute.Values))
 		for position, value := range attribute.Values {
 			values[position] = append([]byte(nil), value...)
 		}
-		copy.Attributes[index] = ldapclient.Attribute{Name: attribute.Name, Values: values}
+		copy.Attributes[index] = adldap.Attribute{Name: attribute.Name, Values: values}
 	}
 	return &copy
 }
 
 // SingleValue refuses absent, repeated, ranged/optioned or multi-valued data.
 // It is schema-neutral; CanonicalMail applies the explicit AD mailbox policy.
-func SingleValue(entry *ldapclient.Entry, name string) (string, error) {
+func SingleValue(entry *adldap.Entry, name string) (string, error) {
 	if entry == nil || name == "" {
 		return "", ErrMalformed
 	}
@@ -109,7 +109,7 @@ func SingleValue(entry *ldapclient.Entry, name string) (string, error) {
 
 // RootDSE returns the complete, unique root metadata entry without guessing a
 // naming context from a realm. No referrals or POSIX attributes are required.
-func RootDSE(ctx context.Context, searcher Searcher) (*ldapclient.Entry, error) {
+func RootDSE(ctx context.Context, searcher Searcher) (*adldap.Entry, error) {
 	if ctx == nil || searcher == nil {
 		return nil, fmt.Errorf("directory metadata inputs required")
 	}

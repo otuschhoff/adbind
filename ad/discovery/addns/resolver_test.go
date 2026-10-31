@@ -1,10 +1,10 @@
-package dnsad
+package addns
 
 import (
 	"net/netip"
 	"testing"
 
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
+	"github.com/otuschhoff/adbind/ad/addns"
 )
 
 func TestAdapterBorrowsNoIOOwner(t *testing.T) {

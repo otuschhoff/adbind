@@ -1,9 +1,9 @@
-// Package ad composes cache-free DNS queries with explicit AD DNS discovery and
+// Package addns composes cache-free DNS queries with explicit AD DNS discovery and
 // recursive-capability qualification. Bootstrap is control-plane only. Every
 // admitted data lookup uses fresh wire work through a pinned qualified AD pool.
 // Constructors perform no I/O or worker startup. DNS is routing evidence, not
 // authentication or DNSSEC proof. Separate domains/views require separate owners.
-package ad
+package addns
 
 import (
 	"net/netip"

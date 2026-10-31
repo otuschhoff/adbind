@@ -1,6 +1,6 @@
-// Package dnsad adapts a borrowed, cache-free AD DNS client for service
+// Package addns adapts a borrowed, cache-free AD DNS client for service
 // discovery. It never owns or closes that client.
-package dnsad
+package addns
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"net"
 
+	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/discovery"
-	addns "github.com/otuschhoff/adbind/ad/dns/ad"
 )
 
 type Resolver struct{ client *addns.Client }

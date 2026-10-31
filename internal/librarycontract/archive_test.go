@@ -84,7 +84,7 @@ func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
 				}
 				found := false
 				owner := map[string]string{"discovery": "discovery", "kerberos": "kerberos", "ldap": "directory",
-					"combined": "client", "dns": "dns", "ad-dns": "dns/ad"}[leaf]
+					"combined": "adclient", "dns": "dns", "ad-dns": "addns"}[leaf]
 				for _, pkg := range packages {
 					found = found || pkg.ImportPath == sdkModule+"/"+owner
 					if pkg.Module != nil && (pkg.Module.Replace != nil || forbiddenModule(pkg.Module.Path)) {

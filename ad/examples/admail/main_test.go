@@ -7,19 +7,19 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/otuschhoff/adbind/ad/client"
+	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/directory"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
 type fakeClient struct {
-	entry              *client.Entry
+	entry              *adclient.Entry
 	queryErr, closeErr error
 	closed             bool
 	t                  *testing.T
 }
 
-func (owner *fakeClient) FindUnique(_ context.Context, _ directory.Selector, attributes []string) (*client.Entry, error) {
+func (owner *fakeClient) FindUnique(_ context.Context, _ directory.Selector, attributes []string) (*adclient.Entry, error) {
 	if !reflect.DeepEqual(attributes, []string{"objectClass", "sAMAccountName", "userPrincipalName", "displayName", "mail", "proxyAddresses"}) {
 		owner.t.Error("unnecessary projection", attributes)
 	}
@@ -34,7 +34,7 @@ func (owner *fakeClient) Close(ctx context.Context) error {
 }
 
 func TestLookupPreservesOutcomesAndSurfacesCleanup(t *testing.T) {
-	entry := &client.Entry{DN: "CN=alice", Attributes: []ldapclient.Attribute{
+	entry := &adclient.Entry{DN: "CN=alice", Attributes: []adldap.Attribute{
 		{Name: "objectClass", Values: [][]byte{[]byte("person"), []byte("user")}},
 		{Name: "sAMAccountName", Values: [][]byte{[]byte("alice")}},
 		{Name: "mail", Values: [][]byte{[]byte("alice@example.test")}},

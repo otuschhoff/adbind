@@ -1,4 +1,4 @@
-package ldapclient
+package ldap
 
 import (
 	"context"
@@ -12,14 +12,14 @@ import (
 	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
-	"github.com/go-ldap/ldap/v3"
+	ldapwire "github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/ad/internal/testldap"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 func page(cookie string) *ber.Packet {
 	controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
-	paging := ldap.NewControlPaging(2)
+	paging := ldapwire.NewControlPaging(2)
 	paging.SetCookie([]byte(cookie))
 	controls.AppendChild(paging.Encode())
 	return controls
@@ -50,8 +50,8 @@ func fixtureClient(t *testing.T, handler testldap.Handler, configure func(*Optio
 	return client, peer
 }
 
-func query() *ldap.SearchRequest {
-	return ldap.NewSearchRequest("DC=example,DC=test", ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"mail"}, nil)
+func query() *ldapwire.SearchRequest {
+	return ldapwire.NewSearchRequest("DC=example,DC=test", ldapwire.ScopeWholeSubtree, ldapwire.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"mail"}, nil)
 }
 
 func TestConstructorValidationAndNoIO(t *testing.T) {

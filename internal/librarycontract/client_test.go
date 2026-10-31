@@ -16,7 +16,7 @@ import (
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/ad/client"
+	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/compat/testldap"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
@@ -73,17 +73,17 @@ func portNumber(t *testing.T, address string) uint16 {
 	return uint16(number)
 }
 
-func combinedFixture(t *testing.T) (client.KeytabOptions, *ldaptest.Machine) {
+func combinedFixture(t *testing.T) (adclient.KeytabOptions, *ldaptest.Machine) {
 	t.Helper()
 	return combinedFixtureMetadata(t, "DC=example,DC=test")
 }
 
-func combinedFixtureMetadata(t *testing.T, namingContext string) (client.KeytabOptions, *ldaptest.Machine) {
+func combinedFixtureMetadata(t *testing.T, namingContext string) (adclient.KeytabOptions, *ldaptest.Machine) {
 	t.Helper()
 	return combinedFixtureHost(t, namingContext, "dc.example.test")
 }
 
-func combinedFixtureHost(t *testing.T, namingContext, host string) (client.KeytabOptions, *ldaptest.Machine) {
+func combinedFixtureHost(t *testing.T, namingContext, host string) (adclient.KeytabOptions, *ldaptest.Machine) {
 	t.Helper()
 	kt := keytab.New()
 	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic combined credential", time.Now(), 1, 18); err != nil {
@@ -175,15 +175,15 @@ func combinedFixtureHost(t *testing.T, namingContext, host string) (client.Keyta
 	if err != nil {
 		t.Fatal(err)
 	}
-	trust, err := client.NewTrustFromPEM(client.TrustPolicy{}, machine.CAPEM)
+	trust, err := adclient.NewTrustFromPEM(adclient.TrustPolicy{}, machine.CAPEM)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return client.KeytabOptions{Discovery: client.DiscoveryOptions{Domain: "example.test", Resolver: combinedResolver{ldapPort: portNumber(t, address.Host), kdcPort: portNumber(t, machine.KDC), host: host}},
+	return adclient.KeytabOptions{Discovery: adclient.DiscoveryOptions{Domain: "example.test", Resolver: combinedResolver{ldapPort: portNumber(t, address.Host), kdcPort: portNumber(t, machine.KDC), host: host}},
 		Realm: "EXAMPLE.TEST", Principal: "MACHINE$@EXAMPLE.TEST", Keytab: path, Trust: trust}, machine
 }
 
-func readRecipient(ctx context.Context, owner *client.Client, account string) (string, error) {
+func readRecipient(ctx context.Context, owner *adclient.Client, account string) (string, error) {
 	selector, err := directory.UserBySAM(account)
 	if err != nil {
 		return "", err
@@ -200,7 +200,7 @@ func TestSDKCombinedOwnedAndBorrowedReads(t *testing.T) {
 		t.Run(protection, func(t *testing.T) {
 			options, machine := combinedFixture(t)
 			options.Protection = protection
-			owner, err := client.NewKeytab(options)
+			owner, err := adclient.NewKeytab(options)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -243,7 +243,7 @@ func TestSDKCombinedOwnedAndBorrowedReads(t *testing.T) {
 				t.Fatal(err)
 			}
 			cleanupCombined(t, func(ctx context.Context) error { return errors.Join(credentials.Close(ctx), locator.Close(ctx)) })
-			borrowed, err := client.New(client.Options{Locator: locator, Credentials: credentials, Realm: options.Realm, Trust: options.Trust, Protection: protection, BaseDN: "DC=example,DC=test"})
+			borrowed, err := adclient.New(adclient.Options{Locator: locator, Credentials: credentials, Realm: options.Realm, Trust: options.Trust, Protection: protection, BaseDN: "DC=example,DC=test"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -293,7 +293,7 @@ func TestSDKCombinedNoReplayAndCleanupFailure(t *testing.T) {
 		}
 		return failureConn{conn, cause}, nil
 	}
-	owner, err := client.NewKeytab(options)
+	owner, err := adclient.NewKeytab(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +309,7 @@ func TestSDKCombinedNoReplayAndCleanupFailure(t *testing.T) {
 		calls.Add(1)
 		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("private outage")}
 	}
-	failed, err := client.NewKeytab(options)
+	failed, err := adclient.NewKeytab(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,17 +326,17 @@ func TestSDKCombinedNoReplayAndCleanupFailure(t *testing.T) {
 
 func TestSDKCombinedIndependentConcurrentOwners(t *testing.T) {
 	options, _ := combinedFixture(t)
-	first, err := client.NewKeytab(options)
+	first, err := adclient.NewKeytab(options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := client.NewKeytab(options)
+	second, err := adclient.NewKeytab(options)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cleanupCombined(t, func(ctx context.Context) error { return errors.Join(first.Close(ctx), second.Close(ctx)) })
 	var workers sync.WaitGroup
-	for _, owner := range []*client.Client{first, second} {
+	for _, owner := range []*adclient.Client{first, second} {
 		workers.Go(func() {
 			if value, err := readRecipient(t.Context(), owner, "alice"); value != "alice@example.test" || err != nil {
 				t.Error(value, err)

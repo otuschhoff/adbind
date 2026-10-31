@@ -16,7 +16,7 @@ func TestSDKIndependentDNSConsumer(t *testing.T) {
 }
 
 func TestSDKIndependentADDNSConsumer(t *testing.T) {
-	testSDKDNSConsumer(t, "ad-dns", sdkModule+"/dns/ad", "independent AD-aware cache-free DNS consumer passed")
+	testSDKDNSConsumer(t, "ad-dns", sdkModule+"/addns", "independent AD-aware cache-free DNS consumer passed")
 }
 
 func testSDKDNSConsumer(t *testing.T, name, owner, success string) {

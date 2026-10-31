@@ -1,4 +1,4 @@
-package ad
+package addns
 
 import (
 	"context"
@@ -8,8 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/otuschhoff/adbind/ad/addns/internal/topology"
 	"github.com/otuschhoff/adbind/ad/dns"
-	"github.com/otuschhoff/adbind/ad/dns/ad/internal/topology"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"golang.org/x/net/dns/dnsmessage"
 )

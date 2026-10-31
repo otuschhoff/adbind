@@ -201,7 +201,7 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 		var found bool
 		for _, pkg := range packages {
 			checkCombinedHostCalls(t, pkg)
-			found = found || pkg.ImportPath == sdkModule+"/client"
+			found = found || pkg.ImportPath == sdkModule+"/adclient"
 			if pkg.Module != nil && forbiddenModule(pkg.Module.Path) {
 				t.Fatal("combined consumer imported application module", pkg.Module)
 			}

@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	"github.com/go-ldap/ldap/v3"
-	"github.com/otuschhoff/adbind/ad/ldapclient"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
-type searchFunc func(context.Context, *ldap.SearchRequest) ([]ldapclient.Entry, error)
+type searchFunc func(context.Context, *ldap.SearchRequest) ([]adldap.Entry, error)
 
-func (search searchFunc) Search(ctx context.Context, request *ldap.SearchRequest) ([]ldapclient.Entry, error) {
+func (search searchFunc) Search(ctx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
 	return search(ctx, request)
 }
 
@@ -22,12 +22,12 @@ func TestUniqueMailWithoutPOSIXAndOwnedData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := ldapclient.Entry{DN: "CN=alice,DC=example,DC=test", Attributes: []ldapclient.Attribute{{Name: "mail", Values: [][]byte{[]byte("alice@example.test")}}}}
-	search := searchFunc(func(ctx context.Context, request *ldap.SearchRequest) ([]ldapclient.Entry, error) {
+	entry := adldap.Entry{DN: "CN=alice,DC=example,DC=test", Attributes: []adldap.Attribute{{Name: "mail", Values: [][]byte{[]byte("alice@example.test")}}}}
+	search := searchFunc(func(ctx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
 		if request.SizeLimit != 2 || !strings.Contains(request.Filter, `a\2a\29\28uidNumber=\2a\29`) || !reflect.DeepEqual(request.Attributes, []string{"mail"}) {
 			t.Fatal("unsafe or POSIX-dependent query", request)
 		}
-		return []ldapclient.Entry{entry}, nil
+		return []adldap.Entry{entry}, nil
 	})
 	result, err := FindUnique(t.Context(), search, "DC=example,DC=test", selector, []string{"mail"})
 	if err != nil {
@@ -50,33 +50,33 @@ func TestUniqueReadRefusesMissingAmbiguousPartialAndMalformed(t *testing.T) {
 		t.Fatal(err)
 	}
 	cause := errors.New("directory outage")
-	entry := ldapclient.Entry{DN: "CN=alice,DC=test"}
+	entry := adldap.Entry{DN: "CN=alice,DC=test"}
 	for _, test := range []struct {
-		rows      []ldapclient.Entry
+		rows      []adldap.Entry
 		err, want error
 	}{
 		{nil, nil, ErrNotFound},
-		{[]ldapclient.Entry{entry, entry}, nil, ErrAmbiguous},
-		{[]ldapclient.Entry{entry}, cause, cause},
-		{[]ldapclient.Entry{{}}, nil, ErrMalformed},
-		{[]ldapclient.Entry{{DN: "invalidDN"}}, nil, ErrMalformed},
-		{[]ldapclient.Entry{entry}, ldap.NewError(ldap.LDAPResultSizeLimitExceeded, cause), cause},
+		{[]adldap.Entry{entry, entry}, nil, ErrAmbiguous},
+		{[]adldap.Entry{entry}, cause, cause},
+		{[]adldap.Entry{{}}, nil, ErrMalformed},
+		{[]adldap.Entry{{DN: "invalidDN"}}, nil, ErrMalformed},
+		{[]adldap.Entry{entry}, ldap.NewError(ldap.LDAPResultSizeLimitExceeded, cause), cause},
 	} {
-		search := searchFunc(func(context.Context, *ldap.SearchRequest) ([]ldapclient.Entry, error) { return test.rows, test.err })
+		search := searchFunc(func(context.Context, *ldap.SearchRequest) ([]adldap.Entry, error) { return test.rows, test.err })
 		if result, err := FindUnique(t.Context(), search, "DC=test", selector, []string{"mail"}); result != nil || !errors.Is(err, test.want) {
 			t.Fatal("false unique success", result, err, test.want)
 		}
 	}
 	for _, test := range []struct {
-		attributes []ldapclient.Attribute
+		attributes []adldap.Attribute
 		want       error
 	}{
 		{nil, ErrMissingAttribute},
-		{[]ldapclient.Attribute{{Name: "mail", Values: [][]byte{{}}}}, ErrMissingAttribute},
-		{[]ldapclient.Attribute{{Name: "mail", Values: [][]byte{[]byte("one"), []byte("two")}}}, ErrAmbiguousAttribute},
-		{[]ldapclient.Attribute{{Name: "mail"}, {Name: "MAIL"}}, ErrAmbiguousAttribute},
+		{[]adldap.Attribute{{Name: "mail", Values: [][]byte{{}}}}, ErrMissingAttribute},
+		{[]adldap.Attribute{{Name: "mail", Values: [][]byte{[]byte("one"), []byte("two")}}}, ErrAmbiguousAttribute},
+		{[]adldap.Attribute{{Name: "mail"}, {Name: "MAIL"}}, ErrAmbiguousAttribute},
 	} {
-		if value, err := SingleValue(&ldapclient.Entry{DN: "CN=test", Attributes: test.attributes}, "mail"); value != "" || !errors.Is(err, test.want) {
+		if value, err := SingleValue(&adldap.Entry{DN: "CN=test", Attributes: test.attributes}, "mail"); value != "" || !errors.Is(err, test.want) {
 			t.Fatal(value, err)
 		}
 	}
@@ -88,11 +88,11 @@ func TestMetadataAndInvalidSelectors(t *testing.T) {
 			t.Fatal("unbounded selector", name)
 		}
 	}
-	search := searchFunc(func(ctx context.Context, request *ldap.SearchRequest) ([]ldapclient.Entry, error) {
+	search := searchFunc(func(ctx context.Context, request *ldap.SearchRequest) ([]adldap.Entry, error) {
 		if request.BaseDN != "" || request.Scope != ldap.ScopeBaseObject {
 			t.Fatal(request)
 		}
-		return []ldapclient.Entry{{Attributes: []ldapclient.Attribute{{Name: "defaultNamingContext", Values: [][]byte{[]byte("DC=example,DC=test")}}}}}, nil
+		return []adldap.Entry{{Attributes: []adldap.Attribute{{Name: "defaultNamingContext", Values: [][]byte{[]byte("DC=example,DC=test")}}}}}, nil
 	})
 	root, err := RootDSE(t.Context(), search)
 	if err != nil {
@@ -109,8 +109,8 @@ func TestMetadataAndInvalidSelectors(t *testing.T) {
 
 func TestRootDSEOwnsValues(t *testing.T) {
 	raw := []byte("DC=example")
-	search := searchFunc(func(context.Context, *ldap.SearchRequest) ([]ldapclient.Entry, error) {
-		return []ldapclient.Entry{{Attributes: []ldapclient.Attribute{{Name: "defaultNamingContext", Values: [][]byte{raw}}}}}, nil
+	search := searchFunc(func(context.Context, *ldap.SearchRequest) ([]adldap.Entry, error) {
+		return []adldap.Entry{{Attributes: []adldap.Attribute{{Name: "defaultNamingContext", Values: [][]byte{raw}}}}}, nil
 	})
 	entry, err := RootDSE(t.Context(), search)
 	if err != nil {
@@ -125,16 +125,16 @@ func TestRootDSEOwnsValues(t *testing.T) {
 func TestMetadataRefusesPartialAndNonRootResults(t *testing.T) {
 	cause := errors.New("metadata outage")
 	for _, test := range []struct {
-		rows []ldapclient.Entry
+		rows []adldap.Entry
 		err  error
 		want error
 	}{
 		{nil, cause, cause},
 		{nil, nil, ErrMalformed},
-		{[]ldapclient.Entry{{}, {}}, nil, ErrMalformed},
-		{[]ldapclient.Entry{{DN: "DC=example"}}, nil, ErrMalformed},
+		{[]adldap.Entry{{}, {}}, nil, ErrMalformed},
+		{[]adldap.Entry{{DN: "DC=example"}}, nil, ErrMalformed},
 	} {
-		search := searchFunc(func(context.Context, *ldap.SearchRequest) ([]ldapclient.Entry, error) {
+		search := searchFunc(func(context.Context, *ldap.SearchRequest) ([]adldap.Entry, error) {
 			return test.rows, test.err
 		})
 		if entry, err := RootDSE(t.Context(), search); entry != nil || !errors.Is(err, test.want) {
