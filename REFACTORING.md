@@ -287,7 +287,11 @@ source-bootstrap scope, with its own acceptance controls rather than implied by
 the core or L7/L8. D4's compatible adoption is qualified in offline compatibility scope:
 shared bounded dispatch/answer selection replaces duplicate mechanics and
 unreachable root query engines without switching cached response policy.
-D5 dedicated archive/SLO qualification remains separate.
+D5 adds replacement-free DNS archive consumers and controlled native
+cold/warm, race/failover, topology and shutdown measurements. Strict receipts
+and additive consumer quality/race gates preserve the existing maintained
+selections. Production SLOs, native Windows and live AD qualification remain
+separate; see [D5 acceptance](GO_LIBRARY_DESIGN.md#d5-independent-dns-qualification).
 The library plan owns this track, not a second backlog here.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.

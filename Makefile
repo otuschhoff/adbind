@@ -1,6 +1,7 @@
 GO := env -u GOROOT GOTOOLCHAIN=go1.26.9 go
 PACKAGES := ./pkg/... ./cmd/... ./internal/...
 SDK_GO := env GOWORK=off $(GO) -C ad
+DNS_CONSUMER_GO := env GOWORK=off $(GO) -C integration/library-consumers/ad-dns
 TOOLS_DIR ?= $(shell $(GO) env GOPATH)/bin
 BENCH_OUTPUT ?= bench.txt
 QUERY_BENCH_OUTPUT ?= query-bench.txt
@@ -12,9 +13,9 @@ GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 GOLANGCI_LINT_VERSION := 2.15.0
 
 .PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux sdk-check sdk-quality sdk-format sdk-tidy sdk-lint sdk-golangci sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
-.PHONY: sdk-archive-prerequisites sdk-archive-check
+.PHONY: sdk-archive-prerequisites sdk-archive-check sdk-dns-consumer-check
 
-check: quality resources query-support build test vet race shuffle sdk-check
+check: quality resources query-support build test vet race shuffle sdk-check sdk-dns-consumer-check
 
 quality: format tidy lint golangci sdk-quality
 
@@ -108,7 +109,17 @@ sdk-archive-prerequisites:
 	ADBIND_LIBRARY_ARCHIVE_PREPARE=1 $(GO) test ./internal/librarycontract -run '^TestSDKArchivePrerequisites$$' -count=1 -timeout=300s
 
 sdk-archive-check:
+	GOWORK=off GOPROXY=off $(GO) test ./internal/librarycontract -run '^TestDNSQualification(ReceiptRejectionControls|OutputGuard)$$' -count=1 -timeout=120s
 	ADBIND_LIBRARY_ARCHIVES=1 GOWORK=off GOPROXY=off $(GO) test ./internal/librarycontract -run '^TestSDKReplacementFreeCandidateArchives$$' -count=1 -timeout=300s -v
+
+sdk-dns-consumer-check: sdk-quality
+	@files="$$(find integration/library-consumers/ad-dns -type f -name '*.go' -exec "$$($(GO) env GOROOT)/bin/gofmt" -l {} +)" || exit $$?; \
+	if [ -n "$$files" ]; then printf 'Unformatted DNS consumer Go files:\n%s\n' "$$files"; exit 1; fi
+	GOPROXY=off $(DNS_CONSUMER_GO) mod tidy -diff
+	$(DNS_CONSUMER_GO) vet ./...
+	cd integration/library-consumers/ad-dns && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(STATICCHECK)" -checks='SA*' ./...
+	cd integration/library-consumers/ad-dns && env -u GOROOT GOWORK=off PATH="$$($(GO) env GOROOT)/bin:$$PATH" GOTOOLCHAIN=local GOPROXY=off "$(GOLANGCI_LINT)" run --config=../../../.golangci.yml ./...
+	$(DNS_CONSUMER_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
 
 tools: lint-tools
 	GOBIN="$(TOOLS_DIR)" $(GO) install golang.org/x/vuln/cmd/govulncheck@v1.1.4

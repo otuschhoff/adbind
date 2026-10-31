@@ -103,6 +103,9 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 		{"sdk-golangci-missing", "sdk-golangci", "Missing pinned golangci-lint"},
 		{"sdk-golangci-version", "sdk-golangci", "Wrong golangci-lint version"},
 		{"sdk-golangci-version-status", "sdk-golangci", "Wrong golangci-lint version"},
+		{"dns-consumer-clean", "sdk-dns-consumer-check", ""},
+		{"dns-consumer-format", "sdk-dns-consumer-check", "Unformatted DNS consumer Go files"},
+		{"dns-consumer-format-syntax", "sdk-dns-consumer-check", "expected"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -148,6 +151,15 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 			}
 			write("ad/go.mod", sdkModule, 0600)
 			write("ad/fixture.go", sdkBody, 0600)
+			consumerBody := "package consumerfixture\n"
+			switch test.name {
+			case "dns-consumer-format":
+				consumerBody += "\nfunc example(){println(\"drift\")}\n"
+			case "dns-consumer-format-syntax":
+				consumerBody += "\nfunc (\n"
+			}
+			write("integration/library-consumers/ad-dns/go.mod", "module example.test/dnsconsumerfixture\n\ngo 1.26.0\n", 0600)
+			write("integration/library-consumers/ad-dns/fixture.go", consumerBody, 0600)
 			windows := "//go:build windows\n\npackage fixture\n"
 			if test.name == "format" {
 				windows += "\nfunc example(){println(\"drift\")}\n"
@@ -190,7 +202,7 @@ func TestMaintainedQualityGateControls(t *testing.T) {
 				}
 				script := "#!/bin/sh\nif [ \"$*\" = 'version --short' ]; then echo '" + version + "'; exit " + status + "; fi\n" +
 					"test \"$GOPROXY\" = off || exit 90\n" +
-					"case \"$*\" in 'run --config=.golangci.yml ./pkg/... ./cmd/... ./internal/...') ;; 'run --config=../.golangci.yml ./...') test \"$GOWORK\" = off || exit 92;; *) exit 91;; esac\n"
+					"case \"$*\" in 'run --config=.golangci.yml ./pkg/... ./cmd/... ./internal/...') ;; 'run --config=../.golangci.yml ./...'|'run --config=../../../.golangci.yml ./...') test \"$GOWORK\" = off || exit 92;; *) exit 91;; esac\n"
 				if test.name == "golangci-failure" || test.name == "sdk-golangci" {
 					script += "echo 'synthetic golangci failure' >&2\nexit 7\n"
 				}

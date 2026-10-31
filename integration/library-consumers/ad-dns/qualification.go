@@ -1,0 +1,542 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/dns"
+	addns "github.com/otuschhoff/adbind/ad/dns/ad"
+	"golang.org/x/net/dns/dnsmessage"
+)
+
+const qualificationSamples = 8
+
+type dnsMeasurement struct {
+	Name               string `json:"name"`
+	Samples            int    `json:"samples"`
+	Passed             int    `json:"passed"`
+	UnexpectedFailures int    `json:"unexpected_failures"`
+	SuccessfulQueries  int    `json:"successful_queries"`
+	ExpectedErrors     int    `json:"expected_errors"`
+	MinNS              int64  `json:"min_ns"`
+	MedianNS           int64  `json:"median_ns"`
+	P95NS              int64  `json:"p95_ns"`
+	MaxNS              int64  `json:"max_ns"`
+	TotalNS            int64  `json:"total_ns"`
+	AllocatedBytes     uint64 `json:"allocated_bytes"`
+	Allocations        uint64 `json:"allocations"`
+	Packets            int    `json:"packets"`
+	DataPackets        int    `json:"data_packets"`
+	ControlPackets     int    `json:"control_packets"`
+	PeakAttempts       int    `json:"peak_attempts"`
+	PeakOperations     int    `json:"peak_operations"`
+	PeakConnections    int    `json:"peak_connections"`
+	DrainSamples       int    `json:"drain_samples"`
+	DrainMinNS         int64  `json:"drain_min_ns"`
+	DrainMedianNS      int64  `json:"drain_median_ns"`
+	DrainP95NS         int64  `json:"drain_p95_ns"`
+	DrainMaxNS         int64  `json:"drain_max_ns"`
+}
+
+type dnsQualificationReport struct {
+	SchemaVersion         int              `json:"schema_version"`
+	Scope                 string           `json:"scope"`
+	GoVersion             string           `json:"go_version"`
+	GOOS                  string           `json:"goos"`
+	GOARCH                string           `json:"goarch"`
+	CPUs                  int              `json:"cpus"`
+	GOMAXPROCS            int              `json:"gomaxprocs"`
+	SDKVersion            string           `json:"sdk_version"`
+	SDKReplaced           bool             `json:"sdk_replaced"`
+	Transport             string           `json:"transport"`
+	AllocationScope       string           `json:"allocation_scope"`
+	TimeoutNS             int64            `json:"timeout_ns"`
+	AttemptTimeoutNS      int64            `json:"attempt_timeout_ns"`
+	MaxOperations         int              `json:"max_operations"`
+	MaxAttempts           int              `json:"max_attempts"`
+	ConcurrentServers     int              `json:"concurrent_servers"`
+	RefreshSpacingNS      int64            `json:"refresh_spacing_ns"`
+	NonrecursiveSpacingNS int64            `json:"nonrecursive_spacing_ns"`
+	Packets               int              `json:"packets"`
+	SetupPackets          int              `json:"setup_packets"`
+	Dials                 int              `json:"dials"`
+	FinalConnections      int              `json:"final_connections"`
+	AdmissionDataSlots    int              `json:"admission_data_slots"`
+	Measurements          []dnsMeasurement `json:"measurements"`
+}
+
+type sampleOutcome struct {
+	queries, expectedErrors int
+	drainNS                 int64
+}
+
+func measureDNS(report *dnsQualificationReport, fixture *qualificationFixture, name string, samples int,
+	action func() (sampleOutcome, error)) error {
+	if err := fixture.resetPeaks(); err != nil {
+		return err
+	}
+	measurement := dnsMeasurement{Name: name, Samples: samples}
+	durations := make([]int64, 0, samples)
+	drains := make([]int64, 0, samples)
+	before := fixture.snapshot()
+	runtime.GC()
+	var memoryBefore, memoryAfter runtime.MemStats
+	runtime.ReadMemStats(&memoryBefore)
+	for range samples {
+		started := time.Now()
+		outcome, err := action()
+		elapsed := time.Since(started).Nanoseconds()
+		if err != nil {
+			return fmt.Errorf("DNS measurement %s: %w", name, err)
+		}
+		durations = append(durations, elapsed)
+		measurement.TotalNS += elapsed
+		measurement.Passed++
+		measurement.SuccessfulQueries += outcome.queries
+		measurement.ExpectedErrors += outcome.expectedErrors
+		if outcome.drainNS > 0 {
+			drains = append(drains, outcome.drainNS)
+		}
+	}
+	runtime.ReadMemStats(&memoryAfter)
+	after := fixture.snapshot()
+	if after.ActiveConnections != 0 || after.PeakAttempts > report.MaxAttempts || after.PeakOperations > report.MaxOperations {
+		return fmt.Errorf("%s exceeded work/drain bounds: %+v", name, after)
+	}
+	measurement.AllocatedBytes = memoryAfter.TotalAlloc - memoryBefore.TotalAlloc
+	measurement.Allocations = memoryAfter.Mallocs - memoryBefore.Mallocs
+	measurement.Packets = after.Packets - before.Packets
+	measurement.DataPackets = after.DataPackets - before.DataPackets
+	measurement.ControlPackets = after.ControlPackets - before.ControlPackets
+	measurement.PeakAttempts, measurement.PeakOperations, measurement.PeakConnections = after.PeakAttempts, after.PeakOperations, after.PeakConnections
+	slices.Sort(durations)
+	measurement.MinNS, measurement.MaxNS = durations[0], durations[len(durations)-1]
+	measurement.MedianNS = durations[(samples*50+99)/100-1]
+	measurement.P95NS = durations[(samples*95+99)/100-1]
+	if len(drains) > 0 {
+		slices.Sort(drains)
+		measurement.DrainSamples = len(drains)
+		measurement.DrainMinNS, measurement.DrainMaxNS = drains[0], drains[len(drains)-1]
+		measurement.DrainMedianNS = drains[(len(drains)*50+99)/100-1]
+		measurement.DrainP95NS = drains[(len(drains)*95+99)/100-1]
+	}
+	report.Measurements = append(report.Measurements, measurement)
+	return nil
+}
+
+func qualificationCore(fixture *qualificationFixture, servers []int) (*dns.Client, error) {
+	var client *dns.Client
+	options := dns.Options{Timeout: 2 * time.Second, AttemptTimeout: time.Second,
+		MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, MaxServers: 2, Observe: fixture.observe}
+	for _, server := range servers {
+		options.Servers = append(options.Servers, qualificationServers[server-1])
+	}
+	options.DialContext = func(ctx context.Context, transport, server string) (net.Conn, error) {
+		if client == nil {
+			return nil, errors.New("DNS constructor performed unexpected I/O")
+		}
+		snapshot := client.Snapshot()
+		fixture.usage(snapshot.ActiveAttempts, snapshot.ActiveOperations)
+		return fixture.dial(ctx, transport, server)
+	}
+	var err error
+	client, err = dns.New(options)
+	return client, err
+}
+
+func qualificationAD(fixture *qualificationFixture, spacing time.Duration) (*addns.Client, error) {
+	var client *addns.Client
+	options := addns.Options{Domain: "ad.example", RecursionProbeZone: "recursion.example",
+		Bootstrap: []netip.AddrPort{fixture.bootstrap()}, MinSpacing: spacing,
+		Cadence: time.Minute, MaxStale: time.Minute, RefreshTimeout: 2 * time.Second,
+		MaxCandidates: 2, MaxAddressesPerCandidate: 1, ConcurrentProbes: 2,
+		DNS: dns.Options{Timeout: 2 * time.Second, AttemptTimeout: time.Second,
+			MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, MaxServers: 2}}
+	options.DNS.DialContext = func(ctx context.Context, transport, server string) (net.Conn, error) {
+		if client == nil {
+			return nil, errors.New("AD DNS constructor performed unexpected I/O")
+		}
+		snapshot := client.Snapshot()
+		fixture.usage(snapshot.ActiveAttempts, snapshot.ActiveOperations)
+		return fixture.dial(ctx, transport, server)
+	}
+	var err error
+	client, err = addns.New(options)
+	return client, err
+}
+
+type dnsCloser interface{ Close(context.Context) error }
+
+func closeQualification(client dnsCloser) error {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := client.Close(ctx); err != nil {
+		return err
+	}
+	switch owner := client.(type) {
+	case *dns.Client:
+		snapshot := owner.Snapshot()
+		if !snapshot.Closed || snapshot.ActiveOperations != 0 || snapshot.ActiveAttempts != 0 {
+			return fmt.Errorf("core Close returned before drain: %+v", snapshot)
+		}
+	case *addns.Client:
+		snapshot := owner.Snapshot()
+		if !snapshot.Closed || snapshot.ActiveOperations != 0 || snapshot.ActiveAttempts != 0 {
+			return fmt.Errorf("facade Close returned before drain: %+v", snapshot)
+		}
+	default:
+		return errors.New("unsupported qualification owner")
+	}
+	return nil
+}
+
+func checkDNSResult(result dns.Result, server int, records int) error {
+	if result.Message == nil || len(result.Message.Answers) != records || len(result.Answers) != 1 ||
+		result.Answers[0].Server != qualificationServers[server-1] || result.Generation == 0 ||
+		result.Answers[0].Generation != result.Generation || result.Answers[0].Kind != dnsmessage.TypeA {
+		return fmt.Errorf("unexpected qualified RRset/contributor: %+v", result)
+	}
+	if !result.Message.Response || !result.Message.RecursionAvailable || result.Message.RCode != dnsmessage.RCodeSuccess ||
+		len(result.Message.Questions) != 1 || result.Message.Questions[0].Type != dnsmessage.TypeA ||
+		result.Message.Questions[0].Class != dnsmessage.ClassINET {
+		return errors.New("qualification returned an invalid recursive A response")
+	}
+	for _, record := range result.Message.Answers {
+		if _, ok := record.Body.(*dnsmessage.AResource); !ok || record.Header.Type != dnsmessage.TypeA ||
+			record.Header.Class != dnsmessage.ClassINET || !strings.EqualFold(record.Header.Name.String(), result.Message.Questions[0].Name.String()) {
+			return errors.New("qualification returned non-A data")
+		}
+	}
+	if records == 2 {
+		first := result.Message.Answers[0].Body.(*dnsmessage.AResource).A
+		second := result.Message.Answers[1].Body.(*dnsmessage.AResource).A
+		if first != [4]byte{198, 51, 100, second[3]} || second != [4]byte{203, 0, 113, first[3]} {
+			return errors.New("racing returned a modified or merged RRset")
+		}
+	}
+	return nil
+}
+
+func runDNSQualification() (report dnsQualificationReport, err error) {
+	report = dnsQualificationReport{SchemaVersion: 1, Scope: "offline-native-private-fixture",
+		GoVersion: runtime.Version(), GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+		CPUs: runtime.NumCPU(), GOMAXPROCS: runtime.GOMAXPROCS(0), Transport: "numeric-mapped-loopback-udp",
+		AllocationScope: "process-client-fixture-and-snapshot-instrumentation",
+		TimeoutNS:       int64(2 * time.Second), AttemptTimeoutNS: int64(time.Second),
+		MaxOperations: 4, MaxAttempts: 4, ConcurrentServers: 2, RefreshSpacingNS: 1,
+		NonrecursiveSpacingNS: int64(time.Minute)}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, dependency := range info.Deps {
+			if dependency.Path == "github.com/otuschhoff/adbind/ad" {
+				report.SDKVersion, report.SDKReplaced = dependency.Version, dependency.Replace != nil
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	fixture, err := newQualificationFixture(ctx)
+	if err != nil {
+		return report, err
+	}
+	defer func() {
+		err = errors.Join(err, fixture.close())
+		counts := fixture.snapshot()
+		report.Packets, report.Dials, report.FinalConnections = counts.Packets, counts.Dials, counts.ActiveConnections
+		report.SetupPackets = report.Packets
+		for _, measurement := range report.Measurements {
+			report.SetupPackets -= measurement.Packets
+		}
+		if report.Packets != report.Dials || report.SetupPackets < 0 {
+			err = errors.Join(err, errors.New("unaccounted qualification dial/packet work"))
+		}
+	}()
+	if err := measureDNS(&report, fixture, "core.cold", qualificationSamples, func() (outcome sampleOutcome, err error) {
+		client, err := qualificationCore(fixture, []int{1})
+		if err != nil {
+			return outcome, err
+		}
+		defer func() { err = errors.Join(err, closeQualification(client)) }()
+		result, err := client.Query(ctx, "cold.example", dnsmessage.TypeA)
+		if err != nil {
+			return outcome, err
+		}
+		return sampleOutcome{queries: 1}, checkDNSResult(result, 1, 1)
+	}); err != nil {
+		return report, err
+	}
+	core, err := qualificationCore(fixture, []int{1})
+	if err != nil {
+		return report, err
+	}
+	defer func() { err = errors.Join(err, closeQualification(core)) }()
+	var previous [4]byte
+	if err := measureDNS(&report, fixture, "core.warm", 2*qualificationSamples, func() (sampleOutcome, error) {
+		result, err := core.Query(ctx, "warm.example", dnsmessage.TypeA)
+		if err != nil {
+			return sampleOutcome{}, err
+		}
+		if err := checkDNSResult(result, 1, 1); err != nil {
+			return sampleOutcome{}, err
+		}
+		address := result.Message.Answers[0].Body.(*dnsmessage.AResource).A
+		if address == previous {
+			return sampleOutcome{}, errors.New("warm core answer was reused")
+		}
+		previous = address
+		return sampleOutcome{queries: 1}, nil
+	}); err != nil {
+		return report, err
+	}
+	if err := measureDNS(&report, fixture, "core.negative", qualificationSamples, func() (sampleOutcome, error) {
+		result, err := core.Query(ctx, "absent.example", dnsmessage.TypeA)
+		if !errors.Is(err, dns.ErrNotFound) || result.Message != nil {
+			return sampleOutcome{}, fmt.Errorf("unproved or successful negative: %v", err)
+		}
+		return sampleOutcome{expectedErrors: 1}, nil
+	}); err != nil {
+		return report, err
+	}
+	if err := core.SetServers(qualificationServers); err != nil {
+		return report, err
+	}
+	if err := measureDNS(&report, fixture, "core.racing", qualificationSamples, func() (sampleOutcome, error) {
+		fixture.armGate()
+		result, err := core.Query(ctx, "race.example", dnsmessage.TypeA)
+		if err != nil {
+			return sampleOutcome{}, err
+		}
+		return sampleOutcome{queries: 1}, checkDNSResult(result, 2, 2)
+	}); err != nil {
+		return report, err
+	}
+	if err := closeQualification(core); err != nil {
+		return report, err
+	}
+	if err := measureDNS(&report, fixture, "core.failover", qualificationSamples, func() (outcome sampleOutcome, err error) {
+		client, err := qualificationCore(fixture, []int{1, 2})
+		if err != nil {
+			return outcome, err
+		}
+		defer func() { err = errors.Join(err, closeQualification(client)) }()
+		fixture.armGate()
+		result, err := client.Query(ctx, "failover.example", dnsmessage.TypeA)
+		if err != nil {
+			return outcome, err
+		}
+		return sampleOutcome{queries: 1}, checkDNSResult(result, 2, 1)
+	}); err != nil {
+		return report, err
+	}
+	if err := measureDNS(&report, fixture, "facade.cold", qualificationSamples, func() (outcome sampleOutcome, err error) {
+		client, err := qualificationAD(fixture, time.Nanosecond)
+		if err != nil {
+			return outcome, err
+		}
+		defer func() { err = errors.Join(err, closeQualification(client)) }()
+		result, err := client.Query(ctx, "cold.example", dnsmessage.TypeA)
+		if err != nil {
+			return outcome, err
+		}
+		return sampleOutcome{queries: 1}, checkDNSResult(result, 1, 1)
+	}); err != nil {
+		return report, err
+	}
+	ad, err := qualificationAD(fixture, time.Nanosecond)
+	if err != nil {
+		return report, err
+	}
+	defer func() { err = errors.Join(err, closeQualification(ad)) }()
+	if _, err := ad.Refresh(ctx); err != nil {
+		return report, err
+	}
+	previous = [4]byte{}
+	if err := measureDNS(&report, fixture, "facade.warm", 2*qualificationSamples, func() (sampleOutcome, error) {
+		result, err := ad.Query(ctx, "warm.example", dnsmessage.TypeA)
+		if err != nil {
+			return sampleOutcome{}, err
+		}
+		if err := checkDNSResult(result, 1, 1); err != nil {
+			return sampleOutcome{}, err
+		}
+		address := result.Message.Answers[0].Body.(*dnsmessage.AResource).A
+		if address == previous {
+			return sampleOutcome{}, errors.New("warm facade answer was reused")
+		}
+		previous = address
+		return sampleOutcome{queries: 1}, nil
+	}); err != nil {
+		return report, err
+	}
+	if err := measureDNS(&report, fixture, "facade.refresh", qualificationSamples, func() (sampleOutcome, error) {
+		result, err := ad.Refresh(ctx)
+		if err != nil || result.Qualified != 1 || result.LastProbes != 1 || !result.MembershipComplete {
+			return sampleOutcome{}, fmt.Errorf("incomplete explicit refresh: %+v %v", result, err)
+		}
+		return sampleOutcome{}, nil
+	}); err != nil {
+		return report, err
+	}
+	member := 1
+	tokens := make(map[int]uint64)
+	if err := measureDNS(&report, fixture, "facade.reload", qualificationSamples, func() (sampleOutcome, error) {
+		member = 3 - member
+		fixture.configure([]int{member}, true)
+		topology, err := ad.Refresh(ctx)
+		if err != nil || len(topology.Servers) != 1 || topology.Servers[0].Address != qualificationServers[member-1] {
+			return sampleOutcome{}, fmt.Errorf("membership replacement: %+v %v", topology, err)
+		}
+		token := topology.Servers[0].Token
+		if prior, found := tokens[member]; found && prior == token {
+			return sampleOutcome{}, errors.New("reintroduced endpoint reused a retired token")
+		}
+		tokens[member] = token
+		result, err := ad.Query(ctx, "reload.example", dnsmessage.TypeA)
+		if err != nil {
+			return sampleOutcome{}, err
+		}
+		return sampleOutcome{queries: 1}, checkDNSResult(result, member, 1)
+	}); err != nil {
+		return report, err
+	}
+	for _, name := range []string{"positive", "negative"} {
+		if err := measureDNS(&report, fixture, "facade.retire_"+name, qualificationSamples/2, func() (sampleOutcome, error) {
+			if err := fixture.resetHeld(); err != nil {
+				return sampleOutcome{}, err
+			}
+			type answer struct {
+				result dns.Result
+				err    error
+			}
+			done := make(chan answer, 1)
+			go func() {
+				result, err := ad.Query(ctx, "blocked-"+name+".example", dnsmessage.TypeA)
+				done <- answer{result, err}
+			}()
+			if err := fixture.waitHeld(ctx, 1); err != nil {
+				return sampleOutcome{}, err
+			}
+			member = 3 - member
+			fixture.configure([]int{member}, true)
+			if _, err := ad.Refresh(ctx); err != nil {
+				return sampleOutcome{}, err
+			}
+			if err := fixture.releaseHeld(true); err != nil {
+				return sampleOutcome{}, err
+			}
+			select {
+			case result := <-done:
+				if !errors.Is(result.err, dns.ErrTopologyChanged) || result.result.Message != nil ||
+					errors.Is(result.err, dns.ErrNotFound) {
+					return sampleOutcome{}, fmt.Errorf("late retired %s reply published: %+v %v", name, result.result, result.err)
+				}
+			case <-ctx.Done():
+				return sampleOutcome{}, ctx.Err()
+			}
+			return sampleOutcome{expectedErrors: 1}, nil
+		}); err != nil {
+			return report, err
+		}
+	}
+	if err := closeQualification(ad); err != nil {
+		return report, err
+	}
+	if err := measureDNS(&report, fixture, "facade.nonrecursive", qualificationSamples/2, func() (outcome sampleOutcome, err error) {
+		fixture.configure([]int{1, 2}, false)
+		client, err := qualificationAD(fixture, time.Minute)
+		if err != nil {
+			return outcome, err
+		}
+		defer func() { err = errors.Join(err, closeQualification(client)) }()
+		topology, err := client.Refresh(ctx)
+		if !errors.Is(err, dns.ErrUnavailable) || topology.Qualified != 1 || topology.Unverified != 1 || len(topology.Servers) != 1 ||
+			topology.Servers[0].Address != qualificationServers[0] {
+			return outcome, fmt.Errorf("nonrecursive candidate was qualified: %+v %v", topology, err)
+		}
+		result, err := client.Query(ctx, "filtered.example", dnsmessage.TypeA)
+		if err != nil {
+			return outcome, err
+		}
+		return sampleOutcome{queries: 1, expectedErrors: 1}, checkDNSResult(result, 1, 1)
+	}); err != nil {
+		return report, err
+	}
+	if err := measureDNS(&report, fixture, "facade.admission_shutdown", qualificationSamples, func() (outcome sampleOutcome, err error) {
+		fixture.configure([]int{1}, true)
+		draining, err := qualificationAD(fixture, time.Nanosecond)
+		if err != nil {
+			return outcome, err
+		}
+		work, stop := context.WithTimeout(ctx, 2*time.Second)
+		var workers sync.WaitGroup
+		defer func() {
+			stop()
+			err = errors.Join(err, closeQualification(draining))
+			workers.Wait()
+		}()
+		if _, err := draining.Refresh(work); err != nil {
+			return outcome, err
+		}
+		if err := fixture.resetHeld(); err != nil {
+			return sampleOutcome{}, err
+		}
+		results := make(chan error, 3)
+		for range 3 {
+			workers.Go(func() {
+				result, err := draining.Query(work, "hold-0.example", dnsmessage.TypeA)
+				if result.Message != nil {
+					err = errors.Join(err, errors.New("blocked shutdown query returned a payload"))
+				}
+				results <- err
+			})
+		}
+		if err := fixture.waitHeld(work, 3); err != nil {
+			return sampleOutcome{}, err
+		}
+		snapshot := draining.Snapshot()
+		if snapshot.ActiveOperations != 3 || snapshot.ActiveAttempts != 3 {
+			return sampleOutcome{}, fmt.Errorf("reserved admission threshold: %+v", snapshot)
+		}
+		report.AdmissionDataSlots = snapshot.ActiveOperations
+		result, err := draining.Query(work, "warm.example", dnsmessage.TypeA)
+		if !errors.Is(err, dns.ErrCapacity) || result.Message != nil {
+			return sampleOutcome{}, fmt.Errorf("excess data admission: %+v %v", result, err)
+		}
+		closeCtx, closeCancel := context.WithTimeout(context.Background(), time.Second)
+		started := time.Now()
+		closeErr := draining.Close(closeCtx)
+		drainNS := time.Since(started).Nanoseconds()
+		closeCancel()
+		if closeErr != nil {
+			return sampleOutcome{}, closeErr
+		}
+		for range 3 {
+			if err := <-results; !errors.Is(err, dns.ErrClosed) {
+				return sampleOutcome{}, fmt.Errorf("shutdown lost closed cause: %v", err)
+			}
+		}
+		snapshot = draining.Snapshot()
+		if !snapshot.Closed || snapshot.ActiveAttempts != 0 || snapshot.ActiveOperations != 0 {
+			return sampleOutcome{}, fmt.Errorf("shutdown did not drain: %+v", snapshot)
+		}
+		if err := fixture.releaseHeld(false); err != nil {
+			return sampleOutcome{}, err
+		}
+		result, err = draining.Query(work, "warm.example", dnsmessage.TypeA)
+		if !errors.Is(err, dns.ErrClosed) || result.Message != nil {
+			return sampleOutcome{}, fmt.Errorf("closed owner admitted work: %v", err)
+		}
+		return sampleOutcome{expectedErrors: 5, drainNS: drainNS}, nil
+	}); err != nil {
+		return report, err
+	}
+	return report, nil
+}
