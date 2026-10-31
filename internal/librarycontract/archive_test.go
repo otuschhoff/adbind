@@ -1,0 +1,353 @@
+package librarycontract
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func archiveConsumer(t *testing.T, proxy archiveProxy, leaf string) string {
+	t.Helper()
+	directory := t.TempDir()
+	if err := os.CopyFS(directory, os.DirFS(filepath.Join(proxy.root, "integration", "library-consumers", leaf))); err != nil {
+		t.Fatal(err)
+	}
+	// No inherited sums, source replacements, workspace or vendor tree.
+	if err := os.Remove(filepath.Join(directory, "go.mod")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(directory, "go.sum")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
+		"module example.test/archive-"+leaf+"\n\ngo 1.26.0\n\nrequire "+sdkModule+" "+candidateSDKVersion+"\n"))
+	archiveCommand(t, directory, proxy.environment(runtime.GOOS), "mod", "tidy")
+	return directory
+}
+
+func checkArchiveModules(t *testing.T, proxy archiveProxy, directory string, application bool) {
+	t.Helper()
+	output := archiveCommand(t, directory, proxy.environment(runtime.GOOS), "list", "-mod=readonly", "-m", "-json", "all")
+	decoder := json.NewDecoder(bytes.NewReader(output))
+	foundSDK, foundApp := false, false
+	for decoder.More() {
+		var module listedModule
+		if err := decoder.Decode(&module); err != nil {
+			t.Fatal(err)
+		}
+		if module.Replace != nil || (!application && module.Path == appModule) {
+			t.Fatal("archive consumer inherited forbidden module/replacement", module)
+		}
+		if module.Path == "github.com/go-ldap/ldap/v3" && module.Version != canonicalLDAPVersion ||
+			within(module.Path, "github.com/otuschhoff/ldap") {
+			t.Fatal("archive consumer changed the canonical LDAP provenance", module)
+		}
+		foundSDK = foundSDK || module.Path == sdkModule && module.Version == candidateSDKVersion
+		foundApp = foundApp || module.Path == appModule && module.Version == candidateAppVersion
+	}
+	if !foundSDK || application && !foundApp {
+		t.Fatal("ordinary require did not select the actual candidate archives", foundSDK, foundApp)
+	}
+	archiveCommand(t, directory, proxy.environment(runtime.GOOS), "mod", "verify")
+	archiveCommand(t, directory, proxy.environment(runtime.GOOS), "mod", "tidy", "-diff")
+}
+
+func TestSDKReplacementFreeCandidateArchives(t *testing.T) {
+	if os.Getenv("ADBIND_LIBRARY_ARCHIVES") != "1" {
+		t.Skip("explicit L7 offline archive gate; prepare upstream module archives first")
+	}
+	proxy := prepareArchiveProxy(t)
+	for _, leaf := range []string{"discovery", "kerberos", "ldap", "combined"} {
+		t.Run(leaf, func(t *testing.T) {
+			// Each consumer starts with an empty cache, not another leaf's
+			// downloaded candidate or the checkout's extracted module sources.
+			consumerProxy := proxy
+			consumerProxy.cache = filepath.Join(t.TempDir(), "empty-module-cache")
+			directory := archiveConsumer(t, consumerProxy, leaf)
+			checkArchiveModules(t, consumerProxy, directory, false)
+			for _, platform := range []string{"linux", "windows"} {
+				packages, err := readPackageStream(archiveCommand(t, directory, consumerProxy.environment(platform),
+					"list", "-mod=readonly", "-deps", "-test", "-json", "./..."))
+				if err != nil {
+					t.Fatal(err)
+				}
+				found := false
+				owner := map[string]string{"discovery": "discovery", "kerberos": "kerberos", "ldap": "directory", "combined": "client"}[leaf]
+				for _, pkg := range packages {
+					found = found || pkg.ImportPath == sdkModule+"/"+owner
+					if pkg.Module != nil && (pkg.Module.Replace != nil || forbiddenModule(pkg.Module.Path)) {
+						t.Fatal("archive graph contains forbidden module", pkg.Module)
+					}
+					if err := sdkDependencyError(sdkModule+"/"+owner, pkg.ImportPath, false); err != nil {
+						t.Fatal(platform, err)
+					}
+					checkCombinedHostCalls(t, pkg)
+					if pkg.Module != nil && pkg.Module.Path == sdkModule && !strings.HasPrefix(pkg.Dir, consumerProxy.cache+string(filepath.Separator)) {
+						t.Fatal("SDK code did not come from the fresh archive cache", pkg.Dir)
+					}
+				}
+				if !found {
+					t.Fatal("archive consumer lacks its required leaf")
+				}
+				archiveCommand(t, directory, consumerProxy.environment(platform), "build", "-mod=readonly",
+					"-o", filepath.Join(directory, "consumer-"+platform+".exe"), ".")
+				t.Logf("%s/%s replacement-free compiled closure: %d package nodes", leaf, platform, len(packages))
+			}
+			switch leaf {
+			case "combined":
+				archiveCombinedRuntime(t, consumerProxy, directory)
+			case "discovery":
+				command := exec.CommandContext(t.Context(), filepath.Join(directory, "consumer-"+runtime.GOOS+".exe"))
+				command.Dir = t.TempDir()
+				output, err := command.CombinedOutput()
+				if err != nil || strings.TrimSpace(string(output)) != "independent discovery consumer passed" {
+					t.Fatal("archived discovery runtime", err, string(output))
+				}
+			}
+		})
+	}
+	t.Run("sdk-source-module", func(t *testing.T) {
+		directory := t.TempDir()
+		writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
+			"module example.test/archive-sdk-tests\n\ngo 1.26.0\n\nrequire "+sdkModule+" "+candidateSDKVersion+"\n"))
+		var downloaded struct{ Dir string }
+		if err := json.Unmarshal(archiveCommand(t, directory, proxy.environment(runtime.GOOS),
+			"mod", "download", "-json", sdkModule+"@"+candidateSDKVersion), &downloaded); err != nil || downloaded.Dir == "" {
+			t.Fatal("SDK archive extraction failed", err)
+		}
+		source := filepath.Join(t.TempDir(), "sdk")
+		if err := os.CopyFS(source, os.DirFS(downloaded.Dir)); err != nil {
+			t.Fatal(err)
+		}
+		archiveCommand(t, source, proxy.environment(runtime.GOOS), "mod", "tidy", "-diff")
+		archiveCommand(t, source, proxy.environment(runtime.GOOS), "test", "-short", "-count=1", "-timeout=120s", "./...")
+		for _, platform := range []string{"linux", "windows"} {
+			packages, err := readPackageStream(archiveCommand(t, source, proxy.environment(platform), "list", "-deps", "-test", "-json", "./..."))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, pkg := range packages {
+				if pkg.Module != nil && (pkg.Module.Replace != nil || forbiddenModule(pkg.Module.Path)) {
+					t.Fatal("SDK archive/test graph imports application dependency", platform, pkg.ImportPath)
+				}
+				if within(pkg.ImportPath, sdkModule) {
+					for _, dependency := range pkg.Deps {
+						if err := sdkDependencyError(pkg.ImportPath, dependency, pkg.ForTest != "" || strings.HasSuffix(pkg.ImportPath, ".test")); err != nil {
+							t.Fatal(platform, err)
+						}
+					}
+				}
+			}
+			archiveCommand(t, source, proxy.environment(platform), "build", "./...")
+		}
+	})
+	t.Run("application", func(t *testing.T) {
+		directory := t.TempDir()
+		writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
+			"module example.test/archive-application\n\ngo 1.26.0\n\nrequire "+appModule+" "+candidateAppVersion+"\n"))
+		writeArchiveFile(t, filepath.Join(directory, "main.go"), []byte(
+			"package main\nimport \"github.com/otuschhoff/adbind/pkg/domain\"\nvar _ = (*domain.Domain).VerifyMachineCredentials\nfunc main() {}\n"))
+		archiveCommand(t, directory, proxy.environment(runtime.GOOS), "mod", "tidy")
+		checkArchiveModules(t, proxy, directory, true)
+		for _, platform := range []string{"linux", "windows"} {
+			archiveCommand(t, directory, proxy.environment(platform), "build", "-mod=readonly", "-o", filepath.Join(directory, platform+".exe"), ".")
+			archiveCommand(t, directory, proxy.environment(platform), "build", "-mod=mod", "-o", filepath.Join(directory, "adbind-"+platform+".exe"), appModule+"/cmd/adbind")
+			archiveCommand(t, directory, proxy.environment(platform), "build", "-mod=readonly", "-o", filepath.Join(directory, "adbind-"+platform+".exe"), appModule+"/cmd/adbind")
+		}
+		var downloaded struct{ Dir string }
+		if err := json.Unmarshal(archiveCommand(t, directory, proxy.environment(runtime.GOOS),
+			"mod", "download", "-json", appModule+"@"+candidateAppVersion), &downloaded); err != nil || downloaded.Dir == "" {
+			t.Fatal("application archive extraction failed", err)
+		}
+		source := filepath.Join(t.TempDir(), "application")
+		if err := os.CopyFS(source, os.DirFS(downloaded.Dir)); err != nil {
+			t.Fatal(err)
+		}
+		archiveCommand(t, source, proxy.environment(runtime.GOOS), "mod", "tidy", "-diff")
+	})
+	t.Run("private-internal-rejected", func(t *testing.T) {
+		directory := t.TempDir()
+		writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
+			"module example.test/archive-negative\n\ngo 1.26.0\n\nrequire "+sdkModule+" "+candidateSDKVersion+"\n"))
+		writeArchiveFile(t, filepath.Join(directory, "main.go"), []byte(
+			"package main\nimport _ \"github.com/otuschhoff/adbind/ad/internal/flight\"\nfunc main() {}\n"))
+		command := exec.CommandContext(t.Context(), "go", "build", "-mod=mod", ".")
+		command.Dir, command.Env = directory, libraryEnvironment(proxy.environment(runtime.GOOS))
+		output, err := command.CombinedOutput()
+		var failure *exec.ExitError
+		if !errors.As(err, &failure) || !strings.Contains(string(output), "use of internal package") {
+			t.Fatal("expected internal visibility rejection, not setup failure", err, string(output))
+		}
+	})
+	t.Run("cache-integrity-rejected", func(t *testing.T) {
+		fresh := proxy
+		fresh.cache = filepath.Join(t.TempDir(), "empty-cache")
+		directory := archiveConsumer(t, fresh, "discovery")
+		path := filepath.Join(fresh.cache, filepath.FromSlash(sdkModule)+"@"+candidateSDKVersion, "discovery", "locator.go")
+		if err := os.Chmod(path, 0600); err != nil {
+			t.Fatal(err)
+		}
+		file, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, writeErr := file.WriteString("\n// deliberate local integrity-control mutation\n")
+		if err := errors.Join(writeErr, file.Close()); err != nil {
+			t.Fatal(err)
+		}
+		command := exec.CommandContext(t.Context(), "go", "mod", "verify")
+		command.Dir, command.Env = directory, libraryEnvironment(fresh.environment(runtime.GOOS))
+		output, err := command.CombinedOutput()
+		var failure *exec.ExitError
+		if !errors.As(err, &failure) || !strings.Contains(string(output), sdkModule) || !strings.Contains(string(output), "has been modified") {
+			t.Fatal("tampered archive extraction was not rejected", err, string(output))
+		}
+	})
+	t.Run("missing-candidate-rejected", func(t *testing.T) {
+		directory := t.TempDir()
+		writeArchiveFile(t, filepath.Join(directory, "go.mod"), []byte(
+			"module example.test/archive-missing\n\ngo 1.26.0\n\nrequire "+sdkModule+" v0.1.0-missing\n"))
+		writeArchiveFile(t, filepath.Join(directory, "main.go"), []byte(
+			"package main\nimport _ \"github.com/otuschhoff/adbind/ad/discovery\"\nfunc main() {}\n"))
+		fresh := proxy
+		fresh.cache = filepath.Join(t.TempDir(), "empty-cache")
+		command := exec.CommandContext(t.Context(), "go", "build", "-mod=mod", ".")
+		command.Dir, command.Env = directory, libraryEnvironment(fresh.environment(runtime.GOOS))
+		output, err := command.CombinedOutput()
+		var failure *exec.ExitError
+		if !errors.As(err, &failure) || !strings.Contains(string(output), "v0.1.0-missing") ||
+			!strings.Contains(string(output), "no such file") {
+			t.Fatal("absent candidate fell back to checkout/cache/network", err, string(output))
+		}
+	})
+	if output := os.Getenv("ADBIND_LIBRARY_ARCHIVE_OUTPUT"); output != "" && !t.Failed() {
+		if _, err := os.Lstat(output); !os.IsNotExist(err) {
+			t.Fatal("candidate output must be a new directory", output, err)
+		}
+		if err := os.CopyFS(output, os.DirFS(proxy.proxy)); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("qualified private file proxy saved to %s; candidates are not published tags", output)
+	}
+}
+
+func TestSDKArchiveGateAndReleaseMetadata(t *testing.T) {
+	root := libraryRoot(t)
+	for name, required := range map[string][]string{
+		"Makefile": {"sdk-archive-prerequisites:", "sdk-archive-check:", "ADBIND_LIBRARY_ARCHIVE_PREPARE=1",
+			"ADBIND_LIBRARY_ARCHIVES=1 GOWORK=off GOPROXY=off"},
+		".github/workflows/sdk.yml": {"'ad/v0.*'", "'ad/**'", "'internal/librarycontract/**'",
+			"'integration/library-consumers/**'", "contents: read", "make lint-tools sdk-archive-prerequisites",
+			"GOPROXY=off make sdk-check", "make sdk-archive-check"},
+		"test/go.mod":  {"module github.com/otuschhoff/adbind/test"},
+		"ad/README.md": {"ad/v0.x.y", "MIT license", "GOWORK=off", "empty per-consumer module caches"},
+	} {
+		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, text := range required {
+			if !strings.Contains(string(body), text) {
+				t.Fatal("missing SDK release metadata/gate", name, text)
+			}
+		}
+	}
+	rootLicense, err := os.ReadFile(filepath.Join(root, "LICENSE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sdkLicense, err := os.ReadFile(filepath.Join(root, "ad", "LICENSE"))
+	if err != nil || !bytes.Equal(rootLicense, sdkLicense) || !strings.Contains(string(sdkLicense), "MIT License") {
+		t.Fatal("SDK archive lost the approved license", err)
+	}
+	for _, sdk := range []bool{false, true} {
+		sources := candidateSources(t, root, sdk)
+		for name := range sources {
+			if strings.HasPrefix(name, "test/") || strings.HasPrefix(name, "ad/") ||
+				strings.Contains(name, "/vendor/") || strings.HasSuffix(name, ".keytab") {
+				t.Fatal("candidate module boundary contains excluded source", name, sdk)
+			}
+		}
+	}
+}
+
+func TestSDKArchivePrerequisites(t *testing.T) {
+	if os.Getenv("ADBIND_LIBRARY_ARCHIVE_PREPARE") != "1" {
+		t.Skip("explicit network prerequisite preparation; does not qualify archives")
+	}
+	archivePrerequisites(t, libraryRoot(t), false)
+}
+
+func archiveCombinedRuntime(t *testing.T, proxy archiveProxy, directory string) {
+	t.Helper()
+	options, machine := combinedFixture(t)
+	resolver, ok := options.Discovery.Resolver.(combinedResolver)
+	if !ok {
+		t.Fatal("unexpected fixture resolver")
+	}
+	dns := combinedDNS(t, resolver)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	writeArchiveFile(t, ca, machine.CAPEM)
+	key, err := os.ReadFile(options.Keytab)
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(key)
+	clear(key)
+	readonly := t.TempDir()
+	if err := os.Chmod(readonly, 0500); err != nil {
+		t.Fatal(err)
+	}
+	run := func(binary string, args ...string) ([]byte, []byte, error) {
+		command := exec.CommandContext(t.Context(), binary, args...)
+		command.Dir = readonly
+		command.Env = libraryEnvironment(map[string]string{"HOME": readonly, "TMPDIR": readonly, "LOCALAPPDATA": readonly,
+			"KRB5_CONFIG": filepath.Join(readonly, "must-not-read"), "KRB5_KTNAME": filepath.Join(readonly, "wrong-keytab"),
+			"GOWORK": "off", "HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1"})
+		var stdout, stderr bytes.Buffer
+		command.Stdout, command.Stderr = &stdout, &stderr
+		err := command.Run()
+		return stdout.Bytes(), stderr.Bytes(), err
+	}
+	output, diagnostic, err := run(filepath.Join(directory, "consumer-"+runtime.GOOS+".exe"), options.Keytab, ca, dns)
+	if err != nil || strings.TrimSpace(string(output)) != "independent combined AD consumer passed" || len(diagnostic) != 0 {
+		t.Fatal("archived combined private DNS/KDC/TLS runtime", err, string(output), string(diagnostic))
+	}
+	example := filepath.Join(directory, "admail.exe")
+	archiveCommand(t, directory, proxy.environment(runtime.GOOS), "build", "-mod=readonly", "-o", example, sdkModule+"/examples/admail")
+	for _, scenario := range []struct {
+		account string
+		code    int
+	}{{"alice", 0}, {"missing", 3}, {"duplicate", 4}, {"missingmail", 5}, {"multimail", 6}, {"injection", 7}, {"outage", 75}} {
+		output, diagnostic, err := run(example, "-domain", "example.test", "-dns", dns,
+			"-realm", options.Realm, "-principal", options.Principal, "-keytab", options.Keytab, "-ca", ca, scenario.account)
+		code := 0
+		if err != nil {
+			var failure *exec.ExitError
+			if !errors.As(err, &failure) {
+				t.Fatal(err)
+			}
+			code = failure.ExitCode()
+		}
+		if code != scenario.code || code == 0 && (string(output) != "alice@example.test\n" || len(diagnostic) != 0) ||
+			code != 0 && (len(output) != 0 || len(diagnostic) == 0) {
+			t.Fatal("archived recipient output/exit contract", scenario.account, code, string(output), string(diagnostic))
+		}
+	}
+	current, err := os.ReadFile(options.Keytab)
+	if err != nil || sha256.Sum256(current) != digest {
+		t.Fatal("archived consumer changed provisioned credentials", err)
+	}
+	clear(current)
+	entries, err := os.ReadDir(readonly)
+	if err != nil || len(entries) != 0 {
+		t.Fatal("archived consumer changed its read-only directory", err, entries)
+	}
+}

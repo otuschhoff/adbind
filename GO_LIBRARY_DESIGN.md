@@ -1,8 +1,8 @@
 # Importable AD SDK and application separation
 
-**Status:** L0-L6 complete in their documented offline/source-bootstrap scope.
-L7 independent archive consumption and publishability is next; SDK release
-remains pending.
+**Status:** L0-L7 complete within their offline qualification scope, including
+replacement-free candidate archive consumption and release-readiness contracts.
+No SDK version has been published; public release requires explicit approval.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
@@ -414,7 +414,7 @@ Required behavior:
 
 ## 8. LLM-executable implementation phases
 
-**L0-L6 are complete; L7-L8 remain pending.**
+**L0-L7 are complete in the offline scope; L8 is optional.**
 Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
@@ -1311,16 +1311,114 @@ historical seeds/repetition counts and package-specific deadlines.
 
 **Prerequisite:** L6.
 
-Run module tidy/build/tests with `GOWORK=off` for the SDK and application.
-Validate an external consumer without inherited root/vendor replacements.
-Use a private file module proxy containing candidate module archives for
-offline publication tests; a local SDK `replace` alone is not sufficient.
-Remove bootstrap-only replacements before declaring the release consumable.
+**Complete within replacement-free offline candidate scope.** The
+[archive gate](internal/librarycontract/archive_test.go) generates private file
+proxy candidates using valid module zip prefixes, deterministic metadata and
+the exact source tree. Four independent consumers start with ordinary SDK
+`require`, no inherited sum file, an empty per-consumer module cache,
+`GOWORK=off`, explicit file-only proxy and no replacement. Go itself extracts
+and verifies the archives. A separate root consumer requires the application
+candidate and builds its public domain API and shipped daemon on Linux/Windows.
+The SDK source archive passes tidy, all native short tests, selected
+Linux/Windows dependency boundaries and package builds. The replacement-free
+application source candidate is independently tidy-checked.
 
-Add release/version policy, Go documentation, examples, compatibility policy
-and CI triggers for the new module. SDK tags use `ad/v0.x.y`; application tags
-remain independent. Start pre-v1 until the consumer contracts settle; future
-v2 SDK releases require the normal `/v2` import path.
+The user explicitly approved retaining the root checkout-only `replace ... =>
+./ad` for development until publication. **Candidate application manifests
+remove that replacement**, require SDK `v0.1.0-rc.1`, and regenerate sums using
+only the private proxy; neither consumer receives a source replacement or
+sibling checkout. The application candidate version is synthetic
+`v0.0.0-library-rc.1`. These are not published tags or releases. The approved
+development exception is not distribution evidence.
+
+The [source/proxy helper](internal/librarycontract/archive_proxy_test.go)
+enumerates tracked and new nonignored module sources, refuses nonregular files,
+includes the approved MIT license and excludes nested modules. The historical
+[test fixture module](test/go.mod) prevents old case-colliding trace directories
+from entering an ordinary Go application archive; it is not a maintained
+application package selection. No trace fixtures or existing test behavior
+were deleted. Prerequisites are prepared in temporary manifests, never by
+changing the root/SDK manifests or sums. Exact upstream `.mod`/`.info`/`.zip`
+files are seeded from verified module downloads, including pruned and
+dependency-test metadata. Qualification uses only a private file proxy; it
+cannot fall back to public network lookup or a sibling checkout.
+
+Module metadata is measured separately from production package closures:
+downstream tidy can add YAML and other upstream dependency-test modules even
+though the SDK's own manifest and production leaf closures exclude application
+CLI, YAML, persistence and service integration. Do not claim feature-minimal
+module metadata from the single SDK manifest. Initial proxy omissions, an
+overbroad metadata deny rule, a deprecated zip timestamp setter, a readonly
+integrity-fixture mutation and a command-only checksum preparation issue were
+reproduced and corrected rather than treated as successful evidence.
+
+Archived discovery runs natively without external domain access; the combined
+consumer exercises actual private DNS/KDC/protected-LDAP recipient outcomes,
+independent owner retirement and explicit cleanup failure propagation. The
+archived admail CLI checks successful bare-mailbox output and distinct
+not-found, ambiguous, missing/multivalued mail, injection rejection and outage
+statuses. Read-only workdir and keytab-digest controls reject host writes.
+Negative controls require Go's actual private-`internal` rejection, detect a
+modified extracted module through `go mod verify`, and reject an absent
+candidate version rather than resolving local source or the public network.
+
+[SDK module documentation](ad/README.md), discovery Go documentation and an
+executable no-I/O constructor example define ownership, concurrency, limits,
+errors, secret handling, dependency policy, platform limits and compatibility.
+The user approved MIT licensing, included in root and SDK; existing release
+allowlists already carry a present root license. Review dependency licenses
+independently before distribution.
+
+SDK versions use `ad/v0.x.y`, independently of application `v...` tags; future
+v2 requires `/v2`. Public leaf breaking changes require explicit migration
+notes and pre-v1 minor increments; compatible fixes use patches. Unkeyed option
+literals and private/application compatibility bridges are not blanket
+compatibility guarantees. The new
+[SDK CI workflow](.github/workflows/sdk.yml) runs on SDK/contract/consumer changes,
+SDK pre-v1 tags and manual dispatch. It prepares prerequisites explicitly,
+then runs original SDK gates and the offline archive gate with read-only
+repository permissions. It neither publishes, creates tags nor uploads source.
+
+`make sdk-archive-prerequisites` prepares required public archives (network);
+`make sdk-archive-check` is the explicit offline test. An optional
+`ADBIND_LIBRARY_ARCHIVE_OUTPUT` must name a new directory; only successful
+qualification exports the proxy. Keep synthetic private-proxy `GOSUMDB=off`
+separate from normal public checksum verification. Before an approved release,
+qualify the exact immutable tag from a public proxy/checksum service, publish
+SDK first, then update the root release requirement and remove its development
+replacement. L7 does not authorize that publication or live AD/native Windows
+qualification.
+
+**Final qualification and reassessment.** The unchanged complete `make check`
+passes: configured root/SDK quality, independent tidy/build/test/vet, original
+fixed-seed race count2 and random-shuffle race count3, with the original
+120-second root/SDK and 300-second automount deadlines. Both fixed seeds execute
+in the root, automount and SDK commands; no maintained gate was reduced.
+The archive, release-metadata and prerequisite controls also pass race count2.
+Each archive iteration independently consumes fresh SDK archives, runs native
+SDK short tests, builds the application candidate and checks the negative
+controls above. Selected leaf package graphs contain:
+
+| Consumer | Linux nodes | Windows nodes |
+|---|---:|---:|
+| Discovery | 124 | 126 |
+| Kerberos | 256 | 259 |
+| Directory/LDAP | 206 | 208 |
+| Combined | 277 | 280 |
+
+These are dependency/test-graph nodes, not coverage, module counts or native
+Windows execution. Default lint remains root1091 (906 errcheck, 130 staticcheck,
+55 unused), SDK0: a duplicate-preserving comparison against committed L6
+finds zero introduced and zero removed occurrences. The initially introduced
+tagged-switch suggestion was corrected; failed preliminary receipts remain
+failed evidence. Configured maintained lint remains zero findings.
+Reassessment checked archive source boundaries, canonical LDAP provenance,
+fresh-cache extraction, file-only lookup, independent native owners, explicit
+failure outputs, license/version policy and unchanged gate wiring; no
+reproducible L7-specific finding remains. Evidence includes
+`library-l7-make-check-final.log`, `library-l7-archive-race-reassessment.log`
+and `library-l7-default-comparison-final.txt`. No public publication, live AD,
+native Windows or extracted-use-case performance/SLO claim is made.
 
 **Exit:** ordinary downstream `require` plus imports works from the candidate
 archives, with no `go.work`, sibling checkout, hidden init or copied fork
@@ -1355,32 +1453,37 @@ through an explicit migration policy.
 
 ## 10. Verification and completion checklist
 
-- [ ] SDK package import allow/deny rules are checked on Linux and Windows,
+- [x] SDK package import allow/deny rules are checked on Linux and Windows,
       distinguishing production from test dependencies; tests are not allowed
       to hide a production root-application dependency.
-- [ ] A discovery-only build excludes LDAP/Kerberos; Kerberos core excludes
+- [x] A discovery-only build excludes LDAP/Kerberos; Kerberos core excludes
       LDAP/discovery implementations; base LDAP excludes Kerberos/discovery;
       the convenience client imports only the selected SDK features.
-- [ ] SDK manifests exclude application-only Cobra, YAML, bbolt, D-Bus and
+- [x] SDK manifests exclude application-only Cobra, YAML, bbolt, D-Bus and
       service/install dependencies unless an explicitly separate adapter owns
       them. Module metadata and compiled-closure claims are reported separately.
-- [ ] Separate-module consumers run with `GOWORK=off`, including archive/proxy
+- [x] Separate-module consumers run with `GOWORK=off`, including archive/proxy
       consumption without SDK or fork replacements.
-- [ ] Constructors/imports have no service/host side effects; per-operation
+- [x] Constructors/imports have no service/host side effects; per-operation
       work is bounded and owned; two instances remain independent.
-- [ ] Failure controls cover routing, credentials, protection, query completion,
+- [x] Failure controls cover routing, credentials, protection, query completion,
       ambiguity, malformed attributes, cancellation and cleanup, not only happy paths.
-- [ ] The recipient example needs no POSIX mappings, join, daemon state or
+- [x] The recipient example needs no POSIX mappings, join, daemon state or
       privileged service and does not treat an outage as a missing recipient.
-- [ ] Application compatibility, release packaging and the full maintained
+- [x] Application compatibility, release packaging and the full maintained
       gate still pass; module enumeration cannot silently drop moved tests.
-- [ ] Benchmark cold/one-shot startup, warm queries, failover, allocation,
+- [ ] Before making extracted-use-case performance/SLO claims, benchmark
+      cold/one-shot startup, warm queries, failover, allocation,
       credential renewal and shutdown for the extracted use cases. Do not
       inherit performance/SLO claims from the old domain-capacity harness.
-- [ ] Go documentation states concurrency, ownership, defaults, errors, secret
+- [x] Go documentation states concurrency, ownership, defaults, errors, secret
       handling, platform support, dependency policy and versioning.
 
-Completion means an external application can consume a published SDK contract,
-not merely that the repository builds with local replacements. The migration
+Offline implementation acceptance means an external application consumes the
+replacement-free candidate contract, not merely that the repository builds
+with local replacements. Public distribution acceptance additionally requires
+an approved immutable SDK release and public-proxy/checksum verification.
+The unchecked performance item is a prerequisite for new use-case SLO claims,
+not an implied benchmark result or a blocker to candidate consumption. The migration
 does not close the existing lint backlog, 100K full-refresh limitation, native
 Windows gaps or authorized live AD/release qualification gates.

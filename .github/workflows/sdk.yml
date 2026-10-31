@@ -1,0 +1,61 @@
+name: SDK Archive Candidate Qualification
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'ad/v0.*'
+    paths:
+      - 'ad/**'
+      - 'internal/librarycontract/**'
+      - 'integration/library-consumers/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.golangci.yml'
+      - '.github/workflows/sdk.yml'
+      - 'test/go.mod'
+      - 'LICENSE'
+  pull_request:
+    paths:
+      - 'ad/**'
+      - 'internal/librarycontract/**'
+      - 'integration/library-consumers/**'
+      - 'go.mod'
+      - 'go.sum'
+      - 'Makefile'
+      - '.golangci.yml'
+      - '.github/workflows/sdk.yml'
+      - 'test/go.mod'
+      - 'LICENSE'
+
+permissions:
+  contents: read
+
+jobs:
+  sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      GOWORK: off
+      GOTOOLCHAIN: go1.26.9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5
+        with:
+          go-version: '1.26.9'
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            ad/go.sum
+      - name: Prepare verified dependencies and pinned lint tools (network)
+        run: |
+          go mod download
+          go -C ad mod download
+          go mod verify
+          go -C ad mod verify
+          make lint-tools sdk-archive-prerequisites
+      - name: SDK quality and original repeated gates (offline)
+        run: GOPROXY=off make sdk-check
+      - name: Fresh-cache replacement-free archive consumers (offline)
+        run: make sdk-archive-check

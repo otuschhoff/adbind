@@ -1521,9 +1521,12 @@ locator routing. L4 implements fixed-endpoint protected LDAP, the optional
 borrowed-credentials GSSAPI adapter, and schema-neutral unique/mail reads.
 L5 implements the optional combined discovery/credential/query facade and real
 recipient example. L6 completes generation-owned application credentials and
-[application compatibility qualification](GO_LIBRARY_DESIGN.md#l6-complete-application-adoption-and-compatibility);
-L7 independent archive consumption/publishability is next. The root's `./ad`
-replacement is an unpublished development bootstrap, not distribution evidence.
+[application compatibility qualification](GO_LIBRARY_DESIGN.md#l6-complete-application-adoption-and-compatibility).
+L7 implements [replacement-free candidate archive consumption](GO_LIBRARY_DESIGN.md#l7-prove-independent-consumption-and-publishability)
+and [SDK release/compatibility documentation](ad/README.md), qualified by the
+unchanged full gate and repeated archive controls. The root's `./ad`
+replacement remains an approved development
+bootstrap only; candidate application manifests remove it. No SDK is published.
 
 The application composes SDK-private owners through its root compatibility
 bridges, rather than creating a competing public SDK locator/client beside its
@@ -1675,6 +1678,7 @@ adbind/
 ├── internal/                 # Contract/quality/release gates and private fixtures
 ├── integration/
 │   └── library-consumers/    # Independent source-isolated SDK consumer modules
+├── test/go.mod               # Historical live/trace boundary, excluded from root archives
 ├── config.yaml.example       # Sample application configuration
 ├── go.mod                    # Application module; unpublished ./ad bootstrap
 ├── GO_LIBRARY_DESIGN.md       # SDK migration decisions, qualification and next phases
@@ -1904,7 +1908,10 @@ echo "Linting complete"
 
 ## License
 
-This is a reference implementation. Review and adjust for your specific security and compliance requirements.
+The application and SDK are licensed under the [MIT license](LICENSE), also
+included in [the SDK module](ad/LICENSE). Dependency licenses apply separately.
+Review security, compliance and dependency licensing before deployment or
+distribution; licensing does not establish live AD or platform qualification.
 
 ## Contributing
 

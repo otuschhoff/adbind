@@ -12,6 +12,7 @@ GOLANGCI_LINT := $(TOOLS_DIR)/golangci-lint
 GOLANGCI_LINT_VERSION := 2.15.0
 
 .PHONY: check quality format tidy lint golangci lint-tools resources query-support build test vet race shuffle tools security bench query-bench query-deployment identity-availability release release-windows release-linux sdk-check sdk-quality sdk-format sdk-tidy sdk-lint sdk-golangci sdk-build sdk-test sdk-vet sdk-race sdk-shuffle
+.PHONY: sdk-archive-prerequisites sdk-archive-check
 
 check: quality resources query-support build test vet race shuffle sdk-check
 
@@ -102,6 +103,12 @@ sdk-race:
 
 sdk-shuffle:
 	$(SDK_GO) test -race -short -shuffle=on -count=3 -timeout=120s ./...
+
+sdk-archive-prerequisites:
+	ADBIND_LIBRARY_ARCHIVE_PREPARE=1 $(GO) test ./internal/librarycontract -run '^TestSDKArchivePrerequisites$$' -count=1 -timeout=300s
+
+sdk-archive-check:
+	ADBIND_LIBRARY_ARCHIVES=1 GOWORK=off GOPROXY=off $(GO) test ./internal/librarycontract -run '^TestSDKReplacementFreeCandidateArchives$$' -count=1 -timeout=300s -v
 
 tools: lint-tools
 	GOBIN="$(TOOLS_DIR)" $(GO) install golang.org/x/vuln/cmd/govulncheck@v1.1.4
