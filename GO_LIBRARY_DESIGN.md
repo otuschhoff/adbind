@@ -3,6 +3,9 @@
 **Status:** L0-L7 complete within their offline qualification scope, including
 replacement-free candidate archive consumption and release-readiness contracts.
 No SDK version has been published; public release requires explicit approval.
+**DNS track:** D0 design/contract complete; D1-D5 are not implemented. The
+approved DNS client serves all names through qualified AD DNS servers, refreshes
+on demand, and provides typed queries plus host/SRV lookups without answer caching.
 **Source examined:** `8cb881ebb71555e8111aac325906393ed235ccef`, 2026-10-28.
 **L0 baseline:** `b6361f3b0d93fe6fa9b19e20b35fb09c22512ce4`, 2026-10-28.
 **Objective:** let another Go application reuse AD discovery, Kerberos and
@@ -415,6 +418,9 @@ Required behavior:
 ## 8. LLM-executable implementation phases
 
 **L0-L7 are complete in the offline scope; L8 is optional.**
+The separately approved [AD-aware DNS track](#ad-aware-dns-track) starts with
+design-only D0; D1 is its next implementation phase. It does not implicitly
+authorize L8 module splitting or change any completed L0-L7 contract.
 Each ends in a reviewable commit containing
 tests, directly related documentation and a bounded evidence summary. Do not
 implement all phases in one unreviewable file move.
@@ -1450,6 +1456,308 @@ demonstrate both package and module isolation. The discovery consumer's build
 list, not just its compiled packages, excludes LDAP/Kerberos modules. Document
 the added multi-module release/compatibility cost and preserve SDK consumers
 through an explicit migration policy.
+
+## AD-aware DNS track
+
+### D0. Freeze the DNS design and importer contract
+
+**Complete, design only; source baseline `0c20bd4cdaf580108edb5e5cde50fef496f5163c`.**
+The user chose this phase rather than implementing the query engine, the whole
+DNS client or original L8. No DNS API, resolver behavior, module path, manifest,
+runtime default or application lifecycle changes are delivered by D0.
+
+**Objective:** a Go application explicitly supplies its AD domain and bootstrap
+DNS configuration, then uses an instance-owned DNS client which discovers and
+qualifies AD DNS servers, races bounded queries, adapts to endpoint changes and
+does not require LDAP, Kerberos, daemon state or a DNS answer cache.
+
+**Approved initial behavior:**
+
+- Resolve **all names through qualified AD DNS servers**, not only the AD zone.
+  Require demonstrated recursive-response capability for those servers. There
+  is no implicit OS/public/external resolver fallback or split-horizon routing.
+- Refresh topology automatically **on demand** when a lookup makes it due,
+  plus explicit `Refresh`. No idle worker, timer goroutine or hidden `Start`.
+- Supply typed DNS queries **and host/SRV convenience lookups** with bounded
+  alias handling. This is a DNS client, not a recursive DNS server or a drop-in
+  `net.Resolver`: no search suffixes, implicit short-name expansion or listeners.
+- Cache neither positive nor negative application answers, and do not coalesce
+  application queries. Retain bounded server addresses, topology/probe evidence,
+  health, retry times and generation tokens; these are explicit operational
+  state. Only concurrent topology refreshes may share control-plane work.
+
+#### Existing implementation and extraction boundaries
+
+| Source | Reuse | Do not export or assume |
+|---|---|---|
+| [SDK DNS wire engine](ad/internal/dnsclient/wire.go) | Question/response validation, UDP/TCP transport, bounded aliases and cancellation | `ResolveDNS` dereferences its cache and owns query flights; nil cache is not a cache-free mode. Current racing can accept the first negative response. |
+| [SDK resolver options](ad/internal/dnsclient/options.go) | Explicit dial, planning and health hooks | Persistence/cache interfaces or application singletons in the public query contract |
+| [Discovery locator](ad/discovery/locator.go) | Bounded DC/site candidates, borrowed resolver and independent ownership | `Locate` currently accepts LDAP/Kerberos roles, not `RoleDNS`; a DC is not proof of DNS or recursive capability. |
+| [Application DNS planning](pkg/dns/servers.go) and [racing](pkg/dns/resolver_queries.go) | Domain server snapshots, bounded admission and health feedback | Global OS configuration, topology registry, logging/statistics imports or compatibility defaults in the SDK |
+| [Application DNS probe](pkg/dcrouter/dns_probe.go) | Evidence that DNS capability needs an actual query | Comparing a DC address query with a singleton resolver does not establish recursive capability. |
+
+Extract beneath the existing cache wrapper; do not copy the whole cache-bearing
+resolver and add a boolean bypass. Existing discovery/application caching,
+negative-answer policy and compatibility behavior remain unchanged until an
+explicitly tested adoption phase. New safety policies are not silent legacy fixes.
+
+#### Package direction and public surface
+
+Initial package paths below are **planned**, not available imports:
+
+```text
+ad/dns                 cache-free query/lookup owner; no AD discovery dependency
+ad/dns/ad              AD-aware facade; imports ad/dns and ad/discovery
+ad/discovery           continues to use the shared private DNS transport
+ad/internal/dnswire    new shared cache-free transport/admission leaf
+ad/internal/dnsclient  legacy cache wrapper; delegates to the new wire leaf
+```
+
+`ad/dns/ad` owns bootstrap/control resolution, its locator and the data-query
+owner; it adapts cache-free control lookups to the locator's borrowed resolver
+interface. Invalidation is genuinely unnecessary for that no-answer-cache
+adapter, not a way to hide an underlying cache. The lower query engine never
+imports the facade, locator, LDAP, Kerberos or root application. Extract/reuse
+one private transport and existing bounded ownership mechanics without moving
+all caches into the public package or creating a generic shared framework.
+The core must not import the cache-bearing `internal/dnsclient` package merely
+to reach `Exchange`. The new lower leaf can support the facade's shared private
+admission owner without exposing private types in public signatures.
+
+Both packages initially remain in the existing SDK module. Package isolation
+does not establish DNS-only module metadata; targeted L8 may later separate
+manifests, import paths and tag prefixes after consumer evidence justifies it.
+
+| Planned surface | Frozen semantic contract |
+|---|---|
+| `dns.New(Options) (*Client, error)` | Require/validate/copy nonempty explicit numeric server endpoints, limits, borrowed dialer and observation hooks; no I/O/workers. No ambient server selection. |
+| `Client.Query(ctx, name, kind) (Result, error)` | One logical IN-class question; return a caller-owned parsed response and metadata, never raw shared packet storage. |
+| `Client.LookupHost(ctx, name) (HostResult, error)` | Complete A/AAAA resolution, bounded aliases and copied addresses; preserve generation/issues metadata. |
+| `Client.LookupSRV(ctx, name) (SRVResult, error)` | Fully qualified service name; copied SRV records, canonical-name/metadata and advertised priority/weight/port; no port guessing or target address lookup. |
+| `Client.SetServers(endpoints) error` | Explicit, validated atomic replacement and bounded immutable plans; preserve retained endpoint tokens, retire removed tokens and allocate fresh tokens on reintroduction; never silently truncate. |
+| `Client.Snapshot()` / `Client.Close(ctx) error` | Copied bounded state; stop admission, cancel/join owned work and report incomplete drain. |
+| `dns/ad.New(Options) (*Client, error)` | Explicit AD domain, bootstrap numeric endpoints and recursion probe zone; validate without discovery/provisioning/host I/O. |
+| AD facade `Query`, `LookupHost`, `LookupSRV` | Same result/error semantics, with bounded on-demand topology preparation inside the lookup's total budget. |
+| AD facade `Refresh(ctx) (TopologyResult, error)` / `Snapshot()` / `Close(ctx)` | Explicit refresh evidence, freshness/error state and ordered ownership drain; no externally mutable data-query owner. |
+
+`kind` uses `golang.org/x/net/dns/dnsmessage.Type`; parsed query results use its
+`Message` type, an explicit existing dependency rather than another DNS library.
+Initial supported IN types: A, AAAA, SRV, MX, TXT, NS, SOA, PTR and CNAME.
+Reject ANY, transfers, non-IN classes, malformed/oversized names and unsupported
+types with `ErrInvalidOptions` before network I/O. Names are explicit ASCII
+DNS names; a missing trailing dot is normalized, not expanded through a search
+list. Query-name validation permits service-label underscores and DNS root `.`;
+it must not reuse the stricter AD domain/hostname validator for SRV questions.
+PTR is a typed question, not automatic reverse-zone discovery.
+
+Metadata includes numeric answering endpoint, pinned generation, operation
+stage and bounded nonfatal issues; convenience results retain per-question
+answering endpoints/generations where multiple questions contribute. Host/SRV results preserve that metadata
+rather than hiding a failed topology renewal behind a bare successful slice.
+Result slices, nested records, message bodies and snapshots never alias owners
+or other calls. Each phase freezes its exact Go declarations and public dependency
+inventory against these semantics before implementation: core query/lifecycle
+and convenience methods in D1, facade methods in D3. D2 adapts those existing
+core lookups rather than duplicating alias/family logic. These names are not current APIs.
+
+#### Bootstrap, qualification and topology lifecycle
+
+1. Bootstrap endpoints are explicit numeric `netip.AddrPort` values. They resolve
+   the configured domain's NS/SOA, LDAP DC SRV candidates and candidate host
+   addresses. Site discovery is optional and unauthenticated. NS targets may be
+   non-DC DNS servers; DC targets are only probe candidates. Out-of-bailiwick NS
+   addresses require bootstrap resolution, not blindly trusted additional data.
+2. Probe each selected candidate directly for the configured AD namespace and
+   recursive-response capability. The caller supplies `RecursionProbeZone`,
+   an explicit external zone not authoritatively hosted by those AD servers.
+   Generate a fresh bounded random label beneath it and require a correctly
+   matched, non-authoritative response with RA set and either usable positive
+   data or a relevant SOA-backed negative. No hardcoded Internet probe target,
+   implicit telemetry or automatic non-AD bootstrap is allowed.
+3. Qualification proves observed DNS behavior, not cryptographic AD identity,
+   DNSSEC validation or ability to recurse for every possible external name.
+   External queries still reject unusable recursive responses/REFUSED/SERVFAIL.
+   An AD-zone authoritative response is not itself a recursion failure.
+4. Keep a bounded candidate inventory. Select/probe a deterministic site/health/
+   DNS-source-preferred subset, rotate unverified candidates on later refreshes,
+   and report unverified/skipped candidates explicitly. A server-selection limit
+   is an intentional policy, not permission to truncate oversized wire records
+   or describe partial discovery as the complete domain topology.
+5. Initial lookup performs a shared bounded refresh; no qualified server means
+   `ErrUnavailable`, not direct use of bootstrap servers. Bootstrap is control
+   plane only, even though the user permits all data names through AD servers.
+6. On-demand refresh is due by configured cadence, earlier topology TTL hints,
+   qualification expiry or endpoint failure. A failed refresh records its cause and next permitted
+   retry; it does not reset successful membership/address/capability timestamps.
+   Minimum refresh spacing applies to successful and failed attempts, including
+   zero-TTL hints, so busy callers cannot create a healthy-refresh storm.
+   Retain prior still-qualified endpoints only within the explicit stale bound,
+   with issues attached to results. Retained address mappings are operational
+   state, not a general answer cache or a claim of strict DNS TTL expiry.
+7. Complete accepted membership evidence withdraws endpoints absent from both
+   NS and DC candidate sources. Interrupted/mixed-failure discovery cannot
+   establish withdrawal. Publish withdrawals even if replacement probes fail;
+   never resurrect a removed server by falling back to an older snapshot.
+   Address replacement requires complete accepted address evidence for that
+   retained hostname; a failed address lookup cannot establish address removal.
+   Partial probe results can publish an explicitly qualified subset with issues,
+   not unprobed endpoints or a successful complete-discovery claim.
+8. Recheck the selected endpoint's eligibility before returning data. A removed,
+   capability-expired or stale endpoint cannot publish its late reply. Return
+   `ErrTopologyChanged` without partial data or transparent replay; a later call
+   may use the new pool. An unrelated topology addition must not reject a reply
+   from a retained eligible endpoint. Old health tokens cannot revive a retired
+   endpoint, including an endpoint later reintroduced at the same address.
+
+No long-lived credentials, LDAP connection or Kerberos operation participates
+in bootstrap or qualification. The facade is single-domain; separate domains/
+split DNS views use separate owners and explicitly configured trust boundaries.
+
+#### Query racing, negative answers and lookup completeness
+
+- Pin one immutable eligible server plan per logical question. Prefer healthy
+  servers and bound workers/admission; do not launch a goroutine for every server.
+  Every admitted invocation with a usable plan performs fresh wire work,
+  including concurrent identical names/types. Invalid/capacity/unavailable-plan
+  rejections need not send packets, but never return a reused answer.
+  Do not read/write answer storage or query flights.
+- Validate response source/connection, ID, QR/opcode, exact name/type/class and
+  wire bounds before accepting records. Retry UDP truncation over TCP to the
+  same server inside the existing attempt budget; never return truncated data.
+  Do not merge positive RRsets from different servers or DNS views.
+  Set RD for recursive service; this client does not perform iterative
+  referral walks or discover arbitrary external authoritative servers.
+- The first complete valid positive response may win; cancel/drain losers.
+  A valid CNAME-only response is a typed `Query` result, not a completed address
+  lookup. Clear any implied DNSSEC authentication claim; DNS remains routing
+  evidence. Racing is not quorum consistency or protection against a trusted
+  configured server serving stale positive data.
+- A fast NXDOMAIN or NOERROR/NODATA is provisional. Accept absence only when
+  every server in the pinned selected plan supplies a relevant SOA-backed,
+  consistent definitive negative. Positive data wins over provisional negatives.
+  A timeout, malformed reply, SERVFAIL, REFUSED, unattempted/backoff server or
+  incomplete negative proof means `ErrUnavailable`, not absence. Conflicting
+  NXDOMAIN/NODATA means `ErrInconsistent`. This proves only the selected plan's
+  observed result, not agreement with every DNS server worldwide.
+- Validated definitive negatives are DNS service success for endpoint health,
+  not transport failures. Winner/owner/caller cancellation, capacity rejection
+  and stale tokens do not penalize a server. Actual timeout/protocol/recursive
+  service failures are explicit bounded health evidence, not permanent
+  retirement based on one application name.
+- `Query` returns `ErrNotFound` for proven NXDOMAIN and `ErrNoData` for proven
+  NODATA, with structured stage/server causes and no successful answer payload.
+  Other planned sentinels: `ErrInvalidOptions`, `ErrCapacity`, `ErrUnavailable`,
+  `ErrMalformed`, `ErrInconsistent`, `ErrTopologyChanged`, `ErrClosed` and
+  `ErrCleanupIncomplete`; cancellation/deadline causes retain `errors.Is`.
+  Aggregate failures retain bounded distinct causes; no broad catch/default.
+- Convenience lookups follow only validated aliases, reusing one outer deadline
+  and alias/work budget across all wire questions and topology preparation.
+  Pin one topology pool for the whole convenience lookup, not different DNS
+  views for its families/aliases; recheck all contributing endpoints at final
+  publication. Core per-question racing may select different servers in that
+  same pool, but never merges competing answers to the same question.
+  Cycles, duplicate conflicting aliases, excessive depth or incomplete transport
+  fail without subsets. All alias targets, including outside the AD zone, still
+  go through the qualified AD pool; there is no OS/public fallback.
+- Host lookup needs complete family outcomes: A positive plus AAAA NODATA (or
+  vice versa) succeeds; both NODATA means `ErrNoData`; consistent NXDOMAIN means
+  `ErrNotFound`. Positive plus NXDOMAIN is inconsistent; a failed other family
+  cannot silently yield a partial address set. SRV target `.` denotes service
+  unavailability: a sole `.` target gives `ErrNoData` with a service-disabled
+  reason, while mixing it with usable targets gives `ErrInconsistent`.
+  Neither permits synthesizing a host or port.
+
+#### Bounded defaults, observability and ownership
+
+These are **new planned DNS defaults**, not measured SLOs or changes to legacy
+resolver defaults. Zero-valued optional limits select defaults; required
+domain/endpoints/probe-zone fields have no ambient defaults. Invalid/oversized
+inputs fail explicitly; no slicing fallback. Validate minimum refresh spacing
+<= cadence <= maximum stale bound. Default refresh timeout is shortened to a
+smaller configured lookup budget; an explicitly oversized refresh timeout fails.
+
+| Budget/state | Initial default | Hard bound / interpretation |
+|---|---:|---|
+| Total logical lookup | 5 s | Configurable up to 30 s; caller deadline may only shorten it, including refresh, aliases and family queries |
+| Shared topology refresh | 2 s | At most total lookup budget; explicit refresh uses this producer budget too |
+| Server attempt | 2 s | At most remaining parent budget, configurable up to 10 s; UDP/TCP share it |
+| Concurrent public lookup/refresh operations | 32 | At most 1024; excess admission is `ErrCapacity`, not an unbounded queue |
+| Active attempts per question / owner | 4 / 16 | At most 32 / 128; control-plane probes share the facade's attempt bound |
+| Selected servers / raw candidates | 32 / 256 | At most 128 / 4096; selection and complete-input capacity are distinct |
+| Addresses per candidate / total retained | 64 / 512 | At most 64 / 4096; never unbounded hostname expansion |
+| Alias steps per logical lookup | 8 | At most 16, shared across host families; validate work accounting |
+| Message bytes / total decoded records | 65535 / 1024 | Wire maximum / at most 8192 records across all sections; reject excess |
+| Refresh cadence / minimum spacing and retry floor | 30 s / 1 s | Positive finite durations; TTL hints may make refresh due, but spacing bounds all refresh attempts |
+| Maximum stale qualification | 5 min | Finite configured bound, at most 1 h; failed refresh never extends it |
+
+Bootstrap/control and data owners must not accidentally multiply the facade
+attempt limit. D2/D3 share one admission owner across control queries, probes,
+aliases and data work; reserved/bounded control admission must prevent refresh
+starvation without unbounded queuing. Large topologies may remain partially
+qualified; report that limitation rather than claiming all DCs fit two seconds.
+Admit a facade lookup or explicit Refresh before it registers a refresh waiter,
+including cold startup; one shared producer does not bound unadmitted waiters.
+Nested family/alias/control queries use the admitted operation's budget rather
+than acquiring additional public-operation slots or creating an unbounded queue.
+
+Constructors/imports do no I/O or worker startup. Caller cancellation affects
+only its operation; refresh sharing follows existing last-waiter cancellation
+and producer-drain mechanics. Close stops admission, cancels and joins refresh/
+data work, then closes owned locator/control dependencies in dependency order.
+Expired cleanup reports incomplete drain; a later Close may finish it. Borrowed
+dialers/providers/hooks remain caller-owned, concurrent-safe and cancellation/
+deadline-conforming; bounded drain assumes those contracts. No background
+refresh exists while idle; DC adaptation happens on subsequent calls.
+
+Observation hooks expose stage, qtype, numeric server, generation, duration,
+attempt count, cancellation/health and refresh outcome. No root logger, raw
+packet/TXT payload, default query-name logging or mutable metric registry is
+required. Snapshot exposes bounded last-refresh error, retry/freshness times,
+eligible/retired/unverified counts and endpoint health without answer storage.
+
+### D1-D5. Implementation phases and acceptance
+
+Each phase ends with targeted tests, documentation, reassessment and a detailed
+commit. D1 is next; do not implement later phases in its commit.
+
+| Phase | Bounded work | Required exit |
+|---|---|---|
+| **D1: cache-free core** | Freeze exact declarations/import inventory; extract shared transport below the legacy cache; implement `ad/dns` typed queries, host/SRV lookups, atomic server updates, limits and lifecycle | Explicit-server native consumers; no AD/root/cache imports; fresh per-call wire work, positive/negative race matrix, TCP fallback, alias/family completeness, copied results, admission and drain controls pass |
+| **D2: AD topology owner** | Implement the private topology owner beneath `ad/dns/ad`: bounded bootstrap, NS/DC/address discovery, direct DNS/recursion probes and on-demand generations, using the borrowed cache-free locator adapter | Fake-clock refresh/expiry/retry controls, non-DNS DC rejection, non-recursive server rejection, candidate rotation, complete-withdrawal and interrupted-refresh tests pass without background work |
+| **D3: AD-aware facade** | Compose query/topology owners with one budget/admission boundary; expose queries and delegate host/SRV lookups to the core, with retained-endpoint publication checks | All-name and external-alias queries use qualified AD endpoints; no bootstrap data fallback, subset result, late retired reply, transparent replay or cross-owner cancellation; cold/warm private fixture consumers pass |
+| **D4: compatible application adoption** | Make application/discovery cache wrappers delegate shared mechanics rather than retain a second implementation; preserve globals only in compatibility boundaries | Frozen Linux/Windows exported inventory, cached/persistent semantics, old defaults, routing/proxy guards, negative policy, reload and shutdown tests plus unchanged full maintained gates pass; intentional policy changes require a separate decision |
+| **D5: independent qualification** | Extend L7 private-proxy consumers/SDK CI; publish importer docs and controlled cold/warm/racing/failover/refresh/allocation/shutdown measurements | Ordinary replacement-free require, native private DNS runtime and Windows package builds; deny lists and zero introduced lint findings; maintained full gates and bounded qualification matrix pass |
+
+D4 must not switch legacy callers to the new fail-closed negative/family policy
+by accident. Where cached callers require their old behavior, retain it as an
+explicit tested compatibility policy above/beside the same transport; do not
+duplicate wire engines or weaken the new public API. Application AD topology
+remains authoritative for existing callers; do not run a competing DNS facade
+registry beside it merely to claim adoption.
+
+Required deterministic controls are allocated to the phases above:
+
+| Control | Exact acceptance |
+|---|---|
+| No answer cache | Sequential **and concurrent** identical application lookups each send new packets; negative replies and changed TTL/data are not reused; no disk/home/config writes |
+| Race semantics | Faster negative versus slower positive returns one intact positive RRset; all consistent proved negatives yield correct absence; mixed failure/backoff/conflicting negatives do not |
+| Transport/completeness | Wrong ID/source/question, malformed/oversized responses, UDP truncation/TCP failure, alias loops/limits and partial A/AAAA results never become successful subsets |
+| Recursive all-name policy | A DNS-capable but non-recursive DC is excluded; random caller-configured external probe is used; external names/aliases never reach OS/public/bootstrap data fallback |
+| Bounded work | Barriers/counting dialers prove admission and global attempt thresholds, bounded probes/addresses/records, shared parent deadline and loser/last-waiter drain; measure requirements, not goroutine-count proxies |
+| Topology change | Add/remove/change DC and NS addresses; retire a blocked old responder and require error/no replay; a retained responder survives an unrelated addition; stale tokens cannot resurrect reused endpoints |
+| Refresh failure/expiry | Fake clock proves due refresh, retry floor and no stale-bound extension; complete removal with failed replacements cannot restore old membership; interrupted discovery cannot establish removal |
+| Isolation/lifecycle | Two domains/owners with conflicting DNS views remain independent; cancel one waiter/owner without closing siblings; expired cleanup is explicit and later cleanup drains |
+| Source/module boundaries | Core compiled graphs exclude discovery/LDAP/Kerberos/application/cache adapters; facade may import discovery, never LDAP/Kerberos/root; archive consumers have no replacements/copied sums |
+| Measurements and limits | Report fixed fixture/load/configuration, native platform and successes/failures for cold/warm/failover/refresh/allocations/drain; cross-builds and configured budgets are not native execution or SLO proof |
+
+**D0 reassessment:** the contract distinguishes answer storage from necessary
+topology state, explicitly freezes the user's all-name/on-demand/lookup choices,
+accounts for cache-bound existing APIs and DNS versus recursive capability,
+avoids dependency cycles, defines negative/family/publication safety and bounded
+failure/cleanup, and gives each follow-up phase measurable exits. D0 does not
+claim those unimplemented tests or measurements pass. Original L8 splitting,
+SDK publication and live AD/native Windows qualification remain separate
+decisions; the existing project-wide backlog is not replaced by this track.
 
 ## 10. Verification and completion checklist
 

@@ -275,6 +275,13 @@ L7 is complete in its replacement-free offline candidate scope. See
 [L7 candidate contracts and limits](GO_LIBRARY_DESIGN.md#l7-prove-independent-consumption-and-publishability).
 L8 feature-module isolation remains an optional separate decision; no public
 SDK tag/publication or live AD/native Windows claim is implied.
+The separately approved [AD-aware DNS track](GO_LIBRARY_DESIGN.md#ad-aware-dns-track)
+has completed design-only D0. Its contract uses all-name queries through
+qualified recursive AD DNS servers, on-demand topology refresh and typed
+queries plus host/SRV lookups, without answer caching or implicit external
+fallback. D1 (cache-free core) is next; D2-D5 cover topology, facade, compatible
+adoption and independent qualification. None of those DNS APIs is implemented
+or implied by L7/L8; the library plan owns this track, not a second backlog here.
 This is a separate migration, not a released library guarantee or authorization for
 Phase 20's external qualification.
 
