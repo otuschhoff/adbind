@@ -4,11 +4,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/otuschhoff/gokrb5/v8/client"
 	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
+	"github.com/otuschhoff/gokrb5/v8/credentials"
 	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v8/messages"
 )
 
 var ErrAuthentication = errors.New("kerberos authentication failed")
@@ -18,7 +22,7 @@ type KDCTransport interface {
 	http.RoundTripper
 }
 
-// Authenticate disables renewal workers by transferring only an owned snapshot.
+// Authenticate performs an AS exchange without starting a login renewal worker.
 func Authenticate(username, realm string, kt *keytab.Keytab, config *krbconfig.Config, transport KDCTransport) (*client.Client, *Control, error) {
 	recorded := &recordedTransport{KDCTransport: transport}
 	login := client.NewWithKeytab(username, realm, kt, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
@@ -35,15 +39,12 @@ func AuthenticatePassword(username, realm, password string, config *krbconfig.Co
 func authenticate(login *client.Client, config *krbconfig.Config, recorded *recordedTransport) (*client.Client, *Control, error) {
 	defer recorded.ClearContext()
 	defer login.Destroy()
-	if err := login.AffirmLogin(); err != nil {
+	snapshot, err := loginSnapshot(login)
+	if err != nil {
 		if recorded.Cause() == nil {
 			return nil, nil, errors.Join(ErrAuthentication, err)
 		}
 		return nil, nil, transportError(err, recorded)
-	}
-	snapshot, err := login.CCache()
-	if err != nil {
-		return nil, nil, fmt.Errorf("authenticated Kerberos snapshot unavailable: %w", err)
 	}
 	value, err := client.NewFromCCache(snapshot, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
 	if err != nil {
@@ -66,4 +67,60 @@ func authenticate(login *client.Client, config *krbconfig.Config, recorded *reco
 		return nil, nil, fmt.Errorf("authenticated Kerberos snapshot has no TGT expiry")
 	}
 	return value, &Control{Transport: recorded, Snapshot: snapshot, Expires: expiry}, nil
+}
+
+func loginSnapshot(login *client.Client) (*credentials.CCache, error) {
+	if ok, err := login.IsConfigured(); !ok {
+		return nil, err
+	}
+	request, err := messages.NewASReqForTGT(login.Credentials.Domain(), login.Config, login.Credentials.CName())
+	if err != nil {
+		return nil, err
+	}
+	if login.Credentials.HasKeytab() {
+		available := login.Credentials.Keytab().ETypesForPrincipal(keytab.Principal{
+			Realm: login.Credentials.Domain(), Components: login.Credentials.CName().NameString,
+			NameType: login.Credentials.CName().NameType,
+		})
+		request.ReqBody.EType = slices.DeleteFunc(slices.Clone(request.ReqBody.EType), func(id int32) bool {
+			return !slices.Contains(available, id)
+		})
+		if len(request.ReqBody.EType) == 0 {
+			return nil, errors.New("no supported encryption types (config file error?)")
+		}
+	}
+	reply, err := login.ASExchange(login.Credentials.Domain(), request, 0)
+	if err != nil {
+		clear(reply.DecryptedEncPart.Key.KeyValue)
+		return nil, err
+	}
+	defer clear(reply.DecryptedEncPart.Key.KeyValue)
+	return tgtSnapshot(login, reply)
+}
+
+func tgtSnapshot(login *client.Client, reply messages.ASRep) (*credentials.CCache, error) {
+	if len(reply.Ticket.SName.NameString) == 0 || !strings.EqualFold(reply.Ticket.SName.NameString[0], "krbtgt") {
+		return nil, errors.New("authenticated Kerberos snapshot has no TGT")
+	}
+	ticket, err := reply.Ticket.Marshal()
+	if err != nil {
+		return nil, fmt.Errorf("authenticated Kerberos TGT encoding failed: %w", err)
+	}
+	snapshot := credentials.NewCCache(login.Credentials.CName(), login.Credentials.Domain())
+	snapshot.SetKDCTimeOffset(login.KDCTimeOffset())
+	part := reply.DecryptedEncPart
+	part.Key.KeyValue = slices.Clone(part.Key.KeyValue)
+	part.Flags.Bytes = slices.Clone(part.Flags.Bytes)
+	part.CAddr = slices.Clone(part.CAddr)
+	for index := range part.CAddr {
+		part.CAddr[index].Address = slices.Clone(part.CAddr[index].Address)
+	}
+	server := reply.Ticket.SName
+	server.NameString = slices.Clone(server.NameString)
+	snapshot.AddCredential(&credentials.Credential{
+		Client: snapshot.DefaultPrincipal, Server: credentials.Principal{Realm: reply.Ticket.Realm, PrincipalName: server},
+		Key: part.Key, AuthTime: part.AuthTime, StartTime: part.StartTime, EndTime: part.EndTime,
+		RenewTill: part.RenewTill, TicketFlags: part.Flags, Addresses: part.CAddr, Ticket: ticket,
+	})
+	return snapshot, nil
 }

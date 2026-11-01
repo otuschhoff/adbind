@@ -18,33 +18,38 @@ import (
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
+	"github.com/otuschhoff/adbind/pkg/krb5"
 	"github.com/otuschhoff/gokrb5/v8/client"
-	krbconfig "github.com/otuschhoff/gokrb5/v8/config"
-	"github.com/otuschhoff/gokrb5/v8/keytab"
+	"github.com/otuschhoff/gokrb5/v8/credentials"
 )
 
 func combinedExternalCache(t *testing.T, legacy adclient.KeytabOptions, kdc string) (string, []byte) {
 	t.Helper()
-	kt, err := keytab.Load(legacy.Keytab)
+	config := krb5.Config{
+		Keytab: legacy.Keytab, Principal: legacy.Principal, DNSDomain: legacy.Discovery.Domain,
+	}
+	owner, err := krb5.NewMachineService("", config, kdc)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer func() {
-		for i := range kt.Entries {
-			clear(kt.Entries[i].Key.KeyValue)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		if err := owner.Shutdown(ctx); err != nil {
+			t.Error(err)
 		}
-	}()
-	config := krbconfig.New()
-	config.LibDefaults.DefaultRealm = legacy.Realm
-	config.LibDefaults.DNSLookupKDC = false
-	config.Realms = []krbconfig.Realm{{Realm: legacy.Realm, KDC: []string{kdc}}}
-	login := client.NewWithKeytab("MACHINE$", legacy.Realm, kt, config, client.DisablePAReqEncPARep(true))
-	defer login.Destroy()
-	if err := login.AffirmLogin(); err != nil {
+	})
+	lease, _, err := owner.AcquireClient(t.Context(), config, kdc, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot, err := login.CCache()
-	if err != nil {
+	defer lease.Release()
+	var snapshot *credentials.CCache
+	if err := lease.Use(t.Context(), func(value *client.Client) error {
+		var err error
+		snapshot, err = value.CCache()
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
