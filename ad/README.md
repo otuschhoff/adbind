@@ -179,6 +179,67 @@ the sibling application, not as a stable general-purpose consumer surface.
 
 ## Ownership and operations
 
+### Request-level server diagnostics
+
+Configure `ADOptions.Hooks.Exchange` to receive instance-scoped server
+attribution for SDK-managed Kerberos, DNS and LDAP requests:
+
+```go
+hooks := observe.Hooks{
+    Exchange: func(ctx context.Context, event observe.ExchangeEvent) {
+        logger.DebugContext(ctx, "AD request",
+            "protocol", event.Protocol, "request", event.Request,
+            "server", event.Server, "address", event.Address,
+            "transport", event.Transport, "outcome", event.Outcome,
+            "duration", event.Duration)
+    },
+}
+owner, err := adclient.NewAD(adclient.ADOptions{
+    DNS: dnsOptions, Credentials: credentialOptions, Trust: trust, Hooks: hooks,
+})
+```
+
+Alternatively, set `Hooks.Logger` to a `slog.Logger` enabled at debug level:
+exchange fields are logged automatically. Setting both produces both outputs.
+The existing `Hooks.Observe` operation events remain separate and unchanged.
+Callbacks are synchronous, concurrency-safe consumer code and must return
+promptly; they must not close or reenter the observing owner.
+
+- Kerberos events use protocol `kerberos` and request `AS-REQ` or `TGS-REQ`.
+  `Server` is the elected KDC's logical host:port; `Address` is the connected
+  peer. Racing losers are not reported as responders, and UDP-to-TCP fallback
+  reports TCP. Preauthentication challenges and terminal KDC error replies are
+  actual responses: exchange `success` does not mean successful authentication.
+  Cached TGT/service-ticket use produces no invented network event.
+- DNS events use protocol `dns` and the DNS type name (for example `TypeAAAA`).
+  They identify the selected resolver response, including alias wire requests,
+  bootstrap and qualification probes. Confirmed negative consensus reports
+  every contributing resolver. A valid NXDOMAIN/NODATA reply is a successful
+  exchange even when the lookup returns absence. Existing `dns.Options.Observe`
+  still reports attempts and failures, and result metadata retains contributors.
+  Legacy discovery's DNS cache hits do not replay historical exchange events.
+- LDAP events use protocol `ldap` and request `connect` for protected session
+  setup or `search` for each wire page, including RootDSE reads. Reused sessions
+  continue to report their actual peer on every page; a successful TCP dial
+  alone is not reported as successful protected LDAP setup. Failed LDAP
+  requests report their outcome; no replay or referral following is added.
+
+`NewAD` forwards the combined exchange hook to its DNS and credential owners
+while retaining independently configured leaf hooks. `NewKeytab` also forwards
+it to owned discovery DNS. For separately constructed leaves, configure
+`dns.Options.Hooks`, `kerberos.Options.Hooks`, `ldap.Options.Hooks` or
+`discovery.Options.Hooks` directly. `adclient.New` borrows its owners and cannot
+replace their hooks; borrowed external resolvers likewise control their own
+diagnostics.
+
+Endpoint metadata is routing information, not authentication evidence, and may
+identify a proxy or an injected test transport. Events never contain DNS query
+names, principals, LDAP filters/entries, passwords, tickets, keys, tokens or
+raw errors. A request with no selected DNS/KDC response emits no responder
+event; use operation outcomes and DNS attempt diagnostics for those failures.
+Windows SSPI uses OS-managed Kerberos routing and caches: the SDK cannot
+observe its individual KDC exchanges and does not guess a KDC for native work.
+
 Constructors validate explicit options without opening sockets, reading machine
 credentials or starting workers. Trust/keytab inspection is separate explicit
 I/O. Automatic credentials consult only `KRB5CCNAME` during initial discovery;

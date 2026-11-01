@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -63,6 +64,8 @@ type Options struct {
 	MaxMessageBytes   int
 	DialContext       func(context.Context, string, string) (net.Conn, error)
 	Observe           func(Event)
+	// Hooks reports elected responses; Observe remains the per-attempt hook.
+	Hooks observe.Hooks
 }
 
 // Event deliberately omits query names and record/wire payloads.

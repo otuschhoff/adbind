@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
@@ -138,7 +139,11 @@ func TestRaceAutoFallback(t *testing.T) {
 			var servers sync.WaitGroup
 			serverErrors := make(chan error, 2)
 			var feedback error
+			var events []observe.ExchangeEvent
 			options := Options{
+				Hooks: observe.Hooks{Exchange: func(_ context.Context, event observe.ExchangeEvent) {
+					events = append(events, event)
+				}},
 				DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 					if address != "kdc:88" {
 						return nil, errors.New("wrong address")
@@ -196,6 +201,10 @@ func TestRaceAutoFallback(t *testing.T) {
 			}
 			if !slices.Equal(networks, []string{"udp", "tcp"}) {
 				t.Fatalf("transport order %v", networks)
+			}
+			if len(events) != 1 || events[0].Server != "kdc:88" || events[0].Address != "pipe" ||
+				events[0].Transport != "tcp" || events[0].Request != "AS-REQ" {
+				t.Fatal("fallback emitted a false UDP responder", events)
 			}
 		})
 	}

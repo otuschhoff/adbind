@@ -102,6 +102,7 @@ func New(options Options) (*Locator, error) {
 	tiers.SetDefaultLookupDomain(domain)
 	locator.resolver = &dnsclient.Resolver{
 		Cache: locator.cache, Dial: options.DialContext, Fallback: options.FallbackDelay, NegativeTTL: time.Minute,
+		Hooks: options.Hooks,
 		Plan: func(name string) ([]string, []string) {
 			preferred, _ := tiers.LookupPlan(name)
 			if len(primary) == 0 {

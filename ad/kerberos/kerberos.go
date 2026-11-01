@@ -550,7 +550,7 @@ func (transport *leasedTransport) RoundTrip(request *http.Request) (*http.Respon
 		_ = request.Body.Close()
 		return nil, fmt.Errorf("kerberos operation requires an active lease")
 	}
-	options := kdc.Options{DialContext: transport.owner.options.DialContext, Classify: func(err error) (error, bool) {
+	options := kdc.Options{DialContext: transport.owner.options.DialContext, Hooks: transport.owner.options.Hooks, Classify: func(err error) (error, bool) {
 		var reply messages.KRBError
 		return err, errors.As(err, &reply) && reply.ErrorCode == errorcode.KDC_ERR_SVC_UNAVAILABLE
 	}}

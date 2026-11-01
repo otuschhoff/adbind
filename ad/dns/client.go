@@ -10,7 +10,9 @@ import (
 	"sync"
 	"time"
 
+	transportconn "github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -337,6 +339,8 @@ type outcome struct {
 	endpoint *endpoint
 	message  *dnsmessage.Message
 	err      error
+	peer     transportconn.Peer
+	started  time.Time
 }
 
 // Provisional observations must not make an unavailable/inconsistent operation
@@ -397,8 +401,9 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 	token := target.started
 	client.mu.Unlock()
 	started := time.Now()
+	result.started = started
 	attempt, cancel := context.WithTimeout(ctx, client.options.AttemptTimeout)
-	result.message, result.err = dnswire.Exchange(attempt, target.server.String(), query, dnswire.Dial(client.options.DialContext),
+	result.message, result.peer, result.err = dnswire.ExchangeWithPeer(attempt, target.server.String(), query, dnswire.Dial(client.options.DialContext),
 		dnswire.Limits{MessageBytes: client.options.MaxMessageBytes, Records: client.options.MaxRecords})
 	cancel()
 	if result.err == nil {
@@ -517,6 +522,8 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (*dns
 				current.used[result.endpoint] = struct{}{}
 				current.meta.Answers = append(current.meta.Answers, Answer{result.endpoint.server, query.Type, current.meta.Generation})
 				message = result.message
+				client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{Protocol: "dns", Request: query.Type.String(),
+					Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport}, result.started, nil)
 				return true
 			}
 			failure := Failure{Stage: "query", Kind: query.Type, Server: result.endpoint.server, Cause: result.err}
@@ -547,6 +554,8 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (*dns
 		for _, result := range negatives {
 			current.used[result.endpoint] = struct{}{}
 			current.meta.Answers = append(current.meta.Answers, Answer{result.endpoint.server, query.Type, current.meta.Generation})
+			client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{Protocol: "dns", Request: query.Type.String(),
+				Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport}, result.started, nil)
 		}
 		return nil, errors.Join(append([]error{negative}, failures...)...)
 	}

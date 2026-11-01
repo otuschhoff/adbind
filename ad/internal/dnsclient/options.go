@@ -6,6 +6,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 var ErrCorrupt = errors.New("corrupt DNS wire cache entry")
@@ -60,6 +62,7 @@ type Resolver struct {
 	Dial        Dial
 	Fallback    time.Duration
 	NegativeTTL time.Duration
+	Hooks       observe.Hooks
 }
 
 func (r *Resolver) metric(event string) {
