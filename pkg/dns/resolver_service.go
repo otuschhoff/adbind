@@ -132,23 +132,21 @@ func startResolverServiceWithHandler(addr string, limits netutil.Limits, resolve
 		service.query = service.handleDNSQueryContext
 	}
 
-	var udpErr error
-	if udpAddr, err := net.ResolveUDPAddr("udp", addr); err != nil {
-		udpErr = err
-	} else {
-		service.udpConn, udpErr = net.ListenUDP("udp", udpAddr)
-	}
-
-	if service.udpConn == nil {
-		service.work.Stop()
-		return nil, fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, udpErr)
-	}
+	// TCP's ephemeral allocator excludes ports that UDP may select despite TCP reservations.
 	var tcpErr error
-	service.tcpLn, tcpErr = net.Listen("tcp", service.udpConn.LocalAddr().String())
+	service.tcpLn, tcpErr = net.Listen("tcp", addr)
 	if tcpErr != nil {
-		service.udpConn.Close()
 		service.work.Stop()
 		return nil, fmt.Errorf("failed to bind DNS TCP on %s: %w", addr, tcpErr)
+	}
+	udpAddr, udpErr := net.ResolveUDPAddr("udp", service.tcpLn.Addr().String())
+	if udpErr == nil {
+		service.udpConn, udpErr = net.ListenUDP("udp", udpAddr)
+	}
+	if udpErr != nil {
+		udpErr = errors.Join(udpErr, service.tcpLn.Close())
+		service.work.Stop()
+		return nil, fmt.Errorf("failed to bind DNS UDP on %s: %w", addr, udpErr)
 	}
 
 	setResolverServiceRunning(true)

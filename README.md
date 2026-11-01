@@ -917,6 +917,10 @@ Individual operation deadlines and single-pass package budgets are unchanged.
 Credential wire controls wait for live Bind admission cleanup before checking
 invalid-password refusal; a successful LDAP response alone does not end the
 account's bounded cleanup reservation.
+The dual DNS listener binds TCP first and then UDP on the same actual port,
+avoiding TCP-reserved ephemeral ports on Windows; partial binds are closed.
+Native Windows qualification has a 40-minute job budget to complete all race
+phases and post-job Go-cache archiving; Linux remains at 30 minutes.
 Source-specific Kerberos rejection tests explicitly select FILE/keytab rather
 than allowing Windows SSPI fallback. Timed LDAP fixtures deliberately span a
 native clock tick while retaining the positive-duration assertions.
