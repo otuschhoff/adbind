@@ -23,12 +23,14 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 		return nil, fmt.Errorf("strict complete paging requires positive page, record and byte bounds")
 	}
 	request := *searchRequest
+	baseObject := options.Strict && request.Scope == ldap.ScopeBaseObject
+	if baseObject && (request.SizeLimit == 0 || request.SizeLimit > 2) {
+		request.SizeLimit = 2
+	}
 	totalBytes := 0
 	cookies := make(map[[32]byte]bool)
 	var pagingControl *ldap.ControlPaging
 	if options.PageSize > 0 {
-		entries = make([]*ldap.Entry, 0, options.PageSize)
-		pagingControl = ldap.NewControlPaging(uint32(options.PageSize))
 		request.Controls = make([]ldap.Control, 0, len(searchRequest.Controls)+1)
 		for _, control := range searchRequest.Controls {
 			if control == nil {
@@ -38,7 +40,11 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 				request.Controls = append(request.Controls, control)
 			}
 		}
-		request.Controls = append(request.Controls, pagingControl)
+		if !baseObject {
+			entries = make([]*ldap.Entry, 0, options.PageSize)
+			pagingControl = ldap.NewControlPaging(uint32(options.PageSize))
+			request.Controls = append(request.Controls, pagingControl)
+		}
 	}
 	for {
 		if err := ctx.Err(); err != nil {
@@ -57,6 +63,9 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 		if len(sr.Referrals) != 0 {
 			return nil, fmt.Errorf("complete LDAP search returned unresolved referrals")
 		}
+		if baseObject && len(sr.Entries) > 1 {
+			return nil, fmt.Errorf("%w: base-object search returned multiple entries", ErrMalformed)
+		}
 		for _, entry := range sr.Entries {
 			if entry == nil {
 				return nil, ErrMalformed
@@ -65,7 +74,7 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 				size := len(entry.DN) + 128
 				for _, attr := range entry.Attributes {
 					if attr == nil {
-						return nil, fmt.Errorf("complete LDAP search returned nil attribute")
+						return nil, fmt.Errorf("%w: complete LDAP search returned nil attribute", ErrMalformed)
 					}
 					size += len(attr.Name) + 96
 					for _, value := range attr.Values {
@@ -85,13 +94,34 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 			return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("complete inventory exceeds record budget"))
 		}
 		if pagingControl == nil {
+			if baseObject {
+				for _, control := range sr.Controls {
+					page, ok := control.(*ldap.ControlPaging)
+					if !ok || page == nil || len(sr.Controls) != 1 {
+						return nil, fmt.Errorf("%w: invalid base-object search control", ErrMalformed)
+					}
+					if len(page.Cookie) != 0 {
+						return nil, fmt.Errorf("%w: base-object search returned paging progress", ErrMalformed)
+					}
+				}
+			}
 			return sr.Entries, nil
 		}
 		entries = append(entries, sr.Entries...)
 
-		if options.Strict && (len(sr.Controls) != 1 || sr.Controls[0] == nil ||
-			sr.Controls[0].GetControlType() != ldap.ControlTypePaging || len(sr.Entries) > options.PageSize) {
-			return nil, fmt.Errorf("complete LDAP search has invalid paging receipt or page size")
+		if options.Strict {
+			if len(sr.Entries) > options.PageSize {
+				return nil, fmt.Errorf("complete LDAP search returned an oversized page")
+			}
+			if len(sr.Controls) == 0 {
+				return nil, fmt.Errorf("complete LDAP search omitted paging receipt")
+			}
+			if len(sr.Controls) > 1 {
+				return nil, fmt.Errorf("complete LDAP search returned duplicate or unexpected paging receipts")
+			}
+			if sr.Controls[0] == nil || sr.Controls[0].GetControlType() != ldap.ControlTypePaging {
+				return nil, fmt.Errorf("%w: complete LDAP search returned malformed paging receipt", ErrMalformed)
+			}
 		}
 		control := ldap.FindControl(sr.Controls, ldap.ControlTypePaging)
 		if control == nil {
@@ -102,7 +132,7 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 		}
 		pagingResult, ok := control.(*ldap.ControlPaging)
 		if !ok || pagingResult == nil {
-			return nil, ErrMalformed
+			return nil, fmt.Errorf("%w: complete LDAP search returned malformed paging receipt", ErrMalformed)
 		}
 		if options.Strict && len(pagingResult.Cookie) > 4096 {
 			return nil, fmt.Errorf("complete LDAP search has an oversized paging cookie")

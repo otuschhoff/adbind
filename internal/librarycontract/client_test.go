@@ -115,7 +115,18 @@ func combinedFixtureHost(t *testing.T, namingContext, host string) (adclient.Key
 		controls.AppendChild(ldap.NewControlPaging(0).Encode())
 		done := testldap.Done(id, 0, controls)
 		if query.Children[0].Data.Len() == 0 {
-			return append(testldap.Entry(id, "", map[string][]string{"defaultNamingContext": {namingContext}}), done...)
+			if query.Children[1].Value != int64(ldap.ScopeBaseObject) {
+				t.Error("RootDSE did not use base-object scope")
+			}
+			if len(request.Children) == 3 {
+				for _, packet := range request.Children[2].Children {
+					control, err := ldap.DecodeControl(packet)
+					if err != nil || control.GetControlType() == ldap.ControlTypePaging {
+						t.Error("RootDSE requested irrelevant paging", err)
+					}
+				}
+			}
+			return append(testldap.Entry(id, "", map[string][]string{"defaultNamingContext": {namingContext}}), testldap.Done(id, 0, nil)...)
 		}
 		if query.Children[0].Data.String() != "DC=example,DC=test" {
 			t.Error("query escaped explicit directory scope")
