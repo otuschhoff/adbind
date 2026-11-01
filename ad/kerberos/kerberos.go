@@ -58,10 +58,13 @@ type Options struct {
 	Source Source
 	// Nil selects automatic defaults; empty disables all methods. Lists are
 	// ordered allowlists, copied at construction. Source narrows the allowlist.
-	SourceMethods     []Source
-	PrincipalMethods  []PrincipalMethod
-	Keytab            string
-	CCache            string
+	SourceMethods    []Source
+	PrincipalMethods []PrincipalMethod
+	Keytab           string
+	CCache           string
+	// Password requires SourcePassword or an explicit SourceMethods entry.
+	// It is retained for on-demand TGT reacquisition until Close completes.
+	Password          string
 	Principal         string
 	PrincipalSelector PrincipalSelector
 	Realm             string
@@ -141,6 +144,12 @@ func New(options Options) (*Credentials, error) {
 		options.Principal = username + "@" + realm
 	}
 	options.Realm = realm
+	if slices.Contains(methods, SourcePassword) && (options.Password == "" || username == "" || options.KDCProvider == nil) {
+		return nil, fmt.Errorf("password credentials require a password, explicit principal and KDC provider")
+	}
+	if !slices.Contains(methods, SourcePassword) {
+		options.Password = ""
+	}
 	if slices.Contains(methods, SourceCCache) && options.CCache != "" {
 		if _, err := cachePath(options.CCache); err != nil {
 			return nil, err
@@ -189,8 +198,8 @@ func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), e
 	}, nil
 }
 
-// Acquire rereads the bounded credential file to detect replacement. A cache-miss worker
-// owns its own load so a canceled/coalesced caller cannot erase another's keys.
+// Acquire obtains a scoped authenticated lease. File sources are reread to detect
+// replacement; password sources reacquire a TGT on demand after cache expiry.
 func (owner *Credentials) Acquire(ctx context.Context) (*Lease, error) {
 	ctx, finish, err := owner.begin(ctx)
 	if err != nil {
@@ -373,6 +382,9 @@ func (owner *Credentials) acquireSource(ctx context.Context, source Source, path
 				}
 				return value, control, err
 			}
+			if source == SourcePassword {
+				return credential.AuthenticatePassword(strings.TrimSuffix(identity.Principal, "@"+identity.Realm), identity.Realm, options.Password, config, transport)
+			}
 			return credential.Authenticate(strings.TrimSuffix(identity.Principal, "@"+identity.Realm), identity.Realm, snapshot.keytab, config, transport)
 		})
 	if err != nil {
@@ -486,6 +498,9 @@ func (owner *Credentials) Close(ctx context.Context) error {
 		}
 		owner.mu.Unlock()
 		if active == 0 {
+			owner.mu.Lock()
+			owner.options.Password = ""
+			owner.mu.Unlock()
 			return nil
 		}
 		if len(pending) != 0 {

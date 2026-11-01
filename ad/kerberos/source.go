@@ -22,10 +22,11 @@ import (
 type Source string
 
 const (
-	SourceAuto   Source = ""
-	SourceKeytab Source = "keytab"
-	SourceCCache Source = "ccache"
-	SourceSSPI   Source = "sspi"
+	SourceAuto     Source = ""
+	SourceKeytab   Source = "keytab"
+	SourceCCache   Source = "ccache"
+	SourceSSPI     Source = "sspi"
+	SourcePassword Source = "password"
 )
 
 // PrincipalSelector receives detached, nonsecret keytab metadata. It must
@@ -82,16 +83,19 @@ func sourceMethods(options Options) ([]Source, error) {
 	methods := options.SourceMethods
 	if methods == nil {
 		methods = []Source{SourceKeytab, SourceCCache, SourceSSPI}
+		if options.Source == SourcePassword {
+			methods = []Source{SourcePassword}
+		}
 	}
 	seen := make(map[Source]bool)
 	for _, method := range methods {
-		if (method != SourceKeytab && method != SourceCCache && method != SourceSSPI) || seen[method] {
+		if (method != SourceKeytab && method != SourceCCache && method != SourceSSPI && method != SourcePassword) || seen[method] {
 			return nil, fmt.Errorf("invalid or duplicate credential source method")
 		}
 		seen[method] = true
 	}
 	if options.Source != SourceAuto {
-		if options.Source != SourceKeytab && options.Source != SourceCCache && options.Source != SourceSSPI {
+		if options.Source != SourceKeytab && options.Source != SourceCCache && options.Source != SourceSSPI && options.Source != SourcePassword {
 			return nil, fmt.Errorf("unknown Kerberos credential source")
 		}
 		if !slices.Contains(methods, options.Source) {
@@ -162,6 +166,8 @@ func cachePath(name string) (string, error) {
 
 func sourcePath(source Source, options Options, environment string) (string, error) {
 	switch source {
+	case SourcePassword:
+		return "", nil
 	case SourceKeytab:
 		if options.Keytab == "" || options.KDCProvider == nil {
 			return "", fmt.Errorf("%w: keytab path or KDC provider not configured", ErrUnavailable)
@@ -296,6 +302,11 @@ func loadSource(ctx context.Context, source Source, path string, options Options
 		if err != nil {
 			return nil, err
 		}
+	} else if source == SourcePassword {
+		principal, snapshot.principals, err = choosePrincipal(ctx, source, options.Principal, nil, options)
+		if err != nil {
+			return nil, err
+		}
 	} else {
 		body, readErr := fileguard.ReadPrivateFile(path, 1<<20)
 		if readErr != nil {
@@ -334,6 +345,9 @@ func loadSource(ctx context.Context, source Source, path string, options Options
 		}
 		snapshot.digest = sha256.Sum256(body)
 		clear(body)
+	} else if source == SourcePassword {
+		// Each owner has one immutable password and a private cache.
+		snapshot.digest = sha256.Sum256([]byte(string(source) + ":" + snapshot.identity.Principal))
 	} else {
 		if _, err := credential.CacheExpiry(snapshot.cache, time.Now()); err != nil {
 			return nil, err

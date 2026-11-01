@@ -48,6 +48,7 @@ type fixture struct {
 	key      types.EncryptionKey
 	requests atomic.Int32
 	before   func(context.Context, []byte)
+	reply    func([]byte, types.EncryptionKey, types.EncryptionKey) ([]byte, error)
 	t        *testing.T
 	workers  sync.WaitGroup
 }
@@ -82,7 +83,13 @@ func (fixture *fixture) dial(ctx context.Context, network, _ string) (net.Conn, 
 		fixture.mu.Lock()
 		key := fixture.key
 		fixture.mu.Unlock()
-		reply, err := testkdc.Reply(request, key, types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{19}, 32)}, time.Hour)
+		serviceKey := types.EncryptionKey{KeyType: 18, KeyValue: bytes.Repeat([]byte{19}, 32)}
+		var reply []byte
+		if fixture.reply != nil {
+			reply, err = fixture.reply(request, key, serviceKey)
+		} else {
+			reply, err = testkdc.Reply(request, key, serviceKey, time.Hour)
+		}
 		if err != nil {
 			fixture.t.Error("synthetic KDC reply", err)
 			_ = peer.Close()
