@@ -908,6 +908,9 @@ Shared tests use native runtime profiles, canonical mock paths and socket error
 codes, and close databases before deleting temporary directories. Linux
 deployment-example checks run on Linux; Windows SPN tests instead verify that
 unsupported host-join mutations are refused without changing active keytabs.
+The short credential-age process test waits for initial metadata scans, which
+can invalidate credentials independently of listener readiness; its 300 ms
+freshness policy is unchanged.
 
 `make check` checks formatting, module tidiness and high-signal lint, builds
 all commands, then runs short tests, vet, both historical failing shuffle seeds

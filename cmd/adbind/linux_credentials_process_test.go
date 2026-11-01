@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -107,6 +108,17 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 	t.Run("fixed-short-fresh-age", func(t *testing.T) {
 		policy := "{auth: {caller_rate_per_second: 1000, account_rate_per_second: 1000, password_cache: {enabled: true, fresh_ttl: 300ms, absolute_ttl: 1s, verifier_ttl: 2s}}}"
 		f := startLinuxDirectoryFixture(t, binary, policy, "", protectedFixtureResponse, "--acknowledge-password-cache-risk")
+		// Initial metadata scans can invalidate credentials after LDAP becomes ready.
+		waitLinux(t, func() bool {
+			body, err := os.ReadFile(f.process.output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			output := string(body)
+			return strings.Contains(output, "Initial trust domain scan completed (domain=example.test)") &&
+				strings.Contains(output, "Initial DC lookup scan completed (domain=example.test)") &&
+				strings.Contains(output, "Initial domain info scan completed (domain=example.test)")
+		}, "initial metadata scans before measuring fixed credential age")
 		client := f.dial(t)
 		f.startTLS(t, client)
 		firstStarted := time.Now()
