@@ -105,6 +105,8 @@ func TestCredentialsWireHundredChecksNoNewSubmissionsPersistenceOrMachineRights(
 	if _, err := client.Search(cold); err != nil || searches.Load() != 2 {
 		t.Fatal("protected rebind did not restore user-only search", err, searches.Load())
 	}
+	// A successful Bind can precede release of its account admission reservation.
+	waitCache(t, func() bool { return b.AuthSnapshot().Active == 0 })
 	clock.advance(2 * time.Millisecond)
 	assertCode(t, client.Bind("user@example.test", "different-password"), 49)
 	if _, err := client.Search(search("DC=example,DC=test", "(cn=*)", "cn")); !ldap.IsErrorWithCode(err, 50) {
