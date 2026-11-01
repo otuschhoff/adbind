@@ -3,6 +3,7 @@ package ldap
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"reflect"
 	"strings"
@@ -161,6 +162,216 @@ func TestCompleteSearchRejectsPartialMalformedAndCapacity(t *testing.T) {
 			}
 			if scenario == "repeated-cookie" && calls.Load() != 2 {
 				t.Fatal("cookie progress not reached", calls.Load())
+			}
+		})
+	}
+}
+
+func TestBaseObjectSearchRejectsPartialMalformedAndCapacity(t *testing.T) {
+	for _, scenario := range []string{"size-limit", "admin-limit", "referral", "referral-result", "malformed", "multiple-entries",
+		"byte-limit", "aggregate-byte-limit", "attribute-limit", "paging-progress", "duplicate-receipt", "malformed-receipt"} {
+		t.Run(scenario, func(t *testing.T) {
+			var calls atomic.Int32
+			var exchanges []observe.ExchangeEvent
+			var operations []observe.Event
+			client, _ := fixtureClient(t, func(request *ber.Packet) ([][]byte, error) {
+				id, err := testldap.RequestID(request)
+				if err != nil {
+					return nil, err
+				}
+				calls.Add(1)
+				entry := testldap.Entry(id, "", map[string][]string{"defaultNamingContext": {"DC=example,DC=test"}})
+				switch scenario {
+				case "size-limit":
+					return [][]byte{entry, testldap.Done(id, ldapwire.LDAPResultSizeLimitExceeded, nil)}, nil
+				case "admin-limit":
+					return [][]byte{entry, testldap.Done(id, ldapwire.LDAPResultAdminLimitExceeded, nil)}, nil
+				case "referral-result":
+					return [][]byte{entry, testldap.Done(id, ldapwire.LDAPResultReferral, nil)}, nil
+				case "referral":
+					referral := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 19, nil, "reference")
+					referral.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, "ldap://foreign.example.test", "uri"))
+					return [][]byte{testldap.Message(id, referral, nil), testldap.Done(id, 0, nil)}, nil
+				case "malformed":
+					return [][]byte{{0x30, 0x03, 0x02, 0x01, 0x01}}, nil
+				case "multiple-entries":
+					return [][]byte{entry, entry, testldap.Done(id, 0, nil)}, nil
+				case "byte-limit", "aggregate-byte-limit":
+					size := 2048
+					if scenario == "aggregate-byte-limit" {
+						size = 600
+					}
+					return [][]byte{testldap.Entry(id, "", map[string][]string{"mail": {strings.Repeat("x", size)}}), testldap.Done(id, 0, nil)}, nil
+				case "attribute-limit":
+					attributes := make(map[string][]string)
+					for i := range 129 {
+						attributes[fmt.Sprint(i)] = []string{"x"}
+					}
+					return [][]byte{testldap.Entry(id, "", attributes), testldap.Done(id, 0, nil)}, nil
+				case "paging-progress":
+					return [][]byte{entry, testldap.Done(id, 0, page("next"))}, nil
+				case "duplicate-receipt":
+					controls := page("")
+					controls.AppendChild(ldapwire.NewControlPaging(2).Encode())
+					return [][]byte{entry, testldap.Done(id, 0, controls)}, nil
+				case "malformed-receipt":
+					controls := ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
+					controls.AppendChild(ldapwire.NewControlString(ldapwire.ControlTypePaging, false, "not BER").Encode())
+					return [][]byte{entry, testldap.Done(id, 0, controls)}, nil
+				}
+				return nil, nil
+			}, func(options *Options) {
+				options.MaxBytes = 1024
+				if scenario == "attribute-limit" {
+					options.MaxBytes = defaultMaxBytes
+				}
+				options.Hooks = observe.Hooks{
+					Exchange: func(_ context.Context, event observe.ExchangeEvent) { exchanges = append(exchanges, event) },
+					Observe:  func(_ context.Context, event observe.Event) { operations = append(operations, event) },
+				}
+			})
+			request := query()
+			request.BaseDN, request.Scope = "", ldapwire.ScopeBaseObject
+			rows, err := client.Search(t.Context(), request)
+			if rows != nil || err == nil || calls.Load() != 1 {
+				t.Fatal("invalid base result accepted or retried", rows, err, calls.Load())
+			}
+			if scenario == "multiple-entries" || scenario == "aggregate-byte-limit" || scenario == "paging-progress" {
+				if len(exchanges) != 2 || exchanges[1].Outcome != observe.Success || exchanges[1].Server != "dc.example.test:636" ||
+					exchanges[1].Address == "" || len(operations) != 1 || operations[0].Outcome != observe.Failed {
+					t.Fatal("completed base exchange conflated with validation or attribution lost", exchanges, operations)
+				}
+			}
+			switch scenario {
+			case "size-limit":
+				if !ldapwire.IsErrorWithCode(err, ldapwire.LDAPResultSizeLimitExceeded) {
+					t.Fatal("size-limit result code lost", err)
+				}
+			case "referral-result":
+				if !ldapwire.IsErrorWithCode(err, ldapwire.LDAPResultReferral) {
+					t.Fatal("referral result code lost", err)
+				}
+			case "admin-limit", "byte-limit", "aggregate-byte-limit", "attribute-limit":
+				if !errors.Is(err, ErrCapacity) {
+					t.Fatal("capacity cause lost", err)
+				}
+			case "multiple-entries", "paging-progress":
+				if !errors.Is(err, ErrMalformed) {
+					t.Fatal("impossible base response not malformed", err)
+				}
+			}
+		})
+	}
+}
+
+func TestStrictPagingReceiptErrorsAndWireDiagnostics(t *testing.T) {
+	for _, scope := range []int{ldapwire.ScopeSingleLevel, ldapwire.ScopeWholeSubtree} {
+		for _, scenario := range []string{"missing", "duplicate", "malformed", "oversized-page", "oversized-cookie"} {
+			t.Run(fmt.Sprintf("%d/%s", scope, scenario), func(t *testing.T) {
+				var calls atomic.Int32
+				var exchanges []observe.ExchangeEvent
+				var operations []observe.Event
+				client, _ := fixtureClient(t, func(request *ber.Packet) ([][]byte, error) {
+					id, err := testldap.RequestID(request)
+					if err != nil {
+						return nil, err
+					}
+					calls.Add(1)
+					entry := testldap.Entry(id, "CN=alice,DC=example,DC=test", map[string][]string{"mail": {"alice@example.test"}})
+					controls := page("")
+					switch scenario {
+					case "missing":
+						controls = nil
+					case "duplicate":
+						controls.AppendChild(ldapwire.NewControlPaging(2).Encode())
+					case "malformed":
+						controls = ber.Encode(ber.ClassContext, ber.TypeConstructed, 0, nil, "controls")
+						controls.AppendChild(ldapwire.NewControlString(ldapwire.ControlTypePaging, false, "not BER").Encode())
+					case "oversized-page":
+						return [][]byte{entry, entry, entry, testldap.Done(id, 0, controls)}, nil
+					case "oversized-cookie":
+						controls = page(strings.Repeat("x", 4097))
+					}
+					return [][]byte{entry, testldap.Done(id, 0, controls)}, nil
+				}, func(options *Options) {
+					options.Hooks = observe.Hooks{
+						Exchange: func(_ context.Context, event observe.ExchangeEvent) { exchanges = append(exchanges, event) },
+						Observe:  func(_ context.Context, event observe.Event) { operations = append(operations, event) },
+					}
+				})
+				request := query()
+				request.Scope = scope
+				rows, err := client.Search(t.Context(), request)
+				if rows != nil || err == nil || calls.Load() != 1 {
+					t.Fatal("invalid receipt accepted or replayed", rows, err, calls.Load())
+				}
+				label := strings.ReplaceAll(scenario, "-", " ")
+				if scenario == "missing" {
+					label = "omitted paging receipt"
+				} else if scenario == "oversized-cookie" {
+					label = "oversized paging cookie"
+				}
+				if !strings.Contains(err.Error(), label) {
+					t.Fatal("paging error category lost", scenario, err)
+				}
+				if len(exchanges) != 2 || exchanges[1].Server != "dc.example.test:636" || exchanges[1].Address == "" ||
+					len(operations) != 1 || operations[0].Outcome != observe.Failed {
+					t.Fatal("failed search diagnostics or peer attribution lost", exchanges, operations)
+				}
+				if (scenario == "missing" || scenario == "oversized-page") && exchanges[1].Outcome != observe.Success {
+					t.Fatal("completed wire exchange conflated with search validation", exchanges)
+				}
+			})
+		}
+	}
+}
+
+func TestBaseObjectCancellationDeadlineAndSessionRecovery(t *testing.T) {
+	for _, deadline := range []bool{false, true} {
+		t.Run(fmt.Sprint(deadline), func(t *testing.T) {
+			entered, release := make(chan struct{}), make(chan struct{})
+			var calls atomic.Int32
+			client, _ := fixtureClient(t, func(request *ber.Packet) ([][]byte, error) {
+				id, err := testldap.RequestID(request)
+				if err != nil {
+					return nil, err
+				}
+				if calls.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+				return [][]byte{testldap.Entry(id, "", nil), testldap.Done(id, 0, nil)}, nil
+			}, func(options *Options) { options.MaxEntries = 1 })
+			ctx, cancel := context.WithCancel(t.Context())
+			if deadline {
+				cancel()
+				ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+			}
+			defer cancel()
+			request := query()
+			request.Scope, request.BaseDN = ldapwire.ScopeBaseObject, ""
+			done := make(chan error, 1)
+			go func() { _, err := client.Search(ctx, request); done <- err }()
+			select {
+			case <-entered:
+			case err := <-done:
+				close(release)
+				t.Fatal("base read did not reach protected peer", err)
+			}
+			if !deadline {
+				cancel()
+			}
+			err := <-done
+			close(release)
+			want := context.Canceled
+			if deadline {
+				want = context.DeadlineExceeded
+			}
+			if !errors.Is(err, want) {
+				t.Fatal("base read cancellation/deadline lost", err)
+			}
+			if rows, err := client.Search(t.Context(), request); err != nil || len(rows) != 1 || calls.Load() != 2 {
+				t.Fatal("failed base read prevented subsequent protected session", rows, err, calls.Load())
 			}
 		})
 	}

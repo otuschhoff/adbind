@@ -3,6 +3,7 @@ package ldapread
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/go-ldap/ldap/v3"
 )
@@ -58,8 +59,14 @@ func SearchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 		}
 		for _, control := range response.Controls() {
 			page, ok := control.(*ldap.ControlPaging)
-			if !ok || page == nil || len(page.Cookie) > 4096 || len(result.Controls) != 0 {
-				return nil, ldap.NewError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("unsupported upstream search control"))
+			if !ok || page == nil {
+				return nil, ldap.NewError(ldap.LDAPResultUnavailableCriticalExtension, fmt.Errorf("%w: malformed or unsupported upstream paging receipt", ErrMalformed))
+			}
+			if len(result.Controls) != 0 {
+				return nil, ldap.NewError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("duplicate upstream paging receipt"))
+			}
+			if len(page.Cookie) > 4096 {
+				return nil, ldap.NewError(ldap.LDAPResultUnavailableCriticalExtension, errors.New("oversized upstream paging cookie"))
 			}
 			bytes += len(page.Cookie) + 32
 			if bytes > maxBytes {

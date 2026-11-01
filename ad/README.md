@@ -223,7 +223,12 @@ promptly; they must not close or reenter the observing owner.
   the public exchange wrapper and its shared answer/peer-aware wire helpers,
   rejecting separate worker engines.
 - LDAP events use protocol `ldap` and request `connect` for protected session
-  setup or `search` for each wire page, including RootDSE reads. Reused sessions
+  setup or `search` for each wire page or unpaged base-object read, including
+  RootDSE reads. A completed bounded exchange is distinct from successful
+  search validation: missing paging receipts, impossible multi-entry base
+  results or aggregate budgets can fail the operation after exchange success.
+  Receipt errors distinguish omitted, duplicate, malformed and oversized
+  responses without including filters, cookies or payloads. Reused sessions
   continue to report their actual peer on every page; a successful TCP dial
   alone is not reported as successful protected LDAP setup. Failed LDAP
   requests report their outcome; no replay or referral following is added.
@@ -275,6 +280,13 @@ passwords, keytab bytes, tickets or wire-token payloads.
 Reads are bounded by context and configured entry/byte/page capacities; default
 total work budgets are five seconds. Partial pages, protection failure
 and cancellation are errors, not successful subsets or missing recipients.
+Base-object searches, including empty-DN RootDSE, use one bounded unpaged
+response and reject more than one entry; a successful response need not contain
+a paging receipt. One-level/subtree reads still require exactly one valid paging
+receipt per page, bounded page sizes and cookies, and complete cookie progress.
+Result codes, referrals, malformed frames, cancellation and entry/byte budgets
+remain enforced for both paths. Internal scope/control/size-limit normalization
+uses a private request copy, never changing caller-owned requests.
 The composed client does not replay failed reads; verified authenticated RootDSE
 is required when BaseDN is omitted. Use `errors.Is` with package sentinel errors
 for missing/ambiguous entries or attributes, closed/capacity/protection outcomes.
@@ -304,7 +316,8 @@ are rejected. DNS dial hooks and LDAP `DialContext` receive numeric endpoints.
   the caller's exact base, scope, filter, attributes and non-paging controls.
   Empty base is not replaced with `BaseDN`; it remains the caller's root search.
   Paging is managed internally; supplied paging/nil controls are explicit
-  input errors. Caller requests must not be mutated concurrently.
+  input errors. Base-object reads do not request paging. Caller requests must
+  not be mutated concurrently.
 - `owner.Users().FindBySAM(ctx, account)` and
   `owner.Groups().FindBySAM(ctx, account)` provide escaped, complete unique
   metadata reads through the same authenticated session and credential cache.
@@ -320,6 +333,13 @@ are rejected. DNS dial hooks and LDAP `DialContext` receive numeric endpoints.
   borrowed facade and configure its observation hooks for that evidence.
 
 For the canonical-mail workflow:
+
+With no explicit `BaseDN`, the first lookup obtains `defaultNamingContext` from
+a protected, unpaged RootDSE read, then runs the strictly paged canonical-user
+subtree lookup on the same LDAP session. This scope policy is independent of
+keytab, FILE ccache or Windows SSPI credential acquisition. Synthetic verified
+TLS and GSS-sealed composition fixtures qualify this sequence; cross-compiling
+Windows tests is not native SSPI execution or live AD validation.
 
 ```go
 user, err := owner.Users().FindBySAM(ctx, "alice")

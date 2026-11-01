@@ -120,28 +120,38 @@ func boundedResponseShape(frame []byte, administrative bool) error {
 			return invalid
 		}
 		controls := packet.Children[2]
-		if controls.ClassType != ber.ClassContext || controls.Tag != 0 || controls.TagType != ber.TypeConstructed || len(controls.Children) != 1 {
+		if controls.ClassType != ber.ClassContext || controls.Tag != 0 || controls.TagType != ber.TypeConstructed {
 			return invalid
+		}
+		if len(controls.Children) > 1 {
+			return fmt.Errorf("%w: duplicate or unexpected paging receipts", invalid)
+		}
+		malformedReceipt := fmt.Errorf("%w: malformed paging receipt", invalid)
+		if len(controls.Children) == 0 {
+			return malformedReceipt
 		}
 		control := controls.Children[0]
 		if control.Tag != ber.TagSequence || control.ClassType != ber.ClassUniversal || control.TagType != ber.TypeConstructed || len(control.Children) < 2 || len(control.Children) > 3 || !octet(control.Children[0]) || control.Children[0].Value != ldap.ControlTypePaging {
-			return invalid
+			return malformedReceipt
 		}
 		if len(control.Children) == 3 {
 			if _, ok := control.Children[1].Value.(bool); !ok || control.Children[1].Tag != ber.TagBoolean || control.Children[1].ClassType != ber.ClassUniversal || control.Children[1].TagType != ber.TypePrimitive {
-				return invalid
+				return malformedReceipt
 			}
 		}
 		value := control.Children[len(control.Children)-1]
 		if !octet(value) || len(value.ByteValue) > 8192 || boundedBER(value.ByteValue) != nil {
-			return invalid
+			return malformedReceipt
 		}
 		page, err := ber.DecodePacketErr(value.ByteValue)
-		if err != nil || page.Tag != ber.TagSequence || page.ClassType != ber.ClassUniversal || page.TagType != ber.TypeConstructed || len(page.Children) != 2 || page.Children[0].Tag != ber.TagInteger || page.Children[0].TagType != ber.TypePrimitive || !octet(page.Children[1]) || len(page.Children[1].ByteValue) > 4096 {
-			return invalid
+		if err != nil || page.Tag != ber.TagSequence || page.ClassType != ber.ClassUniversal || page.TagType != ber.TypeConstructed || len(page.Children) != 2 || page.Children[0].Tag != ber.TagInteger || page.Children[0].TagType != ber.TypePrimitive || !octet(page.Children[1]) {
+			return malformedReceipt
+		}
+		if len(page.Children[1].ByteValue) > 4096 {
+			return fmt.Errorf("%w: oversized paging cookie", invalid)
 		}
 		if estimate, ok := page.Children[0].Value.(int64); !ok || estimate < 0 || estimate > 0x7fffffff || page.Children[0].ClassType != ber.ClassUniversal {
-			return invalid
+			return malformedReceipt
 		}
 	}
 	return nil

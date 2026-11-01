@@ -185,7 +185,8 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 	}
 }
 
-// Search requires complete paging receipts and refuses partial results,
+// Search reads base objects without paging and requires complete paging receipts
+// for other scopes. It refuses partial results, multi-entry base objects,
 // referrals, repeated cookies and aggregate record/byte limit violations.
 // The request is copied; controls are not mutated.
 func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) {
