@@ -908,9 +908,9 @@ Shared tests use native runtime profiles, canonical mock paths and socket error
 codes, and close databases before deleting temporary directories. Linux
 deployment-example checks run on Linux; Windows SPN tests instead verify that
 unsupported host-join mutations are refused without changing active keytabs.
-The short credential-age process test waits for initial metadata scans, which
-can invalidate credentials independently of listener readiness; its 300 ms
-freshness policy is unchanged.
+Protected-directory process fixtures wait for initial metadata scans, which
+can invalidate credentials and query authority independently of listener
+readiness; the short credential-age test's 300 ms freshness policy is unchanged.
 Source-specific Kerberos rejection tests explicitly select FILE/keytab rather
 than allowing Windows SSPI fallback. Timed LDAP fixtures deliberately span a
 native clock tick while retaining the positive-duration assertions.
