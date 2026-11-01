@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/adbind/internal/nettest"
 	"github.com/otuschhoff/adbind/pkg/config"
 	"github.com/otuschhoff/adbind/pkg/listeners"
 	"github.com/otuschhoff/adbind/pkg/netutil"
@@ -309,14 +310,18 @@ func TestIPv6ExplicitTransportWire(t *testing.T) {
 	if err != nil {
 		t.Skipf("IPv6 loopback unavailable: %v", err)
 	}
-	dnsPort := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
-	ln, err = net.Listen("tcp6", "[::1]:0")
-	if err != nil {
+	if err := ln.Close(); err != nil {
 		t.Fatal(err)
 	}
-	krbPort := ln.Addr().(*net.TCPAddr).Port
-	ln.Close()
+	dnsTCP, dnsUDP := nettest.ListenPairIPv6(t)
+	krbTCP, krbUDP := nettest.ListenPairIPv6(t)
+	dnsPort := dnsUDP.LocalAddr().(*net.UDPAddr).Port
+	krbPort := krbUDP.LocalAddr().(*net.UDPAddr).Port
+	for _, socket := range []io.Closer{dnsTCP, dnsUDP, krbTCP, krbUDP} {
+		if err := socket.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	s, err := Start(context.Background(), plan(t, "::1", dnsPort, krbPort, ""), forwarders(), listeners.Options{})
 	if err != nil {
 		t.Fatal(err)
