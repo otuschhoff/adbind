@@ -12,6 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -133,10 +134,16 @@ func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name s
 	if err != nil {
 		return nil, errors.Join(dns.ErrInvalidOptions, err)
 	}
-	return dnswire.Exchange(attempt, address.String(),
+	wireStarted := time.Now()
+	message, peer, err := dnswire.ExchangeWithPeer(attempt, address.String(),
 		dnsmessage.Question{Name: questionName, Type: kind, Class: dnsmessage.ClassINET},
 		dnswire.Dial(owner.options.DNS.DialContext),
 		dnswire.Limits{MessageBytes: owner.options.DNS.MaxMessageBytes, Records: owner.options.DNS.MaxRecords})
+	if err == nil {
+		owner.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{Protocol: "dns", Request: kind.String(),
+			Server: address.String(), Address: peer.Address, Transport: peer.Transport}, wireStarted, nil)
+	}
+	return message, err
 }
 
 func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err error) {

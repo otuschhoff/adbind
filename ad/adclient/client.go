@@ -114,6 +114,7 @@ func New(options Options) (*Client, error) {
 }
 
 func NewKeytab(options KeytabOptions) (*Client, error) {
+	options.Discovery.Hooks = options.Discovery.Hooks.WithExchanges(options.Hooks)
 	locator, err := discovery.New(options.Discovery)
 	if err != nil {
 		return nil, err

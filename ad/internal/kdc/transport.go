@@ -15,6 +15,7 @@ import (
 	"time"
 
 	transportconn "github.com/otuschhoff/adbind/ad/internal/conn"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v8/messages"
 	"github.com/otuschhoff/gokrb5/v8/types"
@@ -30,6 +31,7 @@ type Options struct {
 	DialContext  func(context.Context, string, string) (net.Conn, error)
 	BeginAttempt func(realm, address string) (func(error), bool)
 	Classify     func(error) (feedback error, retry bool)
+	Hooks        observe.Hooks
 }
 
 func ExtractRealm(payload []byte) (string, string, error) {
@@ -82,6 +84,16 @@ func WriteFrame(writer io.Writer, payload []byte) error {
 }
 
 func Forward(ctx context.Context, payload []byte, candidate, transport string, options Options) ([]byte, error) {
+	data, _, err := forward(ctx, payload, candidate, transport, options)
+	return data, err
+}
+
+func forward(ctx context.Context, payload []byte, candidate, transport string, options Options) (data []byte, peer transportconn.Peer, resultErr error) {
+	data, resultErr = forwardPeer(ctx, payload, candidate, transport, options, &peer)
+	return data, peer, resultErr
+}
+
+func forwardPeer(ctx context.Context, payload []byte, candidate, transport string, options Options, peer *transportconn.Peer) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
@@ -91,6 +103,7 @@ func Forward(ctx context.Context, payload []byte, candidate, transport string, o
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: DialTimeout}).DialContext
 	}
+	dial = transportconn.CapturePeer(dial, peer)
 	conn, err := dial(ctx, transport, candidate)
 	if err != nil {
 		return nil, err
@@ -125,8 +138,10 @@ func Race(ctx context.Context, payload []byte, candidates []string, realm, reqTy
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
 	type result struct {
-		data []byte
-		err  error
+		data    []byte
+		err     error
+		event   observe.ExchangeEvent
+		started time.Time
 	}
 	results := make(chan result)
 	jobs := make(chan string, len(candidates))
@@ -149,16 +164,18 @@ func Race(ctx context.Context, payload []byte, candidates []string, realm, reqTy
 				}
 				var data []byte
 				var err error
+				var peer transportconn.Peer
+				started := time.Now()
 				if admitted {
 					if transport == "auto" {
-						data, err = Forward(ctx, payload, candidate, "udp", options)
+						data, peer, err = forward(ctx, payload, candidate, "udp", options)
 						var reply messages.KRBError
 						tooBig := err == nil && reply.Unmarshal(data) == nil && reply.ErrorCode == errorcode.KRB_ERR_RESPONSE_TOO_BIG
 						if (err != nil || tooBig) && ctx.Err() == nil {
-							data, err = Forward(ctx, payload, candidate, "tcp", options)
+							data, peer, err = forward(ctx, payload, candidate, "tcp", options)
 						}
 					} else {
-						data, err = Forward(ctx, payload, candidate, transport, options)
+						data, peer, err = forward(ctx, payload, candidate, transport, options)
 					}
 					feedback := err
 					var protocolError messages.KRBError
@@ -182,7 +199,9 @@ func Race(ctx context.Context, payload []byte, candidates []string, realm, reqTy
 					err = fmt.Errorf("KDC %s in backoff: %w", candidate, &net.DNSError{Err: "unavailable", IsTemporary: true})
 				}
 				select {
-				case results <- result{data, err}:
+				case results <- result{data: data, err: err, started: started,
+					event: observe.ExchangeEvent{Protocol: "kerberos", Request: reqType, Server: candidate,
+						Address: peer.Address, Transport: peer.Transport}}:
 				case <-ctx.Done():
 					return
 				}
@@ -198,6 +217,7 @@ func Race(ctx context.Context, payload []byte, candidates []string, realm, reqTy
 			return nil, realm, reqType, ctx.Err()
 		case result := <-results:
 			if result.err == nil && len(result.data) > 0 {
+				options.Hooks.Exchanged(ctx, result.event, result.started, nil)
 				return result.data, realm, reqType, nil
 			}
 			if result.err != nil {

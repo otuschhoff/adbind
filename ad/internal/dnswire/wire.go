@@ -117,6 +117,20 @@ func writePacket(conn net.Conn, packet []byte, legacy bool) error {
 // Exchange sends one question, with TCP fallback but no alias/referral walking.
 // Zero limits retain the legacy wire maximum and record policy.
 func Exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (result *dnsmessage.Message, err error) {
+	result, _, err = ExchangeWithPeer(ctx, server, question, dial, limits)
+	return result, err
+}
+
+func ExchangeWithPeer(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (*dnsmessage.Message, connutil.Peer, error) {
+	if dial == nil {
+		dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
+	}
+	var peer connutil.Peer
+	result, err := exchange(ctx, server, question, Dial(connutil.CapturePeer(dial, &peer)), limits)
+	return result, peer, err
+}
+
+func exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (result *dnsmessage.Message, err error) {
 	legacy := limits.MessageBytes == 0 && limits.Records == 0
 	if !legacy {
 		defer func() {

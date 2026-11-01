@@ -13,6 +13,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -340,8 +341,9 @@ func (r *Resolver) lookupWireTiers(ctx context.Context, question dnsmessage.Ques
 		ready  time.Time
 	}
 	type outcome struct {
-		message *dnsmessage.Message
-		err     error
+		message   *dnsmessage.Message
+		err       error
+		exchanges []completedExchange
 	}
 	targets := make([]target, 0, len(preferred)+len(fallback))
 	ready := time.Now().Add(r.Fallback)
@@ -366,7 +368,10 @@ func (r *Resolver) lookupWireTiers(ctx context.Context, question dnsmessage.Ques
 				return outcome{err: &net.DNSError{Err: "DNS endpoint in backoff", IsTemporary: true}}
 			}
 			attempt, stop := context.WithTimeout(work, attemptTimeout)
-			message, err := Exchange(attempt, job.server, question, r.Dial)
+			var exchanges []completedExchange
+			message, err := exchange(attempt, job.server, question, r.Dial, func(event completedExchange) {
+				exchanges = append(exchanges, event)
+			})
 			stop()
 			feedback := err
 			if err == nil {
@@ -379,10 +384,13 @@ func (r *Resolver) lookupWireTiers(ctx context.Context, question dnsmessage.Ques
 			if err == nil && message.RCode != dnsmessage.RCodeSuccess && message.RCode != dnsmessage.RCodeNameError {
 				err = feedback
 			}
-			return outcome{message, err}
+			return outcome{message: message, err: err, exchanges: exchanges}
 		}, func(result outcome) bool {
 			if result.err == nil {
 				winner = result.message
+				for _, exchange := range result.exchanges {
+					r.Hooks.Exchanged(ctx, exchange.event, exchange.started, nil)
+				}
 				return true
 			}
 			failures = append(failures, result.err)
@@ -401,6 +409,15 @@ func (r *Resolver) lookupWireTiers(ctx context.Context, question dnsmessage.Ques
 }
 
 func Exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial) (*dnsmessage.Message, error) {
+	return exchange(ctx, server, question, dial, nil)
+}
+
+type completedExchange struct {
+	event   observe.ExchangeEvent
+	started time.Time
+}
+
+func exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, completed func(completedExchange)) (*dnsmessage.Message, error) {
 	original := question
 	visited := make(map[string]bool)
 	var chain []dnsmessage.Resource
@@ -411,9 +428,14 @@ func Exchange(ctx context.Context, server string, question dnsmessage.Question, 
 			return nil, &net.DNSError{Err: "CNAME loop", IsTemporary: true}
 		}
 		visited[current] = true
-		message, err := exchangeOnce(ctx, server, question, dial)
+		started := time.Now()
+		message, peer, err := dnswire.ExchangeWithPeer(ctx, Endpoint(server, "53"), question, dnswire.Dial(dial), dnswire.Limits{})
 		if err != nil {
 			return nil, err
+		}
+		if completed != nil {
+			completed(completedExchange{event: observe.ExchangeEvent{Protocol: "dns", Request: question.Type.String(),
+				Server: Endpoint(server, "53"), Address: peer.Address, Transport: peer.Transport}, started: started})
 		}
 		authoritative = authoritative && message.Authoritative
 		message.Authoritative = authoritative

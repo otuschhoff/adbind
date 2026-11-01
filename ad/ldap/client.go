@@ -76,6 +76,7 @@ type Client struct {
 	mu      sync.Mutex
 	options Options
 	host    string
+	server  string
 	ctx     context.Context
 	cancel  context.CancelFunc
 	gate    chan struct{}
@@ -130,7 +131,15 @@ func New(options Options) (*Client, error) {
 		options.PageSize = options.MaxEntries
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Client{options: options, host: endpoint.Hostname(), ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{})}, nil
+	port := endpoint.Port()
+	if port == "" {
+		port = "389"
+		if endpoint.Scheme == "ldaps" {
+			port = "636"
+		}
+	}
+	return &Client{options: options, host: endpoint.Hostname(), server: net.JoinHostPort(endpoint.Hostname(), port),
+		ctx: ctx, cancel: cancel, gate: make(chan struct{}, 1), changed: make(chan struct{})}, nil
 }
 
 func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {
@@ -207,7 +216,11 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	}
 	size := min(client.options.PageSize, limit)
 	rows, err := ldapread.Paging(ctx, func(ctx context.Context, query *ldapwire.SearchRequest) (*ldapwire.SearchResult, error) {
-		return ldapread.SearchBounded(ctx, client.session, query, client.options.MaxBytes)
+		started := time.Now()
+		event := client.exchangeEvent("search")
+		result, err := ldapread.SearchBounded(ctx, client.session, query, client.options.MaxBytes)
+		client.options.Hooks.Exchanged(ctx, event, started, err)
+		return result, err
 	}, request, ldapread.PagingOptions{PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true})
 	if err != nil {
 		if ldapwire.IsErrorWithCode(err, ldapwire.LDAPResultAdminLimitExceeded) {
@@ -244,10 +257,20 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	return entries, nil
 }
 
-func (client *Client) connect(ctx context.Context) error {
+func (client *Client) exchangeEvent(request string) observe.ExchangeEvent {
+	event := observe.ExchangeEvent{Protocol: "ldap", Request: request, Server: client.server, Transport: "tcp"}
+	if client.raw != nil && client.raw.RemoteAddr() != nil {
+		event.Address = client.raw.RemoteAddr().String()
+	}
+	return event
+}
+
+func (client *Client) connect(ctx context.Context) (resultErr error) {
 	if client.session != nil && !client.session.IsClosing() {
 		return nil
 	}
+	started := time.Now()
+	defer func() { client.options.Hooks.Exchanged(ctx, client.exchangeEvent("connect"), started, resultErr) }()
 	if err := client.disconnect(); err != nil {
 		return err
 	}

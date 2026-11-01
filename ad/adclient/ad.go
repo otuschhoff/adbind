@@ -24,6 +24,7 @@ import (
 // An omitted credential realm defaults to the AD DNS domain. Source identity
 // must match it. Credentials cannot replace composed KDC routing.
 // Leaf DNS/Credentials hooks and limits remain independently configurable.
+// Hooks.Exchange also receives exchanges from both owned leaves.
 type ADOptions struct {
 	DNS         addns.Options
 	Discovery   DiscoveryOptions
@@ -50,6 +51,7 @@ func NewAD(options ADOptions) (*Client, error) {
 	if options.Credentials.Realm == "" {
 		options.Credentials.Realm = strings.ToUpper(strings.TrimSuffix(options.DNS.Domain, "."))
 	}
+	options.DNS.DNS.Hooks = options.DNS.DNS.Hooks.WithExchanges(options.Hooks)
 	dns, err := addns.New(options.DNS)
 	if err != nil {
 		return nil, err
@@ -72,6 +74,7 @@ func NewAD(options ADOptions) (*Client, error) {
 	}
 	credentialOptions := options.Credentials
 	credentialOptions.KDCProvider = provider
+	credentialOptions.Hooks = credentialOptions.Hooks.WithExchanges(options.Hooks)
 	credentials, err := kerberos.New(credentialOptions)
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()), dns.Close(context.Background()))
