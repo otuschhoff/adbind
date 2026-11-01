@@ -378,7 +378,9 @@ return owner.Close(context.Background())
 
 The realm defaults to the AD DNS domain. Acquisition performs Kerberos
 password preauthentication through the composed KDC route, not LDAP simple
-bind. TGTs are cached in memory and reacquired on demand; no renewal worker,
+bind. Bootstrap uses a verified AS exchange, not a temporary login session
+with a renewal worker racing its teardown. TGTs are cached in memory and
+reacquired on demand; no renewal worker,
 keytab or ccache file is created. The password is immutable for that owner and
 retained until Close completes; create a new owner to change it. Close drops
 the SDK's password reference, but Go strings cannot guarantee secure erasure

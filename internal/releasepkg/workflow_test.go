@@ -83,6 +83,7 @@ func TestWindowsStaticcheckExecutablePin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	var workflow releaseWorkflow
 	if err := yaml.Unmarshal(body, &workflow); err != nil {
 		t.Fatal(err)
@@ -95,6 +96,36 @@ func TestWindowsStaticcheckExecutablePin(t *testing.T) {
 	}
 	if !checked {
 		t.Fatal("Windows Staticcheck pin must include its executable basename and exact release")
+	}
+}
+
+func TestWindowsRepeatedRaceBudgetPerIteration(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "check.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(body, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, step := range workflow.Jobs["windows-offline"].Steps {
+		if step.Name != "Native repeated race and shuffle" {
+			continue
+		}
+		for _, line := range strings.Split(step.Run, "\n") {
+			if !strings.Contains(line, " test -race ") {
+				continue
+			}
+			if strings.Contains(line, "-count=2 -timeout=240s") || strings.Contains(line, "-count=3 -timeout=360s") {
+				checked++
+			} else {
+				t.Fatal("native repeated race lost bounded per-iteration package budget", line)
+			}
+		}
+	}
+	if checked != 6 {
+		t.Fatal("native root/SDK repeat controls missing", checked)
 	}
 }
 

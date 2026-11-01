@@ -238,9 +238,9 @@ func TestSDKMaintainedGateWiring(t *testing.T) {
 		"go -C ad mod download", "go -C ad mod verify", "go -C ad build ./...",
 		"go -C ad mod tidy -diff", "Push-Location ad", "--config=../.golangci.yml ./...",
 		"go -C ad test -short -count=1 -timeout=120s ./...", "go -C ad vet ./...",
-		"go -C ad test -race -short -shuffle=1789043125467111301 -count=2 -timeout=120s ./...",
-		"go -C ad test -race -short -shuffle=1789043125432650147 -count=2 -timeout=120s ./...",
-		"go -C ad test -race -short -shuffle=on -count=3 -timeout=120s ./...",
+		"go -C ad test -race -short -shuffle=1789043125467111301 -count=2 -timeout=240s ./...",
+		"go -C ad test -race -short -shuffle=1789043125432650147 -count=2 -timeout=240s ./...",
+		"go -C ad test -race -short -shuffle=on -count=3 -timeout=360s ./...",
 	} {
 		if !strings.Contains(string(body), required) {
 			t.Fatal("native Windows SDK gate missing", required)

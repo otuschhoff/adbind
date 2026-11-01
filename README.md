@@ -911,6 +911,9 @@ unsupported host-join mutations are refused without changing active keytabs.
 Protected-directory process fixtures wait for initial metadata scans, which
 can invalidate credentials and query authority independently of listener
 readiness; the short credential-age test's 300 ms freshness policy is unchanged.
+Native repeated race gates budget 120 seconds per package iteration, rather
+than sharing one 120-second alarm across all archive-consumer repetitions.
+Individual operation deadlines and single-pass package budgets are unchanged.
 Source-specific Kerberos rejection tests explicitly select FILE/keytab rather
 than allowing Windows SSPI fallback. Timed LDAP fixtures deliberately span a
 native clock tick while retaining the positive-duration assertions.
