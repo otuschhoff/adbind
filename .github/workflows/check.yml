@@ -109,7 +109,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $staticcheck = Join-Path (go env GOPATH) "bin/staticcheck.exe"
           $version = & $staticcheck -version
-          if ($LASTEXITCODE -ne 0 -or $version -ne "staticcheck 2026.2.2 (0.8.2)") { throw "Wrong Staticcheck version or failed version check" }
+          if ($LASTEXITCODE -ne 0 -or $version -ne "staticcheck.exe 2026.2.2 (0.8.2)") { throw "Wrong Staticcheck version '$version' or failed version check (exit $LASTEXITCODE)" }
           & $staticcheck '-checks=SA*' ./pkg/... ./cmd/... ./internal/...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $golangci = Join-Path (go env GOPATH) "bin/golangci-lint.exe"
