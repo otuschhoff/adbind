@@ -17,6 +17,17 @@ import (
 const maxBytes = 1 << 20
 const maxServers = 128
 
+var windowsDNSPlaceholders = [...]netip.Addr{
+	netip.MustParseAddr("fec0:0:0:ffff::1"),
+	netip.MustParseAddr("fec0:0:0:ffff::2"),
+	netip.MustParseAddr("fec0:0:0:ffff::3"),
+}
+
+func isWindowsDNSPlaceholder(address netip.Addr) bool {
+	// Windows may report these deprecated defaults without a usable IPv6 DNS route.
+	return slices.Contains(windowsDNSPlaceholders[:], address.WithZone(""))
+}
+
 func Parse(reader io.Reader) ([]netip.AddrPort, error) {
 	body, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
 	if err != nil {

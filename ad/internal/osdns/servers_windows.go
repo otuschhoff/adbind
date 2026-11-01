@@ -67,7 +67,7 @@ func adapterServers(first *windows.IpAdapterAddresses) ([]netip.AddrPort, error)
 				continue
 			}
 			address, ok := netip.AddrFromSlice(server.Address.IP())
-			if !ok || address.IsUnspecified() || address.IsMulticast() {
+			if !ok || address.IsUnspecified() || address.IsMulticast() || isWindowsDNSPlaceholder(address) {
 				continue
 			}
 			if address.Is6() && address.IsLinkLocalUnicast() {
