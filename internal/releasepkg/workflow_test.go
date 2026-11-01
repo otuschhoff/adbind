@@ -29,7 +29,8 @@ type workflowStep struct {
 
 type releaseWorkflow struct {
 	Jobs map[string]struct {
-		Steps []workflowStep `yaml:"steps"`
+		Steps          []workflowStep `yaml:"steps"`
+		TimeoutMinutes int            `yaml:"timeout-minutes"`
 	} `yaml:"jobs"`
 }
 
@@ -107,6 +108,9 @@ func TestWindowsRepeatedRaceBudgetPerIteration(t *testing.T) {
 	var workflow releaseWorkflow
 	if err := yaml.Unmarshal(body, &workflow); err != nil {
 		t.Fatal(err)
+	}
+	if workflow.Jobs["windows-offline"].TimeoutMinutes != 40 || workflow.Jobs["check"].TimeoutMinutes != 30 {
+		t.Fatal("native cache-post budget or unchanged Linux job budget lost")
 	}
 	checked := 0
 	for _, step := range workflow.Jobs["windows-offline"].Steps {

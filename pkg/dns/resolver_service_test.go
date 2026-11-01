@@ -392,21 +392,50 @@ func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 
 func startResolverTestService(t *testing.T, limits netutil.Limits, resolver Resolver) (*ResolverService, error) {
 	t.Helper()
-	var err error
-	for range 32 {
-		var service *ResolverService
-		service, err = startResolverService("127.0.0.1:0", limits, resolver)
-		if err == nil {
-			return service, nil
-		}
-		// UDP port zero does not reserve the same port in TCP's ephemeral pool.
-		var bind *net.OpError
-		if !errors.As(err, &bind) || bind.Op != "listen" || bind.Net != "tcp" {
-			return nil, err
-		}
-		t.Logf("retrying common UDP/TCP fixture port after bind failure: %v", err)
+	return startResolverService("127.0.0.1:0", limits, resolver)
+}
+
+func TestResolverServiceEphemeralPortSharedByBothTransports(t *testing.T) {
+	service, err := startResolverTestService(t, netutil.Limits{}, &stubResolver{})
+	if err != nil {
+		t.Fatal(err)
 	}
-	return nil, err
+	defer service.Close()
+	_, tcpPort, err := net.SplitHostPort(service.tcpLn.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, udpPort, err := net.SplitHostPort(service.udpConn.LocalAddr().String())
+	if err != nil || tcpPort == "0" || tcpPort != udpPort {
+		t.Fatal("ephemeral DNS transports do not share the actual port", tcpPort, udpPort, err)
+	}
+}
+
+func TestResolverServiceUDPBindFailureReleasesTCP(t *testing.T) {
+	tcp, udp := nettest.ListenPair(t)
+	defer udp.Close()
+	address := tcp.Addr().String()
+	if err := tcp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	service, err := startResolverService(address, netutil.Limits{}, &stubResolver{})
+	if service != nil || err == nil {
+		if service != nil {
+			service.Close()
+		}
+		t.Fatal("occupied UDP port accepted", err)
+	}
+	var bind *net.OpError
+	if !errors.As(err, &bind) || bind.Op != "listen" || bind.Net != "udp" {
+		t.Fatal("failed UDP bind lost its cause", err)
+	}
+	reopened, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatal("partial DNS startup leaked the TCP socket", err)
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestResolverServiceTCPDeadlineAndSuccess(t *testing.T) {
