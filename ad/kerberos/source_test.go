@@ -39,7 +39,7 @@ func externalFixture(t *testing.T) (Options, *fixture, *credentials.CCache) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { credential.EraseCredentialExport(snapshot) })
-	return Options{CCache: filepath.Join(t.TempDir(), "external.ccache"),
+	return Options{CCache: filepath.Join(t.TempDir(), "external.ccache"), SourceMethods: []Source{SourceCCache},
 		KDCProvider: owner.options.KDCProvider, DialContext: peer.dial}, peer, snapshot
 }
 

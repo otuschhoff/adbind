@@ -202,6 +202,17 @@ func startLinuxDirectoryFixture(t testing.TB, binary, policy, cacheLimits string
 	releaseReservations()
 	f.process = launchLinuxProcess(t, binary, append(args, flags...), nil, "")
 	waitLinux(t, func() bool { return f.ready(t) }, "shipped protected directory and listener readiness")
+	// Initial metadata scans can invalidate authority after the endpoint becomes ready.
+	waitLinux(t, func() bool {
+		body, err := os.ReadFile(f.process.output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		output := string(body)
+		return strings.Contains(output, "Initial trust domain scan completed (domain=example.test)") &&
+			strings.Contains(output, "Initial DC lookup scan completed (domain=example.test)") &&
+			strings.Contains(output, "Initial domain info scan completed (domain=example.test)")
+	}, "initial metadata scans before protected-directory operations")
 	return f
 }
 
