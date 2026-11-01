@@ -218,6 +218,10 @@ promptly; they must not close or reenter the observing owner.
   exchange even when the lookup returns absence. Existing `dns.Options.Observe`
   still reports attempts and failures, and result metadata retains contributors.
   Legacy discovery's DNS cache hits do not replay historical exchange events.
+  Compatibility qualification checks `Hooks` as an explicitly approved addition
+  without changing the frozen historical API baseline. Delegation guards verify
+  the public exchange wrapper and its shared answer/peer-aware wire helpers,
+  rejecting separate worker engines.
 - LDAP events use protocol `ldap` and request `connect` for protected session
   setup or `search` for each wire page, including RootDSE reads. Reused sessions
   continue to report their actual peer on every page; a successful TCP dial
