@@ -68,10 +68,31 @@ func TestCanonicalCheckoutAttributes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	for _, rule := range []string{"* text=auto eol=lf", "*.syso binary"} {
 		if !slices.Contains(strings.Split(string(body), "\n"), rule) {
 			t.Fatal("missing canonical checkout rule", rule)
 		}
+	}
+}
+
+func TestWindowsStaticcheckExecutablePin(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "check.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(body, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	var checked bool
+	for _, step := range workflow.Jobs["windows-offline"].Steps {
+		if strings.Contains(step.Run, "$version = & $staticcheck -version") {
+			checked = strings.Contains(step.Run, `$version -ne "staticcheck.exe 2026.2.2 (0.8.2)"`)
+		}
+	}
+	if !checked {
+		t.Fatal("Windows Staticcheck pin must include its executable basename and exact release")
 	}
 }
 
