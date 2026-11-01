@@ -890,7 +890,7 @@ env -u GOROOT GOTOOLCHAIN=go1.26.9 go mod download  # network preparation
 env -u GOROOT GOTOOLCHAIN=go1.26.9 go mod tidy -diff
 env -u GOROOT GOTOOLCHAIN=go1.26.9 go -C ad mod download
 env -u GOROOT GOTOOLCHAIN=go1.26.9 go -C ad mod tidy -diff
-make lint-tools                                # pinned network installation
+make lint-tools sdk-archive-prerequisites       # explicit online preparation
 GOPROXY=off make check                          # no automatic tool installation
 ```
 
@@ -898,6 +898,11 @@ The network `tidy -diff` passes populate dependency-test imports needed by the
 later offline tidy checks, without rewriting module files. Plain `mod download`
 does not fetch that complete tidy closure. Avoid `mod download all` as a
 substitute: it adds unrelated checksums that the tidy gate would remove.
+The archive prerequisite target prepares isolated manifests, including the
+older test dependency selected by the LDAP-only consumer, without changing the
+application's manifests. Repository attributes keep text checkouts LF on all
+platforms so Windows checkout conversion cannot invalidate tidy comparisons or
+frozen fixture digests; native provider resource objects remain binary.
 
 `make check` checks formatting, module tidiness and high-signal lint, builds
 all commands, then runs short tests, vet, both historical failing shuffle seeds

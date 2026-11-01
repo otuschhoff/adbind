@@ -54,7 +54,8 @@ func launchLinuxProcessAs(t testing.TB, binary string, args []string, activation
 	cmd := exec.Command(binary, args...)
 	env := []string{}
 	for _, entry := range os.Environ() {
-		if !strings.HasPrefix(entry, "LISTEN_") && !strings.HasPrefix(entry, "ADBIND_L02_") {
+		if !strings.HasPrefix(entry, "LISTEN_") && !strings.HasPrefix(entry, "ADBIND_L02_") &&
+			!strings.HasPrefix(entry, "INVOCATION_ID=") && !strings.HasPrefix(entry, "JOURNAL_STREAM=") {
 			env = append(env, entry)
 		}
 	}
@@ -258,6 +259,8 @@ func TestLinuxFixturePairedPortsUnderPressure(t *testing.T) {
 }
 
 func TestLinuxShippedDaemonLifecycle(t *testing.T) {
+	t.Setenv("INVOCATION_ID", "synthetic-parent-systemd-service")
+	t.Setenv("JOURNAL_STREAM", "synthetic-parent-journal")
 	binary := buildLinuxDaemon(t)
 	for _, pair := range [][2]bool{{true, false}, {true, true}, {false, true}, {false, false}} {
 		t.Run(fmt.Sprintf("foreground-wb%t-ldap%t", pair[0], pair[1]), func(t *testing.T) {

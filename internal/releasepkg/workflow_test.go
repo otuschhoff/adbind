@@ -33,6 +33,48 @@ type releaseWorkflow struct {
 	} `yaml:"jobs"`
 }
 
+func TestOfflineConsumerPrerequisites(t *testing.T) {
+	for _, check := range []struct{ file, job string }{
+		{"check.yml", "check"}, {"release.yml", "build"}, {"sdk.yml", "sdk"},
+	} {
+		t.Run(check.file, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", check.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var workflow releaseWorkflow
+			if err := yaml.Unmarshal(body, &workflow); err != nil {
+				t.Fatal(err)
+			}
+			prepared := false
+			for _, step := range workflow.Jobs[check.job].Steps {
+				if strings.Contains(step.Run, "GOPROXY=off") {
+					if !prepared {
+						t.Fatal("offline consumer gate lacks explicit online SDK archive prerequisites")
+					}
+					break
+				}
+				prepared = prepared || strings.Contains(step.Run, "make ") && strings.Contains(step.Run, "sdk-archive-prerequisites")
+			}
+			if !prepared {
+				t.Fatal("missing SDK archive prerequisite preparation")
+			}
+		})
+	}
+}
+
+func TestCanonicalCheckoutAttributes(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", ".gitattributes"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []string{"* text=auto eol=lf", "*.syso binary"} {
+		if !slices.Contains(strings.Split(string(body), "\n"), rule) {
+			t.Fatal("missing canonical checkout rule", rule)
+		}
+	}
+}
+
 func TestOfflineWorkflowTidyPreparation(t *testing.T) {
 	for _, test := range []struct {
 		file, job string
