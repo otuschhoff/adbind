@@ -5,6 +5,7 @@ import (
 	"net"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	ber "github.com/go-asn1-ber/asn1-ber"
 	ldapwire "github.com/go-ldap/ldap/v3"
@@ -12,10 +13,14 @@ import (
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
+// Ensure fixture exchanges span a Windows clock tick without changing production timing.
+const exchangeClockTickDelay = 20 * time.Millisecond
+
 func TestLDAPExchangeReportsEveryPageAndReusedSessionPeer(t *testing.T) {
 	var calls atomic.Int32
 	var events []observe.ExchangeEvent
 	client, peer := fixtureClient(t, func(request *ber.Packet) ([][]byte, error) {
+		time.Sleep(exchangeClockTickDelay)
 		id, err := testldap.RequestID(request)
 		if err != nil {
 			return nil, err
@@ -71,5 +76,6 @@ func TestLDAPFailedSearchRetainsServerAttribution(t *testing.T) {
 }
 
 func (dialer *exchangeDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
+	time.Sleep(exchangeClockTickDelay)
 	return (&net.Dialer{}).DialContext(ctx, network, dialer.address)
 }
