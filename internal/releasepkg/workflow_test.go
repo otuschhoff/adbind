@@ -35,9 +35,9 @@ type releaseWorkflow struct {
 
 func TestOfflineConsumerPrerequisites(t *testing.T) {
 	for _, check := range []struct{ file, job string }{
-		{"check.yml", "check"}, {"release.yml", "build"}, {"sdk.yml", "sdk"},
+		{"check.yml", "check"}, {"check.yml", "windows-offline"}, {"release.yml", "build"}, {"sdk.yml", "sdk"},
 	} {
-		t.Run(check.file, func(t *testing.T) {
+		t.Run(check.file+"/"+check.job, func(t *testing.T) {
 			body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", check.file))
 			if err != nil {
 				t.Fatal(err)
@@ -48,13 +48,15 @@ func TestOfflineConsumerPrerequisites(t *testing.T) {
 			}
 			prepared := false
 			for _, step := range workflow.Jobs[check.job].Steps {
-				if strings.Contains(step.Run, "GOPROXY=off") {
+				if strings.Contains(step.Run, "GOPROXY=off") || strings.Contains(step.Run, `$env:GOPROXY = "off"`) {
 					if !prepared {
 						t.Fatal("offline consumer gate lacks explicit online SDK archive prerequisites")
 					}
 					break
 				}
 				prepared = prepared || strings.Contains(step.Run, "make ") && strings.Contains(step.Run, "sdk-archive-prerequisites")
+				prepared = prepared || strings.Contains(step.Run, `$env:ADBIND_LIBRARY_ARCHIVE_PREPARE = "1"`) &&
+					strings.Contains(step.Run, "go test ./internal/librarycontract -run '^TestSDKArchivePrerequisites$'")
 			}
 			if !prepared {
 				t.Fatal("missing SDK archive prerequisite preparation")

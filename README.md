@@ -903,6 +903,11 @@ older test dependency selected by the LDAP-only consumer, without changing the
 application's manifests. Repository attributes keep text checkouts LF on all
 platforms so Windows checkout conversion cannot invalidate tidy comparisons or
 frozen fixture digests; native provider resource objects remain binary.
+Native Windows CI invokes the same archive preparation before going offline.
+Shared tests use native runtime profiles, canonical mock paths and socket error
+codes, and close databases before deleting temporary directories. Linux
+deployment-example checks run on Linux; Windows SPN tests instead verify that
+unsupported host-join mutations are refused without changing active keytabs.
 
 `make check` checks formatting, module tidiness and high-signal lint, builds
 all commands, then runs short tests, vet, both historical failing shuffle seeds

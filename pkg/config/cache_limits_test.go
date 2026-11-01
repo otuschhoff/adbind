@@ -2,6 +2,7 @@ package config
 
 import (
 	"math"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -10,7 +11,11 @@ import (
 )
 
 func TestCacheLimitsCrossOwnerDefaultsAndBoundaries(t *testing.T) {
-	cfg, err := ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n"))
+	profile := LinuxWinbindProfile
+	if runtime.GOOS == "windows" {
+		profile = WindowsProxyProfile
+	}
+	cfg, err := ParseOfflineConfigPlan([]byte("runtime: {profile: " + profile + "}\ndomain: {dns_domain: example.test}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

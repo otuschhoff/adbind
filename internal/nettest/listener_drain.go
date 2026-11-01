@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"io"
 	"net"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -138,7 +136,7 @@ func CheckListenerDrain(t *testing.T, start func(*testing.T, string, netutil.Lim
 					t.Fatal("legacy caller gained endpoint supervision")
 				}
 				if network == "tcp" {
-					if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) && !errors.Is(err, syscall.ECONNRESET) && !errors.Is(err, syscall.ECONNABORTED) {
+					if _, err := conn.Read(make([]byte, 1)); !clientPolicyClosed(err) {
 						t.Fatal("shutdown retained the client socket", err)
 					}
 				}
