@@ -185,6 +185,14 @@ I/O. Automatic credentials consult only `KRB5CCNAME` during initial discovery;
 domain and keytab paths are never inferred from the environment. There is no hidden `init`,
 daemon startup, listener, host-write or credential-provisioning API.
 
+Windows OS DNS bootstrap ignores the obsolete default IPv6 DNS addresses
+`fec0:0:0:ffff::1`, `fec0:0:0:ffff::2` and `fec0:0:0:ffff::3`.
+Real IPv4/IPv6 resolvers are retained, including scoped IPv6 link-local servers.
+These defaults are not usable resolver evidence; including them can prevent
+otherwise consistent AAAA NODATA replies from completing an IPv4-only host
+lookup. Explicit bootstrap endpoints are not filtered, and a failure of a real
+configured resolver still cannot be treated as proof of missing DNS data.
+
 Owners must not be copied. Concurrent operations share bounded, instance-owned
 work/cache state. Request cancellation does not close sibling owners. Close
 stops admission, cancels and joins owned work; an expired cleanup deadline
