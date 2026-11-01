@@ -911,6 +911,9 @@ unsupported host-join mutations are refused without changing active keytabs.
 The short credential-age process test waits for initial metadata scans, which
 can invalidate credentials independently of listener readiness; its 300 ms
 freshness policy is unchanged.
+Source-specific Kerberos rejection tests explicitly select FILE/keytab rather
+than allowing Windows SSPI fallback. Timed LDAP fixtures deliberately span a
+native clock tick while retaining the positive-duration assertions.
 
 `make check` checks formatting, module tidiness and high-signal lint, builds
 all commands, then runs short tests, vet, both historical failing shuffle seeds

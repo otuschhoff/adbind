@@ -194,6 +194,7 @@ func TestExternalCacheInitialFailuresRetryAndSuccessfulSelectionPins(t *testing.
 			t.Setenv("KRB5CCNAME", name)
 			selected := options
 			selected.CCache = ""
+			selected.Source = SourceCCache
 			owner := sourceOwner(t, selected)
 			if _, err := owner.Acquire(t.Context()); err == nil {
 				t.Fatal("invalid present environment cache accepted")
@@ -268,6 +269,7 @@ func TestKeytabPrincipalDiscoveryAndApplicationSelection(t *testing.T) {
 		}
 		if principal == "" {
 			fresh := owner.options
+			fresh.Source = SourceKeytab
 			if lease, err := sourceOwner(t, fresh).Acquire(t.Context()); err == nil {
 				lease.Release()
 				t.Fatal("initial ambiguous keytab auto-discovery accepted")
