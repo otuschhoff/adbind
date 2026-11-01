@@ -30,9 +30,30 @@ func TestNativeForegroundPipeIdentityAuthorizationAndDuplicateOwners(t *testing.
 	case <-time.After(3 * time.Second):
 		t.Fatal("foreground startup exceeded budget")
 	}
-	response, err := Call(context.Background(), name, uint32(os.Getpid()), Request{1, "status"})
-	if err != nil || !response.OK || response.Status == nil || response.Status.Generation != 13 || response.Status.Readiness != "unavailable" {
-		t.Fatal("authenticated local status failed", response, err)
+	statusCtx, stopStatus := context.WithTimeout(ctx, 3*time.Second)
+	defer stopStatus()
+	var response Response
+	var err error
+	for {
+		response, err = Call(statusCtx, name, uint32(os.Getpid()), Request{1, "status"})
+		if err != nil || !response.OK || response.Status == nil {
+			t.Fatal("authenticated local status failed", response, err)
+		}
+		if response.Status.ProcessState == "running" && response.Status.Generation == 13 {
+			break
+		}
+		if response.Status.ProcessState != "starting" ||
+			response.Status.Generation != 0 && response.Status.Generation != 13 {
+			t.Fatalf("unexpected foreground startup status: %+v", response.Status)
+		}
+		select {
+		case <-statusCtx.Done():
+			t.Fatalf("foreground generation publication exceeded startup budget: %+v", response.Status)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	if response.Status.Readiness != "unavailable" {
+		t.Fatalf("foreground running state conflated with readiness: %+v", response.Status)
 	}
 	if _, err := Call(context.Background(), name, uint32(os.Getpid()+1), Request{1, "stop"}); err == nil {
 		t.Fatal("untrusted server identity accepted")

@@ -923,6 +923,9 @@ Native Windows qualification has a 40-minute job budget to complete all race
 phases and post-job Go-cache archiving; Linux remains at 30 minutes.
 IPv6 multi-service wire fixtures reserve common TCP/UDP ports before endpoint
 handover rather than assuming a TCP-only ephemeral port is also available to UDP.
+Foreground pipe identity controls wait for published running/generation status,
+not merely entry into the asynchronous engine factory; the existing three-second
+startup budget and independent readiness/authorization assertions remain intact.
 Source-specific Kerberos rejection tests explicitly select FILE/keytab rather
 than allowing Windows SSPI fallback. Timed LDAP fixtures deliberately span a
 native clock tick while retaining the positive-duration assertions.
