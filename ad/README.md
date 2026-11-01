@@ -13,7 +13,7 @@ qualification is pinned to Go 1.26.9. The SDK and application use the
 | [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
 | [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust; no Kerberos/discovery dependency |
 | [directory](directory) | Schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
-| [kerberos](kerberos) | Keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
+| [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
 | [discovery/addns](discovery/addns) | Optional borrowed AD DNS-to-discovery adapter; normally wired by `adclient.NewAD` |
 | [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
@@ -276,8 +276,41 @@ close borrowed leaf references or use them after starting application cleanup.
 policy and does not silently adopt AD DNS. Its `DNS()` accessor reports that
 AD-aware DNS requires `NewAD`. The existing mail command retains its explicit
 DNS flags but now uses typed Users and canonical-mail selection.
-None of these APIs provisions credentials, exports ticket/key bytes, writes
-LDAP, exports credentials or performs password login.
+None of these APIs provisions credentials, exports ticket/key bytes or writes
+LDAP. Explicit password credentials obtain a TGT for the shared ticket and
+protected LDAP paths.
+
+For password-based TGT retrieval, pass an explicitly selected password source:
+
+```go
+owner, err := adclient.NewAD(adclient.ADOptions{
+    DNS: dnsOptions,
+    Credentials: kerberos.Options{
+        Source:    kerberos.SourcePassword,
+        Principal: "alice",
+        Password:  password, // supplied by the application, never hardcoded
+    },
+    Trust: trust,
+})
+if err != nil {
+    return err
+}
+lease, err := owner.Credentials().Acquire(ctx)
+if err != nil {
+    return errors.Join(err, owner.Close(context.Background()))
+}
+lease.Release()
+return owner.Close(context.Background())
+```
+
+The realm defaults to the AD DNS domain. Acquisition performs Kerberos
+password preauthentication through the composed KDC route, not LDAP simple
+bind. TGTs are cached in memory and reacquired on demand; no renewal worker,
+keytab or ccache file is created. The password is immutable for that owner and
+retained until Close completes; create a new owner to change it. Close drops
+the SDK's password reference, but Go strings cannot guarantee secure erasure
+of the application's or runtime's copies. Passwords must not be logged or
+included when formatting options.
 
 ### Credential sources and principal discovery
 
@@ -285,6 +318,10 @@ LDAP, exports credentials or performs password login.
 allowlists. Nil lists use automatic defaults; explicitly empty lists disable
 all methods; omitted methods are disabled. Default sources prefer a configured
 keytab, a configured CCache (otherwise KRB5CCNAME FILE cache), then Windows SSPI.
+Password login is never an automatic fallback: select `SourcePassword` or
+include it in an explicit `SourceMethods` list. It requires a nonempty password,
+explicit principal and KDC provider (supplied by `NewAD`). As with other
+sources, an explicitly empty allowlist disables even the selected source.
 Both file paths may be configured; ordering determines preference. Default
 principal methods are `PrincipalExplicit`, `PrincipalSelectorMethod`,
 `PrincipalSource`. The selector applies only to keytabs.
@@ -302,7 +339,7 @@ lifetime. Later failures retire old file generations and return errors, never
 switch sources or principals. Failed initial discovery can be retried after
 repair. Explicit principal/realm constrain every candidate, even if explicit
 principal selection is disabled or reordered. `SourceKeytab`, `SourceCCache`
-and `SourceSSPI` narrow the allowlist to one explicitly selected source; they
+`SourceSSPI` and `SourcePassword` narrow the allowlist to one explicitly selected source; they
 do not override a method disabled by the list.
 
 ```go

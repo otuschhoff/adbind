@@ -95,6 +95,7 @@ func TestADConstructorDiscoversBootstrapAndDefaultsRealmWithoutIO(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
+
 	if owner.options.Realm != "EXAMPLE.TEST" {
 		t.Fatal("omitted credential realm did not use AD DNS domain", owner.options.Realm)
 	}
@@ -102,6 +103,24 @@ func TestADConstructorDiscoversBootstrapAndDefaultsRealmWithoutIO(t *testing.T) 
 		t.Fatal(err)
 	}
 }
+func TestADPasswordConstructorDefaultsRealmWithoutIO(t *testing.T) {
+	options := adOptions(t)
+	options.Credentials = kerberos.Options{Source: kerberos.SourcePassword, Principal: "alice", Password: "synthetic password"}
+	owner, err := NewAD(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner.options.Realm != "EXAMPLE.TEST" || owner.Credentials() != owner.options.Credentials {
+		t.Fatal("password credentials were not composed with the LDAP binder")
+	}
+	if err := owner.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Credentials().Acquire(t.Context()); !errors.Is(err, kerberos.ErrClosed) {
+		t.Fatal("owned password credentials not closed", err)
+	}
+}
+
 func TestRawSearchValidationAndBorrowedOwners(t *testing.T) {
 	options, resolver := borrowedOptions(t)
 	owner, err := New(options)

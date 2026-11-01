@@ -20,9 +20,20 @@ type KDCTransport interface {
 
 // Authenticate disables renewal workers by transferring only an owned snapshot.
 func Authenticate(username, realm string, kt *keytab.Keytab, config *krbconfig.Config, transport KDCTransport) (*client.Client, *Control, error) {
-	defer transport.ClearContext()
 	recorded := &recordedTransport{KDCTransport: transport}
 	login := client.NewWithKeytab(username, realm, kt, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
+	return authenticate(login, config, recorded)
+}
+
+// AuthenticatePassword retains only the authenticated snapshot, not a renewal worker.
+func AuthenticatePassword(username, realm, password string, config *krbconfig.Config, transport KDCTransport) (*client.Client, *Control, error) {
+	recorded := &recordedTransport{KDCTransport: transport}
+	login := client.NewWithPassword(username, realm, password, config, client.DisablePAReqEncPARep(true), client.KKDCPClient(&http.Client{Transport: recorded}))
+	return authenticate(login, config, recorded)
+}
+
+func authenticate(login *client.Client, config *krbconfig.Config, recorded *recordedTransport) (*client.Client, *Control, error) {
+	defer recorded.ClearContext()
 	defer login.Destroy()
 	if err := login.AffirmLogin(); err != nil {
 		if recorded.Cause() == nil {
