@@ -25,6 +25,8 @@ import (
 )
 
 func TestLinuxProtectedLDAPExecutable(t *testing.T) {
+	t.Setenv("INVOCATION_ID", "synthetic-parent-systemd-service")
+	t.Setenv("JOURNAL_STREAM", "synthetic-parent-journal")
 	binary := buildLinuxDaemon(t)
 	t.Run("certificate-cli", func(t *testing.T) {
 		cfg, path := runtimeFixture(t, false, true)

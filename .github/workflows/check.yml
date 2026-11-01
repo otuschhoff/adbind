@@ -29,7 +29,7 @@ jobs:
           go -C ad mod download
           go -C ad mod tidy -diff
           go -C ad mod verify
-          make lint-tools
+          make lint-tools sdk-archive-prerequisites
       - name: Format, tidy, lint, build, test, vet, race, and shuffle (offline)
         run: GOPROXY=off make check
 

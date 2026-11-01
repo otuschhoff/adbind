@@ -41,6 +41,7 @@ jobs:
           go -C ad mod tidy -diff
           go -C ad mod verify
           make tools
+          make sdk-archive-prerequisites
       - name: Offline quality gates
         run: GOPROXY=off make check
       - name: Reachable vulnerability gate
