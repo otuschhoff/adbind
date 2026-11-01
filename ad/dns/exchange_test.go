@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -13,6 +14,8 @@ import (
 
 func TestDNSExchangeIdentifiesElectedServerAndTCPFallback(t *testing.T) {
 	f := newWireFixture(t, func(ctx context.Context, request wireRequest) ([]byte, error) {
+		// A successful exchange must span a native Windows clock tick.
+		time.Sleep(20 * time.Millisecond)
 		if request.Server == serverOne {
 			return nil, errors.New("synthetic failed resolver")
 		}

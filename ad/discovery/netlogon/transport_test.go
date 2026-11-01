@@ -245,7 +245,7 @@ func (conn *cldapFaultConn) Close() error                   { conn.closed.Add(1)
 
 func TestCLDAPTransportFailuresNeverRetry(t *testing.T) {
 	sentinel := errors.New("synthetic CLDAP transport failure")
-	for _, stage := range []string{"deadline", "write", "short-write", "zero-write", "read", "oversized"} {
+	for _, stage := range []string{"deadline", "write", "short-write", "zero-write", "read", "oversized", "oversized-error"} {
 		t.Run(stage, func(t *testing.T) {
 			writes, dials := 0, 0
 			conn := &cldapFaultConn{}
@@ -266,6 +266,9 @@ func TestCLDAPTransportFailuresNeverRetry(t *testing.T) {
 				}
 			}
 			conn.read = func(raw []byte) (int, error) {
+				if stage == "oversized-error" {
+					return 0, fmt.Errorf("native receive: %w", datagramTooLarge)
+				}
 				if stage == "oversized" {
 					return copy(raw, make([]byte, maxCLDAPDatagram+1)), nil
 				}
@@ -287,7 +290,11 @@ func TestCLDAPTransportFailuresNeverRetry(t *testing.T) {
 				if !errors.Is(err, io.ErrShortWrite) {
 					t.Fatalf("lost short datagram write: %v", err)
 				}
-			} else if stage != "oversized" && !errors.Is(err, sentinel) {
+			} else if stage == "oversized" || stage == "oversized-error" {
+				if !errors.Is(err, ErrCLDAPProtocol) || stage == "oversized-error" && !errors.Is(err, datagramTooLarge) {
+					t.Fatalf("oversized datagram lost protocol or native error attribution: %v", err)
+				}
+			} else if !errors.Is(err, sentinel) {
 				t.Fatalf("lost transport failure cause: %v", err)
 			}
 		})

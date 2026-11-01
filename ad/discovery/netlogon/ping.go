@@ -169,6 +169,9 @@ func cldapPing(parent context.Context, dcAddr, clientAddr string,
 	// Never retry or accept a partial search as success.
 	for range 2 {
 		n, err := conn.Read(buffer)
+		if errors.Is(err, datagramTooLarge) {
+			return nil, cldapError(ctx, "receive", fmt.Errorf("%w: oversized datagram: %w", ErrCLDAPProtocol, err))
+		}
 		if err != nil {
 			return nil, cldapError(ctx, "receive", err)
 		}

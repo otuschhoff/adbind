@@ -1,7 +1,7 @@
 # AD SDK
 
 Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
-qualification is pinned to Go 1.26.9. The SDK and application use the
+qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
 ## Choose a leaf
