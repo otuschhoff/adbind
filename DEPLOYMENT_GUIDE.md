@@ -310,11 +310,11 @@ mkdir -p "$out"
 Run each build separately and stop if it fails:
 
 ```bash
-env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.9 GOFLAGS=-p=1 \
+env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.10 GOFLAGS=-p=1 \
   go test -c -trimpath -o "$out/sspimachine.test.exe" ./pkg/sspimachine
-env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.9 GOFLAGS=-p=1 \
+env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.10 GOFLAGS=-p=1 \
   go test -c -trimpath -o "$out/ldaptransport.test.exe" ./pkg/ldaptransport
-env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.9 GOFLAGS=-p=1 \
+env -u GOROOT GOOS=windows GOARCH=amd64 GOTOOLCHAIN=go1.26.10 GOFLAGS=-p=1 \
   go test -c -trimpath -o "$out/credentialbackend.test.exe" ./pkg/credentialbackend
 ```
 
@@ -336,7 +336,7 @@ approving the local native/offline tests. Replace the source path and trusted
 archive hash. They create a new administrator/SYSTEM-only staging directory,
 verify the archive before extraction and retain individual test transcripts.
 The local Go 1.25.6 installation is not used: the executables contain the build
-host's pinned Go 1.26.9 runtime.
+host's pinned Go 1.26.10 runtime.
 
 ```powershell
 $ErrorActionPreference = 'Stop'
@@ -1257,7 +1257,7 @@ export ADBIND_QUERY_WORKFLOW_TEST=1
 export RUNNER_TEMP=/absolute/private/evidence-parent
 export GITHUB_RUN_ID=local-query-check GITHUB_RUN_ATTEMPT=1
 export GITHUB_OUTPUT="$RUNNER_TEMP/workflow-output.txt"
-env -u TMPDIR -u GOROOT GOTOOLCHAIN=go1.26.9 go test ./internal/releasepkg \
+env -u TMPDIR -u GOROOT GOTOOLCHAIN=go1.26.10 go test ./internal/releasepkg \
   -run '^TestProductionQueryWorkflowCommands$' -v -count=1 -timeout=20m
 ```
 

@@ -53,6 +53,12 @@ func writeExternal(t *testing.T, path string, snapshot *credentials.CCache) []by
 	if err := os.WriteFile(temporary, body, 0400); err != nil {
 		t.Fatal(err)
 	}
+	if runtime.GOOS == "windows" {
+		// The external producer must clear Windows' read-only attribute to replace its own file.
+		if err := os.Chmod(path, 0600); err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+	}
 	if err := os.Rename(temporary, path); err != nil {
 		t.Fatal(err)
 	}
@@ -277,6 +283,7 @@ func TestKeytabPrincipalDiscoveryAndApplicationSelection(t *testing.T) {
 		}
 		selected := owner.options
 		selected.Principal = ""
+		selected.Source = SourceKeytab
 		selected.PrincipalSelector = func(_ context.Context, entries []keytab.EntryMetadata) (string, error) {
 			if len(entries) < 2 {
 				return "", errors.New("missing selector metadata")

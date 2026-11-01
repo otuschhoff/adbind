@@ -2,7 +2,9 @@ package kerberos
 
 import (
 	"context"
+	"net"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/adbind/ad/observe"
 )
@@ -10,6 +12,12 @@ import (
 func TestKerberosExchangeReportsASAndTGSButNotCacheHits(t *testing.T) {
 	var events []observe.ExchangeEvent
 	owner, peer := passwordFixture(t)
+	dial := owner.options.DialContext
+	owner.options.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		// Preserve positive timing assertions even on coarse native Windows clocks.
+		time.Sleep(20 * time.Millisecond)
+		return dial(ctx, network, address)
+	}
 	owner.options.Hooks.Exchange = func(_ context.Context, event observe.ExchangeEvent) { events = append(events, event) }
 	lease, err := owner.Acquire(t.Context())
 	if err != nil {
