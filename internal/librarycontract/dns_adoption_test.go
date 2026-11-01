@@ -56,6 +56,12 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 						t.Fatal(err)
 					}
 					for _, declaration := range source.API {
+						if pkg.ImportPath == sdkModule+"/dns" {
+							declaration, err = historicalDNSDeclaration(declaration)
+							if err != nil {
+								t.Fatal(err)
+							}
+						}
 						if pkg.ImportPath == sdkModule+"/addns" {
 							var omit bool
 							declaration, omit, err = historicalADNSDeclaration(declaration)
@@ -93,37 +99,58 @@ func historicalADNSDeclaration(declaration string) (string, bool, error) {
 	if !strings.HasPrefix(declaration, "type Options struct {") {
 		return declaration, false, nil
 	}
+	body, err := historicalOptionsDeclaration(declaration, "BootstrapMethods", "[]BootstrapMethod")
+	return body, false, err
+}
+
+func historicalDNSDeclaration(declaration string) (string, error) {
+	if !strings.HasPrefix(declaration, "type Options struct {") {
+		return declaration, nil
+	}
+	return historicalOptionsDeclaration(declaration, "Hooks", "observe.Hooks")
+}
+
+func historicalOptionsDeclaration(declaration, fieldName, fieldType string) (string, error) {
 	set := token.NewFileSet()
 	file, err := parser.ParseFile(set, "", "package facade\n"+declaration, 0)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	spec := file.Decls[0].(*ast.GenDecl).Specs[0].(*ast.TypeSpec)
 	fields := spec.Type.(*ast.StructType).Fields
-	for i, field := range fields.List {
-		if len(field.Names) != 1 || field.Names[0].Name != "BootstrapMethods" {
+	retained := make([]*ast.Field, 0, len(fields.List))
+	found := false
+	for _, field := range fields.List {
+		matches := slices.ContainsFunc(field.Names, func(name *ast.Ident) bool { return name.Name == fieldName })
+		if !matches {
+			retained = append(retained, field)
 			continue
 		}
-		array, ok := field.Type.(*ast.ArrayType)
-		if !ok || array.Len != nil {
-			return "", false, fmt.Errorf("unexpected bootstrap policy field type")
+		if found || len(field.Names) != 1 {
+			return "", fmt.Errorf("approved %s field must occur exactly once and be ungrouped", fieldName)
 		}
-		element, ok := array.Elt.(*ast.Ident)
-		if !ok || element.Name != "BootstrapMethod" {
-			return "", false, fmt.Errorf("unexpected bootstrap policy element type")
+		var actualType bytes.Buffer
+		if err := format.Node(&actualType, set, field.Type); err != nil {
+			return "", err
 		}
-		fields.List = append(fields.List[:i], fields.List[i+1:]...)
-		var output bytes.Buffer
-		if err := format.Node(&output, set, file.Decls[0]); err != nil {
-			return "", false, err
+		if actualType.String() != fieldType {
+			return "", fmt.Errorf("unexpected approved %s field type: %s", fieldName, actualType.String())
 		}
-		body, err := format.Source([]byte("package facade\n" + strings.ReplaceAll(output.String(), "\n\n", "\n")))
-		if err != nil {
-			return "", false, err
-		}
-		return strings.TrimSpace(strings.TrimPrefix(string(body), "package facade")), false, nil
+		found = true
 	}
-	return "", false, fmt.Errorf("approved bootstrap policy field absent")
+	if !found {
+		return "", fmt.Errorf("approved %s field absent", fieldName)
+	}
+	fields.List = retained
+	var output bytes.Buffer
+	if err := format.Node(&output, set, file.Decls[0]); err != nil {
+		return "", err
+	}
+	body, err := format.Source([]byte("package facade\n" + strings.ReplaceAll(output.String(), "\n\n", "\n")))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(strings.TrimPrefix(string(body), "package facade")), nil
 }
 
 func dnsDelegationError(body []byte, function, delegate string) error {
@@ -142,6 +169,9 @@ func dnsDelegationError(body []byte, function, delegate string) error {
 				ownWorkers = true
 			}
 			if call, ok := node.(*ast.CallExpr); ok {
+				if name, ok := call.Fun.(*ast.Ident); ok {
+					found = found || name.Name == delegate
+				}
 				if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
 					if owner, ok := selector.X.(*ast.Ident); ok {
 						found = found || owner.Name+"."+selector.Sel.Name == delegate
@@ -168,7 +198,9 @@ func TestDNSSharedMechanicsDelegation(t *testing.T) {
 		{"ad/dns/client.go", "query", "dnswire.Race"},
 		{"ad/dns/lookup.go", "answerData", "dnswire.Answers"},
 		{"ad/internal/dnsclient/wire.go", "lookupWireTiers", "dnswire.Race"},
-		{"ad/internal/dnsclient/wire.go", "Exchange", "dnswire.Answers"},
+		{"ad/internal/dnsclient/wire.go", "Exchange", "exchange"},
+		{"ad/internal/dnsclient/wire.go", "exchange", "dnswire.Answers"},
+		{"ad/internal/dnsclient/wire.go", "exchange", "dnswire.ExchangeWithPeer"},
 		{"ad/internal/dnsclient/wire.go", "exchangeOnce", "dnswire.Exchange"},
 	} {
 		body, err := os.ReadFile(filepath.Join(root, check.file))
@@ -210,18 +242,57 @@ func TestDNSSharedMechanicsDelegation(t *testing.T) {
 
 func TestDNSDelegationRejectionControls(t *testing.T) {
 	for _, check := range []struct {
-		body string
-		ok   bool
+		body     string
+		delegate string
+		ok       bool
 	}{
-		{"package p; func query() { dnswire.Race() }", true},
-		{"package p; func query() { other.Race() }", false},
-		{"package p; func query() { go attempt(); dnswire.Race() }", false},
-		{"package p; func other() { dnswire.Race() }", false},
-		{"package p; func query(", false},
+		{"package p; func query() { dnswire.Race() }", "dnswire.Race", true},
+		{"package p; func query() { other.Race() }", "dnswire.Race", false},
+		{"package p; func query() { go attempt(); dnswire.Race() }", "dnswire.Race", false},
+		{"package p; func other() { dnswire.Race() }", "dnswire.Race", false},
+		{"package p; func query(", "dnswire.Race", false},
+		{"package p; func query() { exchange() }", "exchange", true},
+		{"package p; func query() { other() }", "exchange", false},
+		{"package p; func query() { go attempt(); exchange() }", "exchange", false},
+		{"package p; func query() {}; func exchange() { dnswire.Answers() }", "dnswire.Answers", false},
+		{"package p; func query() { go attempt(); dnswire.Answers(); dnswire.ExchangeWithPeer() }", "dnswire.Answers", false},
+		{"package p; func query() { other.ExchangeWithPeer() }", "dnswire.ExchangeWithPeer", false},
 	} {
-		err := dnsDelegationError([]byte(check.body), "query", "dnswire.Race")
+		err := dnsDelegationError([]byte(check.body), "query", check.delegate)
 		if (err == nil) != check.ok {
 			t.Fatal("DNS delegation control", check.body, err)
 		}
+	}
+}
+
+func TestDNSHistoricalOptionsRejectionControls(t *testing.T) {
+	for _, check := range []struct {
+		name, declaration, field, fieldType, want string
+	}{
+		{"hooks", "type Options struct { Servers []string; Hooks observe.Hooks }", "Hooks", "observe.Hooks", "type Options struct{ Servers []string }"},
+		{"bootstrap", "type Options struct { Domain string; BootstrapMethods []BootstrapMethod }", "BootstrapMethods", "[]BootstrapMethod", "type Options struct{ Domain string }"},
+		{"missing", "type Options struct { Servers []string }", "Hooks", "observe.Hooks", ""},
+		{"foreign-type", "type Options struct { Hooks other.Hooks }", "Hooks", "observe.Hooks", ""},
+		{"pointer", "type Options struct { Hooks *observe.Hooks }", "Hooks", "observe.Hooks", ""},
+		{"grouped", "type Options struct { Hooks, Other observe.Hooks }", "Hooks", "observe.Hooks", ""},
+		{"duplicate", "type Options struct { Hooks observe.Hooks; Hooks observe.Hooks }", "Hooks", "observe.Hooks", ""},
+		{"bootstrap-fixed-array", "type Options struct { BootstrapMethods [2]BootstrapMethod }", "BootstrapMethods", "[]BootstrapMethod", ""},
+		{"bootstrap-foreign-element", "type Options struct { BootstrapMethods []OtherMethod }", "BootstrapMethods", "[]BootstrapMethod", ""},
+		{"malformed", "type Options struct {", "Hooks", "observe.Hooks", ""},
+	} {
+		t.Run(check.name, func(t *testing.T) {
+			got, err := historicalOptionsDeclaration(check.declaration, check.field, check.fieldType)
+			if check.want == "" {
+				if err == nil {
+					t.Fatal("unexpected acceptance of unapproved options")
+				}
+			} else if err != nil || got != check.want {
+				t.Fatalf("historical options = %q, %v; want %q", got, err, check.want)
+			}
+		})
+	}
+	const other = "type Event struct { Hooks string }"
+	if got, err := historicalDNSDeclaration(other); err != nil || got != other {
+		t.Fatalf("unrelated declaration changed: %q, %v", got, err)
 	}
 }
