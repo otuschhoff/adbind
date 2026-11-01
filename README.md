@@ -917,8 +917,10 @@ Individual operation deadlines and single-pass package budgets are unchanged.
 Credential wire controls wait for live Bind admission cleanup before checking
 invalid-password refusal; a successful LDAP response alone does not end the
 account's bounded cleanup reservation.
-The dual DNS listener binds TCP first and then UDP on the same actual port,
-avoiding TCP-reserved ephemeral ports on Windows; partial binds are closed.
+The dual DNS listener binds TCP first and then UDP on the same actual port;
+each transport validates its own reservations and partial binds are closed.
+Shared DNS fixtures reserve a common TCP/UDP port before handover: neither
+transport's ephemeral allocator guarantees availability in the other namespace.
 Native Windows qualification has a 40-minute job budget to complete all race
 phases and post-job Go-cache archiving; Linux remains at 30 minutes.
 IPv6 multi-service wire fixtures reserve common TCP/UDP ports before endpoint
@@ -926,6 +928,9 @@ handover rather than assuming a TCP-only ephemeral port is also available to UDP
 Foreground pipe identity controls wait for published running/generation status,
 not merely entry into the asynchronous engine factory; the existing three-second
 startup budget and independent readiness/authorization assertions remain intact.
+Protected LDAP process controls open their machine-boundary connection after
+initial metadata scans, rather than reusing a readiness probe that can legitimately
+expire under the unchanged listener idle deadline while those scans complete.
 Source-specific Kerberos rejection tests explicitly select FILE/keytab rather
 than allowing Windows SSPI fallback. Timed LDAP fixtures deliberately span a
 native clock tick while retaining the positive-duration assertions.

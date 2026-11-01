@@ -392,10 +392,15 @@ func TestResolverServiceCloseDrainsUDPAndTCP(t *testing.T) {
 
 func startResolverTestService(t *testing.T, limits netutil.Limits, resolver Resolver) (*ResolverService, error) {
 	t.Helper()
-	return startResolverService("127.0.0.1:0", limits, resolver)
+	tcp, udp := nettest.ListenPair(t)
+	address := tcp.Addr().String()
+	if err := errors.Join(tcp.Close(), udp.Close()); err != nil {
+		t.Fatal("release paired DNS fixture reservation", err)
+	}
+	return startResolverService(address, limits, resolver)
 }
 
-func TestResolverServiceEphemeralPortSharedByBothTransports(t *testing.T) {
+func TestResolverServiceActualPortSharedByBothTransports(t *testing.T) {
 	service, err := startResolverTestService(t, netutil.Limits{}, &stubResolver{})
 	if err != nil {
 		t.Fatal(err)
@@ -407,7 +412,7 @@ func TestResolverServiceEphemeralPortSharedByBothTransports(t *testing.T) {
 	}
 	_, udpPort, err := net.SplitHostPort(service.udpConn.LocalAddr().String())
 	if err != nil || tcpPort == "0" || tcpPort != udpPort {
-		t.Fatal("ephemeral DNS transports do not share the actual port", tcpPort, udpPort, err)
+		t.Fatal("DNS transports do not share the actual nonzero port", tcpPort, udpPort, err)
 	}
 }
 
