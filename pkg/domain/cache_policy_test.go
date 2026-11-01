@@ -2,13 +2,18 @@ package domain
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 
 	"github.com/otuschhoff/adbind/pkg/config"
 )
 
 func TestWatchedDNDefaultMatchesConfigurationAndRetainsCap(t *testing.T) {
-	cfg, err := config.ParseOfflineConfigPlan([]byte("domain: {dns_domain: example.test}\n"))
+	profile := config.LinuxWinbindProfile
+	if runtime.GOOS == "windows" {
+		profile = config.WindowsProxyProfile
+	}
+	cfg, err := config.ParseOfflineConfigPlan([]byte("runtime: {profile: " + profile + "}\ndomain: {dns_domain: example.test}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

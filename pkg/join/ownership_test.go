@@ -250,6 +250,9 @@ func TestSPNPreflightPreservesUnrelatedActiveKeys(t *testing.T) {
 	if candidate != "" {
 		defer os.Remove(candidate)
 	}
+	if assertWindowsSPNRefusal(t, path, body, changed || candidate != "", err) {
+		return
+	}
 	if err != nil || !changed {
 		t.Fatal(err)
 	}

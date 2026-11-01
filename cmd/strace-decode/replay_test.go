@@ -254,7 +254,7 @@ func TestReplayPreflightAndDialCancellation(t *testing.T) {
 	for _, filter := range []map[int]bool{nil, {1: true}, {2: true}, {99: true}} {
 		calls := 0
 		_, err := captureReplayOutput(t, func() error {
-			return liveTestWithDial(context.Background(), replayOptions{socket: "/synthetic/target", timeout: time.Second}, path, filter, nil, true, true, nil,
+			return liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second}, path, filter, nil, true, true, nil,
 				func(context.Context, string, string) (net.Conn, error) {
 					calls++
 					return nil, errors.New("must not dial")
@@ -282,7 +282,7 @@ func TestReplayPreflightAndDialCancellation(t *testing.T) {
 			return nil, dialCtx.Err()
 		}
 		_, err := captureReplayOutput(t, func() error {
-			return liveTestWithDial(ctx, replayOptions{socket: "/synthetic/target", timeout: 40 * time.Millisecond, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
+			return liveTestWithDial(ctx, replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: 40 * time.Millisecond, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
 		})
 		want := context.DeadlineExceeded
 		if cancelParent {
@@ -367,13 +367,14 @@ func TestReplayCLIUsesOnlyExplicitPrivateSocket(t *testing.T) {
 }
 func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path string, raw []byte) {
 	t.Helper()
+	socket := filepath.Join(t.TempDir(), "never-a-real-socket")
 	for _, mismatch := range []bool{false, true} {
 		for _, ignored := range []bool{false, true} {
 			received := make(chan []byte, 1)
 			dialCalls := 0
 			dial := func(ctx context.Context, network, address string) (net.Conn, error) {
 				dialCalls++
-				if network != "unix" || address != "/synthetic/never-a-real-socket" {
+				if network != "unix" || address != socket {
 					return nil, errors.New("unexpected target")
 				}
 				client, server := net.Pipe()
@@ -397,7 +398,7 @@ func testReplayLivePrivacy(t *testing.T, secret string, response []byte, path st
 			}
 			ignore := map[uint32]bool{13: ignored}
 			output, err := captureReplayOutput(t, func() error {
-				return liveTestWithDial(context.Background(), replayOptions{socket: "/synthetic/never-a-real-socket", timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, ignore, dial)
+				return liveTestWithDial(context.Background(), replayOptions{socket: socket, timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, ignore, dial)
 			})
 			if (err != nil) != (mismatch && !ignored) {
 				t.Fatalf("mismatch=%v ignored=%v: %v", mismatch, ignored, err)
@@ -449,12 +450,12 @@ func TestReplayTargetsAndPreflightNeverDialOnError(t *testing.T) {
 			t.Fatal(err)
 		}
 		target, err := (replayOptions{config: path, timeout: maxReplayTimeout}).target()
-		if strings.Contains(contents, "socket_path:") {
+		if strings.Contains(contents, "socket_path:") && runtime.GOOS != "windows" {
 			if err != nil || target != "/synthetic/target" {
 				t.Fatalf("explicit config: target=%q err=%v", target, err)
 			}
 		} else if err == nil {
-			t.Fatal("configuration defaults were accepted as an explicit replay target")
+			t.Fatal("defaulted or unsupported configuration was accepted as a replay target")
 		}
 	}
 }
@@ -628,7 +629,7 @@ func TestReplayMalformedReferenceResponsesNeverDial(t *testing.T) {
 		path, _ := replayTrace(t, 13, "SyntheticInvalidReference", response)
 		calls := 0
 		_, err := captureReplayOutput(t, func() error {
-			return liveTestWithDial(context.Background(), replayOptions{socket: "/synthetic/target", timeout: time.Second, allowSensitive: true}, path, nil, nil, true, false, nil,
+			return liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second, allowSensitive: true}, path, nil, nil, true, false, nil,
 				func(context.Context, string, string) (net.Conn, error) {
 					calls++
 					return nil, errors.New("must not dial")
@@ -688,7 +689,7 @@ func TestReplayRedactionPreservesAllowedVariations(t *testing.T) {
 			return client, nil
 		}
 		output, err := captureReplayOutput(t, func() error {
-			return liveTestWithDial(context.Background(), replayOptions{socket: "/synthetic/target", timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
+			return liveTestWithDial(context.Background(), replayOptions{socket: filepath.Join(t.TempDir(), "target"), timeout: time.Second, allowSensitive: true}, path, nil, nil, true, true, nil, dial)
 		})
 		if err != nil {
 			t.Fatalf("cmd%d lost allowed variation: %v", command, err)

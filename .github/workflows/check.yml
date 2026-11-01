@@ -82,6 +82,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go -C ad build ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:ADBIND_LIBRARY_ARCHIVE_PREPARE = "1"
+          go test ./internal/librarycontract -run '^TestSDKArchivePrerequisites$' -count=1 -timeout=300s
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:ADBIND_LIBRARY_ARCHIVE_PREPARE
           go run ./cmd/eventlog-resource -check
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go build ./cmd/...

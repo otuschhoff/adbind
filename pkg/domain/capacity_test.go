@@ -58,6 +58,7 @@ func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldap
 	if err := ldapcache.ConfigurePolicy(policy); err != nil {
 		tb.Fatal(err)
 	}
+	directory := tb.TempDir()
 	tb.Cleanup(func() {
 		if err := persist.CloseGlobal(); err != nil {
 			tb.Error(err)
@@ -66,7 +67,7 @@ func capacityDomainWithEntries(tb testing.TB, entries []*ldap.Entry, policy ldap
 			tb.Error(err)
 		}
 	})
-	store, err := persist.InitializeGlobal(tb.TempDir())
+	store, err := persist.InitializeGlobal(directory)
 	if err != nil {
 		tb.Fatal(err)
 	}

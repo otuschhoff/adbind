@@ -1,9 +1,12 @@
 package join
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,6 +109,9 @@ func TestRemoveSPNFromKeytab(t *testing.T) {
 	}
 
 	removed, err := removeSPNFromKeytab(keytabPath, "EXAMPLE.COM", "HTTP/web01.example.com")
+	if assertWindowsSPNRefusal(t, keytabPath, data, removed, err) {
+		return
+	}
 	if err != nil {
 		t.Fatalf("removeSPNFromKeytab returned error: %v", err)
 	}
@@ -149,6 +155,9 @@ func TestAddSPNToKeytabPreservesKeysAndKVNO(t *testing.T) {
 		t.Fatal(err)
 	}
 	added, err := addSPNToKeytab(keytabPath, "EXAMPLE.COM", "HOST1$", "HTTP/web01.example.com")
+	if assertWindowsSPNRefusal(t, keytabPath, data, added, err) {
+		return
+	}
 	if err != nil || !added {
 		t.Fatalf("add SPN = %v, %v", added, err)
 	}
@@ -171,4 +180,19 @@ func TestAddSPNToKeytabPreservesKeysAndKVNO(t *testing.T) {
 	if err != nil || added {
 		t.Fatalf("repeat add SPN = %v, %v; want false, nil", added, err)
 	}
+}
+
+func assertWindowsSPNRefusal(t *testing.T, path string, original []byte, changed bool, err error) bool {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	if changed || err == nil || !strings.Contains(err.Error(), "unavailable on Windows") {
+		t.Fatalf("unsupported Linux host join operation was not refused: changed=%t err=%v", changed, err)
+	}
+	active, readErr := os.ReadFile(path)
+	if readErr != nil || !bytes.Equal(active, original) {
+		t.Fatalf("refused operation modified its active keytab: %v", readErr)
+	}
+	return true
 }
