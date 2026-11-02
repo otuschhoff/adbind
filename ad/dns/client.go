@@ -39,11 +39,13 @@ type endpoint struct {
 }
 
 type operation struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	plan   []*endpoint
-	used   map[*endpoint]struct{}
-	meta   Metadata
+	ctx      context.Context
+	cancel   context.CancelFunc
+	plan     []*endpoint
+	used     map[*endpoint]struct{}
+	meta     Metadata
+	lookupID uint64
+	stage    string
 }
 
 type Client struct {
@@ -508,13 +510,27 @@ func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dns
 	return fmt.Errorf("%w: incomplete negative proof", ErrMalformed)
 }
 
-func (client *Client) query(current *operation, query dnsmessage.Question) (*dnsmessage.Message, error) {
+func (client *Client) query(current *operation, query dnsmessage.Question) (response *dnsmessage.Message, resultErr error) {
+	work := current.ctx
+	var summary SummaryEvent
+	if hook := client.options.Summary; hook != nil {
+		started := time.Now()
+		counts := &dnswire.AttemptCounts{}
+		work = dnswire.WithAttemptCounts(work, counts)
+		summary = SummaryEvent{LookupID: current.lookupID, QuestionID: dnswire.ObservationID(),
+			Operation: current.stage, Purpose: summaryPurpose(work), Name: query.Name.String(), Type: query.Type}
+		defer func() {
+			summary.ServersQueried, summary.Attempts = counts.Snapshot()
+			summary.Duration, summary.Outcome = time.Since(started), summaryOutcome(resultErr)
+			hook(summary)
+		}()
+	}
 	var failures []error
 	var negatives []outcome
 	var negative error
 	conflicting := false
 	var message *dnsmessage.Message
-	err := dnswire.Race(current.ctx, current.plan, client.options.ConcurrentServers, nil,
+	err := dnswire.Race(work, current.plan, client.options.ConcurrentServers, nil,
 		func(ctx context.Context, target *endpoint) outcome {
 			return client.attempt(ctx, current, target, query)
 		}, func(result outcome) bool {
@@ -522,6 +538,10 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (*dns
 				current.used[result.endpoint] = struct{}{}
 				current.meta.Answers = append(current.meta.Answers, Answer{result.endpoint.server, query.Type, current.meta.Generation})
 				message = result.message
+				if client.options.Summary != nil {
+					summary.Winner = summaryResponse(result)
+					summary.Responses = []SummaryResponse{summary.Winner}
+				}
 				client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{Protocol: "dns", Request: query.Type.String(),
 					Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport}, result.started, nil)
 				return true
@@ -552,10 +572,16 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (*dns
 			return nil, errors.Join(append([]error{ErrInconsistent}, failures...)...)
 		}
 		for _, result := range negatives {
+			if client.options.Summary != nil {
+				summary.Responses = append(summary.Responses, summaryResponse(result))
+			}
 			current.used[result.endpoint] = struct{}{}
 			current.meta.Answers = append(current.meta.Answers, Answer{result.endpoint.server, query.Type, current.meta.Generation})
 			client.options.Hooks.Exchanged(current.ctx, observe.ExchangeEvent{Protocol: "dns", Request: query.Type.String(),
 				Server: result.endpoint.server.String(), Address: result.peer.Address, Transport: result.peer.Transport}, result.started, nil)
+		}
+		if len(summary.Responses) == 1 {
+			summary.Winner = summary.Responses[0]
 		}
 		return nil, errors.Join(append([]error{negative}, failures...)...)
 	}
@@ -563,11 +589,7 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (*dns
 }
 
 func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (result Result, err error) {
-	query, err := question(name, kind)
-	if err != nil {
-		return Result{}, err
-	}
-	current, err := client.begin(ctx)
+	query, current, err := client.startLookup(ctx, name, kind, "query")
 	if err != nil {
 		return Result{}, err
 	}

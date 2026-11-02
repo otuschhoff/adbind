@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.3.0**, tagged **ad/v0.3.0**. Consumers can pin:
+Release: **v0.4.0**, tagged **ad/v0.4.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.3.0
+require github.com/otuschhoff/adbind/ad v0.4.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -229,7 +229,8 @@ promptly; they must not close or reenter the observing owner.
   still reports attempts and failures, and result metadata retains contributors.
   Legacy discovery's DNS cache hits do not replay historical exchange events.
   Compatibility qualification checks `Hooks` as an explicitly approved addition
-  without changing the frozen historical API baseline. Delegation guards verify
+  alongside the approved summary API in the frozen compatibility inventory.
+  Delegation guards verify
   the public exchange wrapper and its shared answer/peer-aware wire helpers,
   rejecting separate worker engines.
 - LDAP events use protocol `ldap` and request `connect` for protected session
@@ -258,6 +259,92 @@ raw errors. A request with no selected DNS/KDC response emits no responder
 event; use operation outcomes and DNS attempt diagnostics for those failures.
 Windows SSPI uses OS-managed Kerberos routing and caches: the SDK cannot
 observe its individual KDC exchanges and does not guess a KDC for native work.
+
+### Opt-in DNS question summaries
+
+For concise concurrent diagnostics, explicitly configure
+`ADOptions.DNSSummary`. This is a separate **privacy opt-in**: summaries contain
+DNS query names and network topology. Nothing enables or logs them by default;
+the existing `dns.Event` and `observe` hooks remain name-free. Formatting,
+verbosity, access control and retention belong to the consumer.
+
+```go
+owner, err := adclient.NewAD(adclient.ADOptions{
+    DNS: dnsOptions, Credentials: credentialOptions, Trust: trust,
+    DNSSummary: func(event dns.SummaryEvent) {
+        logger.Info("DNS question completed",
+            "lookup_id", event.LookupID, "question_id", event.QuestionID,
+            "operation", event.Operation, "purpose", event.Purpose,
+            "name", event.Name, "type", event.Type.String(),
+            "outcome", event.Outcome, "duration", event.Duration,
+            "winner", event.Winner.Server, "peer", event.Winner.Address,
+            "transport", event.Winner.Transport,
+            "servers_queried", event.ServersQueried, "attempts", event.Attempts)
+    },
+})
+```
+
+For standalone leaves use `dns.Options.Summary` or
+`addns.Options.DNS.Summary`. With `NewAD`, set either `DNSSummary` or the nested
+`DNS.DNS.Summary`, **not both**; conflicting registrations fail construction.
+One copied registration reaches every owned DNS path without parent/leaf
+double forwarding. `adclient.New` borrows preconstructed leaves and cannot
+install hooks on them. Shared client ownership and all existing hooks are
+unchanged. Callbacks run synchronously, may run concurrently, must return
+promptly and must not close/reenter their owner. Neither callback nor logger
+is closed by the SDK. Snapshots can be retained; their response slices are
+owned copies, not mutable owner state. No raw errors, wire payloads, answer
+records, credentials, tickets or LDAP filters are included.
+
+- **Granularity/timing:** one completion per concrete question/race, including
+  failures. `Duration` starts on question entry and ends after response
+  selection/validation and the race's existing cancel-and-join of started
+  losers. It includes attempt-budget waits, dialing, UDP/TCP fallback and
+  losing attempts, not just the winning exchange; it excludes the summary
+  callback and subsequent whole-lookup validation. It is not a logical
+  LookupHost, topology refresh or AD-operation duration. Data questions exclude
+  preceding topology preparation, which reports its own bootstrap/probe work.
+  A rejected lookup validation/admission/preparation reports one zero-attempt
+  completion, timed from that call's entry; no child questions are invented.
+- **Correlation:** process-local opaque `LookupID` groups A/AAAA and additional
+  wire alias questions for one core lookup; `QuestionID` uniquely identifies
+  each completion across owners. Inline alias records do not create imaginary
+  queries. Same-type concurrent names never require timestamp inference.
+  Independent bootstrap lookups/probes have their own IDs. A coalesced topology
+  producer reports its actual work once, not once per waiting caller. IDs are
+  not persistent or distributed trace IDs.
+- **Real work:** `ServersQueried` counts distinct numeric server endpoints at
+  actual dial dispatch, including failing and canceled started losers, never
+  just the configured candidates. `Attempts` counts dial invocations: UDP/TCP
+  fallback is two attempts to one endpoint. A caller repeating a lookup gets
+  fresh IDs/counts; the SDK adds no automatic retry. Counts are final only
+  after started workers drain. These are network-attempt counts, not a claim
+  that every attempted connection successfully sent a DNS packet.
+- **Responses/outcomes:** `answered` means the concrete question elected a
+  usable response, not that aliases/A+AAAA, topology qualification, resolution
+  or authentication ultimately succeeded. `not_found`/`no_data` distinguish
+  negative outcomes; `failed`, `canceled` and `deadline` remain visible even
+  without an elected response. `Winner.Server.IsValid()` indicates a unique
+  elected response, with actual connected peer/transport and response code.
+  `Responses` contains all elected contributors; consensus negatives with
+  multiple contributors have no unique winner. No response means no fabricated
+  winner. Probe summaries describe the wire response/code, not the later
+  candidate-qualification decision; their `not_found`/`no_data` outcomes alone
+  do not prove SOA-backed absence or recursive capability. Keep qualification diagnostics
+  and always check returned errors.
+- **Coverage:** purposes `bootstrap`, `qualification`, `recursion_probe`,
+  `discovery` and `application` distinguish topology control work, direct
+  namespace/recursion probes, LDAP/DC/KDC service and target resolution, and
+  borrowed-facade application/relay lookups. Native SSPI's OS-internal DNS/KDC
+  traffic and arbitrary external borrowed resolvers remain outside SDK
+  visibility; no activity is guessed for them.
+
+For a ztmail-style concise mode, retain all summary outcomes (including
+failures), and always print returned logical-lookup/application errors.
+Existing operation/exchange/attempt detail can remain verbose-only. Never
+interpret one DNS responder as the winner of an entire multi-question lookup.
+Synthetic Linux fixtures and races validate this surface; they do not
+establish native Windows SSPI or live AD behavior.
 
 Constructors validate explicit options without opening sockets, reading machine
 credentials or starting workers. Trust/keytab inspection is separate explicit

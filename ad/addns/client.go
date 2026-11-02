@@ -239,18 +239,11 @@ func addIssues(meta *dns.Metadata, plan topology.Plan) {
 }
 
 func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (dns.Result, error) {
-	if _, err := dnswire.Question(name, kind); err != nil {
-		return dns.Result{}, err
-	}
-	current, err := client.begin(ctx, false)
+	current, work, owner, plan, err := client.startLookup(ctx, name, kind, "query")
 	if err != nil {
 		return dns.Result{}, err
 	}
 	defer client.finish(current)
-	work, owner, plan, err := client.prepare(current)
-	if err != nil {
-		return dns.Result{}, client.publication(current, err)
-	}
 	result, err := owner.Query(work, name, kind)
 	if err = client.publication(current, err); err != nil {
 		return dns.Result{}, err
@@ -260,18 +253,11 @@ func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Ty
 }
 
 func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResult, error) {
-	if _, err := dnswire.Question(name, dnsmessage.TypeA); err != nil {
-		return dns.HostResult{}, err
-	}
-	current, err := client.begin(ctx, false)
+	current, work, owner, plan, err := client.startLookup(ctx, name, dnsmessage.TypeA, "lookup_host")
 	if err != nil {
 		return dns.HostResult{}, err
 	}
 	defer client.finish(current)
-	work, owner, plan, err := client.prepare(current)
-	if err != nil {
-		return dns.HostResult{}, client.publication(current, err)
-	}
 	result, err := owner.LookupHost(work, name)
 	if err = client.publication(current, err); err != nil {
 		return dns.HostResult{}, err
@@ -281,18 +267,11 @@ func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResu
 }
 
 func (client *Client) LookupSRV(ctx context.Context, name string) (dns.SRVResult, error) {
-	if _, err := dnswire.Question(name, dnsmessage.TypeSRV); err != nil {
-		return dns.SRVResult{}, err
-	}
-	current, err := client.begin(ctx, false)
+	current, work, owner, plan, err := client.startLookup(ctx, name, dnsmessage.TypeSRV, "lookup_srv")
 	if err != nil {
 		return dns.SRVResult{}, err
 	}
 	defer client.finish(current)
-	work, owner, plan, err := client.prepare(current)
-	if err != nil {
-		return dns.SRVResult{}, client.publication(current, err)
-	}
 	result, err := owner.LookupSRV(work, name)
 	if err = client.publication(current, err); err != nil {
 		return dns.SRVResult{}, err

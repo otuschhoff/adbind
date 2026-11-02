@@ -160,6 +160,12 @@ func (owner *Owner) configureControl(servers []netip.AddrPort) error {
 	controlOptions := options.DNS
 	controlOptions.Servers, controlOptions.MaxServers = slices.Clone(servers), 128
 	controlOptions.MaxOperations = dns.DefaultMaxOperations
+	if hook := options.DNS.Summary; hook != nil {
+		controlOptions.Summary = func(event dns.SummaryEvent) {
+			event.Purpose = dns.PurposeBootstrap
+			hook(event)
+		}
+	}
 	controlOptions.Observe = func(event dns.Event) {
 		if event.Stage == "attempt" {
 			owner.mu.Lock()

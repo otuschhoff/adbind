@@ -4,6 +4,67 @@ Notable application and AD SDK changes are recorded here. Application tags use
 `vX.Y.Z`; the nested Go SDK module uses `ad/vX.Y.Z`. Versions below 1.0 remain
 pre-v1; review migration notes when updating a minor version.
 
+## 0.4.0 - 2026-11-02
+
+Tags: `v0.4.0` (application) and `ad/v0.4.0` (SDK).
+The repository remains private; tags do not grant module download access.
+
+### Added
+
+- Explicit opt-in `dns.Options.Summary` and `adclient.ADOptions.DNSSummary`
+  callbacks with owned, structured per-question DNS completion snapshots.
+  Existing name-free observation hooks and default logging are unchanged.
+- Query names/types, process-local lookup/question correlation IDs, total
+  question/race duration through loser drain, typed answered/negative/failure/
+  cancellation/deadline outcomes, elected server/actual peer/transport, and
+  final distinct queried-endpoint/dial-attempt counts. UDP/TCP fallback is one
+  server but two attempts; unscheduled candidates do not count.
+- Summaries throughout owned bootstrap, DC/KDC discovery, candidate namespace
+  and recursion probes, and application/relay DNS paths, with explicit work
+  purposes. Admission/preparation failures report zero-attempt completions.
+  Consensus negatives retain all elected contributors without inventing one
+  winner for a multi-response decision or an entire A/AAAA/alias lookup.
+
+### Changed
+
+- Application CLI development defaults and build examples advance to
+  `v0.4.0+dev`. Release builds continue to inject the exact release version.
+
+### Migration, privacy and compatibility
+
+- Summary callbacks explicitly reveal DNS names and network topology; enable
+  only for intentional diagnostics and handle retention/access accordingly.
+  No credentials, payloads, answer records, LDAP filters or raw errors are
+  added. Consumers must still report returned lookup/application errors:
+  an answered question is not successful complete resolution or authentication.
+- Set either `ADOptions.DNSSummary` or `ADOptions.DNS.DNS.Summary`; setting both
+  is rejected instead of duplicating forwarding or silently replacing a hook.
+  Borrowed concurrent-safe callbacks remain caller-owned; no global logger or
+  change to routing, election, budgets, cancellation or cleanup is introduced.
+- Pin the SDK as `github.com/otuschhoff/adbind/ad v0.4.0`; `ad/` prefixes the
+  Git tag, not the module version. Existing keyed options need no changes;
+  summary callbacks remain nil by default. Use keyed option literals because
+  the new public option fields can break external unkeyed literals.
+- No ztmail changes, referral/routing policy changes, dependency upgrades or
+  release-archive replacement changes are included.
+
+### Qualification
+
+- The complete SDK standard gate passed: formatting, tidy-diff, Staticcheck,
+  golangci-lint, build, vet, tests, and fixed/random shuffled repeated races.
+- Synthetic DNS fixtures cover actual started-attempt counts, canceled losers,
+  unscheduled candidates, UDP/TCP fallback, repeated/concurrent queries, A/AAAA
+  and alias attribution, negative consensus, connection/malformed failures,
+  cancellation, deadlines, and rejected admission/capacity.
+- Combined protected AD fixtures verify bootstrap/probe/DC/KDC/application
+  coverage, unique IDs, exact dial-count totals, preserved existing hooks,
+  parent/leaf registration without duplicate forwarding, and session reuse.
+  Complete library-contract and application DNS compatibility races passed.
+- Affected SDK and composition tests cross-compiled for Windows amd64/arm64.
+  Linux synthetic results and cross-compilation do not establish native
+  Windows SSPI or live AD validation, private module download access, or
+  success of release-tag workflows.
+
 ## 0.3.0 - 2026-11-02
 
 Tags: `v0.3.0` (application) and `ad/v0.3.0` (SDK).

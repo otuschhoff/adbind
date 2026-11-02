@@ -10,6 +10,8 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/discovery"
+	"github.com/otuschhoff/adbind/ad/dns"
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 )
 
 type Resolver struct{ client *addns.Client }
@@ -24,7 +26,7 @@ func New(client *addns.Client) (*Resolver, error) {
 }
 
 func (resolver *Resolver) LookupHost(ctx context.Context, name string) ([]string, error) {
-	result, err := resolver.client.LookupHost(ctx, name)
+	result, err := resolver.client.LookupHost(dnswire.WithPurpose(ctx, string(dns.PurposeDiscovery)), name)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +38,7 @@ func (resolver *Resolver) LookupHost(ctx context.Context, name string) ([]string
 }
 
 func (resolver *Resolver) LookupSRV(ctx context.Context, name string) (string, []*net.SRV, error) {
-	result, err := resolver.client.LookupSRV(ctx, name)
+	result, err := resolver.client.LookupSRV(dnswire.WithPurpose(ctx, string(dns.PurposeDiscovery)), name)
 	if errors.Is(err, addns.ErrNotFound) || errors.Is(err, addns.ErrNoData) {
 		// Discovery treats confirmed absent site records differently from outages.
 		err = errors.Join(err, &net.DNSError{Name: name, Err: err.Error(), IsNotFound: true})

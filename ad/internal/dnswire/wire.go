@@ -169,6 +169,7 @@ func exchange(ctx context.Context, server string, question dnsmessage.Question, 
 		if dial == nil {
 			dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
 		}
+		noteAttempt(ctx, server)
 		conn, err := dial(ctx, transport, server)
 		if err != nil {
 			return nil, err
