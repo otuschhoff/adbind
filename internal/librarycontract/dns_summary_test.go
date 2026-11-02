@@ -19,14 +19,15 @@ import (
 )
 
 func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
-	for _, surface := range []string{"parent", "leaf"} {
+	for _, surface := range []string{"parent", "leaf", "namespace-parent", "namespace-leaf"} {
 		t.Run(surface, func(t *testing.T) {
 			legacy, machine := combinedFixture(t)
 			resolver, ok := legacy.Discovery.Resolver.(combinedResolver)
 			if !ok {
 				t.Fatal("unexpected fixture resolver")
 			}
-			server := combinedDNS(t, resolver)
+			namespaceOnly := strings.HasPrefix(surface, "namespace-")
+			server := combinedDNSRepliesWithRecursion(t, func() combinedResolver { return resolver }, false, !namespaceOnly)
 			bootstrap, err := netip.ParseAddrPort(server)
 			if err != nil {
 				t.Fatal(err)
@@ -63,7 +64,11 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 						exchanges.Add(1)
 					}
 				}}}
-			if surface == "parent" {
+			if namespaceOnly {
+				options.DNS.QualificationPolicy = addns.QualificationNamespaceOnly
+				options.DNS.RecursionProbeZone = ""
+			}
+			if strings.HasSuffix(surface, "parent") {
 				options.DNSSummary = hook
 			} else {
 				options.DNS.DNS.Summary = hook
@@ -74,6 +79,7 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 			}
 			cleanupCombined(t, owner.Close)
 			options.DNSSummary, options.DNS.DNS.Summary = nil, nil
+			options.DNS.QualificationPolicy = "changed-after-construction"
 			user, err := owner.Users().FindBySAM(t.Context(), "primary")
 			if err != nil {
 				t.Fatal(err)
@@ -120,6 +126,12 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				}
 			}
 			for _, purpose := range []dns.SummaryPurpose{dns.PurposeBootstrap, dns.PurposeDiscovery, dns.PurposeQualification, dns.PurposeRecursion, dns.PurposeApplication} {
+				if namespaceOnly && purpose == dns.PurposeRecursion {
+					if purposes[purpose] {
+						t.Fatal("namespace-only fabricated recursion work")
+					}
+					continue
+				}
 				if !purposes[purpose] {
 					t.Fatal("opaque DNS composition path", purpose)
 				}

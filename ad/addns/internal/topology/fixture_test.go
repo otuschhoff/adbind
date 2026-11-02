@@ -231,6 +231,14 @@ func (w *testWorld) respond(q testQuestion) dnsmessage.Message {
 			} else {
 				response.Authoritative = true
 				response.Answers = []dnsmessage.Resource{testSOA(testDomain, w.ttl)}
+				switch mode {
+				case "namespace-missing":
+					response.Answers = nil
+				case "namespace-irrelevant":
+					response.Answers = []dnsmessage.Resource{testSOA("other.example.test", w.ttl)}
+				case "namespace-wrong-class":
+					response.Answers[0].Header.Class = dnsmessage.ClassCHAOS
+				}
 				if mode == "namespace-coowner" || mode == "namespace-coowner-first" {
 					alias := testRR(testDomain, w.ttl, &dnsmessage.CNAMEResource{CNAME: testName("alias." + testDomain)})
 					if mode == "namespace-coowner-first" {

@@ -1737,6 +1737,14 @@ does not require LDAP, Kerberos, daemon state or a DNS answer cache.
 
 **Approved initial behavior:**
 
+The initial all-name recursive policy below remains the default. The later
+explicit `addns.Options.QualificationPolicy` also supports namespace-only
+owners: exact AD namespace SOA qualification without external probes, and
+domain-confined questions/CNAME chains with no broader resolver fallback.
+See the [current policy/API contract](ad/README.md#dns-qualification-policy).
+This is a construction-time policy, not relay inference or mutable borrowed
+owner configuration; the D0-D5 evidence below describes its original scope.
+
 - Resolve **all names through qualified AD DNS servers**, not only the AD zone.
   Require demonstrated recursive-response capability for those servers. There
   is no implicit OS/public/external resolver fallback or split-horizon routing.
@@ -1801,7 +1809,7 @@ manifests, import paths and tag prefixes after consumer evidence justifies it.
 | `Client.LookupSRV(ctx, name) (SRVResult, error)` | Fully qualified service name; copied SRV records, canonical-name/metadata and advertised priority/weight/port; no port guessing or target address lookup. |
 | `Client.SetServers(endpoints) error` | Explicit, validated atomic replacement and bounded immutable plans; preserve retained endpoint tokens, retire removed tokens and allocate fresh tokens on reintroduction; never silently truncate. |
 | `Client.Snapshot()` / `Client.Close(ctx) error` | Copied bounded state; stop admission, cancel/join owned work and report incomplete drain. |
-| `addns.New(Options) (*Client, error)` | Explicit AD domain, bootstrap numeric endpoints and recursion probe zone; validate without discovery/provisioning/host I/O. |
+| `addns.New(Options) (*Client, error)` | Explicit AD domain, bootstrap hints and typed qualification policy; recursion probe zone required by default, optional for namespace-only. Validate without discovery/provisioning/host I/O. |
 | AD facade `Query`, `LookupHost`, `LookupSRV` | Same result/error semantics, with bounded on-demand topology preparation inside the lookup's total budget. |
 | AD facade `Refresh(ctx) (TopologyResult, error)` / `Snapshot()` / `Close(ctx)` | Explicit refresh evidence, freshness/error state and ordered ownership drain; no externally mutable data-query owner. |
 

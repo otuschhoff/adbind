@@ -63,3 +63,33 @@ func TestPrivateQueryPolicyIsOperationScoped(t *testing.T) {
 		t.Fatal("policy leaked between operations")
 	}
 }
+
+func TestNamespaceOnlyQuestionBoundariesAndDataCapability(t *testing.T) {
+	policy := QueryPolicy{Domain: "corp.example.test", NamespaceOnly: true}
+	for _, test := range []struct {
+		name  string
+		valid bool
+	}{
+		{"CORP.EXAMPLE.TEST.", true},
+		{"mailgw.corp.example.test", true},
+		{"nested.mailgw.corp.example.test", true},
+		{"evilcorp.example.test", false},
+		{"mailgw.corp.example.test.attacker.test", false},
+		{".", false},
+	} {
+		query, err := Question(test.name, dnsmessage.TypeA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = policy.CheckQuestion(query)
+		if test.valid && err != nil || !test.valid && !errors.Is(err, ErrNamespaceScope) {
+			t.Fatal("namespace boundary check", test, err)
+		}
+		for _, flags := range []struct{ aa, ra bool }{{true, false}, {false, true}, {false, false}, {true, true}} {
+			message := &dnsmessage.Message{Header: dnsmessage.Header{Authoritative: flags.aa, RecursionAvailable: flags.ra}}
+			if got := policy.Recursive(message, query); got != (test.valid && (flags.aa || flags.ra)) {
+				t.Fatal("namespace-only data capability changed", test, flags, got)
+			}
+		}
+	}
+}

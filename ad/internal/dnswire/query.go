@@ -11,6 +11,7 @@ import (
 )
 
 var ErrInvalidOptions = errors.New("invalid DNS options")
+var ErrNamespaceScope = errors.New("DNS question or alias is outside the configured AD namespace")
 
 func Question(name string, kind dnsmessage.Type) (dnsmessage.Question, error) {
 	switch kind {
@@ -68,6 +69,7 @@ type QueryPolicy struct {
 	Validate            func([]netip.AddrPort) error
 	Failed              func(netip.AddrPort, error)
 	Contributors        func([]netip.AddrPort)
+	NamespaceOnly       bool
 }
 
 func WithQueryPolicy(ctx context.Context, policy QueryPolicy) context.Context {
@@ -87,6 +89,9 @@ func (policy QueryPolicy) Check(addresses []netip.AddrPort) error {
 }
 
 func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmessage.Question) bool {
+	if policy.CheckQuestion(question) != nil {
+		return false
+	}
 	name := strings.TrimSuffix(strings.ToLower(question.Name.String()), ".")
 	if name == policy.Domain || strings.HasSuffix(name, "."+policy.Domain) {
 		return message.Authoritative || message.RecursionAvailable
@@ -94,4 +99,14 @@ func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmes
 	// A qualified recursive server can also host another authoritative zone.
 	// Only the deliberately external qualification probe requires AA to be clear.
 	return message.RecursionAvailable
+}
+
+// CheckQuestion confines namespace-only data work before network dispatch.
+// Bootstrap control lookups deliberately have no data QueryPolicy.
+func (policy QueryPolicy) CheckQuestion(question dnsmessage.Question) error {
+	name := strings.TrimSuffix(strings.ToLower(question.Name.String()), ".")
+	if policy.NamespaceOnly && name != policy.Domain && !strings.HasSuffix(name, "."+policy.Domain) {
+		return ErrNamespaceScope
+	}
+	return nil
 }
