@@ -12,6 +12,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/adclient"
 	"github.com/otuschhoff/adbind/ad/addns"
+	"github.com/otuschhoff/adbind/ad/discovery"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -35,11 +36,23 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 			}
 			var mu sync.Mutex
 			var events []dns.SummaryEvent
+			var traces, leafTraces []observe.TraceEvent
+			var inventories []discovery.InventoryEvent
 			var dials, attempts, exchanges atomic.Int32
 			hook := func(event dns.SummaryEvent) {
 				mu.Lock()
 				defer mu.Unlock()
 				events = append(events, event)
+			}
+			traceHook := func(_ context.Context, event observe.TraceEvent) {
+				mu.Lock()
+				defer mu.Unlock()
+				traces = append(traces, event)
+			}
+			leafHook := func(_ context.Context, event observe.TraceEvent) {
+				mu.Lock()
+				defer mu.Unlock()
+				leafTraces = append(leafTraces, event)
 			}
 			options := adclient.ADOptions{DNS: addns.Options{
 				Domain: "example.test", RecursionProbeZone: "external.test",
@@ -60,11 +73,19 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				}},
 				Credentials: kerberos.Options{Keytab: legacy.Keytab, Principal: legacy.Principal, Realm: legacy.Realm},
 				Trust:       legacy.Trust, Protection: "tls",
-				Hooks: observe.Hooks{Exchange: func(_ context.Context, event observe.ExchangeEvent) {
+				Hooks: observe.Hooks{Trace: traceHook, Exchange: func(_ context.Context, event observe.ExchangeEvent) {
 					if event.Protocol == "dns" {
 						exchanges.Add(1)
 					}
 				}}}
+			options.DNS.DNS.Hooks.Trace = leafHook
+			options.Credentials.Hooks.Trace = leafHook
+			options.Discovery.Hooks.Trace = leafHook
+			options.Discovery.Inventory = func(event discovery.InventoryEvent) {
+				mu.Lock()
+				defer mu.Unlock()
+				inventories = append(inventories, event)
+			}
 			if namespaceOnly {
 				options.DNS.QualificationPolicy = addns.QualificationNamespaceOnly
 				options.DNS.RecursionProbeZone = ""
@@ -83,6 +104,10 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				t.Fatal(err)
 			}
 			cleanupCombined(t, owner.Close)
+			before := owner.DiscoveryInventory()
+			if before.LDAP.Discovered || before.Kerberos.Discovered || dials.Load() != 0 || len(inventories) != 0 {
+				t.Fatal("snapshot performed discovery", before)
+			}
 			options.DNSSummary, options.DNS.DNS.Summary = nil, nil
 			options.DNS.QualificationPolicy = "changed-after-construction"
 			user, err := owner.Users().FindBySAM(t.Context(), "primary")
@@ -104,11 +129,91 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 			if _, err := dnsOwner.Query(ctx, "canceled.example.test", dnsmessage.TypeA); !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
+			dialsBefore := dials.Load()
+			wireBefore := machine.ASRequests.Load()
+			inventory := owner.DiscoveryInventory()
+			if !inventory.LDAP.Discovered || !inventory.Kerberos.Discovered ||
+				len(inventory.LDAP.Candidates) != 1 || len(inventory.Kerberos.Candidates) != 1 ||
+				dials.Load() != dialsBefore || machine.ASRequests.Load() != wireBefore {
+				t.Fatal("observed-only inventory lost service data or caused work", inventory)
+			}
+			inventory.LDAP.Candidates[0].Addresses[0] = netip.MustParseAddr("203.0.113.1")
+			if owner.DiscoveryInventory().LDAP.Candidates[0].Addresses[0].String() == "203.0.113.1" {
+				t.Fatal("adclient returned borrowed address slices")
+			}
 			if err := owner.Close(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			starts, ends := make(map[observe.ScopeID]observe.TraceEvent), make(map[observe.ScopeID]observe.TraceEvent)
+			stages := make(map[string]bool)
+			var dnsAttempts, ldapConnections, ldapResponses, ldapBinds, ldapStartTLS, kdcResponses int
+			for _, event := range traces {
+				if event.ID == 0 {
+					t.Fatal("uncorrelated event", event)
+				}
+				target := starts
+				if event.Phase == observe.TraceCompleted {
+					target = ends
+					stages[event.Operation] = true
+					switch {
+					case event.Kind == observe.ExchangeTrace && event.Protocol == "dns":
+						dnsAttempts++
+					case event.Kind == observe.ConnectionTrace && event.Protocol == "ldap":
+						ldapConnections++
+					case event.Kind == observe.ExchangeTrace && event.Protocol == "ldap" && event.Response:
+						switch event.Operation {
+						case "search":
+							ldapResponses++
+						case "bind":
+							ldapBinds++
+						case "start_tls":
+							ldapStartTLS++
+						}
+					case event.Kind == observe.ExchangeTrace && event.Protocol == "kerberos" && event.Response:
+						kdcResponses++
+					}
+				}
+				if _, exists := target[event.ID]; exists {
+					t.Fatal("duplicate parent/leaf forwarding", event)
+				}
+				target[event.ID] = event
+			}
+			for id, event := range starts {
+				end, exists := ends[id]
+				if !exists || event.ParentID != end.ParentID || event.Kind != end.Kind || end.Duration < 0 {
+					t.Fatal("unpaired scope", event, end)
+				}
+				if event.ParentID != 0 {
+					parent, exists := ends[event.ParentID]
+					if !exists || parent.Duration < end.Duration {
+						t.Fatal("nested operation outside parent boundary", event, end, parent)
+					}
+				}
+			}
+			seenLeaf := make(map[observe.ScopeID]bool)
+			for _, event := range leafTraces {
+				if event.Phase != observe.TraceCompleted {
+					continue
+				}
+				if seenLeaf[event.ID] || ends[event.ID].Scope != event.Scope {
+					t.Fatal("leaf forwarding lost or duplicated scope", event)
+				}
+				seenLeaf[event.ID] = true
+			}
+			for _, stage := range []string{"ad_find_unique", "discovery.locate", "discovery.producer", "credential_acquire",
+				"service_ticket", "ldap_connect", "ldap_tls", "ldap_bind", "ldap_search", "dns_lookup_host", "dns_question", "dns_topology"} {
+				if !stages[stage] {
+					t.Fatal("missing useful stage timing", stage)
+				}
+			}
+			if dnsAttempts != int(dials.Load()) || ldapConnections != 1 || ldapResponses != 2 || ldapBinds != 3 || ldapStartTLS != 1 || kdcResponses != 2 {
+				t.Fatal("protocol attempts counted election or unattempted services", dnsAttempts, dials.Load(), ldapConnections, ldapResponses, ldapBinds, ldapStartTLS, kdcResponses)
+			}
+			if len(inventories) < 4 {
+				t.Fatal("discovery advertisements/publications missing", inventories)
+			}
 			purposes := make(map[dns.SummaryPurpose]bool)
 			questions := make(map[uint64]bool)
 			var total int
@@ -119,6 +224,9 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				}
 				questions[event.QuestionID], purposes[event.Purpose] = true, true
 				total += event.Attempts
+				if event.Attempts > 0 && (event.Scope.ID == 0 || ends[event.Scope.ID].ID == 0) {
+					t.Fatal("DNS summary cannot correlate with step timings", event)
+				}
 				ldapSRV = ldapSRV || event.Purpose == dns.PurposeDiscovery && strings.HasPrefix(event.Name, "_ldap.") && event.Type == dnsmessage.TypeSRV
 				kdcSRV = kdcSRV || event.Purpose == dns.PurposeDiscovery && strings.HasPrefix(event.Name, "_kerberos.") && event.Type == dnsmessage.TypeSRV
 				if event.Name == "canceled.example.test." {

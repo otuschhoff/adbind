@@ -15,6 +15,7 @@ import (
 
 	"github.com/go-ldap/ldap/v3"
 	transportconn "github.com/otuschhoff/adbind/ad/internal/conn"
+	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 type Dialer interface {
@@ -132,7 +133,22 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 		}
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	raw, err := dialer.DialContext(dialCtx, "tcp", net.JoinHostPort(endpoint.Hostname(), port))
+	address := net.JoinHostPort(endpoint.Hostname(), port)
+	var raw net.Conn
+	if observed, ok := dialer.(interface {
+		DialObserved(context.Context, string, string, observe.Hooks) (net.Conn, error)
+	}); ok {
+		raw, err = observed.DialObserved(dialCtx, "tcp", address, options.Hooks)
+	} else {
+		work, finish := options.Hooks.StartAttempt(dialCtx, observe.ConnectionTrace,
+			observe.ExchangeEvent{Protocol: "ldap", Request: "connect", Server: address, Transport: "tcp"})
+		raw, err = dialer.DialContext(work, "tcp", address)
+		peer := ""
+		if raw != nil && raw.RemoteAddr() != nil {
+			peer = raw.RemoteAddr().String()
+		}
+		finish(peer, false, err)
+	}
 	cancel()
 	if err != nil {
 		return nil, nil, fmt.Errorf("LDAP transport connect: %w", err)
@@ -164,7 +180,10 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	}
 	owned = bounded
 	if useTLS && endpoint.Scheme == "ldap" {
-		if err := negotiateStartTLS(bounded); err != nil {
+		startCtx, finish := options.Hooks.StartOperation(ctx, "ldap_start_tls")
+		err := negotiateStartTLS(handshakeObservation(startCtx, bounded, options.Hooks, address))
+		finish(err)
+		if err != nil {
 			if ctx.Err() != nil {
 				return fail(ctx.Err())
 			}
@@ -175,7 +194,10 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	if useTLS {
 		secure := tls.Client(bounded, trust.Clone())
 		owned = secure
-		if err := secure.HandshakeContext(ctx); err != nil {
+		work, finish := options.Hooks.StartOperation(ctx, "ldap_tls")
+		err := secure.HandshakeContext(work)
+		finish(err)
+		if err != nil {
 			if ctx.Err() != nil {
 				return fail(ctx.Err())
 			}
@@ -186,7 +208,8 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 		tlsState = &state
 	}
 	if machine != nil {
-		client, err := machine.NewContext(ctx, tlsState)
+		bindCtx, finish := options.Hooks.StartOperation(ctx, "ldap_bind")
+		client, err := machine.NewContext(bindCtx, tlsState)
 		if err != nil || client == nil {
 			if client != nil {
 				err = errors.Join(err, client.DeleteSecContext())
@@ -194,9 +217,11 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 			if err == nil {
 				err = errors.New("machine LDAP factory returned no security context")
 			}
+			finish(err)
 			return fail(err)
 		}
-		protected, err := negotiateMachineBind(bounded, client, machine.SPN, machine.Protection)
+		protected, err := negotiateMachineBind(handshakeObservation(bindCtx, bounded, options.Hooks, address), client, machine.SPN, machine.Protection)
+		finish(err)
 		if err != nil {
 			if ctx.Err() != nil {
 				return fail(ctx.Err())
@@ -206,7 +231,9 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 		bounded, owned = protected, protected
 	}
 	if bind != nil {
-		sealed, err := negotiateSealedBind(bounded, bind.Client, bind.SPN)
+		bindCtx, finish := options.Hooks.StartOperation(ctx, "ldap_bind")
+		sealed, err := negotiateSealedBind(handshakeObservation(bindCtx, bounded, options.Hooks, address), bind.Client, bind.SPN)
+		finish(err)
 		if err != nil {
 			if ctx.Err() != nil {
 				return fail(ctx.Err())

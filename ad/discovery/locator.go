@@ -42,6 +42,8 @@ type Locator struct {
 	hooks      observe.Hooks
 	endpoints  map[Role]map[string]Endpoint
 	issues     map[Role][]Issue
+	published  map[Role]uint64
+	inventory  func(InventoryEvent)
 }
 
 func New(options Options) (*Locator, error) {
@@ -60,7 +62,7 @@ func New(options Options) (*Locator, error) {
 	locator := &Locator{
 		domain: domain, site: site, fixedSite: site != "", limit: limit, probe: options.Probe, hooks: options.Hooks,
 		routes: route.NewRouter(), dnsHealth: route.NewRouter(), endpoints: make(map[Role]map[string]Endpoint),
-		issues: make(map[Role][]Issue),
+		issues: make(map[Role][]Issue), published: make(map[Role]uint64), inventory: options.Inventory,
 	}
 	if options.Resolver != nil {
 		if len(options.DNSServers)+len(options.FallbackDNSServers) != 0 || options.DialContext != nil ||
@@ -200,6 +202,8 @@ func serviceName(domain, site string, role Role) string {
 }
 
 func (locator *Locator) Locate(ctx context.Context, request Request) (result Result, err error) {
+	ctx, observed := locator.hooks.StartOperation(ctx, "discovery.locate")
+	defer func() { observed(err) }()
 	started := time.Now()
 	defer func() { locator.hooks.Completed(ctx, "discovery.locate", started, err) }()
 	role, err := requestRole(request)
@@ -216,7 +220,10 @@ func (locator *Locator) Locate(ctx context.Context, request Request) (result Res
 		return Result{}, fmt.Errorf("%w: borrowed Resolver does not support Invalidate(string)", ErrInvalidOptions)
 	}
 	_, err, _ = locator.calls.Do(ctx, strconv.Itoa(int(role)), func(work context.Context) (any, error) {
-		return nil, locator.locate(work, role, request.Refresh)
+		work, finish := locator.hooks.StartOperation(work, "discovery.producer")
+		err := locator.locate(work, role, request.Refresh)
+		finish(err)
+		return nil, err
 	})
 	if err != nil {
 		return Result{}, err
@@ -251,7 +258,7 @@ func (locator *Locator) locate(ctx context.Context, role Role, refresh bool) err
 	}
 	if err != nil {
 		if dnsclient.NegativeCacheable(err) {
-			locator.publish(role, nil, nil, site)
+			locator.publish(ctx, role, nil, nil, site)
 			if !errors.Is(err, ErrNotFound) {
 				err = errors.Join(ErrNotFound, err)
 			}
@@ -261,16 +268,18 @@ func (locator *Locator) locate(ctx context.Context, role Role, refresh bool) err
 	endpoints, err := locator.records(records, role, false)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			locator.publish(role, nil, nil, site)
+			locator.publish(ctx, role, nil, nil, site)
 		}
 		return err
 	}
+	locator.advertised(ctx, role, endpoints)
 	endpoints, issues, err := locator.resolve(ctx, endpoints)
 	if err != nil {
 		return err
 	}
 	if site == "" && locator.probe != nil {
 		probeCtx, cancel := context.WithTimeout(ctx, siteProbeTimeout)
+		probeCtx, observed := locator.hooks.StartOperation(probeCtx, "discovery.site_probe")
 		started := time.Now()
 		hint, probeErr := locator.probe(probeCtx, cloneEndpoint(endpoints[0]))
 		cancel()
@@ -284,26 +293,30 @@ func (locator *Locator) locate(ctx context.Context, role Role, refresh bool) err
 			}
 		}
 		locator.hooks.Completed(ctx, "discovery.site_probe", started, probeErr)
+		observed(probeErr)
 		if probeErr != nil {
 			issues = append(issues, Issue{Stage: "site-probe", Err: probeErr})
 		}
 	}
 	if site != "" {
 		started := time.Now()
+		siteCtx, observed := locator.hooks.StartOperation(ctx, "discovery.site_lookup")
 		if refresh {
 			locator.invalidate(serviceName(locator.domain, site, role))
 		}
-		_, siteRecords, siteErr := locator.resolver.LookupSRV(ctx, serviceName(locator.domain, site, role))
+		_, siteRecords, siteErr := locator.resolver.LookupSRV(siteCtx, serviceName(locator.domain, site, role))
 		var local []Endpoint
 		if siteErr == nil {
 			local, siteErr = locator.records(siteRecords, role, true)
 		}
 		if siteErr == nil {
+			locator.advertised(siteCtx, role, local)
 			var localIssues []Issue
-			local, localIssues, siteErr = locator.resolve(ctx, local)
+			local, localIssues, siteErr = locator.resolve(siteCtx, local)
 			issues = append(issues, localIssues...)
 		}
 		locator.hooks.Completed(ctx, "discovery.site_lookup", started, siteErr)
+		observed(siteErr)
 		if errors.Is(siteErr, ErrCapacity) {
 			return siteErr
 		}
@@ -319,7 +332,7 @@ func (locator *Locator) locate(ctx context.Context, role Role, refresh bool) err
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	locator.publish(role, endpoints, issues, site)
+	locator.publish(ctx, role, endpoints, issues, site)
 	return nil
 }
 

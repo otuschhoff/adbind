@@ -64,7 +64,8 @@ type Options struct {
 	MaxMessageBytes   int
 	DialContext       func(context.Context, string, string) (net.Conn, error)
 	Observe           func(Event)
-	// Hooks reports elected responses; Observe remains the per-attempt hook.
+	// Hooks preserves elected exchanges and optionally traces individual wire
+	// attempts/stages. Observe retains its existing server-attempt semantics.
 	Hooks observe.Hooks
 	// Summary explicitly opts into DNS names and topology. See SummaryEvent.
 	Summary func(SummaryEvent)

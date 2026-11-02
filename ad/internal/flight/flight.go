@@ -85,6 +85,7 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 			timeout = Timeout
 		}
 		workerCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		workerCtx = observe.WithScope(workerCtx, observe.ScopeFromContext(ctx))
 		current = &call{done: make(chan struct{}), cancel: cancel}
 		group.pending[key] = current
 		group.active[current] = struct{}{}

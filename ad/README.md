@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.4.2**, tagged **ad/v0.4.2**. Consumers can pin:
+Release: **v0.5.0**, tagged **ad/v0.5.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.4.2
+require github.com/otuschhoff/adbind/ad v0.5.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -401,6 +401,169 @@ The `internal/` packages are not importer APIs. `compat/` bridges exist for
 the sibling application, not as a stable general-purpose consumer surface.
 
 ## Ownership and operations
+
+### Observed-only discovery inventory and timing
+
+These APIs are available starting with the `ad/v0.5.0` tag.
+
+`owner.DiscoveryInventory()` returns `discovery.Inventory`, with separate
+`LDAP` and `Kerberos` service inventories, domain/site and locator-closed state
+(a borrowed locator may outlive the adclient).
+`locator.Inventory()` exposes the same read-only surface on a separately owned
+locator. Neither method admits work, selects a route, discovers lazily, refreshes,
+connects or probes. Both remain usable after Close. Every nested candidate and
+address slice is caller-owned.
+
+Each `ServiceInventory` contains `Discovered`, its last publication `Generation`,
+the existing `ProtectionRevision`, and **current** candidates. Candidates preserve
+the advertised host, service port, role, priority/weight, site preference, resolved
+addresses and existing role-specific health evidence. An undiscovered role has
+`Discovered=false`; published absence has `Discovered=true` and no candidates.
+A proven service absence is published even though `Locate` returns `ErrNotFound`.
+A failed discovery without publication does not erase the last published set.
+Health is existing routing evidence, not a new service test. In particular,
+unattempted services remain unknown; DNS candidates are never invented as DCs.
+
+For lifetime history, opt into `ADOptions.Discovery.Inventory` **before** creating
+the owner. The SDK retains bounded current topology, not an unbounded history:
+
+```go
+options.Discovery.Inventory = func(event discovery.InventoryEvent) {
+    // Borrowed, concurrent-safe consumer recorder:
+    // - Advertised: validated SRV identities, possibly still unresolved.
+    // - Published: Current replaces this role's current set.
+    // - Retired: removed/address-replaced entries; retain as historical.
+    // Never call Refresh, Locate, Diagnose or a dialer while formatting a report.
+    recordInventory(event)
+}
+options.Hooks.Trace = func(ctx context.Context, event observe.TraceEvent) {
+    recordTrace(event) // Format later, using consumer-owned synchronization.
+}
+owner, err := adclient.NewAD(options)
+// ... perform the application's actual work ...
+snapshot := owner.DiscoveryInventory() // Reporting alone performs no network work.
+```
+
+Advertisement events occur after SRV validation, before address resolution, so
+even a DC whose address resolution later fails can be retained as discovered
+but **not tested**. They do not replace current routing candidates. Publication
+events contain an owned current role snapshot and explicit retired entries.
+They are topology events, not health-change notifications. Concurrent callbacks
+can arrive out of generation order; compare publication generations per role.
+Deduplicate lifetime identities by role and advertised host:port, tracking
+addresses/generations separately. Inventory callbacks must be installed before
+work begins; a late consumer cannot recover advertisements that preceded it.
+Borrowing a client/locator never authorizes replacing its owner's callbacks.
+
+#### Attempts versus results
+
+`observe.Hooks.Trace` is a separate, explicit topology/timing opt-in. It emits
+`TraceEvent` pairs with typed `Kind` and `Phase`, process-local `Scope.ID` and
+`Scope.ParentID`, constant operation names, protocol, requested server, actual
+peer/transport where available, outcome, duration and a `Response` flag.
+The started event has no result; count **one** started/completed pair by ID:
+
+| Kind | Meaning | Counting/latency |
+|---|---|---|
+| `ConnectionTrace` | One actual dial invocation, including failing numeric addresses in LDAP/KDC address races | Connection evidence/duration only, never a service response |
+| `ExchangeTrace` | One actual DNS/KDC transport attempt, LDAP SASL bind round/StartTLS request, or admitted LDAP search page/base read | Group by protocol, operation and transport; count responses using completed events with `Response=true` |
+| `OperationTrace` | A whole SDK operation or stage, possibly using cached credentials/reused sessions | Total stage duration, not another network attempt |
+| `OSOperationTrace` | SDK call into Windows SSPI | OS-managed call duration only; no inferred KDC endpoint, retry or wire timing |
+
+Attempts are not configured/scheduled candidates. Unscheduled candidates emit
+no attempt; started failing or canceled race losers do. UDP/TCP fallback emits
+two separate exchange attempts. For composed LDAP/KDC numeric address races,
+connection events identify each attempted numeric address; the enclosing
+protocol exchange has the logical service endpoint and its connected peer if
+one was elected. Do not sum connection and exchange attempts.
+
+`Response` means a complete transport reply, not usable DNS data, successful
+authentication, protected-session validation or complete-result validation.
+DNS REFUSED/SERVFAIL/negative replies and KDC errors can be completed responses.
+LDAP server error replies can have `Response=true` and `Outcome=failed`.
+Local LDAP encoding errors and early incomplete reads are not responses;
+LDAP search attempts begin when a validated request is handed to the LDAP
+request engine, before its asynchronous send. Transport framing/protocol errors
+can fail an attempt even after bytes arrived.
+Keep completed-response latency, failed-without-response duration, cancellation
+duration, connection latency and whole-operation duration in different columns.
+A canceled loser does **not** establish unreachability; an unattempted protocol
+must remain **not tested**, not failed. Compute averages from individual completed
+events, not elected exchanges, DNS summaries, or inventory health timestamps.
+
+The existing `Hooks.Exchange` remains an elected/completed-result surface,
+not an all-attempt feed. Do not count it again. Existing operation/name-free
+hooks and DNS summary semantics are unchanged. `dns.SummaryEvent.Scope` links
+the summary to its question trace (or admission/diagnostic scope); existing
+`LookupID`/`QuestionID` still distinguish whole lookups and concrete questions.
+Summary scope is zero when no tracing scope exists.
+
+#### Stage boundaries and overlap
+
+Trace durations span the observed entry through completion/cleanup, excluding
+that scope's own callbacks. Parent durations include nested work and callbacks;
+sibling races can overlap. **Nested durations are not additive total runtime.**
+Public operation scopes include admission/queue waits; attempts exclude those
+waits. Cached credential/ticket use and session reuse still yield operation
+timings without invented network work.
+
+Useful scopes include:
+
+- `ad_find_unique`, `ad_search`, `ad_refresh`: composed operations.
+- `discovery.locate`: caller's discovery wait; `discovery.producer`: actual
+  shared producer; `discovery.site_probe` / `discovery.site_lookup`: existing
+  optional site work, never enabled by tracing.
+- `credential_acquire`, `credential_source`, `principal_selection`,
+  `service_ticket`, `security_context`: SDK-managed acquisition/setup work.
+  `kerberos_race` includes candidate transport racing and existing loser drain.
+- `ldap_connect`: session setup; `ldap_start_tls`, `ldap_tls`, `ldap_bind`:
+  protocol upgrade, TLS handshake and complete SASL setup. Bind duration includes
+  nested security-context/ticket work; individual bind rounds are exchange events.
+  `ldap_search` includes session setup, page reads and full-result validation.
+- `ad_dns_query`, `ad_dns_lookup_host`, `ad_dns_lookup_srv`: facade calls,
+  including topology preparation; `dns_topology`: preparation wait;
+  `dns_query`, `dns_lookup_host`, `dns_lookup_srv`: leaf whole calls;
+  `dns_question`: one concrete question/race including existing loser drain.
+  Qualification/recursion/explicit diagnostic scopes remain labeled separately.
+
+Scopes are unique across concurrent calls. Owner-managed shared producers
+inherit the initiating caller's correlation only, not its cancellation or other
+context values. Joined callers have their own wait scopes; the same producer
+must not be attributed as separate network work to every waiter. Callers may
+use `Hooks.StartOperation` to establish a parent for their application step.
+Use IDs/parents and DNS summary scope links, not timestamp guessing.
+
+Windows SSPI acquisition, native service-ticket and native security-context
+setup are `OSOperationTrace` where visible. The OS chooses KDCs and owns its
+network exchanges; their endpoints, retries and latencies are **OS-managed /
+unavailable**. Do not manufacture SDK KDC attempts from SSPI call duration.
+The SDK can still observe its own LDAP traffic using an SSPI-backed binder.
+
+#### Ownership, privacy and consumer reporting
+
+Tracing and inventory observation do not introduce probes, retries, discovery,
+refresh, connections, caches, routing decisions or policy mutation. `NewAD`
+forwards trace events to the combined hook and preserves independently configured
+DNS/discovery/credential leaf hooks, once per configured callback. `adclient.New`
+cannot retrofit hooks onto borrowed owners: configure those leaves yourself.
+Existing `Observe`, `Exchange` and loggers are not replaced; `Trace` itself is
+not automatically logged. All callbacks are borrowed, synchronous, instance-scoped
+and concurrent-safe consumer code; return promptly and never close/reenter owners.
+
+Inventory exposes DC hostnames/addresses; trace events expose service hosts,
+peers and network topology. They contain no credentials, security tokens,
+wire/answer payloads, LDAP filters or raw message/error content. DNS question
+names remain confined to the separate explicit DNS summary opt-in. Control
+access/retention accordingly; none of these surfaces is enabled globally.
+
+The planned consumer main report remains consumer-owned, with exactly these
+keys: `Hostname`, `Target relay` (including port), `AD domain`, `User`,
+`Mail (from)`, `Cred source`, `Transport security`, `Authentication result`,
+`Total runtime`. Debug inventory, per-protocol evidence and step-duration tables
+are separate. The consumer measures its own SMTP/TLS/GSSAPI and overall wall
+clock. An SDK DNS answer proves neither LDAP nor Kerberos reachability; a KDC
+error response proves neither authentication nor authorization. Printing a
+report must never call a work-producing SDK method to fill an unknown cell.
 
 ### Request-level server diagnostics
 

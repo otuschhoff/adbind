@@ -191,6 +191,8 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 // referrals, repeated cookies and aggregate record/byte limit violations.
 // The request is copied; controls are not mutated.
 func (client *Client) Search(ctx context.Context, request *ldapwire.SearchRequest) (entries []Entry, resultErr error) {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_search")
+	defer func() { observed(resultErr) }()
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -220,7 +222,18 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	rows, err := ldapread.Paging(ctx, func(ctx context.Context, query *ldapwire.SearchRequest) (*ldapwire.SearchResult, error) {
 		started := time.Now()
 		event := client.exchangeEvent("search")
-		result, err := ldapread.SearchBounded(ctx, client.session, query, client.options.MaxBytes)
+		finish := func(string, bool, error) {}
+		response := false
+		var startedHook, repliedHook func()
+		if client.options.Hooks.Trace != nil && !client.session.IsClosing() {
+			startedHook = func() {
+				_, finish = client.options.Hooks.StartAttempt(ctx, observe.ExchangeTrace, event)
+			}
+			repliedHook = func() { response = true }
+		}
+		result, err := ldapread.SearchBoundedObserved(ctx, client.session, query, client.options.MaxBytes,
+			startedHook, repliedHook)
+		finish(event.Address, response, err)
 		client.options.Hooks.Exchanged(ctx, event, started, err)
 		return result, err
 	}, request, ldapread.PagingOptions{PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true})
@@ -271,6 +284,9 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 	if client.session != nil && !client.session.IsClosing() {
 		return nil
 	}
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_connect")
+	defer func() { observed(resultErr) }()
+	ctx = transport.WithOptions(ctx, transport.Options{ProxyFrames: true, Hooks: client.options.Hooks})
 	started := time.Now()
 	defer func() { client.options.Hooks.Exchanged(ctx, client.exchangeEvent("connect"), started, resultErr) }()
 	if err := client.disconnect(); err != nil {
@@ -285,7 +301,7 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 		}
 	}
 	if client.options.Binder == nil {
-		client.session, client.raw, err = transport.Dial(transport.WithOptions(ctx, transport.Options{ProxyFrames: true}), client.options.Endpoint, trust, client.options.Dialer, nil)
+		client.session, client.raw, err = transport.Dial(ctx, client.options.Endpoint, trust, client.options.Dialer, nil)
 	} else {
 		spn, spnErr := client.options.Binder.SPN(client.host)
 		if spnErr != nil {

@@ -4,7 +4,15 @@ import (
 	"context"
 	"sync"
 	"sync/atomic"
+
+	"github.com/otuschhoff/adbind/ad/observe"
 )
+
+type hooksKey struct{}
+
+func WithHooks(ctx context.Context, hooks observe.Hooks) context.Context {
+	return context.WithValue(ctx, hooksKey{}, hooks)
+}
 
 var observationID atomic.Uint64
 

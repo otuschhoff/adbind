@@ -192,7 +192,9 @@ func sourcePath(source Source, options Options, environment string) (string, err
 	}
 }
 
-func choosePrincipal(ctx context.Context, source Source, actual string, entries []keytab.EntryMetadata, options Options) (string, []PrincipalAttempt, error) {
+func choosePrincipal(ctx context.Context, source Source, actual string, entries []keytab.EntryMetadata, options Options) (answer string, history []PrincipalAttempt, resultErr error) {
+	ctx, observed := options.Hooks.StartOperation(ctx, "principal_selection")
+	defer func() { observed(resultErr) }()
 	var attempts []PrincipalAttempt
 	var causes []error
 	for _, method := range options.PrincipalMethods {

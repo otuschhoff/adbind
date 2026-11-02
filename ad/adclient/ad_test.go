@@ -15,6 +15,8 @@ import (
 	"github.com/otuschhoff/adbind/ad/kerberos"
 )
 
+var _ interface{ DiscoveryInventory() discovery.Inventory } = (*Client)(nil)
+
 func adOptions(t *testing.T) ADOptions {
 	t.Helper()
 	return ADOptions{DNS: addns.Options{Domain: "example.test", RecursionProbeZone: "external.test",
@@ -33,12 +35,20 @@ func TestADConstructorOwnsOneNoIOComposition(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	inventory := owner.DiscoveryInventory()
+	if inventory.Closed || inventory.LDAP.Discovered || inventory.Kerberos.Discovered ||
+		inventory.Domain != "example.test" || len(inventory.LDAP.Candidates)+len(inventory.Kerberos.Candidates) != 0 {
+		t.Fatal("snapshot performed lazy discovery or manufactured DNS candidates", inventory)
+	}
 	dns, err := owner.DNS()
 	if err != nil || dns.Snapshot().ActiveOperations != 0 || dns.Snapshot().Closed || owner.Credentials() != owner.options.Credentials {
 		t.Fatal("unexpected ownership", err)
 	}
 	if err := owner.Close(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	if !owner.DiscoveryInventory().Closed {
+		t.Fatal("final inventory not available after Close")
 	}
 	if !dns.Snapshot().Closed {
 		t.Fatal("owned DNS not closed")

@@ -426,8 +426,13 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResult, plan topology.Plan) DiagnosticResult {
+	var observedErr error
+	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "dns_diagnostic_recursion")
+	defer func() { observed(observedErr) }()
+	ctx = dnswire.WithHooks(ctx, client.options.DNS.Hooks)
 	started := time.Now()
 	if err := dnswire.ContextError(ctx); err != nil {
+		observedErr = err
 		result.Skip = DiagnosticDeadline
 		if errors.Is(err, context.Canceled) {
 			result.Skip = DiagnosticCanceled
@@ -436,11 +441,13 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 	}
 	label, err := dnswire.RandomLabel()
 	if err != nil {
+		observedErr = err
 		result.Outcome, result.ProbeFailure, result.Skip = DiagnosticFailed, FailureUnknown, DiagnosticLocalFailure
 		return result
 	}
 	query, err := dnswire.Question(label+"."+client.options.RecursionProbeZone, dnsmessage.TypeA)
 	if err != nil {
+		observedErr = err
 		result.Outcome, result.ProbeFailure, result.Skip = DiagnosticFailed, FailureInvalid, DiagnosticLocalFailure
 		return result
 	}
@@ -468,6 +475,7 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 	if probeErr == nil {
 		probeErr = topology.RecursionEvidence(message, strings.TrimSuffix(query.Name.String(), "."))
 	}
+	observedErr = probeErr
 	result.ProbeFailure = classifyFailure(probeErr)
 	if wireErr != nil && result.ProbeFailure == FailureUnknown {
 		result.ProbeFailure = FailureTransport
@@ -510,7 +518,7 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 			Server: result.Server.String(), Address: peer.Address, Transport: peer.Transport}, started, nil)
 	}
 	if hook := client.options.DNS.Summary; hook != nil {
-		event := dns.SummaryEvent{LookupID: result.LookupID, QuestionID: result.QuestionID, Operation: "diagnose",
+		event := dns.SummaryEvent{Scope: observe.ScopeFromContext(ctx), LookupID: result.LookupID, QuestionID: result.QuestionID, Operation: "diagnose",
 			Purpose: dns.PurposeDiagnostic, Name: query.Name.String(), Type: query.Type, Outcome: summaryOutcome,
 			Duration: time.Since(started), ServersQueried: result.ServersQueried, Attempts: result.Attempts}
 		if message != nil {

@@ -89,14 +89,14 @@ func negotiateMachineBind(conn net.Conn, client MachineClient, spn, protection s
 	}
 	if protection == "tls" {
 		transferred = true
-		return &machineContextConn{Conn: conn, client: client}, nil
+		return &machineContextConn{Conn: handshakeTransport(conn), client: client}, nil
 	}
 	send, receive, err := client.SealLimits()
 	if err != nil || send <= 0 || send > maxSASLFrame || receive <= 0 || receive > maxSASLFrame {
 		return nil, errors.Join(err, errors.New("machine LDAP confidentiality limits are invalid"))
 	}
 	transferred = true
-	return &sealedConn{Conn: conn, client: client, send: send, receive: receive}, nil
+	return &sealedConn{Conn: handshakeTransport(conn), client: client, send: send, receive: receive}, nil
 }
 
 type machineContextConn struct {

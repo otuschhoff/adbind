@@ -176,7 +176,9 @@ func (client *Client) synchronize(plan topology.Plan) (*dns.Client, error) {
 }
 
 func (client *Client) prepare(current *operation) (context.Context, *dns.Client, topology.Plan, error) {
-	plan, err := client.topology.Ensure(current.ctx)
+	workCtx, observed := client.options.DNS.Hooks.StartOperation(current.ctx, "dns_topology")
+	plan, err := client.topology.Ensure(workCtx)
+	observed(err)
 	if err != nil {
 		return nil, nil, topology.Plan{}, err
 	}
@@ -263,7 +265,9 @@ func addIssues(meta *dns.Metadata, plan topology.Plan) {
 	meta.Issues = append(issues, meta.Issues...)
 }
 
-func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (dns.Result, error) {
+func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (answer dns.Result, resultErr error) {
+	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_query")
+	defer func() { observed(resultErr) }()
 	current, work, owner, plan, err := client.startLookup(ctx, name, kind, "query")
 	if err != nil {
 		return dns.Result{}, err
@@ -277,7 +281,9 @@ func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Ty
 	return result, nil
 }
 
-func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResult, error) {
+func (client *Client) LookupHost(ctx context.Context, name string) (answer dns.HostResult, resultErr error) {
+	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_lookup_host")
+	defer func() { observed(resultErr) }()
 	current, work, owner, plan, err := client.startLookup(ctx, name, dnsmessage.TypeA, "lookup_host")
 	if err != nil {
 		return dns.HostResult{}, err
@@ -291,7 +297,9 @@ func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResu
 	return result, nil
 }
 
-func (client *Client) LookupSRV(ctx context.Context, name string) (dns.SRVResult, error) {
+func (client *Client) LookupSRV(ctx context.Context, name string) (answer dns.SRVResult, resultErr error) {
+	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_lookup_srv")
+	defer func() { observed(resultErr) }()
 	current, work, owner, plan, err := client.startLookup(ctx, name, dnsmessage.TypeSRV, "lookup_srv")
 	if err != nil {
 		return dns.SRVResult{}, err
@@ -305,7 +313,9 @@ func (client *Client) LookupSRV(ctx context.Context, name string) (dns.SRVResult
 	return result, nil
 }
 
-func (client *Client) Refresh(ctx context.Context) (TopologyResult, error) {
+func (client *Client) Refresh(ctx context.Context) (answer TopologyResult, resultErr error) {
+	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "ad_dns_refresh")
+	defer func() { observed(resultErr) }()
 	current, err := client.begin(ctx, true)
 	if err != nil {
 		return TopologyResult{}, err

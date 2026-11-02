@@ -24,7 +24,7 @@ type SecurityContext interface {
 	DeleteSecContext() error
 }
 
-func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (SecurityContext, error) {
+func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (answer SecurityContext, resultErr error) {
 	if lease != nil && lease.native != nil {
 		return lease.nativeSecurityContext(ctx, service, nil)
 	}
@@ -32,6 +32,8 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (Sec
 	if lease == nil || lease.value == nil {
 		return nil, fmt.Errorf("invalid Kerberos lease")
 	}
+	ctx, observed := lease.owner.options.Hooks.StartOperation(ctx, "security_context")
+	defer func() { observed(resultErr) }()
 	ctx, finish, err := lease.owner.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -54,7 +56,9 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (Sec
 		return nil, ErrCredentialsChanged
 	}
 	started := time.Now()
-	ticket, key, _, err := credential.ServiceTicket(ctx, held, service)
+	ticketCtx, ticketObserved := lease.owner.options.Hooks.StartOperation(ctx, "service_ticket")
+	ticket, key, _, err := credential.ServiceTicket(ticketCtx, held, service)
+	ticketObserved(err)
 	defer clear(key.KeyValue)
 	if errors.Is(err, credential.ErrTicketCapacity) {
 		err = errors.Join(ErrCapacity, err)

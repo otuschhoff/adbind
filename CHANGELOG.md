@@ -4,6 +4,77 @@ Notable application and AD SDK changes are recorded here. Application tags use
 `vX.Y.Z`; the nested Go SDK module uses `ad/vX.Y.Z`. Versions below 1.0 remain
 pre-v1; review migration notes when updating a minor version.
 
+## 0.5.0 - 2026-11-02
+
+Tags: `v0.5.0` (application) and `ad/v0.5.0` (SDK).
+The repository remains private; tags do not grant module download access.
+
+### Added
+
+- Read-only `adclient.Client.DiscoveryInventory()` and
+  `discovery.Locator.Inventory()` return consistent, caller-owned current
+  LDAP/Kerberos candidates, advertised ports/roles, resolved addresses,
+  publication generations and existing health evidence. Undiscovered roles
+  differ from published empty results; snapshots remain readable after Close
+  without network I/O, admission or route selection.
+- Opt-in `discovery.Options.Inventory` reports validated SRV advertisements
+  (including unresolved targets), current publications and retired/address-
+  replaced candidates. Consumers can retain lifetime discovery history; the SDK
+  keeps bounded current state only. Available through `ADOptions.Discovery`.
+- Opt-in `observe.Hooks.Trace` adds typed start/completion events for actual
+  connection attempts, protocol exchange attempts, operations and visible
+  OS-managed calls. Covers SDK-managed DNS, KDC, LDAP connection/TLS/SASL/search
+  work and discovery/credential/service-ticket stages. Process-local scope IDs,
+  parent IDs and DNS summary scope links support concurrent/nested attribution.
+
+### Changed
+
+- Application CLI development defaults and build examples advance to
+  `v0.5.0+dev`. Release builds continue to inject the exact release version.
+- Pin the SDK as `github.com/otuschhoff/adbind/ad v0.5.0`. This minor release
+  introduces opt-in inventory and tracing APIs; review keyed-literal and
+  observation counting guidance before adopting them.
+
+### Compatibility, ownership and visibility
+
+- Existing hooks/loggers retain their behavior. Combined ownership forwards
+  parent/leaf trace events without additional routing, retries, discovery or
+  probes. Borrowed owners retain their construction-time callbacks/policy.
+- Connection/exchange/operation categories are not additive; elected exchanges
+  and DNS summaries are not additional attempts. Complete transport responses,
+  failed attempts, cancellations, deadlines and aggregate operation outcomes
+  remain distinguishable. Canceled losers and unattempted protocols do not
+  establish unreachability; KDC error responses do not establish authentication.
+- Inventory/trace opt-ins disclose hostnames/network topology, not credentials,
+  tokens, LDAP filters, wire payloads or raw message/error content. Existing
+  name-free hooks stay name-free; DNS names require separate summary opt-in.
+- SSPI call durations are observable where exposed, but native OS KDC endpoints,
+  retries and wire timings remain OS-managed/unavailable. SMTP/GSSAPI/overall
+  application wall-clock reporting stays consumer-owned.
+- New public option/event fields require keyed literals for source compatibility.
+  No ztmail changes, caching, dependency upgrades or archive candidate
+  version/replacement changes are included.
+
+### Qualification
+
+- Full `make sdk-check` passed: formatting, tidy-diff, Staticcheck,
+  golangci-lint, build, vet, tests and fixed/random shuffled repeated races.
+- Deterministic fixtures cover inert/owned snapshots, published absence,
+  advertisements including unresolved targets, multiple roles/ports/addresses,
+  retirement/address replacement, concurrent discovery/snapshot/Close,
+  unchanged health, attempt success/failure/cancellation/deadline attribution,
+  cached-operation timing without invented exchanges, StartTLS/SASL rounds,
+  concurrent/nested scopes and nonduplicated parent/leaf forwarding.
+- Complete library-contract and application DNS compatibility races passed,
+  as did affected application LDAP transport/client/query and Kerberos races.
+  The complete SDK and combined AD fixture tests cross-compiled for Windows
+  amd64 and arm64.
+- CLI/release-package tests, release-version validation, versioned Linux CLI
+  outputs and the Windows amd64 adbind CLI cross-build passed for v0.5.0.
+- These are synthetic Linux results and Windows compilation, not native
+  Windows SSPI or live AD verification, private module download access, or
+  success of hosted release-tag workflows.
+
 ## 0.4.2 - 2026-11-02
 
 Tags: `v0.4.2` (application) and `ad/v0.4.2` (SDK).

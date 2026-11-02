@@ -93,12 +93,21 @@ func forward(ctx context.Context, payload []byte, candidate, transport string, o
 	return data, peer, resultErr
 }
 
-func forwardPeer(ctx context.Context, payload []byte, candidate, transport string, options Options, peer *transportconn.Peer) ([]byte, error) {
+func forwardPeer(ctx context.Context, payload []byte, candidate, transport string, options Options, peer *transportconn.Peer) (data []byte, resultErr error) {
 	ctx, cancel := context.WithTimeout(ctx, DialTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	request := "request"
+	if options.Hooks.Trace != nil {
+		if _, kind, err := ExtractRealm(payload); err == nil {
+			request = kind
+		}
+	}
+	ctx, finish := options.Hooks.StartAttempt(ctx, observe.ExchangeTrace,
+		observe.ExchangeEvent{Protocol: "kerberos", Request: request, Server: candidate, Transport: transport})
+	defer func() { finish(peer.Address, resultErr == nil && len(data) > 0, resultErr) }()
 	dial := options.DialContext
 	if dial == nil {
 		dial = (&net.Dialer{Timeout: DialTimeout}).DialContext
@@ -134,7 +143,9 @@ func forwardPeer(ctx context.Context, payload []byte, candidate, transport strin
 	return buffer[:n], err
 }
 
-func Race(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string, options Options) ([]byte, string, string, error) {
+func Race(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string, options Options) (response []byte, responseRealm, responseType string, resultErr error) {
+	ctx, observed := options.Hooks.StartOperation(ctx, "kerberos_race")
+	defer func() { observed(resultErr) }()
 	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
 	defer cancel()
 	type result struct {

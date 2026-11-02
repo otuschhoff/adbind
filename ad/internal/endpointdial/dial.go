@@ -8,7 +8,32 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/otuschhoff/adbind/ad/observe"
 )
+
+// DialObserved instruments only numeric dials that actually start. The
+// enclosing protocol exchange remains a separate scope and counting category.
+func DialObserved(ctx context.Context, network string, addresses []string, timeout time.Duration,
+	dial func(context.Context, string, string) (net.Conn, error), hooks observe.Hooks, protocol string) (net.Conn, error) {
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	return Dial(ctx, network, addresses, timeout, func(ctx context.Context, network, address string) (net.Conn, error) {
+		ctx, finish := hooks.StartAttempt(ctx, observe.ConnectionTrace,
+			observe.ExchangeEvent{Protocol: protocol, Request: "connect", Server: address, Transport: network})
+		connection, err := dial(ctx, network, address)
+		peer := ""
+		if connection != nil && connection.RemoteAddr() != nil {
+			peer = connection.RemoteAddr().String()
+		}
+		if connection == nil && err == nil {
+			err = errors.New("dialer returned no connection")
+		}
+		finish(peer, false, err)
+		return connection, err
+	})
+}
 
 func Dial(ctx context.Context, network string, addresses []string, timeout time.Duration, dial func(context.Context, string, string) (net.Conn, error)) (connection net.Conn, resultErr error) {
 	if ctx == nil || len(addresses) == 0 || timeout <= 0 || network != "udp" && network != "tcp" {

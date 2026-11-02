@@ -13,6 +13,7 @@ import (
 	"time"
 
 	connutil "github.com/otuschhoff/adbind/ad/internal/conn"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -126,11 +127,14 @@ func ExchangeWithPeer(ctx context.Context, server string, question dnsmessage.Qu
 		dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
 	}
 	var peer connutil.Peer
-	result, err := exchange(ctx, server, question, Dial(connutil.CapturePeer(dial, &peer)), limits)
+	result, err := exchange(ctx, server, question, dial, limits, &peer)
 	return result, peer, err
 }
 
-func exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits) (result *dnsmessage.Message, err error) {
+func exchange(ctx context.Context, server string, question dnsmessage.Question, dial Dial, limits Limits, peer *connutil.Peer) (result *dnsmessage.Message, err error) {
+	finish := func(string, bool, error) {}
+	responded := false
+	defer func() { finish(peer.Address, responded, err) }()
 	legacy := limits.MessageBytes == 0 && limits.Records == 0
 	if !legacy {
 		defer func() {
@@ -170,7 +174,11 @@ func exchange(ctx context.Context, server string, question dnsmessage.Question, 
 			dial = (&net.Dialer{Timeout: 2 * time.Second}).DialContext
 		}
 		noteAttempt(ctx, server)
-		conn, err := dial(ctx, transport, server)
+		hooks, _ := ctx.Value(hooksKey{}).(observe.Hooks)
+		attempt, completed := hooks.StartAttempt(ctx, observe.ExchangeTrace,
+			observe.ExchangeEvent{Protocol: "dns", Request: question.Type.String(), Server: server, Transport: transport})
+		finish, responded, *peer = completed, false, connutil.Peer{}
+		conn, err := connutil.CapturePeer(dial, peer)(attempt, transport, server)
 		if err != nil {
 			return nil, err
 		}
@@ -246,6 +254,8 @@ func exchange(ctx context.Context, server string, question dnsmessage.Question, 
 				if _, err := parser.Question(); err != dnsmessage.ErrSectionDone {
 					return nil, malformed("invalid truncated DNS questions")
 				}
+				finish(peer.Address, true, nil)
+				finish = func(string, bool, error) {}
 				continue
 			}
 		}
@@ -261,6 +271,7 @@ func exchange(ctx context.Context, server string, question dnsmessage.Question, 
 		if message.Truncated {
 			return nil, malformed("truncated TCP DNS response")
 		}
+		responded = true
 		noteTTL(ctx, &message)
 		return &message, nil
 	}

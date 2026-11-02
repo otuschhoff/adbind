@@ -20,6 +20,23 @@ type summaryLog struct {
 	events []dns.SummaryEvent
 }
 
+type traceLog struct {
+	mu     sync.Mutex
+	events []observe.TraceEvent
+}
+
+func (log *traceLog) record(_ context.Context, event observe.TraceEvent) {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	log.events = append(log.events, event)
+}
+
+func (log *traceLog) snapshot() []observe.TraceEvent {
+	log.mu.Lock()
+	defer log.mu.Unlock()
+	return append([]observe.TraceEvent(nil), log.events...)
+}
+
 func (log *summaryLog) record(event dns.SummaryEvent) {
 	log.mu.Lock()
 	defer log.mu.Unlock()
@@ -56,11 +73,13 @@ func TestSummaryCountsStartedLoserAndFallbackAfterDrain(t *testing.T) {
 	})
 	summaries := make(chan dns.SummaryEvent, 2)
 	var exchanges []observe.ExchangeEvent
+	var traces traceLog
 	client := fixtureClient(t, f, func(options *dns.Options) {
 		options.Servers = []netip.AddrPort{serverOne, serverTwo, serverThree}
 		options.ConcurrentServers = 2
 		options.Summary = func(event dns.SummaryEvent) { summaries <- event }
 		options.Hooks.Exchange = func(_ context.Context, event observe.ExchangeEvent) { exchanges = append(exchanges, event) }
+		options.Hooks.Trace = traces.record
 		options.Observe = func(event dns.Event) {
 			if event.Stage == "attempt" && event.Server == serverOne {
 				close(loserFinishing)
@@ -98,6 +117,29 @@ func TestSummaryCountsStartedLoserAndFallbackAfterDrain(t *testing.T) {
 	if len(summaries) != 0 {
 		t.Fatal("duplicate completion")
 	}
+	var starts, completes, responses, canceled int
+	for _, trace := range traces.snapshot() {
+		if trace.Kind != observe.ExchangeTrace {
+			continue
+		}
+		if trace.Protocol != "dns" || trace.ParentID != event.Scope.ID || trace.Server == serverThree.String() {
+			t.Fatal("wrong question correlation or unscheduled endpoint", trace, event.Scope)
+		}
+		if trace.Phase == observe.TraceStarted {
+			starts++
+			continue
+		}
+		completes++
+		if trace.Response {
+			responses++
+		}
+		if trace.Outcome == observe.Canceled && !trace.Response {
+			canceled++
+		}
+	}
+	if starts != 3 || completes != 3 || responses != 2 || canceled != 1 || event.Scope.ID == 0 {
+		t.Fatal("attempt counts confused election, fallback or canceled loser", traces.snapshot())
+	}
 }
 
 func TestSummaryEarlyWinnerAndRepeatedQuestions(t *testing.T) {
@@ -110,10 +152,12 @@ func TestSummaryEarlyWinnerAndRepeatedQuestions(t *testing.T) {
 		return positive(t, request), nil
 	})
 	var log summaryLog
+	var traces traceLog
 	client := fixtureClient(t, f, func(options *dns.Options) {
 		options.Servers = []netip.AddrPort{serverOne, serverTwo, serverThree}
 		options.ConcurrentServers = 1
 		options.Summary = log.record
+		options.Hooks.Trace = traces.record
 	})
 	for range 2 {
 		if _, err := client.Query(t.Context(), "early.example.test", dnsmessage.TypeSRV); err != nil {
@@ -157,9 +201,11 @@ func TestSummaryNegativeConsensusAndFailures(t *testing.T) {
 				return negative(t, request, test.code, true), nil
 			})
 			var log summaryLog
+			var traces traceLog
 			client := fixtureClient(t, f, func(options *dns.Options) {
 				options.Servers = []netip.AddrPort{serverOne, serverTwo}
 				options.Summary = log.record
+				options.Hooks.Trace = traces.record
 			})
 			if _, err := client.Query(t.Context(), "absent.example.test", dnsmessage.TypeA); !errors.Is(err, test.wantErr) {
 				t.Fatal(err)
@@ -175,6 +221,18 @@ func TestSummaryNegativeConsensusAndFailures(t *testing.T) {
 			if test.outcome == dns.SummaryFailed {
 				if len(event.Responses) != 0 {
 					t.Fatal("unelected refusal exposed as winner", event)
+				}
+				var responses int
+				for _, trace := range traces.snapshot() {
+					if trace.Kind == observe.ExchangeTrace && trace.Phase == observe.TraceCompleted {
+						if !trace.Response || trace.Outcome != observe.Success || trace.Address != "pipe" {
+							t.Fatal("negative/error DNS reply confused with failed transport", trace)
+						}
+						responses++
+					}
+				}
+				if responses != 2 {
+					t.Fatal("responses counted more than once", responses)
 				}
 			} else if len(event.Responses) != 2 || event.Responses[0].Server == event.Responses[1].Server ||
 				event.Responses[0].RCode != test.code || event.Responses[0].Address != "pipe" {
@@ -195,8 +253,10 @@ func TestSummaryTransportFailureCancellationAndDeadline(t *testing.T) {
 				return nil, ctx.Err()
 			})
 			var log summaryLog
+			var traces traceLog
 			client := fixtureClient(t, f, func(options *dns.Options) {
 				options.Summary = log.record
+				options.Hooks.Trace = traces.record
 				if mode == "deadline" {
 					options.Timeout = 50 * time.Millisecond
 				}
@@ -224,6 +284,25 @@ func TestSummaryTransportFailureCancellationAndDeadline(t *testing.T) {
 			if len(events) != 1 || events[0].Outcome != want || events[0].ServersQueried != 1 ||
 				events[0].Attempts != 1 || events[0].Winner.Server.IsValid() || len(events[0].Responses) != 0 {
 				t.Fatal("failed work missing or elected", events)
+			}
+			var attempts int
+			expected := observe.Failed
+			if mode == "canceled" {
+				expected = observe.Canceled
+			} else if mode == "deadline" {
+				expected = observe.Deadline
+			}
+			for _, event := range traces.snapshot() {
+				if event.Kind == observe.ExchangeTrace && event.Phase == observe.TraceCompleted {
+					attempts++
+					if event.Outcome != expected || event.Response || event.Server != serverOne.String() ||
+						event.ParentID != events[0].Scope.ID {
+						t.Fatal("DNS attempt failure/correlation lost", event, events)
+					}
+				}
+			}
+			if attempts != 1 {
+				t.Fatal("DNS failed attempt omitted or counted twice", traces.snapshot())
 			}
 		})
 	}
@@ -297,7 +376,11 @@ func TestSummaryConcurrentHostAliasesShareOnlyTheirLookupID(t *testing.T) {
 		return positive(t, request), nil
 	})
 	var log summaryLog
-	client := fixtureClient(t, f, func(options *dns.Options) { options.Summary = log.record })
+	var traces traceLog
+	client := fixtureClient(t, f, func(options *dns.Options) {
+		options.Summary = log.record
+		options.Hooks.Trace = traces.record
+	})
 	var workers sync.WaitGroup
 	for _, host := range []string{"one.example.test", "two.example.test"} {
 		workers.Go(func() {
@@ -309,6 +392,12 @@ func TestSummaryConcurrentHostAliasesShareOnlyTheirLookupID(t *testing.T) {
 	}
 	workers.Wait()
 	events := log.snapshot()
+	scopes := make(map[observe.ScopeID]observe.TraceEvent)
+	for _, event := range traces.snapshot() {
+		if event.Phase == observe.TraceCompleted {
+			scopes[event.ID] = event
+		}
+	}
 	lookups := make(map[uint64][]dns.SummaryEvent)
 	questions := make(map[uint64]bool)
 	for _, event := range events {
@@ -324,8 +413,14 @@ func TestSummaryConcurrentHostAliasesShareOnlyTheirLookupID(t *testing.T) {
 	}
 	for _, group := range lookups {
 		host := strings.TrimPrefix(group[0].Name, "target.")
+		parent := scopes[group[0].Scope.ID].ParentID
 		seen := make(map[string]bool)
 		for _, event := range group {
+			scope := scopes[event.Scope.ID]
+			if event.Scope.ID == 0 || scope.Operation != "dns_question" ||
+				scope.ParentID != parent || scopes[parent].Operation != "dns_lookup_host" {
+				t.Fatal("concurrent question timing lost its logical lookup", event, scope)
+			}
 			if strings.TrimPrefix(event.Name, "target.") != host {
 				t.Fatal("concurrent same-type lookups mixed", group)
 			}

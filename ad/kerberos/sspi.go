@@ -75,7 +75,9 @@ func (ref *nativeReference) release(err error) {
 	})
 }
 
-func (owner *Credentials) acquireSSPIWithOptions(ctx context.Context, options Options) (*Lease, error) {
+func (owner *Credentials) acquireSSPIWithOptions(ctx context.Context, options Options) (answer *Lease, resultErr error) {
+	ctx, observed := owner.options.Hooks.StartOSOperation(ctx, "credential_sspi")
+	defer func() { observed(resultErr) }()
 	ref, err := owner.reserveNative(false)
 	if err != nil {
 		return nil, err
@@ -141,7 +143,9 @@ func (owner *Credentials) invalidate() {
 	}
 }
 
-func (lease *Lease) nativeServiceTicket(ctx context.Context, service string) (Ticket, error) {
+func (lease *Lease) nativeServiceTicket(ctx context.Context, service string) (answer Ticket, resultErr error) {
+	ctx, observed := lease.owner.options.Hooks.StartOSOperation(ctx, "service_ticket")
+	defer func() { observed(resultErr) }()
 	ctx, finish, err := lease.owner.begin(ctx)
 	if err != nil {
 		return Ticket{}, err
@@ -188,7 +192,9 @@ func (c *nativeContext) DeleteSecContext() error {
 	return err
 }
 
-func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, state *tls.ConnectionState) (SecurityContext, error) {
+func (lease *Lease) nativeSecurityContext(ctx context.Context, service string, state *tls.ConnectionState) (answer SecurityContext, resultErr error) {
+	ctx, observed := lease.owner.options.Hooks.StartOSOperation(ctx, "security_context")
+	defer func() { observed(resultErr) }()
 	if ctx == nil {
 		return nil, fmt.Errorf("kerberos context is nil")
 	}

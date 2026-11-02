@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -63,6 +64,9 @@ type SummaryResponse struct {
 // Callbacks are instance-scoped, borrowed, synchronous and concurrency-safe
 // consumer code. Return promptly; do not close/reenter the observing owner.
 type SummaryEvent struct {
+	// Scope identifies this question's trace or nearest observed parent. It is
+	// zero without a tracing scope; LookupID/QuestionID keep their semantics.
+	Scope                    observe.Scope
 	LookupID, QuestionID     uint64
 	Operation                string
 	Purpose                  SummaryPurpose
@@ -113,7 +117,7 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 			if query.Name.Length != 0 {
 				name = query.Name.String()
 			}
-			hook(SummaryEvent{LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+			hook(SummaryEvent{Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
 				Operation: stage, Purpose: summaryPurpose(ctx), Name: name, Type: kind,
 				Duration: time.Since(started), Outcome: summaryOutcome(err)})
 		} else {

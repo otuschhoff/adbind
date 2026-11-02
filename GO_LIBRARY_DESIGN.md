@@ -1754,6 +1754,17 @@ shared capacity, a single-use receipt and an owner-wide cooldown, without
 changing health/routing or replaying lookups. See the
 [optimistic/diagnostic contract](ad/README.md#optimistic-resolution-and-explicit-failure-diagnostics).
 
+Read-only reporting now exposes `adclient.Client.DiscoveryInventory` and
+`discovery.Locator.Inventory` as consistent, deep-owned current service
+snapshots, without discovery or route selection. Opt-in inventory events expose
+validated advertisements, publications and retirement; consumers retain lifetime
+history instead of adding unbounded SDK storage. Separate `Hooks.Trace` scopes
+distinguish operation/OS-call timings, actual connections and protocol exchange
+attempts. Parent/leaf forwarding preserves existing hooks; shared producers
+inherit correlation without changing cancellation. DNS summary scopes link the
+two explicit observation surfaces. SSPI wire endpoints remain OS-managed and
+unavailable. See the [reporting contract](ad/README.md#observed-only-discovery-inventory-and-timing).
+
 - Resolve **all names through qualified AD DNS servers**, not only the AD zone.
   Require demonstrated recursive-response capability for those servers. There
   is no implicit OS/public/external resolver fallback or split-horizon routing.

@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"slices"
 	"strconv"
 
 	"github.com/otuschhoff/adbind/ad/internal/route"
+	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 func (locator *Locator) records(records []*net.SRV, role Role, local bool) ([]Endpoint, error) {
@@ -135,10 +137,11 @@ func (locator *Locator) resolve(ctx context.Context, endpoints []Endpoint) ([]En
 	return result, issues, nil
 }
 
-func (locator *Locator) publish(role Role, endpoints []Endpoint, issues []Issue, site string) {
+func (locator *Locator) publish(ctx context.Context, role Role, endpoints []Endpoint, issues []Issue, site string) {
+	var event InventoryEvent
 	locator.mu.Lock()
-	defer locator.mu.Unlock()
 	if locator.closed {
+		locator.mu.Unlock()
 		return
 	}
 	owned := make(map[string]Endpoint, len(endpoints))
@@ -148,11 +151,29 @@ func (locator *Locator) publish(role Role, endpoints []Endpoint, issues []Issue,
 		owned[key] = cloneEndpoint(endpoint)
 		candidates = append(candidates, route.Candidate{Key: key, IPs: endpoint.Addresses, LocalSite: endpoint.LocalSite, Priority: endpoint.Priority, Weight: endpoint.Weight})
 	}
+	if locator.inventory != nil {
+		for _, previous := range locator.serviceInventoryLocked(role).Candidates {
+			current, present := owned[previous.Address()]
+			if !present || !slices.Equal(previous.Addresses, current.Addresses) {
+				event.Retired = append(event.Retired, cloneEndpoint(previous))
+			}
+		}
+	}
 	locator.routes.ReplaceCandidates(route.DCRole(role), candidates)
 	locator.endpoints[role] = owned
 	locator.issues[role] = append([]Issue(nil), issues...)
 	locator.site = site
 	locator.generation++
+	locator.published[role] = locator.generation
+	if locator.inventory != nil {
+		event.Domain, event.Site = locator.domain, locator.site
+		event.Published, event.Scope = true, observe.ScopeFromContext(ctx)
+		event.Current = locator.serviceInventoryLocked(role)
+	}
+	locator.mu.Unlock()
+	if locator.inventory != nil {
+		locator.inventory(event)
+	}
 }
 
 // Snapshot performs no I/O. It orders current candidates using role-specific
