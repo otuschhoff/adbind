@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/internal/dnscache"
 	"github.com/otuschhoff/adbind/ad/internal/dnsclient"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"github.com/otuschhoff/adbind/ad/internal/route"
@@ -44,6 +45,9 @@ type Locator struct {
 	issues     map[Role][]Issue
 	published  map[Role]uint64
 	inventory  func(InventoryEvent)
+	fresh      map[Role]*dnscache.Dependencies
+	freshSite  map[Role]string
+	producers  [2]sync.Mutex
 }
 
 func New(options Options) (*Locator, error) {
@@ -63,6 +67,7 @@ func New(options Options) (*Locator, error) {
 		domain: domain, site: site, fixedSite: site != "", limit: limit, probe: options.Probe, hooks: options.Hooks,
 		routes: route.NewRouter(), dnsHealth: route.NewRouter(), endpoints: make(map[Role]map[string]Endpoint),
 		issues: make(map[Role][]Issue), published: make(map[Role]uint64), inventory: options.Inventory,
+		fresh: make(map[Role]*dnscache.Dependencies), freshSite: make(map[Role]string),
 	}
 	if options.Resolver != nil {
 		if len(options.DNSServers)+len(options.FallbackDNSServers) != 0 || options.DialContext != nil ||
@@ -219,8 +224,31 @@ func (locator *Locator) Locate(ctx context.Context, request Request) (result Res
 	if request.Refresh && locator.invalidate == nil {
 		return Result{}, fmt.Errorf("%w: borrowed Resolver does not support Invalidate(string)", ErrInvalidOptions)
 	}
-	_, err, _ = locator.calls.Do(ctx, strconv.Itoa(int(role)), func(work context.Context) (any, error) {
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if !request.Refresh && locator.reusable(role) {
+		return locator.Snapshot(role)
+	}
+	key := strconv.Itoa(int(role)) + "|" + strconv.FormatBool(request.Refresh)
+	_, err, _ = locator.calls.Do(ctx, key, func(work context.Context) (any, error) {
+		index := 0
+		if role == RoleKerberos {
+			index = 1
+		}
+		locator.producers[index].Lock()
+		defer locator.producers[index].Unlock()
+		if err := work.Err(); err != nil {
+			return nil, err
+		}
+		if !request.Refresh && locator.reusable(role) {
+			return nil, nil
+		}
 		work, finish := locator.hooks.StartOperation(work, "discovery.producer")
+		if dnscache.Invalidated(ctx) {
+			work = dnscache.WithInvalidation(work)
+		}
+		work = dnscache.WithDependencies(work, &dnscache.Dependencies{})
 		err := locator.locate(work, role, request.Refresh)
 		finish(err)
 		return nil, err
@@ -229,6 +257,13 @@ func (locator *Locator) Locate(ctx context.Context, request Request) (result Res
 		return Result{}, err
 	}
 	return locator.Snapshot(role)
+}
+
+func (locator *Locator) reusable(role Role) bool {
+	locator.mu.RLock()
+	deps, sameSite, closed := locator.fresh[role], locator.freshSite[role] == locator.site, locator.closed
+	locator.mu.RUnlock()
+	return !closed && sameSite && deps != nil && deps.Valid()
 }
 
 func (locator *Locator) locate(ctx context.Context, role Role, refresh bool) error {
@@ -244,8 +279,10 @@ func (locator *Locator) locate(ctx context.Context, role Role, refresh bool) err
 		if site != "" {
 			names = append(names, serviceName(locator.domain, site, role))
 		}
-		for _, name := range names {
-			locator.invalidate(name)
+		if !dnscache.Invalidated(ctx) {
+			for _, name := range names {
+				locator.invalidate(name)
+			}
 		}
 		if !locator.fixedSite {
 			site = ""
@@ -301,7 +338,7 @@ func (locator *Locator) locate(ctx context.Context, role Role, refresh bool) err
 	if site != "" {
 		started := time.Now()
 		siteCtx, observed := locator.hooks.StartOperation(ctx, "discovery.site_lookup")
-		if refresh {
+		if refresh && !dnscache.Invalidated(ctx) {
 			locator.invalidate(serviceName(locator.domain, site, role))
 		}
 		_, siteRecords, siteErr := locator.resolver.LookupSRV(siteCtx, serviceName(locator.domain, site, role))
@@ -344,6 +381,8 @@ func cloneEndpoint(endpoint Endpoint) Endpoint {
 func (locator *Locator) Close(ctx context.Context) error {
 	locator.mu.Lock()
 	locator.closed = true
+	clear(locator.fresh)
+	clear(locator.freshSite)
 	locator.mu.Unlock()
 	err := errors.Join(locator.calls.Close(ctx), locator.routes.Close(ctx), locator.dnsHealth.Close(ctx))
 	if locator.cache != nil {

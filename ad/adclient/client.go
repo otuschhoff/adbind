@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/addns"
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
+	dnsdiscovery "github.com/otuschhoff/adbind/ad/discovery/addns"
 	"github.com/otuschhoff/adbind/ad/internal/endpointdial"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	"github.com/otuschhoff/adbind/ad/internal/ldaptransport"
@@ -70,20 +71,21 @@ type KeytabOptions struct {
 }
 
 type Client struct {
-	options   Options
-	binder    *gssapi.Binder
-	dns       *addns.Client
-	owned     bool
-	mu        sync.Mutex
-	closed    bool
-	active    int
-	changed   chan struct{}
-	lifecycle context.Context
-	cancel    context.CancelFunc
-	gate      chan struct{}
-	session   *adldap.Client
-	endpoint  discovery.Endpoint
-	base      string
+	options      Options
+	binder       *gssapi.Binder
+	dns          *addns.Client
+	discoveryDNS *dnsdiscovery.Resolver
+	owned        bool
+	mu           sync.Mutex
+	closed       bool
+	active       int
+	changed      chan struct{}
+	lifecycle    context.Context
+	cancel       context.CancelFunc
+	gate         chan struct{}
+	session      *adldap.Client
+	endpoint     discovery.Endpoint
+	base         string
 }
 
 func New(options Options) (*Client, error) {
@@ -381,6 +383,9 @@ func (client *Client) Close(ctx context.Context) error {
 	}
 	if client.owned {
 		result = errors.Join(result, client.options.Credentials.Close(ctx), client.options.Locator.Close(ctx))
+	}
+	if client.discoveryDNS != nil {
+		result = errors.Join(result, client.discoveryDNS.Close(ctx))
 	}
 	if client.dns != nil {
 		result = errors.Join(result, client.dns.Close(ctx))

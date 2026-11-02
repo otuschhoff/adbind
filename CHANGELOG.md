@@ -4,6 +4,61 @@ Notable application and AD SDK changes are recorded here. Application tags use
 `vX.Y.Z`; the nested Go SDK module uses `ad/vX.Y.Z`. Versions below 1.0 remain
 pre-v1; review migration notes when updating a minor version.
 
+## 0.5.1 - 2026-11-02
+
+Tags: `v0.5.1` (application) and `ad/v0.5.1` (SDK).
+The repository remains private; tags do not grant module download access.
+
+### Added
+
+- Bounded, instance-owned, memory-only discovery reuse on `adclient.NewAD`.
+  Sequential fresh LDAP/Kerberos discovery reuses current topology; common DC
+  A/AAAA and alias questions are shared across roles. Existing
+  `Discovery.CacheMaxEntries`/`CacheMaxBytes` configure the owned cache
+  (defaults: 4096 entries / 16 MiB encoded packet/key accounting).
+- `discovery/addns.NewCached`, `CacheOptions`, and `Resolver.Close` support
+  explicitly owned adapter composition. Existing `New` and direct DNS APIs
+  remain cache-free; no consumer-side deduplication or global/disk cache.
+
+### Freshness, compatibility and observability
+
+- Application CLI development defaults advance to `v0.5.1+dev`; release
+  builds inject `v0.5.1`. Pin the SDK as
+  `github.com/otuschhoff/adbind/ad v0.5.1`.
+- Reuse is bounded by every required SRV/address/alias/negative TTL and DNS
+  topology validity. Zero TTL prevents retention; proven negatives are capped
+  by relevant SOA evidence and one minute. Failed/partial/canceled lookups
+  publish no new answers. Refresh invalidates then revalidates both roles;
+  generation changes invalidate dependent entries. No stale-on-error fallback,
+  health reset, automatic read replay, policy change or successful-resolution
+  recursion probe is introduced.
+- Equivalent callers coalesce within existing admission/producer budgets;
+  cancellation preserves surviving waiters. Close drains owned cache work
+  and releases answers while preserving final inventory. Cache hits do not
+  fabricate wire observations, diagnostic receipts, topology generations or
+  advertisements. Existing callbacks remain borrowed and instance-scoped.
+- Migration from v0.5.0 requires no option changes for `NewAD`; intentionally
+  fresh topology requires explicit `Refresh`. Standalone cached adapters must
+  be closed before their borrowed DNS owner. See the SDK README for limits,
+  timing/privacy semantics and conservative invalidation behavior.
+- Deterministic protected LDAP/KDC integration measured 23 → 9 DNS exchanges
+  through cold RootDSE plus three canonical-user reads; repeated reads add
+  9 → 0. The comparison uses a v0.5.0-style cache-free fixture composition,
+  not an old binary or live AD/native SSPI verification.
+
+### Validation
+
+- Full `make sdk-check` passed, including formatting, tidy-diff, Staticcheck,
+  golangci-lint, build, tests, vet and seven repeated/shuffled race passes.
+- Full library-contract races passed twice with randomized order; affected
+  root DNS, routing, LDAP and Kerberos compatibility races passed twice.
+  Root application build and full root `make vet` passed.
+- All SDK tests and combined-owner fixtures cross-compiled for Windows
+  amd64/arm64. This is synthetic/local and compile-only qualification, not
+  native Windows SSPI execution or live AD verification.
+- CLI/release-package tests, release-version validation, all three injected
+  `v0.5.1` CLI outputs and Windows amd64 CLI compilation passed.
+
 ## 0.5.0 - 2026-11-02
 
 Tags: `v0.5.0` (application) and `ad/v0.5.0` (SDK).

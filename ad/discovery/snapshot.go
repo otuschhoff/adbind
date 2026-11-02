@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/otuschhoff/adbind/ad/internal/dnscache"
 	"github.com/otuschhoff/adbind/ad/internal/route"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
@@ -165,6 +166,11 @@ func (locator *Locator) publish(ctx context.Context, role Role, endpoints []Endp
 	locator.site = site
 	locator.generation++
 	locator.published[role] = locator.generation
+	delete(locator.fresh, role)
+	if len(issues) == 0 {
+		locator.fresh[role] = dnscache.DependenciesFrom(ctx)
+		locator.freshSite[role] = site
+	}
 	if locator.inventory != nil {
 		event.Domain, event.Site = locator.domain, locator.site
 		event.Published, event.Scope = true, observe.ScopeFromContext(ctx)

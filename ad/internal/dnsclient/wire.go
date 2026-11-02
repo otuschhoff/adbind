@@ -95,6 +95,12 @@ func (cache *Cache) Invalidate(name string) {
 }
 
 func (cache *Cache) Get(key string, negativeLimits ...time.Duration) (*dnsmessage.Message, bool) {
+	message, _, found := cache.GetWithExpiry(key, negativeLimits...)
+	return message, found
+}
+
+// GetWithExpiry returns an owned wire snapshot and its exact retention deadline.
+func (cache *Cache) GetWithExpiry(key string, negativeLimits ...time.Duration) (*dnsmessage.Message, time.Time, bool) {
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	entry, found := cache.entries[key]
@@ -104,14 +110,14 @@ func (cache *Cache) Get(key string, negativeLimits ...time.Duration) (*dnsmessag
 		found, err = cache.store.GetJSON(Prefix+key, &entry)
 		if err != nil {
 			cache.reportError("read", err)
-			return nil, false
+			return nil, time.Time{}, false
 		}
 	}
-	corruptMiss := func() (*dnsmessage.Message, bool) {
+	corruptMiss := func() (*dnsmessage.Message, time.Time, bool) {
 		if fromDisk {
 			cache.reportError("read", ErrCorrupt)
 		}
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	if found && (entry.Version != 1 || entry.StoredAt.IsZero() || entry.ExpiresAt.IsZero()) {
 		return corruptMiss()
@@ -121,7 +127,7 @@ func (cache *Cache) Get(key string, negativeLimits ...time.Duration) (*dnsmessag
 			cache.bytes -= len(prior.Packet) + len(key)
 			delete(cache.entries, key)
 		}
-		return nil, false
+		return nil, time.Time{}, false
 	}
 	var message dnsmessage.Message
 	if err := message.Unpack(entry.Packet); err != nil {
@@ -155,7 +161,7 @@ func (cache *Cache) Get(key string, negativeLimits ...time.Duration) (*dnsmessag
 			}
 		}
 	}
-	return &message, true
+	return &message, entry.ExpiresAt, true
 }
 
 func (cache *Cache) Put(key string, message *dnsmessage.Message, ttl time.Duration, generation ...uint64) {
@@ -202,56 +208,7 @@ func (cache *Cache) Put(key string, message *dnsmessage.Message, ttl time.Durati
 }
 
 func TTL(message *dnsmessage.Message, negativeLimit time.Duration) time.Duration {
-	if len(message.Questions) != 1 {
-		return 0
-	}
-	minimum := uint32(^uint32(0))
-	positive := false
-	for _, record := range message.Answers {
-		if len(message.Questions) > 0 && record.Header.Type == message.Questions[0].Type {
-			positive = true
-		}
-		if record.Header.TTL < minimum {
-			minimum = record.Header.TTL
-		}
-	}
-	if message.RCode == dnsmessage.RCodeSuccess && positive {
-		return time.Duration(minimum) * time.Second
-	}
-	if message.RCode != dnsmessage.RCodeSuccess && message.RCode != dnsmessage.RCodeNameError {
-		return 0
-	}
-	var negative uint32
-	for _, record := range message.Authorities {
-		if soa, ok := record.Body.(*dnsmessage.SOAResource); ok {
-			zone := strings.ToLower(record.Header.Name.String())
-			query := strings.ToLower(message.Questions[0].Name.String())
-			for _, answer := range message.Answers {
-				if cname, ok := answer.Body.(*dnsmessage.CNAMEResource); ok {
-					query = strings.ToLower(cname.CNAME.String())
-				}
-			}
-			if zone != "." && query != zone && !strings.HasSuffix(query, "."+zone) {
-				continue
-			}
-			negative = record.Header.TTL
-			if soa.MinTTL < negative {
-				negative = soa.MinTTL
-			}
-			break
-		}
-	}
-	if minimum < negative {
-		negative = minimum
-	}
-	ttl := time.Duration(negative) * time.Second
-	if negativeLimit <= 0 {
-		return 0
-	}
-	if ttl > negativeLimit {
-		ttl = negativeLimit
-	}
-	return ttl
+	return dnswire.AnswerTTL(message, negativeLimit)
 }
 
 func ResponseError(message *dnsmessage.Message) error {

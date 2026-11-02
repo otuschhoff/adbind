@@ -24,6 +24,22 @@ changing existing service behavior.
 
 ## 1. Recommendation and scope
 
+**Current implementation addendum (after v0.5.0):** `adclient.NewAD` now owns a
+bounded memory-only discovery cache through `discovery/addns.NewCached`.
+The original no-answer-cache statements below describe direct public DNS and
+the earlier D1-D5 qualification, not this new composed discovery path. The
+adapter reuses the existing wire store/flight lifecycle; a private `dnswire`
+interface keeps cache implementations out of the public DNS core's compiled
+closure. TTL dependency receipts permit sequential role/site locator reuse
+without changing route health or publishing fake topology. Required alias,
+SRV, address and SOA-negative lifetimes bound reuse; successful whole-lookup
+validation precedes new question publication. Explicit composed refresh
+invalidates once before rebuilding both roles, and DNS generation changes
+invalidate dependent state. No stale fallback or disk/global cache is added.
+Defaults/limits, ownership, observations and the measured synthetic 23-to-9
+exchange comparison are maintained in the
+[SDK discovery reuse contract](ad/README.md#bounded-discovery-reuse-and-migration-from-v050).
+
 Start with **two independently buildable modules in this repository**:
 
 1. Keep the existing root module as the adbind application and compatibility
