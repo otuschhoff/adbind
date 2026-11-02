@@ -59,5 +59,6 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 
 func (client *Client) queryPolicy() dnswire.QueryPolicy {
 	return dnswire.QueryPolicy{Domain: client.options.Domain,
-		NamespaceOnly: client.options.QualificationPolicy == QualificationNamespaceOnly}
+		NamespaceOnly: client.options.QualificationPolicy == QualificationNamespaceOnly,
+		Optimistic:    client.options.QualificationPolicy == QualificationOptimistic}
 }

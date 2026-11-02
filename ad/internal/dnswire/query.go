@@ -70,6 +70,7 @@ type QueryPolicy struct {
 	Failed              func(netip.AddrPort, error)
 	Contributors        func([]netip.AddrPort)
 	NamespaceOnly       bool
+	Optimistic          bool
 }
 
 func WithQueryPolicy(ctx context.Context, policy QueryPolicy) context.Context {
@@ -93,7 +94,7 @@ func (policy QueryPolicy) Recursive(message *dnsmessage.Message, question dnsmes
 		return false
 	}
 	name := strings.TrimSuffix(strings.ToLower(question.Name.String()), ".")
-	if name == policy.Domain || strings.HasSuffix(name, "."+policy.Domain) {
+	if policy.Optimistic || name == policy.Domain || strings.HasSuffix(name, "."+policy.Domain) {
 		return message.Authoritative || message.RecursionAvailable
 	}
 	// A qualified recursive server can also host another authoritative zone.

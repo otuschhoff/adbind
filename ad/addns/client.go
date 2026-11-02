@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/otuschhoff/adbind/ad/addns/internal/topology"
 	"github.com/otuschhoff/adbind/ad/dns"
@@ -15,34 +16,41 @@ import (
 )
 
 type operation struct {
-	ctx     context.Context
-	cancel  context.CancelFunc
-	used    topology.Plan
-	control bool
+	ctx      context.Context
+	caller   context.Context
+	cancel   context.CancelFunc
+	used     topology.Plan
+	control  bool
+	evidence *lookupEvidence
 }
 
 // Client must not be copied. Close stops admission and cancels/joins owned
 // work; an incomplete drain can be retried. Borrowed dialers/hooks survive it.
 type Client struct {
-	mu             sync.Mutex
-	options        Options
-	topology       *topology.Owner
-	data           *dns.Client
-	budget         *dnswire.Budget
-	active         map[*operation]struct{}
-	closed         bool
-	drained        chan struct{}
-	poolGeneration uint64
-	poolTokens     map[netip.AddrPort]uint64
+	mu                sync.Mutex
+	options           Options
+	topology          *topology.Owner
+	data              *dns.Client
+	budget            *dnswire.Budget
+	active            map[*operation]struct{}
+	closed            bool
+	drained           chan struct{}
+	poolGeneration    uint64
+	poolTokens        map[netip.AddrPort]uint64
+	diagnosticRunning bool
+	nextDiagnostic    time.Time
 }
 
 func New(options Options) (*Client, error) {
 	switch options.QualificationPolicy {
 	case "", QualificationNamespaceAndRecursion:
 		options.QualificationPolicy = QualificationNamespaceAndRecursion
-	case QualificationNamespaceOnly:
+	case QualificationNamespaceOnly, QualificationOptimistic:
 	default:
 		return nil, fmt.Errorf("%w: unsupported DNS qualification policy", ErrInvalidOptions)
+	}
+	if err := validateDiagnostics(&options); err != nil {
+		return nil, err
 	}
 	if options.DNS.MaxAttempts == 0 {
 		options.DNS.MaxAttempts = dns.DefaultMaxAttempts
@@ -72,12 +80,14 @@ func New(options Options) (*Client, error) {
 		MaxAddressesPerCandidate: options.MaxAddressesPerCandidate, ConcurrentProbes: options.ConcurrentProbes,
 		RefreshTimeout: options.RefreshTimeout, Cadence: options.Cadence, MinSpacing: options.MinSpacing,
 		MaxStale: options.MaxStale, Budget: budget,
-		NamespaceOnly: options.QualificationPolicy == QualificationNamespaceOnly,
+		SkipRecursionProbe: options.QualificationPolicy != QualificationNamespaceAndRecursion,
+		RequireProbeZone:   options.Diagnostics.Enabled,
 	})
 	if err != nil {
 		return nil, err
 	}
 	options.Domain = strings.ToLower(strings.TrimSuffix(options.Domain, "."))
+	options.RecursionProbeZone = strings.ToLower(strings.TrimSuffix(options.RecursionProbeZone, "."))
 	options.Bootstrap = append([]netip.AddrPort(nil), options.Bootstrap...)
 	if options.BootstrapMethods != nil {
 		options.BootstrapMethods = append([]BootstrapMethod{}, options.BootstrapMethods...)
@@ -111,7 +121,7 @@ func (client *Client) begin(ctx context.Context, control bool) (*operation, erro
 		}
 	}
 	work, cancel := context.WithTimeout(ctx, client.options.DNS.Timeout)
-	current := &operation{ctx: work, cancel: cancel, control: control}
+	current := &operation{ctx: work, caller: ctx, cancel: cancel, control: control}
 	client.active[current] = struct{}{}
 	return current, nil
 }
@@ -215,6 +225,12 @@ func (client *Client) prepare(current *operation) (context.Context, *dns.Client,
 		policy.Inventory = append(policy.Inventory, dnswire.ServerIdentity{Address: server.Address, Token: server.Token})
 	}
 	work := dnswire.WithQueryPolicy(dnswire.WithBudget(current.ctx, client.budget), policy)
+	if client.options.Diagnostics.Enabled {
+		current.evidence = newLookupEvidence(client, current, plan)
+		work = dnswire.WithFailureTrace(work, dnswire.FailureTrace{
+			LookupID: current.evidence.id, Record: current.evidence.record,
+		})
+	}
 	return work, owner, plan, nil
 }
 
@@ -255,7 +271,7 @@ func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Ty
 	defer client.finish(current)
 	result, err := owner.Query(work, name, kind)
 	if err = client.publication(current, err); err != nil {
-		return dns.Result{}, err
+		return dns.Result{}, client.lookupError(current, err)
 	}
 	addIssues(&result.Metadata, plan)
 	return result, nil
@@ -269,7 +285,7 @@ func (client *Client) LookupHost(ctx context.Context, name string) (dns.HostResu
 	defer client.finish(current)
 	result, err := owner.LookupHost(work, name)
 	if err = client.publication(current, err); err != nil {
-		return dns.HostResult{}, err
+		return dns.HostResult{}, client.lookupError(current, err)
 	}
 	addIssues(&result.Metadata, plan)
 	return result, nil
@@ -283,7 +299,7 @@ func (client *Client) LookupSRV(ctx context.Context, name string) (dns.SRVResult
 	defer client.finish(current)
 	result, err := owner.LookupSRV(work, name)
 	if err = client.publication(current, err); err != nil {
-		return dns.SRVResult{}, err
+		return dns.SRVResult{}, client.lookupError(current, err)
 	}
 	addIssues(&result.Metadata, plan)
 	return result, nil

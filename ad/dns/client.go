@@ -416,6 +416,16 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 			result.err = responseOutcome(ctx, result.message, query, client.options.MaxAliases)
 		}
 	}
+	if trace, ok := dnswire.Trace(ctx); ok && result.err != nil &&
+		!errors.Is(result.err, ErrNotFound) && !errors.Is(result.err, ErrNoData) &&
+		!errors.Is(result.err, context.Canceled) && externalQuestion(policy, result.message, query, client.options.MaxAliases) {
+		event := dnswire.FailureEvidence{QuestionID: trace.QuestionID, Server: target.server,
+			Address: result.peer.Address, Transport: result.peer.Transport, Kind: failureKind(result.err, result.message)}
+		if result.message != nil {
+			event.RCode, event.HasResponse = result.message.RCode, true
+		}
+		trace.Record(event)
+	}
 	client.mu.Lock()
 	eligible := !owned || policy.Check([]netip.AddrPort{target.server}) == nil
 	currentTarget := client.endpoints[target.server] == target
@@ -520,11 +530,29 @@ func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dns
 func (client *Client) query(current *operation, query dnsmessage.Question) (response *dnsmessage.Message, resultErr error) {
 	work := current.ctx
 	var summary SummaryEvent
+	questionID := uint64(0)
+	if trace, ok := dnswire.Trace(work); ok {
+		questionID = dnswire.ObservationID()
+		failures := &questionFailures{}
+		parent := trace.Record
+		trace.QuestionID, trace.Record = questionID, failures.record
+		work = dnswire.WithFailureTrace(work, trace)
+		defer func() {
+			if resultErr != nil && !errors.Is(resultErr, ErrNotFound) && !errors.Is(resultErr, ErrNoData) {
+				for _, event := range failures.events {
+					parent(event)
+				}
+			}
+		}()
+	}
 	if hook := client.options.Summary; hook != nil {
 		started := time.Now()
 		counts := &dnswire.AttemptCounts{}
 		work = dnswire.WithAttemptCounts(work, counts)
-		summary = SummaryEvent{LookupID: current.lookupID, QuestionID: dnswire.ObservationID(),
+		if questionID == 0 {
+			questionID = dnswire.ObservationID()
+		}
+		summary = SummaryEvent{LookupID: current.lookupID, QuestionID: questionID,
 			Operation: current.stage, Purpose: summaryPurpose(work), Name: query.Name.String(), Type: query.Type}
 		defer func() {
 			summary.ServersQueried, summary.Attempts = counts.Snapshot()

@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.4.1**, tagged **ad/v0.4.1**. Consumers can pin:
+Release: **v0.4.2**, tagged **ad/v0.4.2**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.4.1
+require github.com/otuschhoff/adbind/ad v0.4.2
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -180,11 +180,14 @@ also available through `adclient.ADOptions.DNS`:
 |---|---|---|
 | Zero value or `addns.QualificationNamespaceAndRecursion` | AD-domain SOA plus random external recursion probe | All names through the qualified pool; existing recursion checks apply |
 | `addns.QualificationNamespaceOnly` | AD-domain SOA only; no random name generation or external probe | Configured domain and its subdomains, including every required CNAME target |
+| `addns.QualificationOptimistic` | AD-domain SOA only; no advance recursion probe | Actual internal/external questions and required CNAME targets through the qualified pool |
 
 Unknown values fail construction with `ErrInvalidOptions`. Default behavior
 is unchanged: an explicit valid external `RecursionProbeZone` is required.
 Namespace-only does not require that zone; if supplied, it must still be a
-valid external zone, but it is never probed. Every candidate must still prove
+valid external zone, but it is never probed. Optimistic mode also permits an
+omitted zone unless explicit diagnostics are enabled (see below).
+Every candidate must still prove
 the exact AD namespace with IN-class SOA evidence; reachability or discovery
 membership alone is not qualification. SOA evidence is not cryptographic AD
 identity or DNSSEC authentication.
@@ -238,6 +241,148 @@ are unchanged. Summary observations retain `qualification` events with actual
 SOA attempts; namespace-only emits **no** `recursion_probe` event or fabricated
 attempt. Rejected initial questions report a failed zero-attempt summary.
 Existing default summaries and name-free hooks are unchanged.
+
+### Optimistic resolution and explicit failure diagnostics
+
+These APIs are available starting with the `ad/v0.4.2` tag.
+
+Select `addns.QualificationOptimistic` to attempt the actual required names
+first, including external questions and CNAME targets, through namespace-proven
+AD servers. This does not prequalify recursion. Valid authoritative responses
+are accepted without RA for internal **and external** questions; nonauthoritative
+responses still require RA. Alias consistency/loop/step checks, complete
+A/AAAA aggregation, relevant SOA-backed negative proof, response codes, bounded
+wire validation and topology publication checks remain enforced. The SDK
+does not guess SMTP policy, substitute bootstrap data, use an ambient data
+resolver, expand the pool, cache answers or resend failed application queries.
+
+Neither construction, successful qualification, refresh nor normal resolution
+generates a synthetic recursion probe in optimistic mode. Diagnostics are a
+**separate, explicit post-failure API**, not automatic child-question heuristics:
+
+```go
+dnsOptions := addns.Options{
+    Domain: "corp.example.test",
+    Bootstrap: endpoints,
+    QualificationPolicy: addns.QualificationOptimistic,
+}
+if diagnosticMode { // e.g. a CLI-owned --test client, not normal sends
+    dnsOptions.RecursionProbeZone = "probe.external.example.test"
+    dnsOptions.Diagnostics = addns.DiagnosticOptions{
+        Enabled: true,
+        Observe: func(report addns.DiagnosticResult) {
+            logger.Info("DNS supplementary diagnostic",
+                "lookup_id", report.LookupID,
+                "original_question_id", report.Original.QuestionID,
+                "probe_question_id", report.QuestionID,
+                "failure", report.Failure, "original", report.Original,
+                "ran", report.Ran, "skip", report.Skip,
+                "outcome", report.Outcome, "probe_failure", report.ProbeFailure,
+                "server", report.Server, "peer", report.Address,
+                "transport", report.Transport, "duration", report.Duration,
+                "attempts", report.Attempts)
+        },
+    }
+}
+owner, err := adclient.NewAD(adclient.ADOptions{
+    DNS: dnsOptions, Credentials: credentialOptions, Trust: trust,
+    DNSSummary: onDNSSummary,
+})
+```
+
+After checking construction errors, use the borrowed DNS facade:
+
+```go
+func resolve(ctx context.Context, resolver *addns.Client, host string, diagnose bool) (dns.HostResult, error) {
+    result, err := resolver.LookupHost(ctx, host)
+    if err != nil {
+        if diagnose {
+            resolver.Diagnose(ctx, err) // returns a report and calls configured Observe
+        }
+        return dns.HostResult{}, err // always preserve the original error
+    }
+    return result, nil
+}
+```
+
+The option is available through `ADOptions.DNS.Diagnostics`; no custom dialer
+or parent diagnostic hook is required. `owner.DNS()` remains borrowed: do not
+close it or mutate an application owner's settings. If disabled, the API reports
+`DiagnosticDisabled` with no probes, and errors retain their prior shape.
+Enabling only summary observations does not enable diagnostics. Diagnostics
+may also be configured with the default policy, but cannot bypass
+namespace-only confinement.
+
+**Supported trigger rules.** Only explicitly calling `Diagnose(ctx, lookupErr)`
+can launch a probe. With diagnostics enabled, a failed whole data lookup
+returns a `*addns.ResolutionError` wrapping its original error unchanged:
+`Error()` and `errors.Is/As` preserve that error. `Details()` returns an owned,
+bounded `ResolutionFailure` snapshot with process-local `LookupID` and
+payload-free per-endpoint evidence. Call `Diagnose` on the same client with
+that error and the same caller context. Arbitrary errors, forged/foreign
+receipts or successful lookups cannot authorize probes.
+
+An eligible receipt must contain an actually attempted **external** question
+that itself failed: REFUSED, SERVFAIL, unusable/malformed response, transport
+failure or attempt timeout. The external requirement may arise from a CNAME
+target. Endpoint selection uses the first eligible failed endpoint in the
+original plan order; it does not refresh or elect a different pool. One probe
+does not diagnose every server or every cause.
+
+Successful questions and provisional racing losers of a successful question
+cannot trigger work. Internal-only failures, expected A/AAAA family negatives,
+valid whole-lookup NXDOMAIN/NODATA, local validation/inconsistent-result errors,
+namespace refusals, admission/capacity failures, closure, topology changes and
+caller cancellation skip. A failure during bootstrap/qualification has no data
+receipt and skips. Final semantic errors without eligible failed external wire
+evidence also skip; this API deliberately does not infer a cause from unrelated
+successful questions. Check `Skip` and `Failure` rather than guessing from text.
+
+**Bounds and timing.** `Timeout` defaults to 500ms, supports 1ms through 2s and
+covers attempt-budget wait plus the direct probe. It is also clamped to the
+failed lookup's original total deadline and the diagnostic caller's remaining
+deadline. Original caller cancellation remains binding even if a fresh context
+is passed. An expired operation is not extended; nothing is detached.
+One receipt is single-use, including busy/capacity skips after consumption.
+At most one diagnostic runs per owner, to one still-qualified endpoint, with
+one UDP dial and optional TCP fallback (maximum two dials), no retries.
+Owner-wide cooldown is stronger than per-endpoint coalescing:
+`MinInterval` defaults to 5s, supports 1s through 1h, and busy/cooling callers
+return `DiagnosticThrottled` immediately instead of creating more probes.
+These are diagnostic rate limits, not DNS answer caching.
+
+Diagnostic operations share normal owner admission, attempt capacity and
+Close cancellation/drain. Endpoint tokens are validated before dispatch and
+again after the response. A retired endpoint skips before dispatch; retirement
+during a probe reports `Ran=true` with `Skip=DiagnosticRetired`, marking the
+observed response stale. Diagnostics do not update health/backoff, qualify or
+promote servers, request refresh, alter the answer or replay the lookup.
+
+**Observations and privacy.** `DiagnosticResult` distinguishes original failure
+classification and endpoint/peer/transport from the probe's outcome, response
+code, timing and actual attempt counts. `HasResponse` distinguishes no reply
+from RCodeSuccess. `LookupID` and `Original.QuestionID` correlate with failed
+question summaries; `QuestionID` identifies the probe summary. `Observe` is
+called exactly once for each explicit API call, including skipped calls.
+Skipped pre-data errors may have no lookup ID or endpoint evidence.
+`Duration` includes this API call and cleanup, excludes its Observe callback,
+and is distinct from the original lookup and per-question summary durations.
+
+Probe summaries use purpose `diagnostic_recursion` and operation `diagnose`,
+never `application`, `qualification` or `recursion_probe`. Existing name-free
+hooks stay name-free; optional DNS attempt observations use stage
+`diagnostic_attempt`, and completed exchanges use request `diagnostic_recursion`.
+Summary callbacks are not replaced or forwarded twice. Callbacks are borrowed,
+instance-scoped, concurrent-safe consumer code: return promptly and do not
+close/reenter the owner. Reports/receipts include topology but no names, answer
+payloads, credentials, tickets, LDAP filters or raw errors. The separately
+opted-in DNS summaries reveal the random probe name and application names;
+control diagnostic retention/access accordingly.
+
+A successful probe proves only that **that probe** worked. A failed probe
+does not establish why the original lookup failed. NXDOMAIN/NODATA can be valid
+probe evidence, not broken recursion. Neither diagnostic result is resolution,
+authentication or authorization; always preserve the original returned error.
 
 Above one-slot capacity, one operation and one attempt are reserved for control:
 default 32 total operations means at most 31 concurrent data operations; default

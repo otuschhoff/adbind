@@ -1745,6 +1745,15 @@ See the [current policy/API contract](ad/README.md#dns-qualification-policy).
 This is a construction-time policy, not relay inference or mutable borrowed
 owner configuration; the D0-D5 evidence below describes its original scope.
 
+The subsequent `QualificationOptimistic` policy also proves namespace service
+without advance recursion probes but permits actual external questions/CNAME
+targets and authoritative responses without RA. Optional `Options.Diagnostics`
+captures whole-lookup failure receipts for explicit `Client.Diagnose`, not
+automatic probes. It is bounded to one failed endpoint, original deadlines,
+shared capacity, a single-use receipt and an owner-wide cooldown, without
+changing health/routing or replaying lookups. See the
+[optimistic/diagnostic contract](ad/README.md#optimistic-resolution-and-explicit-failure-diagnostics).
+
 - Resolve **all names through qualified AD DNS servers**, not only the AD zone.
   Require demonstrated recursive-response capability for those servers. There
   is no implicit OS/public/external resolver fallback or split-horizon routing.

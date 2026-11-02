@@ -34,7 +34,8 @@ type Options struct {
 	Now                                           func() time.Time
 	Label                                         func() (string, error)
 	SystemServers                                 func(context.Context) ([]netip.AddrPort, error)
-	NamespaceOnly                                 bool
+	SkipRecursionProbe                            bool
+	RequireProbeZone                              bool
 }
 
 type Issue struct {

@@ -89,6 +89,11 @@ func combinedDNSReplies(t *testing.T, current func() combinedResolver, partial b
 
 func combinedDNSRepliesWithRecursion(t *testing.T, current func() combinedResolver, partial, recursion bool) string {
 	t.Helper()
+	return combinedDNSRepliesWithPolicy(t, current, partial, recursion, nil)
+}
+
+func combinedDNSRepliesWithPolicy(t *testing.T, current func() combinedResolver, partial, recursion bool, answer func(dnsmessage.Question, *dnsmessage.Message) bool) string {
+	t.Helper()
 	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -114,6 +119,9 @@ func combinedDNSRepliesWithRecursion(t *testing.T, current func() combinedResolv
 			for _, question := range request.Questions {
 				header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 30}
 				name := question.Name.String()
+				if answer != nil && answer(question, &response) {
+					continue
+				}
 				switch question.Type {
 				case dnsmessage.TypeSRV:
 					if !strings.HasSuffix(name, ".example.test.") {

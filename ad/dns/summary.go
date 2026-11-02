@@ -18,6 +18,7 @@ const (
 	PurposeBootstrap     SummaryPurpose = "bootstrap"
 	PurposeQualification SummaryPurpose = "qualification"
 	PurposeRecursion     SummaryPurpose = "recursion_probe"
+	PurposeDiagnostic    SummaryPurpose = "diagnostic_recursion"
 )
 
 type SummaryOutcome string
@@ -117,6 +118,11 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 				Duration: time.Since(started), Outcome: summaryOutcome(err)})
 		} else {
 			current.lookupID, current.stage = dnswire.ObservationID(), stage
+		}
+	}
+	if current != nil {
+		if trace, ok := dnswire.Trace(ctx); ok {
+			current.lookupID = trace.LookupID
 		}
 	}
 	return query, current, err
