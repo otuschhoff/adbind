@@ -18,6 +18,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/discovery"
 	dnsdiscovery "github.com/otuschhoff/adbind/ad/discovery/addns"
 	"github.com/otuschhoff/adbind/ad/internal/endpointdial"
+	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	"github.com/otuschhoff/adbind/ad/internal/ldaptransport"
 	"github.com/otuschhoff/adbind/ad/kerberos"
@@ -42,15 +43,21 @@ func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
 	return adldap.NewTrustFromPEM(policy, body)
 }
 
-// Options borrows Locator, Credentials, Trust, DialContext and Hooks. The
+// Options borrows Locator, Credentials or Authentication, Trust, DialContext and Hooks. The
 // client owns only its LDAP sessions. An empty BaseDN uses verified RootDSE,
 // never a naming context guessed from a DNS name or realm.
+// Set exactly one of Credentials or Authentication. Broker authentication
+// requires Realm; Principal optionally constrains the exact case-sensitive
+// principal (realm matching is case-insensitive). Credential-owner constraints
+// remain configured on that owner, not Principal.
 type Options struct {
-	Locator       *discovery.Locator
-	Credentials   *kerberos.Credentials
-	Realm, BaseDN string
-	Trust         *Trust
-	Protection    string
+	Locator        *discovery.Locator
+	Credentials    *kerberos.Credentials
+	Authentication Authenticator
+	Principal      string
+	Realm, BaseDN  string
+	Trust          *Trust
+	Protection     string
 	// DialContext receives only discovered numeric IP:port addresses for LDAP.
 	// Implementations must honor cancellation and return promptly from Close.
 	DialContext func(context.Context, string, string) (net.Conn, error)
@@ -71,33 +78,53 @@ type KeytabOptions struct {
 }
 
 type Client struct {
-	options      Options
-	binder       *gssapi.Binder
-	dns          *addns.Client
-	discoveryDNS *dnsdiscovery.Resolver
-	owned        bool
-	mu           sync.Mutex
-	closed       bool
-	active       int
-	changed      chan struct{}
-	lifecycle    context.Context
-	cancel       context.CancelFunc
-	gate         chan struct{}
-	session      *adldap.Client
-	endpoint     discovery.Endpoint
-	base         string
+	options         Options
+	binder          adldap.Binder
+	dns             *addns.Client
+	discoveryDNS    *dnsdiscovery.Resolver
+	owned           bool
+	mu              sync.Mutex
+	closed          bool
+	active          int
+	changed         chan struct{}
+	lifecycle       context.Context
+	cancel          context.CancelFunc
+	gate            chan struct{}
+	session         *adldap.Client
+	endpoint        discovery.Endpoint
+	base            string
+	lastIdentity    AuthenticationIdentity
+	lastValidity    context.Context
+	sessionIdentity AuthenticationIdentity
 }
 
 func New(options Options) (*Client, error) {
-	if options.Locator == nil || options.Credentials == nil {
-		return nil, fmt.Errorf("explicit locator and credential owner required")
+	if options.Locator == nil || (options.Credentials == nil) == (options.Authentication == nil) {
+		return nil, fmt.Errorf("explicit locator and exactly one credential owner or authentication broker required")
 	}
 	if options.BaseDN != "" {
 		if _, err := ldap.ParseDN(options.BaseDN); err != nil {
 			return nil, fmt.Errorf("invalid directory base: %w", err)
 		}
 	}
-	binder, err := gssapi.New(options.Credentials, options.Realm)
+	var binder adldap.Binder
+	var err error
+	if options.Authentication != nil {
+		principal, realm, identityErr := krbidentity.Normalize(options.Principal, options.Realm)
+		if identityErr != nil || options.Realm == "" || realm == "" {
+			return nil, errors.Join(fmt.Errorf("broker authentication requires an explicit valid realm and optional principal"), identityErr)
+		}
+		options.Realm = realm
+		if principal != "" {
+			options.Principal = principal + "@" + realm
+		}
+		binder = operationBinder{realm: realm}
+	} else {
+		if options.Principal != "" {
+			return nil, fmt.Errorf("configure principal constraints on the credential owner, not Options.Principal")
+		}
+		binder, err = gssapi.New(options.Credentials, options.Realm)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -139,7 +166,7 @@ func NewKeytab(options KeytabOptions) (*Client, error) {
 	return client, nil
 }
 
-func (client *Client) begin(ctx context.Context) (context.Context, func(), error) {
+func (client *Client) begin(ctx context.Context) (context.Context, func(error) error, error) {
 	if ctx == nil {
 		return nil, nil, fmt.Errorf("AD operation context is nil")
 	}
@@ -169,12 +196,62 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 	}
 	select {
 	case client.gate <- struct{}{}:
-		if err := work.Err(); err != nil {
+		if err := errors.Join(work.Err(), client.lifecycle.Err()); err != nil {
 			<-client.gate
 			finish()
 			return nil, nil, err
 		}
-		return work, func() { <-client.gate; finish() }, nil
+		auth, err := client.acquireAuthentication(work)
+		if err == nil && auth != nil {
+			if auth.identity.Generation < client.lastIdentity.Generation ||
+				(auth.identity.Generation == client.lastIdentity.Generation &&
+					(auth.identity != client.lastIdentity || client.lastValidity != nil && client.lastValidity.Err() != nil)) {
+				err = ErrAuthenticationInvalidated
+			}
+		}
+		if err != nil {
+			err = errors.Join(err, work.Err(), client.lifecycle.Err(), client.dropSession(work))
+			if auth != nil {
+				auth.lease.Release()
+			}
+			<-client.gate
+			finish()
+			return nil, nil, err
+		}
+		stopAuth := func() bool { return true }
+		authCanceled := make(chan struct{})
+		if auth != nil {
+			client.lastIdentity, client.lastValidity = auth.identity, auth.validity
+			work = context.WithValue(work, authenticationKey{}, auth)
+			stopAuth = context.AfterFunc(auth.validity, func() { defer close(authCanceled); cancel() })
+			if client.session != nil && client.sessionIdentity != auth.identity {
+				if err := client.dropSession(work); err != nil {
+					if !stopAuth() {
+						<-authCanceled
+					}
+					auth.lease.Release()
+					<-client.gate
+					finish()
+					return nil, nil, err
+				}
+			}
+		}
+		return work, func(resultErr error) error {
+			if !stopAuth() {
+				<-authCanceled
+			}
+			if auth != nil {
+				auth.lease.Release()
+				resultErr = errors.Join(resultErr, auth.err())
+			}
+			resultErr = errors.Join(resultErr, work.Err(), client.lifecycle.Err())
+			if work.Err() != nil || auth != nil && auth.err() != nil || client.lifecycle.Err() != nil {
+				resultErr = errors.Join(resultErr, client.dropSession(work))
+			}
+			<-client.gate
+			finish()
+			return resultErr
+		}, nil
 	case <-work.Done():
 		err := work.Err()
 		finish()
@@ -201,13 +278,22 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 }
 
 func (client *Client) findUnique(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (entry *adldap.Entry, resultErr error) {
+	var finish func(error) error
+	defer func() {
+		if finish != nil {
+			resultErr = finish(resultErr)
+			if resultErr != nil {
+				entry = nil
+			}
+		}
+	}()
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ad_find_unique")
 	defer func() { observed(resultErr) }()
-	ctx, finish, err := client.begin(ctx)
+	var err error
+	ctx, finish, err = client.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer finish()
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_find_unique", started, resultErr) }()
 	return client.read(ctx, true, func(search *searcher, base string) (*adldap.Entry, error) {
@@ -227,13 +313,22 @@ func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (
 // SearchWithOptions applies a copied policy to this operation only. It never
 // replays a failed search without its critical controls.
 func (client *Client) SearchWithOptions(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) (entries []adldap.Entry, resultErr error) {
+	var finish func(error) error
+	defer func() {
+		if finish != nil {
+			resultErr = finish(resultErr)
+			if resultErr != nil {
+				entries = nil
+			}
+		}
+	}()
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ad_search")
 	defer func() { observed(resultErr) }()
-	ctx, finish, err := client.begin(ctx)
+	var err error
+	ctx, finish, err = client.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer finish()
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_search", started, resultErr) }()
 	private, err := searchRequest(request, options)
@@ -331,6 +426,19 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 		return err
 	}
 	client.session, client.endpoint, client.base = session, endpoint, client.options.BaseDN
+	if auth, _ := ctx.Value(authenticationKey{}).(*operationAuthentication); auth != nil {
+		client.sessionIdentity = auth.identity
+	}
+	return nil
+}
+
+func (client *Client) dropSession(ctx context.Context) error {
+	session := client.session
+	client.session, client.base = nil, ""
+	client.sessionIdentity = AuthenticationIdentity{}
+	if session != nil {
+		return session.Close(ctx)
+	}
 	return nil
 }
 

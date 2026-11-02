@@ -812,6 +812,131 @@ numeric endpoints.
   Resolver-compatible results cannot carry DNS query metadata; inspect the
   borrowed facade and configure its observation hooks for that evidence.
 
+### Application-owned broker authentication (Phase 1)
+
+`adclient.New` can borrow a broker instead of a concrete SDK credential owner:
+
+```go
+owner, err := adclient.New(adclient.Options{
+    Locator: sharedLocator,
+    Authentication: applicationBroker,
+    Realm: "CORP.EXAMPLE",
+    Principal: "collector@CORP.EXAMPLE", // Optional exact principal constraint.
+    Trust: trust,
+    Protection: "tls",
+})
+```
+
+Set **exactly one** of `Credentials` or `Authentication`. The broker path
+requires an explicit valid realm. Realms are normalized case-insensitively;
+principal components remain case-sensitive. A bare configured principal uses
+the configured realm, but leases must report a fully qualified identity.
+Malformed identities, realm/principal mismatches, missing leases, zero
+generations and noncancellable validity contexts fail before discovery or
+authenticated network work. Existing credential-owner constructors and source
+selection are unchanged; configure their principal constraints on that owner,
+not the new `Options.Principal` field.
+
+The public seam uses existing `ldap.SecurityContext` operations:
+
+```go
+type Authenticator interface {
+    Acquire(context.Context) (AuthenticationLease, error)
+}
+type AuthenticationLease interface {
+    Identity() (AuthenticationIdentity, error)
+    Context() context.Context
+    NewSecurityContext(context.Context, string, *tls.ConnectionState) (ldap.SecurityContext, error)
+    Release()
+}
+type AuthenticationIdentity struct {
+    Principal, Realm string
+    Generation uint64
+}
+```
+
+These types live in `adclient`; the snippet's `ldap` is the public SDK LDAP
+leaf, not the wire dependency. `NewSecurityContext` receives the SDK-selected
+exact `ldap/DC-host@REALM` service and verified TLS state (nil for explicit
+`gss_seal`). The transport still requires mutual authentication, confirms the
+bind, verifies TLS before invoking the factory, and requires confidentiality
+for sealed LDAP. A missing context or failed context factory/negotiation is an
+error, never anonymous authentication, another source, or a protection downgrade.
+Returned contexts are deleted on failed setup or session retirement/Close,
+including contexts returned alongside an error.
+
+**Trust/ownership:** the broker is a trusted implementation of opaque
+authentication, not an untrusted plugin whose asserted identity the SDK can
+independently prove. It must use the declared principal, implement the supplied
+mutual-authentication options, and enforce required TLS channel bindings using
+the verified state or fail explicitly. All methods must be prompt, support
+concurrent clients, and not close/reenter the observing client.
+Returned security contexts transfer to the session and must independently
+retain material until `DeleteSecContext`; a successful bound session outlives
+the operation's lease and request context. Do not tie an established context
+to the short-lived request context. No raw Kerberos client/key or temporary
+secret file is needed. Phase 1 deliberately selects the opaque-context
+alternative; it does not add an in-memory ccache importer.
+
+**Authorization and revocation contract:**
+
+1. `Acquire` authorizes **every facade operation**, including warm-session
+   `Search`/`SearchWithOptions`, typed/scoped `FindUnique` reads and `Refresh`.
+   It runs after queue admission and before discovery/connection work, within
+   the existing shared five-second operation/caller deadline. It is not merely
+   a bind callback. The broker supplies application permission/lock/expiry
+   decisions; the SDK does not implement a credential registry or inspect
+   application query policy.
+2. `Context()` is the immutable **generation-validity** context, not the
+   request's context. It must have a cancellation channel. Cancel it before
+   replacement, expiry, lock or policy revocation and deny new leases while
+   locked. Use a generation deadline for credential/policy expiry; the SDK
+   cannot infer ticket lifetimes from an opaque context.
+3. Use a nonzero, strictly increasing generation on recovery/replacement;
+   never reuse a generation/context for changed identity, material or policy.
+   The client rejects rollback and resurrection of an observed canceled
+   generation. New generations retire cached LDAP sessions and authenticated
+   RootDSE/default-base metadata before reuse.
+4. Revocation cancels active SDK work and disqualifies old warm sessions.
+   Idle revoked sessions are physically closed on the next admission or
+   client `Close`, not by an idle worker; they are never eligible for another
+   operation. Use `Close` for immediate terminal suspension/drain, then create
+   a new borrowing client after authorization is restored. A fresh generation
+   can otherwise recover on the same live client.
+5. Final publication checks occur after protocol work, synchronous observations
+   and lease release. Cancellation, client closure or generation invalidation
+   observed at that final check rejects/clears late results, preserving original
+   errors and `errors.Is`. Generation failures match
+   `ErrAuthenticationInvalidated`; identity constraints match
+   `ErrIdentityMismatch`. Cancellation/deadline and broker cancellation causes
+   remain inspectable. A stage/trace completion callback is not an authorization
+   commit receipt; a revocation during that callback can still reject the return.
+6. Release runs exactly once for each acquired lease, including validation and
+   setup failures. Close joins active/queued operations and callbacks, closes
+   only SDK-owned sessions, and never closes the borrowed locator or broker.
+   A noncooperative callback can outlive a cleanup deadline: Close returns that
+   deadline explicitly, admission stays closed, and a later Close can drain.
+
+Reporting-only `DiscoveryInventory` does not acquire authorization or perform
+network work. Borrowed leaf owners remain independently owned/policied; this
+seam does not install a global authorization hook or mutate their configuration.
+Callbacks receive no credentials, wire payloads or filters from new SDK logs.
+
+For broker composition, construct/share a public `discovery.Locator` (optionally
+using `discovery/addns.NewCached`) and pass it to `New`. `NewAD`, `NewKeytab` and
+`NewPassword` retain their existing SDK-owned credential behavior. On a
+broker-backed client, `Credentials()` returns nil; use the application broker,
+not an SDK-created credential fallback. Use keyed option literals when adopting
+the new fields.
+
+The [public-only synthetic broker fixtures](adclient/authentication_broker_test.go)
+exercise both verified TLS and sealed traffic without SDK internal/compat
+imports, credential files, raw clients or keys. They validate protocol and
+lifecycle contracts, not real broker Kerberos cryptography or native SSPI.
+Existing SDK credential/protected-wire regressions remain the cryptographic
+synthetic coverage. Endpoint pinning/provenance, configurable bulk read profiles
+and mutation support belong to later phases and are not implemented here.
+
 ### Bounded discovery reuse and migration from v0.5.0
 
 `NewAD` now enables instance-owned, memory-only discovery caching automatically.

@@ -311,7 +311,16 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 			transport.MachineBind{SPN: spn, Protection: client.options.Protection, Proxy: true,
 				NewContext: func(ctx context.Context, state *tls.ConnectionState) (transport.MachineClient, error) {
 					security, err := client.options.Binder.NewContext(ctx, client.host, state)
-					if err == nil && security != nil && client.options.Protection == "gss_seal" {
+					if err != nil {
+						if security != nil {
+							err = errors.Join(err, security.DeleteSecContext())
+						}
+						return nil, err
+					}
+					if security == nil {
+						return nil, errors.Join(ErrProtection, fmt.Errorf("binder returned no security context"))
+					}
+					if client.options.Protection == "gss_seal" {
 						if requireErr := security.RequireConfidentiality(); requireErr != nil {
 							return nil, errors.Join(requireErr, security.DeleteSecContext())
 						}

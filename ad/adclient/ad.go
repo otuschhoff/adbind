@@ -116,6 +116,8 @@ func (client *Client) DNS() (*addns.Client, error) {
 // Credentials returns a borrowed reference shared with the LDAP binder.
 // Release every acquired lease and delete every security context; do not close
 // this owner separately. Client.Close retires it only for owned constructors.
+// Broker-backed New clients return nil; use their application-owned broker,
+// not a synthesized or fallback SDK credential owner.
 func (client *Client) Credentials() *kerberos.Credentials { return client.options.Credentials }
 
 // DiscoveryInventory returns current LDAP/Kerberos candidates and existing
@@ -137,13 +139,22 @@ type RefreshResult struct {
 // Partial DNS qualification may retain a useful pool, but its error is returned
 // alongside all completed results. No credential or failed LDAP read is replayed.
 func (client *Client) Refresh(ctx context.Context) (result RefreshResult, resultErr error) {
+	var finish func(error) error
+	defer func() {
+		if finish != nil {
+			resultErr = finish(resultErr)
+			if errors.Is(resultErr, ErrAuthenticationInvalidated) || errors.Is(resultErr, context.Canceled) || errors.Is(resultErr, context.DeadlineExceeded) {
+				result = RefreshResult{}
+			}
+		}
+	}()
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ad_refresh")
 	defer func() { observed(resultErr) }()
-	ctx, finish, err := client.begin(ctx)
+	var err error
+	ctx, finish, err = client.begin(ctx)
 	if err != nil {
 		return result, err
 	}
-	defer finish()
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_refresh", started, resultErr) }()
 	if client.dns != nil {

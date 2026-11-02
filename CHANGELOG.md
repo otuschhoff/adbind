@@ -4,6 +4,48 @@ Notable application and AD SDK changes are recorded here. Application tags use
 `vX.Y.Z`; the nested Go SDK module uses `ad/vX.Y.Z`. Versions below 1.0 remain
 pre-v1; review migration notes when updating a minor version.
 
+## Unreleased
+
+### Added
+
+- Phase 1 broker-compatible authentication through borrowed
+  `adclient.Options.Authentication`, `Authenticator`, `AuthenticationLease`
+  and `AuthenticationIdentity`. Existing SDK credential-owner constructors
+  retain their behavior. Optional `Options.Principal` and explicit broker
+  realm constraints are checked before discovery/authenticated network work.
+- Every broker-backed facade operation acquires authorization, including
+  already-bound sessions and Refresh. Generation-validity cancellation,
+  monotonic generations and final publication guards prevent stale session
+  reuse and late results after revocation, deadline or Close.
+- Public-only synthetic broker fixtures use opaque contexts, verified TLS and
+  sealed LDAP without credential files, raw clients or SDK internals/compat.
+  API inventories freeze the new options and interfaces.
+
+### Lifecycle and compatibility
+
+- Generation changes retire sessions and authenticated default-base metadata;
+  borrower Close/denial does not close shared discovery/authentication owners
+  or sibling sessions. Cleanup reports unfinished callbacks explicitly.
+- Reject missing security contexts; delete contexts returned alongside factory
+  errors. Mutual authentication, verified TLS state/channel-binding handoff,
+  confidentiality and complete-result/referral policies remain enforced.
+- Document ownership, expiry/lock recovery, error classification, observation
+  boundaries and the nil `Credentials()` accessor for broker-backed clients.
+  Use keyed option literals for added fields. Broker implementations are
+  trusted and must retain scoped context material independently of operation
+  leases; no temporary-file workaround or automatic source fallback is added.
+- Scope is Phase 1 only: no opsctl changes, endpoint pinning, bulk read profile
+  changes, in-memory ccache importer, mutation API or release/version bump.
+
+### Validation
+
+- Full SDK format/tidy/staticcheck/lint/build/vet gates and seven shuffled
+  race executions; focused authentication races and composed/root
+  authentication compatibility races.
+- Root command build/vet and Windows amd64/arm64 SDK/composed-fixture
+  cross-compilation. Fixtures are synthetic; Windows checks are compile-only,
+  not live AD, production Kerberos or native SSPI qualification.
+
 ## 0.5.1 - 2026-11-02
 
 Tags: `v0.5.1` (application) and `ad/v0.5.1` (SDK).

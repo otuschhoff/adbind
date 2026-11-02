@@ -24,6 +24,22 @@ changing existing service behavior.
 
 ## 1. Recommendation and scope
 
+**Broker authentication addendum (Phase 1, unreleased):** borrowed
+`adclient.New` composition now accepts either SDK credentials or a public
+`Authenticator`, never both. The chosen broker seam returns a per-operation
+identity/generation/revocation lease and opaque `ldap.SecurityContext`; it does
+not import an application's registry or require ccache files/raw clients.
+Every facade operation, including warm reads and Refresh, acquires a grant.
+Strictly increasing generations replace sessions/default-base metadata;
+generation cancellation and post-hook/release result guards reject stale
+returns. Close is terminal and drains only SDK-owned sessions/work; shared
+brokers/locators remain borrowed. Idle revoked sessions lose eligibility
+immediately and are physically closed at next admission/Close, without a
+background worker. Existing SDK-owned constructors remain unchanged. See the
+[public broker contract](ad/README.md#application-owned-broker-authentication-phase-1)
+for trust, lifetime, error, privacy and migration semantics. Pinning, bulk
+profiles and combined opsctl adoption are subsequent independent phases.
+
 **Current implementation addendum (after v0.5.0):** `adclient.NewAD` now owns a
 bounded memory-only discovery cache through `discovery/addns.NewCached`.
 The original no-answer-cache statements below describe direct public DNS and
