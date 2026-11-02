@@ -2,8 +2,6 @@ package topology
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -53,7 +51,7 @@ func New(options Options) (*Owner, error) {
 	options.Domain, options.Site = normalize(options.Domain), normalize(options.Site)
 	options.RecursionProbeZone = normalize(options.RecursionProbeZone)
 	if !validHost(options.Domain) ||
-		(!options.NamespaceOnly || options.RecursionProbeZone != "") &&
+		(!options.SkipRecursionProbe || options.RequireProbeZone || options.RecursionProbeZone != "") &&
 			(!validHost(options.RecursionProbeZone) ||
 				len(options.RecursionProbeZone) > 228 || options.RecursionProbeZone == options.Domain ||
 				strings.HasSuffix(options.RecursionProbeZone, "."+options.Domain)) ||
@@ -130,13 +128,7 @@ func New(options Options) (*Owner, error) {
 		options.Now = time.Now
 	}
 	if options.Label == nil {
-		options.Label = func() (string, error) {
-			var bytes [12]byte
-			if _, err := rand.Read(bytes[:]); err != nil {
-				return "", err
-			}
-			return hex.EncodeToString(bytes[:]), nil
-		}
+		options.Label = dnswire.RandomLabel
 	}
 	options.Bootstrap = slices.Clone(options.Bootstrap)
 	if options.SystemServers == nil {

@@ -17,6 +17,7 @@ var _ interface {
 	Refresh(context.Context) (addns.TopologyResult, error)
 	Snapshot() addns.Snapshot
 	Close(context.Context) error
+	Diagnose(context.Context, error) addns.DiagnosticResult
 } = (*addns.Client)(nil)
 var _ func(addns.Options) (*addns.Client, error) = addns.New
 
@@ -25,7 +26,12 @@ func TestFrozenADFacadeDeclarations(t *testing.T) {
 		value  any
 		fields []string
 	}{
-		{addns.Options{}, []string{"Domain", "Site", "RecursionProbeZone", "Bootstrap", "BootstrapMethods", "DNS", "MaxCandidates", "MaxAddressesPerCandidate", "ConcurrentProbes", "RefreshTimeout", "Cadence", "MinSpacing", "MaxStale", "QualificationPolicy"}},
+		{addns.Options{}, []string{"Domain", "Site", "RecursionProbeZone", "Bootstrap", "BootstrapMethods", "DNS", "MaxCandidates", "MaxAddressesPerCandidate", "ConcurrentProbes", "RefreshTimeout", "Cadence", "MinSpacing", "MaxStale", "QualificationPolicy", "Diagnostics"}},
+		{addns.DiagnosticOptions{}, []string{"Enabled", "Timeout", "MinInterval", "Observe"}},
+		{addns.DiagnosticResult{}, []string{"LookupID", "QuestionID", "Failure", "Original", "Ran", "Skip", "Outcome", "ProbeFailure",
+			"Duration", "Server", "Address", "Transport", "RCode", "HasResponse", "ServersQueried", "Attempts"}},
+		{addns.ResolutionFailure{}, []string{"LookupID", "Kind", "Endpoints"}},
+		{addns.FailureEndpoint{}, []string{"QuestionID", "Server", "Address", "Transport", "Kind", "RCode", "HasResponse"}},
 		{addns.Server{}, []string{"Address", "Token", "QualifiedAt", "MembershipAt", "AddressAt", "Expires"}},
 		{addns.TopologyIssue{}, []string{"Stage", "Host", "Server", "Cause"}},
 		{addns.TopologyResult{}, []string{"Generation", "Candidates", "Qualified", "Unverified", "Retired", "LastProbes", "LastAttempts", "MembershipComplete", "LastAttempt", "LastSuccess", "NextRefresh", "NextRetry", "LastError", "Servers", "Issues"}},
@@ -42,7 +48,7 @@ func TestFrozenADFacadeDeclarations(t *testing.T) {
 		}
 	}
 	declared := reflect.TypeOf((*addns.Client)(nil))
-	if declared.NumMethod() != 6 {
+	if declared.NumMethod() != 7 {
 		t.Fatal("facade method inventory changed", declared.NumMethod())
 	}
 }

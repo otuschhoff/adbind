@@ -4,6 +4,85 @@ Notable application and AD SDK changes are recorded here. Application tags use
 `vX.Y.Z`; the nested Go SDK module uses `ad/vX.Y.Z`. Versions below 1.0 remain
 pre-v1; review migration notes when updating a minor version.
 
+## 0.4.2 - 2026-11-02
+
+Tags: `v0.4.2` (application) and `ad/v0.4.2` (SDK).
+The repository remains private; tags do not grant module download access.
+
+### Added
+
+- `addns.QualificationOptimistic`: prove AD namespace SOA service, then resolve
+  actual internal/external questions and required CNAME targets without an
+  advance random recursion probe. Authoritative responses need no RA; recursive
+  responses, aliases and relevant SOA-backed negatives retain validation.
+  Zero/default and namespace-only policies remain unchanged.
+- Separate `addns.Options.Diagnostics` / `adclient.ADOptions.DNS.Diagnostics`
+  and explicit `Client.Diagnose(ctx, lookupErr)`. No lookup, qualification or
+  refresh automatically launches diagnostic probes. Optimistic mode requires
+  no probe zone unless diagnostics are enabled; supplied zones remain validated.
+- Enabled diagnostics provide owner-bound `ResolutionError` receipts after
+  whole data-lookup failures, preserving original error text and errors.Is/As.
+  Owned `ResolutionFailure` and typed `DiagnosticResult` snapshots distinguish
+  original REFUSED/SERVFAIL/timeout/transport/malformed/unusable evidence,
+  negative answers, skipped reasons and actual probe outcomes/attribution.
+- Failure diagnostics require eligible failed external wire work, not failed
+  children of successful questions or successful A plus AAAA NODATA. Negatives,
+  internal-only failures, local/policy/capacity/closure/cancellation errors and
+  expired operations cannot trigger probes. Arbitrary/foreign/stale receipts
+  cannot authorize new endpoint selection.
+- One single-use receipt, one endpoint, at most UDP/TCP fallback (two dials),
+  shared owner capacity, original/caller deadlines and configurable bounded
+  timeout/cooldown prevent detached work and concurrent probe storms.
+  Diagnostics never promote servers, alter health/routing/answers, request
+  refresh or replay the failed lookup.
+- Opt-in probe summaries labeled `diagnostic_recursion`, correlated lookup and
+  question IDs, and a borrowed diagnostic callback that reports explicit skips
+  as well as work. Existing name-free hooks remain name-free.
+
+### Changed
+
+- Application CLI development defaults and build examples advance to
+  `v0.4.2+dev`. Release builds continue to inject the exact release version.
+- Pin the SDK as `github.com/otuschhoff/adbind/ad v0.4.2`. The patch version
+  is explicitly requested for these opt-in additions.
+
+### Compatibility, privacy and limitations
+
+- Diagnostic enablement is construction-time and independent of qualification
+  policy; borrowing an AD client does not grant mutable owner policy/hooks.
+  Disabled diagnostics add no probes or error wrappers. New fields require
+  keyed option literals for source compatibility.
+- Reports expose topology but no names/payloads/raw errors; separate DNS
+  summary opt-in exposes query/probe names. Callbacks are borrowed, synchronous,
+  concurrent-safe and must return promptly without closing/reentering owners.
+- Diagnostics select one eligible failed endpoint, not every candidate, and
+  skip final semantic failures without relevant failed external wire evidence.
+  Probe success proves only that the probe worked; probe failure is not a
+  causal explanation. Consumers must always retain the original lookup error.
+- No SMTP inference, ztmail changes, caching, dependency upgrades or archive
+  candidate version/replacement changes are included.
+
+### Qualification
+
+- Full `make sdk-check` passed: formatting, tidy-diff, Staticcheck,
+  golangci-lint, build, vet, tests and fixed/random shuffled repeated races.
+- Synthetic fixtures cover successful authoritative-only internal/external
+  resolution and CNAMEs with zero probes; namespace/response validation;
+  original REFUSED/SERVFAIL/malformed/transport/timeout evidence; expected
+  family negatives; explicit skip reasons; bounded concurrent failures;
+  UDP/TCP diagnostic fallback and negative probe answers; deadline/cancellation
+  binding; retirement/late-result rejection; cleanup; and unchanged error,
+  routing/health and borrowed observation semantics.
+- Complete library-contract and application DNS compatibility races passed,
+  including combined AD parent/leaf forwarding and diagnostic correlation
+  without duplicate events. Affected SDK/composition tests cross-compiled for
+  Windows amd64 and arm64.
+- CLI/release-package tests, release-version validation, all versioned Linux
+  CLI outputs and the Windows amd64 adbind CLI cross-build passed for v0.4.2.
+- These are synthetic Linux results and Windows compilation, not native
+  Windows SSPI or live AD qualification, private module download access, or
+  success of hosted release-tag workflows.
+
 ## 0.4.1 - 2026-11-02
 
 Tags: `v0.4.1` (application) and `ad/v0.4.1` (SDK).

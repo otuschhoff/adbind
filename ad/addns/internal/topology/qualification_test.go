@@ -25,7 +25,7 @@ func TestNamespaceOnlyQualificationRetainsExactNamespaceProof(t *testing.T) {
 			}
 			var labels atomic.Int32
 			owner := testOwner(t, w, func(options *Options) {
-				options.NamespaceOnly, options.RecursionProbeZone = true, ""
+				options.SkipRecursionProbe, options.RecursionProbeZone = true, ""
 				options.Label = func() (string, error) {
 					labels.Add(1)
 					return "", errors.New("must not generate a recursion label")

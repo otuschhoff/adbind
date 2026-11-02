@@ -19,7 +19,7 @@ import (
 )
 
 func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
-	for _, surface := range []string{"parent", "leaf", "namespace-parent", "namespace-leaf"} {
+	for _, surface := range []string{"parent", "leaf", "namespace-parent", "namespace-leaf", "optimistic-parent", "optimistic-leaf"} {
 		t.Run(surface, func(t *testing.T) {
 			legacy, machine := combinedFixture(t)
 			resolver, ok := legacy.Discovery.Resolver.(combinedResolver)
@@ -27,7 +27,8 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				t.Fatal("unexpected fixture resolver")
 			}
 			namespaceOnly := strings.HasPrefix(surface, "namespace-")
-			server := combinedDNSRepliesWithRecursion(t, func() combinedResolver { return resolver }, false, !namespaceOnly)
+			optimistic := strings.HasPrefix(surface, "optimistic-")
+			server := combinedDNSRepliesWithRecursion(t, func() combinedResolver { return resolver }, false, !namespaceOnly && !optimistic)
 			bootstrap, err := netip.ParseAddrPort(server)
 			if err != nil {
 				t.Fatal(err)
@@ -66,6 +67,10 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				}}}
 			if namespaceOnly {
 				options.DNS.QualificationPolicy = addns.QualificationNamespaceOnly
+				options.DNS.RecursionProbeZone = ""
+			}
+			if optimistic {
+				options.DNS.QualificationPolicy = addns.QualificationOptimistic
 				options.DNS.RecursionProbeZone = ""
 			}
 			if strings.HasSuffix(surface, "parent") {
@@ -126,7 +131,7 @@ func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
 				}
 			}
 			for _, purpose := range []dns.SummaryPurpose{dns.PurposeBootstrap, dns.PurposeDiscovery, dns.PurposeQualification, dns.PurposeRecursion, dns.PurposeApplication} {
-				if namespaceOnly && purpose == dns.PurposeRecursion {
+				if (namespaceOnly || optimistic) && purpose == dns.PurposeRecursion {
 					if purposes[purpose] {
 						t.Fatal("namespace-only fabricated recursion work")
 					}

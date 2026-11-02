@@ -31,6 +31,9 @@ type Options struct {
 	MaxCandidates, MaxAddressesPerCandidate, ConcurrentProbes int
 	RefreshTimeout, Cadence, MinSpacing, MaxStale             time.Duration
 	QualificationPolicy                                       QualificationPolicy
+	// Diagnostics enables evidence capture and explicit post-failure probes.
+	// It never enables automatic probes. See Client.Diagnose.
+	Diagnostics DiagnosticOptions
 }
 
 var (

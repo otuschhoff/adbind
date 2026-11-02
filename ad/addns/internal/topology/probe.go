@@ -219,7 +219,7 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 	if !proved {
 		return fmt.Errorf("%w: candidate did not prove AD namespace DNS service", dns.ErrUnavailable)
 	}
-	if owner.options.NamespaceOnly {
+	if owner.options.SkipRecursionProbe {
 		return nil
 	}
 	label, err := owner.options.Label()
@@ -234,6 +234,12 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 	if err != nil {
 		return err
 	}
+	return RecursionEvidence(response, name)
+}
+
+// RecursionEvidence validates the same bounded probe contract for candidate
+// qualification and supplementary diagnostics. It never mutates owner state.
+func RecursionEvidence(response *dnsmessage.Message, name string) error {
 	if response.Authoritative || !response.RecursionAvailable {
 		return fmt.Errorf("%w: candidate did not prove recursive service", dns.ErrUnavailable)
 	}

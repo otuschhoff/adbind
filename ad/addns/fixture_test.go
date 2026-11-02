@@ -155,8 +155,9 @@ func d3Client(t *testing.T, f *d3Fixture, mutate func(*Options)) *Client {
 		MaxCandidates: o.MaxCandidates, MaxAddressesPerCandidate: o.MaxAddressesPerCandidate,
 		ConcurrentProbes: o.ConcurrentProbes, RefreshTimeout: o.RefreshTimeout,
 		Cadence: o.Cadence, MinSpacing: o.MinSpacing, MaxStale: o.MaxStale, Budget: c.budget,
-		NamespaceOnly: o.QualificationPolicy == QualificationNamespaceOnly,
-		Now:           f.clock, Label: func() (string, error) { return fmt.Sprintf("proof-%d", f.labels.Add(1)), nil }})
+		SkipRecursionProbe: o.QualificationPolicy == QualificationNamespaceOnly || o.QualificationPolicy == QualificationOptimistic,
+		RequireProbeZone:   o.Diagnostics.Enabled,
+		Now:                f.clock, Label: func() (string, error) { return fmt.Sprintf("proof-%d", f.labels.Add(1)), nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
