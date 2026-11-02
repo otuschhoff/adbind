@@ -4,6 +4,68 @@ Notable application and AD SDK changes are recorded here. Application tags use
 `vX.Y.Z`; the nested Go SDK module uses `ad/vX.Y.Z`. Versions below 1.0 remain
 pre-v1; review migration notes when updating a minor version.
 
+## 0.4.1 - 2026-11-02
+
+Tags: `v0.4.1` (application) and `ad/v0.4.1` (SDK).
+The repository remains private; tags do not grant module download access.
+
+### Added
+
+- Typed `addns.Options.QualificationPolicy`, also available through
+  `adclient.ADOptions.DNS`. Zero/default and
+  `QualificationNamespaceAndRecursion` preserve existing namespace plus
+  external-recursion qualification. Invalid values return `ErrInvalidOptions`.
+- Opt-in `QualificationNamespaceOnly` retains exact AD-domain SOA qualification
+  without generating random external names, issuing recursion probes or
+  requiring `RecursionProbeZone`. A supplied probe zone is still validated,
+  but unused. Authoritative in-domain data remains valid without RA.
+- Namespace-only questions and CNAME chains are domain-confined, including
+  inline terminal positive/negative evidence and raw `Query`/`TypeCNAME`
+  results. External initial questions fail before dispatch; external required
+  alias targets fail without external wire work or partial answers. Use
+  `errors.Is(err, addns.ErrNamespaceScope)` to identify this policy refusal.
+
+### Changed
+
+- Application CLI development defaults and build examples advance to
+  `v0.4.1+dev`. Release builds continue to inject the exact release version.
+
+### Compatibility and operational limits
+
+- Policies are copied at construction. Borrowed clients cannot change their
+  owner's policy; the SDK contains no SMTP hostname inference or automatic
+  resolver/policy escalation. Separately resolving external advertised record
+  targets requires a suitably configured owner.
+- Bootstrap remains control-plane only. Candidate membership/namespace proof,
+  bounded reads, deadlines, cancellation, refresh, endpoint retirement and
+  default-mode response checks remain enforced. No answer cache or ambient
+  data resolver fallback is added.
+- DNS summaries retain truthful namespace-qualification attempts and no
+  `recursion_probe` events in namespace-only mode. Existing callbacks and
+  default observations retain their behavior.
+- Pin the SDK as `github.com/otuschhoff/adbind/ad v0.4.1`. The new option is
+  additive; keyed option literals remain compatible and zero-value policy
+  behavior is unchanged. External unkeyed option literals may require changes.
+  The patch version is explicitly requested for this opt-in addition.
+- No ztmail changes, caching feature, dependency upgrades or archive candidate
+  version/replacement changes are included.
+
+### Qualification
+
+- Full `make sdk-check` passed, including format/tidy/lint/build/vet, standard
+  tests, and fixed/random shuffled repeated races. Focused policy/DNS and
+  combined composition races also passed three repetitions.
+- Deterministic fixtures cover default recursion requirements, namespace-only
+  authoritative answers, zero random labels/probe attempts, rejected namespace
+  evidence, domain boundaries, inline/wire/external aliases, endpoint refresh
+  and retirement, invalid configuration, immutable composition and accurate
+  parent/leaf DNS observations.
+- Complete library-contract and application DNS compatibility races passed.
+  Affected SDK/composition tests cross-compiled for Windows amd64 and arm64.
+  These are synthetic Linux results and Windows compilation, not native SSPI
+  or live AD qualification, private module download access, or success of
+  hosted release-tag workflows.
+
 ## 0.4.0 - 2026-11-02
 
 Tags: `v0.4.0` (application) and `ad/v0.4.0` (SDK).

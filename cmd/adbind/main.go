@@ -34,7 +34,7 @@ import (
 	"github.com/spf13/pflag"
 )
 
-var version = "v0.4.0+dev"
+var version = "v0.4.1+dev"
 
 func main() {
 	if err := newLinuxCommand().Execute(); err != nil {

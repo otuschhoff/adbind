@@ -1,6 +1,6 @@
-// Package addns composes cache-free DNS queries with explicit AD DNS discovery and
-// recursive-capability qualification. Bootstrap is control-plane only. Every
-// admitted data lookup uses fresh wire work through a pinned qualified AD pool.
+// Package addns composes cache-free DNS queries with AD DNS discovery and explicit
+// namespace/recursive-capability qualification. Bootstrap is control-plane only.
+// Every admitted data lookup uses fresh wire work through a pinned qualified AD pool.
 // Constructors perform no I/O or worker startup. DNS is routing evidence, not
 // authentication or DNSSEC proof. Separate domains/views require separate owners.
 package addns
@@ -10,10 +10,12 @@ import (
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/dns"
+	"github.com/otuschhoff/adbind/ad/internal/dnswire"
 )
 
 // DNS specifies query work limits and borrowed concurrent-safe dial/observation
-// hooks; DNS.Servers must be empty. RecursionProbeZone is required. An empty
+// hooks; DNS.Servers must be empty. RecursionProbeZone is required only for
+// QualificationNamespaceAndRecursion (the default). An empty
 // Bootstrap reads OS DNS servers on demand and again on topology refresh;
 // these are control-plane hints, never automatically admitted data servers.
 // Hooks must return promptly and must not synchronously join their owner's Close.
@@ -28,6 +30,7 @@ type Options struct {
 	DNS                                                       dns.Options
 	MaxCandidates, MaxAddressesPerCandidate, ConcurrentProbes int
 	RefreshTimeout, Cadence, MinSpacing, MaxStale             time.Duration
+	QualificationPolicy                                       QualificationPolicy
 }
 
 var (
@@ -41,6 +44,9 @@ var (
 	ErrTopologyChanged   = dns.ErrTopologyChanged
 	ErrClosed            = dns.ErrClosed
 	ErrCleanupIncomplete = dns.ErrCleanupIncomplete
+	// ErrNamespaceScope means a question or required CNAME target is outside
+	// the configured namespace-only data scope. No broader lookup is retried.
+	ErrNamespaceScope = dnswire.ErrNamespaceScope
 )
 
 type TopologyIssue struct {

@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.4.0**, tagged **ad/v0.4.0**. Consumers can pin:
+Release: **v0.4.1**, tagged **ad/v0.4.1**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.4.0
+require github.com/otuschhoff/adbind/ad v0.4.1
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -156,8 +156,8 @@ nil prefers `BootstrapExplicit` then `BootstrapOS`; empty disables bootstrap;
 preference, while listing only one disables the other. Selection errors may
 fall back to the next enabled hint source, not to public DNS or unqualified
 data servers. Reachable AD discovery/qualification is still required after
-selecting hints. Every discovered AD data server must still pass the original
-membership, address and recursive-capability checks.
+selecting hints. Every discovered AD data server must pass membership/address
+checks and the selected qualification policy (namespace plus recursion by default).
 DNS supplies the core's limits/dial/hooks; DNS.Servers must be empty.
 Optional facade limits bound raw candidates,
 addresses and probe workers; refresh cadence/spacing/stale bounds have the
@@ -165,11 +165,79 @@ addresses and probe workers; refresh cadence/spacing/stale bounds have the
 
 Query/LookupHost/LookupSRV return the core's copied result types and proven
 absence semantics. All names and alias targets use a pinned qualified AD pool.
-External data needs RA (AA is allowed for another hosted zone); AD-zone
+By default, external data needs RA (AA is allowed for another hosted zone); AD-zone
 authoritative data is valid without RA. The external random qualification probe
 requires non-AA recursive evidence. No OS search expansion, bootstrap data
 fallback, coalescing or answer cache is used. Results expose pinned topology
 generations and nonfatal topology issues, rather than hiding failed renewal.
+
+### DNS qualification policy
+
+`addns.Options.QualificationPolicy` is a typed, construction-time choice,
+also available through `adclient.ADOptions.DNS`:
+
+| Policy | Candidate proof | Admitted data scope |
+|---|---|---|
+| Zero value or `addns.QualificationNamespaceAndRecursion` | AD-domain SOA plus random external recursion probe | All names through the qualified pool; existing recursion checks apply |
+| `addns.QualificationNamespaceOnly` | AD-domain SOA only; no random name generation or external probe | Configured domain and its subdomains, including every required CNAME target |
+
+Unknown values fail construction with `ErrInvalidOptions`. Default behavior
+is unchanged: an explicit valid external `RecursionProbeZone` is required.
+Namespace-only does not require that zone; if supplied, it must still be a
+valid external zone, but it is never probed. Every candidate must still prove
+the exact AD namespace with IN-class SOA evidence; reachability or discovery
+membership alone is not qualification. SOA evidence is not cryptographic AD
+identity or DNSSEC authentication.
+
+```go
+dnsOptions := addns.Options{
+    Domain: "corp.example.test",
+    Bootstrap: endpoints,
+    QualificationPolicy: addns.QualificationNamespaceOnly,
+    // No RecursionProbeZone needed.
+}
+owner, err := adclient.NewAD(adclient.ADOptions{
+    DNS: dnsOptions, Credentials: credentialOptions, Trust: trust,
+    DNSSummary: onDNSSummary,
+})
+```
+
+In namespace-only mode, authoritative in-domain answers do not need RA.
+Responses with neither AA nor RA are still rejected, as are malformed,
+inconsistent, incomplete, unbounded and unproven-negative responses. Queries,
+host families and inline/wire CNAME chains use the same qualified pool,
+limits, deadlines and topology tokens. There is no bootstrap-as-data fallback,
+ambient resolver, automatic policy escalation, answer cache or broadening retry.
+
+Out-of-domain `Query`, `LookupHost` and `LookupSRV` calls fail with
+`errors.Is(err, addns.ErrNamespaceScope)` **before topology/data dispatch**.
+Every CNAME target is checked even when an entire alias chain and its terminal
+positive or negative evidence arrive inline, or the caller uses raw `Query`
+(including `TypeCNAME`). An external required target fails explicitly; no
+external question is sent and no partial data or false absence is returned.
+Other advertised record targets (such as SRV/MX/NS/PTR names) remain metadata,
+not automatic resolutions or guarantees of resolvability. Resolving an
+external advertised target separately fails under the same policy.
+
+Scope comparisons normalize case/trailing dots and require a DNS label
+boundary: the domain itself, `mailgw.corp.example.test`, and
+`nested.mailgw.corp.example.test` match `corp.example.test`; neither
+`evilcorp.example.test` nor `mailgw.corp.example.test.attacker.test` matches.
+The SDK does not inspect SMTP relay names or select this policy automatically.
+Applications such as ztmail can make that decision before constructing their
+CLI-owned client. Libraries borrowing a shared AD client must respect its
+immutable policy, not mutate it or silently substitute another resolver.
+Cross-domain aliases or targets require a separately constructed owner with an
+appropriate policy.
+
+Bootstrap discovery remains control-plane work through configured numeric/OS
+hints; out-of-bailiwick discovery targets may require those hints to resolve
+them. Such answers never become data answers or bypass candidate qualification.
+Refresh, endpoint retirement, on-demand scheduling and resource/cleanup rules
+are unchanged. Summary observations retain `qualification` events with actual
+SOA attempts; namespace-only emits **no** `recursion_probe` event or fabricated
+attempt. Rejected initial questions report a failed zero-attempt summary.
+Existing default summaries and name-free hooks are unchanged.
 
 Above one-slot capacity, one operation and one attempt are reserved for control:
 default 32 total operations means at most 31 concurrent data operations; default

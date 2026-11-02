@@ -52,11 +52,13 @@ func New(options Options) (*Owner, error) {
 	options.BootstrapMethods = methods
 	options.Domain, options.Site = normalize(options.Domain), normalize(options.Site)
 	options.RecursionProbeZone = normalize(options.RecursionProbeZone)
-	if !validHost(options.Domain) || !validHost(options.RecursionProbeZone) ||
-		len(options.RecursionProbeZone) > 228 || options.RecursionProbeZone == options.Domain ||
-		strings.HasSuffix(options.RecursionProbeZone, "."+options.Domain) ||
+	if !validHost(options.Domain) ||
+		(!options.NamespaceOnly || options.RecursionProbeZone != "") &&
+			(!validHost(options.RecursionProbeZone) ||
+				len(options.RecursionProbeZone) > 228 || options.RecursionProbeZone == options.Domain ||
+				strings.HasSuffix(options.RecursionProbeZone, "."+options.Domain)) ||
 		(options.Site != "" && (!validHost(options.Site) || strings.Contains(options.Site, "."))) {
-		return nil, fmt.Errorf("%w: explicit AD domain, site and external probe zone", dns.ErrInvalidOptions)
+		return nil, fmt.Errorf("%w: explicit AD domain/site and external probe zone when recursion is required or a zone is supplied", dns.ErrInvalidOptions)
 	}
 	if _, err := netip.ParseAddr(options.Domain); err == nil {
 		return nil, fmt.Errorf("%w: domain cannot be numeric", dns.ErrInvalidOptions)

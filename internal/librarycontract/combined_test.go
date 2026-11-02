@@ -84,6 +84,11 @@ func combinedDNSState(t *testing.T, current func() combinedResolver) string {
 
 func combinedDNSReplies(t *testing.T, current func() combinedResolver, partial bool) string {
 	t.Helper()
+	return combinedDNSRepliesWithRecursion(t, current, partial, true)
+}
+
+func combinedDNSRepliesWithRecursion(t *testing.T, current func() combinedResolver, partial, recursion bool) string {
+	t.Helper()
 	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -105,7 +110,7 @@ func combinedDNSReplies(t *testing.T, current func() combinedResolver, partial b
 				return
 			}
 			resolver := current()
-			response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true, RecursionAvailable: true}, Questions: request.Questions}
+			response := dnsmessage.Message{Header: dnsmessage.Header{ID: request.ID, Response: true, Authoritative: true, RecursionAvailable: recursion}, Questions: request.Questions}
 			for _, question := range request.Questions {
 				header := dnsmessage.ResourceHeader{Name: question.Name, Type: question.Type, Class: dnsmessage.ClassINET, TTL: 30}
 				name := question.Name.String()
@@ -122,6 +127,10 @@ func combinedDNSReplies(t *testing.T, current func() combinedResolver, partial b
 					response.Answers = append(response.Answers, dnsmessage.Resource{Header: header, Body: &dnsmessage.SRVResource{Port: port, Target: dnsmessage.MustNewName(resolver.hostname() + ".")}})
 				case dnsmessage.TypeA:
 					if strings.HasSuffix(name, ".external.test.") {
+						if !recursion {
+							t.Error("namespace-only composition issued external probe", name)
+							return
+						}
 						response.Authoritative = false
 						response.RecursionAvailable = true
 					} else if partial && name == "unavailable.example.test." {

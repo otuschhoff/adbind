@@ -26,6 +26,7 @@ func answerData(message *dnsmessage.Message, query dnsmessage.Question) ([]dnsme
 			if err != nil {
 				return nil, "", malformedName(err)
 			}
+
 			if alias != "" && alias != normalized.Name.String() {
 				return nil, "", ErrInconsistent
 			}
@@ -36,6 +37,32 @@ func answerData(message *dnsmessage.Message, query dnsmessage.Question) ([]dnsme
 		return nil, "", ErrInconsistent
 	}
 	return records, alias, nil
+}
+
+// Check even inline CNAME evidence and raw Query responses: an external
+// terminal record must not bypass namespace confinement without another dial.
+func namespaceAliases(policy dnswire.QueryPolicy, message *dnsmessage.Message, query dnsmessage.Question, limit int) error {
+	seen := make(map[string]bool)
+	for {
+		if err := policy.CheckQuestion(query); err != nil {
+			return err
+		}
+		if seen[query.Name.String()] {
+			return ErrInconsistent
+		}
+		seen[query.Name.String()] = true
+		_, alias, err := answerData(message, query)
+		if err != nil || alias == "" {
+			return err
+		}
+		if len(seen) > limit {
+			return ErrCapacity
+		}
+		query, err = question(alias, query.Type)
+		if err != nil {
+			return malformedName(err)
+		}
+	}
 }
 
 func (client *Client) lookup(current *operation, name string, kind dnsmessage.Type, remaining *int) ([]dnsmessage.Resource, string, error) {

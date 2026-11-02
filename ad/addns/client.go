@@ -37,6 +37,13 @@ type Client struct {
 }
 
 func New(options Options) (*Client, error) {
+	switch options.QualificationPolicy {
+	case "", QualificationNamespaceAndRecursion:
+		options.QualificationPolicy = QualificationNamespaceAndRecursion
+	case QualificationNamespaceOnly:
+	default:
+		return nil, fmt.Errorf("%w: unsupported DNS qualification policy", ErrInvalidOptions)
+	}
 	if options.DNS.MaxAttempts == 0 {
 		options.DNS.MaxAttempts = dns.DefaultMaxAttempts
 	}
@@ -65,6 +72,7 @@ func New(options Options) (*Client, error) {
 		MaxAddressesPerCandidate: options.MaxAddressesPerCandidate, ConcurrentProbes: options.ConcurrentProbes,
 		RefreshTimeout: options.RefreshTimeout, Cadence: options.Cadence, MinSpacing: options.MinSpacing,
 		MaxStale: options.MaxStale, Budget: budget,
+		NamespaceOnly: options.QualificationPolicy == QualificationNamespaceOnly,
 	})
 	if err != nil {
 		return nil, err
@@ -167,7 +175,8 @@ func (client *Client) prepare(current *operation) (context.Context, *dns.Client,
 		return nil, nil, topology.Plan{}, err
 	}
 	byAddress := make(map[netip.AddrPort]topology.Server, len(plan.Servers))
-	policy := dnswire.QueryPolicy{Generation: plan.Generation, Domain: client.options.Domain}
+	policy := client.queryPolicy()
+	policy.Generation = plan.Generation
 	for _, server := range plan.Servers {
 		byAddress[server.Address] = server
 		policy.Servers = append(policy.Servers, dnswire.ServerIdentity{Address: server.Address, Token: server.Token})

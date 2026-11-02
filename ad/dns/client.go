@@ -424,7 +424,7 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 	}
 	if currentTarget && token >= target.finished && contextFailure(ctx) == nil &&
 		eligible && !errors.Is(result.err, context.Canceled) && !errors.Is(result.err, ErrCapacity) &&
-		!errors.Is(result.err, ErrTopologyChanged) {
+		!errors.Is(result.err, ErrTopologyChanged) && !errors.Is(result.err, dnswire.ErrNamespaceScope) {
 		target.finished = token
 		if result.err == nil || errors.Is(result.err, ErrNoData) || errors.Is(result.err, ErrNotFound) {
 			target.failures, target.next = 0, time.Time{}
@@ -438,13 +438,20 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 	if owned && eligible && policy.Failed != nil && result.err != nil &&
 		contextFailure(ctx) == nil && !errors.Is(result.err, ErrNotFound) && !errors.Is(result.err, ErrNoData) &&
 		!errors.Is(result.err, context.Canceled) && !errors.Is(result.err, ErrCapacity) && !errors.Is(result.err, ErrTopologyChanged) {
-		policy.Failed(target.server, result.err)
+		if !errors.Is(result.err, dnswire.ErrNamespaceScope) {
+			policy.Failed(target.server, result.err)
+		}
 	}
 	client.observe(Event{Stage: "attempt", Kind: query.Type, Server: target.server, Generation: current.meta.Generation, Duration: time.Since(started), Err: result.err})
 	return result
 }
 
 func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dnsmessage.Question, aliasLimit int) error {
+	if policy, owned := dnswire.Policy(ctx); owned && policy.NamespaceOnly {
+		if err := namespaceAliases(policy, message, query, aliasLimit); err != nil {
+			return err
+		}
+	}
 	if message.RCode != dnsmessage.RCodeSuccess && message.RCode != dnsmessage.RCodeNameError {
 		return fmt.Errorf("%w: response code %d", ErrUnavailable, message.RCode)
 	}
@@ -524,6 +531,11 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 			summary.Duration, summary.Outcome = time.Since(started), summaryOutcome(resultErr)
 			hook(summary)
 		}()
+	}
+	if policy, owned := dnswire.Policy(work); owned {
+		if err := policy.CheckQuestion(query); err != nil {
+			return nil, err
+		}
 	}
 	var failures []error
 	var negatives []outcome

@@ -219,6 +219,9 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 	if !proved {
 		return fmt.Errorf("%w: candidate did not prove AD namespace DNS service", dns.ErrUnavailable)
 	}
+	if owner.options.NamespaceOnly {
+		return nil
+	}
 	label, err := owner.options.Label()
 	if err != nil {
 		return err

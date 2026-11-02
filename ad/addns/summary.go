@@ -43,6 +43,9 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 		return nil, nil, nil, plan, err
 	}
 	name = query.Name.String()
+	if err = client.queryPolicy().CheckQuestion(query); err != nil {
+		return nil, nil, nil, plan, err
+	}
 	current, err = client.begin(ctx, false)
 	if err != nil {
 		return nil, nil, nil, plan, err
@@ -52,4 +55,9 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 		err = client.publication(current, err)
 	}
 	return current, work, owner, plan, err
+}
+
+func (client *Client) queryPolicy() dnswire.QueryPolicy {
+	return dnswire.QueryPolicy{Domain: client.options.Domain,
+		NamespaceOnly: client.options.QualificationPolicy == QualificationNamespaceOnly}
 }
