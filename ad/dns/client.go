@@ -531,6 +531,30 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 	work := current.ctx
 	work, observed := client.options.Hooks.StartOperation(work, "dns_question")
 	defer func() { observed(resultErr) }()
+	retention := time.Duration(1<<63 - 1)
+	if cache := dnswire.QuestionCacheFrom(work); cache != nil {
+		if policy, owned := dnswire.Policy(work); owned {
+			cached := cache.BeginQuestion(work, policy.Generation, query)
+			if message, ok := cached.Get(); ok {
+				if err := policy.CheckQuestion(query); err != nil {
+					return nil, err
+				}
+				for _, endpoint := range current.plan {
+					current.used[endpoint] = struct{}{}
+				}
+				return message, responseOutcome(work, message, query, client.options.MaxAliases)
+			}
+			started := cache.Now()
+			defer func() {
+				if (resultErr == nil || errors.Is(resultErr, ErrNotFound) || errors.Is(resultErr, ErrNoData)) &&
+					dnswire.ContextError(work) == nil {
+					cached.Put(response, started, retention)
+				} else {
+					cached.Failed()
+				}
+			}()
+		}
+	}
 	var summary SummaryEvent
 	questionID := uint64(0)
 	if trace, ok := dnswire.Trace(work); ok {
@@ -614,6 +638,7 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 			return nil, errors.Join(append([]error{ErrInconsistent}, failures...)...)
 		}
 		for _, result := range negatives {
+			retention = min(retention, dnswire.AnswerTTL(result.message, time.Duration(1<<63-1)))
 			if client.options.Summary != nil {
 				summary.Responses = append(summary.Responses, summaryResponse(result))
 			}
@@ -625,7 +650,7 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 		if len(summary.Responses) == 1 {
 			summary.Winner = summary.Responses[0]
 		}
-		return nil, errors.Join(append([]error{negative}, failures...)...)
+		return negatives[0].message, errors.Join(append([]error{negative}, failures...)...)
 	}
 	return nil, errors.Join(append([]error{ErrUnavailable}, failures...)...)
 }

@@ -82,6 +82,8 @@ func TestADConstructorRejectsCompetingPathsAndRollsBack(t *testing.T) {
 		func(options *ADOptions) { options.Discovery.Domain = "other.test" },
 		func(options *ADOptions) { options.Discovery.DNSServers = []string{"192.0.2.1:53"} },
 		func(options *ADOptions) { options.Discovery.Resolver = &refusingResolver{} },
+		func(options *ADOptions) { options.Discovery.CacheMaxEntries = -1 },
+		func(options *ADOptions) { options.Discovery.CacheMaxBytes = 1 },
 		func(options *ADOptions) { options.Credentials.Keytab = "relative" },
 		func(options *ADOptions) { options.Credentials.Principal = "mailer@OTHER.TEST" },
 		func(options *ADOptions) { options.Credentials.KDCProvider = kerberos.KDCProviderFunc(nil) },
@@ -103,6 +105,7 @@ func TestADConstructorRejectsCompetingPathsAndRollsBack(t *testing.T) {
 
 func TestADConstructorDiscoversBootstrapAndDefaultsRealmWithoutIO(t *testing.T) {
 	options := adOptions(t)
+	options.Discovery.CacheMaxEntries, options.Discovery.CacheMaxBytes = 16, 4096
 	options.DNS.Bootstrap = nil
 	options.Credentials.Principal, options.Credentials.Realm = "", ""
 	owner, err := NewAD(options)

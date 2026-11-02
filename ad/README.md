@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.5.0**, tagged **ad/v0.5.0**. Consumers can pin:
+Release: **v0.5.1**, tagged **ad/v0.5.1**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.5.0
+require github.com/otuschhoff/adbind/ad v0.5.1
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -24,7 +24,7 @@ Repository access remains private; a version tag does not grant download access.
 | [directory](directory) | Schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
 | [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
-| [discovery/addns](discovery/addns) | Optional borrowed AD DNS-to-discovery adapter; normally wired by `adclient.NewAD` |
+| [discovery/addns](discovery/addns) | Borrowed AD DNS-to-discovery adapter; bounded memory reuse in `NewCached` and `adclient.NewAD`; `New` stays cache-free |
 | [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
 | [kerberos/keytab](kerberos/keytab) | Read-only principal inspection and selection |
 | [kerberos/discovery](kerberos/discovery) | Optional locator-to-KDC-provider adapter |
@@ -90,8 +90,10 @@ The [AD-aware DNS design](../GO_LIBRARY_DESIGN.md#ad-aware-dns-track) separates
 the explicit-server DNS core from the implemented AD-aware facade.
 `ad/dns` has typed IN queries (A/AAAA/SRV/MX/TXT/NS/SOA/PTR/CNAME), complete
 host/SRV convenience lookups, atomic server replacement and independent Close.
-It does not discover AD servers, read OS resolver configuration or retain
-positive/negative answers; every admitted data operation uses fresh wire work.
+It does not discover AD servers, read OS resolver configuration or independently
+retain positive/negative answers; direct public operations use fresh wire work.
+Only the composed discovery adapter supplies private question-cache access;
+the core's compiled closure still excludes the answer store.
 The `ad/addns` facade is implemented and qualified in D3's offline
 private-fixture, source-bootstrap scope and composes the
 qualified private D2 topology owner. D4's compatible adoption is qualified in
@@ -210,7 +212,8 @@ Responses with neither AA nor RA are still rejected, as are malformed,
 inconsistent, incomplete, unbounded and unproven-negative responses. Queries,
 host families and inline/wire CNAME chains use the same qualified pool,
 limits, deadlines and topology tokens. There is no bootstrap-as-data fallback,
-ambient resolver, automatic policy escalation, answer cache or broadening retry.
+ambient resolver, automatic policy escalation or broadening retry. Direct DNS
+APIs remain cache-free; composed discovery reuse is described below.
 
 Out-of-domain `Query`, `LookupHost` and `LookupSRV` calls fail with
 `errors.Is(err, addns.ErrNamespaceScope)` **before topology/data dispatch**.
@@ -254,7 +257,8 @@ responses still require RA. Alias consistency/loop/step checks, complete
 A/AAAA aggregation, relevant SOA-backed negative proof, response codes, bounded
 wire validation and topology publication checks remain enforced. The SDK
 does not guess SMTP policy, substitute bootstrap data, use an ambient data
-resolver, expand the pool, cache answers or resend failed application queries.
+resolver, expand the pool or resend failed application queries. Direct DNS
+APIs remain cache-free; composed discovery may reuse validated dependencies.
 
 Neither construction, successful qualification, refresh nor normal resolution
 generates a synthetic recursion probe in optimistic mode. Diagnostics are a
@@ -773,12 +777,15 @@ Trust: trust})`, where `DNS` is `addns.Options` and `Credentials` is
 An omitted credential realm defaults to the DNS domain; file/SSPI identity must
 match that scope. Principals can be discovered without reading files at construction.
 Load trust separately. Construction performs no file/network I/O.
-Service discovery borrows the owned cache-free AD DNS facade; KDC and LDAP
+Service discovery borrows the owned AD DNS facade through a bounded memory
+cache; direct `owner.DNS()` queries remain cache-free. KDC and LDAP
 connections dial discovered numeric addresses while retaining logical
 FQDN/SRV-port identities for Kerberos and TLS. SSPI instead uses Windows' native
 Kerberos ticket acquisition and KDC routing, not the SDK's KDC dialer.
-Competing resolver/server/cache options, KDC providers and credential dialers
-are rejected. DNS dial hooks and LDAP `DialContext` receive numeric endpoints.
+Competing resolver/server options, KDC providers and credential dialers
+are rejected. `Discovery.CacheMaxEntries` and `Discovery.CacheMaxBytes` bound
+the owned discovery cache. DNS dial hooks and LDAP `DialContext` receive
+numeric endpoints.
 
 - `owner.DNS()` returns a borrowed AD DNS facade for typed queries and complete
   host/SRV lookups, including metadata and topology diagnostics.
@@ -800,10 +807,92 @@ are rejected. DNS dial hooks and LDAP `DialContext` receive numeric endpoints.
   `member`/`memberOf` values.
 - `owner.Refresh(ctx)` requalifies AD DNS and refreshes LDAP/KDC service topology.
   A partially qualified usable pool still returns its DNS error alongside all
-  completed results. The adapter's void `Invalidate` only denotes cache
-  invalidation (there are no reusable answers), not DNS topology refresh.
+  completed results. The adapter's void `Invalidate` discards reusable
+  discovery answers/dependency leases without I/O, not DNS topology refresh.
   Resolver-compatible results cannot carry DNS query metadata; inspect the
   borrowed facade and configure its observation hooks for that evidence.
+
+### Bounded discovery reuse and migration from v0.5.0
+
+`NewAD` now enables instance-owned, memory-only discovery caching automatically.
+No consumer deduplication, disk store, background refresh or configuration
+change is required. Fresh sequential `Locate` calls reuse current role/site
+topology; LDAP and Kerberos retain distinct SRV questions but share identical
+DC host A/AAAA and alias questions. Generic borrowed resolvers and
+`discovery/addns.New` retain their existing cache-free behavior.
+
+The public adapter inventory is:
+
+```go
+type CacheOptions struct { MaxEntries, MaxBytes int }
+func NewCached(*addns.Client, CacheOptions) (*Resolver, error)
+func (*Resolver) Close(context.Context) error
+```
+
+Separately composed callers close `NewCached` before its borrowed DNS owner.
+`NewAD` owns and closes that adapter automatically; borrowing an AD client
+neither changes its policy/hooks nor creates a new cache.
+
+- **Freshness:** discovery reuse expires at the earliest required SRV,
+  address, CNAME or expected-family negative dependency. TTLs start before
+  question exchange, not after it. Zero-TTL questions are not retained and
+  prevent persistent topology reuse. Negatives require existing consistent,
+  relevant SOA proof and expire at the minimum of SOA TTL, SOA MINIMUM,
+  alias-chain TTLs and one minute. No negative evidence means no negative
+  cache entry.
+- **Atomicity:** complete host/SRV validation precedes publication of newly
+  fetched questions. Cancellation, deadlines, transport/protocol failures,
+  inconsistent families and other partial failures publish no new answers.
+  Previously valid independent entries are not erased by a failed lookup.
+  Partial discovery/site/address issues do not become reusable successful
+  topology, even when individual DNS dependencies remain valid.
+- **Invalidation:** DNS generation changes discard the question store and
+  invalidate dependent topology. Qualification expiry or due topology refresh
+  also prevents locator reuse. `owner.Refresh` invalidates discovery once,
+  requalifies DNS and freshly rebuilds both roles without discarding its newly
+  refreshed sibling role. Standalone adapter `Invalidate(name)` conservatively
+  invalidates **all** its discovery questions/leases; `Refresh` also forwards
+  DNS requalification. Older in-flight work cannot repopulate invalidated/newer
+  state. Already admitted overlapping operations may finish their validated
+  result; subsequent calls must revalidate. There is no stale-on-error mode.
+- **Bounds/lifecycle:** defaults are 4096 question entries and 16 MiB encoded
+  packet/key accounting (not a total-process RSS limit); supported ranges are
+  1–1,000,000 entries and 4096 bytes–1 GiB. Returned data is caller-owned.
+  At most 32 adapter callers share bounded five-second producers; equivalent
+  normalized host/SRV calls coalesce. One canceled waiter does not cancel
+  surviving waiters; the last waiter cancels/joins work. Temporary validation
+  staging is bounded by the DNS alias/question/response limits and admission.
+  Close stops admission, drains producers/callers and releases answer/dependency
+  cache state; bounded final discovery inventory remains available.
+- **Health/policy:** topology hits use the current route-health ordering and
+  admission/backoff; they do not reset health, replay LDAP reads, or pin a failed
+  endpoint. Namespace/policy isolation follows the immutable borrowed DNS owner;
+  role/site questions remain separate. Only qualified data answers are cached,
+  never bootstrap evidence or an ambient resolver's answers. Optimistic
+  successful resolution adds no external recursion probes.
+- **Observations/privacy:** cache hits emit no wire summary, exchange event,
+  attempt trace, fresh peer evidence or reusable DNS diagnostic receipt.
+  Operation traces remain paired; question operations on adapter hits can have
+  no child wire work. Full topology hits emit only the caller's discovery
+  operation, not a producer/publication or duplicate advertisements. Hooks
+  remain borrowed and run outside cache locks; no extra names or payloads are
+  logged. Existing topology/query-name opt-ins retain their privacy semantics.
+
+The synthetic protected-LDAP/KDC `NewAD` integration fixture measures actual
+DNS exchanges, not logical calls:
+
+| Workflow | v0.5.0-style cache-free control | `NewAD` |
+|---|---:|---:|
+| Cold authenticated RootDSE | 14 | 9 |
+| Three subsequent canonical-user reads, additional | 9 | 0 |
+| Total through those reads | 23 | 9 |
+
+The control reconstructs the original cache-free adapter composition; it is
+not a benchmark of an old release binary or a live AD deployment. Necessary
+remaining wire work includes cold bootstrap/qualification, distinct role/site
+SRV questions, TTL/zero-TTL expiry, explicit refresh, changed DNS generations,
+capacity eviction and incomplete discovery. Direct application DNS still
+performs fresh wire work (two A/AAAA exchanges per host lookup in this fixture).
 
 For the canonical-mail workflow:
 

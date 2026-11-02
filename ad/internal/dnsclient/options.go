@@ -94,6 +94,16 @@ func (cache *Cache) Snapshot() (entries, bytes int) {
 	return len(cache.entries), cache.bytes
 }
 
+// Clear discards retained memory and prevents older producers publishing it.
+// Memory-only users do not install a Store.
+func (cache *Cache) Clear() {
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	cache.epoch++
+	clear(cache.entries)
+	cache.bytes = 0
+}
+
 func (cache *Cache) SetLimits(entries, bytes int) error {
 	if entries < MinCacheEntries || entries > MaxCacheEntries || bytes < MinCacheBytes || bytes > MaxCacheBytes {
 		return errors.New("invalid DNS cache limits")

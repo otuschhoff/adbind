@@ -59,6 +59,8 @@ type Resolver interface {
 // Domain, Site and server hostnames use ASCII DNS labels. DialContext must
 // honor cancellation. MaxControllers bounds each raw SRV response and the
 // combined distinct endpoint count per role; excess data is an error.
+// Cache bounds apply to owned DNS, or NewAD's owned discovery adapter. A
+// generic borrowed Resolver owns its caching and rejects these limits.
 type Options struct {
 	Domain, Site       string
 	DNSServers         []string
