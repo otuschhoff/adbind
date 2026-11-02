@@ -4,6 +4,15 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
+Release: **v0.3.0**, tagged **ad/v0.3.0**. Consumers can pin:
+
+```go
+require github.com/otuschhoff/adbind/ad v0.3.0
+```
+
+See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
+Repository access remains private; a version tag does not grant download access.
+
 ## Choose a leaf
 
 | Package | Contract |
@@ -50,7 +59,7 @@ the SDK client. The DNS-to-discovery adapter may be imported as `dnsdiscovery`
 from `github.com/otuschhoff/adbind/ad/discovery/addns` when composing leaves
 manually; the combined client wires it without an extra application import.
 
-### Breaking import migration (unpublished SDK)
+### Breaking import migration (before the first SDK tag)
 
 The public paths were deliberately migrated, not retained as deprecated aliases:
 
@@ -66,7 +75,8 @@ Update both import strings and qualifiers (`client.NewAD` becomes
 Retired paths no longer build. API behavior, types, constructors, ownership,
 limits and protection policies otherwise remain unchanged. The module path
 and local development `replace` target remain `github.com/otuschhoff/adbind/ad`
-and the SDK directory. No release/tag/publication is implied by this migration.
+and the SDK directory. This migration is included in the first SDK tag,
+`ad/v0.3.0`; there are no deprecated aliases for the old import paths.
 
 Importing a leaf selects its Go package closure, not the daemon. A single SDK
 manifest still requires modules used by other SDK features. Downstream `go mod
@@ -593,9 +603,11 @@ one recipient; it does not implement SMTP delivery or sendmail compatibility.
 ## Versioning and compatibility
 
 The SDK starts pre-v1: tags are `ad/v0.x.y`, while root application tags remain
-`v...`. Candidate qualification currently uses synthetic `v0.1.0-rc.1`, not a
-published tag. A future v2 SDK requires `/v2` in the module/import path.
-Do not infer SDK versions or compatibility from application tags.
+`v...`. The first SDK tag is `ad/v0.3.0`, intentionally aligned with application
+`v0.3.0`; the module version consumed by Go is `v0.3.0`, not `ad/v0.3.0`.
+Archive qualification still uses synthetic `v0.1.0-rc.1` independently of
+release tags. A future v2 SDK requires `/v2` in the module/import path.
+Do not infer future SDK versions or compatibility from application tags.
 
 Public leaf contracts cover documented ownership, errors, dependency boundaries
 and limits as well as signatures. Breaking changes require explicit migration
@@ -647,7 +659,7 @@ ordinary downstream `require`, `GOWORK=off`, empty per-consumer module caches an
 a private file proxy containing exact prerequisite/candidate archives.
 Application candidates require the SDK's candidate version and contain **no
 replace** directive. The approved checkout-only `replace ... => ./ad` remains
-for development until an actual SDK version is published. No fork replacement,
+for monorepo development; release tagging does not change that wiring. No fork replacement,
 copied consumer sum file, workspace or sibling source checkout is accepted in
 archive consumers. Module archives use deterministic synthetic timestamps;
 they are evidence of source-bound consumability, not Go-proxy publication.

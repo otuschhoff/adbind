@@ -1,0 +1,120 @@
+# Changelog
+
+Notable application and AD SDK changes are recorded here. Application tags use
+`vX.Y.Z`; the nested Go SDK module uses `ad/vX.Y.Z`. Versions below 1.0 remain
+pre-v1; review migration notes when updating a minor version.
+
+## 0.3.0 - 2026-11-02
+
+Tags: `v0.3.0` (application) and `ad/v0.3.0` (SDK).
+This is the first versioned SDK tag; earlier SDK consumers used commit
+pseudo-versions. The repository remains private.
+
+### Added
+
+- Per-search `adclient.SearchOptions{SingleNamingContext: true}` and
+  `Client.SearchWithOptions` for explicit AD naming-context confinement.
+- Immutable borrowed `Client.WithSearchOptions` views supporting raw searches,
+  unique reads, `Users()` and `Groups()` without changing shared-client policy.
+  Concurrent scoped and ordinary consumers share existing protected sessions
+  and ownership safely.
+- Critical, value-less Microsoft domain-scope control
+  `1.2.840.113556.1.4.1339`, preserving SDK paging and compatible caller controls.
+  Equivalent controls are normalized; conflicting controls return
+  `adclient.ErrSearchPolicy`. No unscoped retry is attempted on server refusal.
+- `adclient.ErrReferralRejected` and `ldap.ErrReferralRejected` for
+  machine-readable local referral rejection, distinct from server-originated
+  LDAP refusals. Diagnostics redact referral URLs and payloads and retain
+  server/peer attribution.
+
+### Changed
+
+- Application CLI development defaults and documented build examples advance
+  from `v0.2.1+dev` to `v0.3.0+dev`. Release builds continue to inject the exact
+  release version.
+- Local referral rejection now explicitly identifies the SDK in its message.
+  The bounded path retains its legacy LDAP unwilling-to-perform result
+  classification; use `errors.Is(err, adclient.ErrReferralRejected)` to
+  distinguish local rejection from a server refusal.
+
+### Migration and compatibility
+
+- Existing `Search`, directory helpers and zero-value search options retain
+  their current behavior. No global default is changed.
+- For a domain-local canonical-mail lookup:
+
+  ```go
+  local := owner.WithSearchOptions(adclient.SearchOptions{
+      SingleNamingContext: true,
+  })
+  user, err := local.Users().FindBySAM(ctx, account)
+  if err != nil {
+      return "", err
+  }
+  return user.CanonicalMail()
+  ```
+
+- Pin the SDK module as
+  `github.com/otuschhoff/adbind/ad v0.3.0`. The `ad/` prefix belongs to the Git
+  tag, not the module version. Private repository access is still required.
+- Consumers predating the namespace restructuring must migrate `client` to
+  `adclient`, `dns/ad` to `addns`, `ldapclient` to `ldap`, and
+  `discovery/dnsad` to `discovery/addns`; see the
+  [SDK import migration](ad/README.md#breaking-import-migration-before-the-first-sdk-tag).
+  Retired paths do not have compatibility aliases.
+- Scoped raw searches require a nonempty explicit base. Typed default-base
+  lookups first obtain RootDSE unpaged and unscoped, then scope the actual
+  directory search. Ordinary base-object reads remain unpaged.
+- Naming-context confinement is not referral chasing or forest-wide search.
+  A scoped absence is absence only in the selected naming context. Unsupported
+  critical controls and unexpected referrals remain errors; do not broaden
+  queries silently or forward credentials to referral destinations.
+- Keep closing only the original client. Views retain the same lifecycle,
+  protection, discovery, deadlines, capacities and observation hooks.
+  Monorepo development requirements/replacements are unchanged.
+
+### Qualification
+
+- Synthetic Linux protected TLS/GSS fixtures cover exact control encoding,
+  request ownership, scoped paging and session reuse, concurrent policy
+  isolation, server/control refusals, referral rejection, paging/cookie errors,
+  limits, cancellation/deadlines, and absent/ambiguous unique results.
+- Focused SDK and composition races passed three repetitions. SDK
+  format/tidy/lint/build/vet and affected application compatibility races passed.
+  Hosted SDK qualification passed for the implementation commit
+  `ab0a14df26ce0ff82b272feaef897dc672843184`.
+- Affected SDK and composition tests cross-compiled for Windows amd64 and arm64.
+  These results do not establish native Windows SSPI or live AD validation,
+  public proxy/checksum availability, or success of release-tag workflows.
+
+## 0.2.1 - 2026-11-02
+
+Application tag: `v0.2.1`. No corresponding SDK tag was published.
+
+### Fixed
+
+- Protected SDK RootDSE and ordinary base-object reads no longer require
+  irrelevant paging receipts. Successful empty-DN RootDSE responses can supply
+  `defaultNamingContext` before the canonical-user subtree lookup.
+- Base-object reads use a bounded private unpaged request and reject impossible
+  multi-entry results. Caller requests remain unchanged. Strict paging for
+  one-level/subtree searches, cookie progression, result-code validation,
+  referrals rejection, cancellation and entry/byte budgets remain enforced.
+- Paging errors distinguish missing, duplicate, malformed and oversized
+  responses without including filters, cookies or payloads. Completed wire
+  exchanges remain distinct from final search validation.
+
+### Qualification
+
+- Protected synthetic RootDSE/base/canonical-user/session-reuse regressions,
+  focused races, SDK quality checks and Windows test cross-compilation passed.
+  SDK CI passed at implementation commit
+  `ef0ec959ecdcde75d10b400116f418148814e256`.
+- The preceding general CI retained a Windows 2022 LDAP proxy live-wire test
+  failure; the application tag was not a claim that all native gates passed.
+
+## Earlier history
+
+`v0.2.0` predates this maintained changelog. Consult the commit history and
+architecture documents for earlier implementation decisions; no retrospective
+claim is made that every historical revision was individually qualified.

@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var version = "v0.2.1+dev"
+var version = "v0.3.0+dev"
 
 func main() {
 	if err := logging.Init(true); err != nil {
