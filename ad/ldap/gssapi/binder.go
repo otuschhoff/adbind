@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
@@ -25,14 +26,7 @@ func New(credentials *kerberos.Credentials, realm string) (*Binder, error) {
 }
 
 func (binder *Binder) SPN(host string) (string, error) {
-	if host == "" || strings.ContainsAny(host, "/@\\\x00\r\n\t ") {
-		return "", fmt.Errorf("exact LDAP hostname required")
-	}
-	spn := "ldap/" + strings.TrimSuffix(host, ".")
-	if binder.realm != "" {
-		spn += "@" + binder.realm
-	}
-	return spn, nil
+	return krbidentity.LDAPService(host, binder.realm)
 }
 
 type security struct{ kerberos.SecurityContext }
