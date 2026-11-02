@@ -265,7 +265,9 @@ func ResponseError(message *dnsmessage.Message) error {
 	}
 }
 
-func (r *Resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question) (*dnsmessage.Message, error) {
+func (r *Resolver) ResolveDNS(ctx context.Context, question dnsmessage.Question) (answer *dnsmessage.Message, resultErr error) {
+	ctx, observed := r.Hooks.StartOperation(ctx, "dns_resolve")
+	defer func() { observed(resultErr) }()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -369,7 +371,7 @@ func (r *Resolver) lookupWireTiers(ctx context.Context, question dnsmessage.Ques
 			}
 			attempt, stop := context.WithTimeout(work, attemptTimeout)
 			var exchanges []completedExchange
-			message, err := exchange(attempt, job.server, question, r.Dial, func(event completedExchange) {
+			message, err := exchange(dnswire.WithHooks(attempt, r.Hooks), job.server, question, r.Dial, func(event completedExchange) {
 				exchanges = append(exchanges, event)
 			})
 			stop()

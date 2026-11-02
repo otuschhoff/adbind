@@ -114,6 +114,8 @@ func (client *Client) lookup(current *operation, name string, kind dnsmessage.Ty
 // LookupHost completes both families without partial success. One pool,
 // deadline and alias budget cover the whole operation, not each wire question.
 func (client *Client) LookupHost(ctx context.Context, name string) (result HostResult, err error) {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_lookup_host")
+	defer func() { observed(err) }()
 	initial, current, err := client.startLookup(ctx, name, dnsmessage.TypeA, "lookup_host")
 	if err != nil {
 		return HostResult{}, err
@@ -167,6 +169,8 @@ func (client *Client) LookupHost(ctx context.Context, name string) (result HostR
 
 // LookupSRV preserves wire priority/weight/port and does not resolve targets.
 func (client *Client) LookupSRV(ctx context.Context, name string) (result SRVResult, err error) {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_lookup_srv")
+	defer func() { observed(err) }()
 	initial, current, err := client.startLookup(ctx, name, dnsmessage.TypeSRV, "lookup_srv")
 	if err != nil {
 		return SRVResult{}, err

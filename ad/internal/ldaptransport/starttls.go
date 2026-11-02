@@ -14,13 +14,16 @@ const maxStartTLSResponse = 64 << 10
 
 // Negotiate before creating the LDAP client so TLS and IO errors keep their
 // original types; the LDAP dependency erases handshake causes in StartTLS.
-func negotiateStartTLS(conn net.Conn) error {
+func negotiateStartTLS(conn net.Conn) (resultErr error) {
 	request := ber.NewSequence("LDAPMessage")
 	request.AppendChild(ber.NewInteger(ber.ClassUniversal, ber.TypePrimitive, ber.TagInteger, 1, "messageID"))
 	extended := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 23, nil, "ExtendedRequest")
 	extended.AppendChild(ber.NewString(ber.ClassContext, ber.TypePrimitive, 0, startTLSOID, "requestName"))
 	request.AppendChild(extended)
 	body := request.Bytes()
+	finish := startExchange(conn, "start_tls")
+	response := false
+	defer func() { finish(response, resultErr) }()
 	if written, err := conn.Write(body); err != nil {
 		return err
 	} else if written != len(body) {
@@ -30,6 +33,7 @@ func negotiateStartTLS(conn net.Conn) error {
 	if err != nil {
 		return fmt.Errorf("StartTLS response: %w", err)
 	}
+	response = true
 	return validateStartTLSResponse(body)
 }
 

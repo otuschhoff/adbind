@@ -200,14 +200,15 @@ func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), e
 
 // Acquire obtains a scoped authenticated lease. File sources are reread to detect
 // replacement; password sources reacquire a TGT on demand after cache expiry.
-func (owner *Credentials) Acquire(ctx context.Context) (*Lease, error) {
+func (owner *Credentials) Acquire(ctx context.Context) (result *Lease, resultErr error) {
+	ctx, observed := owner.options.Hooks.StartOperation(ctx, "credential_acquire")
+	defer func() { observed(resultErr) }()
 	ctx, finish, err := owner.begin(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer finish()
 	started := time.Now()
-	var resultErr error
 	defer func() { owner.options.Hooks.Completed(ctx, "credential_acquire", started, resultErr) }()
 	lease, err := owner.acquire(ctx)
 	resultErr = err
@@ -285,10 +286,11 @@ func (owner *Credentials) discoverSource(ctx context.Context) (*Lease, error) {
 			return nil, err
 		}
 		started := time.Now()
+		sourceCtx, observed := owner.options.Hooks.StartOperation(ctx, "credential_source")
 		path, err := sourcePath(source, owner.options, environment)
 		var lease *Lease
 		if err == nil {
-			lease, err = owner.acquireSource(ctx, source, path)
+			lease, err = owner.acquireSource(sourceCtx, source, path)
 		}
 		attempt := SourceAttempt{Source: source, Cause: err}
 		if lease != nil {
@@ -302,6 +304,7 @@ func (owner *Credentials) discoverSource(ctx context.Context) (*Lease, error) {
 		}
 		owner.mu.Unlock()
 		owner.options.Hooks.Completed(ctx, "credential_source", started, err)
+		observed(err)
 		if err == nil {
 			return lease, nil
 		}
@@ -362,6 +365,7 @@ func (owner *Credentials) acquireSource(ctx context.Context, source Source, path
 	owner.mu.Unlock()
 	value, _, err := owner.cache.AcquireEpoch(ctx, fmt.Sprintf("%x", digest), epoch,
 		func(work context.Context) (*client.Client, *credential.Control, error) {
+			work = observe.WithScope(work, observe.ScopeFromContext(ctx))
 			snapshot, err := loadSource(work, source, path, options)
 			if err != nil {
 				return nil, nil, err
@@ -421,13 +425,15 @@ func (lease *Lease) release() (err error) {
 
 // ServiceTicket performs serialized scoped TGS work and returns only metadata.
 // Release during use does not destroy that operation's retained reference.
-func (lease *Lease) ServiceTicket(ctx context.Context, service string) (Ticket, error) {
+func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer Ticket, resultErr error) {
 	if lease != nil && lease.native != nil {
 		return lease.nativeServiceTicket(ctx, service)
 	}
 	if lease == nil || lease.value == nil || ctx == nil {
 		return Ticket{}, fmt.Errorf("invalid Kerberos lease operation")
 	}
+	ctx, observed := lease.owner.options.Hooks.StartOperation(ctx, "service_ticket")
+	defer func() { observed(resultErr) }()
 	ctx, finish, err := lease.owner.begin(ctx)
 	if err != nil {
 		return Ticket{}, err

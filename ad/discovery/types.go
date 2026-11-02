@@ -71,6 +71,9 @@ type Options struct {
 	MaxControllers     int
 	CacheMaxEntries    int
 	CacheMaxBytes      int
+	// Inventory opts into DC hostname/address publication. Borrowed callbacks
+	// must be concurrent-safe, prompt, and must not close/reenter the owner.
+	Inventory func(InventoryEvent)
 }
 
 // Request selects exactly one role (zero means LDAP). Refresh invalidates the

@@ -5,6 +5,8 @@ import (
 	"net"
 	"sync"
 	"time"
+
+	"github.com/otuschhoff/adbind/ad/observe"
 )
 
 // Options supplies application-owned transport policy without introducing
@@ -15,6 +17,7 @@ type Options struct {
 	WrapWrite     func(net.Conn) net.Conn
 	// ProxyFrames bounds decrypted BER before the LDAP dependency can allocate.
 	ProxyFrames bool
+	Hooks       observe.Hooks
 }
 
 type optionsKey struct{}

@@ -8,6 +8,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/addns/internal/topology"
 	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/internal/dnswire"
+	"github.com/otuschhoff/adbind/ad/observe"
 	"golang.org/x/net/dns/dnsmessage"
 )
 
@@ -34,7 +35,7 @@ func (client *Client) startLookup(ctx context.Context, name string, kind dnsmess
 			if label := dnswire.Purpose(ctx); label != "" {
 				purpose = dns.SummaryPurpose(label)
 			}
-			hook(dns.SummaryEvent{LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+			hook(dns.SummaryEvent{Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
 				Operation: stage, Purpose: purpose, Name: name, Type: kind, Duration: time.Since(started), Outcome: outcome})
 		}
 	}()

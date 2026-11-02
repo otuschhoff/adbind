@@ -405,7 +405,7 @@ func (client *Client) attempt(ctx context.Context, current *operation, target *e
 	started := time.Now()
 	result.started = started
 	attempt, cancel := context.WithTimeout(ctx, client.options.AttemptTimeout)
-	result.message, result.peer, result.err = dnswire.ExchangeWithPeer(attempt, target.server.String(), query, dnswire.Dial(client.options.DialContext),
+	result.message, result.peer, result.err = dnswire.ExchangeWithPeer(dnswire.WithHooks(attempt, client.options.Hooks), target.server.String(), query, dnswire.Dial(client.options.DialContext),
 		dnswire.Limits{MessageBytes: client.options.MaxMessageBytes, Records: client.options.MaxRecords})
 	cancel()
 	if result.err == nil {
@@ -529,6 +529,8 @@ func responseOutcome(ctx context.Context, message *dnsmessage.Message, query dns
 
 func (client *Client) query(current *operation, query dnsmessage.Question) (response *dnsmessage.Message, resultErr error) {
 	work := current.ctx
+	work, observed := client.options.Hooks.StartOperation(work, "dns_question")
+	defer func() { observed(resultErr) }()
 	var summary SummaryEvent
 	questionID := uint64(0)
 	if trace, ok := dnswire.Trace(work); ok {
@@ -552,7 +554,7 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 		if questionID == 0 {
 			questionID = dnswire.ObservationID()
 		}
-		summary = SummaryEvent{LookupID: current.lookupID, QuestionID: questionID,
+		summary = SummaryEvent{Scope: observe.ScopeFromContext(work), LookupID: current.lookupID, QuestionID: questionID,
 			Operation: current.stage, Purpose: summaryPurpose(work), Name: query.Name.String(), Type: query.Type}
 		defer func() {
 			summary.ServersQueried, summary.Attempts = counts.Snapshot()
@@ -629,6 +631,8 @@ func (client *Client) query(current *operation, query dnsmessage.Question) (resp
 }
 
 func (client *Client) Query(ctx context.Context, name string, kind dnsmessage.Type) (result Result, err error) {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_query")
+	defer func() { observed(err) }()
 	query, current, err := client.startLookup(ctx, name, kind, "query")
 	if err != nil {
 		return Result{}, err

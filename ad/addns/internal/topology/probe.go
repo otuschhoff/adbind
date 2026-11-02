@@ -112,12 +112,15 @@ func (owner *Owner) probe(ctx context.Context, hosts map[string]host, qualified 
 }
 
 func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name string, kind dnsmessage.Type, purpose dns.SummaryPurpose) (message *dnsmessage.Message, err error) {
+	ctx, observed := owner.options.DNS.Hooks.StartOperation(ctx, "dns_"+string(purpose))
+	defer func() { observed(err) }()
+	ctx = dnswire.WithHooks(ctx, owner.options.DNS.Hooks)
 	var summary dns.SummaryEvent
 	if hook := owner.options.DNS.Summary; hook != nil {
 		started := time.Now()
 		counts := &dnswire.AttemptCounts{}
 		ctx = dnswire.WithAttemptCounts(ctx, counts)
-		summary = dns.SummaryEvent{LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+		summary = dns.SummaryEvent{Scope: observe.ScopeFromContext(ctx), LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
 			Operation: "probe", Purpose: purpose, Name: name + ".", Type: kind}
 		defer func() {
 			summary.ServersQueried, summary.Attempts = counts.Snapshot()

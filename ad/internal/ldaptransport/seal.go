@@ -63,10 +63,10 @@ func negotiateSealedBind(conn net.Conn, client SealingClient, spn string) (net.C
 	if err != nil || send <= 0 || send > maxSASLFrame || receive <= 0 || receive > maxSASLFrame {
 		return nil, errors.Join(err, errors.New("invalid negotiated SASL confidentiality limits"))
 	}
-	return &sealedConn{Conn: conn, client: client, send: send, receive: receive}, nil
+	return &sealedConn{Conn: handshakeTransport(conn), client: client, send: send, receive: receive}, nil
 }
 
-func saslExchange(conn net.Conn, id byte, token []byte, expected byte) ([]byte, error) {
+func saslExchange(conn net.Conn, id byte, token []byte, expected byte) (_ []byte, resultErr error) {
 	if len(token) > maxSASLFrame {
 		return nil, errors.New("SASL token exceeds handshake limit")
 	}
@@ -83,6 +83,9 @@ func saslExchange(conn net.Conn, id byte, token []byte, expected byte) ([]byte, 
 	bind.AppendChild(sasl)
 	request.AppendChild(bind)
 	body := request.Bytes()
+	finish := startExchange(conn, "bind")
+	response := false
+	defer func() { finish(response, resultErr) }()
 	if n, err := conn.Write(body); err != nil {
 		return nil, err
 	} else if n != len(body) {
@@ -92,6 +95,7 @@ func saslExchange(conn net.Conn, id byte, token []byte, expected byte) ([]byte, 
 	if err != nil {
 		return nil, fmt.Errorf("SASL reply: %w", err)
 	}
+	response = true
 	return saslResponse(body, id, expected)
 }
 

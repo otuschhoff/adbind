@@ -113,7 +113,7 @@ func New(options Options) (*Client, error) {
 }
 
 func NewKeytab(options KeytabOptions) (*Client, error) {
-	options.Discovery.Hooks = options.Discovery.Hooks.WithExchanges(options.Hooks)
+	options.Discovery.Hooks = options.Discovery.Hooks.WithDiagnostics(options.Hooks)
 	locator, err := discovery.New(options.Discovery)
 	if err != nil {
 		return nil, err
@@ -199,6 +199,8 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 }
 
 func (client *Client) findUnique(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (entry *adldap.Entry, resultErr error) {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "ad_find_unique")
+	defer func() { observed(resultErr) }()
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -223,6 +225,8 @@ func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (
 // SearchWithOptions applies a copied policy to this operation only. It never
 // replays a failed search without its critical controls.
 func (client *Client) SearchWithOptions(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) (entries []adldap.Entry, resultErr error) {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "ad_search")
+	defer func() { observed(resultErr) }()
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -335,6 +339,10 @@ type addressDialer struct {
 
 func (dialer addressDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
 	return endpointdial.Dial(ctx, network, dialer.addresses, ldapDialTimeout, dialer.dial)
+}
+
+func (dialer addressDialer) DialObserved(ctx context.Context, network, _ string, hooks observe.Hooks) (net.Conn, error) {
+	return endpointdial.DialObserved(ctx, network, dialer.addresses, ldapDialTimeout, dialer.dial, hooks, "ldap")
 }
 
 // Close stops admission and joins queries/hooks, then closes owned sessions,

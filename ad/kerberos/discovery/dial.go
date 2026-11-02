@@ -33,5 +33,5 @@ func (provider *Provider) DialContext(ctx context.Context, network, address stri
 	if len(addresses) == 0 {
 		return nil, fmt.Errorf("KDC address is not in the locator snapshot")
 	}
-	return endpointdial.Dial(ctx, network, addresses, kdc.DialTimeout, nil)
+	return endpointdial.DialObserved(ctx, network, addresses, kdc.DialTimeout, nil, provider.hooks, "kerberos")
 }

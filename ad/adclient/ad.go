@@ -25,7 +25,7 @@ import (
 // An omitted credential realm defaults to the AD DNS domain. Source identity
 // must match it. Credentials cannot replace composed KDC routing.
 // Leaf DNS/Credentials hooks and limits remain independently configurable.
-// Hooks.Exchange also receives exchanges from both owned leaves.
+// Hooks.Exchange and Hooks.Trace also receive observations from owned leaves.
 type ADOptions struct {
 	DNS         addns.Options
 	Discovery   DiscoveryOptions
@@ -61,7 +61,7 @@ func NewAD(options ADOptions) (*Client, error) {
 	if options.Credentials.Realm == "" {
 		options.Credentials.Realm = strings.ToUpper(strings.TrimSuffix(options.DNS.Domain, "."))
 	}
-	options.DNS.DNS.Hooks = options.DNS.DNS.Hooks.WithExchanges(options.Hooks)
+	options.DNS.DNS.Hooks = options.DNS.DNS.Hooks.WithDiagnostics(options.Hooks)
 	dns, err := addns.New(options.DNS)
 	if err != nil {
 		return nil, err
@@ -71,6 +71,7 @@ func NewAD(options ADOptions) (*Client, error) {
 		return nil, errors.Join(err, dns.Close(context.Background()))
 	}
 	service.Domain, service.Resolver = options.DNS.Domain, resolver
+	service.Hooks = service.Hooks.WithDiagnostics(options.Hooks)
 	if service.Site == "" {
 		service.Site = options.DNS.Site
 	}
@@ -78,13 +79,13 @@ func NewAD(options ADOptions) (*Client, error) {
 	if err != nil {
 		return nil, errors.Join(err, dns.Close(context.Background()))
 	}
-	provider, err := kdcdiscovery.New(locator, options.Credentials.Realm, options.Hooks)
+	credentialOptions := options.Credentials
+	credentialOptions.Hooks = credentialOptions.Hooks.WithDiagnostics(options.Hooks)
+	provider, err := kdcdiscovery.New(locator, options.Credentials.Realm, credentialOptions.Hooks)
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()), dns.Close(context.Background()))
 	}
-	credentialOptions := options.Credentials
 	credentialOptions.KDCProvider = provider
-	credentialOptions.Hooks = credentialOptions.Hooks.WithExchanges(options.Hooks)
 	credentials, err := kerberos.New(credentialOptions)
 	if err != nil {
 		return nil, errors.Join(err, locator.Close(context.Background()), dns.Close(context.Background()))
@@ -112,6 +113,16 @@ func (client *Client) DNS() (*addns.Client, error) {
 // this owner separately. Client.Close retires it only for owned constructors.
 func (client *Client) Credentials() *kerberos.Credentials { return client.options.Credentials }
 
+// DiscoveryInventory returns current LDAP/Kerberos candidates and existing
+// health evidence without discovery, refresh, connection or admission. Nested
+// slices are caller-owned. It remains available after Close. Lifetime history
+// can be collected through DiscoveryOptions.Inventory before constructing the
+// locator; borrowing a client does not install or replace its owner's callback.
+// Inventory.Closed reflects the locator, which may outlive a borrowing client.
+func (client *Client) DiscoveryInventory() discovery.Inventory {
+	return client.options.Locator.Inventory()
+}
+
 type RefreshResult struct {
 	DNS            addns.TopologyResult
 	LDAP, Kerberos discovery.Result
@@ -121,6 +132,8 @@ type RefreshResult struct {
 // Partial DNS qualification may retain a useful pool, but its error is returned
 // alongside all completed results. No credential or failed LDAP read is replayed.
 func (client *Client) Refresh(ctx context.Context) (result RefreshResult, resultErr error) {
+	ctx, observed := client.options.Hooks.StartOperation(ctx, "ad_refresh")
+	defer func() { observed(resultErr) }()
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return result, err

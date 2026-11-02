@@ -11,10 +11,21 @@ import (
 // SearchBounded bypasses projection caches and joins the asynchronous response
 // producer even when a budget violation cancels consumption early.
 func SearchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, maxBytes int) (*ldap.SearchResult, error) {
+	return SearchBoundedObserved(ctx, conn, request, maxBytes, nil, nil)
+}
+
+// SearchBoundedObserved separates request admission from a complete LDAP reply.
+// Local filter validation and early budget/referral rejection are not replies.
+func SearchBoundedObserved(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, maxBytes int, started, replied func()) (*ldap.SearchResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if request == nil {
 		return nil, ldap.NewError(ldap.LDAPResultProtocolError, errors.New("LDAP search request is required"))
+	}
+	if started != nil && ctx.Err() == nil {
+		if _, err := ldap.CompileFilter(request.Filter); err == nil {
+			started()
+		}
 	}
 	response := conn.SearchAsync(ctx, request, 0)
 	if response == nil {
@@ -79,10 +90,17 @@ func SearchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 		return nil, err
 	}
 	if err := response.Err(); err != nil {
+		var reply *ldap.Error
+		if replied != nil && errors.As(err, &reply) && reply.ResultCode <= ldap.LDAPResultOther {
+			replied()
+		}
 		return nil, err
 	}
 	if err := searchConnectionError(conn); err != nil {
 		return nil, err
+	}
+	if replied != nil {
+		replied()
 	}
 	return result, nil
 }

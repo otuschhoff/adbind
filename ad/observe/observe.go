@@ -39,11 +39,14 @@ type ExchangeEvent struct {
 }
 
 // Hooks belongs to one instance. The caller owns Logger and callbacks; neither
-// is closed or globally installed. Both callbacks must support concurrent work.
+// is closed or globally installed. All callbacks must support concurrent work.
 type Hooks struct {
 	Logger   *slog.Logger
 	Observe  func(context.Context, Event)
 	Exchange func(context.Context, ExchangeEvent)
+	// Trace opts into correlated operation/attempt timings and topology.
+	// Borrowed callbacks must be prompt and concurrent-safe.
+	Trace func(context.Context, TraceEvent)
 }
 
 func outcome(err error) Outcome {
