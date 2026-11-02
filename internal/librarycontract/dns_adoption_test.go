@@ -83,9 +83,11 @@ func TestDNSCompatibleExportedSurface(t *testing.T) {
 			}
 			digest := sha256.Sum256(body)
 			got := hex.EncodeToString(digest[:])
-			const want = "9d58ab12a275c53b8b94dd4b9a81f68a28286e36844aeebed6c8ad2929f726f0"
+			// Includes the approved opt-in Summary field/types; historical
+			// declarations and shared-mechanics delegation remain guarded.
+			const want = "326d552fcbf3f1c0c2b00f4054005c236821b2bdb1dd70451266686142fe8dac"
 			if got != want {
-				t.Fatalf("D3 frozen DNS/discovery exported inventory: got %s, want %s", got, want)
+				t.Fatalf("frozen DNS/discovery exported inventory: got %s, want %s", got, want)
 			}
 		})
 	}

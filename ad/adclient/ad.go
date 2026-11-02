@@ -12,6 +12,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/directory"
 	"github.com/otuschhoff/adbind/ad/discovery"
 	dnsdiscovery "github.com/otuschhoff/adbind/ad/discovery/addns"
+	"github.com/otuschhoff/adbind/ad/dns"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	kdcdiscovery "github.com/otuschhoff/adbind/ad/kerberos/discovery"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -34,9 +35,18 @@ type ADOptions struct {
 	Protection  string
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	Hooks       observe.Hooks
+	// DNSSummary opts into names/topology for all owned DNS questions and
+	// probes. Set either this or DNS.DNS.Summary, not both. Hooks are borrowed.
+	DNSSummary func(dns.SummaryEvent)
 }
 
 func NewAD(options ADOptions) (*Client, error) {
+	if options.DNSSummary != nil {
+		if options.DNS.DNS.Summary != nil {
+			return nil, fmt.Errorf("set either DNSSummary or DNS.DNS.Summary, not both")
+		}
+		options.DNS.DNS.Summary = options.DNSSummary
+	}
 	service := options.Discovery
 	if service.Domain != "" && !strings.EqualFold(strings.TrimSuffix(service.Domain, "."), strings.TrimSuffix(options.DNS.Domain, ".")) {
 		return nil, fmt.Errorf("service discovery and AD DNS domains differ")

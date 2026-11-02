@@ -111,7 +111,38 @@ func (owner *Owner) probe(ctx context.Context, hosts map[string]host, qualified 
 	return outcomes
 }
 
-func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name string, kind dnsmessage.Type) (message *dnsmessage.Message, err error) {
+func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name string, kind dnsmessage.Type, purpose dns.SummaryPurpose) (message *dnsmessage.Message, err error) {
+	var summary dns.SummaryEvent
+	if hook := owner.options.DNS.Summary; hook != nil {
+		started := time.Now()
+		counts := &dnswire.AttemptCounts{}
+		ctx = dnswire.WithAttemptCounts(ctx, counts)
+		summary = dns.SummaryEvent{LookupID: dnswire.ObservationID(), QuestionID: dnswire.ObservationID(),
+			Operation: "probe", Purpose: purpose, Name: name + ".", Type: kind}
+		defer func() {
+			summary.ServersQueried, summary.Attempts = counts.Snapshot()
+			summary.Duration = time.Since(started)
+			switch {
+			case errors.Is(err, context.Canceled):
+				summary.Outcome = dns.SummaryCanceled
+			case errors.Is(err, context.DeadlineExceeded):
+				summary.Outcome = dns.SummaryDeadline
+			case err != nil:
+				summary.Outcome = dns.SummaryFailed
+			case message.RCode == dnsmessage.RCodeNameError:
+				summary.Outcome = dns.SummaryNotFound
+			case message.RCode != dnsmessage.RCodeSuccess:
+				summary.Outcome = dns.SummaryFailed
+			default:
+				summary.Outcome = dns.SummaryAnswered
+				records, aliases := dnswire.Answers(message, summary.Name, kind)
+				if len(records) == 0 && len(aliases) == 0 {
+					summary.Outcome = dns.SummaryNoData
+				}
+			}
+			hook(summary)
+		}()
+	}
 	release, err := owner.budget.Acquire(ctx)
 	if err != nil {
 		return nil, err
@@ -140,6 +171,11 @@ func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name s
 		dnswire.Dial(owner.options.DNS.DialContext),
 		dnswire.Limits{MessageBytes: owner.options.DNS.MaxMessageBytes, Records: owner.options.DNS.MaxRecords})
 	if err == nil {
+		if owner.options.DNS.Summary != nil {
+			summary.Winner = dns.SummaryResponse{Server: address, Address: peer.Address,
+				Transport: peer.Transport, RCode: message.RCode}
+			summary.Responses = []dns.SummaryResponse{summary.Winner}
+		}
 		owner.options.DNS.Hooks.Exchanged(ctx, observe.ExchangeEvent{Protocol: "dns", Request: kind.String(),
 			Server: address.String(), Address: peer.Address, Transport: peer.Transport}, wireStarted, nil)
 	}
@@ -157,7 +193,7 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 				Generation: generation, Duration: owner.options.Now().Sub(started), Err: err})
 		}
 	}()
-	namespace, err := owner.exchange(ctx, address, owner.options.Domain, dnsmessage.TypeSOA)
+	namespace, err := owner.exchange(ctx, address, owner.options.Domain, dnsmessage.TypeSOA, dns.PurposeQualification)
 	if err != nil {
 		return err
 	}
@@ -191,7 +227,7 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 		return fmt.Errorf("%w: invalid generated recursion label", dns.ErrInvalidOptions)
 	}
 	name := label + "." + owner.options.RecursionProbeZone
-	response, err := owner.exchange(ctx, address, name, dnsmessage.TypeA)
+	response, err := owner.exchange(ctx, address, name, dnsmessage.TypeA, dns.PurposeRecursion)
 	if err != nil {
 		return err
 	}

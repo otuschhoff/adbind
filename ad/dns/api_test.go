@@ -29,7 +29,10 @@ func TestFrozenDNSDeclarations(t *testing.T) {
 		fields []string
 	}{
 		{dns.Options{}, []string{"Servers", "Timeout", "AttemptTimeout", "MaxOperations", "MaxAttempts",
-			"ConcurrentServers", "MaxServers", "MaxAliases", "MaxRecords", "MaxAddresses", "MaxMessageBytes", "DialContext", "Observe", "Hooks"}},
+			"ConcurrentServers", "MaxServers", "MaxAliases", "MaxRecords", "MaxAddresses", "MaxMessageBytes", "DialContext", "Observe", "Hooks", "Summary"}},
+		{dns.SummaryEvent{}, []string{"LookupID", "QuestionID", "Operation", "Purpose", "Name", "Type", "Duration",
+			"Outcome", "Winner", "Responses", "ServersQueried", "Attempts"}},
+		{dns.SummaryResponse{}, []string{"Server", "Address", "Transport", "RCode"}},
 		{dns.Event{}, []string{"Stage", "Kind", "Server", "Generation", "Duration", "Err"}},
 		{dns.Failure{}, []string{"Stage", "Kind", "Server", "Cause"}},
 		{dns.Metadata{}, []string{"Generation", "Answers", "Issues"}},

@@ -66,6 +66,8 @@ type Options struct {
 	Observe           func(Event)
 	// Hooks reports elected responses; Observe remains the per-attempt hook.
 	Hooks observe.Hooks
+	// Summary explicitly opts into DNS names and topology. See SummaryEvent.
+	Summary func(SummaryEvent)
 }
 
 // Event deliberately omits query names and record/wire payloads.

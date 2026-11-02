@@ -78,6 +78,10 @@ func TestADConstructorRejectsCompetingPathsAndRollsBack(t *testing.T) {
 		func(options *ADOptions) { options.Credentials.DialContext = (&net.Dialer{}).DialContext },
 		func(options *ADOptions) { options.BaseDN = "invalid" },
 		func(options *ADOptions) { options.Protection = "tls" },
+		func(options *ADOptions) {
+			options.DNSSummary = func(dns.SummaryEvent) {}
+			options.DNS.DNS.Summary = options.DNSSummary
+		},
 	} {
 		options := adOptions(t)
 		edit(&options)
