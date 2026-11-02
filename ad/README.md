@@ -349,6 +349,86 @@ if err != nil {
 return user.CanonicalMail()
 ```
 
+### Confine AD searches to one naming context
+
+The default `Search` and directory helpers retain their existing policy:
+referrals are rejected, never followed. To ask AD not to generate continuation
+referrals, explicitly select a per-search policy:
+
+```go
+rows, err := owner.SearchWithOptions(ctx, request, adclient.SearchOptions{
+    SingleNamingContext: true,
+})
+```
+
+For ztmail-style canonical-mail lookup, use the same policy through a borrowed
+directory view; no hand-built Microsoft controls or duplicate filter logic:
+
+```go
+func canonicalMail(ctx context.Context, owner *adclient.Client, account string) (string, error) {
+    local := owner.WithSearchOptions(adclient.SearchOptions{
+        SingleNamingContext: true,
+    })
+    user, err := local.Users().FindBySAM(ctx, account)
+    if err != nil {
+        return "", err
+    }
+    return user.CanonicalMail()
+}
+```
+
+`SearchView` also implements `directory.Searcher` and `directory.UniqueFinder`:
+use `directory.FindUnique(ctx, local, explicitBaseDN, selector, attributes)` for
+an explicit naming-context base, or `local.FindUnique` for the client's configured
+or verified default base. `local.Groups()` reuses the existing typed group reads.
+Options are copied into the immutable view. Scoped and ordinary consumers can
+share the same client concurrently without changing each other's policy.
+The view owns nothing: close only `owner`; credentials, discovery, protected
+LDAP sessions, deadlines, capacity bounds and observation hooks are unchanged.
+There is deliberately no competing client-wide default or override precedence.
+
+The policy sends Microsoft's
+[LDAP_SERVER_DOMAIN_SCOPE_OID](https://learn.microsoft.com/en-us/previous-versions/windows/desktop/ldap/ldap-server-domain-scope-oid)
+(`1.2.840.113556.1.4.1339`) as **critical and value-less** on every search page.
+It confines the search to the naming context containing its base; it does not
+validate that an arbitrary caller-specified base is the default domain.
+Raw scoped searches require a nonempty valid base and base-object, one-level or
+subtree scope. A typed/default-base lookup first reads RootDSE unpaged and
+without this control, if necessary, then scopes the actual directory search.
+Use ordinary `owner.Search`/`directory.RootDSE` for raw empty-DN metadata reads.
+Nonempty base-object reads remain unpaged even with the policy.
+
+Compatible caller controls are preserved and paging remains SDK-managed.
+Caller requests, attribute/control slices and control objects are not mutated.
+With the policy enabled, one equivalent `*ldapwire.ControlString` with this OID,
+criticality true and empty value is normalized into one owned control;
+duplicates, noncritical/value-bearing or other domain-control representations
+return `adclient.ErrSearchPolicy`. No criticality is silently downgraded.
+Existing `Search` calls keep their explicit-control behavior when no typed
+policy is enabled. Supplied paging/nil controls remain invalid on the AD API.
+
+A server rejection of the critical control is returned with its LDAP result
+code (for example `LDAPResultUnavailableCriticalExtension`); there is no
+unscoped retry or partial-result fallback. Unexpected referrals remain errors
+even when the policy is enabled. `errors.Is(err, adclient.ErrReferralRejected)`
+(also available as `ldap.ErrReferralRejected`) distinguishes SDK referral
+rejection from a server-originated refusal. The bounded referral rejection
+retains its legacy LDAP unwilling-to-perform classification for compatibility,
+but its redacted message explicitly identifies the SDK; no referral URL or
+payload is included. `ldapwire.IsErrorWithCode` still identifies server result
+codes. A completed exchange may precede a failed complete-result validation;
+per-page server/peer attribution remains available through the existing hooks.
+
+This is **naming-context confinement, not referral chasing or forest-wide
+search**. `directory.ErrNotFound` means absent in the selected naming context.
+Cross-domain/forest lookup needs a separately designed search policy; never
+silently broaden a failed or empty search. The SDK does not contact referral
+URLs, forward credentials, introduce ambient DNS routing or downgrade TLS/GSS.
+Synthetic Linux TLS/GSS-sealed fixtures cover scoped paging, session reuse,
+concurrent policy isolation, refusal/completeness checks and canonical mail.
+Windows amd64/arm64 test cross-compilation is not native Windows SSPI or live
+AD validation.
+
 `CanonicalMail` chooses exactly one uppercase `SMTP:` value in
 `proxyAddresses`; only if none exists does it fall back to one `mail` value.
 Lowercase `smtp:` aliases and UPNs are never fallback recipients. Duplicate

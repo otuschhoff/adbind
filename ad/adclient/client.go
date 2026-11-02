@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"reflect"
 	"slices"
 	"strconv"
 	"sync"
@@ -196,6 +195,10 @@ func (search *searcher) Search(ctx context.Context, request *ldap.SearchRequest)
 // Directory absence/ambiguity is not attributed as a transport failure. Each
 // call consults current discovery; no referrals or other domains are inferred.
 func (client *Client) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (entry *adldap.Entry, resultErr error) {
+	return client.findUnique(ctx, selector, attributes, SearchOptions{})
+}
+
+func (client *Client) findUnique(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (entry *adldap.Entry, resultErr error) {
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -204,7 +207,7 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_find_unique", started, resultErr) }()
 	return client.read(ctx, true, func(search *searcher, base string) (*adldap.Entry, error) {
-		return directory.FindUnique(ctx, search, base, selector, attributes)
+		return directory.FindUnique(ctx, policySearcher{search: search, options: options}, base, selector, attributes)
 	})
 }
 
@@ -214,6 +217,12 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 // An empty base remains RootDSE, not the default base.
 // Requests must not be mutated concurrently. Results are owned snapshots.
 func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (entries []adldap.Entry, resultErr error) {
+	return client.SearchWithOptions(ctx, request, SearchOptions{})
+}
+
+// SearchWithOptions applies a copied policy to this operation only. It never
+// replays a failed search without its critical controls.
+func (client *Client) SearchWithOptions(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) (entries []adldap.Entry, resultErr error) {
 	ctx, finish, err := client.begin(ctx)
 	if err != nil {
 		return nil, err
@@ -221,22 +230,13 @@ func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (
 	defer finish()
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_search", started, resultErr) }()
-	if request == nil {
-		return nil, fmt.Errorf("explicit LDAP search request required")
-	}
-	for _, control := range request.Controls {
-		valid := control != nil
-		if valid {
-			value := reflect.ValueOf(control)
-			valid = value.Kind() != reflect.Pointer || !value.IsNil()
-		}
-		if !valid || control.GetControlType() == ldap.ControlTypePaging {
-			return nil, fmt.Errorf("explicit non-paging LDAP controls required; paging is managed internally")
-		}
+	private, err := searchRequest(request, options)
+	if err != nil {
+		return nil, err
 	}
 	_, resultErr = client.read(ctx, false, func(search *searcher, _ string) (*adldap.Entry, error) {
 		var err error
-		entries, err = search.Search(ctx, request)
+		entries, err = search.Search(ctx, private)
 		return nil, err
 	})
 	if resultErr != nil {

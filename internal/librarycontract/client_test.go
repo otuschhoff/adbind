@@ -84,6 +84,10 @@ func combinedFixtureMetadata(t *testing.T, namingContext string) (adclient.Keyta
 }
 
 func combinedFixtureHost(t *testing.T, namingContext, host string) (adclient.KeytabOptions, *ldaptest.Machine) {
+	return combinedFixtureSearch(t, namingContext, host, nil)
+}
+
+func combinedFixtureSearch(t *testing.T, namingContext, host string, handler func(*ber.Packet) []byte) (adclient.KeytabOptions, *ldaptest.Machine) {
 	t.Helper()
 	kt := keytab.New()
 	if err := kt.AddEntry("MACHINE$", "EXAMPLE.TEST", "synthetic combined credential", time.Now(), 1, 18); err != nil {
@@ -121,12 +125,15 @@ func combinedFixtureHost(t *testing.T, namingContext, host string) (adclient.Key
 			if len(request.Children) == 3 {
 				for _, packet := range request.Children[2].Children {
 					control, err := ldap.DecodeControl(packet)
-					if err != nil || control.GetControlType() == ldap.ControlTypePaging {
-						t.Error("RootDSE requested irrelevant paging", err)
+					if err != nil || control.GetControlType() == ldap.ControlTypePaging || control.GetControlType() == "1.2.840.113556.1.4.1339" {
+						t.Error("RootDSE requested irrelevant paging or naming-context policy", err)
 					}
 				}
 			}
 			return append(testldap.Entry(id, "", map[string][]string{"defaultNamingContext": {namingContext}}), testldap.Done(id, 0, nil)...)
+		}
+		if handler != nil {
+			return handler(request)
 		}
 		if query.Children[0].Data.String() != "DC=example,DC=test" {
 			t.Error("query escaped explicit directory scope")

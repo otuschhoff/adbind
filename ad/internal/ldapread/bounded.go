@@ -55,7 +55,7 @@ func SearchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 			result.Entries = append(result.Entries, entry)
 		}
 		if response.Referral() != "" {
-			return nil, ldap.NewError(ldap.LDAPResultUnwillingToPerform, errors.New("LDAP referrals are not followed by the proxy"))
+			return nil, ldap.NewError(ldap.LDAPResultUnwillingToPerform, ErrReferralRejected)
 		}
 		for _, control := range response.Controls() {
 			page, ok := control.(*ldap.ControlPaging)
