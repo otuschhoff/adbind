@@ -21,6 +21,7 @@ var (
 	ErrClosed                = errors.New("LDAP client closed")
 	ErrCapacity              = errors.New("LDAP read capacity exceeded")
 	ErrMalformed             = ldapread.ErrMalformed
+	ErrReferralRejected      = ldapread.ErrReferralRejected
 	ErrProtection            = transport.ErrProtection
 	ErrUnsupportedProtection = transport.ErrUnsupportedProtection
 )

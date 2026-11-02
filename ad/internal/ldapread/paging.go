@@ -10,6 +10,9 @@ import (
 
 var ErrMalformed = errors.New("malformed LDAP search result")
 
+// ErrReferralRejected identifies local refusal, not a server LDAP result code.
+var ErrReferralRejected = errors.New("SDK rejected LDAP referral; referrals are not followed")
+
 type PagingOptions struct {
 	PageSize, MaxEntries, MaxBytes int
 	Strict                         bool
@@ -61,7 +64,7 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 			return nil, ErrMalformed
 		}
 		if len(sr.Referrals) != 0 {
-			return nil, fmt.Errorf("complete LDAP search returned unresolved referrals")
+			return nil, ErrReferralRejected
 		}
 		if baseObject && len(sr.Entries) > 1 {
 			return nil, fmt.Errorf("%w: base-object search returned multiple entries", ErrMalformed)
