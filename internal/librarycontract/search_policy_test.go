@@ -104,6 +104,7 @@ func policyEntry(id int64, name string) []byte {
 }
 
 func TestSDKSingleNamingContextCanonicalPagingAndConcurrentReuse(t *testing.T) {
+	t.Parallel()
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			var searches, scopedSearches atomic.Int32
@@ -214,6 +215,7 @@ func TestSDKSingleNamingContextCanonicalPagingAndConcurrentReuse(t *testing.T) {
 }
 
 func TestSDKSingleNamingContextRefusalsAndCompleteness(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"default-referral", "scoped-referral", "critical-refused", "server-refusal",
 		"missing-receipt", "duplicate-receipt", "malformed-receipt", "oversized-page", "cookie-repeat", "no-progress",
 		"entry-limit", "size-limit", "ambiguous", "missing"} {
@@ -345,6 +347,7 @@ func TestSDKSingleNamingContextRefusalsAndCompleteness(t *testing.T) {
 }
 
 func TestSDKSingleNamingContextCancellationDeadlineAndRecovery(t *testing.T) {
+	t.Parallel()
 	for _, deadline := range []bool{false, true} {
 		name := "cancellation"
 		if deadline {

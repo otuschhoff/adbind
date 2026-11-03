@@ -87,6 +87,7 @@ func consumerKDC(t *testing.T, path, realm string) string {
 }
 
 func TestSDKIndependentKerberosConsumer(t *testing.T) {
+	t.Parallel()
 	root, directory := libraryRoot(t), t.TempDir()
 	sdk, consumer := filepath.Join(directory, "sdk"), filepath.Join(directory, "consumer")
 	if err := os.CopyFS(sdk, os.DirFS(filepath.Join(root, "ad"))); err != nil {
@@ -135,8 +136,8 @@ func TestSDKIndependentKerberosConsumer(t *testing.T) {
 		}
 	}
 	native := filepath.Join(directory, "consumer-native.exe")
-	run(runtime.GOOS, "build", "-mod=readonly", "-o", native, ".")
-	run("windows", "build", "-mod=readonly", "-o", filepath.Join(directory, "consumer-windows.exe"), ".")
+	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", native, ".")
+	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "consumer-windows.exe"), ".")
 	first, second := filepath.Join(directory, "first.keytab"), filepath.Join(directory, "second.keytab")
 	firstKDC, secondKDC := consumerKDC(t, first, "EXAMPLE.TEST"), consumerKDC(t, second, "OTHER.TEST")
 	readonly := filepath.Join(directory, "readonly")

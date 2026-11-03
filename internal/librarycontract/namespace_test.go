@@ -11,6 +11,7 @@ import (
 )
 
 func TestSDKPublicNamespaceLayoutAndRetiredImports(t *testing.T) {
+	t.Parallel()
 	root := libraryRoot(t)
 	directory := filepath.Join(root, "ad")
 	roles := map[string]string{

@@ -20,6 +20,7 @@ import (
 )
 
 func TestSDKADCompositionDNSSummariesCoverAllOwnedPathsOnce(t *testing.T) {
+	t.Parallel()
 	for _, surface := range []string{"parent", "leaf", "namespace-parent", "namespace-leaf", "optimistic-parent", "optimistic-leaf"} {
 		t.Run(surface, func(t *testing.T) {
 			legacy, machine := combinedFixture(t)

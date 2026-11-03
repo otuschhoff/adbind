@@ -19,6 +19,7 @@ import (
 )
 
 func TestSDKOptionalGSSAPIBinderProtectedRead(t *testing.T) {
+	t.Parallel()
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			kt := keytab.New()

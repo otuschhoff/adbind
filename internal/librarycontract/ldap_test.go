@@ -16,6 +16,7 @@ import (
 )
 
 func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
+	t.Parallel()
 	root, directory := libraryRoot(t), t.TempDir()
 	sdk, consumer := filepath.Join(directory, "sdk"), filepath.Join(directory, "consumer")
 	if err := os.CopyFS(sdk, os.DirFS(filepath.Join(root, "ad"))); err != nil {
@@ -66,8 +67,8 @@ func TestSDKIndependentProtectedLDAPConsumer(t *testing.T) {
 		}
 	}
 	native := filepath.Join(directory, "consumer-native.exe")
-	run(runtime.GOOS, "build", "-mod=readonly", "-o", native, ".")
-	run("windows", "build", "-mod=readonly", "-o", filepath.Join(directory, "consumer-windows.exe"), ".")
+	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", native, ".")
+	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "consumer-windows.exe"), ".")
 	fixture := testldap.New(t, func(request *ber.Packet) ([][]byte, error) {
 		id, err := testldap.RequestID(request)
 		if err != nil {

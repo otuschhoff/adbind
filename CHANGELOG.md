@@ -6,7 +6,15 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
-No unreleased changes.
+- Fix native Windows qualification fixtures to use platform-supported ECDSA
+  P-256 certificates without changing production TLS verification. Fast DNS
+  diagnostic durations may legitimately be zero at native clock resolution;
+  fixtures retain nonnegative timing and positive elapsed-timeout assertions.
+- Run isolated consumer/composed qualification fixtures in parallel under the
+  test runner's existing concurrency limit, preserving all repeated race and
+  shuffle assertions and the unchanged 120-second package timeout.
+  Copied-source builds use `-trimpath` to reuse content-validated compiler
+  cache entries across temporary directories, matching release build semantics.
 
 ## 0.7.0 - 2026-11-03
 

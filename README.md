@@ -999,7 +999,13 @@ Linux CI installs prerequisites before the offline gate; Windows 2022/2025 CI
 runs equivalent native checks without removing build/test/race coverage.
 
 Ordinary tests and all non-automount race packages keep a 120-second
-per-package timeout. The Linux automount fault/boundary suite runs separately
+per-package timeout. Isolated SDK consumer/composed qualification fixtures use
+the test runner's existing parallelism limit to overlap independent temporary
+module builds and private peers; no assertions or repeated coverage are skipped.
+Copied-source consumer binaries use the release `-trimpath` convention so
+identical source copies can reuse content-validated Go build-cache entries
+instead of recompiling solely because a temporary directory changed.
+The Linux automount fault/boundary suite runs separately
 with a 300-second timeout for each repeated race invocation: one measured pass
 takes about 72 seconds, two take 146 seconds, and the random gate repeats three
 times. No tests, shuffle seeds or repetitions are removed. The Linux CI job has
