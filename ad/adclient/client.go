@@ -22,6 +22,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	"github.com/otuschhoff/adbind/ad/internal/ldaptransport"
+	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	kdcdiscovery "github.com/otuschhoff/adbind/ad/kerberos/discovery"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -68,6 +69,7 @@ type Options struct {
 	// Implementations must honor cancellation and return promptly from Close.
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	Hooks       observe.Hooks
+	ReadProfile ReadProfile
 }
 
 // KeytabOptions creates and owns its locator and credential owner. DNS must
@@ -81,6 +83,7 @@ type KeytabOptions struct {
 	Hooks                            observe.Hooks
 	PrincipalSelector                kerberos.PrincipalSelector
 	PrincipalMethods                 []kerberos.PrincipalMethod
+	ReadProfile                      ReadProfile
 }
 
 type Client struct {
@@ -111,6 +114,11 @@ type Client struct {
 }
 
 func New(options Options) (*Client, error) {
+	profile, err := adldap.ValidateReadProfile(options.ReadProfile)
+	if err != nil {
+		return nil, err
+	}
+	options.ReadProfile = profile
 	if (options.Locator == nil && options.Endpoint == nil) || (options.Credentials == nil) == (options.Authentication == nil) {
 		return nil, fmt.Errorf("explicit locator or endpoint and exactly one credential owner or authentication broker required")
 	}
@@ -129,7 +137,7 @@ func New(options Options) (*Client, error) {
 		}
 	}
 	var binder adldap.Binder
-	var err error
+	err = nil
 	if options.Authentication != nil {
 		principal, realm, identityErr := krbidentity.Normalize(options.Principal, options.Realm)
 		if identityErr != nil || options.Realm == "" || realm == "" {
@@ -163,6 +171,11 @@ func New(options Options) (*Client, error) {
 }
 
 func NewKeytab(options KeytabOptions) (*Client, error) {
+	profile, err := adldap.ValidateReadProfile(options.ReadProfile)
+	if err != nil {
+		return nil, err
+	}
+	options.ReadProfile = profile
 	options.Discovery.Hooks = options.Discovery.Hooks.WithDiagnostics(options.Hooks)
 	locator, err := discovery.New(options.Discovery)
 	if err != nil {
@@ -179,7 +192,7 @@ func NewKeytab(options KeytabOptions) (*Client, error) {
 		return nil, errors.Join(err, locator.Close(context.Background()))
 	}
 	client, err := New(Options{Locator: locator, Credentials: credentials, Realm: options.Realm, BaseDN: options.BaseDN,
-		Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks})
+		Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks, ReadProfile: options.ReadProfile})
 	if err != nil {
 		return nil, errors.Join(err, credentials.Close(context.Background()), locator.Close(context.Background()))
 	}
@@ -201,7 +214,8 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 	}
 	client.active++
 	client.mu.Unlock()
-	work, cancel := context.WithTimeout(ctx, ldapread.OperationTimeout)
+	ctx = ldapread.WithProfile(operationbudget.With(ctx, client.options.ReadProfile.OperationTimeout), client.options.ReadProfile)
+	work, cancel := context.WithTimeout(ctx, client.options.ReadProfile.OperationTimeout)
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(client.lifecycle, func() { defer close(canceled); cancel() })
 	finish := func() {
@@ -497,7 +511,7 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 	}
 	client.dialAddress, client.peer, client.connectionID = "", "", 0
 	session, err := adldap.New(adldap.Options{Endpoint: "ldap://" + endpoint.Address(), Trust: client.options.Trust,
-		Protection: client.options.Protection, Binder: client.binder, Hooks: client.options.Hooks,
+		Protection: client.options.Protection, Binder: client.binder, Hooks: client.options.Hooks, ReadProfile: client.options.ReadProfile,
 		Dialer: addressDialer{addresses: addresses, dial: client.options.DialContext, singleUse: singleUse, connected: func(address, peer string) {
 			client.dialAddress, client.peer = address, peer
 			client.nextConnectionID++

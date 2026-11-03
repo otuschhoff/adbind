@@ -236,10 +236,13 @@ func TestBaseObjectSearchRejectsPartialMalformedAndCapacity(t *testing.T) {
 			if rows != nil || err == nil || calls.Load() != 1 {
 				t.Fatal("invalid base result accepted or retried", rows, err, calls.Load())
 			}
-			if scenario == "multiple-entries" || scenario == "aggregate-byte-limit" || scenario == "paging-progress" {
+			if scenario == "multiple-entries" || scenario == "paging-progress" {
 				if len(exchanges) != 2 || exchanges[1].Outcome != observe.Success || exchanges[1].Server != "dc.example.test:636" ||
 					exchanges[1].Address == "" || len(operations) != 1 || operations[0].Outcome != observe.Failed {
 					t.Fatal("completed base exchange conflated with validation or attribution lost", exchanges, operations)
+				}
+				if scenario == "aggregate-byte-limit" && (len(exchanges) != 2 || exchanges[1].Outcome != observe.Failed) {
+					t.Fatal("early retained-memory rejection fabricated a complete reply", exchanges)
 				}
 			}
 			switch scenario {

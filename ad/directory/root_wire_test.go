@@ -104,15 +104,11 @@ func TestRootDSEUnpagedProtectedSearch(t *testing.T) {
 	if base, err := SingleValue(root, "defaultNamingContext"); err != nil || base != "DC=example,DC=test" {
 		t.Fatal("RootDSE naming context lost", base, err)
 	}
-	paging := ldap.NewControlPaging(7)
-	paging.SetCookie([]byte("caller-owned"))
 	request := ldap.NewSearchRequest("CN=alice,DC=example,DC=test", ldap.ScopeBaseObject, ldap.NeverDerefAliases, 7, 0, false,
-		"(objectClass=*)", []string{"mail"}, []ldap.Control{paging, ldap.NewControlManageDsaIT(false)})
+		"(objectClass=*)", []string{"mail"}, []ldap.Control{ldap.NewControlManageDsaIT(false)})
 	expected := *request
 	expected.Attributes = append([]string(nil), request.Attributes...)
-	expectedPage := ldap.NewControlPaging(7)
-	expectedPage.SetCookie([]byte("caller-owned"))
-	expected.Controls = []ldap.Control{expectedPage, ldap.NewControlManageDsaIT(false)}
+	expected.Controls = []ldap.Control{ldap.NewControlManageDsaIT(false)}
 	rows, err := client.Search(t.Context(), request)
 	if err != nil || len(rows) != 1 || rows[0].DN != request.BaseDN || !reflect.DeepEqual(*request, expected) {
 		t.Fatal("ordinary base read failed or mutated caller request", rows, err)

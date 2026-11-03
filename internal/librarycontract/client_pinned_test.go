@@ -3,6 +3,7 @@ package librarycontract
 import (
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/go-ldap/ldap/v3"
 	"github.com/otuschhoff/adbind/ad/adclient"
@@ -14,6 +15,8 @@ func TestSDKPinnedCredentialOwnerUsesExactProtectedEndpoint(t *testing.T) {
 		t.Run(protection, func(t *testing.T) {
 			options, _ := combinedFixture(t)
 			options.Protection = protection
+			options.ReadProfile = adclient.ReadProfile{PageSize: 1, MaxEntries: 2000, MaxAttributes: 200,
+				MaxValues: 10000, OperationTimeout: 30 * time.Second}
 			parent, err := adclient.NewKeytab(options)
 			if err != nil {
 				t.Fatal(err)
@@ -30,6 +33,10 @@ func TestSDKPinnedCredentialOwnerUsesExactProtectedEndpoint(t *testing.T) {
 				t.Fatal(err)
 			}
 			cleanupCombined(t, client.Close)
+			if client.ReadProfile() != parent.ReadProfile() || client.ReadProfile().OperationTimeout != 30*time.Second ||
+				client.ReadProfile().MaxEntries != 2000 || client.ReadProfile().MaxAttributes != 200 {
+				t.Fatal("owned constructor or pinned borrower dropped the selected read profile")
+			}
 			if client.Credentials() != parent.Credentials() {
 				t.Fatal("pin synthesized or broadened credential ownership")
 			}

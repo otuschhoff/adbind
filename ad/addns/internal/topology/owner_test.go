@@ -550,7 +550,10 @@ func TestSharedRefreshBoundedWaitersAndOneCancellation(t *testing.T) {
 	go func() { _, err := owner.Ensure(ctx); first <- err }()
 	testWait(t, entered, "shared producer")
 	go func() { _, err := owner.Ensure(context.Background()); second <- err }()
-	testEventually(t, func() bool { return owner.Snapshot().ActiveOperations == 2 }, "two admitted waiters")
+	testEventually(t, func() bool {
+		_, waiters := owner.calls.Snapshot()
+		return owner.Snapshot().ActiveOperations == 2 && waiters == 2
+	}, "two admitted and joined waiters")
 	if _, err := owner.Ensure(context.Background()); !errors.Is(err, dns.ErrCapacity) {
 		t.Fatalf("excess Ensure waiter accepted: %v", err)
 	}

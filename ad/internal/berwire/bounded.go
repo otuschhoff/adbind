@@ -18,6 +18,10 @@ func Validate(frame []byte) error {
 
 // Bounded validates a BER body, permitting an empty body.
 func Bounded(body []byte) error {
+	return BoundedWithLimit(body, 8192)
+}
+
+func BoundedWithLimit(body []byte, maxNodes int) error {
 	stack := [][]byte{body}
 	nodes := 0
 	for len(stack) != 0 {
@@ -31,7 +35,7 @@ func Bounded(body []byte) error {
 			return errors.New("invalid bounded upstream BER tag")
 		}
 		nodes++
-		if nodes > 8192 {
+		if nodes > maxNodes {
 			return errors.New("upstream LDAP BER node limit exceeded")
 		}
 		header, length := 2, uint64(input[1])

@@ -244,6 +244,7 @@ type brokerPeer struct {
 	address     string
 	certificate []byte
 	entryReply  func(int64, *ber.Packet) []byte
+	searchReply func(int64, *ber.Packet) []byte
 }
 
 func newBrokerPeer(t *testing.T, protection string) *brokerPeer {
@@ -416,6 +417,7 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 		peer.mu.Lock()
 		hook := peer.beforeReply
 		entryReply := peer.entryReply
+		searchReply := peer.searchReply
 		peer.mu.Unlock()
 		if hook != nil {
 			hook()
@@ -437,12 +439,21 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 			done.AppendChild(controls)
 		}
 		body := append(entry, done.Bytes()...)
+		if searchReply != nil {
+			body = searchReply(id, request)
+		}
 		if peer.protection == "gss_seal" {
-			record := make([]byte, 5+len(body))
-			binary.BigEndian.PutUint32(record, uint32(1+len(body)))
-			record[4] = 0xa5
-			copy(record[5:], body)
-			body = record
+			var records []byte
+			for len(body) != 0 {
+				size := min(len(body), 32768)
+				record := make([]byte, 5+size)
+				binary.BigEndian.PutUint32(record, uint32(1+size))
+				record[4] = 0xa5
+				copy(record[5:], body[:size])
+				records = append(records, record...)
+				body = body[size:]
+			}
+			body = records
 		}
 		if _, err := stream.Write(body); err != nil {
 			return

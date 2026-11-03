@@ -16,6 +16,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/dnscache"
 	"github.com/otuschhoff/adbind/ad/kerberos"
 	kdcdiscovery "github.com/otuschhoff/adbind/ad/kerberos/discovery"
+	adldap "github.com/otuschhoff/adbind/ad/ldap"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
@@ -40,10 +41,19 @@ type ADOptions struct {
 	Hooks       observe.Hooks
 	// DNSSummary opts into names/topology for all owned DNS questions and
 	// probes. Set either this or DNS.DNS.Summary, not both. Hooks are borrowed.
-	DNSSummary func(dns.SummaryEvent)
+	DNSSummary  func(dns.SummaryEvent)
+	ReadProfile ReadProfile
 }
 
 func NewAD(options ADOptions) (*Client, error) {
+	profile, err := adldap.ValidateReadProfile(options.ReadProfile)
+	if err != nil {
+		return nil, err
+	}
+	options.ReadProfile = profile
+	if options.DNS.DNS.Timeout == 0 {
+		options.DNS.DNS.Timeout = min(profile.OperationTimeout, 30*time.Second)
+	}
 	if options.DNSSummary != nil {
 		if options.DNS.DNS.Summary != nil {
 			return nil, fmt.Errorf("set either DNSSummary or DNS.DNS.Summary, not both")
@@ -96,7 +106,7 @@ func NewAD(options ADOptions) (*Client, error) {
 		return nil, errors.Join(err, locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
 	}
 	owner, err := New(Options{Locator: locator, Credentials: credentials, Realm: options.Credentials.Realm,
-		BaseDN: options.BaseDN, Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks})
+		BaseDN: options.BaseDN, Trust: options.Trust, Protection: options.Protection, DialContext: options.DialContext, Hooks: options.Hooks, ReadProfile: options.ReadProfile})
 	if err != nil {
 		return nil, errors.Join(err, credentials.Close(context.Background()), locator.Close(context.Background()), resolver.Close(context.Background()), dns.Close(context.Background()))
 	}

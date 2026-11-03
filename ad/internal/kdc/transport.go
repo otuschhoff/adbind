@@ -15,6 +15,7 @@ import (
 	"time"
 
 	transportconn "github.com/otuschhoff/adbind/ad/internal/conn"
+	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/gokrb5/v8/iana/errorcode"
 	"github.com/otuschhoff/gokrb5/v8/messages"
@@ -146,7 +147,7 @@ func forwardPeer(ctx context.Context, payload []byte, candidate, transport strin
 func Race(ctx context.Context, payload []byte, candidates []string, realm, reqType, transport string, options Options) (response []byte, responseRealm, responseType string, resultErr error) {
 	ctx, observed := options.Hooks.StartOperation(ctx, "kerberos_race")
 	defer func() { observed(resultErr) }()
-	ctx, cancel := context.WithTimeout(ctx, RequestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, operationbudget.Timeout(ctx, RequestTimeout))
 	defer cancel()
 	type result struct {
 		data    []byte

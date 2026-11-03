@@ -39,13 +39,17 @@ type cacheFixture struct {
 }
 
 func newCacheFixture(t *testing.T) (*cacheFixture, *adns.Client, *Resolver) {
+	return newCacheFixtureWithTimeout(t, 0)
+}
+
+func newCacheFixtureWithTimeout(t *testing.T, timeout time.Duration) (*cacheFixture, *adns.Client, *Resolver) {
 	t.Helper()
 	f := &cacheFixture{}
 	f.now.Store(time.Now().UnixNano())
 	owner, err := adns.New(adns.Options{
 		Domain: "example.test", Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.200:53")},
 		QualificationPolicy: adns.QualificationOptimistic, Cadence: time.Minute, MinSpacing: time.Millisecond,
-		DNS: dns.Options{DialContext: f.dial, Summary: func(event dns.SummaryEvent) {
+		DNS: dns.Options{Timeout: timeout, AttemptTimeout: min(timeout, 10*time.Second), DialContext: f.dial, Summary: func(event dns.SummaryEvent) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.summary = append(f.summary, event)

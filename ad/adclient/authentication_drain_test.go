@@ -82,6 +82,7 @@ func TestBrokerLateCloseCannotPublishSuccessfulRead(t *testing.T) {
 }
 
 func TestBrokerTLSVerificationFailureNeverCreatesSecurityContext(t *testing.T) {
+	t.Parallel()
 	b, peer := newBroker(t), newBrokerPeer(t, "tls")
 	other := newBrokerPeer(t, "tls")
 	owner, _ := brokerClient(t, b, peer, func(options *adclient.Options) { options.Trust = other.trust })

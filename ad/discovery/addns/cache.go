@@ -37,8 +37,9 @@ type cachedResolver struct {
 
 // NewCached borrows a DNS owner and owns bounded discovery question caching
 // and shared producers. Close the adapter before closing its borrowed client.
-// Concurrent equivalent host/SRV calls share a five-second producer; at most
-// 32 callers are admitted. A canceled waiter does not cancel other waiters.
+// Concurrent equivalent host/SRV calls share a finite producer (five seconds
+// by default, or the calling AD read profile); at most 32 callers are admitted.
+// A canceled waiter does not cancel other waiters.
 // Existing New remains cache-free.
 func NewCached(client *addns.Client, options CacheOptions) (*Resolver, error) {
 	return newCached(client, options, time.Now)
@@ -59,10 +60,10 @@ func newCached(client *addns.Client, options CacheOptions, now func() time.Time)
 		bytes < dnsclient.MinCacheBytes || bytes > dnsclient.MaxCacheBytes {
 		return nil, fmt.Errorf("%w: discovery cache limits outside supported bounds", dns.ErrInvalidOptions)
 	}
-	resolver := &Resolver{client: client, cached: &cachedResolver{calls: flight.NewWithTimeout(
+	resolver := &Resolver{client: client, cached: &cachedResolver{calls: flight.New(
 		// Existing leaf operation traces belong to actual producers. Waiters
 		// are already timed by discovery.locate; no duplicate wire forwarding.
-		observe.Hooks{}, dns.DefaultTimeout), changed: make(chan struct{})}}
+		observe.Hooks{}), changed: make(chan struct{})}}
 	resolver.cached.cache = dnscache.New(entries, bytes, now, func(generation uint64, at time.Time) bool {
 		snapshot := client.Snapshot()
 		top := snapshot.Topology

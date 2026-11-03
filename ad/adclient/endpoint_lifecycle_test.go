@@ -77,6 +77,7 @@ func TestPinnedAddressElectionIsFixedAcrossReadsAndGenerationChanges(t *testing.
 }
 
 func TestPinnedTLSMismatchFailsBeforeContextFactoryAndIsTerminal(t *testing.T) {
+	t.Parallel()
 	b, a, _, parent := pinnedPeers(t, "tls")
 	options := pinA()
 	options.Endpoint.Hostname = "dc-b.example.test"
@@ -231,7 +232,7 @@ func TestFrozenPinnedAPI(t *testing.T) {
 		names []string
 	}{
 		{adclient.Endpoint{}, []string{"Hostname", "Port", "Addresses"}},
-		{adclient.PinOptions{}, []string{"Endpoint", "Resolver"}},
+		{adclient.PinOptions{}, []string{"Endpoint", "Resolver", "ReadProfile"}},
 		{adclient.EndpointProvenance{}, []string{"Source", "Endpoint", "DialAddress", "Peer", "ConnectionID"}},
 	} {
 		actual := reflect.TypeOf(contract.value)
