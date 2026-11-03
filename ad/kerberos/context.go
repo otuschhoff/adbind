@@ -57,7 +57,7 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (ans
 	}
 	started := time.Now()
 	ticketCtx, ticketObserved := lease.owner.options.Hooks.StartOperation(ctx, "service_ticket")
-	ticket, key, _, err := credential.ServiceTicket(ticketCtx, held, service)
+	ticket, key, _, details, err := credential.ServiceTicketWithDetails(ticketCtx, held, service)
 	ticketObserved(err)
 	defer clear(key.KeyValue)
 	if errors.Is(err, credential.ErrTicketCapacity) {
@@ -70,7 +70,7 @@ func (lease *Lease) NewSecurityContext(ctx context.Context, service string) (ans
 	value := credential.NewGSSAPIClient(held.Client, ticket, key, false)
 	value.AttachLease(held)
 	transfer = true
-	return value, nil
+	return &metadataContext{SecurityContext: value, metadata: softwareTicketMetadata(ticket, key, details)}, nil
 }
 
 // NewSecurityContextWithTLS supplies verified TLS endpoint channel binding to

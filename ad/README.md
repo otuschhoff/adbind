@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.6.0**, tagged **ad/v0.6.0**. Consumers can pin:
+Release: **v0.7.0**, tagged **ad/v0.7.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.6.0
+require github.com/otuschhoff/adbind/ad v0.7.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -794,6 +794,9 @@ numeric endpoints.
 - `owner.Credentials().Acquire(ctx)` returns a shared scoped lease for
   `ServiceTicket` metadata and opaque `NewSecurityContext` operations. Release
   leases and delete security contexts before closing the application owner.
+  For actual authentication diagnostics, inspect the context used by that
+  authentication with `kerberos.SecurityContextTicketMetadata`, not a separately
+  acquired service ticket; see the read-only ticket metadata contract below.
 - `owner.Search(ctx, request)` performs a complete bounded raw LDAP search with
   the caller's exact base, scope, filter, attributes and non-paging controls.
   Empty base is not replaced with `BaseDN`; it remains the caller's root search.
@@ -1635,6 +1638,133 @@ Windows certification.
 See the runnable [admail example](examples/admail) and the
 [independent consumers](../integration/library-consumers). The example resolves
 one recipient; it does not implement SMTP delivery or sendmail compatibility.
+
+## Read-only service-ticket metadata
+
+**Released in `ad/v0.7.0`:** these diagnostic additions are not present in
+`ad/v0.6.0` or earlier. No ztmail/opsctl application was modified.
+
+Public diagnostic API inventory:
+
+- `Ticket.Metadata() TicketMetadata`: snapshot returned by `Lease.ServiceTicket`.
+- `SecurityContextTicketMetadata(SecurityContext) TicketMetadata`: read the
+  snapshot associated with the **same context used for authentication**.
+- Optional `TicketMetadataProvider` with `TicketMetadata() TicketMetadata`.
+  No methods were added to the mandatory `SecurityContext` interface. External
+  providers can opt in, or return explicit `MetadataUnsupported` through the helper.
+- Value types `TicketMetadata`, `EnctypeMetadata`, `ContextMetadata` and
+  `MetadataField[T]`; typed `MetadataProvenance` and `MetadataReason` constants
+  in [kerberos/metadata.go](kerberos/metadata.go).
+
+All getters return detached value snapshots and perform no file reads, ticket
+acquisition, DNS/KDC/LDAP work, retries, refreshes or native queries. Callers
+may modify their returned copies without changing the context, ticket or owner.
+The metadata can be read concurrently with negotiation/deletion and persists
+after successful negotiation, credential replacement and context cleanup.
+Ordinary context/lease deletion and owner cleanup remain required.
+
+### Actual ticket, cryptography and validity
+
+`Service` and `Realm` describe the selected ticket, not the TGT or another SPN.
+`TicketEncryption` describes encryption **under the service-account key**.
+`SessionKey` describes the session key in the selected ticket; it is separate
+from ticket encryption and from later GSSAPI initiator/acceptor subkeys. No
+subkey negotiation overwrites these values.
+
+Each ID, name, nominal key size and time has `Available`, `Provenance` and
+`Reason`. Never interpret a zero/unavailable value as evidence. Known names and
+nominal encoded key sizes come from the dependency's enctype registry; unknown
+IDs remain available with explicitly unavailable name/size. Nominal encoded
+size is not effective cryptographic strength (and can include parity bits).
+No NIST-equivalent, combined or certified security rating is supplied.
+
+For software password/keytab and FILE-cache credentials, the snapshot captures
+the exact selected ticket/key and matching retained credential times under
+one serialized operation. Temporary in-memory credential exports are erased;
+they are never exposed or written. Times come from the credential associated
+with that exact ticket/key, not acquisition/current time, TGT expiry or a
+credential-handle lifetime. `MetadataCredential` can reflect a validated KDC
+reply or an application-provided FILE cache; it does not independently prove
+authenticity of the latter.
+
+- `AuthTime` is the retained authentication time.
+- `StartTime` is the unambiguously retained start field.
+- `ValidFrom` is effective validity. An unset FILE-cache start uses `AuthTime`
+  with `MetadataAuthTime` provenance. The dependency normalizes omitted KDC
+  StartTime to AuthTime before caching. When these retained times are equal,
+  original presence cannot be established: `StartTime` is unavailable with
+  `MetadataNotRetained`, while `ValidFrom` uses `MetadataNormalizedStart`
+  (`start_time_or_auth_time`). This explicitly covers both an omitted start
+  and an explicitly equal start; the SDK does not guess between them.
+- `EndTime` is ticket expiry. `RenewUntil` is optional retained renewal time;
+  its presence alone does not establish renewal eligibility or promise renewal.
+
+Unavailable optional diagnostics do not fail an otherwise successful ticket
+acquisition or authentication. Each unavailable field explains the limitation.
+The snapshots contain no tickets, tokens, passwords, key material, credential
+paths, cache contents or message payloads. They **do** disclose the service SPN,
+realm, cryptography and times; applications own display/logging policy.
+
+### Windows SSPI limits and migration
+
+The SDK retains attributes from its existing successful SSPI proof queries:
+proved server name (realm only if supplied by that name), context lifetime and
+context protection `ALG_ID`/name/key bits. They are reported under `Context`
+with `MetadataSSPIContext` provenance. Before proof completion, context service
+evidence is `MetadataNotEstablished`; it is not fabricated from the requested SPN.
+No additional native query is issued by the diagnostic getter.
+
+[Supported Kerberos context attributes](https://learn.microsoft.com/en-us/windows/win32/secauthn/querycontextattributes--kerberos)
+do not expose authoritative ticket encryption/session-key enctype IDs or ticket
+AuthTime/StartTime/EndTime/RenewUntil without retrieving other credential data.
+Those ticket fields remain `MetadataOSUnavailable`. Context `ALG_ID` is **not**
+a Kerberos enctype ID; context key bits need not describe the ticket session key.
+No `SECPKG_ATTR_SESSION_KEY`, ticket export, LSA cache query/inference, external
+command or credential-file access is added.
+
+`Lease.ServiceTicket` already initializes a temporary native context to obtain
+a service token. Its snapshot can retain that initialization's **context**
+expiry without calling it ticket expiry, and cannot prove the completed peer
+identity. Its legacy `Service`/`Realm` retain the requested target for
+compatibility. **SSPI `Ticket.Expires` is now zero** rather than misleadingly
+containing context expiry; use `ticket.Metadata().Context.Expires` for explicitly
+labelled context lifetime, or check `EndTime.Available` for actual ticket expiry.
+Use keyed `Ticket` literals: the added private snapshot state requires external
+positional literals to migrate.
+
+### Authentication report example
+
+Use the context already passed to your SMTP GSSAPI exchange, after that exchange
+has completed successfully. Do not call `Lease.ServiceTicket` or construct
+another context just for the report:
+
+```go
+// security is the same kerberos.SecurityContext used by SMTP authentication.
+metadata := kerberos.SecurityContextTicketMetadata(security)
+if metadata.TicketEncryption.ID.Available {
+    fmt.Printf("Ticket enctype: %d\n", metadata.TicketEncryption.ID.Value)
+}
+if metadata.SessionKey.ID.Available {
+    fmt.Printf("Ticket session-key enctype: %d\n", metadata.SessionKey.ID.Value)
+}
+if metadata.ValidFrom.Available && metadata.EndTime.Available {
+    fmt.Printf("Ticket validity: %s - %s\n",
+        metadata.ValidFrom.Value, metadata.EndTime.Value)
+} else {
+    fmt.Printf("Ticket validity unavailable: %s\n", metadata.EndTime.Reason)
+}
+if metadata.Context.Expires.Available {
+    fmt.Printf("SSPI context expiry (not ticket expiry): %s\n",
+        metadata.Context.Expires.Value)
+}
+```
+
+For an explicitly requested ticket, `ticket, err := lease.ServiceTicket(ctx,
+service)` and `ticket.Metadata()` provide the same safe field contract; that
+ticket does not establish which context an application actually authenticated.
+ztmail owns authentication success, strength calculations and relative-time
+formatting. Synthetic software-KDC/GSSAPI and mocked-SSPI tests plus Windows
+cross-builds are not live AD/native Windows certification.
 
 ## Versioning and compatibility
 
