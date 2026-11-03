@@ -2,7 +2,9 @@
 
 **Status:** L0-L7 complete within their offline qualification scope, including
 replacement-free candidate archive consumption and release-readiness contracts.
-No SDK version has been published; public release requires explicit approval.
+Current application/SDK release: **v0.6.0**, tagged `v0.6.0` / `ad/v0.6.0`.
+Repository access remains private; retained qualification receipts below are
+historical/synthetic evidence, not live AD or native Windows verification.
 **DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
 D2's private topology owner and D3's public facade are implemented and qualified
 in offline private-fixture, source-bootstrap scope. D4's compatible adoption is
@@ -24,7 +26,7 @@ changing existing service behavior.
 
 ## 1. Recommendation and scope
 
-**Broker authentication addendum (Phase 1, unreleased):** borrowed
+**Broker authentication addendum (Phase 1, v0.6.0):** borrowed
 `adclient.New` composition now accepts either SDK credentials or a public
 `Authenticator`, never both. The chosen broker seam returns a per-operation
 identity/generation/revocation lease and opaque `ldap.SecurityContext`; it does
@@ -41,7 +43,7 @@ for trust, lifetime, error, privacy and migration semantics. Read profiles and
 external synthetic capability integration are implemented below; actual opsctl
 adoption remains application-owned.
 
-**Pinned controller addendum (Phase 2, unreleased):** `Options.Endpoint` or
+**Pinned controller addendum (Phase 2, v0.6.0):** `Options.Endpoint` or
 `Client.Pin` creates an explicit, independently closed LDAP lane sharing borrowed
 authentication/trust/hooks, not discovery routing. Logical TLS/SPN hostname and
 port stay separate from bounded numeric hints. An explicit borrowed resolver
@@ -57,7 +59,7 @@ unsupported. Existing KDC routing and ordinary discovery reads stay unchanged.
 See the [pinned contract](ad/README.md#explicit-endpoints-and-pinned-dc-sequences-phase-2)
 for admission, lifetime, privacy, metadata and remaining physical-identity limits.
 
-**Bounded read addendum (Phase 3, unreleased):** immutable `ReadProfile` values
+**Bounded read addendum (Phase 3, v0.6.0):** immutable `ReadProfile` values
 flow through composed/borrowed constructors, separate `WithReadProfile` session
 lanes, pins, search views and typed projections. Finite validated limits cover
 aggregate entries/estimated retained bytes, per-entry attributes, per-response
@@ -74,7 +76,7 @@ No successful partial inventory, range aggregation, mutation API or consumer
 application adoption is added. See the [profile contract](ad/README.md#configurable-bounded-read-profiles-phase-3)
 for exact scopes, maxima, ownership, timing and compatibility.
 
-**Capability integration addendum (Phase 4, unreleased):** the existing external
+**Capability integration addendum (Phase 4, v0.6.0):** the existing external
 combined-consumer module now qualifies public broker admission, shared locator/
 authentication/trust/hooks, independent ordinary/bulk sessions and pinned
 1200-entry binary collection together. Two synthetic controllers provide
