@@ -217,11 +217,15 @@ func TestTopologyGenerationInvalidatesAndOwnersStayIsolated(t *testing.T) {
 	if _, err := owner.Refresh(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	f.workers.Wait()
 	afterRefresh := f.count()
 	if afterRefresh <= before {
 		t.Fatal("explicit DNS refresh performed no work")
 	}
 	result, err := locator.Locate(t.Context(), discovery.Request{})
+	// Canceled racing peers may still be recording a query they already read.
+	// Drain fixture peers before comparing another owner's network activity.
+	f.workers.Wait()
 	// Both still-qualified servers may be raced; negative evidence requires
 	// consensus. Each of SRV/A/AAAA must be revalidated, not just replayed.
 	if err != nil || f.count() < afterRefresh+3 || f.count() > afterRefresh+6 || result.Generation <= initial.Generation {
@@ -234,7 +238,7 @@ func TestTopologyGenerationInvalidatesAndOwnersStayIsolated(t *testing.T) {
 	otherFixture, _, otherResolver := newCacheFixture(t)
 	other := cachedLocator(t, otherResolver, "", nil)
 	if _, err := other.Locate(t.Context(), discovery.Request{}); err != nil || otherFixture.count() == 0 || f.count() != afterDiscovery {
-		t.Fatal("instance cache/policy isolation failed", err)
+		t.Fatal("instance cache/policy isolation failed", err, "other queries", otherFixture.count(), "original queries", f.count(), "baseline", afterDiscovery)
 	}
 }
 
