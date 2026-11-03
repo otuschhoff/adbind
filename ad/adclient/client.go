@@ -292,6 +292,10 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 			if work.Err() != nil || auth != nil && auth.err() != nil || client.lifecycle.Err() != nil {
 				resultErr = errors.Join(resultErr, client.dropSession(work))
 			}
+			if client.pinnedFailure != nil {
+				// Later terminal returns must retain final authorization/cleanup causes.
+				client.pinnedFailure = resultErr
+			}
 			<-client.gate
 			finish()
 			return resultErr
