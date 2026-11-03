@@ -312,13 +312,17 @@ func brokerEnvelope(id int64, operation *ber.Packet) *ber.Packet {
 }
 
 func brokerEntry(id int64, base string) []byte {
-	entry := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "")
-	entry.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, base, ""))
-	attributes := ber.NewSequence("")
 	name, content := "mail", "alice@example.test"
 	if base == "" {
 		name, content = "defaultNamingContext", "DC=example,DC=test"
 	}
+	return brokerAttributeEntry(id, base, name, content)
+}
+
+func brokerAttributeEntry(id int64, base, name, content string) []byte {
+	entry := ber.Encode(ber.ClassApplication, ber.TypeConstructed, 4, nil, "")
+	entry.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, base, ""))
+	attributes := ber.NewSequence("")
 	attribute := ber.NewSequence("")
 	attribute.AppendChild(ber.NewString(ber.ClassUniversal, ber.TypePrimitive, ber.TagOctetString, name, ""))
 	values := ber.Encode(ber.ClassUniversal, ber.TypeConstructed, ber.TagSet, nil, "")

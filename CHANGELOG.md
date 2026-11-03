@@ -6,6 +6,33 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.8.1 - 2026-11-03
+
+Tags: `v0.8.1` (application) and `ad/v0.8.1` (SDK).
+The repository remains private; tags do not grant module download access.
+CLI development defaults advance to `v0.8.1+dev`; release builds inject `v0.8.1`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.8.1`.
+
+### Validated principal selectors
+
+- Add `directory.UserByPrincipal(principal, realm)` as a validated opaque user
+  selector preserving exact UPN/SAM or service-style UPN/SPN alternatives.
+  Require a bounded, fully qualified identity and matching realm, reject
+  malformed/control-containing inputs, escape every LDAP value and preserve
+  supplied casing without adding an objectCategory restriction.
+- Qualify ordinary and raced search-policy views with per-candidate unscoped
+  RootDSE followed by critical scoped principal lookup, complete unique/empty/
+  ambiguous outcomes, prompt loser cleanup and borrowed-owner/grant lifetime.
+  Existing selectors, racing policy, credential selection and consumers are
+  unchanged; canonical-mail policy remains separate.
+- Document the principal-selector migration and an error-handled racing example
+  that closes its borrowed view with a live, bounded cleanup context.
+- Pass focused three-repeat shuffled selector/integration races, SDK quality/
+  build/vet, full directory/adclient three-repeat shuffled races (116.9 seconds
+  within the unchanged 120-second adclient budget), SDK boundary/platform
+  checks and Windows amd64/arm64 cross-builds. These are offline/synthetic
+  checks, not live AD or native Windows certification.
+
 ## 0.8.0 - 2026-11-03
 
 Tags: `v0.8.0` (application) and `ad/v0.8.0` (SDK).

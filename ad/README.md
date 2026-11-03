@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.8.0**, tagged **ad/v0.8.0**. Consumers can pin:
+Release: **v0.8.1**, tagged **ad/v0.8.1**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.8.0
+require github.com/otuschhoff/adbind/ad v0.8.1
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -21,7 +21,7 @@ Repository access remains private; a version tag does not grant download access.
 | [addns](addns) | AD-aware DNS client: qualified AD servers and cache-free all-name queries; no LDAP/Kerberos |
 | [dns](dns) | Generic DNS client: explicit servers, cache-free typed queries; no AD discovery |
 | [ldap](ldap) | Fixed-endpoint protected LDAP with explicit trust; no Kerberos/discovery dependency |
-| [directory](directory) | Schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
+| [directory](directory) | Validated SAM/principal selectors, schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
 | [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
 | [readrace](readrace) | Dependency-light bounded immediate/hedged read scheduler; authorization and protocol/result policy remain caller-owned |
@@ -818,6 +818,42 @@ numeric endpoints.
   Resolver-compatible results cannot carry DNS query metadata; inspect the
   borrowed facade and configure its observation hooks for that evidence.
 
+### Validated user-principal selectors (v0.8.1)
+
+`directory.UserByPrincipal(principal, realm string) (directory.Selector, error)`
+adds a bounded, opaque selector for authenticated-principal matching, without a
+Kerberos credential-owner dependency or an arbitrary raw-filter constructor.
+Supply the application's authenticated **full principal**, including its realm,
+and the expected realm; the selector does not authenticate the supplied value
+or implicitly compare it with the client's credential identity.
+
+The principal must be valid UTF-8, at most 1024 bytes, with exactly one `@`,
+a nonempty name and nonempty realm. The supplied realm is required and bounded
+to 254 bytes. Existing Kerberos identity constraints reject malformed/empty
+slash components, backslashes, ASCII spaces and invalid realm syntax; all
+principal control characters are rejected. Realm matching is case-insensitive,
+but neither principal filter value is uppercased, trimmed or otherwise rewritten.
+Every value is escaped using the LDAP dependency's existing `EscapeFilter`.
+
+The exact filter shapes are:
+
+```text
+(&(objectClass=user)(|(userPrincipalName=<full principal>)(sAMAccountName=<name>)))
+(&(objectClass=user)(|(userPrincipalName=<full principal>)(servicePrincipalName=<name>)))
+```
+
+The second shape is used whenever the name contains `/`. There is deliberately
+no `objectCategory` restriction, alternate identity fallback, or replica hunting.
+The existing `UserBySAM` and `GroupBySAM` semantics are unchanged.
+
+**Migration:** callers that previously preserved UPN/SAM or UPN/SPN alternatives
+should use this constructor, not reduce the lookup to `UserBySAM`. It works with
+ordinary, pinned and racing `FindUnique`, including `WithSearchOptions` views.
+Return handling remains `ErrNotFound`/`ErrAmbiguous` versus transport/policy errors;
+canonical-mail selection remains the separate `directory.CanonicalMail` policy.
+The selector addition is available starting with `ad/v0.8.1` and is not present
+in the earlier `ad/v0.8.0` tag.
+
 ### Opt-in immediate LDAP read racing (v0.8.0)
 
 An ordinary `Client` still serializes one lazy session and does not replay failed
@@ -825,17 +861,47 @@ reads. `WithRacing` creates a separately closed, read-only borrower of the same
 discovery, credential owner or broker, trust, read profile and hooks. It also
 works on the composed `NewAD` path; construction performs no I/O.
 
+This principal-matching example requires `ad/v0.8.1` or newer.
+The racing APIs themselves are available starting with `ad/v0.8.0`.
+
 ```go
-racer, err := owner.WithRacing(adclient.RaceOptions{
-    Mode: adclient.RacePooled, // RaceSingleUse closes each attempt's session.
-    MaxCandidates: 3,
-    MaxConcurrentOperations: 8,
-})
-if err != nil {
-    return err
+import (
+    "context"
+    "errors"
+    "time"
+
+    "github.com/otuschhoff/adbind/ad/adclient"
+    "github.com/otuschhoff/adbind/ad/directory"
+)
+
+func principalMail(ctx context.Context, owner *adclient.Client, principal, realm string) (address string, resultErr error) {
+    selector, err := directory.UserByPrincipal(principal, realm)
+    if err != nil {
+        return "", err
+    }
+    racer, err := owner.WithRacing(adclient.RaceOptions{
+        Mode: adclient.RacePooled,
+        MaxCandidates: 3,
+        MaxConcurrentOperations: 8,
+    })
+    if err != nil {
+        return "", err
+    }
+    defer func() {
+        cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+        defer cancel()
+        resultErr = errors.Join(resultErr, racer.Close(cleanup))
+        if resultErr != nil {
+            address = ""
+        }
+    }()
+    view := racer.WithSearchOptions(adclient.SearchOptions{SingleNamingContext: true})
+    entry, err := view.FindUnique(ctx, selector, []string{"mail", "proxyAddresses"})
+    if err != nil {
+        return "", err
+    }
+    return directory.CanonicalMail(entry)
 }
-defer racer.Close(ctx) // Use a live, bounded cleanup context.
-user, err := racer.Users().FindBySAM(ctx, "alice")
 ```
 
 Both modes start admitted complete reads immediately, with no hedge delay.

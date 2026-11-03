@@ -7,8 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
@@ -34,6 +37,30 @@ func UserBySAM(name string) (Selector, error) {
 
 func GroupBySAM(name string) (Selector, error) {
 	return accountSelector(name, "(&(objectClass=group)")
+}
+
+// UserByPrincipal matches a fully qualified principal through UPN and SAM, or
+// UPN and SPN for service-style names. It validates the realm without changing
+// either filter value, and restricts matching to objectClass=user. Principal
+// must contain exactly one @ and nonempty name/realm, at most 1024 UTF-8 bytes;
+// realm is required, case-insensitively matching, and at most 254 bytes.
+// Kerberos identity constraints and control-character validation apply. This
+// constructs a lookup, not proof that the supplied principal is authenticated.
+func UserByPrincipal(principal, realm string) (Selector, error) {
+	if len(principal) > 1024 || realm == "" || len(realm) > 254 || strings.Count(principal, "@") != 1 || !utf8.ValidString(principal) ||
+		!utf8.ValidString(realm) || strings.ContainsFunc(principal, unicode.IsControl) {
+		return Selector{}, fmt.Errorf("bounded fully qualified user principal and matching realm required")
+	}
+	name, _, err := krbidentity.Normalize(principal, realm)
+	if err != nil {
+		return Selector{}, err
+	}
+	attribute := "sAMAccountName"
+	if strings.Contains(name, "/") {
+		attribute = "servicePrincipalName"
+	}
+	return Selector{filter: "(&(objectClass=user)(|(userPrincipalName=" + ldap.EscapeFilter(principal) +
+		")(" + attribute + "=" + ldap.EscapeFilter(name) + ")))"}, nil
 }
 
 func accountSelector(name, prefix string) (Selector, error) {
