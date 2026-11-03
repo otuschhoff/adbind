@@ -126,7 +126,12 @@ func (client *Client) Credentials() *kerberos.Credentials { return client.option
 // can be collected through DiscoveryOptions.Inventory before constructing the
 // locator; borrowing a client does not install or replace its owner's callback.
 // Inventory.Closed reflects the locator, which may outlive a borrowing client.
+// Pinned clients never publish their target as discovered; without a borrowed
+// locator this returns an undiscovered empty inventory, including after Close.
 func (client *Client) DiscoveryInventory() discovery.Inventory {
+	if client.options.Locator == nil {
+		return discovery.Inventory{}
+	}
 	return client.options.Locator.Inventory()
 }
 
@@ -154,6 +159,9 @@ func (client *Client) Refresh(ctx context.Context) (result RefreshResult, result
 	ctx, finish, err = client.begin(ctx)
 	if err != nil {
 		return result, err
+	}
+	if client.options.Endpoint != nil {
+		return result, ErrPinnedOperation
 	}
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_refresh", started, resultErr) }()

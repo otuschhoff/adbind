@@ -44,8 +44,16 @@ func (view *SearchView) Search(ctx context.Context, request *ldap.SearchRequest)
 	return view.client.SearchWithOptions(ctx, request, view.options)
 }
 
+func (view *SearchView) SearchWithProvenance(ctx context.Context, request *ldap.SearchRequest) ([]Entry, EndpointProvenance, error) {
+	return view.client.SearchWithProvenance(ctx, request, view.options)
+}
+
 func (view *SearchView) FindUnique(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, error) {
 	return view.client.findUnique(ctx, selector, attributes, view.options)
+}
+
+func (view *SearchView) FindUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, EndpointProvenance, error) {
+	return view.client.findUniqueWithProvenance(ctx, selector, attributes, view.options)
 }
 
 func (view *SearchView) Users() *directory.Users   { return directory.NewUsers(view) }

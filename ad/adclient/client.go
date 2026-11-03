@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"sync"
@@ -50,15 +51,20 @@ func NewTrustFromPEM(policy TrustPolicy, body []byte) (*Trust, error) {
 // requires Realm; Principal optionally constrains the exact case-sensitive
 // principal (realm matching is case-insensitive). Credential-owner constraints
 // remain configured on that owner, not Principal.
+// Endpoint selects an explicit pinned sequence instead of discovery routing.
+// Locator is then optional and used only for read-only inventory; Refresh is
+// unsupported. Resolver is only for an Endpoint with no explicit addresses.
 type Options struct {
 	Locator        *discovery.Locator
+	Endpoint       *Endpoint
+	Resolver       HostResolver
 	Credentials    *kerberos.Credentials
 	Authentication Authenticator
 	Principal      string
 	Realm, BaseDN  string
 	Trust          *Trust
 	Protection     string
-	// DialContext receives only discovered numeric IP:port addresses for LDAP.
+	// DialContext receives only selected numeric IP:port addresses for LDAP.
 	// Implementations must honor cancellation and return promptly from Close.
 	DialContext func(context.Context, string, string) (net.Conn, error)
 	Hooks       observe.Hooks
@@ -78,29 +84,44 @@ type KeytabOptions struct {
 }
 
 type Client struct {
-	options         Options
-	binder          adldap.Binder
-	dns             *addns.Client
-	discoveryDNS    *dnsdiscovery.Resolver
-	owned           bool
-	mu              sync.Mutex
-	closed          bool
-	active          int
-	changed         chan struct{}
-	lifecycle       context.Context
-	cancel          context.CancelFunc
-	gate            chan struct{}
-	session         *adldap.Client
-	endpoint        discovery.Endpoint
-	base            string
-	lastIdentity    AuthenticationIdentity
-	lastValidity    context.Context
-	sessionIdentity AuthenticationIdentity
+	options          Options
+	binder           adldap.Binder
+	dns              *addns.Client
+	discoveryDNS     *dnsdiscovery.Resolver
+	owned            bool
+	mu               sync.Mutex
+	closed           bool
+	active           int
+	changed          chan struct{}
+	lifecycle        context.Context
+	cancel           context.CancelFunc
+	gate             chan struct{}
+	session          *adldap.Client
+	endpoint         discovery.Endpoint
+	base             string
+	lastIdentity     AuthenticationIdentity
+	lastValidity     context.Context
+	sessionIdentity  AuthenticationIdentity
+	pinnedAddresses  []netip.Addr
+	pinnedFailure    error
+	dialAddress      string
+	peer             string
+	connectionID     ConnectionID
+	nextConnectionID ConnectionID
 }
 
 func New(options Options) (*Client, error) {
-	if options.Locator == nil || (options.Credentials == nil) == (options.Authentication == nil) {
-		return nil, fmt.Errorf("explicit locator and exactly one credential owner or authentication broker required")
+	if (options.Locator == nil && options.Endpoint == nil) || (options.Credentials == nil) == (options.Authentication == nil) {
+		return nil, fmt.Errorf("explicit locator or endpoint and exactly one credential owner or authentication broker required")
+	}
+	if options.Endpoint != nil {
+		endpoint, err := normalizeEndpoint(*options.Endpoint, options.Resolver)
+		if err != nil {
+			return nil, err
+		}
+		options.Endpoint = &endpoint
+	} else if options.Resolver != nil {
+		return nil, fmt.Errorf("%w: HostResolver requires an explicit endpoint", ErrInvalidEndpoint)
 	}
 	if options.BaseDN != "" {
 		if _, err := ldap.ParseDN(options.BaseDN); err != nil {
@@ -201,6 +222,15 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 			finish()
 			return nil, nil, err
 		}
+		if client.pinnedFailure != nil {
+			err := client.pinnedFailure
+			<-client.gate
+			finish()
+			return nil, nil, err
+		}
+		if endpoint, ok := client.PinnedEndpoint(); ok {
+			work = context.WithValue(work, endpointKey{}, endpoint)
+		}
 		auth, err := client.acquireAuthentication(work)
 		if err == nil && auth != nil {
 			if auth.identity.Generation < client.lastIdentity.Generation ||
@@ -278,6 +308,20 @@ func (client *Client) FindUnique(ctx context.Context, selector directory.Selecto
 }
 
 func (client *Client) findUnique(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (entry *adldap.Entry, resultErr error) {
+	entry, _, resultErr = client.findUniqueWithProvenance(ctx, selector, attributes, options)
+	return entry, resultErr
+}
+
+// FindUniqueWithProvenance returns a complete unique read and its own routing
+// receipt, not a racy last-operation snapshot. The receipt may disclose topology.
+func (client *Client) FindUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string) (*Entry, EndpointProvenance, error) {
+	return client.findUniqueWithProvenance(ctx, selector, attributes, SearchOptions{})
+}
+
+func (client *Client) findUniqueWithProvenance(ctx context.Context, selector directory.Selector, attributes []string, options SearchOptions) (entry *adldap.Entry, provenance EndpointProvenance, resultErr error) {
+	if endpoint, ok := client.PinnedEndpoint(); ok {
+		provenance = EndpointProvenance{Source: EndpointExplicit, Endpoint: endpoint}
+	}
 	var finish func(error) error
 	defer func() {
 		if finish != nil {
@@ -292,13 +336,14 @@ func (client *Client) findUnique(ctx context.Context, selector directory.Selecto
 	var err error
 	ctx, finish, err = client.begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, provenance, err
 	}
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_find_unique", started, resultErr) }()
-	return client.read(ctx, true, func(search *searcher, base string) (*adldap.Entry, error) {
+	entry, resultErr = client.read(ctx, true, &provenance, func(search *searcher, base string) (*adldap.Entry, error) {
 		return directory.FindUnique(ctx, policySearcher{search: search, options: options}, base, selector, attributes)
 	})
+	return entry, provenance, resultErr
 }
 
 // Search performs a complete, bounded, authenticated LDAP search without
@@ -313,6 +358,17 @@ func (client *Client) Search(ctx context.Context, request *ldap.SearchRequest) (
 // SearchWithOptions applies a copied policy to this operation only. It never
 // replays a failed search without its critical controls.
 func (client *Client) SearchWithOptions(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) (entries []adldap.Entry, resultErr error) {
+	entries, _, resultErr = client.SearchWithProvenance(ctx, request, options)
+	return entries, resultErr
+}
+
+// SearchWithProvenance returns a complete read and per-operation target/socket
+// evidence. A receipt on error never authorizes partial data or proves a DC's
+// physical identity. Existing Search/WithSearchOptions behavior is unchanged.
+func (client *Client) SearchWithProvenance(ctx context.Context, request *ldap.SearchRequest, options SearchOptions) (entries []Entry, provenance EndpointProvenance, resultErr error) {
+	if endpoint, ok := client.PinnedEndpoint(); ok {
+		provenance = EndpointProvenance{Source: EndpointExplicit, Endpoint: endpoint}
+	}
 	var finish func(error) error
 	defer func() {
 		if finish != nil {
@@ -327,15 +383,15 @@ func (client *Client) SearchWithOptions(ctx context.Context, request *ldap.Searc
 	var err error
 	ctx, finish, err = client.begin(ctx)
 	if err != nil {
-		return nil, err
+		return nil, provenance, err
 	}
 	started := time.Now()
 	defer func() { client.options.Hooks.Completed(ctx, "ad_search", started, resultErr) }()
 	private, err := searchRequest(request, options)
 	if err != nil {
-		return nil, err
+		return nil, provenance, err
 	}
-	_, resultErr = client.read(ctx, false, func(search *searcher, _ string) (*adldap.Entry, error) {
+	_, resultErr = client.read(ctx, false, &provenance, func(search *searcher, _ string) (*adldap.Entry, error) {
 		var err error
 		entries, err = search.Search(ctx, private)
 		return nil, err
@@ -343,35 +399,51 @@ func (client *Client) SearchWithOptions(ctx context.Context, request *ldap.Searc
 	if resultErr != nil {
 		entries = nil
 	}
-	return entries, resultErr
+	return entries, provenance, resultErr
 }
 
-func (client *Client) read(ctx context.Context, defaultBase bool, operation func(*searcher, string) (*adldap.Entry, error)) (entry *adldap.Entry, resultErr error) {
-	found, err := client.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleLDAP})
-	if err != nil {
-		return nil, err
-	}
+func (client *Client) read(ctx context.Context, defaultBase bool, provenance *EndpointProvenance, operation func(*searcher, string) (*adldap.Entry, error)) (entry *adldap.Entry, resultErr error) {
 	var attempt discovery.Attempt
 	var selected discovery.Endpoint
-	var failures []error
-	admitted := false
-	for _, candidate := range found.Candidates {
-		token, err := client.options.Locator.BeginAttempt(candidate)
-		if errors.Is(err, discovery.ErrBackoff) {
-			failures = append(failures, err)
-			continue
-		}
+	if client.options.Endpoint != nil {
+		var err error
+		selected, err = client.pinnedCandidate(ctx)
 		if err != nil {
 			return nil, err
 		}
-		attempt, selected, admitted = token, candidate, true
-		break
-	}
-	if !admitted {
-		return nil, errors.Join(append(failures, discovery.ErrBackoff)...)
+	} else {
+		found, err := client.options.Locator.Locate(ctx, discovery.Request{Role: discovery.RoleLDAP})
+		if err != nil {
+			return nil, err
+		}
+		var failures []error
+		admitted := false
+		for _, candidate := range found.Candidates {
+			token, err := client.options.Locator.BeginAttempt(candidate)
+			if errors.Is(err, discovery.ErrBackoff) {
+				failures = append(failures, err)
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			attempt, selected, admitted = token, candidate, true
+			break
+		}
+		if !admitted {
+			return nil, errors.Join(append(failures, discovery.ErrBackoff)...)
+		}
 	}
 	search := &searcher{}
 	defer func() {
+		*provenance = client.provenance(selected)
+		if client.options.Endpoint != nil {
+			if search.err != nil {
+				client.pinnedFailure = errors.Join(ErrPinnedFailed, search.err)
+				resultErr = errors.Join(resultErr, client.pinnedFailure)
+			}
+			return
+		}
 		outcome := search.err
 		if ldap.IsErrorWithCode(outcome, ldap.LDAPResultBusy) || ldap.IsErrorWithCode(outcome, ldap.LDAPResultUnavailable) {
 			outcome = errors.Join(outcome, &net.DNSError{Err: "LDAP service unavailable", IsTemporary: true})
@@ -419,9 +491,23 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 	for index, address := range endpoint.Addresses {
 		addresses[index] = net.JoinHostPort(address.String(), strconv.Itoa(int(endpoint.Port)))
 	}
+	var singleUse *bool
+	if client.options.Endpoint != nil {
+		singleUse = new(bool)
+	}
+	client.dialAddress, client.peer, client.connectionID = "", "", 0
 	session, err := adldap.New(adldap.Options{Endpoint: "ldap://" + endpoint.Address(), Trust: client.options.Trust,
 		Protection: client.options.Protection, Binder: client.binder, Hooks: client.options.Hooks,
-		Dialer: addressDialer{addresses: addresses, dial: client.options.DialContext}})
+		Dialer: addressDialer{addresses: addresses, dial: client.options.DialContext, singleUse: singleUse, connected: func(address, peer string) {
+			client.dialAddress, client.peer = address, peer
+			client.nextConnectionID++
+			client.connectionID = client.nextConnectionID
+			if client.options.Endpoint != nil {
+				target, _ := netip.ParseAddrPort(address)
+				client.pinnedAddresses = []netip.Addr{target.Addr()}
+				client.endpoint.Addresses = slices.Clone(client.pinnedAddresses)
+			}
+		}}})
 	if err != nil {
 		return err
 	}
@@ -445,14 +531,46 @@ func (client *Client) dropSession(ctx context.Context) error {
 type addressDialer struct {
 	addresses []string
 	dial      func(context.Context, string, string) (net.Conn, error)
+	connected func(string, string)
+	singleUse *bool
 }
 
 func (dialer addressDialer) DialContext(ctx context.Context, network, _ string) (net.Conn, error) {
-	return endpointdial.Dial(ctx, network, dialer.addresses, ldapDialTimeout, dialer.dial)
+	return dialer.dialConnection(ctx, network, observe.Hooks{})
 }
 
 func (dialer addressDialer) DialObserved(ctx context.Context, network, _ string, hooks observe.Hooks) (net.Conn, error) {
-	return endpointdial.DialObserved(ctx, network, dialer.addresses, ldapDialTimeout, dialer.dial, hooks, "ldap")
+	return dialer.dialConnection(ctx, network, hooks)
+}
+
+func (dialer addressDialer) dialConnection(ctx context.Context, network string, hooks observe.Hooks) (net.Conn, error) {
+	if dialer.singleUse != nil && *dialer.singleUse {
+		return nil, ErrPinnedFailed
+	}
+	dial := dialer.dial
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	connection, err := endpointdial.DialObserved(ctx, network, dialer.addresses, ldapDialTimeout,
+		func(ctx context.Context, network, address string) (net.Conn, error) {
+			connection, err := dial(ctx, network, address)
+			if connection != nil {
+				connection = &endpointConnection{Conn: connection, address: address}
+			}
+			return connection, err
+		}, hooks, "ldap")
+	if err == nil && dialer.connected != nil {
+		if dialer.singleUse != nil {
+			*dialer.singleUse = true
+		}
+		target := connection.(*endpointConnection)
+		peer := ""
+		if target.RemoteAddr() != nil {
+			peer = target.RemoteAddr().String()
+		}
+		dialer.connected(target.address, peer)
+	}
+	return connection, err
 }
 
 // Close stops admission and joins queries/hooks, then closes owned sessions,

@@ -15,6 +15,7 @@ import (
 
 	"github.com/otuschhoff/adbind/ad/internal/dnscache"
 	"github.com/otuschhoff/adbind/ad/internal/dnsclient"
+	"github.com/otuschhoff/adbind/ad/internal/dnsname"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"github.com/otuschhoff/adbind/ad/internal/route"
 	"github.com/otuschhoff/adbind/ad/observe"
@@ -130,27 +131,11 @@ func normalizeName(value string) string {
 }
 
 func validLabel(value string) bool {
-	if len(value) == 0 || len(value) > 63 || value[0] == '-' || value[len(value)-1] == '-' {
-		return false
-	}
-	for _, char := range value {
-		if (char < 'a' || char > 'z') && (char < '0' || char > '9') && char != '-' {
-			return false
-		}
-	}
-	return true
+	return dnsname.Label(value)
 }
 
 func validName(value string) bool {
-	if len(value) == 0 || len(value) > 253 {
-		return false
-	}
-	for _, label := range strings.Split(value, ".") {
-		if !validLabel(label) {
-			return false
-		}
-	}
-	return true
+	return dnsname.Valid(value)
 }
 
 func dnsServers(input []string) ([]string, error) {
