@@ -25,6 +25,14 @@ pre-v1; review migration notes when updating a minor version.
 - Allow 45 minutes for complete release-candidate qualification and publication.
   The expanded offline gates alone can consume the former 30-minute job budget;
   all package/operation deadlines, shuffle seeds and repetitions are preserved.
+- Give complete Linux offline qualification a 40-minute job budget: hosted
+  runner variation can exhaust 30 minutes during SDK races even after root
+  gates pass. Package deadlines and complete repeated coverage are unchanged.
+- Keep user-owned private candidate repositories private when GitHub refuses
+  hosted artifact attestations. Explicitly warn and label those candidates
+  `UNATTESTED`, including an artifact-name suffix; supported repository contexts
+  still require attestation. Checksums/SBOMs do not substitute for signed
+  provenance, and unsigned candidates do not satisfy signed promotion gates.
 
 ## 0.7.0 - 2026-11-03
 

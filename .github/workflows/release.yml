@@ -66,24 +66,33 @@ jobs:
               echo 'ADBIND_RELEASE_PATHS'
             done
           } >> "$GITHUB_OUTPUT"
+      - name: Record unavailable hosted provenance
+        id: unattested
+        if: ${{ github.event.repository.private && github.event.repository.owner.type == 'User' }}
+        run: |
+          message="GitHub-hosted artifact attestations are unavailable for user-owned private repositories. These candidate artifacts are UNATTESTED; checksums, SBOMs and build metadata do not replace cryptographic provenance."
+          echo "::warning::$message"
+          printf '## Candidate provenance: UNATTESTED\n\n%s\n' "$message" >> "$GITHUB_STEP_SUMMARY"
+          echo 'suffix=-unattested' >> "$GITHUB_OUTPUT"
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be
+        if: ${{ !(github.event.repository.private && github.event.repository.owner.type == 'User') }}
         with:
           subject-path: ${{ steps.delivery.outputs.all }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: adbind-linux-amd64
+          name: adbind-linux-amd64${{ steps.unattested.outputs.suffix }}
           path: ${{ steps.delivery.outputs.linux-amd64 }}
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: adbind-linux-arm64
+          name: adbind-linux-arm64${{ steps.unattested.outputs.suffix }}
           path: ${{ steps.delivery.outputs.linux-arm64 }}
           if-no-files-found: error
           retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: adbind-windows-amd64
+          name: adbind-windows-amd64${{ steps.unattested.outputs.suffix }}
           path: ${{ steps.delivery.outputs.windows-amd64 }}
           if-no-files-found: error
           retention-days: 14

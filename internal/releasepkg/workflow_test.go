@@ -123,8 +123,8 @@ func TestWindowsRepeatedRaceBudgetPerIteration(t *testing.T) {
 	if err := yaml.Unmarshal(body, &workflow); err != nil {
 		t.Fatal(err)
 	}
-	if workflow.Jobs["windows-offline"].TimeoutMinutes != 40 || workflow.Jobs["check"].TimeoutMinutes != 30 {
-		t.Fatal("native cache-post budget or unchanged Linux job budget lost")
+	if workflow.Jobs["windows-offline"].TimeoutMinutes != 40 || workflow.Jobs["check"].TimeoutMinutes != 40 {
+		t.Fatal("complete Linux/native qualification job budgets lost")
 	}
 	checked := 0
 	for _, step := range workflow.Jobs["windows-offline"].Steps {
@@ -250,6 +250,10 @@ func TestReleaseWorkflowDeliversAllTargets(t *testing.T) {
 		{"GOPROXY=off make check", "make check"},
 		{"make tools", "echo skipped-tools"},
 		{"if-no-files-found: error", "if-no-files-found: warn"},
+		{"github.event.repository.private && github.event.repository.owner.type == 'User'", "github.event.repository.private"},
+		{"${{ !(github.event.repository.private && github.event.repository.owner.type == 'User') }}", "${{ false }}"},
+		{"echo 'suffix=-unattested'", "echo 'suffix='"},
+		{"::warning::", "::notice::"},
 	} {
 		mutated := strings.Replace(string(body), test.old, test.replacement, 1)
 		if mutated == string(body) || checkReleaseWorkflow([]byte(mutated)) == nil {
@@ -259,12 +263,15 @@ func TestReleaseWorkflowDeliversAllTargets(t *testing.T) {
 }
 
 func checkReleaseWorkflow(body []byte) error {
+	const unavailable = "${{ github.event.repository.private && github.event.repository.owner.type == 'User' }}"
+	const available = "${{ !(github.event.repository.private && github.event.repository.owner.type == 'User') }}"
+	const suffix = "${{ steps.unattested.outputs.suffix }}"
 	var workflow releaseWorkflow
 	if err := yaml.Unmarshal(body, &workflow); err != nil {
 		return err
 	}
 	uploads := make(map[string]string)
-	tools, check, build, delivery, attest := -1, -1, -1, -1, -1
+	tools, check, build, delivery, policy, attest := -1, -1, -1, -1, -1, -1
 	for index, step := range workflow.Jobs["build"].Steps {
 		if strings.Contains(step.Run, "make tools") {
 			tools = index
@@ -291,8 +298,19 @@ func checkReleaseWorkflow(body []byte) error {
 				}
 			}
 		}
+		if step.ID == "unattested" {
+			if policy >= 0 || step.If != unavailable {
+				return fmt.Errorf("unattested policy must target only unsupported user-owned private repositories")
+			}
+			for _, required := range []string{"::warning::", "UNATTESTED", "do not replace cryptographic provenance", `>> "$GITHUB_STEP_SUMMARY"`, `echo 'suffix=-unattested' >> "$GITHUB_OUTPUT"`} {
+				if !strings.Contains(step.Run, required) {
+					return fmt.Errorf("unattested candidate disclosure is missing %s", required)
+				}
+			}
+			policy = index
+		}
 		if strings.HasPrefix(step.Uses, "actions/attest-build-provenance@") {
-			if attest >= 0 || step.With["subject-path"] != "${{ steps.delivery.outputs.all }}" {
+			if attest >= 0 || step.If != available || step.With["subject-path"] != "${{ steps.delivery.outputs.all }}" {
 				return fmt.Errorf("provenance must directly cover the complete exact delivery set")
 			}
 			attest = index
@@ -303,15 +321,15 @@ func checkReleaseWorkflow(body []byte) error {
 			}
 			uploads[step.With["name"]] = step.With["path"]
 		}
-		if step.If != "" || step.ContinueOnError {
+		if step.If != "" && step.ID != "unattested" && !strings.HasPrefix(step.Uses, "actions/attest-build-provenance@") || step.ContinueOnError {
 			return fmt.Errorf("release steps must not bypass failed prerequisites")
 		}
 	}
-	if tools < 0 || check <= tools || build <= check || delivery <= build || attest <= delivery {
+	if tools < 0 || check <= tools || build <= check || delivery <= build || policy <= delivery || attest <= policy {
 		return fmt.Errorf("tools, offline gates, build, complete validation and provenance must run in order")
 	}
 	for _, target := range []string{"linux-amd64", "linux-arm64", "windows-amd64"} {
-		if uploads["adbind-"+target] != "${{ steps.delivery.outputs."+target+" }}" {
+		if uploads["adbind-"+target+suffix] != "${{ steps.delivery.outputs."+target+" }}" {
 			return fmt.Errorf("required delivery group %s is not uploaded from the exact plan", target)
 		}
 	}

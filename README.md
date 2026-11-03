@@ -926,7 +926,8 @@ each transport validates its own reservations and partial binds are closed.
 Shared DNS fixtures reserve a common TCP/UDP port before handover: neither
 transport's ephemeral allocator guarantees availability in the other namespace.
 Native Windows qualification has a 40-minute job budget to complete all race
-phases and post-job Go-cache archiving; Linux offline checks remain at 30 minutes.
+phases and post-job Go-cache archiving; Linux offline checks also have 40 minutes
+because complete root/SDK repeated gates can exceed 30 minutes on hosted runners.
 Release candidates have a 45-minute job budget for the same complete offline
 qualification plus vulnerability checks, cross-platform builds, delivery
 verification and provenance publication. Package and operation deadlines are
@@ -1013,8 +1014,8 @@ The Linux automount fault/boundary suite runs separately
 with a 300-second timeout for each repeated race invocation: one measured pass
 takes about 72 seconds, two take 146 seconds, and the random gate repeats three
 times. No tests, shuffle seeds or repetitions are removed. The Linux CI job has
-a 30-minute overall limit to accommodate all three race invocations plus the
-ordinary gates and dependency checks. These are validation budgets, not daemon
+a 40-minute overall limit to accommodate all three race invocations plus the
+complete root/SDK gates and dependency checks. These are validation budgets, not daemon
 request or shutdown timeouts; Windows-native checks retain their existing
 budgets because the Linux-only publisher/lifecycle matrix is not selected there.
 
@@ -1113,7 +1114,15 @@ Candidate CI uses the same exact allowlist for direct provenance and uploads:
 `adbind-linux-arm64` and `adbind-windows-amd64` contain their ZIPs.
 Each group includes the complete checksum manifest. A platform group is a
 subset, not a complete release; verify its selected files against externally
-trusted checksums/provenance before use. Local checks do not issue hosted OIDC
+trusted checksums/provenance before use. GitHub does not support hosted artifact
+attestations for user-owned private repositories. In that context only, CI
+explicitly warns, labels its summary UNATTESTED and appends `-unattested` to
+artifact group names; all qualification, vulnerability and exact-delivery
+checks remain mandatory. Repository visibility is unchanged. Other repository
+contexts retain mandatory hosted attestation and fail if it is unavailable.
+Checksums, SBOMs and build metadata are not substitutes for trusted signed
+provenance; unattested candidates do not satisfy signed promotion gates.
+Local checks do not issue hosted OIDC
 attestations or qualify live AD, native platforms, soak or promotion.
 
 `go run ./cmd/adbench analyze --input samples.jsonl --limits limits.json` analyzes
