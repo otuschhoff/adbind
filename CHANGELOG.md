@@ -6,6 +6,34 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+No unreleased changes.
+
+## 0.6.0 - 2026-11-03
+
+Tags: `v0.6.0` (application) and `ad/v0.6.0` (SDK).
+The repository remains private; tags do not grant module download access.
+
+### Release summary and migration
+
+- Release the four SDK capability phases: borrowed broker authentication,
+  explicit/pinned controller lanes, configurable bounded read profiles and
+  combined public-consumer qualification.
+- Application CLI development defaults advance to `v0.6.0+dev`; release
+  builds inject `v0.6.0`. SDK consumers can pin
+  `github.com/otuschhoff/adbind/ad v0.6.0`.
+- Existing zero/default read profiles and SDK-owned credential source selection
+  retain finite ordinary-read behavior. Use keyed options when adopting added
+  fields; select exactly one authentication owner/seam. Borrowed owners and
+  callbacks remain application-owned.
+- Replace caller paging controls with the SDK's explicit paging policy/page
+  size; conflicting controls now fail before LDAP connection work instead of
+  being silently stripped. Do not mix nonzero profiles and legacy LDAP limits.
+  Independent bulk lanes cannot mutate shared owner policy.
+- Pinned LDAP failures are terminal: explicitly restart after interruption.
+  Final authorization/cleanup causes remain inspectable on latched errors.
+  No automatic retry, write/mutation API, range aggregation, consumer adoption,
+  live AD/native SSPI qualification or benchmark improvement is included.
+
 ### Phase 4 - Public capability integration qualification
 
 - Add a public-API-only fixture in the existing external combined-consumer
@@ -27,8 +55,8 @@ pre-v1; review migration notes when updating a minor version.
   scope, qualification commands and remaining visibility/interoperability
   limits. Record a separate mutation API proposal with explicit possibly-applied/
   unknown outcomes and blockers; do not implement writes.
-- No opsctl/ztmail changes, new caching, benchmark/performance claim or release
-  publication. Synthetic broker contexts are not production Kerberos or channel
+- No opsctl/ztmail changes, new caching or benchmark/performance claim.
+  Synthetic broker contexts are not production Kerberos or channel
   bindings; Windows cross-compilation is not native SSPI/live AD validation.
 
 ### Phase 4 validation
@@ -80,7 +108,7 @@ pre-v1; review migration notes when updating a minor version.
   1500-entry binary inventory, wide objects and >8192 values, multi-page
   aggregation, actual >5-second success, independent lanes, explicit paging,
   earlier deadlines, constructor forwarding and scoped discovery reuse.
-  No opsctl/ztmail adoption, new caching, mutations, version bump or publication.
+  No opsctl/ztmail adoption, new caching or mutations.
 
 ### Phase 3 validation
 
@@ -166,8 +194,8 @@ pre-v1; review migration notes when updating a minor version.
   Use keyed option literals for added fields. Broker implementations are
   trusted and must retain scoped context material independently of operation
   leases; no temporary-file workaround or automatic source fallback is added.
-- Scope is Phase 1 only: no opsctl changes, endpoint pinning, bulk read profile
-  changes, in-memory ccache importer, mutation API or release/version bump.
+- The broker seam adds no opsctl changes, in-memory ccache importer or mutation
+  API. Endpoint pinning and bulk profiles are described in the phases above.
 
 ### Validation
 
