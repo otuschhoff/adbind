@@ -16,6 +16,10 @@ pre-v1; review migration notes when updating a minor version.
   shuffle assertions and the unchanged 120-second package timeout.
   Copied-source builds use `-trimpath` to reuse content-validated compiler
   cache entries across temporary directories, matching release build semantics.
+- Pace shipped Linux credential-cache fixture admissions beyond the configured
+  1000/s caller/account interval so fast cache hits cannot turn an expected
+  session upgrade or credential verdict into a rate-limit rejection. Production
+  admission policy and cache assertions remain unchanged.
 
 ## 0.7.0 - 2026-11-03
 
