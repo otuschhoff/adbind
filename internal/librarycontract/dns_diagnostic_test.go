@@ -19,6 +19,7 @@ import (
 )
 
 func TestSDKADCompositionExplicitDNSDiagnosticForwarding(t *testing.T) {
+	t.Parallel()
 	for _, surface := range []string{"parent", "leaf"} {
 		t.Run(surface, func(t *testing.T) {
 			legacy, _ := combinedFixture(t)

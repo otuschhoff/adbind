@@ -12,10 +12,12 @@ import (
 )
 
 func TestSDKIndependentDNSConsumer(t *testing.T) {
+	t.Parallel()
 	testSDKDNSConsumer(t, "dns", sdkModule+"/dns", "independent cache-free DNS consumer passed")
 }
 
 func TestSDKIndependentADDNSConsumer(t *testing.T) {
+	t.Parallel()
 	testSDKDNSConsumer(t, "ad-dns", sdkModule+"/addns", "independent AD-aware cache-free DNS consumer passed")
 }
 
@@ -63,7 +65,7 @@ func testSDKDNSConsumer(t *testing.T, name, owner, success string) {
 		if !found {
 			t.Fatal("consumer did not import the DNS core")
 		}
-		run(platform, "build", "-mod=readonly", "-o", filepath.Join(directory, platform+".exe"), ".")
+		run(platform, "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, platform+".exe"), ".")
 		t.Logf("%s %s DNS compiled closure: %d package nodes", platform, name, len(packages))
 	}
 	native := filepath.Join(directory, runtime.GOOS+".exe")

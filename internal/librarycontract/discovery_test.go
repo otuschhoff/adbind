@@ -13,6 +13,7 @@ import (
 )
 
 func TestSDKIndependentDiscoveryConsumer(t *testing.T) {
+	t.Parallel()
 	root, directory := libraryRoot(t), t.TempDir()
 	sdk := filepath.Join(directory, "sdk")
 	consumer := filepath.Join(directory, "consumer")
@@ -68,8 +69,8 @@ func TestSDKIndependentDiscoveryConsumer(t *testing.T) {
 		t.Logf("%s discovery-only graph: %d package nodes, no LDAP/Kerberos/BER/daemon", platform, len(packages))
 	}
 	native := filepath.Join(directory, "consumer-native.exe")
-	run(runtime.GOOS, "build", "-mod=readonly", "-o", native, ".")
-	run("windows", "build", "-mod=readonly", "-o", filepath.Join(directory, "consumer-windows.exe"), ".")
+	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", native, ".")
+	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "consumer-windows.exe"), ".")
 	readonly := filepath.Join(directory, "readonly")
 	if err := os.Mkdir(readonly, 0500); err != nil {
 		t.Fatal(err)

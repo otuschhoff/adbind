@@ -21,6 +21,7 @@ import (
 )
 
 func TestSDKADCompositionDiscoveryCacheMeasuredWireWork(t *testing.T) {
+	t.Parallel()
 	for _, cached := range []bool{false, true} {
 		name := "v0.5.0-style-cache-free-control"
 		if cached {

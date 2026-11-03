@@ -214,6 +214,7 @@ func readRecipient(ctx context.Context, owner *adclient.Client, account string) 
 }
 
 func TestSDKCombinedOwnedAndBorrowedReads(t *testing.T) {
+	t.Parallel()
 	for _, protection := range []string{"tls", "gss_seal"} {
 		t.Run(protection, func(t *testing.T) {
 			options, machine := combinedFixture(t)
@@ -298,6 +299,7 @@ type failureConn struct {
 func (conn failureConn) Close() error { return errors.Join(conn.Conn.Close(), conn.cause) }
 
 func TestSDKCombinedNoReplayAndCleanupFailure(t *testing.T) {
+	t.Parallel()
 	options, _ := combinedFixture(t)
 	cause := errors.New("synthetic composed cleanup failure")
 	options.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -343,6 +345,7 @@ func TestSDKCombinedNoReplayAndCleanupFailure(t *testing.T) {
 }
 
 func TestSDKCombinedIndependentConcurrentOwners(t *testing.T) {
+	t.Parallel()
 	options, _ := combinedFixture(t)
 	first, err := adclient.NewKeytab(options)
 	if err != nil {

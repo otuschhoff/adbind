@@ -192,8 +192,11 @@ func TestOptimisticFailureDiagnosticsAreSupplementary(t *testing.T) {
 				report.Address != "pipe" || report.Transport != "udp" || report.Failure != want ||
 				report.LookupID != details.LookupID || report.Original.QuestionID != details.Endpoints[0].QuestionID ||
 				report.QuestionID == report.Original.QuestionID || report.QuestionID == 0 ||
-				f.dials.Load() != before+1 || report.Duration <= 0 {
+				f.dials.Load() != before+1 || report.Duration < 0 {
 				t.Fatal("wrong supplementary report", report, details)
+			}
+			if mode == "timeout" && report.Duration <= 0 {
+				t.Fatal("timeout diagnostic did not measure elapsed work", report)
 			}
 			if !reflect.DeepEqual(snapshot, c.Snapshot()) || original.Error() != text || !errors.Is(original, failure.cause) {
 				t.Fatal("diagnostics changed routing/health/original error")

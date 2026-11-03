@@ -144,6 +144,7 @@ const (
 // Diagnose call through cleanup, excluding Observe. LookupID and
 // Original.QuestionID correlate the failure; QuestionID identifies this probe
 // and its DNS summary. Probe names appear only in the opt-in DNS summary.
+// Duration may be zero for completed wire work below clock resolution.
 type DiagnosticResult struct {
 	LookupID, QuestionID     uint64
 	Failure                  FailureKind

@@ -72,6 +72,7 @@ func combinedExternalCache(t *testing.T, legacy adclient.KeytabOptions, kdc stri
 }
 
 func TestSDKADCompositionSharesAuthenticatedRawAndTypedReads(t *testing.T) {
+	t.Parallel()
 	for _, protection := range []string{"tls", "gss_seal"} {
 		for _, source := range []string{"explicit-keytab", "discovered-keytab", "external-ccache", "policy-ccache-fallback"} {
 			t.Run(protection+"/"+source, func(t *testing.T) {

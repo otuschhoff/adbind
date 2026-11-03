@@ -187,6 +187,7 @@ func combinedDNSRepliesWithPolicy(t *testing.T, current func() combinedResolver,
 }
 
 func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
+	t.Parallel()
 	root, directory := libraryRoot(t), t.TempDir()
 	sdk, consumer := filepath.Join(directory, "sdk"), filepath.Join(directory, "consumer")
 	if err := os.CopyFS(sdk, os.DirFS(filepath.Join(root, "ad"))); err != nil {
@@ -237,11 +238,11 @@ func TestSDKIndependentCombinedConsumerAndRecipientExample(t *testing.T) {
 	}
 	native, example := filepath.Join(directory, "combined.exe"), filepath.Join(directory, "admail.exe")
 	covered := filepath.Join(directory, "admail-covered.exe")
-	run(runtime.GOOS, "build", "-mod=readonly", "-o", native, ".")
-	run(runtime.GOOS, "build", "-mod=readonly", "-o", example, sdkModule+"/examples/admail")
-	run(runtime.GOOS, "build", "-mod=readonly", "-cover", "-coverpkg="+sdkModule+"/examples/admail", "-o", covered, sdkModule+"/examples/admail")
-	run("windows", "build", "-mod=readonly", "-o", filepath.Join(directory, "combined-windows.exe"), ".")
-	run("windows", "build", "-mod=readonly", "-o", filepath.Join(directory, "admail-windows.exe"), sdkModule+"/examples/admail")
+	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", native, ".")
+	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-o", example, sdkModule+"/examples/admail")
+	run(runtime.GOOS, "build", "-trimpath", "-mod=readonly", "-cover", "-coverpkg="+sdkModule+"/examples/admail", "-o", covered, sdkModule+"/examples/admail")
+	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "combined-windows.exe"), ".")
+	run("windows", "build", "-trimpath", "-mod=readonly", "-o", filepath.Join(directory, "admail-windows.exe"), sdkModule+"/examples/admail")
 	options, machine := combinedFixture(t)
 	resolver, ok := options.Discovery.Resolver.(combinedResolver)
 	if !ok {

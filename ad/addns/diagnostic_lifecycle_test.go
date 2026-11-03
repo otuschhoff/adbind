@@ -72,10 +72,13 @@ func TestDiagnosticProbeOutcomesDoNotReplaceFailure(t *testing.T) {
 				attempts = 2
 			}
 			if !report.Ran || report.Outcome != wantOutcome || report.ProbeFailure != wantFailure ||
-				report.Attempts != attempts || report.ServersQueried != 1 || report.Duration <= 0 ||
+				report.Attempts != attempts || report.ServersQueried != 1 || report.Duration < 0 ||
 				report.Original.Kind != FailureRefused || !errors.Is(original, cause) ||
 				!reflect.DeepEqual(snapshot, c.Snapshot()) {
 				t.Fatal("probe changed original failure/health or lost outcome", report)
+			}
+			if mode == "timeout" && report.Duration <= 0 {
+				t.Fatal("deadline probe did not measure elapsed work", report)
 			}
 			if mode == "fallback" && report.Transport != "tcp" {
 				t.Fatal(report)

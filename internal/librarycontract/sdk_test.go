@@ -139,6 +139,7 @@ func TestSDKBoundaryRejectionControls(t *testing.T) {
 }
 
 func TestSDKIndependentModuleAndPlatformGraphs(t *testing.T) {
+	t.Parallel()
 	directory := filepath.Join(libraryRoot(t), "ad")
 	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
 	defer cancel()
