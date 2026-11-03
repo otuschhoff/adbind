@@ -100,6 +100,20 @@ func TestWindowsStaticcheckExecutablePin(t *testing.T) {
 	}
 }
 
+func TestReleaseCandidateQualificationBudget(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "release.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow releaseWorkflow
+	if err := yaml.Unmarshal(body, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	if workflow.Jobs["build"].TimeoutMinutes != 45 {
+		t.Fatal("release budget must accommodate full offline qualification and delivery")
+	}
+}
+
 func TestWindowsRepeatedRaceBudgetPerIteration(t *testing.T) {
 	body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", "check.yml"))
 	if err != nil {

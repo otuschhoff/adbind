@@ -926,7 +926,11 @@ each transport validates its own reservations and partial binds are closed.
 Shared DNS fixtures reserve a common TCP/UDP port before handover: neither
 transport's ephemeral allocator guarantees availability in the other namespace.
 Native Windows qualification has a 40-minute job budget to complete all race
-phases and post-job Go-cache archiving; Linux remains at 30 minutes.
+phases and post-job Go-cache archiving; Linux offline checks remain at 30 minutes.
+Release candidates have a 45-minute job budget for the same complete offline
+qualification plus vulnerability checks, cross-platform builds, delivery
+verification and provenance publication. Package and operation deadlines are
+unchanged.
 IPv6 multi-service wire fixtures reserve common TCP/UDP ports before endpoint
 handover rather than assuming a TCP-only ephemeral port is also available to UDP.
 Foreground pipe identity controls wait for published running/generation status,

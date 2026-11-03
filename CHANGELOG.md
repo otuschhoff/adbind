@@ -20,6 +20,11 @@ pre-v1; review migration notes when updating a minor version.
   1000/s caller/account interval so fast cache hits cannot turn an expected
   session upgrade or credential verdict into a rate-limit rejection. Production
   admission policy and cache assertions remain unchanged.
+- Drain synthetic canceled DNS peers before cache-owner isolation comparisons;
+  a peer may still record an already-read losing query after SDK attempts drain.
+- Allow 45 minutes for complete release-candidate qualification and publication.
+  The expanded offline gates alone can consume the former 30-minute job budget;
+  all package/operation deadlines, shuffle seeds and repetitions are preserved.
 
 ## 0.7.0 - 2026-11-03
 
