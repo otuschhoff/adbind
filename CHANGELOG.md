@@ -9,7 +9,8 @@ pre-v1; review migration notes when updating a minor version.
 - Fix native Windows qualification fixtures to use platform-supported ECDSA
   P-256 certificates without changing production TLS verification. Fast DNS
   diagnostic durations may legitimately be zero at native clock resolution;
-  fixtures retain nonnegative timing and positive elapsed-timeout assertions.
+  fixtures retain nonnegative timing and positive elapsed timing for probes
+  that actually expire, not for immediate probes after a timed-out lookup.
 - Run isolated consumer/composed qualification fixtures in parallel under the
   test runner's existing concurrency limit, preserving all repeated race and
   shuffle assertions and the unchanged 120-second package timeout.
