@@ -35,6 +35,7 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 		}
 		fresh := f.dial(t)
 		f.startTLS(t, fresh)
+		time.Sleep(2 * time.Millisecond) // Refill the configured 1000/s caller and account admission.
 		if err := fresh.Bind("alice@example.test", "fixture-valid"); err != nil {
 			t.Fatal("fresh same-identity verifier Bind", err)
 		}
@@ -48,6 +49,7 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 			t.Fatal("cached Bind submitted a password or claimed an upstream session", stats)
 		}
 		miss := cacheExecutableQuery("cn=CacheUpgrade,dc=example,dc=test", "(objectClass=*)", "cn")
+		time.Sleep(2 * time.Millisecond)
 		upgraded, err := fresh.Search(miss)
 		if err != nil || len(upgraded.Entries) != 1 || upgraded.Entries[0].GetAttributeValue("cn") != original.Entries[0].GetAttributeValue("cn") {
 			t.Fatal("recoverable password did not create protected user-only session", err)
@@ -56,6 +58,7 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 			t.Fatal("cache miss did not perform exactly one bounded user session upgrade", f.snapshot(t).LDAP)
 		}
 		before := f.upstream.UserBinds.Load()
+		time.Sleep(2 * time.Millisecond)
 		if err := fresh.Bind("alice@example.test", "fixture-wrong"); !ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
 			t.Fatal("wrong password became a cached success", err)
 		}
@@ -149,6 +152,7 @@ func TestLinuxShippedCredentialCache(t *testing.T) {
 		}
 		cached := f.dial(t)
 		f.startTLS(t, cached)
+		time.Sleep(2 * time.Millisecond) // Refill the configured 1000/s caller and account admission.
 		if err := cached.Bind("alice@example.test", "fixture-valid"); err != nil {
 			t.Fatal(err)
 		}
