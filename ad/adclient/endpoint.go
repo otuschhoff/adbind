@@ -1,0 +1,212 @@
+package adclient
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/adbind/ad/discovery"
+	"github.com/otuschhoff/adbind/ad/internal/dnsname"
+)
+
+var (
+	ErrInvalidEndpoint = errors.New("invalid explicit AD endpoint")
+	ErrPinnedFailed    = errors.New("pinned AD sequence failed")
+	ErrPinnedOperation = errors.New("operation is unsupported on a pinned AD client")
+)
+
+// Endpoint separates the exact logical TLS/SPN hostname and explicit service
+// port from numeric dial hints. It does not prove physical DC identity or grant
+// credential permission. Addresses are copied; at most discovery.MaxAddresses
+// are allowed. An empty list requires an explicitly borrowed HostResolver.
+type Endpoint struct {
+	Hostname  string
+	Port      uint16
+	Addresses []netip.Addr
+}
+
+func (endpoint Endpoint) Address() string {
+	return net.JoinHostPort(endpoint.Hostname, strconv.Itoa(int(endpoint.Port)))
+}
+
+// HostResolver must honor cancellation and support concurrent borrowers.
+// No ambient resolver is substituted, and the SDK never closes it. Only the
+// exact pinned hostname is resolved, after operation authorization, once per
+// sequence; its bounded address snapshot is intentionally fixed, not a TTL cache.
+type HostResolver interface {
+	LookupHost(context.Context, string) ([]string, error)
+}
+
+type PinOptions struct {
+	Endpoint Endpoint
+	Resolver HostResolver
+}
+
+type EndpointSource string
+
+const (
+	EndpointDiscovered EndpointSource = "discovery"
+	EndpointExplicit   EndpointSource = "explicit"
+)
+
+// ConnectionID identifies an actual elected socket within one Client. It is
+// not globally unique or proof of server identity. Revalidate directory
+// invocation-ID/USN metadata when it changes, even for the same logical target.
+type ConnectionID uint64
+
+// EndpointProvenance is a caller-owned, per-operation routing receipt. Peer is
+// the elected connection's observed RemoteAddr; DialAddress is the numeric
+// target supplied to the dialer. Neither authenticates physical DC identity.
+// On error this is supplementary attempted-routing evidence, not valid data or
+// successful authentication. No credentials, filters or answer content appear.
+type EndpointProvenance struct {
+	Source       EndpointSource
+	Endpoint     Endpoint
+	DialAddress  string
+	Peer         string
+	ConnectionID ConnectionID
+}
+
+type endpointKey struct{}
+
+// TargetFromContext returns a copied explicit target before broker admission,
+// resolution or authenticated network work. Discovery-based admission has no
+// selected target yet and returns false. Pinning is not authorization.
+func TargetFromContext(ctx context.Context) (Endpoint, bool) {
+	if ctx == nil {
+		return Endpoint{}, false
+	}
+	endpoint, ok := ctx.Value(endpointKey{}).(Endpoint)
+	endpoint.Addresses = slices.Clone(endpoint.Addresses)
+	return endpoint, ok
+}
+
+// PinnedEndpoint returns the immutable configured target without I/O, admission
+// or lazy resolution. Dynamic resolver answers appear in per-read provenance,
+// not in this configuration snapshot.
+func (client *Client) PinnedEndpoint() (Endpoint, bool) {
+	if client.options.Endpoint == nil {
+		return Endpoint{}, false
+	}
+	endpoint := *client.options.Endpoint
+	endpoint.Addresses = slices.Clone(endpoint.Addresses)
+	return endpoint, true
+}
+
+// Pin creates a separate session lane borrowing this client's authentication,
+// trust, locator, dialer and hooks. It performs no I/O or automatic authorization.
+// Close each pinned client explicitly; SDK-owned parent credentials must outlive
+// it. A pinned read never enters discovery routing or changes locator health.
+func (client *Client) Pin(pin PinOptions) (*Client, error) {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		return nil, ErrClosed
+	}
+	options := client.options
+	options.Endpoint, options.Resolver = &pin.Endpoint, pin.Resolver
+	return New(options)
+}
+
+func normalizeEndpoint(endpoint Endpoint, resolver HostResolver) (Endpoint, error) {
+	endpoint.Hostname = strings.ToLower(strings.TrimSuffix(endpoint.Hostname, "."))
+	_, ipErr := netip.ParseAddr(endpoint.Hostname)
+	if !dnsname.Valid(endpoint.Hostname) || ipErr == nil || endpoint.Port == 0 {
+		return Endpoint{}, fmt.Errorf("%w: logical DNS hostname and nonzero explicit port required", ErrInvalidEndpoint)
+	}
+	if len(endpoint.Addresses) == 0 {
+		if resolver == nil {
+			return Endpoint{}, fmt.Errorf("%w: explicit addresses or HostResolver required", ErrInvalidEndpoint)
+		}
+		return endpoint, nil
+	}
+	if resolver != nil {
+		return Endpoint{}, fmt.Errorf("%w: select addresses or HostResolver, not both", ErrInvalidEndpoint)
+	}
+	addresses, err := validateAddresses(endpoint.Addresses)
+	endpoint.Addresses = addresses
+	return endpoint, err
+}
+
+func validateAddresses(input []netip.Addr) ([]netip.Addr, error) {
+	if len(input) == 0 || len(input) > discovery.MaxAddresses {
+		return nil, fmt.Errorf("%w: require 1..%d numeric addresses", ErrInvalidEndpoint, discovery.MaxAddresses)
+	}
+	addresses := make([]netip.Addr, 0, len(input))
+	for _, address := range input {
+		if !address.IsValid() || address.IsUnspecified() || address.IsMulticast() {
+			return nil, fmt.Errorf("%w: unicast dial addresses required", ErrInvalidEndpoint)
+		}
+		address = address.Unmap()
+		if !slices.Contains(addresses, address) {
+			addresses = append(addresses, address)
+		}
+	}
+	return addresses, nil
+}
+
+func (client *Client) pinnedCandidate(ctx context.Context) (discovery.Endpoint, error) {
+	endpoint := *client.options.Endpoint
+	if client.pinnedAddresses == nil {
+		addresses := slices.Clone(endpoint.Addresses)
+		if len(addresses) == 0 {
+			ctx, finish := client.options.Hooks.StartOperation(ctx, "ad_pinned_resolve")
+			started := time.Now()
+			values, err := client.options.Resolver.LookupHost(ctx, endpoint.Hostname)
+			err = errors.Join(err, ctx.Err())
+			if err == nil {
+				if len(values) == 0 || len(values) > discovery.MaxAddresses {
+					err = fmt.Errorf("%w: bounded nonempty resolver answer required", ErrInvalidEndpoint)
+				} else {
+					for _, value := range values {
+						address, parseErr := netip.ParseAddr(value)
+						if parseErr != nil {
+							err = errors.Join(ErrInvalidEndpoint, parseErr)
+							break
+						}
+						addresses = append(addresses, address)
+					}
+				}
+			}
+			if err == nil {
+				addresses, err = validateAddresses(addresses)
+			}
+			client.options.Hooks.Completed(ctx, "ad_pinned_resolve", started, err)
+			finish(err)
+			err = errors.Join(err, ctx.Err())
+			if auth, _ := ctx.Value(authenticationKey{}).(*operationAuthentication); auth != nil {
+				err = errors.Join(err, auth.err())
+			}
+			if err != nil {
+				return discovery.Endpoint{}, err
+			}
+		}
+		client.pinnedAddresses = addresses
+	}
+	return discovery.Endpoint{FQDN: endpoint.Hostname, Port: endpoint.Port,
+		Addresses: slices.Clone(client.pinnedAddresses), Role: discovery.RoleLDAP}, nil
+}
+
+func (client *Client) provenance(endpoint discovery.Endpoint) EndpointProvenance {
+	source := EndpointDiscovered
+	if client.options.Endpoint != nil {
+		source = EndpointExplicit
+	}
+	provenance := EndpointProvenance{Source: source, Endpoint: Endpoint{Hostname: endpoint.FQDN, Port: endpoint.Port,
+		Addresses: slices.Clone(endpoint.Addresses)}}
+	if client.endpoint.Address() == endpoint.Address() {
+		provenance.DialAddress, provenance.Peer, provenance.ConnectionID = client.dialAddress, client.peer, client.connectionID
+	}
+	return provenance
+}
+
+type endpointConnection struct {
+	net.Conn
+	address string
+}

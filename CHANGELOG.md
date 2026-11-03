@@ -6,7 +6,45 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
-### Added
+### Phase 2 - Explicit endpoints and DC affinity
+
+- Add `adclient.Options.Endpoint`/`Resolver`, `Endpoint`, `HostResolver`,
+  `PinOptions`, `Client.Pin` and read-only `PinnedEndpoint` for separate borrowed
+  LDAP lanes. Logical TLS/SPN hostname and explicit port stay separate from
+  bounded numeric hints; controlled lazy resolution never uses ambient DNS.
+- Expose the configured target through `TargetFromContext` before broker
+  admission/resolution/authentication. Pinning grants no permission or source
+  fallback; every admitted warm read retains Phase 1 authorization.
+- Fix one elected address per sequence and fail terminally on LDAP
+  connection/authentication/read failures, preserving original causes through
+  `ErrPinnedFailed`. No failed-read replay, discovery failover or idle reconnect.
+  A new pin explicitly restarts collection. Generation recovery retains that
+  address and retires authenticated default-base metadata.
+- Add per-operation `EndpointProvenance`, `EndpointSource`, `ConnectionID`,
+  `SearchWithProvenance` and `FindUniqueWithProvenance`, including SearchView
+  forwarding. Receipts distinguish logical target, numeric dial and observed
+  peer without claiming physical DC identity or successful authentication on
+  errors. Result/receipt copies and wire observations remain truthful.
+- Pinned Refresh returns `ErrPinnedOperation` without network work; inventory
+  contains only real borrowed discovery, not synthetic pinned candidates.
+  Existing discovery health/routing, credential constructors and KDC policy
+  remain unchanged. Bulk profiles and opsctl integration remain later phases.
+- Public two-controller TLS/sealed fixtures cover RootDSE, invocation-ID/USN,
+  schema/category, exact binary/ranged attributes, IPv6/ports, owner isolation,
+  concurrent receipts, cancellation and terminal failures. Re-evaluation tests
+  cover idle loss, multi-address election and late resolution revocation.
+  A synthetic SDK credential-owner fixture qualifies protected pinning too.
+
+### Phase 2 validation
+
+- Full `make sdk-check`: formatting, tidy, Staticcheck, golangci-lint,
+  build/tests/vet and seven shuffled race executions. Focused pinned races
+  additionally run three times; composed/root compatibility races run twice.
+- Root build/vet and complete SDK plus composed/pinned-fixture Windows
+  amd64/arm64 cross-compilation. Synthetic services only; no live AD,
+  production broker crypto or native Windows SSPI execution is claimed.
+
+### Phase 1 - Broker authentication
 
 - Phase 1 broker-compatible authentication through borrowed
   `adclient.Options.Authentication`, `Authenticator`, `AuthenticationLease`

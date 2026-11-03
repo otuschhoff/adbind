@@ -16,6 +16,7 @@ import (
 	"math/big"
 	"net"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -43,6 +44,7 @@ type broker struct {
 	locked      bool
 	mode        string
 	releaseHook func()
+	services    map[string]bool
 	acquired    atomic.Int32
 	released    atomic.Int32
 	contexts    atomic.Int32
@@ -125,11 +127,18 @@ func (lease *brokerLease) NewSecurityContext(ctx context.Context, spn string, st
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if spn != "ldap/dc.example.test@EXAMPLE.TEST" {
+	lease.owner.mu.Lock()
+	allowed := spn == "ldap/dc.example.test@EXAMPLE.TEST"
+	if lease.owner.services != nil {
+		allowed = lease.owner.services[spn]
+	}
+	lease.owner.mu.Unlock()
+	if !allowed {
 		return nil, fmt.Errorf("unexpected logical service identity %s", spn)
 	}
 	if state != nil {
-		if !state.HandshakeComplete || state.ServerName != "dc.example.test" || len(state.VerifiedChains) == 0 {
+		host := strings.Split(strings.TrimPrefix(spn, "ldap/"), "@")[0]
+		if !state.HandshakeComplete || state.ServerName != host || len(state.VerifiedChains) == 0 {
 			return nil, errors.New("channel binding did not receive verified TLS state")
 		}
 		lease.owner.tlsBound.Add(1)
@@ -138,7 +147,7 @@ func (lease *brokerLease) NewSecurityContext(ctx context.Context, spn string, st
 		return nil, nil
 	}
 	lease.owner.contexts.Add(1)
-	value := &brokerContext{owner: lease.owner, mode: lease.mode}
+	value := &brokerContext{owner: lease.owner, mode: lease.mode, spn: spn}
 	if lease.mode == "context-and-error" {
 		return value, errBrokerLocked
 	}
@@ -150,13 +159,14 @@ type brokerContext struct {
 	mode    string
 	step    int
 	deleted atomic.Bool
+	spn     string
 }
 
 func (value *brokerContext) InitSecContext(spn string, input []byte) ([]byte, bool, error) {
 	return value.InitSecContextWithOptions(spn, input, []int{2})
 }
 func (value *brokerContext) InitSecContextWithOptions(spn string, input []byte, options []int) ([]byte, bool, error) {
-	if spn != "ldap/dc.example.test@EXAMPLE.TEST" || !slices.Contains(options, 2) {
+	if spn != value.spn || !slices.Contains(options, 2) {
 		return nil, false, errors.New("mutual authentication was not required")
 	}
 	value.step++
@@ -231,16 +241,23 @@ type brokerPeer struct {
 	workers     sync.WaitGroup
 	stop        chan struct{}
 	beforeReply func()
+	address     string
+	certificate []byte
+	entryReply  func(int64, *ber.Packet) []byte
 }
 
 func newBrokerPeer(t *testing.T, protection string) *brokerPeer {
+	return newNamedBrokerPeer(t, protection, "dc.example.test", "192.0.2.10:1389")
+}
+
+func newNamedBrokerPeer(t *testing.T, protection, hostname, address string) *brokerPeer {
 	t.Helper()
 	public, private, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cert := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "synthetic broker LDAP"},
-		DNSNames: []string{"dc.example.test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		DNSNames: []string{hostname}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
 		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, public, private)
@@ -252,6 +269,7 @@ func newBrokerPeer(t *testing.T, protection string) *brokerPeer {
 		t.Fatal(err)
 	}
 	peer := &brokerPeer{t: t, trust: trust, protection: protection, stop: make(chan struct{}), connections: make(map[net.Conn]bool),
+		address: address, certificate: der,
 		tls: &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: private}}}}
 	t.Cleanup(func() {
 		close(peer.stop)
@@ -305,7 +323,7 @@ func (peer *brokerPeer) dial(ctx context.Context, network, address string) (net.
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if network != "tcp" || address != "192.0.2.10:1389" {
+	if network != "tcp" || address != peer.address {
 		return nil, fmt.Errorf("unexpected endpoint %s %s", network, address)
 	}
 	peer.dials.Add(1)
@@ -397,6 +415,7 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 		peer.searches.Add(1)
 		peer.mu.Lock()
 		hook := peer.beforeReply
+		entryReply := peer.entryReply
 		peer.mu.Unlock()
 		if hook != nil {
 			hook()
@@ -404,6 +423,9 @@ func (peer *brokerPeer) serve(raw net.Conn) {
 		id := request.Children[0].Value.(int64)
 		base := request.Children[1].Children[0].Data.String()
 		entry := brokerEntry(id, base)
+		if entryReply != nil {
+			entry = entryReply(id, request.Children[1])
+		}
 		done, err := ber.ReadPacket(bytes.NewReader(brokerMessage(id, 5, 0, "")))
 		if err != nil {
 			peer.t.Error(err)

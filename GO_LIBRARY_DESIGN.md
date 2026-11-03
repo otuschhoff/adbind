@@ -37,8 +37,24 @@ brokers/locators remain borrowed. Idle revoked sessions lose eligibility
 immediately and are physically closed at next admission/Close, without a
 background worker. Existing SDK-owned constructors remain unchanged. See the
 [public broker contract](ad/README.md#application-owned-broker-authentication-phase-1)
-for trust, lifetime, error, privacy and migration semantics. Pinning, bulk
-profiles and combined opsctl adoption are subsequent independent phases.
+for trust, lifetime, error, privacy and migration semantics. Bulk profiles
+and combined opsctl adoption are subsequent independent phases.
+
+**Pinned controller addendum (Phase 2, unreleased):** `Options.Endpoint` or
+`Client.Pin` creates an explicit, independently closed LDAP lane sharing borrowed
+authentication/trust/hooks, not discovery routing. Logical TLS/SPN hostname and
+port stay separate from bounded numeric hints. An explicit borrowed resolver
+may resolve the hostname lazily after admission; successful socket election
+fixes one address for the sequence. LDAP failures are terminal, including idle
+connection loss: no resend, discovery failover or silent reconnect. Authorized
+generation recovery stays on the elected address and changes the instance-scoped
+connection receipt. Copied per-read provenance identifies configured/discovered
+target, numeric dial, observed peer and connection ID; callers retain protected
+invocation-ID/USN metadata rather than inferring physical identity from hostname.
+Pinned reads do not publish locator inventory/health; pinned Refresh is explicitly
+unsupported. Existing KDC routing and ordinary discovery reads stay unchanged.
+See the [pinned contract](ad/README.md#explicit-endpoints-and-pinned-dc-sequences-phase-2)
+for admission, lifetime, privacy, metadata and remaining physical-identity limits.
 
 **Current implementation addendum (after v0.5.0):** `adclient.NewAD` now owns a
 bounded memory-only discovery cache through `discovery/addns.NewCached`.

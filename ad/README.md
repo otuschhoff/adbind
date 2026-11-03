@@ -934,8 +934,142 @@ exercise both verified TLS and sealed traffic without SDK internal/compat
 imports, credential files, raw clients or keys. They validate protocol and
 lifecycle contracts, not real broker Kerberos cryptography or native SSPI.
 Existing SDK credential/protected-wire regressions remain the cryptographic
-synthetic coverage. Endpoint pinning/provenance, configurable bulk read profiles
-and mutation support belong to later phases and are not implemented here.
+synthetic coverage. Endpoint pinning is described below; configurable bulk read
+profiles and mutation support remain outside this phase.
+
+### Explicit endpoints and pinned DC sequences (Phase 2)
+
+Use `Client.Pin` for a separate, explicitly owned LDAP session lane that borrows
+the parent's authentication, trust, dialer, locator and hooks without mutating
+them:
+
+```go
+pinned, err := owner.Pin(adclient.PinOptions{
+    Endpoint: adclient.Endpoint{
+        Hostname: "dc01.corp.example",
+        Port: 389, // Required, not inferred.
+        Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.20")},
+    },
+})
+// Check err; close pinned explicitly before an SDK-owned parent's credentials.
+target, _ := pinned.PinnedEndpoint() // Copy; no I/O or admission.
+// The application must authorize this exact target before performing reads.
+rows, receipt, err := pinned.SearchWithProvenance(ctx, request, adclient.SearchOptions{})
+// Only err == nil makes rows valid. Retain receipt with directory checkpoints.
+```
+
+Alternatively, construct `adclient.New` with `Options.Endpoint` and the normal
+borrowed `Credentials` or `Authentication`, trust and dial options. A locator
+is optional in this mode. `Pin` and `New` do not resolve names, authenticate,
+read files or start workers. Use keyed option literals for the added fields.
+Hostnames are normalized to lower case with one trailing dot removed and must
+be ASCII DNS labels, not numeric IPs, URLs or host:port strings. Ports are
+explicit nonzero `uint16` values. Addresses must be valid non-unspecified,
+non-multicast numeric IPs; duplicates and IPv4-mapped addresses are normalized.
+Invalid configuration matches `ErrInvalidEndpoint`.
+
+**Controlled resolution and affinity:**
+
+- Supply either addresses or `PinOptions.Resolver`/`Options.Resolver`, not both.
+  `HostResolver` has just `LookupHost(context.Context, string) ([]string, error)`.
+  A public `discovery/addns.Resolver` implements it; explicitly share that
+  application's qualified/cached adapter if desired. No ambient resolver,
+  search expansion or discovery-candidate fallback is introduced.
+- Resolution runs lazily after operation authorization, only for the exact
+  configured hostname. The existing operation/caller budget includes queueing,
+  resolution, connection, authentication and all pages. The raw and validated
+  address sets are bounded by `discovery.MaxAddresses` (64).
+- Successful resolution fixes an address snapshot for the sequence, deliberately
+  not a general TTL cache. Initial socket election uses the existing bounded,
+  joined numeric-dial machinery over those hints. Once elected, that address
+  alone remains eligible. Later operations do not resolve again or select
+  another address/controller. Failed, malformed, canceled or revoked resolution
+  does not install a snapshot; a later explicit call may retry resolution while
+  no LDAP sequence has failed.
+- The logical hostname is retained for verified TLS and exact LDAP SPN
+  construction; numeric routing never replaces it. The port is preserved in
+  dialing and receipts. This pins LDAP, not Kerberos ticket acquisition:
+  the borrowed credential owner's existing KDC routing/policy remains intact.
+- Pinned reads do not enter locator `Locate`/`BeginAttempt`/`FinishAttempt`,
+  reset health, fabricate discovery or modify the parent's topology. Parent
+  refresh/retirement cannot reroute this explicit target. `Refresh` on a pin
+  returns `ErrPinnedOperation`, after broker authorization but without network
+  work. Inventory reports only an optional borrowed locator's real inventory;
+  without one it is undiscovered/empty, not proof the target was discovered.
+
+**Admission, failure and ownership:**
+
+`PinnedEndpoint()` exposes a caller-owned configuration copy before any work.
+`TargetFromContext(ctx)` exposes the same logical target to the broker's
+`Acquire`, before resolution or authenticated network work; it returns false
+for ordinary discovery admission, which has not selected a controller yet.
+Pinning neither grants permission nor changes realm/principal/source constraints.
+Every admitted warm read still acquires authorization under the Phase 1 contract.
+
+Once LDAP connection/authentication/search fails, the pinned sequence is
+**terminal**: the first failure retains its original causes and also matches
+`ErrPinnedFailed`; later operations return the latched error before broker or
+network work. There is no automatic resend, discovery failover, address switch
+or idle-session reconnection. Explicitly close the failed client and construct
+a new pin to restart collection; the application decides the next target.
+LDAP error responses and paging/protection/protocol/budget errors are failures
+too, not successful partial inventory. Pre-network input/resolver failures and directory-level
+interpretation errors after successful reads do not themselves terminally
+fail a healthy LDAP sequence.
+
+Generation replacement and pre-wire broker denial/revocation remain Phase 1
+authorization events, not automatic endpoint failover. They retire bound
+sessions/default-base metadata; authorized recovery establishes a new connection
+to the already elected address and exposes a new `ConnectionID`. Caller
+cancellation during actual LDAP work fails that sequence and drains its owned
+work without canceling sibling lanes or borrowed owners.
+Close every pin independently. For a `NewAD`/`NewKeytab`/`NewPassword` parent,
+close pins **before** closing its owned credential owner; no view keeps that
+owner alive. A borrowing parent's Close does not close independently borrowed
+owners or the pin's session. Resolvers/hooks remain borrowed and concurrent-safe.
+
+**Per-read provenance and directory consistency:**
+
+`SearchWithProvenance` returns `([]Entry, EndpointProvenance, error)`;
+`FindUniqueWithProvenance` returns `(*Entry, EndpointProvenance, error)`.
+`SearchView` exposes both while retaining its copied search policy.
+Existing `Search`, typed Users/Groups and `WithSearchOptions` continue to work.
+`EndpointProvenance` contains:
+
+- `Source` (`EndpointExplicit` or `EndpointDiscovered`).
+- A copied `Endpoint` (logical hostname, explicit/advertised port, address hints).
+- `DialAddress`, the elected numeric target passed to the dialer, and `Peer`,
+  the connection's actual reported `RemoteAddr` where available.
+- Instance-scoped `ConnectionID`, incremented for each actual elected socket;
+  zero means no elected connection was observed for this result.
+
+Each receipt belongs to its returned operation, not a racy last-operation
+snapshot or timestamp inference. On error, rows/entries are cleared but
+attempted-routing evidence may remain for diagnosis; that evidence does not
+prove authentication succeeded or validate partial data. Receipts/configuration
+copies are explicitly topology-disclosing opt-ins. No credentials, security
+tokens, filters, wire or answer payloads are added to observations. Wire traces
+remain actual attempts, not replayed receipts; `ad_pinned_resolve` times actual
+resolver work only and overlaps the enclosing operation.
+
+Protected RootDSE, explicit invocation-ID/USN, schema/category and caller-driven
+ranged-attribute queries all use the same pin. Raw reads retain exact binary
+values and attribute options; typed complete-value helpers still reject
+incomplete ranges. Pinning does not implement automatic range aggregation or
+bulk profiles. Read/retain the authenticated directory's `dnsHostName`,
+`dsServiceName`, invocation-ID and relevant USNs with collection checkpoints.
+Revalidate that metadata when `ConnectionID` changes. A logical hostname,
+TLS/SPN match, numeric address or unchanged connection alone does **not** attest
+one physical controller: aliases/load balancers, restarts and server changes
+remain possible. The SDK does not manufacture physical-identity proof or
+replication-consistency guarantees from configuration.
+
+The [two-controller public fixtures](adclient/endpoint_test.go) and
+[pinned lifecycle regressions](adclient/endpoint_lifecycle_test.go) qualify
+TLS/sealed identity, ports, IPv6, metadata/binary ranges, failures, cancellation,
+copies, concurrent receipts and borrowed ownership. A separate synthetic
+SDK-credential fixture also exercises real test Kerberos/protected LDAP.
+This is not live AD, production broker crypto or native Windows SSPI validation.
 
 ### Bounded discovery reuse and migration from v0.5.0
 
