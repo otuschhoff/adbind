@@ -6,6 +6,43 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+### Phase 4 - Public capability integration qualification
+
+- Add a public-API-only fixture in the existing external combined-consumer
+  module combining application-owned broker admission, shared discovery/trust/
+  authentication/hooks, independent ordinary/bulk lanes and pinned controller
+  collection over verified TLS and a toy sealed-record protocol.
+- Qualify complete 1200-entry binary inventory in two pages, preserved controls/
+  options, authenticated RootDSE/NTDS invocation-ID/USN reads, pre-wire target
+  denial, cancellation, idle generation recovery and explicit restart after
+  terminal active revocation. Capacity failures return no partial inventory.
+- Verify exactly-once grant/context cleanup, parent/sibling Close isolation,
+  paired operation scopes and actual LDAP attempt counts without synthetic
+  replay or double counting.
+- Retain final authorization/cleanup causes in latched pinned failures so
+  subsequent terminal returns preserve `ErrAuthenticationInvalidated` and
+  broker revocation causes. Terminal policy, routing and no-replay behavior are
+  unchanged; an interrupted pin does not recover merely because credentials do.
+- Document combined API/ownership/migration, limit/error references, checkpoint
+  scope, qualification commands and remaining visibility/interoperability
+  limits. Record a separate mutation API proposal with explicit possibly-applied/
+  unknown outcomes and blockers; do not implement writes.
+- No opsctl/ztmail changes, new caching, benchmark/performance claim or release
+  publication. Synthetic broker contexts are not production Kerberos or channel
+  bindings; Windows cross-compilation is not native SSPI/live AD validation.
+
+### Phase 4 validation
+
+- `make sdk-combined-consumer-check`: external module format/tidy/vet,
+  Staticcheck, golangci-lint and three shuffled race executions. The combined
+  capability scenario additionally passes 20 shuffled race executions over
+  TLS/sealed traffic; the terminal guarded-error SDK regression passes 10.
+- Full `make sdk-check` passes formatting/tidy/static analysis, build/tests/vet
+  and all seven maintained shuffled race executions.
+- Root composed/compatibility races pass twice; application build/vet pass.
+  Complete SDK, external combined consumer and composed fixtures cross-compile
+  for Windows amd64 and arm64. No native SSPI/live AD run or benchmark is claimed.
+
 ### Phase 3 - Configurable bounded read profiles
 
 - Expose `adclient.ReadProfile` / `ldap.ReadProfile`, `PagingPolicy`,

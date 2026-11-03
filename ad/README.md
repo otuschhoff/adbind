@@ -1022,9 +1022,14 @@ fail a healthy LDAP sequence.
 Generation replacement and pre-wire broker denial/revocation remain Phase 1
 authorization events, not automatic endpoint failover. They retire bound
 sessions/default-base metadata; authorized recovery establishes a new connection
-to the already elected address and exposes a new `ConnectionID`. Caller
-cancellation during actual LDAP work fails that sequence and drains its owned
-work without canceling sibling lanes or borrowed owners.
+to the already elected address and exposes a new `ConnectionID` if no LDAP
+operation was interrupted. Revocation that interrupts actual LDAP work is a
+terminal sequence failure, just like caller cancellation: explicitly construct
+a new pin after admission recovers. The latched failure retains final
+authorization/cancellation/cleanup causes, including `ErrAuthenticationInvalidated`
+and the broker's cancellation cause where available. Recovery never silently
+restarts a failed collection. Cancellation drains the lane's owned work without
+canceling sibling lanes or borrowed owners.
 Close every pin independently. For a `NewAD`/`NewKeytab` parent,
 close pins **before** closing its owned credential owner; no view keeps that
 owner alive. A borrowing parent's Close does not close independently borrowed
@@ -1179,6 +1184,116 @@ Public TLS/sealed fixtures qualify 1500-entry binary reads, 151-attribute
 objects, more than 8192 values, exact frame/memory boundaries, a real lookup
 longer than five seconds, shared discovery budgets, independent lanes and
 cancellation. These are synthetic tests, not live AD or native SSPI verification.
+
+### Public capability integration (Phase 4)
+
+The [external consumer fixture](../integration/library-consumers/combined/capabilities_test.go)
+is in a separate Go module and imports only public SDK APIs, canonical LDAP
+request/control types and a test-side BER encoder. It combines the Phase 1-3
+surfaces instead of qualifying each capability through isolated mocks:
+
+| Capability | Public surface / combined evidence |
+|---|---|
+| Application admission | `Options.Authentication`, `Authenticator.Acquire`, immutable generation leases; every warm read acquires a grant |
+| Shared infrastructure | One borrowed `discovery.Locator`, broker, trust and concurrent-safe hooks across all lanes |
+| Independent reads | `WithReadProfile`; a stalled bulk read does not block an ordinary warm session |
+| Explicit collection | `Pin`, `Endpoint`, `TargetFromContext`; the application can reject a target before resolution/authentication/wire work |
+| Complete inventory | Two 600-entry pages, 1200 binary objects; request controls/options preserved, capacity errors return no subset |
+| Controller checkpoints | Protected RootDSE/NTDS settings reads, invocation bytes and USN, with per-read `EndpointProvenance` |
+| Revocation/recovery | Idle invalidation retires warm sessions; interrupted pins remain terminal and retain the complete guarded cause |
+| Ownership/observations | Grants released once, contexts deleted, sibling/parent Close isolation, paired scopes and exact actual LDAP attempt counts |
+
+Application-owned broker composition remains explicit; `NewAD` is not changed
+to adopt or mutate an application's broker:
+
+```go
+ordinary, err := adclient.New(adclient.Options{
+    Locator: sharedLocator,
+    Authentication: applicationBroker,
+    Realm: "CORP.EXAMPLE",
+    Principal: "collector@CORP.EXAMPLE",
+    Trust: trust,
+    Protection: "tls",
+    Hooks: applicationHooks,
+})
+// Check err and retain ownership of sharedLocator/applicationBroker.
+bulk, err := ordinary.WithReadProfile(adclient.ReadProfile{
+    PageSize: 600, MaxEntries: 20000, MaxBytes: 64 << 20,
+    MaxAttributes: 512, MaxValues: 65536, MaxFrameBytes: 8 << 20,
+    OperationTimeout: 30 * time.Second,
+})
+// Check err; ordinary and bulk do not share a queue or LDAP session.
+collection, err := bulk.Pin(adclient.PinOptions{
+    Endpoint: adclient.Endpoint{
+        Hostname: "dc01.corp.example", Port: 389,
+        Addresses: []netip.Addr{netip.MustParseAddr("192.0.2.20")},
+    },
+})
+// Check err; collection inherits the copied bulk profile.
+// Close collection, bulk and ordinary independently with a fresh cleanup
+// context, checking every Close error, before retiring shared infrastructure.
+```
+
+The [broker contract](#application-owned-broker-authentication-phase-1),
+[pin contract](#explicit-endpoints-and-pinned-dc-sequences-phase-2) and
+[profile table](#configurable-bounded-read-profiles-phase-3) own exact validation,
+defaults/maxima, limit scopes, paging and errors. Migration uses keyed options
+and independent lanes, not global configuration, pooled raw connections or
+credential-file export. A borrowed lane cannot widen shared DNS/credential
+owner policy. A `SearchView` is a copied read policy on the same lane, not a
+new queue; use `WithReadProfile`/`Pin` for independent sessions.
+
+**Result handling:** only an error-free complete read validates its rows.
+Capacity/referral/paging/protocol failures never validate a first-N inventory.
+Interpret `directory.ErrNotFound`/`ErrAmbiguous` separately from transport failure.
+Caller cancellation retains `errors.Is(context.Canceled)`; generation revocation
+matches `ErrAuthenticationInvalidated` and its supplied cause. An interrupted
+pin also matches `ErrPinnedFailed` on the initial and later terminal returns.
+Idle/pre-wire denial can recover with a strictly newer generation; an interrupted
+pin cannot. Explicitly restart and revalidate directory metadata after a
+terminal failure, rather than continuing old collection checkpoints.
+
+Provenance is per operation. `ConnectionID` belongs to one client instance,
+not a globally unique physical controller; a newly constructed pin can start
+at the same ID. Retain an application lane/collection identity alongside it.
+Re-read authenticated RootDSE, NTDS invocation ID and relevant USNs when the
+connection/generation changes. Logical hostname, certificate/SPN, numeric peer
+and a single connection are not proof of replication consistency or physical
+DC identity behind an alias/load balancer.
+
+**Qualification and limits:** `make sdk-combined-consumer-check` maintains
+format/tidy, vet, Staticcheck, golangci-lint and three shuffled race executions.
+The new scenario runs over real TLS verification and a toy sealed-record
+protocol. Its opaque broker/security contexts test admission, confidentiality
+negotiation and lifetime contracts, **not production Kerberos cryptography or
+TLS channel-binding implementation**. Do not copy these test contexts into an
+application. SDK/root synthetic Kerberos regression fixtures remain separate.
+The fixture's discovery resolver is an in-process routing fixture, not measured
+DNS wire work; NewAD DNS qualification/cache behavior remains covered by its
+existing integration tests. No performance improvement or benchmark claim is made.
+
+Validation commands (from the repository root, with its supported Go toolchain):
+
+```sh
+go -C integration/library-consumers/combined test -race -short -shuffle=on -count=20 -timeout=120s -run '^TestPublicReadCapabilitiesTogether$' ./...
+go -C ad test -race -short -shuffle=on -count=10 -timeout=120s ./adclient -run '^TestPinnedInterruptedGenerationRetainsFinalAuthorizationCause$'
+make sdk-combined-consumer-check
+make sdk-check
+go test -race -short -shuffle=on -count=2 -timeout=180s ./internal/librarycontract
+make build vet
+# Compilation only, not execution of Windows binaries:
+GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go -C integration/library-consumers/combined test -exec /usr/bin/true ./...
+GOOS=windows GOARCH=arm64 CGO_ENABLED=0 go -C integration/library-consumers/combined test -exec /usr/bin/true ./...
+```
+
+Native Windows SSPI endpoints/timings, production broker/channel-binding
+cryptography, live AD interoperability, range aggregation and replication
+consistency remain unverified or application-owned. The separate consumer module
+uses a local SDK replacement for source qualification; this does not certify
+a newly published/archive revision. No opsctl/ztmail adoption, new cache,
+automatic replay, release/tag/push or mutation implementation is included.
+The [deferred mutation proposal](../GO_LIBRARY_DESIGN.md#deferred-mutation-proposal-not-implemented)
+records the next read-adoption blocker without expanding this phase.
 
 ### Bounded discovery reuse and migration from v0.5.0
 

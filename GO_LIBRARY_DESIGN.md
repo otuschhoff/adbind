@@ -37,8 +37,9 @@ brokers/locators remain borrowed. Idle revoked sessions lose eligibility
 immediately and are physically closed at next admission/Close, without a
 background worker. Existing SDK-owned constructors remain unchanged. See the
 [public broker contract](ad/README.md#application-owned-broker-authentication-phase-1)
-for trust, lifetime, error, privacy and migration semantics. Read profiles are
-implemented below; combined opsctl adoption remains a subsequent phase.
+for trust, lifetime, error, privacy and migration semantics. Read profiles and
+external synthetic capability integration are implemented below; actual opsctl
+adoption remains application-owned.
 
 **Pinned controller addendum (Phase 2, unreleased):** `Options.Endpoint` or
 `Client.Pin` creates an explicit, independently closed LDAP lane sharing borrowed
@@ -70,8 +71,24 @@ carrying broker grants; explicitly configured owner/attempt budgets remain
 independent. SDK LDAP contexts replace competing response/handshake timers,
 preserving earlier caller errors and bounded cancellation/drain.
 No successful partial inventory, range aggregation, mutation API or consumer
-adoption is added. See the [profile contract](ad/README.md#configurable-bounded-read-profiles-phase-3)
+application adoption is added. See the [profile contract](ad/README.md#configurable-bounded-read-profiles-phase-3)
 for exact scopes, maxima, ownership, timing and compatibility.
+
+**Capability integration addendum (Phase 4, unreleased):** the existing external
+combined-consumer module now qualifies public broker admission, shared locator/
+authentication/trust/hooks, independent ordinary/bulk sessions and pinned
+1200-entry binary collection together. Two synthetic controllers provide
+protected RootDSE/NTDS invocation/USN metadata. Tests combine target denial,
+caller cancellation, idle generation recovery, terminal active revocation,
+explicit restart, complete-read capacity errors, parent/sibling Close isolation
+and paired truthful wire observations. Final pinned errors retain authorization
+and cleanup causes, without weakening terminal sequence policy.
+This uses real TLS and toy opaque/sealed contexts, not live AD/native SSPI or
+production broker cryptography. No performance or replacement-free publication
+claim is made. All four capability phases are complete only within this
+synthetic read-adoption scope; opsctl/ztmail integration is not changed.
+See [public integration](ad/README.md#public-capability-integration-phase-4)
+for API/ownership/migration, exact limits/errors, commands and unverified behavior.
 
 **Current implementation addendum (after v0.5.0):** `adclient.NewAD` now owns a
 bounded memory-only discovery cache through `discovery/addns.NewCached`.
@@ -88,6 +105,62 @@ invalidate dependent state. No stale fallback or disk/global cache is added.
 Defaults/limits, ownership, observations and the measured synthetic 23-to-9
 exchange comparison are maintained in the
 [SDK discovery reuse contract](ad/README.md#bounded-discovery-reuse-and-migration-from-v050).
+
+### Deferred mutation proposal (not implemented)
+
+Read adoption is qualified, but public add/modify/delete remains a separate
+design/implementation gate. Start with `Client.Add`/`Modify`/`Delete`-style
+methods restricted to an explicit pinned endpoint, borrowing the same
+per-operation broker admission and opaque protected session infrastructure.
+Use SDK-owned bounded request types (binary `[][]byte` attributes, typed change
+operations and explicit controls), not raw pooled connections. Validate names,
+DNs, encoded request bytes, operations/values/controls, frame sizes and one
+finite deadline before dispatch. No referral, endpoint switch or write replay.
+Names/signatures are proposed only, not a promised exported API.
+
+Return a typed receipt alongside the original error with at least:
+
+- **Not sent:** local validation/admission/cancellation failed before dispatch;
+  no application effect is claimed.
+- **Confirmed applied:** one complete authenticated success response belongs
+  to that request.
+- **Confirmed rejected:** one complete authenticated non-success result
+  rejects that request; distinguish server refusal from pre-wire denial.
+- **Possibly applied / outcome unknown:** dispatch may have occurred but
+  cancellation, revocation, timeout, transport/protection failure or incomplete/
+  unsupported response evidence prevents a confirmed conclusion.
+
+A timeout/Close/revocation must never turn a possibly applied operation into
+confirmed rejection. Conversely, post-response cancellation must not erase
+already confirmed wire evidence; retaining the result and reporting the
+operation error are separate decisions. Receipts identify application operation,
+logical/numeric target and connection, never sensitive payloads. A batch is not
+atomic across operations; no rollback or successful partial batch is implied.
+The application owns approvals, stale-plan/USN checks, idempotency and
+reconciliation on unknown outcomes. It alone decides whether a new operation
+is authorized after uncertainty.
+
+Remaining blockers:
+
+1. Finalize typed binary request/control validation and conservative finite
+   limits, with AD-specific critical-control allowlists/receipts.
+2. Extend the SDK's bounded protected decoder beyond read responses, including
+   delete and explicit mutation result/control handling. Host administrative
+   helpers are not a reusable public mutation contract.
+3. Define dispatch/response/publication evidence under cancellation, generation
+   invalidation and cleanup; read-style result clearing cannot be copied into
+   ambiguous write handling.
+4. Qualify exactly-once dispatch/no replay using synthetic failures before
+   write, during write, after server application and around response receipt.
+   Include all outcomes, binary values, controls, errors/observations and
+   borrowed lifecycle over TLS/sealed traffic.
+5. Independently qualify live AD/production broker and native SSPI behavior
+   where required. Cross-compilation is not that evidence.
+
+No mutation methods, approvals, automatic cache invalidation or consumer write
+adoption are implemented or authorized by completing Phase 4.
+
+### Module separation baseline
 
 Start with **two independently buildable modules in this repository**:
 
