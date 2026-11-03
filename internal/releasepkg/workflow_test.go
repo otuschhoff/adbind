@@ -29,9 +29,31 @@ type workflowStep struct {
 
 type releaseWorkflow struct {
 	Jobs map[string]struct {
+		RunsOn         yaml.Node      `yaml:"runs-on"`
 		Steps          []workflowStep `yaml:"steps"`
 		TimeoutMinutes int            `yaml:"timeout-minutes"`
 	} `yaml:"jobs"`
+}
+
+func TestHostedLinuxRunnerPin(t *testing.T) {
+	for _, check := range []struct{ file, job string }{
+		{"check.yml", "check"}, {"release.yml", "build"}, {"sdk.yml", "sdk"},
+	} {
+		t.Run(check.file+"/"+check.job, func(t *testing.T) {
+			body, err := os.ReadFile(filepath.Join("..", "..", ".github", "workflows", check.file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var workflow releaseWorkflow
+			if err := yaml.Unmarshal(body, &workflow); err != nil {
+				t.Fatal(err)
+			}
+			runner := workflow.Jobs[check.job].RunsOn
+			if runner.Kind != yaml.ScalarNode || runner.Value != "ubuntu-26.04" {
+				t.Fatal("hosted Linux job must pin ubuntu-26.04")
+			}
+		})
+	}
 }
 
 func TestOfflineConsumerPrerequisites(t *testing.T) {

@@ -933,6 +933,7 @@ The dual DNS listener binds TCP first and then UDP on the same actual port;
 each transport validates its own reservations and partial binds are closed.
 Shared DNS fixtures reserve a common TCP/UDP port before handover: neither
 transport's ephemeral allocator guarantees availability in the other namespace.
+Hosted Linux check, release-candidate and SDK archive jobs pin `ubuntu-26.04`.
 Native Windows qualification has a 40-minute job budget to complete all race
 phases and post-job Go-cache archiving; Linux offline checks also have 40 minutes
 because complete root/SDK repeated gates can exceed 30 minutes on hosted runners.
