@@ -2,7 +2,7 @@
 
 **Status:** L0-L7 complete within their offline qualification scope, including
 replacement-free candidate archive consumption and release-readiness contracts.
-Current application/SDK release: **v0.7.0**, tagged `v0.7.0` / `ad/v0.7.0`.
+Current application/SDK release: **v0.8.0**, tagged `v0.8.0` / `ad/v0.8.0`.
 Repository access remains private; retained qualification receipts below are
 historical/synthetic evidence, not live AD or native Windows verification.
 **DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
@@ -25,6 +25,22 @@ Nothing here authorizes live AD tests, joining a host, publishing modules or
 changing existing service behavior.
 
 ## 1. Recommendation and scope
+
+**LDAP read racing addendum (v0.8.0):** `Client.WithRacing` owns bounded,
+separately closed single-use or pooled lanes while borrowing the parent's
+discovery, credentials/broker, trust, profile and hooks. Complete reads compete
+immediately; busy pooled lanes are skipped and cold setup may compete.
+First complete usable/semantic response wins, without page/replica merging.
+Losers are canceled and joined; in-flight canceled LDAP transports are retired,
+so only healthy completed sessions can be reused. Topology and authentication
+generation retirement preserve ownership/health policy. Explicit pinned
+sequences and password-voting authentication do not opt into this policy.
+The dependency-light public `readrace` scheduler is shared with adbind's
+existing hedged authorized reads; password-bind voting remains protocol-owned.
+See the [public racing contract](ad/README.md#opt-in-immediate-ldap-read-racing-v080)
+for resource envelopes, lifecycle, observations and migration. Available in the
+paired `v0.8.0` / `ad/v0.8.0` release; earlier tags and consumer applications
+are unchanged.
 
 **Broker authentication addendum (Phase 1, v0.6.0):** borrowed
 `adclient.New` composition now accepts either SDK credentials or a public

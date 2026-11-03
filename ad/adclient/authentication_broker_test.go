@@ -254,6 +254,11 @@ func newBrokerPeer(t *testing.T, protection string) *brokerPeer {
 
 func newNamedBrokerPeer(t *testing.T, protection, hostname, address string) *brokerPeer {
 	t.Helper()
+	return newNamedBrokerPeerTrust(t, protection, hostname, address, true)
+}
+
+func newNamedBrokerPeerTrust(t *testing.T, protection, hostname, address string, loadTrust bool) *brokerPeer {
+	t.Helper()
 	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -266,9 +271,12 @@ func newNamedBrokerPeer(t *testing.T, protection, hostname, address string) *bro
 	if err != nil {
 		t.Fatal(err)
 	}
-	trust, err := adclient.NewTrustFromPEM(adclient.TrustPolicy{}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
-	if err != nil {
-		t.Fatal(err)
+	var trust *adclient.Trust
+	if loadTrust {
+		trust, err = adclient.NewTrustFromPEM(adclient.TrustPolicy{}, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	peer := &brokerPeer{t: t, trust: trust, protection: protection, stop: make(chan struct{}), connections: make(map[net.Conn]bool),
 		address: address, certificate: der,

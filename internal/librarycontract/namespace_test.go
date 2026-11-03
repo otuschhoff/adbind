@@ -22,6 +22,7 @@ func TestSDKPublicNamespaceLayoutAndRetiredImports(t *testing.T) {
 		"directory":          "directory",
 		"kerberos":           "kerberos",
 		"discovery":          "discovery",
+		"readrace":           "readrace",
 		"discovery/addns":    "addns",
 		"kerberos/discovery": "discovery",
 		"ldap/gssapi":        "gssapi",

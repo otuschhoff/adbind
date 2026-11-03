@@ -6,6 +6,42 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.8.0 - 2026-11-03
+
+Tags: `v0.8.0` (application) and `ad/v0.8.0` (SDK).
+The repository remains private; tags do not grant module download access.
+CLI development defaults advance to `v0.8.0+dev`; release builds inject `v0.8.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.8.0`.
+
+### Immediate LDAP read racing
+
+- Add opt-in `adclient.Client.WithRacing` with bounded single-use or reusable
+  pooled complete LDAP reads. Competitors start immediately, skip busy pool
+  lanes and may perform cold setup; losers are canceled and joined. Canceled
+  in-flight sockets are retired rather than reused unsafely. Preserve broker
+  admission, generation/health retirement, search policy, protected paging,
+  copied provenance and typed nested timing scopes on the real `NewAD` path.
+- Consolidate adbind's generic authorized-read hedge scheduler with the public,
+  dependency-light SDK `readrace` package. Keep password-bind voting separate:
+  authoritative-negative authentication policy is not first-success read policy.
+- Opt in using `WithRacing(RaceOptions)`: zero options select single-use,
+  three candidates and 32 concurrent operations. Pooled mode retains at most
+  the configured candidate count; per-attempt read budgets remain authoritative.
+  Existing ordinary reads, credential selection and pinned sequences are unchanged.
+  Close the borrowed racing view with a live cleanup context. Healthy completed
+  sessions can be reused; canceled in-flight LDAP sockets cannot safely survive.
+- Qualify cancellation before winner cleanup, parent-observer/grant drain,
+  capacity and backoff admission, generation retirement, copied provenance,
+  first complete negative results and unmixed paging. Real software-Kerberos
+  `NewAD` fixtures cover TLS and sealed LDAP with 10 initial DNS exchanges and
+  zero added by a fresh repeated read. Full SDK checks, affected application
+  races/vet and Windows amd64/arm64 cross-builds pass; native Windows/live AD
+  qualification is not claimed.
+
+### Qualification and publication
+
+- Pin hosted Linux qualification and release jobs to Ubuntu 26.04; retain
+  existing Windows matrices and self-hosted query-qualification labels.
 - Fix native Windows qualification fixtures to use platform-supported ECDSA
   P-256 certificates without changing production TLS verification. Fast DNS
   diagnostic durations may legitimately be zero at native clock resolution;

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/otuschhoff/adbind/ad/internal/krbidentity"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
@@ -59,12 +60,28 @@ type AuthenticationLease interface {
 type authenticationKey struct{}
 
 type operationAuthentication struct {
-	lease    AuthenticationLease
-	identity AuthenticationIdentity
-	validity context.Context
+	lease     AuthenticationLease
+	identity  AuthenticationIdentity
+	validity  context.Context
+	contextMu sync.Mutex
 }
 
-func (auth operationAuthentication) err() error {
+func (client *Client) acceptAuthentication(auth *operationAuthentication) error {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	if client.closed {
+		return ErrClosed
+	}
+	if auth.identity.Generation < client.lastIdentity.Generation ||
+		(auth.identity.Generation == client.lastIdentity.Generation &&
+			(auth.identity != client.lastIdentity || client.lastValidity != nil && client.lastValidity.Err() != nil)) {
+		return ErrAuthenticationInvalidated
+	}
+	client.lastIdentity, client.lastValidity = auth.identity, auth.validity
+	return nil
+}
+
+func (auth *operationAuthentication) err() error {
 	if err := auth.validity.Err(); err != nil {
 		return errors.Join(ErrAuthenticationInvalidated, err, context.Cause(auth.validity))
 	}
@@ -129,6 +146,11 @@ func (binder operationBinder) NewContext(ctx context.Context, host string, state
 	}
 	spn, err := binder.SPN(host)
 	if err != nil {
+		return nil, err
+	}
+	auth.contextMu.Lock()
+	defer auth.contextMu.Unlock()
+	if err := errors.Join(auth.err(), ctx.Err()); err != nil {
 		return nil, err
 	}
 	security, err := auth.lease.NewSecurityContext(ctx, spn, state)

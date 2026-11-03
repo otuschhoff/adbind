@@ -111,6 +111,7 @@ type Client struct {
 	peer             string
 	connectionID     ConnectionID
 	nextConnectionID ConnectionID
+	racers           map[*RaceClient]struct{}
 }
 
 func New(options Options) (*Client, error) {
@@ -247,11 +248,7 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 		}
 		auth, err := client.acquireAuthentication(work)
 		if err == nil && auth != nil {
-			if auth.identity.Generation < client.lastIdentity.Generation ||
-				(auth.identity.Generation == client.lastIdentity.Generation &&
-					(auth.identity != client.lastIdentity || client.lastValidity != nil && client.lastValidity.Err() != nil)) {
-				err = ErrAuthenticationInvalidated
-			}
+			err = client.acceptAuthentication(auth)
 		}
 		if err != nil {
 			err = errors.Join(err, work.Err(), client.lifecycle.Err(), client.dropSession(work))
@@ -265,7 +262,6 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(error) e
 		stopAuth := func() bool { return true }
 		authCanceled := make(chan struct{})
 		if auth != nil {
-			client.lastIdentity, client.lastValidity = auth.identity, auth.validity
 			work = context.WithValue(work, authenticationKey{}, auth)
 			stopAuth = context.AfterFunc(auth.validity, func() { defer close(authCanceled); cancel() })
 			if client.session != nil && client.sessionIdentity != auth.identity {
@@ -518,8 +514,7 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 		Protection: client.options.Protection, Binder: client.binder, Hooks: client.options.Hooks, ReadProfile: client.options.ReadProfile,
 		Dialer: addressDialer{addresses: addresses, dial: client.options.DialContext, singleUse: singleUse, connected: func(address, peer string) {
 			client.dialAddress, client.peer = address, peer
-			client.nextConnectionID++
-			client.connectionID = client.nextConnectionID
+			client.connectionID = client.connectionNumber()
 			if client.options.Endpoint != nil {
 				target, _ := netip.ParseAddrPort(address)
 				client.pinnedAddresses = []netip.Addr{target.Addr()}
@@ -534,6 +529,13 @@ func (client *Client) selectSession(ctx context.Context, endpoint discovery.Endp
 		client.sessionIdentity = auth.identity
 	}
 	return nil
+}
+
+func (client *Client) connectionNumber() ConnectionID {
+	client.mu.Lock()
+	defer client.mu.Unlock()
+	client.nextConnectionID++
+	return client.nextConnectionID
 }
 
 func (client *Client) dropSession(ctx context.Context) error {
@@ -620,6 +622,17 @@ func (client *Client) Close(ctx context.Context) error {
 		defer func() { <-client.gate }()
 	case <-ctx.Done():
 		return ctx.Err()
+	}
+	client.mu.Lock()
+	racers := make([]*RaceClient, 0, len(client.racers))
+	for racer := range client.racers {
+		racers = append(racers, racer)
+	}
+	client.mu.Unlock()
+	for _, racer := range racers {
+		if err := racer.Close(ctx); err != nil {
+			return err
+		}
 	}
 	var result error
 	if client.session != nil {

@@ -29,12 +29,17 @@ const domainScopeControl = "1.2.840.113556.1.4.1339"
 
 func scopedADFixture(t *testing.T, protection string, handler func(*ber.Packet) []byte, hooks observe.Hooks) (*adclient.Client, *ldaptest.Machine) {
 	t.Helper()
+	return scopedADFixtureWithPartialDNS(t, protection, handler, hooks, true)
+}
+
+func scopedADFixtureWithPartialDNS(t *testing.T, protection string, handler func(*ber.Packet) []byte, hooks observe.Hooks, partial bool) (*adclient.Client, *ldaptest.Machine) {
+	t.Helper()
 	legacy, machine := combinedFixtureSearch(t, "DC=example,DC=test", "dc.example.test", handler)
 	resolver, ok := legacy.Discovery.Resolver.(combinedResolver)
 	if !ok {
 		t.Fatal("unexpected fixture resolver")
 	}
-	server := combinedDNSReplies(t, func() combinedResolver { return resolver }, true)
+	server := combinedDNSReplies(t, func() combinedResolver { return resolver }, partial)
 	bootstrap, err := netip.ParseAddrPort(server)
 	if err != nil {
 		t.Fatal(err)
