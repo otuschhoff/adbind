@@ -154,7 +154,6 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 		t.Fatal("replication convergence confirmation", err)
 	}
 	waitCache(t, func() bool { return backend.AuthSnapshot().Active == 0 })
-	converging.Store(false)
 	unblockConvergence()
 	// Client cleanup can finish before a canceled DC consumes its queued Bind.
 	waitCache(t, func() bool {
@@ -164,6 +163,7 @@ func TestCombinedProtectedRaceQueryCredentialCacheOutageAndRetirement(t *testing
 		}
 		return active == 1
 	})
+	converging.Store(false)
 	stableSubmissions := submissions.Load()
 	for index := range 100 {
 		waitCache(t, func() bool { return backend.AuthSnapshot().Active == 0 })

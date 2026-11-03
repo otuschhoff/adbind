@@ -1,12 +1,14 @@
 package windowsplatform_test
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/adbind/pkg/stats"
 	"github.com/otuschhoff/adbind/pkg/windowsplatform"
@@ -27,6 +29,23 @@ func TestKnownFoldersIgnoreCallerEnvironment(t *testing.T) {
 }
 
 func TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles(t *testing.T) {
+	const helper = "ADBIND_WINDOWS_STATE_ACCOUNTING_CHILD"
+	if os.Getenv(helper) != "1" {
+		executable, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles$", "-test.count=1", "-test.v")
+		cmd.Env = append(os.Environ(), helper+"=1")
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("isolated private-state accounting failed: %v\n%s", err, output)
+		}
+		t.Logf("isolated private-state accounting:\n%s", output)
+		return
+	}
 	root := filepath.Join(t.TempDir(), "private", "state")
 	exercise := func() {
 		owner, err := windowsplatform.OpenState(root)
@@ -63,14 +82,16 @@ func TestPrivateStateExcludesDuplicateOwnersAndLeaksNoHandles(t *testing.T) {
 	if err != nil || initial.Handles == 0 || initial.RSSBytes == 0 {
 		t.Fatal("native accounting unavailable", initial, err)
 	}
+	initialThreads, _ := runtime.ThreadCreateProfile(nil)
 	for index := 0; index < 50; index++ {
 		exercise()
 	}
 	final, err := stats.Process()
+	finalThreads, _ := runtime.ThreadCreateProfile(nil)
 	if err != nil || final.Handles > initial.Handles+2 {
-		t.Fatal("private state leaked handles", initial.Handles, final.Handles, err)
+		t.Fatal("private state leaked handles", initial.Handles, final.Handles, err, "runtime threads", initialThreads, finalThreads)
 	}
-	t.Logf("handles before/after 50 ownership cycles: %d/%d", initial.Handles, final.Handles)
+	t.Logf("handles before/after 50 ownership cycles: %d/%d; runtime threads: %d/%d", initial.Handles, final.Handles, initialThreads, finalThreads)
 }
 
 func TestPrivateStateRejectsPermissiveACLWithoutRepair(t *testing.T) {

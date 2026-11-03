@@ -924,6 +924,11 @@ Individual operation deadlines and single-pass package budgets are unchanged.
 Credential wire controls wait for live Bind admission cleanup before checking
 invalid-password refusal; a successful LDAP response alone does not end the
 account's bounded cleanup reservation.
+Combined credential fixtures keep the convergence phase active until canceled
+peer handlers drain, so queued old Binds cannot enter a later warm-race barrier.
+Native private-state handle accounting runs its unchanged 10 warm-up and 50
+ownership cycles in an isolated helper process, retaining the +2 handle ceiling
+without attributing unrelated suite/runtime activity to the state owner.
 The dual DNS listener binds TCP first and then UDP on the same actual port;
 each transport validates its own reservations and partial binds are closed.
 Shared DNS fixtures reserve a common TCP/UDP port before handover: neither

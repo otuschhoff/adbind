@@ -37,6 +37,10 @@ pre-v1; review migration notes when updating a minor version.
   synthetic-clock testing pattern. Native scheduling must not exhaust its
   unchanged 60 ms budget before AAAA starts; both attempts must still carry
   the exact outer deadline, reject partial success and drain all owned work.
+- Keep combined LDAP fixture convergence active until canceled peer handlers
+  drain before entering the warm race. Isolate native private-state handle
+  accounting from suite activity without changing its 50-cycle/+2-handle gate,
+  duplicate-owner denial, idempotent close or directory-handle release checks.
 
 ## 0.7.0 - 2026-11-03
 
