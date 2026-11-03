@@ -33,6 +33,10 @@ pre-v1; review migration notes when updating a minor version.
   `UNATTESTED`, including an artifact-name suffix; supported repository contexts
   still require attestation. Checksums/SBOMs do not substitute for signed
   provenance, and unsigned candidates do not satisfy signed promotion gates.
+- Run the shared DNS host-family deadline fixture under the existing standard
+  synthetic-clock testing pattern. Native scheduling must not exhaust its
+  unchanged 60 ms budget before AAAA starts; both attempts must still carry
+  the exact outer deadline, reject partial success and drain all owned work.
 
 ## 0.7.0 - 2026-11-03
 

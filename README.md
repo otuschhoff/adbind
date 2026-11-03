@@ -912,6 +912,9 @@ Shared tests use native runtime profiles, canonical mock paths and socket error
 codes, and close databases before deleting temporary directories. Linux
 deployment-example checks run on Linux; Windows SPN tests instead verify that
 unsupported host-join mutations are refused without changing active keytabs.
+The DNS host-family deadline fixture uses standard synthetic time so native
+scheduling cannot consume its unchanged 60 ms budget before both families start;
+both attempt deadlines and complete cancellation/drain remain asserted.
 Protected-directory process fixtures wait for initial metadata scans, which
 can invalidate credentials and query authority independently of listener
 readiness; the short credential-age test's 300 ms freshness policy is unchanged.

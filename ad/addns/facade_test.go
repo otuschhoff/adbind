@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/otuschhoff/adbind/ad/dns"
@@ -1407,42 +1408,44 @@ func TestD3OneOuterDeadlineCoversPreparationAndBothFamilies(t *testing.T) {
 		}, "expired preparation drain")
 	})
 	t.Run("host-families", func(t *testing.T) {
-		f := d3NewFixture(t)
-		c := d3Client(t, f, nil)
-		d3Warm(t, c)
-		var mu sync.Mutex
-		var deadlines []time.Time
-		f.setHook(func(ctx context.Context, q d3Question, _ *dnsmessage.Message) error {
-			if !q.control() {
-				deadline, ok := ctx.Deadline()
-				if !ok {
-					t.Error("data attempt has no deadline")
+		synctest.Test(t, func(t *testing.T) {
+			f := d3NewFixture(t)
+			c := d3Client(t, f, nil)
+			d3Warm(t, c)
+			var mu sync.Mutex
+			var deadlines []time.Time
+			f.setHook(func(ctx context.Context, q d3Question, _ *dnsmessage.Message) error {
+				if !q.control() {
+					deadline, ok := ctx.Deadline()
+					if !ok {
+						t.Error("data attempt has no deadline")
+					}
+					mu.Lock()
+					deadlines = append(deadlines, deadline)
+					mu.Unlock()
+					if q.kind == dnsmessage.TypeAAAA {
+						<-ctx.Done()
+						return ctx.Err()
+					}
 				}
-				mu.Lock()
-				deadlines = append(deadlines, deadline)
-				mu.Unlock()
-				if q.kind == dnsmessage.TypeAAAA {
-					<-ctx.Done()
-					return ctx.Err()
-				}
+				return nil
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+			defer cancel()
+			want, _ := ctx.Deadline()
+			r, err := c.LookupHost(ctx, "deadline.external.example")
+			if !errors.Is(err, context.DeadlineExceeded) || len(r.Addresses) != 0 {
+				t.Fatalf("partial host escaped deadline: %+v %v", r, err)
 			}
-			return nil
+			mu.Lock()
+			got := append([]time.Time(nil), deadlines...)
+			mu.Unlock()
+			if len(got) != 2 || !got[0].Equal(want) || !got[1].Equal(want) {
+				t.Fatalf("family budgets reset: deadlines=%v outer=%v", got, want)
+			}
+			d3Eventually(t, func() bool {
+				return c.Snapshot().ActiveOperations == 0 && c.Snapshot().ActiveAttempts == 0 && f.active.Load() == 0
+			}, "expired family drain")
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
-		defer cancel()
-		want, _ := ctx.Deadline()
-		r, err := c.LookupHost(ctx, "deadline.external.example")
-		if !errors.Is(err, context.DeadlineExceeded) || len(r.Addresses) != 0 {
-			t.Fatalf("partial host escaped deadline: %+v %v", r, err)
-		}
-		mu.Lock()
-		got := append([]time.Time(nil), deadlines...)
-		mu.Unlock()
-		if len(got) != 2 || !got[0].Equal(want) || !got[1].Equal(want) {
-			t.Fatalf("family budgets reset: deadlines=%v outer=%v", got, want)
-		}
-		d3Eventually(t, func() bool {
-			return c.Snapshot().ActiveOperations == 0 && c.Snapshot().ActiveAttempts == 0 && f.active.Load() == 0
-		}, "expired family drain")
 	})
 }
