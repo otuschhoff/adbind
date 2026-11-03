@@ -166,6 +166,13 @@ the blocked live/platform/soak gates.
 
 Normal CI runs the offline and reachable-vulnerability gates. Candidate CI additionally builds inventory/checksums and requests GitHub OIDC build-provenance attestations. Verified immutable revisions pin checkout v4.2.2, setup-go v5.5.0, upload-artifact v4.6.2 and attest-build-provenance v2.4.0. No hosted workflow or OIDC attestation ran locally; signed provenance and release promotion remain unqualified. Attestation proves build identity, not AD capacity/failure correctness.
 
+GitHub does not support artifact attestations for user-owned private repositories.
+Only that unsupported context skips hosted attestation, with an explicit warning,
+an UNATTESTED workflow summary and `-unattested` artifact group names. Other
+contexts require attestation; errors remain fatal. Qualification, vulnerability
+and exact-delivery checks are unchanged. These private candidates cannot satisfy
+signed provenance or promotion gates; checksums/SBOMs are not substitutes.
+
 Phase 11 aligns candidate delivery with the [exact seven-file contract](README.md#complete-candidate-delivery):
 all three platform ZIPs, legacy raw Linux amd64 commands, module inventory and
 external checksums are required. All seven are direct provenance subjects;
