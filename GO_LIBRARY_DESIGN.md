@@ -2,7 +2,7 @@
 
 **Status:** L0-L7 complete within their offline qualification scope, including
 replacement-free candidate archive consumption and release-readiness contracts.
-Current application/SDK release: **v0.8.0**, tagged `v0.8.0` / `ad/v0.8.0`.
+Current application/SDK release: **v0.8.1**, tagged `v0.8.1` / `ad/v0.8.1`.
 Repository access remains private; retained qualification receipts below are
 historical/synthetic evidence, not live AD or native Windows verification.
 **DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
@@ -25,6 +25,15 @@ Nothing here authorizes live AD tests, joining a host, publishing modules or
 changing existing service behavior.
 
 ## 1. Recommendation and scope
+
+**Principal selector addendum (v0.8.1):** dependency-light
+`directory.UserByPrincipal` returns the existing opaque selector with validated,
+escaped UPN/SAM or UPN/SPN alternatives. Original filter values and realm
+constraints are preserved without adding an objectCategory restriction.
+Ordinary and raced search-policy views retain complete per-lane lookup and
+ownership semantics. Authentication provenance remains caller-owned; no
+credential-owner dependency, arbitrary filters or consumer changes are added.
+See the [selector contract and migration](ad/README.md#validated-user-principal-selectors-v081).
 
 **LDAP read racing addendum (v0.8.0):** `Client.WithRacing` owns bounded,
 separately closed single-use or pooled lanes while borrowing the parent's

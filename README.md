@@ -2,7 +2,7 @@
 
 A Go implementation of a winbind-like service for Active Directory integration on Linux, with phased Windows proxy/service support.
 
-Current release: **v0.8.0**; AD SDK: **ad/v0.8.0**.
+Current release: **v0.8.1**; AD SDK: **ad/v0.8.1**.
 See [CHANGELOG.md](CHANGELOG.md) for release notes, SDK migration guidance and
 qualification boundaries.
 
@@ -1905,7 +1905,7 @@ Build the adbind binary without CGO.
 
 ```bash
 mkdir -p bin
-VERSION="v0.8.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+VERSION="v0.8.1+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/adbind cmd/adbind/main.go
 ```
 
@@ -1914,7 +1914,7 @@ Build the strace decoder helper without CGO.
 
 ```bash
 mkdir -p bin
-VERSION="v0.8.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+VERSION="v0.8.1+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/strace-decode cmd/strace-decode/main.go
 ```
 
@@ -1923,7 +1923,7 @@ Build the Kerberos diagnostic helper without CGO.
 
 ```bash
 mkdir -p bin
-VERSION="v0.8.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+VERSION="v0.8.1+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/krbdiag cmd/krbdiag/main.go
 ```
 
@@ -1932,7 +1932,7 @@ Build the DNS subsystem diagnostic helper without CGO.
 
 ```bash
 mkdir -p bin
-VERSION="v0.8.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+VERSION="v0.8.1+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/dnsdiag ./cmd/dnsdiag
 ```
 
@@ -1941,7 +1941,7 @@ Build the AD control helper without CGO.
 
 ```bash
 mkdir -p bin
-VERSION="v0.8.0+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
+VERSION="v0.8.1+$(date +%Y%m%d-%H%M%S).$(git rev-parse --short HEAD)"
 CGO_ENABLED=0 go build -ldflags "-X main.version=$VERSION" -o bin/adctl ./cmd/adctl
 ```
 
