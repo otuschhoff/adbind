@@ -17,6 +17,18 @@ type Attributes struct {
 	Trailer, Block                                               int
 	KeyBits                                                      uint32
 	Expires                                                      time.Time
+	Starts                                                       time.Time
+	EncryptionAlgorithm                                          uint32
+	EncryptionName                                               string
+}
+
+// Metadata is retained from existing proof queries only, with no ticket/key
+// retrieval. Context lifetime and ALG_ID must not be called ticket metadata.
+type Metadata struct {
+	Established            bool
+	Server, EncryptionName string
+	Starts, Expires        time.Time
+	Algorithm, KeyBits     uint32
 }
 
 type session interface {

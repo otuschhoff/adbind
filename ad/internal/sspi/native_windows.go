@@ -276,11 +276,23 @@ func (s *Session) Attributes(ctx context.Context) (_ Attributes, err error) {
 		return Attributes{}, errors.New("SSPI context expiry is invalid")
 	}
 	expiry := time.Unix(int64(ticks/10000000)-11644473600, int64(ticks%10000000)*100)
+	var start time.Time
+	startTicks := uint64(life.start.high)<<32 | uint64(life.start.low)
+	if startTicks != 0 && startTicks>>63 == 0 {
+		start = time.Unix(int64(startTicks/10000000)-11644473600, int64(startTicks%10000000)*100)
+	}
+	// Optional display metadata must not alter proof acceptance. NativeString
+	// is bounded; an absent/invalid name is exposed as unavailable.
+	encryptionName, nameErr := NativeString(key.encryption)
+	if nameErr != nil {
+		encryptionName = ""
+	}
 	return Attributes{Package: name, Client: client, Server: server, Expires: expiry,
 		Mutual: flags&requestMutual != 0, Replay: flags&requestReplay != 0, Sequence: flags&requestSequence != 0,
 		Delegated: flags&1 != 0,
 		Integrity: flags&requestIntegrity != 0, Confidential: flags&requestConfidential != 0,
-		Trailer: int(s.sizes.trailer), Block: int(s.sizes.block), KeyBits: key.bits}, nil
+		Trailer: int(s.sizes.trailer), Block: int(s.sizes.block), KeyBits: key.bits,
+		Starts: start, EncryptionAlgorithm: key.encryptionAlgorithm, EncryptionName: encryptionName}, nil
 }
 
 func (s *Session) Wrap(message []byte, confidential bool, sequence uint32) ([]byte, error) {

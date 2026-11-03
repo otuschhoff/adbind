@@ -32,6 +32,7 @@ type Context struct {
 	expiry                            time.Time
 	closeErr                          error
 	bindings                          []byte
+	metadata                          Metadata
 }
 
 func (c *Credential) NewContext(ctx context.Context, target string, bindings []byte) (*Context, error) {
@@ -106,8 +107,16 @@ func (c *Context) InitSecContextWithOptions(target string, input []byte, options
 			return fail(errors.Join(err, errors.New("SSPI did not prove Kerberos identity, target and protection")))
 		}
 		c.state, c.expiry, c.overhead = established, proof.Expires, proof.Trailer+proof.Block
+		c.metadata = Metadata{Established: true, Server: proof.Server, Starts: proof.Starts,
+			Expires: proof.Expires, Algorithm: proof.EncryptionAlgorithm, EncryptionName: proof.EncryptionName, KeyBits: proof.KeyBits}
 	}
 	return output, more, nil
+}
+
+func (c *Context) Metadata() Metadata {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.metadata
 }
 
 func (c *Context) NegotiateSaslAuth(input []byte, authzid string) ([]byte, error) {

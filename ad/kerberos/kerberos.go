@@ -117,7 +117,10 @@ type Lease struct {
 type Ticket struct {
 	Service string
 	Realm   string
-	Expires time.Time
+	// Expires is ticket EndTime, never credential/context expiry. It is zero
+	// when authoritative ticket validity is unavailable (including SSPI).
+	Expires  time.Time
+	metadata TicketMetadata
 }
 
 // New validates configuration without reading a file or starting any work.
@@ -455,8 +458,8 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 		return Ticket{}, ErrCredentialsChanged
 	}
 	started := time.Now()
-	ticket, key, _, err := credential.ServiceTicket(ctx, held, service)
-	clear(key.KeyValue)
+	ticket, key, _, details, err := credential.ServiceTicketWithDetails(ctx, held, service)
+	defer clear(key.KeyValue)
 	if err != nil {
 		if errors.Is(err, credential.ErrTicketCapacity) {
 			err = errors.Join(ErrCapacity, err)
@@ -464,21 +467,8 @@ func (lease *Lease) ServiceTicket(ctx context.Context, service string) (answer T
 		lease.owner.options.Hooks.Completed(ctx, "service_ticket", started, err)
 		return Ticket{}, err
 	}
-	var result Ticket
-	err = held.Use(ctx, func(value *client.Client) error {
-		entries, _, err := credential.Metadata(value)
-		if err != nil {
-			return err
-		}
-		name := strings.Join(ticket.SName.NameString, "/")
-		for _, entry := range entries {
-			if entry.SPN == name && entry.Realm == ticket.Realm {
-				result = Ticket{Service: entry.SPN, Realm: entry.Realm, Expires: entry.EndTime}
-				return nil
-			}
-		}
-		return fmt.Errorf("service ticket metadata unavailable")
-	})
+	metadata := softwareTicketMetadata(ticket, key, details)
+	result := Ticket{Service: metadata.Service.Value, Realm: metadata.Realm.Value, Expires: metadata.EndTime.Value, metadata: metadata}
 	lease.owner.options.Hooks.Completed(ctx, "service_ticket", started, err)
 	return result, err
 }

@@ -2,7 +2,7 @@
 
 **Status:** L0-L7 complete within their offline qualification scope, including
 replacement-free candidate archive consumption and release-readiness contracts.
-Current application/SDK release: **v0.6.0**, tagged `v0.6.0` / `ad/v0.6.0`.
+Current application/SDK release: **v0.7.0**, tagged `v0.7.0` / `ad/v0.7.0`.
 Repository access remains private; retained qualification receipts below are
 historical/synthetic evidence, not live AD or native Windows verification.
 **DNS track:** D0/D1 complete in explicit-server, source-bootstrap scope;
@@ -107,6 +107,17 @@ invalidate dependent state. No stale fallback or disk/global cache is added.
 Defaults/limits, ownership, observations and the measured synthetic 23-to-9
 exchange comparison are maintained in the
 [SDK discovery reuse contract](ad/README.md#bounded-discovery-reuse-and-migration-from-v050).
+
+**Read-only service-ticket metadata addendum (v0.7.0):**
+software ticket/context snapshots are captured from the exact selected
+ticket/key within the serialized credential operation and retained independently
+of secret/context disposal. An optional provider leaves the mandatory public
+security-context interface unchanged. Typed field availability/provenance
+separates ticket encryption, ticket session key, effective validity and SSPI
+context attributes; no cache/TGT/credential-expiry inference or extra wire work.
+Normalized KDC start-field presence and native ticket attributes have explicit
+limitations. SSPI `Ticket.Expires` no longer mislabels context expiry.
+See [metadata API and migration](ad/README.md#read-only-service-ticket-metadata).
 
 ### Deferred mutation proposal (not implemented)
 

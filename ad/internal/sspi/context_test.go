@@ -14,6 +14,7 @@ type fakeSession struct {
 	proof         Attributes
 	offer         []byte
 	steps, closes int
+	queries       int
 	sealed        bool
 	fail          error
 }
@@ -25,9 +26,12 @@ func (s *fakeSession) Initialize(context.Context, string, []byte, []byte, bool) 
 	}
 	return []byte("synthetic token"), s.steps == 1, nil
 }
-func (s *fakeSession) Principal() (string, error)                     { return s.principal, s.fail }
-func (s *fakeSession) Expiry() (time.Time, error)                     { return s.proof.Expires, s.fail }
-func (s *fakeSession) Attributes(context.Context) (Attributes, error) { return s.proof, s.fail }
+func (s *fakeSession) Principal() (string, error) { return s.principal, s.fail }
+func (s *fakeSession) Expiry() (time.Time, error) { return s.proof.Expires, s.fail }
+func (s *fakeSession) Attributes(context.Context) (Attributes, error) {
+	s.queries++
+	return s.proof, s.fail
+}
 func (s *fakeSession) Wrap(body []byte, confidential bool, _ uint32) ([]byte, error) {
 	s.sealed = confidential
 	return bytes.Clone(body), s.fail
@@ -99,6 +103,31 @@ func TestOpaqueSSPIContextsNegotiateAndProtectRecords(t *testing.T) {
 		if err := c.DeleteSecContext(); err != nil || s.closes != 1 {
 			t.Fatal(s.closes, err)
 		}
+	}
+}
+
+func TestSSPIMetadataRetainedFromExistingProofWithoutProviderWork(t *testing.T) {
+	c, s := establishedContext(t, false)
+	expected := c.Metadata()
+	if !expected.Established || expected.Server != s.proof.Server ||
+		expected.Expires != s.proof.Expires || expected.KeyBits != s.proof.KeyBits {
+		t.Fatal("proof snapshot unavailable", expected)
+	}
+	s.proof.Server = "smtp/unrelated.example.test"
+	s.proof.Expires = s.proof.Expires.Add(time.Hour)
+	for range 10 {
+		if c.Metadata() != expected || s.steps != 2 || s.queries != 1 {
+			t.Fatal("metadata queried provider or reused mutable proof")
+		}
+	}
+	if _, err := c.NegotiateSaslAuth([]byte("offer"), ""); err != nil {
+		t.Fatal(err)
+	}
+	if c.Metadata() != expected {
+		t.Fatal("negotiation discarded proof metadata")
+	}
+	if err := c.DeleteSecContext(); err != nil || c.Metadata() != expected {
+		t.Fatal("deletion discarded nonsecret proof", err)
 	}
 }
 

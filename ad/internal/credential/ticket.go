@@ -18,13 +18,25 @@ func ServiceTicket(ctx context.Context, lease *Lease, spn string) (messages.Tick
 }
 
 func ServiceTicketObserved(ctx context.Context, lease *Lease, spn string, observeCache func(bool)) (messages.Ticket, types.EncryptionKey, bool, error) {
+	ticket, key, cached, _, err := serviceTicket(ctx, lease, spn, observeCache, false)
+	return ticket, key, cached, err
+}
+
+// ServiceTicketWithDetails captures validity under the same serialized operation
+// that selects the ticket/key. Diagnostic limitations never fail authentication.
+func ServiceTicketWithDetails(ctx context.Context, lease *Lease, spn string) (messages.Ticket, types.EncryptionKey, bool, ServiceTicketDetails, error) {
+	return serviceTicket(ctx, lease, spn, nil, true)
+}
+
+func serviceTicket(ctx context.Context, lease *Lease, spn string, observeCache func(bool), details bool) (messages.Ticket, types.EncryptionKey, bool, ServiceTicketDetails, error) {
 	request, explicitRealm := SplitSPNRealm(spn)
 	if request == "" || len(spn) > 1024 {
-		return messages.Ticket{}, types.EncryptionKey{}, false, fmt.Errorf("invalid service principal name")
+		return messages.Ticket{}, types.EncryptionKey{}, false, ServiceTicketDetails{}, fmt.Errorf("invalid service principal name")
 	}
 	var ticket messages.Ticket
 	var key types.EncryptionKey
 	var cached bool
+	var metadata ServiceTicketDetails
 	err := lease.Use(ctx, func(value *client.Client) error {
 		routingRealm := realmForSPN(value, spn)
 		identity := request + "@" + routingRealm
@@ -69,14 +81,17 @@ func ServiceTicketObserved(ctx context.Context, lease *Lease, spn string, observ
 		if err := copied.Unmarshal(encoded); err != nil {
 			return fmt.Errorf("invalid Kerberos service ticket")
 		}
+		if details {
+			metadata = selectedTicketDetails(value, encoded, key)
+		}
 		ticket = copied
 		key.KeyValue = append([]byte(nil), key.KeyValue...)
 		return nil
 	})
 	if err != nil {
-		return messages.Ticket{}, types.EncryptionKey{}, false, err
+		return messages.Ticket{}, types.EncryptionKey{}, false, ServiceTicketDetails{}, err
 	}
-	return ticket, key, cached, nil
+	return ticket, key, cached, metadata, nil
 }
 
 func SplitSPNRealm(spn string) (string, string) {

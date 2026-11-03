@@ -176,13 +176,26 @@ func (lease *Lease) nativeServiceTicket(ctx context.Context, service string) (an
 	if err != nil {
 		return Ticket{}, err
 	}
-	return Ticket{Service: request, Realm: identity.Realm, Expires: expiry}, nil
+	metadata := unavailableMetadata(MetadataOSUnavailable)
+	metadata.Context = unavailableContext(MetadataNotEstablished)
+	metadata.Context.Expires = available(expiry.UTC(), MetadataSSPIContext)
+	return Ticket{Service: request, Realm: identity.Realm, metadata: metadata}, nil
 }
 
 type nativeContext struct {
 	SecurityContext
 	ref  *nativeReference
 	stop func() bool
+}
+
+func (c *nativeContext) TicketMetadata() TicketMetadata {
+	if c == nil {
+		return unavailableMetadata(MetadataNoContext)
+	}
+	if provider, ok := c.SecurityContext.(interface{ Metadata() sspi.Metadata }); ok {
+		return nativeTicketMetadata(provider.Metadata())
+	}
+	return unavailableMetadata(MetadataUnsupported)
 }
 
 func (c *nativeContext) DeleteSecContext() error {

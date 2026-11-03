@@ -8,6 +8,48 @@ pre-v1; review migration notes when updating a minor version.
 
 No unreleased changes.
 
+## 0.7.0 - 2026-11-03
+
+Tags: `v0.7.0` (application) and `ad/v0.7.0` (SDK).
+The repository remains private; tags do not grant module download access.
+CLI development defaults advance to `v0.7.0+dev`; release builds inject `v0.7.0`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.7.0`.
+
+### Read-only Kerberos service-ticket diagnostics
+
+- Add `Ticket.Metadata()`, `SecurityContextTicketMetadata` and the optional
+  `TicketMetadataProvider` interface. Existing `SecurityContext` implementations
+  need no new mandatory methods. Snapshots contain actual service/realm,
+  separate ticket/session-key enctypes, known nominal encoded key sizes and
+  retained authentication/validity/renewal times, with per-field availability,
+  provenance and typed unavailable reasons.
+- Capture software metadata under the same serialized operation that selects
+  the exact ticket/key, and retain a detached snapshot through negotiation,
+  acceptor subkey changes, credential replacement and context cleanup. Never
+  reacquire a ticket for reporting. The dependency normalizes omitted KDC
+  `StartTime`; equal AuthTime/StartTime therefore exposes effective validity
+  with explicitly ambiguous presence provenance. Unset FILE-cache StartTime
+  instead explicitly uses AuthTime.
+- Retain existing SSPI proof attributes without extra native queries: actual
+  proved server, context lifetime and context protection ALG_ID/name/key bits.
+  These are separate from ticket lifetime and Kerberos enctype IDs. Authoritative
+  OS-managed ticket fields remain explicitly unavailable; no ticket/session-key
+  export, LSA cache inference or TGT substitution.
+- Correct SSPI `Ticket.Expires` to zero when actual ticket EndTime is unavailable.
+  Its former value was context expiry; use `Metadata().Context.Expires` if context
+  lifetime is wanted. Use keyed `Ticket` literals; added private snapshot state
+  means external positional literals must migrate.
+- No additional DNS/KDC/LDAP exchanges, credential-file writes, external
+  commands, authentication/renewal/selection changes or security-strength rating.
+  The diagnostic APIs are available starting with SDK `ad/v0.7.0`.
+- Validation: focused credential/context shuffled race suites, ten repeated
+  metadata race executions, SDK format/tidy/Staticcheck/golangci/build/vet/full
+  short tests, combined public-consumer quality/shuffled races, root Linux
+  build/vet, and Windows amd64/arm64 SDK/test/CLI/consumer cross-compilation.
+  Actual synthetic AP-REQ ticket verification, cached/new wire-count assertions
+  and borrowed FILE-cache byte comparisons cover association/no-extra-work.
+  No live AD or native SSPI execution is claimed.
+
 ## 0.6.0 - 2026-11-03
 
 Tags: `v0.6.0` (application) and `ad/v0.6.0` (SDK).
