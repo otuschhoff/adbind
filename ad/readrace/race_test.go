@@ -1,0 +1,79 @@
+package readrace
+
+import (
+	"context"
+	"errors"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestImmediateStartsCancelsJoinsAndDiscards(t *testing.T) {
+	started := make(chan int, 3)
+	release := make(chan struct{})
+	var stopped, discarded atomic.Int32
+	attempts := make([]func(context.Context) (int, error), 3)
+	for i := range attempts {
+		attempts[i] = func(ctx context.Context) (int, error) {
+			started <- i
+			if i == 1 {
+				<-release
+				return 0, nil // Empty values must win too.
+			}
+			<-ctx.Done()
+			stopped.Add(1)
+			return i, ctx.Err()
+		}
+	}
+	go func() {
+		for range 3 {
+			<-started
+		}
+		close(release)
+	}()
+	result, err := Immediate(t.Context(), attempts, func(int) { discarded.Add(1) })
+	if err != nil || result.Value != 0 || result.Attempts != 3 || stopped.Load() != 2 || discarded.Load() != 2 {
+		t.Fatal(result, err, stopped.Load(), discarded.Load())
+	}
+}
+
+func TestImmediateErrorsCancellationAndAdmission(t *testing.T) {
+	first, second := errors.New("first"), errors.New("second")
+	result, err := Immediate(t.Context(), []func(context.Context) (int, error){
+		func(context.Context) (int, error) { return 1, first },
+		func(context.Context) (int, error) { return 2, second },
+	}, nil)
+	if result.Attempts != 2 || !errors.Is(err, first) || !errors.Is(err, second) {
+		t.Fatal(result, err)
+	}
+	for _, attempts := range [][]func(context.Context) (int, error){nil, {nil}, make([]func(context.Context) (int, error), MaxAttempts+1)} {
+		if _, err := Immediate(t.Context(), attempts, nil); err == nil {
+			t.Fatal("invalid/empty admission accepted")
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var calls atomic.Int32
+	if _, err := Immediate(ctx, []func(context.Context) (int, error){
+		func(context.Context) (int, error) { calls.Add(1); return 1, nil },
+	}, nil); !errors.Is(err, context.Canceled) || calls.Load() != 0 {
+		t.Fatal(err, calls.Load())
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	entered := make(chan struct{})
+	go func() { <-entered; cancel() }()
+	if _, err := Immediate(ctx, []func(context.Context) (int, error){
+		func(ctx context.Context) (int, error) { close(entered); <-ctx.Done(); return 1, ctx.Err() },
+	}, nil); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestHedgeNilAdmittedFunctionDoesNotPanic(t *testing.T) {
+	_, err := Hedge[int](t.Context(), func() (func(context.Context) (int, error), bool) { return nil, true },
+		-time.Second, func(error) bool { return false }, nil)
+	if !errors.Is(err, ErrInvalidOptions) {
+		t.Fatal(err)
+	}
+}

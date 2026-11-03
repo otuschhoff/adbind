@@ -29,11 +29,20 @@ type SearchOptions struct {
 	SingleNamingContext bool
 }
 
-// SearchView is an immutable borrowed view of a Client with copied per-search
+type searchOwner interface {
+	SearchWithOptions(context.Context, *ldap.SearchRequest, SearchOptions) ([]Entry, error)
+	SearchWithProvenance(context.Context, *ldap.SearchRequest, SearchOptions) ([]Entry, EndpointProvenance, error)
+	findUnique(context.Context, directory.Selector, []string, SearchOptions) (*Entry, error)
+	findUniqueWithProvenance(context.Context, directory.Selector, []string, SearchOptions) (*Entry, EndpointProvenance, error)
+	ReadProfile() ReadProfile
+}
+
+// SearchView is an immutable borrowed view of a Client or RaceClient with copied per-search
 // options. It implements directory.Searcher and directory.UniqueFinder.
-// Close only the original Client; its lifecycle and hooks remain authoritative.
+// Close the originating Client or RaceClient, not this view; its lifecycle and
+// hooks remain authoritative.
 type SearchView struct {
-	client  *Client
+	client  searchOwner
 	options SearchOptions
 }
 

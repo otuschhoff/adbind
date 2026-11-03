@@ -55,7 +55,7 @@ func sdkDependencyError(path, dependency string, testVariant bool) error {
 		forbidden = append(forbidden, kerberos...)
 		forbidden = append(forbidden, sdkModule+"/discovery", sdkModule+"/directory", sdkModule+"/adclient",
 			sdkModule+"/internal/dnsclient", sdkModule+"/compat", sdkModule+"/addns")
-	case within(leaf, "internal"), within(leaf, "observe"), within(leaf, "compat"):
+	case within(leaf, "internal"), within(leaf, "observe"), within(leaf, "compat"), within(leaf, "readrace"):
 		forbidden = []string{sdkModule + "/discovery", sdkModule + "/kerberos", sdkModule + "/ldap", sdkModule + "/directory", sdkModule + "/adclient"}
 	case within(leaf, "discovery"):
 		forbidden = append(forbidden, ldap...)
@@ -117,6 +117,8 @@ func TestSDKBoundaryRejectionControls(t *testing.T) {
 		{"ldap/gssapi", sdkModule + "/discovery", false, true},
 		{"directory", sdkModule + "/discovery", false, true},
 		{"internal/flight", sdkModule + "/adclient", false, true},
+		{"readrace", sdkModule + "/adclient", false, true},
+		{"readrace", sdkModule + "/ldap", false, true},
 		{"ldap/gssapi", sdkModule + "/kerberos", false, false},
 		{"kerberos/discovery", sdkModule + "/discovery", false, false},
 		{"discovery", "github.com/go-ldap/ldap/v3", true, false},

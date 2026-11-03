@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.7.0**, tagged **ad/v0.7.0**. Consumers can pin:
+Release: **v0.8.0**, tagged **ad/v0.8.0**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.7.0
+require github.com/otuschhoff/adbind/ad v0.8.0
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -24,6 +24,7 @@ Repository access remains private; a version tag does not grant download access.
 | [directory](directory) | Schema-neutral unique reads, typed Users/Groups metadata and canonical mail; no POSIX mapping |
 | [kerberos](kerberos) | Password, keytab, borrowed FILE ccache or Windows SSPI credentials and scoped leases; no LDAP/discovery dependency |
 | [discovery](discovery) | Explicit DNS/DC/KDC discovery, bounded health and instance ownership |
+| [readrace](readrace) | Dependency-light bounded immediate/hedged read scheduler; authorization and protocol/result policy remain caller-owned |
 | [discovery/addns](discovery/addns) | Borrowed AD DNS-to-discovery adapter; bounded memory reuse in `NewCached` and `adclient.NewAD`; `New` stays cache-free |
 | [discovery/netlogon](discovery/netlogon) | Optional unauthenticated CLDAP site hints, not authorization |
 | [kerberos/keytab](kerberos/keytab) | Read-only principal inspection and selection |
@@ -816,6 +817,107 @@ numeric endpoints.
   discovery answers/dependency leases without I/O, not DNS topology refresh.
   Resolver-compatible results cannot carry DNS query metadata; inspect the
   borrowed facade and configure its observation hooks for that evidence.
+
+### Opt-in immediate LDAP read racing (v0.8.0)
+
+An ordinary `Client` still serializes one lazy session and does not replay failed
+reads. `WithRacing` creates a separately closed, read-only borrower of the same
+discovery, credential owner or broker, trust, read profile and hooks. It also
+works on the composed `NewAD` path; construction performs no I/O.
+
+```go
+racer, err := owner.WithRacing(adclient.RaceOptions{
+    Mode: adclient.RacePooled, // RaceSingleUse closes each attempt's session.
+    MaxCandidates: 3,
+    MaxConcurrentOperations: 8,
+})
+if err != nil {
+    return err
+}
+defer racer.Close(ctx) // Use a live, bounded cleanup context.
+user, err := racer.Users().FindBySAM(ctx, "alice")
+```
+
+Both modes start admitted complete reads immediately, with no hedge delay.
+Cold TCP/TLS/GSSAPI setup competes alongside healthy idle connections. Pooled
+busy lanes are skipped, not queued behind or duplicated; if no lane/slot is
+available, the operation returns `ErrRaceCapacity`. There is no prewarming,
+background probing, automatic replenishment, or extra retry after a completed
+race. Discovery health/backoff remains authoritative.
+
+The **first complete usable response** wins, not the first connection/bind or
+partial page. Complete empty, not-found, ambiguous and LDAP `noSuchObject`
+results can win; the SDK does not hunt for a more favorable replica. Each
+candidate keeps RootDSE/default-base discovery and its unique lookup on the
+same lane; all internally managed search pages remain on that lane. Results
+are not merged or voted on. Explicit pinned sequences reject `WithRacing` with
+`ErrPinnedOperation`; mutations, password-bind voting and explicit range
+aggregation are not racing APIs.
+
+**Cancellation and reuse:** the elected result cancels losers immediately and
+joins their workers before returning. The LDAP dependency has no supported
+general wire-Abandon API: canceling an in-flight search closes its transport.
+Such sessions are retired, never returned as healthy idle lanes. A completed
+healthy attempt may be retained; pooled winning sessions normally reuse their
+handshake. Consequently cold canceled competitors can require another
+handshake in the next race. A pool is not a promise that every losing socket
+survives. Cold credential-context factories are serialized per broker lease;
+the broker need not implement concurrent calls on a single operation lease.
+It must still honor cancellation and the existing promptness contract.
+
+**Bounds and ownership:** zero options mean single-use, three candidates and
+32 concurrent operations. Candidates must be 1..8 and concurrent operations
+1..32. Pooled mode owns at most `MaxCandidates` retained/allocated endpoint
+lanes, including busy/retiring lanes; single-use mode can own at most
+`MaxCandidates * MaxConcurrentOperations` lanes. A lane represents one logical
+hostname/port/address snapshot, not proof of physical controller identity.
+The immutable parent `ReadProfile` limits each complete attempt; fan-out can
+multiply the aggregate entry/byte envelope by admitted candidates and concurrent
+operations. Topology changes retire removed address/port snapshots without
+resetting endpoint health. Revoked broker generations cannot publish results or
+reuse old authentication. One broker grant covers the entire race and is released
+only after candidate workers/hooks drain. `RaceClient.Close` cancels and joins
+owned work, honors the supplied cleanup context, and is concurrently repeatable;
+retry an incomplete Close. Parent Close drains racers before owned credentials.
+Neither borrower closes the shared broker/locator.
+
+`RaceClient` provides `Search`, `SearchWithOptions`, `SearchWithProvenance`,
+`FindUnique`, `FindUniqueWithProvenance`, `WithSearchOptions`, `Users`, `Groups`
+and `ReadProfile`; search views preserve single-naming-context policy.
+Elected provenance is a deep-copied per-call receipt. If no candidate completes,
+there is no elected receipt; use leaf observations for attempted endpoints.
+Caller requests and custom control implementations must be safe for concurrent
+read/encoding during fan-out.
+
+**Observations/privacy:** `ad_race_search` / `ad_race_find_unique` operation
+scopes contain discovery and child `ad_race_candidate` scopes, each containing
+the normal LDAP/Kerberos stages and actual wire attempts. Candidate scopes
+include setup, complete reads and cleanup, not just response latency; parent
+durations overlap them and must not be summed. Operation events are not wire
+attempts. Existing leaf hooks are forwarded once; no elected/aggregate wire
+event is synthesized. Skipped busy/backoff candidates do not generate wire
+evidence. Canceled losers are not proof of unreachability. Opt-in leaf traces
+and receipts disclose topology/hostnames, never filters, tokens or key bytes.
+
+The shared public `readrace.Immediate` / `readrace.Hedge` scheduler is also used
+by adbind's `netutil.Hedge`. It cancels/joins workers and discards nonwinning
+values, but leaves admission, timeouts and retry/semantic classification to
+callers. Adbind's protected password-bind race remains separate because its
+authoritative-negative voting policy is not first-success read selection.
+This additive API is available starting with `ad/v0.8.0`; earlier release tags
+are unchanged. Applications opt in explicitly and close the borrowed racing view.
+
+**Qualification:** deterministic multi-DC fixtures cover immediate fan-out,
+cancel-before-winner-cleanup, idle reuse, busy/capacity rejection, backoff and
+generation retirement, complete negative results, unmixed paging and observer/
+grant drain. Real software-Kerberos `NewAD` fixtures cover TLS and sealed LDAP:
+10 initial DNS exchanges, zero additional exchanges on a fresh repeated read.
+`make sdk-check`, affected adbind race/vet tests, public SDK graph checks and
+Windows amd64/arm64 cross-builds pass. The SDK's complete three-repeat shuffled
+adclient race gate takes 113.5 seconds under two-CPU qualification, within its
+unchanged 120-second timeout. Fixtures avoid loading unused per-peer system CA
+pools; TLS still validates the combined authority. These are synthetic/offline
+checks, not live AD, native Windows SSPI, or production latency qualification.
 
 ### Application-owned broker authentication (Phase 1)
 
