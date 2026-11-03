@@ -66,7 +66,7 @@ func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
 			return nil, 0, ErrProxyProtocol
 		}
 	}
-	length, _, err := elementLength(header)
+	length, _, err := elementLengthLimit(header, limit)
 	if err != nil || length > limit-len(header) {
 		return nil, 0, ErrProxyProtocol
 	}
@@ -79,6 +79,10 @@ func readLDAPEnvelope(reader io.Reader, limit int) ([]byte, int, error) {
 }
 
 func elementLength(body []byte) (length, header int, err error) {
+	return elementLengthLimit(body, maxSASLFrame)
+}
+
+func elementLengthLimit(body []byte, limit int) (length, header int, err error) {
 	if len(body) < 2 {
 		return 0, 0, errors.New("truncated LDAP BER element")
 	}
@@ -93,7 +97,7 @@ func elementLength(body []byte) (length, header int, err error) {
 		for _, octet := range body[2:header] {
 			bounded = bounded<<8 | uint64(octet)
 		}
-		if bounded > maxSASLFrame {
+		if bounded > uint64(limit) {
 			return 0, 0, errors.New("LDAP BER length exceeds bounded frame limit")
 		}
 		length = int(bounded)

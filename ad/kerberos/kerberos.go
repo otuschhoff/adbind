@@ -20,6 +20,7 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/credential"
 	"github.com/otuschhoff/adbind/ad/internal/flight"
 	"github.com/otuschhoff/adbind/ad/internal/kdc"
+	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/internal/sspi"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"github.com/otuschhoff/gokrb5/v8/client"
@@ -162,7 +163,7 @@ func New(options Options) (*Credentials, error) {
 	lifecycle, stop := context.WithCancel(context.Background())
 	return &Credentials{options: options, cache: cache.(*credential.Cache), username: username, realm: realm,
 		lifecycle: lifecycle, stop: stop, changed: make(chan struct{}),
-		selection: flight.NewWithTimeout(options.Hooks, kdc.RequestTimeout), discovering: make(chan struct{}, 1)}, nil
+		selection: flight.New(options.Hooks), discovering: make(chan struct{}, 1)}, nil
 }
 
 func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), error) {
@@ -179,7 +180,7 @@ func (owner *Credentials) begin(ctx context.Context) (context.Context, func(), e
 	}
 	owner.active++
 	owner.mu.Unlock()
-	work, cancel := context.WithTimeout(ctx, kdc.RequestTimeout)
+	work, cancel := context.WithTimeout(ctx, operationbudget.Timeout(ctx, kdc.RequestTimeout))
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(owner.lifecycle, func() {
 		defer close(canceled)

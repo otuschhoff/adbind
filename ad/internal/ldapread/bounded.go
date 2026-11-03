@@ -17,6 +17,14 @@ func SearchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.Search
 // SearchBoundedObserved separates request admission from a complete LDAP reply.
 // Local filter validation and early budget/referral rejection are not replies.
 func SearchBoundedObserved(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, maxBytes int, started, replied func()) (*ldap.SearchResult, error) {
+	return searchBounded(ctx, conn, request, maxBytes, nil, started, replied)
+}
+
+func SearchBoundedWithProfileObserved(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, profile Profile, started, replied func()) (*ldap.SearchResult, error) {
+	return searchBounded(ctx, conn, request, profile.MaxBytes, &profile, started, replied)
+}
+
+func searchBounded(ctx context.Context, conn AsyncSearcher, request *ldap.SearchRequest, maxBytes int, profile *Profile, started, replied func()) (*ldap.SearchResult, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if request == nil {
@@ -38,11 +46,16 @@ func SearchBoundedObserved(ctx context.Context, conn AsyncSearcher, request *lda
 	}()
 	result := &ldap.SearchResult{}
 	bytes, values := 0, 0
+	maxAttributes, maxValues := 128, 8192
+	if profile != nil {
+		maxAttributes, maxValues = profile.MaxAttributes, profile.MaxValues
+	}
 	for response.Next() {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		if entry := response.Entry(); entry != nil {
+			before := bytes
 			bytes += len(entry.DN) + 32
 			for _, attr := range entry.Attributes {
 				if attr == nil {
@@ -60,7 +73,16 @@ func SearchBoundedObserved(ctx context.Context, conn AsyncSearcher, request *lda
 					}
 				}
 			}
-			if bytes > maxBytes || values > 8192 || len(entry.Attributes) > 128 || request.SizeLimit > 0 && len(result.Entries) >= request.SizeLimit {
+			if profile != nil {
+				size, err := entryBytes(entry)
+				if err != nil {
+					return nil, err
+				}
+				bytes = before + size
+			}
+			if bytes > maxBytes || values > maxValues || len(entry.Attributes) > maxAttributes ||
+				request.SizeLimit > 0 && len(result.Entries) >= request.SizeLimit ||
+				profile != nil && len(result.Entries) >= profile.MaxEntries {
 				return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("bounded LDAP result budget exceeded"))
 			}
 			result.Entries = append(result.Entries, entry)

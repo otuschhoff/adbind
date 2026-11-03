@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/go-ldap/ldap/v3"
+	"reflect"
 )
 
 var ErrMalformed = errors.New("malformed LDAP search result")
@@ -16,13 +17,16 @@ var ErrReferralRejected = errors.New("SDK rejected LDAP referral; referrals are 
 type PagingOptions struct {
 	PageSize, MaxEntries, MaxBytes int
 	Strict                         bool
+	Unpaged                        bool
+	RejectPagingControls           bool
+	CountControlBytes              bool
 }
 
 func Paging(ctx context.Context, search func(context.Context, *ldap.SearchRequest) (*ldap.SearchResult, error), searchRequest *ldap.SearchRequest, options PagingOptions) (entries []*ldap.Entry, err error) {
 	if searchRequest == nil {
 		return nil, ErrMalformed
 	}
-	if options.Strict && (options.PageSize <= 0 || options.MaxEntries <= 0 || options.MaxBytes <= 0) {
+	if options.Strict && ((!options.Unpaged && options.PageSize <= 0) || options.MaxEntries <= 0 || options.MaxBytes <= 0) {
 		return nil, fmt.Errorf("strict complete paging requires positive page, record and byte bounds")
 	}
 	request := *searchRequest
@@ -33,17 +37,20 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 	totalBytes := 0
 	cookies := make(map[[32]byte]bool)
 	var pagingControl *ldap.ControlPaging
-	if options.PageSize > 0 {
+	if options.PageSize > 0 || options.Strict {
 		request.Controls = make([]ldap.Control, 0, len(searchRequest.Controls)+1)
 		for _, control := range searchRequest.Controls {
-			if control == nil {
+			if control == nil || reflect.ValueOf(control).Kind() == reflect.Pointer && reflect.ValueOf(control).IsNil() {
 				return nil, ErrMalformed
+			}
+			if options.RejectPagingControls && control.GetControlType() == ldap.ControlTypePaging {
+				return nil, fmt.Errorf("caller paging controls conflict with managed paging policy")
 			}
 			if control.GetControlType() != ldap.ControlTypePaging {
 				request.Controls = append(request.Controls, control)
 			}
 		}
-		if !baseObject {
+		if !baseObject && !options.Unpaged {
 			entries = make([]*ldap.Entry, 0, options.PageSize)
 			pagingControl = ldap.NewControlPaging(uint32(options.PageSize))
 			request.Controls = append(request.Controls, pagingControl)
@@ -74,21 +81,25 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 				return nil, ErrMalformed
 			}
 			if options.MaxEntries > 0 {
-				size := len(entry.DN) + 128
-				for _, attr := range entry.Attributes {
-					if attr == nil {
-						return nil, fmt.Errorf("%w: complete LDAP search returned nil attribute", ErrMalformed)
-					}
-					size += len(attr.Name) + 96
-					for _, value := range attr.Values {
-						size += len(value) + 32
-					}
-					for _, value := range attr.ByteValues {
-						size += len(value) + 32
-					}
+				size, err := entryBytes(entry)
+				if err != nil {
+					return nil, err
 				}
 				if size > options.MaxBytes-totalBytes {
 					return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("complete inventory exceeds byte budget"))
+				}
+				totalBytes += size
+			}
+		}
+		if options.CountControlBytes {
+			for _, control := range sr.Controls {
+				page, ok := control.(*ldap.ControlPaging)
+				if !ok || page == nil {
+					return nil, fmt.Errorf("%w: unsupported response control", ErrMalformed)
+				}
+				size := len(page.Cookie) + 32
+				if size > options.MaxBytes-totalBytes {
+					return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("complete inventory exceeds control byte budget"))
 				}
 				totalBytes += size
 			}
@@ -97,6 +108,9 @@ func Paging(ctx context.Context, search func(context.Context, *ldap.SearchReques
 			return nil, ldap.NewError(ldap.LDAPResultAdminLimitExceeded, errors.New("complete inventory exceeds record budget"))
 		}
 		if pagingControl == nil {
+			if options.Strict && !baseObject && len(sr.Controls) != 0 {
+				return nil, fmt.Errorf("%w: unpaged search returned unexpected control", ErrMalformed)
+			}
 			if baseObject {
 				for _, control := range sr.Controls {
 					page, ok := control.(*ldap.ControlPaging)

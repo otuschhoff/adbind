@@ -44,8 +44,9 @@ type HostResolver interface {
 }
 
 type PinOptions struct {
-	Endpoint Endpoint
-	Resolver HostResolver
+	Endpoint    Endpoint
+	Resolver    HostResolver
+	ReadProfile *ReadProfile
 }
 
 type EndpointSource string
@@ -111,6 +112,9 @@ func (client *Client) Pin(pin PinOptions) (*Client, error) {
 	}
 	options := client.options
 	options.Endpoint, options.Resolver = &pin.Endpoint, pin.Resolver
+	if pin.ReadProfile != nil {
+		options.ReadProfile = *pin.ReadProfile
+	}
 	return New(options)
 }
 

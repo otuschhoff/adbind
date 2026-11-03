@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	ErrSearchPolicy     = errors.New("invalid AD search policy")
-	ErrReferralRejected = adldap.ErrReferralRejected
+	ErrSearchPolicy               = errors.New("invalid AD search policy")
+	ErrReferralRejected           = adldap.ErrReferralRejected
+	ErrUnsupportedResponseControl = adldap.ErrUnsupportedResponseControl
 )
 
 const domainScopeOID = "1.2.840.113556.1.4.1339"
@@ -58,6 +59,8 @@ func (view *SearchView) FindUniqueWithProvenance(ctx context.Context, selector d
 
 func (view *SearchView) Users() *directory.Users   { return directory.NewUsers(view) }
 func (view *SearchView) Groups() *directory.Groups { return directory.NewGroups(view) }
+
+func (view *SearchView) ReadProfile() ReadProfile { return view.client.ReadProfile() }
 
 type policySearcher struct {
 	search  directory.Searcher

@@ -28,7 +28,7 @@ func TestFrozenBrokerAuthenticationDeclarations(t *testing.T) {
 		value any
 		names []string
 	}{
-		{adclient.Options{}, []string{"Locator", "Endpoint", "Resolver", "Credentials", "Authentication", "Principal", "Realm", "BaseDN", "Trust", "Protection", "DialContext", "Hooks"}},
+		{adclient.Options{}, []string{"Locator", "Endpoint", "Resolver", "Credentials", "Authentication", "Principal", "Realm", "BaseDN", "Trust", "Protection", "DialContext", "Hooks", "ReadProfile"}},
 		{adclient.AuthenticationIdentity{}, []string{"Principal", "Realm", "Generation"}},
 	} {
 		actual := reflect.TypeOf(contract.value)

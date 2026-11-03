@@ -19,16 +19,24 @@ func ValidateBER(frame []byte) error {
 }
 
 var ErrProxyProtocol = errors.New("invalid bounded LDAP protocol")
+var ErrUnsupportedResponseControl = errors.New("unsupported LDAP response control")
 
 type boundedLDAPConn struct {
 	net.Conn
 	frame          []byte
 	administrative bool
+	maxFrameBytes  int
+	maxNodes       int
+	frameError     func(error)
 }
 
 // ProxyFrames bounds and validates decrypted LDAP before the dependency's BER
 // decoder can allocate from peer-supplied lengths or recurse into nested values.
 func ProxyFrames(conn net.Conn) net.Conn { return &boundedLDAPConn{Conn: conn} }
+
+func profileFrames(conn net.Conn, maxFrameBytes, maxNodes int, frameError func(error)) net.Conn {
+	return &boundedLDAPConn{Conn: conn, maxFrameBytes: maxFrameBytes, maxNodes: maxNodes, frameError: frameError}
+}
 
 // AdministrativeFrames retains proxy BER bounds but permits only the host
 // provisioning operation's additional Add/Modify result messages.
@@ -36,24 +44,36 @@ func AdministrativeFrames(conn net.Conn) net.Conn {
 	return &boundedLDAPConn{Conn: conn, administrative: true}
 }
 
-func (c *boundedLDAPConn) Read(output []byte) (int, error) {
+func (c *boundedLDAPConn) Read(output []byte) (n int, err error) {
+	defer func() {
+		if err != nil && c.frameError != nil {
+			c.frameError(err)
+		}
+	}()
 	if len(output) == 0 {
 		return 0, nil
 	}
 	if len(c.frame) == 0 {
-		frame, header, err := readLDAPEnvelope(c.Conn, ProxyFrameLimit)
+		limit, nodes := c.maxFrameBytes, c.maxNodes
+		if limit == 0 {
+			limit = ProxyFrameLimit
+		}
+		if nodes == 0 {
+			nodes = 8192
+		}
+		frame, header, err := readLDAPEnvelope(c.Conn, limit)
 		if err != nil {
 			return 0, err
 		}
-		if err := boundedBER(frame[header:]); err != nil {
-			return 0, fmt.Errorf("%w: %v", ErrProxyProtocol, err)
+		if err := berwire.BoundedWithLimit(frame[header:], nodes); err != nil {
+			return 0, fmt.Errorf("%w: %w", ErrProxyProtocol, err)
 		}
 		if err := boundedResponseShape(frame, c.administrative); err != nil {
-			return 0, fmt.Errorf("%w: %v", ErrProxyProtocol, err)
+			return 0, fmt.Errorf("%w: %w", ErrProxyProtocol, err)
 		}
 		c.frame = frame
 	}
-	n := copy(output, c.frame)
+	n = copy(output, c.frame)
 	c.frame = c.frame[n:]
 	return n, nil
 }
@@ -131,7 +151,13 @@ func boundedResponseShape(frame []byte, administrative bool) error {
 			return malformedReceipt
 		}
 		control := controls.Children[0]
-		if control.Tag != ber.TagSequence || control.ClassType != ber.ClassUniversal || control.TagType != ber.TypeConstructed || len(control.Children) < 2 || len(control.Children) > 3 || !octet(control.Children[0]) || control.Children[0].Value != ldap.ControlTypePaging {
+		if control.Tag != ber.TagSequence || control.ClassType != ber.ClassUniversal || control.TagType != ber.TypeConstructed || len(control.Children) < 1 || len(control.Children) > 3 || !octet(control.Children[0]) {
+			return malformedReceipt
+		}
+		if control.Children[0].Value != ldap.ControlTypePaging {
+			return ErrUnsupportedResponseControl
+		}
+		if len(control.Children) < 2 {
 			return malformedReceipt
 		}
 		if len(control.Children) == 3 {

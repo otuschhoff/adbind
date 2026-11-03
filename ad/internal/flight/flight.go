@@ -5,9 +5,11 @@ package flight
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 	"time"
 
+	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/observe"
 )
 
@@ -72,6 +74,13 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 	if err := ctx.Err(); err != nil {
 		return nil, err, false
 	}
+	timeout := group.timeout
+	if timeout == 0 {
+		timeout = operationbudget.Timeout(ctx, Timeout)
+	}
+	if operationbudget.Timeout(ctx, 0) > 0 {
+		key += "\x00" + strconv.FormatInt(int64(timeout), 10)
+	}
 	group.mu.Lock()
 	group.initialize()
 	if group.closed {
@@ -80,11 +89,8 @@ func (group *Group) Do(ctx context.Context, key string, fn func(context.Context)
 	}
 	current := group.pending[key]
 	if current == nil {
-		timeout := group.timeout
-		if timeout == 0 {
-			timeout = Timeout
-		}
 		workerCtx, cancel := context.WithTimeout(context.Background(), timeout)
+		workerCtx = operationbudget.Copy(workerCtx, ctx)
 		workerCtx = observe.WithScope(workerCtx, observe.ScopeFromContext(ctx))
 		current = &call{done: make(chan struct{}), cancel: cancel}
 		group.pending[key] = current

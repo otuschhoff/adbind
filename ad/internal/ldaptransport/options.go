@@ -16,8 +16,12 @@ type Options struct {
 	CheckRemote   func(net.Conn) error
 	WrapWrite     func(net.Conn) net.Conn
 	// ProxyFrames bounds decrypted BER before the LDAP dependency can allocate.
-	ProxyFrames bool
-	Hooks       observe.Hooks
+	ProxyFrames      bool
+	Hooks            observe.Hooks
+	OperationTimeout time.Duration
+	MaxFrameBytes    int
+	MaxBERNodes      int
+	FrameError       func(error)
 }
 
 type optionsKey struct{}
@@ -30,13 +34,18 @@ func WithOptions(ctx context.Context, options Options) context.Context {
 
 type writeDeadlineConn struct {
 	net.Conn
-	mu sync.Mutex
+	mu      sync.Mutex
+	timeout time.Duration
 }
 
 func (c *writeDeadlineConn) Write(body []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.SetWriteDeadline(time.Now().Add(2 * time.Second)); err != nil {
+	timeout := c.timeout
+	if timeout == 0 {
+		timeout = 2 * time.Second
+	}
+	if err := c.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 		return 0, err
 	}
 	return c.Conn.Write(body)

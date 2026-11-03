@@ -161,8 +161,10 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 		}
 	}
 	deadline := time.Now().Add(2 * time.Second)
-	if total, ok := ctx.Deadline(); ok && total.Before(deadline) {
-		deadline = total
+	if total, ok := ctx.Deadline(); ok {
+		if options.OperationTimeout > 0 || total.Before(deadline) {
+			deadline = total
+		}
 	}
 	if err := raw.SetDeadline(deadline); err != nil {
 		return fail(err)
@@ -173,7 +175,7 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 	if options.WrapWrite != nil {
 		bounded = options.WrapWrite(raw)
 	} else {
-		bounded = &writeDeadlineConn{Conn: raw}
+		bounded = &writeDeadlineConn{Conn: raw, timeout: options.OperationTimeout}
 	}
 	if wrap != nil {
 		bounded = wrap(bounded)
@@ -246,12 +248,16 @@ func dialBounded(ctx context.Context, server string, trust *tls.Config, dialer D
 		if administrative {
 			bounded = AdministrativeFrames(bounded)
 		} else {
-			bounded = ProxyFrames(bounded)
+			bounded = profileFrames(bounded, options.MaxFrameBytes, options.MaxBERNodes, options.FrameError)
 		}
 	}
 	conn := ldap.NewConn(bounded, useTLS)
 	conn.Start()
-	conn.SetTimeout(2 * time.Second)
+	timeout := options.OperationTimeout
+	if timeout == 0 {
+		timeout = 2 * time.Second
+	}
+	conn.SetTimeout(timeout)
 	stop()
 	if ctx.Err() != nil {
 		_ = conn.Close()

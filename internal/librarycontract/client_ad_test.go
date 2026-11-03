@@ -110,11 +110,15 @@ func TestSDKADCompositionSharesAuthenticatedRawAndTypedReads(t *testing.T) {
 						return (&net.Dialer{}).DialContext(ctx, network, server)
 					}}},
 					Credentials: credentials,
-					Trust:       legacy.Trust, Protection: protection})
+					Trust:       legacy.Trust, Protection: protection,
+					ReadProfile: adclient.ReadProfile{MaxEntries: 2000, OperationTimeout: 30 * time.Second}})
 				if err != nil {
 					t.Fatal(err)
 				}
 				cleanupCombined(t, owner.Close)
+				if owner.ReadProfile().MaxEntries != 2000 || owner.ReadProfile().OperationTimeout != 30*time.Second {
+					t.Fatal("NewAD dropped the explicit read profile")
+				}
 				user, err := owner.Users().FindBySAM(t.Context(), "primary")
 				if err != nil {
 					t.Fatal(err)

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/go-ldap/ldap/v3"
+	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	adldap "github.com/otuschhoff/adbind/ad/ldap"
 )
 
@@ -43,7 +44,16 @@ func accountSelector(name, prefix string) (Selector, error) {
 }
 
 func FindUnique(ctx context.Context, searcher Searcher, base string, selector Selector, attributes []string) (*adldap.Entry, error) {
-	if ctx == nil || searcher == nil || base == "" || selector.filter == "" || len(attributes) > 128 {
+	if ctx == nil || searcher == nil || base == "" || selector.filter == "" {
+		return nil, fmt.Errorf("explicit bounded unique-read inputs required")
+	}
+	limit := ldapread.ProjectionLimit(ctx)
+	if !ldapread.HasProfile(ctx) {
+		if provider, ok := searcher.(interface{ ReadProfile() adldap.ReadProfile }); ok {
+			limit = provider.ReadProfile().MaxAttributes
+		}
+	}
+	if len(attributes) > limit {
 		return nil, fmt.Errorf("explicit bounded unique-read inputs required")
 	}
 	if _, err := ldap.ParseDN(base); err != nil {

@@ -37,8 +37,8 @@ brokers/locators remain borrowed. Idle revoked sessions lose eligibility
 immediately and are physically closed at next admission/Close, without a
 background worker. Existing SDK-owned constructors remain unchanged. See the
 [public broker contract](ad/README.md#application-owned-broker-authentication-phase-1)
-for trust, lifetime, error, privacy and migration semantics. Bulk profiles
-and combined opsctl adoption are subsequent independent phases.
+for trust, lifetime, error, privacy and migration semantics. Read profiles are
+implemented below; combined opsctl adoption remains a subsequent phase.
 
 **Pinned controller addendum (Phase 2, unreleased):** `Options.Endpoint` or
 `Client.Pin` creates an explicit, independently closed LDAP lane sharing borrowed
@@ -55,6 +55,23 @@ Pinned reads do not publish locator inventory/health; pinned Refresh is explicit
 unsupported. Existing KDC routing and ordinary discovery reads stay unchanged.
 See the [pinned contract](ad/README.md#explicit-endpoints-and-pinned-dc-sequences-phase-2)
 for admission, lifetime, privacy, metadata and remaining physical-identity limits.
+
+**Bounded read addendum (Phase 3, unreleased):** immutable `ReadProfile` values
+flow through composed/borrowed constructors, separate `WithReadProfile` session
+lanes, pins, search views and typed projections. Finite validated limits cover
+aggregate entries/estimated retained bytes, per-entry attributes, per-response
+values and predecode message bytes/nodes. Explicit automatic/unpaged policy
+preserves unpaged base reads and rejects conflicting caller paging controls;
+binary/options and nonpaging request controls remain exact. Unsupported response
+controls retain typed causes despite dependency error flattening.
+One facade deadline includes queue, discovery, authorization, credential/ticket
+stages and all pages. Default shared producers honor scoped budgets without
+carrying broker grants; explicitly configured owner/attempt budgets remain
+independent. SDK LDAP contexts replace competing response/handshake timers,
+preserving earlier caller errors and bounded cancellation/drain.
+No successful partial inventory, range aggregation, mutation API or consumer
+adoption is added. See the [profile contract](ad/README.md#configurable-bounded-read-profiles-phase-3)
+for exact scopes, maxima, ownership, timing and compatibility.
 
 **Current implementation addendum (after v0.5.0):** `adclient.NewAD` now owns a
 bounded memory-only discovery cache through `discovery/addns.NewCached`.

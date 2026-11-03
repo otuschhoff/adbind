@@ -760,7 +760,9 @@ and cancellation are errors, not successful subsets or missing recipients.
 Base-object searches, including empty-DN RootDSE, use one bounded unpaged
 response and reject more than one entry; a successful response need not contain
 a paging receipt. One-level/subtree reads still require exactly one valid paging
-receipt per page, bounded page sizes and cookies, and complete cookie progress.
+receipt per page, bounded page sizes and cookies, and complete cookie progress
+under the default automatic policy; explicit bounded unpaged reads are described
+in [read profiles](#configurable-bounded-read-profiles-phase-3).
 Result codes, referrals, malformed frames, cancellation and entry/byte budgets
 remain enforced for both paths. Internal scope/control/size-limit normalization
 uses a private request copy, never changing caller-owned requests.
@@ -883,7 +885,7 @@ alternative; it does not add an in-memory ccache importer.
 1. `Acquire` authorizes **every facade operation**, including warm-session
    `Search`/`SearchWithOptions`, typed/scoped `FindUnique` reads and `Refresh`.
    It runs after queue admission and before discovery/connection work, within
-   the existing shared five-second operation/caller deadline. It is not merely
+   the shared read-profile operation/caller deadline (five seconds by default). It is not merely
    a bind callback. The broker supplies application permission/lock/expiry
    decisions; the SDK does not implement a credential registry or inspect
    application query policy.
@@ -924,7 +926,7 @@ Callbacks receive no credentials, wire payloads or filters from new SDK logs.
 
 For broker composition, construct/share a public `discovery.Locator` (optionally
 using `discovery/addns.NewCached`) and pass it to `New`. `NewAD`, `NewKeytab` and
-`NewPassword` retain their existing SDK-owned credential behavior. On a
+the `NewAD` password source retain their existing SDK-owned credential behavior. On a
 broker-backed client, `Credentials()` returns nil; use the application broker,
 not an SDK-created credential fallback. Use keyed option literals when adopting
 the new fields.
@@ -934,8 +936,8 @@ exercise both verified TLS and sealed traffic without SDK internal/compat
 imports, credential files, raw clients or keys. They validate protocol and
 lifecycle contracts, not real broker Kerberos cryptography or native SSPI.
 Existing SDK credential/protected-wire regressions remain the cryptographic
-synthetic coverage. Endpoint pinning is described below; configurable bulk read
-profiles and mutation support remain outside this phase.
+synthetic coverage. Endpoint pinning and configurable read profiles are described
+below; mutation support remains outside these phases.
 
 ### Explicit endpoints and pinned DC sequences (Phase 2)
 
@@ -1023,7 +1025,7 @@ sessions/default-base metadata; authorized recovery establishes a new connection
 to the already elected address and exposes a new `ConnectionID`. Caller
 cancellation during actual LDAP work fails that sequence and drains its owned
 work without canceling sibling lanes or borrowed owners.
-Close every pin independently. For a `NewAD`/`NewKeytab`/`NewPassword` parent,
+Close every pin independently. For a `NewAD`/`NewKeytab` parent,
 close pins **before** closing its owned credential owner; no view keeps that
 owner alive. A borrowing parent's Close does not close independently borrowed
 owners or the pin's session. Resolvers/hooks remain borrowed and concurrent-safe.
@@ -1055,8 +1057,8 @@ resolver work only and overlaps the enclosing operation.
 Protected RootDSE, explicit invocation-ID/USN, schema/category and caller-driven
 ranged-attribute queries all use the same pin. Raw reads retain exact binary
 values and attribute options; typed complete-value helpers still reject
-incomplete ranges. Pinning does not implement automatic range aggregation or
-bulk profiles. Read/retain the authenticated directory's `dnsHostName`,
+incomplete ranges. Pinning does not implement automatic range aggregation;
+bulk read profiles are described below. Read/retain the authenticated directory's `dnsHostName`,
 `dsServiceName`, invocation-ID and relevant USNs with collection checkpoints.
 Revalidate that metadata when `ConnectionID` changes. A logical hostname,
 TLS/SPN match, numeric address or unchanged connection alone does **not** attest
@@ -1070,6 +1072,113 @@ TLS/sealed identity, ports, IPv6, metadata/binary ranges, failures, cancellation
 copies, concurrent receipts and borrowed ownership. A separate synthetic
 SDK-credential fixture also exercises real test Kerberos/protected LDAP.
 This is not live AD, production broker crypto or native Windows SSPI validation.
+
+### Configurable bounded read profiles (Phase 3)
+
+`adclient.ReadProfile` and `ldap.ReadProfile` are the same value type. Set
+`ReadProfile` on `adclient.Options`, `ADOptions`, `KeytabOptions` or `ldap.Options`.
+Constructors reject invalid profiles before
+network work with `ErrInvalidReadProfile`. `DefaultReadProfile()` returns the
+finite defaults; `ldap.ValidateReadProfile` returns a normalized copy.
+`Client.ReadProfile()` and `SearchView.ReadProfile()` inspect effective
+configuration without admission or I/O.
+
+```go
+bulk, err := owner.WithReadProfile(adclient.ReadProfile{
+    PageSize: 750,
+    MaxEntries: 20000,
+    MaxBytes: 64 << 20,
+    MaxAttributes: 512,
+    MaxValues: 65536,
+    MaxFrameBytes: 8 << 20,
+    OperationTimeout: 30 * time.Second,
+})
+// Check err; close bulk before an SDK-owned parent's credentials.
+// The owner and bulk have independent LDAP sessions and admission queues.
+```
+
+`WithReadProfile` creates a separately closed lane borrowing the same locator,
+authentication, endpoint configuration, trust, dialer and hooks. It does not
+mutate the parent's profile or shared owners. `PinOptions.ReadProfile` optionally
+points to a profile copied at construction; nil inherits the parent's profile.
+Pinned terminal-failure/no-replay semantics remain unchanged. A new lane/pin
+explicitly restarts a sequence; profiles grant no authorization.
+
+| Field | Default | Valid nonzero range / scope |
+|---|---:|---|
+| `PageSize` | 256, capped by `MaxEntries` | 1-4096, not above `MaxEntries`; automatic paging only |
+| `MaxEntries` | 1000 | 1-100000 across the complete read |
+| `MaxBytes` | 16 MiB | 1 KiB-256 MiB estimated retained entry/control memory across all pages |
+| `MaxAttributes` | 128 | 1-4096 per entry; also bounds typed attribute projection |
+| `MaxValues` | 8192 | 1-1048576 across entries/attributes in one LDAP response/page |
+| `MaxFrameBytes` | 1 MiB | 1 KiB-64 MiB per decrypted LDAP message, before BER decoding |
+| `OperationTimeout` | 5 seconds | Positive, at most 5 minutes, for the complete facade operation |
+
+Numeric zero selects a finite default, never unlimited work. An explicitly
+supplied automatic `PageSize` larger than `MaxEntries` is an error, not silently
+clamped. Frame, retained-memory, attribute and value limits are independent:
+raise each relevant limit for a wide object. BER node bounds grow with permitted
+attributes/values; structural depth, authentication-token and sealed-record
+protection limits remain bounded.
+
+Retained bytes use the existing complete-reader estimate: DN length plus 128,
+each attribute name length plus 96, each dependency string/byte value
+representation length plus 32, and paging cookie length plus 32 once per page.
+Both retained value representations count toward bytes, but each logical value
+counts only once toward `MaxValues`. This is not raw payload size or a promise
+of exact process allocation. Entry/control bytes and entries accumulate across
+pages; value counts reset per response. Raw reads preserve binary values and
+attribute options. Typed complete-value helpers still refuse incomplete ranges;
+no automatic range aggregation or mutation API is added.
+
+**Paging and completeness:** `PagingAutomatic` is the zero/default policy:
+base-object reads are unpaged, one-level/subtree reads require complete paging
+receipts. `PagingUnpaged` explicitly permits bounded one-level/subtree reads
+and requires `PageSize == 0`; these reads reject paging response controls.
+Base reads retain compatibility with one empty paging receipt, never progress
+or multiple entries. Caller paging controls (including zero-size controls) are
+rejected before LDAP connection work rather than stripped. Nonpaging request
+controls, including Microsoft SD Flags and Show Deleted, are copied/preserved.
+Unsupported response controls fail explicitly and match
+`ldap.ErrUnsupportedResponseControl` / `adclient.ErrUnsupportedResponseControl`.
+Missing/duplicate/repeated/stalled receipts, oversized pages, referrals and
+capacity/protocol errors clear results; no successful first-N inventory exists.
+A smaller request `SizeLimit` still applies.
+
+**Timing and ownership:** the facade budget starts before queue admission and
+covers discovery, broker authorization, connection, credential/service-ticket
+acquisition, metadata reads and all pages without restarting. An earlier
+caller deadline always wins. SDK LDAP response/handshake work uses the remaining
+finite context rather than a competing dependency timer, preserving
+`errors.Is` cancellation/deadline attribution. Shared default producers receive
+the profile budget without copying broker grants or arbitrary application
+context values; differing budgets cannot borrow a short producer. Last-waiter
+cancellation and joined Close remain intact.
+
+Independent attempt/policy limits remain: numeric connection attempts have a
+two-second cap; DNS attempts and topology refresh retain their configured
+limits. `NewAD` chooses an omitted owned DNS total lookup timeout from the
+profile, capped at 30 seconds; explicitly configured DNS timeouts are unchanged.
+Its discovery-cache producers honor the scoped profile rather than a hidden
+five-second ceiling. A later `WithReadProfile` cannot widen an existing borrowed
+DNS/topology owner's configuration or explicitly configured producer cap;
+configure shared owners appropriately before constructing lanes. No profile
+guarantees that an independently bounded or failed endpoint will succeed.
+
+Existing name-free hooks, correlation, complete-response accounting and
+borrowed callback ownership are unchanged. Early capacity/decoder rejection is
+a failed attempt, not a fabricated completed response. Profiles add no cache,
+probe, replay, background worker or payload logging.
+
+**Migration:** zero/default options preserve finite ordinary-read limits.
+Legacy `ldap.Options.PageSize`/`MaxEntries`/`MaxBytes` remain supported, but cannot
+be mixed with a nonzero `ReadProfile`; their validated legacy page clamping
+remains. Use keyed option literals. Replace caller paging controls with the
+explicit policy and size fields; no paging control is silently discarded.
+Public TLS/sealed fixtures qualify 1500-entry binary reads, 151-attribute
+objects, more than 8192 values, exact frame/memory boundaries, a real lookup
+longer than five seconds, shared discovery budgets, independent lanes and
+cancellation. These are synthetic tests, not live AD or native SSPI verification.
 
 ### Bounded discovery reuse and migration from v0.5.0
 
@@ -1117,7 +1226,8 @@ neither changes its policy/hooks nor creates a new cache.
 - **Bounds/lifecycle:** defaults are 4096 question entries and 16 MiB encoded
   packet/key accounting (not a total-process RSS limit); supported ranges are
   1–1,000,000 entries and 4096 bytes–1 GiB. Returned data is caller-owned.
-  At most 32 adapter callers share bounded five-second producers; equivalent
+  At most 32 adapter callers share finite producers (five seconds by default,
+  or the scoped AD read-profile budget); equivalent
   normalized host/SRV calls coalesce. One canceled waiter does not cancel
   surviving waiters; the last waiter cancels/joins work. Temporary validation
   staging is bounded by the DNS alias/question/response limits and admission.

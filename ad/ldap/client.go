@@ -11,19 +11,22 @@ import (
 	"github.com/otuschhoff/adbind/ad/internal/conn"
 	"github.com/otuschhoff/adbind/ad/internal/ldapread"
 	transport "github.com/otuschhoff/adbind/ad/internal/ldaptransport"
+	"github.com/otuschhoff/adbind/ad/internal/operationbudget"
 	"github.com/otuschhoff/adbind/ad/observe"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 var (
-	ErrClosed                = errors.New("LDAP client closed")
-	ErrCapacity              = errors.New("LDAP read capacity exceeded")
-	ErrMalformed             = ldapread.ErrMalformed
-	ErrReferralRejected      = ldapread.ErrReferralRejected
-	ErrProtection            = transport.ErrProtection
-	ErrUnsupportedProtection = transport.ErrUnsupportedProtection
+	ErrClosed                     = errors.New("LDAP client closed")
+	ErrCapacity                   = errors.New("LDAP read capacity exceeded")
+	ErrMalformed                  = ldapread.ErrMalformed
+	ErrReferralRejected           = ldapread.ErrReferralRejected
+	ErrProtection                 = transport.ErrProtection
+	ErrUnsupportedProtection      = transport.ErrUnsupportedProtection
+	ErrUnsupportedResponseControl = transport.ErrUnsupportedResponseControl
 )
 
 const (
@@ -68,24 +71,26 @@ type Options struct {
 	Binder                         Binder
 	PageSize, MaxEntries, MaxBytes int
 	Hooks                          observe.Hooks
+	ReadProfile                    ReadProfile
 }
 
 // Client serializes operations on one lazily connected session. Cancellation
 // closes only the exclusively held session; it never closes another request's.
 // A later operation may create a fresh session; failed reads are not replayed.
 type Client struct {
-	mu      sync.Mutex
-	options Options
-	host    string
-	server  string
-	ctx     context.Context
-	cancel  context.CancelFunc
-	gate    chan struct{}
-	closed  bool
-	active  int
-	changed chan struct{}
-	session *ldapwire.Conn
-	raw     net.Conn
+	mu        sync.Mutex
+	options   Options
+	host      string
+	server    string
+	ctx       context.Context
+	cancel    context.CancelFunc
+	gate      chan struct{}
+	closed    bool
+	active    int
+	changed   chan struct{}
+	session   *ldapwire.Conn
+	raw       net.Conn
+	readError *atomic.Pointer[error]
 }
 
 type Attribute struct {
@@ -116,21 +121,31 @@ func New(options Options) (*Client, error) {
 	if options.Protection == "gss_seal" && (options.Binder == nil || endpoint.Scheme != "ldap") {
 		return nil, fmt.Errorf("gss_seal requires an explicit binder and ldap:// endpoint")
 	}
-	if options.PageSize == 0 {
-		options.PageSize = defaultPageSize
+	if options.PageSize != 0 || options.MaxEntries != 0 || options.MaxBytes != 0 {
+		if options.ReadProfile != (ReadProfile{}) {
+			return nil, fmt.Errorf("%w: select ReadProfile or legacy read fields, not both", ErrInvalidReadProfile)
+		}
+		size, entries := options.PageSize, options.MaxEntries
+		if size == 0 {
+			size = defaultPageSize
+		}
+		if entries == 0 {
+			entries = defaultMaxEntries
+		}
+		if size < 1 || size > maxPageSize || entries < 1 || entries > maxReadEntries {
+			return nil, fmt.Errorf("%w: legacy page/entry bounds are invalid", ErrInvalidReadProfile)
+		}
+		if size > entries {
+			size = entries
+		}
+		options.ReadProfile = ReadProfile{PageSize: size, MaxEntries: entries, MaxBytes: options.MaxBytes}
 	}
-	if options.MaxEntries == 0 {
-		options.MaxEntries = defaultMaxEntries
+	profile, err := ValidateReadProfile(options.ReadProfile)
+	if err != nil {
+		return nil, err
 	}
-	if options.MaxBytes == 0 {
-		options.MaxBytes = defaultMaxBytes
-	}
-	if options.PageSize < 1 || options.PageSize > maxPageSize || options.MaxEntries < 1 || options.MaxEntries > maxReadEntries || options.MaxBytes < minReadBytes || options.MaxBytes > maxReadBytes {
-		return nil, fmt.Errorf("invalid LDAP read bounds")
-	}
-	if options.PageSize > options.MaxEntries {
-		options.PageSize = options.MaxEntries
-	}
+	options.ReadProfile = profile
+	options.PageSize, options.MaxEntries, options.MaxBytes = profile.PageSize, profile.MaxEntries, profile.MaxBytes
 	ctx, cancel := context.WithCancel(context.Background())
 	port := endpoint.Port()
 	if port == "" {
@@ -157,7 +172,8 @@ func (client *Client) begin(ctx context.Context) (context.Context, func(), error
 	}
 	client.active++
 	client.mu.Unlock()
-	work, cancel := context.WithTimeout(ctx, ldapread.OperationTimeout)
+	ctx = ldapread.WithProfile(operationbudget.With(ctx, client.options.ReadProfile.OperationTimeout), client.options.ReadProfile)
+	work, cancel := context.WithTimeout(ctx, client.options.ReadProfile.OperationTimeout)
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(client.ctx, func() { defer close(canceled); cancel() })
 	finish := func() {
@@ -203,6 +219,9 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 	if request == nil {
 		return nil, fmt.Errorf("LDAP search request required")
 	}
+	if err := ldapread.ValidatePagingControls(request); err != nil {
+		return nil, err
+	}
 	if err := client.connect(ctx); err != nil {
 		return nil, err
 	}
@@ -219,7 +238,12 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 		limit = request.SizeLimit
 	}
 	size := min(client.options.PageSize, limit)
+	profile := client.options.ReadProfile
+	profile.MaxEntries = limit
 	rows, err := ldapread.Paging(ctx, func(ctx context.Context, query *ldapwire.SearchRequest) (*ldapwire.SearchResult, error) {
+		// The finite operation context owns expiry and response-producer drain.
+		// A second dependency timer can win the deadline race and erase its cause.
+		client.session.SetTimeout(0)
 		started := time.Now()
 		event := client.exchangeEvent("search")
 		finish := func(string, bool, error) {}
@@ -231,12 +255,18 @@ func (client *Client) Search(ctx context.Context, request *ldapwire.SearchReques
 			}
 			repliedHook = func() { response = true }
 		}
-		result, err := ldapread.SearchBoundedObserved(ctx, client.session, query, client.options.MaxBytes,
+		result, err := ldapread.SearchBoundedWithProfileObserved(ctx, client.session, query, profile,
 			startedHook, repliedHook)
+		if err != nil && client.readError != nil {
+			if recorded := client.readError.Load(); recorded != nil {
+				err = errors.Join(err, *recorded)
+			}
+		}
 		finish(event.Address, response, err)
 		client.options.Hooks.Exchanged(ctx, event, started, err)
 		return result, err
-	}, request, ldapread.PagingOptions{PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true})
+	}, request, ldapread.PagingOptions{PageSize: size, MaxEntries: limit, MaxBytes: client.options.MaxBytes, Strict: true,
+		Unpaged: profile.Paging == PagingUnpaged, RejectPagingControls: true, CountControlBytes: true})
 	if err != nil {
 		if ldapwire.IsErrorWithCode(err, ldapwire.LDAPResultAdminLimitExceeded) {
 			err = errors.Join(ErrCapacity, err)
@@ -286,7 +316,18 @@ func (client *Client) connect(ctx context.Context) (resultErr error) {
 	}
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "ldap_connect")
 	defer func() { observed(resultErr) }()
-	ctx = transport.WithOptions(ctx, transport.Options{ProxyFrames: true, Hooks: client.options.Hooks})
+	profile := client.options.ReadProfile
+	readError := new(atomic.Pointer[error])
+	client.readError = readError
+	ctx = transport.WithOptions(ctx, transport.Options{ProxyFrames: true, Hooks: client.options.Hooks,
+		OperationTimeout: profile.OperationTimeout, MaxFrameBytes: profile.MaxFrameBytes,
+		MaxBERNodes: 8 + profile.MaxAttributes*3 + profile.MaxValues,
+		// The wire dependency flattens decoder errors; retain their typed cause.
+		FrameError: func(err error) {
+			if errors.Is(err, transport.ErrProxyProtocol) {
+				readError.CompareAndSwap(nil, &err)
+			}
+		}})
 	started := time.Now()
 	defer func() { client.options.Hooks.Exchanged(ctx, client.exchangeEvent("connect"), started, resultErr) }()
 	if err := client.disconnect(); err != nil {

@@ -6,6 +6,62 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+### Phase 3 - Configurable bounded read profiles
+
+- Expose `adclient.ReadProfile` / `ldap.ReadProfile`, `PagingPolicy`,
+  `PagingAutomatic`, `PagingUnpaged`, finite defaults and validation through
+  borrowed/composed/credential constructors. Getters return immutable effective
+  configuration; `WithReadProfile` creates an independent borrowed session lane,
+  while an optional copied `PinOptions.ReadProfile` overrides inheritance.
+- Bound complete-read entries/estimated retained bytes, per-entry attributes,
+  per-response values and predecode message bytes/BER nodes. Raise permitted
+  profiles beyond legacy 1000-entry, 128-attribute, 8192-value and one-MiB
+  message ceilings without introducing unlimited reads. Typed projections
+  inherit profiles, including direct directory reads through clients/views.
+- Apply one finite operation budget from before queue admission through
+  discovery, authorization, credential/service-ticket work and every page.
+  Earlier caller deadlines remain authoritative. Default shared producers,
+  including NewAD discovery caching, inherit scoped budgets without broker
+  grants; different budgets remain isolated and explicit producer caps remain
+  independently honored. Omitted NewAD DNS total timeout follows the profile
+  up to 30 seconds; configured DNS/attempt/topology limits remain unchanged.
+- Preserve unpaged base reads and add explicit bounded unpaged one-level/subtree
+  policy. Reject conflicting caller paging controls before LDAP connection
+  work instead of silently stripping them; preserve exact binary/options and
+  Microsoft SD Flags/Show Deleted request controls.
+- Reject missing/duplicate/repeated/stalled receipts, referrals, unsupported
+  response controls and aggregate/decoder budget violations without partial
+  success. `ErrUnsupportedResponseControl` preserves typed classification
+  through LDAP dependency wrappers. Control bytes count once per response.
+- SDK LDAP reads use the finite operation context instead of a competing
+  response timer, preserving deadline attribution and producer drain.
+  Early retained-memory rejection remains failed wire work, not a fabricated
+  completed response. Legacy leaf fields remain supported but cannot be mixed
+  with a nonzero profile. Pinned terminal failure, shared-owner lifecycle,
+  routing, privacy and observation correlation remain unchanged.
+- Public deterministic TLS/sealed fixtures cover below/at/above limits,
+  1500-entry binary inventory, wide objects and >8192 values, multi-page
+  aggregation, actual >5-second success, independent lanes, explicit paging,
+  earlier deadlines, constructor forwarding and scoped discovery reuse.
+  No opsctl/ztmail adoption, new caching, mutations, version bump or publication.
+
+### Phase 3 validation
+
+- Full `make sdk-check`: formatting, tidy, Staticcheck, golangci-lint,
+  build/tests/vet and seven shuffled race executions. Additional profile,
+  discovery-budget and failed-shuffle regressions run three times.
+- Root composed/compatibility races run twice; root build/vet and complete SDK
+  plus composed-fixture Windows amd64/arm64 cross-compilation pass.
+- Re-evaluation corrected legacy validation-before-clamping, per-response
+  control accounting, dependency deadline/error flattening, owned cache
+  producer budgets and constructor validation order. Exact-frame fixtures
+  construct their target length directly; independent TLS-rejection fixtures
+  run concurrently without changing the maintained timeout or assertions.
+  Shared-refresh cancellation fixtures wait for actual producer joining, not
+  merely facade admission, before canceling one waiter.
+- Qualification uses deterministic synthetic services. No live AD, production
+  broker cryptography or native Windows SSPI execution is claimed.
+
 ### Phase 2 - Explicit endpoints and DC affinity
 
 - Add `adclient.Options.Endpoint`/`Resolver`, `Endpoint`, `HostResolver`,
@@ -28,7 +84,8 @@ pre-v1; review migration notes when updating a minor version.
 - Pinned Refresh returns `ErrPinnedOperation` without network work; inventory
   contains only real borrowed discovery, not synthetic pinned candidates.
   Existing discovery health/routing, credential constructors and KDC policy
-  remain unchanged. Bulk profiles and opsctl integration remain later phases.
+  remain unchanged. Bulk profiles are described in Phase 3; opsctl integration
+  remains a later phase.
 - Public two-controller TLS/sealed fixtures cover RootDSE, invocation-ID/USN,
   schema/category, exact binary/ranged attributes, IPv6/ports, owner isolation,
   concurrent receipts, cancellation and terminal failures. Re-evaluation tests
