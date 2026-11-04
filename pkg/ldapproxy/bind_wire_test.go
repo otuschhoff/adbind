@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -41,6 +42,10 @@ func TestLiveWireBindProtectedRaceUserSearchAndFailedRebind(t *testing.T) {
 	server.auth.now = func() time.Time { return now }
 	var submissions, searches atomic.Int32
 	var positiveStarted atomic.Int64
+	bindReady := make(chan struct{}, 3)
+	releaseBinds := make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(releaseBinds) })
 	var candidates []bindCandidate
 	var fixtures []*ldaptest.Server
 	for index, delay := range []time.Duration{50 * time.Millisecond, 10 * time.Millisecond, -1} {
@@ -53,6 +58,8 @@ func TestLiveWireBindProtectedRaceUserSearchAndFailedRebind(t *testing.T) {
 					t.Error("unexpected credential submission")
 				}
 				submissions.Add(1)
+				bindReady <- struct{}{}
+				<-releaseBinds
 				if delay < 0 {
 					return nil
 				}
@@ -83,10 +90,23 @@ func TestLiveWireBindProtectedRaceUserSearchAndFailedRebind(t *testing.T) {
 	backend.bindCandidates = func(context.Context, int) ([]bindCandidate, int, error) { return candidates, 0, nil }
 	client := dial(t, fixture(t, server))
 	client.SetTimeout(12 * time.Second)
-	if err := client.Bind("user@example.test", "fixture-only-password"); err != nil {
+	bound := make(chan error, 1)
+	go func() { bound <- client.Bind("user@example.test", "fixture-only-password") }()
+	for range len(candidates) {
+		select {
+		case <-bindReady:
+		case err := <-bound:
+			t.Fatal("wire Bind completed before all protected candidates were ready", err)
+		case <-time.After(5 * time.Second):
+			releaseOnce.Do(func() { close(releaseBinds) })
+			t.Fatal("protected Bind candidates did not reach their response barrier")
+		}
+	}
+	releaseOnce.Do(func() { close(releaseBinds) })
+	if err := <-bound; err != nil {
 		t.Fatal("protected successful wire Bind failed", err)
 	}
-	// Measure the race after verified TLS, not host-dependent handshake cost.
+	// All protected candidates crossed the barrier before timing the race.
 	start := positiveStarted.Load()
 	if start == 0 || time.Since(time.Unix(0, start)) > 250*time.Millisecond {
 		t.Fatal("protected positive wire Bind was delayed", time.Since(time.Unix(0, start)))

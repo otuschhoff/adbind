@@ -6,6 +6,13 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+- Harden Windows Server 2022 offline qualification fixtures: select a randomized
+  port verified available to both UDP and TCP through the existing paired-socket
+  helper, synchronize all protected bind candidates before measuring the
+  unchanged 250 ms positive-election bound, and exercise the credential timeout/
+  fallback margin under Go's synthetic clock. Production routing, authentication,
+  fallback policy, cleanup limits, shuffle repetitions and CI deadlines are unchanged.
+
 ## 0.8.1 - 2026-11-03
 
 Tags: `v0.8.1` (application) and `ad/v0.8.1` (SDK).

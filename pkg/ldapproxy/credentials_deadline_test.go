@@ -3,14 +3,25 @@ package ldapproxy
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
 func TestCredentialsTimeoutFallbackPrecedesOverallDeadline(t *testing.T) {
+	// Exercise the real deadline/cleanup policy without spending its fallback
+	// margin on native scheduler stalls or credential-verifier CPU time.
+	synctest.Test(t, testCredentialsTimeoutFallbackPrecedesOverallDeadline)
+}
+
+func testCredentialsTimeoutFallbackPrecedesOverallDeadline(t *testing.T) {
 	b, a, clock, submissions := credentialFixture(t)
 	credentialBind(t, b, a, "user", "password")
 	clock.advance(time.Minute)
-	b.bindCandidates = func(context.Context, int) ([]bindCandidate, int, error) {
+	b.bindCandidates = func(ctx context.Context, _ int) ([]bindCandidate, int, error) {
+		deadline, ok := ctx.Deadline()
+		if !ok || time.Until(deadline) != 900*time.Millisecond {
+			t.Error("live confirmation did not preserve the 100 ms fallback margin", deadline, ok)
+		}
 		return []bindCandidate{candidateFixture("dc1", -1, 0, submissions)}, 0, nil
 	}
 	release, ok := a.admit("caller")
