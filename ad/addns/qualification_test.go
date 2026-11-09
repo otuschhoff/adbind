@@ -298,6 +298,7 @@ func TestNamespaceOnlyRejectsInlineExternalTerminalAndNegativeAliases(t *testing
 			if q.server == d3Bootstrap || q.name != origin {
 				return nil
 			}
+
 			m.Answers = []dnsmessage.Resource{
 				d3RR(origin, &dnsmessage.CNAMEResource{CNAME: d3Name(middle)}),
 				d3RR(middle, &dnsmessage.CNAMEResource{CNAME: d3Name(outside)}),
@@ -324,5 +325,42 @@ func TestNamespaceOnlyRejectsInlineExternalTerminalAndNegativeAliases(t *testing
 				t.Fatal("inline external chain dispatched another question", request)
 			}
 		}
+	}
+}
+
+func TestIPv4SuccessCannotHideAAAANamespaceEscape(t *testing.T) {
+	testAddressSuccessCannotHideNamespaceEscape(t, dnsmessage.TypeAAAA, dns.PreferIPv4)
+}
+
+func TestIPv6CannotHideANamespaceEscape(t *testing.T) {
+	testAddressSuccessCannotHideNamespaceEscape(t, dnsmessage.TypeA, dns.PreferIPv4)
+}
+
+func TestHostPolicyIPv6PreferenceCannotHideNamespaceEscape(t *testing.T) {
+	for _, failedKind := range []dnsmessage.Type{dnsmessage.TypeA, dnsmessage.TypeAAAA} {
+		t.Run(failedKind.String(), func(t *testing.T) {
+			testAddressSuccessCannotHideNamespaceEscape(t, failedKind, dns.PreferIPv6)
+		})
+	}
+}
+
+func testAddressSuccessCannotHideNamespaceEscape(t *testing.T, failedKind dnsmessage.Type, preference dns.AddressPreference) {
+	t.Helper()
+	f := d3NewFixture(t)
+	origin, outside := "alias."+d3Domain, "outside.example.test"
+	namespaceFixture(t, f, func(_ context.Context, q d3Question, m *dnsmessage.Message) error {
+		if q.server != d3Bootstrap && q.name == origin && q.kind == failedKind {
+			m.Answers = []dnsmessage.Resource{d3RR(origin, &dnsmessage.CNAMEResource{CNAME: d3Name(outside)})}
+			m.Authorities = nil
+		}
+		return nil
+	})
+	c := d3Client(t, f, func(options *Options) {
+		options.QualificationPolicy, options.RecursionProbeZone = QualificationNamespaceOnly, ""
+		options.DNS.HostPolicies.Application.Preference = preference
+	})
+	result, err := c.LookupHost(t.Context(), origin)
+	if !errors.Is(err, ErrNamespaceScope) || len(result.Addresses) != 0 {
+		t.Fatal("partial success hid namespace-policy failure", result, err)
 	}
 }

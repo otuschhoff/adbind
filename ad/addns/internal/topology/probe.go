@@ -52,7 +52,15 @@ func (owner *Owner) probe(ctx context.Context, hosts map[string]host, qualified 
 	})
 	for _, entry := range ordered {
 		addresses := slices.Clone(entry.addresses)
-		slices.SortFunc(addresses, func(a, b netip.Addr) int { return a.Compare(b) })
+		slices.SortFunc(addresses, func(a, b netip.Addr) int {
+			if owner.options.DNS.HostPolicies.Bootstrap.Preference == dns.PreferIPv6 && a.Is6() != b.Is6() {
+				if a.Is6() {
+					return -1
+				}
+				return 1
+			}
+			return a.Compare(b)
+		})
 		for _, ip := range addresses {
 			address := netip.AddrPortFrom(ip, 53)
 			if seen[address] {
@@ -112,6 +120,7 @@ func (owner *Owner) probe(ctx context.Context, hosts map[string]host, qualified 
 }
 
 func (owner *Owner) exchange(ctx context.Context, address netip.AddrPort, name string, kind dnsmessage.Type, purpose dns.SummaryPurpose) (message *dnsmessage.Message, err error) {
+	ctx = dns.WithPurpose(ctx, purpose)
 	ctx, observed := owner.options.DNS.Hooks.StartOperation(ctx, "dns_"+string(purpose))
 	defer func() { observed(err) }()
 	ctx = dnswire.WithHooks(ctx, owner.options.DNS.Hooks)
@@ -233,16 +242,23 @@ func (owner *Owner) qualify(ctx context.Context, address netip.AddrPort) (err er
 		return fmt.Errorf("%w: invalid generated recursion label", dns.ErrInvalidOptions)
 	}
 	name := label + "." + owner.options.RecursionProbeZone
-	response, err := owner.exchange(ctx, address, name, dnsmessage.TypeA, dns.PurposeRecursion)
+	kind := dnsmessage.TypeA
+	if owner.options.DNS.HostPolicies.Recursion.Preference == dns.PreferIPv6 {
+		kind = dnsmessage.TypeAAAA
+	}
+	response, err := owner.exchange(ctx, address, name, kind, dns.PurposeRecursion)
 	if err != nil {
 		return err
 	}
-	return RecursionEvidence(response, name)
+	return RecursionEvidence(response, name, kind)
 }
 
 // RecursionEvidence validates the same bounded probe contract for candidate
 // qualification and supplementary diagnostics. It never mutates owner state.
-func RecursionEvidence(response *dnsmessage.Message, name string) error {
+func RecursionEvidence(response *dnsmessage.Message, name string, kind dnsmessage.Type) error {
+	if kind != dnsmessage.TypeA && kind != dnsmessage.TypeAAAA {
+		return dns.ErrInvalidOptions
+	}
 	if response.Authoritative || !response.RecursionAvailable {
 		return fmt.Errorf("%w: candidate did not prove recursive service", dns.ErrUnavailable)
 	}
@@ -255,14 +271,24 @@ func RecursionEvidence(response *dnsmessage.Message, name string) error {
 			}
 		}
 		for _, record := range response.Answers {
-			if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == dnsmessage.TypeA &&
+			if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == kind &&
 				normalize(record.Header.Name.String()) == name {
-				body, ok := record.Body.(*dnsmessage.AResource)
-				if ok {
+				var address netip.Addr
+				switch body := record.Body.(type) {
+				case *dnsmessage.AResource:
+					if kind == dnsmessage.TypeA {
+						address = netip.AddrFrom4(body.A)
+					}
+				case *dnsmessage.AAAAResource:
+					if kind == dnsmessage.TypeAAAA {
+						address = netip.AddrFrom16(body.AAAA)
+					}
+				}
+				if address.IsValid() {
+					address = address.Unmap()
 					if alias {
 						return dns.ErrInconsistent
 					}
-					address := netip.AddrFrom4(body.A)
 					if !address.IsUnspecified() && !address.IsMulticast() {
 						return nil
 					}
@@ -279,7 +305,7 @@ func RecursionEvidence(response *dnsmessage.Message, name string) error {
 		if record.Header.Type == dnsmessage.TypeCNAME {
 			return dns.ErrMalformed
 		}
-		if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == dnsmessage.TypeA &&
+		if record.Header.Class == dnsmessage.ClassINET && record.Header.Type == kind &&
 			normalize(record.Header.Name.String()) == name {
 			return dns.ErrInconsistent
 		}

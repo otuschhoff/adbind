@@ -2128,15 +2128,37 @@ split DNS views use separate owners and explicitly configured trust boundaries.
   publication. Core per-question racing may select different servers in that
   same pool, but never merges competing answers to the same question.
   Cycles, duplicate conflicting aliases, excessive depth or incomplete transport
-  fail without subsets. All alias targets, including outside the AD zone, still
+  fail the affected family without accepting its records. All alias targets, including outside the AD zone, still
   go through the qualified AD pool; there is no OS/public fallback.
-- Host lookup needs complete family outcomes: A positive plus AAAA NODATA (or
-  vice versa) succeeds; both NODATA means `ErrNoData`; consistent NXDOMAIN means
-  `ErrNotFound`. Positive plus NXDOMAIN is inconsistent; a failed other family
-  cannot silently yield a partial address set. SRV target `.` denotes service
+- Host lookup accepts validated addresses from either family despite failure
+  of the other, including
+  malformed/empty responses without SOA evidence, SERVFAIL, attempt timeout,
+  transport failure and contradictory NXDOMAIN. Failed-family records are never
+  accepted; endpoint and aggregate failure evidence remains in `Metadata.Issues`
+  and per-question observations, not the successful operation error. A failure
+  in the first family permits trying the second against that resolver, without
+  bypassing another operation's backoff or penalizing the endpoint twice for
+  one failed host lookup. A resolver providing usable addresses remains available
+  for subsequent discovery. Both NODATA means `ErrNoData`; consistent NXDOMAIN
+  means `ErrNotFound`; no usable addresses otherwise fails. Cancellation, total
+  deadline, closure, publication/topology, namespace and resource guards remain
+  operation-wide failures. Different successful canonical names remain
+  inconsistent. SRV target `.` denotes service
   unavailability: a sole `.` target gives `ErrNoData` with a service-disabled
   reason, while mixing it with usable targets gives `ErrInconsistent`.
   Neither permits synthesizing a host or port.
+
+Per-phase host handling is configured by `dns.Options.HostPolicies`, keyed by
+the existing Application, Discovery, Bootstrap, Qualification, Recursion and
+Diagnostic purposes. Zero values retain liberal partial success and IPv4-first
+query/result order. Independent service/transport, attempt-timeout,
+malformed/inconsistent-data and NXDOMAIN rules may reject partial success;
+NODATA still permits the other family. IPv6 preference changes query/result
+order, survives discovery caching and controls recursion/diagnostic probe type.
+Bootstrap contexts select the bootstrap policy before any address lookup, not
+only when reporting observations. Unknown purposes/enum values fail explicitly.
+Policy cannot relax raw-response validation or qualification proofs, extend
+timeouts, or bypass namespace, lifecycle, publication or resource guards.
 
 #### Bounded defaults, observability and ownership
 
@@ -2432,7 +2454,7 @@ universal resolver:
 |---|---|---|
 | Answer storage | Existing TTL, negative cap, coalescing, epoch invalidation and optional application persistence | No answer caching or coalescing |
 | Negative race | First valid SUCCESS/NXDOMAIN packet; absence error mapping remains separate from SOA-backed cacheability | Positive beats provisional negative; consistent relevant proofs required for definitive absence |
-| Host families | A result may survive an AAAA service failure; transient failed family is retried, not negatively cached | Complete family evidence required, never a successful partial subset |
+| Host families | A result may survive an AAAA service failure; transient failed family is retried, not negatively cached | Either family's validated addresses survive failures of the other, with retained diagnostics; validation, lifecycle, namespace and resource guards remain mandatory |
 | Duplicate CNAME | Duplicate aliases remain an ambiguous-CNAME error | Identical normalized aliases do not consume duplicate steps |
 | External recursion | No new RA requirement or qualification registry | AD facade requires RA for external data/terminal proofs; direct core policy remains independent |
 
@@ -2621,7 +2643,7 @@ Required deterministic controls are allocated to the phases above:
 |---|---|
 | No answer cache | Public core/facade sequential **and concurrent** identical lookups each send new packets; negative replies and changed TTL/data are not reused; no disk/home/config writes; D4 compatibility caches retain their separate policy |
 | Race semantics | Faster negative versus slower positive returns one intact positive RRset; all consistent proved negatives yield correct absence; mixed failure/backoff/conflicting negatives do not |
-| Transport/completeness | Wrong ID/source/question, malformed/oversized responses, UDP truncation/TCP failure, alias loops/limits and partial A/AAAA results never become successful subsets |
+| Transport/completeness | Wrong ID/source/question, malformed/oversized responses, UDP truncation/TCP failure and alias loops never supply accepted records; either family's validated addresses survive failures of the other with diagnostics, but resource, namespace and publication guards reject the entire host result |
 | Recursive all-name policy | A DNS-capable but non-recursive DC is excluded; random caller-configured external probe is used; external names/aliases never reach OS/public/bootstrap data fallback |
 | Bounded work | Barriers/counting dialers prove admission and global attempt thresholds, bounded probes/addresses/records, shared parent deadline and loser/last-waiter drain; measure requirements, not goroutine-count proxies |
 | Topology change | Add/remove/change DC and NS addresses; retire a blocked old responder and require error/no replay; a retained responder survives an unrelated addition; stale tokens cannot resurrect reused endpoints |

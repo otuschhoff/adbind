@@ -24,6 +24,15 @@ import (
 )
 
 func TestADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T) {
+	testADExchangeHookReachesComposedDNSAndKerberosOwners(t, false)
+}
+
+func TestADKerberosAcquisitionWithMalformedAAAA(t *testing.T) {
+	testADExchangeHookReachesComposedDNSAndKerberosOwners(t, true)
+}
+
+func testADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T, malformedAAAA bool) {
+	t.Helper()
 	const secret = "synthetic password"
 	key, _, err := crypto.GetKeyFromPassword(secret, types.NewPrincipalName(1, "alice"), "EXAMPLE.TEST", 18, nil)
 	if err != nil {
@@ -124,7 +133,9 @@ func TestADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T) {
 				case dnsmessage.TypeA:
 					response.Answers = []dnsmessage.Resource{{Header: header, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}}}}
 				case dnsmessage.TypeAAAA:
-					response.Authorities = []dnsmessage.Resource{soa}
+					if !malformedAAAA {
+						response.Authorities = []dnsmessage.Resource{soa}
+					}
 				case dnsmessage.TypeSOA:
 					response.Authoritative, response.Answers = true, []dnsmessage.Resource{soa}
 				default:
@@ -146,10 +157,17 @@ func TestADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T) {
 	var mu sync.Mutex
 	var events []observe.ExchangeEvent
 	dnsEvents, kerberosEvents := 0, 0
+	aaaaFailures := 0
 	owner, err := NewAD(ADOptions{
 		DNS: addns.Options{Domain: "example.test", RecursionProbeZone: "external.test",
 			Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.53:53")},
-			DNS: dns.Options{DialContext: dial, Hooks: observe.Hooks{Exchange: func(context.Context, observe.ExchangeEvent) {
+			DNS: dns.Options{DialContext: dial, Observe: func(event dns.Event) {
+				if event.Kind == dnsmessage.TypeAAAA && errors.Is(event.Err, dns.ErrMalformed) {
+					mu.Lock()
+					defer mu.Unlock()
+					aaaaFailures++
+				}
+			}, Hooks: observe.Hooks{Exchange: func(context.Context, observe.ExchangeEvent) {
 				mu.Lock()
 				defer mu.Unlock()
 				dnsEvents++
@@ -201,5 +219,8 @@ func TestADExchangeHookReachesComposedDNSAndKerberosOwners(t *testing.T) {
 	}
 	if dnsCount == 0 || kerberosCount != 1 || dnsCount != dnsEvents || kerberosCount != kerberosEvents {
 		t.Fatal("combined hooks replaced leaf hooks or missed composed exchanges", events, dnsEvents, kerberosEvents)
+	}
+	if malformedAAAA && aaaaFailures == 0 {
+		t.Fatal("successful Kerberos acquisition erased malformed AAAA diagnostics")
 	}
 }

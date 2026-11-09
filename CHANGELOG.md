@@ -6,6 +6,40 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.8.2 - 2026-11-09
+
+Tags: `v0.8.2` (application) and `ad/v0.8.2` (SDK).
+The repository remains private; tags do not grant module download access.
+CLI development defaults advance to `v0.8.2+dev`; release builds inject `v0.8.2`.
+SDK consumers, including ztmail, can pin
+`github.com/otuschhoff/adbind/ad v0.8.2` to consume the shared resolver fix.
+
+### Resilient DNS host resolution and phase policies
+
+- Add per-purpose DNS host-resolution policies for bootstrap, discovery,
+  application, qualification, recursion and diagnostics. Configure independent
+  partial-result handling for service/transport failures, attempt timeouts,
+  malformed data and conflicting NXDOMAIN, plus IPv4/IPv6 query and address
+  preference. Defaults stay liberal and IPv4-first; timeout durations, strict
+  response/proof validation and mandatory lifecycle/namespace/resource guards
+  are unchanged. Discovery caching preserves the selected preference.
+- Fix shared SDK DNS host resolution to retain validated IPv4 or IPv6 addresses
+  when the other family's validation or service fails, including contradictory
+  NXDOMAIN. Preserve failed-family issues and wire diagnostics without failing
+  the host operation or backing off its working resolver. Cancellation, closure,
+  topology, namespace and resource guards remain operation-wide; strict DNS
+  validation is unchanged. This applies to bootstrap, AD topology,
+  DC/KDC discovery, LDAP and relay resolution through the shared DNS layer.
+- Qualify both family directions, failure categories, negative/diagnostic
+  evidence, phase isolation, both preferences, cached and uncached discovery,
+  lifecycle/namespace/resource guards and synthetic `NewAD` Kerberos
+  acquisition behind malformed AAAA replies. Affected suites and race checks,
+  five shuffled policy repetitions, independent consumer integrations and
+  Windows amd64/arm64 cross-builds pass. These are offline/synthetic checks,
+  not live AD or native Windows certification.
+
+### Offline qualification
+
 - Harden Windows Server 2022 offline qualification fixtures: select a randomized
   port verified available to both UDP and TCP through the existing paired-socket
   helper, synchronize all protected bind candidates before measuring the

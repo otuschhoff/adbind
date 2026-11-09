@@ -111,8 +111,27 @@ func (client *Client) lookup(current *operation, name string, kind dnsmessage.Ty
 	}
 }
 
-// LookupHost completes both families without partial success. One pool,
-// deadline and alias budget cover the whole operation, not each wire question.
+func hostPolicyFailure(err error) bool {
+	for _, guard := range []error{context.Canceled, ErrClosed, ErrTopologyChanged, ErrCapacity, dnswire.ErrNamespaceScope} {
+		if errors.Is(err, guard) {
+			return true
+		}
+	}
+	return false
+}
+
+func familyEvidence(err error) error {
+	if errors.Is(err, ErrNoData) || errors.Is(err, ErrNotFound) {
+		return negativeEvidence{err}
+	}
+	return err
+}
+
+// LookupHost defaults to accepting validated addresses from either family when
+// the other fails, retaining that failure in Metadata.Issues. HostPolicies can
+// require complete family outcomes by error category and select IPv6 first.
+// Lifecycle, namespace and capacity failures still reject the whole result.
+// One pool, deadline and alias budget cover the whole operation.
 func (client *Client) LookupHost(ctx context.Context, name string) (result HostResult, err error) {
 	ctx, observed := client.options.Hooks.StartOperation(ctx, "dns_lookup_host")
 	defer func() { observed(err) }()
@@ -129,25 +148,56 @@ func (client *Client) LookupHost(ctx context.Context, name string) (result HostR
 		client.finish(current, "lookup_host", 0, started, err)
 	}()
 	remaining := client.options.MaxAliases
-	a, canonicalA, errA := client.lookup(current, initial.Name.String(), dnsmessage.TypeA, &remaining)
-	if errA != nil && !errors.Is(errA, ErrNoData) && !errors.Is(errA, ErrNotFound) {
-		return HostResult{}, errA
+	firstKind, secondKind := dnsmessage.TypeA, dnsmessage.TypeAAAA
+	if current.hostPolicy.Preference == PreferIPv6 {
+		firstKind, secondKind = secondKind, firstKind
 	}
-	aaaa, canonicalAAAA, errAAAA := client.lookup(current, initial.Name.String(), dnsmessage.TypeAAAA, &remaining)
-	if errAAAA != nil && !errors.Is(errAAAA, ErrNoData) && !errors.Is(errAAAA, ErrNotFound) {
-		return HostResult{}, errAAAA
+	current.hostKind = firstKind
+	current.hostFailures = make(map[*endpoint]uint64)
+	first, canonicalFirst, errFirst := client.lookup(current, initial.Name.String(), firstKind, &remaining)
+	if hostPolicyFailure(errFirst) {
+		return HostResult{}, errFirst
 	}
-	if errA != nil && errAAAA != nil {
-		if errors.Is(errA, ErrNotFound) != errors.Is(errAAAA, ErrNotFound) || canonicalA != canonicalAAAA {
-			return HostResult{}, familyConflict(errA, errAAAA)
+	if errFirst == nil && len(first) > 0 {
+		current.hostAnswers = make(map[netip.AddrPort]bool)
+		for endpoint := range current.used {
+			current.hostAnswers[endpoint.server] = true
 		}
-		return HostResult{}, errors.Join(errA, errAAAA)
 	}
-	if errors.Is(errA, ErrNotFound) || errors.Is(errAAAA, ErrNotFound) || canonicalA != canonicalAAAA {
-		return HostResult{}, familyConflict(errA, errAAAA)
+	second, canonicalSecond, errSecond := client.lookup(current, initial.Name.String(), secondKind, &remaining)
+	if hostPolicyFailure(errSecond) {
+		return HostResult{}, errSecond
+	}
+	canonical := canonicalFirst
+	if errFirst != nil && errSecond != nil {
+		if !errors.Is(errFirst, ErrNoData) && !errors.Is(errFirst, ErrNotFound) ||
+			!errors.Is(errSecond, ErrNoData) && !errors.Is(errSecond, ErrNotFound) {
+			return HostResult{}, errors.Join(familyEvidence(errFirst), familyEvidence(errSecond))
+		}
+		if errors.Is(errFirst, ErrNotFound) != errors.Is(errSecond, ErrNotFound) || canonicalFirst != canonicalSecond {
+			return HostResult{}, familyConflict(errFirst, errSecond)
+		}
+		return HostResult{}, errors.Join(errFirst, errSecond)
+	}
+	if errFirst != nil || errSecond != nil {
+		// Query issues retain endpoint evidence; also retain errors from alias
+		// processing, which may occur after a successful wire question.
+		kind, cause := secondKind, errSecond
+		if errFirst != nil {
+			kind, cause, canonical = firstKind, errFirst, canonicalSecond
+		}
+		if current.hostPolicy.rejects(cause) {
+			if errors.Is(cause, ErrNotFound) {
+				return HostResult{}, familyConflict(cause)
+			}
+			return HostResult{}, cause
+		}
+		current.meta.Issues = append(current.meta.Issues, Failure{Stage: "partial_family", Kind: kind, Cause: familyEvidence(cause)})
+	} else if canonicalFirst != canonicalSecond {
+		return HostResult{}, familyConflict()
 	}
 	var addresses []netip.Addr
-	for _, record := range append(a, aaaa...) {
+	for _, record := range append(first, second...) {
 		var address netip.Addr
 		switch body := record.Body.(type) {
 		case *dnsmessage.AResource:
@@ -164,7 +214,7 @@ func (client *Client) LookupHost(ctx context.Context, name string) (result HostR
 			return HostResult{}, ErrCapacity
 		}
 	}
-	return HostResult{Addresses: addresses, Canonical: canonicalA, Metadata: current.meta}, nil
+	return HostResult{Addresses: addresses, Canonical: canonical, Metadata: current.meta}, nil
 }
 
 // LookupSRV preserves wire priority/weight/port and does not resolve targets.

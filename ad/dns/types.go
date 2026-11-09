@@ -69,6 +69,8 @@ type Options struct {
 	Hooks observe.Hooks
 	// Summary explicitly opts into DNS names and topology. See SummaryEvent.
 	Summary func(SummaryEvent)
+	// HostPolicies controls per-purpose partial host results and family order.
+	HostPolicies HostPolicies
 }
 
 // Event deliberately omits query names and record/wire payloads.
@@ -114,6 +116,7 @@ type Result struct {
 type HostResult struct {
 	Addresses []netip.Addr
 	Canonical string
+	// Issues retains failed-family evidence when the other family supplies addresses.
 	Metadata
 }
 

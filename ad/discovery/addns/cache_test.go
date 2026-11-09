@@ -43,13 +43,17 @@ func newCacheFixture(t *testing.T) (*cacheFixture, *adns.Client, *Resolver) {
 }
 
 func newCacheFixtureWithTimeout(t *testing.T, timeout time.Duration) (*cacheFixture, *adns.Client, *Resolver) {
+	return newCacheFixtureWithPolicies(t, timeout, dns.HostPolicies{})
+}
+
+func newCacheFixtureWithPolicies(t *testing.T, timeout time.Duration, policies dns.HostPolicies) (*cacheFixture, *adns.Client, *Resolver) {
 	t.Helper()
 	f := &cacheFixture{}
 	f.now.Store(time.Now().UnixNano())
 	owner, err := adns.New(adns.Options{
 		Domain: "example.test", Bootstrap: []netip.AddrPort{netip.MustParseAddrPort("192.0.2.200:53")},
 		QualificationPolicy: adns.QualificationOptimistic, Cadence: time.Minute, MinSpacing: time.Millisecond,
-		DNS: dns.Options{Timeout: timeout, AttemptTimeout: min(timeout, 10*time.Second), DialContext: f.dial, Summary: func(event dns.SummaryEvent) {
+		DNS: dns.Options{HostPolicies: policies, Timeout: timeout, AttemptTimeout: min(timeout, 10*time.Second), DialContext: f.dial, Summary: func(event dns.SummaryEvent) {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.summary = append(f.summary, event)
@@ -533,8 +537,14 @@ func TestFailedWholeHostLookupDoesNotPublishPartialQuestions(t *testing.T) {
 						<-work.Done()
 						return work.Err()
 					}
-					// Individually valid negative evidence contradicts A.
-					response.RCode = dnsmessage.RCodeNameError
+					// Resource limits still reject the whole host result.
+					response.Answers = make([]dnsmessage.Resource, dns.DefaultMaxRecords+1)
+					for index := range response.Answers {
+						response.Answers[index] = dnsmessage.Resource{
+							Header: dnsmessage.ResourceHeader{Name: response.Questions[0].Name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET},
+							Body:   &dnsmessage.AAAAResource{},
+						}
+					}
 				}
 				return nil
 			})
@@ -545,6 +555,64 @@ func TestFailedWholeHostLookupDoesNotPublishPartialQuestions(t *testing.T) {
 			before := f.count()
 			if _, err := resolver.LookupHost(t.Context(), "dc.example.test"); err != nil || f.count() != before+2 {
 				t.Fatal("failed aggregate published partial successful questions", before, f.count(), err)
+			}
+		})
+	}
+}
+
+func TestIPv4OnlyDCDiscoveryWithMalformedAAAA(t *testing.T) {
+	testSingleFamilyDCDiscovery(t, dnsmessage.TypeAAAA)
+}
+
+func TestIPv6OnlyDCDiscoveryWithMalformedA(t *testing.T) {
+	testSingleFamilyDCDiscovery(t, dnsmessage.TypeA)
+}
+
+func testSingleFamilyDCDiscovery(t *testing.T, failedKind dnsmessage.Type) {
+	t.Helper()
+	for _, cached := range []bool{false, true} {
+		t.Run(strconv.FormatBool(cached), func(t *testing.T) {
+			f, owner, resolver := newCacheFixture(t)
+			if !cached {
+				var err error
+				resolver, err = New(owner)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.setHook(func(_ context.Context, q cacheQuestion, response *dnsmessage.Message) error {
+				if q.kind == failedKind {
+					response.Answers, response.Authorities = nil, nil
+				} else if q.kind == dnsmessage.TypeAAAA {
+					response.Answers = []dnsmessage.Resource{{
+						Header: dnsmessage.ResourceHeader{Name: response.Questions[0].Name, Type: dnsmessage.TypeAAAA, Class: dnsmessage.ClassINET, TTL: 300},
+						Body:   &dnsmessage.AAAAResource{AAAA: netip.MustParseAddr("2001:db8::53").As16()},
+					}}
+				}
+				return nil
+			})
+			locator := cachedLocator(t, resolver, "", nil)
+			for _, role := range []discovery.Role{discovery.RoleLDAP, discovery.RoleKerberos} {
+				result, err := locator.Locate(t.Context(), discovery.Request{Role: role})
+				if err != nil || len(result.Candidates) == 0 {
+					t.Fatal("family failure prevented DC/KDC discovery", role, result, err)
+				}
+				for _, endpoint := range result.Candidates {
+					if len(endpoint.Addresses) != 1 || endpoint.Addresses[0].Is4() != (failedKind == dnsmessage.TypeAAAA) {
+						t.Fatal("discovery lost single-family DC addresses", endpoint)
+					}
+				}
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			found := false
+			for _, event := range f.summary {
+				if event.Name == "dc.example.test." && event.Type == failedKind && event.Outcome == dns.SummaryFailed {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatal("discovery erased malformed family diagnostic")
 			}
 		})
 	}

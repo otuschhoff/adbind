@@ -22,6 +22,14 @@ const (
 	PurposeDiagnostic    SummaryPurpose = "diagnostic_recursion"
 )
 
+// WithPurpose selects host policies and observation attribution for DNS work.
+// AD SDK phases set their own purposes. Unmarked operations use Application.
+// Unknown purposes are rejected by DNS operations before network work.
+// Purpose selects routing behavior, not namespace or authentication authority.
+func WithPurpose(ctx context.Context, purpose SummaryPurpose) context.Context {
+	return dnswire.WithPurpose(ctx, string(purpose))
+}
+
 type SummaryOutcome string
 
 const (

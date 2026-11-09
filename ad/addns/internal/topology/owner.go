@@ -43,6 +43,9 @@ type operation struct {
 }
 
 func New(options Options) (*Owner, error) {
+	if err := options.DNS.HostPolicies.Validate(); err != nil {
+		return nil, err
+	}
 	methods, err := bootstrapMethods(options.BootstrapMethods)
 	if err != nil {
 		return nil, err

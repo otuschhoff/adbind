@@ -427,6 +427,7 @@ func minTime(a, b time.Time) time.Time {
 }
 
 func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResult, plan topology.Plan) DiagnosticResult {
+	ctx = dns.WithPurpose(ctx, dns.PurposeDiagnostic)
 	var observedErr error
 	ctx, observed := client.options.DNS.Hooks.StartOperation(ctx, "dns_diagnostic_recursion")
 	defer func() { observed(observedErr) }()
@@ -446,7 +447,11 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 		result.Outcome, result.ProbeFailure, result.Skip = DiagnosticFailed, FailureUnknown, DiagnosticLocalFailure
 		return result
 	}
-	query, err := dnswire.Question(label+"."+client.options.RecursionProbeZone, dnsmessage.TypeA)
+	kind := dnsmessage.TypeA
+	if client.options.DNS.HostPolicies.Diagnostic.Preference == dns.PreferIPv6 {
+		kind = dnsmessage.TypeAAAA
+	}
+	query, err := dnswire.Question(label+"."+client.options.RecursionProbeZone, kind)
 	if err != nil {
 		observedErr = err
 		result.Outcome, result.ProbeFailure, result.Skip = DiagnosticFailed, FailureInvalid, DiagnosticLocalFailure
@@ -474,7 +479,7 @@ func (client *Client) probeDiagnostic(ctx context.Context, result DiagnosticResu
 		result.HasResponse, result.RCode = true, message.RCode
 	}
 	if probeErr == nil {
-		probeErr = topology.RecursionEvidence(message, strings.TrimSuffix(query.Name.String(), "."))
+		probeErr = topology.RecursionEvidence(message, strings.TrimSuffix(query.Name.String(), "."), query.Type)
 	}
 	observedErr = probeErr
 	result.ProbeFailure = classifyFailure(probeErr)
