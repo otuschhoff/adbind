@@ -8,7 +8,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-var version = "v0.8.2+dev"
+var version = "v0.8.3+dev"
 
 func main() {
 	// Initialize logging with debug enabled for diagnostic output

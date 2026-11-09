@@ -6,6 +6,25 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.8.3 - 2026-11-09
+
+Tags: `v0.8.3` (application) and `ad/v0.8.3` (SDK).
+The repository remains private; tags do not grant module download access.
+CLI development defaults advance to `v0.8.3+dev`; release builds inject `v0.8.3`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.8.3`.
+
+### CI contract qualification
+
+- Update root DNS library-contract qualification for the v0.8.2 host-policy API
+  and dual-family failure handling. Keep the exact Linux/Windows exported API
+  inventory frozen, require one failed A and one failed AAAA observation, and
+  reconcile elected exchanges against the measured failed wire attempts.
+  Production resolver behavior and existing release tags are unchanged.
+- Pass the full root library-contract suite, five shuffled race repetitions of
+  the two failing contract tests, and root/SDK formatting, tidy and pinned lint
+  gates. Offline/synthetic checks do not imply live AD or native Windows
+  certification.
+
 ## 0.8.2 - 2026-11-09
 
 Tags: `v0.8.2` (application) and `ad/v0.8.2` (SDK).

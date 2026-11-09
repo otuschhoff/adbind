@@ -132,14 +132,24 @@ func TestSDKADCompositionExplicitDNSDiagnosticForwarding(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
-			var total, probes int
+			var total, probes, failedAttempts int
 			ids := make(map[uint64]bool)
+			failedFamilies := make(map[dnsmessage.Type]bool)
 			for _, event := range summaries {
 				if ids[event.QuestionID] {
 					t.Fatal("duplicate completion", event)
 				}
 				ids[event.QuestionID] = true
 				total += event.Attempts
+				if event.Name == "failed.external.test." {
+					if event.Outcome != dns.SummaryFailed || event.Attempts != 1 ||
+						(event.Type != dnsmessage.TypeA && event.Type != dnsmessage.TypeAAAA) || failedFamilies[event.Type] ||
+						event.Winner.Server.IsValid() || len(event.Responses) != 0 {
+						t.Fatal("invalid or duplicate failed-family observation", event)
+					}
+					failedFamilies[event.Type] = true
+					failedAttempts += event.Attempts
+				}
 				if event.Purpose == dns.PurposeDiagnostic {
 					probes++
 					if event.LookupID != report.LookupID || event.QuestionID != report.QuestionID ||
@@ -148,9 +158,10 @@ func TestSDKADCompositionExplicitDNSDiagnosticForwarding(t *testing.T) {
 					}
 				}
 			}
-			if probes != 1 || len(diagnosticResults) != 1 || total != int(dials.Load()) ||
-				attempts.Load() != dials.Load() || exchanges.Load() != dials.Load()-1 {
-				t.Fatal("lost/duplicated owned observations", probes, len(diagnosticResults), total, dials.Load(), attempts.Load(), exchanges.Load())
+			if probes != 1 || len(diagnosticResults) != 1 || len(failedFamilies) != 2 || failedAttempts != 2 ||
+				total != int(dials.Load()) || attempts.Load() != dials.Load() ||
+				int(exchanges.Load()) != total-failedAttempts {
+				t.Fatal("lost/duplicated owned observations", probes, len(diagnosticResults), total, dials.Load(), attempts.Load(), exchanges.Load(), failedFamilies)
 			}
 		})
 	}
