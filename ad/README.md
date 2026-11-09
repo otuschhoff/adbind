@@ -4,10 +4,10 @@ Module: `github.com/otuschhoff/adbind/ad`. Go 1.26.0 or newer is required;
 qualification is pinned to Go 1.26.10. The SDK and application use the
 [MIT license](LICENSE). Dependency licenses still apply independently.
 
-Release: **v0.8.4**, tagged **ad/v0.8.4**. Consumers can pin:
+Release: **v0.8.5**, tagged **ad/v0.8.5**. Consumers can pin:
 
 ```go
-require github.com/otuschhoff/adbind/ad v0.8.4
+require github.com/otuschhoff/adbind/ad v0.8.5
 ```
 
 See the shared [changelog](../CHANGELOG.md) for changes and migration guidance.
@@ -2056,10 +2056,16 @@ See [D5 scenarios and decisions](../GO_LIBRARY_DESIGN.md#d5-independent-dns-qual
 From the repository root:
 
 ```sh
-make sdk-archive-prerequisites   # explicit network dependency preparation
+make sdk-archive-prerequisites   # explicit dependency and compiler-cache preparation
 GOPROXY=off make check          # unchanged maintained application + SDK gates
 make sdk-archive-check          # replacement-free private file-proxy qualification
 ```
+
+Prerequisite preparation also compiles the independent consumers' Linux/Windows
+dependency closures with `-trimpath` and `CGO_ENABLED=0`. This keeps cold
+cross-compiler work outside their unchanged 90-second probes. It does not run
+those probes or qualify archives; the offline gates still perform every graph,
+build, runtime, race and lifecycle check.
 
 The archive gate uses tracked/new nonignored SDK sources and approved license,
 ordinary downstream `require`, `GOWORK=off`, empty per-consumer module caches and

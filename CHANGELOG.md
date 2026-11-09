@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.8.5 - 2026-11-09
+
+Tags: `v0.8.5` (application) and `ad/v0.8.5` (SDK).
+The repository remains private; tags do not grant module download access.
+CLI development defaults advance to `v0.8.5+dev`; release builds inject `v0.8.5`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.8.5`.
+
+### Cold-runner compiler prerequisites
+
+- Prepare Linux/Windows trimmed, CGO-free consumer compiler caches in the existing
+  explicit SDK prerequisite gate. Keep the independent consumer probes' 90-second
+  deadlines and all offline/race checks unchanged; a fresh runner must not spend
+  their runtime budget compiling a second platform's standard library.
+- Validate preparation from an empty compiler cache with two Go workers, then
+  run three shuffled race repetitions of both previously failing consumers.
+  Preparation takes 45 seconds locally; individual probes take 2-3 seconds.
+  The full root and SDK gates, independent consumer integrations, archive
+  qualification and Windows cross-builds pass locally. Existing tags and
+  production resolution behavior are unchanged.
+
 ## 0.8.4 - 2026-11-09
 
 Tags: `v0.8.4` (application) and `ad/v0.8.4` (SDK).
