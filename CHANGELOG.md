@@ -10,6 +10,10 @@ pre-v1; review migration notes when updating a minor version.
   the native DNS fallback fixture. Retry bounded, logged reservation failures
   instead of assuming Windows permits UDP on a TCP-selected ephemeral port;
   DNS fallback assertions and production transports are unchanged.
+- Run the DNS host-policy failure matrix under Go's synthetic clock. Preserve
+  the 50 ms attempt budget and every failure-category assertion while preventing
+  Windows race-detector scheduling delays from turning valid in-memory replies
+  into unrelated attempt timeouts.
 
 ## 0.8.5 - 2026-11-09
 
