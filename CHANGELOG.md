@@ -6,6 +6,26 @@ pre-v1; review migration notes when updating a minor version.
 
 ## Unreleased
 
+## 0.8.4 - 2026-11-09
+
+Tags: `v0.8.4` (application) and `ad/v0.8.4` (SDK).
+The repository remains private; tags do not grant module download access.
+CLI development defaults advance to `v0.8.4+dev`; release builds inject `v0.8.4`.
+SDK consumers can pin `github.com/otuschhoff/adbind/ad v0.8.4`.
+
+### Windows DNS placeholder qualification
+
+- Update Windows DNS placeholder regression coverage for liberal host resolution:
+  retain validated IPv4 addresses and failed-AAAA diagnostics with unfiltered
+  defaults, retain strict-policy rejection, and preserve valid AAAA NODATA
+  evidence without endpoint failures after filtering under either policy.
+  Production resolver behavior is unchanged.
+- Pass the full SDK checks, including original repeated race/shuffle gates,
+  both independent consumer integrations, replacement-free archive qualification,
+  ten shuffled race repetitions of the OS DNS tests, and Windows amd64/arm64
+  regression cross-compilation. These are offline/synthetic checks, not live AD
+  or native Windows certification.
+
 ## 0.8.3 - 2026-11-09
 
 Tags: `v0.8.3` (application) and `ad/v0.8.3` (SDK).
